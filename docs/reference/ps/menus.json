@@ -4301,6 +4301,9 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "bitmap"
       ]
     },
     {
@@ -4349,6 +4352,9 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "duotone"
       ]
     },
     {
@@ -4523,6 +4529,9 @@
         "on",
         "on",
         "on"
+      ],
+      "observations": [
+        "hdr-conversion"
       ]
     },
     {
@@ -4571,6 +4580,9 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "color-table"
       ]
     },
     {
@@ -5087,6 +5099,9 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "hdr-toning"
       ]
     },
     {
@@ -5973,7 +5988,10 @@
       ],
       "titles": {
         "empty": "背景"
-      }
+      },
+      "observations": [
+        "layer-from-background"
+      ]
     },
     {
       "id": "layer-2976",
@@ -16476,6 +16494,9 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "preview-32bit"
       ]
     },
     {

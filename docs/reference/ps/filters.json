@@ -473,7 +473,74 @@
       "kind": "adjustment",
       "label": "HDR 色调...",
       "en": "HDR Toning",
-      "parameters": null
+      "parameters": [
+        {
+          "label": "半径",
+          "initialText": "27",
+          "unit": "px",
+          "minimum": null,
+          "maximum": null
+        },
+        {
+          "label": "强度",
+          "initialText": "0.52",
+          "unit": null,
+          "minimum": null,
+          "maximum": null
+        },
+        {
+          "label": "灰度系数",
+          "initialText": "1.00",
+          "unit": null,
+          "minimum": null,
+          "maximum": null
+        },
+        {
+          "label": "曝光度",
+          "initialText": "0.00",
+          "unit": null,
+          "minimum": null,
+          "maximum": null
+        },
+        {
+          "label": "细节",
+          "initialText": "+30",
+          "unit": "%",
+          "minimum": null,
+          "maximum": null
+        },
+        {
+          "label": "阴影",
+          "initialText": "0",
+          "unit": "%",
+          "minimum": null,
+          "maximum": null
+        },
+        {
+          "label": "高光",
+          "initialText": "0",
+          "unit": "%",
+          "minimum": null,
+          "maximum": null
+        },
+        {
+          "label": "自然饱和度",
+          "initialText": "0",
+          "unit": "%",
+          "minimum": null,
+          "maximum": null
+        },
+        {
+          "label": "饱和度",
+          "initialText": "+20",
+          "unit": "%",
+          "minimum": null,
+          "maximum": null
+        }
+      ],
+      "observations": [
+        "hdr-toning"
+      ]
     },
     {
       "id": "image-1809",
