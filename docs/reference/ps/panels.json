@@ -690,7 +690,10 @@
       "observations": [
         "properties",
         "properties-adjustments",
+        "properties-mask",
+        "properties-multi",
         "properties-pixel",
+        "properties-type",
         "workspace"
       ]
     },
