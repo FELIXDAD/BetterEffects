@@ -26,7 +26,7 @@ bae-model.workspace = true
 bae-motion.workspace = true
 bae-package.workspace = true
 bae-platform.workspace = true
-bae-prefs.workspace = true
+bae-prefs = { workspace = true, features = ["file"] }
 bae-render = { workspace = true, features = ["media"] }
 bae-script.workspace = true
 bae-sync.workspace = true
