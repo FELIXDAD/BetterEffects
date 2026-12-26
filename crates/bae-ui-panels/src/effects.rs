@@ -1,0 +1,97 @@
+//! Effects as panels know them: their definitions, and what is dragged onto a layer or a clip.
+
+use std::sync::{Arc, RwLock};
+
+use bae_app::{Registry, Resources};
+use bae_effects::EffectInfo;
+use bae_model::{EffectDef, PrimPath};
+use bae_render::effect::registry_id;
+
+use crate::presets::{Parts, PresetSource};
+
+/// The app's effect registries (definitions and catalog entries), as an app
+/// resource for the panels and menus.
+#[derive(Clone)]
+pub struct EffectRegistries {
+    /// Parameter definitions (built-in and plugin effects).
+    pub defs: Arc<Registry<EffectDef>>,
+    /// Catalog entries of built-in effects (Chinese names, keywords).
+    pub infos: Arc<Registry<EffectInfo>>,
+}
+
+impl std::fmt::Debug for EffectRegistries {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EffectRegistries").finish_non_exhaustive()
+    }
+}
+
+impl EffectRegistries {
+    /// The definition of `match_name`.
+    pub fn def(&self, match_name: &str) -> Option<Arc<EffectDef>> {
+        self.defs.get(&registry_id(match_name))
+    }
+
+    /// The catalog entry of `match_name` (built-in effects).
+    pub fn info(&self, match_name: &str) -> Option<Arc<EffectInfo>> {
+        self.infos.get(&registry_id(match_name))
+    }
+}
+
+/// The registries every panel sees; also kept process-wide for code without
+/// resources at hand (property labels in a timeline).
+static GLOBAL: RwLock<Option<EffectRegistries>> = RwLock::new(None);
+
+/// Makes `registries` the process's.
+pub fn set_global(registries: EffectRegistries) {
+    *GLOBAL.write().unwrap() = Some(registries);
+}
+
+/// The process's registries.
+pub fn global() -> Option<EffectRegistries> {
+    GLOBAL.read().unwrap().clone()
+}
+
+/// The effect registries of `resources`, or the process's.
+pub fn registries(resources: &Resources) -> Option<EffectRegistries> {
+    resources.get::<EffectRegistries>().cloned().or_else(global)
+}
+
+/// The app's definition of `match_name` (the process's registries), for
+/// code without resources at hand (reading presets on a worker).
+pub fn definition(match_name: &str) -> Option<Arc<EffectDef>> {
+    global()?.def(match_name)
+}
+
+/// What an entry of the Effects panel is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum What {
+    /// An effect, by its match name.
+    Effect(String),
+    /// A transition between two clips, by its match name.
+    Transition(String),
+    Preset(PresetSource),
+}
+
+impl What {
+    /// What is dragged when it is; a preset's file is read for it.
+    pub fn drag(&self) -> EffectDrag {
+        match self {
+            What::Effect(name) => EffectDrag::Effect(name.clone()),
+            What::Transition(name) => EffectDrag::Transition(name.clone()),
+            What::Preset(source) => EffectDrag::Preset(source.clone(), source.parts()),
+        }
+    }
+}
+
+/// An effect, transition or animation preset dragged out of the Effects panel onto a layer or a
+/// clip (in the timeline or the picture) or into Effect Controls; or effects that are on one,
+/// dragged from Effect Controls or the timeline.
+#[derive(Clone, Debug)]
+pub enum EffectDrag {
+    Effect(String),
+    Transition(String),
+    Preset(PresetSource, Parts),
+    /// Effect instances, in stack order: reordered within what they are on, copied
+    /// onto another.
+    Existing(Arc<[PrimPath]>),
+}
