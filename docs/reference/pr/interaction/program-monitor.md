@@ -1,8 +1,8 @@
 # 节目监视器 / Program Monitor
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已实测三种尺寸、菜单、底排及按钮编辑器的全部悬停提示和默认排列。按钮功能和其他操作待测。共 60 项。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已实测三种尺寸、菜单、按钮悬停提示、默认排列和一次新建文本。按钮功能和其他操作待测。共 61 项。
 
-以下各项覆盖 「pr:panel/program-monitor」、「pr:menu/window.program-monitor」。详见 [program-monitor.json](program-monitor.json)。
+原有 60 项覆盖 「pr:panel/program-monitor」、「pr:menu/window.program-monitor」。详见 [program-monitor.json](program-monitor.json)。
 
 ## 面板布局
 
@@ -132,3 +132,18 @@ PR-PROGRAM-MONITOR-200　单击最右边的加号。弹出按钮编辑器，宽�
 点左下的重置布局，核对蓝框内的预览，点取消。编辑器有 35 个功能按钮，默认摆放 14 个。另有一个空格件，默认放在标记出点后和转到出点后。重置前后的底排预览像素一致。取消后保留原排列。关闭编辑器后空格只保留间距。若把空格件也算入，编辑器内共 36 项。
 
 本机图名为 program-monitor-button-preview.png、program-monitor-button-defaults.png、program-monitor-button-reset.png、program-monitor-button-cancel.png。
+
+
+### PR-PROGRAM-MONITOR-401 新建文本图层的起点与默认长度
+
+「pr:panel/program-monitor」、「pr:panel/timeline」、「pr:menu/graphics-and-titles.new-layer.text」、「pr:menu/edit.undo」
+
+自制 960 × 540 序列，第 50 帧。V1 有视频，V2 此处空，再往后第 328 帧有另一段素材。所有片段均未选中。链接选择开。从图形和标题菜单选新建图层 › 文本，保留占位文字。查看节目监视器和时间轴，在测试项目中保存后核对起止帧。取消字体窗口，无其他内容编辑，按一次 Ctrl+Z。
+
+V2 立即出现一个带白框的紫色图形，区间 [50,175)，125 帧，播放头仍在 50。V1 与 A1 没有被切开。节目监视器里文字为白色，蓝色外框有 8 个圆形控制点。图像外侧还能看到选框，文字在画面右边界被截断。
+
+以节目监视器外沿左上为原点。当前画面的右边界约为 x=1483〔988.67〕。文本选框左右控制点的中心约为 x=855、1641〔570、1094〕，上下中心为 y=315、446〔210、297.33〕。左下附近的十字圆环中心为 (855,428)〔570,285.33〕。前者为 150% 物理像素，〔〕内为换算后的 100% 像素。
+
+编辑菜单显示撤消。只撤销一步，V2 的新图形消失。保存后项目中的视频片段由 6 个回到 5 个，包含另一条序列中的一个测试片段。
+
+本机图名为 graphics-before.png、graphics-layer.png、graphics-after.png、graphics-undone.png。
