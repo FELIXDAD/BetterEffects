@@ -1,6 +1,6 @@
 # 时间轴 / Timelines
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。外观 5 项，剪辑行为 6 项。其余操作与键盘焦点、数值框、错误情况待测。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。外观 5 项，剪辑行为 8 项。其余操作与键盘焦点、数值框、错误情况待测。
 
 以下各项覆盖 「pr:panel/timeline」、「pr:menu/window.timelines」。详见 [timeline.json](timeline.json)。
 
@@ -187,3 +187,60 @@ J 倒放。前四下约为 1、2、4、8 倍。第五、六下在一组里实测
 本机图名为 timeline-volume-keys.png。
 
 控件和导出图见 effect-controls-audio-closed.png、effect-controls-audio-open.png、effect-controls-level-first.png、effect-controls-level-second.png、effect-controls-level-175.png、effect-controls-level-225.png、effect-controls-level-275.png、export-media-wave-options.png、export-media-wave-hi.png、effect-controls-level-undo1.png、effect-controls-level-undo2.png。
+
+
+### PR-TIMELINE-007 连续按 J 第五至第七下的倒放速度
+
+「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:menu/file.new.sequence-from-clip」
+
+自制 1920 × 1080、25 fps、10 分钟视频，逐帧编码，画面包含帧号，音频为 48 kHz 立体声静音。在项目面板选中它，再从文件 › 新建 › 来自剪辑的序列创建序列。仅有 V1/A1 一对 [0,15000) 的链接片段，未添加效果或转场。时间轴有焦点，未打入出点。这是 PR-TIMELINE-005 的长序列补测。另两套软件的取样脚本没有在操作，后台仍有负载。
+
+从第 14750 帧（00:09:50:00）开始，连续点按七次 J。前四下每隔约 0.5 秒，后面每档留约 1.9 秒。按 K 停。另从第 7500 帧按空格正放约 4 秒，再按 K。两种各做三次。表中次数按各类操作分别编号，第二次空格与第二次 J 相隔约 7 分钟。
+
+取时间轴左上角蓝色时码和高精度秒表。各段去掉最初 0.30 秒，从下一次采样读到末次。首尾倍率为两帧号之差的绝对值除以 25，再除以实测秒数。拟合倍率为区间内帧号对秒表时间的最小二乘斜率绝对值除以 25。CPU 是对应整段按键期间的整机利用率。图名带 bounds 的按行记录表中起帧与止帧。
+
+三次都向前面的帧倒退。第六下明显加速，第七下未见稳定的进一步加速。按 K 后最后读到的帧依次为 7196、7263、7226。
+
+| 第几次 | 按键 | 起帧 | 止帧 | 经过秒数 | 首尾倍率 | 拟合倍率 | 整机 CPU % |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | 空格 | 7506 | 7571 | 3.66715 | 0.709 | 0.6913 | 36.5 |
+| 1 | J × 5 | 14532 | 13856 | 1.62455 | 16.6446 | 17.2697 | 42.5 |
+| 1 | J × 6 | 13310 | 10627 | 1.5432 | 69.5439 | 68.4128 | 42.5 |
+| 1 | J × 7 | 10001 | 7397 | 1.54162 | 67.5653 | 68.3474 | 42.5 |
+| 2 | 空格 | 7506 | 7567 | 3.70139 | 0.6592 | 0.6865 | 28.0 |
+| 2 | J × 5 | 14552 | 13820 | 1.62202 | 18.0516 | 17.5443 | 39.6 |
+| 2 | J × 6 | 13486 | 10719 | 1.54161 | 71.7952 | 76.644 | 39.6 |
+| 2 | J × 7 | 10065 | 7374 | 1.54749 | 69.5579 | 66.8635 | 39.6 |
+| 3 | 空格 | 7506 | 7567 | 3.71585 | 0.6566 | 0.6853 | 35.7 |
+| 3 | J × 5 | 14520 | 13825 | 1.62412 | 17.1169 | 17.2861 | 40.8 |
+| 3 | J × 6 | 13309 | 10639 | 1.54189 | 69.2655 | 68.65 | 40.8 |
+| 3 | J × 7 | 10020 | 7498 | 1.54079 | 65.4728 | 68.3717 | 40.8 |
+
+空格正放也慢于实时。以各组三次拟合倍率中位数相除，第五、六、七下分别为 17.2861、68.6500、68.3474 除以 0.6865，约为空格的 25.18、100.00、99.56 倍。第二次第六下单次读数与拟合直线相差最多约 424 帧。实测快慢有波动，软件标称速度没量准。
+
+本机图名为 timeline-clock-reference.png、timeline-clock-program.png、timeline-clock-1-space.png、timeline-clock-1-space-bounds.png、timeline-clock-1-j.png、timeline-clock-1-j-bounds.png、timeline-clock-2-space.png、timeline-clock-2-space-bounds.png、timeline-clock-2-j.png、timeline-clock-2-j-bounds.png、timeline-clock-3-space.png、timeline-clock-3-space-bounds.png、timeline-clock-3-j.png、timeline-clock-3-j-bounds.png。
+
+### PR-TIMELINE-008 先按住 K 再持续按住 L 或 J
+
+「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:menu/file.new.sequence-from-clip」
+
+自制 1920 × 1080、25 fps、10 分钟视频，逐帧编码，画面包含帧号，音频为 48 kHz 立体声静音。在项目面板选中它，再从文件 › 新建 › 来自剪辑的序列创建序列。仅有 V1/A1 一对 [0,15000) 的链接片段，未添加效果或转场。时间轴有焦点，未打入出点。速度对照用 PR-TIMELINE-007 的三次空格正放。
+
+每次回到第 7500 帧。按住 K，再按住 L 约 10.1 秒。松 L，约 0.45 秒后松 K。再等 0.33 秒。将 L 换成 J，两个方向各三次。
+
+取时间轴左上角蓝色时码和高精度秒表。各段去掉最初 0.30 秒，从下一次采样读到末次。首尾倍率为两帧号之差的绝对值除以 25，再除以实测秒数。拟合倍率为区间内帧号对秒表时间的最小二乘斜率绝对值除以 25。CPU 是对应整段按键期间的整机利用率。图名带 bounds 的按行记录表中起帧与止帧。
+
+按住 L 持续正放，按住 J 持续倒放。松方向字母后第一笔读数与按住期间末笔相差 0 或 1 帧。松 K 后未继续播放。最后分别停在 7542、7542、7541 和 7459、7459、7460。
+
+| 第几次 | 按键 | 起帧 | 止帧 | 经过秒数 | 首尾倍率 | 拟合倍率 | 整机 CPU % |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | K + L | 7500 | 7541 | 9.76511 | 0.1679 | 0.169 | 35.6 |
+| 1 | K + J | 7500 | 7459 | 9.74151 | 0.1684 | 0.1697 | 39.9 |
+| 2 | K + L | 7500 | 7541 | 9.7487 | 0.1682 | 0.1693 | 33.7 |
+| 2 | K + J | 7500 | 7460 | 9.75028 | 0.1641 | 0.1686 | 32.3 |
+| 3 | K + L | 7500 | 7541 | 9.73612 | 0.1684 | 0.1692 | 37.4 |
+| 3 | K + J | 7500 | 7460 | 9.75118 | 0.1641 | 0.1692 | 41.8 |
+
+两个方向三次拟合倍率中位数都是 0.1692。除以空格的 0.6865，均约为正常播放的 0.2465 倍，即接近四分之一。精确标称速度没量准。点按一帧的情况另见 PR-TIMELINE-005。
+
+本机图名为 timeline-clock-1-kl.png、timeline-clock-1-kl-bounds.png、timeline-clock-1-kj.png、timeline-clock-1-kj-bounds.png、timeline-clock-2-kl.png、timeline-clock-2-kl-bounds.png、timeline-clock-2-kj.png、timeline-clock-2-kj-bounds.png、timeline-clock-3-kl.png、timeline-clock-3-kl-bounds.png、timeline-clock-3-kj.png、timeline-clock-3-kj-bounds.png。
