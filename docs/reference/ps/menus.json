@@ -922,6 +922,9 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "artboards-to-files"
       ]
     },
     {
@@ -946,6 +949,9 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "artboards-to-pdf"
       ]
     },
     {
@@ -5749,6 +5755,9 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "trap"
       ]
     },
     {
@@ -6915,6 +6924,9 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "scale-effects"
       ]
     },
     {
@@ -7668,6 +7680,9 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "layer-contents"
       ]
     },
     {

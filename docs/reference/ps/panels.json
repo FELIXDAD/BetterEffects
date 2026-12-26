@@ -690,9 +690,11 @@
       "observations": [
         "properties",
         "properties-adjustments",
+        "properties-artboard",
         "properties-mask",
         "properties-multi",
         "properties-pixel",
+        "properties-shape",
         "properties-smart-object",
         "properties-type",
         "workspace"
