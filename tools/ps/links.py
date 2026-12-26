@@ -22,6 +22,7 @@ UNITS = {
     "iris-blur": ["%", "%", "px", "%", "%", "levels", "levels"],
     "tilt-shift": ["%", "%", "px", "%", "%", "%", "levels", "levels"],
     "gaussian-blur": ["px"],
+    "hdr-toning": ["px", None, None, None, "%", "%", "%", "%", "%"],
     "high-pass": ["px"],
     "lens-flare": ["%"],
     "maximum": ["px"],
