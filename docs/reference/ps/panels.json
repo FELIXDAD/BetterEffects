@@ -693,6 +693,7 @@
         "properties-mask",
         "properties-multi",
         "properties-pixel",
+        "properties-smart-object",
         "properties-type",
         "workspace"
       ]

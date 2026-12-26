@@ -1248,7 +1248,8 @@
         "on"
       ],
       "observations": [
-        "place-linked"
+        "place-linked",
+        "properties-smart-object"
       ]
     },
     {
@@ -8082,6 +8083,9 @@
         "off",
         "on",
         "on"
+      ],
+      "observations": [
+        "properties-smart-object"
       ]
     },
     {
@@ -8250,6 +8254,9 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "relink-to-file"
       ]
     },
     {
@@ -8299,6 +8306,9 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "replace-contents"
       ]
     },
     {
@@ -8323,6 +8333,9 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "export-contents"
       ]
     },
     {
@@ -8395,6 +8408,9 @@
         "on",
         "on",
         "on"
+      ],
+      "observations": [
+        "convert-to-linked"
       ]
     },
     {
