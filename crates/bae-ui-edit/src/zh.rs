@@ -41,10 +41,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "The source and the sequence are marked for different lengths. The Fit Clip window is not made yet: clear one of the four points.",
         "源和序列标出的长度不一样。“适合剪辑”窗口还没做，请先清掉四个点中的一个。",
     ),
+    ("Import...", "导入..."),
+    ("Import", "导入"),
     ("Drag Video Only", "仅拖动视频"),
     ("Drag Audio Only", "仅拖动音频"),
     ("Settings", "设置"),
     ("Button Editor", "按钮编辑器"),
     ("More", "更多"),
-    ("Importing files is not made yet.", "导入文件还没做。"),
 ];
