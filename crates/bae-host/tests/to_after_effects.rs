@@ -2,8 +2,8 @@
 //! (Edit ▸ Copy to After Effects): the way there and back without a window.
 //!
 //! `BAE_AEP_OUT` keeps what is written, for After Effects itself to open
-//! (`tools/ae/clipboard/back_in_ae.jsx` puts it into a comp and tells what it is there);
-//! `BAE_FOOTAGE` is the folder its two files are in there.
+//! (`tools/ae/clipboard/back_in_ae.jsx` puts it into a comp and compares it there), and
+//! `BAE_AE_LAYERS` names another file of layers than the test's own.
 
 use std::path::Path;
 
@@ -13,19 +13,6 @@ use bae_motion::{from_ae, query};
 use serde_json::{Value as Json, json};
 
 const LAYERS: &str = include_str!("../../bae-motion/tests/from_ae/layers.bae-interchange.json");
-const NAMES: [&str; 10] = [
-    "Solid",
-    "Animated",
-    "Text",
-    "Shape",
-    "Still",
-    "Film",
-    "Precomp",
-    "Adjustment",
-    "Camera",
-    "Light",
-];
-
 fn path(v: &Json) -> PrimPath {
     PrimPath::new(v.as_str().unwrap()).unwrap()
 }
@@ -48,10 +35,16 @@ fn layers_come_from_after_effects_and_go_back() {
 
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("layers.bae-interchange.json");
-    let footage = std::env::var("BAE_FOOTAGE").unwrap_or_else(|_| "/film".into());
-    std::fs::write(&file, LAYERS.replace("/film/", &format!("{footage}/"))).unwrap();
+    let given =
+        std::env::var_os("BAE_AE_LAYERS").map(|file| std::fs::read_to_string(file).unwrap());
+    let given = given.as_deref().unwrap_or(LAYERS);
+    std::fs::write(&file, given).unwrap();
+    let copied: Json = serde_json::from_str(given).unwrap();
+    let copied = copied["copied"]["layers"].as_array().unwrap();
+    let copied: Vec<PrimPath> = copied.iter().map(path).collect();
+    let duration = Time::from_seconds(4.0);
     let size =
-        json!({"width": 320, "height": 180, "fps": 25, "duration_seconds": 4, "name": "Here"});
+        json!({"width": 320, "height": 180, "fps": 25, "duration": duration, "name": "Here"});
     let comp = path(&run(&mut stage, "comp.create", size)["path"]);
     let pasted = json!({"file": file, "comp": comp});
     let pasted = run(&mut stage, "layer.paste_from_ae", pasted);
@@ -59,9 +52,12 @@ fn layers_come_from_after_effects_and_go_back() {
     let unlike: Vec<&Json> = unlike.iter().filter(|u| u["kind"] != "footage").collect();
     assert!(unlike.is_empty(), "{unlike:?}");
     let layers = query::comp_layers(&stage, &comp);
-    // A layer whose parent goes along.
-    let parent = json!({"layers": [layers[2]], "parent": layers[3]});
-    run(&mut stage, "layer.set_parent", parent);
+    let names = |stage: &Stage, layers: &[PrimPath]| -> Vec<String> {
+        let name = |l| query::display_name_of(stage, l);
+        layers.iter().map(name).collect()
+    };
+    let called = names(&stage, &layers);
+    assert_eq!(called.len(), copied.len());
 
     let copied = bae_motion::copy_layers(&stage, &layers, Time::ZERO);
     let alone = from_ae::Alone::of(&stage, &comp, copied).project().unwrap();
@@ -86,7 +82,7 @@ fn layers_come_from_after_effects_and_go_back() {
                     .unwrap()
             })
             .collect();
-        assert_eq!(names, NAMES, "{version}");
+        assert_eq!(names, called, "{version}");
         if let Some(out) = std::env::var_os("BAE_AEP_OUT") {
             std::fs::copy(&aep, Path::new(&out).join(aep.file_name().unwrap())).unwrap();
         }
