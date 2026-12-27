@@ -1411,6 +1411,7 @@ name = "bae-ui-draw"
 version = "0.2.5"
 dependencies = [
  "bae-app",
+ "bae-blocks",
  "bae-draw",
  "bae-gpu",
  "bae-interop-ai",

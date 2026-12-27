@@ -170,6 +170,8 @@ impl OpenedDrawing {
             ..Default::default()
         };
         let made = build::drawing(tx, new)?;
+        let of = Value::String(self.fingerprint.clone());
+        bae_model::making::set(tx, &made.path, "ai:of", of)?;
         let mut patterns = Vec::with_capacity(self.patterns.len());
         for i in 0..self.patterns.len() {
             self.settle(pictures, &[], &patterns);

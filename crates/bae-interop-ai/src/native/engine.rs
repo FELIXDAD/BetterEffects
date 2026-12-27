@@ -8,6 +8,8 @@
 
 use std::ops::Range;
 
+use bae_interop_ae::{IllustratorText, illustrator_text_data};
+use bae_model::TextDocument;
 use bae_vector::kurbo::Affine;
 
 use super::look::numbers;
@@ -66,27 +68,7 @@ impl Engine {
 
     /// Where in the data the way of keys and numbers leads.
     fn find(&self, way: &[Step]) -> Option<Range<usize>> {
-        let mut scan = Scan {
-            data: &self.data,
-            at: 0,
-        };
-        let mut whole = true;
-        for step in way {
-            match step {
-                Key(key) => scan.key(*key, whole)?,
-                Item(at) => {
-                    scan.past(b"[")?;
-                    for _ in 0..*at {
-                        scan.value()?;
-                    }
-                    scan.space();
-                }
-            }
-            whole = false;
-        }
-        let from = scan.at;
-        scan.value()?;
-        Some(from..scan.at)
+        find(&self.data, way)
     }
 
     /// Where the frame of a text says how it lies. `None`: the text goes on in another one, or it
@@ -153,6 +135,134 @@ impl Engine {
         Some(())
     }
 
+    /// The text with the number `story` says `now`, where it said `was`. Letters that look as some
+    /// did keep all that is said of those, also what is not read. (How it was laid out goes: that
+    /// is done again.) `None`: it is not known.
+    pub fn say(
+        &mut self,
+        story: usize,
+        was: &TextDocument,
+        now: &IllustratorText,
+        cmyk: bool,
+    ) -> Option<()> {
+        self.frame(story)?;
+        let own = [Key(1), Key(1), Item(story)];
+        let old = self.find(&own)?;
+        let old = Story::of(self.data[old].to_vec())?;
+        let mut new = self.taken_in(now, cmyk)?;
+        // The runs of both, by the letters they are of.
+        let same = |of: usize, ends: &[usize], is: &dyn Fn(usize) -> bool| {
+            let mut from = 0;
+            for (i, end) in ends.iter().enumerate() {
+                // (A run is one style; the last return is nobody's.)
+                if from < of && is(from) {
+                    return Some(i);
+                }
+                from = *end;
+            }
+            None
+        };
+        let letters = [was, &now.document].map(|d| Letters::of(&d.text));
+        for kind in [LETTERS, PARAGRAPHS] {
+            let ends = old.ends(kind);
+            let count = letters[0].len();
+            let mut from = 0;
+            for (i, end) in new.ends(kind).into_iter().enumerate() {
+                let at = letters[1].at(from);
+                from = end;
+                let is = |then: usize| {
+                    let then = letters[0].at(then);
+                    match kind {
+                        LETTERS => was.style_at(then) == now.document.style_at(at),
+                        _ => was.paragraph_at(then) == now.document.paragraph_at(at),
+                    }
+                };
+                if let Some(run) = same(count, &ends, &is) {
+                    new.runs[kind][i].0.clone_from(&old.runs[kind][run].0);
+                }
+            }
+        }
+        // Its frames, and what is said of all of it.
+        new.more.clone_from(&old.more);
+        new.frames.clone_from(&old.frames);
+        let at = self.find(&own)?;
+        self.data.splice(at, new.written());
+        self.changed = true;
+        Some(())
+    }
+
+    /// One more text; its number.
+    pub fn add(&mut self, new: &IllustratorText, cmyk: bool) -> Option<usize> {
+        let count = |list: Range<usize>, data: &[u8]| Some(items(data, list)?.len());
+        let stories = self.find(&[Key(1), Key(1)])?;
+        let story = count(stories, &self.data)?;
+        let mut own = self.taken_in(new, cmyk)?;
+        let frames = [Key(0), Key(8), Key(0)];
+        // (It has none where no text has been in the document.)
+        let frame = count(self.find(&frames)?, &self.data)?;
+        let data = illustrator_text_data(std::slice::from_ref(new)).ok()?;
+        let of_new = find(&data, &[Key(0), Key(8), Key(0), Item(0)])?;
+        let list = self.find(&frames)?;
+        self.put_last(list, &data[of_new]);
+        own.frames = format!("[ << /0 {frame} >> ]").into_bytes();
+        let list = self.find(&[Key(1), Key(1)])?;
+        self.put_last(list, &own.written());
+        self.changed = true;
+        Some(story)
+    }
+
+    /// A new text's story, its letters in fonts of this document.
+    fn taken_in(&mut self, text: &IllustratorText, cmyk: bool) -> Option<Story> {
+        let data = illustrator_text_data(std::slice::from_ref(text)).ok()?;
+        let fonts = [Key(0), Key(1), Key(0)];
+        let new = items(&data, find(&data, &fonts)?)?;
+        let name = [Key(0), Key(0), Key(0)];
+        let mut numbers = Vec::with_capacity(new.len());
+        for font in new {
+            let font = &data[font];
+            let named = |font: &[u8]| Some(letters(&font[find_in(font, &name)?]));
+            let wanted = named(font)?;
+            let there = items(&self.data, self.find(&fonts)?)?;
+            let known = there
+                .iter()
+                .position(|f| named(&self.data[f.clone()]).as_ref() == Some(&wanted));
+            let number = match known {
+                Some(number) => number,
+                None => {
+                    let list = self.find(&fonts)?;
+                    self.put_last(list, font);
+                    self.changed = true;
+                    there.len()
+                }
+            };
+            numbers.push(number);
+        }
+        let story = find(&data, &[Key(1), Key(1), Item(0)])?;
+        let mut story = Story::of(data[story].to_vec())?;
+        for (sheet, _) in &mut story.runs[LETTERS] {
+            let at = find_in(sheet, &[Key(0), Key(6), Key(0)])?;
+            let font: usize = std::str::from_utf8(&sheet[at.clone()])
+                .ok()?
+                .trim()
+                .parse()
+                .ok()?;
+            sheet.splice(at, numbers.get(font)?.to_string().into_bytes());
+            if cmyk {
+                in_inks(sheet);
+            }
+        }
+        Some(story)
+    }
+
+    /// Puts `item` at the end of the list there.
+    fn put_last(&mut self, list: Range<usize>, item: &[u8]) {
+        let end = list.end - 1;
+        let mut new = b" ".to_vec();
+        new.extend_from_slice(item);
+        new.push(b' ');
+        self.data.splice(end..end, new);
+    }
+
     /// `file` with the texts as they are now; it begins as the one they were read from.
     pub fn write(&self, file: &mut Vec<u8>) {
         if !self.changed {
@@ -168,6 +278,190 @@ impl Engine {
             out.extend_from_slice(line);
         }
         file.splice(self.packed.clone(), out);
+    }
+}
+
+/// Where in the data of a document the way of keys and numbers leads.
+fn find(data: &[u8], way: &[Step]) -> Option<Range<usize>> {
+    follow(Scan { data, at: 0 }, way, true)
+}
+
+/// The same from a value on.
+fn find_in(value: &[u8], way: &[Step]) -> Option<Range<usize>> {
+    follow(Scan { data: value, at: 0 }, way, false)
+}
+
+fn follow(mut scan: Scan<'_>, way: &[Step], mut whole: bool) -> Option<Range<usize>> {
+    for step in way {
+        match step {
+            Key(key) => scan.key(*key, whole)?,
+            Item(at) => {
+                scan.past(b"[")?;
+                for _ in 0..*at {
+                    scan.value()?;
+                }
+                scan.space();
+                if scan.is(b"]") {
+                    return None;
+                }
+            }
+        }
+        whole = false;
+    }
+    let from = scan.at;
+    scan.value()?;
+    Some(from..scan.at)
+}
+
+/// Where the values of a list are.
+fn items(data: &[u8], list: Range<usize>) -> Option<Vec<Range<usize>>> {
+    let mut scan = Scan {
+        data: &data[..list.end],
+        at: list.start,
+    };
+    scan.past(b"[")?;
+    let mut out = Vec::new();
+    loop {
+        scan.space();
+        if scan.is(b"]") {
+            return Some(out);
+        }
+        let from = scan.at;
+        scan.value()?;
+        out.push(from..scan.at);
+    }
+}
+
+/// What a `(…)` says.
+fn letters(text: &[u8]) -> String {
+    let inside = text.get(1..text.len().saturating_sub(1));
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut all = inside.unwrap_or_default().iter();
+    while let Some(b) = all.next() {
+        bytes.extend(if *b == b'\\' { all.next() } else { Some(b) });
+    }
+    match bytes.strip_prefix(b"\xfe\xff") {
+        Some(wide) => {
+            let pairs = wide.as_chunks::<2>().0.iter();
+            let units: Vec<u16> = pairs.map(|p| u16::from_be_bytes(*p)).collect();
+            String::from_utf16_lossy(&units)
+        }
+        None => bytes.iter().map(|b| char::from(*b)).collect(),
+    }
+}
+
+/// The colors of a letter as inks: in a CMYK document they are such.
+fn in_inks(sheet: &mut Vec<u8>) {
+    for paint in [53, 54] {
+        let way = [Key(0), Key(6), Key(paint), Key(0)];
+        let Some(at) = find_in(sheet, &way) else {
+            continue;
+        };
+        let said = String::from_utf8_lossy(&sheet[at.clone()]).into_owned();
+        let list = said.split_once('[').and_then(|(_, l)| l.split_once(']'));
+        let numbers: Vec<f64> = list.map_or(Vec::new(), |(l, _)| numbers(l).collect());
+        if let [a, r, g, b] = numbers[..] {
+            let [c, m, y, k] = super::save::plain_inks([r, g, b]);
+            let all = [a, c, m, y, k].map(|v| format!("{v:.6}")).join(" ");
+            sheet.splice(at, format!("<< /0 2 /1 [ {all} ] >>").into_bytes());
+        }
+    }
+}
+
+/// Where the letters of a text are, counted as the engine does: in halves of the large ones.
+struct Letters(Vec<usize>);
+
+impl Letters {
+    fn of(text: &str) -> Self {
+        let all = text.chars().enumerate();
+        let units = all.flat_map(|(i, c)| std::iter::repeat_n(i, c.len_utf16()));
+        Letters(units.collect())
+    }
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// The letter at a place of the engine's; after the last one the one after it.
+    fn at(&self, unit: usize) -> usize {
+        let after = self.0.last().map_or(0, |last| last + 1);
+        self.0.get(unit).copied().unwrap_or(after)
+    }
+}
+
+/// The two kinds of runs a story has.
+const LETTERS: usize = 0;
+const PARAGRAPHS: usize = 1;
+
+/// A text's part of the data, taken apart.
+struct Story {
+    /// The `(…)`.
+    text: Vec<u8>,
+    /// How letters and paragraphs look, and of how many each is.
+    runs: [Vec<(Vec<u8>, usize)>; 2],
+    /// Kerning by hand.
+    kerning: Option<Vec<u8>>,
+    /// Options of all of it.
+    more: Option<Vec<u8>>,
+    /// The list of the frames it is in.
+    frames: Vec<u8>,
+}
+
+impl Story {
+    fn of(data: Vec<u8>) -> Option<Self> {
+        let get = |way: &[Step]| find_in(&data, way).map(|at| data[at].to_vec());
+        let runs = |key: u32| {
+            let list = find_in(&data, &[Key(0), Key(key), Key(0)]);
+            let all = list.and_then(|list| items(&data, list)).unwrap_or_default();
+            let one = |at: Range<usize>| {
+                let run = &data[at];
+                let count = std::str::from_utf8(&run[find_in(run, &[Key(1)])?]).ok()?;
+                let sheet = run[find_in(run, &[Key(0)])?].to_vec();
+                Some((sheet, count.trim().parse().ok()?))
+            };
+            all.into_iter().map(one).collect::<Option<Vec<_>>>()
+        };
+        Some(Story {
+            text: get(&[Key(0), Key(0)])?,
+            runs: [runs(6)?, runs(5)?],
+            kerning: get(&[Key(0), Key(8)]),
+            more: get(&[Key(0), Key(10)]),
+            frames: get(&[Key(1), Key(0)])?,
+        })
+    }
+
+    /// Where the runs end.
+    fn ends(&self, kind: usize) -> Vec<usize> {
+        let mut at = 0;
+        let ends = self.runs[kind].iter().map(|(_, count)| {
+            at += count;
+            at
+        });
+        ends.collect()
+    }
+
+    fn written(&self) -> Vec<u8> {
+        let mut out = b"<< /0 << /0 ".to_vec();
+        out.extend_from_slice(&self.text);
+        for (key, kind) in [(5, PARAGRAPHS), (6, LETTERS)] {
+            out.extend_from_slice(format!(" /{key} << /0 [ ").as_bytes());
+            for (sheet, count) in &self.runs[kind] {
+                out.extend_from_slice(b"<< /0 ");
+                out.extend_from_slice(sheet);
+                out.extend_from_slice(format!(" /1 {count} >> ").as_bytes());
+            }
+            out.extend_from_slice(b"] >>");
+        }
+        for (key, more) in [(8, &self.kerning), (10, &self.more)] {
+            if let Some(more) = more {
+                out.extend_from_slice(format!(" /{key} ").as_bytes());
+                out.extend_from_slice(more);
+            }
+        }
+        out.extend_from_slice(b" >> /1 << /5 0 /0 ");
+        out.extend_from_slice(&self.frames);
+        out.extend_from_slice(b" >> >>");
+        out
     }
 }
 
