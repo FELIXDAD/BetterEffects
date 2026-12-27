@@ -18,18 +18,23 @@ pub(crate) mod renumber;
 pub(crate) use bae_ui_panels::effect_controls::plugin_ui;
 pub use bae_ui_panels::effects::{AeEffect, EffectRegistries, param_label_of, same_in_chinese};
 pub(crate) use bae_ui_panels::effects::{
-    EffectDrag, ae_params, below_project_depth, chinese, definition, effect_name, global,
-    gpu_accelerated, instance_controls, instance_name, is_missing, layer_masks, layer_of,
-    option_labels, param_label, param_of, param_position, popup_items, popup_of, registries,
-    reorder_index, shown_name, slider_range,
+    EffectDrag, ae_params, chinese, definition, instance_controls, instance_name, is_missing,
+    layer_of, param_label, param_of, param_position, popup_of, registries, reorder_index,
+    shown_name, slider_range,
+};
+#[cfg(test)]
+pub(crate) use bae_ui_panels::effects::{
+    below_project_depth, effect_name, global, gpu_accelerated, layer_masks, option_labels,
 };
 pub(crate) use plugin_ui::color_picker as plugin_color_picker;
 
 use std::sync::Arc;
 
-use bae_model::{EffectDef, EffectParamDef, ParamKind, PrimPath, PrimType, Stage};
+#[cfg(test)]
+use bae_model::EffectDef;
+use bae_model::{EffectParamDef, ParamKind, PrimPath, Stage};
 use bae_render::effect::registry_id;
-use bae_ui::i18n::{self, Lang};
+use bae_ui::i18n;
 use bae_ui::menu::{MenuItemSpec, MenuPos};
 use bae_ui::{ActionHandler, Invocation, PanelContext};
 use serde_json::json;

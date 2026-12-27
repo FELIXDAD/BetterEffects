@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 mod sound;
 use sound::Sound;
 
-use bae_model::{FrameRate, PrimPath, Stage, Time, TimeRange, Value};
+use bae_model::{FrameRate, PrimPath, Stage, Time, TimeRange};
 use bae_motion::KeyRef;
 use bae_motion::query::{self, CompInfo};
 pub use bae_ui_panels::values::Scrub;

@@ -42,8 +42,8 @@ mod warp_grid;
 
 pub use header::show;
 pub use rows::{
-    GUTTER, GroupEdit, ROW_H, STEP, Stored, ae_row, group_edit, row_param, short_of_memory,
-    stored_edit, stored_shown, value_x,
+    GREYED_TEXT, GUTTER, GroupEdit, ROW_H, STEP, Stored, ae_row, group_edit, row_param,
+    short_of_memory, stored_edit, stored_shown, value_x,
 };
 
 /// The category of a definition that describes what is fixed on a clip. Each parameter's
