@@ -299,7 +299,7 @@ fn is_sound(trak: &[u8]) -> bool {
 
 /// Presentation start and duration of the first video track, in MF's 100 ns units. The
 /// presentation descriptor describes the whole movie, including longer audio.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn video_range(moov: &[u8]) -> Option<(i64, i64)> {
     let scale = mvhd_timescale(find(moov, b"mvhd")?)?;
     let track = video_track(moov)?;
