@@ -22,6 +22,7 @@ TESTS = [
     ("change_scale", "eyes", 5, []),
     ("fetch_ahead", "eyes", 5, []),
     ("quiet_scripts", "eyes", 10, []),
+    ("own_folders", "eyes", 15, []),
 ]
 
 
