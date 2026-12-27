@@ -14,7 +14,7 @@ use bae_gpu::GpuContext;
 use bae_gpu::viewport::ViewportTextureRegistry;
 use bae_ui::drag::{self, ItemDrag};
 use bae_ui::theme::color as colors;
-use bae_ui::{Invocation, Panel, PanelContext, tr};
+use bae_ui::{Invocation, Panel, PanelContext, TabInfo, tr};
 use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
 use serde_json::Value;
 
@@ -57,6 +57,16 @@ impl MonitorPanel {
 }
 
 impl Panel for MonitorPanel {
+    fn tab(&self, cx: &PanelContext<'_>) -> TabInfo {
+        let session = self.session.lock();
+        let shown = session.active.as_ref().filter(|p| cx.stage.has_prim(p));
+        TabInfo::new(match (shown, session.deck) {
+            (Some(p), _) => format!("{}: {}", tr(cx.kind_title), crate::name_of(cx.stage, p)),
+            (None, Deck::Program) => tr("Program: (no sequences)").to_owned(),
+            (None, Deck::Source) => tr("Source: (no clips)").to_owned(),
+        })
+    }
+
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let shared = self.session.clone();
         let mut session = shared.lock();

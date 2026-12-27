@@ -27,7 +27,7 @@ pub static PREMIERE: Habits = Habits {
     ],
     layout: Layout::Column(&[
         (
-            500.0,
+            668.0,
             Layout::Row(&[
                 (
                     861.0,
@@ -37,12 +37,12 @@ pub static PREMIERE: Habits = Habits {
             ]),
         ),
         (
-            435.0,
+            625.0,
             Layout::Row(&[
                 (460.0, Layout::Tabs(&["edit_project", "edit_effects"])),
-                (40.0, Layout::Tabs(&["edit_tools"])),
-                (1162.0, Layout::Tabs(&["edit_timeline"])),
-                (60.0, Layout::Tabs(&["edit_meters"])),
+                (54.0, Layout::Tabs(&["edit_tools"])),
+                (1077.0, Layout::Tabs(&["edit_timeline"])),
+                (131.0, Layout::Tabs(&["edit_meters"])),
             ]),
         ),
     ]),
