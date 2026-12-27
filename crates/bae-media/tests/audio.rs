@@ -559,16 +559,20 @@ fn tone_begins(file: &str, tone: f64, length: f64) {
 
 /// The tone in `source` begins at `tone`, give or take `near`, wherever it is read from.
 fn heard_at(file: &str, source: &mut FileAudio, tone: f64, near: f64) {
+    assert_eq!(source.info().sample_rate, RATE, "{file}");
+    // (Media Foundation has two channels of HE-AAC in one.)
+    let channels = usize::from(source.info().channels);
     let whole = source.read(0, u64::from(RATE) * 3).unwrap().samples;
     let heard = whole.iter().position(|v| v.abs() > 0.1);
-    let heard = heard.unwrap_or_else(|| panic!("{file} is silent")) as f64 / f64::from(RATE);
+    let heard = heard.unwrap_or_else(|| panic!("{file} is silent")) / channels;
+    let heard = heard as f64 / f64::from(RATE);
     assert!((heard - tone).abs() < near, "{file}: heard at {heard} s");
     // In the silence, across the beginning, after a jump back.
     for start in [60_000, 100, 22_000, 47_000, 0, 30_000] {
         let part = source.read(start, 4000).unwrap().samples;
-        let same = &whole[start as usize..start as usize + 4000];
+        let same = &whole[start as usize * channels..(start as usize + 4000) * channels];
         let apart = |(a, b): (&f32, &f32)| (a - b).abs() > 2e-3;
-        assert_eq!(part.len(), 4000, "{file} at {start}");
+        assert_eq!(part.len(), 4000 * channels, "{file} at {start}");
         assert!(!part.iter().zip(same).any(apart), "{file} at {start}");
     }
 }
