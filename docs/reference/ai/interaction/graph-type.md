@@ -2,7 +2,7 @@
 
 Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中文 · 3840 × 2160，150% · 2026-12-27
 
-本表 9 条，实测 9 条。已测九个入口及其首屏。已单测柱形图两项数值边界。其他八种的输入边界、二级下拉和数据表未测。
+原表 9 条双击入口。新增 18 条输入记录和 3 次启用线宽。九个首屏及可编辑的首屏数值框已测。数值轴、类别轴的下拉和保存行为未测。数据表另见图表数据。
 
 - 实机在单画板 RGB 文档中双击。高级工具栏双列停靠在左边。先切到目标工具，确认高亮，再在同一按钮连续单击两次，间隔约 70 ms。模态选项用 Esc 退出。
 - 以下位置和大小都是系统显示缩放 100% 的 px，用 150% 实测值除以 1.5。双击点相对应用窗口左上角。对话框内部坐标相对系统窗口外接框，含透明边缘。画布显示 47.06%，只影响画布。
@@ -77,3 +77,65 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | 散点图 | tool-scatter-graph.png | 528.67 × 501.33 | 13.33 | (266.67, 367.33, 58.67, 15.33) |
 | 饼图 | tool-pie-graph.png | 528.67 × 501.33 | — | — |
 | 雷达图 | tool-radar-graph.png | 528.67 × 501.33 | 13.33 | (266.67, 367.33, 58.67, 15.33) |
+
+## 键入越界值后按 Tab
+
+堆积柱形、条形和堆积条形的输入前图沿用首轮完整截图。首次准备测折线图时，窗口仍高亮第 4 格堆积条形图，原因没看清。按实际高亮按钮进入第 5 格才读到线宽 3 pt。三张线宽截图取自类型核对后，双击点只用于打开图表窗口。
+
+本组另用单列高级工具栏。画布 47.06%，未选图稿。切到目标工具后双击同一按钮。下表双击点相对主窗，字段点击点相对选项窗左上角。两者均为系统 100% 的 px，由 150% 实测值除以 1.5。英文为对照译名。
+
+依次点入各框，核对文本框焦点，按 Ctrl+A 后输入，不带单位。失焦前读回键入的全部字符，再按 Tab 读回显示值。各框先试正数，再试负数。未弹出提示。最后按 Esc 取消整个窗口。结果适用于本次失焦，不推断提交后精度。
+
+堆积柱形、条形、堆积条形的两框都在 1% 至 1000% 之间，与柱形一致。折线、散点和雷达的线宽原为 3 pt，勾选绘制填充线后可编辑，输入越界回到 0 或 100 pt。面积和饼图的图表选项页未见数值输入框。
+
+| 工具 | 双击点 | 输入前截图 | 最后一次 Tab 后截图 |
+|---|---|---|---|
+| 堆积柱形图 | 24, 688 | tool-stacked-column-graph.png | tool-stacked-column-graph-input-after.png |
+| 条形图 | 24, 688 | tool-bar-graph.png | tool-bar-graph-input-after.png |
+| 堆积条形图 | 24, 688 | tool-stacked-bar-graph.png | tool-stacked-bar-graph-input-after.png |
+| 折线图 | 24, 688 | tool-line-graph-input-confirmed.png | tool-line-graph-input-after.png |
+| 散点图 | 24, 688 | tool-scatter-graph-input-confirmed.png | tool-scatter-graph-input-after.png |
+| 雷达图 | 24, 688 | tool-radar-graph-input-confirmed.png | tool-radar-graph-input-after.png |
+
+| 工具 | 字段 | 点击点 | 打开时 | 输入 99999 后 | 输入 −99999 后 |
+|---|---|---|---|---|---|
+| 堆积柱形图 | 列宽 / Column Width | 160, 334 | 90% | 1000% | 1% |
+| 堆积柱形图 | 簇宽度 / Cluster Width | 160, 364.67 | 80% | 1000% | 1% |
+| 条形图 | 条形宽度 / Bar Width | 160, 334 | 90% | 1000% | 1% |
+| 条形图 | 簇宽度 / Cluster Width | 160, 364.67 | 80% | 1000% | 1% |
+| 堆积条形图 | 条形宽度 / Bar Width | 160, 334 | 90% | 1000% | 1% |
+| 堆积条形图 | 簇宽度 / Cluster Width | 160, 364.67 | 80% | 1000% | 1% |
+| 折线图 | 线宽 / Line Weight | 296, 374.67 | 3 pt | 100 pt | 0 pt |
+| 散点图 | 线宽 / Line Weight | 296, 374.67 | 3 pt | 100 pt | 0 pt |
+| 雷达图 | 线宽 / Line Weight | 296, 374.67 | 3 pt | 100 pt | 0 pt |
+
+| 编号 | 工具 | 按键前 | 操作 | 结果 | 清单 ID |
+|---|---|---|---|---|---|
+| AI-GRAPHINPUT-001 | 堆积柱形图 | 列宽 90% | 全选，输入 99999，按 Tab | 1000% | `ai:tool/Adobe Stacked Column Graph Tool` |
+| AI-GRAPHINPUT-002 | 堆积柱形图 | 列宽 1000% | 全选，输入 -99999，按 Tab | 1% | `ai:tool/Adobe Stacked Column Graph Tool` |
+| AI-GRAPHINPUT-003 | 堆积柱形图 | 簇宽度 80% | 全选，输入 99999，按 Tab | 1000% | `ai:tool/Adobe Stacked Column Graph Tool` |
+| AI-GRAPHINPUT-004 | 堆积柱形图 | 簇宽度 1000% | 全选，输入 -99999，按 Tab | 1% | `ai:tool/Adobe Stacked Column Graph Tool` |
+| AI-GRAPHINPUT-005 | 条形图 | 条形宽度 90% | 全选，输入 99999，按 Tab | 1000% | `ai:tool/Adobe Bar Graph Tool` |
+| AI-GRAPHINPUT-006 | 条形图 | 条形宽度 1000% | 全选，输入 -99999，按 Tab | 1% | `ai:tool/Adobe Bar Graph Tool` |
+| AI-GRAPHINPUT-007 | 条形图 | 簇宽度 80% | 全选，输入 99999，按 Tab | 1000% | `ai:tool/Adobe Bar Graph Tool` |
+| AI-GRAPHINPUT-008 | 条形图 | 簇宽度 1000% | 全选，输入 -99999，按 Tab | 1% | `ai:tool/Adobe Bar Graph Tool` |
+| AI-GRAPHINPUT-009 | 堆积条形图 | 条形宽度 90% | 全选，输入 99999，按 Tab | 1000% | `ai:tool/Adobe Stacked Bar Graph Tool` |
+| AI-GRAPHINPUT-010 | 堆积条形图 | 条形宽度 1000% | 全选，输入 -99999，按 Tab | 1% | `ai:tool/Adobe Stacked Bar Graph Tool` |
+| AI-GRAPHINPUT-011 | 堆积条形图 | 簇宽度 80% | 全选，输入 99999，按 Tab | 1000% | `ai:tool/Adobe Stacked Bar Graph Tool` |
+| AI-GRAPHINPUT-012 | 堆积条形图 | 簇宽度 1000% | 全选，输入 -99999，按 Tab | 1% | `ai:tool/Adobe Stacked Bar Graph Tool` |
+| AI-GRAPHINPUT-013 | 折线图 | 线宽 3 pt | 全选，输入 99999，按 Tab | 100 pt | `ai:tool/Adobe Line Graph Tool` |
+| AI-GRAPHINPUT-014 | 折线图 | 线宽 100 pt | 全选，输入 -99999，按 Tab | 0 pt | `ai:tool/Adobe Line Graph Tool` |
+| AI-GRAPHINPUT-015 | 散点图 | 线宽 3 pt | 全选，输入 99999，按 Tab | 100 pt | `ai:tool/Adobe Scatter Graph Tool` |
+| AI-GRAPHINPUT-016 | 散点图 | 线宽 100 pt | 全选，输入 -99999，按 Tab | 0 pt | `ai:tool/Adobe Scatter Graph Tool` |
+| AI-GRAPHINPUT-017 | 雷达图 | 线宽 3 pt | 全选，输入 99999，按 Tab | 100 pt | `ai:tool/Adobe Radar Graph Tool` |
+| AI-GRAPHINPUT-018 | 雷达图 | 线宽 100 pt | 全选，输入 -99999，按 Tab | 0 pt | `ai:tool/Adobe Radar Graph Tool` |
+
+### 启用线宽
+
+先勾选绘制填充线，再试线宽的正负极值。点击点相对对话框外框。
+
+| 编号 | 工具 | 起始状态 | 操作 | 结果 | 本机截图 | 清单 ID |
+|---|---|---|---|---|---|---|
+| AI-GRAPHENABLE-001 | 折线图 | 第 4 格高亮，点类型栏 (264, 120.67) 切到第 5 格。未选绘制填充线，线宽框灰显 | 点绘制填充线 / Draw Filled Lines (270, 346.67) | 线宽框可编辑，仍显示 3 pt。 | tool-line-graph-input-line-active.png | `ai:tool/Adobe Line Graph Tool` |
+| AI-GRAPHENABLE-002 | 散点图 | 打开后已高亮第 7 格。未选绘制填充线，线宽框灰显 | 点绘制填充线 / Draw Filled Lines (270, 346.67) | 线宽框可编辑，仍显示 3 pt。 | tool-scatter-graph-input-line-active.png | `ai:tool/Adobe Scatter Graph Tool` |
+| AI-GRAPHENABLE-003 | 雷达图 | 打开后已高亮第 9 格。未选绘制填充线，线宽框灰显 | 点绘制填充线 / Draw Filled Lines (270, 346.67) | 线宽框可编辑，仍显示 3 pt。 | tool-radar-graph-input-line-active.png | `ai:tool/Adobe Radar Graph Tool` |
