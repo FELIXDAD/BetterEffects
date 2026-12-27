@@ -1,3 +1,3 @@
 # <mac or windows> <options of build.sh, comma separated>: built on GitHub when this file changes.
-# One Mac at a time, and none while a release waits for one. (The list with the small functions too.)
+# One Mac at a time, and none while a release waits for one. (The list with what runs once in a start, too.)
 mac std,hot,before,anyway

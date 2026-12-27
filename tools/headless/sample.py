@@ -137,6 +137,10 @@ def main():
             "save .aep": (mcp, speed.requests(*(call(i, save % (f, root / f"saved{i}.aep")) for i, f in enumerate(fixtures * 6, 1))), 3),
             "import models and layered files": (mcp, speed.requests(call(1, bring)), 4),
             "start": (["mcp"], speed.requests(), 72),
+            # (What runs once in a start, and is spread over hundreds of functions.)
+            "start and list the tools": (["mcp"], speed.requests({"id": 5, "method": "tools/list"}), 72),
+            "start and draw": (["render", scene, "-c", "Main", "--frame", "30", *small, "-o", root / "d.png"], b"", 36),
+            "start and read": (["export-json", scene, "--compact", "-o", root / "s.json"], b"", 72),
             "list the tools": (["mcp"], speed.requests(*({"id": i, "method": "tools/list"} for i in range(5, 45))), 3),
             "effects": (["render", effects, "-c", "Effects", "--frames", "0-49", *small, "-o", root / "w_####.png"], b"", 6),
             "expressions": (["render", expressions, "-c", "Expressions", "--frames", "0-249", *small, "-o", root / "w_####.png"], b"", 3),

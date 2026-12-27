@@ -1,6 +1,6 @@
 # Made by tools/headless/sample.py: the job a function matters most in, percent of its time there, name.
 open a large project	0.17	<&[u8] as bytes::buf::buf_impl::Buf>::get_u16_le
-effects	0.02	<&alloc::string::String as core::fmt::Display>::fmt
+start and draw	0.06	<&alloc::string::String as core::fmt::Display>::fmt
 save .aep	0.07	<&bae_model::ids::SublayerId as core::fmt::Display>::fmt
 scene blur-shadow-4k	0.28	<&mut alloc::string::String as core::fmt::Write::write_fmt::SpecWriteFmt>::spec_write_fmt
 scene scene-3d	0.30	<&mut bae_effects::choices_zh::{closure#1}::{closure#0} as core::ops::function::FnMut<((&alloc::string::String, &toml::value::Value),)>>::call_mut
@@ -13,6 +13,7 @@ open a large project	0.10	<&mut serde_json::de::Deserializer<serde_json::read::S
 open a large project	1.35	<&mut serde_json::de::Deserializer<serde_json::read::StrRead> as serde_core::de::Deserializer>::deserialize_tuple::<serde_core::de::impls::ArrayVisitor<[f64; 3]>>
 print a large project	7.74	<&mut serde_json::ser::Serializer<&mut alloc::vec::Vec<u8>> as serde_core::ser::Serializer>::serialize_str
 start	0.33	<&mut toml::value::MapDeserializer as serde_core::de::MapAccess>::next_value::<alloc::vec::Vec<alloc::string::String>>
+start and draw	0.06	<&read_fonts::model::font::tables::Tables as read_fonts::table_provider::TableProvider>::maxp_extended
 start	0.30	<&str as core::fmt::Display>::fmt
 read .aep	0.83	<&str as core::slice::cmp::SliceContains>::slice_contains
 effects	0.02	<&str as core::str::pattern::Pattern>::is_contained_in
@@ -33,6 +34,7 @@ print a large project	0.06	<<bae_model::text::TextStyle as serde_core::ser::Seri
 open a large project	0.42	<<bae_model::value::Value as serde_core::de::Deserialize>::deserialize::__FieldVisitor as serde_core::de::Visitor>::visit_str::<serde_json::error::Error>
 open a large project	0.83	<<bae_model::value::Value as serde_core::de::Deserialize>::deserialize::__Seed as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::StrRead>>
 scene shapes-text	0.20	<<naga::front::wgsl::parse::Parser>::equality_expression::{closure#1}::{closure#1} as core::ops::function::FnOnce<(naga::front::wgsl::parse::lexer::Token,)>>::call_once
+start and draw	0.13	<<naga::front::wgsl::parse::Parser>::equality_expression::{closure#1}::{closure#2}::{closure#1} as core::ops::function::FnOnce<(naga::front::wgsl::parse::lexer::Token,)>>::call_once
 scene nested	0.14	<<serde_columnar::column::delta_rle::DeltaRleColumn<_> as serde_core::de::Deserialize>::deserialize::ColumnVisitor<usize> as serde_core::de::Visitor>::visit_borrowed_bytes::<postcard::error::Error>
 list the tools	7.82	<<serde_json::value::Value as core::fmt::Display>::fmt::WriterFormatter as core::io::write::Write>::write_all
 scene shapes-text	0.20	<<wgpu::backend::wgpu_core::CoreBuffer as wgpu::dispatch::BufferInterface>::map_async::{closure#0} as core::ops::function::FnOnce<(core::result::Result<(), wgpu_core::resource::BufferAccessError>,)>>::call_once::{shim:vtable#0}
@@ -54,38 +56,43 @@ scene matte-blur	0.20	<[usize]>::sort_by_key::<(u32, i32, &str, usize), bae_rend
 scene blend-100	0.19	<[wgpu_hal::BindGroupEntry]>::sort_by_key::<u32, <wgpu_core::device::resource::Device>::create_bind_group::{closure#0}>
 scene shapes-text	0.22	<_ as block2::traits::IntoBlock<(_,), _>>::__get_invoke_stack_block::invoke::<core::ptr::non_null::NonNull<objc2::runtime::protocol_object::ProtocolObject<dyn objc2_metal::generated::__MTLCommandBuffer::MTLCommandBuffer>>, (), <wgpu_hal::metal::Queue as wgpu_hal::Queue>::submit::{closure#0}::{closure#1}>
 scene scene-3d	0.30	<ahash::random_state::DefaultRandomSource as ahash::random_state::RandomSource>::gen_hasher_seed
-commands	0.03	<alloc::alloc::Global as core::alloc::Allocator>::allocate
+start and draw	0.06	<alloc::alloc::Global as core::alloc::Allocator>::allocate
 expressions	0.28	<alloc::alloc::Global as core::alloc::Allocator>::deallocate
 print a large project	0.41	<alloc::alloc::Global>::alloc_impl_runtime
 import models and layered files	1.96	<alloc::borrow::Cow<str> as core::clone::Clone>::clone
 commands	0.06	<alloc::borrow::Cow<str> as core::cmp::PartialEq<&str>>::eq
-write h264	0.60	<alloc::borrow::Cow<str> as toml_parser::decoder::StringBuilder>::push_str
+start and read	0.64	<alloc::borrow::Cow<str> as toml_parser::decoder::StringBuilder>::push_str
 read .aep	0.17	<alloc::borrow::Cow<str>>::into_owned
 open a large project	0.08	<alloc::boxed::Box<alloc::collections::btree::node::InternalNode<bae_model::time::Time, bae_model::attr::Keyframe>>>::new_uninit_in
 list the tools	0.31	<alloc::boxed::Box<alloc::collections::btree::node::LeafNode<alloc::string::String, serde_json::value::Value>>>::new_uninit_in
 list the tools	0.36	<alloc::boxed::Box<alloc::collections::btree::node::LeafNode<alloc::string::String, toml::value::Value>>>::new_uninit_in
 write tiff	3.23	<alloc::boxed::Box<bae_model::text::TextDocument> as core::clone::Clone>::clone
 start	0.30	<alloc::collections::btree::map::BTreeMap<&str, alloc::collections::btree::set_val::SetValZST>>::insert
+start and read	0.21	<alloc::collections::btree::map::BTreeMap<&str, serde_json::value::Value>>::get::<str>
 list the tools	5.51	<alloc::collections::btree::map::BTreeMap<_, _, _> as core::clone::Clone>::clone::clone_subtree::<alloc::string::String, serde_json::value::Value, alloc::alloc::Global>
 print a large project	2.95	<alloc::collections::btree::map::BTreeMap<_, _, _> as core::clone::Clone>::clone::clone_subtree::<bae_model::time::Time, bae_model::attr::Keyframe, alloc::alloc::Global>
+start and draw	0.06	<alloc::collections::btree::map::BTreeMap<_, _, _> as core::clone::Clone>::clone::clone_subtree::<naga_types::ResourceBinding, naga::back::msl::BindTarget, alloc::alloc::Global>
 start	0.30	<alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>>::get::<str>
+start and list the tools	0.22	<alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>>::insert
 scene blur-shadow-4k	0.28	<alloc::collections::btree::map::BTreeMap<alloc::string::String, bae_model::value::Value>>::bulk_build_from_sorted_iter::<alloc::vec::Vec<(alloc::string::String, bae_model::value::Value)>>
 list the tools	0.31	<alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value> as core::clone::Clone>::clone
 list the tools	1.23	<alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value> as core::ops::drop::Drop>::drop
 list the tools	4.09	<alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>>::entry
 save .aep	0.15	<alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>>::get::<alloc::string::String>
-commands	0.06	<alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>>::get::<str>
+start and list the tools	0.22	<alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>>::get::<str>
 print a large project	2.32	<alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>>::insert
 start	0.30	<alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>>::remove::<str>
 write tiff	1.61	<alloc::collections::btree::map::BTreeMap<alloc::string::String, toml::value::Value> as core::ops::drop::Drop>::drop
-start	0.33	<alloc::collections::btree::map::BTreeMap<alloc::string::String, toml::value::Value>>::entry
+start and read	0.43	<alloc::collections::btree::map::BTreeMap<alloc::string::String, toml::value::Value>>::entry
 import models and layered files	1.67	<alloc::collections::btree::map::BTreeMap<alloc::string::String, toml::value::Value>>::get::<alloc::string::String>
 commands	0.06	<alloc::collections::btree::map::BTreeMap<alloc::string::String, toml::value::Value>>::get::<str>
 read .aep	0.14	<alloc::collections::btree::map::BTreeMap<bae_model::time::Time, bae_model::attr::Keyframe> as core::clone::Clone>::clone
 save .aep	0.09	<alloc::collections::btree::map::BTreeMap<bae_model::time::Time, bae_model::attr::Keyframe> as core::fmt::Debug>::fmt
 read .aep	0.14	<alloc::collections::btree::map::BTreeMap<bae_model::time::Time, bae_model::attr::Keyframe> as core::ops::drop::Drop>::drop
 read .aep	0.14	<alloc::collections::btree::map::BTreeMap<bae_model::time::Time, bae_model::attr::Keyframe>>::insert
+start and read	0.21	<alloc::collections::btree::map::BTreeMap<bytes::bytes::Bytes, bytes::bytes::Bytes>>::get::<[u8]>
 read .aep	0.33	<alloc::collections::btree::map::BTreeMap<loro_common::internal_string::InternalString, loro_internal::delta::map_delta::MapValue>>::insert
+start and list the tools	0.22	<alloc::collections::btree::map::BTreeMap<schemars::generate::SchemaUid, alloc::collections::btree::set_val::SetValZST>>::remove::<schemars::generate::SchemaUid>
 pack	2.38	<alloc::collections::btree::map::BTreeMap<serde_spanned::spanned::Spanned<alloc::borrow::Cow<str>>, serde_spanned::spanned::Spanned<toml::de::parser::devalue::DeValue>>>::entry
 scene matte-blur	0.40	<alloc::collections::btree::map::BTreeMap<u32, alloc::collections::btree::set_val::SetValZST>>::insert
 read movies	0.39	<alloc::collections::btree::map::BTreeMap<u64, bae_media::cache::FrameKey>>::insert
@@ -94,7 +101,7 @@ read stills	0.02	<alloc::collections::btree::map::BTreeMap<usize, alloc::collect
 start	0.59	<alloc::collections::btree::map::IntoIter<alloc::string::String, loro_internal::version::VersionVector>>::dying_next
 list the tools	1.85	<alloc::collections::btree::map::IntoIter<alloc::string::String, serde_json::value::Value> as core::ops::drop::Drop>::drop
 list the tools	9.95	<alloc::collections::btree::map::IntoIter<alloc::string::String, serde_json::value::Value>>::dying_next
-start	1.00	<alloc::collections::btree::map::IntoIter<alloc::string::String, toml::value::Value>>::dying_next
+start and list the tools	1.10	<alloc::collections::btree::map::IntoIter<alloc::string::String, toml::value::Value>>::dying_next
 read movies	0.10	<alloc::collections::btree::map::IntoIter<alloc::vec::Vec<u8>, alloc::collections::btree::set_val::SetValZST>>::dying_next
 read .aep	0.83	<alloc::collections::btree::map::IntoIter<bae_model::time::Time, bae_model::attr::Keyframe>>::dying_next
 expressions	0.29	<alloc::collections::btree::map::IntoIter<bytes::bytes::Bytes, alloc::collections::btree::set_val::SetValZST>>::dying_next
@@ -121,17 +128,22 @@ commands	0.03	<alloc::collections::btree::node::Handle<alloc::collections::btree
 list the tools	0.15	<alloc::collections::btree::node::Handle<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Mut, alloc::string::String, serde_json::value::Value, alloc::collections::btree::node::marker::Leaf>, alloc::collections::btree::node::marker::KV>>::remove_leaf_kv::<<alloc::collections::btree::map::entry::OccupiedEntry<alloc::string::String, serde_json::value::Value>>::remove_kv::{closure#0}, alloc::alloc::Global>
 list the tools	0.46	<alloc::collections::btree::node::Handle<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Mut, alloc::string::String, serde_json::value::Value, alloc::collections::btree::node::marker::LeafOrInternal>, alloc::collections::btree::node::marker::KV>>::next_leaf_edge
 list the tools	0.62	<alloc::collections::btree::node::Handle<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Mut, alloc::string::String, toml::value::Value, alloc::collections::btree::node::marker::Leaf>, alloc::collections::btree::node::marker::Edge>>::insert_fit
+start and list the tools	0.22	<alloc::collections::btree::node::Handle<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Mut, loro_internal::history_cache::MovableListInnerDeltaEntry, alloc::collections::btree::set_val::SetValZST, alloc::collections::btree::node::marker::Leaf>, alloc::collections::btree::node::marker::Edge>>::insert_fit
 start	0.33	<alloc::collections::btree::node::Handle<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Mut, serde_spanned::spanned::Spanned<alloc::borrow::Cow<str>>, serde_spanned::spanned::Spanned<toml::de::parser::devalue::DeValue>, alloc::collections::btree::node::marker::Leaf>, alloc::collections::btree::node::marker::Edge>>::insert_fit
 read movies	0.09	<alloc::collections::btree::node::Handle<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Mut, usize, std::sys::pal::unix::stack_overflow::thread_info::ThreadInfo, alloc::collections::btree::node::marker::Leaf>, alloc::collections::btree::node::marker::KV>>::remove_leaf_kv::<<alloc::collections::btree::map::entry::OccupiedEntry<usize, std::sys::pal::unix::stack_overflow::thread_info::ThreadInfo>>::remove_kv::{closure#0}, alloc::alloc::Global>
 commands	0.16	<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Immut, (i64, (i32, u64), bae_model::path::PrimPath), alloc::collections::btree::set_val::SetValZST, alloc::collections::btree::node::marker::LeafOrInternal>>::find_lower_bound_index::<(i64, (i32, u64), bae_model::path::PrimPath)>
+start and draw	0.06	<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Mut, alloc::string::String, alloc::collections::btree::map::BTreeMap<alloc::string::String, i32>, alloc::collections::btree::node::marker::LeafOrInternal>>::last_leaf_edge
 commands	0.06	<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Mut, alloc::string::String, serde_json::value::Value, alloc::collections::btree::node::marker::Internal>>::push
 list the tools	6.57	<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Mut, alloc::string::String, serde_json::value::Value, alloc::collections::btree::node::marker::LeafOrInternal>>::find_key_index::<alloc::string::String>
 list the tools	0.15	<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Mut, alloc::string::String, serde_json::value::Value, alloc::collections::btree::node::marker::LeafOrInternal>>::search_tree::<str>
+start and list the tools	0.22	<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Mut, schemars::generate::SchemaUid, alloc::collections::btree::set_val::SetValZST, alloc::collections::btree::node::marker::LeafOrInternal>>::search_tree::<schemars::generate::SchemaUid>
 start	1.00	<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Mut, serde_spanned::spanned::Spanned<alloc::borrow::Cow<str>>, serde_spanned::spanned::Spanned<toml::de::parser::devalue::DeValue>, alloc::collections::btree::node::marker::LeafOrInternal>>::find_key_index::<serde_spanned::spanned::Spanned<alloc::borrow::Cow<str>>>
 read .aep	0.14	<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Owned, serde_spanned::spanned::Spanned<alloc::borrow::Cow<str>>, serde_spanned::spanned::Spanned<toml::de::parser::devalue::DeValue>, alloc::collections::btree::node::marker::Internal>>::from_new_internal::<alloc::alloc::Global>
+start and list the tools	0.22	<alloc::collections::btree::set::BTreeSet<schemars::generate::SchemaUid>>::remove::<schemars::generate::SchemaUid>
 read movies	0.10	<alloc::collections::vec_deque::VecDeque<alloc::vec::Vec<bae_media::library::Soon>>>::slice_ranges::<core::ops::range::RangeFull>
 scene matte-blur	0.20	<alloc::ffi::c_str::CString>::_from_vec_unchecked
 scene blend-100	0.18	<alloc::io::buffered::bufwriter::BufWriter<std::io::stdio::StdoutRaw>>::flush_buf
+start and draw	0.06	<alloc::raw_vec::RawVec<&bae_model::path::PrimPath>>::grow_one
 save .aep	0.09	<alloc::raw_vec::RawVec<&str>>::grow_one
 scene blend-100	0.18	<alloc::raw_vec::RawVec<(&str, u32)>>::grow_one
 open a large project	0.08	<alloc::raw_vec::RawVec<(alloc::string::String, f64)>>::grow_one
@@ -143,6 +155,7 @@ script	0.08	<alloc::raw_vec::RawVec<alloc::sync::Arc<str>>>::grow_one
 read movies	0.09	<alloc::raw_vec::RawVec<alloc::sync::Arc<wgpu_core::binding_model::BindGroup>>>::grow_one
 scene video-4k	0.25	<alloc::raw_vec::RawVec<alloc::sync::Arc<wgpu_core::pipeline::RenderPipeline>>>::grow_one
 read movies	0.09	<alloc::raw_vec::RawVec<alloc::vec::Vec<bae_media::library::Soon>>>::grow_one
+start and list the tools	0.22	<alloc::raw_vec::RawVec<bae_agent::audit::AuditEntry>>::grow_one
 start	0.30	<alloc::raw_vec::RawVec<bae_app::registry::Owner>>::grow_one
 scene blend-100	0.19	<alloc::raw_vec::RawVec<bae_extendscript::vm::Frame>>::grow_one
 open a large project	0.10	<alloc::raw_vec::RawVec<bae_model::data::Json>>::grow_one
@@ -161,6 +174,7 @@ scene video-4k	0.25	<alloc::raw_vec::RawVec<indexmap::Bucket<naga::front::wgsl::
 effects	0.01	<alloc::raw_vec::RawVec<naga::front::wgsl::parse::ast::Statement>>::grow_one
 effects	0.15	<alloc::raw_vec::RawVec<naga::ir::Statement>>::grow_one
 scene blur-shadow-4k	0.30	<alloc::raw_vec::RawVec<naga::span::Span>>::grow_one
+start and read	0.21	<alloc::raw_vec::RawVec<serde_spanned::spanned::Spanned<toml::de::parser::devalue::DeValue>>>::grow_one
 effects	0.01	<alloc::raw_vec::RawVec<symphonia_core::common::FourCc> as core::ops::drop::Drop>::drop
 list the tools	3.91	<alloc::raw_vec::RawVec<u8> as core::ops::drop::Drop>::drop
 save .aep	0.09	<alloc::raw_vec::RawVec<u8>>::grow_one
@@ -173,16 +187,18 @@ write tiff	1.61	<alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle
 script	2.35	<alloc::raw_vec::RawVecInner>::deallocate
 read .aep	2.65	<alloc::raw_vec::RawVecInner>::finish_grow
 import models and layered files	1.67	<alloc::raw_vec::RawVecInner>::grow_amortized
-print a large project	0.52	<alloc::raw_vec::RawVecInner>::try_allocate_in
+start and list the tools	0.66	<alloc::raw_vec::RawVecInner>::try_allocate_in
 start	0.30	<alloc::raw_vec::RawVecInner>::try_reserve_exact
 save .aep	0.07	<alloc::rc::Rc<[bae_extendscript::heap::Atom]>>::drop_slow
 save .aep	0.09	<alloc::rc::Rc<bae_extendscript::heap::JsString>>::drop_slow
 list the tools	4.09	<alloc::string::String as core::clone::Clone>::clone
+start and read	0.21	<alloc::string::String as core::cmp::Ord>::cmp
 open a large project	0.08	<alloc::string::String as core::cmp::PartialEq>::eq
-effects	0.01	<alloc::string::String as core::fmt::Display>::fmt
-start	0.33	<alloc::string::String as core::fmt::Write>::write_char
-write prores4444	0.87	<alloc::string::String as core::fmt::Write>::write_str
+start and read	0.21	<alloc::string::String as core::fmt::Display>::fmt
+start and read	0.43	<alloc::string::String as core::fmt::Write>::write_char
+start and list the tools	1.10	<alloc::string::String as core::fmt::Write>::write_str
 script	0.23	<alloc::string::String as core::iter::traits::collect::Extend<char>>::extend::<core::iter::adapters::map::Map<core::char::decode::DecodeUtf16<core::iter::adapters::cloned::Cloned<core::slice::iter::Iter<u16>>>, <alloc::string::String>::from_utf16_lossy::{closure#0}>>
+start and draw	0.06	<alloc::string::String as core::iter::traits::collect::Extend<char>>::extend::<read_fonts::tables::name::CharIter>
 read .aep	0.29	<alloc::string::String>::from_utf16
 save .aep	0.52	<alloc::string::String>::from_utf16_lossy
 read .aep	0.83	<alloc::string::String>::from_utf8_lossy
@@ -219,6 +235,7 @@ script	0.08	<alloc::sync::Arc<std::path::Path>>::drop_slow
 save .aep	0.26	<alloc::sync::Arc<str> as core::slice::cmp::SliceContains>::slice_contains
 write prores4444	1.14	<alloc::sync::Arc<wgpu::backend::wgpu_core::CoreBindGroup>>::drop_slow
 read movies	0.09	<alloc::sync::Arc<wgpu::backend::wgpu_core::CoreBuffer>>::drop_slow
+start and draw	0.06	<alloc::sync::Arc<wgpu::backend::wgpu_core::CorePipelineLayout>>::drop_slow
 scene matte-blur	0.20	<alloc::sync::Arc<wgpu::backend::wgpu_core::CoreTexture>>::drop_slow
 scene blur-shadow-4k	0.30	<alloc::sync::Arc<wgpu::backend::wgpu_core::CoreTextureView>>::drop_slow
 scene matte-blur	0.36	<alloc::sync::Arc<wgpu_core::binding_model::BindGroup>>::drop_slow
@@ -226,6 +243,7 @@ scene scene-3d	0.30	<alloc::sync::Arc<wgpu_core::resource::Buffer>>::drop_slow
 write prores422	1.15	<alloc::sync::Arc<wgpu_core::resource::Texture>>::drop_slow
 read movies	0.18	<alloc::sync::Arc<wgpu_core::resource::TextureView>>::drop_slow
 import models and layered files	1.96	<alloc::vec::Vec<&str> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<&str, core::str::iter::Split<char>>>::from_iter
+start and read	0.21	<alloc::vec::Vec<&str>>::extend_trusted::<core::iter::adapters::map::Map<core::slice::iter::Iter<alloc::string::String>, <alloc::string::String>::as_str>>
 start	0.30	<alloc::vec::Vec<&str>>::reserve
 save .aep	0.07	<alloc::vec::Vec<(alloc::borrow::Cow<str>, bae_interop_ae::aep_text::Cos)> as core::ops::drop::Drop>::drop
 save .aep	0.07	<alloc::vec::Vec<(alloc::sync::Arc<[u16]>, bae_extendscript::ast::Expr)> as core::ops::drop::Drop>::drop
@@ -238,6 +256,7 @@ effects	0.06	<alloc::vec::Vec<(u32, bae_model::value::Value)> as core::clone::Cl
 scene blur-shadow-4k	0.28	<alloc::vec::Vec<[f32; 4]>>::reserve
 read .aep	0.14	<alloc::vec::Vec<[f64; 2]> as core::clone::Clone>::clone
 effects	0.01	<alloc::vec::Vec<[f64; 2]> as core::ops::index::Index<usize>>::index
+start and read	0.43	<alloc::vec::Vec<alloc::string::String> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<alloc::string::String, core::iter::adapters::map::Map<core::slice::iter::Iter<&str>, bae_effects::categories::distort::elastic::entry::{closure#0}::{closure#0}>>>::from_iter
 start	0.33	<alloc::vec::Vec<alloc::string::String> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<alloc::string::String, core::iter::adapters::map::Map<core::slice::iter::Iter<&str>, bae_effects::categories::utility::aliases::noted::{closure#0}>>>::from_iter
 pack	1.69	<alloc::vec::Vec<alloc::string::String> as core::clone::Clone>::clone
 scene scene-3d	0.30	<alloc::vec::Vec<alloc::string::String> as serde_core::de::Deserialize>::deserialize::<toml::value::Value>
@@ -246,7 +265,7 @@ script	0.76	<alloc::vec::Vec<bae_extendscript::heap::Value>>::extend_trusted::<c
 script	0.08	<alloc::vec::Vec<bae_extendscript::heap::Value>>::extend_with
 read .aep	0.14	<alloc::vec::Vec<bae_interop_ae::aep_text::Cos>>::split_off
 commands	0.41	<alloc::vec::Vec<bae_model::compose::Opinion> as core::ops::drop::Drop>::drop
-start	0.33	<alloc::vec::Vec<bae_model::effect::EffectParamDef> as core::clone::Clone>::clone
+start and read	0.43	<alloc::vec::Vec<bae_model::effect::EffectParamDef> as core::clone::Clone>::clone
 commands	0.57	<alloc::vec::Vec<bae_model::path::PrimPath> as core::ops::drop::Drop>::drop
 effects	0.02	<alloc::vec::Vec<bae_model::time::Time> as core::ops::index::Index<usize>>::index
 scene blur-shadow-4k	0.28	<alloc::vec::Vec<bae_model::time::Time>>::reserve
@@ -259,12 +278,14 @@ effects	0.30	<alloc::vec::Vec<f32> as core::ops::index::Index<usize>>::index
 read .aep	0.14	<alloc::vec::Vec<f64> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<f64, core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<bae_interop_ae::aep_text::Cos>, <bae_interop_ae::aep_text::Cos>::number>>>::from_iter
 read .aep	0.17	<alloc::vec::Vec<f64> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<f64, core::iter::adapters::map::Map<core::iter::adapters::enumerate::Enumerate<core::slice::iter::Iter<f64>>, <bae_interop_ae::aep::RawProp>::into_attr::{closure#0}::{closure#0}>>>::from_iter
 scene nested	0.45	<alloc::vec::Vec<f64> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<f64, core::iter::adapters::map::Map<core::ops::range::Range<usize>, <bae_anim::curve::Curve>::sample::{closure#1}>>>::from_iter
+start and read	0.21	<alloc::vec::Vec<f64>>::extend_trusted::<core::array::iter::IntoIter<f64, 4>>
 list the tools	0.15	<alloc::vec::Vec<indexmap::Bucket<alloc::sync::Arc<str>, bae_app::registry::Entry<dyn bae_render::effect::Effect>>> as core::ops::drop::Drop>::drop
 read .aep	0.14	<alloc::vec::Vec<loro_common::TreeID>>::reserve
 open a large project	0.08	<alloc::vec::Vec<loro_kv_store::sstable::SsTable> as core::clone::Clone>::clone
 open a large project	0.10	<alloc::vec::Vec<naga::ir::Statement> as core::ops::drop::Drop>::drop
 scene blur-shadow-4k	0.28	<alloc::vec::Vec<naga::proc::typifier::TypeResolution> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<naga::proc::typifier::TypeResolution, core::iter::adapters::map::Map<core::array::iter::IntoIter<naga::ir::TypeInner, 3>, naga::proc::typifier::TypeResolution::Value>>>::from_iter
 list the tools	0.71	<alloc::vec::Vec<serde_json::value::Value> as core::clone::Clone>::clone
+start and list the tools	0.22	<alloc::vec::Vec<serde_json::value::Value>>::push
 start	0.33	<alloc::vec::Vec<toml_parser::parser::event::Event> as toml_parser::parser::event::EventReceiver>::array_close
 read .aep	0.17	<alloc::vec::Vec<toml_parser::parser::event::Event> as toml_parser::parser::event::EventReceiver>::array_open
 start	0.33	<alloc::vec::Vec<toml_parser::parser::event::Event> as toml_parser::parser::event::EventReceiver>::comment
@@ -272,7 +293,7 @@ read movies	0.09	<alloc::vec::Vec<toml_parser::parser::event::Event> as toml_par
 pack	1.69	<alloc::vec::Vec<toml_parser::parser::event::Event> as toml_parser::parser::event::EventReceiver>::key_val_sep
 start	1.00	<alloc::vec::Vec<toml_parser::parser::event::Event> as toml_parser::parser::event::EventReceiver>::newline
 start	0.59	<alloc::vec::Vec<toml_parser::parser::event::Event> as toml_parser::parser::event::EventReceiver>::scalar
-scene blur-shadow-4k	0.30	<alloc::vec::Vec<toml_parser::parser::event::Event> as toml_parser::parser::event::EventReceiver>::simple_key
+start and read	0.64	<alloc::vec::Vec<toml_parser::parser::event::Event> as toml_parser::parser::event::EventReceiver>::simple_key
 scene nested	0.14	<alloc::vec::Vec<toml_parser::parser::event::Event> as toml_parser::parser::event::EventReceiver>::std_table_close
 scene shapes-text	0.20	<alloc::vec::Vec<toml_parser::parser::event::Event> as toml_parser::parser::event::EventReceiver>::std_table_open
 start	1.00	<alloc::vec::Vec<toml_parser::parser::event::Event> as toml_parser::parser::event::EventReceiver>::whitespace
@@ -298,8 +319,11 @@ write prores4444	0.87	<alloc::vec::Vec<vello_encoding::math::Transform>>::reserv
 scene shapes-text	0.22	<alloc::vec::Vec<wgpu_core::binding_model::BindGroupLateBufferBindingInfo> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<wgpu_core::binding_model::BindGroupLateBufferBindingInfo, core::iter::adapters::flatten::FlatMap<core::iter::adapters::copied::Copied<indexmap::map::iter::Keys<u32, wgpu_types::binding::BindGroupLayoutEntry>>, core::option::Option<wgpu_core::binding_model::BindGroupLateBufferBindingInfo>, <wgpu_core::device::resource::Device>::create_bind_group::{closure#3}>>>::from_iter
 read .aep	0.50	<alloc::vec::into_iter::IntoIter<&bae_model::schema::AttrDef> as core::iter::traits::iterator::Iterator>::try_fold::<(), core::iter::adapters::filter::filter_try_fold<&bae_model::schema::AttrDef, (), core::ops::control_flow::ControlFlow<(bae_model::attr_map::AttrName, bae_model::attr::AttrSpec)>, bae_interop_ae::export::unset_layer_defaults::{closure#0}, core::iter::adapters::filter::filter_try_fold<&bae_model::schema::AttrDef, (), core::ops::control_flow::ControlFlow<(bae_model::attr_map::AttrName, bae_model::attr::AttrSpec)>, bae_interop_ae::export::unset_layer_defaults::{closure#1}, core::iter::adapters::filter::filter_try_fold<&bae_model::schema::AttrDef, (), core::ops::control_flow::ControlFlow<(bae_model::attr_map::AttrName, bae_model::attr::AttrSpec)>, bae_interop_ae::export::unset_layer_defaults::{closure#2}, core::iter::traits::iterator::Iterator::find_map::check<&bae_model::schema::AttrDef, (bae_model::attr_map::AttrName, bae_model::attr::AttrSpec), &mut bae_interop_ae::export::unset_layer_defaults::{closure#3}>::{closure#0}>::{closure#0}>::{closure#0}>::{closure#0}, core::ops::control_flow::ControlFlow<(bae_model::attr_map::AttrName, bae_model::attr::AttrSpec)>>
 save .aep	0.07	<alloc::vec::into_iter::IntoIter<bae_motion::tracker::Frame> as core::ops::drop::Drop>::drop
+start and read	0.21	<arc_swap::debt::Debt>::pay_all::<alloc::sync::Arc<bae_app::registry::State<bae_platform::cli::CliSubcommand>>, <arc_swap::strategy::hybrid::HybridStrategy<arc_swap::strategy::hybrid::DefaultConfig> as arc_swap::strategy::sealed::InnerStrategy<alloc::sync::Arc<bae_app::registry::State<bae_platform::cli::CliSubcommand>>>>::wait_for_readers::{closure#0}>::{closure#0}
+start and read	0.21	<arc_swap::debt::list::LocalNode>::with::<arc_swap::strategy::hybrid::HybridProtection<alloc::sync::Arc<bae_app::registry::State<dyn bae_gpu::warm_up::WarmUp>>>, <arc_swap::strategy::hybrid::HybridStrategy<arc_swap::strategy::hybrid::DefaultConfig> as arc_swap::strategy::sealed::InnerStrategy<alloc::sync::Arc<bae_app::registry::State<dyn bae_gpu::warm_up::WarmUp>>>>::load::{closure#0}>
 start	0.33	<arc_swap::debt::list::Node>::traverse::<(), <arc_swap::debt::Debt>::pay_all<alloc::sync::Arc<bae_app::registry::State<dyn bae_model::command::DynCommand>>, <arc_swap::strategy::hybrid::HybridStrategy<arc_swap::strategy::hybrid::DefaultConfig> as arc_swap::strategy::sealed::InnerStrategy<alloc::sync::Arc<bae_app::registry::State<dyn bae_model::command::DynCommand>>>>::wait_for_readers::{closure#0}>::{closure#0}::{closure#0}>
 pack	1.69	<arc_swap::debt::list::THREAD_HEAD::{K#0}::{closure#0} as core::ops::function::FnOnce<(core::option::Option<&mut core::option::Option<arc_swap::debt::list::LocalNode>>,)>>::call_once
+start and read	0.21	<arc_swap::strategy::hybrid::HybridStrategy<arc_swap::strategy::hybrid::DefaultConfig> as arc_swap::strategy::sealed::InnerStrategy<alloc::sync::Arc<bae_app::registry::State<dyn bae_model::command::DynCommand>>>>::wait_for_readers
 scene scene-3d	0.30	<arrayvec::arrayvec::ArrayVec<wgpu_core::track::range::RangedStates<u32, wgpu_types::texture::TextureUses>, 16> as core::clone::Clone>::clone
 effects	0.01	<bae_aex::effect::AexEffect as bae_render::effect::Effect>::keeps_opaque
 effects	0.01	<bae_aex::effect::AexEffect as bae_render::effect::Effect>::mask_dependencies
@@ -372,7 +396,7 @@ scene blur-shadow-4k	0.60	<bae_effects::blur::Plan>::encode_steps
 write prores4444	0.87	<bae_effects::blur::Shape>::weights
 scene matte-blur	0.18	<bae_effects::blur::Step>::conv
 scene matte-blur	0.20	<bae_effects::blur::Step>::weighed
-scene nested	0.15	<bae_effects::catalog::DefBuilder>::new
+start and read	0.21	<bae_effects::catalog::DefBuilder>::new
 pack	2.38	<bae_effects::catalog::DefBuilder>::push
 effects	0.15	<bae_effects::categories::blur_sharpen::optics::Optics as bae_render::effect::Effect>::repeats_edges
 read movies	0.10	<bae_effects::categories::channel_3d::ChannelEffect as bae_render::effect::Effect>::def
@@ -406,6 +430,7 @@ effects	0.01	<bae_effects::effects::compound::Compound as bae_render::effect::Ef
 effects	0.01	<bae_effects::effects::distort::Distortion as bae_effects::target::TargetEffect>::encode::{closure#0}
 effects	0.01	<bae_effects::effects::distort::warps::Warp as bae_render::effect::Effect>::output_bounds
 commands	0.06	<bae_effects::effects::lut::ApplyLut as bae_render::effect::Effect>::def
+start and read	0.21	<bae_effects::effects::sampled::Bumped as bae_render::effect::Effect>::def
 effects	0.01	<bae_effects::effects::sampled::Sampled as bae_effects::target::TargetEffect>::encode
 effects	0.01	<bae_effects::effects::sampled::Sampled as bae_render::effect::Effect>::keeps_opaque
 effects	0.01	<bae_effects::effects::sampled::Sampled as bae_render::effect::Effect>::render
@@ -548,6 +573,7 @@ read .aep	0.17	<bae_interop_ae::import::Importer>::remap_refs::{closure#0}
 read .aep	0.66	<bae_interop_ae::import::Importer>::rewrite_attrs
 save .aep	0.07	<bae_interop_ae::mapping::Conv>::export
 read .aep	0.17	<bae_interop_ae::mapping::Conv>::import
+start and draw	0.06	<bae_interop_ai::render::ArtboardSource as bae_render::source::LayerSource>::shared_as
 read movies	0.73	<bae_media::apple::AvSource as bae_media::source::MediaSource>::decode_gpu
 read movies	0.10	<bae_media::apple::AvSource>::direct_seek
 read movies	0.49	<bae_media::apple::AvSource>::metal
@@ -602,6 +628,7 @@ scene nested	0.14	<bae_model::asset::Passes>::within
 scene video-4k	0.28	<bae_model::asset::places::Places>::read_list
 print a large project	0.12	<bae_model::attr::Interpolation as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>
 print a large project	1.21	<bae_model::attr::Keyframe as core::clone::Clone>::clone
+start and list the tools	0.22	<bae_model::attr::Keyframe as schemars::JsonSchema>::json_schema
 open a large project	3.12	<bae_model::attr::Keyframe as serde_core::de::Deserialize>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::StrRead>>
 print a large project	2.74	<bae_model::attr_map::AttrMap as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>
 read .aep	0.58	<bae_model::attr_map::AttrMap>::contains_key
@@ -616,7 +643,7 @@ read .aep	0.17	<bae_model::compose::PrimView>::is_a
 scene nested	4.49	<bae_model::compose::PrimView>::value
 start	0.66	<bae_model::effect::EffectDef as core::clone::Clone>::clone
 effects	0.03	<bae_model::effect::EffectDef>::param
-read .aep	0.58	<bae_model::effect::EffectParamDef as core::clone::Clone>::clone
+start and read	1.28	<bae_model::effect::EffectParamDef as core::clone::Clone>::clone
 effects	0.01	<bae_model::effect::ParamKind as core::cmp::PartialEq>::eq
 commands	0.03	<bae_model::event::Change as core::clone::Clone>::clone
 commands	0.13	<bae_model::kept::Ids>::add
@@ -700,6 +727,7 @@ start	0.30	<bae_plugin::expr::Parser>::sum
 start	0.66	<bae_plugin::expr::Parser>::unary
 pack	1.69	<bae_plugin::manifest::EffectDecl as core::clone::Clone>::clone
 effects	0.03	<bae_plugin::manifest::EffectDecl>::has_flag
+start and list the tools	0.22	<bae_plugin::manifest::ParamDecl>::has_flag
 scene blur-shadow-4k	0.30	<bae_plugin::manifest::PluginManifest>::parse
 pack	1.69	<bae_plugin::manifest::Validator>::effect
 import models and layered files	1.67	<bae_plugin::manifest::Validator>::manifest::{closure#0}
@@ -803,6 +831,7 @@ expressions	0.59	<bae_render::renderer::Renderer>::content_keys
 expressions	0.29	<bae_render::renderer::Renderer>::render
 scene matte-blur	0.36	<bae_render::renderer::Renderer>::render_frame_with
 write tiff	1.47	<bae_render::renderer::Renderer>::render_once
+start and draw	0.06	<bae_render::renderer::Renderer>::with_config
 scene shapes-text	0.20	<bae_render::renderer::Resolver as bae_render::graph::SourceResolver>::custom
 scene matte-blur	0.60	<bae_render::renderer::Resolver as bae_render::graph::SourceResolver>::footage
 scene matte-blur	0.18	<bae_render::source::EncodeContext as bae_effects::target::EffectTarget>::allocate_format
@@ -814,6 +843,7 @@ scene scene-3d	0.30	<bae_render::three_d::Homography>::is_invertible
 write tiff	3.23	<bae_render::three_d::Homography>::visible
 save .aep	0.07	<bae_script::RunScript as bae_model::command::Command>::run
 script	0.08	<bae_script::lists::Lists>::follow
+start and draw	0.06	<bae_text::fonts::FontSystem>::shaped
 write prores422	1.04	<bae_text::layout::TextLayout>::placed_rect
 scene shapes-text	0.22	<bae_text::render::PlacedText as bae_render::source::LayerSource>::batch
 write mov-animation	0.13	<bae_text::render::PlacedText as bae_render::source::LayerSource>::prefetch
@@ -824,6 +854,7 @@ save .aep	0.09	<bae_ui_motion::script_services::Desktop>::path
 write hevc	0.53	<bae_vector::batch::VectorBatch as bae_render::source::FrameBatch>::flush
 scene matte-blur	0.20	<bae_vector::batch::VectorBatch>::add
 scene shapes-text	0.20	<bae_vector::load::Count>::path
+start and draw	0.06	<bae_vector::load::Count>::run
 scene shapes-text	0.20	<bae_vector::paint::StrokeStyle>::drawn_dashes
 scene matte-blur	0.20	<bae_vector::paint::StrokeStyle>::effective_dashes
 scene shapes-text	0.39	<bae_vector::paint::StrokeStyle>::to_kurbo
@@ -844,8 +875,10 @@ expressions	0.28	<bool as alloc::vec::spec_from_elem::SpecFromElem>::from_elem::
 print a large project	0.06	<bytes::bytes::Bytes>::slice::<core::ops::range::Range<usize>>
 effects	0.01	<char as core::fmt::Display>::fmt
 save .aep	0.07	<char as core::slice::cmp::SliceContains>::slice_contains
+start and read	0.21	<char>::is_whitespace
 print a large project	0.82	<char>::to_digit
 start	0.33	<clap_builder::builder::arg::Arg as core::clone::Clone>::clone
+start and read	0.21	<clap_builder::builder::command::Command>::_build_self
 list the tools	2.84	<clap_builder::builder::styled_str::StyledStr as core::fmt::Write>::write_str
 start	0.30	<clap_builder::util::any_value::AnyValue>::new::<alloc::string::String>
 effects	0.02	<core::array::iter::IntoIter<f64, 4> as core::iter::traits::iterator::Iterator>::next
@@ -862,7 +895,7 @@ start	0.59	<core::hash::sip::Sip13Rounds as core::hash::sip::Sip>::c_rounds
 scene blur-shadow-4k	0.28	<core::io::borrowed_buf::BorrowedCursor<u8>>::advance_checked
 save .aep	0.07	<core::io::write::default_write_fmt::Adapter<alloc::vec::Vec<u8>> as core::fmt::Write>::write_str
 expressions	0.28	<core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<alloc::vec::into_iter::IntoIter<bae_anim::expr::fast::S>, <bae_anim::expr::fast::Resolver>::stmts::{closure#0}>, core::option::Option<!>> as core::iter::traits::iterator::Iterator>::next
-effects	0.01	<core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<core::iter::adapters::enumerate::Enumerate<core::slice::iter::Iter<naga::arena::handle::Handle<naga::front::wgsl::parse::ast::Expression>>>, <naga::front::wgsl::lower::Lowerer>::call::{closure#0}>, core::result::Result<!, alloc::boxed::Box<naga::front::wgsl::error::Error>>> as core::iter::traits::iterator::Iterator>::next
+start and draw	0.06	<core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<core::iter::adapters::enumerate::Enumerate<core::slice::iter::Iter<naga::arena::handle::Handle<naga::front::wgsl::parse::ast::Expression>>>, <naga::front::wgsl::lower::Lowerer>::call::{closure#0}>, core::result::Result<!, alloc::boxed::Box<naga::front::wgsl::error::Error>>> as core::iter::traits::iterator::Iterator>::next
 scene blur-shadow-4k	0.30	<core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<core::iter::adapters::enumerate::Enumerate<core::slice::iter::Iter<naga::front::wgsl::parse::ast::FunctionArgument>>, <naga::front::wgsl::lower::Lowerer>::function::{closure#0}>, core::result::Result<!, alloc::boxed::Box<naga::front::wgsl::error::Error>>> as core::iter::traits::iterator::Iterator>::next
 scene blend-100	0.19	<core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<core::slice::iter::Iter<alloc::sync::Arc<bae_anim::eval::CompiledPrim>>, bae_anim::eval::fixed_list::{closure#0}>, core::option::Option<!>> as core::iter::traits::iterator::Iterator>::next
 read movies	0.28	<core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<core::slice::iter::Iter<wgpu_core::binding_model::BindGroupEntry>, <wgpu_core::global::Global>::device_create_bind_group::{closure#0}>, core::result::Result<!, wgpu_core::binding_model::CreateBindGroupError>> as core::iter::traits::iterator::Iterator>::next
@@ -884,7 +917,8 @@ scene video-4k	0.25	<core::iter::adapters::filter_map::FilterMap<core::ops::rang
 scene matte-blur	0.18	<core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<(bae_render::effect::LayerDependency, bae_render::graph::NodeId)>, bae_render::exec::execute::{closure#27}> as core::iter::traits::iterator::Iterator>::next
 effects	0.15	<core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<alloc::string::String>, bae_anim::eval::compile_layer::{closure#14}::{closure#3}> as core::iter::traits::iterator::Iterator>::next
 effects	0.67	<core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<bae_anim::evaluated::EvaluatedEffect>, <bae_render::anim::AnimEvaluator>::layer::{closure#10}> as core::iter::traits::iterator::Iterator>::next
-start	0.30	<core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<bae_model::effect::EffectParamDef>, bae_effects::rust_options_zh::{closure#0}> as core::iter::traits::iterator::Iterator>::next
+start and read	0.64	<core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<bae_model::effect::EffectParamDef>, bae_effects::rust_options_zh::{closure#0}> as core::iter::traits::iterator::Iterator>::next
+start and read	0.21	<core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<bae_plugin::manifest::ParamDecl>, bae_effects::choices_zh::{closure#1}> as core::iter::traits::iterator::Iterator>::next
 read movies	0.98	<core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<bae_render::input::RenderLayer>, <bae_render::graph::Builder>::split_planes::{closure#0}> as core::iter::traits::iterator::Iterator>::next
 start	0.30	<core::iter::adapters::filter_map::FilterMap<toml::map::Iter<alloc::string::String, toml::value::Value>, bae_effects::choices_zh::{closure#1}::{closure#0}> as core::iter::traits::iterator::Iterator>::next
 write h264	0.60	<core::iter::adapters::flatten::FlatMap<core::iter::adapters::filter::Filter<core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<bae_model::effect::EffectParamDef>, <bae_motion::renumber::FormerIds>::of::{closure#0}>, <bae_motion::renumber::FormerIds>::of::{closure#1}>, [[alloc::string::String; 2]; 2], <bae_motion::renumber::FormerIds>::of::{closure#2}> as core::iter::traits::iterator::Iterator>::next
@@ -897,21 +931,25 @@ read .aep	0.17	<core::iter::adapters::map::Map<core::iter::adapters::filter::Fil
 read movies	0.09	<core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::slice::iter::Iter<(&bae_model::path::PrimPath, bae_model::time::Time, &bae_model::path::PrimPath)>, <bae_anim::eval::Evaluator>::evaluate_nested::{closure#0}>, <bae_anim::eval::Evaluator>::evaluate_nested::{closure#1}> as core::iter::traits::iterator::Iterator>::next
 effects	2.69	<core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::slice::iter::Iter<bae_anim::evaluated::EvaluatedEffect>, <bae_render::anim::AnimEvaluator>::layer::{closure#13}>, <bae_render::anim::AnimEvaluator>::layer::{closure#14}> as core::iter::traits::iterator::Iterator>::next
 save .aep	0.09	<core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::slice::iter::Iter<bae_interop_ae::aep::Chunk>, bae_interop_ae::aep::shape_property::{closure#0}::{closure#0}>, bae_interop_ae::aep::shape_property::{closure#0}::{closure#1}> as core::iter::traits::iterator::Iterator>::next
+start and list the tools	0.22	<core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::slice::iter::Iter<bae_plugin::manifest::ParamDecl>, <bae_plugin::manifest::Validator>::declarative::{closure#0}>, <bae_plugin::manifest::Validator>::declarative::{closure#1}> as core::iter::traits::iterator::Iterator>::next
+start and read	0.21	<core::iter::adapters::map::Map<core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<toml::value::Value>, <toml::value::Value>::as_str>, <str as alloc::borrow::ToOwned>::to_owned> as core::iter::traits::iterator::Iterator>::next
 save .aep	0.09	<core::iter::adapters::map::Map<core::iter::adapters::flatten::FlatMap<core::iter::adapters::filter::Filter<core::slice::iter::Iter<bae_model::prim::PrimTree>, bae_interop_ae::aep::verify::comps::{closure#0}>, &alloc::vec::Vec<bae_model::prim::PrimTree>, bae_interop_ae::aep::verify::comps::{closure#1}>, bae_interop_ae::aep::verify::comps::{closure#2}> as core::iter::traits::iterator::Iterator>::next
 read .aep	0.14	<core::iter::adapters::map::Map<core::iter::sources::successors::Successors<&std::thread::spawnhook::SpawnHook, std::thread::spawnhook::run_spawn_hooks::{closure#1}>, std::thread::spawnhook::run_spawn_hooks::{closure#2}> as core::iter::traits::iterator::Iterator>::next
 scene matte-blur	0.20	<core::iter::adapters::map::Map<core::slice::iter::Iter<bae_effects::blur::Step>, <bae_effects::blur::Plan>::encode_steps::{closure#5}> as core::iter::traits::iterator::Iterator>::try_fold::<(), <core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<core::slice::iter::Iter<bae_effects::blur::Step>, <bae_effects::blur::Plan>::encode_steps::{closure#5}>, core::result::Result<!, bae_render::error::RenderError>> as core::iter::traits::iterator::Iterator>::try_fold<(), core::iter::traits::iterator::Iterator::try_for_each::call<alloc::sync::Arc<bae_effects::gpu::Kernel>, core::ops::control_flow::ControlFlow<alloc::sync::Arc<bae_effects::gpu::Kernel>>, core::ops::control_flow::ControlFlow<alloc::sync::Arc<bae_effects::gpu::Kernel>>::Break>::{closure#0}, core::ops::control_flow::ControlFlow<alloc::sync::Arc<bae_effects::gpu::Kernel>>>::{closure#0}, core::ops::control_flow::ControlFlow<core::ops::control_flow::ControlFlow<alloc::sync::Arc<bae_effects::gpu::Kernel>>>>
+start and draw	0.06	<core::iter::adapters::map::Map<objc2_foundation::array::IntoIter<objc2::runtime::protocol_object::ProtocolObject<dyn objc2_metal::generated::__MTLDevice::MTLDevice>>, <wgpu_hal::metal::Instance as wgpu_hal::Instance>::enumerate_adapters::{closure#0}> as core::iter::traits::iterator::Iterator>::next
 effects	0.01	<core::iter::adapters::zip::Zip<core::slice::iter::Iter<(u32, bae_effects::gpu::Binding)>, core::slice::iter::Iter<bae_effects::gpu::Resource>> as core::iter::traits::iterator::Iterator>::next
 effects	0.01	<core::iter::adapters::zip::Zip<core::slice::iter::Iter<bae_plugin::declarative::PassProgram>, core::slice::iter::Iter<bool>> as core::iter::traits::iterator::Iterator>::try_fold::<(), <core::iter::adapters::enumerate::Enumerate<_> as core::iter::traits::iterator::Iterator>::try_fold::enumerate<(&bae_plugin::declarative::PassProgram, &bool), (), core::ops::control_flow::ControlFlow<(usize, (&bae_plugin::declarative::PassProgram, &bool))>, core::iter::traits::iterator::Iterator::find::check<(usize, (&bae_plugin::declarative::PassProgram, &bool)), &mut <bae_plugin::declarative::DeclarativeEffect>::draws::{closure#0}>::{closure#0}>::{closure#0}, core::ops::control_flow::ControlFlow<(usize, (&bae_plugin::declarative::PassProgram, &bool))>>
 print a large project	0.11	<core::marker::PhantomData<<bae_model::text::ParagraphStyle as serde_core::de::Deserialize>::deserialize::__Field> as serde_core::de::DeserializeSeed>::deserialize::<serde::private::de::content::ContentDeserializer<serde_json::error::Error>>
 open a large project	0.10	<core::marker::PhantomData<<bae_model::text::TextStyle as serde_core::de::Deserialize>::deserialize::__Field> as serde_core::de::DeserializeSeed>::deserialize::<serde::private::de::content::ContentDeserializer<serde_json::error::Error>>
 open a large project	0.42	<core::marker::PhantomData<<bae_model::value::Value as serde_core::de::Deserialize>::deserialize::__Field> as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::StrRead>>
 start	0.33	<core::marker::PhantomData<<bae_plugin::manifest::ParamType as serde_core::de::Deserialize>::deserialize::__Field> as serde_core::de::DeserializeSeed>::deserialize::<serde_core::de::value::StringDeserializer<toml::de::error::Error>>
-scene nested	0.15	<core::marker::PhantomData<alloc::vec::Vec<bae_plugin::manifest::EffectDecl>> as serde_core::de::DeserializeSeed>::deserialize::<toml::value::Value>
+start and read	0.21	<core::marker::PhantomData<alloc::vec::Vec<bae_plugin::manifest::EffectDecl>> as serde_core::de::DeserializeSeed>::deserialize::<toml::value::Value>
 scene shapes-text	0.22	<core::marker::PhantomData<alloc::vec::Vec<bae_plugin::manifest::EffectFlag>> as serde_core::de::DeserializeSeed>::deserialize::<toml::value::Value>
 start	1.19	<core::marker::PhantomData<alloc::vec::Vec<bae_plugin::manifest::ParamDecl>> as serde_core::de::DeserializeSeed>::deserialize::<toml::value::Value>
 start	0.33	<core::marker::PhantomData<alloc::vec::Vec<bae_plugin::manifest::PassDecl>> as serde_core::de::DeserializeSeed>::deserialize::<toml::value::Value>
 open a large project	0.73	<core::marker::PhantomData<bae_model::attr::Interpolation> as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::StrRead>>
 print a large project	0.06	<core::marker::PhantomData<bae_model::text::BaselineDirection> as serde_core::de::DeserializeSeed>::deserialize::<serde::private::de::content::ContentDeserializer<serde_json::error::Error>>
+start and read	0.64	<core::marker::PhantomData<bae_plugin::manifest::PluginInfo> as serde_core::de::DeserializeSeed>::deserialize::<toml::value::Value>
 print a large project	0.05	<core::marker::PhantomData<core::option::Option<[f64; 2]>> as serde_core::de::DeserializeSeed>::deserialize::<toml::value::Value>
 script	0.45	<core::num::imp::bignum::Big64x20>::mul_pow2
 effects	0.01	<core::ops::index_range::IndexRange as core::iter::traits::iterator::Iterator>::try_fold::<f64, <core::array::iter::iter_inner::PolymorphicIter<[core::mem::maybe_uninit::MaybeUninit<f64>]>>::try_fold<f64, <core::ops::try_trait::NeverShortCircuit<f64>>::wrap_mut_2<f64, f64, <f64>::max>::{closure#0}, core::ops::try_trait::NeverShortCircuit<f64>>::{closure#0}, core::ops::try_trait::NeverShortCircuit<f64>>
@@ -920,6 +958,7 @@ expressions	0.28	<core::ops::range::RangeInclusive<usize> as core::ops::range::R
 save .aep	0.07	<core::option::Option<&[u8]> as core::cmp::PartialEq>::eq
 script	3.19	<core::option::Option<&bae_extendscript::heap::Value>>::cloned
 read .aep	0.17	<core::option::Option<&bae_model::value::Value>>::map::<bae_model::value::Value, <bae_interop_ae::export::Exporter>::attr::{closure#6}>
+start and list the tools	0.44	<core::option::Option<&serde_json::value::Value>>::and_then::<&str, <serde_json::value::Value>::as_str>
 scene matte-blur	0.20	<core::option::Option<&wgpu_core::validation::Interface>>::map_or::<naga::valid::immediates::ImmediateSlots, <wgpu_core::device::resource::Device>::create_compute_pipeline_inner::{closure#4}>
 read movies	0.09	<core::option::Option<alloc::borrow::Cow<str>> as wgpu_core::LabelHelpers>::to_string
 read .aep	0.14	<core::option::Option<alloc::string::String> as core::clone::Clone>::clone
@@ -929,14 +968,18 @@ write h264	0.60	<core::option::Option<bae_render::source::GpuImage> as alloc::ve
 pack	1.69	<core::option::Option<core::num::nonzero::NonZero<u32>>>::ok_or::<symphonia_core::errors::Error>
 print a large project	0.06	<core::option::Option<serde_json::number::Number>>::map_or::<serde_json::value::Value, serde_json::value::Value::Number>
 start	0.30	<core::option::Option<toml_parser::source::Raw>>::expect
+start and draw	0.06	<core::result::Result<std::fs::File, core::io::error::Error>>::ok
 scene blur-shadow-4k	0.28	<core::slice::iter::Iter<naga::ir::StructMember> as core::iter::traits::iterator::Iterator>::position::<<naga::front::wgsl::lower::Lowerer>::expression_for_reference::{closure#2}>
 save .aep	1.40	<core::slice::iter::Windows<u8> as core::iter::traits::iterator::Iterator>::any::<bae_interop_ae::aep::write::encode_edits::{closure#2}>
-effects	0.02	<core::str::iter::CharIndices as core::iter::traits::iterator::Iterator>::next
+start and draw	1.38	<core::str::iter::CharIndices as core::iter::traits::iterator::Iterator>::next
 effects	0.05	<core::str::iter::CharIndices as core::iter::traits::iterator::Iterator>::try_fold::<(), core::iter::traits::iterator::Iterator::find_map::check<(usize, char), usize, naga::front::wgsl::parse::lexer::consume_token::{closure#0}>::{closure#0}, core::ops::control_flow::ControlFlow<usize>>
 save .aep	0.07	<core::str::iter::Chars as core::iter::traits::iterator::Iterator>::next
+start and read	0.85	<core::str::iter::Split<char> as core::iter::traits::iterator::Iterator>::next
 list the tools	0.15	<core::str::iter::SplitInternal<char>>::next
 expressions	0.29	<core::str::iter::SplitInternal<char>>::next_back
 read .aep	2.90	<core::str::lossy::Utf8Chunks as core::iter::traits::iterator::Iterator>::next
+start and read	0.21	<core::str::pattern::CharSearcher as core::str::pattern::Searcher>::next_match
+start and read	0.21	<core::str::pattern::MultiCharEqSearcher<[char; 2]> as core::str::pattern::Searcher>::next
 start	0.33	<core::str::pattern::StrSearcher as core::str::pattern::Searcher>::next
 scene video-4k	0.28	<core::str::pattern::StrSearcher as core::str::pattern::Searcher>::next_match
 scene video-4k	0.28	<core::str::pattern::StrSearcher>::new
@@ -954,7 +997,7 @@ print a large project	0.70	<f64 as zmij::private::Sealed>::write_to_zmij_buffer
 write prores422	1.04	<f64>::clamp
 write png	6.03	<fdeflate::compress::Compressor<core::io::cursor::Cursor<alloc::vec::Vec<u8>>>>::write_run
 read stills	17.83	<fdeflate::decompress::Decompressor>::read
-read movies	0.10	<flate2::deflate::read::DeflateDecoder<&[u8]> as alloc::io::read::Read>::read
+start and read	0.21	<flate2::deflate::read::DeflateDecoder<&[u8]> as alloc::io::read::Read>::read
 start	0.89	<flate2::ffi::zlib_rs::Inflate as flate2::ffi::InflateBackend>::decompress
 scene shapes-text	0.22	<fontique::charmap::Charmap>::map::<char>
 scene shapes-text	0.20	<fontique::collection::Collection>::new
@@ -971,10 +1014,12 @@ write prores4444	2.27	<glam::f64::dmat4::DMat4 as core::ops::arith::Mul>::mul
 write prores4444	1.74	<glam::f64::dmat4::DMat4>::inverse
 scene shapes-text	0.20	<harfrust::buffer::GlyphInfo>::init_unicode_props
 write png	0.06	<harfrust::plan::ShapePlan>::from_layout
+start and draw	0.06	<hashbrown::hasher::DefaultHashBuilder as core::hash::BuildHasher>::hash_one::<&alloc::string::String>
 open a large project	0.21	<hashbrown::hasher::DefaultHashBuilder as core::hash::BuildHasher>::hash_one::<&alloc::sync::Arc<[u8]>>
+start and draw	0.06	<hashbrown::hasher::DefaultHashBuilder as core::hash::BuildHasher>::hash_one::<&fontique::family::FamilyId>
 save .aep	0.15	<hashbrown::map::HashMap<&alloc::sync::Arc<str>, (), std::hash::random::RandomState>>::insert
 scene blur-shadow-4k	0.30	<hashbrown::map::HashMap<&str, &str, std::hash::random::RandomState>>::insert
-scene shapes-text	0.20	<hashbrown::map::HashMap<&str, (), core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>::contains_key::<str>
+start and draw	0.31	<hashbrown::map::HashMap<&str, (), core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>::contains_key::<str>
 scene matte-blur	0.18	<hashbrown::map::HashMap<&str, (), core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>::insert
 commands	0.03	<hashbrown::map::HashMap<&str, (), rustc_hash::FxBuildHasher>>::insert
 write prores422	1.04	<hashbrown::map::HashMap<&str, naga::front::wgsl::lower::LoweredGlobalDecl, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>::get::<str>
@@ -984,6 +1029,7 @@ scene shapes-text	0.22	<hashbrown::map::HashMap<(wgpu_types::texture::format::Te
 scene nested	0.15	<hashbrown::map::HashMap<(wgpu_types::texture::format::TextureFormat, bae_render::gpu::BlendKind, bae_render::gpu::Variant, core::option::Option<bae_render::blend::BlendMode>, bool), wgpu::api::render_pipeline::RenderPipeline, rustc_hash::FxBuildHasher>>::insert
 save .aep	0.07	<hashbrown::map::HashMap<alloc::string::String, (), std::hash::random::RandomState>>::contains_key::<alloc::string::String>
 commands	0.03	<hashbrown::map::HashMap<alloc::string::String, (), std::hash::random::RandomState>>::insert
+start and draw	0.06	<hashbrown::map::HashMap<alloc::string::String, f64>>::insert
 open a large project	0.83	<hashbrown::map::HashMap<alloc::string::String, loro_common::value::LoroValue, rustc_hash::FxBuildHasher>>::insert
 save .aep	0.09	<hashbrown::map::HashMap<alloc::string::String, u32, std::hash::random::RandomState>>::contains_key::<alloc::string::String>
 save .aep	0.07	<hashbrown::map::HashMap<alloc::sync::Arc<str>, (), std::hash::random::RandomState>>::contains_key::<alloc::sync::Arc<str>>
@@ -1004,16 +1050,18 @@ import models and layered files	1.96	<hashbrown::map::HashMap<loro_internal::con
 read .aep	0.33	<hashbrown::map::HashMap<loro_internal::container::idx::ContainerIdx, core::option::Option<loro_internal::container::idx::ContainerIdx>, rustc_hash::FxBuildHasher>>::insert
 scene shapes-text	0.20	<hashbrown::map::HashMap<loro_internal::state::tree_state::TreeParentId, loro_internal::state::tree_state::NodeChildren, rustc_hash::FxBuildHasher>>::get::<loro_internal::state::tree_state::TreeParentId>
 read .aep	0.17	<hashbrown::map::HashMap<loro_internal::state::tree_state::TreeParentId, loro_internal::state::tree_state::NodeChildren, rustc_hash::FxBuildHasher>>::rustc_entry
-effects	0.01	<hashbrown::map::HashMap<naga::proc::namer::NameKey, alloc::string::String, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>::get::<naga::proc::namer::NameKey>
+start and draw	0.06	<hashbrown::map::HashMap<naga::arena::handle::Handle<naga::front::wgsl::parse::ast::Local>, naga::front::wgsl::lower::Declared<naga::front::wgsl::lower::Typed<naga::arena::handle::Handle<naga::ir::Expression>>>, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>::get::<naga::arena::handle::Handle<naga::front::wgsl::parse::ast::Local>>
+start and draw	0.38	<hashbrown::map::HashMap<naga::proc::namer::NameKey, alloc::string::String, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>::get::<naga::proc::namer::NameKey>
 write prores4444	0.87	<hashbrown::map::HashMap<u32, core::num::nonzero::NonZero<u64>, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>::insert
 read .aep	0.29	<hashbrown::map::HashMap<u64, i32, rustc_hash::FxBuildHasher>>::insert
 read .aep	0.14	<hashbrown::map::HashMap<usize, (loro_common::internal_string::InternalString, bool), rustc_hash::FxBuildHasher>>::insert
-commands	0.03	<hashbrown::map::HashMap<usize, (loro_common::internal_string::InternalString, core::option::Option<(loro_common::ContainerID, alloc::string::String)>), rustc_hash::FxBuildHasher>>::insert
+start and read	0.21	<hashbrown::map::HashMap<usize, (loro_common::internal_string::InternalString, core::option::Option<(loro_common::ContainerID, alloc::string::String)>), rustc_hash::FxBuildHasher>>::insert
 commands	0.39	<hashbrown::raw::RawIterRange<(loro_common::internal_string::InternalString, ())>>::next_impl::<false>
 scene matte-blur	0.18	<hashbrown::raw::RawTable<(&bae_media::cache::FrameKey, ())>>::reserve_rehash::<hashbrown::map::make_hasher<&bae_media::cache::FrameKey, (), std::hash::random::RandomState>::{closure#0}>
 commands	0.06	<hashbrown::raw::RawTable<(&bae_model::path::PrimPath, ())>>::reserve_rehash::<hashbrown::map::make_hasher<&bae_model::path::PrimPath, (), rustc_hash::FxBuildHasher>::{closure#0}>
 start	0.33	<hashbrown::raw::RawTable<(&str, &str)>>::reserve_rehash::<hashbrown::map::make_hasher<&str, &str, std::hash::random::RandomState>::{closure#0}>
 scene nested	0.15	<hashbrown::raw::RawTable<(&str, naga::arena::handle::Handle<naga::front::wgsl::parse::ast::GlobalDecl>)>>::reserve_rehash::<hashbrown::map::make_hasher<&str, naga::arena::handle::Handle<naga::front::wgsl::parse::ast::GlobalDecl>, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>::{closure#0}>
+start and draw	0.06	<hashbrown::raw::RawTable<(&str, naga::arena::handle::Handle<naga::front::wgsl::parse::ast::Local>)>>::reserve_rehash::<hashbrown::map::make_hasher<&str, naga::arena::handle::Handle<naga::front::wgsl::parse::ast::Local>, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>::{closure#0}>
 write hevc	0.53	<hashbrown::raw::RawTable<(&str, naga::front::wgsl::lower::LoweredGlobalDecl)>>::reserve_rehash::<hashbrown::map::make_hasher<&str, naga::front::wgsl::lower::LoweredGlobalDecl, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>::{closure#0}>
 scene shapes-text	0.22	<hashbrown::raw::RawTable<((bae_render::geom::IRect, u64), (bae_render::source::GpuImage, u32))>>::reserve_rehash::<hashbrown::map::make_hasher<(bae_render::geom::IRect, u64), (bae_render::source::GpuImage, u32), rustc_hash::FxBuildHasher>::{closure#0}>
 effects	0.15	<hashbrown::raw::RawTable<((naga_types::ShaderStage, alloc::string::String), wgpu_core::validation::EntryPoint)>>::reserve_rehash::<hashbrown::map::make_hasher<(naga_types::ShaderStage, alloc::string::String), wgpu_core::validation::EntryPoint, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>::{closure#0}>
@@ -1022,6 +1070,7 @@ write mov-animation	0.15	<hashbrown::raw::RawTable<((usize, bae_render::geom::IR
 scene scene-3d	0.30	<hashbrown::raw::RawTable<((wgpu_core::track::TrackerIndex, u32, u32), ())>>::reserve_rehash::<hashbrown::map::make_hasher<(wgpu_core::track::TrackerIndex, u32, u32), (), core::hash::BuildHasherDefault<rustc_hash::FxHasher>>::{closure#0}>
 scene blend-100	0.19	<hashbrown::raw::RawTable<((wgpu_types::texture::format::TextureFormat, bae_render::gpu::BlendKind, bae_render::gpu::Variant, core::option::Option<bae_render::blend::BlendMode>, bool), core::option::Option<wgpu::api::render_pipeline::RenderPipeline>)>>::find::<hashbrown::map::equivalent_key<(wgpu_types::texture::format::TextureFormat, bae_render::gpu::BlendKind, bae_render::gpu::Variant, core::option::Option<bae_render::blend::BlendMode>, bool), (wgpu_types::texture::format::TextureFormat, bae_render::gpu::BlendKind, bae_render::gpu::Variant, core::option::Option<bae_render::blend::BlendMode>, bool), core::option::Option<wgpu::api::render_pipeline::RenderPipeline>>::{closure#0}>
 save .aep	0.09	<hashbrown::raw::RawTable<(alloc::string::String, &bae_model::prim::PrimTree)>>::reserve_rehash::<hashbrown::map::make_hasher<alloc::string::String, &bae_model::prim::PrimTree, std::hash::random::RandomState>::{closure#0}>
+start and list the tools	0.22	<hashbrown::raw::RawTable<(alloc::string::String, alloc::string::String)>>::reserve_rehash::<hashbrown::map::make_hasher<alloc::string::String, alloc::string::String, std::hash::random::RandomState>::{closure#0}>
 open a large project	1.46	<hashbrown::raw::RawTable<(alloc::string::String, loro_common::value::LoroValue)>>::reserve_rehash::<hashbrown::map::make_hasher<alloc::string::String, loro_common::value::LoroValue, rustc_hash::FxBuildHasher>::{closure#0}>
 write prores422	1.04	<hashbrown::raw::RawTable<(alloc::string::String, u32)>>::reserve_rehash::<hashbrown::map::make_hasher<alloc::string::String, u32, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>::{closure#0}>
 save .aep	0.22	<hashbrown::raw::RawTable<(alloc::sync::Arc<str>, ())>>::reserve_rehash::<hashbrown::map::make_hasher<alloc::sync::Arc<str>, (), std::hash::random::RandomState>::{closure#0}>
@@ -1036,6 +1085,7 @@ read .aep	0.17	<hashbrown::raw::RawTable<(bae_model::path::PrimPath, bae_model::
 read .aep	0.17	<hashbrown::raw::RawTable<(bae_model::path::PrimPath, bool)>>::reserve_rehash::<hashbrown::map::make_hasher<bae_model::path::PrimPath, bool, rustc_hash::FxBuildHasher>::{closure#0}>
 scene shapes-text	0.20	<hashbrown::raw::RawTable<(bae_model::path::PrimPath, loro_common::TreeID)>>::reserve_rehash::<hashbrown::map::make_hasher<bae_model::path::PrimPath, loro_common::TreeID, rustc_hash::FxBuildHasher>::{closure#0}>
 write tiff	1.47	<hashbrown::raw::RawTable<(bae_render::graph::NodeId, bae_render::geom::IRect)>>::reserve_rehash::<hashbrown::map::make_hasher<bae_render::graph::NodeId, bae_render::geom::IRect, rustc_hash::FxBuildHasher>::{closure#0}>
+start and read	0.21	<hashbrown::raw::RawTable<(core::any::TypeId, ())>>::reserve_rehash::<hashbrown::map::make_hasher<core::any::TypeId, (), std::hash::random::RandomState>::{closure#0}>
 open a large project	0.10	<hashbrown::raw::RawTable<(core::any::TypeId, bae_app::resources::Slot)>>::reserve_rehash::<hashbrown::map::make_hasher<core::any::TypeId, bae_app::resources::Slot, std::hash::random::RandomState>::{closure#0}>
 commands	0.03	<hashbrown::raw::RawTable<(i64, ())>>::reserve_rehash::<hashbrown::map::make_hasher<i64, (), rustc_hash::FxBuildHasher>::{closure#0}>
 scene matte-blur	0.20	<hashbrown::raw::RawTable<(loro_common::ContainerID, core::option::Option<core::num::nonzero::NonZero<u32>>)>>::reserve_rehash::<hashbrown::map::make_hasher<loro_common::ContainerID, core::option::Option<core::num::nonzero::NonZero<u32>>, rustc_hash::FxBuildHasher>::{closure#0}>
@@ -1052,7 +1102,7 @@ read .aep	0.17	<hashbrown::raw::RawTable<(loro_internal::container::idx::Contain
 read .aep	0.33	<hashbrown::raw::RawTable<(loro_internal::container::idx::ContainerIdx, smallvec::SmallVec<[&loro_internal::event::ContainerDiff; 1]>)>>::reserve_rehash::<hashbrown::map::make_hasher<loro_internal::container::idx::ContainerIdx, smallvec::SmallVec<[&loro_internal::event::ContainerDiff; 1]>, rustc_hash::FxBuildHasher>::{closure#0}>
 open a large project	0.10	<hashbrown::raw::RawTable<(loro_internal::state::tree_state::TreeParentId, loro_internal::state::tree_state::NodeChildren)>>::find::<hashbrown::map::equivalent_key<loro_internal::state::tree_state::TreeParentId, loro_internal::state::tree_state::TreeParentId, loro_internal::state::tree_state::NodeChildren>::{closure#0}>
 open a large project	0.10	<hashbrown::raw::RawTable<(loro_internal::state::tree_state::TreeParentId, loro_internal::state::tree_state::NodeChildren)>>::reserve_rehash::<hashbrown::map::make_hasher<loro_internal::state::tree_state::TreeParentId, loro_internal::state::tree_state::NodeChildren, rustc_hash::FxBuildHasher>::{closure#0}>
-effects	0.01	<hashbrown::raw::RawTable<(naga::arena::handle::Handle<naga::front::wgsl::parse::ast::Local>, naga::front::wgsl::lower::Declared<naga::front::wgsl::lower::Typed<naga::arena::handle::Handle<naga::ir::Expression>>>)>>::reserve_rehash::<hashbrown::map::make_hasher<naga::arena::handle::Handle<naga::front::wgsl::parse::ast::Local>, naga::front::wgsl::lower::Declared<naga::front::wgsl::lower::Typed<naga::arena::handle::Handle<naga::ir::Expression>>>, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>::{closure#0}>
+start and draw	0.13	<hashbrown::raw::RawTable<(naga::arena::handle::Handle<naga::front::wgsl::parse::ast::Local>, naga::front::wgsl::lower::Declared<naga::front::wgsl::lower::Typed<naga::arena::handle::Handle<naga::ir::Expression>>>)>>::reserve_rehash::<hashbrown::map::make_hasher<naga::arena::handle::Handle<naga::front::wgsl::parse::ast::Local>, naga::front::wgsl::lower::Declared<naga::front::wgsl::lower::Typed<naga::arena::handle::Handle<naga::ir::Expression>>>, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>::{closure#0}>
 write mov-animation	0.13	<hashbrown::raw::RawTable<(naga::arena::handle::Handle<naga::ir::Expression>, ())>>::reserve_rehash::<hashbrown::map::make_hasher<naga::arena::handle::Handle<naga::ir::Expression>, (), core::hash::BuildHasherDefault<rustc_hash::FxHasher>>::{closure#0}>
 effects	0.01	<hashbrown::raw::RawTable<(naga::arena::handle::Handle<naga::ir::GlobalVariable>, naga::arena::handle::Handle<wgpu_core::validation::Resource>)>>::reserve_rehash::<hashbrown::map::make_hasher<naga::arena::handle::Handle<naga::ir::GlobalVariable>, naga::arena::handle::Handle<wgpu_core::validation::Resource>, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>::{closure#0}>
 open a large project	0.10	<hashbrown::raw::RawTable<(naga::ir::BuiltIn, ())>>::reserve_rehash::<hashbrown::map::make_hasher<naga::ir::BuiltIn, (), core::hash::BuildHasherDefault<rustc_hash::FxHasher>>::{closure#0}>
@@ -1063,11 +1113,15 @@ scene shapes-text	0.20	<hashbrown::raw::RawTable<(u64, bae_render::graph::NodeId
 read .aep	0.17	<hashbrown::raw::RawTable<(usize, (loro_common::internal_string::InternalString, bool))>>::clear
 import models and layered files	1.96	<hashbrown::raw::RawTable<(usize, (loro_common::internal_string::InternalString, bool))>>::reserve_rehash::<hashbrown::map::make_hasher<usize, (loro_common::internal_string::InternalString, bool), rustc_hash::FxBuildHasher>::{closure#0}>
 scene video-4k	0.28	<hashbrown::raw::RawTable<(usize, (loro_common::internal_string::InternalString, core::option::Option<(loro_common::ContainerID, alloc::string::String)>))>>::reserve_rehash::<hashbrown::map::make_hasher<usize, (loro_common::internal_string::InternalString, core::option::Option<(loro_common::ContainerID, alloc::string::String)>), rustc_hash::FxBuildHasher>::{closure#0}>
+start and draw	0.06	<hashbrown::raw::RawTable<(vello::wgpu_engine::BufferProperties, alloc::vec::Vec<wgpu::api::buffer::Buffer>)>>::reserve_rehash::<hashbrown::map::make_hasher<vello::wgpu_engine::BufferProperties, alloc::vec::Vec<wgpu::api::buffer::Buffer>, std::hash::random::RandomState>::{closure#0}>
 effects	0.01	<hashbrown::raw::RawTable<(wgpu_core::track::TrackerIndex, alloc::sync::Arc<wgpu_core::resource::Buffer>)>>::reserve_rehash::<hashbrown::map::make_hasher<wgpu_core::track::TrackerIndex, alloc::sync::Arc<wgpu_core::resource::Buffer>, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>::{closure#0}>
 open a large project	0.10	<hashbrown::raw::RawTable<core::num::nonzero::NonZero<u32>>>::reserve_rehash::<<quick_cache::shard::CacheShard<usize, alloc::sync::Arc<loro_kv_store::block::Block>, loro_kv_store::sstable::BlockDataWeighter, ahash::random_state::RandomState, quick_cache::sync::DefaultLifecycle<usize, alloc::sync::Arc<loro_kv_store::block::Block>>, alloc::sync::Arc<quick_cache::sync_placeholder::Placeholder<alloc::sync::Arc<loro_kv_store::block::Block>>>>>::map_insert::{closure#0}>
 start	0.33	<hashbrown::raw::RawTable<usize> as core::clone::Clone>::clone_from
+start and list the tools	0.22	<hashbrown::raw::RawTable<usize>>::reserve_rehash::<indexmap::inner::get_hash<alloc::sync::Arc<str>, bae_app::registry::Entry<bae_model::effect::EffectDef>>::{closure#0}>
+start and draw	0.06	<hashbrown::raw::RawTable<usize>>::reserve_rehash::<indexmap::inner::get_hash<alloc::sync::Arc<str>, bae_app::registry::Entry<bae_model::effect::EffectDef>>::{closure#0}>::{closure#0}
 read .aep	0.14	<hashbrown::raw::RawTable<usize>>::reserve_rehash::<indexmap::inner::get_hash<alloc::sync::Arc<str>, bae_app::registry::Entry<dyn bae_model::command::DynCommand>>::{closure#0}>
 expressions	0.29	<hashbrown::raw::RawTable<usize>>::reserve_rehash::<indexmap::inner::get_hash<alloc::sync::Arc<str>, bae_app::registry::Entry<dyn bae_render::effect::Effect>>::{closure#0}>
+start and draw	0.06	<hashbrown::raw::RawTable<usize>>::reserve_rehash::<indexmap::inner::get_hash<naga::arena::handle::Handle<naga::ir::Expression>, (alloc::string::String, naga::span::Span)>::{closure#0}>
 effects	0.02	<hashbrown::raw::RawTable<usize>>::reserve_rehash::<indexmap::inner::get_hash<naga::arena::handle::Handle<naga::ir::Expression>, (alloc::string::String, naga::span::Span)>::{closure#0}>::{closure#0}
 effects	0.01	<hashbrown::raw::RawTable<usize>>::reserve_rehash::<indexmap::inner::get_hash<naga::arena::handle::Handle<naga::ir::Expression>, alloc::string::String>::{closure#0}>
 scene shapes-text	0.20	<hashbrown::raw::RawTable<usize>>::reserve_rehash::<indexmap::inner::get_hash<naga::front::wgsl::parse::ast::Dependency, ()>::{closure#0}>
@@ -1085,6 +1139,7 @@ scene matte-blur	0.36	<hashbrown::raw::TableLayout>::calculate_layout_for
 open a large project	0.31	<i32 as core::fmt::Display>::fmt
 effects	0.01	<i32>::div_euclid
 open a large project	0.74	<i64>::from_ascii_bytes_radix_impl
+start and draw	0.06	<icu_segmenter::rule_segmenter_v1::RuleBreakIterator<icu_segmenter::scaffold::Utf8> as core::iter::traits::iterator::Iterator>::next
 write jpeg	12.57	<image::codecs::jpeg::encoder::BitWriter<&mut alloc::vec::Vec<u8>>>::write_bits
 write jpeg	27.08	<image::codecs::jpeg::encoder::BitWriter<&mut alloc::vec::Vec<u8>>>::write_block
 start	0.33	<indexmap::inner::Core<alloc::sync::Arc<str>, bae_app::registry::Entry<dyn bae_model::command::DynCommand>> as core::clone::Clone>::clone_from
@@ -1095,6 +1150,7 @@ scene scene-3d	0.30	<indexmap::map::IndexMap<alloc::sync::Arc<str>, bae_app::reg
 start	0.33	<indexmap::map::IndexMap<alloc::sync::Arc<str>, bae_app::registry::Entry<bae_model::effect::EffectDef>>>::get_index_of::<str>
 scene shapes-text	0.22	<indexmap::map::IndexMap<alloc::sync::Arc<str>, bae_app::registry::Entry<dyn bae_model::command::DynCommand>>>::get_index_of::<str>
 start	0.33	<indexmap::map::IndexMap<alloc::sync::Arc<str>, bae_app::registry::Entry<dyn bae_render::effect::Effect>> as core::clone::Clone>::clone
+start and read	0.21	<indexmap::map::IndexMap<alloc::sync::Arc<str>, bae_app::registry::Entry<dyn bae_render::effect::Effect>>>::insert
 scene matte-blur	0.20	<indexmap::map::IndexMap<naga::arena::handle::Handle<naga::ir::Expression>, (alloc::string::String, naga::span::Span), core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>::insert_full
 write prores422	1.15	<indexmap::map::IndexMap<naga::arena::handle::Handle<naga::ir::Expression>, alloc::string::String, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>::get::<naga::arena::handle::Handle<naga::ir::Expression>>
 write tiff	1.61	<indexmap::map::IndexMap<naga::arena::handle::Handle<naga::ir::Expression>, alloc::string::String, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>::insert_full
@@ -1127,6 +1183,7 @@ start	0.30	<loro_internal::LoroDoc>::new
 script	0.08	<loro_internal::LoroDoc>::oplog_vv
 commands	0.09	<loro_internal::arena::ArenaContainers>::register_container
 read .aep	0.43	<loro_internal::arena::ArenaContainers>::register_one
+start and read	0.21	<loro_internal::arena::ArenaContainers>::set_parent
 read .aep	0.17	<loro_internal::arena::SharedArena>::get_container_id
 import models and layered files	1.96	<loro_internal::arena::SharedArena>::get_depth
 read .aep	0.17	<loro_internal::arena::SharedArena>::get_parent
@@ -1135,7 +1192,10 @@ read .aep	0.83	<loro_internal::arena::SharedArena>::idx_to_id
 scene blend-100	0.18	<loro_internal::arena::SharedArena>::register_container
 read .aep	1.16	<loro_internal::arena::SharedArena>::resolve_parent
 read .aep	0.14	<loro_internal::configure::Configure as core::default::Default>::default
-scene shapes-text	0.20	<loro_internal::encoding::value::ValueReader>::read_value_type_and_content
+start and read	0.21	<loro_internal::encoding::arena::EncodedContainer>::as_container_id
+start and read	0.21	<loro_internal::encoding::value::ValueReader>::read_value_type_and_content
+start and read	0.21	<loro_internal::handler::BasicHandler>::get_value
+start and read	0.21	<loro_internal::handler::MapHandler as loro_internal::handler::HandlerTrait>::get_value
 read .aep	0.17	<loro_internal::handler::MapHandler>::insert::<alloc::string::String>
 read .aep	1.01	<loro_internal::handler::MapHandler>::insert_with_txn
 read .aep	0.17	<loro_internal::handler::tree::TreeHandler>::children_num
@@ -1149,7 +1209,8 @@ import models and layered files	1.96	<loro_internal::op::content::InnerContent>:
 read .aep	0.17	<loro_internal::oplog::change_store::ChangeStore>::insert_change_inner
 pack	2.38	<loro_internal::oplog::change_store::ChangeStore>::parse_cached_block
 commands	0.06	<loro_internal::oplog::change_store::ChangesBlock>::get_change_index_by_counter
-scene nested	0.15	<loro_internal::oplog::change_store::ChangesBlockBytes>::parse
+start and read	0.21	<loro_internal::oplog::change_store::ChangesBlockBytes>::parse
+start and read	0.43	<loro_internal::oplog::change_store::block_encode::IterableEncodedOp as core::iter::traits::iterator::Iterator>::next
 read .aep	0.72	<loro_internal::state::DocState>::get_logical_child_index
 read .aep	0.14	<loro_internal::state::container_store::ContainerStore>::ensure_container
 read .aep	0.33	<loro_internal::state::container_store::ContainerStore>::get_or_create_mut
@@ -1159,6 +1220,7 @@ read .aep	0.17	<loro_internal::state::container_store::container_wrapper::Contai
 import models and layered files	3.92	<loro_internal::state::container_store::container_wrapper::ContainerWrapper>::map_get
 script	0.08	<loro_internal::state::container_store::container_wrapper::ContainerWrapper>::new
 read .aep	0.14	<loro_internal::state::container_store::inner_store::InnerStore>::get_mut
+start and read	0.21	<loro_internal::state::container_store::inner_store::InnerStore>::load_all
 read .aep	0.17	<loro_internal::state::container_store::inner_store::InnerStore>::track_value_cache
 read .aep	0.99	<loro_internal::state::map_state::MapEntries>::get
 read .aep	0.33	<loro_internal::state::map_state::MapState>::insert
@@ -1189,13 +1251,17 @@ open a large project	0.25	<loro_kv_store::sstable::SsTableIter>::next
 pack	2.38	<loro_rle::rle_vec::RleVec<[loro_internal::op::Op; 1]>>::push
 open a large project	0.33	<lz4_flex::sink::SliceSink as lz4_flex::sink::Sink>::extend_from_slice_wild
 scene video-4k	0.25	<lz4_flex::sink::SliceSink as lz4_flex::sink::Sink>::extend_from_within
+start and draw	0.06	<memmap2::Mmap>::map::<&std::fs::File>
 write exr	0.47	<miniz_oxide::deflate::core::HuffmanOxide>::optimize_table
+start and draw	0.13	<naga::arena::Arena<naga::front::wgsl::parse::ast::Expression>>::append
+start and draw	0.06	<naga::arena::Arena<naga::front::wgsl::parse::ast::GlobalDecl>>::append
 scene blend-100	0.19	<naga::arena::Arena<naga::ir::Constant>>::retain_mut::<naga::compact::compact::{closure#2}>::{closure#0}
 open a large project	0.10	<naga::arena::Arena<naga::ir::Expression>>::append
 write prores422	1.15	<naga::arena::Arena<naga::ir::Expression>>::retain_mut::<<naga::compact::FunctionMap>::compact::{closure#0}>::{closure#0}
 scene shapes-text	0.43	<naga::arena::Arena<naga::ir::Expression>>::retain_mut::<naga::compact::compact::{closure#1}>::{closure#0}
 scene matte-blur	0.18	<naga::arena::handlevec::HandleVec<naga::ir::Expression, naga::proc::constant_evaluator::ExpressionKind>>::insert
 scene blur-shadow-4k	0.28	<naga::arena::unique_arena::UniqueArena<naga::ir::Type> as core::ops::index::Index<naga::arena::handle::Handle<naga::ir::Type>>>::index
+start and draw	0.06	<naga::arena::unique_arena::UniqueArena<naga::ir::Type> as naga::span::SpanProvider<naga::ir::Type>>::get_span_context
 write h264	1.18	<naga::arena::unique_arena::UniqueArena<naga::ir::Type>>::insert
 scene matte-blur	0.36	<naga::back::Level as core::fmt::Display>::fmt
 open a large project	0.10	<naga::back::msl::Options>::get_resource_binding_target
@@ -1210,9 +1276,11 @@ effects	0.15	<naga::back::msl::writer::Writer<alloc::string::String>>::put_call_
 write tiff	1.47	<naga::back::msl::writer::Writer<alloc::string::String>>::put_expression
 open a large project	0.10	<naga::back::msl::writer::Writer<alloc::string::String>>::put_literal
 scene video-4k	0.28	<naga::back::msl::writer::Writer<alloc::string::String>>::put_load
+start and draw	0.06	<naga::back::msl::writer::Writer<alloc::string::String>>::put_possibly_const_expression::<(&naga::ir::Module, &naga::valid::ModuleInfo), <naga::back::msl::writer::Writer<alloc::string::String>>::put_const_expression::{closure#0}, <naga::back::msl::writer::Writer<alloc::string::String>>::put_const_expression::{closure#1}>
+start and draw	0.06	<naga::back::msl::writer::Writer<alloc::string::String>>::put_subscripted_access_chain
 scene shapes-text	0.22	<naga::back::msl::writer::Writer<alloc::string::String>>::put_unchecked_load
 scene shapes-text	0.22	<naga::back::msl::writer::Writer<alloc::string::String>>::put_unchecked_store
-effects	0.02	<naga::back::msl::writer::Writer<alloc::string::String>>::start_baking_expression
+start and draw	0.06	<naga::back::msl::writer::Writer<alloc::string::String>>::start_baking_expression
 write prores422	1.15	<naga::back::msl::writer::Writer<alloc::string::String>>::update_expressions_to_bake
 scene blur-shadow-4k	0.60	<naga::back::msl::writer::Writer<alloc::string::String>>::write_functions
 write tiff	1.47	<naga::back::msl::writer::Writer<alloc::string::String>>::write_wrapped_functions
@@ -1225,7 +1293,7 @@ effects	0.30	<naga::compact::handle_set_map::HandleMap<naga::ir::Expression>>::f
 scene blur-shadow-4k	0.30	<naga::compact::handle_set_map::HandleMap<naga::ir::Type>>::try_adjust
 effects	0.15	<naga::front::SymbolTable<&str, naga::arena::handle::Handle<naga::front::wgsl::parse::ast::Local>>>::push_scope
 write hevc	3.38	<naga::front::Typifier>::grow
-expressions	0.29	<naga::front::wgsl::Frontend>::parse
+start and draw	0.38	<naga::front::wgsl::Frontend>::parse
 scene matte-blur	0.40	<naga::front::wgsl::index::DependencySolver>::dfs
 effects	0.01	<naga::front::wgsl::lower::ArgumentContext>::next
 scene blur-shadow-4k	0.30	<naga::front::wgsl::lower::Components>::new
@@ -1237,11 +1305,11 @@ write tiff	1.47	<naga::front::wgsl::lower::ExpressionContext>::binary_op_splat
 scene blur-shadow-4k	0.30	<naga::front::wgsl::lower::ExpressionContext>::concretize
 effects	0.01	<naga::front::wgsl::lower::ExpressionContext>::convert_leaf_scalar
 write prores422	1.04	<naga::front::wgsl::lower::ExpressionContext>::convert_to_leaf_scalar
-scene blur-shadow-4k	2.22	<naga::front::wgsl::lower::ExpressionContext>::grow_types
+start and draw	2.57	<naga::front::wgsl::lower::ExpressionContext>::grow_types
 scene video-4k	0.25	<naga::front::wgsl::lower::ExpressionContext>::interrupt_emitter
 write hevc	0.53	<naga::front::wgsl::lower::ExpressionContext>::local
 effects	0.15	<naga::front::wgsl::lower::ExpressionContext>::register_type
-effects	0.01	<naga::front::wgsl::lower::ExpressionContext>::try_automatic_conversion_for_leaf_scalar
+start and draw	0.06	<naga::front::wgsl::lower::ExpressionContext>::try_automatic_conversion_for_leaf_scalar
 scene blur-shadow-4k	0.30	<naga::front::wgsl::lower::ExpressionContext>::try_automatic_conversions
 effects	0.01	<naga::front::wgsl::lower::ExpressionContext>::typifier
 scene scene-3d	0.30	<naga::front::wgsl::lower::Lowerer>::binding
@@ -1253,13 +1321,14 @@ scene blur-shadow-4k	0.28	<naga::front::wgsl::lower::Lowerer>::construct
 effects	0.02	<naga::front::wgsl::lower::Lowerer>::expression_for_abstract
 write tiff	1.61	<naga::front::wgsl::lower::Lowerer>::expression_for_reference
 scene blend-100	0.18	<naga::front::wgsl::lower::Lowerer>::finalize_type
-effects	0.01	<naga::front::wgsl::lower::Lowerer>::logical
+start and draw	0.06	<naga::front::wgsl::lower::Lowerer>::logical
 write h264	0.59	<naga::front::wgsl::lower::Lowerer>::lower
 write hevc	0.68	<naga::front::wgsl::lower::Lowerer>::type_and_init
 effects	0.01	<naga::front::wgsl::lower::Lowerer>::type_expression
 scene shapes-text	0.20	<naga::front::wgsl::lower::Lowerer>::type_specifier
 write prores4444	0.87	<naga::front::wgsl::lower::template_list::TemplateListIter>::finish
 open a large project	0.10	<naga::front::wgsl::lower::template_list::TemplateListIter>::maybe_array_size
+start and draw	0.06	<naga::front::wgsl::parse::BindingParser>::finish
 write prores4444	1.14	<naga::front::wgsl::parse::ExpressionContext>::declare_local
 write prores422	1.15	<naga::front::wgsl::parse::ExpressionContext>::parse_binary_op::<<naga::front::wgsl::parse::Parser>::equality_expression::{closure#0}, <naga::front::wgsl::parse::Parser>::equality_expression::{closure#1}>
 scene blur-shadow-4k	0.60	<naga::front::wgsl::parse::ExpressionContext>::parse_binary_op::<<naga::front::wgsl::parse::Parser>::equality_expression::{closure#1}::{closure#2}::{closure#2}::{closure#0}, <naga::front::wgsl::parse::Parser>::equality_expression::{closure#1}::{closure#2}::{closure#2}::{closure#1}>
@@ -1269,6 +1338,10 @@ write prores4444	0.87	<naga::front::wgsl::parse::ExpressionContext>::parse_binar
 scene scene-3d	0.61	<naga::front::wgsl::parse::Parser>::arguments
 effects	0.15	<naga::front::wgsl::parse::Parser>::block
 write prores4444	1.14	<naga::front::wgsl::parse::Parser>::component_or_swizzle_specifier
+start and draw	0.13	<naga::front::wgsl::parse::Parser>::equality_expression::{closure#1}::{closure#2}
+start and draw	0.06	<naga::front::wgsl::parse::Parser>::equality_expression::{closure#1}::{closure#2}::{closure#2}
+start and draw	0.06	<naga::front::wgsl::parse::Parser>::equality_expression::{closure#1}::{closure#2}::{closure#2}::{closure#1}
+start and draw	0.38	<naga::front::wgsl::parse::Parser>::equality_expression::{closure#1}::{closure#2}::{closure#2}::{closure#1}::{closure#1}
 scene matte-blur	0.18	<naga::front::wgsl::parse::Parser>::expression
 scene shapes-text	0.65	<naga::front::wgsl::parse::Parser>::expression::{closure#0}
 write prores422	1.15	<naga::front::wgsl::parse::Parser>::expression::{closure#0}::{closure#1}
@@ -1283,15 +1356,20 @@ write tiff	1.61	<naga::front::wgsl::parse::Parser>::ident_expr
 scene shapes-text	0.20	<naga::front::wgsl::parse::Parser>::lhs_expression
 scene matte-blur	0.36	<naga::front::wgsl::parse::Parser>::maybe_template_list
 scene matte-blur	0.60	<naga::front::wgsl::parse::Parser>::optionally_typed_ident
+start and draw	0.19	<naga::front::wgsl::parse::Parser>::pop_rule_span
+start and draw	0.25	<naga::front::wgsl::parse::Parser>::push_rule_span
+start and draw	0.06	<naga::front::wgsl::parse::Parser>::statement
 write prores4444	1.14	<naga::front::wgsl::parse::Parser>::statement::{closure#0}
 scene video-4k	0.25	<naga::front::wgsl::parse::Parser>::struct_body
 scene blur-shadow-4k	0.30	<naga::front::wgsl::parse::Parser>::type_specifier
 effects	1.05	<naga::front::wgsl::parse::Parser>::unary_expression
+start and draw	0.06	<naga::front::wgsl::parse::Parser>::variable_decl
 write prores4444	1.14	<naga::front::wgsl::parse::Parser>::variable_or_value_or_func_call_or_variable_updating_statement
-effects	3.76	<naga::front::wgsl::parse::lexer::Lexer>::next
+start and draw	4.13	<naga::front::wgsl::parse::lexer::Lexer>::next
 write prores422	3.12	<naga::front::wgsl::parse::lexer::Lexer>::next_ident
 scene shapes-text	0.22	<naga::front::wgsl::parse::lexer::Lexer>::next_ident_with_span
-effects	0.02	<naga::front::wgsl::parse::lexer::Lexer>::next_if
+start and draw	0.13	<naga::front::wgsl::parse::lexer::Lexer>::next_if
+start and draw	0.38	<naga::front::wgsl::parse::lexer::Lexer>::peek
 write h264	0.60	<naga::front::wgsl::parse::lexer::Lexer>::start_byte_offset
 scene matte-blur	0.72	<naga::front::wgsl::parse::lexer::Token as core::cmp::PartialEq>::eq
 write prores422	1.15	<naga::ir::Expression as core::clone::Clone>::clone
@@ -1307,6 +1385,7 @@ scene matte-blur	0.20	<naga::ir::TypeInner>::automatically_converts_to
 effects	0.30	<naga::ir::TypeInner>::is_abstract
 scene blur-shadow-4k	0.30	<naga::ir::TypeInner>::non_struct_equivalent
 scene blur-shadow-4k	0.28	<naga::ir::TypeInner>::scalar_for_conversions
+start and draw	0.06	<naga::ir::TypeInner>::scalar_width
 scene matte-blur	0.36	<naga::ir::TypeInner>::try_size
 scene matte-blur	0.20	<naga::ir::TypeInner>::vector_size_and_scalar
 open a large project	0.21	<naga::proc::GlobalCtx>::get_const_val_from::<u32, naga::proc::ConstValueError>
@@ -1314,6 +1393,7 @@ write prores4444	0.87	<naga::proc::constant_evaluator::ConstantEvaluator>::appen
 scene shapes-text	0.22	<naga::proc::constant_evaluator::ConstantEvaluator>::cast
 scene video-4k	0.25	<naga::proc::constant_evaluator::ConstantEvaluator>::check_and_get
 scene matte-blur	0.20	<naga::proc::constant_evaluator::ConstantEvaluator>::copy_from
+start and draw	0.06	<naga::proc::constant_evaluator::ConstantEvaluator>::math
 scene scene-3d	0.30	<naga::proc::constant_evaluator::ConstantEvaluator>::register_evaluated_expr
 write tiff	1.61	<naga::proc::constant_evaluator::ConstantEvaluator>::try_eval_and_append
 scene shapes-text	0.20	<naga::proc::constant_evaluator::ConstantEvaluator>::try_eval_and_append_impl
@@ -1323,17 +1403,19 @@ open a large project	0.33	<naga::proc::emitter::Emitter>::finish
 scene shapes-text	0.43	<naga::proc::layouter::Layouter>::update
 write prores4444	1.74	<naga::proc::namer::Namer>::call
 scene shapes-text	0.65	<naga::proc::namer::Namer>::reset
+start and draw	0.06	<naga::proc::overloads::any_overload_set::AnyOverloadSet as naga::proc::overloads::OverloadSet>::arg
+start and draw	0.06	<naga::proc::overloads::any_overload_set::AnyOverloadSet as naga::proc::overloads::OverloadSet>::most_preferred
 effects	0.15	<naga::proc::overloads::list::List as naga::proc::overloads::OverloadSet>::arg
 scene video-4k	0.50	<naga::proc::overloads::regular::Regular as naga::proc::overloads::OverloadSet>::arg
 scene blur-shadow-4k	0.28	<naga::proc::typifier::TypeResolution as core::clone::Clone>::clone
 write prores4444	0.87	<naga::proc::typifier::TypeResolution>::inner_with
 open a large project	0.17	<naga::valid::Validator>::emit_expression
-effects	0.01	<naga::valid::Validator>::validate_atomic
+start and draw	0.06	<naga::valid::Validator>::validate_atomic
 write prores4444	1.14	<naga::valid::Validator>::validate_block
 write tiff	1.47	<naga::valid::Validator>::validate_block_handles
 write prores4444	1.14	<naga::valid::Validator>::validate_block_impl
 effects	0.60	<naga::valid::Validator>::validate_expression
-effects	0.01	<naga::valid::Validator>::validate_expression::resolve_index_limit
+start and draw	0.06	<naga::valid::Validator>::validate_expression::resolve_index_limit
 write prores422	1.15	<naga::valid::Validator>::validate_function
 scene blur-shadow-4k	0.60	<naga::valid::Validator>::validate_impl
 write prores422	1.15	<naga::valid::Validator>::validate_module_handles::{closure#3}
@@ -1365,31 +1447,46 @@ read stills	0.12	<png::decoder::stream::StreamingDecoder>::update
 scene blend-100	0.19	<png::decoder::unfiltering_buffer::UnfilteringBuffer>::unfilter_curr_row_in_place
 read movies	0.09	<png::encoder::PartialInfo>::raw_row_length_from_width
 open a large project	0.42	<postcard::de::deserializer::Deserializer<postcard::de::flavors::Slice>>::try_take_varint_u64
+start and read	0.21	<postcard::de::deserializer::Deserializer<serde_columnar::columnar_internal::Cursor>>::try_take_varint_u64
 print a large project	0.37	<postcard::de::deserializer::SeqAccess<postcard::de::flavors::Slice> as serde_core::de::SeqAccess>::next_element::<loro_common::internal_string::InternalString>
 open a large project	0.08	<postcard::de::flavors::Slice as postcard::de::flavors::Flavor>::pop
 open a large project	0.08	<quick_cache::linked_slab::LinkedSlab<quick_cache::shard::Entry<usize, alloc::sync::Arc<loro_kv_store::block::Block>, alloc::sync::Arc<quick_cache::sync_placeholder::Placeholder<alloc::sync::Arc<loro_kv_store::block::Block>>>>>>::link
-save .aep	0.09	<read_fonts::CollectionRef>::get
+start and draw	0.13	<read_fonts::CollectionRef>::get
 open a large project	7.20	<read_fonts::FileRef>::new
 scene shapes-text	0.39	<read_fonts::FontRef>::from_index
 open a large project	0.31	<read_fonts::FontRef>::table_data
+start and draw	0.06	<read_fonts::model::font::Font>::normalized_coords
+start and draw	0.06	<read_fonts::model::font::tables::Tables>::gpos_state
+start and draw	0.06	<read_fonts::ps::charstring::Evaluator>::evaluate_impl
+start and draw	0.06	<read_fonts::ps::charstring::TransformSink<read_fonts::ps::charstring::NopFilterSink<skrifa::outline::cff::PenSink<skrifa::outline::unscaled::PointsFromPath<skrifa::outline::unscaled::UnscaledOutlineBuf<256>>>>>>::transform
+start and draw	0.06	<read_fonts::tables::cmap::Cmap4>::end_code
 open a large project	2.65	<read_fonts::tables::cmap::Cmap>::best_subtable
 open a large project	0.25	<read_fonts::tables::fvar::Fvar>::axis_instance_arrays
 open a large project	0.08	<read_fonts::tables::gpos::Gpos>::lookup_list
 write prores422	1.04	<read_fonts::tables::layout::CoverageFormat1>::glyph_array
 open a large project	0.08	<read_fonts::tables::loca::Loca>::get
-effects	0.01	<read_fonts::tables::name::CharIter as core::iter::traits::iterator::Iterator>::next
+start and draw	0.31	<read_fonts::tables::name::CharIter as core::iter::traits::iterator::Iterator>::next
 pack	1.69	<rustc_hash::FxBuildHasher as core::hash::BuildHasher>::hash_one::<&loro_common::ContainerID>
+start and list the tools	0.22	<rustc_hash::FxBuildHasher as core::hash::BuildHasher>::hash_one::<&loro_common::internal_string::InternalString>
 effects	0.01	<rustc_hash::FxBuildHasher as core::hash::BuildHasher>::hash_one::<&str>
 write png	0.06	<rustc_hash::FxHasher as core::hash::Hasher>::write
 script	0.08	<schemars::_private::MaybeSerializeWrapper<alloc::string::String>>::maybe_to_value
+start and list the tools	0.22	<schemars::_private::MaybeSerializeWrapper<core::option::Option<bae_model::text::ParagraphStyle>>>::maybe_to_value
+start and list the tools	0.22	<schemars::generate::SchemaGenerator>::json_schema_internal::<alloc::vec::Vec<bae_model::text::StyleRun<bae_model::text::ParagraphStyle>>>
 list the tools	0.18	<schemars::generate::SchemaGenerator>::json_schema_internal::<alloc::vec::Vec<bae_motion::layer::CreateLayerParams>>
+start and list the tools	0.22	<schemars::generate::SchemaGenerator>::json_schema_internal::<f64>
 list the tools	0.18	<schemars::generate::SchemaGenerator>::subschema_for::<bae_interop_psd::import::Document>
 script	0.08	<schemars::generate::SchemaGenerator>::subschema_for::<core::option::Option<bae_model::path::PrimPath>>
 list the tools	0.18	<schemars::generate::SchemaGenerator>::subschema_for::<core::option::Option<std::path::PathBuf>>
+start and list the tools	0.22	<schemars::generate::SchemaGenerator>::subschema_for::find_ref
+start and list the tools	0.22	<schemars::schema::Schema as core::convert::TryFrom<serde_json::value::Value>>::try_from
+start and list the tools	1.10	<schemars::schema::ser::OrderedKeywordWrapper as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>
+start and list the tools	0.44	<schemars::schema::ser::OrderedKeywordWrapper as serde_core::ser::Serialize>::serialize::serialize_schema_property::<serde_json::value::ser::Serializer>
 open a large project	0.17	<serde::private::de::content::ContentDeserializer<serde_json::error::Error> as serde_core::de::Deserializer>::deserialize_identifier::<serde::private::small::Key>
 open a large project	0.10	<serde::private::de::content::ContentDeserializer<serde_json::error::Error> as serde_core::de::Deserializer>::deserialize_string::<serde_core::de::impls::StringVisitor>
 print a large project	0.05	<serde::private::de::content::ContentDeserializer<serde_json::error::Error> as serde_core::de::Deserializer>::deserialize_tuple::<serde_core::de::impls::ArrayVisitor<[f64; 4]>>
 scene scene-3d	0.60	<serde::private::small::Key as serde_core::de::Visitor>::visit_str::<serde_json::error::Error>
+start and read	0.21	<serde::private::small::Key as serde_core::de::Visitor>::visit_str::<toml::de::error::Error>
 pack	1.69	<serde::private::small::Names>::place
 scene video-4k	0.28	<serde_columnar::iterable::AnyRleIter<i128>>::try_next
 print a large project	0.05	<serde_columnar::strategy::rle::AnyRleDecoder<i128>>::try_next
@@ -1406,7 +1503,9 @@ open a large project	0.83	<serde_json::de::MapAccess<serde_json::read::StrRead> 
 open a large project	0.41	<serde_json::de::MapAccess<serde_json::read::StrRead> as serde_core::de::MapAccess>::next_value_seed::<serde::private::de::AdjacentlyTaggedEnumVariantSeed<<bae_model::value::Value as serde_core::de::Deserialize>::deserialize::__Field>>
 print a large project	0.21	<serde_json::de::MapAccess<serde_json::read::StrRead> as serde_core::de::MapAccess>::next_value_seed::<serde::private::de::content::ContentVisitor>
 open a large project	0.25	<serde_json::de::SeqAccess<_> as serde_core::de::SeqAccess>::next_element_seed::has_next_element::<serde_json::read::StrRead>
-list the tools	0.15	<serde_json::map::Map<alloc::string::String, serde_json::value::Value>>::get::<str>
+start and list the tools	0.44	<serde_json::map::Iter as core::iter::traits::iterator::Iterator>::next
+start and list the tools	0.22	<serde_json::map::Map<alloc::string::String, serde_json::value::Value>>::entry::<&str>
+start and list the tools	1.32	<serde_json::map::Map<alloc::string::String, serde_json::value::Value>>::get::<str>
 open a large project	3.23	<serde_json::read::SliceRead>::skip_to_escape
 open a large project	0.52	<serde_json::read::SliceRead>::skip_to_escape_slow
 open a large project	2.81	<serde_json::read::StrRead as serde_json::read::Read>::parse_str
@@ -1423,7 +1522,7 @@ print a large project	0.06	<serde_json::value::ser::SerializeMap as serde_core::
 print a large project	0.05	<serde_json::value::ser::SerializeMap as serde_core::ser::SerializeMap>::serialize_entry::<str, bool>
 print a large project	0.12	<serde_json::value::ser::SerializeMap as serde_core::ser::SerializeMap>::serialize_entry::<str, f64>
 list the tools	1.95	<serde_json::value::ser::SerializeMap as serde_core::ser::SerializeMap>::serialize_key::<alloc::string::String>
-print a large project	0.23	<serde_json::value::ser::SerializeMap as serde_core::ser::SerializeMap>::serialize_key::<str>
+start and list the tools	1.32	<serde_json::value::ser::SerializeMap as serde_core::ser::SerializeMap>::serialize_key::<str>
 import models and layered files	1.96	<serde_json::value::ser::SerializeMap as serde_core::ser::SerializeMap>::serialize_value::<&bae_model::value::Value>
 list the tools	2.84	<serde_json::value::ser::SerializeMap as serde_core::ser::SerializeMap>::serialize_value::<serde_json::value::Value>
 print a large project	0.16	<serde_json::value::ser::SerializeMap as serde_core::ser::SerializeStruct>::serialize_field::<bae_model::attr::Interpolation>
@@ -1432,10 +1531,12 @@ print a large project	0.16	<serde_json::value::ser::Serializer as serde_core::se
 list the tools	0.15	<serde_json::value::ser::Serializer as serde_core::ser::Serializer>::collect_seq::<&alloc::vec::Vec<bae_motion::effect::PresetEffect>>
 list the tools	0.71	<serde_json::value::ser::Serializer as serde_core::ser::Serializer>::collect_seq::<&alloc::vec::Vec<serde_json::value::Value>>
 list the tools	0.53	<serde_json::value::ser::Serializer as serde_core::ser::Serializer>::serialize_seq
+start and read	0.21	<serde_spanned::spanned::Spanned<alloc::borrow::Cow<str>> as core::clone::Clone>::clone
 commands	0.03	<smallvec::SmallVec<[(loro_common::internal_string::InternalString, loro_internal::delta::map_delta::MapValue); 1]>>::try_grow
 write prores4444	1.14	<smallvec::SmallVec<[bae_anim::expr::fast::V; 8]>>::from_elem
 scene scene-3d	0.30	<smallvec::SmallVec<[core::mem::manually_drop::ManuallyDrop<alloc::boxed::Box<dyn wgpu_hal::dynamic::DynTextureView>>; 1]>>::reserve_one_unchecked
 save .aep	0.37	<std::ffi::os_str::OsStr as core::cmp::PartialEq>::eq
+start and draw	0.06	<std::ffi::os_str::OsStr>::eq_ignore_ascii_case::<&str>
 start	0.30	<std::ffi::os_str::OsStr>::to_str
 start	0.33	<std::fs::File as alloc::io::read::Read>::read_to_end
 write mov-animation	0.15	<std::fs::File as core::io::write::Write>::write_all
@@ -1459,6 +1560,7 @@ scene video-4k	0.25	<std::hash::random::RandomState as core::hash::BuildHasher>:
 read .aep	1.16	<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&str>
 scene matte-blur	0.18	<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&vello::recording::ResourceId>
 scene shapes-text	0.22	<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&vello::wgpu_engine::BufferProperties>
+start and list the tools	0.22	<std::io::stdio::Stderr as core::io::write::Write>::write_all
 scene video-4k	0.25	<std::io::stdio::StdoutLock as core::io::write::Write>::write_all
 scene scene-3d	0.30	<std::path::Components as core::cmp::PartialEq>::eq
 scene nested	0.58	<std::path::Components as core::iter::traits::iterator::Iterator>::next
@@ -1468,6 +1570,7 @@ read stills	0.01	<std::path::Display as core::fmt::Display>::fmt
 scene shapes-text	0.65	<std::path::Path as core::hash::Hash>::hash::<hashbrown::hasher::DefaultHasher>
 scene nested	1.94	<std::path::Path as core::hash::Hash>::hash::<rustc_hash::FxHasher>
 scene blend-100	0.19	<std::path::Path as core::hash::Hash>::hash::<std::hash::random::DefaultHasher>
+start and read	0.43	<std::path::PathBuf>::_push
 scene blend-100	0.19	<std::path::PathBuf>::pop
 save .aep	0.09	<std::sync::mpmc::Receiver<(core::result::Result<serde_json::value::Value, alloc::string::String>, bae_script::host::Versions)>>::recv
 commands	0.03	<std::sync::mpmc::Sender<(core::option::Option<bae_agent::tools::ToolEntry>, core::result::Result<bae_agent::server::Done, bae_agent::session::AgentError>)> as core::ops::drop::Drop>::drop
@@ -1482,11 +1585,13 @@ scene blur-shadow-4k	0.30	<std::sync::mpmc::waker::SyncWaker>::register
 write prores422	1.04	<std::sync::mpmc::waker::Waker>::register_with_packet
 script	0.07	<std::sync::once::Once>::call_once::<bae_ui::i18n::with_shell_strings::{closure#0}>::{closure#0}
 scene video-4k	0.28	<std::sync::once::Once>::call_once_force::<<std::sync::lazy_lock::LazyLock<alloc::sync::Arc<lock_api::mutex::Mutex<parking_lot::raw_mutex::RawMutex, core::option::Option<bae_text::fonts::FontSystem>>>>>::force::{closure#0}>::{closure#0}
+start and draw	0.06	<std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<alloc::boxed::Box<dyn core::any::Any + core::marker::Send + core::marker::Sync>>>::initialize<<std::sync::once_lock::OnceLock<alloc::boxed::Box<dyn core::any::Any + core::marker::Send + core::marker::Sync>>>::get_or_init<read_fonts::model::font::interop::_get_or_init_shaping_data<harfrust::shaper_font::layout_cache::{closure#0}>::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0}
 scene matte-blur	0.20	<std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<alloc::vec::Vec<&bae_prefs::schema::Pref>>>::initialize<<std::sync::once_lock::OnceLock<alloc::vec::Vec<&bae_prefs::schema::Pref>>>::get_or_init<bae_prefs::schema::all::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0}
 start	0.30	<std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<bae_catalog::blob::Tables>>::initialize<<std::sync::once_lock::OnceLock<bae_catalog::blob::Tables>>::get_or_init<bae_catalog::blob::tables::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0}
 write hevc	0.68	<std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<bae_ui_motion::catalog::blob::Tables>>::initialize<<std::sync::once_lock::OnceLock<bae_ui_motion::catalog::blob::Tables>>::get_or_init<bae_ui_motion::catalog::blob::tables::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0}
 expressions	0.29	<std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<core::option::Option<u64>>>::initialize<<std::sync::once_lock::OnceLock<core::option::Option<u64>>>::get_or_init<bae_render::exec::steps::budget::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0}
 effects	0.01	<std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<core::result::Result<alloc::sync::Arc<bae_plugin::declarative::GpuProgram>, alloc::string::String>>>::initialize<<std::sync::once_lock::OnceLock<core::result::Result<alloc::sync::Arc<bae_plugin::declarative::GpuProgram>, alloc::string::String>>>::get_or_init<<bae_plugin::declarative::ProgramSlot>::compile::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0}
+start and read	0.21	<std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<fn() -> bool>>::initialize<<std::sync::once_lock::OnceLock<fn() -> bool>>::get_or_init<<std::sync::once_lock::OnceLock<fn() -> bool>>::try_insert::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0}
 read .aep	0.17	<std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<std::collections::hash::map::HashMap<alloc::string::String, alloc::vec::Vec<std::path::PathBuf>>>>::initialize<<std::sync::once_lock::OnceLock<std::collections::hash::map::HashMap<alloc::string::String, alloc::vec::Vec<std::path::PathBuf>>>>::get_or_init<<bae_interop_ae::relink::ProjectSearch>::by_name::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0}
 write prores4444	0.87	<std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<u64>>::initialize<<std::sync::once_lock::OnceLock<u64>>::get_or_init<<std::sync::once_lock::OnceLock<u64>>::try_insert::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0}
 scene video-4k	0.25	<std::sys::fs::unix::File>::open_c
@@ -1496,6 +1601,7 @@ read movies	0.18	<std::sys::pal::unix::sync::mutex::Mutex>::init
 effects	0.01	<std::sys::pal::unix::time::Timespec>::new
 scene shapes-text	0.20	<std::sys::sync::mutex::pthread::Mutex>::lock
 read movies	0.39	<std::sys::sync::once::queue::Once>::call
+start and draw	0.06	<std::sys::sync::once::queue::Once>::state
 save .aep	0.09	<std::sys::sync::once_box::OnceBox<std::sys::pal::unix::sync::mutex::Mutex>>::initialize::<<std::sys::sync::mutex::pthread::Mutex>::get::{closure#0}>
 scene video-4k	0.28	<std::sys::thread::unix::Thread>::new::thread_start
 scene video-4k	0.28	<std::sys::thread_local::native::lazy::Storage<core::cell::Cell<core::option::Option<std::sync::mpmc::context::Context>>, ()>>::get_or_init_slow::<<std::sync::mpmc::context::Context>::with::CONTEXT::__rust_std_internal_init_fn>
@@ -1505,28 +1611,32 @@ read movies	0.09	<std::thread::lifecycle::spawn_unchecked<<bae_render::export::E
 expressions	0.29	<std::thread::local::LocalKey<core::cell::RefCell<core::option::Option<bae_anim::expr::Scope>>>>::with::<bae_anim::expr::evaluate::{closure#10}, ()>
 read .aep	0.17	<std::thread::thread::Thread>::park_timeout
 write h264	0.60	<std::time::Instant>::elapsed
-start	0.30	<str as core::cmp::Ord>::cmp
-write prores4444	0.87	<str as core::cmp::PartialEq>::eq
+start and read	0.64	<str as core::cmp::Ord>::cmp
+start and list the tools	1.10	<str as core::cmp::PartialEq>::eq
 save .aep	0.26	<str>::contains::<&str>
-save .aep	0.09	<str>::replace::<&str>
+start and list the tools	0.22	<str>::replace::<&str>
 effects	0.01	<str>::replace::<char>
 read .aep	0.14	<str>::split::<char>
+start and read	0.21	<str>::starts_with::<[char; 2]>
 read .aep	0.17	<str>::strip_prefix::<char>
 script	0.14	<str>::trim_end_matches::<char>
 start	0.66	<str>::trim_matches::<<char>::is_whitespace>
 read stills	0.02	<tiff::decoder::ifd::Value>::into_u64_vec
-start	0.33	<toml::de::deserializer::table::TableMapAccess as serde_core::de::MapAccess>::next_key::<alloc::string::String>
+start and list the tools	0.44	<toml::de::deserializer::table::TableMapAccess as serde_core::de::MapAccess>::next_key::<alloc::string::String>
 start	0.89	<toml::de::deserializer::table::TableMapAccess as serde_core::de::MapAccess>::next_value::<toml::value::Value>
 start	0.66	<toml::de::deserializer::table::TableMapAccess as serde_core::de::MapAccess>::next_value_seed::<core::marker::PhantomData<toml::value::Value>>
-pack	1.69	<toml::de::deserializer::value::ValueDeserializer as serde_core::de::Deserializer>::deserialize_any::<<toml::value::Value as serde_core::de::Deserialize>::deserialize::ValueVisitor>
+start and read	1.92	<toml::de::deserializer::value::ValueDeserializer as serde_core::de::Deserializer>::deserialize_any::<<toml::value::Value as serde_core::de::Deserialize>::deserialize::ValueVisitor>
 pack	2.38	<toml::de::parser::array::State>::finish_value
-start	0.33	<toml::de::parser::devalue::DeInteger>::to_i64
+start and read	0.43	<toml::de::parser::devalue::DeInteger>::to_i64
 pack	2.38	<toml::de::parser::document::State>::finish_table
 start	3.26	<toml::de::parser::key::State>::close_key
 start	9.97	<toml::map::Map<serde_spanned::spanned::Spanned<alloc::borrow::Cow<str>>, serde_spanned::spanned::Spanned<toml::de::parser::devalue::DeValue>>>::parse
 scene blend-100	0.18	<toml::value::Value as core::clone::Clone>::clone
 start	1.99	<toml::value::Value as serde_core::de::Deserializer>::deserialize_any::<<bae_plugin::manifest::ParamDecl as serde_core::de::Deserialize>::deserialize::__Visitor>
-start	0.30	<toml_parser::parser::event::ValidateWhitespace as toml_parser::parser::event::EventReceiver>::newline
+start and read	0.21	<toml::value::Value>::as_str
+start and read	0.21	<toml_parser::parser::event::ValidateWhitespace as toml_parser::parser::event::EventReceiver>::array_table_open
+start and read	0.21	<toml_parser::parser::event::ValidateWhitespace as toml_parser::parser::event::EventReceiver>::key_val_sep
+start and read	0.64	<toml_parser::parser::event::ValidateWhitespace as toml_parser::parser::event::EventReceiver>::newline
 start	0.30	<toml_parser::parser::event::ValidateWhitespace as toml_parser::parser::event::EventReceiver>::simple_key
 pack	1.69	<toml_parser::source::Source>::get_raw_str
 open a large project	0.25	<twox_hash::xxhash32::Hasher as core::hash::Hasher>::write
@@ -1537,7 +1647,7 @@ start	0.33	<u32 as serde_core::de::Deserialize>::deserialize::<toml::value::Valu
 scene shapes-text	0.65	<u64 as core::fmt::Display>::fmt
 write png	0.06	<u64 as core::slice::cmp::SliceContains>::slice_contains
 print a large project	0.29	<u64 as itoa::Unsigned>::fmt
-print a large project	0.35	<u8 as <[_]>::to_vec_in::ConvertVec>::to_vec::<alloc::alloc::Global>
+start and list the tools	0.66	<u8 as <[_]>::to_vec_in::ConvertVec>::to_vec::<alloc::alloc::Global>
 open a large project	0.08	<u8 as core::fmt::UpperHex>::fmt
 start	0.30	<u8 as core::slice::cmp::SlicePartialEq<u8>>::equal_same_length
 pack	2.38	<unicode_normalization::decompose::Decompositions<core::str::iter::Chars>>::push_back
@@ -1559,6 +1669,7 @@ scene shapes-text	0.39	<vello_encoding::path::PathEncoder>::close
 scene shapes-text	0.43	<vello_encoding::path::PathEncoder>::cubic_to
 scene shapes-text	0.39	<vello_encoding::path::PathEncoder>::line_to
 scene shapes-text	0.39	<vello_encoding::resolve::Resolver>::resolve
+start and draw	0.06	<wgpu::api::adapter::Adapter>::get_info
 write prores422	1.04	<wgpu::api::buffer::Buffer>::unmap
 scene video-4k	0.25	<wgpu::api::buffer::MapContext>::validate_and_add
 scene matte-blur	0.20	<wgpu::api::command_buffer_actions::DeferredCommandBufferActions>::append
@@ -1703,6 +1814,7 @@ scene shapes-text	0.22	<wgpu_hal::metal::CommandBuffer as wgpu_hal::dynamic::Dyn
 write prores4444	0.87	<wgpu_hal::metal::CommandEncoder as wgpu_hal::dynamic::command::DynCommandEncoder>::begin_compute_pass
 read movies	1.08	<wgpu_hal::metal::CommandEncoder as wgpu_hal::dynamic::command::DynCommandEncoder>::begin_encoding
 scene video-4k	0.50	<wgpu_hal::metal::CommandEncoder as wgpu_hal::dynamic::command::DynCommandEncoder>::begin_render_pass
+start and draw	0.06	<wgpu_hal::metal::CommandEncoder as wgpu_hal::dynamic::command::DynCommandEncoder>::clear_buffer
 read movies	0.37	<wgpu_hal::metal::CommandEncoder as wgpu_hal::dynamic::command::DynCommandEncoder>::copy_buffer_to_texture
 scene matte-blur	0.20	<wgpu_hal::metal::CommandEncoder as wgpu_hal::dynamic::command::DynCommandEncoder>::copy_texture_to_buffer
 scene video-4k	0.25	<wgpu_hal::metal::CommandEncoder as wgpu_hal::dynamic::command::DynCommandEncoder>::end_compute_pass
@@ -1725,9 +1837,10 @@ scene matte-blur	0.20	<wgpu_hal::metal::ComputePipeline as wgpu_hal::dynamic::Dy
 read movies	0.10	<wgpu_hal::metal::Device as wgpu_hal::dynamic::device::DynDevice>::add_raw_texture
 scene blend-100	0.71	<wgpu_hal::metal::Device as wgpu_hal::dynamic::device::DynDevice>::check_if_oom
 write prores422	2.08	<wgpu_hal::metal::Device as wgpu_hal::dynamic::device::DynDevice>::create_bind_group
+start and draw	0.06	<wgpu_hal::metal::Device as wgpu_hal::dynamic::device::DynDevice>::create_bind_group_layout
 write prores4444	0.87	<wgpu_hal::metal::Device as wgpu_hal::dynamic::device::DynDevice>::create_buffer
 scene matte-blur	0.20	<wgpu_hal::metal::Device as wgpu_hal::dynamic::device::DynDevice>::create_command_encoder
-effects	0.03	<wgpu_hal::metal::Device as wgpu_hal::dynamic::device::DynDevice>::create_pipeline_layout
+start and draw	0.13	<wgpu_hal::metal::Device as wgpu_hal::dynamic::device::DynDevice>::create_pipeline_layout
 effects	0.01	<wgpu_hal::metal::Device as wgpu_hal::dynamic::device::DynDevice>::create_shader_module
 scene scene-3d	0.30	<wgpu_hal::metal::Device as wgpu_hal::dynamic::device::DynDevice>::create_texture
 scene blend-100	0.18	<wgpu_hal::metal::Device as wgpu_hal::dynamic::device::DynDevice>::create_texture_view
@@ -1758,8 +1871,9 @@ scene matte-blur	0.20	<wgpu_types::texture::format::TextureFormat>::guaranteed_f
 write prores4444	0.87	<wgpu_types::texture::format::TextureFormat>::sample_type
 read stills	6.94	<zlib_rs::inflate::writer::Writer>::copy_match_runtime_dispatch
 start	0.66	<zlib_rs::inflate::writer::Writer>::extend_from_window_runtime_dispatch
+start and read	0.21	<zlib_rs::stable::Inflate as core::ops::drop::Drop>::drop
 read stills	0.51	<zlib_rs::stable::Inflate>::decompress
-scene shapes-text	0.20	<zlib_rs::stable::Inflate>::new
+start and read	0.21	<zlib_rs::stable::Inflate>::new
 read stills	0.28	<zune_core::bytestream::reader::no_std_readers::ZCursor<alloc::vec::Vec<u8>> as alloc::io::read::Read>::read
 read stills	7.08	<zune_jpeg::bitstream::BitStream>::decode_mcu_block::<zune_core::bytestream::reader::no_std_readers::ZCursor<alloc::vec::Vec<u8>>>
 read stills	0.09	<zune_jpeg::decoder::JpegDecoder<zune_core::bytestream::reader::no_std_readers::ZCursor<alloc::vec::Vec<u8>>>>::decode_headers_internal
@@ -1773,11 +1887,13 @@ read .aep	0.17	__rustc::__rust_realloc
 start	0.30	alloc::boxed::box_new_uninit
 open a large project	0.08	alloc::collections::btree::node::move_to_slice::<loro_internal::delta::map_delta::MapValue>
 list the tools	0.15	alloc::collections::btree::node::slice_insert::<alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>>
+start and list the tools	0.66	alloc::collections::btree::node::slice_insert::<alloc::collections::btree::map::BTreeMap<alloc::string::String, i32>>
 start	0.30	alloc::fmt::format
 start	0.59	alloc::fmt::format::format_inner
 scene scene-3d	0.30	alloc::io::cursor::vec_write_all::<alloc::alloc::Global>
 save .aep	0.09	alloc::io::read::default_read_buf::<<flate2::zlib::read::ZlibDecoder<&[u8]> as alloc::io::read::Read>::read_buf::{closure#0}>
-effects	0.01	alloc::sync::arcinner_layout_for_value_layout
+start and draw	0.06	alloc::str::join_generic_copy::<str, u8, &str>
+start and draw	0.06	alloc::sync::arcinner_layout_for_value_layout
 save .aep	0.17	alloc::vec::from_elem::<u8>
 script	0.45	bae_agent::server::changed_paths
 commands	0.06	bae_agent::timeargs::branch_matches
@@ -1823,15 +1939,16 @@ scene shapes-text	0.20	bae_cli::main
 start	0.33	bae_cli::run
 effects	0.01	bae_effects::blur::plan_gaussian
 scene blur-shadow-4k	0.30	bae_effects::blur::plan_levels
-start	0.33	bae_effects::categories::color::register
+start and read	0.43	bae_effects::categories::color::register
 scene nested	0.14	bae_effects::categories::controls::preset::ae_name
+start and draw	0.06	bae_effects::categories::distort::elastic::masks
 start	0.30	bae_effects::categories::distort::register
-start	0.33	bae_effects::categories::generate::register
+start and read	0.43	bae_effects::categories::generate::register
 effects	0.01	bae_effects::categories::generate::strokes::color
 start	0.30	bae_effects::categories::keying::keyer::builtin
 start	0.59	bae_effects::categories::packages
 effects	0.01	bae_effects::categories::perspective::filters::sphere_bounds
-scene matte-blur	0.20	bae_effects::categories::perspective::register
+start and list the tools	0.22	bae_effects::categories::perspective::register
 effects	0.01	bae_effects::categories::simulation::particles::playground::render
 effects	0.01	bae_effects::categories::simulation::particles::wave_world::wire::{closure#0}
 effects	0.01	bae_effects::categories::simulation::particles::wave_world::wire::{closure#2}
@@ -1855,6 +1972,7 @@ start	1.99	bae_effects::ink::told
 pack	1.69	bae_effects::obsolete::color::legacy_channel
 start	0.66	bae_effects::obsolete::register
 write prores422	1.15	bae_effects::registry::{closure#0}
+start and read	0.21	bae_effects::rust_builtin
 save .aep	0.09	bae_extendscript::builtins::find
 save .aep	0.26	bae_extendscript::builtins::host_lib::define_property
 read .aep	0.14	bae_extendscript::builtins::host_lib::json_stringify
@@ -1944,6 +2062,7 @@ scene nested	1.35	bae_model::asset::places::known
 scene shapes-text	0.22	bae_model::asset::proxy_in_use
 scene nested	0.14	bae_model::asset::sequence_range
 scene nested	0.14	bae_model::asset::sound_time
+start and list the tools	0.22	bae_model::command::root_schema
 scene video-4k	0.25	bae_model::effect::param_attr
 start	0.59	bae_model::effect::registered_name
 read .aep	1.01	bae_model::error::validate_attr_name
@@ -1976,7 +2095,10 @@ save .aep	0.07	bae_motion::util::set::<bae_model::value::Value>
 import models and layered files	1.67	bae_plugin::effect_def::effect_def
 scene video-4k	0.25	bae_plugin::id::check_package_path
 pack	1.69	bae_plugin::id::check_param_key
+start and read	0.21	bae_plugin::manifest::de_api::<toml::value::Value>
+start and read	0.43	bae_plugin::manifest::is_wgsl_ident
 scene scene-3d	0.30	bae_plugin::manifest::numbers
+start and list the tools	0.22	bae_plugin::wgsl::sources
 scene nested	0.15	bae_prefs::schema::visit_item::<bae_prefs::schema::all::{closure#0}::{closure#0}>
 expressions	0.29	bae_render::anim::comp_lights
 write prores4444	1.14	bae_render::anim::same_drawing
@@ -2018,6 +2140,7 @@ script	0.08	bae_script::native::bridge
 scene shapes-text	0.22	bae_text::fonts::squash
 write h264	0.59	bae_text::layout::glyph_boxes
 write prores422	1.15	bae_text::layout::shape_as_styled
+start and draw	0.06	bae_text::layout::shape_paragraph
 open a large project	0.08	bae_text::outline::layout_source
 save .aep	0.09	bae_ui_motion::dialogs::ae_import::ae_effect_lookup::{closure#0}
 scene matte-blur	0.20	bae_vector::path::append_bezier
@@ -2026,6 +2149,7 @@ open a large project	0.31	bytes::bytes::promotable_even_drop
 open a large project	0.10	bytes::bytes::shallow_clone_vec
 pack	1.69	bytes::bytes::shared_clone
 open a large project	0.21	bytes::bytes::shared_drop
+start and read	0.21	bytes::bytes::static_drop
 script	0.07	compiler_builtins::float::conv::__fixunsdfti
 effects	0.47	compiler_builtins::int::sdiv::__divti3
 scene nested	0.30	compiler_builtins::int::specialized_div_rem::u128_div_rem
@@ -2033,6 +2157,7 @@ effects	0.13	compiler_builtins::int::udiv::__udivti3
 expressions	0.28	core::char::methods::encode_utf8_raw
 write h264	0.60	core::char::methods::encode_utf8_raw_unchecked
 script	0.23	core::fmt::float::float_to_decimal_common_exact::<f64>
+start and draw	0.06	core::fmt::float::float_to_decimal_common_shortest::<f32>
 import models and layered files	1.96	core::fmt::write
 import models and layered files	6.67	core::hash::sip::u8to64_le
 read .aep	0.14	core::intrinsics::typed_swap_nonoverlapping::<hashbrown::raw::RawTableInner>
@@ -2064,9 +2189,11 @@ scene video-4k	0.28	core::ptr::drop_glue::<alloc::borrow::Cow<[core::option::Opt
 read movies	0.28	core::ptr::drop_glue::<alloc::borrow::Cow<naga::ir::Module>>
 write prores422	1.04	core::ptr::drop_glue::<alloc::boxed::Box<bae_model::text::TextDocument>>
 commands	0.03	core::ptr::drop_glue::<alloc::boxed::Box<std::sync::mpmc::counter::Counter<std::sync::mpmc::array::Channel<(core::option::Option<bae_agent::tools::ToolEntry>, core::result::Result<bae_agent::server::Done, bae_agent::session::AgentError>)>>>>
+start and draw	0.06	core::ptr::drop_glue::<alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>>
 effects	0.30	core::ptr::drop_glue::<alloc::collections::btree::map::BTreeMap<alloc::string::String, bae_model::value::Value>>
 print a large project	15.05	core::ptr::drop_glue::<alloc::collections::btree::map::BTreeMap<bae_model::time::Time, bae_model::attr::Keyframe>>
 read movies	0.18	core::ptr::drop_glue::<alloc::collections::btree::map::BTreeMap<i64, objc2_core_foundation::retained::CFRetained<objc2_core_video::generated::__CVBuffer::CVBuffer>>>
+start and draw	0.06	core::ptr::drop_glue::<alloc::collections::btree::set::BTreeSet<&str>>
 scene shapes-text	0.20	core::ptr::drop_glue::<alloc::collections::vec_deque::Dropper<alloc::sync::Arc<[bae_model::path::PrimPath]>>>
 scene shapes-text	0.39	core::ptr::drop_glue::<alloc::string::String>
 read movies	0.10	core::ptr::drop_glue::<alloc::sync::Arc<[u8]>>
@@ -2077,22 +2204,28 @@ read stills	0.01	core::ptr::drop_glue::<alloc::sync::Arc<lock_api::mutex::Mutex<
 commands	0.21	core::ptr::drop_glue::<alloc::sync::Arc<str>>
 scene shapes-text	0.20	core::ptr::drop_glue::<alloc::sync::Arc<wgpu_core::command::CommandEncoder>>
 scene matte-blur	0.18	core::ptr::drop_glue::<alloc::sync::Arc<wgpu_core::resource::Buffer>>
+start and read	0.21	core::ptr::drop_glue::<alloc::vec::Vec<[[f32; 64]; 3]>>
 scene blur-shadow-4k	0.28	core::ptr::drop_glue::<alloc::vec::Vec<[f32; 4]>>
 start	0.30	core::ptr::drop_glue::<alloc::vec::Vec<[f64; 2]>>
+start and read	0.21	core::ptr::drop_glue::<alloc::vec::Vec<[u8; 4]>>
+start and draw	0.06	core::ptr::drop_glue::<alloc::vec::Vec<alloc::vec::Vec<glam::f64::dvec2::DVec2>>>
 scene matte-blur	0.18	core::ptr::drop_glue::<alloc::vec::Vec<alloc::vec::Vec<u8>>>
+start and read	0.21	core::ptr::drop_glue::<alloc::vec::Vec<bae_app::registry::RegistryChange>>
 save .aep	0.09	core::ptr::drop_glue::<alloc::vec::Vec<bae_extendscript::ast::Stmt>>
 save .aep	0.89	core::ptr::drop_glue::<alloc::vec::Vec<bae_interop_ae::aep::Chunk>>
 save .aep	0.22	core::ptr::drop_glue::<alloc::vec::Vec<bae_interop_ae::names::Segment>>
 print a large project	0.06	core::ptr::drop_glue::<alloc::vec::Vec<bae_model::prim::PrimTree>>
 scene blur-shadow-4k	0.28	core::ptr::drop_glue::<alloc::vec::Vec<bae_plugin::manifest::Device>>
+start and read	0.21	core::ptr::drop_glue::<alloc::vec::Vec<bae_plugin::package::EffectPackage>>
 write prores4444	0.87	core::ptr::drop_glue::<alloc::vec::Vec<bae_render::graph::PlaneCaster>>
 effects	0.01	core::ptr::drop_glue::<alloc::vec::Vec<bae_render::input::RenderLayer>>
 effects	0.01	core::ptr::drop_glue::<alloc::vec::Vec<bae_render::input::RenderMask>>
 effects	0.01	core::ptr::drop_glue::<alloc::vec::Vec<bae_render::paint::Stroke>>
 write hevc	0.68	core::ptr::drop_glue::<alloc::vec::Vec<bae_render::source::GpuImage>>
 scene matte-blur	0.20	core::ptr::drop_glue::<alloc::vec::Vec<loro_kv_store::sstable::SsTable>>
+start and draw	0.06	core::ptr::drop_glue::<alloc::vec::Vec<naga::back::msl::EntryPointArgument>>
 scene blur-shadow-4k	0.28	core::ptr::drop_glue::<alloc::vec::Vec<naga::proc::overloads::rule::Rule>>
-effects	0.07	core::ptr::drop_glue::<alloc::vec::Vec<naga::proc::typifier::TypeResolution>>
+start and draw	0.25	core::ptr::drop_glue::<alloc::vec::Vec<naga::proc::typifier::TypeResolution>>
 scene scene-3d	0.30	core::ptr::drop_glue::<alloc::vec::Vec<naga::valid::analyzer::FunctionInfo>>
 write mov-animation	0.13	core::ptr::drop_glue::<alloc::vec::Vec<wgpu_core::binding_model::BindGroupEntry<alloc::sync::Arc<wgpu_core::resource::Buffer>, alloc::sync::Arc<wgpu_core::resource::Sampler>, alloc::sync::Arc<wgpu_core::resource::TextureView>, alloc::sync::Arc<wgpu_core::resource::Tlas>, alloc::sync::Arc<wgpu_core::resource::ExternalTexture>>>>
 effects	0.01	core::ptr::drop_glue::<alloc::vec::Vec<wgpu_core::command::memory_init::TextureSurfaceDiscard>>
@@ -2131,7 +2264,7 @@ scene nested	0.58	core::ptr::drop_glue::<bae_model::compose::PrimView>
 effects	0.15	core::ptr::drop_glue::<bae_model::effect::EffectDef>
 read movies	0.46	core::ptr::drop_glue::<bae_model::effect::EffectParamDef>
 start	0.66	core::ptr::drop_glue::<bae_model::effect::ParamKind>
-scene matte-blur	0.20	core::ptr::drop_glue::<bae_model::error::ModelError>
+start and read	0.21	core::ptr::drop_glue::<bae_model::error::ModelError>
 save .aep	0.09	core::ptr::drop_glue::<bae_model::op::Op>
 scene blur-shadow-4k	0.28	core::ptr::drop_glue::<bae_model::prim::PrimSpec>
 read .aep	0.14	core::ptr::drop_glue::<bae_model::prim::PrimTree>
@@ -2148,37 +2281,44 @@ effects	0.71	core::ptr::drop_glue::<bae_render::input::LayerContent>
 effects	2.17	core::ptr::drop_glue::<bae_render::input::RenderLayer>
 print a large project	0.05	core::ptr::drop_glue::<bae_ui_motion::effects::manager::Installed>
 scene blur-shadow-4k	0.28	core::ptr::drop_glue::<core::iter::adapters::rev::Rev<alloc::vec::into_iter::IntoIter<(usize, naga::arena::handle::Handle<naga::front::wgsl::parse::ast::Expression>, (naga::front::wgsl::parse::ast::Block, naga::span::Span))>>>
+start and draw	0.06	core::ptr::drop_glue::<core::option::Option<alloc::borrow::Cow<str>>>
 write h264	0.60	core::ptr::drop_glue::<core::option::Option<alloc::boxed::Box<dyn core::any::Any>>>
 scene matte-blur	0.18	core::ptr::drop_glue::<core::option::Option<alloc::string::String>>
 pack	1.69	core::ptr::drop_glue::<core::option::Option<alloc::sync::Arc<[u8]>>>
+start and read	0.21	core::ptr::drop_glue::<core::option::Option<alloc::sync::Arc<bae_host::render_queue::templates::Store>>>
 scene blend-100	0.18	core::ptr::drop_glue::<core::option::Option<alloc::sync::Arc<dyn for<'a, 'b> core::ops::function::Fn<(&'a std::path::Path, &'b dyn core::error::Error), Output = alloc::string::String> + core::marker::Send + core::marker::Sync>>>
 save .aep	0.15	core::ptr::drop_glue::<core::option::Option<alloc::vec::Vec<u8>>>
 script	0.08	core::ptr::drop_glue::<core::option::Option<bae_extendscript::heap::Object>>
 scene scene-3d	0.30	core::ptr::drop_glue::<core::option::Option<bae_model::path::PrimPath>>
 commands	0.03	core::ptr::drop_glue::<core::option::Option<bae_motion::camera::LightSettings>>
 scene blend-100	0.19	core::ptr::drop_glue::<core::option::Option<bae_render::mask::MaskStack>>
+start and draw	0.06	core::ptr::drop_glue::<core::option::Option<core::array::iter::IntoIter<[alloc::string::String; 2], 2>>>
 scene matte-blur	0.20	core::ptr::drop_glue::<core::option::Option<core::array::iter::IntoIter<naga::proc::overloads::rule::Rule, 2>>>
+start and draw	0.06	core::ptr::drop_glue::<core::option::Option<core::iter::adapters::flatten::FlatMap<core::array::iter::IntoIter<naga::ir::TypeInner, 4>, [naga::proc::overloads::rule::Rule; 2], naga::proc::overloads::mathfunction::mix::{closure#0}::{closure#0}>>>
 scene blend-100	0.18	core::ptr::drop_glue::<core::option::Option<core::result::Result<(), alloc::boxed::Box<dyn core::any::Any + core::marker::Send>>>>
 read .aep	0.14	core::ptr::drop_glue::<core::option::Option<loro_common::ContainerID>>
 commands	0.03	core::ptr::drop_glue::<core::option::Option<loro_internal::handler::BasicHandler>>
 scene matte-blur	0.18	core::ptr::drop_glue::<core::option::Option<loro_internal::version::frontiers::Frontiers>>
-print a large project	0.29	core::ptr::drop_glue::<core::option::Option<serde_json::value::Value>>
+start and list the tools	0.66	core::ptr::drop_glue::<core::option::Option<serde_json::value::Value>>
 effects	0.01	core::ptr::drop_glue::<core::option::Option<wgpu_core::command::render::RenderPassColorAttachment<alloc::sync::Arc<wgpu_core::resource::TextureView>>>>
 read movies	0.09	core::ptr::drop_glue::<core::result::Result<std::thread::join_handle::JoinHandle<()>, core::io::error::Error>>
 scene shapes-text	0.22	core::ptr::drop_glue::<hashbrown::map::HashMap<alloc::string::String, u32, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>
 scene nested	0.14	core::ptr::drop_glue::<hashbrown::map::HashMap<naga_types::ResourceBinding, u32, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>
+start and draw	0.06	core::ptr::drop_glue::<hashbrown::raw::RawTable<(bae_model::path::PrimPath, ())>>
 write prores4444	0.87	core::ptr::drop_glue::<hashbrown::scopeguard::ScopeGuard<hashbrown::raw::RawTableInner, <hashbrown::raw::RawTableInner>::prepare_resize<alloc::alloc::Global>::{closure#0}>>
 start	0.30	core::ptr::drop_glue::<hashbrown::scopeguard::ScopeGuard<hashbrown::raw::RawTableInner, <hashbrown::raw::RawTableInner>::prepare_resize<allocator_api2::stable::alloc::global::Global>::{closure#0}>>
 expressions	0.29	core::ptr::drop_glue::<indexmap::Bucket<alloc::sync::Arc<str>, bae_app::registry::Entry<dyn bae_model::command::DynCommand>>>
+start and draw	0.19	core::ptr::drop_glue::<linesweeper::segments::SegVec<core::option::Option<linesweeper::segments::SegIdx>>>
 commands	0.03	core::ptr::drop_glue::<loro_common::ContainerID>
 read movies	0.10	core::ptr::drop_glue::<loro_common::error::LoroError>
 import models and layered files	1.67	core::ptr::drop_glue::<loro_common::value::LoroValue>
+start and read	0.21	core::ptr::drop_glue::<loro_internal::LoroDoc>
 read movies	0.09	core::ptr::drop_glue::<loro_internal::configure::Configure>
 commands	0.28	core::ptr::drop_glue::<loro_internal::handler::MapHandler>
 scene scene-3d	0.30	core::ptr::drop_glue::<loro_internal::op::content::InnerContent>
 commands	0.06	core::ptr::drop_glue::<loro_internal::op::content::RawOpContent>
 save .aep	0.07	core::ptr::drop_glue::<loro_internal::oplog::change_store::ChangesBlockContent>
-print a large project	0.05	core::ptr::drop_glue::<loro_internal::oplog::loro_dag::AppDag>
+start and read	0.21	core::ptr::drop_glue::<loro_internal::oplog::loro_dag::AppDag>
 commands	0.03	core::ptr::drop_glue::<loro_internal::state::container_store::container_wrapper::ContainerWrapper>
 read .aep	0.14	core::ptr::drop_glue::<loro_internal::state::map_state::ChildContainers>
 save .aep	0.09	core::ptr::drop_glue::<loro_internal::state::map_state::MapEntries>
@@ -2190,10 +2330,10 @@ print a large project	0.06	core::ptr::drop_glue::<loro_kv_store::mem_store::MemK
 scene matte-blur	0.90	core::ptr::drop_glue::<naga::arena::Arena<naga::front::wgsl::parse::ast::Expression>>
 scene video-4k	0.28	core::ptr::drop_glue::<naga::back::msl::EntryPointResources>
 scene blend-100	0.19	core::ptr::drop_glue::<naga::back::msl::Error>
-effects	0.02	core::ptr::drop_glue::<naga::front::SymbolTable<&str, naga::arena::handle::Handle<naga::front::wgsl::parse::ast::Local>>>
+start and draw	0.13	core::ptr::drop_glue::<naga::front::SymbolTable<&str, naga::arena::handle::Handle<naga::front::wgsl::parse::ast::Local>>>
 effects	0.15	core::ptr::drop_glue::<naga::front::wgsl::error::Error>
-open a large project	0.25	core::ptr::drop_glue::<naga::front::wgsl::parse::ast::Block>
-effects	0.01	core::ptr::drop_glue::<naga::front::wgsl::parse::ast::Function>
+start and draw	0.25	core::ptr::drop_glue::<naga::front::wgsl::parse::ast::Block>
+start and draw	0.06	core::ptr::drop_glue::<naga::front::wgsl::parse::ast::Function>
 scene matte-blur	0.20	core::ptr::drop_glue::<naga::front::wgsl::parse::ast::Statement>
 scene shapes-text	0.78	core::ptr::drop_glue::<naga::ir::Function>
 scene blur-shadow-4k	0.60	core::ptr::drop_glue::<naga::ir::Statement>
@@ -2211,6 +2351,8 @@ import models and layered files	1.96	core::ptr::drop_glue::<std::collections::ha
 scene nested	0.14	core::ptr::drop_glue::<std::collections::hash::set::HashSet<bae_model::path::PrimPath, rustc_hash::FxBuildHasher>>
 read movies	0.10	core::ptr::drop_glue::<std::sync::mpsc::Receiver<core::result::Result<bae_render::export::prepare::Prepared, bae_render::error::RenderError>>>
 scene shapes-text	0.20	core::ptr::drop_glue::<std::sync::poison::mutex::MutexGuard<core::option::Option<alloc::sync::Arc<bae_gpu::channels::ChannelPlanes>>>>
+start and draw	0.06	core::ptr::drop_glue::<std::sync::poison::mutex::MutexGuard<core::option::Option<alloc::sync::Arc<dyn core::ops::function::Fn<(), Output = core::result::Result<alloc::sync::Arc<bae_gpu::context::GpuContext>, alloc::string::String>> + core::marker::Send + core::marker::Sync>>>>
+start and list the tools	0.22	core::ptr::drop_glue::<std::sync::poison::rwlock::RwLockWriteGuard<alloc::vec::Vec<core::option::Option<skrifa::outline::autohint::metrics::UnscaledStyleMetrics>>>>
 script	0.07	core::ptr::drop_glue::<std::sys::sync::mutex::pthread::Mutex>
 read movies	0.10	core::ptr::drop_glue::<std::thread::thread::Thread>
 start	0.33	core::ptr::drop_glue::<toml::value::Value>
@@ -2236,7 +2378,7 @@ write h264	0.60	core::ptr::drop_glue::<wgpu_core::track::UsageScope>
 read movies	0.37	core::ptr::drop_glue::<wgpu_core::track::texture::TextureStateSet>
 scene blend-100	0.57	core::ptr::drop_glue::<wgpu_hal::metal::CommandBuffer>
 write hevc	0.68	core::ptr::drop_glue::<wgpu_types::adapter::AdapterInfo>
-open a large project	0.10	core::ptr::drop_glue::<zip::compression::LazyDecompressor<alloc::io::buffered::bufreader::BufReader<zip::read::readers::CryptoReader<alloc::io::buffered::bufreader::BufReader<bae_model::project::tail::Front>>>>>
+start and read	0.21	core::ptr::drop_glue::<zip::compression::LazyDecompressor<alloc::io::buffered::bufreader::BufReader<zip::read::readers::CryptoReader<alloc::io::buffered::bufreader::BufReader<bae_model::project::tail::Front>>>>>
 read stills	0.48	core::ptr::drop_glue::<zune_jpeg::errors::DecodeErrors>
 effects	0.01	core::ptr::swap_nonoverlapping_bytes
 save .aep	0.07	core::ptr::swap_nonoverlapping_bytes::swap_nonoverlapping_chunks::<8>
@@ -2246,23 +2388,25 @@ open a large project	0.25	core::slice::index::try_into_slice_range
 read movies	0.10	core::slice::memchr::memchr
 start	4.32	core::slice::memchr::memchr_aligned
 commands	10.23	core::slice::memchr::memrchr_aligned
-print a large project	0.05	core::slice::sort::shared::smallsort::insert_tail::<(&str, serde_json::value::Value), <[(&str, serde_json::value::Value)]>::sort_by<<alloc::collections::btree::map::BTreeMap<&str, serde_json::value::Value> as core::iter::traits::collect::FromIterator<(&str, serde_json::value::Value)>>::from_iter<core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::slice::iter::Iter<&bae_prefs::schema::Pref>, <bae_prefs::Preferences as core::default::Default>::default::{closure#0}>, <bae_prefs::Preferences as core::default::Default>::default::{closure#1}>>::{closure#0}>::{closure#0}>
+start and read	0.21	core::slice::sort::shared::smallsort::insert_tail::<(&str, serde_json::value::Value), <[(&str, serde_json::value::Value)]>::sort_by<<alloc::collections::btree::map::BTreeMap<&str, serde_json::value::Value> as core::iter::traits::collect::FromIterator<(&str, serde_json::value::Value)>>::from_iter<core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::slice::iter::Iter<&bae_prefs::schema::Pref>, <bae_prefs::Preferences as core::default::Default>::default::{closure#0}>, <bae_prefs::Preferences as core::default::Default>::default::{closure#1}>>::{closure#0}>::{closure#0}>
 start	0.33	core::slice::sort::shared::smallsort::insert_tail::<bae_effects::Builtin, <[bae_effects::Builtin]>::sort_by<bae_effects::registry::{closure#0}::{closure#0}>::{closure#0}>
 scene matte-blur	0.18	core::slice::sort::shared::smallsort::insert_tail::<usize, <[usize]>::sort_by_key<core::cmp::Reverse<u64>, <bae_render::pool::TexturePool>::fit::{closure#1}>::{closure#0}>
 scene shapes-text	0.22	core::slice::sort::shared::smallsort::insertion_sort_shift_left::<(alloc::sync::Arc<str>, bae_model::value::Value), <[(alloc::sync::Arc<str>, bae_model::value::Value)]>::sort_by<<bae_anim::evaluated::Attrs>::new::{closure#0}>::{closure#0}>
 scene matte-blur	0.20	core::slice::sort::shared::smallsort::insertion_sort_shift_left::<(alloc::sync::Arc<wgpu_core::resource::Buffer>, wgpu_types::buffer::BufferUses), <[(alloc::sync::Arc<wgpu_core::resource::Buffer>, wgpu_types::buffer::BufferUses)]>::sort_unstable_by_key<wgpu_core::track::TrackerIndex, <wgpu_core::track::buffer::BufferBindGroupState>::optimize::{closure#0}>::{closure#0}>
 open a large project	0.66	core::slice::sort::shared::smallsort::insertion_sort_shift_left::<(bae_model::attr_map::AttrName, bae_model::attr::AttrSpec, bool), <[(bae_model::attr_map::AttrName, bae_model::attr::AttrSpec, bool)]>::sort_unstable_by<<bae_model::sublayer::stored::Parts>::spec::{closure#0}>::{closure#0}>
 scene video-4k	0.28	core::slice::sort::shared::smallsort::insertion_sort_shift_left::<bae_model::attr_map::AttrName, <bae_model::attr_map::AttrName as core::cmp::PartialOrd>::lt>
+start and read	0.21	core::slice::sort::stable::drift::sort::<(u32, alloc::string::String), <[(u32, alloc::string::String)]>::sort_by_key<u32, bae_effects::choices_zh::{closure#1}::{closure#1}>::{closure#0}>
 scene shapes-text	0.22	core::slice::sort::stable::drift::sort::<usize, <[usize]>::sort_by_key<(u32, core::cmp::Reverse<u32>), bae_vector::batch::pack::{closure#1}>::{closure#0}>
 start	0.33	core::slice::sort::stable::driftsort_main::<usize, <[usize]>::sort_by<bae_model::cold_sort::sorted::{closure#0}>::{closure#0}, alloc::vec::Vec<usize>>
 start	0.33	core::slice::sort::stable::quicksort::quicksort::<bae_effects::Builtin, <[bae_effects::Builtin]>::sort_by<bae_effects::registry::{closure#0}::{closure#0}>::{closure#0}>
 import models and layered files	1.96	core::slice::sort::stable::quicksort::quicksort::<usize, <[usize]>::sort_by<bae_model::cold_sort::sorted::{closure#0}>::{closure#0}>
 open a large project	5.62	core::str::converts::from_utf8
-effects	0.06	core::str::validations::next_code_point::<core::slice::iter::Iter<u8>>
+start and draw	1.63	core::str::validations::next_code_point::<core::slice::iter::Iter<u8>>
 script	0.41	core::str::validations::next_code_point_reverse::<core::slice::iter::Iter<u8>>
+start and draw	0.06	core::unicode::unicode_data::conversions::to_lower
 write exr	3.67	exr::compression::optimize_bytes::samples_to_differences
 write exr	3.89	exr::compression::optimize_bytes::separate_bytes_fragments
-open a large project	0.08	foldhash::hash_bytes_long
+start and draw	0.13	foldhash::hash_bytes_long
 open a large project	0.10	fontique::matching::match_font
 write tiff	1.61	fontique::scan::all_names
 scene shapes-text	0.39	fontique::scan::scan_font::<fontique::scan::scan_collection<&std::path::PathBuf, hashbrown::set::Iter<std::path::PathBuf>>::{closure#0}>
@@ -2273,6 +2417,7 @@ write jpeg	23.74	image::codecs::jpeg::transform::fdct
 save .aep	0.07	loro_common::can_be_mergeable_parent
 read .aep	0.17	loro_common::can_be_mergeable_parent_uncached
 scene scene-3d	0.30	loro_common::decode_mergeable_segment
+start and read	0.21	loro_common::find_last_mergeable_separator
 read .aep	1.82	loro_common::internal_string::get_or_init_internalized_string
 import models and layered files	1.96	loro_common::mergeable_marker
 import models and layered files	1.96	loro_common::mergeable_marker_crc24
@@ -2294,20 +2439,22 @@ open a large project	0.08	loro_internal::state::decode_peer_table
 print a large project	0.05	loro_internal::state::tree_state::snapshot::siblings_in_order
 open a large project	2.29	loro_internal::stored::read_map::<3, bae_model::sublayer::stored::read_maps::{closure#0}>::{closure#3}
 open a large project	2.50	loro_kv_store::compress::decompress
+start and draw	0.06	loro_kv_store::utils::get_u32_le
 pack	1.69	lz4_flex::block::compress::count_same_bytes
 write exr	92.16	miniz_oxide::deflate::compress_to_vec_zlib
 write exr	6.08	miniz_oxide::deflate::core::flush_block
 write exr	0.10	miniz_oxide::deflate::core::record_match
+start and draw	0.06	naga::back::binary_operation_str
 open a large project	0.21	naga::back::msl::writer::should_pack_struct_member
 scene scene-3d	0.30	naga::back::pipeline_constants::adjust_block
 scene shapes-text	0.39	naga::back::pipeline_constants::adjust_expr
 write prores4444	0.87	naga::back::pipeline_constants::filter_emits_in_block
 scene shapes-text	0.43	naga::back::pipeline_constants::process_function
 scene shapes-text	0.22	naga::back::pipeline_constants::process_overrides
-scene video-4k	0.28	naga::compact::compact
+start and draw	0.63	naga::compact::compact
 write tiff	1.47	naga::front::wgsl::parse::conv::map_predeclared_type
 write prores4444	2.27	naga::front::wgsl::parse::lexer::consume_any::<naga::front::wgsl::parse::lexer::is_blankspace>
-effects	3.46	naga::front::wgsl::parse::lexer::consume_any::<naga::front::wgsl::parse::lexer::is_word_part>
+start and draw	4.32	naga::front::wgsl::parse::lexer::consume_any::<naga::front::wgsl::parse::lexer::is_word_part>
 write tiff	4.84	naga::front::wgsl::parse::lexer::consume_token
 write tiff	1.47	naga::front::wgsl::parse::lexer::is_word_start
 write tiff	1.61	naga::front::wgsl::parse::number::consume_number
@@ -2320,11 +2467,16 @@ expressions	0.28	naga::proc::typifier::compare_types
 scene nested	0.15	objc2::__macro_helpers::os_version::apple::lookup_version
 read movies	0.18	parking_lot_core::parking_lot::lock_bucket_pair
 write tiff	1.61	parley::builder::build_into_layout::<()>
+start and draw	0.13	parley_engine::analysis::analyze_text
 scene scene-3d	0.30	png::encoder::write_chunk::<&mut &mut alloc::vec::Vec<u8>>
 write png	31.19	png::filter::filter
 write png	27.99	png::filter::filter_internal
 read stills	19.56	png::filter::unfilter
+start and draw	0.06	read_fonts::ps::transform::is_degenerate
 write prores4444	0.87	rustc_hash::hash_bytes
+start and list the tools	0.22	schemars::_private::contains_immediate_subschema
+start and list the tools	0.22	schemars::_private::flatten
+start and list the tools	0.22	schemars::encoding::encode_ref_name::needs_encoding
 open a large project	0.52	serde::private::de::flat_map_take_entry
 print a large project	0.52	serde::private::small::count
 print a large project	0.93	serde::private::small::fill
@@ -2339,7 +2491,7 @@ print a large project	0.12	serde::private::small::from_seq::<postcard::de::deser
 open a large project	0.08	serde::private::small::from_seq::<postcard::de::deserializer::SeqAccess<postcard::de::flavors::Slice>, loro_common::internal_string::InternalString>
 effects	0.01	serde::private::small::from_seq::<postcard::de::deserializer::SeqAccess<postcard::de::flavors::Slice>, u64>
 read .aep	0.14	serde::private::small::read_map::<&mut serde_json::value::de::MapDeserializer>
-scene blend-100	0.18	serde::private::small::read_map::<&mut toml::value::MapDeserializer>
+start and read	0.21	serde::private::small::read_map::<&mut toml::value::MapDeserializer>
 open a large project	0.58	serde::private::small::read_map::<serde::private::de::FlatStructAccess<serde_json::error::Error>>
 open a large project	1.49	serde::private::small::read_map::<serde_json::de::MapAccess<serde_json::read::StrRead>>
 open a large project	0.33	serde::private::small::read_seq::<postcard::de::deserializer::SeqAccess<postcard::de::flavors::Slice>>
@@ -2349,13 +2501,15 @@ print a large project	0.17	serde::private::small::write::<serde_json::value::ser
 open a large project	0.08	serde::private::small::write_default::<alloc::vec::Vec<alloc::string::String>>
 open a large project	0.08	serde::private::small::write_default::<bae_model::attr::KeyframeFlags>
 print a large project	0.06	serde::private::small::write_default::<core::option::Option<[f64; 2]>>
+start and read	0.21	serde::private::small::write_default::<core::option::Option<bae_aex_host::ipc::Rect>>
 start	0.30	serde::private::small::write_default::<core::option::Option<bae_plugin::manifest::ShaderStyle>>
+start and draw	0.06	serde::private::small::write_default::<core::option::Option<bool>>
 print a large project	0.06	serde::private::small::write_default::<core::option::Option<u8>>
 save .aep	0.07	serde::private::small::write_missing::<core::option::Option<alloc::vec::Vec<alloc::string::String>>>
 list the tools	11.38	serde_json::ser::format_escaped_str::<&mut <serde_json::value::Value as core::fmt::Display>::fmt::WriterFormatter, serde_json::ser::CompactFormatter>
 list the tools	10.83	serde_json::ser::format_escaped_str::<&mut <serde_json::value::Value as core::fmt::Display>::fmt::WriterFormatter, serde_json::ser::PrettyFormatter>
 commands	0.09	serde_json::ser::format_escaped_str::<&mut alloc::vec::Vec<u8>, serde_json::ser::CompactFormatter>
-commands	0.06	serde_json::ser::format_escaped_str::<&mut alloc::vec::Vec<u8>, serde_json::ser::PrettyFormatter>
+start and read	0.21	serde_json::ser::format_escaped_str::<&mut alloc::vec::Vec<u8>, serde_json::ser::PrettyFormatter>
 commands	0.03	serde_json::value::to_value::<&&str>
 write png	1.64	simd_adler32::imp::neon::imp::update
 scene shapes-text	0.22	std::fs::write::inner
@@ -2377,13 +2531,13 @@ read movies	0.28	std::sys::thread_local::guard::apple::enable::run_dtors
 read movies	0.10	std::sys::thread_local::native::eager::destroy::<core::cell::RefCell<core::option::Option<bae_media::share::Due>>>
 scene video-4k	0.25	std::sys::thread_local::native::lazy::destroy::<bae_gpu::uniforms::thread_number::Number>
 scene shapes-text	0.20	std::sys::thread_local::native::lazy::destroy::<core::cell::Cell<core::option::Option<std::sync::mpmc::context::Context>>>
-script	0.07	std::sys::thread_local::native::lazy::destroy::<loro_common::memo::Memo<core::option::Option<(loro_common::ContainerID, alloc::string::String)>>>
+start and read	0.21	std::sys::thread_local::native::lazy::destroy::<loro_common::memo::Memo<core::option::Option<(loro_common::ContainerID, alloc::string::String)>>>
 expressions	0.28	std::thread::current::current
 scene blur-shadow-4k	0.28	toml::de::from_str::<toml::map::Map<alloc::string::String, toml::value::Value>>
 start	0.33	toml::de::parser::array::on_array
 start	1.33	toml::de::parser::document::descend_path
 start	1.33	toml::de::parser::key::on_key
-start	0.59	toml::de::parser::value::on_scalar
+start and read	0.64	toml::de::parser::value::on_scalar
 start	0.33	toml_parser::decoder::scalar::decode_datetime_or_float_or_integer
 start	0.66	toml_parser::decoder::scalar::decode_float_or_integer
 start	0.33	toml_parser::decoder::scalar::ensure_dec_uint
@@ -2393,10 +2547,11 @@ pack	2.38	toml_parser::lexer::lex_ascii_char
 pack	2.38	toml_parser::lexer::lex_whitespace
 pack	1.69	toml_parser::parser::document::on_array_open
 start	0.30	toml_parser::parser::document::on_expression_key
-start	0.33	toml_parser::parser::document::on_expression_key_val_sep
+start and read	0.43	toml_parser::parser::document::on_expression_key_val_sep
 start	0.33	toml_parser::parser::document::on_scalar
 import models and layered files	1.96	toml_parser::parser::document::opt_dot_keys
 start	0.30	toml_parser::parser::document::opt_whitespace
+start and read	0.43	toml_parser::parser::document::ws_comment_newline
 effects	0.01	wgpu::api::buffer::check_buffer_bounds
 write tiff	1.61	wgpu_core::command::clear::clear_texture::<wgpu_core::track::texture::DeviceTextureTracker>
 read movies	0.09	wgpu_core::command::clear::clear_texture_via_buffer_copies
@@ -2408,9 +2563,11 @@ write prores4444	1.74	wgpu_core::command::render::encode_render_pass
 scene matte-blur	0.18	wgpu_core::command::transfer::handle_texture_init
 read movies	0.09	wgpu_core::command::transfer::validate_linear_texture_data
 scene scene-3d	0.30	wgpu_core::device::map_buffer
+start and draw	0.06	wgpu_core::indirect_validation::draw::create_bind_group_layout
 write h264	0.59	wgpu_core::track::metadata::resize_bitvec::<usize>
 open a large project	0.94	xxhash_rust::xxh32::xxh32
 read stills	1.60	zlib_rs::adler32::adler32
+start and read	0.21	zlib_rs::allocate::zfree_rust
 pack	1.69	zlib_rs::deflate::algorithm::medium::deflate_medium
 save .aep	0.09	zlib_rs::deflate::flush_block_only
 read .aep	0.14	zlib_rs::deflate::scan_tree
