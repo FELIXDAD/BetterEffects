@@ -1,0 +1,436 @@
+ Downloading crates ...
+  Downloaded bit_field v0.10.4
+  Downloaded writeable v0.6.4
+  Downloaded zune-inflate v0.2.54
+  Downloaded parley_emoji v0.13.0
+  Downloaded svg_fmt v0.4.5
+  Downloaded dasp_sample v0.11.0
+  Downloaded zerovec-derive v0.11.7
+  Downloaded zerotrie v0.2.5
+  Downloaded anstream v1.0.0
+  Downloaded vello v0.12.0
+  Downloaded vello_encoding v0.12.0
+  Downloaded zerovec v0.11.9
+  Downloaded dirs-sys v0.5.0
+  Downloaded futures-core v0.3.34
+  Downloaded lazy_static v1.5.1
+  Downloaded option-ext v0.2.0
+  Downloaded utf8_iter v1.1.0
+  Downloaded sha2 v0.11.1
+  Downloaded target-features v0.1.6
+  Downloaded symphonia-format-isomp4 v0.6.1
+  Downloaded crossbeam-epoch v0.9.21
+  Downloaded symphonia-bundle-mp3 v0.6.1
+  Downloaded anstyle v1.0.14
+  Downloaded icu_locale_core v2.4.0
+  Downloaded rust-motion-color v1.1.0
+  Downloaded aho-corasick v1.1.5
+  Downloaded exr v1.74.3
+  Downloaded regex-syntax v0.8.12
+  Downloaded tracing-subscriber v0.3.23
+  Downloaded icu_normalizer v2.3.0
+  Downloaded linesweeper v0.5.0
+  Downloaded alsa-sys v0.4.0
+  Downloaded block-buffer v0.12.1
+  Downloaded alsa v0.11.0
+  Downloaded anstyle-parse v1.0.0
+  Downloaded clap v4.6.8
+  Downloaded ash v0.38.0+1.3.281
+  Downloaded chrono v0.4.45
+  Downloaded crossbeam-utils v0.8.23
+  Downloaded anyhow v1.0.104
+  Downloaded multiversion v0.8.1
+  Downloaded crypto-common v0.2.2
+  Downloaded utf8parse v0.2.2
+  Downloaded clap_lex v1.1.2
+  Downloaded pollster v0.4.0
+  Downloaded icu_locale_fallback_data v2.3.0
+  Downloaded colorchoice v1.0.5
+  Downloaded icu_provider v2.4.0
+  Downloaded symphonia-bundle-flac v0.6.1
+  Downloaded potential_utf v0.1.6
+  Downloaded rust-motion-psd v1.1.0
+  Downloaded multiversion-macros v0.8.1
+  Downloaded icu_locale_fallback v2.3.0
+  Downloaded rtrb v0.4.1
+  Downloaded symphonia-format-riff v0.6.1
+  Downloaded iana-time-zone v0.1.65
+  Downloaded icu_properties_data v2.3.0
+  Downloaded spirv v0.4.0+sdk-1.4.341.0
+  Downloaded digest v0.11.3
+  Downloaded anstyle-query v1.1.5
+  Downloaded icu_normalizer_data v2.3.0
+  Downloaded ruzstd v0.9.1
+  Downloaded image-webp v0.2.4
+  Downloaded nu-ansi-term v0.50.3
+  Downloaded extended v0.1.0
+  Downloaded symphonia-metadata v0.6.1
+  Downloaded tracing-log v0.2.0
+  Downloaded parley v0.13.0
+  Downloaded parley_engine v0.13.0
+  Downloaded rquickjs-core v0.14.0
+  Downloaded icu_collections v2.3.0
+  Downloaded regex-lite v0.1.9
+  Downloaded symphonia-common v0.6.1
+  Downloaded symphonia-codec-pcm v0.6.1
+  Downloaded symphonia v0.6.1
+  Downloaded matchers v0.2.0
+  Downloaded ufbx v0.11.8
+  Downloaded crossbeam-deque v0.8.8
+  Downloaded effectcraft-psd v0.9.2
+  Downloaded icu_segmenter_data v2.3.0
+  Downloaded glam v0.34.3
+  Downloaded tinystr v0.8.5
+  Downloaded sharded-slab v0.1.7
+  Downloaded utf_types v1.0.0
+  Downloaded litemap v0.8.3
+  Downloaded rquickjs v0.14.0
+  Downloaded futures-intrusive v0.5.0
+  Downloaded is_terminal_polyfill v1.70.2
+  Downloaded clap_builder v4.6.7
+  Downloaded hybrid-array v0.4.15
+  Downloaded icu_properties v2.3.0
+  Downloaded parley_data v0.13.0
+  Downloaded directories v6.0.0
+  Downloaded rayon v1.12.0
+  Downloaded cpal v0.18.2
+  Downloaded regex-automata v0.4.19
+  Downloaded typenum v1.20.1
+  Downloaded symphonia-core v0.6.1
+  Downloaded relative-path v2.0.3
+  Downloaded lebe v0.5.3
+  Downloaded symphonia-codec-aac v0.6.1
+  Downloaded displaydoc v0.2.7
+  Downloaded rayon-core v1.13.0
+  Downloaded rust-motion-cms v1.1.0
+  Downloaded icu_segmenter v2.3.0
+  Downloaded roxmltree v0.21.2
+  Downloaded rquickjs-sys v0.14.0
+   Compiling bitflags v2.13.2
+   Compiling hashbrown v0.17.1
+   Compiling arrayvec v0.7.8
+   Compiling num-complex v0.4.6
+   Compiling tracing-core v0.1.36
+   Compiling lazy_static v1.5.1
+   Compiling half v2.7.1
+   Compiling num v0.4.3
+   Compiling loro-rle v1.6.0
+   Compiling indexmap v2.14.2
+   Compiling tracing v0.1.44
+   Compiling loro-common v1.18.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-common)
+   Compiling loro-delta v1.18.0
+   Compiling naga v30.0.2
+   Compiling ash v0.38.0+1.3.281
+   Compiling crossbeam-utils v0.8.23
+   Compiling naga-types v30.0.2
+   Compiling symphonia-core v0.6.1
+   Compiling polycool v0.4.0
+   Compiling loro-kv-store v1.18.0
+   Compiling loro-internal v1.18.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-internal)
+   Compiling spirv v0.4.0+sdk-1.4.341.0
+   Compiling crossbeam-epoch v0.9.21
+   Compiling wgpu-types v30.0.2
+   Compiling blake3 v1.8.7
+   Compiling zip v9.8.0
+   Compiling kurbo v0.13.1
+   Compiling wgpu-hal v30.0.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-hal)
+   Compiling rustix v1.1.6
+   Compiling crossbeam-deque v0.8.8
+   Compiling wgpu-naga-bridge v30.0.2
+   Compiling loro v1.18.0
+   Compiling bae-model v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-model)
+   Compiling gpu-allocator v0.28.0
+   Compiling rquickjs-sys v0.14.0
+   Compiling zerovec-derive v0.11.7
+   Compiling regex-lite v0.1.9
+   Compiling linux-raw-sys v0.12.1
+   Compiling utf8parse v0.2.2
+   Compiling rayon-core v1.13.0
+   Compiling anstyle-parse v1.0.0
+   Compiling symphonia-metadata v0.6.1
+   Compiling zerovec v0.11.9
+   Compiling wgpu-core v30.0.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-core)
+   Compiling displaydoc v0.2.7
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling anstyle v1.0.14
+   Compiling anstyle-query v1.1.5
+   Compiling colorchoice v1.0.5
+   Compiling svg_fmt v0.4.5
+   Compiling guillotiere v0.7.0
+   Compiling anstream v1.0.0
+   Compiling peniko v0.6.1
+   Compiling bae-app v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-app)
+   Compiling wgpu-core-deps-windows-linux-android v30.0.2
+   Compiling skrifa v0.49.0
+   Compiling wgpu v30.0.2
+   Compiling anyhow v1.0.104
+   Compiling clap_lex v1.1.2
+   Compiling writeable v0.6.4
+   Compiling target-features v0.1.6
+   Compiling typenum v1.20.1
+   Compiling option-ext v0.2.0
+   Compiling dirs-sys v0.5.0
+   Compiling hybrid-array v0.4.15
+   Compiling clap_builder v4.6.7
+   Compiling rayon v1.12.0
+   Compiling symphonia-common v0.6.1
+   Compiling tracing-log v0.2.0
+   Compiling alsa-sys v0.4.0
+   Compiling sharded-slab v0.1.7
+   Compiling num-traits v0.2.19
+   Compiling thiserror v2.0.21
+   Compiling quick-error v2.0.1
+   Compiling nu-ansi-term v0.50.3
+   Compiling zune-core v0.5.3
+   Compiling zune-jpeg v0.5.15
+   Compiling tracing-subscriber v0.3.23
+   Compiling rquickjs-core v0.14.0
+   Compiling png v0.18.1
+   Compiling rust-motion-cms v1.1.0
+   Compiling clap v4.6.8
+   Compiling directories v6.0.0
+   Compiling tinystr v0.8.5
+   Compiling bae-anim v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-anim)
+   Compiling litemap v0.8.3
+   Compiling icu_locale_core v2.4.0
+   Compiling image-webp v0.2.4
+   Compiling bae-platform v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-platform)
+   Compiling multiversion-macros v0.8.1
+   Compiling rust-motion-color v1.1.0
+   Compiling rquickjs v0.14.0
+   Compiling crypto-common v0.2.2
+   Compiling block-buffer v0.12.1
+   Compiling potential_utf v0.1.6
+   Compiling zerotrie v0.2.5
+   Compiling glam v0.34.3
+   Compiling utf_types v1.0.0
+   Compiling cpal v0.18.2
+   Compiling extended v0.1.0
+   Compiling symphonia-format-riff v0.6.1
+   Compiling vello_common v0.1.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/vello_common)
+   Compiling multiversion v0.8.1
+   Compiling utf8_iter v1.1.0
+   Compiling icu_provider v2.4.0
+   Compiling digest v0.11.3
+   Compiling alsa v0.11.0
+   Compiling rust-motion-psd v1.1.0
+   Compiling image v0.25.10
+   Compiling symphonia-bundle-flac v0.6.1
+   Compiling symphonia-format-isomp4 v0.6.1
+   Compiling symphonia-codec-aac v0.6.1
+   Compiling effectcraft-psd v0.9.2
+   Compiling symphonia-codec-pcm v0.6.1
+   Compiling symphonia-bundle-mp3 v0.6.1
+   Compiling zune-inflate v0.2.54
+   Compiling weezl v0.1.12
+   Compiling bit_field v0.10.4
+   Compiling dasp_sample v0.11.0
+   Compiling pollster v0.4.0
+   Compiling log v0.4.35
+   Compiling lebe v0.5.3
+   Compiling tempfile v3.27.0
+   Compiling exr v1.74.3
+   Compiling bae-gpu v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu)
+   Compiling tiff v0.11.3
+   Compiling symphonia v0.6.1
+   Compiling bae-interop-psd v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-psd)
+   Compiling sha2 v0.11.1
+   Compiling icu_collections v2.3.0
+   Compiling vello_cpu v0.1.0
+   Compiling harfrust v0.15.0
+   Compiling bae-color v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-color)
+   Compiling rtrb v0.4.1
+   Compiling icu_locale_fallback_data v2.3.0
+   Compiling icu_properties_data v2.3.0
+   Compiling bae-media v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-media)
+   Compiling ufbx v0.11.8
+   Compiling icu_segmenter_data v2.3.0
+   Compiling icu_normalizer_data v2.3.0
+   Compiling vello_shaders v0.12.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/vello_shaders)
+   Compiling vello_encoding v0.12.0
+   Compiling bae-render v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-render)
+   Compiling futures-core v0.3.34
+   Compiling futures-intrusive v0.5.0
+   Compiling fontique v0.13.0
+   Compiling icu_properties v2.3.0
+   Compiling icu_locale_fallback v2.3.0
+   Compiling bae-package v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-package)
+   Compiling icu_normalizer v2.3.0
+   Compiling icu_segmenter v2.3.0
+   Compiling parley_data v0.13.0
+   Compiling vello v0.12.0
+   Compiling linesweeper v0.5.0
+   Compiling bae-interop-ae v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-ae)
+   Compiling parley_emoji v0.13.0
+   Compiling parley_engine v0.13.0
+   Compiling bae-vector v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-vector)
+   Compiling parley v0.13.0
+   Compiling ruzstd v0.9.1
+   Compiling bae-interop-ai v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-ai)
+   Compiling bae-text v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-text)
+   Compiling bae-vision v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-vision)
+   Compiling bae-script v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-script)
+   Compiling bae-ipc v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ipc)
+   Compiling bae-motion v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-motion)
+   Compiling bae-extendscript v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-extendscript)
+   Compiling epaint v0.36.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/epaint)
+   Compiling bae-plugin-sdk v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-plugin-sdk)
+   Compiling bae-effects v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-effects)
+   Compiling gethostname v1.1.0
+   Compiling roxmltree v0.21.2
+   Compiling bae-track v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-track)
+   Compiling iana-time-zone v0.1.65
+   Compiling x11rb-protocol v0.13.2
+   Compiling chrono v0.4.45
+   Compiling x11rb v0.13.2
+   Compiling egui v0.36.2
+   Compiling bae-plugin v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-plugin)
+   Compiling bae-aex-host v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-aex-host)
+   Compiling bae-actions v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-actions)
+   Compiling bae-ui-motion v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui-motion)
+   Compiling arboard v3.7.0
+   Compiling egui-wgpu v0.36.2
+   Compiling bae-ui v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui)
+   Compiling bae-aex v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-aex)
+   Compiling bae-catalog v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-catalog)
+   Compiling bae-import v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-import)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5m 07s
+     Running unittests src/lib.rs (target/debug/build/bae-ui-motion/4d1498e3a0117f97/out/bae_ui_motion-4d1498e3a0117f97)
+
+running 86 tests
+test catalog::tests::ae_notation_becomes_bae_chords ... ok
+test catalog::tests::every_ae_shortcut_command_is_mapped ... ok
+test catalog::tests::action_ids_follow_the_naming_rule ... ok
+test catalog::tests::mac_system_chords_get_control ... ok
+test catalog::tests::mac_chords_follow_the_mac_file ... ok
+test catalog::tests::menu_items_show_the_chord_ae_shows ... ok
+test catalog::tests::mac_menu_bar_matches_ae_mac ... ok
+test catalog::tests::menu_items_use_ae_chinese_labels ... ok
+test catalog::tests::menu_shortcuts_run_the_menu_action ... ok
+test catalog::tests::menus_mark_what_changes_the_project ... ok
+test catalog::tests::menu_tree_matches_ae ... ok
+test catalog::tests::sorted_entries_follow_ae_chinese_order ... ok
+test context_menu::tests::every_title_has_chinese ... ok
+test catalog::tests::catalog_doc_is_up_to_date ... ok
+test context_menu::tests::own_items_are_greyed_like_ae ... ok
+test context_menu::tests::project_item_menu_greys_by_kind ... ok
+test dialogs::package_project::tests::choices_map_to_pack_options ... ok
+test dialogs::collect_files::tests::collects_the_project_and_writes_the_report ... ok
+test context_menu::tests::menus_match_ae ... ok
+test dialogs::package_project::tests::packages_on_the_worker ... ok
+test context_menu::tests::system_menu_lines_are_the_drawn_ones ... ok
+test effects::tests::a_curve_file_becomes_the_maps_of_ps_arbitrary_map ... ok
+test effects::tests::a_color_picked_for_color_neutralizer_sets_its_sliders ... ok
+test effects::tests::a_locked_effect_controls_opens_another_for_a_new_layer ... ok
+test effects::tests::a_dropdown_control_shows_its_own_items ... ok
+test effects::tests::a_new_effect_is_selected_so_delete_removes_it ... ok
+test effects::tests::a_preset_with_no_layer_selected_goes_on_a_new_solid ... ok
+test effects::tests::an_applied_effect_is_selected_in_effect_controls ... ok
+test effects::tests::an_effect_short_of_memory_is_marked ... ok
+test effects::tests::an_effect_with_no_selected_layer_does_nothing ... ok
+test effects::tests::a_row_too_wide_leaves_the_columns_where_they_are ... ok
+test effects::tests::an_effect_that_leaves_particles_out_is_marked ... ok
+test effects::tests::apply_last_effect_and_remove_all ... ok
+test effects::tests::after_effects_presets_are_listed_in_their_folders ... ok
+test effects::tests::animation_presets_keep_their_keyframes_from_the_current_time ... ok
+test effects::tests::animation_presets_save_and_apply_effects_with_their_values ... ok
+test effects::tests::arrange_moves_the_selected_effects ... ok
+test effects::tests::browse_presets_opens_the_animation_presets ... ok
+test effects::tests::browse_lumetri_look_commits_both_ae_selectors_and_owned_cube_in_one_edit ... ok
+test effects::tests::cmd_grave_and_cmd_click_twirl_everything_under_them ... ok
+test effects::tests::copied_effects_paste_at_the_bottom_of_every_selected_layer ... ok
+test effects::tests::delete_removes_the_effect_selected_in_effect_controls ... ok
+test effects::tests::dragged_effects_reorder_as_a_group ... ok
+test effects::tests::dragging_an_effect_ends_typing_in_the_search_field ... ok
+test effects::tests::duplicate_and_cut_act_on_the_selected_effects ... ok
+test effects::tests::edit_value_sets_a_slider_and_its_range ... ok
+ALSA lib confmisc.c:855:(parse_card) cannot find card '0'
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) error evaluating strings
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1334:(snd_func_refer) error evaluating name
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5705:(snd_config_expand) Evaluate error: No such file or directory
+ALSA lib pcm.c:2664:(snd_pcm_open_noupdate) Unknown PCM default
+test effects::tests::colorize_disables_the_expanded_hue_dial_and_saturation_slider ... ok
+test effects::tests::effect_controls_mark_a_checkbox_decided_above_the_edit_target ... ok
+test effects::tests::effect_controls_flyout_uses_only_the_measured_panel_commands ... ok
+test effects::tests::built_in_parameters_sit_at_ae_positions ... ok
+test effects::tests::effect_controls_mark_a_parameter_someone_else_is_changing ... ok
+test effects::tests::effect_controls_mark_parameters_decided_above_the_edit_target ... ok
+test effects::tests::effect_controls_show_pointers_on_a_checkbox_row ... ok
+test effects::tests::effect_controls_show_definition_controls ... ok
+test effects::tests::effects_select_with_click_cmd_and_shift_like_ae ... ok
+test effects::tests::effects_panel_lists_ae_categories ... ok
+test effects::tests::effects_skip_lights_and_cameras ... ok
+test effects::tests::effect_controls_show_pointers_on_parameter_rows ... ok
+test effects::tests::eight_bpc_effects_are_marked_in_deeper_projects ... ok
+test effects::tests::expressions_number_effect_parameters_as_ae ... ok
+test effects::tests::expressions_find_parameters_by_their_chinese_names ... ok
+test effects::tests::liquify_brush_in_the_layer_panel_warps_the_mesh ... ok
+test effects::tests::effects_whose_data_is_keyframed_are_drawn ... ok
+test effects::tests::menu_follows_the_effect_registry ... ok
+test effects::tests::mask_params_pick_a_mask_of_the_layer ... ok
+ALSA lib confmisc.c:855:(parse_card) cannot find card '0'
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) error evaluating strings
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1334:(snd_func_refer) error evaluating name
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5705:(snd_config_expand) Evaluate error: No such file or directory
+ALSA lib pcm.c:2664:(snd_pcm_open_noupdate) Unknown PCM default
+test effects::tests::missing_effects_are_named_and_revealed_by_ff ... ok
+test effects::tests::keyframes_stay_within_the_parameters_range ... ok
+test effects::tests::pasted_effects_replace_a_selected_or_only_effect_of_their_kind ... ok
+test effects::tests::panel_menus_match_chinese_and_selection ... FAILED
+test effects::tests::preset_controls_are_known_effects ... ok
+test effects::tests::select_all_in_effect_controls_selects_the_layers_effects ... ok
+test effects::tests::selective_colors_slider_rows_are_the_selected_groups ... ok
+test effects::tests::parameters_have_the_ranges_of_after_effects ... ok
+test effects::tests::selective_colors_sliders_are_the_selected_groups ... ok
+test flowchart::tests::canvas_menu_localization_and_cleanup_availability ... ok
+test flowchart::tests::nested_comps_chart_left_to_right ... ok
+test effects::tests::what_an_expression_gives_stays_within_the_parameters_range ... ok
+ALSA lib confmisc.c:855:(parse_card) cannot find card '0'
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) error evaluating strings
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1334:(snd_func_refer) error evaluating name
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5705:(snd_config_expand) Evaluate error: No such file or directory
+ALSA lib pcm.c:2664:(snd_pcm_open_noupdate) Unknown PCM default
+ALSA lib confmisc.c:855:(parse_card) cannot find card '0'
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) error evaluating strings
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1334:(snd_func_refer) error evaluating name
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5705:(snd_config_expand) Evaluate error: No such file or directory
+ALSA lib pcm.c:2664:(snd_pcm_open_noupdate) Unknown PCM default
+test flowchart::tests::solid_icon_menu_matches_the_windows_inventory ... ok
+test flowchart::tests::node_names_show_label_colors_with_the_recorded_context_states ... ok
+test tests::replace_source_project_flowchart_and_last_comp ... ok
+test timeline::tests::graph::reveal_comp_in_project_and_flowchart ... ok
+test tests::collect_files_dialog_counts_the_files ... ok
+test viewer::tests::context_menu::right_clicking_a_light_opens_its_layer_menu ... ok
+test viewer::tests::context_menu::right_click_opens_the_layer_or_the_composition_menu ... ok
+test effects::tests::presets_out_of_sight_are_not_laid_out ... ok
+test effects::tests::pick_whip_references_read_their_parameter ... ok
+
+failures:
+
+---- effects::tests::panel_menus_match_chinese_and_selection stdout ----
+
+thread 'effects::tests::panel_menus_match_chinese_and_selection' (13241) panicked at crates/bae-ui-motion/src/effects/tests.rs:1687:5:
+assertion `left == right` failed
+  left: [("保存动画预设...", true, false), ("浏览预设...", true, false), ("类别", true, true), ("文件夹", true, false), ("按字母顺序", true, false), ("显示所有颜色深度的效果", false, true), ("仅显示 GPU 能够实现的效果", true, false), ("显示效果", true, true), ("显示动画预设", true, true), ("在文件夹中显示", false, false), ("刷新列表", true, false), ("管理效果...", true, false)]
+ right: [("保存动画预设...", true, false), ("浏览预设...", true, false), ("类别", true, true), ("查找程序文件夹", true, false), ("按字母顺序", true, false), ("显示所有颜色深度的效果", false, true), ("仅显示 GPU 能够实现的效果", true, false), ("显示效果", true, true), ("显示动画预设", true, true), ("在文件夹中显示", false, false), ("刷新列表", true, false), ("管理效果...", true, false)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    effects::tests::panel_menus_match_chinese_and_selection
+
+test result: FAILED. 85 passed; 1 failed; 0 ignored; 0 measured; 909 filtered out; finished in 13.53s
+
+error: test failed, to rerun pass `-p bae-ui-motion --lib`
