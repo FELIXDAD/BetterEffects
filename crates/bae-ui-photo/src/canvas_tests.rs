@@ -451,7 +451,7 @@ fn a_marquee_holds_the_brush_and_what_is_selected_is_cleared_and_moved() {
 fn what_is_selected_no_more_is_kept_as_its_parts() {
     use bae_photo::select::How;
     let mut desk = Desk::new();
-    desk.frame();
+    desk.see(Vec::new());
     let state = crate::state::of(&desk.resources);
     let photo = desk.photo.clone();
     let act = |desk: &Desk, id: &str| {
@@ -521,15 +521,17 @@ fn how_long_a_lasso_takes_on_a_large_canvas() {
         desk.see(vec![button(first, true)]);
         desk.see(way.map(egui::Event::PointerMoved).collect());
         let start = Instant::now();
-        desk.frame_with(vec![button(first, false)]);
+        let mut output = desk.frame_with(vec![button(first, false)]);
         let done = start.elapsed();
+        output.textures_delta.clear();
         let chosen = state.lock().chosen(&desk.photo).unwrap();
         let known = start.elapsed();
         assert!(chosen.is_something() == Some(Ok(true)));
         let mut all = Vec::new();
         for _ in 0..9 {
             let start = Instant::now();
-            let output = desk.frame();
+            let mut output = desk.frame();
+            output.textures_delta.clear();
             let shapes = desk.ctx.tessellate(output.shapes, 1.0).len();
             all.push((start.elapsed().as_micros(), shapes));
         }

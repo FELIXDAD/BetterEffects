@@ -613,9 +613,10 @@ fn add(to: &mut [f32], [a, b]: [&[f32]; 2], much: f32) {
     }
 }
 
-/// A bell curve whose standard deviation is `by`, from its middle to one side, all of it one.
+/// A bell curve whose standard deviation is `by`, from its middle to one side, all of it one. (Less
+/// than an eighth of a level of 255 is farther out.)
 fn bell(by: f64) -> Vec<f32> {
-    let count = (by * 3.0).ceil() as usize + 1;
+    let count = (by * 3.5).ceil() as usize + 1;
     let one = |i: usize| (-(i as f64 / by).powi(2) / 2.0).exp();
     let all = one(0) + 2.0 * (1..count).map(one).sum::<f64>();
     (0..count).map(|i| (one(i) / all) as f32).collect()
