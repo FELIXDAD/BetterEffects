@@ -1,6 +1,8 @@
 //! Other processes this one started.
 
-use std::process::{Child, Command};
+#[cfg(not(windows))]
+use std::process::Child;
+use std::process::Command;
 use std::time::Duration;
 
 /// On Windows a program for the command line opens a black window of its own when BAE,
@@ -15,21 +17,96 @@ pub fn without_console(command: &mut Command) -> &mut Command {
     command
 }
 
+/// A process BAE started to do something for it.
+#[cfg(not(windows))]
+pub type Helper = Child;
+
+/// A process BAE started to do something for it ([`crate::unseen::start`]).
+#[cfg(windows)]
+#[derive(Debug)]
+pub struct Helper {
+    process: std::os::windows::io::OwnedHandle,
+    id: u32,
+}
+
+#[cfg(windows)]
+impl Helper {
+    pub(crate) fn new(process: std::os::windows::io::OwnedHandle, id: u32) -> Self {
+        Helper { process, id }
+    }
+
+    /// Its number, while this is there.
+    pub fn id(&self) -> u32 {
+        self.id
+    }
+
+    /// Ends it.
+    pub fn kill(&mut self) -> std::io::Result<()> {
+        // SAFETY: a process this opened.
+        match unsafe { windows_sys::Win32::System::Threading::TerminateProcess(self.handle(), 1) } {
+            0 => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Waits for its end: how it ended.
+    pub fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        let ended = self.ended_within(windows_sys::Win32::System::Threading::INFINITE)?;
+        ended.ok_or_else(|| std::io::ErrorKind::TimedOut.into())
+    }
+
+    /// How it ended, if it has.
+    pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.ended_within(0)
+    }
+
+    fn ended_within(&self, time: u32) -> std::io::Result<Option<std::process::ExitStatus>> {
+        use std::os::windows::process::ExitStatusExt;
+        use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+        let mut code = 0;
+        // SAFETY: a process this opened, and an out value.
+        unsafe {
+            match WaitForSingleObject(self.handle(), time) {
+                WAIT_TIMEOUT => return Ok(None),
+                WAIT_OBJECT_0 if GetExitCodeProcess(self.handle(), &mut code) != 0 => {}
+                _ => return Err(std::io::Error::last_os_error()),
+            }
+        }
+        Ok(Some(std::process::ExitStatus::from_raw(code)))
+    }
+
+    fn handle(&self) -> windows_sys::Win32::Foundation::HANDLE {
+        std::os::windows::io::AsRawHandle::as_raw_handle(&self.process)
+    }
+}
+
+/// A window of another program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Window {
+    /// Its HWND.
+    pub id: usize,
+    /// Its title, and the longest text in it.
+    pub says: String,
+    /// It is a message box, which goes when somebody answers it.
+    pub asks: bool,
+}
+
 /// The CPU time `child` has used so far (user and system, all its
 /// threads), where the platform tells: whether a helper process is still
 /// working or waits for something that will not come.
-pub fn cpu_time(child: &Child) -> Option<Duration> {
+pub fn cpu_time(child: &Helper) -> Option<Duration> {
     platform::cpu_time(child)
 }
 
 /// The most memory `child` ever held that the system could not give to others: on
 /// macOS its footprint (what it has on the GPU too), on Windows its private bytes.
-pub fn most_memory(child: &Child) -> Option<u64> {
+pub fn most_memory(child: &Helper) -> Option<u64> {
     memory_of(child).map(|(_, most)| most)
 }
 
 /// What `child` holds of that now ([`most_memory`]).
-pub fn memory(child: &Child) -> Option<u64> {
+pub fn memory(child: &Helper) -> Option<u64> {
     memory_of(child).map(|(now, _)| now)
 }
 
@@ -84,7 +161,7 @@ pub fn memory_of_pid(pid: u32) -> Option<u64> {
 }
 
 #[cfg(not(windows))]
-fn memory_of(child: &Child) -> Option<(u64, u64)> {
+fn memory_of(child: &Helper) -> Option<(u64, u64)> {
     held_by(child.id())
 }
 
@@ -106,10 +183,9 @@ fn held_by(pid: u32) -> Option<(u64, u64)> {
 }
 
 #[cfg(windows)]
-fn memory_of(child: &Child) -> Option<(u64, u64)> {
-    use std::os::windows::io::AsRawHandle;
+fn memory_of(child: &Helper) -> Option<(u64, u64)> {
     // SAFETY: the handle is the child's, open while `child` lives.
-    unsafe { held_through(child.as_raw_handle()) }
+    unsafe { held_through(child.handle()) }
 }
 
 #[cfg(windows)]
@@ -160,7 +236,7 @@ fn held_by(pid: u32) -> Option<(u64, u64)> {
 }
 
 /// Lowers the priority of `child`: it gets the processor time others leave.
-pub fn lower_priority(child: &Child) {
+pub fn lower_priority(child: &Helper) {
     #[cfg(unix)]
     // SAFETY: changes the priority of the child only; if that is refused it
     // keeps the one it has.
@@ -169,25 +245,24 @@ pub fn lower_priority(child: &Child) {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::System::Threading::{
             BELOW_NORMAL_PRIORITY_CLASS, SetPriorityClass,
         };
         // SAFETY: the handle is the child's, open while `child` lives.
-        unsafe { SetPriorityClass(child.as_raw_handle(), BELOW_NORMAL_PRIORITY_CLASS) };
+        unsafe { SetPriorityClass(child.handle(), BELOW_NORMAL_PRIORITY_CLASS) };
     }
 }
 
 #[cfg(target_os = "macos")]
 mod platform {
+    use super::Helper;
     use std::mem::MaybeUninit;
-    use std::process::Child;
     use std::time::Duration;
 
     // libc points to the mach2 crate for mach_timebase_info, which is the
     // same call.
     #[allow(deprecated)]
-    pub(super) fn cpu_time(child: &Child) -> Option<Duration> {
+    pub(super) fn cpu_time(child: &Helper) -> Option<Duration> {
         let mut info = MaybeUninit::<libc::proc_taskinfo>::uninit();
         let size = size_of::<libc::proc_taskinfo>() as libc::c_int;
         // SAFETY: the flavor, buffer type and byte count agree.
@@ -220,10 +295,10 @@ mod platform {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 mod platform {
-    use std::process::Child;
+    use super::Helper;
     use std::time::Duration;
 
-    pub(super) fn cpu_time(child: &Child) -> Option<Duration> {
+    pub(super) fn cpu_time(child: &Helper) -> Option<Duration> {
         let stat = std::fs::read_to_string(format!("/proc/{}/stat", child.id())).ok()?;
         // The command can hold spaces and parentheses: the fields start
         // after its last ')'. utime and stime are fields 14 and 15.
@@ -238,13 +313,12 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
-    use std::os::windows::io::AsRawHandle;
-    use std::process::Child;
+    use super::Helper;
     use std::time::Duration;
     use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::System::Threading::GetProcessTimes;
 
-    pub(super) fn cpu_time(child: &Child) -> Option<Duration> {
+    pub(super) fn cpu_time(child: &Helper) -> Option<Duration> {
         let zero = FILETIME {
             dwLowDateTime: 0,
             dwHighDateTime: 0,
@@ -254,7 +328,7 @@ mod platform {
         // four outputs are writable.
         let ok = unsafe {
             GetProcessTimes(
-                child.as_raw_handle(),
+                child.handle(),
                 &mut created,
                 &mut exited,
                 &mut kernel,
@@ -269,10 +343,10 @@ mod platform {
 
 #[cfg(not(any(unix, windows)))]
 mod platform {
-    use std::process::Child;
+    use super::Helper;
     use std::time::Duration;
 
-    pub(super) fn cpu_time(_child: &Child) -> Option<Duration> {
+    pub(super) fn cpu_time(_child: &Helper) -> Option<Duration> {
         None
     }
 }
