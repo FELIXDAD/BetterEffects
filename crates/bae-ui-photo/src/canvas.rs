@@ -22,13 +22,13 @@ use egui::{
 };
 use serde_json::json;
 
-use crate::brushes;
 use crate::painting::{Asks, Painting};
 use crate::pictures::{self, Pictures};
 use crate::screen::{Card, Drew, Seen};
 use crate::selecting::{self, Desk, Selecting};
 use crate::state::{self, SharedPhoto};
 use crate::status::{self, Status};
+use crate::{brushes, tools};
 
 /// Of the panel's own actions.
 pub mod ids {
@@ -297,7 +297,7 @@ impl Canvas {
             }
         }
         if tool.is_some() {
-            self.pick(ui, response, &blocks, screen);
+            self.pick(ui, response, &blocks, screen, false);
             self.resize(ui, response, tool.unwrap_or_default());
         }
     }
@@ -351,11 +351,11 @@ impl Canvas {
             .begin(ui.ctx(), painter, blocks, pictures, screen, step)
     }
 
-    /// With Alt the brush is a pipette (PS-BRUSHTOOL-012).
-    fn pick(&self, ui: &Ui, response: &egui::Response, blocks: &Blocks, screen: Screen) {
+    /// With Alt the brush is a pipette (PS-BRUSHTOOL-012). `own`: it is the Eyedropper Tool, which needs no key; with Alt it is the background color.
+    fn pick(&self, ui: &Ui, response: &egui::Response, blocks: &Blocks, screen: Screen, own: bool) {
         let alone = |m: egui::Modifiers| m.alt && !m.ctrl;
         let (alt, down) = ui.input(|i| (alone(i.modifiers), i.pointer.primary_down()));
-        if !alt || !down || self.painting.is_down() || self.sizes.is_some() {
+        if !(alt || own) || !down || self.painting.is_down() || self.sizes.is_some() {
             return;
         }
         let Some(pos) = response.interact_pointer_pos() else {
@@ -363,7 +363,7 @@ impl Canvas {
         };
         let at = on(screen, pos).map(|v| v.floor() as i32);
         if let Some(color) = self.pictures.color_at(blocks, at) {
-            self.state.lock().foreground = color;
+            *self.state.lock().color_of(own && alt) = color;
         }
     }
 
@@ -626,6 +626,12 @@ impl Panel for Canvas {
                 self.selecting.run(ui, cx, &desk, tool, over);
             }
             self.selecting.paint(ui, &desk, selects);
+            if tool == tools::EYEDROPPER && !taken {
+                self.pick(ui, &response, &blocks, screen, true);
+                if response.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                }
+            }
         }
         if rulers {
             let [x, y, ..] = bounds(&info);

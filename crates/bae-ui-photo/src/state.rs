@@ -13,6 +13,7 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
 use crate::brushes::Set;
+use crate::colors::Picking;
 use crate::selecting::{Chosen, Marquee};
 
 /// An app resource.
@@ -41,6 +42,8 @@ pub struct PhotoState {
     /// Red, green, blue, 0–1.
     pub foreground: [f64; 3],
     pub background: [f64; 3],
+    /// One of them is picked in a window.
+    pub picking: Option<Picking>,
     /// What is seen of each document.
     pub looks: BTreeMap<PrimPath, Look>,
     /// Pixels of the screen to a point of it. (100 % is a pixel of the document on one of these.)
@@ -67,6 +70,7 @@ impl Default for PhotoState {
             digit: None,
             foreground: [0.0; 3],
             background: [1.0; 3],
+            picking: None,
             looks: BTreeMap::new(),
             fine: 1.0,
             rulers: false,
@@ -83,6 +87,14 @@ pub fn of(resources: &Resources) -> SharedPhoto {
 impl PhotoState {
     pub fn set_of(&self, tool: &str) -> Set {
         self.sets.get(tool).cloned().unwrap_or_default()
+    }
+
+    /// The foreground color, or the background color.
+    pub fn color_of(&mut self, back: bool) -> &mut [f64; 3] {
+        match back {
+            true => &mut self.background,
+            false => &mut self.foreground,
+        }
     }
 
     /// The documents with a tab: new ones get one, at the end.

@@ -8,6 +8,7 @@ mod brushes;
 mod canvas;
 #[cfg(test)]
 mod canvas_tests;
+mod colors;
 mod craft;
 mod dialogs;
 mod history;
@@ -195,21 +196,16 @@ impl ActionHandler for Views {
 }
 
 /// Photoshop's Essentials workspace (PS-WORKSPACE-001): the options over all, the tools in one
-/// column, at the right colors, properties and layers one below the other.
+/// column, at the right colors, properties and layers one below the other. Of the panels only those
+/// that do something, and with them the history.
 fn workspace() -> WorkspacePreset {
     let right = Node::column(vec![
-        (
-            260.0,
-            Node::tabs(&["ps.color", "ps.swatches", "ps.gradients", "ps.patterns"]),
-        ),
+        (260.0, Node::tabs(&[colors::COLOR])),
         (
             250.0,
-            Node::tabs(&["ps.properties", "ps.adjustments", "ps.styles"]),
+            Node::tabs(&[history::HISTORY, properties::PROPERTIES]),
         ),
-        (
-            480.0,
-            Node::tabs(&[layers::LAYERS, "ps.channels", "ps.paths"]),
-        ),
+        (480.0, Node::tabs(&[layers::LAYERS])),
     ]);
     let middle = Node::row(vec![
         (44.0, Node::tabs(&[tools::TOOLS])),
@@ -291,6 +287,7 @@ const ZH: &[(&str, &str)] = &[
         "Switch Foreground and Background Colors",
         "切换前景色和背景色",
     ),
+    ("{name}: not done yet", "{name}：还没做"),
     ("Set foreground color", "设置前景色"),
     ("Set background color", "设置背景色"),
     (TITLE, "基本功能"),
