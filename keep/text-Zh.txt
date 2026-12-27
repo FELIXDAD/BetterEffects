@@ -1,0 +1,312 @@
+small, workspace review, info: "持续时间: 0:00:05:00" at 1320,187 is cut: 93 of 107 pt seen
+small, workspace review, info: "入: 0:00:00:00，出: 0:00:04:29" at 1320,201 is cut: 93 of 157 pt seen
+small, workspace ae_essential_graphics, properties: "433.6" at 1404,145 is cut: 10 of 30 pt seen
+small, workspace ae_essential_graphics, properties: "153.2%" at 1404,165 is cut: 10 of 37 pt seen
+small, workspace ae_effects, properties: "153.2%" at 1380,165 is cut: 34 of 37 pt seen
+small, Preferences startup_repair, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences project, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences composition, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences previews, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences appearance, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences grids_guides, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences labels, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences type, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences import, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences export, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences audio, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences disk, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences memory_cpu, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences video, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences 3d, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences scripting_expressions, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences folders, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences updates, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, motion.comp.composition_settings, timeline: "父级和链接" at 418,632 is cut: 2 of 52 pt seen
+small, motion.layer.time_stretch, composition: "0:00:01:15" at 496,545 is cut: 4 of 48 pt seen
+small, motion.layer.auto_trace, composition: "0:00:01:15" at 496,545 is cut: 36 of 48 pt seen
+small, motion.layer.auto_trace, window: "历史记录" at 870,483 is cut: 25 of 46 pt seen
+small, motion.edit.templates_render_settings, composition: "+0.0" at 394,546 is cut: 6 of 23 pt seen
+small, motion.edit.templates_output_module, composition: "+0.0" at 394,546 is cut: 6 of 23 pt seen
+standard, workspace review, info: "持续时间: 0:00:05:00" at 1178,186 is cut: 93 of 107 pt seen
+standard, workspace review, info: "入: 0:00:00:00，出: 0:00:04:29" at 1178,200 is cut: 93 of 156 pt seen
+standard, workspace ae_essential_graphics, properties: "433.6" at 1262,145 is cut: 10 of 30 pt seen
+standard, workspace ae_essential_graphics, properties: "153.2%" at 1262,165 is cut: 10 of 37 pt seen
+standard, workspace ae_effects, properties: "153.2%" at 1238,165 is cut: 34 of 37 pt seen
+standard, workspace ae_undocked_panels, composition: "持续时间: 0:00:05:00" at 1076,210 is cut: 28 of 107 pt seen
+standard, workspace ae_undocked_panels, composition: "入: 0:00:00:00，出: 0:00:04:29" at 1076,224 is cut: 77 of 156 pt seen
+standard, workspace agent, timeline: "父级和链接" at 418,574 is cut: 27 of 53 pt seen
+standard, workspace agent, timeline: "无" at 443,595 is cut: 2 of 12 pt seen
+standard, workspace agent, timeline: "无" at 443,612 is cut: 2 of 12 pt seen
+standard, workspace agent, timeline: "无" at 443,680 is cut: 2 of 12 pt seen
+standard, Preferences startup_repair, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences startup_repair, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences startup_repair, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences startup_repair, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences startup_repair, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences startup_repair, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences project, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences project, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences project, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences project, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences project, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences project, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences composition, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences composition, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences composition, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences composition, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences composition, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences composition, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences previews, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences previews, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences previews, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences previews, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences previews, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences previews, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences appearance, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences appearance, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences appearance, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences appearance, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences appearance, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences appearance, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences grids_guides, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences grids_guides, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences grids_guides, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences grids_guides, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences grids_guides, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences grids_guides, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences labels, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences labels, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences labels, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences labels, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences labels, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences labels, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences type, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences type, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences type, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences type, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences type, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences type, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences import, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences import, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences import, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences import, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences import, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences import, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences export, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences export, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences export, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences export, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences export, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences export, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences audio, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences audio, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences audio, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences audio, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences audio, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences audio, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences disk, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences disk, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences disk, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences disk, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences disk, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences disk, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences memory_cpu, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences memory_cpu, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences memory_cpu, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences memory_cpu, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences memory_cpu, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences memory_cpu, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences video, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences video, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences video, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences video, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences video, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences video, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences 3d, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences 3d, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences 3d, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences 3d, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences 3d, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences 3d, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences scripting_expressions, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences scripting_expressions, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences scripting_expressions, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences scripting_expressions, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences scripting_expressions, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences scripting_expressions, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences folders, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences folders, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences folders, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences folders, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences folders, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences folders, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences updates, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences updates, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences updates, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences updates, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences updates, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences updates, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, motion.comp.composition_settings, timeline: "433.6" at 320,630 is cut: 29 of 30 pt seen
+standard, motion.comp.composition_settings, timeline: "无" at 443,680 is cut: 2 of 12 pt seen
+standard, motion.file.project_settings, timeline: "无" at 443,595 is cut: 2 of 12 pt seen
+standard, motion.file.project_settings, timeline: "无" at 443,612 is cut: 2 of 12 pt seen
+standard, motion.file.project_settings, timeline: "无" at 443,680 is cut: 2 of 12 pt seen
+standard, motion.layer.layer_settings, timeline: "父级和链接" at 418,574 is cut: 27 of 53 pt seen
+standard, motion.layer.layer_settings, timeline: "无" at 443,595 is cut: 2 of 12 pt seen
+standard, motion.layer.layer_settings, timeline: "无" at 443,612 is cut: 2 of 12 pt seen
+standard, motion.layer.layer_settings, timeline: "无" at 443,680 is cut: 2 of 12 pt seen
+standard, motion.layer.time_stretch, composition: "0:00:01:15" at 411,490 is cut: 18 of 48 pt seen
+standard, motion.layer.time_stretch, timeline: "父级和链接" at 418,574 is cut: 27 of 53 pt seen
+standard, motion.layer.time_stretch, timeline: "无" at 443,595 is cut: 2 of 12 pt seen
+standard, motion.layer.time_stretch, timeline: "无" at 443,612 is cut: 2 of 12 pt seen
+standard, motion.layer.time_stretch, timeline: "无" at 443,680 is cut: 2 of 12 pt seen
+standard, motion.layer.auto_trace, timeline: "父级和链接" at 418,574 is cut: 27 of 53 pt seen
+standard, motion.layer.auto_trace, timeline: "无" at 443,595 is cut: 2 of 12 pt seen
+standard, motion.layer.auto_trace, timeline: "无" at 443,612 is cut: 2 of 12 pt seen
+standard, motion.layer.auto_trace, timeline: "无" at 443,680 is cut: 2 of 12 pt seen
+standard, motion.view.go_to_time, timeline: "父级和链接" at 418,574 is cut: 27 of 53 pt seen
+standard, motion.view.go_to_time, timeline: "无" at 443,595 is cut: 2 of 12 pt seen
+standard, motion.view.go_to_time, timeline: "无" at 443,612 is cut: 2 of 12 pt seen
+standard, motion.view.go_to_time, timeline: "无" at 443,680 is cut: 2 of 12 pt seen
+standard, motion.edit.templates_render_settings, timeline: "433.6" at 320,630 is cut: 9 of 30 pt seen
+standard, motion.edit.templates_render_settings, timeline: "无" at 443,680 is cut: 2 of 12 pt seen
+standard, motion.edit.templates_output_module, timeline: "433.6" at 320,630 is cut: 9 of 30 pt seen
+standard, motion.edit.templates_output_module, timeline: "无" at 443,680 is cut: 2 of 12 pt seen
+standard, app.about, timeline: "父级和链接" at 418,574 is cut: 27 of 53 pt seen
+standard, app.about, timeline: "无" at 443,595 is cut: 2 of 12 pt seen
+standard, app.about, timeline: "无" at 443,612 is cut: 2 of 12 pt seen
+standard, app.about, timeline: "无" at 443,680 is cut: 2 of 12 pt seen
+large, workspace ae_learn, timeline: "父级和链接" at 795,456 is cut: 20 of 53 pt seen
+large, workspace ae_essential_graphics, properties: "重置" at 1009,104 is cut: 6 of 22 pt seen
+large, workspace ae_effects, properties: "153.2%" at 982,164 is cut: 33 of 37 pt seen
+large, workspace ae_undocked_panels, composition: "0:00:01:15" at 809,371 is cut: 5 of 47 pt seen
+large, workspace agent, timeline: "位置" at 174,529 is cut: 15 of 22 pt seen
+large, workspace agent, timeline: "缩放" at 174,546 is cut: 15 of 22 pt seen
+large, Preferences startup_repair, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences startup_repair, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences startup_repair, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences project, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences project, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences project, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences composition, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences composition, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences composition, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences previews, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences previews, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences previews, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences appearance, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences appearance, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences appearance, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences grids_guides, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences grids_guides, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences grids_guides, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences labels, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences labels, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences labels, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences type, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences type, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences type, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences import, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences import, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences import, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences export, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences export, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences export, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences audio, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences audio, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences audio, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences disk, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences disk, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences disk, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences memory_cpu, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences memory_cpu, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences memory_cpu, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences video, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences video, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences video, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences 3d, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences 3d, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences 3d, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences scripting_expressions, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences scripting_expressions, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences scripting_expressions, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences folders, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences folders, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences folders, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences updates, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences updates, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences updates, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, motion.comp.composition_settings, timeline: "位置" at 174,529 is cut: 15 of 22 pt seen
+large, motion.comp.composition_settings, timeline: "缩放" at 174,546 is cut: 15 of 22 pt seen
+large, motion.comp.composition_settings, timeline: "0毫秒" at 193,552 is cut: 28 of 30 pt seen
+large, motion.file.project_settings, timeline: "源名称" at 150,477 is cut: 26 of 31 pt seen
+large, motion.file.project_settings, timeline: "Title" at 166,496 is cut: 10 of 21 pt seen
+large, motion.file.project_settings, timeline: "位置" at 174,529 is cut: 15 of 22 pt seen
+large, motion.file.project_settings, timeline: "缩放" at 174,546 is cut: 15 of 22 pt seen
+large, motion.layer.layer_settings, timeline: "缩放" at 174,546 is cut: 15 of 22 pt seen
+large, motion.layer.time_stretch, composition: "0:00:01:15" at 260,392 is cut: 41 of 47 pt seen
+large, motion.layer.time_stretch, timeline: "缩放" at 174,546 is cut: 15 of 22 pt seen
+large, motion.layer.auto_trace, timeline: "缩放" at 174,546 is cut: 15 of 22 pt seen
+large, motion.view.go_to_time, timeline: "缩放" at 174,546 is cut: 15 of 22 pt seen
+large, motion.edit.templates_render_settings, timeline: "缩放" at 174,546 is cut: 15 of 22 pt seen
+large, motion.edit.templates_render_settings, timeline: "0毫秒" at 193,552 is cut: 8 of 30 pt seen
+large, motion.edit.templates_render_settings, timeline: "请先选中一个纯色、调整图层、摄像机或灯光。" at 25,520 is cut: 176 of 234 pt seen
+large, motion.edit.templates_output_module, timeline: "缩放" at 174,546 is cut: 15 of 22 pt seen
+large, motion.edit.templates_output_module, timeline: "0毫秒" at 193,552 is cut: 8 of 30 pt seen
+large, motion.edit.templates_output_module, timeline: "请先选中一个纯色、调整图层、摄像机或灯光。" at 25,520 is cut: 176 of 234 pt seen
+large, app.about, timeline: "缩放" at 174,546 is cut: 15 of 22 pt seen
+extra_large, workspace motion, timeline: "433.6" at 321,466 is cut: 4 of 29 pt seen
+extra_large, workspace ae_small_screen, timeline: "433.6" at 321,466 is cut: 15 of 29 pt seen
+extra_large, workspace ae_libraries, project: "帧速率" at 282,250 is cut: 24 of 31 pt seen
+extra_large, workspace ae_libraries, timeline: "父级和链接" at 418,395 is cut: 22 of 53 pt seen
+extra_large, workspace ae_color, timeline: "父级和链接" at 418,415 is cut: 7 of 53 pt seen
+extra_large, workspace ae_effects, properties: "153.2%" at 810,164 is cut: 34 of 37 pt seen
+extra_large, workspace ae_paint, composition: "新建合成" at 377,252 is cut: 35 of 59 pt seen
+extra_large, workspace ae_paint, layer: "从素材" at 664,252 is cut: 28 of 44 pt seen
+extra_large, workspace ae_paint, layer: "新建合成" at 657,271 is cut: 35 of 59 pt seen
+extra_large, motion.comp.composition_settings, composition: "(四分之一)" at 121,324 is cut: 15 of 52 pt seen
+extra_large, motion.file.project_settings, window: "Agent" at 748,49 is cut: 14 of 29 pt seen
+extra_large, motion.file.project_settings, window: "合成 Main" at 74,80 is cut: 17 of 49 pt seen
+extra_large, motion.file.project_settings, timeline: "00045 (30.00 fps)" at 20,394 is cut: 70 of 83 pt seen
+extra_large, motion.layer.auto_trace, timeline: "请先选中一个纯色、调整图层、摄像机或灯光。" at 25,424 is cut: 223 of 235 pt seen
+extra_large, motion.edit.templates_render_settings, window: "合成 Main" at 74,80 is cut: 42 of 49 pt seen
+extra_large, motion.edit.templates_render_settings, timeline: "请先选中一个纯色、调整图层、摄像机或灯光。" at 25,424 is cut: 91 of 235 pt seen
+extra_large, motion.edit.templates_output_module, window: "合成 Main" at 74,80 is cut: 42 of 49 pt seen
+extra_large, motion.edit.templates_output_module, timeline: "请先选中一个纯色、调整图层、摄像机或灯光。" at 25,424 is cut: 91 of 235 pt seen
+extra_large, app.keyboard_shortcuts, composition: "消选择" at 68,125 and "F2" overlap by 9×1 pt
+extra_large, app.keyboard_shortcuts, composition: "关/模…" at 141,126 and "F4" overlap by 9×1 pt
+extra_large, app.keyboard_shortcuts, composition: "化面…" at 31,156 and "`" overlap by 3×1 pt
+extra_large, app.keyboard_shortcuts, composition: "旋转 …" at 210,156 and "6" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, composition: "旋转" at 175,185 and "R" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, composition: "不透…" at 205,185 and "T" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, composition: "平移…" at 234,185 and "Y" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, composition: "关键…" at 264,185 and "U" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "位置" at 353,185 and "P" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "前时…" at 383,185 and "[" overlap by 2×1 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "前时…" at 413,185 and "]" overlap by 2×1 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "成/时…" at 442,185 and "\\" overlap by 3×1 pt
+extra_large, app.keyboard_shortcuts, composition: "锚点" at 88,215 and "A" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, composition: "音频…" at 326,215 and "L" overlap by 4×1 pt
+extra_large, app.keyboard_shortcuts, composition: "选图…" at 133,245 and "X" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, composition: "机工…" at 163,245 and "C" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "开头" at 516,156 and "开头" overlap by 16×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "清除" at 487,176 and "向前" overlap by 15×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "结尾" at 516,185 and "结束" overlap by 16×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "下一…" at 546,177 and "页下" overlap by 16×1 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "微移" at 516,245 and "向上" overlap by 15×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "微移" at 487,274 and "向左" overlap by 15×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "微移" at 516,274 and "向下" overlap by 15×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "微移" at 546,274 and "向右" overlap by 15×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "添加…" at 651,146 and "*（数" overlap by 19×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "逆时…" at 681,146 and "-（数" overlap by 19×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "按数…" at 591,176 and "7（数" overlap by 21×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "按数…" at 621,176 and "8（数" overlap by 21×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "按数…" at 651,176 and "9（数" overlap by 21×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "按数…" at 591,206 and "4（数" overlap by 21×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "按数…" at 621,206 and "5（数" overlap by 21×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "按数…" at 651,206 and "6（数" overlap by 21×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "按数…" at 591,235 and "1（数" overlap by 19×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "按数…" at 621,235 and "2（数" overlap by 21×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "按数…" at 651,235 and "3（数" overlap by 21×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "字小键盘 0）" at 591,274 and "0（数字）" overlap by 32×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "音频…" at 651,265 and ".（数" overlap by 18×2 pt

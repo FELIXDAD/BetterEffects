@@ -1,0 +1,1954 @@
+### cargo build --locked -p bae
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded bit_field v0.10.4
+  Downloaded accesskit v0.24.1
+  Downloaded byteorder v1.5.0
+  Downloaded document-features v0.2.12
+  Downloaded accesskit_macos v0.26.3
+  Downloaded ahash v0.8.12
+  Downloaded bit-set v0.10.0
+  Downloaded bytemuck_derive v1.12.1
+  Downloaded equivalent v1.0.3
+  Downloaded accesskit_consumer v0.38.0
+  Downloaded allocator-api2 v0.2.21
+  Downloaded anyhow v1.0.104
+  Downloaded block2 v0.6.2
+  Downloaded egui-wgpu v0.36.2
+  Downloaded accesskit_winit v0.32.2
+  Downloaded aho-corasick v1.1.5
+  Downloaded num v0.4.3
+  Downloaded num-iter v0.1.46
+  Downloaded anstyle v1.0.14
+  Downloaded objc2-core-audio v0.3.2
+  Downloaded adler2 v2.0.1
+  Downloaded num-conv v0.2.2
+  Downloaded objc2-core-image v0.2.2
+  Downloaded percent-encoding v2.3.2
+  Downloaded rustc-hash v2.1.3
+  Downloaded num-integer v0.1.47
+  Downloaded num-rational v0.4.2
+  Downloaded powerfmt v0.2.1
+  Downloaded autocfg v1.5.1
+  Downloaded chacha20 v0.10.2
+  Downloaded clap v4.6.8
+  Downloaded clap_lex v1.1.2
+  Downloaded codespan-reporting v0.13.1
+  Downloaded colorchoice v1.0.5
+  Downloaded cpufeatures v0.3.1
+  Downloaded crc32fast v1.5.5
+  Downloaded crossbeam-utils v0.8.23
+  Downloaded darling_macro v0.20.11
+  Downloaded dirs v7.0.0
+  Downloaded num-complex v0.4.6
+  Downloaded ordered-float v5.5.1
+  Downloaded parlance v0.1.1
+  Downloaded parley_emoji v0.13.0
+  Downloaded rand_chacha v0.3.1
+  Downloaded rand_core v0.6.4
+  Downloaded raw-window-metal v1.1.0
+  Downloaded rtrb v0.4.1
+  Downloaded rustversion v1.0.23
+  Downloaded anstyle-parse v1.0.0
+  Downloaded archery v1.2.3
+  Downloaded arref v0.1.0
+  Downloaded bit-vec v0.9.1
+  Downloaded block-buffer v0.12.1
+  Downloaded block2 v0.5.1
+  Downloaded byteorder-lite v0.1.0
+  Downloaded bytes v1.12.2
+  Downloaded constant_time_eq v0.4.2
+  Downloaded constant_time_eq v0.6.1
+  Downloaded cookie v0.18.3
+  Downloaded core-graphics v0.23.2
+  Downloaded crossbeam-channel v0.5.17
+  Downloaded crossbeam-epoch v0.9.21
+  Downloaded crypto-common v0.2.2
+  Downloaded darling_core v0.20.11
+  Downloaded data-encoding v2.11.1
+  Downloaded derive_arbitrary v1.5.0
+  Downloaded directories v6.0.0
+  Downloaded dpi v0.1.2
+  Downloaded dyn-clone v1.0.20
+  Downloaded effectcraft-psd v0.9.2
+  Downloaded egui-winit v0.36.2
+  Downloaded either v1.19.0
+  Downloaded embedded-io v0.4.0
+  Downloaded enum-as-inner v0.6.1
+  Downloaded errno v0.3.15
+  Downloaded euclid v0.22.14
+  Downloaded num-bigint v0.4.8
+  Downloaded objc2-io-surface v0.3.2
+  Downloaded option-ext v0.2.0
+  Downloaded pollster v0.4.0
+  Downloaded pretty_assertions v1.4.1
+  Downloaded profiling v1.0.18
+  Downloaded rand_xoshiro v0.7.0
+  Downloaded raw-window-handle v0.6.2
+  Downloaded ref-cast v1.0.27
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded renderdoc-sys v1.1.0
+  Downloaded rustc_version v0.4.1
+  Downloaded zerofrom-derive v0.1.8
+  Downloaded getrandom v0.2.17
+  Downloaded hashbrown v0.16.1
+  Downloaded hashbrown v0.17.1
+  Downloaded idna_adapter v1.2.2
+  Downloaded image-webp v0.2.4
+  Downloaded lock_api v0.4.14
+  Downloaded append-only-bytes v0.1.12
+  Downloaded arbitrary v1.5.0
+  Downloaded arboard v3.7.0
+  Downloaded arc-swap v1.9.5
+  Downloaded blake3 v1.8.7
+  Downloaded bytemuck v1.25.2
+  Downloaded cfg-if v1.0.5
+  Downloaded cfg_aliases v0.2.2
+  Downloaded chrono v0.4.45
+  Downloaded clap_builder v4.6.7
+  Downloaded clap_derive v4.6.8
+  Downloaded const-oid v0.10.3
+  Downloaded core-foundation v0.9.4
+  Downloaded coreaudio-rs v0.14.2
+  Downloaded crossbeam-deque v0.8.8
+  Downloaded cursor-icon v1.2.0
+  Downloaded dasp_sample v0.11.0
+  Downloaded digest v0.11.3
+  Downloaded dispatch2 v0.3.1
+  Downloaded ecolor v0.36.2
+  Downloaded ed25519-compact v2.8.0
+  Downloaded emath v0.36.2
+  Downloaded ensure-cov v0.1.0
+  Downloaded objc-sys v0.3.5
+  Downloaded objc2-core-audio-types v0.3.2
+  Downloaded objc2-core-graphics v0.3.2
+  Downloaded objc2-core-video v0.3.2
+  Downloaded objc2-exception-helper v0.1.1
+  Downloaded objc2-quartz-core v0.2.2
+  Downloaded objc2-quartz-core v0.3.2
+  Downloaded objc2-uniform-type-identifiers v0.3.2
+  Downloaded once_cell v1.21.4
+  Downloaded parking_lot_core v0.9.12
+  Downloaded parley_data v0.13.0
+  Downloaded pin-project-lite v0.2.18
+  Downloaded png v0.18.1
+  Downloaded polycool v0.4.0
+  Downloaded potential_utf v0.1.6
+  Downloaded ppv-lite86 v0.2.21
+  Downloaded presser v0.3.1
+  Downloaded quick-error v2.0.1
+  Downloaded quick_cache v0.6.24
+  Downloaded quote v1.0.47
+  Downloaded rand v0.10.4
+  Downloaded rand_core v0.9.5
+  Downloaded relative-path v2.0.3
+  Downloaded rustc-hash v1.1.0
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded generic-btree v0.10.8
+  Downloaded getrandom v0.3.4
+  Downloaded heapless v0.7.17
+  Downloaded idna v1.1.0
+  Downloaded loro-rle v1.6.0
+  Downloaded matchers v0.2.0
+  Downloaded serde_columnar v0.3.14
+  Downloaded anstyle-query v1.1.5
+  Downloaded arrayvec v0.7.8
+  Downloaded bitflags v1.3.2
+  Downloaded bitflags v2.13.2
+  Downloaded cc v1.11.2
+  Downloaded cobs v0.3.0
+  Downloaded color v0.3.3
+  Downloaded core-foundation-sys v0.8.7
+  Downloaded core-graphics-types v0.1.3
+  Downloaded cpal v0.18.2
+  Downloaded darling v0.20.11
+  Downloaded deranged v0.5.9
+  Downloaded diff v0.1.13
+  Downloaded dirs-sys v0.5.0
+  Downloaded dispatch v0.2.0
+  Downloaded displaydoc v0.2.7
+  Downloaded egui v0.36.2
+  Downloaded embedded-io v0.6.1
+  Downloaded enum_dispatch v0.3.13
+  Downloaded num-traits v0.2.19
+  Downloaded objc2-core-data v0.2.2
+  Downloaded objc2-core-text v0.3.2
+  Downloaded objc2-encode v4.1.0
+  Downloaded objc2-metal v0.2.2
+  Downloaded objc2-web-kit v0.3.2
+  Downloaded parking_lot v0.12.5
+  Downloaded peniko v0.6.1
+  Downloaded postcard v1.1.3
+  Downloaded proc-macro2 v1.0.107
+  Downloaded rand v0.8.8
+  Downloaded rand_core v0.10.1
+  Downloaded rfd v0.18.0
+  Downloaded roxmltree v0.21.2
+  Downloaded rust-motion-color v1.1.0
+  Downloaded zerovec v0.11.9
+  Downloaded zune-core v0.5.3
+  Downloaded zune-inflate v0.2.54
+  Downloaded flate2 v1.1.11
+  Downloaded heapless v0.9.4
+  Downloaded svg_fmt v0.4.5
+  Downloaded symphonia v0.6.1
+  Downloaded symphonia-codec-aac v0.6.1
+  Downloaded symphonia-common v0.6.1
+  Downloaded enum-as-inner v0.5.1
+  Downloaded objc2-audio-toolbox v0.3.2
+  Downloaded objc2-avf-audio v0.3.2
+  Downloaded objc2-video-toolbox v0.3.2
+  Downloaded parley v0.13.0
+  Downloaded parley_engine v0.13.0
+  Downloaded rayon-core v1.13.0
+  Downloaded regex-lite v0.1.9
+  Downloaded rquickjs-core v0.14.0
+  Downloaded heapless v0.8.0
+  Downloaded miniz_oxide v0.9.1
+  Downloaded muda v0.21.2
+  Downloaded serde v1.0.229
+  Downloaded serde_columnar_derive v0.3.7
+  Downloaded smol_str v0.2.2
+  Downloaded stable_deref_trait v1.2.1
+  Downloaded static_assertions v1.1.0
+  Downloaded strsim v0.11.1
+  Downloaded symphonia-bundle-flac v0.6.1
+  Downloaded symphonia-bundle-mp3 v0.6.1
+  Downloaded symphonia-codec-pcm v0.6.1
+  Downloaded zip v9.8.0
+  Downloaded zlib-rs v0.6.8
+  Downloaded zmij v1.0.23
+  Downloaded zune-jpeg v0.5.15
+  Downloaded exr v1.74.3
+  Downloaded extended v0.1.0
+  Downloaded fastrand v2.5.0
+  Downloaded fax v0.2.7
+  Downloaded fdeflate v0.3.7
+  Downloaded fnv v1.0.7
+  Downloaded foldhash v0.2.0
+  Downloaded fontique v0.13.0
+  Downloaded foreign-types v0.5.0
+  Downloaded foreign-types-macros v0.2.4
+  Downloaded foreign-types-shared v0.3.1
+  Downloaded form_urlencoded v1.2.2
+  Downloaded futures-core v0.3.34
+  Downloaded getrandom v0.4.3
+  Downloaded gpu-allocator v0.28.0
+  Downloaded guillotiere v0.7.0
+  Downloaded hash32 v0.2.1
+  Downloaded anstream v1.0.0
+  Downloaded objc2 v0.5.3
+  Downloaded objc2-core-foundation v0.3.2
+  Downloaded objc2-core-media v0.3.2
+  Downloaded rayon v1.12.0
+  Downloaded rust-motion-psd v1.1.0
+  Downloaded symphonia-format-isomp4 v0.6.1
+  Downloaded symphonia-format-riff v0.6.1
+  Downloaded symphonia-metadata v0.6.1
+  Downloaded synstructure v0.14.0
+  Downloaded tempfile v3.27.0
+  Downloaded fearless_simd v0.4.1
+  Downloaded font-types v0.12.7
+  Downloaded futures-intrusive v0.5.0
+  Downloaded glam v0.34.3
+  Downloaded half v2.7.1
+  Downloaded harfrust v0.15.0
+  Downloaded hash32 v0.3.1
+  Downloaded heck v0.4.1
+  Downloaded heck v0.5.0
+  Downloaded http v1.5.0
+  Downloaded httparse v1.10.1
+  Downloaded imbl-sized-chunks v0.2.0
+  Downloaded tracing-attributes v0.1.31
+  Downloaded objc2-app-kit v0.2.2
+  Downloaded objc2-foundation v0.2.2
+  Downloaded objc2-foundation v0.3.2
+  Downloaded objc2-metal v0.3.2
+  Downloaded rust-motion-cms v1.1.0
+  Downloaded moxcms v0.8.1
+  Downloaded symphonia-core v0.6.1
+  Downloaded imbl v7.0.2
+  Downloaded indexmap v2.14.2
+  Downloaded itertools v0.15.0
+  Downloaded keyboard-types v0.8.3
+  Downloaded kurbo v0.13.1
+  Downloaded leb128 v0.2.7
+  Downloaded lebe v0.5.3
+  Downloaded libloading v0.8.9
+  Downloaded litemap v0.8.3
+  Downloaded loro v1.18.0
+  Downloaded loro-delta v1.18.0
+  Downloaded loro-kv-store v1.18.0
+  Downloaded smallvec v1.16.6
+  Downloaded tiff v0.11.3
+  Downloaded time-core v0.1.9
+  Downloaded toml_parser v1.1.5+spec-1.1.0
+  Downloaded tracing-subscriber v0.3.23
+  Downloaded twox-hash v2.1.5
+  Downloaded type-map v0.5.1
+  Downloaded objc2 v0.6.5
+  Downloaded regex-syntax v0.8.12
+  Downloaded rquickjs v0.14.0
+  Downloaded image v0.25.10
+  Downloaded is_terminal_polyfill v1.70.2
+  Downloaded itertools v0.11.0
+  Downloaded jobserver v0.1.35
+  Downloaded lazy_static v1.5.1
+  Downloaded linebender_resource_handle v0.1.1
+  Downloaded log v0.4.35
+  Downloaded loro-thunderdome v0.6.2
+  Downloaded loro_fractional_index v1.18.0
+  Downloaded lz4_flex v0.11.7
+  Downloaded thiserror v2.0.21
+  Downloaded thiserror-impl v2.0.21
+  Downloaded tinystr v0.8.5
+  Downloaded toml_datetime v1.1.3+spec-1.1.0
+  Downloaded objc2-av-foundation v0.3.2
+  Downloaded rustix v1.1.6
+  Downloaded syn v1.0.109
+  Downloaded syn v2.0.119
+  Downloaded syn v3.0.10
+  Downloaded glifo v0.2.0
+  Downloaded litrs v1.0.1
+  Downloaded mach2 v0.6.0
+  Downloaded tungstenite v0.30.0
+  Downloaded typenum v1.20.1
+  Downloaded zeroize_derive v1.5.0
+  Downloaded objc2-app-kit v0.3.2
+  Downloaded read-fonts v0.41.0
+  Downloaded regex-automata v0.4.19
+  Downloaded itertools v0.12.1
+  Downloaded libm v0.2.16
+  Downloaded skrifa v0.44.0
+  Downloaded skrifa v0.49.0
+  Downloaded time-macros v0.2.32
+  Downloaded toml v1.2.1+spec-1.1.0
+  Downloaded toml_writer v1.2.0+spec-1.1.0
+  Downloaded tracing-core v0.1.36
+  Downloaded pxfm v0.1.30
+  Downloaded read-fonts v0.46.0
+  Downloaded naga v30.0.2
+  Downloaded itoa v1.0.19
+  Downloaded linesweeper v0.5.0
+  Downloaded tinyvec v1.13.3
+  Downloaded tracing v0.1.44
+  Downloaded rquickjs-sys v0.14.0
+  Downloaded iana-time-zone v0.1.65
+  Downloaded icu_collections v2.3.0
+  Downloaded icu_locale_fallback v2.3.0
+  Downloaded icu_normalizer_data v2.3.0
+  Downloaded icu_provider v2.4.0
+  Downloaded time v0.3.55
+  Downloaded icu_locale_core v2.4.0
+  Downloaded icu_locale_fallback_data v2.3.0
+  Downloaded icu_properties v2.3.0
+  Downloaded icu_properties_data v2.3.0
+  Downloaded libc v0.2.191
+  Downloaded wgpu-naga-bridge v30.0.2
+  Downloaded xxhash-rust v0.8.21
+  Downloaded yoke-derive v0.8.4
+  Downloaded zerofrom v0.1.8
+  Downloaded icu_normalizer v2.3.0
+  Downloaded thiserror v1.0.69
+  Downloaded thread_local v1.1.10
+  Downloaded tracing-log v0.2.0
+  Downloaded typed-path v0.13.0
+  Downloaded webbrowser v1.2.7
+  Downloaded wgpu-core-deps-apple v30.0.2
+  Downloaded yoke v0.8.4
+  Downloaded ident_case v1.0.1
+  Downloaded thiserror-impl v1.0.69
+  Downloaded web-time v1.1.0
+  Downloaded weezl v0.1.12
+  Downloaded zerotrie v0.2.5
+  Downloaded zerovec-derive v0.11.7
+  Downloaded wide v0.7.33
+  Downloaded yansi v1.0.1
+  Downloaded hybrid-array v0.4.15
+  Downloaded naga-types v30.0.2
+  Downloaded nohash-hasher v0.2.0
+  Downloaded scopeguard v1.2.0
+  Downloaded serde_spanned v1.1.3
+  Downloaded sha1 v0.11.0
+  Downloaded shlex v2.0.1
+  Downloaded wgpu v30.0.2
+  Downloaded wgpu-types v30.0.2
+  Downloaded md5 v0.7.0
+  Downloaded memmap2 v0.9.12
+  Downloaded nonmax v0.5.5
+  Downloaded nu-ansi-term v0.50.3
+  Downloaded schemars_derive v1.2.3
+  Downloaded self_cell v1.3.0
+  Downloaded semver v1.0.28
+  Downloaded serde_derive v1.0.229
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded sha2 v0.11.1
+  Downloaded sharded-slab v0.1.7
+  Downloaded simd-adler32 v0.3.10
+  Downloaded wry v0.57.3
+  Downloaded memchr v2.8.3
+  Downloaded miniz_oxide v0.8.9
+  Downloaded safe_arch v0.7.4
+  Downloaded schemars v1.2.3
+  Downloaded serde_core v1.0.229
+  Downloaded utf8_iter v1.1.0
+  Downloaded version_check v0.9.5
+  Downloaded ruzstd v0.9.1
+  Downloaded utf8parse v0.2.2
+  Downloaded utf_types v1.0.0
+  Downloaded serde_json v1.0.154
+  Downloaded uuid v1.29.3
+  Downloaded url v2.5.8
+  Downloaded vello v0.12.0
+  Downloaded vello_encoding v0.12.0
+  Downloaded winit v0.30.13
+  Downloaded zerocopy-derive v0.8.63
+  Downloaded unicode-normalization v0.1.26
+  Downloaded unicode-segmentation v1.13.3
+  Downloaded vello_cpu v0.1.0
+  Downloaded writeable v0.6.4
+  Downloaded zeroize v1.9.2
+  Downloaded unicode-ident v1.0.27
+  Downloaded unicode-width v0.2.3
+  Downloaded nix v0.32.0
+  Downloaded winnow v1.0.5
+  Downloaded unicode-general-category v1.1.0
+  Downloaded ufbx v0.11.8
+  Downloaded zerocopy v0.8.63
+  Downloaded icu_segmenter_data v2.3.0
+  Downloaded icu_segmenter v2.3.0
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.229
+   Compiling libc v0.2.191
+   Compiling syn v3.0.10
+   Compiling serde v1.0.229
+   Compiling bitflags v2.13.2
+   Compiling cfg-if v1.0.5
+   Compiling find-msvc-tools v0.1.15
+   Compiling shlex v2.0.1
+   Compiling cc v1.11.2
+   Compiling autocfg v1.5.1
+   Compiling libm v0.2.16
+   Compiling syn v2.0.119
+   Compiling num-traits v0.2.19
+   Compiling foldhash v0.2.0
+   Compiling objc2-encode v4.1.0
+   Compiling stable_deref_trait v1.2.1
+   Compiling once_cell v1.21.4
+   Compiling equivalent v1.0.3
+   Compiling objc2-exception-helper v0.1.1
+   Compiling objc2 v0.6.5
+   Compiling zerocopy v0.8.63
+   Compiling cfg_aliases v0.2.2
+   Compiling thiserror v2.0.21
+   Compiling block2 v0.6.2
+   Compiling dispatch2 v0.3.1
+   Compiling objc2-core-foundation v0.3.2
+   Compiling log v0.4.35
+   Compiling allocator-api2 v0.2.21
+   Compiling hashbrown v0.17.1
+   Compiling objc2-foundation v0.3.2
+   Compiling serde_derive v1.0.229
+   Compiling bytemuck_derive v1.12.1
+   Compiling thiserror-impl v2.0.21
+   Compiling bytemuck v1.25.2
+   Compiling zerocopy-derive v0.8.63
+   Compiling smallvec v1.16.6
+   Compiling arrayvec v0.7.8
+   Compiling itoa v1.0.19
+   Compiling parking_lot_core v0.9.12
+   Compiling synstructure v0.14.0
+   Compiling scopeguard v1.2.0
+   Compiling zmij v1.0.23
+   Compiling lock_api v0.4.14
+   Compiling simd-adler32 v0.3.10
+   Compiling parking_lot v0.12.5
+   Compiling adler2 v2.0.1
+   Compiling num-complex v0.4.6
+   Compiling either v1.19.0
+   Compiling indexmap v2.14.2
+   Compiling crc32fast v1.5.5
+   Compiling zlib-rs v0.6.8
+   Compiling zerofrom-derive v0.1.8
+   Compiling yoke-derive v0.8.4
+   Compiling version_check v0.9.5
+   Compiling flate2 v1.1.11
+   Compiling memchr v2.8.3
+   Compiling strsim v0.11.1
+   Compiling miniz_oxide v0.9.1
+   Compiling rand_core v0.10.1
+   Compiling byteorder v1.5.0
+   Compiling getrandom v0.4.3
+   Compiling zerofrom v0.1.8
+   Compiling serde_json v1.0.154
+   Compiling yoke v0.8.4
+   Compiling tracing-core v0.1.36
+   Compiling objc2-core-graphics v0.3.2
+   Compiling rustversion v1.0.23
+   Compiling getrandom v0.3.4
+   Compiling ahash v0.8.12
+   Compiling tracing-attributes v0.1.31
+   Compiling pin-project-lite v0.2.18
+   Compiling semver v1.0.28
+   Compiling rustc_version v0.4.1
+   Compiling num-integer v0.1.47
+   Compiling ident_case v1.0.1
+   Compiling rustc-hash v2.1.3
+   Compiling fnv v1.0.7
+   Compiling darling_core v0.20.11
+   Compiling heapless v0.7.17
+   Compiling hashbrown v0.16.1
+   Compiling thiserror v1.0.69
+   Compiling num-bigint v0.4.8
+   Compiling hash32 v0.2.1
+   Compiling itertools v0.11.0
+   Compiling thiserror-impl v1.0.69
+   Compiling tracing v0.1.44
+   Compiling lazy_static v1.5.1
+   Compiling num-rational v0.4.2
+   Compiling num-iter v0.1.46
+   Compiling hash32 v0.3.1
+   Compiling cobs v0.3.0
+   Compiling getrandom v0.2.17
+   Compiling thread_local v1.1.10
+   Compiling heapless v0.9.4
+   Compiling bytes v1.12.2
+   Compiling syn v1.0.109
+   Compiling rand_core v0.6.4
+   Compiling postcard v1.1.3
+   Compiling num v0.4.3
+   Compiling ppv-lite86 v0.2.21
+   Compiling derive_arbitrary v1.5.0
+   Compiling append-only-bytes v0.1.12
+   Compiling rustc-hash v1.1.0
+   Compiling heapless v0.8.0
+   Compiling heck v0.5.0
+   Compiling enum-as-inner v0.6.1
+   Compiling darling_macro v0.20.11
+   Compiling loro-rle v1.6.0
+   Compiling darling v0.20.11
+   Compiling rand_chacha v0.3.1
+   Compiling serde_columnar_derive v0.3.7
+   Compiling arbitrary v1.5.0
+   Compiling safe_arch v0.7.4
+   Compiling twox-hash v2.1.5
+   Compiling rand_core v0.9.5
+   Compiling loro-thunderdome v0.6.2
+   Compiling heck v0.4.1
+   Compiling leb128 v0.2.7
+   Compiling nonmax v0.5.5
+   Compiling arref v0.1.0
+   Compiling generic-btree v0.10.8
+   Compiling rand_xoshiro v0.7.0
+   Compiling lz4_flex v0.11.7
+   Compiling wide v0.7.33
+   Compiling rand v0.8.8
+   Compiling quick_cache v0.6.24
+   Compiling constant_time_eq v0.6.1
+   Compiling half v2.7.1
+   Compiling objc2-uniform-type-identifiers v0.3.2
+   Compiling nix v0.32.0
+   Compiling enum-as-inner v0.5.1
+   Compiling serde_columnar v0.3.14
+   Compiling unicode-width v0.2.3
+   Compiling yansi v1.0.1
+   Compiling loro-common v1.18.0 (/Users/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-common)
+   Compiling archery v1.2.3
+   Compiling ref-cast v1.0.27
+   Compiling bit-vec v0.9.1
+   Compiling md5 v0.7.0
+   Compiling imbl-sized-chunks v0.2.0
+   Compiling diff v0.1.13
+   Compiling xxhash-rust v0.8.21
+   Compiling ensure-cov v0.1.0
+   Compiling raw-window-handle v0.6.2
+   Compiling loro-kv-store v1.18.0
+   Compiling imbl v7.0.2
+   Compiling pretty_assertions v1.4.1
+   Compiling bit-set v0.10.0
+   Compiling loro-delta v1.18.0
+   Compiling codespan-reporting v0.13.1
+   Compiling objc2-app-kit v0.3.2
+   Compiling loro_fractional_index v1.18.0
+   Compiling itertools v0.12.1
+   Compiling enum_dispatch v0.3.13
+   Compiling zeroize_derive v1.5.0
+   Compiling objc2-metal v0.3.2
+   Compiling ref-cast-impl v1.0.27
+   Compiling zerovec-derive v0.11.7
+   Compiling blake3 v1.8.7
+   Compiling serde_derive_internals v0.30.0
+   Compiling loro-internal v1.18.0 (/Users/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-internal)
+   Compiling zerovec v0.11.9
+   Compiling zeroize v1.9.2
+   Compiling displaydoc v0.2.7
+   Compiling schemars_derive v1.2.3
+   Compiling tinyvec v1.13.3
+   Compiling dyn-clone v1.0.20
+   Compiling typed-path v0.13.0
+   Compiling crossbeam-utils v0.8.23
+   Compiling constant_time_eq v0.4.2
+   Compiling zip v9.8.0
+   Compiling unicode-normalization v0.1.26
+   Compiling loro v1.18.0
+   Compiling schemars v1.2.3
+   Compiling writeable v0.6.4
+   Compiling profiling v1.0.18
+   Compiling bae-model v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-model)
+   Compiling naga-types v30.0.2
+   Compiling miniz_oxide v0.8.9
+   Compiling polycool v0.4.0
+   Compiling font-types v0.12.7
+   Compiling naga v30.0.2
+   Compiling utf8parse v0.2.2
+   Compiling linebender_resource_handle v0.1.1
+   Compiling option-ext v0.2.0
+   Compiling dirs-sys v0.5.0
+   Compiling anstyle-parse v1.0.0
+   Compiling read-fonts v0.46.0
+   Compiling kurbo v0.13.1
+   Compiling tinystr v0.8.5
+   Compiling symphonia-core v0.6.1
+   Compiling anstyle v1.0.14
+   Compiling litemap v0.8.3
+   Compiling crossbeam-epoch v0.9.21
+   Compiling anstyle-query v1.1.5
+   Compiling static_assertions v1.1.0
+   Compiling colorchoice v1.0.5
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling anstream v1.0.0
+   Compiling wgpu-types v30.0.2
+   Compiling icu_locale_core v2.4.0
+   Compiling potential_utf v0.1.6
+   Compiling zerotrie v0.2.5
+   Compiling objc2-quartz-core v0.3.2
+   Compiling arc-swap v1.9.5
+   Compiling wgpu-hal v30.0.2 (/Users/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-hal)
+   Compiling rquickjs-sys v0.14.0
+   Compiling anyhow v1.0.104
+   Compiling crossbeam-deque v0.8.8
+   Compiling clap_lex v1.1.2
+   Compiling utf_types v1.0.0
+   Compiling utf8_iter v1.1.0
+   Compiling clap_builder v4.6.7
+   Compiling bae-app v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-app)
+   Compiling raw-window-metal v1.1.0
+   Compiling icu_provider v2.4.0
+   Compiling wgpu-naga-bridge v30.0.2
+   Compiling sharded-slab v0.1.7
+   Compiling tracing-log v0.2.0
+   Compiling fdeflate v0.3.7
+   Compiling color v0.3.3
+   Compiling objc2-core-audio-types v0.3.2
+   Compiling euclid v0.22.14
+   Compiling libloading v0.8.9
+   Compiling nu-ansi-term v0.50.3
+   Compiling rayon-core v1.13.0
+   Compiling regex-lite v0.1.9
+   Compiling svg_fmt v0.4.5
+   Compiling guillotiere v0.7.0
+   Compiling symphonia-metadata v0.6.1
+   Compiling tracing-subscriber v0.3.23
+   Compiling peniko v0.6.1
+   Compiling png v0.18.1
+   Compiling clap v4.6.8
+   Compiling icu_collections v2.3.0
+   Compiling skrifa v0.49.0
+   Compiling directories v6.0.0
+   Compiling wgpu-core v30.0.2 (/Users/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-core)
+   Compiling icu_properties_data v2.3.0
+   Compiling litrs v1.0.1
+   Compiling document-features v0.2.12
+   Compiling bae-platform v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-platform)
+   Compiling wgpu-core-deps-apple v30.0.2
+   Compiling wgpu v30.0.2
+   Compiling rustix v1.1.6
+   Compiling zune-core v0.5.3
+   Compiling quick-error v2.0.1
+   Compiling icu_normalizer_data v2.3.0
+   Compiling zune-jpeg v0.5.15
+   Compiling rayon v1.12.0
+   Compiling symphonia-common v0.6.1
+   Compiling rquickjs-core v0.14.0
+   Compiling bae-anim v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-anim)
+   Compiling errno v0.3.15
+   Compiling fax v0.2.7
+   Compiling weezl v0.1.12
+   Compiling byteorder-lite v0.1.0
+   Compiling pxfm v0.1.30
+   Compiling image-webp v0.2.4
+   Compiling moxcms v0.8.1
+   Compiling tiff v0.11.3
+   Compiling rquickjs v0.14.0
+   Compiling icu_properties v2.3.0
+   Compiling rust-motion-cms v1.1.0
+   Compiling objc2-core-audio v0.3.2
+   Compiling objc2-core-video v0.3.2
+   Compiling glam v0.34.3
+   Compiling fearless_simd v0.4.1
+   Compiling vello_common v0.1.0 (/Users/runner/work/betterAfterEffects/betterAfterEffects/vendor/vello_common)
+   Compiling objc2-core-media v0.3.2
+   Compiling rust-motion-color v1.1.0
+   Compiling objc2-audio-toolbox v0.3.2
+   Compiling icu_normalizer v2.3.0
+   Compiling image v0.25.10
+   Compiling cpal v0.18.2
+   Compiling extended v0.1.0
+   Compiling symphonia-format-riff v0.6.1
+   Compiling rust-motion-psd v1.1.0
+   Compiling coreaudio-rs v0.14.2
+   Compiling vello_cpu v0.1.0
+   Compiling symphonia-format-isomp4 v0.6.1
+   Compiling symphonia-codec-aac v0.6.1
+   Compiling symphonia-bundle-flac v0.6.1
+   Compiling harfrust v0.15.0
+   Compiling symphonia-codec-pcm v0.6.1
+   Compiling symphonia-bundle-mp3 v0.6.1
+   Compiling effectcraft-psd v0.9.2
+   Compiling zune-inflate v0.2.54
+   Compiling mach2 v0.6.0
+   Compiling lebe v0.5.3
+   Compiling pollster v0.4.0
+   Compiling dasp_sample v0.11.0
+   Compiling bit_field v0.10.4
+   Compiling fastrand v2.5.0
+   Compiling tempfile v3.27.0
+   Compiling exr v1.74.3
+   Compiling bae-gpu v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu)
+   Compiling bae-interop-psd v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-psd)
+   Compiling symphonia v0.6.1
+   Compiling objc2-av-foundation v0.3.2
+   Compiling objc2-video-toolbox v0.3.2
+   Compiling bae-color v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-color)
+   Compiling objc2-avf-audio v0.3.2
+   Compiling memmap2 v0.9.12
+   Compiling rtrb v0.4.1
+   Compiling icu_locale_fallback_data v2.3.0
+   Compiling bae-media v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-media)
+   Compiling ufbx v0.11.8
+   Compiling icu_segmenter_data v2.3.0
+   Compiling bae-package v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-package)
+   Compiling vello_encoding v0.12.0
+   Compiling bae-render v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-render)
+   Compiling objc2-core-text v0.3.2
+   Compiling futures-core v0.3.34
+   Compiling parlance v0.1.1
+   Compiling fontique v0.13.0
+   Compiling futures-intrusive v0.5.0
+   Compiling icu_locale_fallback v2.3.0
+   Compiling typenum v1.20.1
+   Compiling icu_segmenter v2.3.0
+   Compiling hybrid-array v0.4.15
+   Compiling parley_data v0.13.0
+   Compiling linesweeper v0.5.0
+   Compiling vello_shaders v0.12.0 (/Users/runner/work/betterAfterEffects/betterAfterEffects/vendor/vello_shaders)
+   Compiling bae-interop-ae v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-ae)
+   Compiling parley_emoji v0.13.0
+   Compiling parley_engine v0.13.0
+   Compiling uuid v1.29.3
+   Compiling vello v0.12.0
+   Compiling core-foundation-sys v0.8.7
+   Compiling bae-vector v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-vector)
+   Compiling parley v0.13.0
+   Compiling block-buffer v0.12.1
+   Compiling crypto-common v0.2.2
+   Compiling const-oid v0.10.3
+   Compiling ruzstd v0.9.1
+   Compiling digest v0.11.3
+   Compiling bae-text v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-text)
+   Compiling bae-interop-ai v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-ai)
+   Compiling bae-vision v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-vision)
+   Compiling cpufeatures v0.3.1
+   Compiling objc-sys v0.3.5
+   Compiling unicode-general-category v1.1.0
+   Compiling bae-motion v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-motion)
+   Compiling winnow v1.0.5
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling accesskit v0.24.1
+   Compiling emath v0.36.2
+   Compiling serde_spanned v1.1.3
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling toml v1.2.1+spec-1.1.0
+   Compiling ecolor v0.36.2
+   Compiling objc2 v0.5.3
+   Compiling bae-script v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-script)
+   Compiling httparse v1.10.1
+   Compiling unicode-segmentation v1.13.3
+   Compiling bae-i18n v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-i18n)
+   Compiling self_cell v1.3.0
+   Compiling nohash-hasher v0.2.0
+   Compiling epaint v0.36.2 (/Users/runner/work/betterAfterEffects/betterAfterEffects/vendor/epaint)
+   Compiling block2 v0.5.1
+   Compiling sha1 v0.11.0
+   Compiling bae-ipc v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ipc)
+   Compiling bae-extendscript v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-extendscript)
+   Compiling http v1.5.0
+   Compiling chacha20 v0.10.2
+   Compiling dispatch v0.2.0
+   Compiling objc2-foundation v0.2.2
+   Compiling rand v0.10.4
+   Compiling iana-time-zone v0.1.65
+   Compiling core-foundation v0.9.4
+   Compiling idna_adapter v1.2.2
+   Compiling bae-prefs v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-prefs)
+   Compiling roxmltree v0.21.2
+   Compiling itertools v0.15.0
+   Compiling foreign-types-macros v0.2.4
+   Compiling dpi v0.1.2
+   Compiling percent-encoding v2.3.2
+   Compiling data-encoding v2.11.1
+   Compiling bitflags v1.3.2
+   Compiling foreign-types-shared v0.3.1
+   Compiling bae-plugin-sdk v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-plugin-sdk)
+   Compiling bae-plugin v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-plugin)
+   Compiling core-graphics-types v0.1.3
+   Compiling tungstenite v0.30.0
+   Compiling foreign-types v0.5.0
+   Compiling egui v0.36.2
+   Compiling form_urlencoded v1.2.2
+   Compiling idna v1.1.0
+   Compiling chrono v0.4.45
+   Compiling objc2-app-kit v0.2.2
+   Compiling bae-catalog v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-catalog)
+   Compiling bae-effects v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-effects)
+   Compiling winit v0.30.13
+   Compiling num-conv v0.2.2
+   Compiling time-core v0.1.9
+   Compiling time-macros v0.2.32
+   Compiling url v2.5.8
+   Compiling bae-sync v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-sync)
+   Compiling core-graphics v0.23.2
+   Compiling bae-aex-host v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-aex-host)
+   Compiling accesskit_consumer v0.38.0
+   Compiling sha2 v0.11.1
+   Compiling bae-actions v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-actions)
+   Compiling bae-track v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-track)
+   Compiling cookie v0.18.3
+   Compiling powerfmt v0.2.1
+   Compiling smol_str v0.2.2
+   Compiling deranged v0.5.9
+   Compiling cursor-icon v1.2.0
+   Compiling time v0.3.55
+   Compiling bae-ui v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui)
+   Compiling accesskit_macos v0.26.3
+   Compiling bae-aex v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-aex)
+   Compiling wry v0.57.3
+   Compiling bae-import v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-import)
+   Compiling arboard v3.7.0
+   Compiling bae-ui-motion v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui-motion)
+   Compiling bae-cep v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-cep)
+   Compiling muda v0.21.2
+   Compiling web-time v1.1.0
+   Compiling rfd v0.18.0
+   Compiling accesskit_winit v0.32.2
+   Compiling bae-delta v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-delta)
+   Compiling webbrowser v1.2.7
+   Compiling dirs v7.0.0
+   Compiling crossbeam-channel v0.5.17
+   Compiling objc2-web-kit v0.3.2
+   Compiling type-map v0.5.1
+   Compiling bae v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/apps/bae)
+   Compiling keyboard-types v0.8.3
+   Compiling ed25519-compact v2.8.0
+   Compiling bae-update v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-update)
+   Compiling egui-wgpu v0.36.2
+   Compiling egui-winit v0.36.2
+   Compiling bae-host v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-host)
+   Compiling bae-ui-collab v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui-collab)
+   Compiling bae-agent v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-agent)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `bae` (bin "bae") generated 1 warning
+    Finished `dev` profile [unoptimized] target(s) in 11m 15s
+### cargo test --locked -p bae-ui --lib
+ Downloading crates ...
+  Downloaded accesskit_consumer v0.35.0
+  Downloaded eframe v0.36.2
+  Downloaded egui_kittest v0.36.2
+  Downloaded kittest v0.4.0
+  Downloaded pollster v1.0.3
+   Compiling arrayvec v0.7.8
+   Compiling hashbrown v0.17.1
+   Compiling objc2 v0.6.5
+   Compiling half v2.7.1
+   Compiling indexmap v2.14.2
+   Compiling polycool v0.4.0
+   Compiling objc2-core-foundation v0.3.2
+   Compiling block2 v0.6.2
+   Compiling tracing-core v0.1.36
+   Compiling naga-types v30.0.2
+   Compiling kurbo v0.13.1
+   Compiling objc2-foundation v0.3.2
+   Compiling objc2-core-graphics v0.3.2
+   Compiling tracing v0.1.44
+   Compiling peniko v0.6.1
+   Compiling guillotiere v0.7.0
+   Compiling num-complex v0.4.6
+   Compiling uuid v1.29.3
+   Compiling num v0.4.3
+   Compiling vello_common v0.1.0 (/Users/runner/work/betterAfterEffects/betterAfterEffects/vendor/vello_common)
+   Compiling objc2-metal v0.3.2
+   Compiling accesskit v0.24.1
+   Compiling wgpu-types v30.0.2
+   Compiling naga v30.0.2
+   Compiling objc2-quartz-core v0.3.2
+   Compiling core-foundation-sys v0.8.7
+   Compiling core-foundation v0.9.4
+   Compiling loro-rle v1.6.0
+   Compiling raw-window-metal v1.1.0
+   Compiling vello_cpu v0.1.0
+   Compiling skrifa v0.49.0
+   Compiling wgpu-naga-bridge v30.0.2
+   Compiling harfrust v0.15.0
+   Compiling epaint v0.36.2 (/Users/runner/work/betterAfterEffects/betterAfterEffects/vendor/epaint)
+   Compiling loro-common v1.18.0 (/Users/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-common)
+   Compiling core-graphics-types v0.1.3
+   Compiling objc2-foundation v0.2.2
+   Compiling wgpu-hal v30.0.2 (/Users/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-hal)
+   Compiling winit v0.30.13
+   Compiling getrandom v0.4.3
+   Compiling loro-kv-store v1.18.0
+   Compiling tiff v0.11.3
+   Compiling egui v0.36.2
+   Compiling png v0.18.1
+   Compiling loro-delta v1.18.0
+   Compiling wgpu-core-deps-apple v30.0.2
+   Compiling objc2-app-kit v0.2.2
+   Compiling core-graphics v0.23.2
+   Compiling loro-internal v1.18.0 (/Users/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-internal)
+   Compiling image v0.25.10
+   Compiling wgpu-core v30.0.2 (/Users/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-core)
+   Compiling nix v0.32.0
+   Compiling objc2-app-kit v0.3.2
+   Compiling blake3 v1.8.7
+   Compiling wgpu v30.0.2
+   Compiling zip v9.8.0
+   Compiling arboard v3.7.0
+   Compiling loro v1.18.0
+   Compiling accesskit_consumer v0.35.0
+   Compiling egui-wgpu v0.36.2
+   Compiling bae-app v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-app)
+   Compiling kittest v0.4.0
+   Compiling bae-model v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-model)
+   Compiling egui-winit v0.36.2
+   Compiling objc2-core-text v0.3.2
+   Compiling pollster v1.0.3
+   Compiling eframe v0.36.2
+   Compiling bae-actions v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-actions)
+   Compiling fontique v0.13.0
+   Compiling egui_kittest v0.36.2
+   Compiling bae-prefs v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-prefs)
+   Compiling bae-ui v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui)
+    Finished `test` profile [unoptimized] target(s) in 3m 25s
+     Running unittests src/lib.rs (target/debug/build/bae-ui/c58a21d0595ce947/out/bae_ui-c58a21d0595ce947)
+
+running 198 tests
+test a11y::tests::every_label_has_chinese ... ok
+test a11y::tests::egui_labels_are_replaced_by_ours ... ok
+test action::tests::the_most_specific_matching_variant_names_the_command ... ok
+test a11y::tests::focus_opens_a_hot_number_for_typing ... ok
+test a11y::tests::a_press_moves_the_keyboard_like_a_click ... ok
+test clicks::tests::a_click_in_one_pass_is_seen_pressed_then_released ... ok
+test clicks::tests::a_stroke_in_one_pass_is_a_drag_with_all_of_its_way ... ok
+test clicks::tests::an_unconfigured_context_starts_counting_at_its_first_click ... ok
+test clicks::tests::distance_follows_the_system ... ok
+test clicks::tests::select_then_double_click_is_a_double_click ... ok
+test color_picker::tests::every_label_has_chinese ... ok
+test color_picker::tests::field_and_slider_edit_the_right_channels ... ok
+test color_picker::tests::hex_parses_and_formats ... ok
+test color_picker::tests::hsb_round_trips ... ok
+test color_picker::tests::hsb_values_match_ae ... ok
+test color_picker::tests::screenshot_pixels_are_sampled_in_physical_pixels ... ok
+test color_picker::tests::the_system_picker_previews_and_commits_on_close ... ok
+test dialog::alert_tests::button_order_follows_the_platform ... ok
+test agent::tests::taken_over_and_set_aside_attributes_are_listed ... ok
+test agent::tests::panels_read_the_feed_incrementally ... ok
+test dialog::tests::a_dialog_that_fits_does_not_scroll ... ok
+test dialog::tests::clicking_outside_keeps_the_dialog_clickable ... ok
+test dialog::tests::dropdown_menu_opens_above_the_dialog ... ok
+test dialog::tests::a_dialog_larger_than_the_window_scrolls_between_title_and_buttons ... ok
+test dialog::tests::escape_closes_an_open_menu_first ... ok
+test dialog::tests::enter_is_ok_on_every_focused_control_but_multiline_text ... ok
+test dock::drag_tests::a_floating_window_stands_out_from_what_is_below ... ok
+test dialog::alert_tests::keys_choose_like_ae ... ok
+test dock::drag_tests::a_panel_dropped_on_a_floating_groups_side_splits_the_window ... ok
+test dock::drag_tests::escape_cancels_a_drag ... ok
+test dock::drag_tests::command_drag_floats_a_docked_panel ... ok
+test dock::drag_tests::layouts_with_split_floating_windows_roundtrip ... ok
+test dock::drag_tests::released_away_from_the_panels_a_floating_window_stays_floating ... ok
+test dock::drag_tests::a_floating_panel_docks_in_each_zone_of_a_group ... ok
+test dock::drag_tests::the_group_gripper_moves_the_whole_group ... ok
+test dock::drag_tests::tab_row_drops_insert_at_the_pointer ... ok
+test dock::native_tests::a_floating_window_dragged_onto_the_main_window_docks ... ok
+test dock::drag_tests::window_edges_dock_along_the_whole_edge ... ok
+test dock::native_tests::a_docked_panel_dragged_onto_a_floating_window_docks_in_it ... ok
+test dock::native_tests::a_floating_window_grows_and_stays_resizable ... ok
+test dock::native_tests::a_floating_windows_title_bar_closes_and_moves_it ... ok
+test dock::native_tests::a_moved_floating_window_keeps_its_place_in_the_layout ... ok
+test dock::native_tests::a_tab_dragged_out_of_the_main_window_floats_on_the_screen ... ok
+test dock::native_tests::closing_a_floating_window_closes_its_panels ... ok
+test dock::native_tests::dragging_onto_another_screen ... ok
+test dock::native_tests::floating_windows_open_where_saved_or_over_the_main_window ... ok
+test dock::stack_menu_tests::solo_and_multi_panel_modes_retain_the_visible_panels ... ok
+test dock::tests::a_panel_closed_beside_others_in_a_floating_window_goes_back_there ... ok
+test dock::tests::a_panel_closed_in_its_own_floating_window_reopens_there ... ok
+test dock::tests::close_others_uses_the_selected_tabs_group ... ok
+test dock::tests::cycle_tab_walks_the_focused_frame ... ok
+test dock::native_tests::let_go_out_of_every_window_a_panel_floats_there ... ok
+test dock::native_tests::floating_windows_on_another_screen ... ok
+test dock::tests::floating_windows_grow_for_their_panel ... ok
+test dock::tests::layout_matches_ae_default ... ok
+test dock::tests::layout_roundtrips_through_json ... ok
+test dock::tests::maximize_takes_the_panel_under_the_pointer ... ok
+test dock::tests::move_to_edge_splits_and_cleans_up ... ok
+test dock::tests::panel_id_kind_and_instance ... ok
+test dock::tests::panels_can_open_floating_the_first_time ... ok
+test dock::tests::reopened_panels_go_back_where_they_were ... ok
+test dock::tests::splits_give_panels_their_minimum_size ... ok
+test dock::tests::tabs_tighten_then_shorten_and_keep_the_active_one ... ok
+test dock::tests::window_resizes_go_to_the_viewers_like_ae ... ok
+test dock::zones::tests::diagonals_split_the_trapezoids ... ok
+test dock::zones::tests::each_zone_holds_its_points_and_not_the_others ... ok
+test dock::zones::tests::painted_zones_match_the_hit_test ... ok
+test dock::zones::tests::stacks_have_no_tab_row ... ok
+test dock::zones::tests::tabs_go_before_the_tab_under_the_pointer ... ok
+test dock::zones::tests::the_center_is_inset_50_points_below_the_tab_row ... ok
+test dock::zones::tests::window_edges_are_a_band_at_the_sides_and_bottom ... ok
+test dock::tests::dragging_a_splitter_resizes ... ok
+test form::tests::a_wide_panel_keeps_the_form_and_a_narrow_one_shrinks_its_controls ... ok
+test form::tests::buttons_and_checks_share_the_forms_edges ... ok
+test dock::tests::dragging_a_tab_onto_a_frame_edge_redocks ... ok
+test history::tests::a_dialog_is_one_entry_and_its_preview_none ... ok
+test history::tests::records_labels_authors_and_origins ... ok
+test icons::tests::all_lists_every_variant_in_declaration_order ... ok
+test i18n::tests::falls_back_to_english ... ok
+test form::tests::long_texts_widen_their_columns ... ok
+test icons::vector::tests::blob_parses ... ok
+test icons::vector::tests::appearance_adjusts_theme_tints_but_not_fixed_colors ... ok
+test icons::vector::tests::half_pixel_edges_are_antialiased ... ok
+test icons::vector::tests::reversed_inner_outline_is_a_hole ... ok
+test icons::tests::every_icon_has_a_picture ... ok
+test icons::vector::tests::square_covers_its_area ... ok
+test icons::vector::tests::second_frame_reuses_the_atlas ... ok
+test keymap::tests::chord_serde_is_a_string ... ok
+test keymap::tests::chords_roundtrip ... ok
+test keymap::tests::conflicts_and_overrides ... ok
+test keymap::tests::event_matching_uses_physical_key_and_exact_modifiers ... ok
+test keymap::tests::navigation_keys_ignore_numpad_scan_codes ... ok
+test keymap::tests::numpad_enter_is_its_own_key ... ok
+test keymap::tests::numpad_keys_parse_and_display ... ok
+test keymap::tests::panel_scoped_bindings_win ... ok
+test menu::tests::conflicts_prefer_the_active_workspace_then_registration ... ok
+test menu::tests::enabled_checks_and_invocations ... ok
+test menu::tests::items_that_change_the_project_grey_while_it_may_only_be_read ... ok
+test icons::vector::tests::theme_layers_take_the_tint_and_fixed_layers_keep_their_color ... ok
+test menu::tests::levels_place_submenus_and_separators ... ok
+test menu::tests::menus_are_ordered_grouped_and_nested ... ok
+test menu::tests::placeholders_keep_empty_submenus ... ok
+test menu::tests::needs_handler_items_follow_the_handlers ... ok
+test menu::tests::sorted_levels_follow_the_localized_titles ... ok
+test native_menu::tests::a_list_checks_its_selected_line_and_keeps_separators ... ok
+test native_menu::tests::a_choice_after_a_long_open_menu_still_runs ... ok
+test native_menu::tests::a_menu_that_fits_or_in_the_main_window_is_drawn ... ok
+test native_menu::tests::a_menu_too_tall_for_its_os_window_waits_for_the_system_menu ... ok
+test native_menu::tests::a_submenu_too_tall_makes_the_menu_a_system_menu ... ok
+test native_menu::tests::a_popup_closed_during_its_menu_opens_again_later ... ok
+test native_menu::tests::only_enabled_lines_and_submenu_lines_can_be_chosen ... ok
+test native_menu::tests::an_old_choice_is_not_taken ... ok
+test panel::tests::factory_gets_instance_and_state ... ok
+test pointers::tests::a_pointer_glides_and_fades_out ... ok
+test pointers::tests::sources_set_their_own_pointers ... ok
+test presets::tests::ae_keymap_has_no_conflicts ... ok
+test panel::tests::the_enter_that_confirms_a_field_is_not_one_for_the_panel ... ok
+test presets::tests::presets_use_known_panels ... ok
+test read_only::tests::the_flag_is_one_switch_for_the_app ... ok
+test read_only::tests::locked_widgets_do_not_take_clicks ... ok
+test settings::tests::color_theme_changes_grays_only ... ok
+test icons::vector::tests::every_icon_paints_at_every_scale ... ok
+test settings::tests::dependent_controls_gray_out ... ok
+test settings::tests::escape_cancels ... ok
+test settings::tests::color_theme_cards ... ok
+test settings::tests::file_association_shows_the_default_app_and_greys_buttons ... ok
+test settings::tests::grid_and_safe_margins_follow_preferences ... ok
+test settings::tests::ok_returns_the_edits_cancel_drops_them ... ok
+test settings::tests::previous_next_wrap_and_page_list ... FAILED
+test settings::tests::skins_duplicate_export_import_and_delete ... ok
+test settings::tests::unknown_page_opens_the_first_page ... ok
+test skin::tests::a_partial_file_takes_the_rest_from_its_base ... ok
+test skin::tests::adobe_palette_maps_tokens_to_themselves ... ok
+test skin::tests::adobe_preset_is_the_theme_tokens ... ok
+test skin::tests::color_math_matches_known_values ... ok
+test skin::tests::designed_labels_are_distinct_and_visible ... ok
+test skin::tests::designed_skins_meet_wcag_aa ... ok
+test skin::tests::files_round_trip ... ok
+test skin::tests::key_colors_move_their_family ... ok
+test skin::tests::labels_are_not_mapped_as_roles ... ok
+test skin::tests::look_maps_each_token_to_its_role ... ok
+test skin::tests::presets_load_and_set_every_color ... ok
+test strip::tests::a_row_is_not_cut_after_a_gap ... ok
+test strip::tests::a_row_with_room_is_as_without_a_strip ... ok
+test strip::tests::what_does_not_fit_is_in_the_menu_and_works_there ... ok
+test testing::tests::a_default_context_lays_text_out_empty ... ok
+test testing::tests::the_first_drawn_pass_has_fonts_when_installed_on_the_first_pass ... ok
+test testing::tests::the_first_pass_lays_text_out_with_the_ui_fonts ... ok
+test testing::text_tests::texts_that_overlap_or_are_cut_off_are_found ... ok
+test testing::text_tests::what_is_covered_or_scrolled_away_is_not_counted ... ok
+test tests::module_fills_missing_panels_and_registers_actions ... ok
+test theme::accessible_contrast_brightens_text_like_ae ... ok
+test theme::the_native_window_theme_is_left_to_the_shell ... ok
+test theme::the_title_bar_turns_light_with_the_light_appearance ... ok
+test theme::the_ui_text_size_scales_points ... ok
+test titlebar::tests::the_title_reads_on_the_title_bar_in_every_appearance ... ok
+test widgets::hot_number_tests::click_selects_all_tab_moves_arrows_step ... ok
+test widgets::hot_number_tests::only_the_primary_button_drags_values ... ok
+test widgets::tests::a_dropdowns_divider_counts_but_is_no_choice ... ok
+test widgets::tests::a_paste_without_text_leaves_the_value ... ok
+test widgets::tests::dragged_values_lose_float_noise_but_keep_typed_digits ... ok
+test widgets::tests::drop_frame_timecode_skips_frame_numbers ... ok
+test widgets::tests::eval_numbers_and_chains ... ok
+test widgets::tests::frames_and_feet_frames_count_from_their_start ... ok
+test widgets::tests::names_are_shortened_before_their_number ... ok
+test widgets::tests::timecode_format ... ok
+test widgets::tests::timecodes_format_and_parse ... ok
+test workbench::shortcuts::keyboard::tests::keys_do_not_overlap_and_fit ... ok
+test workbench::shortcuts::keyboard::tests::looks_like_ae ... ok
+test workbench::shortcuts::presets::tests::names_become_file_names ... ok
+test workbench::shortcuts::presets::tests::staged_until_applied_then_on_disk ... ok
+test workbench::shortcuts::tests::changes_apply_on_ok_only ... ok
+test workbench::shortcuts::tests::pills_record_and_escape_steps_back ... ok
+test workbench::shortcuts::tests::presets_are_files_written_on_ok ... ok
+test workbench::shortcuts::tests::the_dialog_is_modal ... ok
+test workbench::shortcuts::tests::the_keyboard_shows_and_binds_keys ... ok
+test workbench::shortcuts::tests::the_tree_is_grouped_like_ae ... ok
+test workbench::shortcuts::text::tests::chords_are_written_like_ae ... ok
+test workbench::shortcuts::text::tests::the_key_table_lists_every_combination_once ... ok
+test workbench::tests::focused_panel_gets_actions_first_and_overrides_apply ... ok
+test workbench::tests::focused_widgets_get_their_keys_before_shortcuts ... ok
+test settings::tests::every_page_fits_a_small_window_with_the_largest_text ... ok
+test workbench::tests::keymap_extensions_prefer_the_active_workspace ... ok
+test workbench::tests::layouts_are_kept_per_workspace_and_reset_to_saved ... ok
+test workbench::tests::modified_copy_keys_run_their_own_shortcuts ... ok
+test settings::tests::every_page_has_its_controls_with_defaults ... ok
+test workbench::tests::module_handlers_run_by_workspace_priority ... ok
+test workbench::tests::module_dialogs_are_modal_and_run_commands_after_the_frame ... ok
+test workbench::tests::ime_composition_in_text_fields ... ok
+test workbench::tests::modules_extend_keymaps ... ok
+test workbench::tests::no_shortcuts_behind_a_modal ... ok
+test workbench::tests::typing_keys_are_left_to_text_fields ... ok
+test workbench::tests::registered_toolbar_draws_and_keeps_its_state ... ok
+test workbench::tests::undo_in_a_text_field_skips_ime_composition ... ok
+test workbench::workspaces::tests::a_dragged_workspace_goes_where_the_line_is ... ok
+test workbench::workspaces::tests::deleting_waits_for_ok_and_spares_what_cannot_be_deleted ... ok
+test workbench::tests::shortcuts_switch_workspaces_and_keymaps ... ok
+test workbench::tests::user_workspaces_order_hide_delete_and_persist ... ok
+
+failures:
+
+---- settings::tests::previous_next_wrap_and_page_list stdout ----
+
+thread 'settings::tests::previous_next_wrap_and_page_list' (62122) panicked at crates/bae-ui/src/settings/tests.rs:135:5:
+assertion `left == right` failed
+  left: "updates"
+ right: "folders"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<&str, &str>
+   4: bae_ui::settings::tests::previous_next_wrap_and_page_list
+   5: bae_ui::settings::tests::previous_next_wrap_and_page_list::{closure#0}
+   6: <bae_ui::settings::tests::previous_next_wrap_and_page_list::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    settings::tests::previous_next_wrap_and_page_list
+
+test result: FAILED. 197 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.34s
+
+error: test failed, to rerun pass `-p bae-ui --lib`
+### BAE_TEXT_REPORT=$PWD/../keep cargo test --locked -p bae --bin bae -- acceptance::text_size
+   Compiling clap_builder v4.6.7
+   Compiling clap_derive v4.6.8
+   Compiling accesskit_consumer v0.35.0
+   Compiling bae-cep v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-cep)
+   Compiling kittest v0.4.0
+   Compiling egui_kittest v0.36.2
+   Compiling clap v4.6.8
+   Compiling bae-platform v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-platform)
+   Compiling bae-hub v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/services/bae-hub)
+   Compiling bae-gpu v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu)
+   Compiling bae-prefs v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-prefs)
+   Compiling bae-aex-host v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-aex-host)
+   Compiling bae-ui v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui)
+   Compiling bae-media v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-media)
+   Compiling bae-update v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-update)
+   Compiling bae-color v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-color)
+   Compiling bae-render v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-render)
+   Compiling bae-interop-ae v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-ae)
+   Compiling bae-vector v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-vector)
+   Compiling bae-interop-ai v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-ai)
+   Compiling bae-text v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-text)
+   Compiling bae-motion v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-motion)
+   Compiling bae-script v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-script)
+   Compiling bae-import v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-import)
+   Compiling bae-track v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-track)
+   Compiling bae-plugin v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-plugin)
+   Compiling bae-ui-collab v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui-collab)
+   Compiling bae-effects v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-effects)
+   Compiling bae-aex v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-aex)
+   Compiling bae-host v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-host)
+   Compiling bae-ui-motion v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui-motion)
+   Compiling bae v0.2.5 (/Users/runner/work/betterAfterEffects/betterAfterEffects/apps/bae)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `bae` (bin "bae" test) generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 2m 45s
+     Running unittests src/main.rs (target/debug/build/bae/f08aca83f4ee0c90/out/bae-f08aca83f4ee0c90)
+
+running 2 tests
+test acceptance::text_size::every_text_can_be_read_at_every_size ... FAILED
+test acceptance::text_size::every_text_can_be_read_at_every_size_in_chinese ... FAILED
+
+failures:
+
+---- acceptance::text_size::every_text_can_be_read_at_every_size stdout ----
+
+thread 'acceptance::text_size::every_text_can_be_read_at_every_size' (72354) panicked at apps/bae/src/acceptance/mod.rs:1244:5:
+child test acceptance::text_size::every_text_can_be_read_at_every_size failed:
+
+running 1 test
+test acceptance::text_size::every_text_can_be_read_at_every_size ... FAILED
+
+failures:
+
+failures:
+    acceptance::text_size::every_text_can_be_read_at_every_size
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 693 filtered out; finished in 17.70s
+
+
+
+thread 'acceptance::text_size::every_text_can_be_read_at_every_size' (72361) panicked at apps/bae/src/acceptance/text_size.rs:104:5:
+small, workspace motion, project: "Frame Rate" at 281,252 is cut: 48 of 50 pt seen
+small, workspace review, info: "Duration: 0:00:05:00" at 1320,190 is cut: 93 of 102 pt seen
+small, workspace review, info: "In: 0:00:00:00, Out: 0:00:04:29" at 1320,203 is cut: 93 of 152 pt seen
+small, workspace ae_small_screen, project: "Frame Rate" at 281,252 is cut: 37 of 50 pt seen
+small, workspace ae_libraries, project: "Frame Rate" at 281,252 is cut: 37 of 50 pt seen
+small, workspace ae_essential_graphics, properties: "433.6" at 1404,145 is cut: 10 of 30 pt seen
+small, workspace ae_essential_graphics, properties: "153.2%" at 1404,165 is cut: 10 of 37 pt seen
+small, workspace ae_effects, properties: "153.2%" at 1380,165 is cut: 34 of 37 pt seen
+small, workspace ae_undocked_panels, project: "Frame Rate" at 281,252 is cut: 37 of 50 pt seen
+small, motion.comp.composition_settings, composition: "+0.0" at 394,546 is cut: 14 of 23 pt seen
+small, motion.layer.time_stretch, composition: "0:00:01:15" at 496,545 is cut: 4 of 48 pt seen
+small, motion.layer.time_stretch, window: "History" at 894,484 is cut: 6 of 34 pt seen
+small, motion.layer.auto_trace, composition: "0:00:01:15" at 496,545 is cut: 36 of 48 pt seen
+small, motion.edit.templates_render_settings, composition: "+0.0" at 394,546 is cut: 6 of 23 pt seen
+small, motion.edit.templates_output_module, composition: "+0.0" at 394,546 is cut: 6 of 23 pt seen
+standard, workspace motion, project: "Frame Rate" at 281,251 is cut: 48 of 50 pt seen
+standard, workspace review, info: "Duration: 0:00:05:00" at 1178,190 is cut: 93 of 102 pt seen
+standard, workspace review, info: "In: 0:00:00:00, Out: 0:00:04:29" at 1178,204 is cut: 93 of 152 pt seen
+standard, workspace ae_small_screen, project: "Frame Rate" at 281,251 is cut: 37 of 50 pt seen
+standard, workspace ae_libraries, project: "Frame Rate" at 281,251 is cut: 37 of 50 pt seen
+standard, workspace ae_essential_graphics, properties: "433.6" at 1262,145 is cut: 10 of 30 pt seen
+standard, workspace ae_essential_graphics, properties: "153.2%" at 1262,165 is cut: 10 of 37 pt seen
+standard, workspace ae_effects, properties: "153.2%" at 1238,165 is cut: 34 of 37 pt seen
+standard, workspace ae_undocked_panels, project: "Frame Rate" at 281,251 is cut: 37 of 50 pt seen
+standard, workspace ae_undocked_panels, composition: "Duration: 0:00:05:00" at 1076,214 is cut: 23 of 102 pt seen
+standard, workspace ae_undocked_panels, composition: "In: 0:00:00:00, Out: 0:00:04:29" at 1076,228 is cut: 73 of 152 pt seen
+standard, workspace agent, timeline: "Parent & Link" at 418,576 is cut: 27 of 58 pt seen
+standard, workspace agent, timeline: "None" at 443,597 is cut: 2 of 26 pt seen
+standard, workspace agent, timeline: "None" at 443,614 is cut: 2 of 26 pt seen
+standard, workspace agent, timeline: "None" at 443,682 is cut: 2 of 26 pt seen
+standard, Preferences startup_repair, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences startup_repair, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences startup_repair, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences startup_repair, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences startup_repair, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences project, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences project, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences project, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences project, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences project, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences composition, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences composition, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences composition, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences composition, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences composition, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences previews, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences previews, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences previews, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences previews, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences previews, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences appearance, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences appearance, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences appearance, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences appearance, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences appearance, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences grids_guides, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences grids_guides, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences grids_guides, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences grids_guides, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences grids_guides, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences labels, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences labels, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences labels, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences labels, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences labels, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences type, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences type, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences type, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences type, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences type, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences import, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences import, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences import, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences import, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences import, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences export, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences export, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences export, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences export, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences export, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences audio, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences audio, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences audio, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences audio, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences audio, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences disk, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences disk, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences disk, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences disk, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences disk, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences memory_cpu, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences memory_cpu, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences memory_cpu, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences memory_cpu, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences memory_cpu, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences video, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences video, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences video, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences video, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences video, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences 3d, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences 3d, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences 3d, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences 3d, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences 3d, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences scripting_expressions, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences scripting_expressions, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences scripting_expressions, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences scripting_expressions, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences scripting_expressions, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences folders, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences folders, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences folders, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences folders, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences folders, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences updates, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences updates, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences updates, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences updates, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences updates, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, motion.comp.composition_settings, timeline: "433.6" at 320,630 is cut: 18 of 30 pt seen
+standard, motion.comp.composition_settings, timeline: "None" at 443,682 is cut: 2 of 26 pt seen
+standard, motion.file.project_settings, timeline: "None" at 443,597 is cut: 2 of 26 pt seen
+standard, motion.file.project_settings, timeline: "None" at 443,614 is cut: 2 of 26 pt seen
+standard, motion.file.project_settings, timeline: "None" at 443,682 is cut: 2 of 26 pt seen
+standard, motion.layer.layer_settings, timeline: "Parent & Link" at 418,576 is cut: 27 of 58 pt seen
+standard, motion.layer.layer_settings, timeline: "None" at 443,597 is cut: 2 of 26 pt seen
+standard, motion.layer.layer_settings, timeline: "None" at 443,614 is cut: 2 of 26 pt seen
+standard, motion.layer.layer_settings, timeline: "0x+" at 276,664 is cut: 5 of 19 pt seen
+standard, motion.layer.layer_settings, timeline: "None" at 443,682 is cut: 2 of 26 pt seen
+standard, motion.layer.time_stretch, composition: "0:00:01:15" at 411,490 is cut: 18 of 48 pt seen
+standard, motion.layer.time_stretch, timeline: "Parent & Link" at 418,576 is cut: 27 of 58 pt seen
+standard, motion.layer.time_stretch, timeline: "None" at 443,597 is cut: 2 of 26 pt seen
+standard, motion.layer.time_stretch, timeline: "None" at 443,614 is cut: 2 of 26 pt seen
+standard, motion.layer.time_stretch, timeline: "0x+" at 276,664 is cut: 5 of 19 pt seen
+standard, motion.layer.time_stretch, timeline: "None" at 443,682 is cut: 2 of 26 pt seen
+standard, motion.layer.auto_trace, timeline: "Parent & Link" at 418,576 is cut: 27 of 58 pt seen
+standard, motion.layer.auto_trace, timeline: "None" at 443,597 is cut: 2 of 26 pt seen
+standard, motion.layer.auto_trace, timeline: "None" at 443,614 is cut: 2 of 26 pt seen
+standard, motion.layer.auto_trace, timeline: "0x+" at 276,664 is cut: 5 of 19 pt seen
+standard, motion.layer.auto_trace, timeline: "None" at 443,682 is cut: 2 of 26 pt seen
+standard, motion.view.go_to_time, timeline: "Parent & Link" at 418,576 is cut: 27 of 58 pt seen
+standard, motion.view.go_to_time, timeline: "None" at 443,597 is cut: 2 of 26 pt seen
+standard, motion.view.go_to_time, timeline: "None" at 443,614 is cut: 2 of 26 pt seen
+standard, motion.view.go_to_time, timeline: "0x+" at 276,664 is cut: 5 of 19 pt seen
+standard, motion.view.go_to_time, timeline: "None" at 443,682 is cut: 2 of 26 pt seen
+standard, motion.edit.templates_render_settings, timeline: "433.6" at 320,630 is cut: 9 of 30 pt seen
+standard, motion.edit.templates_render_settings, timeline: "0x+" at 276,664 is cut: 5 of 19 pt seen
+standard, motion.edit.templates_render_settings, timeline: "None" at 443,682 is cut: 2 of 26 pt seen
+standard, motion.edit.templates_output_module, timeline: "433.6" at 320,630 is cut: 9 of 30 pt seen
+standard, motion.edit.templates_output_module, timeline: "0x+" at 276,664 is cut: 5 of 19 pt seen
+standard, motion.edit.templates_output_module, timeline: "None" at 443,682 is cut: 2 of 26 pt seen
+standard, app.about, timeline: "Parent & Link" at 418,576 is cut: 27 of 58 pt seen
+standard, app.about, timeline: "None" at 443,597 is cut: 2 of 26 pt seen
+standard, app.about, timeline: "None" at 443,614 is cut: 2 of 26 pt seen
+standard, app.about, timeline: "0x+" at 276,664 is cut: 5 of 19 pt seen
+standard, app.about, timeline: "None" at 443,682 is cut: 2 of 26 pt seen
+large, workspace motion, project: "Frame Rate" at 281,250 is cut: 48 of 50 pt seen
+large, workspace ae_learn, timeline: "Parent & Link" at 795,457 is cut: 20 of 58 pt seen
+large, workspace ae_small_screen, project: "Frame Rate" at 281,250 is cut: 37 of 50 pt seen
+large, workspace ae_libraries, project: "Frame Rate" at 281,250 is cut: 37 of 50 pt seen
+large, workspace ae_essential_graphics, properties: "Reset" at 1009,105 is cut: 6 of 27 pt seen
+large, workspace ae_effects, properties: "153.2%" at 982,164 is cut: 33 of 37 pt seen
+large, workspace ae_paint, composition: "New Composition" at 487,284 is cut: 98 of 109 pt seen
+large, workspace ae_paint, layer: "New Composition" at 767,284 is cut: 95 of 109 pt seen
+large, workspace ae_undocked_panels, project: "Frame Rate" at 281,250 is cut: 37 of 50 pt seen
+large, workspace ae_undocked_panels, composition: "0:00:01:15" at 809,371 is cut: 5 of 47 pt seen
+large, workspace agent, timeline: "Source Name" at 150,478 is cut: 39 of 59 pt seen
+large, workspace agent, timeline: "Position" at 174,530 is cut: 15 of 38 pt seen
+large, Preferences startup_repair, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences startup_repair, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences startup_repair, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences project, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences project, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences project, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences composition, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences composition, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences composition, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences previews, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences previews, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences previews, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences appearance, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences appearance, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences appearance, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences grids_guides, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences grids_guides, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences grids_guides, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences labels, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences labels, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences labels, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences type, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences type, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences type, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences import, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences import, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences import, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences export, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences export, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences export, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences audio, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences audio, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences audio, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences disk, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences disk, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences disk, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences memory_cpu, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences memory_cpu, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences memory_cpu, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences video, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences video, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences video, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences 3d, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences 3d, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences 3d, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences scripting_expressions, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences scripting_expressions, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences scripting_expressions, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences folders, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences folders, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences folders, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences updates, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences updates, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences updates, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, motion.comp.composition_settings, window: "Fill:" at 801,48 is cut: 2 of 15 pt seen
+large, motion.comp.composition_settings, timeline: "Source Name" at 150,478 is cut: 39 of 59 pt seen
+large, motion.comp.composition_settings, timeline: "Position" at 174,530 is cut: 15 of 38 pt seen
+large, motion.file.project_settings, timeline: "Source Name" at 150,478 is cut: 26 of 59 pt seen
+large, motion.file.project_settings, timeline: "Title" at 166,496 is cut: 10 of 21 pt seen
+large, motion.file.project_settings, timeline: "Position" at 174,530 is cut: 15 of 38 pt seen
+large, motion.layer.layer_settings, timeline: "Source Name" at 150,478 is cut: 39 of 59 pt seen
+large, motion.layer.time_stretch, composition: "0:00:01:15" at 260,392 is cut: 41 of 47 pt seen
+large, motion.layer.time_stretch, timeline: "Source Name" at 150,478 is cut: 39 of 59 pt seen
+large, motion.layer.auto_trace, timeline: "Source Name" at 150,478 is cut: 39 of 59 pt seen
+large, motion.view.go_to_time, timeline: "Source Name" at 150,478 is cut: 39 of 59 pt seen
+large, motion.edit.templates_render_settings, timeline: "Source Name" at 150,478 is cut: 39 of 59 pt seen
+large, motion.edit.templates_render_settings, timeline: "Frame Render Time:" at 115,553 is cut: 86 of 96 pt seen
+large, motion.edit.templates_render_settings, timeline: "Select one solid, adjustment layer, camera or light first." at 25,522 is cut: 176 of 257 pt seen
+large, motion.edit.templates_output_module, timeline: "Source Name" at 150,478 is cut: 39 of 59 pt seen
+large, motion.edit.templates_output_module, timeline: "Frame Render Time:" at 115,553 is cut: 86 of 96 pt seen
+large, motion.edit.templates_output_module, timeline: "Select one solid, adjustment layer, camera or light first." at 25,522 is cut: 176 of 257 pt seen
+large, app.about, timeline: "Source Name" at 150,478 is cut: 39 of 59 pt seen
+extra_large, workspace motion, project: "Composition" at 155,272 is cut: 35 of 56 pt seen
+extra_large, workspace motion, timeline: "433.6" at 321,466 is cut: 4 of 29 pt seen
+extra_large, workspace ae_learn, window: "Properties: …" at 790,82 is cut: 55 of 59 pt seen
+extra_large, workspace ae_small_screen, project: "Composition" at 155,272 is cut: 46 of 56 pt seen
+extra_large, workspace ae_small_screen, timeline: "433.6" at 321,466 is cut: 15 of 29 pt seen
+extra_large, workspace ae_libraries, project: "Frame Rate" at 282,252 is cut: 24 of 49 pt seen
+extra_large, workspace ae_libraries, timeline: "Parent & Link" at 419,397 is cut: 21 of 57 pt seen
+extra_large, workspace ae_color, timeline: "Parent & Link" at 419,417 is cut: 6 of 57 pt seen
+extra_large, workspace ae_effects, properties: "153.2%" at 810,164 is cut: 34 of 37 pt seen
+extra_large, workspace ae_paint, composition: "New Composition" at 352,254 is cut: 60 of 109 pt seen
+extra_large, workspace ae_paint, layer: "New Composition" at 632,254 is cut: 60 of 109 pt seen
+extra_large, workspace ae_paint, layer: "From Footage" at 644,273 is cut: 48 of 84 pt seen
+extra_large, workspace ae_undocked_panels, project: "Frame Rate" at 282,252 is cut: 36 of 49 pt seen
+extra_large, motion.comp.composition_settings, window: "Composition Main" at 74,82 is cut: 51 of 87 pt seen
+extra_large, motion.comp.composition_settings, composition: "(Quarter)" at 121,325 is cut: 4 of 43 pt seen
+extra_large, motion.file.project_settings, window: "Agent" at 748,49 is cut: 14 of 29 pt seen
+extra_large, motion.file.project_settings, window: "Composition Main" at 74,82 is cut: 17 of 87 pt seen
+extra_large, motion.file.project_settings, timeline: "00045 (30.00 fps)" at 20,394 is cut: 70 of 83 pt seen
+extra_large, motion.layer.auto_trace, timeline: "Select one solid, adjustment layer, camera or light first." at 25,427 is cut: 223 of 257 pt seen
+extra_large, motion.edit.templates_render_settings, window: "Composition Main" at 74,82 is cut: 42 of 87 pt seen
+extra_large, motion.edit.templates_render_settings, timeline: "Select one solid, adjustment layer, camera or light first." at 25,427 is cut: 91 of 257 pt seen
+extra_large, motion.edit.templates_output_module, window: "Composition Main" at 74,82 is cut: 42 of 87 pt seen
+extra_large, motion.edit.templates_output_module, timeline: "Select one solid, adjustment layer, camera or light first." at 25,427 is cut: 91 of 257 pt seen
+extra_large, app.keyboard_shortcuts, window: "Help" at 8,127 and "F1" overlap by 7×1 pt
+extra_large, app.keyboard_shortcuts, composition: "Opac…" at 181,187 and "T" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, composition: "Layer…" at 301,187 and "O" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "Up" at 495,246 and "Up" overlap by 8×1 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "Right" at 525,276 and "Right" overlap by 15×1 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "(Numpad 0)" at 569,276 and "0 (Num)" overlap by 27×1 pt
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::panic_display::<alloc::string::String>
+   3: bae::acceptance::text_size::read_everything
+   4: bae::acceptance::text_size::every_text_can_be_read_at_every_size
+   5: bae::acceptance::text_size::every_text_can_be_read_at_every_size::{closure#0}
+   6: <bae::acceptance::text_size::every_text_can_be_read_at_every_size::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: bae::acceptance::in_child_at
+   3: bae::acceptance::in_child
+   4: bae::acceptance::text_size::every_text_can_be_read_at_every_size
+   5: bae::acceptance::text_size::every_text_can_be_read_at_every_size::{closure#0}
+   6: <bae::acceptance::text_size::every_text_can_be_read_at_every_size::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- acceptance::text_size::every_text_can_be_read_at_every_size_in_chinese stdout ----
+
+thread 'acceptance::text_size::every_text_can_be_read_at_every_size_in_chinese' (72355) panicked at apps/bae/src/acceptance/mod.rs:1244:5:
+child test acceptance::text_size::every_text_can_be_read_at_every_size_in_chinese failed:
+
+running 1 test
+test acceptance::text_size::every_text_can_be_read_at_every_size_in_chinese ... FAILED
+
+failures:
+
+failures:
+    acceptance::text_size::every_text_can_be_read_at_every_size_in_chinese
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 693 filtered out; finished in 18.08s
+
+
+
+thread 'acceptance::text_size::every_text_can_be_read_at_every_size_in_chinese' (72360) panicked at apps/bae/src/acceptance/text_size.rs:104:5:
+small, workspace review, info: "持续时间: 0:00:05:00" at 1320,187 is cut: 93 of 107 pt seen
+small, workspace review, info: "入: 0:00:00:00，出: 0:00:04:29" at 1320,201 is cut: 93 of 157 pt seen
+small, workspace ae_essential_graphics, properties: "433.6" at 1404,145 is cut: 10 of 30 pt seen
+small, workspace ae_essential_graphics, properties: "153.2%" at 1404,165 is cut: 10 of 37 pt seen
+small, workspace ae_effects, properties: "153.2%" at 1380,165 is cut: 34 of 37 pt seen
+small, Preferences startup_repair, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences project, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences composition, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences previews, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences appearance, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences grids_guides, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences labels, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences type, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences import, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences export, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences audio, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences disk, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences memory_cpu, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences video, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences 3d, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences scripting_expressions, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences folders, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, Preferences updates, window: "默认" at 1164,47 is cut: 8 of 22 pt seen
+small, motion.comp.composition_settings, timeline: "父级和链接" at 418,632 is cut: 2 of 52 pt seen
+small, motion.layer.time_stretch, composition: "0:00:01:15" at 496,545 is cut: 4 of 48 pt seen
+small, motion.layer.auto_trace, composition: "0:00:01:15" at 496,545 is cut: 36 of 48 pt seen
+small, motion.layer.auto_trace, window: "历史记录" at 870,483 is cut: 25 of 46 pt seen
+small, motion.edit.templates_render_settings, composition: "+0.0" at 394,546 is cut: 6 of 23 pt seen
+small, motion.edit.templates_output_module, composition: "+0.0" at 394,546 is cut: 6 of 23 pt seen
+standard, workspace review, info: "持续时间: 0:00:05:00" at 1178,186 is cut: 93 of 107 pt seen
+standard, workspace review, info: "入: 0:00:00:00，出: 0:00:04:29" at 1178,200 is cut: 93 of 156 pt seen
+standard, workspace ae_essential_graphics, properties: "433.6" at 1262,145 is cut: 10 of 30 pt seen
+standard, workspace ae_essential_graphics, properties: "153.2%" at 1262,165 is cut: 10 of 37 pt seen
+standard, workspace ae_effects, properties: "153.2%" at 1238,165 is cut: 34 of 37 pt seen
+standard, workspace ae_undocked_panels, composition: "持续时间: 0:00:05:00" at 1076,210 is cut: 28 of 107 pt seen
+standard, workspace ae_undocked_panels, composition: "入: 0:00:00:00，出: 0:00:04:29" at 1076,224 is cut: 77 of 156 pt seen
+standard, workspace agent, timeline: "父级和链接" at 418,574 is cut: 27 of 53 pt seen
+standard, workspace agent, timeline: "无" at 443,595 is cut: 2 of 12 pt seen
+standard, workspace agent, timeline: "无" at 443,612 is cut: 2 of 12 pt seen
+standard, workspace agent, timeline: "无" at 443,680 is cut: 2 of 12 pt seen
+standard, Preferences startup_repair, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences startup_repair, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences startup_repair, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences startup_repair, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences startup_repair, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences startup_repair, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences project, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences project, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences project, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences project, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences project, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences project, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences composition, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences composition, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences composition, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences composition, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences composition, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences composition, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences previews, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences previews, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences previews, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences previews, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences previews, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences previews, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences appearance, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences appearance, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences appearance, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences appearance, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences appearance, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences appearance, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences grids_guides, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences grids_guides, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences grids_guides, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences grids_guides, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences grids_guides, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences grids_guides, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences labels, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences labels, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences labels, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences labels, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences labels, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences labels, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences type, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences type, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences type, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences type, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences type, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences type, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences import, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences import, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences import, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences import, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences import, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences import, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences export, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences export, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences export, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences export, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences export, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences export, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences audio, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences audio, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences audio, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences audio, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences audio, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences audio, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences disk, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences disk, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences disk, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences disk, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences disk, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences disk, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences memory_cpu, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences memory_cpu, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences memory_cpu, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences memory_cpu, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences memory_cpu, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences memory_cpu, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences video, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences video, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences video, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences video, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences video, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences video, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences 3d, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences 3d, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences 3d, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences 3d, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences 3d, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences 3d, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences scripting_expressions, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences scripting_expressions, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences scripting_expressions, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences scripting_expressions, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences scripting_expressions, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences scripting_expressions, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences folders, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences folders, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences folders, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences folders, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences folders, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences folders, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, Preferences updates, window: "自动打开面板" at 1065,46 is cut: 25 of 68 pt seen
+standard, Preferences updates, timeline: "源名称" at 150,574 is cut: 23 of 32 pt seen
+standard, Preferences updates, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences updates, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences updates, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences updates, timeline: "帧渲染时间：" at 115,694 is cut: 58 of 62 pt seen
+standard, motion.comp.composition_settings, timeline: "433.6" at 320,630 is cut: 29 of 30 pt seen
+standard, motion.comp.composition_settings, timeline: "无" at 443,680 is cut: 2 of 12 pt seen
+standard, motion.file.project_settings, timeline: "无" at 443,595 is cut: 2 of 12 pt seen
+standard, motion.file.project_settings, timeline: "无" at 443,612 is cut: 2 of 12 pt seen
+standard, motion.file.project_settings, timeline: "无" at 443,680 is cut: 2 of 12 pt seen
+standard, motion.layer.layer_settings, timeline: "父级和链接" at 418,574 is cut: 27 of 53 pt seen
+standard, motion.layer.layer_settings, timeline: "无" at 443,595 is cut: 2 of 12 pt seen
+standard, motion.layer.layer_settings, timeline: "无" at 443,612 is cut: 2 of 12 pt seen
+standard, motion.layer.layer_settings, timeline: "无" at 443,680 is cut: 2 of 12 pt seen
+standard, motion.layer.time_stretch, composition: "0:00:01:15" at 411,490 is cut: 18 of 48 pt seen
+standard, motion.layer.time_stretch, timeline: "父级和链接" at 418,574 is cut: 27 of 53 pt seen
+standard, motion.layer.time_stretch, timeline: "无" at 443,595 is cut: 2 of 12 pt seen
+standard, motion.layer.time_stretch, timeline: "无" at 443,612 is cut: 2 of 12 pt seen
+standard, motion.layer.time_stretch, timeline: "无" at 443,680 is cut: 2 of 12 pt seen
+standard, motion.layer.auto_trace, timeline: "父级和链接" at 418,574 is cut: 27 of 53 pt seen
+standard, motion.layer.auto_trace, timeline: "无" at 443,595 is cut: 2 of 12 pt seen
+standard, motion.layer.auto_trace, timeline: "无" at 443,612 is cut: 2 of 12 pt seen
+standard, motion.layer.auto_trace, timeline: "无" at 443,680 is cut: 2 of 12 pt seen
+standard, motion.view.go_to_time, timeline: "父级和链接" at 418,574 is cut: 27 of 53 pt seen
+standard, motion.view.go_to_time, timeline: "无" at 443,595 is cut: 2 of 12 pt seen
+standard, motion.view.go_to_time, timeline: "无" at 443,612 is cut: 2 of 12 pt seen
+standard, motion.view.go_to_time, timeline: "无" at 443,680 is cut: 2 of 12 pt seen
+standard, motion.edit.templates_render_settings, timeline: "433.6" at 320,630 is cut: 9 of 30 pt seen
+standard, motion.edit.templates_render_settings, timeline: "无" at 443,680 is cut: 2 of 12 pt seen
+standard, motion.edit.templates_output_module, timeline: "433.6" at 320,630 is cut: 9 of 30 pt seen
+standard, motion.edit.templates_output_module, timeline: "无" at 443,680 is cut: 2 of 12 pt seen
+standard, app.about, timeline: "父级和链接" at 418,574 is cut: 27 of 53 pt seen
+standard, app.about, timeline: "无" at 443,595 is cut: 2 of 12 pt seen
+standard, app.about, timeline: "无" at 443,612 is cut: 2 of 12 pt seen
+standard, app.about, timeline: "无" at 443,680 is cut: 2 of 12 pt seen
+large, workspace ae_learn, timeline: "父级和链接" at 795,456 is cut: 20 of 53 pt seen
+large, workspace ae_essential_graphics, properties: "重置" at 1009,104 is cut: 6 of 22 pt seen
+large, workspace ae_effects, properties: "153.2%" at 982,164 is cut: 33 of 37 pt seen
+large, workspace ae_undocked_panels, composition: "0:00:01:15" at 809,371 is cut: 5 of 47 pt seen
+large, workspace agent, timeline: "位置" at 174,529 is cut: 15 of 22 pt seen
+large, workspace agent, timeline: "缩放" at 174,546 is cut: 15 of 22 pt seen
+large, Preferences startup_repair, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences startup_repair, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences startup_repair, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences project, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences project, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences project, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences composition, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences composition, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences composition, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences previews, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences previews, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences previews, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences appearance, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences appearance, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences appearance, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences grids_guides, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences grids_guides, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences grids_guides, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences labels, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences labels, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences labels, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences type, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences type, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences type, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences import, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences import, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences import, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences export, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences export, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences export, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences audio, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences audio, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences audio, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences disk, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences disk, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences disk, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences memory_cpu, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences memory_cpu, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences memory_cpu, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences video, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences video, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences video, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences 3d, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences 3d, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences 3d, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences scripting_expressions, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences scripting_expressions, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences scripting_expressions, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences folders, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences folders, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences folders, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences updates, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences updates, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences updates, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, motion.comp.composition_settings, timeline: "位置" at 174,529 is cut: 15 of 22 pt seen
+large, motion.comp.composition_settings, timeline: "缩放" at 174,546 is cut: 15 of 22 pt seen
+large, motion.comp.composition_settings, timeline: "0毫秒" at 193,552 is cut: 28 of 30 pt seen
+large, motion.file.project_settings, timeline: "源名称" at 150,477 is cut: 26 of 31 pt seen
+large, motion.file.project_settings, timeline: "Title" at 166,496 is cut: 10 of 21 pt seen
+large, motion.file.project_settings, timeline: "位置" at 174,529 is cut: 15 of 22 pt seen
+large, motion.file.project_settings, timeline: "缩放" at 174,546 is cut: 15 of 22 pt seen
+large, motion.layer.layer_settings, timeline: "缩放" at 174,546 is cut: 15 of 22 pt seen
+large, motion.layer.time_stretch, composition: "0:00:01:15" at 260,392 is cut: 41 of 47 pt seen
+large, motion.layer.time_stretch, timeline: "缩放" at 174,546 is cut: 15 of 22 pt seen
+large, motion.layer.auto_trace, timeline: "缩放" at 174,546 is cut: 15 of 22 pt seen
+large, motion.view.go_to_time, timeline: "缩放" at 174,546 is cut: 15 of 22 pt seen
+large, motion.edit.templates_render_settings, timeline: "缩放" at 174,546 is cut: 15 of 22 pt seen
+large, motion.edit.templates_render_settings, timeline: "0毫秒" at 193,552 is cut: 8 of 30 pt seen
+large, motion.edit.templates_render_settings, timeline: "请先选中一个纯色、调整图层、摄像机或灯光。" at 25,520 is cut: 176 of 234 pt seen
+large, motion.edit.templates_output_module, timeline: "缩放" at 174,546 is cut: 15 of 22 pt seen
+large, motion.edit.templates_output_module, timeline: "0毫秒" at 193,552 is cut: 8 of 30 pt seen
+large, motion.edit.templates_output_module, timeline: "请先选中一个纯色、调整图层、摄像机或灯光。" at 25,520 is cut: 176 of 234 pt seen
+large, app.about, timeline: "缩放" at 174,546 is cut: 15 of 22 pt seen
+extra_large, workspace motion, timeline: "433.6" at 321,466 is cut: 4 of 29 pt seen
+extra_large, workspace ae_small_screen, timeline: "433.6" at 321,466 is cut: 15 of 29 pt seen
+extra_large, workspace ae_libraries, project: "帧速率" at 282,250 is cut: 24 of 31 pt seen
+extra_large, workspace ae_libraries, timeline: "父级和链接" at 418,395 is cut: 22 of 53 pt seen
+extra_large, workspace ae_color, timeline: "父级和链接" at 418,415 is cut: 7 of 53 pt seen
+extra_large, workspace ae_effects, properties: "153.2%" at 810,164 is cut: 34 of 37 pt seen
+extra_large, workspace ae_paint, composition: "新建合成" at 377,252 is cut: 35 of 59 pt seen
+extra_large, workspace ae_paint, layer: "从素材" at 664,252 is cut: 28 of 44 pt seen
+extra_large, workspace ae_paint, layer: "新建合成" at 657,271 is cut: 35 of 59 pt seen
+extra_large, motion.comp.composition_settings, composition: "(四分之一)" at 121,324 is cut: 15 of 52 pt seen
+extra_large, motion.file.project_settings, window: "Agent" at 748,49 is cut: 14 of 29 pt seen
+extra_large, motion.file.project_settings, window: "合成 Main" at 74,80 is cut: 17 of 49 pt seen
+extra_large, motion.file.project_settings, timeline: "00045 (30.00 fps)" at 20,394 is cut: 70 of 83 pt seen
+extra_large, motion.layer.auto_trace, timeline: "请先选中一个纯色、调整图层、摄像机或灯光。" at 25,424 is cut: 223 of 235 pt seen
+extra_large, motion.edit.templates_render_settings, window: "合成 Main" at 74,80 is cut: 42 of 49 pt seen
+extra_large, motion.edit.templates_render_settings, timeline: "请先选中一个纯色、调整图层、摄像机或灯光。" at 25,424 is cut: 91 of 235 pt seen
+extra_large, motion.edit.templates_output_module, window: "合成 Main" at 74,80 is cut: 42 of 49 pt seen
+extra_large, motion.edit.templates_output_module, timeline: "请先选中一个纯色、调整图层、摄像机或灯光。" at 25,424 is cut: 91 of 235 pt seen
+extra_large, app.keyboard_shortcuts, composition: "消选择" at 68,125 and "F2" overlap by 9×1 pt
+extra_large, app.keyboard_shortcuts, composition: "关/模…" at 141,126 and "F4" overlap by 9×1 pt
+extra_large, app.keyboard_shortcuts, composition: "化面…" at 31,156 and "`" overlap by 3×1 pt
+extra_large, app.keyboard_shortcuts, composition: "旋转 …" at 210,156 and "6" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, composition: "旋转" at 175,185 and "R" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, composition: "不透…" at 205,185 and "T" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, composition: "平移…" at 234,185 and "Y" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, composition: "关键…" at 264,185 and "U" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "位置" at 353,185 and "P" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "前时…" at 383,185 and "[" overlap by 2×1 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "前时…" at 413,185 and "]" overlap by 2×1 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "成/时…" at 442,185 and "\\" overlap by 3×1 pt
+extra_large, app.keyboard_shortcuts, composition: "锚点" at 88,215 and "A" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, composition: "音频…" at 326,215 and "L" overlap by 4×1 pt
+extra_large, app.keyboard_shortcuts, composition: "选图…" at 133,245 and "X" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, composition: "机工…" at 163,245 and "C" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "开头" at 516,156 and "开头" overlap by 16×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "清除" at 487,176 and "向前" overlap by 15×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "结尾" at 516,185 and "结束" overlap by 16×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "下一…" at 546,177 and "页下" overlap by 16×1 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "微移" at 516,245 and "向上" overlap by 15×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "微移" at 487,274 and "向左" overlap by 15×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "微移" at 516,274 and "向下" overlap by 15×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "微移" at 546,274 and "向右" overlap by 15×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "添加…" at 651,146 and "*（数" overlap by 19×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "逆时…" at 681,146 and "-（数" overlap by 19×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "按数…" at 591,176 and "7（数" overlap by 21×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "按数…" at 621,176 and "8（数" overlap by 21×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "按数…" at 651,176 and "9（数" overlap by 21×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "按数…" at 591,206 and "4（数" overlap by 21×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "按数…" at 621,206 and "5（数" overlap by 21×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "按数…" at 651,206 and "6（数" overlap by 21×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "按数…" at 591,235 and "1（数" overlap by 19×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "按数…" at 621,235 and "2（数" overlap by 21×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "按数…" at 651,235 and "3（数" overlap by 21×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "字小键盘 0）" at 591,274 and "0（数字）" overlap by 32×2 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "音频…" at 651,265 and ".（数" overlap by 18×2 pt
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::panic_display::<alloc::string::String>
+   3: bae::acceptance::text_size::read_everything
+   4: bae::acceptance::text_size::every_text_can_be_read_at_every_size_in_chinese
+   5: bae::acceptance::text_size::every_text_can_be_read_at_every_size_in_chinese::{closure#0}
+   6: <bae::acceptance::text_size::every_text_can_be_read_at_every_size_in_chinese::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: bae::acceptance::in_child_at
+   3: bae::acceptance::in_child
+   4: bae::acceptance::text_size::every_text_can_be_read_at_every_size_in_chinese
+   5: bae::acceptance::text_size::every_text_can_be_read_at_every_size_in_chinese::{closure#0}
+   6: <bae::acceptance::text_size::every_text_can_be_read_at_every_size_in_chinese::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    acceptance::text_size::every_text_can_be_read_at_every_size
+    acceptance::text_size::every_text_can_be_read_at_every_size_in_chinese
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 692 filtered out; finished in 18.10s
+
+error: test failed, to rerun pass `-p bae --bin bae`
+### cargo test --locked -p bae --bin bae -- acceptance::tools acceptance::narrow_window acceptance::layout acceptance::dialogs acceptance::settings acceptance::appearance_preferences acceptance::shortcuts_dialog acceptance::i18n_scan
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `bae` (bin "bae" test) generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 2.10s
+     Running unittests src/main.rs (target/debug/build/bae/f08aca83f4ee0c90/out/bae-f08aca83f4ee0c90)
+
+running 54 tests
+test acceptance::appearance_preferences::time_display_respects_project_units_and_alternate_line ... ok
+test acceptance::dialogs::a_project_can_do_without_the_gpu ... ok
+test acceptance::appearance_preferences::viewer_tab_swatches_and_hover_tips_follow_appearance ... ok
+test acceptance::dialogs::cancel_escape_and_blocked_shortcuts ... ok
+test acceptance::dialogs::camera_and_light_settings_in_chinese ... ok
+test acceptance::dialogs::an_effects_color_swatch_opens_the_color_picker ... ok
+test acceptance::dialogs::color_picker_from_the_background_swatch ... ok
+test acceptance::dialogs::composition_settings_edits_the_open_comp_in_one_undo_step ... ok
+test acceptance::dialogs::composition_settings_in_chinese ... ok
+test acceptance::dialogs::import_with_cmd_i_and_by_dropping_files_on_the_project_panel ... ok
+test acceptance::dialogs::composition_settings_preview ... ok
+test acceptance::dialogs::layer_settings_edits_the_selected_solid_in_one_undo_step ... ok
+test acceptance::dialogs::new_composition_asks_for_settings_first ... ok
+test acceptance::dialogs::new_camera_and_light_ask_for_their_settings ... ok
+test acceptance::dialogs::new_solid_asks_for_solid_settings_first ... ok
+test acceptance::dialogs::precompose_moves_the_selected_layers_in_one_undo_step ... ok
+test acceptance::dialogs::solid_color_names_the_new_solid ... ok
+test acceptance::dialogs::solid_settings_in_chinese ... ok
+test acceptance::dialogs::the_toolbars_fill_swatch_opens_the_color_picker ... ok
+test acceptance::i18n_scan::chinese_ui_has_no_english_words ... ok
+test acceptance::layout::default_workspace_fits_common_screens ... ok
+test acceptance::layout::default_workspace_fits_common_screens_in_chinese ... ok
+test acceptance::layout::default_workspace_fits_scaled_windows_displays ... ok
+test acceptance::layout::default_workspace_fits_mac_retina_screens ... ok
+test acceptance::layout::keyboard_shortcuts_window_columns ... ok
+test acceptance::layout::keyboard_shortcuts_window_in_chinese_in_a_small_retina_window ... ok
+test acceptance::layout::narrow_windows_scroll_instead_of_clipping ... ok
+test acceptance::layout::default_workspace_fits_mac_retina_screens_in_chinese ... ok
+test acceptance::layout::render_queue_content_is_inset_from_the_panel_edges ... ok
+test acceptance::settings::cancel_keeps_the_stored_values ... ok
+test acceptance::narrow_window::tool_options_without_room_work_in_a_menu ... ok
+test acceptance::narrow_window::view_controls_without_room_work_in_a_menu ... ok
+test acceptance::settings::file_association_waits_for_the_default_app ... ok
+test acceptance::settings::folders_are_listed_and_buttons_are_for_the_row_chosen ... ok
+test acceptance::settings::label_colors_and_color_theme_apply ... ok
+test acceptance::settings::shortcut_opens_startup_repair_ok_applies_levels_of_undo ... ok
+test acceptance::settings::language_switches_without_restart ... ok
+test acceptance::settings::the_start_does_not_wait_for_folders_that_were_added ... ok
+test acceptance::settings::transparency_settings_change_the_checkerboard_cells ... ok
+test acceptance::settings::solids_folder_default_matches_the_folder_bae_makes_in_chinese ... ok
+test acceptance::shortcuts_dialog::presets_save_as_copy_and_delete ... ok
+test acceptance::shortcuts_dialog::the_commands_menu_shows_a_panel_scope ... ok
+test acceptance::shortcuts_dialog::the_keyboard_holds_modifiers_lists_keys_and_takes_dropped_commands ... ok
+test acceptance::shortcuts_dialog::record_a_shortcut_resolve_the_conflict_and_keep_it_with_ok ... ok
+test acceptance::tools::esc_goes_back_to_the_last_3d_view_from_any_panel ... ok
+test acceptance::tools::double_click_selection_and_rotation_tools_reset_the_selected_layers ... ok
+test acceptance::tools::ae_tool_shortcuts_choose_and_cycle_tools ... ok
+test acceptance::tools::holding_a_tool_key_is_temporary ... ok
+test acceptance::tools::shape_and_pen_tools_show_their_options ... ok
+test acceptance::tools::space_drag_pans_and_does_not_play ... ok
+test acceptance::tools::toolbar_fill_and_stroke_edit_the_selected_shape_layers ... ok
+test acceptance::tools::toolbar_buttons_flyouts_and_alt_click ... ok
+test acceptance::tools::tools_without_viewer_actions_do_nothing_there ... ok
+test acceptance::tools::zoom_tool_clicks_and_double_click_to_100_percent ... ok
+
+test result: ok. 54 passed; 0 failed; 0 ignored; 0 measured; 640 filtered out; finished in 26.02s
+

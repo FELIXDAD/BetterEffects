@@ -1,0 +1,270 @@
+small, workspace motion, project: "Frame Rate" at 281,252 is cut: 48 of 50 pt seen
+small, workspace review, info: "Duration: 0:00:05:00" at 1320,190 is cut: 93 of 102 pt seen
+small, workspace review, info: "In: 0:00:00:00, Out: 0:00:04:29" at 1320,203 is cut: 93 of 152 pt seen
+small, workspace ae_small_screen, project: "Frame Rate" at 281,252 is cut: 37 of 50 pt seen
+small, workspace ae_libraries, project: "Frame Rate" at 281,252 is cut: 37 of 50 pt seen
+small, workspace ae_essential_graphics, properties: "433.6" at 1404,145 is cut: 10 of 30 pt seen
+small, workspace ae_essential_graphics, properties: "153.2%" at 1404,165 is cut: 10 of 37 pt seen
+small, workspace ae_effects, properties: "153.2%" at 1380,165 is cut: 34 of 37 pt seen
+small, workspace ae_undocked_panels, project: "Frame Rate" at 281,252 is cut: 37 of 50 pt seen
+small, motion.comp.composition_settings, composition: "+0.0" at 394,546 is cut: 14 of 23 pt seen
+small, motion.layer.time_stretch, composition: "0:00:01:15" at 496,545 is cut: 4 of 48 pt seen
+small, motion.layer.time_stretch, window: "History" at 894,484 is cut: 6 of 34 pt seen
+small, motion.layer.auto_trace, composition: "0:00:01:15" at 496,545 is cut: 36 of 48 pt seen
+small, motion.edit.templates_render_settings, composition: "+0.0" at 394,546 is cut: 6 of 23 pt seen
+small, motion.edit.templates_output_module, composition: "+0.0" at 394,546 is cut: 6 of 23 pt seen
+standard, workspace motion, project: "Frame Rate" at 281,251 is cut: 48 of 50 pt seen
+standard, workspace review, info: "Duration: 0:00:05:00" at 1178,190 is cut: 93 of 102 pt seen
+standard, workspace review, info: "In: 0:00:00:00, Out: 0:00:04:29" at 1178,204 is cut: 93 of 152 pt seen
+standard, workspace ae_small_screen, project: "Frame Rate" at 281,251 is cut: 37 of 50 pt seen
+standard, workspace ae_libraries, project: "Frame Rate" at 281,251 is cut: 37 of 50 pt seen
+standard, workspace ae_essential_graphics, properties: "433.6" at 1262,145 is cut: 10 of 30 pt seen
+standard, workspace ae_essential_graphics, properties: "153.2%" at 1262,165 is cut: 10 of 37 pt seen
+standard, workspace ae_effects, properties: "153.2%" at 1238,165 is cut: 34 of 37 pt seen
+standard, workspace ae_undocked_panels, project: "Frame Rate" at 281,251 is cut: 37 of 50 pt seen
+standard, workspace ae_undocked_panels, composition: "Duration: 0:00:05:00" at 1076,214 is cut: 23 of 102 pt seen
+standard, workspace ae_undocked_panels, composition: "In: 0:00:00:00, Out: 0:00:04:29" at 1076,228 is cut: 73 of 152 pt seen
+standard, workspace agent, timeline: "Parent & Link" at 418,576 is cut: 27 of 58 pt seen
+standard, workspace agent, timeline: "None" at 443,597 is cut: 2 of 26 pt seen
+standard, workspace agent, timeline: "None" at 443,614 is cut: 2 of 26 pt seen
+standard, workspace agent, timeline: "None" at 443,682 is cut: 2 of 26 pt seen
+standard, Preferences startup_repair, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences startup_repair, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences startup_repair, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences startup_repair, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences startup_repair, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences project, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences project, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences project, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences project, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences project, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences composition, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences composition, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences composition, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences composition, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences composition, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences previews, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences previews, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences previews, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences previews, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences previews, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences appearance, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences appearance, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences appearance, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences appearance, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences appearance, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences grids_guides, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences grids_guides, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences grids_guides, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences grids_guides, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences grids_guides, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences labels, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences labels, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences labels, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences labels, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences labels, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences type, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences type, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences type, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences type, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences type, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences import, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences import, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences import, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences import, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences import, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences export, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences export, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences export, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences export, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences export, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences audio, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences audio, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences audio, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences audio, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences audio, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences disk, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences disk, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences disk, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences disk, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences disk, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences memory_cpu, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences memory_cpu, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences memory_cpu, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences memory_cpu, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences memory_cpu, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences video, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences video, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences video, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences video, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences video, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences 3d, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences 3d, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences 3d, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences 3d, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences 3d, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences scripting_expressions, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences scripting_expressions, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences scripting_expressions, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences scripting_expressions, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences scripting_expressions, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences folders, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences folders, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences folders, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences folders, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences folders, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, Preferences updates, timeline: "Source Name" at 150,576 is cut: 23 of 60 pt seen
+standard, Preferences updates, timeline: "Title" at 166,596 is cut: 7 of 21 pt seen
+standard, Preferences updates, timeline: "Star" at 166,612 is cut: 7 of 20 pt seen
+standard, Preferences updates, timeline: "Panel" at 166,680 is cut: 7 of 26 pt seen
+standard, Preferences updates, timeline: "Frame Render Time:" at 115,698 is cut: 58 of 96 pt seen
+standard, motion.comp.composition_settings, timeline: "433.6" at 320,630 is cut: 18 of 30 pt seen
+standard, motion.comp.composition_settings, timeline: "None" at 443,682 is cut: 2 of 26 pt seen
+standard, motion.file.project_settings, timeline: "None" at 443,597 is cut: 2 of 26 pt seen
+standard, motion.file.project_settings, timeline: "None" at 443,614 is cut: 2 of 26 pt seen
+standard, motion.file.project_settings, timeline: "None" at 443,682 is cut: 2 of 26 pt seen
+standard, motion.layer.layer_settings, timeline: "Parent & Link" at 418,576 is cut: 27 of 58 pt seen
+standard, motion.layer.layer_settings, timeline: "None" at 443,597 is cut: 2 of 26 pt seen
+standard, motion.layer.layer_settings, timeline: "None" at 443,614 is cut: 2 of 26 pt seen
+standard, motion.layer.layer_settings, timeline: "0x+" at 276,664 is cut: 5 of 19 pt seen
+standard, motion.layer.layer_settings, timeline: "None" at 443,682 is cut: 2 of 26 pt seen
+standard, motion.layer.time_stretch, composition: "0:00:01:15" at 411,490 is cut: 18 of 48 pt seen
+standard, motion.layer.time_stretch, timeline: "Parent & Link" at 418,576 is cut: 27 of 58 pt seen
+standard, motion.layer.time_stretch, timeline: "None" at 443,597 is cut: 2 of 26 pt seen
+standard, motion.layer.time_stretch, timeline: "None" at 443,614 is cut: 2 of 26 pt seen
+standard, motion.layer.time_stretch, timeline: "0x+" at 276,664 is cut: 5 of 19 pt seen
+standard, motion.layer.time_stretch, timeline: "None" at 443,682 is cut: 2 of 26 pt seen
+standard, motion.layer.auto_trace, timeline: "Parent & Link" at 418,576 is cut: 27 of 58 pt seen
+standard, motion.layer.auto_trace, timeline: "None" at 443,597 is cut: 2 of 26 pt seen
+standard, motion.layer.auto_trace, timeline: "None" at 443,614 is cut: 2 of 26 pt seen
+standard, motion.layer.auto_trace, timeline: "0x+" at 276,664 is cut: 5 of 19 pt seen
+standard, motion.layer.auto_trace, timeline: "None" at 443,682 is cut: 2 of 26 pt seen
+standard, motion.view.go_to_time, timeline: "Parent & Link" at 418,576 is cut: 27 of 58 pt seen
+standard, motion.view.go_to_time, timeline: "None" at 443,597 is cut: 2 of 26 pt seen
+standard, motion.view.go_to_time, timeline: "None" at 443,614 is cut: 2 of 26 pt seen
+standard, motion.view.go_to_time, timeline: "0x+" at 276,664 is cut: 5 of 19 pt seen
+standard, motion.view.go_to_time, timeline: "None" at 443,682 is cut: 2 of 26 pt seen
+standard, motion.edit.templates_render_settings, timeline: "433.6" at 320,630 is cut: 9 of 30 pt seen
+standard, motion.edit.templates_render_settings, timeline: "0x+" at 276,664 is cut: 5 of 19 pt seen
+standard, motion.edit.templates_render_settings, timeline: "None" at 443,682 is cut: 2 of 26 pt seen
+standard, motion.edit.templates_output_module, timeline: "433.6" at 320,630 is cut: 9 of 30 pt seen
+standard, motion.edit.templates_output_module, timeline: "0x+" at 276,664 is cut: 5 of 19 pt seen
+standard, motion.edit.templates_output_module, timeline: "None" at 443,682 is cut: 2 of 26 pt seen
+standard, app.about, timeline: "Parent & Link" at 418,576 is cut: 27 of 58 pt seen
+standard, app.about, timeline: "None" at 443,597 is cut: 2 of 26 pt seen
+standard, app.about, timeline: "None" at 443,614 is cut: 2 of 26 pt seen
+standard, app.about, timeline: "0x+" at 276,664 is cut: 5 of 19 pt seen
+standard, app.about, timeline: "None" at 443,682 is cut: 2 of 26 pt seen
+large, workspace motion, project: "Frame Rate" at 281,250 is cut: 48 of 50 pt seen
+large, workspace ae_learn, timeline: "Parent & Link" at 795,457 is cut: 20 of 58 pt seen
+large, workspace ae_small_screen, project: "Frame Rate" at 281,250 is cut: 37 of 50 pt seen
+large, workspace ae_libraries, project: "Frame Rate" at 281,250 is cut: 37 of 50 pt seen
+large, workspace ae_essential_graphics, properties: "Reset" at 1009,105 is cut: 6 of 27 pt seen
+large, workspace ae_effects, properties: "153.2%" at 982,164 is cut: 33 of 37 pt seen
+large, workspace ae_paint, composition: "New Composition" at 487,284 is cut: 98 of 109 pt seen
+large, workspace ae_paint, layer: "New Composition" at 767,284 is cut: 95 of 109 pt seen
+large, workspace ae_undocked_panels, project: "Frame Rate" at 281,250 is cut: 37 of 50 pt seen
+large, workspace ae_undocked_panels, composition: "0:00:01:15" at 809,371 is cut: 5 of 47 pt seen
+large, workspace agent, timeline: "Source Name" at 150,478 is cut: 39 of 59 pt seen
+large, workspace agent, timeline: "Position" at 174,530 is cut: 15 of 38 pt seen
+large, Preferences startup_repair, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences startup_repair, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences startup_repair, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences project, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences project, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences project, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences composition, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences composition, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences composition, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences previews, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences previews, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences previews, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences appearance, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences appearance, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences appearance, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences grids_guides, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences grids_guides, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences grids_guides, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences labels, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences labels, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences labels, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences type, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences type, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences type, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences import, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences import, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences import, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences export, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences export, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences export, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences audio, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences audio, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences audio, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences disk, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences disk, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences disk, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences memory_cpu, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences memory_cpu, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences memory_cpu, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences video, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences video, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences video, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences 3d, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences 3d, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences 3d, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences scripting_expressions, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences scripting_expressions, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences scripting_expressions, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences folders, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences folders, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences folders, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, Preferences updates, composition: "Main" at 36,114 is cut: 9 of 23 pt seen
+large, Preferences updates, composition: "24.2 %" at 36,391 is cut: 9 of 34 pt seen
+large, Preferences updates, timeline: "00045 (30.00 fps)" at 20,459 is cut: 25 of 83 pt seen
+large, motion.comp.composition_settings, window: "Fill:" at 801,48 is cut: 2 of 15 pt seen
+large, motion.comp.composition_settings, timeline: "Source Name" at 150,478 is cut: 39 of 59 pt seen
+large, motion.comp.composition_settings, timeline: "Position" at 174,530 is cut: 15 of 38 pt seen
+large, motion.file.project_settings, timeline: "Source Name" at 150,478 is cut: 26 of 59 pt seen
+large, motion.file.project_settings, timeline: "Title" at 166,496 is cut: 10 of 21 pt seen
+large, motion.file.project_settings, timeline: "Position" at 174,530 is cut: 15 of 38 pt seen
+large, motion.layer.layer_settings, timeline: "Source Name" at 150,478 is cut: 39 of 59 pt seen
+large, motion.layer.time_stretch, composition: "0:00:01:15" at 260,392 is cut: 41 of 47 pt seen
+large, motion.layer.time_stretch, timeline: "Source Name" at 150,478 is cut: 39 of 59 pt seen
+large, motion.layer.auto_trace, timeline: "Source Name" at 150,478 is cut: 39 of 59 pt seen
+large, motion.view.go_to_time, timeline: "Source Name" at 150,478 is cut: 39 of 59 pt seen
+large, motion.edit.templates_render_settings, timeline: "Source Name" at 150,478 is cut: 39 of 59 pt seen
+large, motion.edit.templates_render_settings, timeline: "Frame Render Time:" at 115,553 is cut: 86 of 96 pt seen
+large, motion.edit.templates_render_settings, timeline: "Select one solid, adjustment layer, camera or light first." at 25,522 is cut: 176 of 257 pt seen
+large, motion.edit.templates_output_module, timeline: "Source Name" at 150,478 is cut: 39 of 59 pt seen
+large, motion.edit.templates_output_module, timeline: "Frame Render Time:" at 115,553 is cut: 86 of 96 pt seen
+large, motion.edit.templates_output_module, timeline: "Select one solid, adjustment layer, camera or light first." at 25,522 is cut: 176 of 257 pt seen
+large, app.about, timeline: "Source Name" at 150,478 is cut: 39 of 59 pt seen
+extra_large, workspace motion, project: "Composition" at 155,272 is cut: 35 of 56 pt seen
+extra_large, workspace motion, timeline: "433.6" at 321,466 is cut: 4 of 29 pt seen
+extra_large, workspace ae_learn, window: "Properties: …" at 790,82 is cut: 55 of 59 pt seen
+extra_large, workspace ae_small_screen, project: "Composition" at 155,272 is cut: 46 of 56 pt seen
+extra_large, workspace ae_small_screen, timeline: "433.6" at 321,466 is cut: 15 of 29 pt seen
+extra_large, workspace ae_libraries, project: "Frame Rate" at 282,252 is cut: 24 of 49 pt seen
+extra_large, workspace ae_libraries, timeline: "Parent & Link" at 419,397 is cut: 21 of 57 pt seen
+extra_large, workspace ae_color, timeline: "Parent & Link" at 419,417 is cut: 6 of 57 pt seen
+extra_large, workspace ae_effects, properties: "153.2%" at 810,164 is cut: 34 of 37 pt seen
+extra_large, workspace ae_paint, composition: "New Composition" at 352,254 is cut: 60 of 109 pt seen
+extra_large, workspace ae_paint, layer: "New Composition" at 632,254 is cut: 60 of 109 pt seen
+extra_large, workspace ae_paint, layer: "From Footage" at 644,273 is cut: 48 of 84 pt seen
+extra_large, workspace ae_undocked_panels, project: "Frame Rate" at 282,252 is cut: 36 of 49 pt seen
+extra_large, motion.comp.composition_settings, window: "Composition Main" at 74,82 is cut: 51 of 87 pt seen
+extra_large, motion.comp.composition_settings, composition: "(Quarter)" at 121,325 is cut: 4 of 43 pt seen
+extra_large, motion.file.project_settings, window: "Agent" at 748,49 is cut: 14 of 29 pt seen
+extra_large, motion.file.project_settings, window: "Composition Main" at 74,82 is cut: 17 of 87 pt seen
+extra_large, motion.file.project_settings, timeline: "00045 (30.00 fps)" at 20,394 is cut: 70 of 83 pt seen
+extra_large, motion.layer.auto_trace, timeline: "Select one solid, adjustment layer, camera or light first." at 25,427 is cut: 223 of 257 pt seen
+extra_large, motion.edit.templates_render_settings, window: "Composition Main" at 74,82 is cut: 42 of 87 pt seen
+extra_large, motion.edit.templates_render_settings, timeline: "Select one solid, adjustment layer, camera or light first." at 25,427 is cut: 91 of 257 pt seen
+extra_large, motion.edit.templates_output_module, window: "Composition Main" at 74,82 is cut: 42 of 87 pt seen
+extra_large, motion.edit.templates_output_module, timeline: "Select one solid, adjustment layer, camera or light first." at 25,427 is cut: 91 of 257 pt seen
+extra_large, app.keyboard_shortcuts, window: "Help" at 8,127 and "F1" overlap by 7×1 pt
+extra_large, app.keyboard_shortcuts, composition: "Opac…" at 181,187 and "T" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, composition: "Layer…" at 301,187 and "O" overlap by 5×1 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "Up" at 495,246 and "Up" overlap by 8×1 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "Right" at 525,276 and "Right" overlap by 15×1 pt
+extra_large, app.keyboard_shortcuts, agent_activity: "(Numpad 0)" at 569,276 and "0 (Num)" overlap by 27×1 pt
