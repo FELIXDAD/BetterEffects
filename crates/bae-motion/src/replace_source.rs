@@ -14,10 +14,14 @@ use crate::util::{ensure_unlocked, fail, set};
 
 /// The layer kind a project item makes: a comp a pre-comp layer, a solid a
 /// solid layer, audio-only footage an audio layer, other footage a footage
-/// layer; `None` for anything else (folders, layers).
+/// layer, and so do a drawing, an artboard and a layer of one; `None` for
+/// anything else (folders, layers).
 pub fn kind_for_item(stage: &Stage, item: &PrimPath) -> Option<LayerKind> {
     if query::comp_info(stage, item).is_some() {
         return Some(LayerKind::PreComp);
+    }
+    if bae_model::document::shown(stage, item, None).is_some() {
+        return Some(LayerKind::Footage);
     }
     let view = stage.prim(item)?;
     if !view.is_a(&bae_model::PrimType::ASSET) {
@@ -83,6 +87,17 @@ impl Command for ReplaceSource {
 fn source_kind(stage: &Stage, source: &PrimPath) -> Result<LayerKind, CommandError> {
     kind_for_item(stage, source)
         .ok_or_else(|| fail(format!("{source} is not a comp, footage or a solid")))
+}
+
+/// Every layer that shows `item` shows `source` instead, locked ones too (AE); returns them.
+pub(crate) fn replace_usages(
+    tx: &mut Transaction<'_>,
+    item: &PrimPath,
+    source: &PrimPath,
+) -> Result<Vec<PrimPath>, CommandError> {
+    let users = usages(tx.stage(), item);
+    let kind = source_kind(tx.stage(), source)?;
+    tx.allow_locked(|tx| replace_sources(tx, &users, source, kind))
 }
 
 /// Each of `layers` shows `source` (of layer kind `kind`) instead, as
@@ -260,7 +275,6 @@ impl Command for ImportReplaceUsage {
         p: Self::Params,
     ) -> Result<ImportReplaceUsageOutput, CommandError> {
         tx.stage().require_prim(&p.item)?;
-        let users = usages(tx.stage(), &p.item);
         let imported = crate::import::ImportItems.run(
             tx,
             crate::import::ImportParams {
@@ -278,11 +292,7 @@ impl Command for ImportReplaceUsage {
             .into_iter()
             .next()
             .ok_or_else(|| fail("nothing imported"))?;
-        let kind = source_kind(tx.stage(), &item)?;
-        // AE replaces the usage on locked layers as well.
-        let layers = tx.allow_locked(|tx| -> Result<_, CommandError> {
-            replace_sources(tx, &users, &item, kind)
-        })?;
+        let layers = replace_usages(tx, &p.item, &item)?;
         Ok(ImportReplaceUsageOutput { item, layers })
     }
 }

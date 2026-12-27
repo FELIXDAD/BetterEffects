@@ -167,8 +167,13 @@ impl Plan {
 
     /// The tile whose first pixel is `at` × 256, as the layers count.
     pub fn tile(&self, at: [i32; 2], blocks: &mut dyn Source) -> Picture {
+        self.tile_from(at.map(|v| v * i32::from(SIDE)), blocks)
+    }
+
+    /// The picture whose corner is at this pixel of the document.
+    pub fn tile_from(&self, corner: [i32; 2], blocks: &mut dyn Source) -> Picture {
         let mut draw = Draw {
-            at: at.map(|v| v * i32::from(SIDE)),
+            at: corner,
             blocks,
             lacks: Lacks::default(),
             info: &self.info,
@@ -840,7 +845,7 @@ fn level(bytes: &[u8]) -> f32 {
 
 /// A pixel of the document for the screen. (Without the document's profile as yet: RGB as it is,
 /// the others by the plain formulas.)
-fn color(pixel: &[u8], mode: ColorMode, bytes: usize) -> Pixel {
+pub(crate) fn color(pixel: &[u8], mode: ColorMode, bytes: usize) -> Pixel {
     let at = |c: usize| pixel.get(c * bytes..(c + 1) * bytes).map_or(0.0, level);
     let a = at(pixel.len() / bytes - 1);
     let [r, g, b] = match mode {
