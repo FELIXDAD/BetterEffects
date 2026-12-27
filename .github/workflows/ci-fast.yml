@@ -60,6 +60,9 @@ jobs:
           python3 -m unittest discover -s tools/ci
           python3 -m unittest discover -s tools/git
 
+      - name: The scripts extension panels get (JavaScript)
+        run: node --test crates/bae-cep/tests/node.test.cjs
+
       - name: Crates to test
         id: affected
         run: python3 tools/ci/affected.py --github ${{ github.event_name != 'pull_request' && '--full' || '' }}
