@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 pub use bae_effects::registries::{
-    EffectRegistries, ae_params, definition, global, param_position, registries,
+    EffectRegistries, ae_params, clip_only, definition, global, param_position, registries,
 };
 use bae_model::{PrimPath, Stage};
 use bae_motion::effect::{effects_of, layer_of_effect};
