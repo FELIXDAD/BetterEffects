@@ -1163,7 +1163,7 @@ impl bae_script::ScriptApplication for Desktop {
             "photoshop" => {
                 let kind =
                     serde_json::from_value(args["kind"].clone()).map_err(|e| e.to_string())?;
-                crate::import::script_photoshop(&self.path(args)?, kind)
+                crate::import::photoshop::script_photoshop(&self.path(args)?, kind)
             }
             "import" => {
                 let layer = bae_model::psd::LayerImage::KEY;
@@ -1178,7 +1178,7 @@ impl bae_script::ScriptApplication for Desktop {
                 let part = item.filter(|_| args["keep"] == true);
                 let part =
                     part.and_then(|item| bae_model::asset::sequence_part(&stage.prim(&item)?));
-                let file = crate::import::script_footage(
+                let file = crate::import::footage(
                     &path,
                     *sequence == true,
                     *alphabetical == true,

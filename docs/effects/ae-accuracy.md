@@ -420,7 +420,7 @@ BAE 没有的 4 个：Mocha AE、mocha shape 走插件路线；Cineware 暂缓�
 | CC Threshold | `CC Threshold` | 声明式（逐像素） | 12 组参数和 AE 的插件比，平均差 0.6 级以内。每帧 1080p 2.7 毫秒（插件 8.6），4K 6.3 毫秒（插件 13.7）（M6）。以前差 3.6 到 95 级 |
 | CC Threshold RGB | `CC Threshold RGB` | 声明式（逐像素） | 两组参数各比一帧：平均差 1.4，0.6% 的像素差超过 16 级 |
 | CC Vignette | `CS Vignette` | Rust | 按 AE 插件读到的位置重写（2026-12-22）：两组参数各比一帧，平均差 1.08，0.0% 的像素差超过 16 级；AE 的插件在 BAE 里画是 0.78，0.0%。1080p 每帧约 1 毫秒，插件约 16 毫秒 |
-| Cartoon | `ADBE Cartoonify` | Rust | 有对照 10 组，最大差 255 / 平均差 4.04（有偏差） |
+| Cartoon | `ADBE Cartoonify` | Rust | 有对照 10 组，最大差 2 / 平均差 0.05 以内（一致）；另有 16 组设置逐个浮点数对过，差 0.002 以内 |
 | Color Emboss | `ADBE Color Emboss` | Rust | 有对照 5 组，最大差 2 / 平均差 0.39（一致） |
 | Emboss | `ADBE Emboss` | Rust | 有对照 6 组，最大差 2 / 平均差 0.91（一致） |
 | Find Edges | `ADBE Find Edges` | 声明式（计算） | 有对照 6 组，最大差 1 / 平均差 0.09（一致） |
@@ -428,9 +428,9 @@ BAE 没有的 4 个：Mocha AE、mocha shape 走插件路线；Cineware 暂缓�
 | Mosaic | `ADBE Mosaic` | Rust | 有对照 7 组，最大差 2 / 平均差 0.50（一致） |
 | Motion Tile | `ADBE Tile` | Rust | 有对照 15 组，最大差 2 / 平均差 0.56（一致） |
 | Posterize | `ADBE Posterize` | 声明式（逐像素） | 有对照 7 组，最大差 1 / 平均差 0.06（一致） |
-| Roughen Edges | `ADBE Roughen Edges` | Rust | “粗糙化”和“粗糙色”按 AE 实测重写（12-22）：不加分形时最大差 5（对照 clean1）；分形的颗粒大小、强度、八度和 AE 一致，图案不同（随机数不公开）。其余六种边缘类型只是看着像 |
+| Roughen Edges | `ADBE Roughen Edges` | Rust | “粗糙化”和“粗糙色”按 AE 实测重写（12-22）：不加分形时最大差 5（对照 clean1）；分形的颗粒大小、强度、八度和 AE 一致，图案不同（随机数不公开）。其余六种（12-27）：不加分形时曲线和 AE 一致（剪切、尖刺、生锈差 0.002 以内，影印的边缘差 0.025 以内）；加分形比的是离边缘每个距离上的平均和起伏 |
 | Scatter | `ADBE Scatter` | 声明式（计算） | 有实现，没对照 |
-| Strobe Light | `ADBE Strobe` | 声明式（逐像素） | 有对照 21 组，最大差 2 / 平均差 1.15（一致） |
+| Strobe Light | `ADBE Strobe` | 声明式（逐像素） | 有对照 21 组，最大差 2 / 平均差 1.15（一致）；12-27 改对两处：“闪光持续时间”是一个周期里露出原图的时间，“随机闪光概率”是每一帧反过来的可能 |
 | Texturize | `ADBE Texturize` | Rust | 有对照 5 组，最大差 0 / 平均差 0.00（一致） |
 | Threshold | `ADBE Threshold2` | 声明式（逐像素） | 有对照 8 组，最大差 2 / 平均差 0.05（一致） |
 
