@@ -24,6 +24,7 @@ TESTS = [
     ("quiet_scripts", "eyes", 10, []),
     ("own_folders", "eyes", 15, []),
     ("auto_save", "eyes", 25, []),
+    ("h265", "eyes", 25, []),
 ]
 
 
