@@ -250,7 +250,7 @@ impl Selection {
         let mut ink = vec![0u16; PIXELS];
         let corner = [0, 1].map(|i| tile[i] * side + at[i]);
         let mut some = false;
-        for (y, line) in ink.chunks_exact_mut(SIDE_).enumerate() {
+        for (y, line) in ink.as_chunks_mut::<SIDE_>().0.iter_mut().enumerate() {
             let y = corner[1] + y as i32;
             let mut x = 0;
             while x < SIDE_ {
@@ -371,7 +371,7 @@ fn made(area: Area, level: &(dyn Fn([i32; 2]) -> u8 + Sync)) -> Selection {
     let one = |at: [i32; 2]| {
         let mut pixels = vec![0; PIXELS];
         let corner = at.map(|v| v * i32::from(SIDE));
-        for (y, line) in pixels.chunks_exact_mut(SIDE_).enumerate() {
+        for (y, line) in pixels.as_chunks_mut::<SIDE_>().0.iter_mut().enumerate() {
             let y = corner[1] + y as i32;
             if y < area.from[1] || y >= area.to[1] {
                 continue;
@@ -489,7 +489,7 @@ fn filled(area: Area, hard: bool, across: &(dyn Fn(f64, &mut Vec<f64>) + Sync)) 
         let corner = at.map(|v| v * i32::from(SIDE));
         let mut pixels = vec![0; PIXELS];
         let (mut parts, mut meets) = (vec![0.0f64; SIDE_ + 1], Vec::new());
-        for (y, line) in pixels.chunks_exact_mut(SIDE_).enumerate() {
+        for (y, line) in pixels.as_chunks_mut::<SIDE_>().0.iter_mut().enumerate() {
             let y = corner[1] + y as i32;
             if y < area.from[1] || y >= area.to[1] {
                 continue;
