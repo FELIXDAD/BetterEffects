@@ -10,6 +10,7 @@ pub mod file_error;
 pub mod files;
 pub mod import;
 pub mod installed_effects;
+pub mod language;
 pub mod render_queue;
 pub mod script_services;
 pub mod snapshot;
