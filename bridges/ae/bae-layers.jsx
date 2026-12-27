@@ -246,14 +246,18 @@
 
     // ------------------------------------------------------------------ for BAE
 
+    /** Whether it could. (Where scripts may not write files, `open` makes an empty one and `write` throws.) */
     function write(name, value) {
         var file = new File(name);
+        var wrote = false;
         file.encoding = "UTF-8";
-        if (!file.open("w")) {
-            return;
+        try {
+            wrote = file.open("w") && file.write(global.BAE_EXPORT.stringify(value, ""));
+        } catch (e) {
+            wrote = false;
         }
-        file.write(global.BAE_EXPORT.stringify(value, ""));
         file.close();
+        return wrote;
     }
 
     function done(does, file) {
@@ -274,14 +278,14 @@
 
     /**
      * BAE waits for `to`, and first for `to`.begun: After Effects may not run the script at all. It can
-     * come to it late, too: `to`.wanted is gone once BAE does not wait any more.
+     * come to it late, too: `to`.wanted is gone once BAE does not wait any more. An empty `to`.begun says
+     * that scripts may not write files here.
      */
     LAYERS.answer = function (does, file, to) {
         var said;
-        if (!new File(to + ".wanted").exists) {
+        if (!new File(to + ".wanted").exists || !write(to + ".begun", {})) {
             return;
         }
-        write(to + ".begun", {});
         try {
             said = done(does, file);
         } catch (e) {

@@ -29,7 +29,9 @@ const NOT_OPEN: &str = "After Effects is not open.";
 const DIALOG: &str = "After Effects has a dialog open. Close it, then try again.";
 const BUSY: &str = "After Effects is busy. Try again when it is done.";
 const NOT_ALLOWED: &str = "BAE may not control After Effects. Allow it in System Settings ▸ Privacy & Security ▸ Automation.";
-const SILENT: &str = "After Effects does not answer. If it is not rendering, turn on “Allow Scripts to Write Files and Access Network” in its Preferences ▸ Scripting & Expressions.";
+const SILENT: &str =
+    "After Effects does not answer. If it is rendering, try again when it is done.";
+const NO_WRITING: &str = "Scripts may not write files in After Effects. Turn on “Allow Scripts to Write Files and Access Network” in its Preferences ▸ Scripting & Expressions.";
 const NO_COMP_THERE: &str = "No composition is open in After Effects.";
 const NOTHING_SELECTED: &str = "No layer is selected in After Effects.";
 const CHANGED: &str =
@@ -51,7 +53,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     (
         SILENT,
-        "After Effects 没有回答。如果它不是正在渲染，就到它的“首选项 ▸ 脚本和表达式”里勾选“允许脚本写入文件和访问网络”。",
+        "After Effects 没有回答。它要是正在渲染，等渲染完再试。",
+    ),
+    (
+        NO_WRITING,
+        "After Effects 不让脚本写文件。到它的“首选项 ▸ 脚本和表达式”里勾选“允许脚本写入文件和访问网络”，再试一次。",
     ),
     (NO_COMP_THERE, "After Effects 里没有打开合成。"),
     (NOTHING_SELECTED, "After Effects 里没有选中图层。"),
@@ -293,6 +299,7 @@ struct System;
 /// the user the first time.)
 const BEGINS: Duration = Duration::from_secs(if cfg!(target_os = "macos") { 30 } else { 8 });
 const LONGEST: Duration = Duration::from_secs(300);
+const WRITES: Duration = Duration::from_secs(1);
 
 impl Ae for System {
     fn version(&self) -> Option<u32> {
@@ -321,7 +328,7 @@ impl Ae for System {
             uri(&talk.0)
         );
         let mut asked = ae.run(&line).map_err(|e| failed(&e))?;
-        let since = Instant::now();
+        let (since, mut empty) = (Instant::now(), None);
         loop {
             if let Ok(said) = std::fs::read_to_string(&talk.0) {
                 return answer(&said);
@@ -329,8 +336,15 @@ impl Ae for System {
             if let Some(why) = asked.refused() {
                 return Err(refused(why));
             }
-            let began = talk.with(BEGUN).exists();
-            if since.elapsed() > if began { LONGEST } else { BEGINS } {
+            // (It is made empty first, and stays so where scripts may not write files.)
+            let begun = std::fs::metadata(talk.with(BEGUN)).ok().map(|m| m.len());
+            empty = begun
+                .filter(|n| *n == 0)
+                .map(|_| empty.unwrap_or_else(Instant::now));
+            if empty.is_some_and(|at| at.elapsed() > WRITES) {
+                return Err(tr(NO_WRITING).to_owned());
+            }
+            if since.elapsed() > if begun.is_some() { LONGEST } else { BEGINS } {
                 return Err(ae
                     .is_ready()
                     .map_or_else(refused, |()| tr(SILENT).to_owned()));
