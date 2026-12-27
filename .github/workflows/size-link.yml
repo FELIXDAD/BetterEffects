@@ -1,0 +1,41 @@
+name: size link
+on:
+  push:
+    branches: ['tmp/link-*']
+concurrency:
+  group: size-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  map:
+    name: windows
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - run: cargo install rustfilt --root "$RUNNER_TEMP/tools" 2>&1 | tail -2
+      - run: |
+          cargo rustc --release --locked -p bae --bin bae -- -C save-temps --print link-args > link.txt 2> >(tail -5 >&2)
+          ls -l link.txt target/release/bae.exe
+          python -u tools/tmp/relink.py link.txt out
+          for m in out/*.map; do "$RUNNER_TEMP/tools/bin/rustfilt" -i "$m" -o "$m.txt"; rm "$m"; done
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: links, path: out, retention-days: 7 }
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() }}
+        with: { name: link-command, path: link.txt }
