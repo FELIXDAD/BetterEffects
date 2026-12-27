@@ -14,14 +14,15 @@ use bae_gpu::GpuContext;
 use bae_gpu::viewport::ViewportTextureRegistry;
 use bae_model::{PrimPath, Stage};
 use bae_ui::dock::{DocumentTab, DocumentTabAction, TabInfo};
-use bae_ui::i18n::tr;
 use bae_ui::theme::color;
 use bae_ui::{Accessible as _, Panel, PanelContext, PanelSpawn};
 use bae_ui_panels::view::{self, Look, Screen, rulers};
 use egui::{Color32, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use serde_json::json;
 
+use crate::i18n::tr;
 use crate::state::{self, SharedDraw};
+use crate::tools::Tool;
 use select::Select;
 use tiles::{Tiles, View};
 
@@ -43,7 +44,6 @@ pub struct Canvas {
     state: SharedDraw,
     looks: HashMap<PrimPath, Look>,
     tiles: Option<Tiles>,
-    rulers: bool,
     select: Select,
     /// Where the canvas was, for what menus and keys do.
     area: Rect,
@@ -52,11 +52,12 @@ pub struct Canvas {
 impl Canvas {
     pub fn new(spawn: &PanelSpawn<'_>) -> Self {
         let rulers = spawn.state.and_then(|s| s.get("rulers")?.as_bool());
+        let state = state::of(spawn.resources);
+        state.lock().rulers = rulers.unwrap_or(false);
         Canvas {
-            state: state::of(spawn.resources),
+            state,
             looks: HashMap::new(),
             tiles: None,
-            rulers: rulers.unwrap_or(false),
             select: Select::default(),
             area: Rect::NOTHING,
         }
@@ -142,7 +143,7 @@ impl Canvas {
                     .image(texture, whole, uv, Color32::WHITE);
             }
         }
-        if self.rulers {
+        if self.state.lock().rulers {
             let units = query::units(cx.stage, drawing);
             let zero = boards.first().map_or([0.0; 2], |b| b.origin);
             rulers::paint(ui, area, &units, look.zoom, |x, y| {
@@ -159,7 +160,10 @@ impl Canvas {
             ids::ZOOM_IN => look.step(area, true, area.center(), view::DRAWING),
             ids::ZOOM_OUT => look.step(area, false, area.center(), view::DRAWING),
             ids::ACTUAL_SIZE => look.zoom_to(area, 1.0, area.center(), view::DRAWING),
-            ids::RULERS => self.rulers = !self.rulers,
+            ids::RULERS => {
+                let mut state = self.state.lock();
+                state.rulers = !state.rulers;
+            }
             ids::FIT_ARTBOARD => look = fit(boards(stage, drawing).first(), area.size()),
             _ => {
                 let all = boards(stage, drawing).into_iter().map(|b| around(&b));
@@ -294,7 +298,11 @@ impl Panel for Canvas {
             return self.empty(ui, cx);
         };
         let whole = ui.available_rect_before_wrap();
-        let ruler = if self.rulers { rulers::WIDTH } else { 0.0 };
+        let ruler = if self.state.lock().rulers {
+            rulers::WIDTH
+        } else {
+            0.0
+        };
         self.area = Rect::from_min_max(whole.min + vec2(ruler, ruler), whole.max);
         ui.painter().rect_filled(whole, 0.0, PASTEBOARD);
         let response = ui.interact(self.area, ui.id().with("canvas"), Sense::click_and_drag());
@@ -305,8 +313,13 @@ impl Panel for Canvas {
             self.act(&action, cx.stage, &drawing);
         }
         let mut look = self.look(cx.stage, &drawing);
-        let (tools, steps) = (view::Tools::default(), view::DRAWING);
-        let taken = view::navigate(ui, &response, self.area, &mut look, tools, steps);
+        let tool = self.state.lock().tool;
+        let tools = view::Tools {
+            hand: tool == Tool::Hand,
+            zoom: tool == Tool::Zoom,
+            busy: false,
+        };
+        let taken = view::navigate(ui, &response, self.area, &mut look, tools, view::DRAWING);
         self.looks.insert(drawing.clone(), look);
         self.paint(ui, cx, &drawing);
         let (Some(screen), Some(tiles)) = (self.screen(ui, &drawing), &self.tiles) else {
@@ -326,6 +339,6 @@ impl Panel for Canvas {
     }
 
     fn save_state(&self) -> Option<serde_json::Value> {
-        Some(json!({ "rulers": self.rulers }))
+        Some(json!({ "rulers": self.state.lock().rulers }))
     }
 }

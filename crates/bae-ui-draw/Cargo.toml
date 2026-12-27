@@ -28,5 +28,9 @@ tracing.workspace = true
 vello.workspace = true
 vello_cpu.workspace = true
 
+[build-dependencies]
+# build.rs packs the tables of the windows into $OUT_DIR/windows.bin.
+flate2.workspace = true
+
 [lints]
 workspace = true

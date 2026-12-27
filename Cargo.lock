@@ -1361,6 +1361,7 @@ dependencies = [
  "bae-ui-panels",
  "bae-vector",
  "egui",
+ "flate2",
  "parking_lot",
  "png",
  "serde_json",
