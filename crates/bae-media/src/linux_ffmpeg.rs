@@ -25,6 +25,7 @@ use crate::meta::{AlphaMode, MatrixCoefficients, MediaInfo, MediaKind};
 use crate::source::{MediaError, MediaFormats, MediaSource, OpenOptions};
 use crate::time::FrameRate;
 use crate::trim::{PartSound, TrimMode, TrimPlan, TrimRequest, TrimResult, Trimmer, plan_trim};
+use crate::yuv;
 
 const MISSING: &str = "Exporting H.264, HEVC and ProRes needs FFmpeg, which is not installed. Install it and render again. Ubuntu, Debian: sudo apt install ffmpeg. Fedora: sudo dnf install ffmpeg. Arch: sudo pacman -S ffmpeg.";
 const LIMITED: &str = "The installed FFmpeg cannot write this format. Install a complete FFmpeg (on Fedora the one of RPM Fusion) and render again, or choose another format.";
@@ -204,9 +205,41 @@ impl EncoderFormat for FfmpegWriterFormat {
     }
 }
 
+/// How the frames go to `ffmpeg`. Y'CbCr is made here, by what the Mac's encoder
+/// gets it from: half the bytes, on several threads, and the same colours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Layout {
+    Nv12,
+    P010,
+    /// ProRes: `ffmpeg` makes 4:2:2 and 4:4:4 of it.
+    Rgba64,
+}
+
+impl Layout {
+    fn of(settings: &EncodeSettings) -> Self {
+        match settings.codec {
+            VideoCodec::ProRes(_) => Self::Rgba64,
+            _ if settings.bit_depth > 8 => Self::P010,
+            _ => Self::Nv12,
+        }
+    }
+
+    /// What it is made from.
+    fn from(self) -> PixelFormat {
+        match self {
+            Self::Nv12 => PixelFormat::Bgra8,
+            Self::P010 => PixelFormat::Rgba16Float,
+            Self::Rgba64 => PixelFormat::Rgba16,
+        }
+    }
+}
+
 struct FfmpegEncoder {
     settings: EncodeSettings,
-    input: (PixelFormat, AlphaMode),
+    layout: Layout,
+    alpha: AlphaMode,
+    /// The frame that is being sent, as [`Layout::Nv12`].
+    planes: Vec<u8>,
     running: Running,
     pictures: Option<BufWriter<ChildStdin>>,
     /// The sound goes to `ffmpeg` on a thread: it takes picture and sound in
@@ -227,17 +260,13 @@ impl FfmpegEncoder {
         if let Some(folder) = settings.path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(folder).map_err(|e| MediaError::write(folder, e))?;
         }
-        let deep = matches!(settings.codec, VideoCodec::ProRes(_)) || settings.bit_depth > 8;
-        let input = match deep {
-            true => PixelFormat::Rgba16,
-            false => PixelFormat::Rgba8,
-        };
+        let layout = Layout::of(settings);
         let alpha = match settings.has_alpha() {
             true => settings.alpha,
             false => AlphaMode::Opaque,
         };
         let mut command = ffmpeg();
-        arguments(&mut command, settings, input, encoder);
+        arguments(&mut command, settings, layout, encoder);
         command.stdin(Stdio::piped());
         let sound = match &settings.audio {
             Some(_) => Some(sound_pipe(&mut command)?),
@@ -255,7 +284,9 @@ impl FfmpegEncoder {
                 constant_bit_rate: holds_the_rate(settings, encoder),
                 ..settings.clone()
             },
-            input: (input, alpha),
+            layout,
+            alpha,
+            planes: Vec::new(),
             running,
             pictures: Some(BufWriter::with_capacity(1 << 20, pictures)),
             sound,
@@ -265,6 +296,27 @@ impl FfmpegEncoder {
                 ..Default::default()
             },
         })
+    }
+
+    /// Sends a frame of BGRA rows `stride` bytes apart as [`Layout::Nv12`].
+    fn send_nv12(&mut self, bytes: &[u8], stride: usize) -> Result<(), MediaError> {
+        let size = [self.settings.width, self.settings.height];
+        let [width, height] = size.map(|v| v as usize);
+        let start = Instant::now();
+        let mut planes = std::mem::take(&mut self.planes);
+        planes.resize(width * height * 3 / 2, 0);
+        let (luma, chroma) = planes.split_at_mut(width * height);
+        let out = yuv::Nv12 {
+            luma,
+            luma_stride: width,
+            chroma,
+            chroma_stride: width,
+        };
+        yuv::nv12_from_bgra(bytes, stride, size, self.settings.color.movie_matrix(), out);
+        self.stats.encode += start.elapsed();
+        let sent = self.send(std::iter::once(planes.as_slice()));
+        self.planes = planes;
+        sent
     }
 
     /// Sends a frame's rows.
@@ -329,16 +381,52 @@ fn sound_pipe(command: &mut Command) -> Result<mpsc::Sender<Vec<u8>>, MediaError
     Ok(sender)
 }
 
-/// What `ffmpeg` is told for the movie `settings`: frames of the layout `input`
-/// on its standard input, sound on descriptor 3.
-fn arguments(command: &mut Command, settings: &EncodeSettings, input: PixelFormat, encoder: &str) {
+/// What `ffmpeg` is told for the movie `settings`: frames of `layout` on its
+/// standard input, sound on descriptor 3.
+fn arguments(command: &mut Command, settings: &EncodeSettings, layout: Layout, encoder: &str) {
     let FrameRate { num, den } = settings.frame_rate;
-    let layout = match input {
-        PixelFormat::Rgba16 => "rgba64le",
-        _ => "rgba",
+    // Code points (H.273); BT.709 where the output names none, as on the Mac.
+    let or_709 = |code: u8| if code == 2 { 1 } else { code }.to_string();
+    let matrix = settings.color.movie_matrix();
+    let colours = [
+        (
+            "-color_primaries",
+            or_709(settings.color.primaries.to_cicp()),
+        ),
+        ("-color_trc", or_709(settings.color.transfer.to_cicp())),
+        ("-colorspace", matrix.to_cicp().to_string()),
+        ("-color_range", "tv".to_owned()),
+    ];
+    let colours = |command: &mut Command| {
+        for (name, value) in &colours {
+            command.args([*name, value.as_str()]);
+        }
     };
+    let name = match layout {
+        Layout::Nv12 => "nv12",
+        Layout::P010 => "p010le",
+        Layout::Rgba64 => "rgba64le",
+    };
+    command.args(["-f", "rawvideo", "-pix_fmt", name]);
+    let mut filters = Vec::new();
+    if layout == Layout::Rgba64 {
+        // The matrix has to be named: by itself it is BT.601 for every size in
+        // older versions (4.4 in Ubuntu 22.04), and what `-colorspace` says is
+        // only written into the file.
+        let name = match matrix {
+            MatrixCoefficients::Bt601 => "bt601",
+            MatrixCoefficients::Bt2020Ncl | MatrixCoefficients::Bt2020Cl => "bt2020",
+            _ => "bt709",
+        };
+        filters.push(format!(
+            "scale=in_range=pc:out_range=tv:out_color_matrix={name}\
+             :flags=bicubic+full_chroma_inp+accurate_rnd"
+        ));
+    } else {
+        // Told what it gets as well, or newer versions convert it.
+        colours(command);
+    }
     command
-        .args(["-f", "rawvideo", "-pix_fmt", layout])
         .args(["-s", &format!("{}x{}", settings.width, settings.height)])
         .args(["-r", &format!("{num}/{den}"), "-i", "pipe:0"]);
     if let Some(sound) = &settings.audio {
@@ -350,34 +438,15 @@ fn arguments(command: &mut Command, settings: &EncodeSettings, input: PixelForma
             command.args(["-b:a", "192k"]);
         }
     }
-
-    // The matrix has to be named: by itself it is BT.601 for every size, and
-    // what `-colorspace` says is only written into the file.
-    let matrix = settings.color.movie_matrix();
-    let name = match matrix {
-        MatrixCoefficients::Bt601 => "bt601",
-        MatrixCoefficients::Bt2020Ncl | MatrixCoefficients::Bt2020Cl => "bt2020",
-        _ => "bt709",
-    };
-    let mut filter = format!(
-        "scale=in_range=pc:out_range=tv:out_color_matrix={name}\
-         :flags=bicubic+full_chroma_inp+accurate_rnd"
-    );
     if !settings.pixel_aspect.is_square() {
         let (num, den) = (settings.pixel_aspect.num, settings.pixel_aspect.den);
-        filter += &format!(",setsar={num}/{den}");
+        filters.push(format!("setsar={num}/{den}"));
     }
-    // Code points (H.273); BT.709 where the output names none, as on the Mac.
-    let or_709 = |code: u8| if code == 2 { 1 } else { code }.to_string();
-    command
-        .args(["-vf", &filter, "-c:v", encoder])
-        .args([
-            "-color_primaries",
-            &or_709(settings.color.primaries.to_cicp()),
-        ])
-        .args(["-color_trc", &or_709(settings.color.transfer.to_cicp())])
-        .args(["-colorspace", &matrix.to_cicp().to_string()])
-        .args(["-color_range", "tv"]);
+    if !filters.is_empty() {
+        command.args(["-vf", &filters.join(",")]);
+    }
+    command.args(["-c:v", encoder]);
+    colours(command);
 
     let deep = settings.bit_depth > 8;
     // CRF: 18 and 20 are what these encoders show no loss at.
@@ -387,7 +456,7 @@ fn arguments(command: &mut Command, settings: &EncodeSettings, input: PixelForma
     };
     let crf = match (settings.codec, encoder) {
         (VideoCodec::H264, "libx264") => {
-            command.args(["-pix_fmt", "yuv420p", "-preset", "faster"]);
+            command.args(["-pix_fmt", "nv12", "-preset", "faster"]);
             Some(quality(14.0, 18))
         }
         (VideoCodec::H264, _) => {
@@ -472,13 +541,22 @@ impl Encoder for FfmpegEncoder {
     }
 
     fn input_format(&self) -> Option<(PixelFormat, AlphaMode)> {
-        Some(self.input)
+        Some((self.layout.from(), self.alpha))
     }
 
     fn push_frame(&mut self, frame: &CpuFrame) -> Result<(), MediaError> {
         check_frame_size(&self.settings, frame)?;
-        let frame = convert_frame_cow(frame, self.input.0, self.input.1);
-        self.send(std::iter::once(frame.data.as_slice()))
+        let frame = convert_frame_cow(frame, self.layout.from(), self.alpha);
+        match self.layout {
+            Layout::Nv12 => self.send_nv12(&frame.data, frame.width as usize * 4),
+            Layout::P010 => {
+                let mut color = self.settings.color.clone();
+                color.matrix = color.movie_matrix();
+                let planes = yuv::p010_from_rgba_half(&frame, &color);
+                self.send(std::iter::once(planes.as_slice()))
+            }
+            Layout::Rgba64 => self.send(std::iter::once(frame.data.as_slice())),
+        }
     }
 
     fn push_mapped_rows(
@@ -491,15 +569,19 @@ impl Encoder for FfmpegEncoder {
     ) -> Result<bool, MediaError> {
         let row = size[0] as usize * format.bytes_per_pixel() as usize;
         let rows = size[1] as usize;
-        if format != self.input.0
+        if format != self.layout.from()
+            || self.layout == Layout::P010
             || size != [self.settings.width, self.settings.height]
-            || (self.input.1 != AlphaMode::Opaque && alpha != self.input.1)
+            || (self.alpha != AlphaMode::Opaque && alpha != self.alpha)
             || stride < row
             || bytes.len() < stride * (rows - 1) + row
         {
             return Ok(false);
         }
-        self.send(bytes.chunks(stride).take(rows).map(|r| &r[..row]))?;
+        match self.layout {
+            Layout::Nv12 => self.send_nv12(bytes, stride)?,
+            _ => self.send(bytes.chunks(stride).take(rows).map(|r| &r[..row]))?,
+        }
         Ok(true)
     }
 
@@ -726,15 +808,21 @@ mod tests {
 
     fn told(settings: &EncodeSettings) -> String {
         let mut command = Command::new("ffmpeg");
-        arguments(&mut command, settings, PixelFormat::Rgba8, "libx264");
+        let layout = Layout::of(settings);
+        arguments(&mut command, settings, layout, "libx264");
         let words = command.get_args().map(|a| a.to_string_lossy());
         words.collect::<Vec<_>>().join(" ")
     }
 
     #[test]
-    fn the_matrix_is_named_twice() {
+    fn the_matrix_is_always_named() {
         let rate = FrameRate::FPS_25;
-        let mut settings = EncodeSettings::new("a.mp4", VideoCodec::H264, 1920, 1080, rate);
+        let settings = EncodeSettings::new("a.mp4", VideoCodec::H264, 1920, 1080, rate);
+        let said = told(&settings);
+        // Of what goes in and of what comes out.
+        assert_eq!(said.matches("-colorspace 1 ").count(), 2, "{said}");
+        let codec = VideoCodec::ProRes(ProResProfile::Hq);
+        let mut settings = EncodeSettings::new("a.mov", codec, 1920, 1080, rate);
         let said = told(&settings);
         assert!(said.contains("out_color_matrix=bt709"), "{said}");
         assert!(said.contains("-colorspace 1 "), "{said}");
@@ -745,8 +833,9 @@ mod tests {
     }
 
     /// The colours a movie is written with, by the `ffmpeg` that is there. Both
-    /// kinds are tried on GitHub: the one of Ubuntu 22.04 (4.4), which takes
-    /// BT.601 where nobody names a matrix, and FFmpeg 8.
+    /// kinds are tried: the one of Ubuntu 22.04 (4.4), which takes BT.601 where
+    /// nobody names a matrix, and FFmpeg 8, which converts where the input's is
+    /// not named.
     #[test]
     #[cfg(feature = "movie-tests")]
     fn a_movie_has_the_colours_it_was_given() {
@@ -801,7 +890,7 @@ mod tests {
                 let off = got.iter().zip(want).map(|(a, b)| (a - b).abs());
                 assert!(
                     off.fold(0.0, f64::max) <= 1.5,
-                    "{rgb:?} at {width}×{height}: {got:?}, not {want:?}"
+                    "{codec:?} {bits} bits, {rgb:?} at {width}×{height}: {got:?}, not {want:?}"
                 );
                 let movie = MediaFormats::builtin()
                     .open(&path, &OpenOptions::default())
