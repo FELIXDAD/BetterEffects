@@ -14,6 +14,7 @@ mod names;
 mod objects;
 mod open;
 mod save;
+mod same;
 mod selected;
 mod state;
 #[cfg(test)]

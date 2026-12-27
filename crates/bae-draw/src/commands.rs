@@ -9,6 +9,7 @@ mod look;
 mod order;
 mod path;
 mod pathfinder;
+mod paths;
 mod points;
 mod text;
 
@@ -33,6 +34,7 @@ pub use look::NewItem;
 pub use order::To;
 pub use path::AnchorChange;
 pub use pathfinder::{OffsetJoins, PathfinderHow};
+pub use paths::AverageAxis;
 pub use points::{DeletePoints, PointsOf};
 
 pub fn register_commands(to: &mut CommandRegistry) -> Result<(), CommandError> {
@@ -59,6 +61,10 @@ pub fn register_commands(to: &mut CommandRegistry) -> Result<(), CommandError> {
     to.register(points::DeletePoints)?;
     to.register(text::SetArtText)?;
     to.register(text::SetArtTextStyle)?;
+    to.register(paths::JoinPaths)?;
+    to.register(paths::AddAnchors)?;
+    to.register(paths::ReversePaths)?;
+    to.register(paths::AveragePoints)?;
     // Covers in part: `ai:menu/OffsetPath v22`: the command, not compared with Illustrator yet
     to.register(pathfinder::OffsetPath)?;
     to.register(pathfinder::Pathfinder)?;

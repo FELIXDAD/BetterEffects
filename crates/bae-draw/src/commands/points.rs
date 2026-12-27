@@ -108,7 +108,8 @@ fn check(outline: &Outline, of: &PointsOf) -> Result<(), CommandError> {
     }
 }
 
-fn write(
+/// Another outline for it; a live shape is none any more.
+pub(super) fn write(
     tx: &mut Transaction<'_>,
     path: &PrimPath,
     contours: Vec<Contour>,
