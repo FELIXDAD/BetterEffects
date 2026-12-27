@@ -28,7 +28,7 @@ use serde_json::json;
 
 pub use bae_host::import::{ImportDefaults, Probed, UnlabeledAlpha, probe, sequence_name};
 pub(crate) use bae_host::import::{
-    file_name, formats, guess_alpha, is_photoshop, is_vector, probe_selected, script_footage,
+    file_name, formats, guess_alpha, is_photoshop, is_vector, probe_selected,
 };
 
 use crate::session::SharedSession;

@@ -29,9 +29,9 @@ pub struct Opened {
     pub lacks: Option<String>,
 }
 
-impl Opened {
-    /// A new project.
-    pub fn new() -> Self {
+/// A new project.
+impl Default for Opened {
+    fn default() -> Self {
         Opened {
             project: Project::new(),
             history: None,
@@ -200,7 +200,7 @@ impl Projects {
         };
         let opened = match &path {
             Some(path) => open(path).map_err(|e| bae_host::file_error::describe_open(path, &e))?,
-            None => Opened::new(),
+            None => Opened::default(),
         };
         *ws.project = opened.project;
         *ws.history = match opened.history {

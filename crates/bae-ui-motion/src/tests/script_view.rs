@@ -9,6 +9,9 @@ fn path(text: &str) -> PrimPath {
     PrimPath::new(text).unwrap()
 }
 
+/// What a script does with the view.
+type Step<'a> = &'a dyn Fn(&dyn ScriptView);
+
 #[test]
 fn scripts_see_the_same_without_a_window() {
     let mut stage = bae_model::Stage::new();
@@ -27,9 +30,9 @@ fn scripts_see_the_same_without_a_window() {
         .collect();
     assert_eq!(comps[0].frame_rate, FrameRate::FPS_25);
     let [a, b] = [&comps[0], &comps[1]];
-    let layer = a.path.join("layers/One").unwrap();
-    let effect = layer.join("effects/Blur").unwrap();
-    let animator = layer.join("animators/Animator_1").unwrap();
+    let layer = path(&format!("{}/layers/One", a.path));
+    let effect = path(&format!("{layer}/effects/Blur"));
+    let animator = path(&format!("{layer}/animators/Animator_1"));
     let selected = |comp: &CompInfo| ScriptSelection {
         comp: Some(comp.path.clone()),
         layers: vec![layer.clone()],
@@ -42,7 +45,7 @@ fn scripts_see_the_same_without_a_window() {
         crate::SharedSession::default(),
         bae_host::view::View::default(),
     );
-    let steps: [(&str, &dyn Fn(&dyn ScriptView)); 9] = [
+    let steps: [(&str, Step); 9] = [
         ("start", &|_| {}),
         ("no comp is open", &|v| v.set_selection(selected(a))),
         ("open", &|v| v.open_comp(&a.path)),
