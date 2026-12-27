@@ -13,9 +13,10 @@ use std::sync::Arc;
 
 use bae_draw::place::{self, Placed};
 use bae_draw::{look, query, shape};
+use bae_interop_ae::IllustratorText;
 use bae_model::making::{create, ensure_folder};
 use bae_model::outline::Contour;
-use bae_model::{AuthorId, PrimPath, PrimType, PrimView, Stage, Value};
+use bae_model::{AuthorId, PrimPath, PrimType, PrimView, Stage, TextDocument, Value};
 use bae_vector::kurbo::{Affine, Point, Vec2};
 
 use super::drawing::{self, OpenedDrawing, Ranges};
@@ -97,13 +98,26 @@ pub(crate) fn save(
         lost: document.into_iter().collect(),
         ruler: super::look::ruler(&String::from_utf8_lossy(&data[cut.head.clone()])),
         texts: None,
+        first_texts: Vec::new(),
+        page: None,
     };
+    out.page = out.ruler.or_else(|| super::setup::page(&out.out));
     for layer in query::layers(stage, drawing).iter().rev() {
         out.art(layer, Affine::IDENTITY);
     }
     out.out.extend_from_slice(&data[cut.tail]);
     if let Some(Some(texts)) = &out.texts {
         texts.write(&mut out.out);
+    }
+    if let (Some(page), false) = (out.page, out.first_texts.is_empty()) {
+        // (Where they are in a document that has some.)
+        let mut all = String::new();
+        super::write::texts(&mut all, &out.first_texts, [page.x, page.y]);
+        let ends = parts::find(&out.out, 0, b"%%EndSetup");
+        match ends {
+            Some(at) => _ = out.out.splice(at..at, all.into_bytes()),
+            None => out.lose(LostKind::Text, None),
+        }
     }
     out.lost.sort_unstable();
     out.lost.dedup();
@@ -368,8 +382,13 @@ struct Save<'s, 'p> {
     lost: Vec<Lost>,
     /// Where the page begins on the canvas.
     ruler: Option<Vec2>,
-    /// The places of the texts, once one is moved. `None` in it: they are not read.
+    /// The texts, once one is moved or says something else. `None` in it: there are none, or they
+    /// are not read.
     texts: Option<Option<Engine>>,
+    /// The texts of a document that had none.
+    first_texts: Vec<IllustratorText>,
+    /// Where the text engine has the origin of the page.
+    page: Option<Vec2>,
 }
 
 impl<'p> Save<'_, 'p> {
@@ -471,6 +490,8 @@ impl<'p> Save<'_, 'p> {
             self.path(&view, own, to);
         } else if is(&PrimType::ART_GROUP) && view.value("live:kind").is_none() {
             self.group(art, &view, own, to);
+        } else if is(&PrimType::ART_TEXT) && self.text(&view, own, to) {
+            // (All of it is written.)
         } else {
             // What cannot be written anew stays as it was, if it was there.
             let what = match is(&PrimType::ART_TEXT) {
@@ -532,6 +553,129 @@ impl<'p> Save<'_, 'p> {
         self.hold(&before, &all);
         self.say(&lines);
         true
+    }
+
+    /// Writes a text that says something else now, or that is new. `false`: it is not known how.
+    fn text(&mut self, view: &PrimView<'_>, own: Option<&Own<'p>>, to: Affine) -> bool {
+        let source = |view: &PrimView<'_>| match view.value("text:source") {
+            Some(Value::TextDocument(source)) => Some((**source).clone()),
+            _ => None,
+        };
+        let Some(now) = source(view) else {
+            return false;
+        };
+        let before = self.was.clone();
+        let was = own.and_then(|o| Some((o, before.stage.prim(&o.path)?)));
+        match was.filter(|(_, was)| was.is_a(&PrimType::ART_TEXT)) {
+            Some((own, was)) => {
+                let same = ["text:kind", "text:next"];
+                if same.iter().any(|attr| view.value(attr) != was.value(attr)) {
+                    return false;
+                }
+                let Some(before) = source(&was) else {
+                    return false;
+                };
+                self.changed_text(view, (own, &was, &before), &now, to)
+            }
+            None => self.new_text(view, now, to),
+        }
+    }
+
+    fn changed_text(
+        &mut self,
+        view: &PrimView<'_>,
+        (own, was, before): (&Own<'p>, &PrimView<'_>, &TextDocument),
+        now: &TextDocument,
+        to: Affine,
+    ) -> bool {
+        // (Its box is an outline of its own there.)
+        let a_box = |d: &TextDocument| (d.box_size, d.box_position, d.text_box, d.line_orientation);
+        if a_box(before) != a_box(now) {
+            return false;
+        }
+        let there = place::in_drawing(&self.was.stage, &own.path);
+        if there.determinant().abs() < 1e-12 {
+            return false;
+        }
+        let how = to * there.inverse();
+        let drawn = own.part.all.start..own.part.about.start;
+        let Some((lines, texts)) = Move::new(how, self.ruler).lines(&self.data[drawn]) else {
+            return false;
+        };
+        let data = self.data;
+        let engine = self.texts.get_or_insert_with(|| Engine::read(data));
+        let ([story], Some(engine)) = (texts.as_slice(), engine) else {
+            return false;
+        };
+        let new = illustrator_text(now, Affine::IDENTITY);
+        if before != now && engine.say(*story, before, &new, self.cmyk).is_none() {
+            return false;
+        }
+        if !close(how, Affine::IDENTITY) && engine.place(*story, how).is_none() {
+            return false;
+        }
+        let mut want = own.before.clone();
+        want.line(&format!("{} A", u8::from(flag(view, "locked", false))));
+        want.line(&format!("{} Xw", u8::from(!flag(view, "visible", true))));
+        self.hold(&want, &(0..SLOTS).collect::<Vec<_>>());
+        let own_flags = |l: &&[u8]| l.ends_with(b" A") || l.ends_with(b" Xw");
+        let ended = lines.split_inclusive(|b| *b == b'\r');
+        let lines: Vec<u8> = ended
+            .filter(|l| !own_flags(&l.trim_ascii_end()))
+            .flatten()
+            .copied()
+            .collect();
+        self.say(&lines);
+        if name(view) == name(was) && whole(view) == whole(was) {
+            self.copy(own.part.about.clone());
+            self.follow(own.part.about.clone());
+        } else {
+            self.about_text(view, now);
+        }
+        true
+    }
+
+    fn new_text(&mut self, view: &PrimView<'_>, now: TextDocument, to: Affine) -> bool {
+        // (Where a path begins that a text runs along is not known here.)
+        let kind = view.value("text:kind").and_then(Value::as_str);
+        let Some(page) = self.page.filter(|_| kind != Some("path")) else {
+            return false;
+        };
+        let new = illustrator_text(&now, Affine::translate(page) * to);
+        let data = self.data;
+        let engine = self.texts.get_or_insert_with(|| Engine::read(data));
+        let story = match engine {
+            Some(engine) => engine.add(&new, self.cmyk),
+            None => {
+                self.first_texts.push(new);
+                Some(self.first_texts.len() - 1)
+            }
+        };
+        let Some(story) = story else {
+            return false;
+        };
+        self.flags(view);
+        for line in ["/AI11Text :", "0 /FreeUndo ,", "0 /FrameIndex ,"] {
+            self.line(line);
+        }
+        self.line(&format!("{story} /StoryIndex ,"));
+        for line in ["2 /TextAntialiasing ,", ";", ""] {
+            self.line(line);
+        }
+        self.about_text(view, &now);
+        true
+    }
+
+    /// The name of a text, which is its first words if it has none, and how it is seen.
+    fn about_text(&mut self, view: &PrimView<'_>, text: &TextDocument) {
+        let words = text.text.split(['\r', '\n']).next().unwrap_or_default();
+        let words = words.trim();
+        let named = name(view).or(Some(words).filter(|w| !w.is_empty()));
+        if let Some(named) = named {
+            let named = named.to_owned();
+            self.dictionary(&named);
+        }
+        self.seen(view, "6 () XW");
     }
 
     fn inside(&mut self, art: &PrimPath, to: Affine) {
@@ -894,6 +1038,18 @@ impl<'p> Save<'_, 'p> {
     }
 }
 
+/// A text of the drawing at `to`, on the canvas.
+fn illustrator_text(text: &TextDocument, to: Affine) -> IllustratorText {
+    let [a, b, c, d, x, y] = to.as_coeffs();
+    IllustratorText {
+        document: text.clone(),
+        position: [x, y],
+        axes: [[a, b], [c, d]],
+        on_path: None,
+        unread: Vec::new(),
+    }
+}
+
 fn flag(view: &PrimView<'_>, attr: &str, or: bool) -> bool {
     match view.value(attr) {
         Some(Value::Bool(v)) => *v,
@@ -915,7 +1071,7 @@ fn whole(view: &PrimView<'_>) -> (f64, usize) {
 }
 
 /// Inks for a color somebody gave an object of a CMYK drawing without any.
-fn plain_inks(rgb: [f64; 3]) -> [f64; 4] {
+pub(super) fn plain_inks(rgb: [f64; 3]) -> [f64; 4] {
     let black = 1.0 - rgb.iter().copied().fold(0.0, f64::max);
     if black >= 1.0 {
         return [0.0, 0.0, 0.0, 1.0];

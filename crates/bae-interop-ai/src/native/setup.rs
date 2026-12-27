@@ -6,6 +6,7 @@ use std::hash::{BuildHasher as _, RandomState};
 use bae_draw::NewArtboard;
 use bae_draw::query;
 use bae_model::{PrimPath, Stage};
+use bae_vector::kurbo::Vec2;
 
 use super::write::{number, string};
 use super::{Boards, parts};
@@ -467,6 +468,25 @@ fn bare(line: &[u8]) -> &[u8] {
 /// How much deeper it is after a line: a fill ends with its own.
 fn deeper(line: &[u8]) -> i32 {
     parts::entered(line) - i32::from(line == b"/Def ;")
+}
+
+/// Where the origin of the page is on the canvas, by the first artboard. (Files without texts do not
+/// say it elsewhere.)
+pub(super) fn page(head: &[u8]) -> Option<Vec2> {
+    let lines: Vec<&[u8]> = head
+        .split_inclusive(|b| matches!(b, b'\r' | b'\n'))
+        .collect();
+    let (from, to) = array(&lines)?;
+    let board = *split(&lines[from + 1..to]).first()?;
+    // (What a point is comes after it.)
+    let before = |what: &[u8]| {
+        let at = board.iter().position(|l| bare(l) == what)?;
+        let line = std::str::from_utf8(bare(board.get(at.checked_sub(1)?)?)).ok()?;
+        super::look::list::<2>(line)
+    };
+    let [x, y] = before(b"(RulerOrigin) ,")?;
+    let [left, top] = before(b"(PositionPoint1) ,")?;
+    Some(Vec2::new(x - left, y + top))
 }
 
 /// The lines the artboards are between.

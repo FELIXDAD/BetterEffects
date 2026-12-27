@@ -5,7 +5,7 @@ use bae_draw::{look, place, query, shape};
 use bae_interop_ai::{
     KeptKind, LostKind, OpenedDrawing, open_drawing, read_bytes, save_drawing, save_drawing_file,
 };
-use bae_model::{AuthorId, CommandRegistry, PrimPath, PrimType, Stage, Value};
+use bae_model::{AuthorId, CommandRegistry, PrimPath, PrimType, Stage, TextDocument, Value};
 use bae_vector::kurbo::{Affine, Point};
 use serde_json::{Value as Json, json};
 
@@ -983,5 +983,120 @@ fn a_new_drawing_is_a_file_of_its_own() {
         assert_eq!(again.seen("Dot"), [3000, 5000, 7000, 7000]);
         assert_eq!(again.seen("Low"), [34500, 3500, 35500, 4500]);
         assert_eq!(again.of("Dot", "fill:kind"), enumerated("color"));
+    }
+}
+
+/// Texts that say something else, look another way or are new, in a file with texts and in one
+/// without.
+#[test]
+fn texts_are_saved_as_they_are() {
+    use bae_interop_ai::{AiDocument, AiItem, AiLayer, AiText, Artboard, write_native};
+    let mut text = TextDocument::new("Hello world", "Helvetica", 24.0);
+    text.style.fill_color = [1.0, 0.0, 0.0, 1.0];
+    text.edit_styles(6..11, |s| {
+        s.font = "Helvetica-Bold".into();
+        s.tracking = 50.0;
+    });
+    let mut old = AiText::new("Hello world", "Helvetica", 24.0);
+    old.position = [40.0, 50.0];
+    old.name = Some("Title".into());
+    old.document = Some(Box::new(text.clone()));
+    let mut other = AiText::new("Stays", "Times-Roman", 12.0);
+    other.position = [40.0, 90.0];
+    other.name = Some("Other".into());
+    let mut layer = AiLayer::new("Art");
+    layer.items = vec![AiItem::Text(old), AiItem::Text(other)];
+    let board = Artboard {
+        name: "Page".into(),
+        origin: [0.0; 2],
+        size: [300.0, 200.0],
+        layers: vec![layer],
+    };
+    let file = write_native(&AiDocument {
+        artboards: vec![board],
+        ..AiDocument::default()
+    });
+    let mut shown = Shown::new(open_drawing(&file).unwrap());
+    let doc = |shown: &Shown, name: &str| match shown.of(name, "text:source") {
+        Some(Value::TextDocument(doc)) => *doc,
+        other => panic!("{name}: {other:?}"),
+    };
+    let path = |shown: &Shown, name: &str| shown.named(name).to_string();
+    let before = doc(&shown, "Title");
+    assert_eq!(before.text, "Hello world");
+    let stays = doc(&shown, "Other");
+    // Letters are typed in the middle, some are made blue, and all of it is moved.
+    let mut now = before.clone();
+    now.replace_range(5..5, ", (dear)");
+    now.edit_styles(0..5, |s| s.fill_color = [0.0, 0.0, 1.0, 1.0]);
+    let layer = query::layers(&shown.0, &shown.1)[0].to_string();
+    let source = json!({"type": "text_document", "value": now});
+    let set = |shown: &mut Shown, name: &str, value: Json| {
+        let me = AuthorId::new("user:me").unwrap();
+        let at = shown.named(name);
+        let value: Value = serde_json::from_value(value).unwrap();
+        let set = |tx: &mut bae_model::Transaction<'_>| {
+            bae_model::making::set(tx, &at, "text:source", value.clone())
+        };
+        shown.0.transact(&me, "Edit", set).unwrap();
+    };
+    set(&mut shown, "Title", source);
+    let title = path(&shown, "Title");
+    shown.run(
+        "art.transform",
+        json!({"objects": [title], "move": [10.0, 5.0]}),
+    );
+    let mut new = TextDocument::new("新的\rsecond", "STHeiti", 18.0);
+    new.style.fill_color = [0.0, 1.0, 0.0, 1.0];
+    let make = |text: &TextDocument, name: &str, at: [f64; 2]| {
+        json!({"within": layer, "objects": [
+            {"kind": "text", "at": at, "source": text, "name": name}
+        ]})
+    };
+    shown.run("art.create", make(&new, "New", [70.0, 150.0]));
+    let mut boxed = TextDocument::new("In a box", "Helvetica", 10.0);
+    (boxed.box_size, boxed.box_position) = (Some([80.0, 40.0]), Some([0.0, 0.0]));
+    shown.run("art.create", make(&boxed, "Boxed", [200.0, 20.0]));
+    let check = |again: &Shown| {
+        let is = doc(again, "Title");
+        assert_eq!(is.text, "Hello, (dear) world");
+        assert_eq!(is.style_at(0).fill_color, [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(is.style_at(8), before.style_at(4));
+        assert_eq!(is.style_at(15), before.style_at(8));
+        assert_eq!(doc(again, "Other"), stays);
+        let is = doc(again, "New");
+        assert_eq!(
+            (is.text.as_str(), &*is.style.font),
+            ("新的\rsecond", "STHeiti")
+        );
+        assert_eq!(is.style.fill_color, new.style.fill_color);
+        assert_eq!(doc(again, "Boxed").box_size, Some([80.0, 40.0]));
+        let at = |name: &str| place::in_drawing(&again.0, &again.named(name)).translation();
+        let near = |a: bae_vector::kurbo::Vec2, b: [f64; 2]| {
+            assert!(
+                (a.x - b[0]).abs() < 1e-3 && (a.y - b[1]).abs() < 1e-3,
+                "{a:?} {b:?}"
+            );
+        };
+        near(at("Title"), [50.0, 55.0]);
+        near(at("New"), [70.0, 150.0]);
+        // (Where its box is about its origin is another there.)
+        let [x, y] = doc(again, "Boxed").box_position.unwrap();
+        near(
+            at("Boxed") + bae_vector::kurbo::Vec2::new(x, y),
+            [200.0, 20.0],
+        );
+    };
+    check(&shown);
+    let write = |name: &str, data: &[u8]| {
+        if let Some(folder) = std::env::var_os("BAE_AI_WRITE_OUT") {
+            std::fs::write(std::path::Path::new(&folder).join(name), data).unwrap();
+        }
+    };
+    for (name, original) in [("texts.ai", Some(&file[..])), ("texts-new.ai", None)] {
+        let saved = save_drawing_file(&shown.0, &shown.1, &NoSources, original).unwrap();
+        assert_eq!(saved.lost, [], "{name}");
+        write(name, &saved.data);
+        check(&Shown::new(open_drawing(&saved.data).unwrap()));
     }
 }

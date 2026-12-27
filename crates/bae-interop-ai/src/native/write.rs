@@ -165,7 +165,7 @@ pub(super) fn artboard(
     );
 }
 
-fn texts(out: &mut String, texts: &[IllustratorText], ruler: [f64; 2]) {
+pub(super) fn texts(out: &mut String, texts: &[IllustratorText], ruler: [f64; 2]) {
     // (There is nothing in a text that it refuses.)
     let Ok(data) = illustrator_text_data(texts) else {
         return;
