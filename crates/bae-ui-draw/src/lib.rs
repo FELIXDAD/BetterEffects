@@ -7,6 +7,7 @@
 mod appearance;
 mod artboards;
 mod canvas;
+mod clip;
 mod colors;
 mod craft;
 mod documents;
@@ -190,6 +191,7 @@ impl ActionHandler for Views {
         let objects = objects::ITEMS.iter().map(|i| i.id);
         let all = views
             .chain(objects)
+            .chain(clip::ACTIONS.iter().copied())
             .chain([open::OPEN, save::SAVE, tools::CHOOSE, paint::PAINT]);
         all.map(str::to_owned).collect()
     }
@@ -207,6 +209,8 @@ impl ActionHandler for Views {
             if let (Some(drawing), Some(saving)) = (drawing, saving) {
                 save::ask(&saving, cx, &drawing);
             }
+        } else if clip::act(&action.id, cx) {
+            // (Done.)
         } else if action.id == paint::PAINT {
             let id = action.params.get("id").and_then(|id| id.as_str());
             paint::act(cx, id.unwrap_or_default());
@@ -283,6 +287,7 @@ const ZH: &[(&str, &str)] = &[
     ("Edit Outline", "编辑路径"),
     ("Cut Path", "剪切路径"),
     ("Clear Guides", "清除参考线"),
+    ("Paste", "粘贴"),
     ("Shape Builder", "形状生成器"),
     ("Edit Text", "编辑文字"),
     ("Text Style", "文字样式"),
