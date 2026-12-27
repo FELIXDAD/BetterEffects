@@ -1,0 +1,55 @@
+error[E0425]: cannot find type `Ready` in this scope
+   --> crates/bae-track/src/worker.rs:320:14
+    |
+320 |     gpu: &'a Ready,
+    |              ^^^^^ not found in this scope
+    |
+help: consider importing one of these structs
+    |
+  5 + use crate::gpu::Ready;
+    |
+  5 + use std::future::Ready;
+    |
+
+--
+error: could not compile `bae-track` (lib test) due to 1 previous error
+   Compiling bae-anim v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-anim)
+    Checking bae-model v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-model)
+   Compiling bae-color v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-color)
+    Checking bae-app v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-app)
+   Compiling bae-interop-ae v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-ae)
+    Checking bae-platform v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-platform)
+   Compiling bae-render v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-render)
+   Compiling bae-track v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-track)
+error: function `worth` is never used
+   --> crates/bae-platform/src/clipboard.rs:165:4
+    |
+165 | fn worth(kind: &str, all: &[String]) -> bool {
+    |    ^^^^^
+    |
+    = note: `-D dead-code` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[expect(dead_code)]` or `#[allow(dead_code)]`
+
+error: unneeded `return` statement
+   --> crates/bae-platform/src/lib.rs:155:9
+    |
+155 |         return;
+    |         ^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_return
+    = note: `-D clippy::needless-return` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::needless_return)]`
+help: remove `return`
+    |
+154 -     if recorded(Launch::Sound) {
+155 -         return;
+--
+error: could not compile `bae-platform` (lib) due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...
+ENDED 101
+-- end
+    |
+
+error: could not compile `bae-platform` (lib) due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...
+ENDED 101
