@@ -29,6 +29,7 @@ mod error;
 mod eval;
 mod evaluated;
 mod expr;
+mod kept_camera;
 pub mod puppet;
 mod reads;
 mod rename;
@@ -60,6 +61,7 @@ pub use expr::{
     count_expressions, expression_compiles, expression_counts, expression_refusal,
     set_compiled_expressions,
 };
+pub use kept_camera::kept_camera;
 pub use reads::{ExprRead, FrameReads, ReadKind, reads_touched};
 pub use rename::{fix_expressions, follow_renames};
 pub use samples::{

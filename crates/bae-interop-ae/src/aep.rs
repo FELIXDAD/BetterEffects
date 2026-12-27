@@ -46,6 +46,7 @@ pub use write::{
 };
 pub(crate) mod arbitrary_map;
 mod color;
+mod default_camera;
 mod ffx;
 mod ffx_write;
 mod font_records;
@@ -1405,6 +1406,8 @@ impl<'a> Reader<'a> {
             size: it.size.unwrap_or((0, 0)),
             pixel_aspect,
         };
+
+        self.default_camera(chunk, &path, clock, comp, s);
 
         // Layers, topmost first; ids to prim names for parents and mattes.
         let lists: Vec<&Chunk<'_>> = chunk
@@ -4682,8 +4685,10 @@ impl RawProp<'_> {
                 let e = |o: usize| item.f64(o).unwrap_or(0.0);
                 (
                     v,
-                    vec![ease(interp_in, e(16), e(24))],
-                    vec![ease(interp_out, e(32), e(40))],
+                    // (As in a point's key: at 16 is something else, here how many seconds
+                    // of the layer it is to the next one.)
+                    vec![ease(interp_in, e(24), e(32))],
+                    vec![ease(interp_out, e(40), e(48))],
                     None,
                     None,
                 )
