@@ -9,8 +9,8 @@
 | `crates/bae-app` | `AppBuilder`、`AppModule`、资源类型表（`Resources`）、运行时注册表（`Registry<T>`）。不依赖界面、GPU 和平台，任何 crate 都可以实现 `AppModule`。 |
 | `crates/bae-platform` | 目录、日志、崩溃报告与紧急保存、单实例、设置文件、命令行（子命令注册表）。`PlatformModule` 注册保留子命令的占位。 |
 | `crates/bae-gpu` | 全进程唯一的 `GpuContext`、窗口表面、能力报告、计时、回读/上传、原生句柄、`ViewportTextureRegistry`。`GpuModule` 注册 `bae gpu-info`。 |
-| `apps/bae/src/main.rs` | **只做组装**：按顺序 `add_module(...)`，然后交给 `startup::run`；桌面和 Android 共用，是个库。 |
-| `apps/bae/main.rs` | 桌面入口：调用 `bae::main()`。 |
+| `apps/bae/src/lib.rs` | **只做组装**：按顺序 `add_module(...)`，然后交给 `startup::run`；桌面和 Android 共用。 |
+| `apps/bae/src/main.rs` | 桌面入口：调用 `bae::run()`。 |
 | `apps/bae-android/` + `apps/bae/android/` | Android 入口：cdylib（`android_main`、JNI 输入）、Activity / 文件浏览器、清单和资源。 |
 | `apps/bae/src/startup.rs` | 解析命令行 → 目录 → 日志 → 崩溃钩子 → 分派到界面 / 无界面 / 子命令。 |
 | `apps/bae/src/shell/` | winit 窗口、事件循环、原生菜单（muda）、窗口位置记忆、设备丢失恢复、`--smoke-test`。 |
@@ -27,7 +27,7 @@ pub trait AppModule: Send + Sync + 'static {
 }
 ```
 
-- 每个功能 crate 提供一个模块，在 `build` 里注册命令、面板、工作区、导入器、导出器、效果、CLI 子命令等。`apps/bae/src/main.rs` 只多加一行 `add_module`。依赖关系由模块自己 `app.add_module(Dep)` 声明，重复添加是空操作。
+- 每个功能 crate 提供一个模块，在 `build` 里注册命令、面板、工作区、导入器、导出器、效果、CLI 子命令等。`apps/bae/src/lib.rs` 只多加一行 `add_module`。依赖关系由模块自己 `app.add_module(Dep)` 声明，重复添加是空操作。
 - 注册表是 `Registry<T>`（`T` 可以是 `dyn Trait`）：读取无锁（`arc-swap` 快照），写入可以在**启动后任何时候**进行，也可以按 `Owner` 整体撤销。`App::unregister_owner(&Owner::plugin(id))` 一次清掉某个插件在所有注册表里的条目——19 号插件宿主在运行时加载 / 卸载第三方插件就走这条路。
 - 命名：内部的是**应用模块**（`AppModule`，`Owner::Module`），面向用户的是**插件**（`bae-plugin`，`Owner::Plugin`）。代码里不要混用。
 - 具体的条目类型由拥有它的工作流定义：命令（02 `bae-model`）、面板与工作区（11 `bae-ui`）、效果（04/07）、导入导出器（08/15/16）。外壳只提供机制。

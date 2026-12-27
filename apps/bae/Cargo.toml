@@ -12,15 +12,9 @@ default-run = "bae"
 [features]
 profile-sync = ["bae-sync/test-nas", "bae-ui/profile-panels"]
 
-# The program is a library, because Android loads one (`apps/bae-android`).
-[lib]
-path = "src/main.rs"
-doctest = false
-
 [[bin]]
 name = "bae"
-path = "main.rs"
-test = false
+path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true

@@ -37,7 +37,7 @@ pub fn android_main(app: AndroidApp) {
         std::env::set_var("TMPDIR", &cache);
     }
     let _ = APP.set(app);
-    let _ = crate::main();
+    let _ = crate::run();
     // The process stays when an activity ends, but winit makes one event loop per process:
     // the next start needs a new one. Without the C library's clean-up, under which the
     // graphics driver goes away while threads still use it.
