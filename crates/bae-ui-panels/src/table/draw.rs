@@ -546,10 +546,17 @@ impl Draw<'_, '_> {
             .field_width(wide)
             .mixed(mixed)
             .text(&written, &read)
+            .keys(self.window.keys)
+            .live(n.live)
             .label(part.name.get());
         let field = ui.add(hot);
         going |= field.dragged_by(PointerButton::Primary);
         ends |= field.drag_stopped_by(PointerButton::Primary);
+        if n.live {
+            let typed = widgets::is_typed(ui, &field);
+            going |= typed;
+            ends |= dragged.is_some() && !going;
+        }
         let value = |v: f64| Value::Number(v / unit.times);
         if ends {
             ui.data_mut(|d| d.remove::<f64>(key));

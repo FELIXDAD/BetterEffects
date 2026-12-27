@@ -325,6 +325,8 @@ pub fn register(app: &mut AppBuilder) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bae_ui::widgets::NumberKeys;
+    use bae_ui_panels::table::Kind;
 
     #[test]
     fn the_tables_are_right() {
@@ -342,6 +344,75 @@ mod tests {
         for window in panels.filter(|w| w.id != DOCUMENT) {
             assert!(opened.contains(window.id), "{}", window.id);
         }
+    }
+
+    /// Where 99999 and -99999 end in Illustrator 30.1 (docs/reference/ai/interaction,
+    /// dialog-index.md), and that Esc keeps what was typed.
+    #[test]
+    fn numbers_end_where_they_do_in_illustrator() {
+        const ENDS: &[(&str, &str, f64, f64)] = &[
+            ("ai.document_setup", "bleed_top", 0.0, 1728.0),
+            ("ai.document_setup", "bleed_bottom", 0.0, 1728.0),
+            ("ai.document_setup", "bleed_left", 0.0, 1728.0),
+            ("ai.document_setup", "bleed_right", 0.0, 1728.0),
+            ("ai.document_setup", "super_size", 0.0, 100.0),
+            ("ai.document_setup", "super_position", 0.0, 100.0),
+            ("ai.document_setup", "sub_size", 0.0, 100.0),
+            ("ai.document_setup", "sub_position", 0.0, 100.0),
+            ("ai.document_setup", "small_caps", 0.0, 100.0),
+            ("ai.overprint_black", "percent", 0.0, 100.0),
+            ("ai.color_balance", "one", -100.0, 100.0),
+            ("ai.color_balance", "two", -100.0, 100.0),
+            ("ai.color_balance", "three", -100.0, 100.0),
+            ("ai.saturate", "intensity", -100.0, 100.0),
+            ("ai.transform_each", "scale_x", -4000.0, 4000.0),
+            ("ai.transform_each", "scale_y", -4000.0, 4000.0),
+            ("ai.transform_each", "move_x", -4000.0, 4000.0),
+            ("ai.transform_each", "move_y", -4000.0, 4000.0),
+            ("ai.transform_each", "angle", -360.0, 360.0),
+            ("ai.rasterize", "around", 0.0, 720.0),
+            ("ai.gradient_mesh", "rows", 1.0, 50.0),
+            ("ai.gradient_mesh", "columns", 1.0, 50.0),
+            ("ai.gradient_mesh", "highlight", 0.0, 100.0),
+            ("ai.flatten_transparency", "balance", 0.0, 100.0),
+            ("ai.flatten_transparency", "line_ppi", 1.0, 9600.0),
+            ("ai.flatten_transparency", "gradient_ppi", 1.0, 9600.0),
+            ("ai.offset_path", "offset", -16000.0, 16000.0),
+            ("ai.offset_path", "miter_limit", -16000.0, 16000.0),
+            ("ai.split_grid", "rows", 1.0, 1000.0),
+            ("ai.split_grid", "columns", 1.0, 1000.0),
+            ("ai.repeat_options", "instances", 1.0, 100.0),
+            ("ai.repeat_options", "horizontal", -16383.0, 16383.0),
+            ("ai.repeat_options", "vertical", -16383.0, 16383.0),
+            ("ai.repeat_options", "axis", 0.0, 360.0),
+            ("ai.objects_on_path", "rotation", -360.0, 360.0),
+            ("ai.warp", "bend", -100.0, 100.0),
+            ("ai.warp", "horizontal", -100.0, 100.0),
+            ("ai.warp", "vertical", -100.0, 100.0),
+            ("ai.envelope_mesh", "rows", 1.0, 50.0),
+            ("ai.envelope_mesh", "columns", 1.0, 50.0),
+            ("ai.envelope_options", "fidelity", 0.0, 100.0),
+            ("ai.text_wrap", "offset", -100.0, 100.0),
+            ("ai.perspective_grid", "gridline", 5.0, 16383.0),
+            ("ai.perspective_grid", "angle", 1.0, 89.0),
+            ("ai.perspective_grid", "distance", 1.0, 16383.0),
+            ("ai.perspective_grid", "horizon", -16383.0, 16383.0),
+            ("ai.perspective_grid", "opacity", 0.0, 100.0),
+            ("ai.trap", "thickness", 0.01, 5000.0),
+            ("ai.trap", "ratio", 25.0, 400.0),
+            ("ai.trap", "tint", 0.0, 100.0),
+            ("ai.pathfinder_options", "precision", 0.001, 100.0),
+        ];
+        assert_eq!(ENDS.len(), 51);
+        for &(window, id, from, to) in ENDS {
+            let part = tables().get(window).and_then(|w| w.part(id));
+            let Kind::Number(n) = part.unwrap_or_else(|| panic!("{window} {id}")).kind else {
+                panic!("{window} {id} is no number");
+            };
+            assert_eq!((n.from, n.to), (from, to), "{window} {id}");
+        }
+        let all = tables().all().iter();
+        assert!(all.map(|w| w.keys).all(|k| k == NumberKeys::Illustrator));
     }
 
     #[test]
