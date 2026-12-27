@@ -382,7 +382,7 @@ fn arguments(command: &mut Command, settings: &EncodeSettings, layout: Layout, e
     // Code points (H.273); BT.709 where the output names none, as on the Mac.
     let or_709 = |code: u8| if code == 2 { 1 } else { code }.to_string();
     let matrix = settings.color.movie_matrix();
-    let colours = [
+    let tags = [
         (
             "-color_primaries",
             or_709(settings.color.primaries.to_cicp()),
@@ -392,7 +392,7 @@ fn arguments(command: &mut Command, settings: &EncodeSettings, layout: Layout, e
         ("-color_range", "tv".to_owned()),
     ];
     let colours = |command: &mut Command| {
-        for (name, value) in &colours {
+        for (name, value) in &tags {
             command.args([*name, value.as_str()]);
         }
     };
@@ -415,6 +415,12 @@ fn arguments(command: &mut Command, settings: &EncodeSettings, layout: Layout, e
         filters.push(format!(
             "scale=in_range=pc:out_range=tv:out_color_matrix={name}\
              :flags=bicubic+full_chroma_inp+accurate_rnd"
+        ));
+        // What the ProRes frames say of themselves, in older versions.
+        let [primaries, transfer, matrix, _] = &tags;
+        filters.push(format!(
+            "setparams=color_primaries={}:color_trc={}:colorspace={}",
+            primaries.1, transfer.1, matrix.1
         ));
     } else {
         // Told what it gets as well, or newer versions convert it.
@@ -831,6 +837,8 @@ mod tests {
         settings.color.matrix = MatrixCoefficients::Unspecified;
         let said = told(&settings);
         assert!(said.contains("out_color_matrix=bt2020"), "{said}");
+        let frames = "setparams=color_primaries=9:color_trc=1:colorspace=9";
+        assert!(said.contains(frames), "{said}");
         assert!(said.contains("-colorspace 9 "), "{said}");
     }
 
