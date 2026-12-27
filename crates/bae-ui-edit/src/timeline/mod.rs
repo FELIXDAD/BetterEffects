@@ -12,12 +12,14 @@ mod waves;
 
 use std::sync::Arc;
 
-use bae_edit::query::{Clip, TrackKind};
+use bae_edit::query::{self, Clip, TrackKind};
 use bae_edit::{Guest, Timeline, nearest_frame};
-use bae_model::{PrimPath, Time};
+use bae_model::{PrimPath, PrimType, Time};
+use bae_ui::dock::{DocumentTab, DocumentTabAction};
 use bae_ui::drag::ItemDrag;
 use bae_ui::theme::color as colors;
-use bae_ui::{Panel, PanelContext, tr};
+use bae_ui::{Panel, PanelContext, TabInfo, tr};
+use bae_ui_panels::rail::{Seen, rail};
 use egui::{CursorIcon, Key, PointerButton, Pos2, Rect, Sense, Ui, pos2, vec2};
 use serde_json::json;
 
@@ -26,7 +28,6 @@ use crate::effects::Lists;
 use crate::habits::Hold;
 use crate::markers;
 use crate::monitor::PartDrag;
-use crate::rail::{Seen, rail};
 use crate::session::{EditSession, Points, SharedEdit, Tool, View};
 use drag::{Drag, Grip, Held};
 use heads::HEADS;
@@ -96,7 +97,69 @@ impl TimelinePanel {
     }
 }
 
+/// The tab of a sequence: its name alone, as the Timeline's.
+fn named(cx: &PanelContext<'_>, sequence: &PrimPath) -> TabInfo {
+    let name = crate::name_of(cx.stage, sequence);
+    TabInfo::new(format!("{} {name}", tr("Timeline")))
+        .shown_as(name)
+        .closes()
+}
+
 impl Panel for TimelinePanel {
+    fn tab(&self, cx: &PanelContext<'_>) -> TabInfo {
+        let session = self.session.lock();
+        match session.active.as_ref().filter(|p| cx.stage.has_prim(p)) {
+            Some(p) => named(cx, p),
+            None => TabInfo::new(tr("Timeline: (no sequences)")),
+        }
+    }
+
+    /// Every sequence that is open has a tab in the dock.
+    fn document_tabs(&self, cx: &PanelContext<'_>) -> Vec<DocumentTab> {
+        let session = self.session.lock();
+        let open = session.open.iter().filter(|p| cx.stage.has_prim(p));
+        open.map(|p| DocumentTab {
+            key: p.to_string(),
+            info: named(cx, p),
+            selected: session.active.as_ref() == Some(p),
+        })
+        .collect()
+    }
+
+    fn document_tab_action(
+        &mut self,
+        key: &str,
+        action: DocumentTabAction,
+        _cx: &mut PanelContext<'_>,
+    ) {
+        let mut session = self.session.lock();
+        let Some(p) = session.open.iter().find(|p| p.as_str() == key).cloned() else {
+            return;
+        };
+        match action {
+            DocumentTabAction::Select => session.show(&p),
+            DocumentTabAction::Close => session.close(&p),
+        }
+    }
+
+    /// The sequences that are not open.
+    fn menu(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
+        let mut session = self.session.lock();
+        let all = cx.stage.prims_of(&PrimType::SEQUENCE);
+        let closed: Vec<_> = all.iter().filter(|p| !session.open.contains(p)).collect();
+        if closed.is_empty() {
+            return;
+        }
+        ui.menu_button(tr("Open Sequence"), |ui| {
+            for p in closed {
+                if ui.button(crate::name_of(cx.stage, p)).clicked() {
+                    session.show(p);
+                    ui.close();
+                }
+            }
+        });
+    }
+
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let shared = self.session.clone();
         let mut session = shared.lock();
@@ -109,14 +172,13 @@ impl Panel for TimelinePanel {
                     "No sequence is open. Open a project or make a new sequence.",
                 ))
             });
+            first(ui, cx, &session, whole);
             return;
         };
-        let (left, right) = whole.split_left_right_at_x(whole.left() + HEADS);
+        let left = whole.with_max_x(whole.left() + HEADS);
         if self.tools(ui, &mut session, &t, left.with_max_y(whole.top() + TOP)) {
             markers::run(&mut session, "add", cx);
         }
-        let open = right.with_max_y(whole.top() + RULER);
-        self.sequences(ui, cx, &mut session, open);
         self.body(ui, cx, &mut session, t, whole);
         actions::flush(ui.ctx(), cx);
     }
@@ -449,7 +511,13 @@ impl TimelinePanel {
             other: own.other_trim.on(keys),
             ends: &session.habits.ends,
         };
-        let hit = hit(t, scale, rows, at.y, taking);
+        let row = rows.at(at.y).filter(|_| tool == Tool::Selection);
+        let fade = row.and_then(|row| {
+            let clips = t.tracks[row.track].clips();
+            let own = paint::fade_at(scale, clips, row.rect, at)?;
+            Some(own.path.clone())
+        });
+        let hit = hit(t, scale, rows, at.y, taking).filter(|_| fade.is_none());
         ui.ctx().set_cursor_icon(match (&hit, tool) {
             _ if self.grip.is_some() => return,
             (_, Tool::Hand) => CursorIcon::Grab,
@@ -470,6 +538,10 @@ impl TimelinePanel {
             return;
         }
         if !(pressed && on_tracks.is_pointer_button_down_on()) {
+            return;
+        }
+        if fade.is_some() {
+            session.pick_fade(fade);
             return;
         }
         let drag = match (tool, hit) {
@@ -536,6 +608,9 @@ impl TimelinePanel {
                     false => std::mem::take(&mut session.selected),
                 };
                 session.points = None;
+                if !more {
+                    session.pick_fade(None);
+                }
                 Some(Drag::Frame { before, more })
             }
         };
@@ -671,6 +746,32 @@ impl Coming {
             picture: true,
             sound: true,
         })
+    }
+}
+
+/// While no sequence is open: what is let go in `whole` makes one, as large and as fast as it is.
+fn first(ui: &Ui, cx: &mut PanelContext<'_>, session: &EditSession, whole: Rect) {
+    let over = ui.rect_contains_pointer(whole);
+    let Some(coming) = Coming::of(ui.ctx()).filter(|_| over) else {
+        return;
+    };
+    let source = session.source.as_ref().map(|s| s.lock());
+    let part = |item: &PrimPath| {
+        query::source(cx.stage, item)?;
+        let marks = source.as_ref().map(|s| s.marks_of(item));
+        let (from, to) = marks.unwrap_or_default();
+        Some(json!({ "source": item, "source_in": from, "source_out": to }))
+    };
+    let parts: Vec<_> = coming.items.iter().filter_map(part).collect();
+    if parts.is_empty() {
+        return;
+    }
+    bae_ui::drag::accept(ui.ctx());
+    let line = egui::Stroke::new(2.0, colors::ACCENT);
+    let edge = egui::StrokeKind::Inside;
+    ui.painter().rect_stroke(whole.shrink(1.0), 0.0, line, edge);
+    if ui.input(|i| i.pointer.any_released()) {
+        cx.invoke_with("sequence.from_items", json!({ "items": parts }));
     }
 }
 

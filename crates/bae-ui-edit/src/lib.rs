@@ -15,7 +15,6 @@ mod meters;
 mod monitor;
 mod play;
 mod project;
-mod rail;
 mod session;
 #[cfg(test)]
 mod tests;
@@ -35,6 +34,13 @@ use bae_ui_panels::{ItemKind, ProjectPanel};
 
 /// Id of the workspace and of the craft ([`bae_ui::Craft`]) it belongs to.
 pub const WORKSPACE: &str = bae_ui::workspace::EDIT;
+
+/// What a thing in the project is called.
+fn name_of(stage: &bae_model::Stage, path: &bae_model::PrimPath) -> String {
+    let view = stage.prim(path);
+    let own = view.as_ref().and_then(|v| v.value("name")?.as_str());
+    own.unwrap_or(path.name()).to_owned()
+}
 
 /// Registers the workspace, its panels, menus and shortcuts.
 #[derive(Debug, Default)]
