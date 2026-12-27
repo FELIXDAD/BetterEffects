@@ -243,6 +243,7 @@ def paints(d):
     d.settle()
     d.bae.shot("selected")
     left, top, right, bottom = d.rect("^(Color Field|颜色场)$", RIGHT)
+    d.step(f"the field of colors is {right - left:.0f} pixels wide", right - left > 100)
     d.hand.click((right - 4, top + 4))
     d.settle()
     press("B")

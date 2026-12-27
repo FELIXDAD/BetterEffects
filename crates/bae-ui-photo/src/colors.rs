@@ -141,3 +141,58 @@ impl Side for ColorPanel {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bae_model::{AuthorId, Stage};
+    use bae_ui::testing::ctx_with_fonts;
+    use bae_ui::{PanelId, PanelRequests};
+    use egui::{Pos2, RawInput, Rect};
+
+    #[test]
+    fn the_field_has_the_room_beside_the_two_colors() {
+        let window = windows::tables().get(COLOR).unwrap();
+        let (stage, author, resources) = (
+            Stage::new(),
+            AuthorId::new("user:me").unwrap(),
+            Resources::new(),
+        );
+        let ctx = ctx_with_fonts();
+        ctx.enable_accesskit();
+        let mut panel = ColorPanel {
+            state: SharedPhoto::default(),
+            back: false,
+        };
+        // (As wide as beside the canvas in a window of 1920 points, and narrower.)
+        for wide in [300.0f32, 200.0] {
+            let mut nodes = Vec::new();
+            for _ in 0..2 {
+                let (id, mut requests) = (PanelId::new(COLOR), PanelRequests::default());
+                let mut cx =
+                    PanelContext::new(&id, "Color", &stage, &author, &resources, &mut requests);
+                let raw = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(wide, 240.0))),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    bae_ui_panels::table::show(ui, &mut cx, window, &mut panel);
+                });
+                out.textures_delta.clear();
+                nodes = out.platform_output.accesskit_update.unwrap().nodes;
+            }
+            let named = |name: &str| {
+                let node = nodes.iter().find(|(_, n)| n.label() == Some(name));
+                node.unwrap().1.bounds().unwrap()
+            };
+            let field = named(tr("Color Field"));
+            let front = named(tr("Set foreground color"));
+            assert!(field.x0 > front.x1, "{field:?} {front:?}");
+            assert!(
+                field.x1 - field.x0 > f64::from(wide) * 0.4,
+                "{wide}: {field:?}"
+            );
+            assert!(field.y1 - field.y0 > 100.0, "{field:?}");
+        }
+    }
+}
