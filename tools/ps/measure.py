@@ -98,7 +98,7 @@ def project(rows, image: Image, dpi, labels):
             font_height, face = row["font"]
             child["font"] = dict(face=face, lfHeight=font_height, px=scale(abs(font_height)))
         controls.append(child)
-    colors = sorted(image.convert("RGB").getcolors(1 << 24), reverse=True)
+    colors = sorted(image.convert("RGB").getcolors(min(width * height, 1 << 24)), reverse=True)
     return dict(sizePx=list(image.size), size=list(map(scale, image.size)), controls=controls,
                 frequentColors=["#%02X%02X%02X" % rgb for count, rgb in colors[:7]])
 
