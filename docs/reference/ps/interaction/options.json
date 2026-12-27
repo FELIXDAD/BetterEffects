@@ -6,7 +6,7 @@
     "locale": "zh_CN",
     "date": "2026-12-27"
   },
-  "summary": "基本功能工作区副本，右栏收起，1280 × 900 px 白底文档有蓝色笔迹。用脚本切换工具，回读工具 ID 和当前选项，再核对中文界面。70 个工具实测。移除工具涉及在线处理，本轮未切换。编辑工具栏另见 [自定义工具栏](customize-toolbar.md)。\n\n下表按从左到右排列。开、关指勾选状态。灰指变暗。空指未显示值。此处保留本次会话所见值，未重置用户的工具预设。画笔是圆笔采样后的状态。出厂默认值、极窄窗口下的溢出方式和菜单展开状态仍待核。\n\n本轮有 117 个启用的数值框。越界提示和确认后的读数见[选区](option-limits-select.md)、[计数与修复](option-limits-retouch.md)、[绘画与图章](option-limits-paint.md)、[橡皮擦与明暗调整](option-limits-erase.md)、[形状](option-limits-shape.md)、[画板、裁剪、文字与旋转视图](option-limits-canvas.md)。清单里用 rangeCase 反查编号。非数值输入和当前灰显的框没有按此方法测试。",
+  "summary": "基本功能工作区副本，右栏收起，1280 × 900 px 白底文档有蓝色笔迹。用脚本切换工具，回读工具 ID 和当前选项，再核对中文界面。70 个工具实测。移除工具涉及在线处理，本轮未切换。编辑工具栏另见 [自定义工具栏](customize-toolbar.md)。\n\n下表按从左到右排列。开、关指勾选状态。灰指变暗。空指未显示值。此处保留本次会话所见值，未重置用户的工具预设。画笔是圆笔采样后的状态。[下拉列表](option-lists.md) 已展开 56 个启用的组合框。清单里用 listCase 反查编号。出厂默认值、极窄窗口下的溢出方式和自绘按钮弹层仍待核。\n\n本轮有 117 个启用的数值框。越界提示和确认后的读数见[选区](option-limits-select.md)、[计数与修复](option-limits-retouch.md)、[绘画与图章](option-limits-paint.md)、[橡皮擦与明暗调整](option-limits-erase.md)、[形状](option-limits-shape.md)、[画板、裁剪、文字与旋转视图](option-limits-canvas.md)。清单里用 rangeCase 反查编号。非数值输入和当前灰显的框没有按此方法测试。",
   "cases": [
     {
       "id": "PS-OPTIONS-001",

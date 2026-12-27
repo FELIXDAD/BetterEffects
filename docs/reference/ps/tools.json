@@ -23,7 +23,8 @@
           "label": "目标",
           "initialText": "图层",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-001"
         },
         {
           "label": "显示变换控件",
@@ -97,6 +98,7 @@
       ],
       "activeInGroup": true,
       "observations": [
+        "option-lists",
         "options",
         "tool-groups",
         "toolbar"
@@ -113,7 +115,8 @@
           "label": "大小",
           "initialText": "iPhone 8/7/6",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-002"
         },
         {
           "label": "宽度",
@@ -135,7 +138,8 @@
           "label": "背景色",
           "initialText": "白色",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-003"
         },
         {
           "label": "横竖向图标一",
@@ -174,6 +178,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-canvas",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -227,7 +232,8 @@
           "label": "样式",
           "initialText": "正常",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-004"
         },
         {
           "label": "宽度",
@@ -260,6 +266,7 @@
       "activeInGroup": true,
       "observations": [
         "option-limits-select",
+        "option-lists",
         "options",
         "tool-groups",
         "toolbar"
@@ -314,7 +321,8 @@
           "label": "样式",
           "initialText": "正常",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-005"
         },
         {
           "label": "宽度",
@@ -347,6 +355,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-select",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -845,7 +854,8 @@
           "label": "模式",
           "initialText": "矩形",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-006"
         },
         {
           "label": "对所有图层取样",
@@ -889,6 +899,7 @@
       ],
       "activeInGroup": true,
       "observations": [
+        "option-lists",
         "options",
         "tool-groups",
         "toolbar"
@@ -1015,7 +1026,8 @@
           "label": "取样大小",
           "initialText": "取样点",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-007"
         },
         {
           "label": "容差",
@@ -1068,6 +1080,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-select",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -1083,7 +1096,8 @@
           "label": "比例类型",
           "initialText": "比例",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-008"
         },
         {
           "label": "宽",
@@ -1141,7 +1155,8 @@
           "label": "填充",
           "initialText": "背景（默认）",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-009"
         },
         {
           "label": "信息",
@@ -1162,6 +1177,7 @@
       "activeInGroup": true,
       "observations": [
         "option-limits-canvas",
+        "option-lists",
         "options",
         "tool-groups",
         "toolbar"
@@ -1208,7 +1224,8 @@
           "label": "单位",
           "initialText": "像素/英寸",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-010"
         },
         {
           "label": "前面的图像",
@@ -1235,6 +1252,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-canvas",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -1250,7 +1268,8 @@
           "label": "样式",
           "initialText": "正常",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-011"
         },
         {
           "label": "宽度",
@@ -1276,6 +1295,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -1454,7 +1474,8 @@
           "label": "位置",
           "initialText": "居中",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-012"
         },
         {
           "label": "圆角",
@@ -1471,6 +1492,7 @@
       "activeInGroup": true,
       "observations": [
         "option-limits-shape",
+        "option-lists",
         "options",
         "tool-groups",
         "toolbar"
@@ -1487,13 +1509,15 @@
           "label": "取样大小",
           "initialText": "取样点",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-013"
         },
         {
           "label": "样本",
           "initialText": "所有图层",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-014"
         },
         {
           "label": "显示取样环",
@@ -1507,6 +1531,7 @@
       ],
       "activeInGroup": true,
       "observations": [
+        "option-lists",
         "options",
         "tool-groups",
         "toolbar"
@@ -1523,7 +1548,8 @@
           "label": "取样大小",
           "initialText": "取样点",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-015"
         },
         {
           "label": "清除全部",
@@ -1537,6 +1563,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -1752,7 +1779,8 @@
           "label": "模式",
           "initialText": "正常",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-016"
         },
         {
           "label": "类型按钮",
@@ -1793,6 +1821,7 @@
       "activeInGroup": true,
       "observations": [
         "option-limits-retouch",
+        "option-lists",
         "options",
         "tool-groups",
         "toolbar"
@@ -1836,7 +1865,8 @@
           "label": "模式",
           "initialText": "正常",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-017"
         },
         {
           "label": "源",
@@ -1866,7 +1896,8 @@
           "label": "样本",
           "initialText": "当前图层",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-018"
         },
         {
           "label": "调整层图标",
@@ -1903,6 +1934,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-retouch",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -1942,7 +1974,8 @@
           "label": "修补",
           "initialText": "正常",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-019"
         },
         {
           "label": "方向",
@@ -1983,6 +2016,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-retouch",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -2022,7 +2056,8 @@
           "label": "模式",
           "initialText": "移动",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-020"
         },
         {
           "label": "结构",
@@ -2059,6 +2094,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-retouch",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -2120,7 +2156,8 @@
           "label": "模式",
           "initialText": "正常",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-021"
         },
         {
           "label": "不透明度",
@@ -2192,6 +2229,7 @@
         "brush-settings",
         "brush-tool",
         "option-limits-paint",
+        "option-lists",
         "options",
         "tool-groups",
         "toolbar"
@@ -2220,7 +2258,8 @@
           "label": "模式",
           "initialText": "正常",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-022"
         },
         {
           "label": "不透明度",
@@ -2289,6 +2328,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-paint",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -2310,7 +2350,8 @@
           "label": "模式",
           "initialText": "颜色",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-023"
         },
         {
           "label": "连续取样",
@@ -2334,7 +2375,8 @@
           "label": "限制",
           "initialText": "连续",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-024"
         },
         {
           "label": "容差",
@@ -2371,6 +2413,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-paint",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -2416,7 +2459,8 @@
           "label": "预设",
           "initialText": "自定",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-025"
         },
         {
           "label": "潮湿",
@@ -2504,6 +2548,7 @@
       "observations": [
         "brush-settings",
         "option-limits-paint",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -2537,7 +2582,8 @@
           "label": "模式",
           "initialText": "正常",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-026"
         },
         {
           "label": "不透明度",
@@ -2591,7 +2637,8 @@
           "label": "样本",
           "initialText": "当前图层",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-027"
         },
         {
           "label": "调整层图标",
@@ -2612,6 +2659,7 @@
       "activeInGroup": true,
       "observations": [
         "option-limits-paint",
+        "option-lists",
         "options",
         "tool-groups",
         "toolbar"
@@ -2640,7 +2688,8 @@
           "label": "模式",
           "initialText": "正常",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-028"
         },
         {
           "label": "不透明度",
@@ -2715,6 +2764,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-paint",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -2742,7 +2792,8 @@
           "label": "模式",
           "initialText": "正常",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-029"
         },
         {
           "label": "不透明度",
@@ -2793,6 +2844,7 @@
       "activeInGroup": true,
       "observations": [
         "option-limits-paint",
+        "option-lists",
         "options",
         "tool-groups",
         "toolbar"
@@ -2821,7 +2873,8 @@
           "label": "模式",
           "initialText": "正常",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-030"
         },
         {
           "label": "不透明度",
@@ -2841,7 +2894,8 @@
           "label": "样式",
           "initialText": "绷紧短",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-031"
         },
         {
           "label": "区域",
@@ -2880,6 +2934,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-paint",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -2907,7 +2962,8 @@
           "label": "模式",
           "initialText": "画笔",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-032"
         },
         {
           "label": "不透明度",
@@ -2984,6 +3040,7 @@
       "activeInGroup": true,
       "observations": [
         "option-limits-erase",
+        "option-lists",
         "options",
         "tool-groups",
         "toolbar"
@@ -3024,7 +3081,8 @@
           "label": "限制",
           "initialText": "连续",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-033"
         },
         {
           "label": "容差",
@@ -3061,6 +3119,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-erase",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -3128,7 +3187,8 @@
           "label": "模式",
           "initialText": "渐变",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-034"
         },
         {
           "label": "渐变预览",
@@ -3182,7 +3242,8 @@
           "label": "方法",
           "initialText": "平滑",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-035"
         }
       ],
       "shortcut": [
@@ -3190,6 +3251,7 @@
       ],
       "activeInGroup": true,
       "observations": [
+        "option-lists",
         "options",
         "tool-groups",
         "toolbar"
@@ -3206,7 +3268,8 @@
           "label": "来源",
           "initialText": "前景",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-036"
         },
         {
           "label": "图案",
@@ -3218,7 +3281,8 @@
           "label": "模式",
           "initialText": "正常",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-037"
         },
         {
           "label": "不透明度",
@@ -3267,6 +3331,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-erase",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -3294,7 +3359,8 @@
           "label": "模式",
           "initialText": "正常",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-038"
         },
         {
           "label": "强度",
@@ -3329,6 +3395,7 @@
       "activeInGroup": true,
       "observations": [
         "option-limits-erase",
+        "option-lists",
         "options",
         "tool-groups",
         "toolbar"
@@ -3357,7 +3424,8 @@
           "label": "模式",
           "initialText": "正常",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-039"
         },
         {
           "label": "强度",
@@ -3398,6 +3466,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-erase",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -3425,7 +3494,8 @@
           "label": "模式",
           "initialText": "正常",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-040"
         },
         {
           "label": "强度",
@@ -3466,6 +3536,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-erase",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -3481,7 +3552,8 @@
           "label": "调整",
           "initialText": "颜色和自然饱和度",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-041"
         },
         {
           "label": "减去",
@@ -3552,6 +3624,7 @@
       "activeInGroup": true,
       "observations": [
         "option-limits-erase",
+        "option-lists",
         "options",
         "tool-groups",
         "toolbar"
@@ -3580,7 +3653,8 @@
           "label": "范围",
           "initialText": "中间调",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-042"
         },
         {
           "label": "曝光度",
@@ -3623,6 +3697,7 @@
       "activeInGroup": true,
       "observations": [
         "option-limits-erase",
+        "option-lists",
         "options",
         "tool-groups",
         "toolbar"
@@ -3651,7 +3726,8 @@
           "label": "范围",
           "initialText": "中间调",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-043"
         },
         {
           "label": "曝光度",
@@ -3694,6 +3770,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-erase",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -3721,7 +3798,8 @@
           "label": "模式",
           "initialText": "去色",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-044"
         },
         {
           "label": "流量",
@@ -3764,6 +3842,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-erase",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -3779,7 +3858,8 @@
           "label": "模式",
           "initialText": "路径",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-045"
         },
         {
           "label": "建立",
@@ -3847,6 +3927,7 @@
       ],
       "activeInGroup": true,
       "observations": [
+        "option-lists",
         "options",
         "tool-groups",
         "toolbar"
@@ -3863,7 +3944,8 @@
           "label": "模式",
           "initialText": "路径",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-046"
         },
         {
           "label": "建立",
@@ -3931,6 +4013,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -3946,7 +4029,8 @@
           "label": "模式",
           "initialText": "路径",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-047"
         },
         {
           "label": "建立",
@@ -4008,6 +4092,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -4431,7 +4516,8 @@
           "label": "选择",
           "initialText": "现用图层",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-048"
         },
         {
           "label": "填充",
@@ -4517,6 +4603,7 @@
       ],
       "activeInGroup": true,
       "observations": [
+        "option-lists",
         "options",
         "tool-groups",
         "toolbar"
@@ -4533,7 +4620,8 @@
           "label": "选择",
           "initialText": "现用图层",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-049"
         },
         {
           "label": "填充",
@@ -4619,6 +4707,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -4634,7 +4723,8 @@
           "label": "模式",
           "initialText": "形状",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-050"
         },
         {
           "label": "填充标签",
@@ -4741,6 +4831,7 @@
       "activeInGroup": true,
       "observations": [
         "option-limits-shape",
+        "option-lists",
         "options",
         "tool-groups",
         "toolbar"
@@ -4757,7 +4848,8 @@
           "label": "模式",
           "initialText": "形状",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-051"
         },
         {
           "label": "填充标签",
@@ -4850,6 +4942,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-shape",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -4865,7 +4958,8 @@
           "label": "模式",
           "initialText": "形状",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-052"
         },
         {
           "label": "填充标签",
@@ -4972,6 +5066,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-shape",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -4987,7 +5082,8 @@
           "label": "模式",
           "initialText": "形状",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-053"
         },
         {
           "label": "填充标签",
@@ -5102,6 +5198,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-shape",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -5117,7 +5214,8 @@
           "label": "模式",
           "initialText": "形状",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-054"
         },
         {
           "label": "填充标签",
@@ -5240,6 +5338,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-shape",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -5255,7 +5354,8 @@
           "label": "模式",
           "initialText": "形状",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-055"
         },
         {
           "label": "填充标签",
@@ -5362,6 +5462,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-shape",
+        "option-lists",
         "options",
         "tool-groups"
       ],
@@ -5377,7 +5478,8 @@
           "label": "模式",
           "initialText": "形状",
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-OPTLIST-056"
         },
         {
           "label": "填充标签",
@@ -5482,6 +5584,7 @@
       "activeInGroup": false,
       "observations": [
         "option-limits-shape",
+        "option-lists",
         "options",
         "tool-groups"
       ],

@@ -96,6 +96,7 @@ def main():
     cases = set()
     references = defaultdict(set)
     tool_ranges = {}
+    tool_lists = {}
     folder = root / "interaction"
     for file in sorted(folder.glob("*.json")):
         data = load(file)
@@ -111,6 +112,12 @@ def main():
                 if ident not in items:
                     raise ValueError(f"{code} refers to unknown {ident}")
                 references[ident].add(file.stem)
+            if "optionList" in case:
+                dropdown = case["optionList"]
+                key = (dropdown["toolId"], dropdown["label"])
+                if key[0] not in case["covers"] or key in tool_lists:
+                    raise ValueError(f"Invalid option list in {code}")
+                tool_lists[key] = code
             if "optionRange" in case:
                 bounds = case["optionRange"]
                 ident = bounds["toolId"]
@@ -132,9 +139,14 @@ def main():
         for opt in bar["options"]:
             entry = dict(label=opt["label"], initialText=opt.get("initialText"),
                          minimum=None, maximum=None)
-            entry.update(tool_ranges.pop((tool, opt["label"]), {}))
+            key = (tool, opt["label"])
+            entry.update(tool_ranges.pop(key, {}))
+            if key in tool_lists:
+                entry["listCase"] = tool_lists.pop(key)
             options.append(entry)
         items[tool]["options"] = options
+    if tool_lists:
+        raise ValueError(f"Lists without a matching tool field: {list(tool_lists)}")
     if tool_ranges:
         raise ValueError(f"Ranges without a matching tool field: {list(tool_ranges)}")
 
