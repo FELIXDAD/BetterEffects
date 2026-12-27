@@ -965,6 +965,7 @@ dependencies = [
 name = "bae-interop-photo"
 version = "0.2.5"
 dependencies = [
+ "bae-app",
  "bae-blocks",
  "bae-model",
  "bae-photo",

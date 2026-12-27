@@ -10,6 +10,7 @@ pub mod command;
 pub mod file;
 pub mod stage;
 
+pub use command::PhotoFilesModule;
 pub use rust_motion_psd as format;
 
 use std::collections::BTreeMap;

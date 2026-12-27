@@ -5,9 +5,12 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
 
+use bae_app::{AppBuilder, AppModule};
 use bae_blocks::{Blocks, OpenBlocks};
 use bae_model::making::fail;
-use bae_model::{BlockName, Command, CommandError, CommandRegistry, PrimPath, Stage, Transaction};
+use bae_model::{
+    BlockName, Command, CommandError, CommandRegistry, DynCommand, PrimPath, Stage, Transaction,
+};
 use bae_photo::compose::Plan;
 use rust_motion_psd::PsdFile;
 use schemars::JsonSchema;
@@ -39,6 +42,25 @@ impl AppModule for PhotoFilesModule {
         let blocks = app.resource::<OpenBlocks>().cloned().unwrap_or_default();
         let command = Typed::new(OpenPhoto(blocks));
         let done = app.register_arc::<dyn DynCommand>(OpenPhoto::ID, Arc::new(command));
+        debug_assert!(done.is_ok(), "{done:?}");
+    }
+}
+
+/// Publishes `photo.open` to the app. (After `bae_photo::PhotoModule`, whose store it uses.)
+#[derive(Debug, Default)]
+pub struct PhotoFilesModule;
+
+impl AppModule for PhotoFilesModule {
+    fn name(&self) -> &str {
+        "bae-interop-photo"
+    }
+
+    fn build(&self, app: &mut AppBuilder) {
+        let blocks = app.resource::<OpenBlocks>().cloned().unwrap_or_default();
+        let mut own = CommandRegistry::new();
+        register_commands(&mut own, &blocks).expect("it is one");
+        let command = own.get(OpenPhoto::ID).expect("just registered").clone();
+        let done = app.register_arc::<dyn DynCommand>(OpenPhoto::ID, command);
         debug_assert!(done.is_ok(), "{done:?}");
     }
 }

@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+bae-app.workspace = true
 bae-blocks.workspace = true
 bae-model.workspace = true
 bae-photo.workspace = true
