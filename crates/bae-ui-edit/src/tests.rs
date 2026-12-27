@@ -15,10 +15,10 @@ use crate::{actions, session};
 
 const SCREEN: Rect = Rect {
     min: Pos2::ZERO,
-    max: pos2(1176.0, 400.0),
+    max: pos2(1240.0, 400.0),
 };
 /// Where time zero is, and how many points a second is in these tests.
-const ZERO: f32 = 176.0;
+const ZERO: f32 = 206.0;
 const SECOND: f32 = 100.0;
 
 struct Bench {
@@ -172,7 +172,8 @@ impl Bench {
     fn apply(&mut self, requests: PanelRequests) {
         for Invocation { id, params } in requests.invocations {
             self.said.push(id.clone());
-            if !self.refuses && (id.starts_with("clip.") || id.starts_with("track.")) {
+            let own = ["clip.", "track.", "sequence.", "marker."];
+            if !self.refuses && own.iter().any(|of| id.starts_with(of)) {
                 self.run(&id, params);
             }
         }
@@ -237,16 +238,16 @@ impl Bench {
     }
 }
 
-/// The middle of a row, `seconds` in.
+/// The middle of a row, `seconds` in: the tracks are from 60 to 373, each half of them has 154.
 fn at(row: &str, seconds: f64) -> Pos2 {
     let y = match row {
-        "V2" => 0.0,
-        "V1" => 40.0,
-        "A1" => 86.0,
-        "A2" => 126.0,
+        "V2" => 152.5,
+        "V1" => 193.5,
+        "A1" => 239.5,
+        "A2" => 280.5,
         _ => panic!("{row}"),
     };
-    pos2(ZERO + seconds as f32 * SECOND, 52.0 + y + 20.0)
+    pos2(ZERO + seconds as f32 * SECOND, y)
 }
 
 #[test]
@@ -352,6 +353,7 @@ fn from_the_source_monitor() {
     source.lock().go_to(s(6.0));
     in_source(&mut b, "edit.mark", json!({"what": "in"}));
     source.lock().go_to(s(6.96));
+    let stays = source.lock().playhead();
     in_source(&mut b, "edit.mark", json!({"what": "out"}));
     assert_eq!(source.lock().marks(), (Some(s(6.0)), Some(s(7.0))));
     assert_eq!(b.session.lock().playhead(), Time::ZERO);
@@ -359,9 +361,36 @@ fn from_the_source_monitor() {
 
     in_source(&mut b, "edit.overwrite", Value::Null);
     assert_eq!(b.picture(), ["V1 0-1@6 1-4@5", "A1 0-1@6 1-4@5"]);
-    // The playhead went on to its end.
+    // The playhead went on to its end. The points of the sequence are used up, those of the
+    // source are not; its playhead stays, and nothing new is selected (measured).
+    b.action("edit.mark", json!({"what": "in"}));
     in_source(&mut b, "edit.insert", Value::Null);
     assert_eq!(b.picture()[0], "V1 0-1@6 1-2@6 2-5@5");
+    b.session.lock().sync(&b.stage);
+    assert_eq!(b.session.lock().marks(), (None, None));
+    assert_eq!(b.session.lock().playhead(), s(2.0));
+    assert_eq!(source.lock().marks(), (Some(s(6.0)), Some(s(7.0))));
+    assert_eq!(source.lock().playhead(), stays);
+    assert_eq!(b.selected(), 0);
+    // What was selected before still is, and nothing else (PR-SOURCE-MONITOR-312, 313).
+    b.click(at("V1", 0.5));
+    let before = b.session.lock().chosen();
+    assert_eq!(before.len(), 2);
+    b.session.lock().go_to(s(5.0));
+    for id in ["edit.insert", "edit.overwrite"] {
+        in_source(&mut b, id, Value::Null);
+        b.session.lock().sync(&b.stage);
+        assert_eq!(b.session.lock().chosen(), before);
+        assert!(b.stage.undo(&b.author).is_some());
+    }
+    // Four points that do not agree: that is not decided here.
+    let cut = b.timeline().sequence.path;
+    let marks = json!({"sequence": cut, "from": s(0.0), "to": s(3.0)});
+    b.run("sequence.mark", marks);
+    let before = b.picture();
+    in_source(&mut b, "edit.overwrite", Value::Null);
+    assert_eq!(b.picture(), before);
+    b.run("sequence.mark", json!({"sequence": cut}));
 
     egui::DragAndDrop::set_payload(
         &b.ctx,
@@ -587,4 +616,259 @@ fn both_languages() {
         let title = &variant.item().title;
         assert!(bae_ui::i18n::has_translation(title), "{title}");
     }
+}
+
+/// Each half of what is cut has its own sound, with the razor and with the key
+/// (PR-TIMELINE-004).
+#[test]
+fn halves_go_with_their_own_sound() {
+    for razor in [true, false] {
+        let mut b = Bench::new();
+        b.film(0.0, 4.0);
+        b.plain();
+        if razor {
+            b.session.lock().tool = Tool::Razor;
+            b.click(at("V1", 2.0));
+            b.session.lock().tool = Tool::Selection;
+        } else {
+            b.session.lock().go_to(s(2.0));
+            b.action("edit.add_edit", Value::Null);
+        }
+        assert_eq!(b.picture(), ["V1 0-2@4 2-4@6", "A1 0-2@4 2-4@6"]);
+        for (place, start) in [(at("V1", 1.0), 0.0), (at("A1", 3.0), 2.0)] {
+            b.click(place);
+            let t = b.timeline();
+            let chosen = b.session.lock().chosen();
+            assert_eq!(chosen.len(), 2);
+            for clip in &chosen {
+                assert_eq!(t.clip(clip).unwrap().1.place.start(), s(start));
+            }
+        }
+        assert!(b.stage.undo(&b.author).is_some());
+        assert_eq!(b.picture(), ["V1 0-4@4", "A1 0-4@4"]);
+    }
+}
+
+/// J, K and L: faster with each press, a frame at a time while K is held (PR-TIMELINE-005).
+#[test]
+fn the_shuttle() {
+    let mut b = Bench::new();
+    b.film(0.0, 4.0);
+    b.plain();
+    let press = |b: &mut Bench, by: i64| b.action("edit.shuttle", json!({"by": by}));
+    let speed = |b: &Bench| b.session.lock().plays();
+    let mut seen = Vec::new();
+    for _ in 0..7 {
+        press(&mut b, 1);
+        seen.push(speed(&b).unwrap());
+    }
+    assert_eq!(seen, [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 32.0]);
+    press(&mut b, 0);
+    assert_eq!(speed(&b), None);
+    press(&mut b, -1);
+    press(&mut b, -1);
+    assert_eq!(speed(&b), Some(-2.0));
+    // It is held: no faster.
+    b.session.lock().held = [true, false, false];
+    press(&mut b, -1);
+    assert_eq!(speed(&b), Some(-2.0));
+    b.session.lock().held = [false; 3];
+    press(&mut b, 0);
+
+    let mut back = Vec::new();
+    for _ in 0..7 {
+        press(&mut b, -1);
+        back.push(speed(&b).unwrap());
+    }
+    assert_eq!(back, [-1.0, -2.0, -4.0, -8.0, -25.0, -100.0, -100.0]);
+    press(&mut b, 0);
+
+    // With K held a frame at once, and slowly on until the other key is up.
+    let key = |key: egui::Key, pressed: bool| Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    b.session.lock().go_to(s(2.0));
+    b.frame(vec![key(egui::Key::K, true)]);
+    for (letter, by, to) in [(egui::Key::L, 1, 2.04), (egui::Key::J, -1, 2.0)] {
+        press(&mut b, by);
+        b.frame(vec![key(letter, true)]);
+        assert_eq!(b.session.lock().playhead(), s(to));
+        assert_eq!(speed(&b), Some(0.25 * by as f64));
+        // (The key comes again while it is held.)
+        press(&mut b, by);
+        assert_eq!(b.session.lock().playhead(), s(to));
+        b.frame(vec![key(letter, false)]);
+        assert_eq!(speed(&b), None);
+        assert_eq!(b.session.lock().playhead(), s(to));
+    }
+    // It goes on by itself.
+    press(&mut b, 1);
+    b.frame(vec![key(egui::Key::L, true)]);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    b.frame(Vec::new());
+    let now = b.session.lock().playhead();
+    assert!(now > s(2.04) && now < s(2.5), "{now:?}");
+    b.frame(vec![key(egui::Key::K, false)]);
+    assert_eq!(speed(&b), None);
+}
+
+/// At the end it stands behind the last frame, where there is no picture, and begins again
+/// from there (PR-TIMELINE-005).
+#[test]
+fn it_stops_behind_the_last_frame() {
+    let mut b = Bench::new();
+    b.film(0.0, 4.0);
+    b.plain();
+    b.session.lock().go_to(s(3.96));
+    b.action("edit.shuttle", json!({"by": 1}));
+    for _ in 0..5 {
+        b.action("edit.shuttle", json!({"by": 1}));
+    }
+    for _ in 0..200 {
+        b.frame(Vec::new());
+        if b.session.lock().plays().is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(b.session.lock().playhead(), s(4.0));
+    assert!(b.timeline().frame_at(s(4.0)).video.is_empty());
+    assert!(!b.timeline().frame_at(s(3.96)).video.is_empty());
+    b.action("edit.play", Value::Null);
+    assert_eq!(b.session.lock().playhead(), Time::ZERO);
+    assert_eq!(b.session.lock().plays(), Some(1.0));
+}
+
+/// What a track's head says is written, and the keys and the source go by it.
+#[test]
+fn the_heads_of_the_tracks() {
+    let mut b = Bench::new();
+    b.film(0.0, 2.0);
+    b.film(2.0, 4.0);
+    b.plain();
+    let info = |b: &Bench, track: &str| {
+        let kind = match track.starts_with('A') {
+            true => TrackKind::Audio,
+            false => TrackKind::Video,
+        };
+        let number = track[1..].parse().unwrap();
+        let path = b.track(kind, number);
+        let t = b.timeline();
+        let own = t.tracks.iter().find(|t| t.info.path == path);
+        own.unwrap().info.clone()
+    };
+    let head = |row: &str, x: f32| pos2(x, at(row, 0.0).y);
+    b.click(head("V2", 122.5));
+    assert!(!info(&b, "V2").enabled);
+    b.click(head("A1", 122.5));
+    b.click(head("A2", 147.0));
+    assert!(info(&b, "A1").muted && info(&b, "A2").solo);
+    b.click(head("V1", 98.5));
+    b.click(head("A2", 51.0));
+    assert!(!info(&b, "V1").sync_lock && info(&b, "A2").locked);
+    b.click(head("A2", 51.0));
+
+    // At first V1 and the sounds are targets: a cut is made there.
+    b.run(
+        "clip.place",
+        json!({
+            "source": "/film", "at": s(0.0), "source_in": s(0.0), "source_out": s(1.6),
+            "video": b.track(TrackKind::Video, 2),
+        }),
+    );
+    b.session.lock().go_to(s(1.0));
+    b.action("edit.add_edit", Value::Null);
+    assert_eq!(b.picture()[..2], ["V1 0-1@4 1-2@5 2-4@4", "V2 0-1.6@0"]);
+    assert!(b.stage.undo(&b.author).is_some());
+    b.click(head("V1", 74.0));
+    b.click(head("V2", 74.0));
+    b.action("edit.target", json!({"of": "audio"}));
+    b.action("edit.add_edit", Value::Null);
+    assert_eq!(b.picture()[..2], ["V1 0-2@4 2-4@4", "V2 0-1@0 1-1.6@1"]);
+    // The next cut is looked for on them too, or on any.
+    b.action("edit.go", json!({"to": "next"}));
+    assert_eq!(b.session.lock().playhead(), s(1.6));
+    b.action("edit.go", json!({"to": "next", "all": true}));
+    assert_eq!(b.session.lock().playhead(), s(2.0));
+}
+
+/// The middle and the bars beside the tracks: how much room each half has, how high they are.
+#[test]
+fn the_room_of_the_tracks() {
+    let mut b = Bench::new();
+    b.plain();
+    b.drag(pos2(500.0, 216.5), pos2(500.0, 296.5));
+    let split = b.session.lock().view().unwrap().split;
+    assert!((split - 234.0 / 308.0).abs() < 0.01, "{split}");
+    b.drag(pos2(500.0, 296.5), pos2(500.0, 216.5));
+    // The upper end of the pictures' bar, down half of it: twice as high.
+    b.drag(pos2(1217.0, 64.0), pos2(1217.0, 139.0));
+    let zoom = b.session.lock().view().unwrap().zoom;
+    assert!((zoom[0] - 2.0).abs() < 0.05 && zoom[1] == 1.0, "{zoom:?}");
+    // The edge of one track alone.
+    b.action("edit.track_height", json!({"of": "video", "by": -1}));
+    let before = b.session.lock().view().unwrap().high.len();
+    b.drag(pos2(100.0, 260.0), pos2(100.0, 280.0));
+    let high = b.session.lock().view().unwrap().high.clone();
+    let own = b.track(TrackKind::Audio, 1);
+    assert_eq!((before, high.len()), (0, 1));
+    assert!((high[&own] - 61.0).abs() < 1.5, "{high:?}");
+}
+
+/// On the sequence, on the source of a clip that is selected, and in the source monitor; and
+/// the keys that go from one to the next.
+#[test]
+fn markers_are_added_and_found() {
+    let mut b = Bench::new();
+    bae_motion::register_commands(&mut b.commands);
+    let source = SharedEdit::both().1;
+    b.session.lock().source = Some(source.clone());
+    b.film(0.0, 4.0);
+    b.plain();
+    let add = |b: &mut Bench, at: f64| {
+        b.session.lock().go_to(s(at));
+        b.action("edit.marker", json!({"what": "add"}));
+    };
+    let times = |b: &Bench, of: &str| -> Vec<f64> {
+        let all = bae_edit::query::markers(&b.stage, &PrimPath::new(of).unwrap());
+        all.iter().map(|m| m.time.as_seconds()).collect()
+    };
+    let cut = b.timeline().sequence.path;
+    add(&mut b, 1.0);
+    add(&mut b, 3.0);
+    // The same place again is not a second one.
+    add(&mut b, 3.0);
+    assert_eq!(times(&b, cut.as_str()), [1.0, 3.0]);
+    b.action("edit.go", json!({"to": "start"}));
+    b.action("edit.marker", json!({"what": "next"}));
+    b.action("edit.marker", json!({"what": "next"}));
+    assert_eq!(b.session.lock().playhead(), s(3.0));
+    b.action("edit.marker", json!({"what": "previous"}));
+    assert_eq!(b.session.lock().playhead(), s(1.0));
+
+    // The film is seen from its fourth second on; its picture and its sound are one source.
+    b.click(at("V1", 2.0));
+    add(&mut b, 2.0);
+    assert_eq!(times(&b, "/film"), [6.0]);
+    let clip = b.timeline().clips().next().unwrap().1.clone();
+    let session = b.session.clone();
+    let session = session.lock();
+    let seen = crate::markers::on_clip(&session, &b.stage, &clip);
+    assert_eq!(seen.iter().map(|m| m.at).collect::<Vec<_>>(), [s(2.0)]);
+    drop(session);
+
+    // One is dragged on the ruler, from under its point.
+    b.session.lock().selected.clear();
+    b.drag(pos2(ZERO + 100.0, 44.0), pos2(ZERO + 148.0, 44.0));
+    assert_eq!(times(&b, cut.as_str()), [1.48, 3.0]);
+    // It is the selected one.
+    b.action("edit.marker", json!({"what": "clear"}));
+    assert_eq!(times(&b, cut.as_str()), [3.0]);
+    b.action("edit.marker", json!({"what": "clear_all"}));
+    assert!(times(&b, cut.as_str()).is_empty());
+    assert_eq!(times(&b, "/film"), [6.0]);
 }

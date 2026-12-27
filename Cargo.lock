@@ -675,6 +675,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bae-blocks"
+version = "0.2.5"
+dependencies = [
+ "bae-model",
+ "blake3",
+ "libc",
+ "lz4_flex",
+ "parking_lot",
+ "rayon",
+ "rustc-hash 2.1.3",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "bae-cep"
 version = "0.2.5"
 dependencies = [
@@ -1183,6 +1198,7 @@ dependencies = [
  "bae-hub",
  "bae-interop-ae",
  "bae-interop-ai",
+ "bae-interop-edit",
  "bae-media",
  "bae-model",
  "bae-motion",
@@ -1333,9 +1349,12 @@ dependencies = [
  "bae-gpu",
  "bae-media",
  "bae-model",
+ "bae-motion",
  "bae-render",
  "bae-ui",
+ "bae-ui-panels",
  "egui",
+ "serde",
  "serde_json",
  "tracing",
 ]
