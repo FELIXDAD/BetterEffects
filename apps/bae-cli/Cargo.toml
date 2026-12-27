@@ -25,5 +25,9 @@ bae-render = { workspace = true, features = ["media"] }
 bae-vector = { workspace = true, features = ["render"] }
 tracing.workspace = true
 
+[build-dependencies]
+# (../bae/build.rs, of which this program takes the icon and the version.)
+cc.workspace = true
+
 [lints]
 workspace = true

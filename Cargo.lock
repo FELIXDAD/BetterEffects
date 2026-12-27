@@ -750,6 +750,7 @@ dependencies = [
  "bae-prefs",
  "bae-render",
  "bae-vector",
+ "cc",
  "tracing",
 ]
 
