@@ -25,12 +25,12 @@ pub(crate) mod pseudo;
 pub(crate) mod renumber;
 mod warp_grid;
 
+pub use bae_ui_panels::effects::EffectRegistries;
+pub(crate) use bae_ui_panels::effects::{EffectDrag, definition, global, registries};
 pub(crate) use plugin_ui::color_picker as plugin_color_picker;
 
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
-use bae_app::{Registry, Resources};
-use bae_effects::EffectInfo;
 use bae_model::{EffectDef, EffectParamDef, ParamKind, PrimPath, PrimType, Stage};
 use bae_render::effect::registry_id;
 use bae_ui::i18n::{self, Lang};
@@ -82,41 +82,9 @@ pub(crate) fn register_i18n() {
     )]);
 }
 
-/// The app's effect registries (definitions and catalog entries), as an app
-/// resource for the panels and menus.
-#[derive(Clone)]
-pub struct EffectRegistries {
-    /// Parameter definitions (built-in and plugin effects).
-    pub defs: Arc<Registry<EffectDef>>,
-    /// Catalog entries of built-in effects (Chinese names, keywords).
-    pub infos: Arc<Registry<EffectInfo>>,
-}
-
-impl std::fmt::Debug for EffectRegistries {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("EffectRegistries").finish_non_exhaustive()
-    }
-}
-
-impl EffectRegistries {
-    /// The definition of `match_name`.
-    pub fn def(&self, match_name: &str) -> Option<Arc<EffectDef>> {
-        self.defs.get(&registry_id(match_name))
-    }
-
-    /// The catalog entry of `match_name` (built-in effects).
-    pub fn info(&self, match_name: &str) -> Option<Arc<EffectInfo>> {
-        self.infos.get(&registry_id(match_name))
-    }
-}
-
-/// The registries every panel sees; also kept process-wide for code without
-/// resources at hand (property labels in the timeline).
-static GLOBAL: RwLock<Option<EffectRegistries>> = RwLock::new(None);
-
 pub(crate) fn set_global(registries: EffectRegistries) {
     bae_anim::set_effect_params(Arc::new(ParamNames(registries.clone())));
-    *GLOBAL.write().unwrap() = Some(registries);
+    bae_ui_panels::effects::set_global(registries);
 }
 
 /// Parameter names for expressions (`effect("Gaussian Blur")("Blurriness")`,
@@ -226,21 +194,6 @@ pub(crate) fn ae_params(def: &EffectDef) -> impl Iterator<Item = &EffectParamDef
 /// does not list, or no such parameter).
 pub(crate) fn param_position(def: &EffectDef, id: u32) -> Option<usize> {
     ae_params(def).position(|p| p.id == id).map(|i| i + 1)
-}
-
-/// The effect registries of `resources`, or the process-wide ones.
-pub(crate) fn registries(resources: &Resources) -> Option<EffectRegistries> {
-    resources.get::<EffectRegistries>().cloned().or_else(global)
-}
-
-fn global() -> Option<EffectRegistries> {
-    GLOBAL.read().unwrap().clone()
-}
-
-/// The app's definition of `match_name` (the process-wide registries), for
-/// code without resources at hand (reading presets on a worker).
-pub(crate) fn definition(match_name: &str) -> Option<Arc<EffectDef>> {
-    global()?.def(match_name)
 }
 
 /// Whether the UI shows Chinese.
@@ -566,99 +519,58 @@ pub(crate) fn layer_masks(stage: &Stage, effect: &PrimPath) -> Vec<PrimPath> {
         .collect()
 }
 
-/// An effect or animation preset dragged from Effects & Presets onto a layer
-/// (in the Timeline or the viewer) or into Effect Controls; or effects of a
-/// layer dragged from Effect Controls or the Timeline.
-#[derive(Clone, Debug)]
-pub(crate) enum EffectDrag {
-    Effect(String),
-    Preset(crate::presets::PresetSource, crate::presets::Parts),
-    /// Effect instances, in stack order: reordered within their layer, copied
-    /// onto another (AE).
-    Existing(std::sync::Arc<[PrimPath]>),
+/// Drops `drag` on `layers` (one undo step); effects dragged off a layer are copied onto the
+/// others, selected there.
+pub(crate) fn drop_on(cx: &mut PanelContext<'_>, layers: &[PrimPath], drag: &EffectDrag) {
+    match drag {
+        EffectDrag::Effect(m) => apply(cx, layers, m),
+        EffectDrag::Preset(source, parts) => {
+            crate::presets::apply_to_layers(cx, layers, source, parts)
+        }
+        // Between two clips, never on a layer.
+        EffectDrag::Transition(_) => {}
+        EffectDrag::Existing(effects) => {
+            let own: Vec<PrimPath> = effects
+                .iter()
+                .filter_map(bae_motion::effect::layer_of_effect)
+                .collect();
+            let others: Vec<PrimPath> = layers
+                .iter()
+                .filter(|l| !own.contains(l))
+                .cloned()
+                .collect();
+            let (targets, refused) = applicable(cx, &others, false);
+            if targets.is_empty() {
+                if refused {
+                    refuse_lights_and_cameras(cx);
+                }
+                return;
+            }
+            let trees: Vec<_> = bae_motion::copy_content(cx.stage, effects)
+                .into_iter()
+                .map(|c| c.tree)
+                .collect();
+            let before = targets
+                .iter()
+                .flat_map(|l| bae_motion::effect::effects_of(cx.stage, l))
+                .collect();
+            common::session(cx.resources)
+                .lock()
+                .expect(crate::session::Pending::NewEffects {
+                    layers: targets.clone(),
+                    before,
+                });
+            cx.invoke_with(
+                "effect.paste",
+                json!({"layers": targets, "effects": trees, "selected": []}),
+            );
+        }
+    }
 }
 
-impl EffectDrag {
-    /// Apply it to `layers` (one undo step); effects dragged off a layer are
-    /// copied onto the others, selected there.
-    pub(crate) fn apply(&self, cx: &mut PanelContext<'_>, layers: &[PrimPath]) {
-        match self {
-            EffectDrag::Effect(m) => apply(cx, layers, m),
-            EffectDrag::Preset(source, parts) => {
-                crate::presets::apply_to_layers(cx, layers, source, parts)
-            }
-            EffectDrag::Existing(effects) => {
-                let own: Vec<PrimPath> = effects
-                    .iter()
-                    .filter_map(bae_motion::effect::layer_of_effect)
-                    .collect();
-                let others: Vec<PrimPath> = layers
-                    .iter()
-                    .filter(|l| !own.contains(l))
-                    .cloned()
-                    .collect();
-                let (targets, refused) = applicable(cx, &others, false);
-                if targets.is_empty() {
-                    if refused {
-                        refuse_lights_and_cameras(cx);
-                    }
-                    return;
-                }
-                let trees: Vec<_> = bae_motion::copy_content(cx.stage, effects)
-                    .into_iter()
-                    .map(|c| c.tree)
-                    .collect();
-                let before = targets
-                    .iter()
-                    .flat_map(|l| bae_motion::effect::effects_of(cx.stage, l))
-                    .collect();
-                common::session(cx.resources)
-                    .lock()
-                    .expect(crate::session::Pending::NewEffects {
-                        layers: targets.clone(),
-                        before,
-                    });
-                cx.invoke_with(
-                    "effect.paste",
-                    json!({"layers": targets, "effects": trees, "selected": []}),
-                );
-            }
-        }
-    }
-
-    /// What dragging `effect` takes: the selected effects of its layer when
-    /// it is one of them, else just it.
-    pub(crate) fn existing(
-        stage: &bae_model::Stage,
-        session: &SharedSession,
-        effect: &PrimPath,
-    ) -> Self {
-        let selected = session.lock().selected_effects.clone();
-        let effects: Vec<PrimPath> = match bae_motion::effect::layer_of_effect(effect) {
-            Some(layer) if selected.contains(effect) => {
-                bae_motion::effect::effects_of(stage, &layer)
-                    .into_iter()
-                    .filter(|e| selected.contains(e))
-                    .collect()
-            }
-            _ => vec![effect.clone()],
-        };
-        EffectDrag::Existing(effects.into())
-    }
-
-    /// Effects of `layer` it reorders when dropped there.
-    pub(crate) fn moved_within(&self, layer: &PrimPath) -> Option<&[PrimPath]> {
-        match self {
-            EffectDrag::Existing(effects)
-                if effects
-                    .iter()
-                    .all(|e| bae_motion::effect::layer_of_effect(e).as_ref() == Some(layer)) =>
-            {
-                Some(effects)
-            }
-            _ => None,
-        }
-    }
+/// What dragging `effect` takes ([`EffectDrag::of`]).
+pub(crate) fn dragged(stage: &Stage, session: &SharedSession, effect: &PrimPath) -> EffectDrag {
+    EffectDrag::of(stage, &session.lock().selected_effects, effect)
 }
 
 /// `effect.reorder`'s index for dropping `moved` before `target` (`None`:
@@ -1027,8 +939,8 @@ mod directory_tests {
     #[test]
     fn plugin_effects_join_the_effect_menu_under_their_category() {
         let _ = crate::menus::items();
-        let defs = Registry::<EffectDef>::default();
-        let menu = Registry::<MenuItemSpec>::default();
+        let defs = bae_app::Registry::<EffectDef>::default();
+        let menu = bae_app::Registry::<MenuItemSpec>::default();
         let owner = bae_app::Owner::plugin("vendor");
         let def = |match_name: &str, category: &str, plugin: bool| EffectDef {
             match_name: match_name.into(),
