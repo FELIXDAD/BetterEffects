@@ -1388,6 +1388,7 @@ dependencies = [
 name = "bae-ui-panels"
 version = "0.2.5"
 dependencies = [
+ "bae-aex",
  "bae-app",
  "bae-effects",
  "bae-gpu",

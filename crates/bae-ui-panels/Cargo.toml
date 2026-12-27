@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+bae-aex.workspace = true
 bae-app.workspace = true
 bae-effects.workspace = true
 bae-gpu.workspace = true

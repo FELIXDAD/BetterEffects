@@ -10,6 +10,12 @@ use bae_render::effect::registry_id;
 
 use crate::presets::{Parts, PresetSource};
 
+mod ae_effect;
+mod names;
+
+pub use ae_effect::AeEffect;
+pub use names::*;
+
 /// The app's effect registries (definitions and catalog entries), as an app
 /// resource for the panels and menus.
 #[derive(Clone)]
