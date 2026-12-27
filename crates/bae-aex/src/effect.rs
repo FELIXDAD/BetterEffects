@@ -1077,6 +1077,11 @@ impl Plugin {
         match_name: String,
         learned: Arc<crate::learned::Learned>,
     ) -> Self {
+        use LayerDetail as Detail;
+        let looks = [Detail::Facts, Detail::Trees, Detail::Keys, Detail::Effects];
+        if looks.iter().any(|what| learned.layers(&match_name, *what)) {
+            bae_render::effect::known_to_look_around(&match_name);
+        }
         Plugin {
             path,
             effect,
@@ -1137,6 +1142,7 @@ impl Plugin {
             LayerDetail::Effects => &self.calls_effects,
         };
         seen.store(true, std::sync::atomic::Ordering::Relaxed);
+        bae_render::effect::looks_around_from_now(&self.match_name);
         self.learned.learn_layers(&self.match_name, what);
     }
 
@@ -4168,16 +4174,17 @@ impl Effect for AexEffect {
         }
         let input = Self::whole_input(params);
         let mut layers: Vec<LayerDependency> = match self.pre_render(params, input, None) {
-            Ok(p) => p
-                .times
-                .into_iter()
-                .filter_map(|t| self.layer_at(params, t))
-                .chain(
-                    p.renders
-                        .into_iter()
-                        .filter_map(|r| Self::render_dependency(params, r)),
-                )
-                .collect(),
+            Ok(p) => {
+                // (It may be any layer of the comp.)
+                if !p.renders.is_empty() {
+                    bae_render::effect::looks_around_from_now(&self.plugin.match_name);
+                }
+                let times = p.times.into_iter().filter_map(|t| self.layer_at(params, t));
+                let renders = p.renders.into_iter();
+                times
+                    .chain(renders.filter_map(|r| Self::render_dependency(params, r)))
+                    .collect()
+            }
             Err(e) => {
                 tracing::warn!("{}: {e}", self.def.name);
                 Vec::new()

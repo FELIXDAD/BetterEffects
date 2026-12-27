@@ -276,7 +276,8 @@ pub fn start(
             // No text goes to a file in another font because the fonts are still looked for.
             bae_text::read_font_names();
             let evaluator = AnimEvaluator::new(None)
-                .with_assets(bae_render::AssetFiles::open(project.as_deref()));
+                .with_assets(bae_render::AssetFiles::open(project.as_deref()))
+                .only_seen();
             run_worker(
                 &worker_queue,
                 &snapshot,
