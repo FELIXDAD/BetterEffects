@@ -13,6 +13,8 @@
 - **MCP 工具名 = 命令 ID 把 `.` 换成 `_`**：命令 `attr.set` 的工具名是 `attr_set`，`stage.describe` 是 `stage_describe`。原因：Claude 和 OpenAI 的工具名只允许 `[a-zA-Z0-9_-]`。
 - 指南正文、配方、Skill 一律写 **MCP 工具名**（下划线），这是 Agent 实际看到、实际调用的名字。
 - `command_batch` 的 `command` 字段既可以写命令 ID（`attr.set`），也可以写工具名（`attr_set`）。
+- **参数名写错会报错**，并告诉你最像的那个名字（0.2.7 起；以前当你没写）。
+- **路径以返回的为准。**工程是重新打开的，或者还有别人开着时，新建的东西路径后面会多几个字母（`/comps/title_k3x9`），免得和别人的撞上；显示名不变。
 - MCP instructions（`mcp-instructions/en.md`、`zh.md`）按命令 ID 写（点号），服务器在后面附一段说明换算规则；17 的测试按点号名字检查。
 
 状态列的含义：**可用** = `bae mcp` 里已经能调用；**未提供** = 还没有，用"替代做法"。以 `bae mcp` 实际返回的工具列表为准。
@@ -56,7 +58,8 @@
 | 新建工程层 | `sublayer_create` | 不用 | 可用 |
 | 切换编辑目标 | `sublayer_set_edit_target` | **不用**（会话开始时就是自己的提案层） | 可用 |
 | 下推覆盖 / 合并工程层 | `opinion_move` / `sublayer_merge` | 不用，这是人审核时的操作 | 可用 |
-| 接受 / 拒绝提案 | `proposal_accept` / `proposal_reject`（17） | **不用**，这是用户的决定 | 可用 |
+| 把被更强的层盖住的修改移进那一层（界面上的“改在那一层”） | `opinion_move_up` | 不用，这是用户的操作 | 可用 |
+| 接受 / 拒绝提案、对提议后被改过的属性改用提议的值 | `proposal_accept` / `proposal_reject` / `proposal_use_proposed`（17） | **不用**，这是用户的决定 | 可用 |
 
 **删除、移动、改名是命名空间操作。** `prim_delete`、`prim_move`、`prim_rename` 作用于层叠里**所有**在该路径上有意见的工程层——对别人定义的节点做这三个操作，就是在改别人的层。Agent 只对自己在提案层里新建（`def`）的节点使用它们；需要从画面里去掉别人的节点、或改别人节点的名字时，先问用户。（权限是"只写自己的层"时，服务器会在写入前拒绝这类调用。）
 
@@ -82,9 +85,28 @@
 | 缓动 / 缓入 / 缓出（F9 / Shift+F9 / Ctrl+Shift+F9） | `key_ease` | `keys`（`[{path, attr, time}]`）、`mode`（`easy_ease` / `ease_in` / `ease_out`）、`influence`（默认 33.33） | 可用 |
 | 关键帧插值、切换定格 | `key_set_interpolation` | `keys`、`interp_in`、`interp_out`（`linear` / `bezier` / `hold`） | 可用 |
 | 移动 / 删除 / 时间反向 / 粘贴关键帧 | `key_move` / `key_delete` / `key_reverse` / `key_paste` | `keys`、`delta`…… | 可用 |
-| 预合成 | `layer_precompose` | — | **未提供**（12 下一阶段） |
-| 添加合成标记 / 图层标记 | `marker_add` | — | **未提供**（12 下一阶段） |
-| 给文本图层添加动画制作工具 | `text_add_animator` | — | **未提供**（12 下一阶段） |
+| 预合成 | `layer_precompose` | `layers`、`name`、`mode`（`move` 默认 / `leave`）、`adjust_duration` | 可用 |
+| 添加合成标记 / 图层标记 | `marker_add` | `owner`（合成或图层）、`time`（或 `comp_time`）、`comment`、`duration` | 可用 |
+| 新建文本图层，可设对齐 | `text_create` | `comp`、`text`、`position`（第一行基线的位置）、`font`、`font_size`、`fill_color`、`justification`（`left` / `center` / `right`）、`name` | 可用 |
+| 给文本图层添加动画制作工具（逐字、逐词） | `text_create_animator` | `layer`、`name`；带一个叫 `range` 的范围选择器。要动的属性用 `attr_set` 写在它上面（`animator:position`、`animator:opacity`……），选择器的 `shape`、`offset` 写在 `<它>/range` 上，见下面的例子 | 可用 |
+| 轨道遮罩 | `layer_set_track_matte` | `layers`、`matte`（`alpha` / `luma` / …）、`source`（当遮罩的图层） | 可用 |
+| 图层开关（运动模糊等） | `layer_set_attr` | `layers`、`attr`（`motion_blur`……）、`value`、`enable_comp_switch`（合成的总开关一起开） | 可用 |
+| 把 Illustrator / PDF 素材变成形状图层 | `layer_create_shapes_from_vector` | `layers` | 可用。文字、剪切蒙版和图层名不会带过来 |
+| 运行 AE 脚本 | `script_run` | `source`、`name`；脚本里还能用 `bae.commands.invoke(命令 ID, 参数)` 调上面这些命令 | 可用 |
+
+逐字升起（`<L>` 是文本图层的路径，30 fps 下第 4 到第 34 帧）：
+
+```json
+{"tool": "command_batch", "args": {"label": "标题：逐字进场", "commands": [
+  {"command": "text_create_animator", "params": {"layer": "<L>", "name": "in"}},
+  {"command": "attr_set", "params": {"path": "<L>/animators/in", "attr": "animator:position", "value": {"type": "vec3", "value": [0, 40, 0]}}},
+  {"command": "attr_set", "params": {"path": "<L>/animators/in", "attr": "animator:opacity", "value": {"type": "float", "value": 0}}},
+  {"command": "attr_set", "params": {"path": "<L>/animators/in/range", "attr": "shape", "value": {"type": "enum", "value": "ramp_up"}}},
+  {"command": "key_set", "params": {"path": "<L>/animators/in/range", "attr": "offset", "time": "4f", "keyframe": {"value": {"type": "float", "value": -100}}}},
+  {"command": "key_set", "params": {"path": "<L>/animators/in/range", "attr": "offset", "time": "34f", "keyframe": {"value": {"type": "float", "value": 100}}}},
+  {"command": "key_ease", "params": {"mode": "ease_in", "influence": 80, "keys": [{"path": "<L>/animators/in/range", "attr": "offset", "time": "34f"}]}}
+]}}
+```
 
 `key_ease` 只设影响、速度固定为 0，正好覆盖指南的缓动预设（见 [03 动画规范](03-animation.md) 2.4）。`key_delete` 和 02 的 `key_remove` 的区别：删光关键帧时 `key_delete` 会关掉秒表并保留当前值。
 
@@ -112,7 +134,7 @@
 | 列出工程层、编辑目标、权限 | `sublayer_list` | 可用 |
 | 查看自己提案层里的全部改动 | `sublayer_diff` | 可用 |
 | 撤销 / 重做自己的上一步 | `history_undo` / `history_redo` | 可用 |
-| 列出历史 | `history_list` | **未提供**。替代：`sublayer_diff` 看自己的全部改动 |
+| 保存、列出、比较、回到命名版本 | `history_checkpoint` / `history_list` / `history_diff` / `history_revert` | 可用 |
 | 填写提案说明 | `proposal_describe` | **未提供**。替代：把提案说明（模板见 [05 协作礼仪](05-collaboration.md)）写在给用户的回复里 |
 | 在节点上留批注 | `comment_add` | **未提供**。替代：在回复里写批注内容（节点路径 +【建议】【原因】【建议值】【影响】），请用户转达或决定 |
 
