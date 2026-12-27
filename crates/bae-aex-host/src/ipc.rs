@@ -1326,6 +1326,10 @@ pub struct DialogResult {
     /// What the plug-in keeps besides its parameters, if that changed.
     #[serde(default)]
     pub kept: Option<KeptData>,
+    /// Its frames are to be drawn again, whether anything of it changed or not: something
+    /// else did that they go by (`PF_OutFlag_FORCE_RERENDER`, `PF_ForceRerender`).
+    #[serde(default)]
+    pub again: bool,
 }
 
 /// Asks the user for a colour, with this title and starting from this one
