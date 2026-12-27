@@ -205,6 +205,12 @@ fn script_windows_have_sizes() {
         fill.size = [400, 300];
         fill.layout.resize();
         r.push(String(a.size), String(b.location), String(b.size));
+        var help = new Window("palette", "Help"), long = "";
+        for (var i = 0; i < 30; i++) long += "The quick brown fox ";
+        var text = help.add("statictext", undefined, long, {multiline: true}), given = help.add("statictext", [15, 15, 315, 95], long, {multiline: true});
+        var two = help.add("statictext", undefined, "one\ntwo", {multiline: true}), one = help.add("statictext", undefined, "one\ntwo");
+        help.layout.layout(true);
+        r.push(text.size.width, text.size.height > 300, String(given.size), two.size.height, one.size.height);
         r
     "#);
     assert_eq!(
@@ -230,7 +236,12 @@ fn script_windows_have_sizes() {
             "click false",
             "370,128",
             "0,97",
-            "370,31"
+            "370,31",
+            200,
+            true,
+            "300,80",
+            54,
+            19
         ]))
     );
 }
@@ -296,6 +307,38 @@ fn unused_styles_and_markers_are_as_they_start() {
     assert_eq!(
         out,
         norm(json!([false, 5, 5, false, 100, true, 9, false, true]))
+    );
+}
+
+/// A layer that is not 3D has no depth (AE 26.2.1): an expression's third number is dropped, a
+/// script's too, and it is not there when the layer becomes 3D. A layer has its item's label.
+#[test]
+fn flat_layers_have_no_depth_and_layers_their_items_label() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 640, 360, 1, 4, 25), l = c.layers.addSolid([1, 1, 1], "S", 40, 40, 1);
+        var r = [];
+        l.position.expression = "[1, 2, 3]"; r.push(l.position.value, l.position.valueAtTime(1, false)); l.position.expression = "";
+        l.scale.expression = "[50, 60, 70]"; r.push(l.scale.value); l.scale.expression = "";
+        l.position.setValue([7, 8, 9]); l.threeDLayer = true; r.push(l.position.value);
+        l.position.expression = "[1, 2, 3]"; r.push(l.position.value);
+        r.push(l.label, l.source.label, c.layers.add(l.source).label, c.layers.addNull().source.label);
+        l.source.label = 9; r.push(c.layers.add(l.source).label);
+        r
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            [1, 2, 0],
+            [1, 2, 0],
+            [50, 60, 100],
+            [7, 8, 0],
+            [1, 2, 3],
+            1,
+            1,
+            1,
+            1,
+            9
+        ]))
     );
 }
 
@@ -4258,6 +4301,38 @@ fn scripts_reach_the_geometry_options() {
             "ADBE Extrsn Options Group"
         ]))
     );
+}
+
+/// It reads the file of footage the project has, and names none: a script may.
+/// (AE's scripts do it with the menu command, which needs the window.)
+#[test]
+fn a_script_makes_shapes_of_an_illustrator_file() {
+    let mut fx = Fx::new();
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../bae-interop-ai/tests/data/illustrator/structure.ai"
+    );
+    fx.ok(r#"app.project.items.addComp("Board", 300, 200, 1, 5, 30); 1"#);
+    let comp = query::comps(&fx.stage)[0].clone();
+    let text = |value: &str| json!({"type": "enum", "value": value});
+    let size = |value: i64| json!({"type": "int", "value": value});
+    let attrs = json!({"kind": text("vector"), "width": size(300), "height": size(200)});
+    let import = json!({"comp": comp, "files": [{"path": file, "attrs": attrs}]});
+    fx.reg
+        .execute(&mut fx.stage, &fx.author, "item.import", import)
+        .unwrap();
+    let made = fx.ok(
+        r#"
+        var comp, items = app.project.items;
+        for (var i = 1; i <= items.length; i++) if (items[i] instanceof CompItem) comp = items[i];
+        var art = comp.layer(1);
+        var made = bae.commands.invoke("layer.create_shapes_from_vector", { layers: [art.primPath] });
+        var shape = comp.layer(1);
+        [comp.numLayers, made.layers[0] == shape.primPath, art.enabled,
+         shape.property("ADBE Root Vectors Group").numProperties > 1];
+        "#,
+    );
+    assert_eq!(made, json!([2.0, true, false, true]));
 }
 
 /// The Tracker panel's trackers are in the layer's Motion Trackers group (#2246).

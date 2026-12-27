@@ -78,6 +78,7 @@ pub fn launch(
     std::thread::Builder::new()
         .name("motion-tracker".into())
         .spawn(move || {
+            let _working = bae_platform::background::Working::begin();
             if input.behind {
                 bae_gpu::warm_up::lower_priority();
             }

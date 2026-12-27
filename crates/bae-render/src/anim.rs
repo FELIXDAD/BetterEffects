@@ -170,6 +170,8 @@ pub struct AnimEvaluator {
     /// The layer that goes on outside its in and out points
     /// ([`CompEvaluator::evaluate_beyond`]).
     beyond: Option<PrimPath>,
+    /// [`AnimEvaluator::only_seen`].
+    only_seen: bool,
     /// Then only the layers of the comp that are marked are converted, the others keep their
     /// places without anything in them.
     needed: Option<Vec<bool>>,
@@ -243,6 +245,7 @@ impl AnimEvaluator {
             customs: rustc_hash::FxHashMap::default(),
             fonts: font_revision(),
             beyond: None,
+            only_seen: false,
             needed: None,
         }
     }
@@ -293,6 +296,24 @@ impl AnimEvaluator {
     /// Render Settings ▸ Quality, Effects, Solo Switches and Guide Layers.
     pub fn set_layer_switches(&mut self, layers: LayerSwitchUse) {
         self.layers = Some(layers);
+        if self.only_seen {
+            self.leave_out();
+        }
+    }
+
+    /// For frames that are looked at: pre-comps nobody sees in them, and nothing uses, are left
+    /// out ([`bae_anim::OnlySeen`]).
+    #[must_use]
+    pub fn only_seen(mut self) -> Self {
+        self.only_seen = true;
+        self.leave_out();
+        self
+    }
+
+    fn leave_out(&mut self) {
+        let solo = self.layer_switches().solo;
+        self.inner
+            .set_only_seen(Some(crate::effect::only_seen(solo)));
     }
 
     fn layer_switches(&self) -> LayerSwitchUse {
@@ -868,6 +889,8 @@ impl AnimEvaluator {
             .and_then(|mode| l.track_matte_layer.map(|layer| TrackMatte { layer, mode }));
         if out.active {
             out.content = self.content(stage, l, depth, passed)?;
+            out.unseen = matches!(&out.content, LayerContent::Comp(_))
+                && matches!(&l.source, LayerSource::Comp { nested: Some(n), .. } if n.unseen);
             for read in &l.read_precomps {
                 let Some(r) = ec.layers.iter().find(|r| r.path == read.layer) else {
                     continue;
@@ -1325,6 +1348,9 @@ impl CompEvaluator for AnimEvaluator {
         worker.set_motion_blur(self.motion_blur);
         worker.set_frame_blending(self.frame_blending);
         worker.layers = self.layers;
+        if self.only_seen {
+            worker = worker.only_seen();
+        }
         Some(Box::new(worker))
     }
 
@@ -1355,11 +1381,17 @@ impl CompEvaluator for AnimEvaluator {
         time: Time,
         layer: &PrimPath,
     ) -> Result<RenderComp, RenderError> {
-        let ec = (self.inner)
-            .evaluate_comp_shared(stage, comp, time)
-            .map_err(|e| RenderError::Other(format!("{comp}: {e}")))?;
+        let error = |e| RenderError::Other(format!("{comp}: {e}"));
+        let mut ec = (self.inner.evaluate_comp_shared(stage, comp, time)).map_err(error)?;
+        let needed = needed_for(&ec, layer);
+        // Left out, as nobody sees it, and here is somebody who does.
+        let unseen = |l: &EvaluatedLayer| matches!(&l.source, LayerSource::Comp { nested: Some(nested), .. } if nested.unseen);
+        if ec.layers.iter().zip(&needed).any(|(l, n)| *n && unseen(l)) {
+            let whole = (self.inner).evaluate_comp_seeing(stage, comp, time, layer);
+            ec = Arc::new(whole.map_err(error)?);
+        }
         self.beyond = Some(layer.clone());
-        self.needed = Some(needed_for(&ec, layer));
+        self.needed = Some(needed);
         let out = self.convert(stage, &ec, 0);
         (self.beyond, self.needed) = (None, None);
         out

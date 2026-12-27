@@ -2182,7 +2182,9 @@
   - Files are converted to the working space; its numbers are what is composited. Solids and colours are numbers of the working space: 0.18, 0.5, 0.9 under 50 % of 1, 0, 0 is 0.59, 0.25, 0.45, in ACEScg as in ACEScct. No working space, or Raw on either side: numbers as they are.
   - A file called Output – sRGB goes through the inverse of the output transform (0.18 → 0.075, 1 → 16.29).
   - `.aep`: `pcms` has the engine and the configuration, `PwCs` the working space, `pdvc` the display, a source's `CLRS` its own space after `ocsp`: JSON with the name a user sees and what was picked in base64 (`ocio/named.rs`; the format is described at length by the py_aep project).
-  - Scripts can set the engine and the configuration, not the spaces.
+  - Scripts can set the engine and the configuration, not the spaces; another configuration leaves the working space's name as it was.
+  - The OCIO effects go by the project's configuration. Their menus of colour spaces are its roles, a line, then all its spaces in its order; one not chosen from is at the working space. Views are those of the chosen display. With Adobe's engine the menus have one item and the effects do nothing.
+  - Of the output transforms for more than 100 nits the colours are limited under the scene's white, before the adaptation to D65: a little red can go below 0. The tables of ACES 1.2 cut that off, the transforms of the 1.3 configurations do not.
 
 ### AE-CMP-460 · HDR working spaces and HDR display preview (HDR 工作空间与 HDR 预览)
 

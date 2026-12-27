@@ -2,7 +2,8 @@
 // crosses the host boundary, so callbacks retain their original closures.
 (function (g) {
   "use strict";
-  var next = 0, palette = null;
+  // The palettes a script has shown, in that order, and the panel it is docked in.
+  var next = 0, windows = [], palettes = [], docked = null;
   var CONTROLS = /^(panel|tabbedpanel|tab|group|button|iconbutton|image|statictext|edittext|checkbox|radiobutton|dropdownlist|listbox|treeview|scrollbar|slider|progressbar)$/;
 
   // ---- images ----------------------------------------------------------------
@@ -325,9 +326,22 @@
     });
     return Math.round(most);
   }
+  function lines(text, width) {
+    var n = 0;
+    String(text).split("\n").forEach(function (line) {
+      var at = 0;
+      n++;
+      line.split(" ").forEach(function (word) {
+        var w = textWidth(word + " ");
+        if (at && at + w > width) { n++; at = 0; }
+        at += w;
+      });
+    });
+    return n;
+  }
   // [width, height] of a control by itself.
   function natural(c) {
-    var w = textWidth(c.text), lines = String(c.text).split("\n").length;
+    var w = textWidth(c.text);
     switch (c.type) {
       case "button": return [Math.max(80, w + 28), 31];
       case "iconbutton": return [37, 37];
@@ -341,7 +355,9 @@
       case "dropdownlist": return [Math.max(42, 33 + Math.max.apply(null, [0].concat(c.items.map(function (i) { return textWidth(i.text); })))), 27];
       case "listbox": case "treeview":
         return [Math.max(20, 14 + Math.max.apply(null, [0].concat(c.items.map(function (i) { return textWidth(i.text); })))), Math.max(35, 26 + 20 * c.items.length)];
-      default: return [w, 19 * lines];
+      default:
+        // Several lines are 200 wide at most, broken between words.
+        return c.properties.multiline ? [Math.min(200, w), 18 * (1 + lines(c.text, 200))] : [w, 19];
     }
   }
   function edges(node) { return Array.isArray(node.margins) ? node.margins : [node.margins, node.margins, node.margins, node.margins]; }
@@ -477,6 +493,7 @@
     Control.call(this, type, null, title, options);
     if (bounds) this.bounds = bounds;
     if (!/^(dialog|palette|window)$/.test(this.type)) throw new Error("unknown ScriptUI window type");
+    windows.push(this);
   }
   Window.prototype = Object.create(Control.prototype);
   Window.prototype.constructor = Window;
@@ -562,21 +579,30 @@
     var line = typeof e.line === "number" ? [null, e.line] : /script:(\d+)/.exec(e.stack || "");
     return (e.name || "Error") + (line ? " at line " + line[1] : "") + ": " + e.message;
   }
-  // `error`: one to tell with the window.
+  // Waits for what the user does with `root` and the other windows there are: until a dialog is
+  // closed, else until the last palette is. `error`: one to tell with the window.
   function interact(root, error) {
     if (typeof __uiWait !== "function") throw new Error("ScriptUI needs an interactive script host");
+    var dialog = root.type === "dialog";
+    function open() {
+      palettes = palettes.filter(function (w) { return w.visible; });
+      if (!root.visible && !dialog && palettes.length) root = palettes[0];
+      return root.visible;
+    }
     root.visible = true;
     if (error === undefined) error = null;
-    while (root.visible) {
+    while (open()) {
       var nodes = {}, tree = snapshot(root, nodes, 0);
+      var others = palettes.concat(docked && docked.visible ? [docked] : []).filter(function (w) { return w !== root; });
+      if (others.length) tree.others = others.map(function (w) { return snapshot(w, nodes, 0); });
       tree.images = newImages();
       // A callback error is reported for that event; the window stays usable, as in AE.
       if (error !== null) { tree.error = error; error = null; }
       var event = JSON.parse(__uiWait(JSON.stringify(tree)));
-      if (event.close) { root.close(2); continue; }
+      if (event.close) { (nodes[event.id] || root).close(2); continue; }
       if (event.task !== undefined) {
         try { (0, eval)(event.task); } catch (e) {
-          if (!root.visible) throw e;
+          if (!open()) throw e;
           error = describe(e);
         }
         continue;
@@ -588,7 +614,7 @@
       if (!c || !c.enabled) continue;
       if (event.kind === "mouseover" || event.kind === "mouseout") {
         try { listen(c, event.kind, g.ScriptUI.environment.keyboardState); } catch (e) {
-          if (!root.visible) throw e;
+          if (!open()) throw e;
           error = describe(e);
         }
         continue;
@@ -619,13 +645,13 @@
           }
           if (clicks) listen(c, "click", g.ScriptUI.environment.keyboardState);
         } catch (e) {
-          if (!root.visible) throw e;
+          if (!open()) throw e;
           error = describe(e);
         }
       }
       else if (event.kind === "onClick" && c.type === "button") {
         var name = (c.name || c.text).toLowerCase();
-        if (name === "ok" || name === "cancel") root.close(name === "ok" ? 1 : 2);
+        if (name === "ok" || name === "cancel") c.window.close(name === "ok" ? 1 : 2);
       }
     }
     return root._result;
@@ -638,8 +664,14 @@
     this.layout.layout(false);
     if (typeof this.onShow === "function") this.onShow();
     if (this.type === "dialog") return interact(this);
-    palette = this;
+    if (palettes.indexOf(this) < 0) palettes.push(this);
     this.visible = true;
+  };
+  Control.prototype.show = function () { this.visible = true; };
+  Control.prototype.hide = function () { this.visible = false; };
+  // The window of that type and title the script has made, open or not (AE 26.2.1).
+  Window.find = function (type, title) {
+    return windows.filter(function (w) { return w.type === type && w.text === String(title); })[0] || null;
   };
   g.Window = Window;
   g.Panel = Panel;
@@ -666,7 +698,8 @@
   // The script has ended, with `error` (or null). False: there is no window and no
   // task, so nobody has told the error.
   g.__finishUI = function (panel, error) {
-    var root = panel && panel.children.length ? panel : palette && palette.visible ? palette : null;
+    docked = panel && panel.children.length ? panel : null;
+    var root = docked || palettes.filter(function (w) { return w.visible; })[0] || null;
     if (!root && !g.__tasksLeft()) return false;
     if (root) { interact(root, error); error = null; }
     runTasks(error);
