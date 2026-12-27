@@ -56,11 +56,17 @@ pub(super) struct Push {
     pub slides: i64,
     /// How often both pass before the one that comes stays.
     pub rolls: f64,
-    /// How wide, of a frame 320 wide, at even speed.
+    /// How wide in a frame 180 high ([`by_height`]), at even speed.
     pub blur: f64,
     /// How far it is, and how fast.
     pub at: f64,
     pub speed: f64,
+}
+
+/// How much wider the blurs of these are in a frame `height` high than in one of 180 (which
+/// Premiere was asked for): those of its new effects go by the height, and two lines more.
+pub(super) fn by_height(height: f64) -> f64 {
+    (height + 2.0) / 182.0
 }
 
 /// How far a transition is on its curve, and how fast: 1 where it is even.
@@ -137,7 +143,7 @@ impl Push {
 
     /// How wide its blur is, in pixels of a frame of `size`: as wide up and down as sideways.
     fn width(self, size: DVec2) -> f64 {
-        size.x / 320.0 * self.blur.max(0.0) * self.speed
+        by_height(size.y) * self.blur.max(0.0) * self.speed
     }
 
     /// Whether the two follow each other without a gap, both on the move.
