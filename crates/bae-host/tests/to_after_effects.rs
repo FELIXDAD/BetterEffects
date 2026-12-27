@@ -21,14 +21,14 @@ fn path(v: &Json) -> PrimPath {
 fn layers_come_from_after_effects_and_go_back() {
     let mut builder = AppBuilder::new();
     builder.add_module(bae_effects::EffectsModule);
-    let app = builder.build();
+    let mut app = builder.build();
     let mut commands = CommandRegistry::with_builtins();
     bae_motion::register_commands(&mut commands);
     let defs = app.registry::<bae_model::EffectDef>();
     bae_motion::effect::register_effect_commands(&mut commands, defs);
     let mut stage = Stage::new();
     let who = AuthorId::new("user:test").unwrap();
-    let mut run = |stage: &mut Stage, id: &str, params: Json| {
+    let run = |stage: &mut Stage, id: &str, params: Json| {
         let ran = commands.execute(stage, &who, id, params);
         ran.unwrap_or_else(|e| panic!("{id}: {e}")).output
     };
