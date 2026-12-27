@@ -1,7 +1,7 @@
 //! What the edit workspace answers the Project panel ([`bae_ui_panels::project`]), and what a
 //! sequence is as an item of it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bae_edit::query;
@@ -57,8 +57,11 @@ pub(crate) struct EditSide {
     pub source: SharedEdit,
 }
 
-/// Files that are projects themselves: opened, not imported.
-const PROJECTS: [&str; 3] = ["bae", "baez", "aep"];
+/// Whether `file` is a project itself, ours or After Effects': opened, not imported.
+fn is_project(file: &Path) -> bool {
+    let aep = |e: &std::ffi::OsStr| e.eq_ignore_ascii_case("aep");
+    bae_model::project::is_named_project_or_package(file) || file.extension().is_some_and(aep)
+}
 
 /// Files into the project, into the folder `into`: another program's timeline as sequences,
 /// everything else as footage.
@@ -245,11 +248,7 @@ impl ProjectSide for EditSide {
         files: Vec<PathBuf>,
         into: Option<PrimPath>,
     ) {
-        let is = |f: &&PathBuf| {
-            let of = f.extension().and_then(|e| e.to_str());
-            of.is_some_and(|e| PROJECTS.iter().any(|p| e.eq_ignore_ascii_case(p)))
-        };
-        match files.iter().find(is) {
+        match files.iter().find(|f| is_project(f)) {
             Some(project) => {
                 let params = json!({ "path": project });
                 cx.invoke_with(bae_ui::action::ids::OPEN_PROJECT, params);
@@ -271,6 +270,10 @@ impl ProjectSide for EditSide {
                 self.select(cx, all);
             }
             actions::DESELECT => self.select(cx, Vec::new()),
+            // (Clips are not what is copied here.)
+            actions::CUT | actions::COPY | actions::PASTE => {
+                cx.notice(tr("Not made yet"));
+            }
             // Up and down: to the item above and below, not to another cut.
             actions::GO if matches!(word(action, "to"), Some("next" | "previous")) => {
                 panel.step(cx, word(action, "to") == Some("next"), false);
