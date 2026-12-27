@@ -423,7 +423,7 @@ mod tests {
     fn a_custom_output_is_simulated() {
         let at = |name: &str| PROFILES.iter().position(|p| *p == name).unwrap();
         let shown = |working: &str, simulate, v: [f32; 3]| {
-            let t = transform(ws(working, false), true, simulate, None);
+            let t = transform(ws(working, false), "", true, simulate, None);
             t.map_or(v, |t| t.apply(v))
         };
         let custom = |output: &str, preserve_rgb, simulation: &str| {
