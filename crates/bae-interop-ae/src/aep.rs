@@ -68,7 +68,8 @@ use crate::import::{sanitize, unique_name};
 use crate::mapping::mesh;
 use crate::names;
 pub use ffx::{
-    Ffx, FfxContent, FfxEffect, FfxProperty, FfxStyle, PER_CHAR_3D, PRESET_LAYER, is_ffx, read_ffx,
+    Ffx, FfxContent, FfxEffect, FfxProperty, FfxStyle, PER_CHAR_3D, PRESET_LAYER, ffx_effect,
+    is_ffx, read_ffx,
 };
 pub use font_records::{FontRecord, FontRecords, plainly_named_texts, with_font_records};
 pub use found::FoundFootage;
@@ -3377,14 +3378,15 @@ fn gradient(xml: &str) -> Option<GradientColors> {
 }
 
 /// One path (`shap`): a header with the closed flag and the bounding box
-/// (a fraction of the layer's size, or pixels), and per vertex three points:
-/// the vertex, its out handle, the next vertex's in handle. A project keeps
-/// their places in the box (0 to 1), a preset (.ffx) the points themselves:
-/// their bounds are the box then (all 256 paths of the presets AE 26.2.1
-/// ships with).
+/// (a fraction of the layer's size `w` × `h`, or pixels), and per vertex three
+/// points: the vertex, its out handle, the next vertex's in handle. A project
+/// keeps their places in the box (0 to 1; bit 0 of the flags), a preset (.ffx)
+/// the points themselves, in pixels: their bounds are the box then (all 269
+/// paths of the presets AE 26.2.1 ships with).
 fn bezier(shap: &Chunk<'_>, (w, h): (f64, f64)) -> Option<BezierPath> {
     let head = Fields(shap.child(b"shph")?.data);
-    let closed = head.u8(3)? & 0x08 == 0;
+    let flags = head.u8(3)?;
+    let closed = flags & 0x08 == 0;
     let [left, top, right, bottom] = [4, 8, 12, 16].map(|o| head.f32(o).map_or(0.0, f64::from));
     let list = shap.list_child(b"list")?;
     let lhd3 = Fields(list.child(b"lhd3")?.data);
@@ -3407,11 +3409,11 @@ fn bezier(shap: &Chunk<'_>, (w, h): (f64, f64)) -> Option<BezierPath> {
         let near = |a: f64, b: f64| (a - b).abs() <= 1e-3;
         near(lo, from) && near(hi, to)
     };
-    let own = same(bounds(0), left, right) && same(bounds(1), top, bottom);
+    let own = flags & 1 == 0 && same(bounds(0), left, right) && same(bounds(1), top, bottom);
     let point = |i: usize| -> [f64; 2] {
         let [u, v] = stored(i);
         if own {
-            return [u * w, v * h];
+            return [u, v];
         }
         [
             (left + u * (right - left)) * w,
