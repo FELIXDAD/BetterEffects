@@ -97,6 +97,43 @@ def walk(tree, path=(), en=()):
                                      state="hidden" if not m["visible"] else "on" if m["enabled"] else "off")
 
 
+def menu_groups(raw):
+    """The menu tree lists Help first. Use the measured left-to-right bar order."""
+    order = ["File", "Edit", "Image", "Layer", "Type", "Select", "Filter", "View",
+             "Plugins", "Window", "Help"]
+    out = {}
+
+    def visit(node, state, root, parent=None):
+        if node["kind"] != "main" or "submenu" not in node:
+            return
+        code = node["command"]
+        if parent and not code:
+            # Unnumbered extension groups can contain locally installed plug-ins.
+            return
+        ident = root if not parent else f"{root}-group-{str(code).replace('-', 'd')}"
+        row = out.setdefault(ident, dict(id=ident, parent=parent, command=code or None,
+                                         label=clean(node["title"]), en=node["name"],
+                                         states=[None] * len(STATES)))
+        if row["parent"] != parent or row["states"][state] is not None:
+            raise ValueError(f"Ambiguous group {ident}")
+        row["states"][state] = ("hidden" if not node["visible"] else
+                                "on" if node["enabled"] else "off")
+        for key, val in (("label", clean(node["title"])), ("en", node["name"])):
+            if row[key] != val:
+                row.setdefault(key + "ByState", {})[STATES[state]] = val
+        if node["name"] not in ("Open Recent", "Workspace"):
+            for child in node["submenu"]:
+                visit(child, state, root, ident)
+
+    for index, state in enumerate(STATES):
+        bar = {r["name"]: r for r in raw[state][0]["menuBarInfo"]["submenu"]}
+        if set(bar) != set(order):
+            raise ValueError("Review the application bar order")
+        for key in order:
+            visit(bar[key], index, key.lower())
+    return list(out.values())
+
+
 def menus(raw):
     trees = {}
     for state, data in raw.items():
@@ -200,7 +237,7 @@ def main():
     raw = {s: json.loads((args.local / (s+".json")).read_text("utf-8-sig")) for s in STATES}
     tables = shortcuts((args.local / "bindings.html").read_text("utf-8-sig"))
     menu = menus(raw)
-    data = dict(menus=dict(stateOrder=STATES, menus=menu), shortcuts=tables,
+    data = dict(menus=dict(stateOrder=STATES, groups=menu_groups(raw), menus=menu), shortcuts=tables,
                 tools=dict(tools=tools(raw["bg"][1]["tools"], tables["tools"])),
                 panels=dict(panels=panels(raw["bg"][2]["panelList"], tables["panels"], menu)),
                 filters=dict(filters=filters(menu)))

@@ -16,6 +16,1236 @@
     "hidden",
     "multi"
   ],
+  "groups": [
+    {
+      "id": "file",
+      "parent": null,
+      "command": null,
+      "label": "文件",
+      "en": "File",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "file-group-2100",
+      "parent": "file",
+      "command": 2100,
+      "label": "最近打开文件",
+      "en": "Open Recent",
+      "states": [
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "file-group-1600",
+      "parent": "file",
+      "command": 1600,
+      "label": "导出",
+      "en": "Export",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "file-group-1650",
+      "parent": "file",
+      "command": 1650,
+      "label": "自动",
+      "en": "Automate",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "file-group-1675",
+      "parent": "file",
+      "command": 1675,
+      "label": "脚本",
+      "en": "Scripts",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "file-group-1500",
+      "parent": "file",
+      "command": 1500,
+      "label": "导入",
+      "en": "Import",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "edit",
+      "parent": null,
+      "command": null,
+      "label": "编辑",
+      "en": "Edit",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "edit-group-1298",
+      "parent": "edit",
+      "command": 1298,
+      "label": "选择性粘贴",
+      "en": "Paste Special",
+      "states": [
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "edit-group-2200",
+      "parent": "edit",
+      "command": 2200,
+      "label": "变换",
+      "en": "Transform",
+      "states": [
+        "off",
+        "off",
+        "on",
+        "on",
+        "off",
+        "off",
+        "on"
+      ]
+    },
+    {
+      "id": "edit-group-2910",
+      "parent": "edit",
+      "command": 2910,
+      "label": "清理",
+      "en": "Purge",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "edit-group-2448",
+      "parent": "edit",
+      "command": 2448,
+      "label": "预设",
+      "en": "Presets",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "edit-group-2300",
+      "parent": "edit",
+      "command": 2300,
+      "label": "首选项",
+      "en": "Preferences",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "image",
+      "parent": null,
+      "command": null,
+      "label": "图像",
+      "en": "Image",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "image-group-1165",
+      "parent": "image",
+      "command": 1165,
+      "label": "模式",
+      "en": "Mode",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "image-group-1800",
+      "parent": "image",
+      "command": 1800,
+      "label": "调整",
+      "en": "Adjustments",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "image-group-2990",
+      "parent": "image",
+      "command": 2990,
+      "label": "图像旋转",
+      "en": "Image Rotation",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "image-group-7801",
+      "parent": "image",
+      "command": 7801,
+      "label": "变量",
+      "en": "Variables",
+      "states": [
+        "off",
+        "off",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "image-group-2821",
+      "parent": "image",
+      "command": 2821,
+      "label": "分析",
+      "en": "Analysis",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "image-group-2840",
+      "parent": "image-group-2821",
+      "command": 2840,
+      "label": "设置测量比例",
+      "en": "Set Measurement Scale",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "image-group-2850",
+      "parent": "image-group-2821",
+      "command": 2850,
+      "label": "选择数据点",
+      "en": "Select Data Points",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "layer",
+      "parent": null,
+      "command": null,
+      "label": "图层",
+      "en": "Layer",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "layer-group-2400",
+      "parent": "layer",
+      "command": 2400,
+      "label": "新建",
+      "en": "New",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "layer-group-2401",
+      "parent": "layer",
+      "command": 2401,
+      "label": "删除",
+      "en": "Delete",
+      "states": [
+        "off",
+        "off",
+        "on",
+        "on",
+        "off",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "layer-group-1309",
+      "parent": "layer",
+      "command": 1309,
+      "label": "图层样式",
+      "en": "Layer Style",
+      "states": [
+        "on",
+        "off",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "layer-group-1397",
+      "parent": "layer",
+      "command": 1397,
+      "label": "智能滤镜",
+      "en": "Smart Filter",
+      "states": [
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "layer-group-2979",
+      "parent": "layer",
+      "command": 2979,
+      "label": "新建填充图层",
+      "en": "New Fill Layer",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "layer-group-2978",
+      "parent": "layer",
+      "command": 2978,
+      "label": "新建调整图层",
+      "en": "New Adjustment Layer",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "layer-group-1290",
+      "parent": "layer",
+      "command": 1290,
+      "label": "图层蒙版",
+      "en": "Layer Mask",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "off",
+        "on",
+        "off"
+      ]
+    },
+    {
+      "id": "layer-group-1291",
+      "parent": "layer",
+      "command": 1291,
+      "label": "矢量蒙版",
+      "en": "Vector Mask",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "off",
+        "on",
+        "off"
+      ]
+    },
+    {
+      "id": "layer-group-3560",
+      "parent": "layer",
+      "command": 3560,
+      "label": "智能对象",
+      "en": "Smart Objects",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "layer-group-6433",
+      "parent": "layer-group-3560",
+      "command": 6433,
+      "label": "堆栈模式",
+      "en": "Stack Mode",
+      "states": [
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "layer-group-6350",
+      "parent": "layer",
+      "command": 6350,
+      "label": "视频图层",
+      "en": "Video Layers",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "layer-group-3540",
+      "parent": "layer",
+      "command": 3540,
+      "label": "栅格化",
+      "en": "Rasterize",
+      "states": [
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "layer-group-2710",
+      "parent": "layer",
+      "command": 2710,
+      "label": "排列",
+      "en": "Arrange",
+      "states": [
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "on"
+      ]
+    },
+    {
+      "id": "layer-group-3408",
+      "parent": "layer",
+      "command": 3408,
+      "label": "合并形状",
+      "en": "Combine Shapes",
+      "states": [
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "layer-group-1230",
+      "parent": "layer",
+      "command": 1230,
+      "label": "对齐",
+      "en": "Align",
+      "states": [
+        "off",
+        "off",
+        "off",
+        "on",
+        "off",
+        "off",
+        "on"
+      ],
+      "labelByState": {
+        "pixel": "将图层与选区对齐",
+        "selection": "将图层与选区对齐",
+        "locked": "将图层与选区对齐",
+        "hidden": "将图层与选区对齐"
+      },
+      "enByState": {
+        "pixel": "Align Layers to Selection",
+        "selection": "Align Layers to Selection",
+        "locked": "Align Layers to Selection",
+        "hidden": "Align Layers to Selection"
+      }
+    },
+    {
+      "id": "layer-group-1240",
+      "parent": "layer",
+      "command": 1240,
+      "label": "分布",
+      "en": "Distribute",
+      "states": [
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "layer-group-2700",
+      "parent": "layer",
+      "command": 2700,
+      "label": "修边",
+      "en": "Matting",
+      "states": [
+        "off",
+        "off",
+        "on",
+        "off",
+        "on",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "type",
+      "parent": null,
+      "command": null,
+      "label": "文字",
+      "en": "Type",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "type-group-9116",
+      "parent": "type",
+      "command": 9116,
+      "label": "面板",
+      "en": "Panels",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "type-group-9081",
+      "parent": "type",
+      "command": 9081,
+      "label": "消除锯齿",
+      "en": "Anti-Alias",
+      "states": [
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "type-group-9117",
+      "parent": "type",
+      "command": 9117,
+      "label": "文本排列方向",
+      "en": "Orientation",
+      "states": [
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "type-group-9070",
+      "parent": "type",
+      "command": 9070,
+      "label": "OpenType",
+      "en": "OpenType",
+      "states": [
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "type-group-22117",
+      "parent": "type",
+      "command": 22117,
+      "label": "转换为动态文本",
+      "en": "Convert to Dynamic Text",
+      "states": [
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "type-group-9115",
+      "parent": "type",
+      "command": 9115,
+      "label": "字体预览大小",
+      "en": "Font Preview Size",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "type-group-9118",
+      "parent": "type",
+      "command": 9118,
+      "label": "语言选项",
+      "en": "Language Options",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "select",
+      "parent": null,
+      "command": null,
+      "label": "选择",
+      "en": "Select",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "select-group-2600",
+      "parent": "select",
+      "command": 2600,
+      "label": "修改",
+      "en": "Modify",
+      "states": [
+        "off",
+        "off",
+        "off",
+        "on",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "filter",
+      "parent": null,
+      "command": null,
+      "label": "滤镜",
+      "en": "Filter",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "off",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "filter-group-d492",
+      "parent": "filter",
+      "command": -492,
+      "label": "风格化",
+      "en": "Stylize",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "filter-group-d503",
+      "parent": "filter",
+      "command": -503,
+      "label": "画笔描边",
+      "en": "Brush Strokes",
+      "states": [
+        "hidden",
+        "hidden",
+        "hidden",
+        "hidden",
+        "hidden",
+        "hidden",
+        "hidden"
+      ]
+    },
+    {
+      "id": "filter-group-d512",
+      "parent": "filter",
+      "command": -512,
+      "label": "模糊",
+      "en": "Blur",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "filter-group-d524",
+      "parent": "filter",
+      "command": -524,
+      "label": "模糊画廊",
+      "en": "Blur Gallery",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "filter-group-d525",
+      "parent": "filter",
+      "command": -525,
+      "label": "扭曲",
+      "en": "Distort",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "filter-group-d538",
+      "parent": "filter",
+      "command": -538,
+      "label": "锐化",
+      "en": "Sharpen",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "filter-group-d544",
+      "parent": "filter",
+      "command": -544,
+      "label": "视频",
+      "en": "Video",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "filter-group-d547",
+      "parent": "filter",
+      "command": -547,
+      "label": "素描",
+      "en": "Sketch",
+      "states": [
+        "hidden",
+        "hidden",
+        "hidden",
+        "hidden",
+        "hidden",
+        "hidden",
+        "hidden"
+      ]
+    },
+    {
+      "id": "filter-group-d562",
+      "parent": "filter",
+      "command": -562,
+      "label": "纹理",
+      "en": "Texture",
+      "states": [
+        "hidden",
+        "hidden",
+        "hidden",
+        "hidden",
+        "hidden",
+        "hidden",
+        "hidden"
+      ]
+    },
+    {
+      "id": "filter-group-d569",
+      "parent": "filter",
+      "command": -569,
+      "label": "像素化",
+      "en": "Pixelate",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "filter-group-d577",
+      "parent": "filter",
+      "command": -577,
+      "label": "渲染",
+      "en": "Render",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "filter-group-d582",
+      "parent": "filter",
+      "command": -582,
+      "label": "艺术效果",
+      "en": "Artistic",
+      "states": [
+        "hidden",
+        "hidden",
+        "hidden",
+        "hidden",
+        "hidden",
+        "hidden",
+        "hidden"
+      ]
+    },
+    {
+      "id": "filter-group-d598",
+      "parent": "filter",
+      "command": -598,
+      "label": "杂色",
+      "en": "Noise",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "filter-group-d604",
+      "parent": "filter",
+      "command": -604,
+      "label": "其它",
+      "en": "Other",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "off",
+        "off",
+        "off"
+      ]
+    },
+    {
+      "id": "view",
+      "parent": null,
+      "command": null,
+      "label": "视图",
+      "en": "View",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "view-group-2800",
+      "parent": "view",
+      "command": 2800,
+      "label": "校样设置",
+      "en": "Proof Setup",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "view-group-1201",
+      "parent": "view",
+      "command": 1201,
+      "label": "像素长宽比",
+      "en": "Pixel Aspect Ratio",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "view-group-5990",
+      "parent": "view",
+      "command": 5990,
+      "label": "屏幕模式",
+      "en": "Screen Mode",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "view-group-3509",
+      "parent": "view",
+      "command": 3509,
+      "label": "显示",
+      "en": "Show",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "view-group-3529",
+      "parent": "view",
+      "command": 3529,
+      "label": "对齐到",
+      "en": "Snap To",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "view-group-22005",
+      "parent": "view",
+      "command": 22005,
+      "label": "参考线",
+      "en": "Guides",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "plugins",
+      "parent": null,
+      "command": null,
+      "label": "增效工具",
+      "en": "Plugins",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "window",
+      "parent": null,
+      "command": null,
+      "label": "窗口",
+      "en": "Window",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "window-group-5114",
+      "parent": "window",
+      "command": 5114,
+      "label": "排列",
+      "en": "Arrange",
+      "states": [
+        "off",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "window-group-5113",
+      "parent": "window",
+      "command": 5113,
+      "label": "工作区",
+      "en": "Workspace",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "help",
+      "parent": null,
+      "command": null,
+      "label": "帮助",
+      "en": "Help",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    },
+    {
+      "id": "help-group-1400",
+      "parent": "help",
+      "command": 1400,
+      "label": "关于增效工具",
+      "en": "About Plugins",
+      "states": [
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on",
+        "on"
+      ]
+    }
+  ],
   "menus": [
     {
       "id": "help-1990",
