@@ -18,13 +18,14 @@ pub(crate) mod renumber;
 pub(crate) use bae_ui_panels::effect_controls::plugin_ui;
 pub use bae_ui_panels::effects::{AeEffect, EffectRegistries, param_label_of, same_in_chinese};
 pub(crate) use bae_ui_panels::effects::{
-    EffectDrag, ae_params, chinese, definition, instance_controls, instance_name, is_missing,
-    layer_of, param_label, param_of, param_position, popup_of, registries, reorder_index,
-    shown_name, slider_range,
+    EffectDrag, chinese, definition, instance_controls, instance_name, is_missing, layer_of,
+    param_label, param_of, param_position, popup_of, registries, reorder_index, shown_name,
+    slider_range,
 };
 #[cfg(test)]
 pub(crate) use bae_ui_panels::effects::{
-    below_project_depth, effect_name, global, gpu_accelerated, layer_masks, option_labels,
+    ae_params, below_project_depth, effect_name, global, gpu_accelerated, layer_masks,
+    option_labels,
 };
 pub(crate) use plugin_ui::color_picker as plugin_color_picker;
 
@@ -535,7 +536,6 @@ mod tests;
 
 #[cfg(test)]
 mod directory_tests {
-    use bae_app::Registry;
 
     use super::*;
 
