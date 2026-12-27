@@ -137,6 +137,10 @@ impl Track {
             self.seek(self.from)?;
             step = self.step(cancel);
         }
+        if matches!(step, Err(MediaError::Platform { .. })) {
+            // It is of no more use: the next picture gets another.
+            self.decoder = None;
+        }
         step.map_err(|error| match error {
             MediaError::Platform { .. } if !self.began => {
                 let bits = if has_ten_bits(self) { " 10-bit" } else { "" };
