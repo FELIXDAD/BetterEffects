@@ -76,10 +76,11 @@ pub(super) fn watch(parts: Vec<Arc<dyn ShellPart>>) {
 
 #[cfg(windows)]
 pub(super) fn watch(hwnd: windows::Win32::Foundation::HWND, parts: Vec<Arc<dyn ShellPart>>) {
-    let _ = PARTS.set(parts);
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{WM_FONTCHANGE, WM_NCDESTROY};
+
+    let _ = PARTS.set(parts);
 
     /// Beside the menu painter's subclass (ID 1).
     const ID: usize = 2;

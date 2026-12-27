@@ -152,6 +152,13 @@ impl AppModule for ShellModule {
         let badge: Arc<dyn bae_ui::ToolbarBadge> =
             Arc::new(crate::collab::Badge(app.registry::<dyn bae_ui::Craft>()));
         app.insert_resource(badge);
+        // The menus every program has. (A module registers those of its own.)
+        bae_ui::menu::register_mnemonics(&[
+            ("文件", 'F'),
+            ("编辑", 'E'),
+            ("视图", 'V'),
+            ("帮助", 'H'),
+        ]);
     }
 
     fn finish(&self, app: &mut AppBuilder) {
