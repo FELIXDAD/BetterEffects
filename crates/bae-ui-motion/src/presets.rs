@@ -163,16 +163,22 @@ pub(crate) struct IndexedPreset {
     /// The folder it is in, below the one listed.
     pub folder: String,
     pub name: String,
-    pub path: PathBuf,
+    pub path: Arc<Path>,
     /// The one effect it holds (a preset for that effect's own menu); not
     /// looked up for After Effects' presets.
     pub effect: Option<String>,
+    /// What a search finds it by, in small letters: its name and the folders it is in.
+    pub find: String,
     stamp: Option<(std::time::SystemTime, u64)>,
 }
 
 impl IndexedPreset {
+    fn found_by(folder: &str, name: &str) -> String {
+        format!("{}\n{}", name.to_lowercase(), folder.to_lowercase())
+    }
+
     pub(crate) fn source(&self) -> PresetSource {
-        PresetSource::File(self.path.clone())
+        PresetSource::File(self.path.to_path_buf())
     }
 
     /// What applying it adds.
@@ -264,9 +270,10 @@ impl PresetIndex {
                     entries: list(&folder)
                         .into_iter()
                         .map(|(folder, name, path)| IndexedPreset {
+                            find: IndexedPreset::found_by(&folder, &name),
                             folder,
                             name,
-                            path,
+                            path: path.into(),
                             effect: None,
                             stamp: None,
                         })
@@ -282,8 +289,9 @@ impl PresetIndex {
                         .ok()
                         .and_then(|m| Some((m.modified().ok()?, m.len())));
                     if stamp.is_some()
-                        && let Some(entry) =
-                            previous.iter().find(|e| e.path == path && e.stamp == stamp)
+                        && let Some(entry) = previous
+                            .iter()
+                            .find(|e| *e.path == *path && e.stamp == stamp)
                     {
                         return Some(entry.clone());
                     }
@@ -292,9 +300,10 @@ impl PresetIndex {
                         _ => None,
                     };
                     Some(IndexedPreset {
+                        find: IndexedPreset::found_by(&folder, &name),
                         folder,
                         name,
-                        path,
+                        path: path.into(),
                         effect,
                         stamp,
                     })
