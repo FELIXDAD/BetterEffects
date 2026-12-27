@@ -408,6 +408,7 @@
       "observations": [
         "blend-modes",
         "clipping",
+        "decontaminate",
         "layer-style",
         "layer-style-order",
         "layers",

@@ -7790,6 +7790,9 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "decontaminate"
       ]
     },
     {
@@ -10236,6 +10239,9 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "decontaminate"
       ]
     },
     {
