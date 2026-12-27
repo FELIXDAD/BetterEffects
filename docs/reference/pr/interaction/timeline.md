@@ -1,6 +1,6 @@
 # 时间轴 / Timelines
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 129 项。已测外观、剪辑、按键、字幕、菜单、图形、标记、轨高、时码、粘贴、过渡、音量插值、单轨切分与不同目标轨组合。锁定和隐藏待查。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 159 项。已测外观、按键、轨道头、剪辑、字幕、菜单、图形、标记、时码、过渡、音量插值、目标轨、锁定、输出、启用、链接和编组。间隙与多轨拖动细节待测。
 
 101 至 105 覆盖 「pr:panel/timeline」、「pr:menu/window.timelines」。详见 [timeline.json](timeline.json)。
 
@@ -1957,3 +1957,327 @@ A1 是唯一目标，第二段声音有白框，播放头在 967。按一次 Ctr
 撤销 118 的 Ctrl+K。画面接回 [1600,2400)，重新与整段声音链接。两次标记剪辑、两次清除和一次切分各占一步。目标轨切换和移动播放头没有插入额外的撤销步骤。播放头仍在 2000。
 
 本机图名为 timeline-b-undoiostep5.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+## 锁定声音轨与关闭视频输出
+
+沿用 085 的四对链接片段。目标 V1、A1 都亮，链接选择开启，焦点在时间轴。点位以面板左上角为原点。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+### PR-TIMELINE-130 选中链接对以后锁定 A1
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+第 967 帧，点 V1 的第二段 (789,474)〔526,316〕，音视频都有白框。点 A1 开锁图标 (77,564)〔51.33,376〕。
+
+A1 白框消失，V1 白框保留。A1 目标按钮仍是蓝底，轨号变暗。闭锁图标底色 #4B4B4B，按钮区域约 36 × 37〔24 × 24.67〕。片段上出现向右上倾斜的线。深青底 #004B67 上，线芯 #4A4A4A，横向每 12〔8〕像素重复。播放头不动。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| A1 锁定前后变化区 | 38.67 | 364.67 | 24 | 24.67 |
+
+本机图名为 timeline-b-alock.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-131 在链接声音被锁时单击视频
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+清除选择，A1 仍锁定。单击 V1 第二段 (789,474)〔526,316〕。
+
+第二段视频有白框，锁住的声音不跟选。
+
+本机图名为 timeline-b-alockvideoclick.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-132 单击锁定片段
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+保留第二段视频白框。单击 A1 第二段内的斜线区 (891,595)〔594,396.67〕。
+
+视频白框也消失。没有选中 A1 片段。
+
+本机图名为 timeline-b-alockaudioclick.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-133 锁定后按 D
+
+「pr:panel/timeline」
+
+A1 已锁，V1、A1 目标都蓝。第 967 帧，无白框。按一次 D。
+
+只有第二段视频出现白框。
+
+本机图名为 timeline-b-alockd.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-134 锁定后全选
+
+「pr:panel/timeline」、「pr:menu/edit.select-all」
+
+A1 仍锁，第二段视频有白框。按一次 Ctrl+A。
+
+V1 四段都有白框，A1 四段均无白框。
+
+本机图名为 timeline-b-alockall.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-135 锁定轨和切所有轨道
+
+「pr:panel/timeline」、「pr:menu/sequence.add-edit-to-all-tracks」、「pr:menu/edit.undo」
+
+锁定 A1，V1 和 A1 都是目标。清空选择，播放头放在 2000。按 Ctrl+Shift+K。
+
+仅 V1 切开，整段 A1 保持 [1600,2400)。V1 左段仍与 A1 链接，右段无链接。一次 Ctrl+Z 恢复原来的四对链接片段。
+
+本机图名为 timeline-b-alockk.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-alockkundo.png。
+
+### PR-TIMELINE-136 解锁 A1
+
+「pr:panel/timeline」
+
+撤销切分，回到 967，无白框。再次点击 A1 锁 (77,564)〔51.33,376〕。
+
+斜线消失，按钮恢复开锁，两个目标都亮，没有自动选中片段。
+
+本机图名为 timeline-b-aunlock.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-137 关闭 V1 输出
+
+「pr:panel/timeline」
+
+第 967 帧，无选择，V1、A1 都解锁。点 V1 的眼睛 (183,461)〔122,307.33〕。
+
+图标变成带斜线的眼睛，按钮有灰底。轨上视频仍可见，片段区与重新打开输出后的截图一致。没有锁定斜线或白框，目标 V1 仍蓝。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| V1 输出开关变化区 | 110.67 | 284 | 24 | 24 |
+
+本机图名为 timeline-b-vhide.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-138 选中关闭输出的视频
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+V1 输出关闭，其余同 137。点第二段视频 (789,474)〔526,316〕。
+
+第二对音视频都有白框。
+
+本机图名为 timeline-b-hiddenclick.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-139 输出关闭后按 D
+
+「pr:panel/timeline」
+
+清空选择，V1 输出仍关闭，播放头在 967。按一次 D。
+
+第二段视频和声音同时出现白框。
+
+本机图名为 timeline-b-vhided.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-140 关闭画面输出后切开
+
+「pr:panel/timeline」、「pr:menu/sequence.add-edit」、「pr:menu/edit.undo」
+
+V1 输出关闭，两轨都是目标。清空选择，播放头放在 2000。按 Ctrl+K。
+
+音视频均切开，切点两侧各自成对链接。一次 Ctrl+Z 恢复原来的四对链接片段。
+
+本机图名为 timeline-b-vhidek.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-vhidekundo.png。
+
+### PR-TIMELINE-141 重新打开轨道输出
+
+「pr:panel/timeline」
+
+撤销切分，回到第 967 帧。再点一次 V1 眼睛 (183,461)〔122,307.33〕。
+
+眼睛图标的斜线和灰底消失，轨上仍为原来的四段，无选中项。
+
+本机图名为 timeline-b-vshow.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+## 取消链接、重新链接和撤销
+
+V1、A1 是目标轨，未锁定，链接选择开启。第 967 帧，第二段占 [800,1600)。剪辑菜单与保存后的链接组逐次核对。原点在时间轴面板左上角。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+### PR-TIMELINE-142 从选中的视频解除链接
+
+「pr:panel/timeline」、「pr:menu/clip.link」、「pr:menu/sequence.linked-selection」
+
+点 V1 第二段 (789,474)〔526,316〕，整对有白框。剪辑菜单中取消链接可用，编组、取消编组灰。按一次 Ctrl+L。
+
+两段的链接组均清空。视频保留白框，声音白框消失。两段位置、源入点和播放头不动。此时剪辑菜单仍写取消链接，但已灰。
+
+本机图名为 timeline-b-unlink.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-143 再选失去链接的画面
+
+「pr:panel/timeline」、「pr:menu/clip.link」、「pr:menu/sequence.linked-selection」、「pr:tool/selection」
+
+沿用 142。点空白，再点 V1 第二段 (789,474)〔526,316〕。
+
+重新选中视频，声音没有白框。取消链接仍灰。
+
+本机图名为 timeline-b-unlinkclick.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-144 重新链接同一段声音
+
+「pr:panel/timeline」、「pr:menu/clip.link」、「pr:menu/sequence.linked-selection」、「pr:menu/clip.group」
+
+按住 Shift 点下方第二段声音 (789,593)〔526,395.33〕。松开 Shift。剪辑菜单里链接、编组可用，取消编组灰。按一次 Ctrl+L。
+
+画面、声音都有白框，重新归入同一个链接组。菜单变为取消链接，编组灰。
+
+本机图名为 timeline-b-relink.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-145 从声音选回链接对
+
+「pr:panel/timeline」、「pr:menu/clip.link」、「pr:menu/sequence.linked-selection」、「pr:tool/selection」
+
+保持刚才的链接关系。点空白，再点 A1 第二段 (789,593)〔526,395.33〕。
+
+画面和声音都选中。
+
+本机图名为 timeline-b-linkclick.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-146 撤销刚才的重新链接
+
+「pr:panel/timeline」、「pr:menu/clip.link」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+两段均有白框，编辑菜单写撤消。按一次 Ctrl+Z。
+
+两段依旧都有白框。保存后两段均没有链接组，重新链接只占一步撤销。这时只看白框无法判断还是否链接。
+
+本机图名为 timeline-b-linkundo.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-147 再撤销最初的取消链接
+
+「pr:panel/timeline」、「pr:menu/clip.link」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+两段有白框，链接组为空。按一次 Ctrl+Z。
+
+第二对恢复到原来的同一链接组。四对片段的区间、源入点与链接关系和 142 前一致。
+
+本机图名为 timeline-b-unlinkundo.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+## 禁用片段和跨段编组
+
+沿用 085 的四对链接片段，第 967 帧。输出开启，轨道未锁定，链接选择和 V1、A1 目标都开。点位以时间轴面板左上角为原点。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+### PR-TIMELINE-148 关闭一对片段的启用勾选
+
+「pr:panel/timeline」、「pr:menu/clip.enable」
+
+英文输入，点第二段视频 (789,474)〔526,316〕 选中整对。剪辑 › 启用有勾。按一次 Shift+E。
+
+勾消失，视频和声音都变暗，二者仍有白框。视频、音频的静音标志均写入。选中状态下视频和声音各取 x 951〔634〕、y 471、561〔314、374〕。底色均从 #005576 变成 #00222F。轨道输出和链接关系不变。
+
+本机图名为 timeline-b-flipenable.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-149 点禁用片段
+
+「pr:panel/timeline」、「pr:menu/clip.enable」、「pr:tool/selection」
+
+保持第二对禁用。点空白，再点第二段视频 (789,474)〔526,316〕。
+
+两段仍可选中，启用无勾，取消链接可用。
+
+本机图名为 timeline-b-offclick.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-150 撤销禁用
+
+「pr:panel/timeline」、「pr:menu/clip.enable」、「pr:menu/edit.undo」
+
+第二对仍有白框，编辑菜单写撤消。按一次 Ctrl+Z。
+
+两段一起恢复原底色，启用重新有勾。保存后两个静音标志均消失。
+
+本机图名为 timeline-b-flipundo.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-151 两对不相邻片段的菜单
+
+「pr:panel/timeline」、「pr:menu/clip.group」、「pr:menu/clip.ungroup」、「pr:tool/selection」
+
+没有白框。点第二段视频 (789,474)〔526,316〕，再按 Shift 点第四段视频 (1512,474)〔1008,316〕。
+
+第二、第四对都选中。剪辑菜单中编组可用，取消编组灰。
+
+本机图名为 timeline-b-groupbase.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-152 编组两对链接片段
+
+「pr:panel/timeline」、「pr:menu/clip.group」、「pr:menu/clip.ungroup」
+
+保持 151 的选择。按一次 Ctrl+G。
+
+四个片段保留白框。编组变灰，取消编组可用。原来的两对音视频仍各自链接，第三对未加入。
+
+本机图名为 timeline-b-groupapply.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-153 单击组内的一个成员
+
+「pr:panel/timeline」、「pr:menu/clip.group」、「pr:menu/clip.ungroup」、「pr:tool/selection」
+
+保留编组。点空白，再点第二段视频 (789,474)〔526,316〕。
+
+第二和第四对一起有白框。第三对仍没有白框。
+
+本机图名为 timeline-b-groupclick.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-154 越过编组和链接单选视频
+
+「pr:panel/timeline」、「pr:menu/clip.group」、「pr:menu/clip.ungroup」、「pr:tool/selection」、「pr:menu/clip.link」
+
+仍为同一组，先点空白。按住 Alt 点第四段视频 (1512,474)〔1008,316〕 后松开 Alt。
+
+只有第四段视频有白框，声音和第二对都不跟选。剪辑菜单中取消链接灰，取消编组仍可用。
+
+本机图名为 timeline-b-groupalt.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-155 解除编组
+
+「pr:panel/timeline」、「pr:menu/clip.group」、「pr:menu/clip.ungroup」
+
+点空白，再单击第四段视频，选回整组。按一次 Ctrl+Shift+G。
+
+原组的四个片段仍有白框。编组变可用，取消编组灰。
+
+本机图名为 timeline-b-groupremove.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-156 取消编组后点击同一处
+
+「pr:panel/timeline」、「pr:menu/clip.group」、「pr:menu/clip.ungroup」、「pr:tool/selection」
+
+保持解除编组后的片段位置。点空白，再点第四段视频 (1512,474)〔1008,316〕。
+
+仅第四对有白框，声音仍跟选。
+
+本机图名为 timeline-b-groupafter.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-157 撤销解除编组
+
+「pr:panel/timeline」、「pr:menu/clip.group」、「pr:menu/clip.ungroup」、「pr:menu/edit.undo」
+
+只有第四对有白框。编辑菜单写撤消。按一次 Ctrl+Z。
+
+取消编组恢复可用，但现有白框只在第四对上。
+
+本机图名为 timeline-b-groupundo.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-158 确认组已恢复
+
+「pr:panel/timeline」、「pr:menu/clip.group」、「pr:menu/clip.ungroup」、「pr:tool/selection」
+
+刚撤销解除编组。点空白，再点第二段视频 (789,474)〔526,316〕。
+
+第二、第四对又同时选中。
+
+本机图名为 timeline-b-groupcheck.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-159 再撤销最初的编组
+
+「pr:panel/timeline」、「pr:menu/clip.group」、「pr:menu/clip.ungroup」、「pr:menu/edit.undo」
+
+第二、第四对已选。按一次 Ctrl+Z。
+
+两对仍有白框。保存后的片段起止点、源入点和链接组回到编组前。
+
+本机图名为 timeline-b-groupundoend.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
