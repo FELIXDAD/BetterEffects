@@ -1460,9 +1460,7 @@ impl Shell {
             ids::REVEAL_FILE => {
                 self.set_notice(String::new());
                 if let Some(path) = inv.params["path"].as_str() {
-                    let path = std::path::Path::new(path);
-                    let there = path.ancestors().find(|p| p.exists());
-                    bae_platform::reveal(there.unwrap_or(path));
+                    bae_platform::reveal_nearest(path.into());
                 }
             }
             ids::SHOW_PANEL => {

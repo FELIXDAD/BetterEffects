@@ -693,6 +693,9 @@ pub struct QueueItem {
     pub label: usize,
     /// When its render started (AE's Started column).
     pub started: Option<std::time::SystemTime>,
+    /// Where that render wrote its outputs, one for each: the panel shows these, whatever the
+    /// disk has become since.
+    written: Vec<PathBuf>,
     cancel: Arc<AtomicBool>,
 }
 
@@ -1259,6 +1262,7 @@ impl RenderQueue {
             )],
             log: LogMode::Errors,
             log_file: None,
+            written: Vec::new(),
             start,
             end,
             span: (Span::WorkArea, (start, end)),
@@ -1446,6 +1450,7 @@ impl RenderQueue {
         copy.render = true;
         copy.started = None;
         copy.log_file = None;
+        copy.written.clear();
         copy.cancel = Arc::default();
         copy.status = ItemStatus::Queued;
         if !keep_names {
@@ -1557,6 +1562,7 @@ impl RenderQueue {
             output.replace_agreed = None;
         }
         item.started = Some(std::time::SystemTime::now());
+        item.written.clear();
         Some(Job {
             id: item.id,
             comp: item.comp.clone(),
@@ -2381,6 +2387,16 @@ const GPU_STOPPED: &str = "The GPU stopped drawing, so the frames would come out
 ///   or movie extension is replaced (the panel says so,
 ///   [`extension_follows_format`]).
 fn output_path(output: &Path, format: ExportFormat, comp: &str) -> Result<PathBuf, RenderError> {
+    output_path_if(output, format, comp, Path::is_dir)
+}
+
+/// [`output_path`] with what the disk says of a path: whether it is a folder.
+fn output_path_if(
+    output: &Path,
+    format: ExportFormat,
+    comp: &str,
+    is_folder_there: impl Fn(&Path) -> bool,
+) -> Result<PathBuf, RenderError> {
     let text = output.as_os_str().to_string_lossy();
     if text.trim().is_empty() {
         return Err(RenderError::Other(
@@ -2395,7 +2411,7 @@ fn output_path(output: &Path, format: ExportFormat, comp: &str) -> Result<PathBu
         whole = default_output_dir().join(output);
         &whole
     };
-    if is_folder || output.is_dir() || output.file_name().is_none() {
+    if is_folder || output.file_name().is_none() || is_folder_there(output) {
         return Ok(output.join(default_file_name(comp, format)));
     }
     let known = output
@@ -2413,12 +2429,96 @@ fn output_path(output: &Path, format: ExportFormat, comp: &str) -> Result<PathBu
     })
 }
 
-/// Where `module` of `comp` writes when that is not what it says: a folder, not a whole path.
-/// (Another extension is told by itself, [`extension_follows_format`].)
-fn other_place(module: &QueueOutput, comp: &str) -> Option<PathBuf> {
-    let given = Path::new(&module.output);
-    let place = output_path(given, module.format, comp).ok()?;
-    (place.parent() != given.parent()).then_some(place)
+/// Asks the disk whether a path is a folder (in tests: something that counts).
+#[derive(Clone)]
+struct Disk(Arc<dyn Fn(&Path) -> bool + Send + Sync>);
+
+impl Default for Disk {
+    fn default() -> Self {
+        Self(Arc::new(Path::is_dir))
+    }
+}
+
+impl std::fmt::Debug for Disk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Disk")
+    }
+}
+
+/// Where an output will go, for the panel. That is drawn many times a second and must not wait
+/// for a disk: a share that is gone takes seconds to answer. It is asked once for each output,
+/// format, comp and state, on a thread of its own; until it has answered the path counts as
+/// that of a file.
+#[derive(Debug, Default)]
+struct Place {
+    of: Option<(
+        String,
+        ExportFormat,
+        String,
+        std::mem::Discriminant<ItemStatus>,
+    )>,
+    answer: Arc<OnceLock<bool>>,
+    answered: bool,
+    /// The whole path; `None` without an output.
+    path: Option<PathBuf>,
+}
+
+impl Place {
+    fn follow(
+        &mut self,
+        module: &QueueOutput,
+        comp: &str,
+        state: std::mem::Discriminant<ItemStatus>,
+        disk: &Disk,
+        ctx: &egui::Context,
+    ) {
+        let same = self.of.as_ref().is_some_and(|(output, format, name, of)| {
+            *output == module.output && *format == module.format && name == comp && *of == state
+        });
+        let given = Path::new(&module.output);
+        let find = |folder: bool, asked: &mut Option<PathBuf>| {
+            let there = std::cell::RefCell::new(None);
+            let path = output_path_if(given, module.format, comp, |path| {
+                *there.borrow_mut() = Some(path.to_owned());
+                folder
+            });
+            *asked = there.into_inner();
+            path.ok()
+        };
+        if !same {
+            let mut asked = None;
+            self.path = find(false, &mut asked);
+            self.of = Some((module.output.clone(), module.format, comp.to_owned(), state));
+            self.answer = Arc::default();
+            // (Nothing to ask when the text says it.)
+            self.answered = asked.is_none();
+            if let Some(path) = asked {
+                let (disk, answer, ctx) = (disk.clone(), self.answer.clone(), ctx.clone());
+                let asks = std::thread::Builder::new().name("bae-output-folder".into());
+                let asks = asks.spawn(move || {
+                    let _ = answer.set((disk.0)(&path));
+                    ctx.request_repaint();
+                });
+                if let Err(error) = asks {
+                    tracing::warn!("not asked what an output is: {error}");
+                }
+            }
+        } else if !self.answered
+            && let Some(&folder) = self.answer.get()
+        {
+            self.answered = true;
+            if folder {
+                self.path = find(true, &mut None);
+            }
+        }
+    }
+
+    /// The path when it is not where `output` says: that is a folder, or not a whole path.
+    /// (Another extension is told by itself, [`extension_follows_format`].)
+    fn other_than(&self, output: &str) -> Option<&Path> {
+        let path = self.path.as_deref()?;
+        (path.parent() != Path::new(output).parent()).then_some(path)
+    }
 }
 
 /// The extension the output will get when the typed one does not match the
@@ -2724,6 +2824,9 @@ pub(crate) fn run_worker(
                             .filter_map(move |o| Written::of(o, &name, frames))
                     })
                     .collect();
+                if let Some(item) = queue.lock().item_mut(job.id) {
+                    item.written = writes.iter().map(|w| w.path.clone()).collect();
+                }
                 let taken = writes
                     .iter()
                     .filter(|_| !job.skip_existing)
@@ -2939,6 +3042,7 @@ pub struct RenderQueuePanel {
     details: bool,
     naming: Option<(u64, Option<usize>, NameDialog)>,
     file_editor: Option<filenames::Editor>,
+    disk: Disk,
 }
 
 impl Panel for RenderQueuePanel {
@@ -3236,6 +3340,7 @@ impl RenderQueuePanel {
                             library.as_deref(),
                             project.as_deref(),
                             view,
+                            &self.disk,
                             &mut command,
                             &mut open,
                             &mut select,
@@ -3348,13 +3453,8 @@ struct ItemView {
     modules: std::collections::HashSet<usize>,
     /// Where the longest template name of its rows ends, from the row's left.
     links_end: f32,
-}
-
-impl QueueItem {
-    /// The whole path `output` of it is written to.
-    fn place(&self, output: &QueueOutput) -> Option<PathBuf> {
-        output_path(Path::new(&output.output), output.format, &self.comp_name).ok()
-    }
+    /// Where its outputs will go.
+    places: Vec<Place>,
 }
 
 /// What to say when all of a render is over, wherever the user looks, and what to do about it:
@@ -3367,9 +3467,7 @@ fn over(items: &[&QueueItem]) -> Option<serde_json::Value> {
         })
         .collect();
     if let [(item, why), rest @ ..] = failed.as_slice() {
-        let place = item
-            .place(&item.outputs[0])
-            .map(|p| p.display().to_string());
+        let place = item.written.first().map(|p| p.display().to_string());
         let mut text = tr("“{file}” was not exported: {why}")
             .replace("{file}", place.as_deref().unwrap_or(&item.comp_name))
             .replace("{why}", why);
@@ -3472,15 +3570,9 @@ fn whole_path(ui: &mut egui::Ui, title: &str, path: &Path) {
         let link = ui.link(path.display().to_string());
         bae_ui::a11y::value_source(&link, bae_ui::a11y::VERBATIM_VALUE);
         if link.on_hover_text(tr(reveal_label())).clicked() {
-            reveal_nearest(path);
+            bae_platform::reveal_nearest(path.to_owned());
         }
     });
-}
-
-/// Shows `path` in its folder, or the nearest folder there is.
-fn reveal_nearest(path: &Path) {
-    let there = path.ancestors().find(|p| p.exists());
-    bae_platform::reveal(there.unwrap_or(path));
 }
 
 /// A twirled-open row's details, dim and indented under the row title.
@@ -3501,6 +3593,7 @@ fn item_ui(
     library: Option<&Library>,
     project: Option<&Path>,
     view: &mut ItemView,
+    disk: &Disk,
     command: &mut Option<(u64, ItemAction)>,
     open: &mut Option<(u64, QueueLink)>,
     select: &mut Option<(u64, bool)>,
@@ -3699,17 +3792,15 @@ fn item_ui(
     });
     if let ItemStatus::Failed(message) = &item.status {
         ui.colored_label(ui.visuals().error_fg_color, message);
-        if let Some(path) = item.place(&item.outputs[0]) {
-            whole_path(ui, tr("Not written:"), &path);
+        if let Some(path) = item.written.first() {
+            whole_path(ui, tr("Not written:"), path);
         }
     }
     // AE has the name alone, and greys it: where it is, is what people ask.
     if let Some(path) = rendered_file(item) {
         whole_path(ui, tr("Saved to:"), path);
-        for output in item.outputs.iter().skip(1) {
-            if let Some(path) = item.place(output) {
-                whole_path(ui, tr("Saved to:"), &path);
-            }
+        for path in item.written.iter().skip(1) {
+            whole_path(ui, tr("Saved to:"), path);
         }
     }
     if let ItemStatus::Done { warnings, .. } = &item.status {
@@ -3820,7 +3911,19 @@ fn item_ui(
     let count = item.outputs.len();
     let comp_name = item.comp_name.clone();
     let mut remove_output = None;
+    let state = std::mem::discriminant(&item.status);
+    view.places.resize_with(item.outputs.len(), Place::default);
     for (index, module) in item.outputs.iter_mut().enumerate() {
+        // What was rendered is where it was written; the others are where they will be.
+        let place = match editable {
+            true => {
+                let place = &mut view.places[index];
+                place.follow(module, &comp_name, state, disk, ui.ctx());
+                place.path.clone()
+            }
+            false => item.written.get(index).cloned(),
+        };
+        let place = place.as_deref();
         ui.push_id(("output_module", index), |ui| {
             let module_name =
                 multiple.then(|| tr("Output Module {n}").replace("{n}", &(index + 1).to_string()));
@@ -3975,8 +4078,11 @@ fn item_ui(
                     );
                     // The path is the user's, not UI text to translate.
                     bae_ui::a11y::value_source(&file_link, bae_ui::a11y::FILE_NAME_VALUE);
-                    if let Ok(path) = output_path(target_of, module.format, &comp_name) {
-                        file_link.clone().on_hover_text(path.display().to_string());
+                    if let Some(path) = place {
+                        // (Its text is made while the pointer is on it.)
+                        file_link.clone().on_hover_ui(|ui| {
+                            ui.label(path.display().to_string());
+                        });
                     }
                     if file_link.clicked() {
                         *open = Some((id, QueueLink::File(index)));
@@ -4003,7 +4109,7 @@ fn item_ui(
                 }
                 details(ui, indent, &text);
             }
-            if editable && let Some(path) = other_place(module, &comp_name) {
+            if editable && let Some(path) = view.places[index].other_than(&module.output) {
                 let text = tr("The file will be “{file}”.");
                 details(
                     ui,
@@ -5030,8 +5136,7 @@ mod tests {
         // One that failed goes first, with the whole path and the reason.
         let item = q.item_mut(ids[2]).unwrap();
         item.status = ItemStatus::Failed("the disk is full".to_owned());
-        item.outputs[0].output = "/r/c.mp4".to_owned();
-        item.outputs[0].format = ExportFormat::H264;
+        item.written = vec!["/r/c.mp4".into()];
         let failed = said(&q, 3).unwrap();
         let text = failed["text"].as_str().unwrap();
         assert!(
@@ -5042,22 +5147,124 @@ mod tests {
         assert_eq!(failed["action"]["params"]["panel"], "render_queue");
     }
 
-    /// What was typed is told apart from where the file goes only when they differ.
+    /// The queue is drawn at once whatever the disk does, also with outputs on a share that is
+    /// gone, and asks it once for each output, not once for each frame.
+    #[test]
+    fn drawing_the_queue_does_not_wait_for_a_disk() {
+        let mut q = RenderQueue::default();
+        let ids: Vec<u64> = (0..10)
+            .map(|n| {
+                let id = q.add(&comp_info("/comps/a", "A"), Path::new("/r"));
+                q.item_mut(id).unwrap().outputs[0].output = format!("/share/{n}.mp4");
+                id
+            })
+            .collect();
+        // It answers once it is let go, and says nothing until then.
+        let gone = Arc::new(Mutex::new(()));
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let disk = Disk(Arc::new({
+            let (gone, asked) = (gone.clone(), asked.clone());
+            move |_| {
+                asked.fetch_add(1, Ordering::SeqCst);
+                drop(gone.lock());
+                false
+            }
+        }));
+        let ctx = egui::Context::default();
+        bae_ui::theme::apply(&ctx);
+        let columns: Vec<&Column> = COLUMNS.iter().collect();
+        let mut views = std::collections::HashMap::<u64, ItemView>::new();
+        let mut draw = |q: &mut RenderQueue| {
+            for _ in 0..100 {
+                let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    for (i, item) in q.items.iter_mut().enumerate() {
+                        let view = views.entry(item.id).or_default();
+                        ui.push_id(item.id, |ui| {
+                            item_ui(
+                                ui,
+                                i + 1,
+                                item,
+                                None,
+                                &columns,
+                                None,
+                                None,
+                                view,
+                                &disk,
+                                &mut None,
+                                &mut None,
+                                &mut None,
+                            );
+                        });
+                    }
+                });
+            }
+        };
+        let times = |n: usize| {
+            let deadline = crate::tests::hang_deadline();
+            while asked.load(Ordering::SeqCst) < n {
+                assert!(Instant::now() < deadline, "asked {asked:?} times, not {n}");
+                std::thread::yield_now();
+            }
+            assert_eq!(asked.load(Ordering::SeqCst), n);
+        };
+        let held = gone.lock();
+        draw(&mut q);
+        times(10);
+        drop(held);
+        draw(&mut q);
+        times(10);
+        // Another output is another question. What was rendered is none, nor what failed: that is
+        // where the render wrote.
+        q.item_mut(ids[0]).unwrap().outputs[0].output = "/share/other.mp4".to_owned();
+        let item = q.item_mut(ids[1]).unwrap();
+        item.written = vec!["/share/1.mp4".into()];
+        item.status = ItemStatus::Done {
+            files: 1,
+            first: "/share/1.mp4".into(),
+            seconds: 1.,
+            warnings: Vec::new(),
+        };
+        draw(&mut q);
+        times(11);
+        assert!(over(&[&q.items()[1]]).is_some());
+        times(11);
+    }
+
+    /// What was typed is told apart from where the file goes only when they differ. A folder that
+    /// does not look like one is known once the disk has said so.
     #[test]
     fn another_place_than_the_one_given_is_told() {
         let mut q = RenderQueue::default();
         q.add(&comp_info("/comps/a", "A"), Path::new("/r"));
         let mut module = q.items()[0].outputs[0].clone();
         module.format = ExportFormat::H264;
-        let mut place = |output: &str| {
+        let disk = Disk(Arc::new(|path| path == Path::new("/r/films")));
+        let (mut place, ctx) = (Place::default(), egui::Context::default());
+        let state = std::mem::discriminant(&ItemStatus::Queued);
+        let mut told = |output: &str| {
             module.output = output.to_owned();
-            other_place(&module, "A")
+            place.follow(&module, "A", state, &disk, &ctx);
+            let at_once = place.other_than(output).map(Path::to_owned);
+            let deadline = crate::tests::hang_deadline();
+            while !place.answered {
+                assert!(Instant::now() < deadline, "no answer for {output}");
+                std::thread::yield_now();
+                place.follow(&module, "A", state, &disk, &ctx);
+            }
+            (at_once, place.other_than(output).map(Path::to_owned))
         };
-        assert_eq!(place("/r/a.mp4"), None);
-        assert_eq!(place("/r/a.mov"), None, "the extension is told by itself");
-        assert_eq!(place("/r/out/"), Some("/r/out/A.mp4".into()));
-        assert_eq!(place("a.mp4"), Some(default_output_dir().join("a.mp4")));
-        assert_eq!(place(""), None);
+        let folder = Some(PathBuf::from("/r/out/A.mp4"));
+        let videos = Some(default_output_dir().join("a.mp4"));
+        assert_eq!(told("/r/a.mp4"), (None, None));
+        assert_eq!(
+            told("/r/a.mov"),
+            (None, None),
+            "the extension is told by itself"
+        );
+        assert_eq!(told("/r/out/"), (folder.clone(), folder));
+        assert_eq!(told("a.mp4"), (videos.clone(), videos));
+        assert_eq!(told(""), (None, None));
+        assert_eq!(told("/r/films"), (None, Some("/r/films/A.mp4".into())));
     }
 
     /// Issue #110: an empty output is refused; a name without the format's
