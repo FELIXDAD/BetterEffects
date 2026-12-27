@@ -5,14 +5,14 @@ use bae_model::{Time, Value};
 
 use super::db_gain;
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Loudness {
     /// dB, left and right.
     pub levels: [f64; 2],
     /// The same with keyframes, in the layer's time; then instead of `levels`.
     pub automation: Option<Curve>,
-    /// Of a clip its own, in its time, and its track's, in the sequence's: as
-    /// amplitudes, both sides, and on top of `levels`.
+    /// Of a clip its own, in its time, and its track's, in the sequence's, as
+    /// [`bae_edit::level`] has them: both sides, and on top of `levels`.
     pub clip: Option<Curve>,
     pub track: Option<Curve>,
     pub fades: Vec<Fade>,
@@ -75,7 +75,7 @@ impl Loudness {
         };
         let curve = |c: &Option<Curve>, t| {
             let v = c.as_ref().and_then(|c| c.sample(t).as_f64());
-            v.map_or(1.0, |v| v as f32)
+            v.map_or(1.0, |v| db_gain(bae_edit::level::decibels(v)))
         };
         let fades: f32 = self.fades.iter().map(|f| f.at(mix)).product();
         let more = curve(&self.clip, own) * curve(&self.track, mix) * fades;

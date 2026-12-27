@@ -34,6 +34,9 @@ pub enum Trim {
     /// The clip on the other side of the cut gives or takes as much (Rolling
     /// Edit tool).
     Roll,
+    /// It shows the same part of its source, slower or faster (Rate Stretch tool):
+    /// PR-TOOLS-152 and 170.
+    Stretch,
 }
 
 /// Where clips go.
@@ -301,8 +304,10 @@ impl Draft<'_> {
         for (at, edge) in &ends {
             let clip = timeline.clip_at(*at);
             let (track, room) = (&timeline.tracks[at.0], clip.place.duration() - frame);
-            let (earlier, later) = self.reach(*at, *edge);
-            within(earlier, later);
+            if how != Trim::Stretch {
+                let (earlier, later) = self.reach(*at, *edge);
+                within(earlier, later);
+            }
             match edge {
                 Edge::In => within(None, Some(room)),
                 Edge::Out => within(Some(-room), None),
@@ -311,11 +316,11 @@ impl Draft<'_> {
             let (start, end) = (clip.place.start(), clip.place.end());
             let (before, after) = track.neighbors(clip);
             match (how, edge) {
-                (Trim::Regular, Edge::In) => {
+                (Trim::Regular | Trim::Stretch, Edge::In) => {
                     let ends = others.map(|c| c.place.end()).filter(|e| *e <= start);
                     within(Some(ends.max().unwrap_or_default() - start), None);
                 }
-                (Trim::Regular, Edge::Out) => {
+                (Trim::Regular | Trim::Stretch, Edge::Out) => {
                     let starts = others.map(|c| c.place.start()).filter(|s| *s >= end);
                     within(None, starts.min().map(|s| s - end));
                 }
@@ -350,6 +355,14 @@ impl Draft<'_> {
         }
         if how == Trim::Ripple {
             return Ok(self.ripple(&ends, by, sync_lock));
+        }
+        if how == Trim::Stretch {
+            for (at, edge) in &ends {
+                let (track, i) = self.find(*at).expect("a clip that was there");
+                let place = &mut self.pieces(track)[i].place;
+                *place = place.stretched(*edge == Edge::In, by);
+            }
+            return Ok(by);
         }
         for (at, edge) in &ends {
             let mut cuts = vec![(*at, *edge)];
@@ -520,14 +533,10 @@ impl Draft<'_> {
         &mut self,
         clips: &[PrimPath],
         linked: bool,
-        speed: f64,
-        reverse: bool,
+        how: Retime,
         ripple: bool,
         sync_lock: bool,
     ) -> Result<(), Refused> {
-        if !(speed.is_finite() && (0.01..=1_000_000.0).contains(&speed)) {
-            return refuse("the speed has to be more than 0");
-        }
         let chosen = self.chosen(clips, linked)?;
         let timeline = self.timeline();
         let rate = timeline.sequence.frame_rate;
@@ -537,7 +546,15 @@ impl Draft<'_> {
         let mut groups: BTreeMap<(Option<&str>, usize), Vec<Change>> = BTreeMap::new();
         for (n, at) in chosen.into_iter().enumerate() {
             let clip = timeline.clip_at(at);
-            let new = clip.place.retimed(speed, reverse, rate);
+            let was = &clip.place;
+            // (How long it would be at 100 %.)
+            let long = was.duration().0 as f64 * was.speed / 100.0;
+            let speed = how.duration.map(|d| long * 100.0 / d.0 as f64);
+            let speed = how.speed.or(speed).unwrap_or(was.speed);
+            if !(speed.is_finite() && (0.01..=1_000_000.0).contains(&speed)) {
+                return refuse("the speed has to be more than 0");
+            }
+            let new = was.retimed(speed, how.reverse.unwrap_or(was.reverse), rate);
             let link = clip.link.as_deref();
             let mut nth = if link.is_some() { 0 } else { n };
             while let Some(group) = groups.get(&(link, nth)) {
@@ -651,6 +668,45 @@ impl Draft<'_> {
             0 => refuse("there is no gap that all tracks have"),
             n => Ok(n),
         }
+    }
+
+    /// Takes away what is on some tracks between two times. `close`: what follows moves up, on
+    /// the tracks with their sync lock on too, as far as all of them have room.
+    pub fn remove_range(
+        &mut self,
+        tracks: &[PrimPath],
+        (from, to): (Time, Time),
+        close: bool,
+        sync_lock: bool,
+    ) -> Result<(), Refused> {
+        let (from, to) = (self.snap(from), self.snap(to));
+        if to <= from {
+            return refuse("there is nothing between the two times");
+        }
+        let all = self.timeline().tracks.iter().enumerate();
+        let own = all.filter(|(_, t)| tracks.contains(&t.info.path) && !t.info.locked);
+        let own: Vec<usize> = own.map(|(i, _)| i).collect();
+        let mut gone = 0;
+        for track in &own {
+            self.split(*track, from);
+            self.split(*track, to);
+            let inside = |p: &Piece| p.place.start() >= from && p.place.end() <= to;
+            let pieces = self.pieces(*track);
+            let before = pieces.len();
+            pieces.retain(|p| !inside(p));
+            gone += before - pieces.len();
+        }
+        if gone == 0 && !close {
+            return refuse("there is nothing on the tracks there");
+        }
+        if close {
+            let along = self.in_sync(&own, sync_lock).into_iter();
+            let gaps: Vec<_> = along.map(|t| (t, from, to)).collect();
+            if self.close(&gaps) == Time::ZERO && gone == 0 {
+                return refuse("there is nothing on the tracks there");
+            }
+        }
+        Ok(())
     }
 
     /// Takes clips away. `ripple`: what follows moves up, on the tracks with
@@ -770,6 +826,17 @@ pub struct Points {
     pub source_out: Time,
     /// Percent.
     pub speed: f64,
+}
+
+/// What of a clip's speed is another one ([`Draft::retime`]): what is left out stays what it is
+/// for each of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Retime {
+    /// Percent.
+    pub speed: Option<f64>,
+    /// As fast as makes it this long; `speed` goes before it.
+    pub duration: Option<Time>,
+    pub reverse: Option<bool>,
 }
 
 /// What gives way when the in and out points of a source and those of a sequence are not

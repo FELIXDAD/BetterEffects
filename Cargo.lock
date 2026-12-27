@@ -675,6 +675,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "bae-artwork"
+version = "0.2.5"
+dependencies = [
+ "bae-actions",
+ "bae-interop-ai",
+ "bae-media",
+ "bae-model",
+ "bae-motion",
+ "bae-platform",
+ "bae-text",
+ "bae-vector",
+ "kurbo",
+ "parking_lot",
+ "png",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "bae-blocks"
 version = "0.2.5"
 dependencies = [
@@ -687,6 +706,14 @@ dependencies = [
  "rustc-hash 2.1.3",
  "tempfile",
  "tracing",
+]
+
+[[package]]
+name = "bae-catalog"
+version = "0.2.5"
+dependencies = [
+ "flate2",
+ "serde_json",
 ]
 
 [[package]]
@@ -737,6 +764,7 @@ version = "0.2.5"
 dependencies = [
  "bae-app",
  "bae-model",
+ "bae-text",
  "bae-vector",
  "schemars",
  "serde",
@@ -762,6 +790,7 @@ dependencies = [
  "bae-app",
  "bae-color",
  "bae-gpu",
+ "bae-i18n",
  "bae-interop-edit",
  "bae-media",
  "bae-model",
@@ -1229,6 +1258,7 @@ dependencies = [
  "bae-agent",
  "bae-anim",
  "bae-app",
+ "bae-artwork",
  "bae-blocks",
  "bae-cep",
  "bae-effects",
@@ -1249,6 +1279,7 @@ dependencies = [
  "bae-sync",
  "bae-text",
  "bae-ui",
+ "bae-ui-artwork",
  "bae-ui-collab",
  "bae-ui-motion",
  "bae-vector",
@@ -1316,6 +1347,8 @@ dependencies = [
  "png",
  "rayon",
  "rustc-hash 2.1.3",
+ "schemars",
+ "serde",
  "serde_json",
  "skrifa 0.49.0",
  "vello",
@@ -1343,6 +1376,20 @@ dependencies = [
  "toml",
  "tracing",
  "wgpu",
+]
+
+[[package]]
+name = "bae-ui-artwork"
+version = "0.2.5"
+dependencies = [
+ "bae-artwork",
+ "bae-interop-ai",
+ "bae-model",
+ "bae-platform",
+ "bae-ui",
+ "parking_lot",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -1419,7 +1466,9 @@ dependencies = [
  "bae-aex",
  "bae-anim",
  "bae-app",
+ "bae-artwork",
  "bae-blocks",
+ "bae-catalog",
  "bae-color",
  "bae-effects",
  "bae-gpu",
@@ -1438,6 +1487,7 @@ dependencies = [
  "bae-script",
  "bae-text",
  "bae-ui",
+ "bae-ui-artwork",
  "bae-ui-panels",
  "bae-vector",
  "bae-vision",
@@ -1465,6 +1515,8 @@ dependencies = [
  "bae-aex",
  "bae-anim",
  "bae-app",
+ "bae-catalog",
+ "bae-color",
  "bae-effects",
  "bae-gpu",
  "bae-import",
@@ -1487,6 +1539,27 @@ dependencies = [
  "tempfile",
  "tracing",
  "vello_cpu",
+]
+
+[[package]]
+name = "bae-ui-photo"
+version = "0.2.5"
+dependencies = [
+ "bae-app",
+ "bae-blocks",
+ "bae-model",
+ "bae-photo",
+ "bae-ui",
+ "bae-ui-panels",
+ "bae-vector",
+ "egui",
+ "flate2",
+ "parking_lot",
+ "rayon",
+ "rustc-hash 2.1.3",
+ "serde_json",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]
@@ -1675,6 +1748,16 @@ dependencies = [
  "bae-platform",
  "bae-shell",
  "bae-ui-edit",
+ "tempfile",
+]
+
+[[package]]
+name = "bps"
+version = "0.2.5"
+dependencies = [
+ "bae-platform",
+ "bae-shell",
+ "bae-ui-photo",
  "tempfile",
 ]
 

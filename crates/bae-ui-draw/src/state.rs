@@ -6,16 +6,27 @@ use std::sync::Arc;
 
 use bae_app::Resources;
 use bae_draw::query;
-use bae_model::{PrimPath, Stage, Value};
+use bae_model::{PrimPath, Stage, TextDocument, Value};
 use bae_ui_panels::view::Look;
 use bae_vector::kurbo::Point;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
+use crate::selected::Seen;
 use crate::tools::Tool;
 
 /// An app resource.
 pub type SharedDraw = Arc<Mutex<DrawState>>;
+
+/// A text while it is typed.
+#[derive(Clone, Debug)]
+pub struct Typed {
+    /// As it is now.
+    pub doc: TextDocument,
+    /// The characters that are selected.
+    pub range: Option<std::ops::Range<usize>>,
+    pub caret: usize,
+}
 
 /// What a project keeps of it.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -37,12 +48,23 @@ pub struct DrawState {
     pub rulers: bool,
     /// The point of what is selected that its place is about: 0 to 1 across and down.
     pub reference: [f64; 2],
-    /// Only these anchors of the selected paths are selected: of which contour, which.
+    /// Of something that is selected only anchors or pieces are.
+    pub partly: bool,
+    /// These anchors: of which contour, which.
     pub anchors: Vec<(PrimPath, usize, usize)>,
     /// Fill and stroke of what is drawn next: attributes and their values.
     pub paint: BTreeMap<String, Value>,
     /// The object it is of.
     pub paint_of: Option<PrimPath>,
+    /// What is typed next: its styles.
+    pub text_style: TextDocument,
+    /// The text that is being typed.
+    pub typed: Option<Typed>,
+    /// What the panels change about it ([`bae_text::TextStyleChange`]), and whether that is of
+    /// its paragraphs.
+    pub restyle: Vec<(serde_json::Value, bool)>,
+    /// The families of fonts that were used last.
+    pub recent_fonts: Vec<String>,
     /// Where a tool was clicked that asks for a size.
     pub clicked: Point,
     /// The point a dialog is about that a tool opened with a click there.
@@ -62,6 +84,10 @@ pub struct DrawState {
     board: Option<PrimPath>,
     /// Objects, in no order.
     selection: Vec<PrimPath>,
+    /// The revision at which all of them were there.
+    there: Option<u64>,
+    /// What the panels show of them.
+    seen: Arc<Seen>,
     /// What is to be selected once the project is another than at this revision: the names of
     /// prims, which are theirs wherever they go.
     later: Option<(u64, Vec<String>)>,
@@ -88,9 +114,14 @@ impl Default for DrawState {
             tool: Tool::default(),
             rulers: false,
             reference: [0.5; 2],
+            partly: false,
             anchors: Vec::new(),
             paint: first_paint(),
             paint_of: None,
+            text_style: crate::canvas::letters::first_style(),
+            typed: None,
+            restyle: Vec::new(),
+            recent_fonts: Vec::new(),
             clicked: Point::ZERO,
             about: None,
             drawing: None,
@@ -101,6 +132,8 @@ impl Default for DrawState {
             layer: None,
             board: None,
             selection: Vec::new(),
+            there: None,
+            seen: Arc::default(),
             later: None,
             asked: Vec::new(),
         }
@@ -184,6 +217,7 @@ impl DrawState {
             .take_if(|(revision, _)| *revision != stage.revision())
         {
             Some((_, names)) => Some(names),
+            None if self.there == Some(stage.revision()) => None,
             None if self.selection.iter().all(|s| stage.has_prim(s)) => None,
             None => Some(self.selection.iter().map(|s| s.name().to_owned()).collect()),
         };
@@ -199,7 +233,18 @@ impl DrawState {
                 );
             }
         }
+        self.there = Some(stage.revision());
         self.selection.clone()
+    }
+
+    /// What the panels show of what is selected: read once for all of them.
+    pub fn seen(&mut self, stage: &Stage) -> Arc<Seen> {
+        let selection = self.selection(stage);
+        let board = self.board(stage);
+        if !self.seen.is_of(stage, board.as_ref(), &selection) {
+            self.seen = Arc::new(Seen::of(stage, board, selection));
+        }
+        self.seen.clone()
     }
 
     /// The drawing in front and what is selected in it, as they were when a panel last looked.
@@ -219,6 +264,8 @@ impl DrawState {
             rulers: self.rulers,
             reference: self.reference,
             paint: std::mem::take(&mut self.paint),
+            text_style: self.text_style.clone(),
+            recent_fonts: std::mem::take(&mut self.recent_fonts),
             drawing: kept.active,
             closed: kept.closed,
             looks: kept.looks.into_iter().collect(),
@@ -240,6 +287,7 @@ impl DrawState {
 
     pub fn select(&mut self, objects: Vec<PrimPath>) {
         self.later = None;
+        self.there = None;
         self.selection = objects;
     }
 

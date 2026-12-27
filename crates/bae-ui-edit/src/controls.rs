@@ -29,6 +29,7 @@ use crate::actions;
 use crate::effects::{Lists, put_effect};
 use crate::session::{EditSession, SharedEdit};
 use crate::timecode;
+use crate::windows::{self, State};
 
 /// Above the rows: whose they are, and the ruler. Below them: the time and the bar.
 const TOP: f32 = 32.0;
@@ -276,7 +277,12 @@ impl Side<'_> {
                 let at = all.clone().position(|b| is(&b)).unwrap_or(0);
                 Some(Value::Int(at as i64 + 1))
             }
-            (LEVEL, Some(Value::Float(db))) => Some(Value::Float(db.max(SILENT))),
+            (LEVEL, Some(Value::Float(db))) => {
+                // (Between keyframes it goes as it is heard.)
+                let view = stage.prim(prim);
+                let heard = view.and_then(|v| bae_media::mix::level_at(&v, attr, own));
+                Some(Value::Float(heard.unwrap_or(db).max(SILENT)))
+            }
             (_, value) => value,
         }
     }
@@ -716,6 +722,32 @@ impl Panel for ControlsPanel {
         }
     }
 
+    fn menu(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
+        let (habits, some) = {
+            let session = self.session.lock();
+            (session.habits, !session.effects.is_empty())
+        };
+        let own = |line: &str| {
+            (line == "effect_remove").then_some(State {
+                off: !some,
+                on: false,
+            })
+        };
+        let state = |_: &str, _: &serde_json::Value| State::default();
+        let done = windows::menu_with(ui, cx, (habits, "panel_controls"), &state, &own);
+        match done {
+            Some(done) if done.line == "effect_remove" => {
+                self.on_action(&Invocation::new(actions::CLEAR), cx);
+            }
+            Some(done) => {
+                if let Some(does) = done.does {
+                    cx.invoke_with(&does.id, does.params);
+                }
+            }
+            None => {}
+        }
+    }
+
     fn on_action(&mut self, action: &Invocation, cx: &mut PanelContext<'_>) -> bool {
         if action.id == actions::CLEAR {
             let keys: Vec<_> = self.lanes.selected().iter().cloned().collect();
@@ -979,6 +1011,45 @@ mod tests {
                     assert_eq!(bae_ui::testing::clashes(&out), Vec::<String>::new());
                 }
             }
+        }
+    }
+
+    /// An effect only clips have shows its parameters and is reset, though no registry has it.
+    #[test]
+    fn effects_only_clips_have_are_known() {
+        let (mut stage, mut session, clip) = cut();
+        let app = &mut bae_app::AppBuilder::new();
+        let known = EffectRegistries {
+            defs: app.registry(),
+            infos: app.registry(),
+        };
+        let mut commands = CommandRegistry::new();
+        bae_motion::effect::register_effect_commands(&mut commands, known.defs.clone());
+        let author = AuthorId::new("user:test").unwrap();
+        for name in bae_interop_edit::AS_PREMIERE {
+            let def = known.def(name).expect(name);
+            let applied = json!({"match_name": name, "layers": [clip], "definition": def});
+            let done = commands.execute(&mut stage, &author, "effect.apply", applied);
+            let effect = done.expect(name).output["effects"][0].clone();
+            session.sync(&stage);
+            let clips = shown(&session).unwrap();
+            let all = parts(&stage, &session, Some(&known), &clips);
+            let of = all[0].all.iter().find(|c| c.match_name == name).unwrap();
+            assert_eq!(json!(of.prim), effect);
+            assert!(!of.def.as_ref().unwrap().params.is_empty(), "{name}");
+
+            let resources = bae_app::Resources::default();
+            let id = PanelId::from("edit_effect_controls");
+            let mut requests = PanelRequests::default();
+            let mut cx = PanelContext::new(&id, "", &stage, &author, &resources, &mut requests);
+            let reset = Do::Reset {
+                of,
+                now: Time::ZERO,
+            };
+            bae_ui_panels::effect_controls::do_it(&mut cx, Time::ZERO, reset);
+            let asked = requests.invocations.remove(0);
+            let done = commands.execute(&mut stage, &author, asked.id.as_str(), asked.params);
+            done.unwrap_or_else(|e| panic!("{name}: {e}"));
         }
     }
 

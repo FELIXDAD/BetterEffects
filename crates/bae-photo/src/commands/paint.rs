@@ -297,10 +297,17 @@ impl Painter {
         tiles
     }
 
-    /// A block of [`Painter::tiles`] that is in no store yet.
-    pub fn block(&self, name: BlockName) -> Option<Arc<Record>> {
-        let mut made = self.made.values();
-        made.find(|(own, _)| *own == name).map(|(_, r)| r.clone())
+    /// The blocks of [`Painter::tiles`] that are in no store yet.
+    pub fn records(&self) -> FxHashMap<BlockName, Arc<Record>> {
+        self.made.values().cloned().collect()
+    }
+
+    /// The stroke before is not in the project yet: this one, which has not begun, goes on top.
+    /// `tiles`: [`Painter::tiles`] of that one; its blocks are in the store.
+    pub fn go_on(&mut self, tiles: Tiles) {
+        if tiles.format() == self.canvas.format {
+            self.canvas.tiles = tiles;
+        }
     }
 
     /// It is over: what [`PutPixels`] is to put there, which is in the store now.
@@ -311,7 +318,7 @@ impl Painter {
             let record = Arc::unwrap_or_clone(record);
             (at, Content::Block(self.blocks.put(record)))
         };
-        new.into_iter().map(put).collect()
+        new.into_par_iter().map(put).collect()
     }
 }
 
@@ -332,6 +339,9 @@ pub struct PutPixelsParams {
     /// A layer of pixels, or a mask.
     pub to: PrimPath,
     pub tiles: Vec<PutTile>,
+    /// What was done, for the undo: “Brush Tool” (default: Paint).
+    #[serde(default)]
+    pub step: Option<String>,
 }
 
 impl Command for PutPixels {
@@ -360,6 +370,9 @@ impl Command for PutPixels {
                 }
             };
             new.push((tile.at, content));
+        }
+        if let Some(step) = p.step {
+            tx.set_undo_label(step);
         }
         canvas.put(tx, new)
     }

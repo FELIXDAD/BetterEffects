@@ -301,7 +301,7 @@ Stage ──► bae-anim 在时间 t 求值 ──► EvaluatedComp（这一帧�
 
 ```
 apps/bae/                桌面应用入口、图标和版本信息
-apps/bai/ apps/bpr/      BAI、BPR 单独打开时的入口
+apps/bai/ apps/bpr/ apps/bps/   BAI、BPR、BPS 单独打开时的入口
 crates/
   bae-shell/             桌面程序共用的外壳：窗口、菜单、文件、文档和协作、历史、MCP、首选项；也在这里组装各模块
   bae-platform/          路径、日志、崩溃、单实例、命令行
@@ -317,6 +317,7 @@ crates/
   bae-motion/            动效领域命令（预合成、关键帧助手……）
   bae-storyboard/        分镜/设计领域命令
   bae-edit/              剪辑领域命令
+  bae-catalog/           AE 的菜单命令、快捷键和效果清单，各对应哪个动作
   bae-actions/           请求应用做的事：执行命令、选文件；有没有界面都用它
   bae-i18n/              中英文对照表，有没有界面都用它
   bae-ui/                界面外壳、主题、通用控件、快捷键
