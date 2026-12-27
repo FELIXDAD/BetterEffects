@@ -2816,8 +2816,10 @@
         {
           "label": "不透明度",
           "initialText": "100%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITERASE-001"
         },
         {
           "label": "不透明度压力",
@@ -2828,8 +2830,10 @@
         {
           "label": "流量",
           "initialText": "100%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITERASE-002"
         },
         {
           "label": "喷枪",
@@ -2840,8 +2844,10 @@
         {
           "label": "平滑",
           "initialText": "0%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITERASE-003"
         },
         {
           "label": "平滑设置",
@@ -2852,8 +2858,10 @@
         {
           "label": "角度",
           "initialText": "0°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -180,
+          "maximum": 180,
+          "unit": "°",
+          "rangeCase": "PS-LIMITERASE-004"
         },
         {
           "label": "抹到历史记录",
@@ -2879,6 +2887,7 @@
       ],
       "activeInGroup": true,
       "observations": [
+        "option-limits-erase",
         "options",
         "tool-groups",
         "toolbar"
@@ -2922,14 +2931,18 @@
         {
           "label": "容差",
           "initialText": "50%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITERASE-005"
         },
         {
           "label": "角度",
           "initialText": "0°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -180,
+          "maximum": 180,
+          "unit": "°",
+          "rangeCase": "PS-LIMITERASE-006"
         },
         {
           "label": "保护前景色",
@@ -2949,6 +2962,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-erase",
         "options",
         "tool-groups"
       ]
@@ -2961,8 +2975,10 @@
         {
           "label": "容差",
           "initialText": "32",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 255,
+          "unit": null,
+          "rangeCase": "PS-LIMITERASE-007"
         },
         {
           "label": "消除锯齿",
@@ -2985,8 +3001,10 @@
         {
           "label": "不透明度",
           "initialText": "100%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITERASE-008"
         }
       ],
       "shortcut": [
@@ -2994,6 +3012,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-erase",
         "options",
         "tool-groups"
       ]
@@ -3100,14 +3119,18 @@
         {
           "label": "不透明度",
           "initialText": "100%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITERASE-009"
         },
         {
           "label": "容差",
           "initialText": "32",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 255,
+          "unit": null,
+          "rangeCase": "PS-LIMITERASE-010"
         },
         {
           "label": "消除锯齿框",
@@ -3139,6 +3162,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-erase",
         "options",
         "tool-groups"
       ]
@@ -3169,14 +3193,18 @@
         {
           "label": "强度",
           "initialText": "50%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITERASE-011"
         },
         {
           "label": "角度",
           "initialText": "0°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -180,
+          "maximum": 180,
+          "unit": "°",
+          "rangeCase": "PS-LIMITERASE-012"
         },
         {
           "label": "对所有图层取样",
@@ -3194,6 +3222,7 @@
       "shortcut": [],
       "activeInGroup": true,
       "observations": [
+        "option-limits-erase",
         "options",
         "tool-groups",
         "toolbar"
@@ -3225,14 +3254,18 @@
         {
           "label": "强度",
           "initialText": "50%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITERASE-013"
         },
         {
           "label": "角度",
           "initialText": "0°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -180,
+          "maximum": 180,
+          "unit": "°",
+          "rangeCase": "PS-LIMITERASE-014"
         },
         {
           "label": "对所有图层取样",
@@ -3256,6 +3289,7 @@
       "shortcut": [],
       "activeInGroup": false,
       "observations": [
+        "option-limits-erase",
         "options",
         "tool-groups"
       ]
@@ -3286,14 +3320,18 @@
         {
           "label": "强度",
           "initialText": "50%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITERASE-015"
         },
         {
           "label": "角度",
           "initialText": "0°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -180,
+          "maximum": 180,
+          "unit": "°",
+          "rangeCase": "PS-LIMITERASE-016"
         },
         {
           "label": "对所有图层取样",
@@ -3317,6 +3355,7 @@
       "shortcut": [],
       "activeInGroup": false,
       "observations": [
+        "option-limits-erase",
         "options",
         "tool-groups"
       ]
@@ -3371,8 +3410,10 @@
         {
           "label": "不透明度",
           "initialText": "100%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITERASE-017"
         },
         {
           "label": "不透明度压力",
@@ -3383,8 +3424,10 @@
         {
           "label": "流量",
           "initialText": "100%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITERASE-018"
         },
         {
           "label": "喷枪",
@@ -3396,6 +3439,7 @@
       "shortcut": [],
       "activeInGroup": true,
       "observations": [
+        "option-limits-erase",
         "options",
         "tool-groups",
         "toolbar"
@@ -3427,8 +3471,10 @@
         {
           "label": "曝光度",
           "initialText": "50%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITERASE-019"
         },
         {
           "label": "喷枪",
@@ -3439,8 +3485,10 @@
         {
           "label": "角度",
           "initialText": "0°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -180,
+          "maximum": 180,
+          "unit": "°",
+          "rangeCase": "PS-LIMITERASE-020"
         },
         {
           "label": "保护色调",
@@ -3460,6 +3508,7 @@
       ],
       "activeInGroup": true,
       "observations": [
+        "option-limits-erase",
         "options",
         "tool-groups",
         "toolbar"
@@ -3491,8 +3540,10 @@
         {
           "label": "曝光度",
           "initialText": "50%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITERASE-021"
         },
         {
           "label": "喷枪",
@@ -3503,8 +3554,10 @@
         {
           "label": "角度",
           "initialText": "0°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -180,
+          "maximum": 180,
+          "unit": "°",
+          "rangeCase": "PS-LIMITERASE-022"
         },
         {
           "label": "保护色调",
@@ -3524,6 +3577,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-erase",
         "options",
         "tool-groups"
       ]
@@ -3554,8 +3608,10 @@
         {
           "label": "流量",
           "initialText": "50%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITERASE-023"
         },
         {
           "label": "喷枪",
@@ -3566,8 +3622,10 @@
         {
           "label": "角度",
           "initialText": "0°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -180,
+          "maximum": 180,
+          "unit": "°",
+          "rangeCase": "PS-LIMITERASE-024"
         },
         {
           "label": "自然饱和度",
@@ -3587,6 +3645,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-erase",
         "options",
         "tool-groups"
       ]
