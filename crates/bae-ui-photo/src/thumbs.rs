@@ -241,9 +241,10 @@ mod tests {
     use bae_app::Resources;
     use bae_blocks::Blocks;
     use bae_model::tiles::Content;
-    use bae_model::{AuthorId, Op, Stage};
+    use bae_model::{AuthorId, CommandRegistry, ModelError, Op, Stage, Transaction};
     use bae_photo::query::ColorMode;
     use bae_ui::{PanelId, PanelRequests};
+    use serde_json::json;
 
     fn job(size: [u32; 2], at: [i32; 2], blocks: &Blocks, is_mask: bool) -> Job {
         let format = match is_mask {
