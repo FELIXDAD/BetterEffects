@@ -360,7 +360,8 @@ impl Gui {
             .workspace
             .ui(ui, &self.status, &self.doc, self.app.resources());
         self.pending.extend(invocations);
-        for inv in std::mem::take(&mut *self.sent.lock().unwrap()) {
+        let sent = std::mem::take(&mut *self.sent.lock().unwrap());
+        for inv in sent {
             // (Said at once: `dispatched` holds what the user's input ran.)
             match inv.id == ids::NOTICE && inv.params["text"].is_string() {
                 true => self.notice(&inv.params),
