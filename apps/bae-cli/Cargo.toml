@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-# Nothing of the interface may come in here, by any way: tests/no_window.rs.
+# Nothing of the interface may come in here, by any way: tools/ci/test_no_window.py.
 [dependencies]
 anyhow.workspace = true
 bae-aex.workspace = true

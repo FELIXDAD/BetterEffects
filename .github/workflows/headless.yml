@@ -41,9 +41,14 @@ jobs:
         with:
           shared-key: ${{ matrix.target }}-build
           save-if: false
+      - name: Nothing of the interface is in it
+        run: '"$(command -v python3 || command -v python)" tools/ci/test_no_window.py'
       - name: bae-cli
-        # The packages together, as `cargo xtask dist` builds them: the same features.
-        run: cargo build --release --locked -p bae -p bae-aex-runner --bin bae-cli --bin bae-aex-runner
+        # The helper with it, as `cargo xtask dist` builds the full version's: the same features.
+        run: |
+          cargo build --release --locked -p bae-cli -p bae-aex-runner
+          exe=; [[ "$RUNNER_OS" == Windows ]] && exe=.exe
+          mkdir -p cli && cp target/release/bae-cli$exe target/release/bae-aex-runner$exe cli/
       - name: bae
         run: cargo build --release --locked -p bae -p bae-aex-runner --bin bae --bin bae-aex-runner
       - name: Package
@@ -55,8 +60,8 @@ jobs:
           else
             full="$(ls -d target/dist/*-windows)"; archive="$(ls target/dist/*.zip)"
           fi
-          python tools/headless/package.py target/release out --full "$full" --full-archive "$archive" || \
-            python3 tools/headless/package.py target/release out --full "$full" --full-archive "$archive"
+          python tools/headless/package.py cli out --full "$full" --full-programs target/release --full-archive "$archive" || \
+            python3 tools/headless/package.py cli out --full "$full" --full-programs target/release --full-archive "$archive"
           cp out/sizes.md results/${{ matrix.name }}-sizes.md
           cat out/sizes.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
@@ -85,7 +90,6 @@ jobs:
               symbols="$(find target/release -maxdepth 1 -name "${p//-/?}.dSYM")"
               symbols="$(ls "$symbols"/Contents/Resources/DWARF/* | head -1)"
               "$RUNNER_TEMP/symdump/release/symdump" "$symbols" > $p.tsv
-              dwarfdump --debug-line "$symbols" | "$py" tools/headless/linked.py "$PWD" > results/${{ matrix.name }}-$p-linked.tsv
             else
               "$RUNNER_TEMP/symdump/release/symdump" target/release/$p.exe target/release/${p//-/_}.pdb > $p.tsv
             fi

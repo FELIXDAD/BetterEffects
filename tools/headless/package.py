@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Packages `bae-cli` and measures it next to the full version, both as released.
 
-    package.py <folder of the release programs> <output folder> [--full <unpacked full package>] [--full-archive <file>]
+    package.py <folder of bae-cli and its helper> <output folder> [--full <unpacked full package>] [--full-programs <folder>] [--full-archive <file>]
 
 Writes `BAE-CLI/` (what a user unpacks), `BAE-CLI-<version>-<system>.zip` and `sizes.md`."""
 import argparse, os, platform, re, shutil, subprocess, sys, tempfile, zipfile
@@ -33,6 +33,7 @@ def main():
     a.add_argument("programs", type=Path)
     a.add_argument("out", type=Path)
     a.add_argument("--full", type=Path)
+    a.add_argument("--full-programs", type=Path)
     a.add_argument("--full-archive", type=Path)
     a = a.parse_args()
     stage = a.out / "BAE-CLI"
@@ -54,7 +55,7 @@ def main():
                 shutil.copy2(file, shaders)
     names = {"program": ("bae", "bae-cli"), "plug-in helper": ("bae-aex-runner", "bae-aex-runner")}
     size = lambda f: f.stat().st_size if f.exists() else None
-    table = [(what, size(a.programs / (full + EXE)) if a.full else None, size(stage / (cli + EXE))) for what, (full, cli) in names.items()]
+    table = [(what, size(a.full_programs / (full + EXE)) if a.full_programs else None, size(stage / (cli + EXE))) for what, (full, cli) in names.items()]
     # (In a folder of its own, so that unpacking does not strew files.)
     ours = zipped(stage, a.out / f"{name()}.zip", "BAE-CLI/")
     if os.name == "nt":

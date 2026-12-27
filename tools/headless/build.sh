@@ -14,6 +14,7 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 options=",$1,"; out=$2
+[ ! -f tools/ci/test_no_window.py ] || "$(command -v python3 || command -v python)" tools/ci/test_no_window.py
 has() { [[ $options == *",$1,"* ]]; }
 host=$(rustc -vV | tr -d '\r' | sed -n 's/^host: //p')
 windows=; [[ $host == *windows* ]] && windows=1
@@ -22,7 +23,7 @@ py=$(command -v python3 || command -v python)
 root=$PWD; [ -z "$windows" ] || root=$(cygpath -m "$PWD")
 export CARGO_INCREMENTAL=0
 flags=; [ -z "$windows" ] || flags="-Cstrip=none"
-args=(--release --target "$host" -p bae -p bae-aex-runner)
+args=(--release --target "$host" -p bae-cli -p bae-aex-runner)
 if has std; then
   rustup component add rust-src
   export RUSTC_BOOTSTRAP=1

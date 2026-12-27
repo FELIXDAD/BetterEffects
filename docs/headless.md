@@ -18,8 +18,7 @@
 
 | 哪里 | 是什么 | 为什么不进 `dev` |
 | --- | --- | --- |
-| `apps/bae/src/cli_main.rs`、`apps/bae/Cargo.toml` 的第二个程序 | 第 1 步的最小程序，和 `bae` 共用源文件 | 临时的，第 2 步搬完换成 `apps/bae-cli` |
-| `bae_ui_motion::WindowlessModule` | 只登记脚本服务和效果目录，不登记面板 | 同上 |
+| `apps/bae-cli/`、`Cargo.toml` 里它的一段编译设置 | 程序本身，只列出有哪些部分。做事的代码都在 `dev` 的 `bae-commands` 和 `bae-host` 里，完整版也用它们 | 完整版用不着这个程序 |
 | `vendor/serde`、`vendor/serde_derive`、`Cargo.toml` 的两行 | 结构体读写改成一张表加一份循环。程序小 1.8%，插件助手小 8.8%；打开大工程、连着一百次命令、渲染都量不出差别 | 要自己维护两个第三方库，完整版不值得 |
 | `.github/workflows/headless.yml`、`headless-try.yml`、`tools/headless/` | 在 GitHub 上按发布的编法编两个程序，打包、比较 | 只有这条分支用 |
 | `tools/tiny/`、`docs/experiments/tiny/` | 体积实验留下的对比工具和记录 | 同上 |
@@ -37,6 +36,7 @@ Mac（arm64），GitHub 机器，发布编法。1 MB 是一百万字节，“下
 
 ## 发布前的检查
 
+- **没有界面的代码**：`python3 tools/ci/test_no_window.py`，不用编译，不到一秒。egui、winit、wry、muda、rfd、accesskit 和 `bae-ui*` 从哪条路进来都会报出那条路。`dev` 上每个 PR 也跑它。
 - **和完整版做得一样**：`python3 tools/tiny/compare.py --live <bae> <bae-cli>`，没有差别就返回 0。比命令行、MCP 工具、脚本接口、效果，再让两边各做 172 件 agent 常做的事（`tools/tiny/same.py`）。
 - **不变慢**：`python3 tools/headless/speed.py <没瘦的 bae-cli> <瘦过的 bae-cli>`，每样三遍，轮流跑，只看最好的一遍。没瘦的每轮多跑一份当对照；慢了超过 3%，又超过它自己和自己的差别，就算不过，返回 1。先确认机器空着。
 - **热函数清单没过时**：`tools/headless/hot.txt` 列出要保持最快的函数，其余按最小体积编。编的时候逐个核对名字，哪样活儿有 1% 以上的时间落在已经不存在的函数上，就停下来报错。重新生成是一条命令，在没人测量的 Mac 上约两分钟：`python3 tools/headless/sample.py <没瘦的 bae-cli> <它的 symbols.tsv.gz> --write`。`build.sh` 加上 `fresh` 会先编没瘦的、当场取样、再用新清单编瘦的。
@@ -45,4 +45,4 @@ Mac（arm64），GitHub 机器，发布编法。1 MB 是一百万字节，“下
 
 改一下 `tools/headless/measure.txt` 再推上去，GitHub 就在 Mac 和 Windows 上各编一次完整版和无头版，结果放到分支 `tmp/headless-<提交>`。改 `tools/headless/tries.txt` 则按里面写的编法各编一次无头版，结果在 `tmp/headless-try-<提交>`。脚本改过以后先在本机跑 `tools/headless/selftest.sh hot`，几秒钟就知道通不通。
 
-源代码行数用 `python3 tools/headless/lines.py`。
+源代码行数用 `python3 tools/headless/lines.py`（0.2.5：完整版 54.0 万行，无头版 37.2 万行，测试不算）。

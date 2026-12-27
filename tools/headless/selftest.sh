@@ -9,22 +9,22 @@ root=$(git rev-parse --show-toplevel)
 options=$(echo "$1" | tr , '\n' | grep -vx 'fresh\|anyway' | paste -sd, -)
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 cd "$work"
-mkdir -p tools/tiny apps/bae/src crates/bae-aex-runner/src
+mkdir -p tools/tiny apps/bae-cli/src crates/bae-aex-runner/src
 cp -R "$root/tools/headless" tools/
 mkdir tools/tiny/symdump && cp -R "$root"/tools/tiny/symdump/{Cargo.toml,Cargo.lock,src} tools/tiny/symdump/
 cp "$root/rust-toolchain.toml" .
 cat > Cargo.toml <<'T'
 [workspace]
-members = ["apps/bae", "crates/bae-aex-runner"]
+members = ["apps/bae-cli", "crates/bae-aex-runner"]
 exclude = ["tools"]
 resolver = "2"
 T
 # The release profile as it is, without the overrides of packages.
 awk '/^\[/ { on = ($0 == "[profile.release]") } on' "$root/Cargo.toml" >> Cargo.toml
-printf '[package]\nname = "bae"\nversion = "0.0.0"\nedition = "2024"\n[[bin]]\nname = "bae-cli"\npath = "src/main.rs"\n' > apps/bae/Cargo.toml
+printf '[package]\nname = "bae-cli"\nversion = "0.0.0"\nedition = "2024"\n' > apps/bae-cli/Cargo.toml
 printf '[package]\nname = "bae-aex-runner"\nversion = "0.0.0"\nedition = "2024"\n' > crates/bae-aex-runner/Cargo.toml
 echo 'fn main() { println!("runner"); }' > crates/bae-aex-runner/src/main.rs
-cat > apps/bae/src/main.rs <<'T'
+cat > apps/bae-cli/src/main.rs <<'T'
 #[inline(never)]
 fn hot(x: &mut [f32]) { for v in x.iter_mut() { *v = *v * 3.0 + 1.0; } }
 #[inline(never)]
