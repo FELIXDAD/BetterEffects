@@ -6,12 +6,14 @@ use std::sync::Arc;
 
 use bae_app::Resources;
 use bae_draw::query;
+use bae_draw::units::Carried;
 use bae_model::{PrimPath, Stage, TextDocument, Value};
 use bae_ui_panels::view::Look;
 use bae_vector::kurbo::Point;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
+use crate::canvas::select::Frame;
 use crate::selected::Seen;
 use crate::tools::Tool;
 
@@ -82,6 +84,8 @@ pub struct DrawState {
     layer: Option<PrimPath>,
     /// The artboard that was chosen last.
     board: Option<PrimPath>,
+    /// What is dragged and only the canvas shows where.
+    pub carried: Option<Carried>,
     /// Objects, in no order.
     selection: Vec<PrimPath>,
     /// The revision at which all of them were there.
@@ -131,6 +135,7 @@ impl Default for DrawState {
             pointer: None,
             layer: None,
             board: None,
+            carried: None,
             selection: Vec::new(),
             there: None,
             seen: Arc::default(),
@@ -245,6 +250,13 @@ impl DrawState {
             self.seen = Arc::new(Seen::of(stage, board, selection));
         }
         self.seen.clone()
+    }
+
+    /// The box around what is selected, wherever it is dragged to.
+    pub fn frame(&mut self, stage: &Stage) -> Option<Frame> {
+        let frame = self.seen(stage).frame()?;
+        let by = self.carried.as_ref().filter(|c| !c.copies).map(|c| c.by);
+        Some(by.map_or(frame, |by| frame.moved(by)))
     }
 
     /// The drawing in front and what is selected in it, as they were when a panel last looked.
