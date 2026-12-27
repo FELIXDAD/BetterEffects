@@ -32,6 +32,8 @@ mod clip;
 mod command;
 mod comp;
 mod doc;
+#[cfg(feature = "render")]
+pub mod drawn;
 mod error;
 mod flat;
 pub mod follow;
