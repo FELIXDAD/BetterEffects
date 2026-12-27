@@ -209,9 +209,7 @@ impl Look<'_> {
         let Some(source) = &clip.source else {
             return String::new();
         };
-        let view = self.stage.prim(source);
-        let name = view.as_ref().and_then(|v| v.value("name")?.as_str());
-        name.unwrap_or(source.name()).to_owned()
+        crate::name_of(self.stage, source)
     }
 
     fn transition(&self, p: &Painter, clip: &Clip, t: &Transition, comes: bool, row: Rect) {

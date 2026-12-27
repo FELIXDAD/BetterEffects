@@ -14,10 +14,11 @@ use std::sync::Arc;
 
 use bae_edit::query::{Clip, TrackKind};
 use bae_edit::{Guest, Timeline, nearest_frame};
-use bae_model::{PrimPath, Time};
+use bae_model::{PrimPath, PrimType, Time};
+use bae_ui::dock::{DocumentTab, DocumentTabAction};
 use bae_ui::drag::ItemDrag;
 use bae_ui::theme::color as colors;
-use bae_ui::{Panel, PanelContext, tr};
+use bae_ui::{Panel, PanelContext, TabInfo, tr};
 use egui::{CursorIcon, Key, PointerButton, Pos2, Rect, Sense, Ui, pos2, vec2};
 use serde_json::json;
 
@@ -96,7 +97,69 @@ impl TimelinePanel {
     }
 }
 
+/// The tab of a sequence: its name alone, as the Timeline's.
+fn named(cx: &PanelContext<'_>, sequence: &PrimPath) -> TabInfo {
+    let name = crate::name_of(cx.stage, sequence);
+    TabInfo::new(format!("{} {name}", tr("Timeline")))
+        .shown_as(name)
+        .closes()
+}
+
 impl Panel for TimelinePanel {
+    fn tab(&self, cx: &PanelContext<'_>) -> TabInfo {
+        let session = self.session.lock();
+        match session.active.as_ref().filter(|p| cx.stage.has_prim(p)) {
+            Some(p) => named(cx, p),
+            None => TabInfo::new(tr("Timeline: (no sequences)")),
+        }
+    }
+
+    /// Every sequence that is open has a tab in the dock.
+    fn document_tabs(&self, cx: &PanelContext<'_>) -> Vec<DocumentTab> {
+        let session = self.session.lock();
+        let open = session.open.iter().filter(|p| cx.stage.has_prim(p));
+        open.map(|p| DocumentTab {
+            key: p.to_string(),
+            info: named(cx, p),
+            selected: session.active.as_ref() == Some(p),
+        })
+        .collect()
+    }
+
+    fn document_tab_action(
+        &mut self,
+        key: &str,
+        action: DocumentTabAction,
+        _cx: &mut PanelContext<'_>,
+    ) {
+        let mut session = self.session.lock();
+        let Some(p) = session.open.iter().find(|p| p.as_str() == key).cloned() else {
+            return;
+        };
+        match action {
+            DocumentTabAction::Select => session.show(&p),
+            DocumentTabAction::Close => session.close(&p),
+        }
+    }
+
+    /// The sequences that are not open.
+    fn menu(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
+        let mut session = self.session.lock();
+        let all = cx.stage.prims_of(&PrimType::SEQUENCE);
+        let closed: Vec<_> = all.iter().filter(|p| !session.open.contains(p)).collect();
+        if closed.is_empty() {
+            return;
+        }
+        ui.menu_button(tr("Open Sequence"), |ui| {
+            for p in closed {
+                if ui.button(crate::name_of(cx.stage, p)).clicked() {
+                    session.show(p);
+                    ui.close();
+                }
+            }
+        });
+    }
+
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let shared = self.session.clone();
         let mut session = shared.lock();
@@ -111,12 +174,10 @@ impl Panel for TimelinePanel {
             });
             return;
         };
-        let (left, right) = whole.split_left_right_at_x(whole.left() + HEADS);
+        let left = whole.with_max_x(whole.left() + HEADS);
         if self.tools(ui, &mut session, &t, left.with_max_y(whole.top() + TOP)) {
             markers::run(&mut session, "add", cx);
         }
-        let open = right.with_max_y(whole.top() + RULER);
-        self.sequences(ui, cx, &mut session, open);
         self.body(ui, cx, &mut session, t, whole);
         actions::flush(ui.ctx(), cx);
     }

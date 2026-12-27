@@ -1,10 +1,10 @@
-//! Beside the tracks and above them: the time, the switches, the sequences that are open, and
-//! what each track says and takes. Where it all is was measured
-//! (`docs/reference/pr/interaction/timeline.md`), in points from the left edge.
+//! Beside the tracks and above them: the time, the switches, and what each track says and takes.
+//! Where it all is was measured (`docs/reference/pr/interaction/timeline.md`), in points from
+//! the left edge.
 
 use bae_edit::Timeline;
 use bae_edit::query::{TrackInfo, TrackKind};
-use bae_model::{PrimPath, PrimType};
+use bae_model::PrimPath;
 use bae_ui::icons::Icon;
 use bae_ui::theme::{self, color as colors};
 use bae_ui::{PanelContext, tr};
@@ -153,69 +153,6 @@ impl TimelinePanel {
         };
         captions.ui(ui, cell(186.0), "", None);
         marks
-    }
-
-    /// The sequences that are open, the one in front and the way to the others.
-    pub(super) fn sequences(
-        &self,
-        ui: &mut Ui,
-        cx: &PanelContext<'_>,
-        session: &mut EditSession,
-        at: Rect,
-    ) {
-        let name = |p: &PrimPath| {
-            let view = cx.stage.prim(p);
-            let own = view.as_ref().and_then(|v| v.value("name")?.as_str());
-            own.unwrap_or(p.name()).to_owned()
-        };
-        let inner = egui::UiBuilder::new().max_rect(at);
-        ui.scope_builder(inner, |ui| {
-            ui.set_clip_rect(ui.clip_rect().intersect(at));
-            ui.horizontal_centered(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                let (mut show, mut close) = (None, None);
-                for p in &session.open {
-                    let front = session.active.as_ref() == Some(p);
-                    let color = match front {
-                        true => colors::TEXT_STRONG,
-                        false => colors::TEXT_DIM,
-                    };
-                    let text = egui::RichText::new(name(p)).color(color);
-                    let r = ui.add(egui::Label::new(text).sense(Sense::click()));
-                    if front {
-                        let line = Stroke::new(2.0, colors::TEXT_DIM);
-                        let below = r.rect.bottom() + 2.0;
-                        ui.painter().hline(r.rect.x_range(), below, line);
-                    }
-                    if r.clicked() {
-                        show = Some(p.clone());
-                    }
-                    let x = bae_ui::icons::button(ui, Icon::Close, 14.0, false);
-                    if x.on_hover_text(tr("Close")).clicked() {
-                        close = Some(p.clone());
-                    }
-                    ui.add_space(8.0);
-                }
-                // (Those that are not open are in the project.)
-                let all = cx.stage.prims_of(&PrimType::SEQUENCE);
-                if all.len() > session.open.len() {
-                    bae_ui::widgets::menu_button(ui, "»", |ui| {
-                        for p in all.iter().filter(|p| !session.open.contains(p)) {
-                            if ui.button(name(p)).clicked() {
-                                show = Some(p.clone());
-                                ui.close();
-                            }
-                        }
-                    });
-                }
-                if let Some(p) = show {
-                    session.show(&p);
-                }
-                if let Some(p) = close {
-                    session.close(&p);
-                }
-            });
-        });
     }
 
     /// The heads of the tracks.
