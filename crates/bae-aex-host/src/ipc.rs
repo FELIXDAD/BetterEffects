@@ -371,6 +371,11 @@ pub struct FrameContext {
     /// counting layer renders, then as [`OtherFrame::param`] and `at`.
     #[serde(default)]
     pub same: Vec<(u32, u32, LayerTime)>,
+    /// The layer parameters on the effect's own layer whose picture is not its input: the
+    /// layer without its masks or the effects before this one. The plug-in that asks for
+    /// one gets it as another layer's.
+    #[serde(default)]
+    pub apart: Vec<u32>,
     /// What the plug-in keeps of the effect besides its parameters.
     #[serde(default)]
     pub kept: Kept,
@@ -432,6 +437,7 @@ impl FrameContext {
             comp: self.comp.clone(),
             masks: self.masks.clone(),
             same: self.same.clone(),
+            apart: self.apart.clone(),
             kept: self.kept.clone(),
             shutter: self.shutter,
             sounds: Vec::new(),

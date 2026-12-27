@@ -429,6 +429,86 @@ fn circular_references_fall_back_to_masks() {
     assert!(frame.warnings.iter().any(|w| w.contains("circular")));
 }
 
+/// `read` of all of layer `layer`, by an effect of layer `by`, with AE's menu beside it.
+fn read_all(by: &str, layer: &str) -> RenderEffect {
+    let mut effect = read(layer, 2, 0.0, false);
+    effect.path = p(&format!("/comps/main/layers/{by}/effects/read"));
+    let menu = bae_model::effect::layer_stage_id(1);
+    effect.params.push((menu, Value::Int(3)));
+    effect
+}
+
+/// Two layers that read each other with their effects each get the other with its masks
+/// alone (AE 26.2.1), not with some of its effects.
+#[test]
+fn a_loop_gives_the_layers_without_their_effects() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    let mut comp = scene(RED, read_all("b", "a"));
+    let white = RenderEffect {
+        path: p("/comps/main/layers/a/effects/white"),
+        effect: "test.white".into(),
+        enabled: true,
+        params: Vec::new(),
+    };
+    comp.layers[1].effects = vec![read_all("a", "b"), white];
+    let [l, rt] = pixel(&mut r, &comp, None);
+    assert_eq!((l, rt[3]), ([255, 0, 0, 255], 0));
+    // It is no loop when the other reads this one's source.
+    let source = read("b", 0, 0.0, false).params;
+    comp.layers[1].effects[0].params = source;
+    assert_eq!(pixel(&mut r, &comp, None), [[255; 4]; 2]);
+}
+
+/// AE 26.2.1: an adjustment layer read by another layer's effect is its solid with its
+/// masks, never with its effects; one whose own effect is set to it is what is below it.
+#[test]
+fn an_adjustment_layer_is_read_without_its_effects() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    let mut comp = scene(RED, read_all("b", "a"));
+    comp.layers[1].adjustment = true;
+    comp.layers[1].effects = vec![RenderEffect {
+        path: p("/comps/main/layers/a/effects/white"),
+        effect: "test.white".into(),
+        enabled: true,
+        params: Vec::new(),
+    }];
+    let [l, rt] = pixel(&mut r, &comp, None);
+    assert_eq!((l, rt[3]), ([255, 0, 0, 255], 0));
+
+    const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
+    for stage in 0..3 {
+        let mut comp = RenderComp::new(p("/comps/main"), 64, 32);
+        let mut top = solid("b", RED);
+        top.adjustment = true;
+        let mut white = read("b", stage, 0.0, false);
+        white.path = p("/comps/main/layers/b/effects/white");
+        white.effect = "test.white".into();
+        top.effects = vec![white, read("b", stage, 0.0, false)];
+        comp.layers = vec![top, solid("a", GREEN)];
+        assert_eq!(pixel(&mut r, &comp, None), [[0, 255, 0, 255]; 2], "{stage}");
+    }
+}
+
+/// A null draws nothing, and is its solid for an effect that is set to it (AE 26.2.1).
+#[test]
+fn a_null_is_read_as_its_solid() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    let mut comp = scene(RED, read("a", 0, 0.0, false));
+    let solid = std::mem::take(&mut comp.layers[1].content);
+    comp.layers[1].read_as = Some(Box::new(solid));
+    assert_eq!(pixel(&mut r, &comp, None), [[255, 0, 0, 255]; 2]);
+    comp.layers[0].effects = vec![read("a", 1, 0.0, false)];
+    let [l, rt] = pixel(&mut r, &comp, None);
+    assert_eq!((l, rt[3]), ([255, 0, 0, 255], 0));
+    // Seen in the comp it is still nothing.
+    comp.layers.remove(0);
+    comp.layers[0].visible = true;
+    assert_eq!(pixel(&mut r, &comp, None).map(|p| p[3]), [0, 0]);
+}
+
 #[test]
 fn mask_coverage_reaches_the_effect() {
     let Some(gpu) = gpu() else { return };
