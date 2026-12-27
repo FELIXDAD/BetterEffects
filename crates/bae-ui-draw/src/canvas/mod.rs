@@ -5,6 +5,7 @@ mod builder;
 mod direct;
 mod eyedropper;
 mod freehand;
+mod gradients;
 pub mod guides;
 #[cfg(test)]
 mod hand;
@@ -82,6 +83,7 @@ pub struct Canvas {
     builder: builder::Builder,
     freehand: freehand::Freehand,
     pulled: ruled::Pulled,
+    gradients: gradients::Gradients,
     letters: Letters,
     /// The tool of the last frame.
     used: Tool,
@@ -113,6 +115,7 @@ impl Canvas {
             builder: builder::Builder::default(),
             freehand: freehand::Freehand::default(),
             pulled: ruled::Pulled::default(),
+            gradients: gradients::Gradients::default(),
             letters: Letters::default(),
             used: Tool::default(),
             edits: false,
@@ -285,6 +288,7 @@ impl Canvas {
             self.shapes.stop();
             self.builder.stop();
             self.freehand.stop();
+            self.gradients.stop(cx);
             self.pen.stop();
         }
         let types = matches!(tool, Tool::Type | Tool::VerticalType);
@@ -367,6 +371,9 @@ impl Canvas {
             Tool::Pencil | Tool::Paintbrush if free || self.freehand.is_busy() => {
                 (self.freehand).pointer(ui, cx, response, screen, tool, state);
             }
+            Tool::Gradient if free || self.gradients.is_busy() => {
+                (self.gradients).pointer(ui, cx, response, screen, units, state);
+            }
             Tool::Eyedropper if free => {
                 eyedropper::pointer(ui, cx, response, screen, units, state);
             }
@@ -401,10 +408,14 @@ impl Canvas {
             Tool::Type | Tool::VerticalType if self.letters.is_open() => {}
             Tool::Artboard => (self.boards).paint(&painter, stage, screen, state, pointer),
             _ => {
-                let boxed = tool != Tool::GroupSelection && !tool.turns();
+                let boxed = ![Tool::GroupSelection, Tool::Gradient].contains(&tool);
+                let boxed = boxed && !tool.turns();
                 (self.select).paint(&painter, stage, screen, state, pointer, boxed);
                 if tool.turns() {
                     self.turns.paint(&painter, stage, screen, state);
+                }
+                if tool == Tool::Gradient {
+                    (self.gradients).paint(&painter, stage, screen, state);
                 }
             }
         }

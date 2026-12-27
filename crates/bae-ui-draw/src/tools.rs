@@ -29,6 +29,7 @@ pub enum Tool {
     Pencil,
     Paintbrush,
     ShapeBuilder,
+    Gradient,
     // Covers in part: `ai:tool/Adobe Scroll Tool`: not compared with Illustrator in a window yet
     Hand,
     // Covers in part: `ai:tool/Adobe Zoom Tool`: not compared with Illustrator in a window yet, no frame around what is to be seen
@@ -87,6 +88,7 @@ impl Tool {
             "pencil" => Tool::Pencil,
             "paintbrush" => Tool::Paintbrush,
             "shape_builder" => Tool::ShapeBuilder,
+            "gradient" => Tool::Gradient,
             "hand" => Tool::Hand,
             "zoom" => Tool::Zoom,
             "rectangle" => Tool::Rectangle,

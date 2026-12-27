@@ -13,7 +13,7 @@ use bae_ui::theme::color;
 use bae_ui::{Accessible as _, Panel, PanelContext, PanelSpawn, TabInfo};
 use bae_ui_panels::gradient::{Ramp, RampEdit, Sel};
 use bae_ui_panels::table::{self, Is, Part, Side, Step, Unit, Value as Shown, Window};
-use bae_vector::kurbo::{Affine, Point, Rect as Area};
+use bae_vector::kurbo::{Affine, Point, Rect as Area, Vec2};
 use egui::{Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde_json::{Value as Json, json};
 
@@ -47,12 +47,12 @@ impl Default for Of {
 
 impl Of {
     /// `None`: `item` is painted with something else.
-    fn read(view: &PrimView<'_>, item: &str) -> Option<Self> {
+    pub fn read(view: &PrimView<'_>, item: &str) -> Option<Self> {
         Of::from_values(|what| view.value(&attr(item, what)))
     }
 
     /// The same of what is drawn next.
-    fn next(paint: &BTreeMap<String, Value>, item: &str) -> Option<Self> {
+    pub fn next(paint: &BTreeMap<String, Value>, item: &str) -> Option<Self> {
         Of::from_values(|what| paint.get(&attr(item, what)))
     }
 
@@ -102,7 +102,7 @@ impl Of {
     }
 
     /// The attributes of its colors for `item`.
-    fn paint(&self, item: &str) -> Vec<(String, Value)> {
+    pub fn paint(&self, item: &str) -> Vec<(String, Value)> {
         let (list, opacity) = self.colors.to_list();
         let kind = if self.radial { "radial" } else { "linear" };
         let all = [
@@ -128,27 +128,53 @@ impl Of {
             true => (area.width().hypot(area.height()) / 8.0_f64.sqrt()).max(0.5),
             false => ((area.width() * way[0]).abs() + (area.height() * way[1]).abs()) / 2.0,
         };
-        let at = |by: f64| [middle.x + way[0] * by, middle.y + way[1] * by];
+        let at = |by: f64| middle + Vec2::new(way[0], way[1]) * by;
+        match self.radial {
+            true => self.between(item, middle, at(half)),
+            false => self.between(item, at(-half), at(half)),
+        }
+    }
+
+    /// Where it is if it goes from `from` to `to`, in the object's own coordinates.
+    pub fn between(&self, item: &str, from: Point, to: Point) -> Vec<(String, Value)> {
         // (Narrower than it is long: about its own origin, so it lies level first.)
         let (from, to, scale, rotation) = match self.radial && self.aspect != 100.0 {
             true => {
+                let angle = (to - from).atan2();
                 let flat = Affine::scale_non_uniform(1.0, self.aspect / 100.0);
-                let own = (Affine::rotate(angle) * flat).inverse() * middle;
-                let to = [own.x + half, own.y];
-                let turned = angle.to_degrees();
-                ([own.x, own.y], to, [100.0, self.aspect], turned)
+                let own = (Affine::rotate(angle) * flat).inverse() * from;
+                let end = own + Vec2::new((to - from).hypot(), 0.0);
+                (own, end, [100.0, self.aspect], angle.to_degrees())
             }
-            false if self.radial => ([middle.x, middle.y], at(half), [100.0; 2], 0.0),
-            false => (at(-half), at(half), [100.0; 2], 0.0),
+            false => (from, to, [100.0; 2], 0.0),
         };
         let all = [
-            ("start_point", Value::Vec2(from)),
-            ("end_point", Value::Vec2(to)),
+            ("start_point", Value::Vec2([from.x, from.y])),
+            ("end_point", Value::Vec2([to.x, to.y])),
             ("gradient_scale", Value::Vec2(scale)),
             ("gradient_rotation", Value::Float(rotation)),
         ];
         let all = all.into_iter();
         all.map(|(what, value)| (attr(item, what), value)).collect()
+    }
+
+    /// Where the gradient of `item` begins and ends, in the object's own coordinates.
+    pub fn ends(view: &PrimView<'_>, item: &str) -> Option<[Point; 2]> {
+        let of = |what: &str| view.value(&attr(item, what));
+        if of("kind").and_then(Value::as_str) != Some("gradient") {
+            return None;
+        }
+        let two = |what: &str, or: [f64; 2]| match of(what) {
+            Some(Value::Vec2(v)) => *v,
+            _ => or,
+        };
+        let turned = of("gradient_rotation")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let [w, h] = two("gradient_scale", [100.0; 2]).map(|v| v / 100.0);
+        let turn = Affine::rotate(turned.to_radians()) * Affine::scale_non_uniform(w, h);
+        let ends = [two("start_point", [0.0; 2]), two("end_point", [100.0, 0.0])];
+        Some(ends.map(|[x, y]| turn * Point::new(x, y)))
     }
 }
 
