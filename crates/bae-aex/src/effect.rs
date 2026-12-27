@@ -2007,6 +2007,7 @@ impl AexEffect {
             ahead: false,
             place: Self::own_place(params).map(|(_, place)| place),
             beside: Self::beside(params),
+            ocio: params.ocio.map(ocio_names),
         }
     }
 
@@ -3814,6 +3815,14 @@ fn ae_layer_id(layers: &[bae_render::effect::SceneLayer], layer: &PrimPath) -> u
         .find(|l| &l.path == layer)
         .and_then(|l| l.ae_id)
         .unwrap_or_else(|| layer_id(layer))
+}
+
+fn ocio_names(project: &bae_color::OcioProject) -> bae_aex_host::ipc::OcioNames {
+    bae_aex_host::ipc::OcioNames {
+        configuration: project.configuration.clone(),
+        file: bae_color::ocio::file_of(&project.configuration),
+        working: project.working.clone(),
+    }
 }
 
 /// Why a frame is planned again with more values ([`AexEffect::again_with_values`]).

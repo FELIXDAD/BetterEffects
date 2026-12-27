@@ -824,6 +824,9 @@ pub struct QueueOutput {
     pub compression: Option<String>,
     /// Starting # of an image sequence; `None`: Use Comp Frame Number.
     pub start_number: Option<i64>,
+    /// Output Color Space, in a project OCIO manages the colors of
+    /// ([`bae_render::export::ExportSettings::color_space`]); empty: the working space.
+    pub color_space: String,
     /// Resize and Crop.
     pub geometry: OutputGeometry,
     /// Output Audio, sample rate, bit depth and channels.
@@ -956,6 +959,7 @@ impl QueueOutput {
             straight: false,
             compression: None,
             start_number: None,
+            color_space: String::new(),
             geometry: OutputGeometry::default(),
             audio: QueueAudio::for_format(format),
             replace_agreed: None,
@@ -981,6 +985,7 @@ impl QueueOutput {
             && !self.straight
             && self.compression.is_none()
             && self.start_number.is_none()
+            && self.color_space.is_empty()
             && !self.geometry.resize
             && !self.geometry.crop
             && (self.format.is_image() || self.audio == QueueAudio::for_format(self.format))
@@ -1845,6 +1850,7 @@ fn export_settings(
     if job.format.is_image() {
         settings.start_number = job.start_number;
     }
+    settings.color_space.clone_from(&job.color_space);
     let g = &job.geometry;
     if g.resize
         && let Some(size) = g.size
