@@ -21,6 +21,9 @@ fn main() -> ExitCode {
     {
         return bake_fxc(std::path::Path::new(directory));
     }
+    if let Some(done) = bae_update::step_if_asked(&this_product()) {
+        return done;
+    }
     if args == ["plugin", "runner"] {
         return bae_plugin::native::runner_main();
     }
@@ -37,7 +40,25 @@ fn main() -> ExitCode {
     builder.insert_resource(dirs.clone());
     bae_commands::add_engine(&mut builder);
     builder.add_module(bae_commands::WindowlessModule);
+    builder.add_module(bae_update::UpdateCliModule(this_product));
     run(builder.build(), dirs)
+}
+
+/// What `bae-cli update` brings up to date: this program's own packages
+/// (tools/headless/package.py), beside BAE's on the same page.
+fn this_product() -> bae_update::Product {
+    let system = match (cfg!(windows), std::env::consts::ARCH) {
+        (true, _) => "windows-x64",
+        (false, "aarch64") => "macos-arm64",
+        (false, _) => "macos-x86_64",
+    };
+    bae_update::Product {
+        name: "BAE-CLI".into(),
+        package: format!("BAE-CLI-{{version}}-{system}.zip"),
+        inside: Some("BAE-CLI".into()),
+        program: "bae-cli".into(),
+        ..bae_update::Product::bae(bae_platform::VERSION)
+    }
 }
 
 fn run(mut app: App, dirs: AppDirs) -> ExitCode {

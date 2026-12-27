@@ -37,6 +37,8 @@ bae-cli pack 工程.bae -o 工程.baez                            # 连同素材
 bae-cli plugin list                                          # 装了哪些插件
 ```
 
+更新：`bae-cli update` 查有没有新版，有就下载、核对签名、换好；`bae-cli update --check` 只看不装。它从不自己联网。正在用它的 agent 要先断开。
+
 每个命令后面加 `--help` 看全部选项。结果写在标准输出，警告和错误写在标准错误；没做成时返回的不是 0。提示文字跟系统语言走，`BAE_LANG=en` 或 `zh` 可以指定。
 
 设置、插件和缓存与有窗口的 BAE 共用一个位置。`BAE_HOME=文件夹` 可以让它用自己的一份。
@@ -85,6 +87,8 @@ bae-cli export-json project.bae -o project.json                       # what is 
 bae-cli pack project.bae -o project.baez                              # one file with the footage in it
 bae-cli plugin list                                                   # installed plug-ins
 ```
+
+To update: `bae-cli update` looks for a new version, downloads it, checks its signature and puts it in place; `bae-cli update --check` only looks. It never goes online by itself. Disconnect agents that use it first.
 
 `--help` after a command lists everything it takes. Results go to standard output, warnings and errors to standard error; a command that failed does not return 0. Messages follow the system's language; `BAE_LANG=en` or `zh` sets it.
 

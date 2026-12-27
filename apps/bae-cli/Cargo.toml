@@ -22,6 +22,7 @@ bae-platform.workspace = true
 bae-plugin.workspace = true
 bae-prefs = { workspace = true, features = ["file"] }
 bae-render = { workspace = true, features = ["media"] }
+bae-update.workspace = true
 bae-vector = { workspace = true, features = ["render"] }
 tracing.workspace = true
 
