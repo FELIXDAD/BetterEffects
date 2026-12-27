@@ -144,6 +144,23 @@ fn under(
     Ok(all.map(|all| (blocks.put(all), pixels)))
 }
 
+/// What is to be seen in a place, as one block of the store: what several people painted there at
+/// the same time put together. `None`: nothing is there.
+pub fn flat(
+    blocks: &Blocks,
+    tiles: &Tiles,
+    at: [i32; 2],
+    alpha: bool,
+) -> Result<Option<BlockName>, NotHere> {
+    match tiles.stack(at) {
+        [one] => Ok(match one.content {
+            Content::Block(name) => Some(name),
+            Content::Nothing | Content::Beneath => None,
+        }),
+        _ => Ok(under(blocks, tiles, at, alpha)?.map(|(name, _)| name)),
+    }
+}
+
 /// The pixels of a tile with the stroke on them, and how much of each is new. `None`: none is.
 fn tile(
     format: TileFormat,

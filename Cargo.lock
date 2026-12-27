@@ -923,6 +923,7 @@ dependencies = [
  "bae-gpu",
  "bae-interop-ae",
  "bae-interop-ai",
+ "bae-media",
  "bae-model",
  "bae-render",
  "bae-text",
@@ -959,6 +960,19 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "bae-interop-photo"
+version = "0.2.5"
+dependencies = [
+ "bae-blocks",
+ "bae-model",
+ "bae-photo",
+ "rayon",
+ "rust-motion-psd",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1399,10 +1413,10 @@ name = "bae-ui-draw"
 version = "0.2.5"
 dependencies = [
  "bae-app",
+ "bae-blocks",
  "bae-draw",
  "bae-gpu",
  "bae-interop-ai",
- "bae-media",
  "bae-model",
  "bae-platform",
  "bae-render",
