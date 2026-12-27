@@ -1,0 +1,21 @@
+== git fetch -q --depth 1 origin 919a49844ed4f6aeb6d5f08cc4ea3cdefd8f55e8 && git worktree add -q ../base FETCH_HEAD; for d in . ../base; do echo H4sICJ0SMWsCA2V2YWxfdGltZS5ycwCtVV1v1DoQfd9fMUSici7B3eWjEl6odEFF9AG4ur3iBaH
+== export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16; (cd ../base && cargo build --release -p bae-render --example eval_time)
+--
+    |    ^^^^^
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+--
+== export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16; cargo build --release -p bae-render --example eval_time
+--
+    |    ^^^^^
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+--
+== for i in 1 2 3; do for d in ../base .; do $d/target/release/examples/eval_time | sed "s#^#== $d #"; done; done
+== ../base TIME 61 layers: a frame 97.40 us, after an edit 134.94 us
+== . TIME 61 layers: a frame 97.21 us, after an edit 134.76 us
+== ../base TIME 61 layers: a frame 96.18 us, after an edit 132.95 us
+== . TIME 61 layers: a frame 96.74 us, after an edit 134.05 us
+== ../base TIME 61 layers: a frame 96.79 us, after an edit 133.33 us
+== . TIME 61 layers: a frame 96.39 us, after an edit 134.01 us
+run 52115706890 bad=0
