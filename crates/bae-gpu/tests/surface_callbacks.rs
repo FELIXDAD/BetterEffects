@@ -12,6 +12,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+#[cfg(windows)]
+use bae_gpu::PresentModePreference;
 use bae_gpu::{GpuContext, SurfaceOptions, WindowSurface, wgpu};
 
 /// Until `all` callbacks ran, or a minute passed without the last of them.
@@ -330,4 +332,38 @@ fn a_frame_given_back_is_there_for_the_next_picture() {
     for i in 0..8 {
         assert!(surface.acquire().unwrap().is_some(), "picture {i}");
     }
+}
+
+/// Playing and not playing have pictures shown at another pace. What is on the screen stays there
+/// meanwhile: the images of the window are not made anew, which would fail while one is held.
+#[cfg(windows)]
+#[test]
+fn another_pace_keeps_the_images_of_the_window() {
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let (raw, _window) = window_surface(&gpu);
+    let options = SurfaceOptions {
+        present_mode: PresentModePreference::LowLatency,
+        ..SurfaceOptions::default()
+    };
+    let mut surface = WindowSurface::new(&gpu, raw, 64, 64, options).unwrap();
+    let frame = surface.acquire().unwrap().unwrap();
+    // SAFETY: the image is only held, nothing is done with it.
+    let image = unsafe {
+        let image = frame.view().texture().as_hal::<wgpu::hal::api::Dx12>();
+        image.map(|image| image.raw_resource().clone())
+    };
+    assert!(image.is_some(), "not Direct3D 12");
+    frame.present();
+    for mode in [
+        PresentModePreference::Ordered,
+        PresentModePreference::LowLatency,
+        PresentModePreference::Ordered,
+    ] {
+        surface.set_present_mode(mode);
+        let frame = surface.acquire().unwrap();
+        frame.unwrap_or_else(|| panic!("{mode:?}")).present();
+    }
+    drop(image);
 }

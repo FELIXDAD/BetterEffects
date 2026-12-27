@@ -621,6 +621,8 @@ struct SwapChain {
     present_mode: wgt::PresentMode,
     format: wgt::TextureFormat,
     size: wgt::Extent3d,
+    /// BAE: compared at the next configure (BAE-PATCH.md).
+    color_space: wgt::SurfaceColorSpace,
 }
 
 enum SurfaceTarget {
@@ -1517,6 +1519,18 @@ impl crate::Surface for Surface {
         // For high latency extra buffers seems excessive, so go with a minimum of 3 and beyond that add 1.
         let swap_chain_buffer = (config.maximum_frame_latency + 1).min(16);
 
+        // BAE: how often pictures are presented is said with each of them. The images on the
+        // screen are kept when nothing else is new (BAE-PATCH.md).
+        if let Some(sc) = self.swap_chain.write().as_mut()
+            && sc.format == config.format
+            && sc.size == config.extent
+            && sc.color_space == config.color_space
+            && sc.resources.len() == swap_chain_buffer as usize
+        {
+            sc.present_mode = config.present_mode;
+            return Ok(());
+        }
+
         let mut free = false;
         let swap_chain = match self.swap_chain.write().take() {
             //Note: this path doesn't properly re-initialize all of the things
@@ -1722,6 +1736,7 @@ impl crate::Surface for Surface {
             present_mode: config.present_mode,
             format: config.format,
             size: config.extent,
+            color_space: config.color_space,
         });
 
         Ok(())

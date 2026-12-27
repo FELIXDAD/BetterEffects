@@ -112,3 +112,9 @@ BAE 建设备时开了 `memory_budget_thresholds.for_resource_creation = 95`（`
 上游一次向系统要 128 到 256 MB 的一大块，再从里面切给各张贴图。一大块里只要还有一张在用，整块都不还：4K60 的导出实际用 1.5 GB，占着 2.9 GB。别的程序占满显卡时，Windows 会把这种大块整个挪到电脑内存里，BAE 之后新要的贴图又落进这些块里，一帧从 0.06 秒变成 10 秒。
 
 改在 `src/dx12/suballocation.rs`：`Allocator` 多了一个每块 32 MB 的分配器（更大的贴图单独一块），`small_memory_blocks(true)` 以后新要的都从它那里来，用完马上还。每块记着自己是谁的，来回切换也还得对。平时仍用大块，因为小块每次重新要更慢。什么时候切换见 `crates/bae-media/src/memory.rs` 的 `small_blocks`。
+
+## DX12：只换呈现的节奏时，不重建交换链
+
+播放开始和停止时，BAE 让窗口在“一帧一帧按顺序”（FIFO）和“只要最新的”（Mailbox）之间换。上游的 `Surface::configure` 每次都 `ResizeBuffers`，屏幕上正在显示的几张图全部作废，要等下一次呈现才有画面。可是这两种在 DX12 上用的是同一条交换链，差别只是 `Present` 的参数。
+
+`src/dx12/mod.rs`：尺寸、格式、色彩空间、张数都没变时，`configure` 只记下新的呈现方式，图都留着。`SwapChain` 为此多记一项 `color_space`。
