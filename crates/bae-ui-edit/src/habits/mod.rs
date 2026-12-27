@@ -10,7 +10,7 @@ pub use premiere::PREMIERE;
 use bae_ui::dock::Node;
 use bae_ui::icons::Icon;
 use bae_ui::{Binding, Keymap, WorkspacePreset};
-use egui::{Color32, Modifiers};
+use egui::{Color32, Key, Modifiers};
 use serde_json::Value;
 
 use crate::session::Tool;
@@ -42,8 +42,12 @@ pub struct Habits {
     pub colors: Colors,
     pub ends: Ends,
     pub held: Held,
-    /// The speeds the shuttle goes through forwards; backwards it is the same.
-    pub shuttle: &'static [f64],
+    /// The speeds the shuttle goes through, forwards and backwards.
+    pub shuttle: (&'static [f64], &'static [f64]),
+    /// The keys of it: backwards, stop, forwards. While that in the middle is held the others
+    /// go one frame, and on as slowly as `creep` until they are let go.
+    pub shuttle_keys: [Key; 3],
+    pub creep: f64,
     /// Dragged up or down the picture alone changes its track, not its sound (and the other way
     /// round).
     pub tracks_apart: bool,
@@ -81,6 +85,9 @@ pub enum Face {
         out: bool,
         closes: bool,
     },
+    /// Tracks that stay together.
+    Sync,
+    Microphone,
     /// Two or three letters.
     Text(&'static str),
 }
@@ -106,6 +113,10 @@ pub struct Colors {
     pub picture: usize,
     pub sound: usize,
     pub transition: Color32,
+    /// Tracks that are a target or that a source goes to; one that is muted, and one alone.
+    pub on: Color32,
+    pub mute: Color32,
+    pub solo: Color32,
     /// Ends that are selected; where the rest moves along.
     pub end: Color32,
     pub ripple: Color32,
@@ -194,7 +205,9 @@ impl Habits {
                 Layout::Column(parts) => Node::column(all(parts)),
             }
         }
-        WorkspacePreset::new(self.workspace.1, self.keymap.0, node(&self.layout)).order(0)
+        WorkspacePreset::new(self.workspace.1, self.keymap.0, node(&self.layout))
+            .order(0)
+            .craft(crate::WORKSPACE)
     }
 
     pub(crate) fn keymap(&self) -> Keymap {
