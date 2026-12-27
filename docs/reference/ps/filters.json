@@ -18,19 +18,22 @@
           "label": "亮度",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -150,
+          "maximum": 150,
+          "rangeCase": "PS-TONALRANGE-001"
         },
         {
           "label": "对比度",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -50,
+          "maximum": 100,
+          "rangeCase": "PS-TONALRANGE-003"
         }
       ],
       "observations": [
-        "brightness-contrast"
+        "brightness-contrast",
+        "tonal-ranges"
       ]
     },
     {
@@ -43,40 +46,46 @@
           "label": "输入黑点",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 253,
+          "rangeCase": "PS-TONALRANGE-005"
         },
         {
           "label": "输入中间调",
           "initialText": "1.00",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.01,
+          "maximum": 9.99,
+          "rangeCase": "PS-TONALRANGE-006"
         },
         {
           "label": "输入白点",
           "initialText": "255",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 2,
+          "maximum": 255,
+          "rangeCase": "PS-TONALRANGE-007"
         },
         {
           "label": "输出黑点",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 255,
+          "rangeCase": "PS-TONALRANGE-008"
         },
         {
           "label": "输出白点",
           "initialText": "255",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 255,
+          "rangeCase": "PS-TONALRANGE-009"
         }
       ],
       "observations": [
-        "levels"
+        "levels",
+        "tonal-ranges"
       ]
     },
     {
@@ -99,26 +108,30 @@
           "label": "曝光度",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -20,
+          "maximum": 20,
+          "rangeCase": "PS-TONALRANGE-010"
         },
         {
           "label": "位移",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -0.5,
+          "maximum": 0.5,
+          "rangeCase": "PS-TONALRANGE-012"
         },
         {
           "label": "灰度系数校正",
           "initialText": "+1",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.01,
+          "maximum": 9.99,
+          "rangeCase": "PS-TONALRANGE-014"
         }
       ],
       "observations": [
-        "exposure"
+        "exposure",
+        "tonal-ranges"
       ]
     },
     {
@@ -131,18 +144,21 @@
           "label": "自然饱和度",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -100,
+          "maximum": 100,
+          "rangeCase": "PS-TONALRANGE-016"
         },
         {
           "label": "饱和度",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -100,
+          "maximum": 100,
+          "rangeCase": "PS-TONALRANGE-018"
         }
       ],
       "observations": [
+        "tonal-ranges",
         "vibrance"
       ]
     },
@@ -163,8 +179,9 @@
           "label": "饱和度",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -100,
+          "maximum": 100,
+          "rangeCase": "PS-TONALRANGE-020"
         },
         {
           "label": "明度",
@@ -175,7 +192,8 @@
         }
       ],
       "observations": [
-        "hue-saturation"
+        "hue-saturation",
+        "tonal-ranges"
       ]
     },
     {

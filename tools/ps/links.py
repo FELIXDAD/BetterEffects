@@ -95,7 +95,7 @@ def main():
 
     cases = set()
     references = defaultdict(set)
-    tool_ranges = {}
+    ranges = {}
     tool_lists = {}
     folder = root / "interaction"
     for file in sorted(folder.glob("*.json")):
@@ -118,15 +118,15 @@ def main():
                 if key[0] not in case["covers"] or key in tool_lists:
                     raise ValueError(f"Invalid option list in {code}")
                 tool_lists[key] = code
-            if "optionRange" in case:
-                bounds = case["optionRange"]
-                ident = bounds["toolId"]
+            bounds = case.get("optionRange") or case.get("filterRange")
+            if bounds:
+                ident = bounds.get("toolId") or bounds["filterId"]
                 key = (ident, bounds["label"])
-                if (ident not in case["covers"] or key in tool_ranges
+                if (ident not in case["covers"] or key in ranges
                         or bounds["minimum"] > bounds["maximum"]):
-                    raise ValueError(f"Invalid option range in {code}")
-                tool_ranges[key] = dict(minimum=bounds["minimum"], maximum=bounds["maximum"],
-                                        unit=bounds["unit"], rangeCase=code)
+                    raise ValueError(f"Invalid field range in {code}")
+                ranges[key] = dict(minimum=bounds["minimum"], maximum=bounds["maximum"],
+                                   unit=bounds["unit"], rangeCase=code)
 
     layouts = load(folder / "options.json")["layout"]
     if len({d["toolId"] for d in layouts}) != len(layouts):
@@ -140,24 +140,31 @@ def main():
             entry = dict(label=opt["label"], initialText=opt.get("initialText"),
                          minimum=None, maximum=None)
             key = (tool, opt["label"])
-            entry.update(tool_ranges.pop(key, {}))
+            entry.update(ranges.pop(key, {}))
             if key in tool_lists:
                 entry["listCase"] = tool_lists.pop(key)
             options.append(entry)
         items[tool]["options"] = options
     if tool_lists:
         raise ValueError(f"Lists without a matching tool field: {list(tool_lists)}")
-    if tool_ranges:
-        raise ValueError(f"Ranges without a matching tool field: {list(tool_ranges)}")
 
     for ident, row in items.items():
         refs = sorted(references.get(ident, ()))
         if refs:
             row["observations"] = refs
-            if ident.startswith("ps:filter/") and len(refs) == 1:
-                row["parameters"] = initial_fields(folder / (refs[0] + ".json"), ident)
+            if ident.startswith("ps:filter/"):
+                sources = [initial_fields(folder / (ref + ".json"), ident) for ref in refs]
+                sources = [fields for fields in sources if fields]
+                if len(sources) > 1:
+                    raise ValueError(f"Ambiguous parameter source for {ident}")
+                row["parameters"] = sources[0] if sources else None
+                for field in row["parameters"] or ():
+                    field.update(ranges.pop((ident, field["label"]), {}))
         else:
             row.pop("observations", None)
+
+    if ranges:
+        raise ValueError(f"Ranges without matching fields: {list(ranges)}")
 
     for name, data in files.items():
         path = root / f"{name}.json"

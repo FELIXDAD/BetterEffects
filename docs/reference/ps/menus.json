@@ -6079,7 +6079,8 @@
         "off"
       ],
       "observations": [
-        "brightness-contrast"
+        "brightness-contrast",
+        "tonal-ranges"
       ]
     },
     {
@@ -6108,7 +6109,8 @@
         "off"
       ],
       "observations": [
-        "levels"
+        "levels",
+        "tonal-ranges"
       ]
     },
     {
@@ -6164,7 +6166,8 @@
         "off"
       ],
       "observations": [
-        "exposure"
+        "exposure",
+        "tonal-ranges"
       ]
     },
     {
@@ -6191,6 +6194,7 @@
         "off"
       ],
       "observations": [
+        "tonal-ranges",
         "vibrance"
       ]
     },
@@ -6220,7 +6224,8 @@
         "off"
       ],
       "observations": [
-        "hue-saturation"
+        "hue-saturation",
+        "tonal-ranges"
       ]
     },
     {
