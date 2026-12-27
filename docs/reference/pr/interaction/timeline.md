@@ -1,6 +1,6 @@
 # 时间轴 / Timelines
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 210 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记、时码、过渡、音量、目标轨、锁定、输出、启用、链接、编组、间隙、轻移和框选。片段拖动中换键、焦点与其他边界待补。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 225 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记、时码、过渡、音量、目标轨、锁定、输出、启用、链接、编组、间隙、轻移、框选和同轨拖放的修饰键时序。跨轨换键、焦点与其他边界待补。
 
 101 至 105 覆盖 「pr:panel/timeline」、「pr:menu/window.timelines」。详见 [timeline.json](timeline.json)。
 
@@ -2882,3 +2882,193 @@ V1 上缘约 y=414〔276〕。从 (764,361)〔509.33,240.67〕 右下拖到 (116
 本机图名为 timeline-b-malockboth.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
 
 另见本机图 timeline-b-malockbothmid.png、timeline-b-malockbothdrag.png。
+
+## 同轨拖放时按下和松开修饰键
+
+25 fps，链接选择、吸附、同步锁定开启。目标为 V1 和 A1。两轨未锁，各有四段，序列范围依次为 [0,800)、[800,1600)、[1600,2400)、[2400,3200)，源入点依次为 0、800、0、800。每一对音视频独立链接。时间轴有焦点，播放头在 967 帧，未设序列入出点。每次先点空白取消选择，再用 V 工具按住第二段画面。点击原点为时间轴面板左上角。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。
+
+左键从 (886,474)〔590.67,316〕 按下。分三次向右拖，分别停在总位移 30、60、90〔20、40、60〕像素处。松开位置为 (976,474)〔650.67,316〕。三处预览停留各约 210 ms 再取图。第 800 帧与 1600 帧的界线相距约 360〔240〕像素。卡在播放头时，位移提示为 +00:00:06:17，即 167 帧。
+
+“紧接着松键”指先发出鼠标抬起事件，紧接着发出修饰键抬起事件，中间没有安排等待。两事件在界面处理时的间隔没量到。“延后松键”指松鼠标后再保持修饰键 640 ms。两组结果有差异，不能把紧接着松键时的一次落点推广为通常规则。
+
+轨道表 trackItems 按序列起点、右边界、源入点、链接组号列出。组号只在该次结果内有效。selectionStarts 按轨道列出有白框的片段起点。播放头均停在第 967 帧。产生改动时编辑菜单的首项只写撤消和 Ctrl+Z。没有改动时不撤消。first、second、third 是按住鼠标的三个位置，cancel 是按过 Esc 还没松开鼠标。
+
+### PR-TIMELINE-211 普通覆盖和吸附
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+从无选中片段开始。按上面的三段距离拖动后松手，不加修饰键。
+
+三次提示依次为 +00:00:02:17、+00:00:06:17、+00:00:06:17。从第二处到第三处鼠标又走了 30〔20〕像素，预览的左边线仍在同一帧。第二对移到 [967,1767)，两轨 [800,967) 留空。第三对只剩 [1767,2400)，源入点 167。第一和第四对不动。白框在移走的第二对上。一次 Ctrl+Z 恢复四对原片段。白框清空。
+
+本机图名为 timeline-b-cdflatplain.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-cdflatplainfirst.png、timeline-b-cdflatplainsecond.png、timeline-b-cdflatplainthird.png、timeline-b-cdflatplainundo.png。
+
+### PR-TIMELINE-212 预览时按 Esc
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/sequence.linked-selection」
+
+从无选中片段开始。向右拖到最后一个位置。仍按着鼠标，按一次 Esc，再松开鼠标。
+
+三次提示依次为 +00:00:02:17、+00:00:06:17、+00:00:06:17。鼠标还没松开时半透明预览已经消失。松手后区间、源入点和链接不变，第二对留有白框。
+
+本机图名为 timeline-b-cdflatesc.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-cdflatescfirst.png、timeline-b-cdflatescsecond.png、timeline-b-cdflatescthird.png、timeline-b-cdflatesccancel.png。
+
+### PR-TIMELINE-213 先按 Shift 并保持到落下
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/sequence.linked-selection」
+
+从无选中片段开始。左键按下前就按住 Shift，按上述距离拖动。松鼠标后延后松键。
+
+画面和声音一直在原位，三次都没看到位移提示。松手后仍选着第二对。
+
+本机图名为 timeline-b-cdflatlatepreshift.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-cdflatlatepreshiftfirst.png、timeline-b-cdflatlatepreshiftsecond.png、timeline-b-cdflatlatepreshiftthird.png。
+
+### PR-TIMELINE-214 先按 Alt，只在视频轨复制
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+从无选中片段开始。左键按下前就按住 Alt，按上述距离拖动。松鼠标后延后松键。
+
+三次提示依次为 +00:00:02:17、+00:00:06:17、+00:00:06:17。只有第二段视频留下 [800,967) 的白框，它和原声音仍同组。视频副本在 [967,1767)，源入点 800，没有链接的声音。V1 第三段也截掉前 167 帧。A1 四段全不动。一次 Ctrl+Z 恢复四对原片段。撤消后保留的白框起点为V1 800。
+
+本机图名为 timeline-b-cdflatlateprealt.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-cdflatlateprealtfirst.png、timeline-b-cdflatlateprealtsecond.png、timeline-b-cdflatlateprealtthird.png、timeline-b-cdflatlateprealtundo.png。
+
+### PR-TIMELINE-215 先按 Ctrl，放回原片段范围内
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/sequence.linked-selection」
+
+从无选中片段开始。左键按下前就按住 Ctrl，按上述距离拖动。松鼠标后延后松键。
+
+三次提示依次为 +00:00:02:17、+00:00:06:17、+00:00:06:17。有竖虚线和三角插入标志。放下时 967 落在原来的 [800,1600) 内。保存后四对没有移动，第二对选中。
+
+本机图名为 timeline-b-cdflatlateprectrl.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-cdflatlateprectrlfirst.png、timeline-b-cdflatlateprectrlsecond.png、timeline-b-cdflatlateprectrlthird.png。
+
+### PR-TIMELINE-216 拖动中按 Shift 再松开
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+从无选中片段开始。先拖 30〔20〕像素，按住 Shift。到总位移 60〔40〕时松键，继续到 90〔60〕后松鼠标。
+
+提示先为 +00:00:02:17。按住 Shift 时提示归零，预览贴回原位，松键又变为 +00:00:06:17。落点与 211 相同。第二对从 967 开始，第三对源入点为 167，白框在第二对。一次 Ctrl+Z 恢复四对原片段。白框清空。
+
+本机图名为 timeline-b-cdflatmidshift.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-cdflatmidshiftfirst.png、timeline-b-cdflatmidshiftsecond.png、timeline-b-cdflatmidshiftthird.png、timeline-b-cdflatmidshiftundo.png。
+
+### PR-TIMELINE-217 拖动中按 Alt 再松开
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+从无选中片段开始。先拖 30〔20〕像素，按住 Alt。到总位移 60〔40〕时松键，继续到 90〔60〕后松鼠标。
+
+三次提示依次为 +00:00:02:17、+00:00:06:17、+00:00:06:17。松手后没有副本。落点与 211 相同。第二对从 967 开始，第三对源入点为 167，白框在第二对。一次 Ctrl+Z 恢复四对原片段。白框清空。
+
+本机图名为 timeline-b-cdflatmidalt.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-cdflatmidaltfirst.png、timeline-b-cdflatmidaltsecond.png、timeline-b-cdflatmidaltthird.png、timeline-b-cdflatmidaltundo.png。
+
+### PR-TIMELINE-218 拖动中按 Ctrl 再松开
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+从无选中片段开始。先拖 30〔20〕像素，按住 Ctrl。到总位移 60〔40〕时松键，继续到 90〔60〕后松鼠标。
+
+三次提示依次为 +00:00:02:17、+00:00:06:17、+00:00:06:17。按住 Ctrl 时出现插入三角，指针改变。松键后指针恢复，三角消失。落点与 211 相同。第二对从 967 开始，第三对源入点为 167，白框在第二对。一次 Ctrl+Z 恢复四对原片段。白框清空。
+
+本机图名为 timeline-b-cdflatmidctrl.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-cdflatmidctrlfirst.png、timeline-b-cdflatmidctrlsecond.png、timeline-b-cdflatmidctrlthird.png、timeline-b-cdflatmidctrlundo.png。
+
+### PR-TIMELINE-219 拖动途中按 Shift，延后松键
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/sequence.linked-selection」
+
+从无选中片段开始。先拖 30〔20〕像素再按 Shift，继续到终点。松鼠标，640 ms 后松 Shift。
+
+第一处提示 +00:00:02:17，其余两处均为 +00:00:00:00。两轨仍是原片段，第二对选中。
+
+本机图名为 timeline-b-cdflatlateholdshift.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-cdflatlateholdshiftfirst.png、timeline-b-cdflatlateholdshiftsecond.png、timeline-b-cdflatlateholdshiftthird.png。
+
+### PR-TIMELINE-220 鼠标按下前按 Shift，紧接着松键
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+从无选中片段开始。鼠标按下前按住 Shift，拖到终点后松开鼠标，紧接着松键。
+
+三处预览均贴着原位，没有位移提示。松开后实际与 211 相同，第二对右移了 167 帧。对照 213。一次 Ctrl+Z 恢复四对原片段。白框清空。
+
+本机图名为 timeline-b-cdflatstartshift.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-cdflatstartshiftfirst.png、timeline-b-cdflatstartshiftsecond.png、timeline-b-cdflatstartshiftthird.png、timeline-b-cdflatstartshiftundo.png。
+
+### PR-TIMELINE-221 鼠标按下前按 Alt，紧接着松键
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+从无选中片段开始。鼠标按下前按住 Alt，拖到终点后松开鼠标，紧接着松键。
+
+三次提示依次为 +00:00:02:17、+00:00:06:17、+00:00:06:17。只移动第二段视频，原处留下空隙。A1 不动。V1 和 A1 仍链接，分别标红 +6:17 和 −6:17。只有移动后的视频有白框。对照 214。一次 Ctrl+Z 恢复四对原片段。白框清空。
+
+本机图名为 timeline-b-cdflatstartalt.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-cdflatstartaltfirst.png、timeline-b-cdflatstartaltsecond.png、timeline-b-cdflatstartaltthird.png、timeline-b-cdflatstartaltundo.png。
+
+### PR-TIMELINE-222 鼠标按下前按 Ctrl，紧接着松键
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+从无选中片段开始。鼠标按下前按住 Ctrl，拖到终点后松开鼠标，紧接着松键。
+
+三次提示依次为 +00:00:02:17、+00:00:06:17、+00:00:06:17。插入三角仍在。此次两轨各剩三段，依次为 [0,800)、[800,1600)、[1600,2400)，源入点为 0、800、800。序列缩短了 800 帧，白框在第二对。与 215 的延后松键不同。原因没看清，不能据此推断其他落点。一次 Ctrl+Z 恢复四对原片段。白框清空。
+
+本机图名为 timeline-b-cdflatstartctrl.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-cdflatstartctrlfirst.png、timeline-b-cdflatstartctrlsecond.png、timeline-b-cdflatstartctrlthird.png、timeline-b-cdflatstartctrlundo.png。
+
+### PR-TIMELINE-223 先拖 30〔20〕像素后按 Shift，紧接着松键
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+从无选中片段开始。先拖 30〔20〕像素后按住 Shift，拖到终点后松开鼠标，紧接着松键。
+
+第一处提示 +00:00:02:17，后两处均为零。松手后第二对实际右移 167 帧，有白框。对照 219。一次 Ctrl+Z 恢复四对原片段。白框清空。
+
+本机图名为 timeline-b-cdflatholdshift.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-cdflatholdshiftfirst.png、timeline-b-cdflatholdshiftsecond.png、timeline-b-cdflatholdshiftthird.png、timeline-b-cdflatholdshiftundo.png。
+
+### PR-TIMELINE-224 先拖 30〔20〕像素后按 Alt，紧接着松键
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+从无选中片段开始。先拖 30〔20〕像素后按住 Alt，拖到终点后松开鼠标，紧接着松键。
+
+三次提示依次为 +00:00:02:17、+00:00:06:17、+00:00:06:17。第二对右移 167 帧并选中。没有留下副本。一次 Ctrl+Z 恢复四对原片段。白框清空。
+
+本机图名为 timeline-b-cdflatholdalt.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-cdflatholdaltfirst.png、timeline-b-cdflatholdaltsecond.png、timeline-b-cdflatholdaltthird.png、timeline-b-cdflatholdaltundo.png。
+
+### PR-TIMELINE-225 先拖 30〔20〕像素后按 Ctrl，紧接着松键
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+从无选中片段开始。先拖 30〔20〕像素后按住 Ctrl，拖到终点后松开鼠标，紧接着松键。
+
+三次提示依次为 +00:00:02:17、+00:00:06:17、+00:00:06:17。按键后出现插入三角，指针改变。松手后和普通覆盖相同，第二对右移 167 帧并选中，第三对源入点变为 167。一次 Ctrl+Z 恢复四对原片段。白框清空。
+
+本机图名为 timeline-b-cdflatholdctrl.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-cdflatholdctrlfirst.png、timeline-b-cdflatholdctrlsecond.png、timeline-b-cdflatholdctrlthird.png、timeline-b-cdflatholdctrlundo.png。
