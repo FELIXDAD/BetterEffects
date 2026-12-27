@@ -1074,26 +1074,30 @@
           "label": "边缘宽度",
           "initialText": "2",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 14,
+          "rangeCase": "PS-GALLERYLIMIT-001"
         },
         {
           "label": "边缘亮度",
           "initialText": "6",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 20,
+          "rangeCase": "PS-GALLERYLIMIT-002"
         },
         {
           "label": "平滑度",
           "initialText": "5",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 15,
+          "rangeCase": "PS-GALLERYLIMIT-003"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -1106,26 +1110,30 @@
           "label": "方向平衡",
           "initialText": "50",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-GALLERYLIMIT-004"
         },
         {
           "label": "描边长度",
           "initialText": "15",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 3,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-005"
         },
         {
           "label": "锐化程度",
           "initialText": "3",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-006"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -1138,26 +1146,30 @@
           "label": "描边长度",
           "initialText": "4",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-007"
         },
         {
           "label": "深色强度",
           "initialText": "20",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-008"
         },
         {
           "label": "光照强度",
           "initialText": "10",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-009"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -1170,19 +1182,22 @@
           "label": "喷色半径",
           "initialText": "10",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 25,
+          "rangeCase": "PS-GALLERYLIMIT-010"
         },
         {
           "label": "平滑度",
           "initialText": "5",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 15,
+          "rangeCase": "PS-GALLERYLIMIT-011"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -1195,15 +1210,17 @@
           "label": "描边长度",
           "initialText": "12",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 20,
+          "rangeCase": "PS-GALLERYLIMIT-012"
         },
         {
           "label": "喷色半径",
           "initialText": "7",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 25,
+          "rangeCase": "PS-GALLERYLIMIT-013"
         },
         {
           "label": "描边方向",
@@ -1214,7 +1231,8 @@
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -1227,26 +1245,30 @@
           "label": "边缘宽度",
           "initialText": "2",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 14,
+          "rangeCase": "PS-GALLERYLIMIT-014"
         },
         {
           "label": "边缘亮度",
           "initialText": "38",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-015"
         },
         {
           "label": "平滑度",
           "initialText": "5",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 15,
+          "rangeCase": "PS-GALLERYLIMIT-016"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -1259,26 +1281,30 @@
           "label": "平衡",
           "initialText": "5",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-017"
         },
         {
           "label": "黑色强度",
           "initialText": "6",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-018"
         },
         {
           "label": "白色强度",
           "initialText": "2",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-019"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -1291,26 +1317,30 @@
           "label": "描边宽度",
           "initialText": "10",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 3,
+          "maximum": 15,
+          "rangeCase": "PS-GALLERYLIMIT-020"
         },
         {
           "label": "描边压力",
           "initialText": "2",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 15,
+          "rangeCase": "PS-GALLERYLIMIT-021"
         },
         {
           "label": "对比度",
           "initialText": "16",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 40,
+          "rangeCase": "PS-GALLERYLIMIT-022"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -1323,26 +1353,30 @@
           "label": "描边长度",
           "initialText": "9",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 3,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-023"
         },
         {
           "label": "锐化程度",
           "initialText": "6",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 20,
+          "rangeCase": "PS-GALLERYLIMIT-024"
         },
         {
           "label": "强度",
           "initialText": "1",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 3,
+          "rangeCase": "PS-GALLERYLIMIT-025"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -1947,15 +1981,17 @@
           "label": "扭曲度",
           "initialText": "5",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 20,
+          "rangeCase": "PS-GALLERYLIMIT-026"
         },
         {
           "label": "平滑度",
           "initialText": "3",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 15,
+          "rangeCase": "PS-GALLERYLIMIT-027"
         },
         {
           "label": "纹理",
@@ -1968,8 +2004,9 @@
           "label": "缩放",
           "initialText": "100",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 50,
+          "maximum": 200,
+          "rangeCase": "PS-GALLERYLIMIT-028"
         },
         {
           "label": "反相",
@@ -1980,7 +2017,8 @@
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -1993,19 +2031,22 @@
           "label": "波纹大小",
           "initialText": "9",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 15,
+          "rangeCase": "PS-GALLERYLIMIT-029"
         },
         {
           "label": "波纹幅度",
           "initialText": "9",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 20,
+          "rangeCase": "PS-GALLERYLIMIT-030"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2046,26 +2087,30 @@
           "label": "粒度",
           "initialText": "6",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-031"
         },
         {
           "label": "发光量",
           "initialText": "10",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 20,
+          "rangeCase": "PS-GALLERYLIMIT-032"
         },
         {
           "label": "清除数量",
           "initialText": "15",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 20,
+          "rangeCase": "PS-GALLERYLIMIT-033"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2359,15 +2404,17 @@
           "label": "大小",
           "initialText": "1",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 12,
+          "rangeCase": "PS-GALLERYLIMIT-034"
         },
         {
           "label": "对比度",
           "initialText": "5",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-035"
         },
         {
           "label": "图案类型",
@@ -2378,7 +2425,8 @@
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2391,26 +2439,30 @@
           "label": "图像平衡",
           "initialText": "25",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-036"
         },
         {
           "label": "粒度",
           "initialText": "10",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 20,
+          "rangeCase": "PS-GALLERYLIMIT-037"
         },
         {
           "label": "凸现",
           "initialText": "11",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 25,
+          "rangeCase": "PS-GALLERYLIMIT-038"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2423,26 +2475,30 @@
           "label": "炭笔区",
           "initialText": "6",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 20,
+          "rangeCase": "PS-GALLERYLIMIT-039"
         },
         {
           "label": "粉笔区",
           "initialText": "6",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 20,
+          "rangeCase": "PS-GALLERYLIMIT-040"
         },
         {
           "label": "描边压力",
           "initialText": "1",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 5,
+          "rangeCase": "PS-GALLERYLIMIT-041"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2455,19 +2511,22 @@
           "label": "细节",
           "initialText": "4",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-042"
         },
         {
           "label": "平滑度",
           "initialText": "7",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-043"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2480,15 +2539,17 @@
           "label": "描边长度",
           "initialText": "15",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 15,
+          "rangeCase": "PS-GALLERYLIMIT-044"
         },
         {
           "label": "明/暗平衡",
           "initialText": "50",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-GALLERYLIMIT-045"
         },
         {
           "label": "描边方向",
@@ -2499,7 +2560,8 @@
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2512,15 +2574,17 @@
           "label": "细节",
           "initialText": "13",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 15,
+          "rangeCase": "PS-GALLERYLIMIT-046"
         },
         {
           "label": "平滑度",
           "initialText": "3",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 15,
+          "rangeCase": "PS-GALLERYLIMIT-047"
         },
         {
           "label": "光照",
@@ -2531,7 +2595,8 @@
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2544,15 +2609,17 @@
           "label": "图像平衡",
           "initialText": "20",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-048"
         },
         {
           "label": "平滑度",
           "initialText": "2",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 15,
+          "rangeCase": "PS-GALLERYLIMIT-049"
         },
         {
           "label": "光照",
@@ -2563,7 +2630,8 @@
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2576,26 +2644,30 @@
           "label": "纤维长度",
           "initialText": "15",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 3,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-050"
         },
         {
           "label": "亮度",
           "initialText": "60",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-GALLERYLIMIT-051"
         },
         {
           "label": "对比度",
           "initialText": "80",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-GALLERYLIMIT-052"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2608,26 +2680,30 @@
           "label": "图像平衡",
           "initialText": "25",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-053"
         },
         {
           "label": "平滑度",
           "initialText": "11",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 15,
+          "rangeCase": "PS-GALLERYLIMIT-054"
         },
         {
           "label": "对比度",
           "initialText": "17",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 25,
+          "rangeCase": "PS-GALLERYLIMIT-055"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2640,26 +2716,30 @@
           "label": "炭笔粗细",
           "initialText": "1",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 7,
+          "rangeCase": "PS-GALLERYLIMIT-056"
         },
         {
           "label": "细节",
           "initialText": "5",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 5,
+          "rangeCase": "PS-GALLERYLIMIT-057"
         },
         {
           "label": "明/暗平衡",
           "initialText": "50",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-GALLERYLIMIT-058"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2672,15 +2752,17 @@
           "label": "前景色阶",
           "initialText": "11",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 15,
+          "rangeCase": "PS-GALLERYLIMIT-059"
         },
         {
           "label": "背景色阶",
           "initialText": "7",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 15,
+          "rangeCase": "PS-GALLERYLIMIT-060"
         },
         {
           "label": "纹理",
@@ -2693,15 +2775,17 @@
           "label": "缩放",
           "initialText": "100",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 50,
+          "maximum": 200,
+          "rangeCase": "PS-GALLERYLIMIT-061"
         },
         {
           "label": "凸现",
           "initialText": "4",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-062"
         },
         {
           "label": "光照",
@@ -2719,7 +2803,8 @@
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2732,19 +2817,22 @@
           "label": "明/暗平衡",
           "initialText": "25",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-063"
         },
         {
           "label": "平滑度",
           "initialText": "5",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-064"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2757,26 +2845,30 @@
           "label": "密度",
           "initialText": "12",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-065"
         },
         {
           "label": "前景色阶",
           "initialText": "40",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-066"
         },
         {
           "label": "背景色阶",
           "initialText": "5",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-067"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2789,19 +2881,22 @@
           "label": "细节",
           "initialText": "7",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 24,
+          "rangeCase": "PS-GALLERYLIMIT-068"
         },
         {
           "label": "暗度",
           "initialText": "8",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-069"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2814,26 +2909,30 @@
           "label": "裂缝间距",
           "initialText": "15",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 2,
+          "maximum": 100,
+          "rangeCase": "PS-GALLERYLIMIT-070"
         },
         {
           "label": "裂缝深度",
           "initialText": "6",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-071"
         },
         {
           "label": "裂缝亮度",
           "initialText": "9",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-072"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2846,15 +2945,17 @@
           "label": "强度",
           "initialText": "40",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-GALLERYLIMIT-073"
         },
         {
           "label": "对比度",
           "initialText": "50",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-GALLERYLIMIT-074"
         },
         {
           "label": "颗粒类型",
@@ -2865,7 +2966,8 @@
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2878,26 +2980,30 @@
           "label": "拼贴大小",
           "initialText": "12",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 2,
+          "maximum": 100,
+          "rangeCase": "PS-GALLERYLIMIT-075"
         },
         {
           "label": "缝隙宽度",
           "initialText": "3",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 15,
+          "rangeCase": "PS-GALLERYLIMIT-076"
         },
         {
           "label": "加亮缝隙",
           "initialText": "9",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-077"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2910,19 +3016,22 @@
           "label": "方形大小",
           "initialText": "4",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-078"
         },
         {
           "label": "凸现",
           "initialText": "8",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 25,
+          "rangeCase": "PS-GALLERYLIMIT-079"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2935,26 +3044,30 @@
           "label": "单元格大小",
           "initialText": "10",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 2,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-080"
         },
         {
           "label": "边框粗细",
           "initialText": "4",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 20,
+          "rangeCase": "PS-GALLERYLIMIT-081"
         },
         {
           "label": "光照强度",
           "initialText": "3",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-082"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -2974,15 +3087,17 @@
           "label": "缩放",
           "initialText": "100",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 50,
+          "maximum": 200,
+          "rangeCase": "PS-GALLERYLIMIT-083"
         },
         {
           "label": "凸现",
           "initialText": "4",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-084"
         },
         {
           "label": "光照",
@@ -3000,7 +3115,8 @@
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -3229,26 +3345,30 @@
           "label": "画笔大小",
           "initialText": "2",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-085"
         },
         {
           "label": "画笔细节",
           "initialText": "8",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-086"
         },
         {
           "label": "纹理",
           "initialText": "1",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 3,
+          "rangeCase": "PS-GALLERYLIMIT-087"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -3261,26 +3381,30 @@
           "label": "铅笔宽度",
           "initialText": "4",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 24,
+          "rangeCase": "PS-GALLERYLIMIT-088"
         },
         {
           "label": "描边压力",
           "initialText": "8",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 15,
+          "rangeCase": "PS-GALLERYLIMIT-089"
         },
         {
           "label": "纸张亮度",
           "initialText": "25",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-090"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -3293,15 +3417,17 @@
           "label": "描边长度",
           "initialText": "6",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 40,
+          "rangeCase": "PS-GALLERYLIMIT-091"
         },
         {
           "label": "描边细节",
           "initialText": "4",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 20,
+          "rangeCase": "PS-GALLERYLIMIT-092"
         },
         {
           "label": "纹理",
@@ -3314,15 +3440,17 @@
           "label": "缩放",
           "initialText": "100",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 50,
+          "maximum": 200,
+          "rangeCase": "PS-GALLERYLIMIT-093"
         },
         {
           "label": "凸现",
           "initialText": "20",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-094"
         },
         {
           "label": "光照",
@@ -3340,7 +3468,8 @@
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -3353,15 +3482,17 @@
           "label": "画笔大小",
           "initialText": "6",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 40,
+          "rangeCase": "PS-GALLERYLIMIT-095"
         },
         {
           "label": "纹理覆盖",
           "initialText": "16",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 40,
+          "rangeCase": "PS-GALLERYLIMIT-096"
         },
         {
           "label": "纹理",
@@ -3374,15 +3505,17 @@
           "label": "缩放",
           "initialText": "100",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 50,
+          "maximum": 200,
+          "rangeCase": "PS-GALLERYLIMIT-097"
         },
         {
           "label": "凸现",
           "initialText": "4",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-098"
         },
         {
           "label": "光照",
@@ -3400,7 +3533,8 @@
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -3413,26 +3547,30 @@
           "label": "描边大小",
           "initialText": "25",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-099"
         },
         {
           "label": "描边细节",
           "initialText": "3",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 3,
+          "rangeCase": "PS-GALLERYLIMIT-100"
         },
         {
           "label": "软化度",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-101"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -3445,26 +3583,30 @@
           "label": "画笔大小",
           "initialText": "2",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-102"
         },
         {
           "label": "画笔细节",
           "initialText": "8",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-103"
         },
         {
           "label": "纹理",
           "initialText": "1",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 3,
+          "rangeCase": "PS-GALLERYLIMIT-104"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -3477,26 +3619,30 @@
           "label": "边缘厚度",
           "initialText": "2",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-105"
         },
         {
           "label": "边缘强度",
           "initialText": "1",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-106"
         },
         {
           "label": "海报化",
           "initialText": "2",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 6,
+          "rangeCase": "PS-GALLERYLIMIT-107"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -3509,26 +3655,30 @@
           "label": "画笔大小",
           "initialText": "2",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-108"
         },
         {
           "label": "清晰度",
           "initialText": "12",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 25,
+          "rangeCase": "PS-GALLERYLIMIT-109"
         },
         {
           "label": "平滑度",
           "initialText": "5",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 15,
+          "rangeCase": "PS-GALLERYLIMIT-110"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -3541,15 +3691,17 @@
           "label": "画笔大小",
           "initialText": "8",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-111"
         },
         {
           "label": "锐化程度",
           "initialText": "7",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 40,
+          "rangeCase": "PS-GALLERYLIMIT-112"
         },
         {
           "label": "画笔类型",
@@ -3560,7 +3712,8 @@
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -3573,26 +3726,30 @@
           "label": "颗粒",
           "initialText": "4",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 20,
+          "rangeCase": "PS-GALLERYLIMIT-113"
         },
         {
           "label": "高光区域",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 20,
+          "rangeCase": "PS-GALLERYLIMIT-114"
         },
         {
           "label": "强度",
           "initialText": "10",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-115"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -3605,26 +3762,30 @@
           "label": "色阶数",
           "initialText": "4",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 2,
+          "maximum": 8,
+          "rangeCase": "PS-GALLERYLIMIT-116"
         },
         {
           "label": "边缘简化度",
           "initialText": "4",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-117"
         },
         {
           "label": "边缘逼真度",
           "initialText": "2",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 3,
+          "rangeCase": "PS-GALLERYLIMIT-118"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -3637,15 +3798,17 @@
           "label": "发光大小",
           "initialText": "5",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -24,
+          "maximum": 24,
+          "rangeCase": "PS-GALLERYLIMIT-119"
         },
         {
           "label": "发光亮度",
           "initialText": "15",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 50,
+          "rangeCase": "PS-GALLERYLIMIT-120"
         },
         {
           "label": "发光颜色",
@@ -3656,7 +3819,8 @@
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -3669,26 +3833,30 @@
           "label": "画笔细节",
           "initialText": "9",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 14,
+          "rangeCase": "PS-GALLERYLIMIT-121"
         },
         {
           "label": "阴影强度",
           "initialText": "1",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-122"
         },
         {
           "label": "纹理",
           "initialText": "1",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 3,
+          "rangeCase": "PS-GALLERYLIMIT-123"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -3701,26 +3869,30 @@
           "label": "高光强度",
           "initialText": "15",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 20,
+          "rangeCase": "PS-GALLERYLIMIT-124"
         },
         {
           "label": "细节",
           "initialText": "9",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 15,
+          "rangeCase": "PS-GALLERYLIMIT-125"
         },
         {
           "label": "平滑度",
           "initialText": "7",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 15,
+          "rangeCase": "PS-GALLERYLIMIT-126"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
@@ -3733,26 +3905,30 @@
           "label": "描边长度",
           "initialText": "2",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-127"
         },
         {
           "label": "高光区域",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 20,
+          "rangeCase": "PS-GALLERYLIMIT-128"
         },
         {
           "label": "强度",
           "initialText": "10",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-GALLERYLIMIT-129"
         }
       ],
       "observations": [
-        "gallery-effects"
+        "gallery-effects",
+        "gallery-ranges"
       ]
     },
     {
