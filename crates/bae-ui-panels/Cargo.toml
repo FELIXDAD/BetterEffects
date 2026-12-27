@@ -18,6 +18,7 @@ bae-model.workspace = true
 bae-motion.workspace = true
 bae-platform.workspace = true
 bae-render = { workspace = true, features = ["media"] }
+bae-text.workspace = true
 bae-ui.workspace = true
 # Dates on this computer's clock.
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
