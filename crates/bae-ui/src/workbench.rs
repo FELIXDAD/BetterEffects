@@ -132,6 +132,8 @@ const AE_TOOLS: [(Icon, &str); 18] = [
 
 pub struct Workbench {
     dock: Dock,
+    /// The size of the panels' place when it was last drawn.
+    panels_size: egui::Vec2,
     panels: HashMap<PanelId, Box<dyn Panel>>,
     kinds: Arc<Registry<PanelKind>>,
     presets: Arc<Registry<WorkspacePreset>>,
@@ -216,6 +218,11 @@ impl Workbench {
     /// they live in memory.
     pub fn set_shortcut_presets_dir(&mut self, dir: Option<std::path::PathBuf>) {
         self.shortcut_presets_dir = dir;
+    }
+
+    /// The state is to be saved now, not only at exit.
+    pub fn save_soon(&mut self) {
+        self.save_requested = true;
     }
 
     /// Whether the state changed in a way to save now (not only at exit): the
@@ -333,6 +340,7 @@ impl Workbench {
     ) -> Self {
         let mut wb = Workbench {
             dock: Dock::new(crate::dock::Node::tabs(&[])),
+            panels_size: egui::Vec2::ZERO,
             panels: HashMap::new(),
             kinds,
             presets,
@@ -825,6 +833,7 @@ impl Workbench {
             // AE leaves a 1 pt black edge under the panels.
             pos2(full.right() - 1.0, status_rect.top() - 1.0),
         );
+        self.panels_size = dock_rect.size();
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(dock_rect));
         let kinds = self.kinds.snapshot();
         let focused = self.dock.focused_panel().cloned();
@@ -1165,6 +1174,23 @@ impl Workbench {
         let near = self.home_of(&id);
         self.dock.open_near(id.clone(), &near);
         self.dock.focus_panel(&id);
+    }
+
+    /// Opens the panel `id` as a tab with the first of `beside` that is open; whether it
+    /// was closed before.
+    pub fn open_panel_beside(&mut self, id: PanelId, beside: &[PanelId]) -> bool {
+        let opened = self.dock.frame_of(&id).is_none();
+        match beside.iter().any(|b| self.dock.frame_of(b).is_some()) {
+            true => self.dock.open_near(id, beside),
+            false => self.open_panel(id),
+        }
+        opened
+    }
+
+    /// Takes the panel `id` out of the dock.
+    pub fn take_out_panel(&mut self, id: &PanelId) {
+        self.dock.close(id);
+        self.panels.remove(id);
     }
 
     /// Panels whose frame a closed panel `id` opens into (in order): the tabs

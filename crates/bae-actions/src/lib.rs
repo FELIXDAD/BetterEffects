@@ -107,6 +107,8 @@ pub mod ids {
     /// (without params: open Edit Workspaces).
     pub const NEW_WORKSPACE: &str = "workspace.new";
     pub const ASSIGN_WORKSPACE_SHORTCUT: &str = "workspace.assign_shortcut";
+    /// Open "Import from After Effects": its workspaces and settings.
+    pub const IMPORT_FROM_AE: &str = "app.import_from_ae";
     /// Open the Edit Workspaces dialog (reorder, hide, delete).
     pub const EDIT_WORKSPACES: &str = "workspace.edit";
     /// Open (or focus) a panel; params `{"id": "<panel id>"}`.

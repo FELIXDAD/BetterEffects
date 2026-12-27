@@ -112,6 +112,7 @@ mod type_preferences;
 mod version_history;
 mod viewer_clicks;
 mod vision;
+mod window_import_from_ae;
 mod window_workspaces;
 
 use std::collections::VecDeque;

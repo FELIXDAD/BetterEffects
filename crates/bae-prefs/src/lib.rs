@@ -16,6 +16,7 @@
 //! The crate has no UI, GPU or platform dependency (without `file`), so domain
 //! command crates can read preferences too.
 
+pub mod ae;
 mod expr_themes;
 pub mod i18n;
 pub mod pages;
@@ -57,24 +58,16 @@ impl Default for Preferences {
         let values = schema::all()
             .iter()
             .filter(|p| !matches!(p.key, keys::RAM_RESERVED_GB | keys::DISK_LIMIT_GB))
-            .map(|p| (p.key, default_json(p)))
+            .map(|p| (p.key, p.default_value()))
             .collect();
+        let of = |key| schema::find(key).unwrap().default_value();
         Self {
             values,
             extra: Map::new(),
-            ram_default: default_json(schema::find(keys::RAM_RESERVED_GB).unwrap()),
-            disk_default: default_json(schema::find(keys::DISK_LIMIT_GB).unwrap()),
+            ram_default: of(keys::RAM_RESERVED_GB),
+            disk_default: of(keys::DISK_LIMIT_GB),
             ram_max: 1024,
         }
-    }
-}
-
-fn default_json(p: &Pref) -> Value {
-    match p.default {
-        DefaultValue::Bool(v) => Value::Bool(v),
-        DefaultValue::Int(v) => Value::from(v),
-        DefaultValue::Float(v) => Value::from(v),
-        DefaultValue::Str(v) => Value::from(v),
     }
 }
 
@@ -233,7 +226,7 @@ impl Preferences {
         if matches!(key, keys::RAM_RESERVED_GB | keys::DISK_LIMIT_GB) {
             self.values.remove(key);
         } else if let Some(p) = schema::find(key) {
-            self.set(p.key, default_json(p));
+            self.set(p.key, p.default_value());
         }
     }
 
@@ -429,6 +422,8 @@ pub mod keys {
     pub const LEVELS_OF_UNDO: &str = "general.levels_of_undo";
     /// BAE: more folders with plug-ins and scripts, one on each line.
     pub const ADDED_FOLDERS: &str = "folders.added";
+    /// Home offers to import After Effects' settings (no control).
+    pub const OFFER_AE_IMPORT: &str = "home.offer_ae_import";
     /// Character panel menu ▸ Show Font Names in English (AE keeps it with
     /// its preferences; off: localized family names in the Chinese UI).
     pub const SHOW_ENGLISH_FONT_NAMES: &str = "type.show_english_font_names";
