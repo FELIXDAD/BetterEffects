@@ -2412,8 +2412,9 @@
           24.0,
           448.0
         ],
-        "opening": "tool-warp-input.png",
-        "last": "tool-warp-input-after.png"
+        "opening": "tool-warp.png",
+        "last": "tool-warp-input-after.png",
+        "openingSource": "首轮双击"
       },
       {
         "tool": "旋转扭曲",
@@ -2439,8 +2440,9 @@
           24.0,
           448.0
         ],
-        "opening": "tool-bloat-input.png",
-        "last": "tool-bloat-input-after.png"
+        "opening": "tool-bloat.png",
+        "last": "tool-bloat-input-after.png",
+        "openingSource": "首轮双击"
       },
       {
         "tool": "扇贝",
@@ -2460,6 +2462,7 @@
         "opening": "tool-cyrstallize-input.png",
         "last": "tool-cyrstallize-input-after.png"
       }
-    ]
+    ],
+    "openingSource": "变形和膨胀两张输入前截图取自首轮双击。补测打开时的窗口尚未绘完，以编辑框实读值核对原图。输入后截图均取自本轮。"
   }
 }

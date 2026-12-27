@@ -88,6 +88,8 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 
 ## 键入越界值后按 Tab
 
+变形和膨胀两张输入前截图取自首轮双击。补测打开时的窗口尚未绘完，以编辑框实读值核对原图。输入后截图均取自本轮。
+
 本组另用单列高级工具栏。画布 47.06%，未选图稿。切到目标工具后双击同一按钮。下表双击点相对主窗，字段点击点相对选项窗左上角。两者均为系统 100% 的 px，由 150% 实测值除以 1.5。英文为对照译名。
 
 依次点入各框，核对文本框焦点，按 Ctrl+A 后输入，不带单位。失焦前读回键入的全部字符，再按 Tab 读回显示值。各框先试正数，再试负数。未弹出提示。最后按 Esc 取消整个窗口。结果适用于本次失焦，不推断提交后精度。
@@ -96,10 +98,10 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 
 | 工具 | 双击点 | 打开时截图 | 最后一次 Tab 后截图 |
 |---|---|---|---|
-| 变形 | 24, 448 | tool-warp-input.png | tool-warp-input-after.png |
+| 变形 | 24, 448 | tool-warp.png | tool-warp-input-after.png |
 | 旋转扭曲 | 24, 448 | tool-new-twirl-input.png | tool-new-twirl-input-after.png |
 | 收缩 | 24, 448 | tool-pucker-input.png | tool-pucker-input-after.png |
-| 膨胀 | 24, 448 | tool-bloat-input.png | tool-bloat-input-after.png |
+| 膨胀 | 24, 448 | tool-bloat.png | tool-bloat-input-after.png |
 | 扇贝 | 24, 448 | tool-scallop-input.png | tool-scallop-input-after.png |
 | 晶格化 | 24, 448 | tool-cyrstallize-input.png | tool-cyrstallize-input-after.png |
 
