@@ -224,6 +224,7 @@ fn start(
     std::thread::Builder::new()
         .name("camera-tracker".into())
         .spawn(move || {
+            let _working = crate::background::Working::begin();
             bae_gpu::warm_up::lower_priority();
             let run = || {
                 let stage = read().map_err(|e| e.to_string())?;
