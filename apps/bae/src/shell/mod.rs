@@ -5261,8 +5261,12 @@ impl ApplicationHandler<UserEvent> for Shell {
             self.document.note_activity();
         }
         bae_gpu::warm_up::set_playing(playing);
+        let busy = self.busy().is_some();
+        if let Some(updates) = &self.workspace.updates {
+            updates.hold(playing || busy);
+        }
         #[cfg(target_os = "macos")]
-        mac_quit::hold(self.document.is_dirty() || self.busy().is_some());
+        mac_quit::hold(self.document.is_dirty() || busy);
         // macOS: floating panel windows float above the main window while
         // the app is in front.
         if let Some(view) = self.view.as_ref().filter(|v| v.native) {

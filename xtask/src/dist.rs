@@ -27,12 +27,14 @@ use crate::util::{
 };
 
 const USAGE: &str = "\
-Usage: cargo xtask dist [--target <triple>] [--no-build]
+Usage: cargo xtask dist [--target <triple>] [--no-build] [--for-trying-updates]
 
 Builds `bae` in release mode and packages it into <target-dir>/dist/:
   macOS    BAE.app (ad-hoc signed, not notarized) and BAE-<version>-<arch>-macos.dmg
   Windows  BAE-<version>-<arch>-windows.zip (bae.exe, LICENSE, README.md)
 Both include ThirdPartyNotices/ (licenses of bundled third-party assets).
+One that was built with BAE_UPDATE_KEY or BAE_UPDATE_RELEASES takes its updates from elsewhere
+and is packaged with --for-trying-updates alone.
 ";
 
 /// Licenses and notices of third-party assets compiled into `bae` (source in the
@@ -89,11 +91,27 @@ const PROJECT_UTI: &str = "io.github.felixdad.bae.project";
 const PROJECT_FILE_UTI: &str = "io.github.felixdad.bae.project-file";
 const PACKAGE_UTI: &str = "io.github.felixdad.bae.package";
 
+/// Set while BAE is compiled, it takes its updates from other releases, signed with another key.
+const OTHER_RELEASES: [&str; 2] = ["BAE_UPDATE_KEY", "BAE_UPDATE_RELEASES"];
+const FOR_TRYING: &str = "that BAE takes its updates from releases of its own, and is for nobody \
+                          else. --for-trying-updates packs it all the same";
+/// What such a BAE has in it (`TRYING` in bae-update's `keys.rs`).
+const TRYING: &[u8] = b"BAE built to try updates: it takes them from releases of its own";
+
+fn takes_other_releases(binary: &[u8]) -> bool {
+    binary.windows(TRYING.len()).any(|words| words == TRYING)
+}
+
 pub fn run(args: Vec<String>) -> Result<()> {
     let mut build = BuildArgs::default();
+    let mut trying = false;
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
         if build.accept(&arg, &mut it)? {
+            continue;
+        }
+        if arg == "--for-trying-updates" {
+            trying = true;
             continue;
         }
         if arg == "-h" || arg == "--help" {
@@ -118,10 +136,21 @@ pub fn run(args: Vec<String>) -> Result<()> {
     }
     let version = ws.package(APP_PACKAGE)?.version.clone();
 
+    let set: Vec<_> = OTHER_RELEASES
+        .into_iter()
+        .filter(|name| std::env::var_os(name).is_some())
+        .collect();
+    if !trying && !set.is_empty() {
+        bail!("{} is set: {FOR_TRYING}", set.join(" and "));
+    }
     if !build.no_build {
         ws.build_release_app(&target)?;
     }
     let binary = ws.existing_release_binary(&target)?;
+    // (It may have been built before, with them.)
+    if !trying && takes_other_releases(&fs::read(&binary)?) {
+        bail!("{} was built with them: {FOR_TRYING}", binary.display());
+    }
     let runner = ws.existing_release_binary_named(&target, AEX_RUNNER_BIN)?;
     let binaries = Binaries {
         app: &binary,
@@ -794,6 +823,15 @@ fn civil_from_days(days: u64) -> (u64, u8, u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Nobody gets a BAE that takes its updates from somewhere else.
+    #[test]
+    fn a_program_for_trying_updates_is_known() {
+        let words = include_str!("../../crates/bae-update/src/keys.rs");
+        assert!(words.contains(std::str::from_utf8(TRYING).unwrap()));
+        assert!(!takes_other_releases(b"MZ and nothing of it"));
+        assert!(takes_other_releases(&[b"MZ\0", TRYING, b"\0more"].concat()));
+    }
 
     /// 2023-11-14 22:13:20 UTC.
     const BUILT: u64 = 1_700_000_000;

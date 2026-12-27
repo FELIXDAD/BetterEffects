@@ -3,7 +3,6 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::atomic::AtomicBool;
 
 use bae_app::{AppBuilder, AppModule};
 use bae_i18n::tr;
@@ -62,7 +61,8 @@ fn update(product: &Product, downloads: PathBuf, check: bool) -> Result<(), Prob
                 .replace("{page}", &product.page_of(Some(version)))
         );
     };
-    let Some(version) = crate::newest(product)? else {
+    let exe = std::env::current_exe().map_err(|e| Problem::Other(e.to_string()))?;
+    let Some(version) = crate::newest(product, &exe)? else {
         say("{name} {version} is the newest version.", product.version);
         return Ok(());
     };
@@ -70,7 +70,6 @@ fn update(product: &Product, downloads: PathBuf, check: bool) -> Result<(), Prob
     if check {
         return Ok(());
     }
-    let exe = std::env::current_exe().map_err(|e| Problem::Other(e.to_string()))?;
     let shown = std::cell::Cell::new(None);
     let progress = |status: Status| {
         if let Status::Downloading { done, size, .. } = status
@@ -83,7 +82,7 @@ fn update(product: &Product, downloads: PathBuf, check: bool) -> Result<(), Prob
             }
         }
     };
-    let go_on = AtomicBool::new(false);
+    let go_on = crate::Go::default();
     crate::ready(product, &exe, &downloads, version, &go_on, &progress)?;
     crate::install_now(product, &exe, &Then::Try)?;
     say(

@@ -10,6 +10,7 @@
 //! Kept deliberately small: no CLI framework, arguments are parsed by hand.
 
 mod bench;
+mod delta;
 mod dist;
 mod dmg;
 mod icon;
@@ -34,6 +35,7 @@ Tasks:
   dist    Build the release app and package it into <target-dir>/dist/
             --target <triple>   package for this target (default: host)
             --no-build          package the existing release binary, do not build
+            --for-trying-updates  also one built with BAE_UPDATE_KEY or BAE_UPDATE_RELEASES
   bench   Run the workspace benchmarks (criterion)
             cargo xtask bench [<cargo bench options>] [-- <criterion args>]
   icons   Render the application icon into assets/icons/app/ (icns, ico, res, svg)
