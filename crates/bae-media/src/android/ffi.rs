@@ -54,6 +54,7 @@ unsafe extern "C" {
     fn AMediaExtractor_advance(e: *mut RawExtractor) -> bool;
     fn AMediaExtractor_seekTo(e: *mut RawExtractor, time: i64, mode: c_int) -> i32;
 
+    fn AMediaCodec_createCodecByName(name: *const c_char) -> *mut RawCodec;
     fn AMediaCodec_createDecoderByType(mime: *const c_char) -> *mut RawCodec;
     fn AMediaCodec_createEncoderByType(mime: *const c_char) -> *mut RawCodec;
     fn AMediaCodec_getInputFormat(c: *mut RawCodec) -> *mut RawFormat;
@@ -320,11 +321,15 @@ impl Drop for Codec {
 }
 
 impl Codec {
-    /// A decoder for `mime`, started for the track `format`.
-    pub fn start(mime: &CStr, format: &Format) -> Result<Self, i32> {
+    /// A decoder for `mime`, or the one called `name`, started for the track `format`.
+    pub fn start(mime: &CStr, name: Option<&CStr>, format: &Format) -> Result<Self, i32> {
         // SAFETY: a string with its zero, a live format, no window and no key.
         unsafe {
-            let raw = NonNull::new(AMediaCodec_createDecoderByType(mime.as_ptr())).ok_or(-1)?;
+            let raw = match name {
+                Some(name) => AMediaCodec_createCodecByName(name.as_ptr()),
+                None => AMediaCodec_createDecoderByType(mime.as_ptr()),
+            };
+            let raw = NonNull::new(raw).ok_or(-1)?;
             let this = Self(raw);
             let format = format.0.as_ptr();
             done(AMediaCodec_configure(

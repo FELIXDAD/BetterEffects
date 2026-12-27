@@ -586,7 +586,7 @@ pub(crate) fn raw_codec(moov: &[u8]) -> Option<&'static str> {
 
 /// H.264 section 7.3.2.1.1. Read the chroma format and actual sample
 /// depth from an SPS NAL unit, with neither a length nor a start code.
-#[cfg(any(windows, target_vendor = "apple", test))]
+#[cfg(any(windows, target_vendor = "apple", target_os = "android", test))]
 pub(crate) fn h264_sps(nal: &[u8]) -> Option<(u8, u8)> {
     use symphonia::core::io::{BitReaderLtr, ReadBitsLtr};
 
@@ -628,7 +628,7 @@ pub(crate) fn h264_sps(nal: &[u8]) -> Option<(u8, u8)> {
 }
 
 /// The first AVC sequence parameter set in a video sample description.
-#[cfg(any(windows, target_vendor = "apple", test))]
+#[cfg(any(windows, target_vendor = "apple", target_os = "android", test))]
 pub(crate) fn avc_layout(moov: &[u8]) -> Option<(u8, u8)> {
     let stsd = find_path(video_track(moov)?, &[b"mdia", b"minf", b"stbl", b"stsd"])?;
     let (kind, entry) = children(stsd.get(8..)?).next()?;
@@ -645,7 +645,7 @@ pub(crate) fn avc_layout(moov: &[u8]) -> Option<(u8, u8)> {
 
 /// Range Extensions is a family of HEVC profiles, not a bit depth.
 /// Read chromaFormat and bitDepthLumaMinus8 from the configuration record in the visual sample entry.
-#[cfg(any(windows, target_vendor = "apple"))]
+#[cfg(any(windows, target_vendor = "apple", target_os = "android"))]
 pub(crate) fn hevc_layout(moov: &[u8]) -> Option<(u8, u8)> {
     let stsd = find_path(video_track(moov)?, &[b"mdia", b"minf", b"stbl", b"stsd"])?;
     let entry = stsd.get(8..)?;

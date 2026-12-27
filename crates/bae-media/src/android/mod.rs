@@ -7,7 +7,7 @@ pub(crate) mod encode;
 mod ffi;
 pub(crate) mod sound;
 
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,6 +50,10 @@ struct Track {
     began: bool,
     /// The decoder has the last sample.
     fed: bool,
+    /// Where it goes on from: the last [`Self::seek`].
+    from: i64,
+    /// Android's own decoder is taken instead of the phone's, which failed.
+    software: bool,
 }
 
 /// A buffer of the decoder's.
@@ -79,13 +83,24 @@ impl Track {
             decoder: None,
             began: false,
             fed: false,
+            from: 0,
+            software: false,
         };
         Ok((track, tracks))
     }
 
     fn start(&mut self) -> Result<&mut Codec, MediaError> {
         if self.decoder.is_none() {
-            let codec = Codec::start(&self.mime, &self.format).map_err(|code| {
+            let start = |name: Option<&'static CStr>| Codec::start(&self.mime, name, &self.format);
+            let own = || {
+                let names = own_decoders(&self.mime).iter().copied();
+                names.fold(Err(-1), |codec, name| codec.or_else(|_| start(Some(name))))
+            };
+            let codec = match self.software {
+                false => start(None).or_else(|_| own()),
+                true => own(),
+            };
+            let codec = codec.map_err(|code| {
                 tracing::warn!(code, mime = ?self.mime, "no decoder");
                 MediaError::Unsupported(format!(
                     "{} on this phone",
@@ -105,13 +120,28 @@ impl Track {
             Some(decoder) if self.began => decoder.flush().map_err(platform)?,
             _ => self.decoder = None,
         }
-        self.fed = false;
+        (self.fed, self.from) = (false, time);
         Ok(())
     }
 
-    /// The next buffer the decoder puts out; `None` after the last. It gets as
-    /// many samples as it takes, so it works ahead while BAE draws.
+    /// The next buffer the decoder puts out; `None` after the last.
     fn next(&mut self, cancel: &AtomicBool) -> Result<Option<Lent>, MediaError> {
+        match self.step(cancel) {
+            // Not every phone's decoder can do what it is chosen for (10 bits).
+            Err(MediaError::Platform { message, .. }) if !self.began && !self.software => {
+                tracing::warn!(mime = ?self.mime, "{message}; trying Android's own decoder");
+                self.software = true;
+                self.decoder = None;
+                self.seek(self.from)?;
+                self.step(cancel)
+            }
+            step => step,
+        }
+    }
+
+    /// [`Self::next`] of this decoder. It gets as many samples as it takes, so it
+    /// works ahead while BAE draws.
+    fn step(&mut self, cancel: &AtomicBool) -> Result<Option<Lent>, MediaError> {
         self.start()?;
         let decoder = self.decoder.as_ref().expect("just started");
         let began = Instant::now();
@@ -133,7 +163,7 @@ impl Track {
                         if info.flags & ffi::END != 0 {
                             return Ok(None);
                         }
-                        return self.next(cancel);
+                        return self.step(cancel);
                     }
                     return Ok(Some(Lent { index, info }));
                 }
@@ -153,6 +183,20 @@ impl Track {
         if let Some(decoder) = &mut self.decoder {
             decoder.release(lent.index);
         }
+    }
+}
+
+/// The decoders that come with Android itself, for the kinds of movies BAE reads.
+fn own_decoders(mime: &CStr) -> &'static [&'static CStr] {
+    match mime.to_bytes() {
+        b"video/avc" => &[c"c2.android.avc.decoder"],
+        b"video/hevc" => &[c"c2.android.hevc.decoder"],
+        b"video/x-vnd.on2.vp8" => &[c"c2.android.vp8.decoder"],
+        b"video/x-vnd.on2.vp9" => &[c"c2.android.vp9.decoder"],
+        b"video/av01" => &[c"c2.android.av1-dav1d.decoder", c"c2.android.av1.decoder"],
+        b"video/mp4v-es" => &[c"c2.android.mpeg4.decoder"],
+        b"video/3gpp" => &[c"c2.android.h263.decoder"],
+        _ => &[],
     }
 }
 
@@ -423,6 +467,18 @@ impl Source {
         let (Some(width), Some(height)) = (size(c"width"), size(c"height")) else {
             return Err(MediaError::decode(path, "a picture without a size"));
         };
+        // (Decoders take these and give wrong pictures.)
+        let chroma = moov.as_deref().and_then(|moov| {
+            crate::mp4::avc_layout(moov).or_else(|| crate::mp4::hevc_layout(moov))
+        });
+        let avc = track.mime.to_bytes() == b"video/avc";
+        if let Some((chroma, bits)) = chroma.filter(|&(c, b)| c > 1 || avc && b > 8) {
+            let kind = ["4:0:0", "4:2:0", "4:2:2", "4:4:4"][usize::from(chroma & 3)];
+            return Err(MediaError::Unsupported(format!(
+                "{} {kind} {bits}-bit on Android",
+                if avc { "H.264" } else { "HEVC" }
+            )));
+        }
         let deep = has_ten_bits(&track);
         // COLOR_FormatYUVP010, …YUV420Flexible
         let layout = if deep { 54 } else { 0x7f42_0888 };
@@ -693,6 +749,61 @@ mod tests {
         assert_eq!(described(&image(8, 8, [[0, 1, -192]; 3])), None);
         assert_eq!(described(&[0; 104]), None);
         assert_eq!(described(&[1, 0]), None);
+    }
+
+    /// Written by the phone's encoder and read by its decoder, a colour is what it was.
+    #[test]
+    fn an_exported_movie_keeps_its_colours() {
+        use crate::{EncodeSettings, MediaEncoders, MediaFormats, OpenOptions, VideoCodec};
+        let folder = tempfile::tempdir().unwrap();
+        for (codec, width, height) in [
+            (VideoCodec::H264, 1280, 720),
+            (VideoCodec::H264, 640, 480),
+            (VideoCodec::Hevc, 1280, 720),
+        ] {
+            for rgb in [[200, 60, 30], [30, 180, 60], [20, 40, 220], [240, 240, 240]] {
+                let path = folder.path().join("colour.mp4");
+                let settings = EncodeSettings::new(&path, codec, width, height, FrameRate::FPS_25);
+                let encoder = MediaEncoders::builtin().create(&settings);
+                let mut encoder = match (codec, encoder) {
+                    // (Not every phone writes it.)
+                    (VideoCodec::Hevc, Err(error)) => {
+                        println!("no HEVC: {error}");
+                        break;
+                    }
+                    (_, encoder) => encoder.unwrap(),
+                };
+                let [r, g, b] = rgb;
+                let frame = CpuFrame {
+                    width,
+                    height,
+                    format: crate::PixelFormat::Rgba8,
+                    data: [r, g, b, 255].repeat((width * height) as usize),
+                    alpha: AlphaMode::Opaque,
+                    color: ColorInfo::srgb(),
+                    pixel_aspect: PixelAspect::SQUARE,
+                };
+                for _ in 0..5 {
+                    encoder.push_frame(&frame).unwrap();
+                }
+                encoder.finish().unwrap();
+                let mut movie = MediaFormats::builtin()
+                    .open(&path, &OpenOptions::default())
+                    .unwrap();
+                let video = movie.info().video.clone().unwrap();
+                assert_eq!((video.width, video.height), (width, height));
+                assert_eq!(video.frame_count, Some(5), "{codec:?}");
+                assert_eq!(video.color.matrix, settings.color.matrix, "{codec:?}");
+                let read = movie.decode_cpu(&FrameRequest::new(2)).unwrap();
+                let read = read.pixel_f32(width / 2, height / 2);
+                let read = [0, 1, 2].map(|i| (read[i] * 255.0).round());
+                println!("{codec:?} {width}x{height}: {rgb:?} read as {read:?}");
+                for (read, was) in read.into_iter().zip(rgb) {
+                    let off = (read - f32::from(was)).abs();
+                    assert!(off <= 4.0, "{codec:?} {width}×{height}: {rgb:?}, {read:?}");
+                }
+            }
+        }
     }
 
     #[test]

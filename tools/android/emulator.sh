@@ -22,6 +22,8 @@ done
 [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] ||
   { tail -20 "$log"; echo "the tablet did not start"; exit 1; }
 adb shell settings put system screen_off_timeout 1800000
+# (Else the system explains the full screen over the first app that uses it, once.)
+adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 adb shell getprop ro.build.version.release
