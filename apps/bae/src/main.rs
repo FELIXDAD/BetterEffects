@@ -16,6 +16,8 @@ mod agent_feed;
 mod agent_host;
 mod agent_render;
 mod agent_track;
+#[cfg(target_os = "android")]
+pub mod android;
 mod autosave;
 mod cep;
 mod collab;
