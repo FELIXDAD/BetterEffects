@@ -1,0 +1,44 @@
+name: tmp C++ plug-in
+on: { push: { branches: ['tmp/hl-cpp'] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: hl-windows, cancel-in-progress: false }
+env: { PYTHONIOENCODING: utf-8 }
+jobs:
+  cpp:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: built-with-runtime, path: built, run-id: 52164546494, github-token: "${{ github.token }}" }
+      - name: Both, as a user has them
+        run: |
+          curl -sSfL -o before.zip https://github.com/${{ github.repository }}/releases/download/v0.2.6/BAE-0.2.6-x86_64-windows.zip
+          python -c "import zipfile; zipfile.ZipFile('before.zip').extractall('before'); zipfile.ZipFile('before.zip').extractall('after')"
+          cp built/*.exe after/
+      - name: The plug-ins
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /std:c++17 /O2 /EHsc /MD /LD "/DPLUG_NAME=BAE Cpp" /DPLUG_R=230 /DPLUG_G=40 /DPLUG_B=200 tmp-cpp\test_plug_in.cpp /Fe:shared.aex || exit 1
+          cl /nologo /std:c++17 /O2 /EHsc /MT /LD "/DPLUG_NAME=BAE Cpp Own" /DPLUG_R=10 /DPLUG_G=200 /DPLUG_B=40 tmp-cpp\test_plug_in.cpp /Fe:own.aex || exit 1
+          dumpbin /nologo /dependents shared.aex own.aex | findstr /i ".dll .aex"
+          mkdir "%ProgramFiles%\Adobe\Common\Plug-ins\7.0\MediaCore\BAE Test"
+          copy /y *.aex "%ProgramFiles%\Adobe\Common\Plug-ins\7.0\MediaCore\BAE Test\" || exit 1
+      - name: The new one
+        run: python tmp-cpp/run.py after out-after
+      - name: The released one, to compare
+        if: ${{ !cancelled() }}
+        run: python tmp-cpp/run.py before out-before
+      - name: A Windows without the runtime, where the plug-in has none
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $tag = if ([System.Environment]::OSVersion.Version.Build -ge 26000) { 'ltsc2025' } else { 'ltsc2022' }
+          docker run --rm -v "${PWD}:C:\w" "mcr.microsoft.com/windows/servercore:$tag" cmd /c "mkdir C:\Progra~1\Adobe\Common\Plug-ins\7.0\MediaCore & copy C:\w\*.aex C:\Progra~1\Adobe\Common\Plug-ins\7.0\MediaCore & set BAE_LOG=info & set TEST_PLUG_IN_LOG=C:\w\container.txt & C:\w\after\bae.exe mcp C:\new.bae --create < nul & call echo exit %^errorlevel%"
+          Get-Content container.txt -ErrorAction SilentlyContinue
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: cpp, path: "out-*/*.txt", retention-days: 7 }
