@@ -989,13 +989,12 @@ fn cmd_click_twirl_opens_and_closes_everything_inside() {
         .cloned()
         .unwrap();
     h.click(&mut tl, contents_twirl, Modifiers::COMMAND);
-    for id in [
-        &group_id,
-        &format!("{group_id}#contents"),
-        &format!("{group_id}#transform"),
-    ] {
+    for id in [&group_id, &format!("{group_id}#transform")] {
         assert!(tl.expanded.contains(id), "{id} opened: {:?}", tl.expanded);
     }
+    // What a group has is right below it, without a row Contents of its own (AE 26.2.1).
+    let inner = format!("{group_id}#contents");
+    assert!(!tl.expanded.contains(&inner), "{:?}", tl.expanded);
     assert!(!tl.expanded.contains(&format!("{layer}#transform")));
 }
 
@@ -1415,7 +1414,6 @@ fn mask_and_shape_rows_have_ae_right_click_menus() {
         shape.to_string(),
         format!("{shape}#contents"),
         format!("{shape}#{group}"),
-        format!("{shape}#{group}#contents"),
     ] {
         tl.expanded.insert(id);
     }
@@ -1651,7 +1649,6 @@ fn shape_items_and_text_animators_have_an_eye() {
     for id in [
         shape.to_string(),
         format!("{shape}#contents"),
-        format!("{}#contents", rows[0]),
         text.to_string(),
         format!("{text}#text"),
     ]

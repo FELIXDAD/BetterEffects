@@ -329,13 +329,8 @@ fn shape_nodes(stage: &Stage, parent: &PrimPath, layer: &PrimPath, out: &mut Vec
         let id = format!("{}#{}", layer, c);
         let mut children = Vec::new();
         if ty == PrimType::SHAPE_GROUP {
-            let mut inner = Vec::new();
-            shape_nodes(stage, &c, layer, &mut inner);
-            children.push(Node::Group {
-                id: format!("{id}#contents"),
-                label: tr("Contents").to_owned(),
-                children: inner,
-            });
+            // (Only the layer has a row Contents, AE 26.2.1.)
+            shape_nodes(stage, &c, layer, &mut children);
             children.push(Node::Group {
                 id: format!("{id}#transform"),
                 label: format!("{}: {}", tr("Transform"), group_label(stage, &c)),

@@ -427,6 +427,9 @@ pub struct RenderLayer {
     /// sample times ([`RenderComp::motion_blur`]); empty when the layer is not
     /// blurred (its switch or the comp's is off).
     pub motion_samples: Arc<[LayerSample]>,
+    /// It is one character of a text layer, which is drawn at places of its own number between
+    /// those of `motion_samples` ([`crate::motion::character_samples`]).
+    pub character: bool,
     /// What a blurred shape or text layer draws at those times, when its
     /// contents or animators change it while the shutter is open; else empty.
     pub content_samples: Arc<[LayerContent]>,
@@ -607,6 +610,7 @@ impl RenderLayer {
             matrix_3d: None,
             world_3d: None,
             motion_samples: Arc::new([]),
+            character: false,
             content_samples: Arc::new([]),
             material: Material::default(),
             continuous: false,

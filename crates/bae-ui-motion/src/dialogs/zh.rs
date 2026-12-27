@@ -216,6 +216,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Use Comp Frame Number", "使用合成帧编号"),
     ("Format Options...", "格式选项..."),
     ("VBR, Target {rate} Mbps", "VBR，目标 {rate} Mbps"),
+    ("CBR, Target {rate} Mbps", "CBR，目标 {rate} Mbps"),
     (
         "om:Lock Aspect Ratio to {w}:{h} ({ratio})",
         "锁定长宽比为 {w}:{h} ({ratio})",

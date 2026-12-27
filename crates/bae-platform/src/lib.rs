@@ -159,27 +159,33 @@ pub fn reveal(path: &std::path::Path) {
 /// Plays the system's alert sound (Export ▸ Play Sound When Render
 /// Finishes).
 pub fn alert_sound() {
-    if recorded(Launch::Sound) {
-        return;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        #[link(name = "AppKit", kind = "framework")]
-        unsafe extern "C" {
-            fn NSBeep();
-        }
-        // SAFETY: AppKit's NSBeep takes no arguments and may be called from
-        // any thread.
-        unsafe { NSBeep() };
-    }
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
-        use windows_sys::Win32::UI::WindowsAndMessaging::MB_OK;
-        // SAFETY: MessageBeep only queues the sound.
-        unsafe { MessageBeep(MB_OK) };
+    if !recorded(Launch::Sound) {
+        beep();
     }
 }
+
+#[cfg(target_os = "macos")]
+fn beep() {
+    #[link(name = "AppKit", kind = "framework")]
+    unsafe extern "C" {
+        fn NSBeep();
+    }
+    // SAFETY: AppKit's NSBeep takes no arguments and may be called from
+    // any thread.
+    unsafe { NSBeep() };
+}
+
+#[cfg(windows)]
+fn beep() {
+    use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
+    use windows_sys::Win32::UI::WindowsAndMessaging::MB_OK;
+    // SAFETY: MessageBeep only queues the sound.
+    unsafe { MessageBeep(MB_OK) };
+}
+
+/// Other systems have none.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn beep() {}
 
 /// explorer.exe's argument selecting `path`: `/select,"<path>"`.
 #[cfg_attr(not(windows), allow(dead_code))]

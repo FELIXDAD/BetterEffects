@@ -523,6 +523,12 @@ pub(crate) const DEFAULT_FORMAT: ExportFormat = if cfg!(any(target_os = "macos",
 /// Movie Default "H.264 - Match Render Settings - 15 Mbps").
 pub const DEFAULT_BIT_RATE_MBPS: f64 = 15.0;
 
+/// Whether `format` has the Bitrate Encoding option, CBR or VBR, 1 pass
+/// (AE's H.264 Options; its QuickTime Options have none).
+pub fn has_bitrate_encoding(format: ExportFormat) -> bool {
+    matches!(format, ExportFormat::H264 | ExportFormat::Hevc)
+}
+
 /// Whether `format` has a target bit rate option.
 pub fn has_bit_rate(format: ExportFormat) -> bool {
     matches!(
@@ -597,8 +603,9 @@ pub enum ItemStatus {
         /// Wall time.
         seconds: f64,
         /// What some frames lack: effects left out of them, footage drawn
-        /// as colour bars because it could not be read (shown under the
-        /// item, "Done (with Warnings)").
+        /// as colour bars because it could not be read; and a movie that
+        /// is VBR where CBR was asked for (shown under the item, "Done
+        /// (with Warnings)").
         warnings: Vec<String>,
     },
     /// Failed with this message.
@@ -812,6 +819,9 @@ pub struct QueueOutput {
     pub channels: Channels,
     /// H.264 / HEVC target bit rate in Mbps.
     pub bit_rate_mbps: f64,
+    /// Bitrate Encoding ▸ CBR instead of VBR, 1 pass (the formats of
+    /// [`has_bitrate_encoding`]).
+    pub constant_bit_rate: bool,
     /// QuickTime PCM audio, or AAC when unchecked.
     pub pcm_audio: bool,
     /// Bits per channel (see [`depths`]).
@@ -954,6 +964,7 @@ impl QueueOutput {
             output,
             channels: default_channels(format),
             bit_rate_mbps: DEFAULT_BIT_RATE_MBPS,
+            constant_bit_rate: false,
             pcm_audio: true,
             bits: default_bits(format),
             straight: false,
@@ -989,7 +1000,14 @@ impl QueueOutput {
             && !self.geometry.resize
             && !self.geometry.crop
             && (self.format.is_image() || self.audio == QueueAudio::for_format(self.format))
+            && !self.holds_bit_rate()
     }
+
+    /// The movie is written at a constant bit rate (CBR).
+    pub fn holds_bit_rate(&self) -> bool {
+        self.constant_bit_rate && has_bitrate_encoding(self.format)
+    }
+
     /// Switches the format, the output's extension and its frame numbering
     /// with it (a movie is one file, a sequence numbers its files), and the
     /// channels to the format's default.
@@ -1865,6 +1883,7 @@ fn export_settings(
     }
     if has_bit_rate(job.format) {
         settings.bit_rate = Some((job.bit_rate_mbps.clamp(0.1, 800.0) * 1e6) as u64);
+        settings.constant_bit_rate = job.holds_bit_rate();
     }
     settings
 }
@@ -2179,20 +2198,7 @@ pub(crate) fn render_job(
                 }
                 done += report.frames.len();
                 files += report.stats.files;
-                // Frames that lack an effect or show colour bars for footage
-                // that could not be read: not a clean render.
-                for w in report
-                    .failed_effects
-                    .iter()
-                    .map(|f| failed_effect(stage, f))
-                    .chain(
-                        report
-                            .failed_footage
-                            .iter()
-                            .map(|f| failed_footage(stage, f)),
-                    )
-                    .chain(report.short_effects.iter().map(|e| short_effect(stage, e)))
-                {
+                for w in report_warnings(stage, &report) {
                     if !warnings.contains(&w) {
                         warnings.push(w);
                     }
@@ -2211,6 +2217,28 @@ pub(crate) fn render_job(
         warnings,
     })
 }
+
+/// What an export says under its item when it is done: frames that lack an
+/// effect or show colour bars for footage that could not be read (not a
+/// clean render), and a movie that is VBR where CBR was asked for.
+fn report_warnings(stage: &Stage, report: &bae_render::ExportReport) -> Vec<String> {
+    let effects = report.failed_effects.iter();
+    let footage = report.failed_footage.iter();
+    let short = report.short_effects.iter();
+    effects
+        .map(|f| failed_effect(stage, f))
+        .chain(footage.map(|f| failed_footage(stage, f)))
+        .chain(short.map(|e| short_effect(stage, e)))
+        .chain(
+            report
+                .no_constant_bit_rate
+                .then(|| tr(NO_CONSTANT_BIT_RATE).to_owned()),
+        )
+        .collect()
+}
+
+const NO_CONSTANT_BIT_RATE: &str =
+    "This computer's encoder has no constant bit rate: the movie was exported as VBR";
 
 /// The warning for footage that was drawn as colour bars.
 pub(crate) fn failed_footage(stage: &Stage, failed: &bae_render::FailedFootage) -> String {
@@ -3862,6 +3890,9 @@ fn item_ui(
                         tr("Target Bitrate:"),
                         module.bit_rate_mbps
                     );
+                    if module.holds_bit_rate() {
+                        text += ", CBR";
+                    }
                 }
                 details(ui, indent, &text);
             }
@@ -3923,6 +3954,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         BARS_UNREADABLE,
         "“{file}”读不出来，渲染成了彩条（图层 {layers}，第 {frames} 帧）：{why}",
+    ),
+    (
+        NO_CONSTANT_BIT_RATE,
+        "这台电脑的编码器没有固定码率，已按 VBR 导出",
     ),
     (
         FONT_MISSING,
@@ -4310,6 +4345,48 @@ mod tests {
         assert_eq!(render.span, Span::Custom(Time(0), Time(352_800_000)));
         assert_eq!(render.resolution, QueueResolution::Full);
         assert!(loaded.value.outputs["Mov"].pcm_audio);
+    }
+
+    /// CBR on an encoder without a constant bit rate: the item says under
+    /// "Done (with Warnings)" that the movie is VBR, in the UI language.
+    #[test]
+    fn an_encoder_without_cbr_is_told_under_the_item() {
+        let stage = Project::new().stage;
+        let report = |no_constant_bit_rate| bae_render::ExportReport {
+            no_constant_bit_rate,
+            ..Default::default()
+        };
+        assert!(report_warnings(&stage, &report(false)).is_empty());
+        assert_eq!(
+            report_warnings(&stage, &report(true)),
+            [tr(NO_CONSTANT_BIT_RATE)]
+        );
+        let chinese = ZH.iter().find(|(en, _)| *en == NO_CONSTANT_BIT_RATE);
+        assert_eq!(
+            chinese.map(|(_, zh)| *zh),
+            Some("这台电脑的编码器没有固定码率，已按 VBR 导出")
+        );
+    }
+
+    /// Bitrate Encoding is part of an output module template; templates
+    /// saved before it are VBR, 1 pass.
+    #[test]
+    fn output_templates_keep_the_bitrate_encoding() {
+        let module = |constant| QueueOutput {
+            constant_bit_rate: constant,
+            ..QueueOutput::new(ExportFormat::H264, "/r/x.mp4".into(), Default::default())
+        };
+        let saved = serde_json::to_string(&templates::Output::capture(&module(true))).unwrap();
+        let constant: templates::Output = serde_json::from_str(&saved).unwrap();
+        assert!(constant.matches(&module(true)) && !constant.matches(&module(false)));
+        let mut applied = module(false);
+        constant.apply(&mut applied);
+        assert!(applied.constant_bit_rate);
+        let old: templates::Output =
+            serde_json::from_str(r#"{"format":"h264","alpha":false,"mbps":15.0}"#).unwrap();
+        assert!(old.matches(&module(false)) && !old.matches(&module(true)));
+        old.apply(&mut applied);
+        assert!(!applied.constant_bit_rate);
     }
 
     #[test]
@@ -5271,6 +5348,17 @@ mod tests {
             s(ExportFormat::Png, Channels::Rgb).alpha,
             ExportAlpha::Background
         );
+        // Bitrate Encoding: CBR where the format has the option.
+        let constant = |format| {
+            let mut module = module(format, Channels::Rgb);
+            module.constant_bit_rate = true;
+            (module.plain(), map(&module).constant_bit_rate)
+        };
+        assert!(!s(ExportFormat::H264, Channels::Rgb).constant_bit_rate);
+        assert_eq!(constant(ExportFormat::H264), (false, true));
+        assert_eq!(constant(ExportFormat::Hevc), (false, true));
+        assert_eq!(constant(ExportFormat::QuickTimeH264), (true, false));
+        assert_eq!(constant(ExportFormat::Png), (true, false));
         // H.264 has no alpha: RGB over the background whatever is asked.
         let h264 = s(ExportFormat::H264, Channels::RgbAlpha);
         assert_eq!(
@@ -5523,6 +5611,80 @@ mod tests {
         };
         assert_eq!(corner("rgb.png"), [0, 0, 0, 255], "RGB: over black");
         assert_eq!(corner("alpha.png")[3], 0, "RGB + Alpha: transparent");
+    }
+
+    /// Bitrate Encoding reaches the encoder: a picture that stands still,
+    /// rendered through the queue, is a small movie as VBR, 1 pass and has
+    /// the whole rate as CBR.
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn bitrate_encoding_is_what_gets_written() {
+        let Some(gpu) = gpu() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        // Macs without a constant bit rate in their encoder cap the rate
+        // instead: nothing to tell apart here.
+        let mut probe = bae_media::EncodeSettings::new(
+            dir.path().join("probe.mp4"),
+            bae_media::VideoCodec::H264,
+            640,
+            360,
+            FrameRate::FPS_30,
+        );
+        (probe.bit_rate, probe.constant_bit_rate) = (Some(4_000_000), true);
+        let encoder = bae_media::MediaEncoders::builtin().create(&probe).unwrap();
+        let constant = encoder.settings().constant_bit_rate;
+        encoder.abort();
+        if !constant {
+            eprintln!("SKIP: no constant bit rate in this H.264 encoder");
+            return;
+        }
+        let mut b = bae_render::fixture::SceneBuilder::new();
+        let comp = b
+            .comp("main", 640, 360, FrameRate::FPS_30, Time::from_seconds(3.0))
+            .unwrap();
+        b.solid_layer(
+            &comp,
+            "red",
+            [1.0, 0.0, 0.0, 1.0],
+            [320, 180],
+            [160.0, 90.0],
+        )
+        .unwrap();
+        let stage = Project::from_stage(b.into_stage()).stage;
+        let info = bae_motion::query::comp_info(&stage, &comp).unwrap();
+        let mut q = RenderQueue::default();
+        for (name, constant) in [("vbr.mp4", false), ("cbr.mp4", true)] {
+            let id = q.add_with_format(&info, dir.path(), ExportFormat::H264);
+            let module = &mut q.item_mut(id).unwrap().outputs[0];
+            module.output = dir.path().join(name).to_string_lossy().into_owned();
+            (module.bit_rate_mbps, module.constant_bit_rate) = (4.0, constant);
+        }
+        assert!(q.begin());
+        let mut renderer = Renderer::new(gpu);
+        let mut evaluator = AnimEvaluator::new(None);
+        let frames =
+            |c: &PrimPath| bae_motion::query::comp_info(&stage, c).map(|i| i.frame_count());
+        while let Some(job) = q.take_next(&frames) {
+            let status = render_job(
+                &mut renderer,
+                &mut evaluator,
+                &stage,
+                &job,
+                &mut |_, _| {},
+                None,
+            )
+            .unwrap();
+            assert!(matches!(status, ItemStatus::Done { .. }), "{status:?}");
+        }
+        let bytes = |name: &str| std::fs::metadata(dir.path().join(name)).unwrap().len();
+        let (variable, constant) = (bytes("vbr.mp4"), bytes("cbr.mp4"));
+        // Three seconds at 4 Mbps are 1.5 MB; the encoder starts below it.
+        assert!(
+            variable < 150_000 && (750_000..2_000_000).contains(&constant),
+            "VBR {variable} bytes, CBR {constant} bytes"
+        );
     }
 
     /// Output Module Channels, Depth, Color, Starting # and the TIFF / EXR

@@ -49,6 +49,17 @@ impl Product {
         }
     }
 
+    /// Whether the program `exe` is this one. BPR and the others have the same code in them, and
+    /// their own releases: BAE is no new version of those.
+    pub(crate) fn is(&self, exe: &std::path::Path) -> bool {
+        exe.file_stem()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| match cfg!(windows) {
+                true => name.eq_ignore_ascii_case(&self.program),
+                false => name == self.program,
+            })
+    }
+
     pub(crate) fn package_of(&self, version: Version) -> String {
         self.package.replace("{version}", &version.to_string())
     }

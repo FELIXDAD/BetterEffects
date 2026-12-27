@@ -48,6 +48,8 @@
 pub mod apple;
 pub mod audio;
 mod audio_fx;
+#[cfg(all(test, any(windows, target_vendor = "apple")))]
+mod bitrate_encoding_tests;
 mod cache;
 mod compact;
 pub mod component;
