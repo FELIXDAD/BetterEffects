@@ -141,6 +141,25 @@ impl Shown {
         Shown(stage, made.path)
     }
 
+    /// With pictures of the project for those in the file.
+    fn new_with(opened: OpenedDrawing) -> Self {
+        let mut stage = Stage::new();
+        let me = AuthorId::new("user:me").unwrap();
+        let count = opened.pictures.len();
+        let paths: Vec<PrimPath> = (0..count)
+            .map(|i| PrimPath::new(&format!("/assets/p{i}")).unwrap())
+            .collect();
+        let make = |tx: &mut bae_model::Transaction<'_>| {
+            for path in &paths {
+                bae_model::making::ensure_folder(tx, &path.parent().unwrap())?;
+                bae_model::making::create(tx, path, PrimType::ASSET, None)?;
+            }
+            opened.create(tx, None, None, &paths)
+        };
+        let (made, _) = stage.transact(&me, "Open", make).unwrap();
+        Shown(stage, made.path)
+    }
+
     fn all(&self) -> Vec<PrimPath> {
         let mut out = Vec::new();
         let mut open = query::layers(&self.0, &self.1);
@@ -653,7 +672,7 @@ impl Shown {
 
     /// Saved and opened again; what was not saved as it is.
     fn again(&self, file: &str) -> (Shown, Vec<LostKind>) {
-        let saved = save_drawing(&self.0, &self.1, Some(file.as_bytes())).unwrap();
+        let saved = save_drawing(&self.0, &self.1, &NoSources, Some(file.as_bytes())).unwrap();
         let again = open_drawing(&saved.data);
         let again =
             again.unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&saved.data)));
@@ -726,7 +745,7 @@ S
 fn what_nobody_changed_is_saved_as_it_was() {
     let file = mixed();
     let shown = Shown::new(open_drawing(file.as_bytes()).unwrap());
-    let saved = save_drawing(&shown.0, &shown.1, Some(file.as_bytes())).unwrap();
+    let saved = save_drawing(&shown.0, &shown.1, &NoSources, Some(file.as_bytes())).unwrap();
     assert_eq!(String::from_utf8(saved.data).unwrap(), file);
     assert_eq!(saved.lost, []);
 }
@@ -811,6 +830,25 @@ fn what_was_changed_is_saved_as_it_is() {
         json!({"objects": objects, "move": [5.0, 0.0]}),
     );
     check("moved, with an effect", &shown, &[]);
+    for (what, change) in [
+        ("called something else", json!({"name": "glows (more)"})),
+        ("hidden", json!({"visible": false})),
+        ("locked, too", json!({"locked": true})),
+        ("seen again", json!({"visible": true})),
+    ] {
+        let mut params = change;
+        let name = if what == "called something else" {
+            "glowing"
+        } else {
+            "glows (more)"
+        };
+        params["objects"] = of(&shown, &[name]);
+        shown.run("art.update", params);
+        check(what, &shown, &[]);
+    }
+    let unlock =
+        json!({"objects": of(&shown, &["glows (more)"]), "locked": false, "name": "glowing"});
+    shown.run("art.update", unlock);
     let objects = of(&shown, &["glowing"]);
     shown.run(
         "art.transform",
@@ -856,7 +894,7 @@ fn a_changed_path_keeps_what_it_is_painted_with() {
         for (is, wanted) in again.told().iter().zip(shown.told()) {
             assert_eq!(*is, wanted);
         }
-        let saved = save_drawing(&shown.0, &shown.1, Some(file.as_bytes())).unwrap();
+        let saved = save_drawing(&shown.0, &shown.1, &NoSources, Some(file.as_bytes())).unwrap();
         String::from_utf8(saved.data).unwrap()
     };
     let mut shown = Shown::new(open_drawing(file.as_bytes()).unwrap());
@@ -891,7 +929,7 @@ fn a_changed_path_keeps_what_it_is_painted_with() {
         "fill:color": red,
     }});
     shown.run("art.set_look", paint);
-    let saved = save_drawing(&shown.0, &shown.1, Some(file.as_bytes())).unwrap();
+    let saved = save_drawing(&shown.0, &shown.1, &NoSources, Some(file.as_bytes())).unwrap();
     assert_eq!(saved.lost, []);
     let text = String::from_utf8(saved.data.clone()).unwrap();
     assert_eq!(text.matches("%AI5_BeginGradient").count(), 2, "{text}");
@@ -1323,4 +1361,101 @@ fn boxes_and_paths_of_texts_are_saved() {
     let more = json!([{"do": "insert", "contour": 0, "anchor": 2, "at": [180.0, -10.0]}]);
     shown.run("art.set_path", json!({"path": line, "changes": more}));
     check(&shown, Some(&first), "around-2.ai");
+}
+
+/// A picture that was placed: with its pixels in the file, wherever it is.
+#[test]
+fn pictures_are_saved() {
+    struct Pictures;
+    impl bae_draw::scene::Sources for Pictures {
+        fn text(
+            &self,
+            _: &PrimPath,
+            _: &TextDocument,
+            _: Option<&bae_vector::kurbo::BezPath>,
+        ) -> Option<Vec<bae_vector::DrawItem>> {
+            None
+        }
+
+        fn picture(&self, _: &Stage, _: &PrimPath) -> Option<std::sync::Arc<bae_vector::Picture>> {
+            // Four quarters, the last half clear.
+            let quarter = |i: usize| match (i % 6 < 3, i / 6 < 2) {
+                (true, true) => [255, 0, 0, 255],
+                (false, true) => [0, 255, 0, 255],
+                (true, false) => [0, 0, 255, 255],
+                (false, false) => [255, 255, 0, 128],
+            };
+            let pixels = (0..24).flat_map(quarter).collect();
+            bae_vector::Picture::new([6, 4], pixels, false).map(std::sync::Arc::new)
+        }
+
+        fn ink(&self, _: &PrimPath, _: [f64; 4]) -> Option<[f64; 3]> {
+            None
+        }
+    }
+    for cmyk in [false, true] {
+        let mut stage = Stage::new();
+        let me = AuthorId::new("user:me").unwrap();
+        let mut commands = CommandRegistry::with_builtins();
+        bae_draw::register_commands(&mut commands).unwrap();
+        let mode = if cmyk { "cmyk" } else { "rgb" };
+        let new = json!({"name": "New", "color_mode": mode,
+            "artboards": [{"name": "One", "origin": [0, 0], "size": [200, 100]}]});
+        let made = commands.execute(&mut stage, &me, "drawing.create", new);
+        let made = made.unwrap().output;
+        let asset = PrimPath::new("/assets/photo").unwrap();
+        let place = |tx: &mut bae_model::Transaction<'_>| {
+            bae_model::making::ensure_folder(tx, &asset.parent().unwrap())?;
+            bae_model::making::create(tx, &asset, PrimType::ASSET, None)
+        };
+        stage.transact(&me, "Import", place).unwrap();
+        let drawing = PrimPath::new(made["path"].as_str().unwrap()).unwrap();
+        let mut shown = Shown(stage, drawing);
+        let objects = json!([{"kind": "image", "source": asset, "at": [30, 20], "name": "Photo"}]);
+        shown.run(
+            "art.create",
+            json!({"within": made["layer"], "objects": objects}),
+        );
+        let photo = json!([shown.named("Photo")]);
+        shown.run(
+            "art.transform",
+            json!({"objects": photo, "about": [30, 20], "scale": [1000.0, 1000.0], "rotate": 30.0}),
+        );
+        let set = json!({"transform:opacity": {"type": "float", "value": 60.0}});
+        shown.run("art.set_look", json!({"objects": photo, "set": set}));
+        let saved = save_drawing_file(&shown.0, &shown.1, &Pictures, None).unwrap();
+        assert_eq!(saved.lost, []);
+        if let Some(folder) = std::env::var_os("BAE_AI_WRITE_OUT") {
+            let file = format!("picture-{mode}.ai");
+            std::fs::write(std::path::Path::new(&folder).join(file), &saved.data).unwrap();
+        }
+        let opened = open_drawing(&saved.data).unwrap();
+        let [picture] = opened.pictures.as_slice() else {
+            panic!("{:?}", opened.pictures)
+        };
+        assert_eq!(picture.size, [6, 4]);
+        let pixels = picture.pixels.as_ref().unwrap();
+        assert_eq!(
+            (&pixels[..4], &pixels[92..]),
+            (&[255, 0, 0, 255][..], &[255, 255, 0, 128][..])
+        );
+        // From there on it is a picture of the file, under whatever name.
+        let mut again = Shown::new_with(opened);
+        let at = |shown: &Shown| place::in_drawing(&shown.0, &shown.named("Photo")).as_coeffs();
+        let near = at(&again)
+            .iter()
+            .zip(at(&shown))
+            .all(|(a, b)| (a - b).abs() < 1e-4);
+        assert!(near, "{:?} {:?}", at(&again), at(&shown));
+        assert_eq!(
+            again.of("Photo", "transform:opacity"),
+            Some(Value::Float(60.0))
+        );
+        let renamed = json!({"objects": [again.named("Photo")], "name": "Other", "locked": true});
+        again.run("art.update", renamed);
+        let second = save_drawing_file(&again.0, &again.1, &NoSources, Some(&saved.data)).unwrap();
+        assert_eq!(second.lost, []);
+        let last = Shown::new_with(open_drawing(&second.data).unwrap());
+        assert_eq!(last.of("Other", "locked"), Some(Value::Bool(true)));
+    }
 }

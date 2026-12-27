@@ -12,6 +12,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use bae_draw::place::{self, Placed};
+use bae_draw::scene::Sources;
 use bae_draw::{look, query, shape};
 use bae_interop_ae::{IllustratorText, TextOnPath};
 use bae_model::making::{create, ensure_folder};
@@ -28,7 +29,7 @@ use super::moved::Move;
 use super::parts::{self, Part, PartKind};
 use super::ramps::{self, Ramps};
 use super::setup::Setup;
-use super::write::{Ids, number, string};
+use super::write::{self, Ids, number, string};
 use crate::import::blend_token;
 
 /// A drawing as data for an .ai file.
@@ -67,6 +68,7 @@ pub enum LostKind {
 pub(crate) fn save(
     stage: &Stage,
     drawing: &PrimPath,
+    sources: &dyn Sources,
     packed: &[u8],
 ) -> Result<SavedDrawing, &'static str> {
     let data = super::unpack(packed).ok_or("it has no data of Illustrator's")?;
@@ -91,6 +93,7 @@ pub(crate) fn save(
     });
     let mut out = Save {
         stage,
+        sources,
         cmyk: was.cmyk,
         data: &data,
         was: Rc::new(was),
@@ -117,7 +120,7 @@ pub(crate) fn save(
     if let (Some(page), false) = (out.page, out.first_texts.is_empty()) {
         // (Where they are in a document that has some.)
         let mut all = String::new();
-        super::write::texts(&mut all, &out.first_texts, [page.x, page.y]);
+        write::texts(&mut all, &out.first_texts, [page.x, page.y]);
         let ends = parts::find(&out.out, 0, b"%%EndSetup");
         match ends {
             Some(at) => _ = out.out.splice(at..at, all.into_bytes()),
@@ -378,6 +381,7 @@ fn close(a: Affine, b: Affine) -> bool {
 
 struct Save<'s, 'p> {
     stage: &'s Stage,
+    sources: &'s dyn Sources,
     cmyk: bool,
     data: &'p [u8],
     /// (Counted: what is looked up in it stays while lines are written.)
@@ -508,6 +512,8 @@ impl<'p> Save<'_, 'p> {
             self.group(art, &view, own, to);
         } else if is(&PrimType::ART_TEXT) && self.text(art, &view, own, to) {
             // (All of it is written.)
+        } else if is(&PrimType::ART_IMAGE) && self.image(&view, own, to) {
+            // (That is another one than was there, or none was.)
         } else {
             // What cannot be written anew stays as it was, if it was there.
             let what = match is(&PrimType::ART_TEXT) {
@@ -524,6 +530,28 @@ impl<'p> Save<'_, 'p> {
         }
     }
 
+    /// Writes a picture that is not from the file. `false`: it is, or there is none.
+    fn image(&mut self, view: &PrimView<'_>, own: Option<&Own<'p>>, to: Affine) -> bool {
+        let Some(source) = view.value("source").and_then(Value::as_prim_ref) else {
+            return false;
+        };
+        let known = view.value("ai:source").and_then(Value::as_str);
+        if own.is_some() && known == Some(source.as_str()) {
+            return false;
+        }
+        let Some(picture) = self.sources.picture(self.stage, source) else {
+            return false;
+        };
+        self.flags(view);
+        let (opacity, blend) = whole(view);
+        self.line(&format!("{blend} {} 0 0 0 Xy", number(opacity)));
+        let name = name(view).unwrap_or("Image").to_owned();
+        let lines = write::raster(&name, picture.size(), picture.pixels(), UP * to);
+        self.out.extend(lines);
+        self.dictionary(&name);
+        true
+    }
+
     /// Writes what is as it was but for its place. `false`: it is not, or that is not known.
     fn moved(&mut self, art: &PrimPath, own: &Own<'p>, to: Affine) -> bool {
         const PLACE: &[&str] = &[
@@ -535,14 +563,27 @@ impl<'p> Save<'_, 'p> {
         ];
         let was = place::in_drawing(&self.was.stage, &own.path);
         let is_layer = own.part.kind == PartKind::Layer;
-        if is_layer || was.determinant().abs() < 1e-12 || !self.is_same(art, &own.path, PLACE) {
+        // (The others are written anew when they are called something else.)
+        let is_kept = !matches!(
+            own.part.kind,
+            PartKind::Path | PartKind::Compound | PartKind::Group | PartKind::Clip | PartKind::Text
+        );
+        let mut without = PLACE.to_vec();
+        if is_kept {
+            without.extend(["name", "visible", "locked"]);
+        }
+        if is_layer || was.determinant().abs() < 1e-12 || !self.is_same(art, &own.path, &without) {
             return false;
         }
         let how = to * was.inverse();
         let by = Move::new(how, self.ruler);
-        let Some((lines, texts)) = by.part(self.data, own.part) else {
+        let Some((mut lines, texts)) = by.part(self.data, own.part) else {
             return false;
         };
+        let mut before = own.before.clone();
+        if is_kept && !self.said_anew(art, own, &mut before, &mut lines) {
+            return false;
+        }
         if !texts.is_empty() {
             let data = self.data;
             let engine = self.texts.get_or_insert_with(|| Engine::read(data));
@@ -558,7 +599,6 @@ impl<'p> Save<'_, 'p> {
             }
         }
         // (Its pattern can be one that was said before it.)
-        let mut before = own.before.clone();
         for slot in [FILL, STROKE] {
             let line = before.0[slot].as_deref().and_then(|l| by.pattern(l));
             if let Some(line) = line {
@@ -568,6 +608,93 @@ impl<'p> Save<'_, 'p> {
         let all: Vec<usize> = (0..SLOTS).collect();
         self.hold(&before, &all);
         self.say(&lines);
+        true
+    }
+
+    /// Has `lines`, an object of the file, say its name and whether it is locked and hidden, where
+    /// that is another now; `before`: what holds before them. `false`: it is not known how.
+    fn said_anew(
+        &mut self,
+        art: &PrimPath,
+        own: &Own<'p>,
+        before: &mut Lines,
+        lines: &mut Vec<u8>,
+    ) -> bool {
+        let was = self.was.clone();
+        let (Some(now), Some(then)) = (self.stage.prim(art), was.stage.prim(&own.path)) else {
+            return false;
+        };
+        let flags = |view: &PrimView<'_>| {
+            let hidden = !flag(view, "visible", true);
+            [flag(view, "locked", false), hidden].map(u8::from)
+        };
+        let (new, old) = (flags(&now), flags(&then));
+        if new != old {
+            let ops = ["A", "Xw"];
+            let say = |k: usize, v: u8| format!("{v} {}", ops[k]);
+            (0..2).for_each(|k| before.0[k] = Some(say(k, new[k]).into()));
+            // What is said of it before it begins; what is in it is as it was.
+            let mut out = Vec::with_capacity(lines.len() + 20);
+            let mut rest = lines.as_slice();
+            while let Some(end) = rest.iter().position(|b| *b == b'\r') {
+                let (line, after) = rest.split_at(end + 1);
+                rest = after;
+                let text = line.trim_ascii();
+                if !ops
+                    .iter()
+                    .any(|op| text.ends_with(format!(" {op}").as_bytes()))
+                {
+                    out.extend_from_slice(line);
+                }
+                let opens = [&b"u"[..], b"q", b"*u"].contains(&text);
+                if opens {
+                    for k in (0..2).filter(|k| new[*k] != old[*k]) {
+                        out.extend(say(k, old[k]).into_bytes());
+                        out.push(b'\r');
+                    }
+                }
+                if opens
+                    || text.ends_with(b" m")
+                    || text.starts_with(b"/")
+                    || text.starts_with(b"%AI5_")
+                {
+                    break;
+                }
+            }
+            out.extend_from_slice(rest);
+            *lines = out;
+        }
+        if name(&now) == name(&then) {
+            return true;
+        }
+        let called = own
+            .part
+            .own
+            .first()
+            .map_or(&own.part.about, |inner| &inner.about);
+        let id = xml_id(&self.data[called.clone()]).map(|id| [b"/XMLUID : (", id, b") ;"].concat());
+        let new = self.names.of(name(&now).unwrap_or_default());
+        match id {
+            Some(id) => {
+                let last = lines.windows(id.len()).rposition(|w| w == id.as_slice());
+                let Some(at) = last else { return false };
+                let new = format!("/XMLUID : ({new}) ;");
+                lines.splice(at..at + id.len(), new.into_bytes());
+            }
+            // Before the line that ends it, `9 () XW`.
+            None => {
+                let new =
+                    format!("%_/ArtDictionary :\r%_/XMLUID : ({new}) ; (AI10_ArtUID) ,\r%_;\r%_\r");
+                let end = lines.trim_ascii_end();
+                let line = end.iter().rposition(|b| *b == b'\r').map_or(0, |at| at + 1);
+                let at = if end.ends_with(b" XW") {
+                    line
+                } else {
+                    lines.len()
+                };
+                lines.splice(at..at, new.into_bytes());
+            }
+        }
         true
     }
 
@@ -776,7 +903,7 @@ impl<'p> Save<'_, 'p> {
             None => {
                 let on = |attr: &str, or: bool| u8::from(flag(view, attr, or));
                 let color = view.value("color").and_then(Value::as_f64).unwrap_or(0.0) as i64;
-                let [r, g, b] = super::write::LAYER_COLORS[color.rem_euclid(7) as usize];
+                let [r, g, b] = write::LAYER_COLORS[color.rem_euclid(7) as usize];
                 let dim = view.value("dim").and_then(Value::as_f64);
                 self.line("%AI5_BeginLayer");
                 self.line(&format!(
@@ -1237,6 +1364,27 @@ impl<'p> Save<'_, 'p> {
             self.line(&line);
         }
     }
+}
+
+/// The name in what is said about an object, as it is written there: not that of a mask in it.
+fn xml_id(about: &[u8]) -> Option<&[u8]> {
+    let mut deep = 0;
+    for line in about.split(|b| matches!(b, b'\r' | b'\n')) {
+        let line = line.strip_prefix(b"%_").unwrap_or(line);
+        match line {
+            b"X=" => deep += 1,
+            b"X+" => deep -= 1,
+            line if deep == 0 => {
+                let id = line.strip_prefix(b"/XMLUID : (");
+                let end = id.and_then(|id| id.windows(3).position(|w| w == b") ;"));
+                if let Some((id, end)) = id.zip(end) {
+                    return Some(&id[..end]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// The box a text is in, or the path it runs along.

@@ -536,30 +536,12 @@ impl Art {
             return;
         }
         let to_page = Affine::translate((self.board.x, -self.board.y)) * UP;
-        let [a, b, c, d, x, y] = (to_page * image.to_board).as_coeffs();
-        let place = [a, b, -c, -d, x, y].map(number).join(" ");
         let (blend, opacity) = (blend_number(image.blend), number(image.opacity));
         self.line(&format!("{blend} {opacity} 0 0 0 Xy"));
-        self.line("%AI5_File:");
-        self.line("%AI5_BeginRaster");
         let name = image.name.as_deref().unwrap_or("Image");
-        self.line(&format!("({}.png) 1 XG", string(name)));
-        self.line("/DeviceRGB XN");
-        self.line(&format!("[ {place} ] {w} {h} 0 Xh"));
-        self.line(&format!(
-            "[ {place} ] 0 0 {w} {h} {w} {h} 8 3 1 17 1 0 4 4 0 0"
-        ));
-        // (The operator and the end of its line are counted, the opacities are not.)
-        self.line(&format!("%%BeginData: {}", w * h * 3 + 3));
-        self.line("XI");
-        let all = pixels.as_chunks::<4>().0;
-        self.out.reserve(w * h * 4);
-        self.out.extend(all.iter().flat_map(|p| [p[0], p[1], p[2]]));
-        self.out.extend(all.iter().map(|p| p[3]));
-        self.out.push(b'\r');
-        self.line("%%EndData");
-        self.line("%AI5_EndRaster");
-        self.line("N");
+        let to_page = to_page * image.to_board;
+        self.out
+            .extend(raster(name, image.size, pixels.as_slice(), to_page));
         self.dictionary(Some(name), None);
     }
 
@@ -599,6 +581,27 @@ impl Art {
         self.line(&format!("{begin};"));
         self.line(begin);
     }
+}
+
+/// A picture in the data: straight RGBA, from the top left. `to_page`: from its pixels.
+pub(super) fn raster(name: &str, [w, h]: [u32; 2], pixels: &[u8], to_page: Affine) -> Vec<u8> {
+    let count = w as usize * h as usize;
+    let [a, b, c, d, x, y] = to_page.as_coeffs();
+    let place = [a, b, -c, -d, x, y].map(number).join(" ");
+    // (The operator and the end of its line are counted, the opacities are not.)
+    let long = count * 3 + 3;
+    let head = format!(
+        "%AI5_File:\r%AI5_BeginRaster\r({}.png) 1 XG\r/DeviceRGB XN\r[ {place} ] {w} {h} 0 Xh\r\
+         [ {place} ] 0 0 {w} {h} {w} {h} 8 3 1 17 1 0 4 4 0 0\r%%BeginData: {long}\rXI\r",
+        string(name)
+    );
+    let mut out = head.into_bytes();
+    let all = pixels.as_chunks::<4>().0;
+    out.reserve(count * 4 + 100);
+    out.extend(all.iter().flat_map(|p| [p[0], p[1], p[2]]));
+    out.extend(all.iter().map(|p| p[3]));
+    out.extend_from_slice(b"\r%%EndData\r%AI5_EndRaster\rN\r");
+    out
 }
 
 /// The names of a document's objects as Illustrator writes them, names of XML: each only once.
