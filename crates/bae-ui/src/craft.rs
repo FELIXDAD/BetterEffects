@@ -183,6 +183,15 @@ pub trait Craft: Send + Sync + 'static {
     /// nothing happened. The shell brings the workspace to the front.
     fn show(&self, stage: &Stage, what: &PrimPath, time: Option<Time>) -> bool;
 
+    /// Stops what plays (Esc, while it fills the screen).
+    fn stop(&self) {}
+
+    /// A command of the user's in this craft's workspace, before it runs: with automatic
+    /// keyframes on, a changed value is to become one.
+    fn prepare(&self, command: &mut crate::Invocation) {
+        let _ = command;
+    }
+
     /// One of the craft's workspaces came to the front, or none is any more. In the back:
     /// stop playing, and stop rendering what only the own panels show.
     fn in_front(&self, front: bool) {
@@ -207,6 +216,13 @@ pub trait Craft: Send + Sync + 'static {
     /// and `active`, the others' one each: `draw`, `edit`, `photo`); leave the others' alone. No
     /// change of the project: it does not count as unsaved.
     fn save_view(&self, view: &mut Map<String, Value>);
+
+    /// The window is about to be drawn: playheads move along, others' drags go on. Returns
+    /// how long until it has to be drawn again, if nothing else happens.
+    fn tick(&self, stage: &Stage, now: Instant) -> Option<Duration> {
+        let _ = (stage, now);
+        None
+    }
 
     /// Someone else's changes arrived and are in `stage`.
     fn others_edited(&self, stage: &Stage, events: &[StageEvent], now: Instant) {

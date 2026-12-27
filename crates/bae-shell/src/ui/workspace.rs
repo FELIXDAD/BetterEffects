@@ -345,6 +345,7 @@ pub(crate) fn hardware_information(
 pub struct Workspace {
     workbench: Workbench,
     fullscreen_before_preview: Option<bool>,
+    following: super::follow::Following,
     show_about: bool,
     home: bool,
     /// Preferences (app resource `Arc<PrefsStore>`; in memory when absent).
@@ -419,6 +420,7 @@ impl Workspace {
         Self {
             workbench,
             fullscreen_before_preview: None,
+            following: super::follow::Following::default(),
             show_about: false,
             home: false,
             audio_page_visible: false,
@@ -820,21 +822,20 @@ impl Workspace {
                 };
             });
         }
-        let mut fullscreen = false;
+        let now = std::time::Instant::now();
+        for craft in self.workbench.crafts().snapshot().iter() {
+            if let Some(delay) = craft.item().tick(doc.stage(), now) {
+                ui.ctx().request_repaint_after(delay);
+            }
+        }
         if let Some(session) = resources.get::<bae_ui_motion::SharedSession>() {
             let audio_page = self.settings.is_open() && self.settings.page() == "audio";
             if audio_page && !self.audio_page_visible {
                 session.refresh_output_devices();
             }
             self.audio_page_visible = audio_page;
-            let mut s = session.lock();
-            s.sync_playback(doc.stage());
-            let now = std::time::Instant::now();
-            s.tick(now);
-            if let Some(delay) = s.animate_peers(doc.stage(), now) {
-                ui.ctx().request_repaint_after(delay);
-            }
             if audio_page {
+                let s = session.lock();
                 let devices = s.output_devices();
                 self.settings.set_audio_output(
                     s.audio_output_info(),
@@ -847,22 +848,23 @@ impl Workspace {
                         .request_repaint_after(std::time::Duration::from_millis(50));
                 }
             }
-            if s.fullscreen_preview()
-                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-            {
-                s.stop();
-            }
-            fullscreen = s.fullscreen_preview();
-            drop(s);
-            // Follow (Window ▸ Collaborators): the view stays on theirs; Esc
-            // stops it unless a field or a menu takes it.
-            if let Some(collaborators) = resources.get::<bae_ui::presence::Collaborators>() {
-                let escape = collaborators.following().is_some()
-                    && ui.memory(|m| m.focused().is_none())
-                    && !egui::Popup::is_any_open(ui.ctx())
-                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-                bae_ui_motion::presence::follow(session, doc.stage(), collaborators, escape);
-            }
+        }
+        let mut fullscreen = self.playback().full_screen;
+        if fullscreen
+            && let Some(craft) = self.craft()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            craft.stop();
+            fullscreen = self.playback().full_screen;
+        }
+        // Follow (Window ▸ Collaborators): the view stays on theirs; Esc
+        // stops it unless a field or a menu takes it.
+        if let Some(collaborators) = resources.get::<bae_ui::presence::Collaborators>() {
+            let escape = collaborators.following().is_some()
+                && ui.memory(|m| m.focused().is_none())
+                && !egui::Popup::is_any_open(ui.ctx())
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            (self.following).step(&mut self.workbench, doc.stage(), collaborators, escape);
         }
         if fullscreen && self.fullscreen_before_preview.is_none() {
             self.fullscreen_before_preview =
@@ -1064,12 +1066,8 @@ impl Workspace {
             return None;
         }
         let mut inv = inv;
-        if matches!(inv.id.as_str(), "attr.set_at" | "attr.set_many")
-            && resources
-                .get::<bae_ui_motion::SharedSession>()
-                .is_some_and(|s| s.lock().auto_key)
-        {
-            inv.params["auto_key"] = true.into();
+        if let Some(craft) = self.craft() {
+            craft.prepare(&mut inv);
         }
         Some(inv)
     }

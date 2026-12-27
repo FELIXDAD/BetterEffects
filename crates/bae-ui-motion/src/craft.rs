@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use bae_model::{PrimPath, PrimType, Stage, StageEvent, Time};
 use bae_motion::query;
+use bae_ui::Invocation;
 use bae_ui::craft::{Craft, Opened, Part, Playback, Selection};
 use bae_ui::pointers::PointerAt;
 use serde::{Deserialize, Serialize};
@@ -145,6 +146,19 @@ impl Craft for MotionCraft {
         true
     }
 
+    fn stop(&self) {
+        if let Some(session) = self.session() {
+            session.lock().stop();
+        }
+    }
+
+    fn prepare(&self, command: &mut Invocation) {
+        let sets = matches!(command.id.as_str(), "attr.set_at" | "attr.set_many");
+        if sets && self.ask(|s| s.auto_key) {
+            command.params["auto_key"] = true.into();
+        }
+    }
+
     fn in_front(&self, front: bool) {
         // (The panels draw nothing while they are not shown, nor cache frames.)
         if !front && let Some(session) = self.session() {
@@ -199,6 +213,14 @@ impl Craft for MotionCraft {
         if let Ok(Value::Object(own)) = serde_json::to_value(own) {
             view.extend(own);
         }
+    }
+
+    fn tick(&self, stage: &Stage, now: Instant) -> Option<Duration> {
+        let session = self.session()?;
+        let mut s = session.lock();
+        s.sync_playback(stage);
+        s.tick(now);
+        s.animate_peers(stage, now)
     }
 
     fn others_edited(&self, stage: &Stage, events: &[StageEvent], now: Instant) {

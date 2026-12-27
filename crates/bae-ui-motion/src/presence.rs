@@ -251,49 +251,6 @@ pub(crate) fn jump(cx: &mut PanelContext<'_>, session: &SharedSession, c: &Colla
     cx.open_panel("timeline");
 }
 
-/// Keep the view on the followed collaborator's comp and time (the shell
-/// calls it every frame, `escape`: Esc was pressed with nothing else taking
-/// it). Following stops, as in Figma, when the user goes elsewhere on their
-/// own: moves the time or opens another comp (anything but this following
-/// changed what [`Session::follow_view`](crate::session::Session) recorded),
-/// or presses Esc.
-pub fn follow(session: &SharedSession, stage: &Stage, collaborators: &Collaborators, escape: bool) {
-    let mut s = session.lock();
-    let Some(id) = collaborators.following() else {
-        s.follow_view = None;
-        return;
-    };
-    let moved = s
-        .follow_view
-        .as_ref()
-        .is_some_and(|(comp, time)| s.active_comp.as_ref() != Some(comp) || s.time(comp) != *time);
-    if escape || moved {
-        s.follow_view = None;
-        drop(s);
-        collaborators.follow(None);
-        return;
-    }
-    let people = collaborators.get();
-    let Some((comp, time)) = people
-        .iter()
-        .find(|c| c.id == id)
-        .and_then(|c| c.playhead.clone())
-    else {
-        return;
-    };
-    let Some(info) = query::comp_info(stage, &comp) else {
-        return;
-    };
-    if s.active_comp.as_ref() != Some(&comp) {
-        s.open_comp(&comp);
-    }
-    if s.time(&comp) != time {
-        s.set_time(&info, time);
-    }
-    let now = s.time(&comp);
-    s.follow_view = Some((comp, now));
-}
-
 /// Follow `c` (go where they are, then keep the view on theirs), or stop
 /// following them if this already does: their Follow button, their face in
 /// the toolbar.
@@ -308,7 +265,6 @@ pub(crate) fn toggle_follow(
         return;
     }
     jump(cx, session, c);
-    session.lock().follow_view = None;
     collaborators.follow(Some(c.id.clone()));
 }
 
