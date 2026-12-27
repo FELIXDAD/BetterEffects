@@ -1,0 +1,23 @@
+name: tmp everything on windows
+on: { push: { branches: ['tmp/hl-memory'] } }
+permissions: { contents: read }
+concurrency: { group: hl-windows, cancel-in-progress: false }
+env: { CARGO_TERM_COLOR: never, RUST_BACKTRACE: 1, CARGO_INCREMENTAL: 0, PYTHONIOENCODING: utf-8, BAE_GPU_VALIDATION: "0" }
+jobs:
+  all:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    defaults: { run: { shell: bash } }
+    env: { CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: 'python ${{ github.workspace }}/tools/ci/rerun_warp_crash.py' }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: What is new
+        run: |
+          bad=0
+          cargo test --locked --no-fail-fast -p bae-render --lib -- pool:: env:: module:: export:: || bad=1
+          cargo test --locked --no-fail-fast -p bae-media --lib -- memory || bad=1
+          cargo clippy --locked -p bae-render -p bae-media --all-targets -- -D warnings || bad=1
+          exit $bad
