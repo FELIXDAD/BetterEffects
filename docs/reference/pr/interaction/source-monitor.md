@@ -1,6 +1,6 @@
 # 源监视器 / Source Monitor
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已实测三种尺寸、菜单、底排及按钮编辑器、三组三点插入与覆盖、四点长度不同时的五项覆盖、6 个菜单落点。其余交互待测。共 66 项。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已实测三种尺寸、菜单、底排及按钮编辑器、三组三点插入与覆盖、四点长度不同时的五项插入与覆盖、6 个菜单落点。其余交互待测。共 71 项。
 
 下列外观与按钮项覆盖 「pr:panel/source-monitor」、「pr:menu/window.source-monitor」。详见 [source-monitor.json](source-monitor.json)。
 
@@ -485,3 +485,77 @@ PR-SOURCE-MONITOR-313　先选中 [0,395) 的 V1/A1。再将焦点交给源监�
 约 0.51 秒后未看到菜单。面板内截图与 501 的起始图逐像素一致，播放头仍在原处。
 
 本机图名为 source-monitor-context-transport.png。尺寸 1159 × 1002〔772.67 × 668〕。
+
+## 四点编辑，插入长度不相同
+
+另建本地项目。25 fps，源素材与原序列均为 1600 帧。V1、A1 各有一整段互链片段，二轨均已修补、瞄准、同步锁定。时间轴没有片段白框。源和序列用同一份自制素材。下文区间不含右边界，出点显示帧比右边界少 1。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+源入 250、出 299，播放头 275。序列入 1250、出 1324，播放头 1100。每次先保存并核对两组入出点。点源监视器底排插入。五次都出现[适合剪辑](fit-clip.md)，第五项“忽略序列出点”默认选中，“总是使用此选择”未勾。下面单选项和确定按钮点位以窗口可见左上角为原点。
+
+| 编号 | 选项 | 取源 | 写入区间 | 插入帧数 | 序列播放头 | 总帧数 |
+|---|---|---|---|---:|---:|---:|
+| PR-SOURCE-MONITOR-314 | 更改剪辑速度（适合填充） | [250,300) | [1250,1325) | 75 | 1325 | 1675 |
+| PR-SOURCE-MONITOR-315 | 忽略源入点 | [225,300) | [1250,1325) | 75 | 1325 | 1675 |
+| PR-SOURCE-MONITOR-316 | 忽略源出点 | [250,325) | [1250,1325) | 75 | 1325 | 1675 |
+| PR-SOURCE-MONITOR-317 | 忽略序列入点 | [250,300) | [1275,1325) | 50 | 1325 | 1650 |
+| PR-SOURCE-MONITOR-318 | 忽略序列出点 | [250,300) | [1250,1300) | 50 | 1300 | 1650 |
+
+### PR-SOURCE-MONITOR-314 更改剪辑速度（适合填充）
+
+「pr:panel/source-monitor」、「pr:panel/program-monitor」、「pr:panel/timeline」、「pr:menu/clip.insert」、「pr:menu/markers.mark-in」、「pr:menu/markers.mark-out」、「pr:menu/edit.undo」
+
+恢复整段并重设四点，源长 50 帧，序列标记长 75 帧。点插入。在窗口内点 (56,165)〔37.33,110〕，再点确定 (292,433)〔194.67,288.67〕。
+
+取源 [250,300)。音视频的播放速度均约 66.67%。两轨插入 [1250,1325)，原来从第 1250 帧起的内容后移 75 帧，序列总长 1675 帧。播放头停在第 1325 帧，序列入出点清空。源入出点仍为 250、299，源播放头仍在 275。前段、插入段、后段各自音画互链。按一次 Ctrl+Z，V1/A1 恢复成一整段。
+
+本机图名为 source-monitor-b-i0.png。尺寸 2964 × 839〔1976 × 559.33〕。
+
+另见本机图 source-monitor-b-i0pre.png、fit-clip-b-i0open.png、fit-clip-b-i0.png。
+
+### PR-SOURCE-MONITOR-315 忽略源入点
+
+「pr:panel/source-monitor」、「pr:panel/program-monitor」、「pr:panel/timeline」、「pr:menu/clip.insert」、「pr:menu/markers.mark-in」、「pr:menu/markers.mark-out」、「pr:menu/edit.undo」
+
+恢复整段并重设四点，源长 50 帧，序列标记长 75 帧。点插入。在窗口内点 (56,201)〔37.33,134〕，再点确定 (292,433)〔194.67,288.67〕。
+
+取源 [225,300)。音视频均按原速。两轨插入 [1250,1325)，原来从第 1250 帧起的内容后移 75 帧，序列总长 1675 帧。播放头停在第 1325 帧，序列入出点清空。源入出点仍为 250、299，源播放头仍在 275。前段、插入段、后段各自音画互链。按一次 Ctrl+Z，V1/A1 恢复成一整段。
+
+本机图名为 source-monitor-b-i1.png。尺寸 2964 × 839〔1976 × 559.33〕。
+
+另见本机图 source-monitor-b-i1pre.png、fit-clip-b-i1open.png、fit-clip-b-i1.png。
+
+### PR-SOURCE-MONITOR-316 忽略源出点
+
+「pr:panel/source-monitor」、「pr:panel/program-monitor」、「pr:panel/timeline」、「pr:menu/clip.insert」、「pr:menu/markers.mark-in」、「pr:menu/markers.mark-out」、「pr:menu/edit.undo」
+
+恢复整段并重设四点，源长 50 帧，序列标记长 75 帧。点插入。在窗口内点 (56,237)〔37.33,158〕，再点确定 (292,433)〔194.67,288.67〕。
+
+取源 [250,325)。音视频均按原速。两轨插入 [1250,1325)，原来从第 1250 帧起的内容后移 75 帧，序列总长 1675 帧。播放头停在第 1325 帧，序列入出点清空。源入出点仍为 250、299，源播放头仍在 275。前段、插入段、后段各自音画互链。按一次 Ctrl+Z，V1/A1 恢复成一整段。
+
+本机图名为 source-monitor-b-i2.png。尺寸 2964 × 839〔1976 × 559.33〕。
+
+另见本机图 source-monitor-b-i2pre.png、fit-clip-b-i2open.png、fit-clip-b-i2.png。
+
+### PR-SOURCE-MONITOR-317 忽略序列入点
+
+「pr:panel/source-monitor」、「pr:panel/program-monitor」、「pr:panel/timeline」、「pr:menu/clip.insert」、「pr:menu/markers.mark-in」、「pr:menu/markers.mark-out」、「pr:menu/edit.undo」
+
+恢复整段并重设四点，源长 50 帧，序列标记长 75 帧。点插入。在窗口内点 (56,273)〔37.33,182〕，再点确定 (292,433)〔194.67,288.67〕。
+
+取源 [250,300)。音视频均按原速。两轨插入 [1275,1325)，原来从第 1275 帧起的内容后移 50 帧，序列总长 1650 帧。播放头停在第 1325 帧，序列入出点清空。源入出点仍为 250、299，源播放头仍在 275。前段、插入段、后段各自音画互链。按一次 Ctrl+Z，V1/A1 恢复成一整段。
+
+本机图名为 source-monitor-b-i3.png。尺寸 2964 × 839〔1976 × 559.33〕。
+
+另见本机图 source-monitor-b-i3pre.png、fit-clip-b-i3open.png、fit-clip-b-i3.png。
+
+### PR-SOURCE-MONITOR-318 忽略序列出点
+
+「pr:panel/source-monitor」、「pr:panel/program-monitor」、「pr:panel/timeline」、「pr:menu/clip.insert」、「pr:menu/markers.mark-in」、「pr:menu/markers.mark-out」、「pr:menu/edit.undo」
+
+恢复整段并重设四点，源长 50 帧，序列标记长 75 帧。点插入。在窗口内点 (56,309)〔37.33,206〕，再点确定 (292,433)〔194.67,288.67〕。
+
+取源 [250,300)。音视频均按原速。两轨插入 [1250,1300)，原来从第 1250 帧起的内容后移 50 帧，序列总长 1650 帧。播放头停在第 1300 帧，序列入出点清空。源入出点仍为 250、299，源播放头仍在 275。前段、插入段、后段各自音画互链。按一次 Ctrl+Z，V1/A1 恢复成一整段。
+
+本机图名为 source-monitor-b-i4.png。尺寸 2964 × 839〔1976 × 559.33〕。
+
+另见本机图 source-monitor-b-i4pre.png、fit-clip-b-i4open.png、fit-clip-b-i4.png。
