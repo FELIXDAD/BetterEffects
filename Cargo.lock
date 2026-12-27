@@ -1452,6 +1452,7 @@ dependencies = [
  "bae-motion",
  "bae-platform",
  "bae-render",
+ "bae-text",
  "bae-ui",
  "bae-vector",
  "chrono",
