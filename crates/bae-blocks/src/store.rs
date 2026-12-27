@@ -12,7 +12,10 @@ use std::time::{Duration, SystemTime};
 
 use bae_model::project::BaezAsset;
 use bae_model::tiles::{Content, Tile};
-use bae_model::{BlockName, PrimPath, PrimType, Stage, Value};
+use bae_model::{
+    BlockName, Change, Op, PiecesChange, PrimPath, PrimSpec, PrimTree, PrimType, Stage, StageEvent,
+    Value,
+};
 use parking_lot::Mutex;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -447,9 +450,16 @@ impl Blocks {
         let names: Vec<BlockName> = names.into_iter().collect();
         for names in names.chunks(TURN) {
             let mut memory = self.0.memory();
-            memory.said_by_edits.extend(names);
+            for name in names {
+                // (Of a large picture nearly all were said before.)
+                if memory.said_by_edits.insert(*name)
+                    && let Some(team) = &mut memory.team
+                {
+                    team.queue.push(*name);
+                }
+            }
+            self.0.start(&mut memory);
         }
-        self.send(names);
     }
 
     /// Gives back disk space on this computer after a save: of what is in the project's file, and
@@ -1358,6 +1368,81 @@ pub fn needed(stage: &Stage) -> Vec<BlockName> {
                     }
                 }
             }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The blocks that `stage` says it has where `event` just changed it ([`Blocks::said`]).
+pub fn in_event(stage: &Stage, event: &StageEvent) -> Vec<BlockName> {
+    fn of_prim(stage: &Stage, path: &PrimPath, to: &mut Vec<BlockName>) {
+        if let Some(view) = stage.prim(path) {
+            for attr in view.attr_names() {
+                if let Some(Value::Tiles(tiles)) = view.value(attr) {
+                    to.extend(tiles.blocks());
+                }
+            }
+        }
+        for child in stage.children(path) {
+            of_prim(stage, &child, to);
+        }
+    }
+    let mut out = Vec::new();
+    if stage.prims_of(&PrimType::PHOTO).is_empty() {
+        return out;
+    }
+    for change in &event.changes {
+        match change {
+            Change::AttrChanged { path, attr, .. } => {
+                let view = stage.prim(path);
+                if let Some(Value::Tiles(tiles)) = view.as_ref().and_then(|v| v.value(attr)) {
+                    out.extend(tiles.blocks());
+                }
+            }
+            Change::PrimCreated { path } | Change::Resynced { path } => {
+                of_prim(stage, path, &mut out);
+            }
+            Change::PrimRemoved { .. } | Change::PrimMoved { .. } | Change::PrimChanged { .. } => {}
+        }
+    }
+    out
+}
+
+/// The blocks that an undo or a redo in `stage` would need.
+pub fn in_history(stage: &Stage) -> Vec<BlockName> {
+    fn of_spec(spec: &PrimSpec, to: &mut Vec<BlockName>) {
+        for attr in spec.attrs.values() {
+            if let Some(Value::Tiles(tiles)) = &attr.value {
+                to.extend(tiles.blocks());
+            }
+        }
+    }
+    fn of_tree(tree: &PrimTree, to: &mut Vec<BlockName>) {
+        of_spec(&tree.spec, to);
+        tree.children.iter().for_each(|tree| of_tree(tree, to));
+    }
+    let mut out = Vec::new();
+    for op in stage.undo_ops() {
+        match op {
+            Op::SetValue {
+                value: Some(Value::Tiles(tiles)),
+                ..
+            } => out.extend(tiles.blocks()),
+            Op::EditPieces {
+                change: PiecesChange::Tiles(change),
+                ..
+            } => out.extend(change.blocks()),
+            Op::SetAttr {
+                spec: Some(spec), ..
+            } => {
+                if let Some(Value::Tiles(tiles)) = &spec.value {
+                    out.extend(tiles.blocks());
+                }
+            }
+            Op::RestorePrim { tree, .. } => of_tree(tree, &mut out),
+            _ => {}
         }
     }
     out.sort_unstable();
