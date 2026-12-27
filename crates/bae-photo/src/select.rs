@@ -596,7 +596,7 @@ fn laid<'p, T: Copy + 'p>(
 fn means(pixels: &[u8], every: usize) -> Vec<f32> {
     let small = SIDE_ / every;
     let mut sums = vec![0u32; small * small];
-    for (y, line) in pixels.chunks_exact(SIDE_).enumerate() {
+    for (y, line) in pixels.as_chunks::<SIDE_>().0.iter().enumerate() {
         let sums = &mut sums[y / every * small..][..small];
         for (sum, part) in sums.iter_mut().zip(line.chunks_exact(every)) {
             *sum += part.iter().map(|v| u32::from(*v)).sum::<u32>();
@@ -755,6 +755,9 @@ fn shape(
     })
 }
 
+/// Where lines across meet a shape, each with its number.
+type Meets = Vec<(usize, f64)>;
+
 /// The lines across a row of tiles that are looked at: so many to a pixel, evenly.
 struct Lines {
     /// Where the row begins.
@@ -817,13 +820,8 @@ impl Rows {
 }
 
 /// What is between the first and the second place where a line across meets the shape, the third
-/// and the fourth and so on. `meets`: where the lines across a row of tiles do, each with its
-/// number.
-fn filled(
-    area: Area,
-    hard: bool,
-    meets: &(dyn Fn(&Lines, &mut Vec<(usize, f64)>) + Sync),
-) -> Selection {
+/// and the fourth and so on. `meets`: where the lines across a row of tiles do.
+fn filled(area: Area, hard: bool, meets: &(dyn Fn(&Lines, &mut Meets) + Sync)) -> Selection {
     if (0..2).any(|i| area.from[i] >= area.to[i]) {
         return Selection::default();
     }
@@ -839,7 +837,7 @@ fn filled(
             top: f64::from(top),
             to_a_pixel,
         };
-        let mut all = Vec::new();
+        let mut all = Meets::new();
         meets(&lines, &mut all);
         all.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
         let mut rest = &all[..];
@@ -1088,7 +1086,7 @@ mod tests {
     fn soft(from: &Selection, by: f64) -> impl Fn([i32; 2]) -> f64 {
         let kernel = bell(by);
         let [wide, high] = CANVAS.to.map(|v| v as usize);
-        let side = |n: usize, at: &dyn Fn(i32) -> f64| -> f64 {
+        let side = move |n: usize, at: &dyn Fn(i32) -> f64| -> f64 {
             let both = |(i, k): (usize, &f32)| match i as i32 {
                 0 => f64::from(*k) * at(n as i32),
                 i => f64::from(*k) * (at(n as i32 - i) + at(n as i32 + i)),
