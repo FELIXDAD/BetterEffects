@@ -18,6 +18,8 @@ use winit::window::Window;
 use crate::files::{FileDialogs, NoDialogs, UnsavedChoice};
 #[cfg(any(target_os = "macos", windows))]
 use crate::i18n::tr;
+#[cfg(any(target_os = "macos", windows))]
+use bae_model::project::{BAEZ_EXTENSION, PROJECT_EXTENSIONS};
 
 /// The native dialogs, as sheets / owned windows of `parent`.
 pub struct Native {
@@ -57,26 +59,32 @@ impl FileDialogs for Native {
     fn pick_project(&mut self) -> Option<PathBuf> {
         // After Effects projects open too (#866).
         let dialog = self.files().set_title(tr("Open Project"));
+        // Premiere's own in the program that edits (`files::opens_as_premiere`).
+        let premiere = bae_platform::product().workspace == bae_platform::BPR.workspace;
+        let mut all = PROJECT_EXTENSIONS.to_vec();
+        all.extend([BAEZ_EXTENSION, "aep", "mogrt"]);
+        all.extend(premiere.then_some("prproj"));
         #[cfg(target_os = "macos")]
-        return dialog
-            .add_filter(
-                tr("All Acceptable Files"),
-                &["bae", "bai", "bpr", "baez", "aep", "mogrt"],
-            )
-            .pick_file_or_folder();
+        {
+            dialog
+                .add_filter(tr("All Acceptable Files"), &all)
+                .pick_file_or_folder()
+        }
         #[cfg(windows)]
-        return dialog
-            .add_filter(
-                tr("All Acceptable Files"),
-                &["bae", "bai", "bpr", "baez", "json", "aep", "mogrt"],
-            )
-            .add_filter(
-                tr("BAE Project (.bae, .baez, project.json)"),
-                &["bae", "bai", "bpr", "baez", "json"],
-            )
-            .add_filter(tr("After Effects Project (.aep)"), &["aep"])
-            .add_filter(tr("Motion Graphics Template (.mogrt)"), &["mogrt"])
-            .pick_file();
+        {
+            all.push("json");
+            let mut own = PROJECT_EXTENSIONS.to_vec();
+            own.extend([BAEZ_EXTENSION, "json"]);
+            let mut dialog = dialog.add_filter(tr("All Acceptable Files"), &all);
+            if premiere {
+                dialog = dialog.add_filter(tr("Premiere Project (.prproj)"), &["prproj"]);
+            }
+            dialog
+                .add_filter(tr("BAE Project (.bae, .baez, project.json)"), &own)
+                .add_filter(tr("After Effects Project (.aep)"), &["aep"])
+                .add_filter(tr("Motion Graphics Template (.mogrt)"), &["mogrt"])
+                .pick_file()
+        }
     }
 
     fn pick_save_path(&mut self, name: &str, dir: Option<&Path>) -> Option<PathBuf> {

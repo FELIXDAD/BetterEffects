@@ -912,7 +912,7 @@ fn header(
                 // Drag effect headers (the selected ones when this is one of
                 // them) onto another header to put them before it (AE: a line
                 // above it); onto another layer to copy them there.
-                let drag = super::EffectDrag::existing(stage, &session, effect);
+                let drag = super::dragged(stage, &session, effect);
                 let count = match &drag {
                     super::EffectDrag::Existing(e) => e.len(),
                     _ => 1,
