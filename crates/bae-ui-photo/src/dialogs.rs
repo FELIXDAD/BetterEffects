@@ -327,11 +327,11 @@ pub fn own(ui: &mut Ui, control: &Part, values: &mut Values) -> bool {
     // (PS-CANVASSIZE-001: 70 a side.)
     let (whole, _) = ui.allocate_exact_size(vec2(70.0, 70.0), Sense::hover());
     let side = whole.width() / 3.0;
-    for n in 0..9 {
+    for (n, place) in PLACES.into_iter().enumerate() {
         let corner = whole.min + vec2((n % 3) as f32, (n / 3) as f32) * side;
         let at = Rect::from_min_size(corner, vec2(side, side));
         let button = ui.interact(at, ui.id().with(n), Sense::click());
-        let button = button.labeled(WidgetType::RadioButton, tr(PLACES[n]));
+        let button = button.labeled(WidgetType::RadioButton, tr(place));
         let fill = if button.hovered() {
             color::HOVER
         } else {
@@ -351,7 +351,7 @@ pub fn own(ui: &mut Ui, control: &Part, values: &mut Values) -> bool {
             let line = Stroke::new(1.2, color::ICON_DIM);
             ui.painter().arrow(at.center() - along, along * 2.0, line);
         }
-        if button.on_hover_text(tr(PLACES[n])).clicked() {
+        if button.on_hover_text(tr(place)).clicked() {
             values.insert("anchor", Value::Number(n as f64));
         }
     }
