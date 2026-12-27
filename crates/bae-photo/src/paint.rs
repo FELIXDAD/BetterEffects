@@ -296,3 +296,33 @@ fn pixels<L: Level>(
     }
     some
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ink_looks_like_the_color_it_is_of() {
+        for of in [
+            [1.0, 0.0, 0.0],
+            [0.2, 0.6, 0.4],
+            [0.0; 3],
+            [1.0; 3],
+            [0.1, 0.2, 0.9],
+        ] {
+            for mode in [ColorMode::Rgb, ColorMode::Cmyk, ColorMode::Lab] {
+                let ink = ink(mode, of);
+                let all = ink.iter().chain(&[1.0]);
+                let bytes: Vec<u8> = all.flat_map(|v| (*v as f32).to_le_bytes()).collect();
+                let [r, g, b, _] = compose::color(&bytes, mode, 4);
+                for (is, of) in [r, g, b].into_iter().zip(of) {
+                    assert!((f64::from(is) - of).abs() < 0.004, "{mode:?} {of} {is}");
+                }
+            }
+            let [gray] = ink(ColorMode::Gray, of)[..] else {
+                panic!("one channel");
+            };
+            assert!((0.0..=1.0).contains(&gray));
+        }
+    }
+}
