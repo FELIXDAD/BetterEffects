@@ -12,6 +12,7 @@ mod documents;
 mod i18n;
 mod info;
 mod layers;
+mod live;
 mod names;
 mod objects;
 mod open;
