@@ -1,0 +1,17 @@
+name: tmp headless linux
+on: { push: { branches: ['tmp/hl-*'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 'false' }
+jobs:
+  j1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: 'tmp-hl' }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq pkg-config libasound2-dev libudev-dev libfontconfig1-dev libxkbcommon-dev libwayland-dev >/dev/null
+      - run: |
+          rustup target add x86_64-pc-windows-msvc; bad=0; cargo test --no-fail-fast -p bae-delta --features make || bad=1; cargo test --no-fail-fast -p bae-update || bad=1; cargo clippy -p bae-delta -p bae-update -p bae-platform -p bae-gpu --all-targets --target x86_64-pc-windows-msvc || bad=1; exit $bad
