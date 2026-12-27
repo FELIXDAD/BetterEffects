@@ -757,7 +757,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let clip = dir.path().join("clip.png");
         std::fs::write(&clip, b"not really a png").unwrap();
-        let mut stage = Stage::new();
+        let mut stage = bae_model::Stage::new();
         let mut reg = bae_model::CommandRegistry::with_builtins();
         bae_motion::register_commands(&mut reg);
         let author = bae_model::AuthorId::new("user:test").unwrap();

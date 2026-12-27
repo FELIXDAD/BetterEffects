@@ -132,10 +132,10 @@ const IN_USE: &str = "open";
 /// Makes known that the folder of the cache is used; `None`: others say so already, or it cannot
 /// be said.
 fn use_folder(folder: &Path) -> Option<fs::File> {
-    let file = fs::File::options()
-        .create(true)
-        .append(true)
-        .open(folder.join(IN_USE));
+    // (To read and write: Windows locks no file that is open to be appended to.)
+    let mut options = fs::File::options();
+    options.read(true).write(true).create(true).truncate(false);
+    let file = options.open(folder.join(IN_USE));
     file.ok().filter(|file| file.try_lock().is_ok())
 }
 
