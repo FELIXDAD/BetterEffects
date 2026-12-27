@@ -46,13 +46,6 @@ impl Side for NotYet {
 
     fn set(&mut self, _: &mut PanelContext<'_>, _: &Part, _: Value, _: Step) {}
 
-    fn ran(&self, cx: &mut PanelContext<'_>, does: &Invocation) {
-        if does.id == "photo.create_layer" {
-            let state = crate::state::of(cx.resources);
-            state.lock().select_new_after(cx.stage);
-        }
-    }
-
     fn unit(&self, _: &PanelContext<'_>, name: &str) -> Unit {
         unit(name)
     }
@@ -111,6 +104,13 @@ impl DialogSide for Dialogs {
         match dialogs::COMMANDS.contains(&command) {
             true => dialogs::runs(cx, window.id, &values),
             false => Some(Invocation::with_params(command, Json::Object(values))),
+        }
+    }
+
+    fn ran(&self, cx: &mut PanelContext<'_>, does: &Invocation) {
+        if does.id == "photo.create_layer" {
+            let state = crate::state::of(cx.resources);
+            state.lock().select_new_after(cx.stage);
         }
     }
 
