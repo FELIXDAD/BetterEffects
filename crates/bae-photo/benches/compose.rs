@@ -100,6 +100,8 @@ fn main() {
         };
         assert!(tiles.par_iter().map(one).sum::<usize>() > 0 || tiles.is_empty());
     };
+    // (The store writes what it was given in the background: not while the clock runs.)
+    blocks.flush();
     for mode in ["normal", "multiply"] {
         for layer in bae_photo::query::layers(&stage, &photo) {
             if !layer.background && layer.path != small {

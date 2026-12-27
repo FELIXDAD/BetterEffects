@@ -107,8 +107,9 @@ fn under(
     if let [one] = tiles.stack(at)
         && let Content::Block(name) = one.content
     {
-        return Ok(Some((name, pixels)));
+        return Ok(Some((name, pixels.to_vec())));
     }
+    let pixels = pixels.to_vec();
     let all = Record::new(tiles.format(), pixels.clone());
     Ok(all.map(|all| (blocks.put(all), pixels)))
 }

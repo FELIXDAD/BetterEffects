@@ -452,6 +452,31 @@ impl Draw<'_> {
             }
             return;
         }
+        let mode = match node.mode {
+            Mode::PassThrough => Mode::Normal,
+            mode => mode,
+        };
+        // (Fill is opacity, but for the eight special modes.)
+        let (fill, opacity) = match mode.is_special(self.levels) {
+            true => (node.fill, opacity),
+            false => (1.0, opacity * node.fill),
+        };
+        // A layer by itself goes from its bytes to where it is seen: a picture of its own in
+        // between would be sixteen times as much to write and to read.
+        if let What::Pixels(placed) = &node.what
+            && node.clipped.is_empty()
+            && mode != Mode::Dissolve
+            && self.info.mode == ColorMode::Rgb
+            && placed.tiles.format().bytes < 4
+        {
+            let blends = Blends {
+                mode,
+                fill,
+                opacity,
+                levels: self.levels,
+            };
+            return self.direct(placed, mask.as_deref(), &blends, out);
+        }
         let mut own = match &node.what {
             What::Pixels(placed) => self.pixels(placed),
             What::Group(layers) => {
@@ -497,15 +522,12 @@ impl Draw<'_> {
                 };
             }
         }
-        let mode = match node.mode {
-            Mode::PassThrough => Mode::Normal,
-            mode => mode,
-        };
-        // (Fill is opacity, but for the eight special modes.)
-        let (fill, opacity) = match mode.is_special(self.levels) {
-            true => (node.fill, opacity),
-            false => (1.0, opacity * node.fill),
-        };
+        if mode == Mode::Normal {
+            return match &mask {
+                None => over(out, own.into_iter(), std::iter::repeat(opacity)),
+                Some(mask) => over(out, own.into_iter(), mask.iter().map(|m| opacity * m)),
+            };
+        }
         for (i, (out, own)) in out.iter_mut().zip(own).enumerate() {
             if own[3] <= 0.0 {
                 continue;
@@ -525,6 +547,38 @@ impl Draw<'_> {
         }
     }
 
+    fn direct(
+        &mut self,
+        placed: &Placed,
+        mask: Option<&[f32]>,
+        blends: &Blends,
+        out: &mut [Pixel],
+    ) {
+        for (tile, corner) in placed.parts(self.at) {
+            let Some(bytes) = laid(&placed.tiles, tile, true, self.blocks, &mut self.lacks) else {
+                continue;
+            };
+            let bytes = &*bytes;
+            let deep = placed.tiles.format().bytes == 2;
+            each_line(corner, |from, to| {
+                let mask = mask.map(|m| &m[to..to + from.len()]);
+                let out = &mut out[to..to + from.len()];
+                match deep {
+                    false => {
+                        let line = &bytes[from.start * 4..from.end * 4];
+                        let line = line.as_chunks::<4>().0.iter().map(rgb8);
+                        blends.line(line, mask, out);
+                    }
+                    true => {
+                        let line = &bytes[from.start * 8..from.end * 8];
+                        let line = line.as_chunks::<8>().0.iter().map(rgb16);
+                        blends.line(line, mask, out);
+                    }
+                }
+            });
+        }
+    }
+
     fn pixels(&mut self, placed: &Placed) -> Vec<Pixel> {
         let mut out = vec![[0.0; 4]; PIXELS];
         for (tile, corner) in placed.parts(self.at) {
@@ -534,9 +588,12 @@ impl Draw<'_> {
             let format = placed.tiles.format();
             let size = usize::from(format.channels) * usize::from(format.bytes);
             let (mode, depth) = (self.info.mode, format.bytes);
-            each_in(corner, |from, to| {
-                let pixel = &bytes[from * size..][..size];
-                out[to] = color(pixel, mode, usize::from(depth));
+            each_line(corner, |from, to| {
+                let line = &bytes[from.start * size..from.end * size];
+                let out = &mut out[to..to + from.len()];
+                for (pixel, out) in line.chunks_exact(size).zip(out) {
+                    *out = color(pixel, mode, usize::from(depth));
+                }
             });
         }
         out
@@ -551,8 +608,11 @@ impl Draw<'_> {
                     continue;
                 };
                 let size = usize::from(placed.tiles.format().bytes);
-                each_in(corner, |from, to| {
-                    out[to] = level(&bytes[from * size..][..size]);
+                each_line(corner, |from, to| {
+                    let line = &bytes[from.start * size..from.end * size];
+                    for (v, out) in line.chunks_exact(size).zip(&mut out[to..]) {
+                        *out = level(v);
+                    }
                 });
             }
         }
@@ -574,6 +634,23 @@ pub(crate) struct Lacks {
     pub unfit: Vec<BlockName>,
 }
 
+/// The pixels of a place.
+pub(crate) enum Laid {
+    /// Of one block, as nearly always.
+    One(Arc<Record>),
+    All(Vec<u8>),
+}
+
+impl std::ops::Deref for Laid {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Laid::One(record) => &record.pixels,
+            Laid::All(pixels) => pixels,
+        }
+    }
+}
+
 /// What is in a place, all strokes on each other. `None`: nothing.
 pub(crate) fn laid(
     tiles: &Tiles,
@@ -581,7 +658,7 @@ pub(crate) fn laid(
     alpha: bool,
     blocks: &mut dyn Source,
     lacks: &mut Lacks,
-) -> Option<Vec<u8>> {
+) -> Option<Laid> {
     let mut records: Vec<(BlockName, Arc<Record>)> = Vec::new();
     for tile in tiles.stack(at) {
         match tile.content {
@@ -594,8 +671,8 @@ pub(crate) fn laid(
             Content::Beneath => {}
         }
     }
-    if let [(_, one)] = &records[..] {
-        return Some(one.pixels.clone());
+    if records.len() == 1 {
+        return records.pop().map(|(_, one)| Laid::One(one));
     }
     // What each was painted on, where that is not what is there: without it a stroke lies as
     // if there had been nothing.
@@ -627,16 +704,71 @@ pub(crate) fn laid(
             on: on.as_deref(),
         })
         .collect();
-    stack::lay(&strokes, alpha)
+    stack::lay(&strokes, alpha).map(Laid::All)
 }
 
-/// Which pixel of a tile whose corner is there goes where in the picture's.
-fn each_in(corner: [i32; 2], mut put: impl FnMut(usize, usize)) {
+/// Which pixels of a tile whose corner is there go where in the picture's: line by line.
+fn each_line(corner: [i32; 2], mut put: impl FnMut(std::ops::Range<usize>, usize)) {
     let range = |c: i32| (c.max(0) as usize)..((c + i32::from(SIDE)).min(i32::from(SIDE)) as usize);
+    let across = range(corner[0]);
+    if across.is_empty() {
+        return;
+    }
+    let first = (across.start as i32 - corner[0]) as usize;
     for y in range(corner[1]) {
-        let row = (y as i32 - corner[1]) as usize * SIDE_;
-        for x in range(corner[0]) {
-            put(row + (x as i32 - corner[0]) as usize, y * SIDE_ + x);
+        let from = (y as i32 - corner[1]) as usize * SIDE_ + first;
+        put(from..from + across.len(), y * SIDE_ + across.start);
+    }
+}
+
+/// Times how much of it is there.
+#[inline(always)]
+fn rgb8(pixel: &[u8; 4]) -> Pixel {
+    let [r, g, b, a] = pixel.map(|v| f32::from(v) * (1.0 / 255.0));
+    [r * a, g * a, b * a, a]
+}
+
+#[inline(always)]
+fn rgb16(pixel: &[u8; 8]) -> Pixel {
+    let at = |c: usize| f32::from(u16::from_le_bytes([pixel[c * 2], pixel[c * 2 + 1]]));
+    let [r, g, b, a] = [0, 1, 2, 3].map(|c| at(c) * (1.0 / 65535.0));
+    [r * a, g * a, b * a, a]
+}
+
+/// How a layer is on what is below.
+struct Blends {
+    mode: Mode,
+    fill: f32,
+    opacity: f32,
+    levels: f32,
+}
+
+impl Blends {
+    fn line(&self, own: impl Iterator<Item = Pixel>, mask: Option<&[f32]>, out: &mut [Pixel]) {
+        let on = |out: &mut Pixel, own: Pixel, part: f32| {
+            if own[3] > 0.0 {
+                *out = on(*out, own, self.mode, self.fill, part, self.levels);
+            }
+        };
+        match (self.mode, mask) {
+            (Mode::Normal, None) => over(out, own, std::iter::repeat(self.opacity)),
+            (Mode::Normal, Some(mask)) => over(out, own, mask.iter().map(|m| self.opacity * m)),
+            (_, None) => {
+                (out.iter_mut().zip(own)).for_each(|(out, own)| on(out, own, self.opacity))
+            }
+            (_, Some(mask)) => (out.iter_mut().zip(own).zip(mask))
+                .for_each(|((out, own), m)| on(out, own, self.opacity * m)),
+        }
+    }
+}
+
+/// `own` on `out`, Normal, as much of each pixel as `parts` say.
+#[inline(always)]
+fn over(out: &mut [Pixel], own: impl Iterator<Item = Pixel>, parts: impl Iterator<Item = f32>) {
+    for ((out, own), part) in out.iter_mut().zip(own).zip(parts) {
+        let left = 1.0 - own[3] * part;
+        for c in 0..4 {
+            out[c] = own[c] * part + out[c] * left;
         }
     }
 }
@@ -644,9 +776,6 @@ fn each_in(corner: [i32; 2], mut put: impl FnMut(usize, usize)) {
 /// `own` on `there`, `part` of it.
 fn on(there: Pixel, own: Pixel, mode: Mode, fill: f32, part: f32, levels: f32) -> Pixel {
     let (a, ab) = (own[3] * part, there[3]);
-    if mode == Mode::Normal {
-        return [0, 1, 2, 3].map(|c| own[c] * part + there[c] * (1.0 - a));
-    }
     let straight = |p: Pixel| {
         let by = if p[3] > 0.0 { 1.0 / p[3] } else { 0.0 };
         [p[0] * by, p[1] * by, p[2] * by]
