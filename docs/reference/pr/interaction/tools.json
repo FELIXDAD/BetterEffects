@@ -25,7 +25,7 @@
     },
     {
       "label": "波纹编辑",
-      "rect100": [80, 23.33, 19.33, 17.33]
+      "rect100": [80, 23.33, 20, 17.33]
     },
     {
       "label": "剃刀",
@@ -117,7 +117,21 @@
           "#FFFFFF",
           "#124582"
         ]
-      }
+      },
+      "controls": [
+        {"label": "选择工具", "tool": "pr:tool/selection", "physical": [20, 27, 37, 37], "rect100": [13.33, 18, 24.67, 24.67]},
+        {"label": "向前选择轨道工具", "tool": "pr:tool/track-select-forward", "physical": [25, 84, 29, 25], "rect100": [16.67, 56, 19.33, 16.67], "groupMarkPhysical": [49, 104, 5, 5], "groupMark100": [32.67, 69.33, 3.33, 3.33]},
+        {"label": "波纹编辑工具", "tool": "pr:tool/ripple-edit", "physical": [24, 131, 30, 26], "rect100": [16, 87.33, 20, 17.33], "groupMarkPhysical": [49, 152, 5, 5], "groupMark100": [32.67, 101.33, 3.33, 3.33]},
+        {"label": "剃刀工具", "tool": "pr:tool/razor", "physical": [27, 179, 23, 23], "rect100": [18, 119.33, 15.33, 15.33]},
+        {"label": "外滑工具", "tool": "pr:tool/slip", "physical": [23, 227, 31, 26], "rect100": [15.33, 151.33, 20.67, 17.33], "groupMarkPhysical": [49, 248, 5, 5], "groupMark100": [32.67, 165.33, 3.33, 3.33]},
+        {"label": "钢笔工具", "tool": "pr:tool/pen", "physical": [26, 274, 24, 24], "rect100": [17.33, 182.67, 16, 16]},
+        {"label": "矩形工具", "tool": "pr:tool/rectangle", "physical": [26, 323, 28, 26], "rect100": [17.33, 215.33, 18.67, 17.33], "groupMarkPhysical": [49, 344, 5, 5], "groupMark100": [32.67, 229.33, 3.33, 3.33]},
+        {"label": "对象蒙版工具", "tool": "pr:tool/object-mask", "physical": [29, 371, 25, 26], "rect100": [19.33, 247.33, 16.67, 17.33], "groupMarkPhysical": [49, 392, 5, 5], "groupMark100": [32.67, 261.33, 3.33, 3.33]},
+        {"label": "手形工具", "tool": "pr:tool/hand", "physical": [27, 417, 27, 28], "rect100": [18, 278, 18, 18.67], "groupMarkPhysical": [49, 440, 5, 5], "groupMark100": [32.67, 293.33, 3.33, 3.33]},
+        {"label": "文字工具", "tool": "pr:tool/type", "physical": [28, 467, 26, 26], "rect100": [18.67, 311.33, 17.33, 17.33], "groupMarkPhysical": [49, 488, 5, 5], "groupMark100": [32.67, 325.33, 3.33, 3.33]},
+        {"label": "生成式扩展工具", "tool": "pr:tool/generative-extend", "physical": [21, 508, 35, 35], "rect100": [14, 338.67, 23.33, 23.33]}
+      ],
+      "boundsNotes": ["各列按 x / y / 宽 / 高 排列，单位为 100% 像素。以工具面板左上角为原点。取 RGB 最大分量大于 88 的可见部分，包括分组三角和选中底板。点击边界没量。生成式扩展只读位置，没有调用。", "从 101 的单列图开始，选中底板左上角为 (20,27)〔13.33,18〕。变为 103 的一排后，左上角移到 (36,11)〔24,7.33〕。104 的两排从原来的 (20,27)〔13.33,18〕起排，第 10 项回到第 1 项正下方。每项取 38 × 38〔25.33 × 25.33〕的同一局部区域比对，三个宽度下 11 项均逐像素一致。105 缩回单列后整张图与 101 完全一致。", "七个分组的右下角有相同的 5 × 5〔3.33 × 3.33〕亮色三角区域，实色为 #B0B0B0。单列第 2 行从 (49,104)〔32.67,69.33〕起，其他组按行号每行平移 48〔32〕。各项的 groupMarkPhysical 和 groupMark100 给出对应位置。", "上表窄窗的波纹编辑图形原记宽 29〔19.33〕。按同一亮度阈值计入左端与右下角三角后，宽为 30〔20〕。长按分组小图上的工具间距小于单列原图，只核对菜单内容。弹出菜单的原始像素没量。"]
     },
     {
       "id": "PR-TOOLS-102",
@@ -174,7 +188,7 @@
       ],
       "start": "在停靠状态下，",
       "action": "向右拖右边界 1427 物理像素（951.33）。",
-      "result": "11 项变为一排，首个蓝底左上约 (24, 8)。右端留空，按钮间距没有按比例增加。",
+      "result": "11 项变为一排，首个蓝底左上 (24, 7.33)。右端留空，按钮间距没有按比例增加。",
       "sample": {
         "file": "tools-wide.png",
         "size100": [
@@ -210,7 +224,20 @@
           "#FFFFFF",
           "#124582"
         ]
-      }
+      },
+      "controls": [
+        {"label": "选择工具", "tool": "pr:tool/selection", "physical": [36, 11, 37, 37], "rect100": [24, 7.33, 24.67, 24.67]},
+        {"label": "向前选择轨道工具", "tool": "pr:tool/track-select-forward", "physical": [89, 20, 29, 25], "rect100": [59.33, 13.33, 19.33, 16.67], "groupMarkPhysical": [113, 40, 5, 5], "groupMark100": [75.33, 26.67, 3.33, 3.33]},
+        {"label": "波纹编辑工具", "tool": "pr:tool/ripple-edit", "physical": [136, 19, 30, 26], "rect100": [90.67, 12.67, 20, 17.33], "groupMarkPhysical": [161, 40, 5, 5], "groupMark100": [107.33, 26.67, 3.33, 3.33]},
+        {"label": "剃刀工具", "tool": "pr:tool/razor", "physical": [187, 19, 23, 23], "rect100": [124.67, 12.67, 15.33, 15.33]},
+        {"label": "外滑工具", "tool": "pr:tool/slip", "physical": [231, 19, 31, 26], "rect100": [154, 12.67, 20.67, 17.33], "groupMarkPhysical": [257, 40, 5, 5], "groupMark100": [171.33, 26.67, 3.33, 3.33]},
+        {"label": "钢笔工具", "tool": "pr:tool/pen", "physical": [282, 18, 24, 24], "rect100": [188, 12, 16, 16]},
+        {"label": "矩形工具", "tool": "pr:tool/rectangle", "physical": [330, 19, 28, 26], "rect100": [220, 12.67, 18.67, 17.33], "groupMarkPhysical": [353, 40, 5, 5], "groupMark100": [235.33, 26.67, 3.33, 3.33]},
+        {"label": "对象蒙版工具", "tool": "pr:tool/object-mask", "physical": [381, 19, 25, 26], "rect100": [254, 12.67, 16.67, 17.33], "groupMarkPhysical": [401, 40, 5, 5], "groupMark100": [267.33, 26.67, 3.33, 3.33]},
+        {"label": "手形工具", "tool": "pr:tool/hand", "physical": [427, 17, 27, 28], "rect100": [284.67, 11.33, 18, 18.67], "groupMarkPhysical": [449, 40, 5, 5], "groupMark100": [299.33, 26.67, 3.33, 3.33]},
+        {"label": "文字工具", "tool": "pr:tool/type", "physical": [476, 19, 26, 26], "rect100": [317.33, 12.67, 17.33, 17.33], "groupMarkPhysical": [497, 40, 5, 5], "groupMark100": [331.33, 26.67, 3.33, 3.33]},
+        {"label": "生成式扩展工具", "tool": "pr:tool/generative-extend", "physical": [517, 12, 35, 35], "rect100": [344.67, 8, 23.33, 23.33]}
+      ]
     },
     {
       "id": "PR-TOOLS-104",
@@ -256,7 +283,20 @@
           "#FFFFFF",
           "#124582"
         ]
-      }
+      },
+      "controls": [
+        {"label": "选择工具", "tool": "pr:tool/selection", "physical": [20, 27, 37, 37], "rect100": [13.33, 18, 24.67, 24.67]},
+        {"label": "向前选择轨道工具", "tool": "pr:tool/track-select-forward", "physical": [73, 36, 29, 25], "rect100": [48.67, 24, 19.33, 16.67], "groupMarkPhysical": [97, 56, 5, 5], "groupMark100": [64.67, 37.33, 3.33, 3.33]},
+        {"label": "波纹编辑工具", "tool": "pr:tool/ripple-edit", "physical": [120, 35, 30, 26], "rect100": [80, 23.33, 20, 17.33], "groupMarkPhysical": [145, 56, 5, 5], "groupMark100": [96.67, 37.33, 3.33, 3.33]},
+        {"label": "剃刀工具", "tool": "pr:tool/razor", "physical": [171, 35, 23, 23], "rect100": [114, 23.33, 15.33, 15.33]},
+        {"label": "外滑工具", "tool": "pr:tool/slip", "physical": [215, 35, 31, 26], "rect100": [143.33, 23.33, 20.67, 17.33], "groupMarkPhysical": [241, 56, 5, 5], "groupMark100": [160.67, 37.33, 3.33, 3.33]},
+        {"label": "钢笔工具", "tool": "pr:tool/pen", "physical": [266, 34, 24, 24], "rect100": [177.33, 22.67, 16, 16]},
+        {"label": "矩形工具", "tool": "pr:tool/rectangle", "physical": [314, 35, 28, 26], "rect100": [209.33, 23.33, 18.67, 17.33], "groupMarkPhysical": [337, 56, 5, 5], "groupMark100": [224.67, 37.33, 3.33, 3.33]},
+        {"label": "对象蒙版工具", "tool": "pr:tool/object-mask", "physical": [365, 35, 25, 26], "rect100": [243.33, 23.33, 16.67, 17.33], "groupMarkPhysical": [385, 56, 5, 5], "groupMark100": [256.67, 37.33, 3.33, 3.33]},
+        {"label": "手形工具", "tool": "pr:tool/hand", "physical": [411, 33, 27, 28], "rect100": [274, 22, 18, 18.67], "groupMarkPhysical": [433, 56, 5, 5], "groupMark100": [288.67, 37.33, 3.33, 3.33]},
+        {"label": "文字工具", "tool": "pr:tool/type", "physical": [28, 83, 26, 26], "rect100": [18.67, 55.33, 17.33, 17.33], "groupMarkPhysical": [49, 104, 5, 5], "groupMark100": [32.67, 69.33, 3.33, 3.33]},
+        {"label": "生成式扩展工具", "tool": "pr:tool/generative-extend", "physical": [69, 76, 35, 35], "rect100": [46, 50.67, 23.33, 23.33]}
+      ]
     },
     {
       "id": "PR-TOOLS-105",
