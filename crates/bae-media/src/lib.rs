@@ -50,10 +50,7 @@ mod android;
 pub mod apple;
 pub mod audio;
 mod audio_fx;
-#[cfg(all(
-    test,
-    any(windows, target_vendor = "apple", feature = "movie-tests")
-))]
+#[cfg(all(test, any(windows, target_vendor = "apple", feature = "movie-tests")))]
 mod bitrate_encoding_tests;
 mod cache;
 mod compact;
@@ -161,6 +158,19 @@ pub fn builtin_encoders() -> Vec<Arc<dyn EncoderFormat>> {
     #[cfg(target_os = "linux")]
     encoders.push(Arc::new(linux_ffmpeg::FfmpegWriterFormat));
     encoders
+}
+
+/// What is missing on this computer to write `codec`, in English: only Linux
+/// writes movies with a program that may not be installed. Cheap enough to ask
+/// in every frame.
+pub fn missing_encoder(codec: VideoCodec) -> Option<&'static str> {
+    #[cfg(target_os = "linux")]
+    return linux_ffmpeg::missing(codec);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = codec;
+        None
+    }
 }
 
 /// The trimmers compiled into this crate for the current platform.
