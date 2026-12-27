@@ -11,13 +11,13 @@ use bae_ui::{PanelContext, tr};
 /// [`bae_host::installed_effects::configure`], and without the disabled effects' menu entries.
 pub fn configure(app: &mut App, packages: HashMap<String, PathBuf>) {
     bae_host::installed_effects::configure(app, packages);
+    let menu = app.registry::<bae_ui::menu::MenuItemSpec>();
     let Some(installed) = app.resource::<Installed>() else {
         return;
     };
     if installed.at_start.0.is_empty() {
         return;
     }
-    let menu = app.registry::<bae_ui::menu::MenuItemSpec>();
     for entry in menu.snapshot().iter() {
         let spec = entry.item();
         if spec.action == super::APPLY

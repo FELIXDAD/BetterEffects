@@ -772,6 +772,7 @@ version = "0.2.5"
 dependencies = [
  "anyhow",
  "bae-agent",
+ "bae-anim",
  "bae-app",
  "bae-catalog",
  "bae-effects",

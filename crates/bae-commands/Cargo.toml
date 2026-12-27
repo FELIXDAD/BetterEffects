@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 bae-agent.workspace = true
+bae-anim.workspace = true
 bae-app.workspace = true
 bae-catalog.workspace = true
 bae-effects.workspace = true

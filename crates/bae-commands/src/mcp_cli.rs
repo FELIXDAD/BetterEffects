@@ -147,12 +147,12 @@ impl AppModule for McpCliModule {
                     create(path, windowless::open_named(from)?)?
                 }
                 (Some(path), None) if !existed && m.get_flag("create") => {
-                    create(path, Opened::new())?
+                    create(path, Opened::default())?
                 }
                 (Some(path), None) => windowless::open_named(path)?,
                 (None, _) => {
                     tracing::warn!("no project given: serving an unsaved, empty project");
-                    Opened::new()
+                    Opened::default()
                 }
             };
             if ae.is_some() {
