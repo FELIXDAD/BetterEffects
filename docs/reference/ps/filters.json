@@ -1036,8 +1036,10 @@
           "label": "角度",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 360,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-029",
+          "when": "Ctrl 拖出相邻平面"
         }
       ],
       "observations": [
