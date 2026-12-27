@@ -1951,7 +1951,7 @@ pub fn render_job(
                 for w in report
                     .failed_effects
                     .iter()
-                    .map(failed_effect)
+                    .map(|f| failed_effect(stage, f))
                     .chain(
                         report
                             .failed_footage
@@ -2000,7 +2000,16 @@ pub const BARS_MISSING: &str =
 pub const BARS_UNREADABLE: &str = "“{file}” could not be read: colour bars were rendered (layer {layers}, frames {frames}): {why}";
 
 /// The warning for an effect left out of frames.
-pub fn failed_effect(failed: &bae_render::FailedEffect) -> String {
+pub fn failed_effect(stage: &Stage, failed: &bae_render::FailedEffect) -> String {
+    if failed.message == bae_render::TOO_MANY_SHAPES {
+        let layer = PrimPath::new(&failed.effect);
+        let layer = layer.map(|l| bae_motion::query::display_name_of(stage, &l));
+        return tr(
+            "Layer “{layer}” has too many shapes to be drawn. It is missing in frames {frames}",
+        )
+        .replace("{layer}", layer.as_deref().unwrap_or(&failed.effect))
+        .replace("{frames}", &bae_render::frame_spans(&failed.frames));
+    }
     let Some(memory) = bae_aex::effect::memory_taken(&failed.message) else {
         return failed.warning();
     };
