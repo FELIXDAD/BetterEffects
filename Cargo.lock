@@ -1046,6 +1046,7 @@ name = "bae-package"
 version = "0.2.5"
 dependencies = [
  "bae-anim",
+ "bae-blocks",
  "bae-model",
  "schemars",
  "serde",
@@ -1261,6 +1262,7 @@ dependencies = [
 name = "bae-sync"
 version = "0.2.5"
 dependencies = [
+ "bae-blocks",
  "bae-model",
  "blake3",
  "notify",

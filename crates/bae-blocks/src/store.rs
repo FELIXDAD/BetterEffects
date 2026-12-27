@@ -92,6 +92,23 @@ struct Disks {
     team: Option<Team>,
     /// What was left of earlier programs was looked through.
     searched_left: bool,
+    /// Says that this program uses its folder in the cache, and those that were left which it
+    /// reads: nobody cleans them away meanwhile, however old they are.
+    in_use: Vec<fs::File>,
+}
+
+/// In a folder of the cache: whoever uses the folder has a lock on it. (It goes with the program,
+/// also with one that crashes.)
+const IN_USE: &str = "open";
+
+/// Makes known that the folder of the cache is used; `None`: others say so already, or it cannot
+/// be said.
+fn use_folder(folder: &Path) -> Option<fs::File> {
+    let file = fs::File::options()
+        .create(true)
+        .append(true)
+        .open(folder.join(IN_USE));
+    file.ok().filter(|file| file.try_lock().is_ok())
 }
 
 impl std::fmt::Debug for Disks {
@@ -327,6 +344,7 @@ impl Blocks {
         let mut out = ForSave::default();
         if !new.is_empty() {
             let id = new_id();
+            self.0.own_folder()?;
             let source = self.0.own.join(format!("save-{id}.{EXT}"));
             self.0.memory().for_save.push(source.clone());
             let (written, missing) = self.0.copy(&new, &source)?;
@@ -345,6 +363,28 @@ impl Blocks {
             tracing::warn!("saved without it: {}", NotThere(*name));
         }
         Ok(out)
+    }
+
+    /// The blocks `needed` in one file at `to`, to be taken into a package or a copy that is to
+    /// stand for itself: as [`Blocks::for_save`], without looking at what a file has already.
+    pub fn for_copy(
+        &self,
+        needed: impl IntoIterator<Item = BlockName>,
+        to: &Path,
+    ) -> io::Result<ForSave> {
+        let mut needed: Vec<BlockName> = needed.into_iter().collect();
+        needed.sort_unstable();
+        needed.dedup();
+        let (written, missing) = self.0.copy(&needed, to)?;
+        let embed = written.map(|source| BaezAsset {
+            name: format!("{FOLDER}{}.{EXT}", new_id()),
+            source,
+        });
+        Ok(ForSave {
+            embed: embed.into_iter().collect(),
+            forget: Vec::new(),
+            missing,
+        })
     }
 
     /// The project is at `path` now, written or not: its blocks are read from there.
@@ -427,21 +467,6 @@ impl Blocks {
         }
     }
 
-    /// The files in the team folder `folder`, to be taken into the project's by whoever closes it
-    /// last.
-    pub fn of_team(folder: &Path) -> Vec<BaezAsset> {
-        let files = files_in(&folder.join(FOLDER)).into_iter();
-        files
-            .filter_map(|source| {
-                let name = source.file_name()?.to_str()?;
-                Some(BaezAsset {
-                    name: format!("{FOLDER}{name}"),
-                    source,
-                })
-            })
-            .collect()
-    }
-
     /// The project is closed. `keep`: what is not saved is to be found again (it was not asked).
     pub fn close(&self, keep: bool) {
         self.flush();
@@ -455,23 +480,37 @@ impl Blocks {
         for thread in threads {
             let _ = thread.join();
         }
-        let shelves = std::mem::take(&mut self.0.disks.lock().shelves);
-        drop(shelves);
+        let disks = std::mem::take(&mut *self.0.disks.lock());
+        drop(disks);
         if !keep {
             let _ = fs::remove_dir_all(&self.0.own);
         }
     }
 
-    /// Deletes what programs left in `root` that ended long ago.
+    /// Deletes what programs left in `root` that ended long ago. A project that is open keeps its
+    /// own, though nobody painted in it for weeks.
     pub fn clean(root: &Path) {
+        Self::clean_older(root, KEPT);
+    }
+
+    fn clean_older(root: &Path, than: Duration) {
         for entry in fs::read_dir(root).into_iter().flatten().flatten() {
-            let newest = files_in(&entry.path())
-                .iter()
+            let folder = entry.path();
+            if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            // (One that has nothing in it yet was just made: by its own time.)
+            let times = files_in(&folder).into_iter().chain([folder.clone()]);
+            let newest = times
                 .filter_map(|f| f.metadata().ok()?.modified().ok())
                 .max();
-            let old = newest.is_none_or(|t| t.elapsed().is_ok_and(|age| age > KEPT));
-            if old && entry.file_type().is_ok_and(|t| t.is_dir()) {
-                let _ = fs::remove_dir_all(entry.path());
+            if newest.is_none_or(|t| t.elapsed().is_ok_and(|age| age > than)) {
+                let Some(lock) = use_folder(&folder) else {
+                    continue;
+                };
+                // (Windows does not delete what is open. Nobody else wants it by now.)
+                drop(lock);
+                let _ = fs::remove_dir_all(folder);
             }
         }
     }
@@ -869,7 +908,12 @@ impl Inner {
             .filter(|path| *path != self.own);
         let mut new = false;
         for folder in beside.into_iter().chain(left) {
-            for path in files_in(&folder) {
+            let files = files_in(&folder);
+            if !files.is_empty() && folder.starts_with(&self.root) {
+                let lock = use_folder(&folder);
+                self.disks.lock().in_use.extend(lock);
+            }
+            for path in files {
                 let Ok(part) = Part::whole(&path) else {
                     continue;
                 };
@@ -887,6 +931,17 @@ impl Inner {
     }
 
     // ---- writing
+
+    /// Makes the folder of this program in the cache, if it is not there.
+    fn own_folder(&self) -> io::Result<()> {
+        if self.own.join(IN_USE).exists() {
+            return Ok(());
+        }
+        fs::create_dir_all(&self.own)?;
+        let lock = use_folder(&self.own);
+        self.disks.lock().in_use.extend(lock);
+        Ok(())
+    }
 
     /// Writes `names` into a new file at `to`, from wherever they are: where it is, unless there is
     /// nothing in it, and those that are nowhere.
@@ -929,6 +984,10 @@ impl Inner {
             let disks = self.disks.lock();
             rest.retain(|name| disks.shelf(Kind::Own).find(*name).is_none());
         }
+        if rest.is_empty() {
+            return Ok(());
+        }
+        self.own_folder()?;
         let (written, _) = self.copy(&rest, &self.own.join(format!("{}.{EXT}", new_id())))?;
         if let Some(path) = written {
             let part = Part::whole(&path)?;
@@ -1012,7 +1071,7 @@ impl Inner {
         let (writer, file) = match writer {
             Some(writer) => writer,
             None => {
-                fs::create_dir_all(&self.own)?;
+                self.own_folder()?;
                 let new = Writer::create(&self.own.join(format!("{}.{EXT}", new_id())))?;
                 let part = new.part()?;
                 let file = self.disks.lock().shelf_mut(Kind::Own).add_file(part, 0);
@@ -1131,6 +1190,60 @@ fn spawn(memory: &mut Memory, name: &str, run: impl FnOnce() + Send + 'static) -
     true
 }
 
+/// The files of blocks in the team folder `team`, with their length and time: whether somebody
+/// wrote into it since.
+pub fn team_files(team: &Path) -> Vec<(String, u64, Option<SystemTime>)> {
+    let one = |path: PathBuf| {
+        let (len, time) = shelf::stamp(&fs::metadata(&path).ok()?);
+        Some((path.file_name()?.to_string_lossy().into_owned(), len, time))
+    };
+    let files = files_in(&team.join(FOLDER)).into_iter();
+    files.filter_map(one).collect()
+}
+
+/// What whoever closes the project `file` last takes into it from its team folder `team`: the
+/// blocks that `wanted` says, as far as they are in no file of the project, in one file at `to`.
+/// `None`: there is nothing to take.
+pub fn from_team(
+    team: &Path,
+    file: &Path,
+    wanted: impl Fn(&BlockName) -> bool,
+    to: &Path,
+) -> io::Result<Option<BaezAsset>> {
+    let (on_file, ..) = shelf::in_project(file)?;
+    let mut there: HashSet<BlockName> = on_file.places.into_keys().collect();
+    let mut writer = None;
+    for path in files_in(&team.join(FOLDER)) {
+        let (part, _open) = Part::opened(&path)?;
+        let blocks = match part.list(0) {
+            // (One that is not of blocks is somebody else's.)
+            Err(e) if e.raw_os_error().is_none() => continue,
+            listed => listed?.0,
+        };
+        for (name, place) in blocks {
+            if there.contains(&name) || !wanted(&name) {
+                continue;
+            }
+            let packed = part.record(place)?;
+            if Record::unpack(&packed).is_none_or(|r| r.name() != name) {
+                tracing::warn!("a damaged block in {}: {name}", path.display());
+                continue;
+            }
+            let writer = match &mut writer {
+                Some(writer) => writer,
+                None => writer.insert(Writer::create(to)?),
+            };
+            writer.add([(name, &packed[..])])?;
+            there.insert(name);
+        }
+    }
+    let source = writer.map(Writer::finish).transpose()?;
+    Ok(source.map(|source| BaezAsset {
+        name: format!("{FOLDER}{}.{EXT}", new_id()),
+        source,
+    }))
+}
+
 /// The blocks that `stage` needs: those of every sublayer, also of what was painted on pictures
 /// that somebody replaced ([`bae_model::Sublayer::left_out`]).
 pub fn needed(stage: &Stage) -> Vec<BlockName> {
@@ -1191,4 +1304,59 @@ pub fn places_of(stage: &Stage, names: &[BlockName]) -> Vec<(PrimPath, String, [
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bae_model::TileFormat;
+
+    fn block(n: u8) -> Record {
+        let format = TileFormat {
+            side: 16,
+            channels: 1,
+            bytes: 1,
+        };
+        Record::new(format, vec![n; 256]).unwrap()
+    }
+
+    #[test]
+    fn what_is_open_is_not_cleaned_away_however_old_it_is() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let clean = || {
+            // (Everything is older than nothing.)
+            std::thread::sleep(Duration::from_millis(20));
+            Blocks::clean_older(root, Duration::ZERO);
+            fs::read_dir(root).unwrap().count()
+        };
+        let open = Blocks::new(root, None);
+        let name = open.put(block(1));
+        open.flush();
+        assert_eq!(clean(), 1);
+        open.set_memory(0);
+        assert!(open.read(name).is_ok());
+        // It crashed. Whoever opens the copy of its project has it, as long as that is open.
+        std::mem::drop(open);
+        let again = Blocks::new(root, None);
+        let gone = || again.read(name).is_ok();
+        let start = std::time::Instant::now();
+        while !gone() || again.0.disks.lock().in_use.is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            again.0.disks.lock().searched_left = false;
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(clean() >= 1);
+        again.set_memory(0);
+        assert!(again.read(name).is_ok());
+        again.close(true);
+        drop(again);
+        assert_eq!(clean(), 0);
+        // Not if it is young.
+        let young = Blocks::new(root, None);
+        young.put(block(2));
+        young.close(true);
+        Blocks::clean(root);
+        assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+    }
 }
