@@ -936,7 +936,7 @@ impl AppMenu {
             .iter()
             .map(|item| match item {
                 // (The others are the Mac's.)
-                Kind::Predefined(_) => Line::Separator,
+                Kind::Separator => Line::Separator,
                 Kind::Submenu(menu) => Line::Submenu {
                     text: menu.text(),
                     enabled: menu.is_enabled(),

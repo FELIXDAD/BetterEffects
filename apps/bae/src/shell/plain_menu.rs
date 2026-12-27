@@ -93,7 +93,7 @@ pub trait IsMenuItem {
 pub enum MenuItemKind {
     MenuItem(MenuItem),
     Submenu(Submenu),
-    Predefined(PredefinedMenuItem),
+    Separator,
     Check(CheckMenuItem),
 }
 
@@ -121,7 +121,6 @@ of_data!(
     Menu,
     MenuItem in MenuItem,
     CheckMenuItem in Check,
-    PredefinedMenuItem in Predefined,
     Submenu in Submenu
 );
 
@@ -174,8 +173,17 @@ impl CheckMenuItem {
     }
 }
 
+/// The only one of the predefined items there is without a system's menu.
+pub struct PredefinedMenuItem;
+
 impl PredefinedMenuItem {
     pub fn separator() -> Self {
-        Self::default()
+        Self
+    }
+}
+
+impl IsMenuItem for PredefinedMenuItem {
+    fn kind(&self) -> MenuItemKind {
+        MenuItemKind::Separator
     }
 }
