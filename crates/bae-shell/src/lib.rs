@@ -33,6 +33,7 @@ mod illustrator_link;
 mod last_line;
 mod local_link;
 mod mcp_cli;
+mod misplaced;
 mod model_cli;
 mod pack_cli;
 mod plugin_failures;

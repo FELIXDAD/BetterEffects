@@ -337,6 +337,24 @@ const ZH: &[(&str, &str)] = &[
         "The last action failed: {reason}",
         "上一个操作失败：{reason}",
     ),
+    // Plug-ins and scripts where BAE does not look for them
+    (
+        crate::misplaced::BESIDE_PLUG_INS,
+        "找到 {n} 个插件放在 BAE 程序旁边，请移到旁边的 Plug-ins 文件夹。",
+    ),
+    (
+        crate::misplaced::BESIDE_SCRIPTS,
+        "找到 {n} 个脚本放在 BAE 程序旁边，请移到旁边的 Scripts 文件夹。",
+    ),
+    (
+        crate::misplaced::PLUG_INS_WITH_SCRIPTS,
+        "找到 {n} 个插件放在 Scripts 文件夹里，请移到 Plug-ins 文件夹。",
+    ),
+    (
+        crate::misplaced::SCRIPTS_WITH_PLUG_INS,
+        "找到 {n} 个脚本放在 Plug-ins 文件夹里，请移到 Scripts 文件夹。",
+    ),
+    (crate::misplaced::OPEN, "打开文件夹"),
     // Plug-ins that could not be loaded: the line and the box behind it
     (crate::plugin_failures::ONE, "1 个插件没能载入"),
     (crate::plugin_failures::MANY, "{n} 个插件没能载入"),

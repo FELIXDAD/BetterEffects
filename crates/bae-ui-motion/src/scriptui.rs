@@ -3,22 +3,41 @@ use bae_app::{AppBuilder, Resources};
 use bae_script::{RUN_SCRIPT, ScriptWindow, ScriptWindows};
 use bae_ui::{Panel, PanelContext, PanelKind, tr};
 use serde_json::{Value, json};
-use std::path::Path;
+
+use crate::scripts::Whose;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub(crate) fn install(app: &mut AppBuilder, scripts_dir: Option<&Path>) {
+/// `folders`: those with scripts, the first first.
+pub(crate) fn install(app: &mut AppBuilder, folders: &[(Whose, PathBuf)]) {
     let windows = ScriptWindows::default();
     app.insert_resource(windows.clone());
     let dialogs: Arc<dyn bae_ui::DialogHost> = Arc::new(Host(windows.clone()));
     let _ = app.register_arc("bae.scriptui", dialogs);
-    if let Some(dir) = scripts_dir {
-        let owner = app.current_owner();
-        let panels = app.registry::<PanelKind>();
-        let menu = app.registry::<bae_ui::MenuItemSpec>();
-        for path in super::scripts::installed_scripts(&dir.join(PANELS_FOLDER)) {
-            register_panel(&panels, &menu, &owner, &windows, &path);
-        }
+    let owner = app.current_owner();
+    let panels = app.registry::<PanelKind>();
+    let menu = app.registry::<bae_ui::MenuItemSpec>();
+    for path in panel_files(folders) {
+        register_panel(&panels, &menu, &owner, &windows, &path);
     }
+}
+
+/// Panels that come with After Effects and that BAE has itself (Window menu).
+const BAES_OWN: &[&str] = &["Create Nulls From Paths.jsx", "VR Comp Editor.jsx"];
+
+/// The panels in `folders`, of each name the first.
+fn panel_files(folders: &[(Whose, PathBuf)]) -> Vec<PathBuf> {
+    let mut names = std::collections::HashSet::new();
+    let all = folders.iter().flat_map(|(whose, dir)| {
+        let files = super::scripts::installed_scripts(&dir.join(PANELS_FOLDER));
+        files.into_iter().map(|file| (*whose, file))
+    });
+    all.filter_map(|(whose, file)| {
+        let name = file.file_name()?.to_string_lossy().into_owned();
+        let own = whose == Whose::AfterEffects && BAES_OWN.contains(&name.as_str());
+        (!own && names.insert(name)).then_some(file)
+    })
+    .collect()
 }
 
 /// AE's folder of ScriptUI panels in the Scripts folder.

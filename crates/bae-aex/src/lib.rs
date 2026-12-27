@@ -22,17 +22,24 @@ use std::sync::Arc;
 /// Environment variable naming the runner executable (development, tests).
 pub const RUNNER_ENV: &str = "BAE_AEX_RUNNER";
 /// Environment variable with more folders to find AE plug-ins in (a path
-/// list, searched after AE's own folders).
+/// list, searched after all others).
 pub const PLUGIN_PATH_ENV: &str = "BAE_AEX_PLUGIN_PATH";
 /// Set to 1: only in those (tests on a computer with many plug-ins).
 pub const ONLY_PLUGIN_PATH_ENV: &str = "BAE_AEX_ONLY_PLUGIN_PATH";
 
-/// The folders AE plug-ins are found in: AE's, then [`PLUGIN_PATH_ENV`].
-pub fn plugin_folders() -> Vec<PathBuf> {
+/// The folders AE plug-ins are found in: BAE's own (which it shares with BAE's plug-ins, each
+/// passing over the other's), AE's, then [`PLUGIN_PATH_ENV`]. An effect found twice in the
+/// same version is that of the earlier folder.
+pub fn plugin_folders(dirs: &bae_platform::AppDirs) -> Vec<PathBuf> {
     let only = std::env::var_os(ONLY_PLUGIN_PATH_ENV).is_some_and(|v| v == "1");
     let mut folders = match only {
         true => Vec::new(),
-        false => bae_aex_host::scan::ae_folders(),
+        false => {
+            let own = dirs.own_folders(bae_platform::OwnFolder::PlugIns);
+            own.into_iter()
+                .chain(bae_aex_host::scan::ae_folders())
+                .collect()
+        }
     };
     if let Some(extra) = std::env::var_os(PLUGIN_PATH_ENV) {
         folders.extend(std::env::split_paths(&extra).filter(|p| !p.as_os_str().is_empty()));
@@ -44,6 +51,11 @@ pub fn plugin_folders() -> Vec<PathBuf> {
 /// name and its Presets folder.
 pub fn ae_presets() -> Option<(String, PathBuf)> {
     bae_aex_host::scan::ae_presets()
+}
+
+/// Where After Effects finds scripts on this computer.
+pub fn ae_script_folders() -> Vec<PathBuf> {
+    bae_aex_host::scan::ae_script_folders()
 }
 
 /// The `bae-aex-runner` executable: [`RUNNER_ENV`], or the one next to BAE.
@@ -81,12 +93,13 @@ pub fn load_installed(app: &mut bae_app::App, wait: bool) {
     let registries = runtime.registries().clone();
     let notices = runtime.with_host(|h| h.notices().clone());
     let cache = Arc::new(catalog::CacheFile::new(dirs.cache.join("aex-plugins.json")));
+    let dirs = dirs.clone();
     if !wait {
         app.insert_resource(catalog::SaveOnExit(cache.clone()));
     }
     let (pending, registering) = bae_app::PendingRegistrations::start();
     let register = move || {
-        let folders = plugin_folders();
+        let folders = plugin_folders(&dirs);
         let done = catalog::register_installed(
             &registries,
             &notices,

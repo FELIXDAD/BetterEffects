@@ -226,10 +226,62 @@ pub fn installed_scripts(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// Whose a folder of scripts is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whose {
+    /// BAE's own: beside the program, the user's, everybody's.
+    Bae,
+    /// After Effects': its scripts are run where they are.
+    AfterEffects,
+}
+
+/// The folders scripts are found in, the first first: of two scripts with one name the
+/// earlier one is in the menu.
+pub fn script_folders(dirs: &bae_platform::AppDirs) -> Vec<(Whose, PathBuf)> {
+    let own = dirs.own_folders(bae_platform::OwnFolder::Scripts);
+    let own = own.into_iter().map(|p| (Whose::Bae, p));
+    let ae = bae_aex::ae_script_folders();
+    own.chain(ae.into_iter().map(|p| (Whose::AfterEffects, p)))
+        .collect()
+}
+
+/// What of a folder of scripts is not for the Scripts menu: panels are in the Window menu, and
+/// what After Effects runs when it starts and ends is its own business.
+const NOT_LISTED: &[&str] = &[crate::scriptui::PANELS_FOLDER, "Startup", "Shutdown"];
+
+/// The scripts of a folder for the menu, as AE 26.2.1 lists them: those in it by name, then
+/// those of the folders in it, but for a folder with its name in parentheses.
+fn scripts_below(dir: &Path) -> Vec<PathBuf> {
+    /// Folders in folders are looked into so deep.
+    const DEEPEST: usize = 10;
+    fn below(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+        out.extend(installed_scripts(dir));
+        let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        let mut folders: Vec<PathBuf> = (entries.map(|e| e.path()))
+            .filter(|p| {
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("(");
+                let off = name.starts_with('(') && name.ends_with(')') || name.starts_with('.');
+                let listed = depth > 0 || !NOT_LISTED.contains(&name);
+                !off && listed && depth < DEEPEST && p.is_dir()
+            })
+            .collect();
+        folders.cold_sort();
+        folders.iter().for_each(|f| below(f, depth + 1, out));
+    }
+    let mut out = Vec::new();
+    below(dir, 0, &mut out);
+    out
+}
+
 /// The menu item of an installed script: below the separator of File ▸
 /// Scripts, where the catalog keeps AE's run-time list (group 1 of that
-/// submenu; the File-level position never moves the submenu).
-fn menu_item(path: &Path, order: i32) -> (String, MenuItemSpec) {
+/// submenu; the File-level position never moves the submenu), those of After
+/// Effects below the next one.
+fn menu_item(whose: Whose, path: &Path, order: i32) -> (String, MenuItemSpec) {
+    let place = match whose {
+        Whose::Bae => MenuPos::new(1, 1000 + order),
+        Whose::AfterEffects => MenuPos::new(2, order),
+    };
     let title = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -237,10 +289,7 @@ fn menu_item(path: &Path, order: i32) -> (String, MenuItemSpec) {
     let spec = MenuItemSpec::new(&["File", "Scripts"], title.clone(), RUN_INSTALLED)
         .params(json!({ "path": path }))
         .workspace(crate::menus::WORKSPACE)
-        .at(vec![
-            MenuPos::new(i32::MAX, i32::MAX),
-            MenuPos::new(1, 1000 + order),
-        ]);
+        .at(vec![MenuPos::new(i32::MAX, i32::MAX), place]);
     // Use the filename itself whenever it is a valid registry ID. Encoded
     // names contain no extension separator, so they cannot collide with it.
     let id = if title.chars().any(|c| c.is_whitespace() || c.is_control()) {
@@ -251,11 +300,13 @@ fn menu_item(path: &Path, order: i32) -> (String, MenuItemSpec) {
     (format!("motion.file.script.{id}"), spec)
 }
 
-/// Registers the installed scripts of `dir` under File ▸ Scripts.
-pub fn register_menu(menu: &Registry<MenuItemSpec>, owner: &Owner, dir: &Path) {
+/// Registers the scripts in `folders` under File ▸ Scripts.
+pub fn register_menu(menu: &Registry<MenuItemSpec>, owner: &Owner, folders: &[(Whose, PathBuf)]) {
+    let all = (folders.iter())
+        .flat_map(|(whose, dir)| scripts_below(dir).into_iter().map(|path| (*whose, path)));
     menu.batch(|tx| {
-        for (i, path) in installed_scripts(dir).iter().enumerate() {
-            let (id, spec) = menu_item(path, i as i32);
+        for (i, (whose, path)) in all.enumerate() {
+            let (id, spec) = menu_item(whose, &path, i as i32);
             if !tx.contains(&id) {
                 let _ = tx.register(owner.clone(), id, spec);
             }
@@ -495,7 +546,7 @@ impl ScriptActions {
                     .iter()
                     .position(|p| *p == target)
                     .unwrap_or(0);
-                let (id, spec) = menu_item(&target, order as i32);
+                let (id, spec) = menu_item(Whose::Bae, &target, order as i32);
                 let _ = self
                     .menu
                     .replace(self.owner.clone(), id.as_str(), Arc::new(spec));
@@ -603,15 +654,48 @@ mod tests {
             .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
         assert_eq!(found, ["a.js", "b.jsx"]);
-        let (id, spec) = menu_item(&dir.join("a.js"), 0);
+        let (id, spec) = menu_item(Whose::Bae, &dir.join("a.js"), 0);
         assert_eq!(id, "motion.file.script.a.js");
         assert_eq!(spec.path, ["File", "Scripts"]);
         assert_eq!(spec.action, RUN_INSTALLED);
         let odd = dir.join("A B.jsx");
         std::fs::write(&odd, "1").unwrap();
         let menu = Registry::new();
-        register_menu(&menu, &Owner::Core, &dir);
-        assert!(menu.get(&menu_item(&odd, 0).0).is_some());
+        register_menu(&menu, &Owner::Core, &[(Whose::Bae, dir.clone())]);
+        let id = |path: &Path| menu_item(Whose::Bae, path, 0).0;
+        assert!(menu.get(&id(&odd)).is_some());
+        // Those of After Effects are below, and where they are; a name BAE's folder has too
+        // is that one. (Which folders it lists, and in which order, is AE 26.2.1's.)
+        let ae = dir.join("ae");
+        for file in [
+            "a.js",
+            "z.jsx",
+            "sub/deep/u.jsxbin",
+            "~kept/k.jsx",
+            "(off)/o.jsx",
+            "ScriptUI Panels/p.jsx",
+            "Startup/s.jsx",
+            "Shutdown/t.jsx",
+        ] {
+            let file = ae.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "1").unwrap();
+        }
+        let names: Vec<_> = scripts_below(&ae)
+            .iter()
+            .map(|p| {
+                p.strip_prefix(&ae)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        assert_eq!(names, ["a.js", "z.jsx", "sub/deep/u.jsxbin", "~kept/k.jsx"]);
+        register_menu(&menu, &Owner::Core, &[(Whose::AfterEffects, ae.clone())]);
+        let params = |name: &str| menu.get(&id(Path::new(name))).unwrap().params.clone();
+        assert_eq!(params("a.js")["path"], json!(dir.join("a.js")));
+        assert_eq!(params("z.jsx")["path"], json!(ae.join("z.jsx")));
+        std::fs::remove_dir_all(&ae).unwrap();
         let config = dir.join("recent.json");
         let mut recent = RecentScripts::load(Some(config.clone()));
         recent.record(&odd);

@@ -341,15 +341,13 @@ impl AppModule for MotionUiModule {
             std::sync::Arc::new(effects::EffectActions);
         let _ = app.register_arc::<dyn ActionHandler>("bae-ui-motion.effects", effect_actions);
         // File ▸ Scripts: Run Script File…, Install Script File…, installed scripts.
-        let scripts_dir = app
-            .resource::<bae_platform::AppDirs>()
-            .map(|d| d.data.join("Scripts"));
-        scriptui::install(app, scripts_dir.as_deref());
+        let dirs = app.resource::<bae_platform::AppDirs>();
+        let scripts_dir = dirs.map(|d| d.data.join("Scripts"));
+        let folders = dirs.map(scripts::script_folders).unwrap_or_default();
+        scriptui::install(app, &folders);
         script_services::install(app);
         let menu = app.registry::<MenuItemSpec>();
-        if let Some(dir) = &scripts_dir {
-            scripts::register_menu(&menu, &owner, dir);
-        }
+        scripts::register_menu(&menu, &owner, &folders);
         let _ = app.register("script_editor", scripts::editor_panel());
         let editor = MenuItemSpec::new(
             &["File", "Scripts"],

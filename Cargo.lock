@@ -602,6 +602,7 @@ dependencies = [
  "bae-platform",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 

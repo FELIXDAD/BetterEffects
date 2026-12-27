@@ -36,6 +36,12 @@ pub struct StatusInfo {
 }
 
 impl StatusInfo {
+    /// Whether no notice shows, or only one that is about to go.
+    pub fn is_free(&self) -> bool {
+        let read = |at: std::time::Instant| at.elapsed().as_secs_f32() > NOTICE_WITH_ACTION_SECONDS;
+        self.notice.is_empty() || self.notice_at.is_none_or(read)
+    }
+
     /// Shows `notice` for its few seconds. False: it is what shows already (a key that
     /// repeats), and only stays longer.
     pub fn say(&mut self, notice: String) -> bool {
