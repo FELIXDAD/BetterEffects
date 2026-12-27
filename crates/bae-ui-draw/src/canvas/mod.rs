@@ -9,7 +9,7 @@ pub mod letters;
 mod pen;
 pub mod select;
 pub mod shapes;
-mod sources;
+pub mod sources;
 #[cfg(test)]
 mod tests;
 mod tiles;

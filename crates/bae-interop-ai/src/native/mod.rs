@@ -18,7 +18,7 @@ mod moved;
 mod parts;
 pub(crate) mod pattern;
 pub(crate) mod save;
-mod setup;
+pub(crate) mod setup;
 mod style;
 mod text;
 mod write;

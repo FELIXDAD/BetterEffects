@@ -13,6 +13,7 @@ mod layers;
 mod names;
 mod objects;
 mod open;
+mod save;
 mod selected;
 mod state;
 #[cfg(test)]
@@ -24,6 +25,7 @@ mod windows;
 use std::sync::Arc;
 
 use bae_app::{AppBuilder, AppModule};
+use bae_blocks::OpenBlocks;
 use bae_model::{CommandRegistry, DynCommand};
 use bae_ui::action::{ActionHandler, ActionInfo};
 use bae_ui::dock::Node;
@@ -59,6 +61,13 @@ impl AppModule for DrawUiModule {
             debug_assert!(false, "craft: {error}");
         }
         app.insert_resource(state);
+        let saving = save::Saving::default();
+        app.insert_resource(saving.clone());
+        let saving = Arc::new(saving);
+        if let Err(error) = app.register_arc::<dyn bae_ui::dialog::DialogHost>("draw.save", saving)
+        {
+            debug_assert!(false, "save: {error}");
+        }
         if let Err(error) = app.register_arc::<dyn ActionHandler>(WORKSPACE, Arc::new(Views)) {
             debug_assert!(false, "actions: {error}");
         }
@@ -109,8 +118,20 @@ impl AppModule for DrawUiModule {
 
 /// The command that makes a document of an .ai file ([`open`]).
 fn register_opening(app: &mut AppBuilder) {
+    let blocks = match app.resource::<OpenBlocks>() {
+        Some(there) => there.clone(),
+        None => {
+            let new = OpenBlocks::default();
+            app.insert_resource(new.clone());
+            new
+        }
+    };
+    let keep = move |of: &str, own: &[u8]| open::keep(Some(&blocks), of, own);
     let mut own = CommandRegistry::new();
-    if own.register(bae_interop_ai::OpenDrawing).is_err() {
+    if own
+        .register(bae_interop_ai::OpenDrawing(Some(Arc::new(keep))))
+        .is_err()
+    {
         return;
     }
     let owner = app.current_owner();
@@ -142,7 +163,10 @@ const VIEWS: &[&str] = &[
 
 /// Whether this module does it.
 fn handled(action: &str) -> bool {
-    VIEWS.contains(&action) || action == open::OPEN || objects::ITEMS.iter().any(|i| i.id == action)
+    let files = [open::OPEN, save::SAVE];
+    VIEWS.contains(&action)
+        || files.contains(&action)
+        || objects::ITEMS.iter().any(|i| i.id == action)
 }
 
 /// [`VIEWS`], whatever has the focus.
@@ -153,7 +177,9 @@ impl ActionHandler for Views {
     fn actions(&self) -> Vec<String> {
         let views = VIEWS.iter().copied();
         let objects = objects::ITEMS.iter().map(|i| i.id);
-        let all = views.chain(objects).chain([open::OPEN, tools::CHOOSE]);
+        let all = views
+            .chain(objects)
+            .chain([open::OPEN, save::SAVE, tools::CHOOSE]);
         all.map(str::to_owned).collect()
     }
 
@@ -164,6 +190,12 @@ impl ActionHandler for Views {
     fn handle(&self, action: &Invocation, cx: &mut PanelContext<'_>) -> bool {
         if action.id == open::OPEN {
             open::ask(cx.resources);
+        } else if action.id == save::SAVE {
+            let drawing = state::of(cx.resources).lock().drawing(cx.stage);
+            let saving = cx.resources.get::<save::Saving>().cloned();
+            if let (Some(drawing), Some(saving)) = (drawing, saving) {
+                save::ask(&saving, cx, &drawing);
+            }
         } else if action.id == tools::CHOOSE {
             let id = action.params.get("id").and_then(|id| id.as_str());
             tools::choose(cx, id.unwrap_or_default());

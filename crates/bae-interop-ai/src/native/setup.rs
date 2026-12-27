@@ -9,6 +9,7 @@ use bae_model::{PrimPath, Stage};
 
 use super::write::{number, string};
 use super::{Boards, parts};
+use crate::doc::{AiDocument, AiLayer, Artboard};
 
 /// `%AI5_RulerUnits`, by the number there.
 const UNITS: [&str; 7] = ["in", "mm", "pt", "pc", "cm", "q", "px"];
@@ -389,6 +390,41 @@ impl Board {
             }
         }
     }
+}
+
+/// The data of a file with the artboards of `drawing`, and nothing on them.
+pub(crate) fn blank(stage: &Stage, drawing: &PrimPath) -> Vec<u8> {
+    let boards = query::artboards(stage, drawing);
+    let boards = boards.iter().filter_map(|b| query::artboard_info(stage, b));
+    let mut boards: Vec<Artboard> = boards
+        .map(|b| Artboard {
+            name: b.name,
+            origin: b.origin,
+            size: b.size,
+            layers: Vec::new(),
+        })
+        .collect();
+    // (There is a layer at least: that is where the head ends.)
+    if let Some(first) = boards.first_mut() {
+        first.layers.push(AiLayer::new(""));
+    }
+    let info = query::drawing_info(stage, drawing);
+    let cmyk = info.as_ref().is_some_and(|i| i.cmyk);
+    let data = super::write_native(&AiDocument {
+        name: info.map_or(String::new(), |i| i.name),
+        artboards: boards,
+        ..AiDocument::default()
+    });
+    let mut text = String::from_utf8_lossy(&data).into_owned();
+    if cmyk {
+        text = text.replacen("%AI9_ColorModel: 1", "%AI9_ColorModel: 2", 1);
+    }
+    // Document Raster Effects Settings, as a new document has them.
+    let list = "%_/Dictionary :\r%_16383 /Int (AIDocumentCanvasSize) ,\r";
+    let effects = "%_/Dictionary :\r%_300 /Int (dpi.) ,\r%_0 /Bool (spot) ,\r%_0 /Bool (mask) ,\r\
+                   %_36 /Real (padd) ,\r%_0 /Bool (alis) ,\r%_; (AI Auto Rasterize) ,\r";
+    text = text.replacen(list, &format!("{list}{effects}"), 1);
+    text.into_bytes()
 }
 
 /// `7891 8391 /RealPoint`, moved.

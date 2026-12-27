@@ -621,7 +621,7 @@ impl Shown {
 
     /// Saved and opened again; what was not saved as it is.
     fn again(&self, file: &str) -> (Shown, Vec<LostKind>) {
-        let saved = save_drawing(&self.0, &self.1, file.as_bytes()).unwrap();
+        let saved = save_drawing(&self.0, &self.1, Some(file.as_bytes())).unwrap();
         let again = open_drawing(&saved.data);
         let again =
             again.unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&saved.data)));
@@ -694,7 +694,7 @@ S
 fn what_nobody_changed_is_saved_as_it_was() {
     let file = mixed();
     let shown = Shown::new(open_drawing(file.as_bytes()).unwrap());
-    let saved = save_drawing(&shown.0, &shown.1, file.as_bytes()).unwrap();
+    let saved = save_drawing(&shown.0, &shown.1, Some(file.as_bytes())).unwrap();
     assert_eq!(String::from_utf8(saved.data).unwrap(), file);
     assert_eq!(saved.lost, []);
 }
@@ -797,7 +797,7 @@ fn a_saved_file_is_a_pdf_with_illustrators_data() {
     let objects: Vec<_> = ["first", "ring"].map(|n| shown.named(n)).into();
     let moved = json!({"objects": objects, "move": [3.0, 4.0]});
     shown.run("art.transform", moved);
-    let saved = save_drawing_file(&shown.0, &shown.1, &NoSources, file.as_bytes()).unwrap();
+    let saved = save_drawing_file(&shown.0, &shown.1, &NoSources, Some(file.as_bytes())).unwrap();
     assert_eq!(saved.lost, []);
     let again = Shown::new(open_drawing(&saved.data).unwrap());
     assert_eq!(again.told(), shown.told());
@@ -810,7 +810,7 @@ fn a_saved_file_is_a_pdf_with_illustrators_data() {
     // (What is beside the page is only in the data.)
     assert_eq!(layers, ["Art"]);
     // And it can be saved once more.
-    let twice = save_drawing_file(&again.0, &again.1, &NoSources, &saved.data).unwrap();
+    let twice = save_drawing_file(&again.0, &again.1, &NoSources, Some(&saved.data)).unwrap();
     assert_eq!(twice.lost, []);
 }
 
@@ -916,5 +916,72 @@ f
         let instance = place_of(&shown, "instance");
         assert_eq!(place_of(&again, "instance"), instance, "{how}");
         assert_eq!(again.seen("glowing"), shown.seen("glowing"), "{how}");
+    }
+}
+
+/// A drawing that is from no file: what was drawn is in the file that is written.
+#[test]
+fn a_new_drawing_is_a_file_of_its_own() {
+    for cmyk in [false, true] {
+        let mut stage = Stage::new();
+        let me = AuthorId::new("user:me").unwrap();
+        let mut commands = CommandRegistry::with_builtins();
+        bae_draw::register_commands(&mut commands).unwrap();
+        let run = |stage: &mut Stage, id: &str, params: Json| {
+            let done = commands.execute(stage, &me, id, params);
+            done.unwrap_or_else(|e| panic!("{id}: {e}")).output
+        };
+        let boards = json!([
+            {"name": "One", "origin": [0, 0], "size": [300, 200]},
+            {"name": "Two", "origin": [340, 20], "size": [100, 50]},
+        ]);
+        let mode = if cmyk { "cmyk" } else { "rgb" };
+        let new = json!({"name": "New", "artboards": boards, "color_mode": mode, "units": "mm",
+            "bleed": [1, 2, 3, 4], "resolution": 72});
+        let made = run(&mut stage, "drawing.create", new);
+        let color = json!({"type": "color", "value": [1.0, 0.0, 0.0, 1.0]});
+        let red = json!({"fill:kind": {"type": "enum", "value": "color"}, "fill:color": color});
+        let objects = json!([
+            {"kind": "shape", "shape": "ellipse", "at": [50, 60], "size": [40, 20], "name": "Dot", "set": red},
+            {"kind": "group", "name": "Both", "objects": [
+                {"kind": "shape", "shape": "rectangle", "at": [350, 40], "size": [10, 10], "name": "Low", "set": red},
+            ]},
+        ]);
+        run(
+            &mut stage,
+            "art.create",
+            json!({"within": made["layer"], "objects": objects}),
+        );
+        let drawing = PrimPath::new(made["path"].as_str().unwrap()).unwrap();
+        let saved = save_drawing_file(&stage, &drawing, &NoSources, None).unwrap();
+        assert_eq!(saved.lost, []);
+        // (For the real Illustrator, as in `write.rs`.)
+        if let Some(folder) = std::env::var_os("BAE_AI_WRITE_OUT") {
+            let file = std::path::Path::new(&folder).join(format!("new-{mode}.ai"));
+            std::fs::write(file, &saved.data).unwrap();
+        }
+        let opened = open_drawing(&saved.data).unwrap();
+        assert_eq!(opened.cmyk, cmyk);
+        assert_eq!(opened.units.as_deref(), Some("mm"));
+        assert_eq!(opened.bleed, Some([1.0, 2.0, 3.0, 4.0]));
+        assert_eq!(opened.resolution, Some(72.0));
+        let boards = opened.artboards.iter();
+        let boards: Vec<_> = boards
+            .map(|b| (b.name.clone().unwrap(), b.origin.unwrap(), b.size.unwrap()))
+            .collect();
+        assert_eq!(
+            boards,
+            [
+                ("One".into(), [0.0, 0.0], [300.0, 200.0]),
+                ("Two".into(), [340.0, 20.0], [100.0, 50.0]),
+            ]
+        );
+        let again = Shown::new(opened);
+        let layers = query::layers(&again.0, &again.1);
+        assert_eq!(layers.len(), 1);
+        assert_eq!(again.names(&layers[0]), "Dot Both(Low)");
+        assert_eq!(again.seen("Dot"), [3000, 5000, 7000, 7000]);
+        assert_eq!(again.seen("Low"), [34500, 3500, 35500, 4500]);
+        assert_eq!(again.of("Dot", "fill:kind"), enumerated("color"));
     }
 }
