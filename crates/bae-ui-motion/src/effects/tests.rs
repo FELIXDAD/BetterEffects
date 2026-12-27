@@ -1653,10 +1653,12 @@ fn panel_menus_match_chinese_and_selection() {
         ("浏览预设...", true, false),
         ("类别", true, true),
         (
-            if cfg!(windows) {
+            if cfg!(target_os = "macos") {
+                "查找程序文件夹"
+            } else if cfg!(windows) {
                 "资源管理器文件夹"
             } else {
-                "查找程序文件夹"
+                "文件夹"
             },
             true,
             false,
