@@ -1,0 +1,8 @@
+mac-std-hot-fresh-anyway out/before/sizes.tsv
+program	file	code	zip
+bae-cli	30051456	25025224	15282974
+bae-aex-runner	2332336	1915088	982097
+mac-std-hot-fresh-anyway out/sizes.tsv
+program	file	code	zip
+bae-cli	21774080	16633632	12483985
+bae-aex-runner	1561360	1138592	793633
