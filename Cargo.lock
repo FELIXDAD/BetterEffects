@@ -1007,6 +1007,7 @@ dependencies = [
  "flate2",
  "half",
  "image",
+ "libc",
  "libloading",
  "objc2 0.6.5",
  "objc2-av-foundation",

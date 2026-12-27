@@ -394,7 +394,7 @@ pub fn format_available(format: ExportFormat) -> bool {
     format == ExportFormat::Wav
         || format == ExportFormat::QuickTimeAnimation
         || format.is_image()
-        || cfg!(target_os = "macos")
+        || cfg!(any(target_os = "macos", target_os = "linux"))
 }
 
 #[cfg(windows)]
@@ -1948,6 +1948,7 @@ pub(crate) fn failure_message(error: &RenderError, tr: fn(&'static str) -> &'sta
             .replace("{file}", file)
             .replace("{reason}", message),
         RenderError::Gpu(bae_gpu::GpuError::Stopped) => tr(GPU_STOPPED).to_owned(),
+        RenderError::NoEncoder(why) => tr(why).to_owned(),
         error => error.to_string(),
     }
 }
@@ -4061,6 +4062,18 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "系统不支持此 HEVC 视频。请检查是否已安装 Windows「HEVC 视频扩展」。",
     ),
     (
+        "Exporting H.264, HEVC and ProRes needs FFmpeg, which is not installed. Install it and render again. Ubuntu, Debian: sudo apt install ffmpeg. Fedora: sudo dnf install ffmpeg. Arch: sudo pacman -S ffmpeg.",
+        "导出 H.264、HEVC 和 ProRes 要用到 FFmpeg，这台电脑还没装。装好后再渲染。Ubuntu、Debian：sudo apt install ffmpeg；Fedora：sudo dnf install ffmpeg；Arch：sudo pacman -S ffmpeg。",
+    ),
+    (
+        "The installed FFmpeg cannot write this format. Install a complete FFmpeg (on Fedora the one of RPM Fusion) and render again, or choose another format.",
+        "装着的 FFmpeg 写不了这种格式。请换成完整的 FFmpeg（Fedora 用 RPM Fusion 里的）再渲染，或者改用别的格式。",
+    ),
+    (
+        "HEVC movies written on Linux have no alpha channel. Choose ProRes 4444, or no alpha channel.",
+        "在 Linux 上导出的 HEVC 不带 Alpha 通道。请选 ProRes 4444，或者不要 Alpha 通道。",
+    ),
+    (
         "A hardware HEVC encoder is required.",
         "导出 HEVC 需要硬件编码器。",
     ),
@@ -5196,7 +5209,7 @@ mod tests {
                 f == ExportFormat::Wav
                     || f == ExportFormat::QuickTimeAnimation
                     || f.is_image()
-                    || cfg!(target_os = "macos"),
+                    || cfg!(any(target_os = "macos", target_os = "linux")),
                 "{f:?}"
             );
         }

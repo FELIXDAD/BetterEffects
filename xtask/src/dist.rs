@@ -32,7 +32,7 @@ Usage: cargo xtask dist [--target <triple>] [--no-build]
 Builds `bae` in release mode and packages it into <target-dir>/dist/:
   macOS    BAE.app (ad-hoc signed, not notarized) and BAE-<version>-<arch>-macos.dmg
   Windows  BAE-<version>-<arch>-windows.zip (bae.exe, LICENSE, README.md)
-  Linux    BAE-<version>-<arch>-linux.tar.gz (bae, .desktop, icon, install.sh, LICENSE, README.md)
+  Linux    BAE-<version>-<arch>-linux.tar.gz (bae, install.sh, icon, list entry, file types)
 All include ThirdPartyNotices/ (licenses of bundled third-party assets).
 ";
 
@@ -338,6 +338,24 @@ fn package_windows(
     Ok((stage, zip))
 }
 
+/// What the Linux package has besides the program and its licences: from
+/// `assets/`, and where it is in the package.
+const LINUX_FILES: &[(&str, &str)] = &[
+    ("linux/install.sh", "install.sh"),
+    (
+        "linux/io.github.felixdad.bae.desktop",
+        "share/applications/io.github.felixdad.bae.desktop",
+    ),
+    (
+        "linux/io.github.felixdad.bae.xml",
+        "share/mime/packages/io.github.felixdad.bae.xml",
+    ),
+    (
+        "icons/app/bae.svg",
+        "share/icons/hicolor/scalable/apps/bae.svg",
+    ),
+];
+
 /// Builds `dist/BAE-<version>-<arch>-linux/` and archives it as `.tar.gz`.
 fn package_linux(
     ws: &Workspace,
@@ -349,83 +367,46 @@ fn package_linux(
     let name = format!("{BUNDLE_NAME}-{version}-{}-linux", target.arch());
     let stage = dist.join(&name);
     recreate_dir(&stage)?;
-
-    let dest_bin = stage.join(APP_BIN);
-    copy_file(app_binary, &dest_bin)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mut perms = fs::metadata(&dest_bin)?.permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&dest_bin, perms)?;
-    }
-
+    copy_file(app_binary, &stage.join(APP_BIN))?;
     for doc in ["LICENSE", "README.md"] {
         copy_file(&ws.workspace_root.join(doc), &stage.join(doc))?;
     }
     copy_third_party_notices(ws, &stage)?;
-
-    let icon_dir = stage.join("share/icons/hicolor/scalable/apps");
-    fs::create_dir_all(&icon_dir)?;
-    copy_file(
-        &ws.workspace_root.join("assets/icons/app/bae.svg"),
-        &icon_dir.join(format!("{ICON_NAME}.svg")),
-    )?;
-
-    let app_dir = stage.join("share/applications");
-    fs::create_dir_all(&app_dir)?;
-    let desktop = format!(
-        "[Desktop Entry]\n\
-         Type=Application\n\
-         Name={BUNDLE_NAME}\n\
-         Comment=Open-source motion graphics and compositing studio\n\
-         Exec=bae %F\n\
-         Icon={ICON_NAME}\n\
-         Terminal=false\n\
-         Categories=AudioVideo;Video;Graphics;\n\
-         StartupWMClass=bae\n\
-         MimeType=application/x-bae-project;application/x-bae-package;application/x-after-effects-project;\n"
-    );
-    write_file(
-        &app_dir.join(format!("{BUNDLE_ID}.desktop")),
-        desktop.as_bytes(),
-    )?;
-
-    let install_sh = stage.join("install.sh");
-    let script = format!(
-        "#!/usr/bin/env sh\n\
-         set -eu\n\
-         DIR=\"$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\"\n\
-         PREFIX=\"${{PREFIX:-$HOME/.local}}\"\n\
-         install -Dm755 \"$DIR/{APP_BIN}\" \"$PREFIX/bin/{APP_BIN}\"\n\
-         install -Dm644 \"$DIR/share/icons/hicolor/scalable/apps/{ICON_NAME}.svg\" \\\n\
-           \"$PREFIX/share/icons/hicolor/scalable/apps/{ICON_NAME}.svg\"\n\
-         install -Dm644 \"$DIR/share/applications/{BUNDLE_ID}.desktop\" \\\n\
-           \"$PREFIX/share/applications/{BUNDLE_ID}.desktop\"\n\
-         echo \"Installed {BUNDLE_NAME} to $PREFIX/bin/{APP_BIN}\"\n"
-    );
-    write_file(&install_sh, script.as_bytes())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mut perms = fs::metadata(&install_sh)?.permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&install_sh, perms)?;
+    for (from, to) in LINUX_FILES {
+        let to = stage.join(to);
+        let folder = to.parent().expect("a file in the package");
+        fs::create_dir_all(folder)
+            .with_context(|| format!("failed to create {}", folder.display()))?;
+        copy_file(&ws.workspace_root.join("assets").join(from), &to)?;
     }
-
+    for program in [APP_BIN, "install.sh"] {
+        make_executable(&stage.join(program))?;
+    }
     fs::create_dir_all(stage.join("Plug-ins"))?;
     fs::create_dir_all(stage.join("Scripts/ScriptUI Panels"))?;
 
     let archive = dist.join(format!("{name}.tar.gz"));
     util::run(
         Command::new("tar")
-            .args(["-czf"])
+            .args(["--owner=0", "--group=0", "--numeric-owner", "-czf"])
             .arg(&archive)
             .arg("-C")
             .arg(dist)
             .arg(&name),
     )?;
     Ok((stage, archive))
+}
+
+#[cfg(unix)]
+fn make_executable(path: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+        .with_context(|| format!("failed to make {} executable", path.display()))
+}
+
+#[cfg(not(unix))]
+fn make_executable(path: &Path) -> Result<()> {
+    bail!("{} has to be packed on Linux", path.display())
 }
 
 /// In the folder beside `bae.exe` that BAE looks for plug-ins in first
@@ -1221,11 +1202,11 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     fn linux_package_layout() {
         let tmp = scratch_dir("linux");
         let binary = tmp.join("bae");
-        fs::write(&binary, b"\x7fELF").unwrap();
+        fs::write(&binary, "#!/bin/sh\necho it runs\n").unwrap();
         let target = Target {
             triple: "x86_64-unknown-linux-gnu".into(),
             explicit: false,
@@ -1234,20 +1215,48 @@ mod tests {
             package_linux(&test_workspace(&tmp), &binary, "0.2.5", &target, &tmp).unwrap();
         assert_eq!(file_name(&stage), "BAE-0.2.5-x86_64-linux");
         assert_eq!(file_name(&archive), "BAE-0.2.5-x86_64-linux.tar.gz");
-        assert!(stage.join("bae").is_file());
-        assert!(stage.join("install.sh").is_file());
-        assert!(
-            stage
-                .join("share/applications/io.github.felixdad.bae.desktop")
-                .is_file()
-        );
-        assert!(
-            stage
-                .join("share/icons/hicolor/scalable/apps/bae.svg")
-                .is_file()
-        );
         assert!(stage.join("ThirdPartyNotices/ufbx.txt").is_file());
-        assert!(archive.is_file());
+
+        // As somebody gets it: unpacked, installed, started, removed.
+        let user = tmp.join("a user");
+        fs::create_dir_all(&user).unwrap();
+        let tar = |c: &mut Command| assert!(c.status().unwrap().success());
+        tar(Command::new("tar")
+            .arg("-xzf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&user));
+        let install = |arguments: &[&str]| {
+            let done = Command::new(user.join("BAE-0.2.5-x86_64-linux/install.sh"))
+                .args(arguments)
+                .env("PREFIX", user.join("prefix"))
+                .status();
+            assert!(done.unwrap().success());
+        };
+        install(&[]);
+        install(&[]);
+        let program = user.join("prefix/bin/bae");
+        let said = Command::new(&program).output().unwrap().stdout;
+        assert_eq!(said, b"it runs\n");
+        let entry = user.join("prefix/share/applications/io.github.felixdad.bae.desktop");
+        let entry = fs::read_to_string(entry).unwrap();
+        let exec = format!("Exec=\"{}\" %F", user.join("prefix/lib/bae/bae").display());
+        assert!(entry.contains(&exec), "{entry}");
+        assert!(entry.contains("Comment[zh_CN]="), "{entry}");
+        let types = user.join("prefix/share/mime/packages/io.github.felixdad.bae.xml");
+        let types = fs::read_to_string(types).unwrap();
+        for ending in ["*.bae\"", "*.baez\"", "*.aep\""] {
+            assert!(types.contains(ending), "{ending}");
+        }
+        let kinds = entry.lines().find_map(|l| l.strip_prefix("MimeType="));
+        for kind in kinds.unwrap().split_terminator(';') {
+            assert!(types.contains(&format!("type=\"{kind}\"")), "{kind}");
+        }
+
+        let own = user.join("prefix/lib/bae/Plug-ins/mine.txt");
+        fs::write(&own, "mine").unwrap();
+        install(&["--remove"]);
+        assert!(!program.exists() && own.is_file());
         fs::remove_dir_all(&tmp).unwrap();
     }
 }

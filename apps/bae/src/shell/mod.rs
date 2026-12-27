@@ -781,7 +781,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         return ExitCode::FAILURE;
     }
     muda::MenuEvent::set_event_handler(None::<fn(muda::MenuEvent)>);
-    bae_gpu::warm_up::stop_and_join();
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    bae_platform::process::end_without_clean_up();
     crate::recent::finish();
     let exit_code = shell.exit_code;
     let updates = shell.workspace.updates.take();

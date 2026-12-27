@@ -58,7 +58,7 @@ mod gpu;
 mod item_sound;
 mod library;
 #[cfg(target_os = "linux")]
-pub mod linux_ffmpeg;
+mod linux_ffmpeg;
 #[cfg(windows)]
 pub mod media_foundation;
 pub mod memory;
@@ -132,8 +132,6 @@ pub fn builtin_formats() -> Vec<Arc<dyn MediaFormat>> {
     formats.push(Arc::new(apple::AvFoundationFormat));
     #[cfg(windows)]
     formats.push(Arc::new(media_foundation::MediaFoundationFormat));
-    #[cfg(target_os = "linux")]
-    formats.push(Arc::new(linux_ffmpeg::FfmpegFormat));
     formats.push(Arc::new(component::Movies));
     formats
 }

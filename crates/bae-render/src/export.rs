@@ -1561,6 +1561,7 @@ fn media_error(error: bae_media::MediaError) -> RenderError {
             codec,
             size: [width, height],
         },
+        bae_media::MediaError::NoEncoder(why) => RenderError::NoEncoder(why),
         error => RenderError::Other(error.to_string()),
     }
 }
