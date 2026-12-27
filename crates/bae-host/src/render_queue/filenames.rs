@@ -63,6 +63,7 @@ pub struct Context<'a> {
     pub comp: &'a CompInfo,
     pub start: i64,
     pub end: i64,
+    /// Its file; one that has none yet has a name alone, or nothing.
     pub project: Option<&'a Path>,
 }
 
@@ -101,7 +102,12 @@ impl Context<'_> {
                         .unwrap_or(tr("Untitled Project")),
                 ),
                 "projectFolder" if i == 0 && result.is_empty() => {
-                    self.project?.parent()?.to_string_lossy().into_owned()
+                    let folder = self.project?.parent()?;
+                    // (A project without a file has a name alone.)
+                    if folder.as_os_str().is_empty() {
+                        return None;
+                    }
+                    folder.to_string_lossy().into_owned()
                 }
                 "outputModule" => sanitize(module.template.as_deref().unwrap_or_else(|| {
                     tr(om_template(module).unwrap_or_else(|| format_label(module.format)))
