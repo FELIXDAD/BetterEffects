@@ -690,6 +690,34 @@ fn a_press_that_draws_nothing_says_why() {
     assert!(why.contains("does not show at the current time"), "{why}");
 }
 
+/// A quick bent stroke whose press, way and release come together, as they do
+/// while a frame takes long: it is drawn, with its bend.
+#[test]
+fn a_quick_stroke_in_a_slow_frame_is_drawn_with_its_bend() {
+    let (h, ..) = roto_layer();
+    bae_ui::clicks::split_passes(&h.ctx);
+    let mut panel = LayerPanel::new(None);
+    let way = [(600., 300.), (640., 270.), (680., 300.), (640., 340.)].map(|(x, y)| pos2(x, y));
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.frame("layer", &mut panel, vec![Event::PointerMoved(way[0])]);
+    let mut events = vec![button(way[0], true)];
+    events.extend(way[1..].iter().map(|p| Event::PointerMoved(*p)));
+    events.push(button(way[3], false));
+    let mut strokes = Vec::new();
+    for _ in 0..5 {
+        let r = h.frame("layer", &mut panel, std::mem::take(&mut events));
+        strokes.extend(r.invocations.into_iter().filter(|i| i.id == "roto.stroke"));
+    }
+    assert_eq!(strokes.len(), 1, "{strokes:?}");
+    let points = strokes[0].params["points"].as_array().unwrap();
+    assert_eq!(points.len(), way.len(), "{points:?}");
+}
+
 fn write_matte(matte: &std::path::Path) {
     let file = std::fs::File::create(matte).unwrap();
     let mut encoder = png::Encoder::new(file, 16, 16);

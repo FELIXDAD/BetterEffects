@@ -1268,11 +1268,10 @@ impl LayerPanel {
             }
             return true;
         }
-        if let Some(drawn) = &mut self.stroke
-            && let Some(pos) = resp.interact_pointer_pos()
-        {
-            let q = to_layer(pos);
-            drawn.to(q);
+        if let Some(drawn) = &mut self.stroke {
+            for pos in bae_ui::clicks::passed(ui.ctx(), egui::PointerButton::Primary) {
+                drawn.to(to_layer(pos));
+            }
         }
         // The brush outline at the pointer, the stroke so far.
         let painter = ui.painter_at(area);

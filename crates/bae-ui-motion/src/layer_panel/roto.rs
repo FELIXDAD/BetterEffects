@@ -333,9 +333,13 @@ impl Brush {
         let Some(s) = self.stroke.as_mut() else {
             return;
         };
-        if let Some(p) = response.interact_pointer_pos() {
-            let last = !ui.input(|i| i.pointer.primary_down());
-            add_point(&mut s.points, loc(p), s.radius, last);
+        for p in bae_ui::clicks::passed(ui.ctx(), egui::PointerButton::Primary) {
+            add_point(&mut s.points, loc(p), s.radius, false);
+        }
+        if let Some(p) = response.interact_pointer_pos()
+            && !ui.input(|i| i.pointer.primary_down())
+        {
+            add_point(&mut s.points, loc(p), s.radius, true);
         }
         if ui.input(|i| i.pointer.primary_down()) {
             self.run = None;
