@@ -39,7 +39,7 @@ fn saved_view(doc: &Document) -> Map<String, Value> {
 
 /// A fresh view of the open project, in every craft: the saved one where what it names
 /// still exists.
-pub fn restore(app: &mut App, doc: &Document) {
+pub fn restore(app: &App, doc: &Document) {
     let stage = doc.stage();
     #[cfg(windows)]
     prepare_project_effects(app, doc);
@@ -129,7 +129,7 @@ pub(crate) fn prepare_project_effects(app: &App, doc: &Document) {
 /// project is open afterwards, restored from it. A script that asked for the
 /// other project goes on.
 pub fn run_file_command(
-    app: &mut App,
+    app: &App,
     doc: &mut Document,
     workspace: &mut crate::ui::Workspace,
     dialogs: &mut dyn FileDialogs,
@@ -154,7 +154,7 @@ pub fn run_file_command(
 }
 
 fn file_command(
-    app: &mut App,
+    app: &App,
     doc: &mut Document,
     workspace: &mut crate::ui::Workspace,
     dialogs: &mut dyn FileDialogs,
@@ -229,7 +229,7 @@ fn script_save(app: &App, inv: &Invocation) -> Option<bae_ui_motion::script_serv
 /// Another project is open now: Home goes away, the project's view and
 /// workspace come back, the render queue empties (it belongs to the
 /// project, AE #231), and motion tracking ends.
-pub fn project_opened(app: &mut App, doc: &Document, workspace: &mut crate::ui::Workspace) {
+pub fn project_opened(app: &App, doc: &Document, workspace: &mut crate::ui::Workspace) {
     workspace.dismiss_home();
     restore(app, doc);
     workspace.restore_project_workspace(doc);
@@ -250,7 +250,7 @@ pub fn script_opens_nothing(app: &App, error: &str) -> bool {
 /// unsaved-changes question came before the read): it becomes the open
 /// project. An After Effects one (`from_ae`) opens untitled.
 pub fn open_read_project(
-    app: &mut App,
+    app: &App,
     doc: &mut Document,
     workspace: &mut crate::ui::Workspace,
     path: &std::path::Path,
@@ -386,7 +386,7 @@ mod tests {
         );
         let (pending, scanner) = bae_app::PendingRegistrations::start();
         app.insert_resource(pending);
-        restore(&mut app, &doc);
+        restore(&app, &doc);
         let (read, reads) = std::sync::mpsc::channel();
         let quit = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (told, wait) = (std::sync::atomic::Ordering::Relaxed, quit.clone());
@@ -433,9 +433,9 @@ mod tests {
         doc.save_as(&path).unwrap();
         assert!(!doc.is_dirty(), "the view is not project data");
 
-        let (mut app2, mut doc2) = app_and_doc();
+        let (app2, mut doc2) = app_and_doc();
         doc2.open(&path).unwrap();
-        restore(&mut app2, &doc2);
+        restore(&app2, &doc2);
         let s = app2.resource::<SharedSession>().unwrap().lock();
         assert_eq!(s.open_comps, [b.clone(), a.clone()]);
         assert_eq!(s.active_comp.as_ref(), Some(&a));
@@ -452,11 +452,11 @@ mod tests {
         run(&mut doc, "comp.create", json!({"name": "Main", "fps": 30}));
         doc.save_as(&path).unwrap();
 
-        let (mut app, mut doc) = app_and_doc();
+        let (app, mut doc) = app_and_doc();
         let held = app.resource::<SharedSession>().unwrap().clone();
         held.lock().preview.profiles[0].repeat = false;
         doc.open(&path).unwrap();
-        restore(&mut app, &doc);
+        restore(&app, &doc);
         let s = held.lock();
         assert_eq!(
             s.active_comp.as_ref().map(ToString::to_string).as_deref(),
@@ -500,9 +500,9 @@ mod tests {
         )
         .unwrap();
 
-        let (mut app2, mut doc2) = app_and_doc();
+        let (app2, mut doc2) = app_and_doc();
         doc2.open(&baez).unwrap();
-        restore(&mut app2, &doc2);
+        restore(&app2, &doc2);
         let s = app2.resource::<SharedSession>().unwrap().lock();
         assert_eq!(s.open_comps, [comp("B"), comp("C"), comp("A")], "tab order");
         assert_eq!(s.active_comp.as_ref(), Some(&comp("C")));
@@ -514,9 +514,9 @@ mod tests {
     #[test]
     fn no_record_or_missing_comps_open_the_first_comp() {
         let dir = tempfile::tempdir().unwrap();
-        let (mut app, mut doc) = app_and_doc();
+        let (app, mut doc) = app_and_doc();
         // Empty project: nothing to open.
-        restore(&mut app, &doc);
+        restore(&app, &doc);
         assert_eq!(active(&app), None);
         run(&mut doc, "comp.create", json!({"name": "First", "fps": 30}));
         run(
@@ -527,9 +527,9 @@ mod tests {
         // Saved without a view (e.g. by an agent or an older build).
         let path = dir.path().join("Plain.bae");
         doc.save_as(&path).unwrap();
-        let (mut app2, mut doc2) = app_and_doc();
+        let (app2, mut doc2) = app_and_doc();
         doc2.open(&path).unwrap();
-        restore(&mut app2, &doc2);
+        restore(&app2, &doc2);
         assert_eq!(active(&app2).as_deref(), Some("/comps/First"));
         // A view naming a comp that no longer exists.
         doc.set_manifest_field(
@@ -538,13 +538,13 @@ mod tests {
         );
         doc.save().unwrap();
         doc2.open(&path).unwrap();
-        restore(&mut app2, &doc2);
+        restore(&app2, &doc2);
         assert_eq!(active(&app2).as_deref(), Some("/comps/First"));
         // A malformed view is ignored the same way.
         doc.set_manifest_field(MANIFEST_KEY, Some(json!("not a view")));
         doc.save().unwrap();
         doc2.open(&path).unwrap();
-        restore(&mut app2, &doc2);
+        restore(&app2, &doc2);
         assert_eq!(active(&app2).as_deref(), Some("/comps/First"));
     }
 }

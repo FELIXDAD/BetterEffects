@@ -260,6 +260,8 @@ impl Workbench {
     /// Whose the workspaces are (`Registry<dyn Craft>`).
     pub fn with_crafts(mut self, crafts: Arc<Registry<dyn Craft>>) -> Self {
         self.crafts = crafts;
+        // (None of these was told yet.)
+        self.front = None;
         self.tell_crafts();
         self
     }
