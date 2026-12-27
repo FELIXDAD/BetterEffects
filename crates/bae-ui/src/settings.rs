@@ -363,6 +363,8 @@ pub struct SettingsDialog {
     host_buttons: Vec<String>,
     /// Host buttons the host greys for now ([`Self::set_button_enabled`]).
     greyed_buttons: Vec<String>,
+    /// Buttons that are not drawn.
+    left_out: Vec<String>,
     /// Values the host fills in for `<…>` placeholders ([`Self::set_info`]).
     infos: Vec<(String, String)>,
     /// The rows of the tables the host fills, by the table's label; and which row of which
@@ -386,7 +388,12 @@ pub struct SettingsDialog {
     color_before: Option<(&'static str, String)>,
     /// A custom skin's color being picked: the skin before, for Cancel.
     skin_edit: Option<skins::SkinEdit>,
+    /// Draws the page called About ([`Self::with_about`]).
+    about: Option<HostPage>,
 }
+
+/// A page only the host can draw; what was pressed on it that the host has to run.
+pub type HostPage = Box<dyn FnMut(&mut Ui) -> Option<&'static str> + Send>;
 
 impl SettingsDialog {
     /// Update the Audio page from the already-open preview stream.
@@ -410,10 +417,22 @@ impl SettingsDialog {
         self.audio_buffer_ms = buffer_ms;
     }
 
+    /// The page called About: it has pictures and links of the program's own.
+    pub fn with_about(mut self, page: HostPage) -> Self {
+        self.about = Some(page);
+        self
+    }
+
     /// Buttons the host handles from [`Self::take_requests`]; every other button
     /// is drawn disabled.
     pub fn with_host_buttons(mut self, ids: &[&str]) -> Self {
         self.host_buttons = ids.iter().map(|s| (*s).to_owned()).collect();
+        self
+    }
+
+    /// Buttons of the pages that this host has no use for: they are not drawn.
+    pub fn without_buttons(mut self, ids: &[&str]) -> Self {
+        self.left_out = ids.iter().map(|s| (*s).to_owned()).collect();
         self
     }
 
@@ -829,6 +848,7 @@ impl SettingsDialog {
                 });
                 ui.add_space(8.0);
             }
+            Item::Button(id, _) if self.left_out.iter().any(|out| out == id) => {}
             Item::Button(id, label) => {
                 if *id == "scripting_expressions.expr_save_theme" {
                     if dialog::button(ui, tr(label), 0.0).clicked() {
@@ -920,6 +940,10 @@ impl SettingsDialog {
                         });
                         ui.add_space(40.0);
                     });
+            }
+            Item::Preview("about") => {
+                let pressed = self.about.as_mut().and_then(|draw| draw(ui));
+                self.requests.extend(pressed.map(str::to_owned));
             }
             Item::Preview(_) => expression_preview::show(ui, &self.draft),
             Item::When(w, item) => {
