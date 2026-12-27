@@ -1,6 +1,6 @@
 # 时间轴 / Timelines
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 241 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记、时码、过渡、音量、目标轨、锁定、输出、启用、链接、编组、间隙、轻移、框选、同轨和跨轨拖放的修饰键时序，以及片段对播放头的吸附。其他焦点与工具边界待补。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 251 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记、时码、过渡、音量、目标轨、锁定、输出、启用、链接、编组、间隙、轻移、框选、同轨和跨轨拖放、吸附及扩展编辑点。其他焦点和编辑边界待补。
 
 101 至 105 覆盖 「pr:panel/timeline」、「pr:menu/window.timelines」。详见 [timeline.json](timeline.json)。
 
@@ -3288,3 +3288,129 @@ V2 和 A1 各新增 [967,1767)，彼此链接。原第二段视频完整，原�
 本机图名为 timeline-b-cdsnoff.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
 
 另见本机图 timeline-b-cdsnoffdx59.png、timeline-b-cdsnoffdx60.png、timeline-b-cdsnoffdx75.png、timeline-b-cdsnoffdx90.png、timeline-b-cdsnoffdx91.png。
+
+## 将所选编辑点扩展到播放指示器 / Extend Selected Edit to Playhead
+
+25 fps，链接选择、吸附、同步锁定开启。目标为 V1 和 A1。两轨未锁，各有四段，序列范围依次为 [0,800)、[800,1600)、[1600,2400)、[2400,3200)，源入点依次为 0、800、0、800。每一对音视频独立链接。时间轴有焦点，播放头在 967 帧，未设序列入出点。每次从无选中片段开始。时间轴左上为原点。选好编辑点后打开序列菜单，核对命令是否可用，收起菜单再按 E。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。
+
+时间区间都不含右端。编辑点的红边在按键前和按键后的图中各核对一次。JSON 的 redEdgePhysical 和 redEdge100 为按键后在视频 y=449〔299.33〕和音频 y=570〔380〕两条线上读到的红色列，忽略被蓝色播放头盖住的部分。带 before 的图为按键前，带 undo 的图为撤消后。
+
+### PR-TIMELINE-242 空选
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.extend-selected-edit-to-playhead」、「pr:menu/sequence.linked-selection」
+
+时码跳到第 967 帧。没有选择片段或编辑点。菜单灰显。按 E。
+
+没有红边或白框，播放头仍在 967。没有改动片段，未撤消。
+
+本机图名为 timeline-b-exnone.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-exnonebefore.png。
+
+### PR-TIMELINE-243 选中片段主体
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.extend-selected-edit-to-playhead」、「pr:menu/sequence.linked-selection」
+
+时码跳到第 967 帧。单击 V1 (886,474)〔590.67,316〕。菜单灰显。按 E。
+
+第二对的白框保留，没有选中任一编辑点。没有改动片段，未撤消。
+
+本机图名为 timeline-b-exbody.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-exbodybefore.png。
+
+### PR-TIMELINE-244 缩短左段的出点
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.extend-selected-edit-to-playhead」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+时码跳到第 700 帧。单击 V1 (662,474)〔441.33,316〕。菜单可用。按 E。
+
+V1 和 A1 的第一段都在 700 结束。下一段起点仍为 800，留下 [700,800) 间隙。两轨左段的右边缘仍红。编辑菜单显示撤消。一次 Ctrl+Z 恢复四对的区间、源入点和链接。
+
+本机图名为 timeline-b-exoutshort.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-exoutshortbefore.png、timeline-b-exoutshortundo.png。
+
+### PR-TIMELINE-245 缩短右段的入点
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.extend-selected-edit-to-playhead」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+时码跳到第 967 帧。单击 V1 (679,474)〔452.67,316〕。菜单可用。按 E。
+
+第一对仍在 800 结束，第二对从 967 开始，源入点同为 967。两轨留下 167 帧间隙，新入点仍红。编辑菜单显示撤消。一次 Ctrl+Z 恢复四对的区间、源入点和链接。
+
+本机图名为 timeline-b-exinshort.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-exinshortbefore.png、timeline-b-exinshortundo.png。
+
+### PR-TIMELINE-246 选中两侧并向右滚动
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.extend-selected-edit-to-playhead」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+时码跳到第 967 帧。按住 Ctrl 单击 V1 (669,474)〔446,316〕 后松开 Ctrl。菜单可用。按 E。
+
+双侧红边从 800 移到 967，第一对延长 167 帧，第二对缩短 167 帧且源入点变为 967。两段之间无空隙。编辑菜单显示撤消。一次 Ctrl+Z 恢复四对的区间、源入点和链接。
+
+本机图名为 timeline-b-exroll.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-exrollbefore.png、timeline-b-exrollundo.png。
+
+### PR-TIMELINE-247 只选出点，目标位置已有右段
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.extend-selected-edit-to-playhead」、「pr:menu/sequence.linked-selection」
+
+时码跳到第 967 帧。单击 V1 (662,474)〔441.33,316〕。菜单可用。按 E。
+
+第一对仍在 800 结束。红边仍在切点左侧。浮动提示指出 V1 的修剪被阻挡。播放头保持在 967。没有改动片段，未撤消。
+
+本机图名为 timeline-b-exoutlong.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-exoutlongbefore.png。
+
+### PR-TIMELINE-248 只选入点，目标位置已有左段
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.extend-selected-edit-to-playhead」、「pr:menu/sequence.linked-selection」
+
+时码跳到第 700 帧。单击 V1 (679,474)〔452.67,316〕。菜单可用。按 E。
+
+第二对仍从 800 开始。红边在切点右侧。提示同 247。播放头保持在 700。没有改动片段，未撤消。
+
+本机图名为 timeline-b-exinlong.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-exinlongbefore.png。
+
+### PR-TIMELINE-249 左段源素材已到末尾
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.extend-selected-edit-to-playhead」、「pr:menu/sequence.linked-selection」
+
+时码跳到第 1800 帧。按住 Ctrl 单击 V1 (1029,474)〔686,316〕 后松开 Ctrl。菜单可用。按 E。
+
+第二对使用源 [800,1600)，第三对使用源 [0,800)。双侧红边仍在 1600。提示指出 V1 可用的素材长度不足，播放头留在 1800。没有改动片段，未撤消。
+
+本机图名为 timeline-b-exmidbound.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-exmidboundbefore.png。
+
+### PR-TIMELINE-250 只改画面入点
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.extend-selected-edit-to-playhead」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+时码跳到第 967 帧。按住 Alt 单击 V1 (679,474)〔452.67,316〕 后松开 Alt。菜单可用。按 E。
+
+只有 V1 的第二段从 967 开始，源入点改为 967，红边在该处。A1 仍从 800 开始，没有红边。两段仍互链，未见红色失同步数字。编辑菜单显示撤消。一次 Ctrl+Z 恢复四对的区间、源入点和链接。
+
+本机图名为 timeline-b-exaltv.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-exaltvbefore.png、timeline-b-exaltvundo.png。
+
+### PR-TIMELINE-251 播放头在双侧编辑点上
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.extend-selected-edit-to-playhead」、「pr:menu/sequence.linked-selection」
+
+时码跳到第 800 帧。按住 Ctrl 单击 V1 (669,474)〔446,316〕 后松开 Ctrl。菜单可用。按 E。
+
+红边和播放头仍在 800。没有看到 247 或 249 的提示。没有改动片段，未撤消。
+
+本机图名为 timeline-b-exsame.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-exsamebefore.png。
