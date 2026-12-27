@@ -9,7 +9,11 @@
 //! While a menu is open the rest of the window sees neither the pointer nor
 //! the keyboard ([`MenuBar::rest`]), as with a system menu: a text field keeps
 //! the focus and what is selected in it, so Copy and Paste chosen in the bar
-//! still go there.
+//! still go there. The keyboard has it as in a Windows menu bar ([`keyboard`]),
+//! and screen readers read it as a menu bar ([`spoken`]).
+
+mod keyboard;
+mod spoken;
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -18,11 +22,10 @@ use egui::containers::menu::menu_style;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
     Align, Color32, Context, Frame, Galley, Layout, Popup, PopupCloseBehavior, PopupKind, Rect,
-    RectAlign, Response, ScrollArea, Sense, Stroke, TextStyle, Ui, UiBuilder, Vec2, WidgetType,
-    pos2, vec2,
+    RectAlign, Response, ScrollArea, Sense, Stroke, TextStyle, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
-use crate::a11y::Accessible as _;
+pub use self::keyboard::Enter;
 use crate::theme::color;
 use crate::widgets::{SUBMENU_ARROW, paint_check};
 
@@ -128,8 +131,7 @@ pub struct MenuBar {
     pub(crate) place: Option<Place>,
     /// The pointer says what is lit; keys do until it moves again.
     pub(crate) by_pointer: bool,
-    /// The letters that choose a title or a line are underlined.
-    pub(crate) letters: bool,
+    keyboard: keyboard::Keyboard,
     /// The title the pointer went down on.
     pressed: Option<usize>,
     /// A menu is or was open in this frame.
@@ -201,20 +203,20 @@ fn fitting(widths: &[f32], more: f32, room: f32) -> usize {
 }
 
 impl MenuBar {
-    /// Whether one of its menus is open.
+    /// Whether one of its menus is open, or a title has the keyboard (Alt).
     pub fn is_open(&self) -> bool {
-        self.place.is_some()
+        self.place.is_some() || self.keyboard.on_title.is_some()
     }
 
-    /// Closes the open menu.
+    /// Closes the open menu; the keyboard leaves the bar.
     pub fn close(&mut self) {
-        self.place = None;
+        self.leave();
     }
 
     /// Draws the titles in `rect` from its left, and the open menu under its
     /// title. Titles that do not fit are in a last menu, [`MORE_TEXT`].
     pub fn show(&mut self, ui: &mut Ui, rect: Rect, menus: &dyn Menus) -> Shown {
-        let was_open = self.is_open();
+        let was_open = self.place.is_some();
         let titles = menus.titles();
         let place = UiBuilder::new().id_salt("bae.menu-bar").max_rect(rect);
         let ui = &mut ui.new_child(place);
@@ -237,6 +239,24 @@ impl MenuBar {
         }
         self.focused = focused;
 
+        let lines = |title: usize| match title {
+            MORE => (count..titles.len())
+                .map(|i| Line::Submenu {
+                    text: titles[i].text.clone(),
+                    enabled: titles[i].enabled,
+                    lines: menus.lines(i),
+                })
+                .collect(),
+            i => menus.lines(i),
+        };
+        let bar = keyboard::Bar {
+            titles: &titles,
+            shown: count,
+            lines: &lines,
+        };
+        let mut chosen = self.keys(ui.ctx(), &bar);
+        spoken::bar(ui, count + usize::from(count < titles.len()));
+
         let mut right = rect.left();
         let mut shown = Vec::with_capacity(count + 1);
         for (i, label) in labels.iter().enumerate().take(count) {
@@ -244,36 +264,37 @@ impl MenuBar {
                 Rect::from_min_size(pos2(right, rect.top()), vec2(widths[i], rect.height()));
             right = place.right();
             let title = self.title(ui, place, i, label, titles[i].enabled);
+            self.say_title(&title, i, i, &titles[i]);
             shown.push((i, title));
         }
         if count < titles.len() {
             let place =
                 Rect::from_min_size(pos2(right, rect.top()), vec2(more_width, rect.height()));
             right = place.right();
-            shown.push((MORE, self.title(ui, place, MORE, &more, true)));
+            let title = self.title(ui, place, MORE, &more, true);
+            let named = Title {
+                text: MORE_TEXT.to_owned(),
+                enabled: true,
+            };
+            self.say_title(&title, MORE, count, &named);
+            shown.push((MORE, title));
         }
 
-        let mut chosen = None;
         let open = self.place.as_ref().map(|p| p.title);
         // (The window got wider or narrower: its title may be gone.)
         match shown.iter().find(|(i, _)| Some(*i) == open) {
             Some((i, title)) => {
-                let lines = match *i {
-                    MORE => (count..titles.len())
-                        .map(|i| Line::Submenu {
-                            text: titles[i].text.clone(),
-                            enabled: titles[i].enabled,
-                            lines: menus.lines(i),
-                        })
-                        .collect(),
-                    i => menus.lines(i),
-                };
+                let text = titles.get(*i).map_or(MORE_TEXT, |t| t.text.as_str());
                 let on_titles = shown.iter().any(|(_, t)| t.contains_pointer());
-                chosen = self.menu(title, &lines, on_titles);
+                let clicked = self.menu(title, text, &lines(*i), on_titles);
+                chosen = chosen.or(clicked);
             }
             None => self.place = None,
         }
-        self.busy = was_open || self.is_open();
+        if !self.is_open() {
+            self.leave();
+        }
+        self.busy = was_open || self.place.is_some();
         Shown { right, chosen }
     }
 
@@ -313,13 +334,18 @@ impl MenuBar {
             self.place = (!is_open(self)).then(|| Place::at(i));
             self.by_pointer = true;
             Popup::close_all(ui.ctx());
-        } else if enabled && self.is_open() && !is_open(self) && moved && title.contains_pointer() {
+        } else if enabled
+            && self.place.is_some()
+            && !is_open(self)
+            && moved
+            && title.contains_pointer()
+        {
             self.place = Some(Place::at(i));
         }
         if pressed {
             self.pressed = Some(i);
         }
-        let open = is_open(self);
+        let open = is_open(self) || self.keyboard.on_title == Some(i);
         if open || enabled && title.hovered() {
             let fill = match open {
                 true => color::BUTTON_ON,
@@ -332,14 +358,28 @@ impl MenuBar {
             (true, true) => color::TEXT_STRONG,
             (true, false) => color::TEXT,
         };
-        let galley = label.galley(ui, ink, self.letters);
+        let galley = label.galley(ui, ink, self.keyboard.letters(ui.ctx()));
         let at = rect.center() - galley.size() / 2.0;
         ui.painter().galley(at, galley, ink);
-        title.labeled(WidgetType::Button, &label.text)
+        title
     }
 
-    /// The open menu under `title`; the id of the line that was chosen.
-    fn menu(&mut self, title: &Response, lines: &[Line], on_titles: bool) -> Option<String> {
+    /// Title `i`, the `nth` in the bar, drawn as `response`, for screen readers.
+    fn say_title(&self, response: &Response, i: usize, nth: usize, title: &Title) {
+        let open = self.place.as_ref().is_some_and(|p| p.title == i);
+        let focus = self.keyboard.on_title == Some(i);
+        spoken::title(response, title, nth, open, focus);
+    }
+
+    /// The open menu under `title`, which says `text`; the id of the line that
+    /// was chosen.
+    fn menu(
+        &mut self,
+        title: &Response,
+        text: &str,
+        lines: &[Line],
+        on_titles: bool,
+    ) -> Option<String> {
         let ctx = &title.ctx;
         let mut place = self.place.take()?;
         let mut drawn = Drawn {
@@ -348,7 +388,7 @@ impl MenuBar {
             pointer_on: false,
             // The pointer went down on a title and is let go on a line.
             dragged: self.pressed.is_some() && ctx.input(|i| i.pointer.primary_released()),
-            letters: self.letters,
+            letters: self.keyboard.letters(ctx),
             before: std::mem::take(&mut self.submenus),
             submenus: Vec::new(),
             chosen: None,
@@ -357,7 +397,7 @@ impl MenuBar {
         let popup = Popup::menu(title)
             .open(true)
             .close_behavior(PopupCloseBehavior::IgnoreClicks)
-            .show(|ui| drawn.level(ui, lines, 0, room));
+            .show(|ui| drawn.level(ui, text, lines, 0, room));
         let mut close = drawn.chosen.is_some();
         if let Some(popup) = popup {
             drawn.pointer_on |= is_on(&popup.response);
@@ -376,7 +416,10 @@ impl MenuBar {
             place.lit.truncate(place.open);
         }
         match close {
-            true => ctx.request_repaint(),
+            true => {
+                self.leave();
+                ctx.request_repaint();
+            }
             false => self.place = Some(place),
         }
         chosen
@@ -404,8 +447,10 @@ enum End<'a> {
 }
 
 impl Drawn<'_> {
-    /// The menu of `level`, scrolling when it is higher than `room`.
-    fn level(&mut self, ui: &mut Ui, lines: &[Line], level: usize, room: f32) {
+    /// The menu of `level`, that of the title or line `text`, scrolling when it
+    /// is higher than `room`.
+    fn level(&mut self, ui: &mut Ui, text: &str, lines: &[Line], level: usize, room: f32) {
+        spoken::menu(ui, text, lines);
         ui.spacing_mut().item_spacing.y = 0.0;
         let row = ui.spacing().interact_size.y + 2.0;
         let height = |line: &Line| match line {
@@ -423,8 +468,8 @@ impl Drawn<'_> {
             .show(ui, |ui| self.lines(ui, lines, level, size));
     }
 
-    fn lines(&mut self, ui: &mut Ui, lines: &[Line], level: usize, size: Vec2) {
-        for (i, line) in lines.iter().enumerate() {
+    fn lines(&mut self, ui: &mut Ui, all: &[Line], level: usize, size: Vec2) {
+        for (i, line) in all.iter().enumerate() {
             match line {
                 Line::Separator => separator(ui, size.x),
                 Line::Item {
@@ -438,10 +483,7 @@ impl Drawn<'_> {
                     let end = End::Keys(keys.as_deref());
                     let checks = checked.unwrap_or(false);
                     let drawn = self.line(ui, size, (level, i), &label, *enabled, checks, end);
-                    let drawn = match checked {
-                        Some(on) => drawn.labeled_toggle(WidgetType::Checkbox, &label.text, *on),
-                        None => drawn.labeled(WidgetType::Button, &label.text),
-                    };
+                    spoken::line(&drawn, all, i, false, self.has_keyboard(level, i));
                     if drawn.clicked() || *enabled && self.dragged && drawn.contains_pointer() {
                         self.chosen = Some(id.clone());
                     }
@@ -452,23 +494,29 @@ impl Drawn<'_> {
                     lines,
                 } => {
                     let label = Label::new(text);
-                    let drawn = self
-                        .line(ui, size, (level, i), &label, *enabled, false, End::Arrow)
-                        .labeled(WidgetType::Button, &label.text);
+                    let drawn =
+                        self.line(ui, size, (level, i), &label, *enabled, false, End::Arrow);
                     if drawn.clicked() {
                         self.place.point(level, i, true, true);
                     }
-                    if self.place.is_lit(level, i) && self.place.open > level {
-                        self.submenu(ui, &drawn, lines, level + 1);
+                    let open = self.place.is_lit(level, i) && self.place.open > level;
+                    spoken::line(&drawn, all, i, open, self.has_keyboard(level, i));
+                    if open {
+                        self.submenu(ui, &drawn, text, lines, level + 1);
                     }
                 }
             }
         }
     }
 
-    /// The submenu of `line`, beside it: on the left where there is no room on
-    /// the right.
-    fn submenu(&mut self, ui: &Ui, line: &Response, lines: &[Line], level: usize) {
+    /// Whether `line` of `level` is the one the keys are at.
+    fn has_keyboard(&self, level: usize, line: usize) -> bool {
+        !self.by_pointer && self.place.open == level && self.place.is_lit(level, line)
+    }
+
+    /// The submenu of `line`, which says `text`, beside it: on the left where
+    /// there is no room on the right.
+    fn submenu(&mut self, ui: &Ui, line: &Response, text: &str, lines: &[Line], level: usize) {
         let frame = Frame::menu(ui.style());
         let margin = frame.total_margin().sum();
         // Its first line is as high as this one.
@@ -490,7 +538,7 @@ impl Drawn<'_> {
                 if line.is_pointer_button_down_on() || line.clicked() {
                     ui.ctx().move_to_top(ui.layer_id());
                 }
-                self.level(ui, lines, level, room);
+                self.level(ui, text, lines, level, room);
             });
         if let Some(popup) = popup {
             self.pointer_on |= is_on(&popup.response);
@@ -531,7 +579,8 @@ impl Drawn<'_> {
                 }
             }
         }
-        let lit = enabled && self.place.is_lit(level, i);
+        // (A greyed line only by the keyboard.)
+        let lit = self.place.is_lit(level, i);
         if lit && !self.by_pointer && !ui.clip_rect().contains_rect(rect) {
             ui.scroll_to_rect(rect, None);
         }
@@ -665,6 +714,10 @@ mod tests {
         time: f64,
         /// Labels and places of what was drawn, as a screen reader gets them.
         nodes: Vec<(String, Rect)>,
+        /// All that a screen reader gets.
+        read: Option<egui::accesskit::TreeUpdate>,
+        /// An input method (Pinyin) gets the keys.
+        ime: bool,
     }
 
     impl Window {
@@ -679,6 +732,8 @@ mod tests {
                 shown: None,
                 time: 0.0,
                 nodes: Vec::new(),
+                read: None,
+                ime: false,
             };
             window.frame(Vec::new());
             window
@@ -703,7 +758,9 @@ mod tests {
                 });
             });
             out.textures_delta.clear();
-            let nodes = out.platform_output.accesskit_update.unwrap().nodes;
+            self.ime = out.platform_output.ime.is_some();
+            self.read = out.platform_output.accesskit_update;
+            let nodes = &self.read.as_ref().unwrap().nodes;
             self.nodes = nodes
                 .iter()
                 .filter_map(|(_, n)| {
@@ -743,6 +800,42 @@ mod tests {
         fn point(&mut self, at: Pos2) {
             self.frame(vec![Event::PointerMoved(at)]);
             self.frame(Vec::new());
+        }
+
+        /// Pressed and released again; a letter also is typed.
+        fn key(&mut self, key: egui::Key, modifiers: Modifiers) -> Option<String> {
+            let event = |pressed| Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            };
+            let mut events = vec![event(true)];
+            let name = key.symbol_or_name();
+            if name.len() == 1 && !modifiers.any() {
+                events.push(Event::Text(name.to_lowercase()));
+            }
+            events.push(event(false));
+            self.frame(events)
+        }
+
+        /// What a screen reader is told of the title or line that says `label`.
+        fn read(&self, label: &str) -> &egui::accesskit::Node {
+            let nodes = &self.read.as_ref().unwrap().nodes;
+            // (An open menu says what its title does.)
+            let lines = nodes
+                .iter()
+                .filter(|(_, n)| n.role() != egui::accesskit::Role::Menu);
+            let mut found = lines.filter(|(_, n)| n.label() == Some(label));
+            &found.next().unwrap_or_else(|| panic!("no {label}")).1
+        }
+
+        /// What a screen reader is told has the keyboard.
+        fn read_focus(&self) -> Option<&str> {
+            let read = self.read.as_ref().unwrap();
+            let mut nodes = read.nodes.iter();
+            nodes.find(|(id, _)| *id == read.focus)?.1.label()
         }
 
         fn click(&mut self, at: Pos2) -> Option<String> {
@@ -861,6 +954,113 @@ mod tests {
         // A click elsewhere in the window takes it as before.
         w.click(pos2(580.0, 380.0));
         assert!(!w.ctx.text_edit_focused());
+    }
+
+    #[test]
+    fn the_keys_choose_and_the_text_field_goes_on() {
+        use egui::Key;
+        let mut w = Window::new(600.0);
+        w.bar.keyboard = keyboard::Keyboard::hearing_alt();
+        let words = Id::new("words");
+        w.ctx.memory_mut(|m| m.request_focus(words));
+        w.frame(Vec::new());
+        assert!(w.ime);
+        w.key(Key::E, Modifiers::ALT);
+        w.frame(Vec::new());
+        assert!(w.bar.is_open() && w.has("copy") && !w.ime);
+        // Not a letter of the menu: typed nowhere.
+        w.key(Key::Z, Modifiers::NONE);
+        w.key(Key::Tab, Modifiers::NONE);
+        assert_eq!(w.key(Key::ArrowDown, Modifiers::NONE), None);
+        // The greyed line; the one after the separator.
+        assert_eq!(w.key(Key::Enter, Modifiers::NONE), None);
+        w.key(Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(w.key(Key::Enter, Modifiers::NONE).as_deref(), Some("1.on"));
+        w.frame(Vec::new());
+        assert!(!w.bar.is_open() && !w.has("copy") && w.ime);
+        // Esc closes the menus, not the field.
+        w.key(Key::E, Modifiers::ALT);
+        w.key(Key::Escape, Modifiers::NONE);
+        assert!(w.bar.is_open() && !w.has("copy"));
+        w.key(Key::Escape, Modifiers::NONE);
+        w.frame(Vec::new());
+        assert!(!w.bar.is_open());
+        assert_eq!(w.ctx.memory(|m| m.focused()), Some(words));
+        assert_eq!(w.text, "some words");
+        w.key(Key::Z, Modifiers::NONE);
+        assert!(w.text.contains('z'), "{}", w.text);
+    }
+
+    #[test]
+    fn the_keys_go_on_where_the_pointer_was() {
+        use egui::Key;
+        let mut w = Window::new(600.0);
+        w.click(w.place("File"));
+        w.point(w.place("on"));
+        w.key(Key::ArrowDown, Modifiers::NONE);
+        w.key(Key::ArrowRight, Modifiers::NONE);
+        w.frame(Vec::new());
+        assert!(w.has("0"));
+        // The pointer lies still on another line.
+        w.frame(Vec::new());
+        assert_eq!(w.key(Key::Enter, Modifiers::NONE).as_deref(), Some("0.0"));
+        // A menu that was opened with a click closes at once.
+        w.click(w.place("File"));
+        w.key(Key::Escape, Modifiers::NONE);
+        assert!(!w.bar.is_open());
+    }
+
+    #[test]
+    fn a_screen_reader_gets_a_menu_bar() {
+        use egui::Key;
+        use egui::accesskit::{Role, Toggled};
+        let mut w = Window::new(600.0);
+        w.bar.keyboard = keyboard::Keyboard::hearing_alt();
+        let roles = |w: &Window, role| {
+            let nodes = &w.read.as_ref().unwrap().nodes;
+            nodes.iter().filter(|(_, n)| n.role() == role).count()
+        };
+        assert_eq!((roles(&w, Role::MenuBar), roles(&w, Role::Menu)), (1, 0));
+        let edit = w.read("Edit");
+        assert_eq!(
+            (edit.role(), edit.is_expanded()),
+            (Role::MenuItem, Some(false))
+        );
+        assert_eq!(edit.access_key(), Some("E"));
+        assert_eq!(w.read("Effects & Presets").access_key(), Some("P"));
+        let alt = |m| vec![Event::ModifiersChanged(m)];
+        w.frame(alt(Modifiers::ALT));
+        w.frame(alt(Modifiers::NONE));
+        assert_eq!(w.read_focus(), Some("File"));
+        w.key(Key::ArrowRight, Modifiers::NONE);
+        assert_eq!(w.read_focus(), Some("Edit"));
+        w.key(Key::ArrowDown, Modifiers::NONE);
+        w.frame(Vec::new());
+        assert_eq!((roles(&w, Role::Menu), w.read_focus()), (1, Some("copy")));
+        assert_eq!(w.read("Edit").is_expanded(), Some(true));
+        assert_eq!(w.read("copy").keyboard_shortcut(), Some("Ctrl+C"));
+        // Greyed ones are read too.
+        w.key(Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(w.read_focus(), Some("grey"));
+        assert!(w.read("grey").is_disabled() && !w.read("copy").is_disabled());
+        w.key(Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(w.read_focus(), Some("on"));
+        let on = w.read("on");
+        assert_eq!(on.role(), Role::MenuItemCheckBox);
+        assert_eq!(on.toggled(), Some(Toggled::True));
+        // (Separators are not counted.)
+        assert_eq!(on.position_in_set(), Some(2));
+        w.key(Key::ArrowDown, Modifiers::NONE);
+        w.key(Key::ArrowRight, Modifiers::NONE);
+        w.frame(Vec::new());
+        assert_eq!((roles(&w, Role::Menu), w.read_focus()), (2, Some("0")));
+        // Out: the window's own focus again.
+        w.key(Key::Escape, Modifiers::NONE);
+        w.key(Key::Escape, Modifiers::NONE);
+        assert_eq!(w.read_focus(), Some("Edit"));
+        w.key(Key::Escape, Modifiers::NONE);
+        w.frame(Vec::new());
+        assert_eq!((roles(&w, Role::Menu), w.read_focus()), (0, None));
     }
 
     #[test]
