@@ -4,6 +4,7 @@
 
 mod below;
 mod buttons;
+mod pair;
 mod screen;
 
 use std::sync::Arc;
@@ -15,14 +16,16 @@ use bae_gpu::viewport::ViewportTextureRegistry;
 use bae_ui::drag::{self, ItemDrag};
 use bae_ui::theme::color as colors;
 use bae_ui::{Invocation, Panel, PanelContext, TabInfo, tr};
-use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
+use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde_json::Value;
 
 use crate::actions;
+use crate::markers;
 use crate::session::{Deck, EditSession, SharedEdit};
 use crate::windows::{self, State};
 use below::Below;
 pub(crate) use below::PartDrag;
+pub(crate) use pair::{Pair, cut_of};
 pub(crate) use screen::Kit;
 use screen::{Screen, Wanted};
 
@@ -35,6 +38,7 @@ pub(crate) struct MonitorPanel {
     program: SharedEdit,
     kit: Kit,
     screen: Option<Screen>,
+    beside: pair::Beside,
     below: Below,
 }
 
@@ -48,6 +52,7 @@ impl MonitorPanel {
             program,
             kit,
             screen: None,
+            beside: pair::Beside::default(),
             below,
         }
     }
@@ -82,7 +87,15 @@ impl Panel for MonitorPanel {
         // (Beside the picture too: PR-PROGRAM-MONITOR-502.)
         let back = ui.interact(picture, ui.id().with("menu"), Sense::click());
         self.menu(cx, &session, &back);
+        // (It is not trimmed any more once no cut is selected.)
+        session.trims = session.trims.filter(|_| session.points.is_some());
+        let pair = session.pair.is_some() || session.trims.is_some();
+        let mut trimmed = None;
         match &shown {
+            Some(t) if pair && session.deck == Deck::Program => {
+                let room = picture.shrink2(vec2(0.0, 6.0));
+                trimmed = self.beside.ui(ui, cx, &self.kit, &session, (t, room));
+            }
             Some(t) => self.picture(ui, cx, &session, t, picture),
             // (Its pictures and their memory go with what was shown last.)
             None => self.screen = None,
@@ -97,8 +110,12 @@ impl Panel for MonitorPanel {
             .below
             .ui(ui, cx, &mut session, shown.as_deref(), (below, late));
         drop(session);
-        if let Some(action) = pressed {
-            self.run(&action, cx);
+        match pressed.or(trimmed) {
+            Some(own) if own.id.starts_with("monitor.") => {
+                self.below.set(&own.id, to(&own.params));
+            }
+            Some(action) => _ = self.run(&action, cx),
+            None => {}
         }
     }
 
@@ -133,6 +150,59 @@ impl Panel for MonitorPanel {
     }
 }
 
+/// What is written over the picture at first: at the left in the middle the time of the source
+/// that is seen, and below in the middle what the markers say that are there. (How it looks was
+/// not measured, only what is where, how large and how dark: PR-PROGRAM-MONITOR-OVERLAYS-101 to
+/// 108.)
+fn overlays(
+    p: &egui::Painter,
+    cx: &PanelContext<'_>,
+    session: &EditSession,
+    t: &Timeline,
+    frame: Rect,
+) {
+    let now = session.playhead();
+    let write = |at: Pos2, align: Align2, text: String| {
+        let font = egui::FontId::proportional(16.0);
+        let text = p.layout_no_wrap(text, font, Color32::WHITE);
+        let rect = align.anchor_size(at, text.size() + vec2(10.0, 4.0));
+        p.rect_filled(rect, 0.0, Color32::from_black_alpha(128));
+        p.galley(rect.min + vec2(5.0, 2.0), text, Color32::WHITE);
+    };
+    let inside = frame.shrink2(frame.size() * 0.05);
+    let seen = t.frame_at(now);
+    if let Some(top) = seen.video.last()
+        && let Some(source) = &top.clip.source
+        && let Some(own) = bae_edit::query::source(cx.stage, source)
+    {
+        let rate = own.frame_rate.unwrap_or(t.sequence.frame_rate);
+        let text = crate::timecode::timecode(rate, top.clip_time);
+        write(inside.left_center(), Align2::LEFT_CENTER, text);
+    }
+    let there = markers::listed(session, cx.stage, t, None).into_iter();
+    let there = there.filter(|m| {
+        let frame = t.sequence.frame_rate.frame_duration();
+        (m.at..m.at + m.marker.duration.max(frame)).contains(&now)
+    });
+    let said = there.map(|m| match m.marker.comment.is_empty() {
+        true => m.marker.name,
+        false => m.marker.comment,
+    });
+    let said: Vec<_> = said.filter(|s| !s.is_empty()).collect();
+    if !said.is_empty() {
+        write(
+            inside.center_bottom(),
+            Align2::CENTER_BOTTOM,
+            said.join("  "),
+        );
+    }
+}
+
+/// What a line of a menu or a button of the monitor's own turns to.
+fn to(params: &Value) -> u32 {
+    params["to"].as_u64().unwrap_or(0) as u32
+}
+
 fn open(resources: &Resources, kit: &Kit) -> Option<Screen> {
     let gpu = resources.get::<Arc<GpuContext>>()?.clone();
     let registry = resources.get::<Arc<ViewportTextureRegistry>>()?.clone();
@@ -147,7 +217,6 @@ impl MonitorPanel {
             Deck::Source => "source",
         };
         let empty = session.timeline().is_none();
-        let to = |params: &Value| params["to"].as_u64().unwrap_or(0) as u32;
         let below = &self.below;
         let state = |id: &str, params: &Value| State {
             off: empty,
@@ -220,6 +289,17 @@ impl MonitorPanel {
         if let Some(picture) = screen.picture() {
             let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             p.image(picture, frame, all, Color32::WHITE);
+        }
+        if self.below.is("monitor.show", below::SAFE) {
+            // Of actions 10 %, of titles 20 % (PR-PROGRAM-MONITOR-OVERLAYS-101): half on each side.
+            let line = Stroke::new(1.0, Color32::from_white_alpha(150));
+            for part in [0.05, 0.1] {
+                let inside = frame.shrink2(frame.size() * part);
+                p.rect_stroke(inside, 0.0, line, StrokeKind::Middle);
+            }
+        }
+        if self.below.is("monitor.show", below::OVERLAYS) {
+            overlays(&p, cx, session, t, frame);
         }
     }
 }

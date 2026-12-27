@@ -962,6 +962,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bae-interop-photo"
+version = "0.2.5"
+dependencies = [
+ "bae-blocks",
+ "bae-model",
+ "bae-photo",
+ "rayon",
+ "rust-motion-psd",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "bae-interop-psd"
 version = "0.2.5"
 dependencies = [
