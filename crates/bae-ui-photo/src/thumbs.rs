@@ -335,9 +335,10 @@ mod tests {
             let mut requests = PanelRequests::default();
             let cx = PanelContext::new(&id, "a", &stage, &me, &resources, &mut requests);
             let mut there = false;
-            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 there = thumbs.of(ui, &cx, &info, &layer, false).is_some();
             });
+            output.textures_delta.clear();
             let mut all = output.viewport_output.values();
             (there, all.next().unwrap().repaint_delay)
         };
