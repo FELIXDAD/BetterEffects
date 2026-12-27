@@ -306,8 +306,8 @@ impl AppDirs {
         ] {
             std::fs::create_dir_all(dir)?;
         }
-        // (BAE's, which a trial leaves alone.)
-        if crate::trial().is_none() {
+        // (A pack to try leaves BAE's alone.)
+        if crate::trial().is_none() || *crate::product() == crate::BAE {
             std::fs::create_dir_all(&self.user_plugins)?;
         }
         Ok(())
