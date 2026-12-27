@@ -392,6 +392,20 @@ pub struct FrameContext {
     /// ([`LayerDetail::Effects`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beside: Vec<BesideEffect>,
+    /// OCIO manages the project's colours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ocio: Option<OcioNames>,
+}
+
+/// What a plug-in is told of a project OCIO manages the colours of.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OcioNames {
+    /// The configuration, as After Effects names it, or its file.
+    pub configuration: String,
+    /// Where that can be read.
+    pub file: Option<PathBuf>,
+    /// The working colour space; empty: none.
+    pub working: String,
 }
 
 /// An effect on the layer of the one that renders, which may call it.
@@ -423,6 +437,7 @@ impl FrameContext {
             ahead: self.ahead,
             place: self.place,
             beside: self.beside.clone(),
+            ocio: self.ocio.clone(),
         }
     }
 }
