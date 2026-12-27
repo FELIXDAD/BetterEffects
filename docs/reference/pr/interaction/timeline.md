@@ -1,8 +1,8 @@
 # 时间轴 / Timelines
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。外观 5 项，剪辑行为 8 项。其余操作与键盘焦点、数值框、错误情况待测。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。外观 5 项，剪辑行为 8 项，字幕操作 6 项。其余操作与键盘焦点、数值框、错误情况待测。
 
-以下各项覆盖 「pr:panel/timeline」、「pr:menu/window.timelines」。详见 [timeline.json](timeline.json)。
+101 至 105 覆盖 「pr:panel/timeline」、「pr:menu/window.timelines」。详见 [timeline.json](timeline.json)。
 
 ## 面板布局
 
@@ -244,3 +244,101 @@ J 倒放。前四下约为 1、2、4、8 倍。第五、六下在一组里实测
 两个方向三次拟合倍率中位数都是 0.1692。除以空格的 0.6865，均约为正常播放的 0.2465 倍，即接近四分之一。精确标称速度没量准。点按一帧的情况另见 PR-TIMELINE-005。
 
 本机图名为 timeline-clock-1-kl.png、timeline-clock-1-kl-bounds.png、timeline-clock-1-kj.png、timeline-clock-1-kj-bounds.png、timeline-clock-2-kl.png、timeline-clock-2-kl-bounds.png、timeline-clock-2-kj.png、timeline-clock-2-kj-bounds.png、timeline-clock-3-kl.png、timeline-clock-3-kl-bounds.png、timeline-clock-3-kj.png、timeline-clock-3-kj-bounds.png。
+
+## 手动字幕与 C1 轨道
+
+960 × 540、25 fps 短序列。播放头在第 50 帧。局部图从时间轴面板左上角开始。坐标相对面板左上角，菜单尺寸单列。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+### PR-TIMELINE-009 加入第一条字幕轨
+
+「pr:panel/timeline」、「pr:menu/sequence.captions.add-new-caption-track」
+
+三个视频轨和三个音频轨，无字幕，无剪辑选中。从序列 › 字幕 › 添加新字幕轨道展开格式，按 Esc 关列表。保留字幕、无样式。点确定。
+
+格式列表从上到下为澳大利亚“OP-47”、CEA-608、CEA-708、EBU 字幕、字幕（勾）、图文电视。列表宽 300〔200〕，行距 36〔24〕。
+
+时间轴标尺下出现 C1，位于视频轨上方。从左到右为锁、轨号、同步锁定图形、眼睛、字幕名称。轨道头下方出现分隔带。当前没有字幕块。视频和音频片段未切开，播放头仍为 00:00:02:00。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| C1 轨道头 | 2.67 | 86 | 204 | 24 |
+| 锁 | 46 | 91.33 | 10.67 | 12.67 |
+| 轨号 | 68.67 | 94 | 11.33 | 8 |
+| 同步锁定图形 | 92.67 | 92.67 | 12 | 9.33 |
+| 眼睛 | 116 | 94 | 12.67 | 8.67 |
+| 字幕名称 | 139.33 | 92 | 22.67 | 11.33 |
+| 分隔带 | 2.67 | 110 | 852 | 5.33 |
+
+本机图名为 timeline-caption-track.png。尺寸 1282 × 660〔854.67 × 440〕。
+
+另见本机图 caption-track.png、caption-track-formats.png。
+
+### PR-TIMELINE-010 空轨道头右键
+
+「pr:panel/timeline」、「pr:menu/sequence.captions.add-new-caption-track」
+
+C1 为空。右击轨名 (221,148)〔147.33,98.67〕。
+
+翻译字幕灰显，添加和删除单个轨道均可用。轨道设置在最后。按 Esc 退出。未调用翻译。
+
+1. 重命名
+2. 添加单个轨道
+3. 删除单个轨道
+4. 翻译字幕...（灰）
+5. 删除轨道...
+6. 打开“文本”面板
+7. 轨道设置...
+
+本机图名为 timeline-caption-header-menu.png。尺寸 256 × 295〔170.67 × 196.67〕。
+
+### PR-TIMELINE-011 在播放指示器处添加字幕
+
+「pr:panel/timeline」、「pr:menu/sequence.captions.add-caption-at-playhead」、「pr:panel/program-monitor」、「pr:panel/properties」
+
+播放头在 50，C1 为空且未锁定。打开序列 › 字幕。菜单中显示所有字幕轨道带圆点。单击在播放指示器处添加字幕。
+
+C1 新增一块棕色字幕，带白色选框。第 50 帧起，第 125 帧止（不含），一共 75 帧，即 3 秒。项目中字幕片段由 0 变 1。播放头未动。节目监视器的画面底部显示新建字幕，属性计数 1/1。相同位置新建文字图形的 125 帧结果见 PR-PROGRAM-MONITOR-401。
+
+菜单列出 Ctrl+Alt+C。此条通过菜单执行，未按该组合键。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 字幕片段含选框 | 222 | 86 | 21.33 | 24 |
+
+本机图名为 timeline-caption-after.png。尺寸 1282 × 660〔854.67 × 440〕。
+
+另见本机图 timeline-caption-submenu.png、program-monitor-caption.png、properties-caption-created.png。
+
+### PR-TIMELINE-012 有字幕后再次右击轨名
+
+「pr:panel/timeline」、「pr:menu/sequence.captions.add-caption-at-playhead」
+
+C1 含一段字幕。右击轨名 (221,148)〔147.33,98.67〕。再选择末项轨道设置。
+
+翻译字幕由灰转黑，其余行顺序保持。轨道设置窗口有合字和印地语数字，按 Esc 不改。未调用翻译。
+
+本机图名为 timeline-caption-header-used.png。尺寸 256 × 295〔170.67 × 196.67〕。
+
+另见本机图 caption-settings.png。
+
+### PR-TIMELINE-013 字幕片段内右击
+
+「pr:panel/timeline」、「pr:menu/sequence.captions.add-caption-at-playhead」
+
+C1 仅有一段字幕，片段在当前缩放下宽约 32〔21.33〕。在片段内 (347,147)〔231.33,98〕 和 (352,151)〔234.67,100.67〕 两处右击。第二次先单击序列标签。
+
+约 0.4 秒和 1.1 秒后均没看见右键菜单。只确定这两个位置、这个缩放下的结果。
+
+本机图名为 timeline-caption-context-absent.png。尺寸 1282 × 660〔854.67 × 440〕。
+
+### PR-TIMELINE-014 撤销字幕，再撤销轨道
+
+「pr:panel/timeline」、「pr:menu/sequence.captions.add-caption-at-playhead」、「pr:menu/sequence.captions.add-new-caption-track」、「pr:menu/edit.undo」
+
+上一条字幕仍在，已取消轨道设置和 Sidecar 设置。把焦点交给时间轴。打开编辑看命令名，按 Esc 返回，按一次 Ctrl+Z。再看一次编辑菜单，按 Esc 返回，再按一次 Ctrl+Z。
+
+编辑菜单两次均显示撤消。第一步取消字幕片段，C1 仍在。第二步移除 C1。分别保存并核对，自制项目内字幕轨和字幕片段个数从 (1,1) 到 (1,0)，再到 (0,0)。V1、V2 和 A1 保留原有切点。
+
+本机图名为 timeline-caption-undo-1.png。尺寸 1282 × 660〔854.67 × 440〕。
+
+另见本机图 timeline-caption-undo-2.png。
