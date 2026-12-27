@@ -694,6 +694,14 @@ pub(crate) fn show(
                         index.entries()
                     })
                     .unwrap_or_default();
+                let session = crate::common::session(cx.resources);
+                let can_save = crate::presets::save::can_save(cx.stage, &session);
+                let save = format!("{}...", tr("Save Selection as Animation Preset"));
+                if ui.add_enabled(can_save, egui::Button::new(save)).clicked() {
+                    cx.invoke(crate::actions::ids::SAVE_PRESET);
+                    ui.close();
+                }
+                ui.separator();
                 let mut available = false;
                 for preset in indexed.iter() {
                     if preset.effect.as_ref() != Some(&match_name) {
@@ -701,15 +709,7 @@ pub(crate) fn show(
                     }
                     available = true;
                     if ui.button(&preset.name).clicked() {
-                        let time = query::to_key_time(cx.stage, effect, now);
-                        let parts = preset.parts();
-                        let values = parts.content.effects.iter().flat_map(|e| &e.values);
-                        let edits: Vec<_> = values.map(|(attr,value)| {
-                            json!({"path":effect,"time":time,"attr":attr,"value":value})
-                        }).collect();
-                        if !edits.is_empty() {
-                            cx.invoke_with("attr.set_many", json!({"edits":edits}));
-                        }
+                        crate::presets::apply_onto(cx, effect, &preset.source());
                         ui.close();
                     }
                 }

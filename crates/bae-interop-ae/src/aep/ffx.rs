@@ -219,7 +219,7 @@ impl<'a> Chunk<'a> {
 }
 
 /// The path after a preset's last part.
-const END: &str = "ADBE End of path sentinel";
+pub(super) const END: &str = "ADBE End of path sentinel";
 
 /// The effect the `.ffx` preset that begins with `head` is for: the only part
 /// it has. (It names its parts at its start, before what they hold.)

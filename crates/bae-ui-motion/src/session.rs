@@ -729,6 +729,9 @@ pub struct Session {
     /// Animation ▸ Browse Presets…: the Effects & Presets panel shows
     /// * Animation Presets next frame (AE opens them in Bridge).
     pub(crate) browse_presets: bool,
+    /// What was dropped on Effects & Presets, for Save Animation Preset (the
+    /// selection otherwise).
+    pub(crate) preset_to_save: Option<crate::presets::save::ToSave>,
     /// Text the Project panel's search takes next frame (Find Missing Footage).
     pub(crate) project_search: Option<String>,
     /// File ▸ Interpret Footage ▸ Remember Interpretation: `footage.interpret`
@@ -959,6 +962,7 @@ impl Session {
             rename_item: _,
             reveal_in_project: _,
             browse_presets: _,
+            preset_to_save: _,
             project_search: _,
             cached_preview: _,
             reveal: _,
