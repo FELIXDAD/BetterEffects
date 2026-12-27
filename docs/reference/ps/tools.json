@@ -1645,14 +1645,18 @@
         {
           "label": "标记大小",
           "initialText": "2",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 10,
+          "unit": null,
+          "rangeCase": "PS-LIMITRETOUCH-001"
         },
         {
           "label": "标签大小",
           "initialText": "8",
-          "minimum": null,
-          "maximum": null
+          "minimum": 8,
+          "maximum": 72,
+          "unit": null,
+          "rangeCase": "PS-LIMITRETOUCH-002"
         }
       ],
       "shortcut": [
@@ -1660,6 +1664,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-retouch",
         "options",
         "tool-groups"
       ]
@@ -1702,8 +1707,10 @@
         {
           "label": "角度",
           "initialText": "0°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -180,
+          "maximum": 180,
+          "unit": "°",
+          "rangeCase": "PS-LIMITRETOUCH-003"
         },
         {
           "label": "压力图标",
@@ -1717,6 +1724,7 @@
       ],
       "activeInGroup": true,
       "observations": [
+        "option-limits-retouch",
         "options",
         "tool-groups",
         "toolbar"
@@ -1797,8 +1805,10 @@
         {
           "label": "角度",
           "initialText": "0°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -180,
+          "maximum": 180,
+          "unit": "°",
+          "rangeCase": "PS-LIMITRETOUCH-004"
         },
         {
           "label": "压力图标",
@@ -1809,8 +1819,10 @@
         {
           "label": "扩散",
           "initialText": "5",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 7,
+          "unit": null,
+          "rangeCase": "PS-LIMITRETOUCH-005"
         }
       ],
       "shortcut": [
@@ -1818,6 +1830,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-retouch",
         "options",
         "tool-groups"
       ]
@@ -1884,8 +1897,10 @@
         {
           "label": "扩散",
           "initialText": "5",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 7,
+          "unit": null,
+          "rangeCase": "PS-LIMITRETOUCH-006"
         }
       ],
       "shortcut": [
@@ -1893,6 +1908,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-retouch",
         "options",
         "tool-groups"
       ]
@@ -1935,14 +1951,18 @@
         {
           "label": "结构",
           "initialText": "4",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 7,
+          "unit": null,
+          "rangeCase": "PS-LIMITRETOUCH-007"
         },
         {
           "label": "颜色",
           "initialText": "0",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "unit": null,
+          "rangeCase": "PS-LIMITRETOUCH-008"
         },
         {
           "label": "对所有图层取样",
@@ -1962,6 +1982,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-retouch",
         "options",
         "tool-groups"
       ]
@@ -1974,14 +1995,18 @@
         {
           "label": "瞳孔大小",
           "initialText": "50%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITRETOUCH-009"
         },
         {
           "label": "变暗量",
           "initialText": "50%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITRETOUCH-010"
         }
       ],
       "shortcut": [
@@ -1989,6 +2014,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-retouch",
         "options",
         "tool-groups"
       ]
