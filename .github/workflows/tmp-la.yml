@@ -1,0 +1,70 @@
+name: tmp la colours
+on: { push: { branches: ['tmp/la-colours'] } }
+permissions: { contents: write }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+jobs:
+  samples:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -q >/dev/null; sudo apt-get install -yq ffmpeg python3-numpy >/dev/null 2>&1
+          mkdir s
+          v() { n=$1; shift; ffmpeg -nostdin -v error -y -f lavfi -i "testsrc2=s=640x360:r=25:d=1" -f lavfi -i "sine=f=440:d=1" -map 0:v "$@" "s/$n"; }
+          B="-bf 2 -g 12 -crf 12 -preset fast"
+          v h264-untagged-360.mp4 -c:v libx264 -pix_fmt yuv420p $B
+          v h264-untagged-hd.mp4 -vf scale=1280:720 -c:v libx264 -pix_fmt yuv420p $B
+          T="-color_primaries bt709 -color_trc bt709 -colorspace bt709"
+          v h264-709-hd.mp4 -vf scale=1280:720:out_color_matrix=bt709 -c:v libx264 -pix_fmt yuv420p $B $T
+          v h264-709-full.mp4 -vf scale=1280:720:out_color_matrix=bt709:out_range=pc -c:v libx264 -pix_fmt yuvj420p $B $T -color_range pc
+          v h264-601-sd.mp4 -vf scale=720:576:out_color_matrix=bt601 -c:v libx264 -pix_fmt yuv420p $B -color_primaries bt470bg -color_trc smpte170m -colorspace bt470bg
+          v hevc8.mp4 -vf scale=1280:720:out_color_matrix=bt709 -c:v libx265 -pix_fmt yuv420p -crf 12 -preset fast -tag:v hvc1 $T
+          v hevc10-709.mp4 -vf scale=1280:720:out_color_matrix=bt709 -c:v libx265 -pix_fmt yuv420p10le -crf 12 -preset fast -tag:v hvc1 $T
+          v hevc10-2020pq.mp4 -vf scale=1280:720:out_color_matrix=bt2020 -c:v libx265 -pix_fmt yuv420p10le -crf 12 -preset fast -tag:v hvc1 -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc
+          v hevc10-2020hlg.mp4 -vf scale=1280:720:out_color_matrix=bt2020 -c:v libx265 -pix_fmt yuv420p10le -crf 12 -preset fast -tag:v hvc1 -color_primaries bt2020 -color_trc arib-std-b67 -colorspace bt2020nc
+          v prores-hq.mov -vf scale=1280:720:out_color_matrix=bt709 -c:v prores_ks -profile:v 3 -pix_fmt yuv422p10le -vendor apl0 $T
+          v prores-4444a.mov -vf "scale=1280:720:out_color_matrix=bt709,format=yuva444p10le,colorchannelmixer=aa=0.5" -c:v prores_ks -profile:v 4 -pix_fmt yuva444p10le -vendor apl0 $T
+          ffmpeg -nostdin -v error -y -display_rotation 90 -i s/h264-709-hd.mp4 -c copy s/h264-rotated.mp4 || ffmpeg -nostdin -v error -y -i s/h264-709-hd.mp4 -c copy -metadata:s:v rotate=90 s/h264-rotated.mp4
+          ffmpeg -nostdin -v error -y -itsoffset 0.4 -i s/h264-709-hd.mp4 -c copy s/h264-late.mp4
+          cp crates/bae-media/tests/fixtures/*.mp4 crates/bae-media/tests/fixtures/*.mov s/
+          ls -la s
+      - uses: actions/upload-artifact@v4
+        with: { name: samples, path: s, retention-days: 3 }
+  read:
+    needs: samples
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-22.04, windows-latest, macos-latest] }
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: tmp-la-colours }
+      - uses: actions/download-artifact@v4
+        with: { name: samples, path: s }
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q >/dev/null; sudo apt-get install -yq libasound2-dev libudev-dev pkg-config >/dev/null 2>&1
+      - run: |
+          export BAE_HOME="$PWD/home"; mkdir r
+          if [ "$RUNNER_OS" = Linux ]; then cargo test --locked -p bae-media --lib -- --ignored the_component_is_downloaded; fi
+          cargo run --locked -p bae-media --example decoded_colours -- s/* > "r/$RUNNER_OS.txt"; wc -l r/*
+      - uses: actions/upload-artifact@v4
+        with: { name: 'read-${{ runner.os }}', path: r, retention-days: 3 }
+  compare:
+    needs: read
+    if: always()
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: all }
+      - run: |
+          mkdir out; find all -name '*.txt' -exec cp {} out/ \;
+          echo IiIiY29tcGFyZS5weSBhLnR4dCBiLnR4dCDigKY6IHRoZSBsYXJnZXN0IGRpZmZlcmVuY2UgYmV0d2VlbiBzeXN0ZW1zLCBwZXIgZmlsZS4iIiIKaW1wb3J0IHN5cywgcmUsIGNvbGxlY3Rpb25zCnN5c19uYW1lcz1bcC5zcGxpdCgnLycpWy0xXS5zcGxpdCgnLicpWzBdIGZvciBwIGluIHN5cy5hcmd2WzE6XV0KZGF0YT1bXTsgZGVzYz1bXQpmb3IgcCBpbiBzeXMuYXJndlsxOl06CiAgICBkPXt9OyBlPXt9CiAgICBmb3IgbCBpbiBvcGVuKHAsZW5jb2Rpbmc9J3V0ZjgnKToKICAgICAgICBsPWwucnN0cmlwKCdcbicpCiAgICAgICAgbT1yZS5tYXRjaChyJyhcUyspIChcZCspOiA/KC4qKSQnLGwpCiAgICAgICAgaWYgbSBhbmQgJywnIGluIG0uZ3JvdXAoMykgYW5kIHJlLm1hdGNoKHInWy1cZC5dKywnLG0uZ3JvdXAoMykuc3RyaXAoKSk6CiAgICAgICAgICAgIGRbKG0uZ3JvdXAoMSksaW50KG0uZ3JvdXAoMikpKV09W3R1cGxlKG1hcChmbG9hdCxmLnNwbGl0KCcsJykpKSBmb3IgZiBpbiBtLmdyb3VwKDMpLnNwbGl0KCldCiAgICAgICAgZWxzZToKICAgICAgICAgICAgbixfLHI9bC5wYXJ0aXRpb24oJzonKTsgZS5zZXRkZWZhdWx0KG4uc3BsaXQoJyAnKVswXSxyLnN0cmlwKCkpCiAgICBkYXRhLmFwcGVuZChkKTsgZGVzYy5hcHBlbmQoZSkKbmFtZXM9c29ydGVkKHtrWzBdIGZvciBkIGluIGRhdGEgZm9yIGsgaW4gZH18e24gZm9yIGUgaW4gZGVzYyBmb3IgbiBpbiBlfSkKcHJpbnQoJ2ZpbGUgfCAnKycgfCAnLmpvaW4oc3lzX25hbWVzKSsnIHwgbGFyZ2VzdCBkaWZmZXJlbmNlIHRvICcrc3lzX25hbWVzWzBdKycgKDI1NXRocywgYW55IGZpZWxkLCBhbnkgb2YgMyBmcmFtZXMpJykKZm9yIG4gaW4gbmFtZXM6CiAgICBiYXNlPXtrOnYgZm9yIGssdiBpbiBkYXRhWzBdLml0ZW1zKCkgaWYga1swXT09bn0KICAgIHJvdz1bXQogICAgZm9yIGQgaW4gZGF0YVsxOl06CiAgICAgICAgbz17azp2IGZvciBrLHYgaW4gZC5pdGVtcygpIGlmIGtbMF09PW59CiAgICAgICAga3M9c2V0KGJhc2UpJnNldChvKQogICAgICAgIGlmIG5vdCBrczogcm93LmFwcGVuZCgn4oCTJyk7IGNvbnRpbnVlCiAgICAgICAgbT1tYXgoYWJzKGEtYikgZm9yIGsgaW4ga3MgZm9yIGYsZyBpbiB6aXAoYmFzZVtrXSxvW2tdKSBmb3IgYSxiIGluIHppcChmLGcpKQogICAgICAgIHJvdy5hcHBlbmQoZid7bTouMmZ9JykKICAgIHByaW50KG4sJ3wnLCcgfCAnLmpvaW4oZS5nZXQobiwnPycpWzo5MF0gZm9yIGUgaW4gZGVzYyksJ3wnLCcgLyAnLmpvaW4ocm93KSkK | base64 -d > c.py
+          cd out; python3 ../c.py Windows.txt macOS.txt Linux.txt > compare.txt 2>&1 || true; cat compare.txt; echo done > status.txt
+          git init -q; git config user.name bae; git config user.email bae@users.noreply.github.com; git add .; git commit -qm out
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/tmp/la-colours-out
