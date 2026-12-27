@@ -35,7 +35,7 @@ mod time;
 pub use awake::KeepAwake;
 
 pub use cli::{CliSubcommand, GlobalOptions, Invocation};
-pub use dirs::{AppDirs, PluginDir, PluginScope};
+pub use dirs::{AppDirs, OwnFolder, PluginDir, PluginScope};
 pub use settings::{SettingsFile, VersionedSettings};
 pub use single_instance::SingleInstance;
 

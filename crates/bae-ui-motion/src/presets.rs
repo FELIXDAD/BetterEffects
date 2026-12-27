@@ -261,26 +261,6 @@ impl PresetIndex {
     /// Lists both folders again (on the caller's thread).
     pub(crate) fn scan(&self) {
         loop {
-            // After Effects' folder is only listed, never written to, and
-            // once: it does not change while BAE runs.
-            let looked = std::mem::replace(&mut self.state.lock().unwrap().looked, true);
-            if !looked {
-                let found = (self.find_ae)().map(|(app, folder)| AePresets {
-                    app,
-                    entries: list(&folder)
-                        .into_iter()
-                        .map(|(folder, name, path)| IndexedPreset {
-                            find: IndexedPreset::found_by(&folder, &name),
-                            folder,
-                            name,
-                            path: path.into(),
-                            effect: None,
-                            stamp: None,
-                        })
-                        .collect(),
-                });
-                self.state.lock().unwrap().ae = found;
-            }
             let previous = self.entries();
             let entries = list(&self.folder)
                 .into_iter()
@@ -309,9 +289,34 @@ impl PresetIndex {
                     })
                 })
                 .collect();
+            {
+                let mut state = self.state.lock().unwrap();
+                state.entries = entries;
+                state.scanned = Some(Instant::now());
+            }
+            bae_gpu::warm_up::request_redraw();
+            // After Effects' folder is only listed, never written to, and
+            // once: it does not change while BAE runs. (After the user's own:
+            // one that was added may be on a server that is away.)
+            let looked = std::mem::replace(&mut self.state.lock().unwrap().looked, true);
+            if !looked {
+                let found = (self.find_ae)().map(|(app, folder)| AePresets {
+                    app,
+                    entries: list(&folder)
+                        .into_iter()
+                        .map(|(folder, name, path)| IndexedPreset {
+                            find: IndexedPreset::found_by(&folder, &name),
+                            folder,
+                            name,
+                            path: path.into(),
+                            effect: None,
+                            stamp: None,
+                        })
+                        .collect(),
+                });
+                self.state.lock().unwrap().ae = found;
+            }
             let mut state = self.state.lock().unwrap();
-            state.entries = entries;
-            state.scanned = Some(Instant::now());
             if !std::mem::take(&mut state.refresh_again) {
                 state.busy = false;
                 break;
