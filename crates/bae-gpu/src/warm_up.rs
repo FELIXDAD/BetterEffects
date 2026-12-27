@@ -17,9 +17,6 @@ use std::time::{Duration, Instant};
 use crate::GpuContext;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
-static STOPPING: AtomicBool = AtomicBool::new(false);
-static HANDLE: parking_lot::Mutex<Option<std::thread::JoinHandle<()>>> =
-    parking_lot::Mutex::new(None);
 
 type Redraw = Arc<dyn Fn() + Send + Sync>;
 static REDRAW: parking_lot::Mutex<Option<Redraw>> = parking_lot::Mutex::new(None);
@@ -71,20 +68,9 @@ pub fn user_is_busy() -> bool {
 /// Waits until [`user_is_busy`] no more: between the steps of background work
 /// (never on the UI thread, nor holding what a frame may need).
 pub fn give_way() {
-    while user_is_busy() && !STOPPING.load(Ordering::Acquire) {
+    while user_is_busy() {
         std::thread::sleep(Duration::from_millis(100));
     }
-}
-
-/// Signals the background warm-up thread to stop before starting further tasks
-/// and waits for any in-flight GPU compilation step to finish before process
-/// teardown unloads graphics drivers (notably NVIDIA Vulkan / NVVM on Linux).
-pub fn stop_and_join() {
-    STOPPING.store(true, Ordering::Release);
-    if let Some(handle) = HANDLE.lock().take() {
-        let _ = handle.join();
-    }
-    STOPPING.store(false, Ordering::Release);
 }
 
 /// Whether the warm-up is still running: first-use work it covers should not
@@ -120,7 +106,6 @@ pub trait WarmUp: Send + Sync {
 /// redraw after each task.
 pub fn spawn(gpu: Arc<GpuContext>, mut tasks: Vec<Arc<dyn WarmUp>>) {
     tasks.sort_by_key(|t| (t.waits(), t.priority()));
-    STOPPING.store(false, Ordering::Release);
     RUNNING.store(true, Ordering::Release);
     let spawned = std::thread::Builder::new()
         .name("bae-warm-up".into())
@@ -129,15 +114,9 @@ pub fn spawn(gpu: Arc<GpuContext>, mut tasks: Vec<Arc<dyn WarmUp>>) {
             let start = Instant::now();
             let mut times = Vec::with_capacity(tasks.len());
             for task in &tasks {
-                if STOPPING.load(Ordering::Acquire) {
-                    break;
-                }
                 if task.waits() {
                     RUNNING.store(false, Ordering::Release);
                     give_way();
-                    if STOPPING.load(Ordering::Acquire) {
-                        break;
-                    }
                 }
                 let t = Instant::now();
                 if let Err(e) = task.run(&gpu) {
@@ -154,14 +133,9 @@ pub fn spawn(gpu: Arc<GpuContext>, mut tasks: Vec<Arc<dyn WarmUp>>) {
             );
             request_redraw();
         });
-    match spawned {
-        Ok(handle) => {
-            *HANDLE.lock() = Some(handle);
-        }
-        Err(e) => {
-            RUNNING.store(false, Ordering::Release);
-            tracing::warn!("warm-up thread: {e}");
-        }
+    if let Err(e) = spawned {
+        RUNNING.store(false, Ordering::Release);
+        tracing::warn!("warm-up thread: {e}");
     }
 }
 
@@ -201,10 +175,6 @@ pub fn raise_priority(on: bool) {
             // SAFETY: GetCurrentThread is the calling thread's pseudo handle.
             let _ = unsafe { SetThreadPriority(GetCurrentThread(), priority) };
         }
-    }
-    #[cfg(not(any(target_vendor = "apple", windows)))]
-    {
-        let _ = on;
     }
 }
 
