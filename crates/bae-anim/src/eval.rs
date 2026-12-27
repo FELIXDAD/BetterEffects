@@ -977,9 +977,22 @@ pub fn layer_timing(view: &PrimView<'_>, comp_duration: Time) -> LayerTiming {
         in_point: setting_time(view, t, l::IN_POINT).unwrap_or(Time::ZERO),
         out_point: setting_time(view, t, l::OUT_POINT).unwrap_or(comp_duration),
     };
-    match assumed_end(view) {
+    match shown_end(view) {
         Some(end) if !setting_bool(view, t, l::TIME_REMAP_ENABLED) => timing.ending_at(end),
         _ => timing,
+    }
+}
+
+/// Where layer `layer` ends at the latest without Time Remap: with the comp it
+/// shows, or where [`assumed_end`] says. One of a comp that was made shorter
+/// keeps its in and out points and has them again when the comp is as long
+/// as that (AE 26.2.1).
+pub fn shown_end(layer: &PrimView<'_>) -> Option<Time> {
+    let source = layer.value(l::SOURCE)?.as_prim_ref()?;
+    let item = layer.stage().prim(source)?;
+    match item.is_a(&PrimType::COMP) {
+        true => Some(comp_duration(&item)).filter(|end| *end > Time::ZERO),
+        false => bae_model::asset::interpreted_end(&item),
     }
 }
 

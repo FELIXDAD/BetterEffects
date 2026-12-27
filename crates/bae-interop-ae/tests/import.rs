@@ -1658,10 +1658,6 @@ fn aep_default_cameras_rigs_loops_and_times_are_as_in_ae() {
         let name = of_comp["name"].as_str().unwrap();
         let named = |c: &&PrimPath| r.value(c.as_str(), "name") == Some(Value::String(name.into()));
         let comp = report.comps.iter().find(named).unwrap();
-        // (What runs backwards, and the ends of comps made shorter, are for later.)
-        if name == "times" || name.contains("backwards") {
-            continue;
-        }
         for (k, t) in times.iter().enumerate() {
             let ec = bae_anim::evaluate_comp(&r.stage, comp, Time::from_seconds(*t)).unwrap();
             assert!(ec.errors.is_empty(), "{name}: {:?}", ec.errors);
@@ -1731,7 +1727,7 @@ fn aep_default_cameras_rigs_loops_and_times_are_as_in_ae() {
         }
     }
     assert!(errors.is_empty(), "{}", errors.join("\n"));
-    assert!(compared > 4000, "{compared}");
+    assert!(compared > 5000, "{compared}");
 }
 
 /// The default camera of a comp goes back into an `.aep` as it was read, with all a camera layer
