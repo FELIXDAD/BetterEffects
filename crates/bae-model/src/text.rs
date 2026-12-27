@@ -1,6 +1,7 @@
 //! Source Text, including the complete style state stored at each hold key.
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -310,7 +311,7 @@ impl Default for ParagraphStyle {
 
 /// The first character and paragraph styles start at zero, including for empty
 /// text. Their flat encoding also reads single-style project documents.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct TextDocument {
     pub text: String,
     #[serde(default)]
@@ -335,6 +336,61 @@ pub struct TextDocument {
     /// Columns of vertical text go from left to right. Kept for AE.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub columns_left_to_right: bool,
+}
+
+type Json = serde_json::Map<String, serde_json::Value>;
+
+/// What `derive` would read. That is a function of 50 KB or more for each kind of source (the
+/// project's JSON, a command's parameters, a file, a preset), which copies everything once
+/// before the two styles are read from it. This is one function for them all, and the styles
+/// are read from the same table as the rest.
+impl<'de> Deserialize<'de> for TextDocument {
+    fn deserialize<D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        let fields = Json::deserialize(source)?;
+        Self::from_fields(&fields).map_err(D::Error::custom)
+    }
+}
+
+/// The fields of a [`TextDocument`] that are not its styles'.
+#[derive(Deserialize)]
+struct Fields {
+    text: String,
+    #[serde(default)]
+    line_orientation: LineOrientation,
+    #[serde(default)]
+    runs: Vec<StyleRun<TextStyle>>,
+    #[serde(default)]
+    paragraphs: Vec<StyleRun<ParagraphStyle>>,
+    #[serde(default)]
+    box_size: Option<[f64; 2]>,
+    #[serde(default)]
+    box_position: Option<[f64; 2]>,
+    #[serde(default)]
+    text_box: TextBox,
+    #[serde(default)]
+    first_kerning: f64,
+    #[serde(default)]
+    columns_left_to_right: bool,
+}
+
+impl TextDocument {
+    #[inline(never)]
+    fn from_fields(all: &Json) -> serde_json::Result<Self> {
+        let rest = Fields::deserialize(all)?;
+        Ok(Self {
+            text: rest.text,
+            line_orientation: rest.line_orientation,
+            style: TextStyle::deserialize(all)?,
+            runs: rest.runs,
+            paragraph: ParagraphStyle::deserialize(all)?,
+            paragraphs: rest.paragraphs,
+            box_size: rest.box_size,
+            box_position: rest.box_position,
+            text_box: rest.text_box,
+            first_kerning: rest.first_kerning,
+            columns_left_to_right: rest.columns_left_to_right,
+        })
+    }
 }
 
 fn white() -> [f64; 4] {
@@ -594,6 +650,98 @@ impl TextDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What `derive` reads.
+    #[derive(Deserialize)]
+    struct Derived {
+        text: String,
+        #[serde(default)]
+        line_orientation: LineOrientation,
+        #[serde(flatten)]
+        style: TextStyle,
+        #[serde(default)]
+        runs: Vec<StyleRun<TextStyle>>,
+        #[serde(flatten)]
+        paragraph: ParagraphStyle,
+        #[serde(default)]
+        paragraphs: Vec<StyleRun<ParagraphStyle>>,
+        #[serde(default)]
+        box_size: Option<[f64; 2]>,
+        #[serde(default)]
+        box_position: Option<[f64; 2]>,
+        #[serde(default)]
+        text_box: TextBox,
+        #[serde(default)]
+        first_kerning: f64,
+        #[serde(default)]
+        columns_left_to_right: bool,
+    }
+
+    #[test]
+    fn a_document_is_read_as_derive_reads_it() {
+        let mut full = TextDocument::new("A中🙂B\nnext", "Arial", 12.25);
+        full.line_orientation = LineOrientation::Vertical;
+        full.edit_styles(1..3, |s| {
+            s.font_size = 24.;
+            s.stroke_color = Some([0.1, 0.2, 0.3, 1.]);
+            s.stroke_width = 2.5;
+            s.digit_set = DigitSet::Farsi;
+            s.auto_kern = AutoKern::Optical;
+        });
+        full.style.tracking = -20.;
+        full.style.leading = Some(31.);
+        full.paragraph.justification = "center".into();
+        full.paragraph.every_line = true;
+        full.edit_paragraphs(5..7, |p| p.left_indent = 24.);
+        full.box_size = Some([300., 120.5]);
+        full.box_position = Some([-150., -60.]);
+        full.text_box.align = BoxAlign::Justify;
+        full.first_kerning = 7.;
+        full.columns_left_to_right = true;
+        assert!(!full.runs.is_empty() && !full.paragraphs.is_empty());
+        let full_text = serde_json::to_string(&full).unwrap();
+        assert_eq!(
+            serde_json::from_str::<TextDocument>(&full_text).unwrap(),
+            full
+        );
+
+        for text in [
+            &full_text,
+            r#"{"text":"","font":"Arial","font_size":12}"#,
+            // Something a later version writes; a field in any place; null for none.
+            r#"{"font_size":9.5,"later":{"a":[1]},"box_size":null,"font":"B","text":"x"}"#,
+            // Not enough, or of another kind.
+            r#"{"text":"x","font_size":12}"#,
+            r#"{"font":"Arial","font_size":12}"#,
+            r#"{"text":"x","font":"Arial","font_size":"12"}"#,
+            r#"{"text":"x","font":"Arial","font_size":12,"runs":3}"#,
+            r#"["x"]"#,
+            "null",
+        ] {
+            let derived = serde_json::from_str::<Derived>(text).ok();
+            let derived = derived.map(|d| TextDocument {
+                text: d.text,
+                line_orientation: d.line_orientation,
+                style: d.style,
+                runs: d.runs,
+                paragraph: d.paragraph,
+                paragraphs: d.paragraphs,
+                box_size: d.box_size,
+                box_position: d.box_position,
+                text_box: d.text_box,
+                first_kerning: d.first_kerning,
+                columns_left_to_right: d.columns_left_to_right,
+            });
+            let ours = serde_json::from_str::<TextDocument>(text).ok();
+            assert_eq!(ours, derived, "{text}");
+            let json: serde_json::Value = serde_json::from_str(text).unwrap();
+            assert_eq!(
+                serde_json::from_value::<TextDocument>(json).ok(),
+                derived,
+                "{text}"
+            );
+        }
+    }
 
     #[test]
     fn edits_split_shift_and_coalesce_unicode_styles() {
