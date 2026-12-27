@@ -1,6 +1,6 @@
 # 时间轴 / Timelines
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 282 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记、时码、过渡、音量、目标轨、锁定、输出、启用、链接、编组、间隙、轻移、框选、同轨和跨轨拖放、吸附、扩展编辑点、跟随选择、连接的编辑点、键盘缩放和帧定格。其他焦点和编辑边界待补。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 301 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记、时码、音视频过渡、音量、目标轨、锁定、输出、启用、链接、编组、间隙、轻移、框选、同轨和跨轨拖放、吸附、扩展编辑点、跟随选择、连接的编辑点、键盘缩放和帧定格。其他焦点和编辑边界待补。
 
 101 至 105 覆盖 「pr:panel/timeline」、「pr:menu/window.timelines」。详见 [timeline.json](timeline.json)。
 
@@ -3756,3 +3756,239 @@ V1 仍分出 [1599,1600) 这一帧，定格在 1599。它没有链接。左段�
 本机图名为 timeline-b-holdatend.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
 
 另见本机图 timeline-b-holdatendbefore.png、program-monitor-c-holdatend.png、timeline-b-holdatendundo.png。
+
+## 应用音频过渡 / Apply Audio Transition
+
+25 fps，沿用四对片段。V1、A1 已设为目标，链接选择开启。每次从无过渡开始，先核对序列菜单状态，关掉菜单再按键。默认音频过渡在本机为 25 帧。起止按保存的时间换算为帧，四舍五入到 0.00001 帧，区间右端不含。每次应用成功后均看过编辑菜单并按一次 Ctrl+Z，复核过渡消失、四对片段的边界和链接组未变。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。
+
+### PR-TIMELINE-283 位于连续切点
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-audio-transition」、「pr:menu/edit.undo」
+
+无选择，播放头在 800。按 Ctrl+Shift+D。
+
+菜单可用。仅 A1 有过渡 [788,813)，切点左边 12 帧，右边 13 帧。播放头不动。「撤消」一步还原。
+
+本机图名为 timeline-b-axjoin.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-axjoinbefore.png、timeline-b-axjoinundo.png。
+
+### PR-TIMELINE-284 播放头远离边缘
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-audio-transition」
+
+无选择，播放头在第二段的 967。按 Ctrl+Shift+D。
+
+菜单灰显。播放头不动。没有新增过渡。
+
+本机图名为 timeline-b-axbody.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-axbodybefore.png。
+
+### PR-TIMELINE-285 比切点晚一帧
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-audio-transition」、「pr:menu/edit.undo」
+
+无选择，播放头在 801。按 Ctrl+Shift+D。
+
+菜单可用。过渡仍为 [788,813)，相对于切点 800 对齐。播放头不动。「撤消」一步还原。
+
+本机图名为 timeline-b-axnear.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-axnearbefore.png、timeline-b-axnearundo.png。
+
+### PR-TIMELINE-286 序列头部
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-audio-transition」、「pr:menu/edit.undo」
+
+无选择，回到 0。按 Ctrl+Shift+D。
+
+菜单可用。只有 A1 开头出现 [0,25)，仅有传入侧。播放头不动。「撤消」一步还原。
+
+本机图名为 timeline-b-axstart.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-axstartbefore.png、timeline-b-axstartundo.png。
+
+### PR-TIMELINE-287 序列尾界
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-audio-transition」、「pr:menu/edit.undo」
+
+无选择，播放头在 3200。按 Ctrl+Shift+D。
+
+菜单可用。只有 A1 末端出现 [3175,3200)，仅有传出侧。播放头不动。「撤消」一步还原。
+
+本机图名为 timeline-b-axend.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-axendbefore.png、timeline-b-axendundo.png。
+
+### PR-TIMELINE-288 仅视频轨为目标
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-audio-transition」
+
+V1 亮，A1 灰，无选择，在 800。按 Ctrl+Shift+D。
+
+菜单灰显。播放头不动。没有新增过渡。
+
+本机图名为 timeline-b-axvon.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-axvonbefore.png。
+
+### PR-TIMELINE-289 仅音频轨为目标
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-audio-transition」、「pr:menu/edit.undo」
+
+V1 灰，A1 亮，无选择，在 800。按 Ctrl+Shift+D。
+
+菜单可用。只有 A1 得到 [788,813)。播放头不动。「撤消」一步还原。
+
+本机图名为 timeline-b-axaon.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-axaonbefore.png、timeline-b-axaonundo.png。
+
+### PR-TIMELINE-290 目标轨全关
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-audio-transition」
+
+V1、A1 都灰，无选择，在 800。按 Ctrl+Shift+D。
+
+菜单灰显。播放头不动。没有新增过渡。
+
+本机图名为 timeline-b-axnil.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-axnilbefore.png。
+
+### PR-TIMELINE-291 选中第二对主体
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-audio-transition」
+
+恢复双目标。播放头在 967，点 A1 (886,592)〔590.67,394.67〕，第二对有白框。按 Ctrl+Shift+D。
+
+菜单灰显。第二对白框保留。播放头不动。没有新增过渡。
+
+本机图名为 timeline-b-axsel.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-axselbefore.png。
+
+### PR-TIMELINE-292 在左段尾部点出白框
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-audio-transition」、「pr:menu/edit.undo」
+
+双目标。播放头在 967，点 A1 (662,592)〔441.33,394.67〕，第一对主体有白框。按 Ctrl+Shift+D。
+
+菜单可用。第一对白框保留，音频过渡落在序列头 [0,25)。本次未选中红色编辑边。播放头不动。「撤消」一步还原。
+
+本机图名为 timeline-b-axleft.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-axleftbefore.png、timeline-b-axleftundo.png。
+
+### PR-TIMELINE-293 再靠近切点四像素
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-audio-transition」、「pr:menu/edit.undo」
+
+仍在 967。改点 A1 (666,592)〔444,394.67〕，第一对主体有白框。按 Ctrl+Shift+D。
+
+菜单可用。与 292 相同。白框仍在第一对，过渡在 [0,25)。播放头不动。「撤消」一步还原。
+
+本机图名为 timeline-b-axoutedge.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-axoutedgebefore.png、timeline-b-axoutedgeundo.png。
+
+### PR-TIMELINE-294 选中右侧红色编辑边
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-audio-transition」、「pr:menu/edit.undo」
+
+仍在 967，点 A1 (679,592)〔452.67,394.67〕。第二对左边缘变红。按 Ctrl+Shift+D。
+
+菜单可用。过渡落在 800 的两侧，为 [788,813)。仅 A1 新增过渡。播放头不动。「撤消」一步还原。
+
+本机图名为 timeline-b-axright.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-axrightbefore.png、timeline-b-axrightundo.png。
+
+### PR-TIMELINE-295 同一红色编辑边应用默认过渡
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-default-transitions-to-selection」、「pr:menu/edit.undo」
+
+撤消 294，仍在 967。再点 A1 (679,592)〔452.67,394.67〕 选中第二对左边缘。按 Shift+D。
+
+菜单可用。V1 和 A1 都得到 [788,813)。两条过渡一起撤消。播放头不动。「撤消」一步还原。
+
+本机图名为 timeline-b-axdef.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-axdefbefore.png、timeline-b-axdefundo.png。
+
+## 「应用音频过渡」的可用范围
+
+播放头靠近 800 时，没有片段或编辑点被选中，V1、A1 都是目标。每个落点用时码定位后打开「序列」查看「应用音频过渡」并收起。校验菜单行和时间轴图，不执行命令。下列第 800 帧的位置、蓝色细线横坐标按空白区像素测量。位置相对于时间轴面板左边缘。帧距由 800 帧片段宽度估算。
+
+### PR-TIMELINE-296 适合序列，切点左侧
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-audio-transition」
+
+轨道时间尺适合序列。切点 x 为 669〔446〕。先定位 750，再向左定位一帧到 749，分别查看菜单。
+
+离切点 50 帧，x 为 646〔430.67〕，菜单可用。相差 51 帧，x 为 646〔430.67〕，菜单灰显。两个时刻的播放头线落在同一像素列。
+
+本机图名为 timeline-b-axscan750.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-axjoin.png、timeline-b-axscan750menu.png、timeline-b-axscan749menu.png、timeline-b-axscan749.png、timeline-b-axscan760.png、timeline-b-axscan760menu.png、timeline-b-axscan758.png、timeline-b-axscan758menu.png、timeline-b-axscan753.png、timeline-b-axscan753menu.png、timeline-b-axscan751.png、timeline-b-axscan751menu.png、timeline-b-axscan748.png、timeline-b-axscan748menu.png、timeline-b-axscan737.png、timeline-b-axscan737menu.png、timeline-b-axscan716.png、timeline-b-axscan716menu.png、timeline-b-axscan632.png、timeline-b-axscan632menu.png。
+
+### PR-TIMELINE-297 适合序列，切点右侧
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-audio-transition」
+
+轨道时间尺适合序列。切点 x 为 669〔446〕。先定位 850，再向右定位一帧到 851，分别查看菜单。
+
+离切点 50 帧，x 为 691〔460.67〕，菜单可用。相差 51 帧，x 为 693〔462〕，菜单灰显。
+
+本机图名为 timeline-b-axscan850.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-axjoin.png、timeline-b-axscan850menu.png、timeline-b-axscan851menu.png、timeline-b-axscan851.png、timeline-b-axscan840.png、timeline-b-axscan840menu.png、timeline-b-axscan842.png、timeline-b-axscan842menu.png、timeline-b-axscan847.png、timeline-b-axscan847menu.png、timeline-b-axscan849.png、timeline-b-axscan849menu.png、timeline-b-axscan852.png、timeline-b-axscan852menu.png、timeline-b-axscan863.png、timeline-b-axscan863menu.png、timeline-b-axscan884.png、timeline-b-axscan884menu.png、timeline-b-axscan968.png、timeline-b-axscan968menu.png。
+
+### PR-TIMELINE-298 放大一级，切点左侧
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-audio-transition」
+
+轨道时间尺放大一级。切点 x 为 1029〔686〕。先定位 775，再向左定位一帧到 774，分别查看菜单。
+
+离切点 25 帧，x 为 1006〔670.67〕，菜单可用。相差 26 帧，x 为 1005〔670〕，菜单灰显。
+
+本机图名为 timeline-b-axzoom775.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-axzoom800.png、timeline-b-axzoom775menu.png、timeline-b-axzoom774menu.png、timeline-b-axzoom774.png、timeline-b-axzoom750.png、timeline-b-axzoom750menu.png、timeline-b-axzoom749.png、timeline-b-axzoom749menu.png。
+
+### PR-TIMELINE-299 放大一级，切点右侧
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-audio-transition」
+
+轨道时间尺放大一级。切点 x 为 1029〔686〕。先定位 825，再向右定位一帧到 826，分别查看菜单。
+
+离切点 25 帧，x 为 1051〔700.67〕，菜单可用。相差 26 帧，x 为 1053〔702〕，菜单灰显。
+
+本机图名为 timeline-b-axzoom825.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-axzoom800.png、timeline-b-axzoom825menu.png、timeline-b-axzoom826menu.png、timeline-b-axzoom826.png、timeline-b-axzoom850.png、timeline-b-axzoom850menu.png、timeline-b-axzoom851.png、timeline-b-axzoom851menu.png。
+
+### PR-TIMELINE-300 缩小一级，切点左侧
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-audio-transition」
+
+轨道时间尺缩小一级。切点 x 为 489〔326〕。先定位 700，再向左定位一帧到 699，分别查看菜单。
+
+离切点 100 帧，x 为 466〔310.67〕，菜单可用。相差 101 帧，x 为 466〔310.67〕，菜单灰显。两个时刻的播放头线落在同一像素列。
+
+本机图名为 timeline-b-axsmall700.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-axsmall800.png、timeline-b-axsmall700menu.png、timeline-b-axsmall699menu.png、timeline-b-axsmall699.png。
+
+### PR-TIMELINE-301 缩小一级，切点右侧
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-audio-transition」
+
+轨道时间尺缩小一级。切点 x 为 489〔326〕。先定位 900，再向右定位一帧到 901，分别查看菜单。
+
+离切点 100 帧，x 为 511〔340.67〕，菜单可用。相差 101 帧，x 为 513〔342〕，菜单灰显。三个缩放级别的可用边界合计对应约 22.5〔15〕像素。以本次 25 fps 序列为限，未测其他帧率。
+
+本机图名为 timeline-b-axsmall900.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-axsmall800.png、timeline-b-axsmall900menu.png、timeline-b-axsmall901menu.png、timeline-b-axsmall901.png。
