@@ -1,0 +1,8 @@
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.28s
+
+-- end
+test tripod_is_selected_even_when_an_essential_fit_is_possible ... ok
+test a_camera_most_track_points_disagree_with_is_refused ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.28s
+
