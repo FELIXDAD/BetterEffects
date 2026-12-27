@@ -28,7 +28,7 @@ fn main() {
     command::register_commands(&mut commands, &open).expect("their names differ");
     let mut stage = Stage::new();
     let me = AuthorId::new("user:through").expect("a name");
-    let mut run = |stage: &mut Stage, id: &str, params: Json| -> Json {
+    let run = |stage: &mut Stage, id: &str, params: Json| -> Json {
         let done = commands.execute(stage, &me, id, params);
         done.unwrap_or_else(|e| panic!("{id}: {e}")).output
     };
