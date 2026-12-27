@@ -235,17 +235,75 @@ fn rows(h: &Ui) -> Vec<Rect> {
 #[test]
 #[ignore = "benchmark: run in release with --ignored --nocapture"]
 fn ui_frame_times_on_a_heavy_project() {
-    ui_frame_times(200);
+    ui_frame_times(200, None);
+}
+
+/// Somebody changed three properties of every layer: the user in their own
+/// sublayer, or an agent in its, over the user's. `BAE_HEAVY_SAVE`: a folder
+/// both projects are saved in, to play them ([`super::project_playback`]).
+#[test]
+#[ignore = "benchmark: run in release with --ignored --nocapture"]
+fn ui_frame_times_with_an_agents_sublayer() {
+    for by in [By::User, By::Agent, By::User, By::Agent] {
+        println!("changed by {by:?}:");
+        ui_frame_times(200, Some(by));
+    }
 }
 
 /// [`ui_frame_times_on_a_heavy_project`] with 1000 layers.
 #[test]
 #[ignore = "benchmark: run in release with --ignored --nocapture"]
 fn ui_frame_times_on_a_1000_layer_project() {
-    ui_frame_times(1000);
+    ui_frame_times(1000, None);
 }
 
-fn ui_frame_times(count: usize) {
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum By {
+    User,
+    Agent,
+}
+
+/// Changes three properties of every layer.
+fn change_every_layer(h: &mut Ui, by: By) {
+    use bae_agent::{AgentIdentity, AgentSession, Permission, Selection, Step};
+    let layers = h.state().layers();
+    let values = [
+        (
+            "transform:opacity",
+            serde_json::json!({"type": "float", "value": 90.0}),
+        ),
+        (
+            "transform:rotation",
+            serde_json::json!({"type": "float", "value": 3.0}),
+        ),
+        ("label", serde_json::json!({"type": "int", "value": 4})),
+    ];
+    let mut steps = Vec::new();
+    for layer in &layers {
+        for (attr, value) in &values {
+            let params = serde_json::json!({"path": layer, "attr": attr, "value": value});
+            let command = "attr.set".to_owned();
+            steps.push(Step { command, params });
+        }
+    }
+    if by == By::User {
+        for step in steps {
+            h.state_mut()
+                .invoke(Invocation::with_params(step.command, step.params));
+        }
+        return;
+    }
+    let agent = AgentIdentity::new("claude").unwrap();
+    let mut agent = AgentSession::new(agent, Permission::AnyLayer);
+    let doc = &mut h.state_mut().doc;
+    let (done, _) = doc.with_agent_workspace(&Selection::default, |ws| {
+        agent.execute(ws, None, &steps).map(|_| ())
+    });
+    done.unwrap();
+    assert_eq!(doc.stage().layer_stack().len(), 2);
+}
+
+fn ui_frame_times(count: usize, changed: Option<By>) {
     // The app's main thread runs at the user-interactive QoS (performance
     // cores); without it the test thread shares cores with builds and its
     // frame times swing with the machine's load.
@@ -264,6 +322,15 @@ fn ui_frame_times(count: usize) {
     let mut h = gui_with(app);
     let t = Instant::now();
     heavy_project(&mut h, count);
+    if let Some(by) = changed {
+        change_every_layer(&mut h, by);
+        if let Some(folder) = std::env::var_os("BAE_HEAVY_SAVE") {
+            let path = std::path::Path::new(&folder).join(format!("{by:?}.bae"));
+            if !path.exists() {
+                h.state_mut().doc.save_as(&path).unwrap();
+            }
+        }
+    }
     let built = t.elapsed();
     pause(&mut h);
     let mut report = vec![format!(
