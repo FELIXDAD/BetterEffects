@@ -824,13 +824,7 @@ impl Selecting {
             }
             march(&p, &way, time);
         };
-        let (chosen, set) = {
-            let state = desk.state.lock();
-            (
-                state.chosen.get(&desk.info.path).cloned(),
-                state.marquee.clone(),
-            )
-        };
+        let chosen = desk.state.lock().chosen.get(&desk.info.path).cloned();
         let by = match &self.drag {
             Some(Drag::Selection { by, .. }) => *by,
             _ => [0; 2],
@@ -859,7 +853,6 @@ impl Selecting {
                 if let Some(way) = way(&shape) {
                     line(&way, [0; 2], true);
                 }
-                let _ = &set;
             }
             (Some(Drag::Lasso(way, _)), _) => line(way, [0; 2], false),
             _ => {}
