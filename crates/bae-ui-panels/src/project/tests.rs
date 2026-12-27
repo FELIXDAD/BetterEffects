@@ -337,7 +337,6 @@ fn a_column_sorts() {
     assert_eq!(fx.panel.sorted, Some(("Name".to_owned(), true)));
 }
 
-/// Both views have the same items to click and to drag; the layout keeps which it was.
 /// Columns wider than the panel scroll; the buttons below them do not, and stay in it.
 #[test]
 fn the_buttons_are_in_a_narrow_panel() {
@@ -354,6 +353,7 @@ fn the_buttons_are_in_a_narrow_panel() {
     }
 }
 
+/// Both views have the same items to click and to drag; the layout keeps which it was.
 #[test]
 fn icons_are_the_same_items() {
     let mut fx = Fx::new(true);
