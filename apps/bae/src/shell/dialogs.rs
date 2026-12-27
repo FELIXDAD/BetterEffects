@@ -250,59 +250,7 @@ impl bae_ui::files::FilePicker for NativePicker {
         }
         let chosen = dialog.save_file();
         #[cfg(target_os = "linux")]
-        let chosen = chosen.map(|path| with_extension(path, &offered(&request.filters)));
+        let chosen = chosen.map(|path| request.with_extension(path));
         chosen
-    }
-}
-
-/// The extensions of all `filters`; none if any file will do.
-#[cfg(not(any(target_os = "macos", windows)))]
-pub(super) fn offered(filters: &[(String, Vec<String>)]) -> Vec<&str> {
-    let all = filters.iter().flat_map(|(_, extensions)| extensions);
-    let all: Vec<&str> = all.map(String::as_str).collect();
-    match all.contains(&"*") {
-        true => Vec::new(),
-        false => all,
-    }
-}
-
-/// `path` with the first of the `offered` extensions if it has none of them. The dialogs of
-/// macOS and Windows add it themselves, others need not.
-#[cfg(not(any(target_os = "macos", windows)))]
-pub(super) fn with_extension(path: PathBuf, offered: &[&str]) -> PathBuf {
-    let has = path.extension().and_then(|has| has.to_str());
-    let has = has.is_some_and(|has| offered.iter().any(|e| e.eq_ignore_ascii_case(has)));
-    match offered.first() {
-        Some(first) if !has => {
-            // (`Path::with_extension` would take the ".2" of "take 1.2" for one.)
-            let mut path = path.into_os_string();
-            path.push(".");
-            path.push(first);
-            path.into()
-        }
-        _ => path,
-    }
-}
-
-#[cfg(all(test, target_os = "linux"))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_saved_file_has_one_of_the_offered_extensions() {
-        let movies = [
-            ("QuickTime".to_owned(), vec!["mov".to_owned()]),
-            ("H.264".to_owned(), vec!["mp4".to_owned()]),
-        ];
-        let named = |name: &str| with_extension(name.into(), &offered(&movies));
-        assert_eq!(named("/a/film"), Path::new("/a/film.mov"));
-        assert_eq!(named("/a/take 1.2"), Path::new("/a/take 1.2.mov"));
-        assert_eq!(named("/a/film.MP4"), Path::new("/a/film.MP4"));
-        let any = [("All".to_owned(), vec!["*".to_owned()])];
-        assert_eq!(
-            with_extension("/a/b".into(), &offered(&any)),
-            Path::new("/a/b")
-        );
-        assert_eq!(with_extension("/a/b".into(), &[]), Path::new("/a/b"));
     }
 }
