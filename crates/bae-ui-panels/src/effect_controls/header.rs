@@ -319,8 +319,7 @@ fn header(
                         |ui| {
                             ui.add(
                                 egui::Label::new(
-                                    egui::RichText::new(c.shown_name(stage))
-                                        .color(color::TEXT),
+                                    egui::RichText::new(c.shown_name(stage)).color(color::TEXT),
                                 )
                                 .truncate()
                                 .selectable(false)
@@ -351,8 +350,11 @@ fn header(
                         && !moved.contains(effect)
                     {
                         drag::accept(ui.ctx());
-                        ui.painter()
-                            .hline(left..=right, top, egui::Stroke::new(2.0, color::ACCENT));
+                        ui.painter().hline(
+                            left..=right,
+                            top,
+                            egui::Stroke::new(2.0, color::ACCENT),
+                        );
                         if title.dnd_release_payload::<EffectDrag>().is_some() {
                             let (on, before) = (&layer, Some(effect));
                             side.act(cx, Do::Move { on, moved, before });
@@ -390,7 +392,12 @@ fn header(
     .response
 }
 
-pub(super) fn invoke_dialog(cx: &mut PanelContext<'_>, effect: &PrimPath, time: Time, action: DialogAction) {
+pub(super) fn invoke_dialog(
+    cx: &mut PanelContext<'_>,
+    effect: &PrimPath,
+    time: Time,
+    action: DialogAction,
+) {
     cx.invoke_with(
         dialog::ACTION,
         json!(dialog::Request {
@@ -480,7 +487,10 @@ fn effect_source(def: Option<&EffectDef>) -> String {
 }
 
 /// [`effect_menu`] as system menu lines.
-pub(super) fn effect_menu_lines(match_name: &str, def: Option<&EffectDef>) -> Vec<bae_ui::native_menu::Item> {
+pub(super) fn effect_menu_lines(
+    match_name: &str,
+    def: Option<&EffectDef>,
+) -> Vec<bae_ui::native_menu::Item> {
     use bae_ui::native_menu::Item;
     vec![
         Item::tagged(tr("Reset"), true, "reset"),

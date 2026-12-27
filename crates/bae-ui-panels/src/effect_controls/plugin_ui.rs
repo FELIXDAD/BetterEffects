@@ -202,13 +202,7 @@ impl Own {
 
     /// Takes the plug-in's answer, and tells it what the user does. `takes`: a
     /// press now is for it.
-    pub fn step(
-        &mut self,
-        ui: &Ui,
-        cx: &mut PanelContext<'_>,
-        asked: Asked<'_>,
-        takes: bool,
-    ) {
+    pub fn step(&mut self, ui: &Ui, cx: &mut PanelContext<'_>, asked: Asked<'_>, takes: bool) {
         let panel = {
             use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
             BuildHasherDefault::<DefaultHasher>::default().hash_one(cx.panel.as_str())
@@ -283,13 +277,7 @@ impl Own {
 
     /// Draws it at `origin`. `over`: how the panel shows the composition now;
     /// until the plug-in has drawn its handles again they go along with it.
-    pub fn paint(
-        &self,
-        painter: &egui::Painter,
-        origin: Pos2,
-        over: Option<Over>,
-        tint: Color32,
-    ) {
+    pub fn paint(&self, painter: &egui::Painter, origin: Pos2, over: Option<Over>, tint: Color32) {
         let Some(texture) = self.texture.as_ref().filter(|_| !self.empty) else {
             return;
         };
@@ -368,9 +356,8 @@ impl Own {
             (self.undrawn, self.empty) = (None, true);
             return;
         };
-        let image = crate::fonts::with_fonts(|fonts| {
-            rasterize(&answer.drawing, region, scale, fonts)
-        });
+        let image =
+            crate::fonts::with_fonts(|fonts| rasterize(&answer.drawing, region, scale, fonts));
         let Some(image) = image else {
             // The fonts are being read, right after BAE started.
             ui.ctx().request_repaint_after(Duration::from_millis(100));

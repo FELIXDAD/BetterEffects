@@ -7,30 +7,21 @@
 //! like AE shows unavailable items. Applying runs `effect.apply` (bae-motion).
 
 pub(crate) mod browser;
-mod colorama_ui;
 pub(crate) mod controls;
-mod curves_ui;
-mod eq_response;
 mod exr;
-mod greyed;
-mod hue_range_ui;
-mod levels_ui;
-mod lumetri_curve;
-mod lumetri_ui;
 pub(crate) mod lut;
 pub mod manager;
 mod pinyin;
-pub(crate) mod plugin_ui;
 pub(crate) mod pseudo;
 pub(crate) mod renumber;
-mod warp_grid;
 
+pub(crate) use bae_ui_panels::effect_controls::plugin_ui;
 pub use bae_ui_panels::effects::{AeEffect, EffectRegistries, param_label_of, same_in_chinese};
 pub(crate) use bae_ui_panels::effects::{
     EffectDrag, ae_params, below_project_depth, chinese, definition, effect_name, global,
     gpu_accelerated, instance_controls, instance_name, is_missing, layer_masks, layer_of,
     option_labels, param_label, param_of, param_position, popup_items, popup_of, registries,
-    shown_name, slider_range,
+    reorder_index, shown_name, slider_range,
 };
 pub(crate) use plugin_ui::color_picker as plugin_color_picker;
 
@@ -297,23 +288,6 @@ pub(crate) fn drop_on(cx: &mut PanelContext<'_>, layers: &[PrimPath], drag: &Eff
 /// What dragging `effect` takes ([`EffectDrag::of`]).
 pub(crate) fn dragged(stage: &Stage, session: &SharedSession, effect: &PrimPath) -> EffectDrag {
     EffectDrag::of(stage, &session.lock().selected_effects, effect)
-}
-
-/// `effect.reorder`'s index for dropping `moved` before `target` (`None`:
-/// after the last): among the layer's other effects.
-pub(crate) fn reorder_index(
-    stage: &bae_model::Stage,
-    layer: &PrimPath,
-    moved: &[PrimPath],
-    target: Option<&PrimPath>,
-) -> usize {
-    let rest: Vec<PrimPath> = bae_motion::effect::effects_of(stage, layer)
-        .into_iter()
-        .filter(|e| !moved.contains(e))
-        .collect();
-    target
-        .and_then(|t| rest.iter().position(|e| e == t))
-        .unwrap_or(rest.len())
 }
 
 /// The layers of `layers` that can take an effect (AE: not lights or

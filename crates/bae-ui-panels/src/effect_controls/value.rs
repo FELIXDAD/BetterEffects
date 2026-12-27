@@ -339,13 +339,7 @@ pub(super) fn value_control(
 
 /// A Point parameter's crosshair button (AE): on, the next click in the
 /// Composition panel places the point; clicked again, it is off.
-fn point_button(
-    ui: &mut Ui,
-    side: &mut dyn ControlsSide,
-    effect: &PrimPath,
-    id: u32,
-    label: &str,
-) {
+fn point_button(ui: &mut Ui, side: &mut dyn ControlsSide, effect: &PrimPath, id: u32, label: &str) {
     let Some(on) = side.is_placing(effect, id) else {
         return;
     };
@@ -470,7 +464,11 @@ pub(super) fn slider_area(
     }
 }
 
-pub(super) fn expanded_control(ui: &mut Ui, param: &EffectParamDef, value: Option<&Value>) -> Option<Edit> {
+pub(super) fn expanded_control(
+    ui: &mut Ui,
+    param: &EffectParamDef,
+    value: Option<&Value>,
+) -> Option<Edit> {
     match &param.kind {
         ParamKind::Angle => {
             let v = value.and_then(Value::as_f64).unwrap_or(0.0);

@@ -2,11 +2,13 @@
 
 use bae_aex::effect::dialog::{self, DialogAction};
 use bae_model::effect::{ParamKind, STATE_ATTR, param_attr};
-use bae_model::{EffectDef, EffectParamDef, PrimPath, Stage, Time, Value};
+use bae_model::{AttrSpec, EffectDef, EffectParamDef, PrimPath, Stage, Time, Value};
 use bae_motion::query;
+use bae_ui::icons::Icon;
 use bae_ui::theme::color;
-use bae_ui::{PanelContext, tr, widgets};
-use egui::{Color32, Rect, Response, Sense, Ui, pos2, vec2};
+use bae_ui::widgets::{self, KeyNav};
+use bae_ui::{Accessible as _, PanelContext, tr};
+use egui::{Color32, Rect, Response, Sense, Ui, UiBuilder, pos2, vec2};
 use serde_json::json;
 
 use super::value::{
@@ -52,7 +54,7 @@ fn is_output_cycle(def: &EffectDef, param: &EffectParamDef) -> bool {
 
 /// Whether AE greys `param` because another parameter switches it off (see
 /// `greyed`).
-fn greyed_by(
+pub(super) fn greyed_by(
     def: &EffectDef,
     param: &EffectParamDef,
     read: &mut dyn FnMut(u32) -> Option<Value>,
@@ -63,7 +65,7 @@ fn greyed_by(
 /// Whether AE 26.2 leaves `param` out of Effect Controls for now: Roto
 /// Brush shows Quality only for Version 2.0, and never its Strokes (a Timeline
 /// group).
-fn hidden_by(
+pub(super) fn hidden_by(
     def: &EffectDef,
     param: &EffectParamDef,
     read: &mut dyn FnMut(u32) -> Option<Value>,
@@ -343,7 +345,7 @@ fn is_levels_histogram(def: &EffectDef, param: &EffectParamDef) -> bool {
 /// The parameters with `channel`'s (0 RGB … 4 Alpha) input black, input
 /// white, gamma, output black and output white: Levels shows the chosen
 /// channel's in 3–7; Levels (Individual Controls) has a group per channel.
-fn levels_ids(def: &EffectDef, channel: usize) -> [u32; 5] {
+pub(super) fn levels_ids(def: &EffectDef, channel: usize) -> [u32; 5] {
     if def.match_name == "ADBE Pro Levels2" {
         let base = 4 + 7 * channel.min(4) as u32;
         [base, base + 1, base + 2, base + 3, base + 4]
@@ -613,9 +615,7 @@ fn param_row(
     let attr = attr_of(def, row_param(side, stage, effect, def, param.id, now));
     let hue_channel = (def.match_name == "ADBE HUE SATURATION").then(|| {
         side.preview(effect, &param_attr(2))
-            .or_else(|| {
-                side.value(cx.stage, effect, &param_attr(2), now)
-            })
+            .or_else(|| side.value(cx.stage, effect, &param_attr(2), now))
             .and_then(|v| v.as_f64())
             .map_or(0, |c| (c as usize).clamp(1, 7) - 1)
     });
@@ -637,7 +637,8 @@ fn param_row(
     let spec = query::attr_spec(stage, effect, &attr)
         .cloned()
         .unwrap_or_default();
-    let value = side.preview(effect, &attr)
+    let value = side
+        .preview(effect, &attr)
         .or_else(|| {
             stored_shown(side, stage, effect, def, param.id, now)
                 .map(|(.., values, k)| Value::Float(values[k]))
@@ -694,7 +695,8 @@ fn param_row(
         .and_then(|p| match &p.kind {
             ParamKind::Popup { options } => {
                 let attr = param_attr(p.id);
-                let current = side.value(stage, effect, &attr, now)
+                let current = side
+                    .value(stage, effect, &attr, now)
                     .or_else(|| p.default.clone())
                     .and_then(|v| match v {
                         Value::Int(n) => Some(n),
@@ -735,8 +737,6 @@ fn param_row(
     };
     let mut edit = Edit::None;
     let expression = spec.expression.as_ref().is_some_and(|e| e.enabled);
-    let on_key = spec.keyframe(side.key_time(stage, effect, now)).is_some();
-    let nav = look.key_buttons && spec.is_animated();
     let line = ae_row(ui, |ui, left| {
         let x = left + STEP * depth.saturating_sub(1) as f32;
         if twirl.is_some() {
@@ -786,6 +786,9 @@ fn param_row(
             let row = Rect::from_min_size(ui.cursor().min, vec2(w, ROW_H));
             side.no_name(ui, cx, at, row);
         }
+        if animatable && (look.key_buttons || look.reset_buttons) {
+            row_buttons(ui, cx, side, look, at, &label, &spec, value.as_ref(), param);
+        }
         let vx = left + value_x(ui, look);
         values::goto(ui, vx);
         if area {
@@ -826,11 +829,7 @@ fn param_row(
             if param.id == 1 && matches!(param.kind, ParamKind::Button) {
                 let is_cdl = def.match_name == "ADBE OCIO CDL Transform";
                 let data_id = if is_cdl { 6 } else { 5 };
-                let stored = side.value(stage,
-                    effect,
-                    &param_attr(data_id),
-                    now,
-                );
+                let stored = side.value(stage, effect, &param_attr(data_id), now);
                 let filename = stored.as_ref().and_then(|v| match v {
                     Value::Bytes(data) => data
                         .split(|b| *b == 0)
@@ -839,7 +838,10 @@ fn param_row(
                     _ => None,
                 });
                 if ui.button(filename.unwrap_or(tr("Open..."))).clicked() {
-                    cx.invoke_with("motion.effect.open_color_file",json!({"path":effect,"time":side.key_time(stage,effect,now),"cdl":is_cdl}));
+                    cx.invoke_with(
+                        "motion.effect.open_color_file",
+                        json!({"path":effect,"time":side.key_time(stage,effect,now),"cdl":is_cdl}),
+                    );
                 }
                 return;
             }
@@ -873,14 +875,10 @@ fn param_row(
                 }
                 if def.match_name == "ADBE MESH WARP" && param.id == 4 {
                     let mut number = |id: u32| {
-                        side.value(stage,
-                            effect,
-                            &param_attr(id),
-                            now,
-                        )
-                        .or_else(|| def.param(id).and_then(|p| p.default.clone()))
-                        .and_then(|v| v.as_f64())
-                        .unwrap_or(0.)
+                        side.value(stage, effect, &param_attr(id), now)
+                            .or_else(|| def.param(id).and_then(|p| p.default.clone()))
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(0.)
                     };
                     edit = super::warp_grid::edit(
                         ui,
@@ -943,7 +941,9 @@ fn param_row(
         return;
     }
     if let (Some((id, ..)), Some(n)) = (&source_menu, stage_choice) {
-        side.edit(cx, effect,
+        side.edit(
+            cx,
+            effect,
             &param_attr(*id),
             now,
             Edit::Commit(Value::Int(n)),
@@ -959,9 +959,7 @@ fn param_row(
     if output_cycle && open_now {
         let mut read = |id: u32| {
             side.preview(effect, &param_attr(id))
-                .or_else(|| {
-                    side.value(stage, effect, &param_attr(id), now)
-                })
+                .or_else(|| side.value(stage, effect, &param_attr(id), now))
                 .or_else(|| def.param(id).and_then(|p| p.default.clone()))
         };
         let preset = read(10).and_then(|v| v.as_f64()).unwrap_or(1.0) as i64;
@@ -971,7 +969,9 @@ fn param_row(
         if let Some(edit) = super::colorama::area(ui, id, &stops, blend) {
             // An edited wheel is the effect's own palette ([none]).
             if preset != 1 && matches!(edit, Edit::Commit(_)) {
-                side.edit(cx, effect,
+                side.edit(
+                    cx,
+                    effect,
                     &param_attr(10),
                     now,
                     Edit::Commit(Value::Int(1)),
@@ -985,9 +985,7 @@ fn param_row(
         let data = instance_value(side, stage, effect, 3, now);
         let mut read = |id: u32| {
             side.preview(effect, &param_attr(id))
-                .or_else(|| {
-                    side.value(stage, effect, &param_attr(id), now)
-                })
+                .or_else(|| side.value(stage, effect, &param_attr(id), now))
                 .or_else(|| def.param(id).and_then(|p| p.default.clone()))
         };
         let channel = hue_channel.unwrap_or(0);
@@ -1016,9 +1014,7 @@ fn param_row(
         let stored = stored_shown(side, stage, effect, def, 3, now).map(|s| s.3);
         let mut read = |id: u32| {
             side.preview(effect, &param_attr(id))
-                .or_else(|| {
-                    side.value(stage, effect, &param_attr(id), now)
-                })
+                .or_else(|| side.value(stage, effect, &param_attr(id), now))
                 .or_else(|| def.param(id).and_then(|p| p.default.clone()))
                 .and_then(|v| v.as_f64())
         };
@@ -1047,7 +1043,8 @@ fn param_row(
         return;
     }
     if curves && open_now {
-        let channel = side.preview(effect, &param_attr(2))
+        let channel = side
+            .preview(effect, &param_attr(2))
             .or_else(|| side.value(stage, effect, &param_attr(2), now))
             .and_then(|v| v.as_f64())
             .unwrap_or(1.0);
@@ -1071,11 +1068,7 @@ fn param_row(
                     ui.data_mut(|d| d.remove::<usize>(pending));
                     let settings = bae_effects::CurveSettings::from_value(value.as_ref());
                     let next = settings.auto(auto, &h.bins);
-                    side.edit(cx, effect,
-                        &attr,
-                        now,
-                        Edit::Commit(next.to_value()),
-                    );
+                    side.edit(cx, effect, &attr, now, Edit::Commit(next.to_value()));
                 }
                 None => ui
                     .ctx()
@@ -1110,8 +1103,7 @@ fn param_row(
             }
         }
         let id = ui.id().with(("fx-area", effect.as_str(), param.id));
-        for (target, edit) in
-            super::lumetri::area(ui, id, param.id, &|id| values.get(&id).cloned())
+        for (target, edit) in super::lumetri::area(ui, id, param.id, &|id| values.get(&id).cloned())
         {
             side.edit(cx, effect, &param_attr(target), now, edit);
         }
@@ -1224,6 +1216,64 @@ fn param_row(
     side.edit(cx, effect, &attr, now, edit);
 }
 
+/// The buttons at the right end of a row: to the keyframes before and after and one for now,
+/// and its reset. What follows in the row ends before them.
+#[allow(clippy::too_many_arguments)]
+fn row_buttons(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    side: &mut dyn ControlsSide,
+    look: &Look,
+    at: At<'_>,
+    label: &str,
+    spec: &AttrSpec,
+    value: Option<&Value>,
+    param: &EffectParamDef,
+) {
+    let (nav, reset) = (
+        if look.key_buttons { 40.0 } else { 0.0 },
+        if look.reset_buttons { 16.0 } else { 0.0 },
+    );
+    let row = ui.max_rect();
+    let right = row.right() - GUTTER;
+    let place = Rect::from_x_y_ranges(right - nav - reset..=right, row.top()..=row.top() + ROW_H);
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    let build = UiBuilder::new().max_rect(place).layout(layout);
+    let buttons = &mut ui.new_child(build);
+    buttons.spacing_mut().item_spacing.x = 0.0;
+    if look.key_buttons && spec.is_animated() {
+        let now = side.key_time(cx.stage, at.prim, at.now);
+        let times = || spec.keyframes.iter().map(|(time, _)| *time);
+        let on = times().any(|t| t == now);
+        let (before, after) = (times().any(|t| t < now), times().any(|t| t > now));
+        match widgets::keyframe_nav_for(buttons, before, on, after, label) {
+            Some(KeyNav::Prev) => side.act(cx, Do::ToKey { at, forward: false }),
+            Some(KeyNav::Next) => side.act(cx, Do::ToKey { at, forward: true }),
+            Some(KeyNav::Toggle) => {
+                let to = value.filter(|_| !on);
+                side.act(cx, Do::Key { at, to });
+            }
+            None => {}
+        }
+    }
+    if let Some(to) = param.default.as_ref().filter(|_| look.reset_buttons) {
+        let rect = Rect::from_min_max(pos2(right - reset, place.top()), place.right_bottom());
+        let button = buttons.interact(rect, buttons.id().with("reset"), Sense::click());
+        let name = bae_ui::a11y::context(&[label, tr("Reset")]);
+        let button = button.labeled(egui::WidgetType::Button, &name);
+        let ink = match button.hovered() {
+            true => color::TEXT_STRONG,
+            false => color::ICON,
+        };
+        let square = Rect::from_center_size(rect.center(), vec2(12.0, 12.0));
+        bae_ui::icons::paint(buttons.painter(), square, Icon::ResetValue, ink);
+        if button.clicked() {
+            side.act(cx, Do::ResetValue { at, to });
+        }
+    }
+    ui.set_max_width(ui.available_width() + ui.min_rect().width() - nav - reset);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn own_control(
     ui: &mut Ui,
@@ -1244,9 +1294,7 @@ fn own_control(
     } = row;
     let stage = cx.stage;
     let playing = side.is_playing();
-    let value = |p: &EffectParamDef| {
-        side.value(stage, effect, &param_attr(p.id), now)
-    };
+    let value = |p: &EffectParamDef| side.value(stage, effect, &param_attr(p.id), now);
     // It may draw what it keeps besides them.
     let kept = stage.prim(effect).map(|p| p.value(STATE_ATTR).cloned());
     let control = super::plugin_ui::Control {

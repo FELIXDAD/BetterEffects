@@ -1397,13 +1397,17 @@ dependencies = [
  "bae-motion",
  "bae-platform",
  "bae-render",
+ "bae-text",
  "bae-ui",
+ "bae-vision",
  "chrono",
  "egui",
+ "kurbo",
  "serde",
  "serde_json",
  "tempfile",
  "tracing",
+ "vello_cpu",
 ]
 
 [[package]]

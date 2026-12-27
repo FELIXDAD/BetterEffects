@@ -18,8 +18,8 @@ use egui::{Align2, Color32, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::{Value as Json, json};
 
 use crate::common;
-pub(crate) use bae_ui_panels::fonts::with_fonts;
 use bae_ui_panels::fonts::FONTS;
+pub(crate) use bae_ui_panels::fonts::with_fonts;
 use bae_ui_panels::values::trimmed;
 pub(crate) mod font_menu;
 

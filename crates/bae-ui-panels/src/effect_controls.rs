@@ -87,11 +87,7 @@ pub struct Controls {
 
 impl Controls {
     /// The effect at `prim`.
-    pub fn effect(
-        stage: &Stage,
-        prim: PrimPath,
-        registries: Option<&EffectRegistries>,
-    ) -> Self {
+    pub fn effect(stage: &Stage, prim: PrimPath, registries: Option<&EffectRegistries>) -> Self {
         let view = stage.prim(&prim);
         let value = |attr| view.as_ref().and_then(|v| query::static_value(v, attr));
         let match_name = value("match_name")
@@ -496,13 +492,7 @@ impl ControlsState {
 
     /// Opens or closes the group at `def.params[index]` with everything in
     /// it (AE: Cmd-clicking the group's twirl).
-    pub fn twirl_group(
-        &mut self,
-        effect: &PrimPath,
-        def: &EffectDef,
-        index: usize,
-        open: bool,
-    ) {
+    pub fn twirl_group(&mut self, effect: &PrimPath, def: &EffectDef, index: usize, open: bool) {
         self.twirl_params(effect, def, rows::group_tree(&def.params, index), open);
     }
 
@@ -513,12 +503,7 @@ impl ControlsState {
     }
 
     /// Whether `param`'s row is twirled open (its slider, dial or area shown).
-    pub fn row_open(
-        &self,
-        effect: &PrimPath,
-        def: &EffectDef,
-        param: &EffectParamDef,
-    ) -> bool {
+    pub fn row_open(&self, effect: &PrimPath, def: &EffectDef, param: &EffectParamDef) -> bool {
         rows::row_twirl(def, param)
             .is_some_and(|default| default != self.open_params.contains(&param_key(effect, param)))
     }

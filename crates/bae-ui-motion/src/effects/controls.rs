@@ -8,11 +8,15 @@ use bae_model::{EffectDef, PrimPath, Stage, Time, Value};
 use bae_motion::query;
 use bae_render::probe::Histogram;
 use bae_ui::{PanelContext, tr};
+pub(crate) use bae_ui_panels::effect_controls::ControlsState;
 use bae_ui_panels::effect_controls::{
     At, Controls, ControlsSide, GREYED_TEXT, GUTTER, Look, OwnRow, Part, ROW_H, STEP, Shown,
     ae_row, value_x,
 };
-pub(crate) use bae_ui_panels::effect_controls::ControlsState;
+#[cfg(test)]
+pub(crate) use bae_ui_panels::effect_controls::{
+    GroupEdit, group_edit, row_param, short_of_memory, stored_edit, stored_shown,
+};
 use bae_ui_panels::effects::EffectDrag;
 use egui::{Color32, Modifiers, Rect, Response, Ui, vec2};
 
@@ -125,14 +129,7 @@ impl ControlsSide for LayerControls<'_> {
         }
     }
 
-    fn row(
-        &mut self,
-        _: &mut Ui,
-        cx: &mut PanelContext<'_>,
-        at: At<'_>,
-        row: &Response,
-        _: Rect,
-    ) {
+    fn row(&mut self, _: &mut Ui, cx: &mut PanelContext<'_>, at: At<'_>, row: &Response, _: Rect) {
         // An expression pick whip dragged from the Timeline.
         if let Some(whip) = row.dnd_release_payload::<crate::expr::Whip>() {
             let eval = self.eval.get(cx.stage);
@@ -247,7 +244,7 @@ impl ControlsSide for LayerControls<'_> {
             Some(choice) => super::lut::commit(cx, effect, slot, choice, None),
             None => cx.invoke_with(
                 super::lut::BROWSE,
-                serde_json::json!({"path": effect, "menu": slot.menu()}),
+                serde_json::json!({"path": effect, "menu": slot.parameters()[0]}),
             ),
         }
     }
@@ -314,10 +311,7 @@ fn camera_rows(ui: &mut Ui, cx: &mut PanelContext<'_>, of: OwnRow<'_>, look: &Lo
     }
     for row in rows(cx, effect, param) {
         ae_row(ui, |ui, left| {
-            goto(
-                ui,
-                left + 27.0 + STEP * of.depth.saturating_sub(1) as f32,
-            );
+            goto(ui, left + 27.0 + STEP * of.depth.saturating_sub(1) as f32);
             let end = left + value_x(ui, look) - 4.0;
             let Some((caption, enabled)) = row.button else {
                 ui.label(row.text);
