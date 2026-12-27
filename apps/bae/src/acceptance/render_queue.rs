@@ -96,8 +96,8 @@ fn render(h: &mut Ui) {
 }
 
 /// The end of a render is said wherever the user looks, with the whole path and a way there,
-/// and is still there for who comes back after an hour; what plug-ins wait for, which the shell
-/// asks all the time, does not take it away.
+/// and is still there for who comes back after an hour, and then as long as others are; what
+/// plug-ins wait for, which the shell asks all the time, does not take it away.
 #[test]
 fn the_end_of_a_render_is_said_until_it_is_seen() {
     let Some(mut h) = gpu_gui() else { return };
@@ -119,6 +119,9 @@ fn the_end_of_a_render_is_said_until_it_is_seen() {
     status.notice_at = Instant::now().checked_sub(Duration::from_secs(3600));
     settle(&mut h);
     assert_eq!(said(&h).len(), 1, "an hour later");
+    send(&mut h, Event::PointerMoved(egui::pos2(300.0, 300.0)));
+    settle(&mut h);
+    assert_eq!(said(&h).len(), 1, "the user is back");
 
     let label = if cfg!(target_os = "macos") {
         "Show in Finder"
@@ -136,10 +139,13 @@ fn the_end_of_a_render_is_said_until_it_is_seen() {
     let shown = dispatched.iter().find(|i| i.id == reveal);
     let shown = shown.unwrap_or_else(|| panic!("{dispatched:?}"));
     assert_eq!(shown.params["path"], *written);
-    // Something else that is said takes its place.
-    h.state_mut().status.say("Saved".into());
+    let status = &mut h.state_mut().status;
+    status.notice_at = Instant::now().checked_sub(Duration::from_secs(13));
     settle(&mut h);
-    assert!(said(&h).is_empty());
+    assert!(
+        said(&h).is_empty(),
+        "it does not lie over the panels for good"
+    );
 }
 
 #[test]

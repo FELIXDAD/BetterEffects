@@ -3913,6 +3913,9 @@ impl Shell {
             view.egui_ctx.request_repaint();
         }
         let mut input = view.egui_state.take_egui_input(&view.window);
+        if input.focused {
+            view.status.user_is_there(&input.events);
+        }
         input
             .viewports
             .insert(egui::ViewportId::ROOT, view.viewport_info.clone());

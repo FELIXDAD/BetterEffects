@@ -35,8 +35,8 @@ pub struct StatusInfo {
     pub notice_action: Option<NoticeAction>,
     /// The notice stays until another comes: it is true for as long as it is there.
     pub notice_stays: bool,
-    /// The notice is not over after its few seconds, but once it is clicked or something else
-    /// is said: whoever it is for may be away (a render that ends).
+    /// The notice waits for whoever it is for, who may be away (a render that ends): its few
+    /// seconds begin when the user is back ([`Self::user_is_there`]).
     pub notice_kept: bool,
 }
 
@@ -62,6 +62,27 @@ impl StatusInfo {
         self.notice_stays = false;
         self.notice_kept = false;
         new
+    }
+
+    /// What the user does in the window: a notice that waited for it is read now, and goes as
+    /// others do, not to lie over the panels.
+    pub fn user_is_there(&mut self, events: &[egui::Event]) {
+        use egui::Event::{Key, MouseWheel, PointerButton, PointerMoved, Text, Touch};
+        let does = |e: &egui::Event| {
+            matches!(
+                e,
+                PointerMoved(_)
+                    | PointerButton { .. }
+                    | Key { .. }
+                    | MouseWheel { .. }
+                    | Text(_)
+                    | Touch { .. }
+            )
+        };
+        if self.notice_kept && events.iter().any(does) {
+            self.notice_kept = false;
+            self.notice_at = Some(std::time::Instant::now());
+        }
     }
 
     /// Says what a plug-in waits for, when nothing else is said; `None`: nothing, any more.

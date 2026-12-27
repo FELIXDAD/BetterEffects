@@ -354,6 +354,8 @@ impl Gui {
                 }
             }
         }
+        let events = ui.input(|i| i.focused.then(|| i.raw.events.clone()));
+        self.status.user_is_there(&events.unwrap_or_default());
         let invocations = self
             .workspace
             .ui(ui, &self.status, &self.doc, self.app.resources());
