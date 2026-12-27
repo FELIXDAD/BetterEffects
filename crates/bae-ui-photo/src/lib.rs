@@ -11,6 +11,7 @@ mod canvas_tests;
 mod craft;
 mod layers;
 mod names;
+mod open;
 mod painting;
 mod pictures;
 mod properties;
@@ -49,6 +50,7 @@ impl AppModule for PhotoUiModule {
 
     fn build(&self, app: &mut AppBuilder) {
         app.add_module(bae_photo::PhotoModule::default());
+        app.add_module(bae_interop_photo::PhotoFilesModule);
         names_in_chinese();
         bae_ui::basics::register(app, WORKSPACE, TITLE);
         let state = state::SharedPhoto::default();
@@ -108,6 +110,7 @@ fn names_in_chinese() {
         brushes::ZH,
         selecting::ZH,
         canvas::ZH,
+        open::ZH,
     ] {
         bae_ui::i18n::register(table);
     }
@@ -128,6 +131,8 @@ const ACTIONS: &[&str] = &[
     tools::CHOOSE,
     tools::DEFAULT_COLORS,
     tools::SWAP_COLORS,
+    open::OPEN,
+    open::SAVE_A_COPY,
     brushes::SIZE,
     brushes::HARDNESS,
     brushes::DIGIT,
@@ -172,6 +177,8 @@ impl ActionHandler for Views {
                 let mut state = state.lock();
                 (state.foreground, state.background) = (state.background, state.foreground);
             }
+            open::OPEN => open::ask(cx.resources),
+            open::SAVE_A_COPY => open::save_a_copy(cx),
             _ if brushes::key(&state, action, cx) => {}
             _ if selecting::act(&state, action, blocks(cx).as_ref(), cx) => {}
             // (The command of this name, with all it needs.)
@@ -287,6 +294,12 @@ const ZH: &[(&str, &str)] = &[
     ("New Document", "新建文档"),
     ("Brush Stroke", "画笔描边"),
     ("Paint", "绘画"),
+    ("Fill", "填充"),
+    ("Clear", "清除"),
+    ("Move", "移动"),
+    ("Canvas Size", "画布大小"),
+    ("Save Selection", "存储选区"),
+    ("Open Photoshop File", "打开 Photoshop 文件"),
     ("Document Settings", "文档设置"),
     ("New Layer", "新建图层"),
     ("Layer Properties", "图层属性"),
