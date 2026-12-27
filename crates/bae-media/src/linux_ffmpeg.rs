@@ -820,7 +820,9 @@ mod tests {
         let said = told(&settings);
         assert!(said.contains("out_color_matrix=bt709"), "{said}");
         assert!(said.contains("-colorspace 1 "), "{said}");
+        // Where the output names none, it is that of its primaries.
         settings.color.primaries = ColorPrimaries::Bt2020;
+        settings.color.matrix = MatrixCoefficients::Unspecified;
         let said = told(&settings);
         assert!(said.contains("out_color_matrix=bt2020"), "{said}");
         assert!(said.contains("-colorspace 9 "), "{said}");

@@ -1812,6 +1812,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(target_os = "macos", windows))]
     fn chords_become_native_accelerators() {
         let cmd = if cfg!(target_os = "macos") {
             Modifiers::META
