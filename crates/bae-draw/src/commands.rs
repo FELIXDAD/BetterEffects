@@ -15,6 +15,7 @@ mod path;
 mod pathfinder;
 mod paths;
 mod points;
+mod swatch;
 mod text;
 
 use std::sync::Arc;
@@ -41,6 +42,7 @@ pub use path::AnchorChange;
 pub use pathfinder::{OffsetJoins, PathfinderHow};
 pub use paths::AverageAxis;
 pub use points::{DeletePoints, PointsOf, split};
+pub use swatch::{NewSwatch, NewSwatches, name_of as swatch_name};
 
 pub fn register_commands(to: &mut CommandRegistry) -> Result<(), CommandError> {
     // Covers in part: `ai:menu/new`: the command only, no dialog and no presets
@@ -89,7 +91,12 @@ pub fn register_commands(to: &mut CommandRegistry) -> Result<(), CommandError> {
     // Covers in part: `ai:menu/group`, `ai:menu/makeMask`: the command only, no menu item
     to.register(order::GroupArt)?;
     // Covers in part: `ai:menu/ungroup`, `ai:menu/releaseMask`: the command only, no menu item
-    to.register(order::UngroupArt)
+    to.register(order::UngroupArt)?;
+    to.register(swatch::CreateSwatches)?;
+    to.register(swatch::UpdateSwatch)?;
+    to.register(swatch::DeleteSwatches)?;
+    to.register(swatch::MoveSwatches)?;
+    to.register(swatch::UngroupSwatches)
 }
 
 /// Artwork made by other code than a command, in one that is running: a file that is opened.
@@ -147,6 +154,24 @@ pub mod build {
         set(tx, &path, "tile_size", Value::Vec2(size))?;
         artwork(tx, &path, objects)?;
         Ok(path)
+    }
+
+    /// `group`: the name of a color group they are in.
+    pub fn swatches(
+        tx: &mut Transaction<'_>,
+        drawing: &PrimPath,
+        group: Option<String>,
+        all: Vec<NewSwatch>,
+    ) -> Result<Vec<PrimPath>, CommandError> {
+        let mut within = child(drawing, crate::SWATCHES)?;
+        ensure_folder(tx, &within)?;
+        if let Some(name) = group {
+            within = child(&within, &new_name("group"))?;
+            create(tx, &within, PrimType::SWATCH_GROUP, None)?;
+            set(tx, &within, "name", Value::String(name))?;
+        }
+        let all = all.into_iter();
+        all.map(|new| swatch::add(tx, &within, new, None)).collect()
     }
 }
 
