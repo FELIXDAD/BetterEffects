@@ -1,6 +1,6 @@
 # 时间轴 / Timelines
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 89 项。已测外观、剪辑、字幕、菜单、图形、单轨切分、标记、轨高、时码、粘贴及过渡。067 至 082 测方向键和首尾边界，083、084 复核音量插值。其他修饰键及焦点组合待测。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 129 项。已测外观、剪辑、按键、字幕、菜单、图形、标记、轨高、时码、粘贴、过渡、音量插值、单轨切分与不同目标轨组合。锁定和隐藏待查。
 
 101 至 105 覆盖 「pr:panel/timeline」、「pr:menu/window.timelines」。详见 [timeline.json](timeline.json)。
 
@@ -1543,3 +1543,417 @@ V1 只在片尾加单边交叉溶解，范围为 [3200,3220)，正好占满 20 �
 本机图名为 timeline-b-cgain612.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
 
 另见本机图 timeline-b-cgain612range.png、export-media-cgain612.png、effect-controls-cgain612a.png、effect-controls-cgain612b.png、effect-controls-cgain612read.png。
+
+## 在播放头处选择、按所选片段跳转
+
+沿用 067 的四对链接片段，依次占 [0,800)、[800,1600)、[1600,2400)、[2400,3200)。V1 和 A1 是目标轨，链接选择开启。时间轴有焦点，未编辑文字。点击坐标相对于面板左上角。区间右端不含，白框由片段上下边沿核对。101 至 105 已用于面板布局，操作号从 100 续到 106。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+### PR-TIMELINE-085 选播放头下的剪辑
+
+「pr:panel/timeline」
+
+第 967 帧，点 V2 空白取消选择。按一次 D。
+
+只有第二对音视频出现白框，播放头不动。
+
+本机图名为 timeline-b-dnone.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-086 再按 D
+
+「pr:panel/timeline」
+
+仍在第 967 帧，第二对已有白框。按一次 D。
+
+第二对保留白框。再次按键没有取消选择。
+
+本机图名为 timeline-b-drepeat.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-087 从段内选下一段
+
+「pr:panel/timeline」
+
+第 967 帧，点空白清除白框。按一次 Ctrl+Down。
+
+跳到 1600，选中第三对。
+
+本机图名为 timeline-b-ctrlsel0.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-088 从段头选下一段
+
+「pr:panel/timeline」
+
+第三对选中，播放头在它的第一帧 1600。按一次 Ctrl+Down。
+
+跳到 2400，白框移至第四对。
+
+本机图名为 timeline-b-ctrlsel1.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-089 从段头选上一段
+
+「pr:panel/timeline」
+
+选中第四对，播放头在 2400。按一次 Ctrl+Up。
+
+跳到 1600，白框移至第三对。
+
+本机图名为 timeline-b-ctrlsel2.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-090 已在所选片段首帧
+
+「pr:panel/timeline」
+
+选中第三对，播放头在 1600。按一次 Shift+Home。
+
+仍在 1600，仍选第三对。
+
+本机图名为 timeline-b-ctrlsel3.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-091 所选片段的最后一帧
+
+「pr:panel/timeline」
+
+选中第三对，播放头在 1600。按一次 Shift+End。
+
+跳到 2399，距下一段起点还差一帧。第三对白框保留。
+
+本机图名为 timeline-b-ctrlsel4.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-092 从中间到最后一帧
+
+「pr:panel/timeline」
+
+取消选择，回到 967，单击 V1 (789,474)〔526,316〕 选中第二对。按一次 Shift+End。
+
+播放头到 1599，第二对白框保留。
+
+本机图名为 timeline-b-onlyend.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-093 从尾帧回到首帧
+
+「pr:panel/timeline」
+
+仍选中第二对，播放头在 1599。按一次 Shift+Home。
+
+播放头到 800，第二对白框保留。
+
+本机图名为 timeline-b-onlyhome.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-094 跨过一段追加选择
+
+「pr:panel/timeline」、「pr:tool/selection」
+
+第二对已选，播放头在 800。按住 Shift 点 V1 第四段 (1512,474)〔1008,316〕，再松开 Shift。
+
+第二和第四对都有白框，中间第三对没有。播放头不动。
+
+本机图名为 timeline-b-multi0.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-095 跳到多选范围末帧
+
+「pr:panel/timeline」
+
+第二、第四对已选，播放头在 800。按一次 Shift+End。
+
+停在最右所选片段的最后一帧 3199。两对白框保留。End 单独按下时到 3200，见 077。
+
+本机图名为 timeline-b-multiend.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-096 跳到多选范围首帧
+
+「pr:panel/timeline」
+
+第二、第四对已选，播放头在 3199。按一次 Shift+Home。
+
+停在最左所选片段的第一帧 800。两对白框保留。
+
+本机图名为 timeline-b-multihome.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-097 以播放头位置替换多选
+
+「pr:panel/timeline」
+
+选中第二、第四对，输入时码跳到两者之间的第 1800 帧。按一次 D。
+
+只有第三对出现白框，第二和第四对失去白框，播放头不动。
+
+本机图名为 timeline-b-multiselectd.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-098 播放头在切点
+
+「pr:panel/timeline」
+
+取消选择，跳到 800。按一次 D。
+
+选中右侧第二对，左侧第一对没有白框。播放头不动。
+
+本机图名为 timeline-b-dseam.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-099 在切点标记剪辑
+
+「pr:panel/timeline」、「pr:menu/markers.mark-clip」
+
+第 800 帧，第二对选中，没有序列入出点。按一次 X。
+
+序列入点为 800，出点包含第 1599 帧，保存范围 [800,1600)。白框、播放头不动。
+
+本机图名为 timeline-b-xseam.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-100 尾部边界没有剪辑
+
+「pr:panel/timeline」
+
+清除入出点和选择，跳到 3200。按一次 D。
+
+没有白框。播放头仍在 3200。
+
+本机图名为 timeline-b-dend.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-106 尾部边界标记剪辑
+
+「pr:panel/timeline」、「pr:menu/markers.mark-clip」
+
+第 3200 帧，无选中片段，没有序列入出点。按一次 X。
+
+没有写入入点或出点，也未选中末段，播放头不动。
+
+本机图名为 timeline-b-xend.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+## 目标轨和非目标轨的切点
+
+沿用 085 的四对链接片段。除特别说明外，V1、A1 均解锁，其他轨为空且不是目标。以时间轴面板左上角为原点，V1 目标按钮点 (110,447)〔73.33,298〕，A1 点 (110,546)〔73.33,364〕。区间右端不含。JSON 的 trackItems 按轨列出每段的序列起点、序列结束边界、源入点、链接组号。组号只在同一次保存内比较。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+### PR-TIMELINE-107 只开 V1 时选播放头下的剪辑
+
+「pr:panel/timeline」
+
+点 A1 关掉它的目标按钮。第 967 帧，无白框。按一次 D。
+
+只有第二段视频有白框，链接的音频没有白框。播放头不动。
+
+本机图名为 timeline-b-vonlyd.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-108 只选视频后选下一段
+
+「pr:panel/timeline」
+
+仍只有 V1 是目标，第 967 帧，白框只在第二段视频上。按一次 Ctrl+Down。
+
+跳到第三段起点 1600。第三段视频和声音都有白框，A1 目标按钮仍灰。
+
+本机图名为 timeline-b-vonlynext.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-109 仅 V1 是目标时切所有轨道
+
+「pr:panel/timeline」、「pr:menu/sequence.add-edit-to-all-tracks」、「pr:menu/edit.undo」
+
+V1 亮，A1 灰。清空选择，播放头放在 2000。按 Ctrl+Shift+K。
+
+V1、A1 同时在 2000 切开。左右两对各自互链，[1600,2000) 和 [2000,2400) 的源入点分别是 0 和 400。对照 036，Ctrl+K 在只开 V1 时不会切声音。一次 Ctrl+Z 恢复原来的四对链接片段。
+
+本机图名为 timeline-b-vonlycut.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-vonlycutundo.png。
+
+### PR-TIMELINE-110 关掉全部目标后按 D
+
+「pr:panel/timeline」
+
+再点 V1，所有目标按钮都灰。第 967 帧，无白框。按一次 D。
+
+第二对音视频都有白框。两轨的目标按钮保持灰色。播放头不动。
+
+本机图名为 timeline-b-zerod.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-111 关掉全部目标后标记剪辑
+
+「pr:panel/timeline」、「pr:menu/markers.mark-clip」
+
+所有目标按钮都灰，第 967 帧，第二对已选。按一次 X。
+
+写入序列区间 [800,1600)，白框保持，播放头留在 967。
+
+本机图名为 timeline-b-zerox.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-112 关掉全部目标后按下方向键
+
+「pr:panel/timeline」
+
+清除入出点和选择。目标全关，播放头在 967。按一次 Down。
+
+跳到 1600，未选中任何片段。
+
+本机图名为 timeline-b-zerodown.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-113 关掉全部目标后跳到任意轨道切点
+
+「pr:panel/timeline」
+
+仍无目标，回到 967。按一次 Shift+Down。
+
+同样跳到 1600，没有白框。
+
+本机图名为 timeline-b-zeroany.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-114 没有目标轨时切所有轨道
+
+「pr:panel/timeline」、「pr:menu/sequence.add-edit-to-all-tracks」、「pr:menu/edit.undo」
+
+所有目标按钮保持灰色。清空选择，播放头放在 2000。按 Ctrl+Shift+K。
+
+音视频均切开。切点两侧各为独立的链接对，和 109 完全相同。一次 Ctrl+Z 恢复原来的四对链接片段。
+
+本机图名为 timeline-b-zerocut.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-zerocutundo.png。
+
+### PR-TIMELINE-115 只开 A1 时按 D
+
+「pr:panel/timeline」
+
+只点亮 A1 目标按钮，第 967 帧，无白框。按一次 D。
+
+白框仅在第二段声音上，视频未选中。播放头不动。
+
+本机图名为 timeline-b-aonlyd.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-116 只选声音后选上一段
+
+「pr:panel/timeline」
+
+A1 是唯一目标，第二段声音有白框，播放头在 967。按一次 Ctrl+Up。
+
+跳到 0，第一段视频和声音均有白框。V1 目标按钮仍灰。
+
+本机图名为 timeline-b-aonlyprev.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-117 全部目标关闭时的 Ctrl+K
+
+「pr:panel/timeline」、「pr:menu/sequence.add-edit」、「pr:menu/edit.undo」
+
+把 V1、A1 都关掉，目标列没有蓝色按钮。清空选择，播放头放在 2000。按 Ctrl+K。
+
+两轨都在 2000 切开，左右两对分别链接。和 114 的 Ctrl+Shift+K 得到同一组区间。一次 Ctrl+Z 恢复原来的四对链接片段。
+
+本机图名为 timeline-b-zerok.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-zerokundo.png。
+
+### PR-TIMELINE-118 只开 V1，制造一个声音轨上没有的切点
+
+「pr:panel/timeline」、「pr:menu/sequence.add-edit」
+
+恢复到四对片段。只打开 V1 目标，播放头在 2000，无选中项。按 Ctrl+K。
+
+画面分成 [1600,2000) 与 [2000,2400)。声音仍是 [1600,2400)，只与左画面链接。右画面没有链接。保留此切点继续测 119 至 124。
+
+本机图名为 timeline-b-onek.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-119 越过非目标视频切点
+
+「pr:panel/timeline」
+
+把 V1 目标关掉，只打开 A1。播放头在 1890，未选择片段。按一次 Down。
+
+跳到 2400，略过只在画面上的 2000。
+
+本机图名为 timeline-b-aedge.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-120 前进到任意轨切点
+
+「pr:panel/timeline」
+
+仍只有 A1 是目标，播放头回到 1890。按一次 Shift+Down。
+
+停在 2000，命中 V1 的切点。
+
+本机图名为 timeline-b-anyedge.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-121 倒退时越过非目标视频切点
+
+「pr:panel/timeline」
+
+仍只有 A1 是目标，播放头在 2100。按一次 Up。
+
+退到 1600，略过 2000。
+
+本机图名为 timeline-b-aback.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-122 倒退到任意轨切点
+
+「pr:panel/timeline」
+
+仍只有 A1 是目标，播放头回到 2100。按一次 Shift+Up。
+
+退到 2000，命中 V1 切点。
+
+本机图名为 timeline-b-anyback.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-123 只按声音的范围标记
+
+「pr:panel/timeline」、「pr:menu/markers.mark-clip」
+
+第 2100 帧，无白框。仅 A1 是目标。声音从 1600 开始，右侧画面从 2000 开始。按一次 X。
+
+入点 1600，出点包含 2399，得到整段声音的范围。播放头不动，无白框。
+
+本机图名为 timeline-b-ashortx.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-124 两轨起点不同时标记
+
+「pr:panel/timeline」、「pr:menu/markers.mark-clip」、「pr:menu/markers.clear-in-and-out」
+
+用标记菜单清除入点和出点，再打开 V1 目标。V1 和 A1 均为目标，播放头仍放在 2100。按一次 X。
+
+范围 [2000,2400)，左端比 123 晚 400 帧。未自动选中片段。本例只区分起点，两个右端相同。
+
+本机图名为 timeline-b-bothshortx.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-125 撤销序列标记和切点，第 1 步
+
+「pr:panel/timeline」、「pr:menu/edit.undo」、「pr:menu/markers.clear-in-and-out」
+
+124 后从标记菜单清除入点和出点，把播放头放到 2000。按 Ctrl+Z 一次。
+
+撤销清除，恢复 [2000,2400)。视频切点保留。播放头仍在 2000。
+
+本机图名为 timeline-b-onekundo.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-126 撤销序列标记和切点，第 2 步
+
+「pr:panel/timeline」、「pr:menu/edit.undo」、「pr:menu/markers.mark-clip」
+
+仍有 [2000,2400)。展开编辑菜单，看到“撤消”，收起菜单。按 Ctrl+Z 一次。
+
+撤销 124 的 X。入点和出点一起消失。视频切点保留。播放头仍在 2000。
+
+本机图名为 timeline-b-undoiostep2.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-127 撤销序列标记和切点，第 3 步
+
+「pr:panel/timeline」、「pr:menu/edit.undo」、「pr:menu/markers.clear-in-and-out」
+
+两点均空。展开编辑菜单，看到“撤消”，收起菜单。按 Ctrl+Z 一次。
+
+撤销 124 之前的清除，恢复 123 的 [1600,2400)。视频切点保留。播放头仍在 2000。
+
+本机图名为 timeline-b-undoiostep3.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-128 撤销序列标记和切点，第 4 步
+
+「pr:panel/timeline」、「pr:menu/edit.undo」、「pr:menu/markers.mark-clip」
+
+仍有 [1600,2400)。展开编辑菜单，看到“撤消”，收起菜单。按 Ctrl+Z 一次。
+
+撤销 123 的 X。两点再次一起消失。视频切点保留。播放头仍在 2000。
+
+本机图名为 timeline-b-undoiostep4.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-129 撤销序列标记和切点，第 5 步
+
+「pr:panel/timeline」、「pr:menu/edit.undo」、「pr:menu/sequence.add-edit」
+
+入出点均空，V1 在 2000 仍有切点。展开编辑菜单，看到“撤消”，收起菜单。按 Ctrl+Z 一次。
+
+撤销 118 的 Ctrl+K。画面接回 [1600,2400)，重新与整段声音链接。两次标记剪辑、两次清除和一次切分各占一步。目标轨切换和移动播放头没有插入额外的撤销步骤。播放头仍在 2000。
+
+本机图名为 timeline-b-undoiostep5.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
