@@ -51,7 +51,7 @@ pub fn installed() -> bool {
 
 const MOVIES: &[&str] = &[
     "mp4", "mov", "m4v", "qt", "3gp", "mkv", "avi", "webm", "wmv", "mxf", "mts", "m2ts", "ts",
-    "gif", "mpg", "mpeg", "vob", "m1v", "m2v", "flv", "dv", "dif", "h263", "263", "ogv",
+    "mpg", "mpeg", "vob", "m1v", "m2v", "flv", "dv", "dif", "h263", "263", "ogv",
 ];
 pub(crate) fn supports(path: &Path) -> bool {
     crate::audio::is_audio_file(path)
@@ -166,6 +166,7 @@ impl MediaFormat for Movies {
         let wait = fragments.map_or(0.0, |f| f.wait(1_000_000) as f64 / 1e6);
         Ok(Box::new(Movie {
             queue: queue::Queue::new(reader, video, wait),
+            #[cfg(windows)]
             wait,
             info,
             display,
@@ -177,6 +178,7 @@ impl MediaFormat for Movies {
 struct Movie {
     queue: queue::Queue,
     /// The first picture is shown so much longer than the others, in seconds.
+    #[cfg(windows)]
     wait: f64,
     info: MediaInfo,
     display: crate::orientation::Display,

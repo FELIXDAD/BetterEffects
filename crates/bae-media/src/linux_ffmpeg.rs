@@ -884,6 +884,11 @@ mod tests {
                         .open(&path, &OpenOptions::default())
                         .unwrap();
                     let color = &movie.info().video.as_ref().unwrap().color;
+                    // (BAE's own reader gives RGB, which has none.)
+                    let matrix = match codec {
+                        VideoCodec::ProRes(_) => MatrixCoefficients::Identity,
+                        _ => matrix,
+                    };
                     assert_eq!(color.matrix, matrix, "{codec:?}");
                 }
             }

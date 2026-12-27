@@ -492,7 +492,10 @@ fn video_track(moov: &[u8]) -> Option<&[u8]> {
 
 /// The bytes of every sample of the first video track, in decode order
 /// (`stsz`).
-#[cfg(all(test, any(windows, target_vendor = "apple", feature = "movie-tests")))]
+#[cfg(any(
+    windows,
+    all(test, any(target_vendor = "apple", feature = "movie-tests"))
+))]
 pub(crate) fn video_sample_sizes(moov: &[u8]) -> Option<Vec<u32>> {
     let stsz = find_path(video_track(moov)?, &[b"mdia", b"minf", b"stbl", b"stsz"])?;
     // Version and flags, one size for all samples (or 0), the count, then
