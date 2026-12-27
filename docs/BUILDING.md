@@ -14,6 +14,10 @@
 - 用 [rustup](https://rustup.rs) 安装 Rust。工具链版本固定在 `rust-toolchain.toml`（Rust 1.100，带 rustfmt、clippy 和 aarch64-apple-darwin / x86_64-pc-windows-msvc 两个目标），第一次运行 `cargo` 时会自动安装。
 - macOS 12 及以上：安装 Xcode 命令行工具（`xcode-select --install`）。
 - Windows 10 21H2 及以上 / Windows 11（x64）：安装 Visual Studio Build Tools 的「使用 C++ 的桌面开发」（MSVC 和 Windows SDK）。
+- Linux（x86_64 / aarch64，Vulkan 显卡驱动）：
+  - Debian / Ubuntu：`sudo apt install libasound2-dev libxkbcommon-dev libwayland-dev pkg-config ffmpeg`
+  - Vulkan 后端在 Linux 上默认启用；读写 MP4 / MOV / ProRes 等视频通过系统 `ffmpeg` / `ffprobe` 完成（不静态链接 FFmpeg）。
+  - 文件打开/保存对话框通过纯 Rust `xdg-desktop-portal`（无需安装 GTK3）。
 
 ## 常用命令
 
@@ -30,7 +34,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 
 cargo xtask size                         # release 构建 + 体积报告，并对照 tools/size-budget/budget.toml 检查
-cargo xtask dist                         # 打包：macOS 生成 ad-hoc 签名的 BAE.app 和 DMG，Windows 生成 zip
+cargo xtask dist                         # 打包：macOS 生成 ad-hoc 签名的 BAE.app 和 DMG，Windows 生成 zip，Linux 生成 tar.gz
 cargo xtask bench                        # 性能基准入口（criterion）
 ```
 
@@ -61,6 +65,7 @@ cargo xtask bench                        # 性能基准入口（criterion）
 
 - macOS：`~/Library/Logs/BAE/`，崩溃报告在 `~/Library/Logs/BAE/Crashes/`
 - Windows：`%LOCALAPPDATA%\BAE\Logs\`，崩溃报告在 `%LOCALAPPDATA%\BAE\Logs\Crashes\`
+- Linux：`$XDG_STATE_HOME/bae/logs/`（默认 `~/.local/state/bae/logs/`），崩溃报告在同级 `crashes/`
 - 设置了 `BAE_HOME` 时：`<BAE_HOME>/logs/` 和 `<BAE_HOME>/logs/crashes/`
 
 完整的目录表（配置、缓存、插件目录等）见 `crates/bae-platform/src/dirs.rs`。

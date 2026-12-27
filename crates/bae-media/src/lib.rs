@@ -60,6 +60,8 @@ mod gif;
 mod gpu;
 mod item_sound;
 mod library;
+#[cfg(target_os = "linux")]
+pub mod linux_ffmpeg;
 #[cfg(windows)]
 pub mod media_foundation;
 pub mod memory;
@@ -134,6 +136,8 @@ pub fn builtin_formats() -> Vec<Arc<dyn MediaFormat>> {
     formats.push(Arc::new(apple::AvFoundationFormat));
     #[cfg(windows)]
     formats.push(Arc::new(media_foundation::MediaFoundationFormat));
+    #[cfg(target_os = "linux")]
+    formats.push(Arc::new(linux_ffmpeg::FfmpegFormat));
     formats.push(Arc::new(component::Movies));
     formats
 }
@@ -149,6 +153,8 @@ pub fn builtin_encoders() -> Vec<Arc<dyn EncoderFormat>> {
     encoders.push(Arc::new(apple::AvWriterFormat));
     #[cfg(windows)]
     encoders.push(Arc::new(media_foundation::MfWriterFormat));
+    #[cfg(target_os = "linux")]
+    encoders.push(Arc::new(linux_ffmpeg::FfmpegWriterFormat));
     encoders
 }
 
@@ -162,5 +168,7 @@ pub fn builtin_trimmers() -> Vec<Arc<dyn Trimmer>> {
     trimmers.push(Arc::new(apple::AvTrimmer));
     #[cfg(windows)]
     trimmers.push(Arc::new(media_foundation::MfTrimmer));
+    #[cfg(target_os = "linux")]
+    trimmers.push(Arc::new(linux_ffmpeg::FfmpegTrimmer));
     trimmers
 }

@@ -291,7 +291,31 @@ pub fn input_schema(schema: &Json) -> Arc<serde_json::Map<String, Json>> {
         map.insert("type".into(), "object".into());
         map.insert("properties".into(), Json::Object(Default::default()));
     }
+    normalize_property_schemas(&mut map);
     Arc::new(map)
+}
+
+/// Replaces boolean `true` schemas inside `"properties"` maps with `{}`.
+/// Both mean "any JSON value" in JSON Schema 2020-12, but strict MCP clients
+/// (such as `@modelcontextprotocol/sdk`) validate each property schema as an
+/// object.
+fn normalize_property_schemas(map: &mut serde_json::Map<String, Json>) {
+    if let Some(Json::Object(props)) = map.get_mut("properties") {
+        for value in props.values_mut() {
+            match value {
+                Json::Bool(true) => *value = Json::Object(serde_json::Map::new()),
+                Json::Object(nested) => normalize_property_schemas(nested),
+                _ => {}
+            }
+        }
+    }
+    if let Some(Json::Object(defs)) = map.get_mut("$defs") {
+        for value in defs.values_mut() {
+            if let Json::Object(nested) = value {
+                normalize_property_schemas(nested);
+            }
+        }
+    }
 }
 
 fn schema_of<T: JsonSchema>() -> Arc<serde_json::Map<String, Json>> {

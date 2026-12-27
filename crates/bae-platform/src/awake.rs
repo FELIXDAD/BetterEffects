@@ -140,7 +140,45 @@ mod system {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
+mod system {
+    use std::process::{Child, Command, Stdio};
+
+    /// Holds an idle/sleep lock through `systemd-inhibit` when available.
+    #[derive(Debug)]
+    pub struct Request(Option<Child>);
+
+    impl Request {
+        pub fn new(reason: &str) -> Option<Self> {
+            let child = Command::new("systemd-inhibit")
+                .args([
+                    "--what=idle:sleep",
+                    "--who=BAE",
+                    &format!("--why={reason}"),
+                    "--mode=block",
+                    "sleep",
+                    "infinity",
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .ok();
+            Some(Self(child))
+        }
+    }
+
+    impl Drop for Request {
+        fn drop(&mut self) {
+            if let Some(child) = &mut self.0 {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 mod system {
     #[derive(Debug)]
     pub struct Request;
