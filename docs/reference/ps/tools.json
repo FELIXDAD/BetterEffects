@@ -1428,8 +1428,10 @@
         {
           "label": "粗细",
           "initialText": "1px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 288.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-001"
         },
         {
           "label": "位置",
@@ -1440,8 +1442,10 @@
         {
           "label": "圆角",
           "initialText": "0px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 150000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-002"
         }
       ],
       "shortcut": [
@@ -1449,6 +1453,7 @@
       ],
       "activeInGroup": true,
       "observations": [
+        "option-limits-shape",
         "options",
         "tool-groups",
         "toolbar"
@@ -4623,8 +4628,10 @@
         {
           "label": "描边宽",
           "initialText": "1px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 288.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-003"
         },
         {
           "label": "描边样式",
@@ -4635,8 +4642,10 @@
         {
           "label": "W",
           "initialText": "0px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 300000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-004"
         },
         {
           "label": "链接",
@@ -4647,8 +4656,10 @@
         {
           "label": "H",
           "initialText": "0px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 300000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-005"
         },
         {
           "label": "路径操作",
@@ -4677,8 +4688,10 @@
         {
           "label": "圆角",
           "initialText": "0px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 150000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-006"
         },
         {
           "label": "对齐框",
@@ -4698,6 +4711,7 @@
       ],
       "activeInGroup": true,
       "observations": [
+        "option-limits-shape",
         "options",
         "tool-groups",
         "toolbar"
@@ -4737,8 +4751,10 @@
         {
           "label": "描边宽",
           "initialText": "1px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 288.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-007"
         },
         {
           "label": "描边样式",
@@ -4749,8 +4765,10 @@
         {
           "label": "W",
           "initialText": "0px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 300000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-008"
         },
         {
           "label": "链接",
@@ -4761,8 +4779,10 @@
         {
           "label": "H",
           "initialText": "0px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 300000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-009"
         },
         {
           "label": "路径操作",
@@ -4800,6 +4820,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-shape",
         "options",
         "tool-groups"
       ],
@@ -4838,8 +4859,10 @@
         {
           "label": "描边宽",
           "initialText": "1px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 288.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-010"
         },
         {
           "label": "描边样式",
@@ -4850,8 +4873,10 @@
         {
           "label": "W",
           "initialText": "0px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 300000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-011"
         },
         {
           "label": "链接",
@@ -4862,8 +4887,10 @@
         {
           "label": "H",
           "initialText": "0px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 300000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-012"
         },
         {
           "label": "路径操作",
@@ -4892,8 +4919,10 @@
         {
           "label": "圆角",
           "initialText": "0px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 150000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-013"
         },
         {
           "label": "对齐框",
@@ -4913,6 +4942,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-shape",
         "options",
         "tool-groups"
       ],
@@ -4951,8 +4981,10 @@
         {
           "label": "描边宽",
           "initialText": "1px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 288.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-014"
         },
         {
           "label": "描边样式",
@@ -4963,8 +4995,10 @@
         {
           "label": "W",
           "initialText": "0px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 300000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-015"
         },
         {
           "label": "链接",
@@ -4975,8 +5009,10 @@
         {
           "label": "H",
           "initialText": "0px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 300000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-016"
         },
         {
           "label": "路径操作",
@@ -5005,14 +5041,18 @@
         {
           "label": "边数",
           "initialText": "5",
-          "minimum": null,
-          "maximum": null
+          "minimum": 3,
+          "maximum": 100,
+          "unit": null,
+          "rangeCase": "PS-LIMITSHAPE-017"
         },
         {
           "label": "圆角",
           "initialText": "0px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 150000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-018"
         },
         {
           "label": "对齐框",
@@ -5032,6 +5072,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-shape",
         "options",
         "tool-groups"
       ],
@@ -5070,8 +5111,10 @@
         {
           "label": "描边宽",
           "initialText": "1px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 288.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-019"
         },
         {
           "label": "描边样式",
@@ -5082,8 +5125,10 @@
         {
           "label": "W",
           "initialText": "0px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 300000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-020"
         },
         {
           "label": "链接",
@@ -5094,8 +5139,10 @@
         {
           "label": "H",
           "initialText": "0px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 300000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-021"
         },
         {
           "label": "路径操作",
@@ -5124,14 +5171,18 @@
         {
           "label": "角数",
           "initialText": "5",
-          "minimum": null,
-          "maximum": null
+          "minimum": 3,
+          "maximum": 20,
+          "unit": null,
+          "rangeCase": "PS-LIMITSHAPE-022"
         },
         {
           "label": "外圆角",
           "initialText": "0px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 150000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-023"
         },
         {
           "label": "链接",
@@ -5142,8 +5193,10 @@
         {
           "label": "内圆角",
           "initialText": "0px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 150000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-024"
         },
         {
           "label": "对齐边缘",
@@ -5157,6 +5210,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-shape",
         "options",
         "tool-groups"
       ],
@@ -5195,8 +5249,10 @@
         {
           "label": "描边宽",
           "initialText": "1px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 288.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-025"
         },
         {
           "label": "描边样式",
@@ -5207,8 +5263,10 @@
         {
           "label": "W",
           "initialText": "0px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 300000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-026"
         },
         {
           "label": "链接",
@@ -5219,8 +5277,10 @@
         {
           "label": "H",
           "initialText": "0px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 300000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-027"
         },
         {
           "label": "路径操作",
@@ -5249,8 +5309,10 @@
         {
           "label": "粗细值",
           "initialText": "1px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 1000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-028"
         },
         {
           "label": "对齐框",
@@ -5270,6 +5332,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-shape",
         "options",
         "tool-groups"
       ],
@@ -5308,8 +5371,10 @@
         {
           "label": "描边宽",
           "initialText": "1px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 288.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-029"
         },
         {
           "label": "描边样式",
@@ -5320,8 +5385,10 @@
         {
           "label": "W",
           "initialText": "0px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 300000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-030"
         },
         {
           "label": "链接",
@@ -5332,8 +5399,10 @@
         {
           "label": "H",
           "initialText": "0px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 300000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITSHAPE-031"
         },
         {
           "label": "路径操作",
@@ -5383,6 +5452,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-shape",
         "options",
         "tool-groups"
       ],
