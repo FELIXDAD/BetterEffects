@@ -1,6 +1,6 @@
 # 节目监视器 / Program Monitor
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已实测三种尺寸、菜单、按钮悬停、默认排列、一次新建文本、7 个菜单落点、编辑器满行和焦点。其余按钮功能和拖动待测。共 76 项。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已量三种尺寸、菜单、按钮与编辑器、新建文本和 7 个菜单落点，补测双侧修剪的尺寸、按钮、撤销与退出。其他修剪类型和拖动待测。共 87 项。
 
 原有 60 项覆盖 「pr:panel/program-monitor」、「pr:menu/window.program-monitor」。详见 [program-monitor.json](program-monitor.json)。
 
@@ -627,3 +627,153 @@ V2 立即出现一个带白框的紫色图形，区间 [50,175)，125 帧，播�
 编辑器和蓝框都消失。底排还原到测试前，双箭头消失。对比同宽时预览图 y 107 到 163〔71.33 到 108.67〕，逐像素一致。再将分隔线拖回原处。
 
 本机图名为 program-monitor-b-after.png。尺寸 996 × 175〔664 × 116.67〕。
+
+## 修剪监视器 / Trim Monitor
+
+新项目，25 fps，序列长 1600 帧，只有一对从 0 开始的链接片段。V1、A1 已瞄准。工具为选择。以节目监视器左上为原点。正常宽度时该点在屏幕 (1448,118)〔965.33,78.67〕。时间轴左上为屏幕 (823,1120)〔548.67,746.67〕。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+### PR-PROGRAM-MONITOR-601 从切点之前进入修剪
+
+「pr:panel/program-monitor」、「pr:panel/timeline」、「pr:menu/sequence.trim-edit」、「pr:menu/sequence.add-edit」
+
+时间轴上在第 800 帧按 Ctrl+K，V1、A1 都切开。把播放头移到第 797 帧，保持时间轴焦点，用英文输入按 Shift+T。
+
+播放头跳到第 800 帧，节目监视器改成双画面。左侧显示切点前一帧 799，右侧为切点后的第一帧 800。大时码分别是 00:00:31:24 和 00:00:32:00。两个画面上下都有青线。时间轴切点两侧的 V1 和 A1 均有红线，时间轴仍是焦点。节目监视器下方的右侧读数从 00:01:04:00 变为 00:01:04:01，保存核对，两轨末端均仍为 1600。
+
+本机图名为 program-monitor-b-trimstart.png。尺寸 1516 × 1002〔1010.67 × 668〕。
+
+另见本机图 timeline-b-trimtarget.png、program-monitor-b-pretrim.png、timeline-b-trimstart.png。
+
+### PR-PROGRAM-MONITOR-602 双画面的大小与五个按钮
+
+「pr:panel/program-monitor」、「pr:panel/timeline」、「pr:menu/sequence.trim-edit」、「pr:menu/sequence.apply-default-transitions-to-selection」
+
+面板宽 1516〔1010.67〕，高 1002〔668〕。测黑色画区、两侧图像与覆盖时码的可见边界。依次将鼠标停在五个控件中心。
+
+左右画面紧贴，青线横跨双画面。时码白字墨高约 66〔44〕，测试画面为 #2F4562，时码底为 #1C293B。按钮灰底 #6A6A6A。按钮左右的累计帧差起始都显示 0。自左至右悬停为大幅向后修剪 Ctrl+Shift+←、向后修剪 Ctrl+←、应用默认过渡到选择项 Shift+D、向前修剪 Ctrl+→、大幅向前修剪 Ctrl+Shift+→。只读提示，未按这些组合键。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 黑色画区 | 22.67 | 49.33 | 973.33 | 474.67 |
+| 出点图像含边线 | 22.67 | 126 | 486.67 | 280 |
+| 入点图像含边线 | 509.33 | 126 | 486.67 | 280 |
+| 左时码底 | 90 | 332 | 352 | 71.33 |
+| 右时码底 | 576.67 | 332 | 352 | 71.33 |
+| −5 | 385.33 | 410 | 53.33 | 23.33 |
+| −1 | 443.33 | 410 | 40 | 23.33 |
+| 默认过渡图形 | 502.67 | 415.33 | 12 | 12 |
+| +1 | 533.33 | 410 | 40 | 23.33 |
+| +5 | 578.67 | 410 | 53.33 | 23.33 |
+
+本机图名为 program-monitor-b-trim.png。尺寸 1516 × 1002〔1010.67 × 668〕。
+
+另见本机图 program-monitor-b-tresume.png、timeline-b-trimresized.png。
+
+### PR-PROGRAM-MONITOR-603 拉宽后
+
+「pr:panel/program-monitor」、「pr:panel/timeline」、「pr:menu/sequence.trim-edit」
+
+分隔线在屏幕 x 1448〔965.33〕。按住分隔线，屏幕 y 705〔470〕，向左拖 734〔489.33〕。
+
+面板宽到 2250〔1500〕。双画面横向扩大，时码白字墨高约 99〔66〕。五个修剪按钮一起下移，大小基本不变。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 双画面含边线 | 22.67 | 58 | 1463.33 | 417.33 |
+| 左时码底 | 124 | 365.33 | 528.67 | 106.67 |
+| 右时码底 | 855.33 | 365.33 | 528.67 | 106.67 |
+| −5 | 630.67 | 479.33 | 53.33 | 23.33 |
+| −1 | 688.67 | 479.33 | 40 | 23.33 |
+| 默认过渡图形 | 748 | 484.67 | 12 | 12 |
+| +1 | 778.67 | 479.33 | 40 | 23.33 |
+| +5 | 824 | 479.33 | 53.33 | 23.33 |
+
+本机图名为 program-monitor-b-trim-wide.png。尺寸 2250 × 1002〔1500 × 668〕。
+
+### PR-PROGRAM-MONITOR-604 窄至单画面
+
+「pr:panel/program-monitor」、「pr:panel/timeline」、「pr:menu/sequence.trim-edit」
+
+面板宽 2250〔1500〕。把屏幕 x 714〔476〕的分隔线向右拖到 2800〔1866.67〕。
+
+面板宽 164〔109.33〕。只见 799 和 00:00:31:24，右边画面没显示。中间是默认过渡图形，−1、+1 的圆角底板分别被两边截断。底排只见双箭头和加号。
+
+本机图名为 program-monitor-b-trim-min.png。尺寸 164 × 1002〔109.33 × 668〕。
+
+### PR-PROGRAM-MONITOR-605 停靠宽度下限
+
+「pr:panel/program-monitor」、「pr:panel/timeline」、「pr:menu/sequence.trim-edit」
+
+恢复宽 1516〔1010.67〕。再次拖左分隔线，从屏幕 x 1448〔965.33〕拖到 2947〔1964.67〕。
+
+分隔线止于 2883〔1922〕，宽 81〔54〕。画区横向只剩约 25〔16.67〕，大时码、下方时码和修剪控件都被裁切。底部两枚导航圆柄相交。恢复正常宽度后仍在双侧修剪。
+
+本机图名为 program-monitor-b-trim-edge.png。尺寸 81 × 1002〔54 × 668〕。
+
+### PR-PROGRAM-MONITOR-606 向前修剪一帧
+
+「pr:panel/program-monitor」、「pr:panel/timeline」、「pr:menu/sequence.trim-edit」
+
+切点 800。左右显示 799、800，帧差均为 0。点 +1 (830,632)〔553.33,421.33〕。
+
+V1 和 A1 切点同时到 801。左段为 [0,801)，右段为 [801,1600)，右段源入点也到 801。播放头为 801，左右显示 800、801，帧差都变为 +1。
+
+本机图名为 program-monitor-b-tplus.png。尺寸 1516 × 1002〔1010.67 × 668〕。
+
+另见本机图 timeline-b-tplus.png。
+
+### PR-PROGRAM-MONITOR-607 向后修剪五帧
+
+「pr:panel/program-monitor」、「pr:panel/timeline」、「pr:menu/sequence.trim-edit」
+
+承接上项，切点 801。点 −5 (618,632)〔412,421.33〕。
+
+两轨切点和播放头均变为 796。右段源入点 796。画面为 795、796。两侧累计差都显示 −4，仍以最初的 800 为基准。序列总帧数不变。
+
+本机图名为 program-monitor-b-tminus.png。尺寸 1516 × 1002〔1010.67 × 668〕。
+
+另见本机图 timeline-b-tminus.png。
+
+### PR-PROGRAM-MONITOR-608 焦点在节目监视器时按 Esc
+
+「pr:panel/program-monitor」、「pr:panel/timeline」、「pr:menu/sequence.trim-edit」
+
+切点 796，按钮刚被点击。按 Esc，等待约 0.73 秒。
+
+节目监视器仍有焦点，双画面和两个 −4 仍可见。时间轴上 V1、A1 两侧红线仍在。保存后切点和播放头还是 796。
+
+本机图名为 program-monitor-b-tesc.png。尺寸 1516 × 1002〔1010.67 × 668〕。
+
+另见本机图 timeline-b-tesc.png。
+
+### PR-PROGRAM-MONITOR-609 点时间轴空白退出
+
+「pr:panel/program-monitor」、「pr:panel/timeline」、「pr:menu/sequence.trim-edit」
+
+仍处于修剪界面。点时间轴内的 (655,335)〔436.67,223.33〕，等约 0.63 秒。
+
+时间轴重新获得焦点，节目监视器恢复单画面。双大时码、累计差和五个修剪按钮消失。切点仍在第 796 帧。
+
+本机图名为 program-monitor-b-tclear.png。尺寸 1516 × 1002〔1010.67 × 668〕。
+
+另见本机图 timeline-b-tclear.png。
+
+### PR-PROGRAM-MONITOR-610 撤销 −5
+
+「pr:panel/program-monitor」、「pr:panel/timeline」、「pr:menu/sequence.trim-edit」、「pr:menu/edit.undo」
+
+已退出修剪模式，时间轴有焦点。打开编辑菜单，收起后按 Ctrl+Z。
+
+菜单中只写撤消，撤消亮，重做灰。一次撤销使两轨切点由 796 恢复到 801。播放头留在 796。
+
+本机图名为 timeline-b-undo5.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-PROGRAM-MONITOR-611 撤销 +1
+
+「pr:panel/program-monitor」、「pr:panel/timeline」、「pr:menu/sequence.trim-edit」、「pr:menu/edit.undo」、「pr:menu/edit.redo」
+
+两轨切点在 801。再次打开编辑菜单，收起后再按 Ctrl+Z。
+
+撤消和重做均亮。切点由 801 回到 800。播放头仍是 796。两次按钮单击各占一步。
+
+本机图名为 timeline-b-undo1.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
