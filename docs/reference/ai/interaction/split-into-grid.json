@@ -110,62 +110,74 @@
     {
       "label": "行数量",
       "rect": [104.0, 76.67, 109.33, 21.33],
-      "value": "1，全选"
+      "value": "1，全选",
+      "english": "Number of rows"
     },
     {
       "label": "行高度",
       "rect": [104.0, 108.0, 109.33, 21.33],
-      "value": "100 pt，灰显"
+      "value": "100 pt，灰显",
+      "english": "Row height"
     },
     {
       "label": "行栏间距",
       "rect": [104.0, 138.67, 109.33, 21.33],
-      "value": "12 pt，灰显"
+      "value": "12 pt，灰显",
+      "english": "Row gutter"
     },
     {
       "label": "行总计",
       "rect": [104.0, 170.0, 109.33, 21.33],
-      "value": "100 pt"
+      "value": "100 pt",
+      "english": "Total row height"
     },
     {
       "label": "列数量",
       "rect": [307.33, 76.67, 109.33, 21.33],
-      "value": "1"
+      "value": "1",
+      "english": "Number of columns"
     },
     {
       "label": "列宽度",
       "rect": [307.33, 108.0, 109.33, 21.33],
-      "value": "160 pt，灰显"
+      "value": "160 pt，灰显",
+      "english": "Column width"
     },
     {
       "label": "列间距",
       "rect": [307.33, 138.67, 109.33, 21.33],
-      "value": "12 pt，灰显"
+      "value": "12 pt，灰显",
+      "english": "Column gutter"
     },
     {
       "label": "列总计",
       "rect": [307.33, 170.0, 109.33, 21.33],
-      "value": "160 pt"
+      "value": "160 pt",
+      "english": "Total column width"
     },
     {
       "label": "添加参考线",
       "rect": [23.33, 216.67, 12.0, 12.0],
-      "value": "未选"
+      "value": "未选",
+      "english": "Add Guides"
     },
     {
       "label": "预览",
       "rect": [23.33, 258.67, 12.0, 12.0],
-      "value": "未选"
+      "value": "未选",
+      "english": "Preview"
     },
     {
       "label": "确定",
       "rect": [237.33, 252.67, 92.67, 26.0],
-      "value": "粗框"
+      "value": "粗框",
+      "english": "OK"
     },
     {
       "label": "取消",
       "rect": [334.0, 252.67, 92.67, 26.0],
-      "value": "可用"
+      "value": "可用",
+      "english": "Cancel"
     }
   ],
   "layout": [
@@ -193,5 +205,6 @@
       "result": "对话框关闭，回到同一文档。",
       "status": "实测"
     }
-  ]
+  ],
+  "controlLocale": "英文为对照译名。截图和界面读数来自简体中文版。"
 }

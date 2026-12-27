@@ -84,57 +84,68 @@
     {
       "label": "消除锯齿",
       "rect": [33.33, 78.0, 12.0, 12.0],
-      "value": "已选，蓝色"
+      "value": "已选，蓝色",
+      "english": "Anti-alias"
     },
     {
       "label": "剪切蒙版",
       "rect": [33.33, 129.33, 12.67, 12.67],
-      "value": "已选"
+      "value": "已选",
+      "english": "Clipping Mask"
     },
     {
       "label": "透明度",
       "rect": [33.33, 154.0, 12.67, 12.67],
-      "value": "未选"
+      "value": "未选",
+      "english": "Transparency"
     },
     {
       "label": "保真度滑杆",
       "rect": [33.33, 226.67, 211.33, 12.67],
-      "value": "居中"
+      "value": "居中",
+      "english": "Fidelity slider"
     },
     {
       "label": "保真度",
       "rect": [250.0, 222.67, 38.67, 20.67],
-      "value": "50"
+      "value": "50",
+      "english": "Fidelity"
     },
     {
       "label": "扭曲外观",
       "rect": [23.33, 274.0, 12.0, 12.0],
-      "value": "已选"
+      "value": "已选",
+      "english": "Distort Appearance"
     },
     {
       "label": "扭曲线性渐变填充",
       "rect": [23.33, 298.67, 12.0, 12.0],
-      "value": "未选"
+      "value": "未选",
+      "english": "Distort Linear Gradient Fills"
     },
     {
       "label": "扭曲图案填充",
       "rect": [23.33, 324.0, 12.0, 12.0],
-      "value": "未选"
+      "value": "未选",
+      "english": "Distort Pattern Fills"
     },
     {
       "label": "预览",
       "rect": [23.33, 366.0, 12.0, 12.0],
-      "value": "已选，灰显"
+      "value": "已选，灰显",
+      "english": "Preview"
     },
     {
       "label": "确定",
       "rect": [109.33, 360.0, 92.67, 26.0],
-      "value": "粗框"
+      "value": "粗框",
+      "english": "OK"
     },
     {
       "label": "取消",
       "rect": [206.0, 360.0, 92.67, 26.0],
-      "value": "可用"
+      "value": "可用",
+      "english": "Cancel"
     }
   ],
   "layout": [
@@ -162,5 +173,6 @@
       "result": "对话框关闭，回到同一文档。",
       "status": "实测"
     }
-  ]
+  ],
+  "controlLocale": "英文为对照译名。截图和界面读数来自简体中文版。"
 }
