@@ -1,0 +1,21 @@
+Archive:  target/dist/BAE-0.2.5-aarch64-android.apk
+  Length      Date    Time    Name
+---------  ---------- -----   ----
+     3440  1980-01-01 00:00   AndroidManifest.xml
+     1688  1980-01-01 00:00   res/drawable/icon.xml
+     1564  1980-01-01 00:00   resources.arsc
+     3468  2026-12-27 21:17   assets/licenses/UI-Skins/NOTICE
+     4943  2026-12-27 21:17   assets/licenses/OpenColorIO-Configs.txt
+    11335  2026-12-27 21:17   assets/licenses/Spectrum-Icons/LICENSE
+      171  2026-12-27 21:17   assets/licenses/Spectrum-Icons/COPYRIGHT
+     2518  2026-12-27 21:17   assets/licenses/Spectrum-Icons/README.md
+     1606  2026-12-27 21:17   assets/licenses/Spectrum-Icons/NOTICE
+     2631  2026-12-27 21:17   assets/licenses/ufbx.txt
+    11339  2026-12-27 21:17   assets/licenses/BAE.txt
+ 44339368  2026-12-27 21:17   lib/arm64-v8a/libbae_android.so
+    18900  2026-12-27 21:17   classes.dex
+     1456  2026-12-27 21:17   META-INF/BAE.SF
+     1114  2026-12-27 21:17   META-INF/BAE.RSA
+     1329  2026-12-27 21:17   META-INF/MANIFEST.MF
+---------                     -------
+ 44406870                     16 files
