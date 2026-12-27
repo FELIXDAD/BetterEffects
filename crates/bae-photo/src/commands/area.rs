@@ -74,7 +74,7 @@ fn cover(
         {
             let there = !canvas.tiles.stack(at).is_empty();
             let same = matches!(whole, Content::Nothing) && !there;
-            return Ok((!same).then(|| (at, whole.clone())));
+            return Ok((!same).then(|| (at, *whole)));
         }
         let Some(ink) = selection.ink(at, canvas.at) else {
             return Ok(None);
