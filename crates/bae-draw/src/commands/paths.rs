@@ -1,13 +1,13 @@
 //! Object ▸ Path: paths are joined, turned round, get an anchor between each two of theirs or have
 //! some in a row. As measured in Illustrator 30.4.
 
-use super::art::delete;
-use super::order::in_order;
+use super::art::{copies, delete};
+use super::order::{self, To, in_order};
 use super::points::write;
 use super::*;
 use crate::{place, query, shape};
-use bae_model::outline::{Anchor, Contour};
-use bae_vector::kurbo::{Affine, CubicBez, ParamCurve as _, Point};
+use bae_model::outline::{Anchor, Contour, Outline};
+use bae_vector::kurbo::{Affine, CubicBez, ParamCurve as _, Point, Shape as _};
 use serde::Deserialize;
 
 /// Two ends are one place that are not further apart, in points.
@@ -210,17 +210,7 @@ impl Command for JoinPaths {
         }
         let back = place::in_drawing(tx.stage(), &one.path).inverse();
         write(tx, &one.path, vec![moved(&contour, back)])?;
-        for path in gone {
-            let parent = path.parent();
-            delete(tx, &path)?;
-            // (A group that has nothing in it any more goes, too.)
-            if let Some(group) = parent
-                && tx.stage().require_prim(&group)?.is_a(&PrimType::ART_GROUP)
-                && query::artwork(tx.stage(), &group).is_empty()
-            {
-                delete(tx, &group)?;
-            }
-        }
+        gone.iter().try_for_each(|path| remove(tx, path))?;
         Ok(ArtOutput {
             paths: vec![one.path],
         })
@@ -378,16 +368,7 @@ impl Command for AveragePoints {
         for of in p.points {
             require_art(tx.stage(), &of.path)?;
             let contours = contours(tx.stage(), &of.path)?;
-            let there = |[c, a]: &[usize; 2]| {
-                let contour = contours.get(*c);
-                contour.is_some_and(|c| *a < c.anchors.len())
-            };
-            if let Some([c, a]) = of.anchors.iter().find(|at| !there(at)) {
-                return Err(fail(format!(
-                    "{} has no anchor {a} in a contour {c}",
-                    of.path
-                )));
-            }
+            super::points::check(&contours, &of)?;
             all.push((of.path, contours, of.anchors));
         }
         let mut sum = Point::ZERO.to_vec2();
@@ -419,6 +400,145 @@ impl Command for AveragePoints {
                 anchor.at = [at.x, at.y];
             }
             write(tx, &path, contours)?;
+            paths.push(path);
+        }
+        Ok(ArtOutput { paths })
+    }
+}
+
+pub struct RemoveAnchors;
+
+#[derive(Deserialize, JsonSchema)]
+pub struct RemoveAnchorsParams {
+    /// `[contour, anchor]` each (`pieces` do not count).
+    pub points: Vec<PointsOf>,
+}
+
+impl Command for RemoveAnchors {
+    type Params = RemoveAnchorsParams;
+    type Output = ArtOutput;
+    const ID: &'static str = "art.remove_anchors";
+    const TITLE: &'static str = "Remove Anchor Points";
+    const DESCRIPTION: &'static str = "Take anchors out of paths of a drawing without cutting these: the ones beside them are joined, with the handles they have. Of a closed path of which two are left comes an open one. Returns the paths that are left.";
+
+    fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<ArtOutput, CommandError> {
+        let mut paths = Vec::new();
+        for of in p.points {
+            require_art(tx.stage(), &of.path)?;
+            let mut contours = contours(tx.stage(), &of.path)?;
+            super::points::check(&contours, &of)?;
+            for (c, contour) in contours.iter_mut().enumerate() {
+                let mut a = 0;
+                contour.anchors.retain(|_| {
+                    a += 1;
+                    !of.anchors.contains(&[c, a - 1])
+                });
+                contour.closed &= contour.anchors.len() > 2;
+            }
+            contours.retain(|c| !c.anchors.is_empty());
+            if contours.is_empty() {
+                delete(tx, &of.path)?;
+                continue;
+            }
+            write(tx, &of.path, contours)?;
+            paths.push(of.path);
+        }
+        Ok(ArtOutput { paths })
+    }
+}
+
+pub struct MakeCompound;
+
+/// The area in it: more than nothing one way round, less the other.
+fn turns(contour: &Contour) -> f64 {
+    place::bez_path(&Outline::new(vec![contour.clone()])).area()
+}
+
+impl Command for MakeCompound {
+    type Params = PathsParams;
+    type Output = ArtOutput;
+    const ID: &'static str = "art.make_compound";
+    const TITLE: &'static str = "Make Compound Path";
+    const DESCRIPTION: &'static str = "Make one compound path of several paths of a drawing: it is painted as the lowest, is where the topmost was, and where the others are over the lowest there are holes. Returns the path.";
+
+    fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<ArtOutput, CommandError> {
+        let paths = paths_of(tx.stage(), &p.objects)?;
+        let [top, .., low] = paths.as_slice() else {
+            return Err(fail("it needs two paths at least"));
+        };
+        let (top, low) = (top.clone(), low.clone());
+        let back = place::in_drawing(tx.stage(), &low).inverse();
+        let mut all: Vec<Contour> = Vec::new();
+        for path in paths.iter().rev() {
+            let to = back * place::in_drawing(tx.stage(), path);
+            for contour in contours(tx.stage(), path)? {
+                let mut contour = moved(&contour, to);
+                // (Everything over the lowest goes the other way round.)
+                let first = all.first().map_or(0.0, turns);
+                if *path != low && first * turns(&contour) > 0.0 {
+                    contour.anchors = turned(&Contour {
+                        closed: false,
+                        ..contour
+                    })
+                    .anchors;
+                }
+                all.push(contour);
+            }
+        }
+        write(tx, &low, all)?;
+        let out = order::ReorderArt.run(
+            tx,
+            order::ReorderArtParams {
+                objects: vec![low.clone()],
+                to: To::Above(top),
+            },
+        )?;
+        let one = out.paths.first().cloned().unwrap_or(low);
+        for path in paths.iter().filter(|path| path.name() != one.name()) {
+            remove(tx, path)?;
+        }
+        Ok(ArtOutput { paths: vec![one] })
+    }
+}
+
+/// Deletes a path, and the group around it if there is nothing else in it.
+fn remove(tx: &mut Transaction<'_>, path: &PrimPath) -> Result<(), CommandError> {
+    let parent = path.parent();
+    delete(tx, path)?;
+    if let Some(group) = parent
+        && tx.stage().require_prim(&group)?.is_a(&PrimType::ART_GROUP)
+        && query::artwork(tx.stage(), &group).is_empty()
+    {
+        delete(tx, &group)?;
+    }
+    Ok(())
+}
+
+pub struct ReleaseCompound;
+
+impl Command for ReleaseCompound {
+    type Params = PathsParams;
+    type Output = ArtOutput;
+    const ID: &'static str = "art.release_compound";
+    const TITLE: &'static str = "Release Compound Path";
+    const DESCRIPTION: &'static str = "Make a path of its own of each part of compound paths of a drawing, all painted as these were. Returns all of them, topmost first.";
+
+    fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<ArtOutput, CommandError> {
+        let mut paths = Vec::new();
+        for path in paths_of(tx.stage(), &p.objects)? {
+            let mut parts = contours(tx.stage(), &path)?;
+            if parts.len() < 2 {
+                continue;
+            }
+            let first = parts.remove(0);
+            // (Each goes right above the path: the topmost before the others.)
+            for part in parts.into_iter().rev() {
+                let names = vec![new_name("path")];
+                let new = copies(tx, std::slice::from_ref(&path), names)?.remove(0);
+                write(tx, &new, vec![part])?;
+                paths.push(new);
+            }
+            write(tx, &path, vec![first])?;
             paths.push(path);
         }
         Ok(ArtOutput { paths })

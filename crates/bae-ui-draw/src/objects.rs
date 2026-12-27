@@ -57,6 +57,16 @@ pub const ITEMS: &[Item] = &[
     item("draw.reverse_path", true),
     // Covers in part: `ai:menu/Add Anchor Points2`: not compared in a window yet
     item("draw.add_anchors", true),
+    // Covers in part: `ai:menu/Remove Anchor Points menu`: not compared in a window yet
+    item("draw.remove_anchors", true),
+    // Covers in part: `ai:menu/Knife Tool2`: not of texts and pictures, not compared in a window yet
+    item("draw.divide_below", true),
+    // Covers in part: `ai:menu/OffsetPath v22`: not of texts, not compared in a window yet
+    item("draw.outline_stroke", true),
+    // Covers in part: `ai:menu/compoundPath`: not compared in a window yet
+    item("draw.compound_make", true),
+    // Covers in part: `ai:menu/noCompoundPath`: not compared in a window yet
+    item("draw.compound_release", true),
     // Covers in part: `ai:menu/selectall`: not compared in a window yet
     item("draw.select_all", false),
     // Covers in part: `ai:menu/deselectall`: not compared in a window yet
@@ -166,6 +176,32 @@ pub fn act(id: &str, cx: &mut PanelContext<'_>) -> bool {
         }
         "draw.reverse_path" => run("art.reverse", json!({"objects": selection})),
         "draw.add_anchors" => run("art.add_anchors", json!({"objects": selection})),
+        "draw.remove_anchors" => match state.partly {
+            true => run(
+                "art.remove_anchors",
+                json!({"points": points(&state.anchors)}),
+            ),
+            // (All of its anchors: nothing is left.)
+            false => {
+                state.select(Vec::new());
+                run("art.delete", json!({"objects": selection}));
+            }
+        },
+        "draw.divide_below" => {
+            if let [one] = selection.as_slice() {
+                state.select_new_after(stage);
+                run("art.divide_below", json!({"path": one}));
+            }
+        }
+        "draw.outline_stroke" => {
+            state.select_new_after(stage);
+            run("art.outline_stroke", json!({"objects": selection}));
+        }
+        "draw.compound_make" => run("art.make_compound", json!({"objects": selection})),
+        "draw.compound_release" => {
+            state.select_new_after(stage);
+            run("art.release_compound", json!({"objects": selection}));
+        }
         id if id.starts_with("draw.same_") => {
             state.select(same::like(stage, &drawing, &selection, id));
         }
