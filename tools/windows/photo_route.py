@@ -158,7 +158,8 @@ class Route(Mouse):
             return other > seen.size[0] * seen.size[1] * 0.2
 
         came = until(there, 60, None)
-        took = time.time() - began
+        # (`until` waits a second once it is there.)
+        took = time.time() - began - 1
         self.settle(12)
         self.step(f"{text}: on the screen after {took:.1f} s", came and took < 8)
         return came
