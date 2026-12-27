@@ -1153,6 +1153,19 @@ impl<'d> Reader<'d> {
         let mut objects = self.objects(&mask.parts, &mut state);
         self.count = count;
         objects.iter_mut().for_each(forget);
+        // (Illustrator has all of it in a group.)
+        if let [
+            NewArt {
+                kind: NewKind::Group { objects: inside },
+                name: None,
+                set,
+                mask: None,
+            },
+        ] = objects.as_mut_slice()
+            && set.is_empty()
+        {
+            objects = std::mem::take(inside);
+        }
         // Into the numbers of what has it.
         let middle = match &on.kind {
             NewKind::Path { outline } => place::bez_path(outline).bounding_box().center(),

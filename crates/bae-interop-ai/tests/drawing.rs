@@ -933,6 +933,7 @@ fn a_changed_path_keeps_what_it_is_painted_with() {
     assert_eq!(saved.lost, []);
     let text = String::from_utf8(saved.data.clone()).unwrap();
     assert_eq!(text.matches("%AI5_BeginGradient").count(), 2, "{text}");
+    for_illustrator(&shown, "gradients.ai");
     let again = Shown::new(open_drawing(&saved.data).unwrap());
     for name in names {
         let of = |shown: &Shown, what: &str| shown.of(name, &format!("fill:{what}"));
@@ -1281,7 +1282,9 @@ fn boxes_and_paths_of_texts_are_saved() {
     let made = made.unwrap().output;
     let mut boxed = TextDocument::new("In a box with a few words", "Helvetica", 14.0);
     (boxed.box_size, boxed.box_position) = (Some([90.0, 40.0]), Some([0.0, 0.0]));
-    let along = TextDocument::new("Along a curve", "Helvetica", 14.0);
+    boxed.style.fill_color = [0.0, 0.0, 0.0, 1.0];
+    let mut along = TextDocument::new("Along a curve", "Helvetica", 14.0);
+    along.style.fill_color = [0.0, 0.0, 0.0, 1.0];
     let arc = json!([{"closed": false, "anchors": [
         [0.0, 0.0, 0.0, 0.0, 30.0, -40.0], [120.0, 0.0, -30.0, -40.0, 0.0, 0.0]]}]);
     let ring = json!([{"closed": true, "anchors": [
@@ -1460,6 +1463,15 @@ fn pictures_are_saved() {
     }
 }
 
+/// With `BAE_AI_WRITE_OUT` a file for the real Illustrator, in that folder: a new one, as the data
+/// here are too short for it.
+fn for_illustrator(shown: &Shown, name: &str) {
+    if let Some(folder) = std::env::var_os("BAE_AI_WRITE_OUT") {
+        let new = save_drawing_file(&shown.0, &shown.1, &NoSources, None).unwrap();
+        std::fs::write(std::path::Path::new(&folder).join(name), &new.data).unwrap();
+    }
+}
+
 /// Several fills and strokes, a stroke on one side, one that is seen through or not at all: the look
 /// of the Appearance panel in the file, and the same again when that is opened.
 #[test]
@@ -1496,8 +1508,15 @@ fn several_fills_and_strokes_are_a_look() {
             all.into_iter()
                 .map(|(attr, value)| (attr.to_owned(), value)),
         );
-        let object = json!([shown.named(name)]);
-        shown.run("art.set_look", json!({"objects": object, "set": set}));
+        let object = shown.named(name);
+        let set = |tx: &mut bae_model::Transaction<'_>| {
+            set.iter().try_for_each(|(attr, value)| {
+                let value: Value = serde_json::from_value(value.clone()).unwrap();
+                bae_model::making::set(tx, &object, attr, value)
+            })
+        };
+        let me = AuthorId::new("user:me").unwrap();
+        shown.0.transact(&me, "Paint", set).unwrap();
     };
     let red = color(1.0, 0.0, 0.0);
     let blue = color(0.0, 0.0, 1.0);
@@ -1537,10 +1556,7 @@ fn several_fills_and_strokes_are_a_look() {
     let check = |what: &str, shown: &Shown, file: &[u8], looks: usize| {
         let saved = save_drawing_file(&shown.0, &shown.1, &NoSources, Some(file)).unwrap();
         assert_eq!(saved.lost, [], "{what}");
-        if let Some(folder) = std::env::var_os("BAE_AI_WRITE_OUT") {
-            let to = std::path::Path::new(&folder).join(format!("{what}.ai"));
-            std::fs::write(to, &saved.data).unwrap();
-        }
+        for_illustrator(shown, &format!("{what}.ai"));
         let plain = save_drawing(&shown.0, &shown.1, &NoSources, Some(file)).unwrap();
         let text = String::from_utf8_lossy(&plain.data).into_owned();
         assert_eq!(text.matches("/KnownStyle").count(), looks, "{what}: {text}");
@@ -1610,9 +1626,7 @@ fn masks_are_saved() {
     shown.run("art.transform", turned);
     let saved = save_drawing_file(&shown.0, &shown.1, &NoSources, Some(file.as_bytes())).unwrap();
     assert_eq!(saved.lost, []);
-    if let Some(folder) = std::env::var_os("BAE_AI_WRITE_OUT") {
-        std::fs::write(std::path::Path::new(&folder).join("masks.ai"), &saved.data).unwrap();
-    }
+    for_illustrator(&shown, "masks.ai");
     let again = Shown::new(open_drawing(&saved.data).unwrap());
     let around = again.named("single").parent().unwrap();
     let masks = [

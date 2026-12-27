@@ -697,45 +697,19 @@ impl<'p> Save<'_, 'p> {
             let ops = ["A", "Xw"];
             let say = |k: usize, v: u8| format!("{v} {}", ops[k]);
             (0..2).for_each(|k| before.0[k] = Some(say(k, new[k]).into()));
-            // What is said of it before it begins; what is in it is as it was.
-            let mut out = Vec::with_capacity(lines.len() + 20);
-            let mut rest = lines.as_slice();
-            while let Some(end) = rest.iter().position(|b| *b == b'\r') {
-                let (line, after) = rest.split_at(end + 1);
-                rest = after;
-                let text = line.trim_ascii();
-                if !ops
-                    .iter()
-                    .any(|op| text.ends_with(format!(" {op}").as_bytes()))
-                {
-                    out.extend_from_slice(line);
-                }
-                let opens = [&b"u"[..], b"q", b"*u"].contains(&text);
-                if opens {
-                    for k in (0..2).filter(|k| new[*k] != old[*k]) {
-                        out.extend(say(k, old[k]).into_bytes());
-                        out.push(b'\r');
-                    }
-                }
-                if opens
-                    || text.ends_with(b" m")
-                    || text.starts_with(b"/")
-                    || text.starts_with(b"%AI5_")
-                {
-                    break;
-                }
-            }
-            out.extend_from_slice(rest);
-            *lines = out;
+            *lines = with_flags(
+                lines,
+                own.part.kind,
+                [say(0, new[0]), say(1, new[1])],
+                |k| (new[k] != old[k]).then(|| say(k, old[k])),
+            );
         }
         if name(&now) == name(&then) {
             return true;
         }
-        let called = own
-            .part
-            .own
-            .first()
-            .map_or(&own.part.about, |inner| &inner.about);
+        let inner = own.part.own.first();
+        let inner = inner.filter(|_| own.part.kind == PartKind::Styled);
+        let called = inner.map_or(&own.part.about, |inner| &inner.about);
         let id = xml_id(&self.data[called.clone()]).map(|id| [b"/XMLUID : (", id, b") ;"].concat());
         let new = self.names.of(name(&now).unwrap_or_default());
         match id {
@@ -1666,6 +1640,63 @@ impl<'p> Save<'_, 'p> {
             self.line(&line);
         }
     }
+}
+
+/// The lines of an object that is locked or hidden, or not any more: as Illustrator writes it, that
+/// is said before it begins, for what is in it `inside` says what still holds, and it is said again
+/// where the object itself is (`Styled`: in comments) once what it draws has ended.
+fn with_flags(
+    lines: &[u8],
+    kind: PartKind,
+    new: [String; 2],
+    inside: impl Fn(usize) -> Option<String>,
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(lines.len() + 40);
+    let mut put = |out: &mut Vec<u8>, line: &str| {
+        out.extend_from_slice(line.as_bytes());
+        out.push(b'\r');
+    };
+    // (`None`: all of it is said.)
+    let mut depth = Some(0);
+    let mut ended = false;
+    for line in lines.split_inclusive(|b| *b == b'\r') {
+        let text = line.trim_ascii();
+        let comment = text.starts_with(b"%_");
+        let Some(deep) = depth.filter(|_| !comment) else {
+            out.extend_from_slice(line);
+            continue;
+        };
+        let is_flag = text.ends_with(b" A") || text.ends_with(b" Xw");
+        if deep == 0 && !ended && is_flag {
+            continue;
+        }
+        out.extend_from_slice(line);
+        match text {
+            b"u" | b"q" | b"*u" => {
+                if deep == 0 {
+                    (0..2).filter_map(&inside).for_each(|l| put(&mut out, &l));
+                }
+                depth = Some(deep + 1);
+            }
+            b"U" | b"Q" | b"*U" => {
+                depth = Some(deep - 1);
+                ended = deep == 1;
+            }
+            _ if deep > 0 => {}
+            _ if ended && text.ends_with(b" XW") => {
+                let mark = if kind == PartKind::Styled { "%_" } else { "" };
+                new.iter()
+                    .for_each(|l| put(&mut out, &format!("{mark}{l}")));
+                depth = None;
+            }
+            _ if ended => {}
+            _ if text.ends_with(b" m") || text.starts_with(b"/") || text.starts_with(b"%AI5_") => {
+                depth = None;
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// `lines` as comments.
