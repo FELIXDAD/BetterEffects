@@ -23,8 +23,6 @@
 //!   its character, mode Difference (so counters cut holes), placed where the
 //!   glyphs are in the comp at that time (parents included).
 
-use std::collections::BTreeMap;
-
 use bae_model::{
     AttrSpec, ColdCollect, Command, CommandError, LayerKind, Place, PrimPath, PrimSpec, PrimTree,
     PrimType, Specifier, Stage, Time, Transaction, Value,
