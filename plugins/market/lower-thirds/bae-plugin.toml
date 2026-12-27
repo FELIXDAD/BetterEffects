@@ -15,6 +15,7 @@ tags = ["title", "name", "caption", "interview", "news", "tag"]
 cover = "images/cover.jpg"
 about = "A bar, a panel and a line, each a composition of 1920 x 1080 with a transparent background. Type the name and what somebody does; the two colours are on the layer “Colors” and change everything at once. In and out are animated, six seconds long."
 changes = "First version."
+repository = "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/lower-thirds"
 
 [[template]]
 id = "lower-thirds"

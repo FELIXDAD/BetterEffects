@@ -15,6 +15,7 @@ tags = ["mosaic", "hexagon", "low poly", "tiles", "pixelate"]
 cover = "images/cover.jpg"
 about = "Every cell has one colour of the picture. The gap between the cells and the light on their edges can be set; the size can be animated for a transition."
 changes = "First version."
+repository = "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/honeycomb"
 
 [[effect]]
 id = "honeycomb"

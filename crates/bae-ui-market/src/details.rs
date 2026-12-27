@@ -199,6 +199,7 @@ impl MarketPanel {
         heading(ui, tr("Versions"));
         for release in &listing.versions {
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
                 ui.label(RichText::new(release.version.to_string()).color(color::TEXT_STRONG));
                 ui.label(RichText::new(&release.published).color(color::TEXT_DIM));
                 if !release.fits() {
@@ -219,6 +220,7 @@ impl MarketPanel {
 fn may_ui(ui: &mut Ui, release: &Release) {
     let line = |ui: &mut Ui, icon: Icon, ink, text: &str| {
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
             let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
             icons::paint(ui.painter(), rect, icon, ink);
             ui.add(egui::Label::new(text).wrap());

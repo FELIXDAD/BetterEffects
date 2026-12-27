@@ -15,6 +15,7 @@ tags = ["animation", "in", "out", "intro", "bounce", "title"]
 cover = "images/cover.jpg"
 about = "They follow the layer: trim it or move it in the timeline and the entrance still begins where the layer does, the exit ends where it ends. No keyframes to move. How long it takes and how far it goes are two sliders in Effect Controls."
 changes = "First version."
+repository = "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/entrances"
 
 [[preset]]
 id = "fade-in"

@@ -15,6 +15,7 @@ tags = ["fade", "opacity", "in", "out", "dissolve"]
 cover = "images/cover.jpg"
 about = "Half a second of opacity keyframes at the start or the end of each selected layer, eased. The opacity the layer has stays what it fades to. What was there before in that half second is replaced."
 changes = "First version."
+repository = "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/quick-fade"
 
 [script]
 entry = "scripts/main.js"

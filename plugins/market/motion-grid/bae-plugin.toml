@@ -15,6 +15,7 @@ tags = ["grid", "background", "blueprint", "synthwave", "perspective", "hud"]
 cover = "images/cover.jpg"
 about = "Lines that stay sharp at every size, finer ones between them, a glow, and an end that fades. As a floor it runs towards you; the offset can be animated in both directions."
 changes = "First version."
+repository = "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/motion-grid"
 
 [[effect]]
 id = "motion-grid"

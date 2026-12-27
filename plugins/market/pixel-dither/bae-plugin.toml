@@ -15,6 +15,7 @@ tags = ["pixel", "dither", "8-bit", "game", "retro", "bayer"]
 cover = "images/cover.jpg"
 about = "Draws the picture in large pixels with a few colours and an ordered pattern between them. Two colours of your own, the four greens of a handheld, sixteen colours of an old PC, or steps of the layer's own colours."
 changes = "First version."
+repository = "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/pixel-dither"
 
 [[effect]]
 id = "pixel-dither"

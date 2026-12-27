@@ -95,8 +95,10 @@ impl MarketPanel {
         );
         row.spacing_mut().item_spacing.x = 10.0;
         let mut on = plugin.enabled;
+        let switch = widgets::switch(&mut row, &mut on, tr("Enabled"));
         let label = format!("{} {name}", tr("Enabled"));
-        if widgets::switch(&mut row, &mut on, &label).clicked() {
+        let switch = switch.labeled_toggle(egui::WidgetType::Checkbox, &label, on);
+        if switch.clicked() {
             service.enable(id, on);
         }
         self.remove_ui(&mut row, service, id, name);

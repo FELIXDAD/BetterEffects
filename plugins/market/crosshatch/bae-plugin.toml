@@ -15,6 +15,7 @@ tags = ["drawing", "sketch", "pen", "engraving", "ink"]
 cover = "images/cover.jpg"
 about = "Up to four layers of lines cross each other as the picture gets darker, a little uneven as a hand draws them. The lines can stand still or move a few times a second."
 changes = "First version."
+repository = "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/crosshatch"
 
 [[effect]]
 id = "crosshatch"

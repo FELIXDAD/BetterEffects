@@ -14,7 +14,7 @@ use bae_ui::theme::{self, color};
 use bae_ui::{Accessible as _, Panel, PanelContext, dialog, tr, widgets};
 use egui::{Align, Color32, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
-use crate::service::{Picture, Service};
+use crate::service::{Picture, SMALL, Service};
 
 pub(crate) const SIDE_W: f32 = 176.0;
 const BAR_H: f32 = 44.0;
@@ -40,7 +40,8 @@ pub(crate) struct MarketPanel {
     pub(crate) removing: Option<String>,
     /// The template a new project is to begin from.
     pub(crate) begin: Option<std::path::PathBuf>,
-    textures: HashMap<String, egui::TextureHandle>,
+    /// By what is in them, and whether it is the small one.
+    textures: HashMap<(String, bool), egui::TextureHandle>,
 }
 
 impl MarketPanel {
@@ -80,18 +81,19 @@ impl MarketPanel {
         if !ui.is_rect_visible(rect) {
             return;
         }
+        let small = rect.width() * ui.pixels_per_point() <= SMALL as f32 * 1.2;
         let texture = picture.and_then(|picture| {
-            if let Some(texture) = self.textures.get(&picture.sha256) {
+            let key = (picture.sha256.clone(), small);
+            if let Some(texture) = self.textures.get(&key) {
                 return Some(texture.clone());
             }
-            let Picture::Ready(image) = service.picture(picture) else {
+            let Picture::Ready(large, little) = service.picture(picture) else {
                 return None;
             };
-            let options =
-                egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
+            let image = if small { little } else { large };
+            let options = egui::TextureOptions::LINEAR;
             let texture = ui.ctx().load_texture("market picture", image, options);
-            self.textures
-                .insert(picture.sha256.clone(), texture.clone());
+            self.textures.insert(key, texture.clone());
             Some(texture)
         });
         let Some(texture) = texture else {

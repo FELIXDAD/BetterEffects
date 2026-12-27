@@ -15,6 +15,7 @@ tags = ["duotone", "gradient map", "tritone", "poster", "color"]
 cover = "images/cover.jpg"
 about = "The look of posters and record covers: the picture in two colours, or in three with one for the middle. The balance moves the middle towards the dark or the light."
 changes = "First version."
+repository = "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/duotone"
 
 [[effect]]
 id = "duotone"

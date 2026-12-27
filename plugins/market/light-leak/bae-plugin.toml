@@ -15,6 +15,7 @@ tags = ["film", "light leak", "flare", "warm", "wedding", "analog"]
 cover = "images/cover.jpg"
 about = "Light that came into the camera from the side. It moves by itself; the variation gives you another one. Added to the picture as light is, so nothing turns grey."
 changes = "First version."
+repository = "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/light-leak"
 
 [[effect]]
 id = "light-leak"

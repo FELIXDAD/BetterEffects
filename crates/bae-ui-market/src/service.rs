@@ -19,7 +19,8 @@ const PICTURES_AT_ONCE: usize = 4;
 #[derive(Clone)]
 pub enum Picture {
     Coming,
-    Ready(Arc<egui::ColorImage>),
+    /// It, and a small one for lists: a large one drawn small shows patterns of its own.
+    Ready(Arc<egui::ColorImage>, Arc<egui::ColorImage>),
     Failed,
 }
 
@@ -244,6 +245,7 @@ impl Service {
                 }
             };
             let fetched = me.market.fetch(&listing, &release, &stop, &at);
+            at(size);
             let result = fetched.and_then(|staged| me.put(staged, true));
             me.finish(&listing.id, result);
         });
@@ -387,7 +389,10 @@ impl Service {
                         return;
                     };
                     let image = me.load_picture(&picture);
-                    let image = image.map_or(Picture::Failed, |i| Picture::Ready(Arc::new(i)));
+                    let image = image.map_or(Picture::Failed, |i| {
+                        let small = Arc::new(smaller(&i, SMALL));
+                        Picture::Ready(Arc::new(i), small)
+                    });
                     me.pictures.lock().unwrap().insert(picture.sha256, image);
                     me.told();
                 }
@@ -414,6 +419,37 @@ impl Service {
     }
 }
 
+/// How wide the small pictures are, in pixels.
+pub const SMALL: usize = 168;
+
+/// `image` about `width` pixels wide, each the mean of those it stands for.
+fn smaller(image: &egui::ColorImage, width: usize) -> egui::ColorImage {
+    let [w, h] = image.size;
+    let by = (w as f32 / width as f32).max(1.0);
+    let size = [w, h].map(|n| ((n as f32 / by).round() as usize).max(1));
+    let part = |i: usize, n: usize, of: usize| {
+        let (from, to) = (i * of / n, ((i + 1) * of).div_ceil(n));
+        from..to.max(from + 1).min(of)
+    };
+    let mut pixels = Vec::with_capacity(size[0] * size[1]);
+    for y in 0..size[1] {
+        for x in 0..size[0] {
+            let (mut sum, mut n) = ([0u32; 4], 0);
+            for row in part(y, size[1], h) {
+                for pixel in &image.pixels[row * w..][part(x, size[0], w)] {
+                    for (sum, v) in sum.iter_mut().zip(pixel.to_array()) {
+                        *sum += u32::from(v);
+                    }
+                    n += 1;
+                }
+            }
+            let [r, g, b, a] = sum.map(|s| (s / n) as u8);
+            pixels.push(egui::Color32::from_rgba_premultiplied(r, g, b, a));
+        }
+    }
+    egui::ColorImage::new(size, pixels)
+}
+
 /// Width, height and RGBA, 8 bits each.
 fn read_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
@@ -437,4 +473,31 @@ fn read_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 /// Whether something of this level is asked about first.
 pub(crate) fn has_code(level: Level) -> bool {
     level != Level::Content
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_small_picture_is_the_mean_of_the_large_one() {
+        let (black, white) = (egui::Color32::BLACK, egui::Color32::WHITE);
+        let checked = (0..64 * 32).map(|i| {
+            if (i % 64 + i / 64) % 2 == 0 {
+                black
+            } else {
+                white
+            }
+        });
+        let image = egui::ColorImage::new([64, 32], checked.collect());
+        let small = smaller(&image, 16);
+        assert_eq!(small.size, [16, 8]);
+        assert!(
+            small
+                .pixels
+                .iter()
+                .all(|p| *p == egui::Color32::from_gray(127))
+        );
+        assert_eq!(smaller(&small, 100).size, [16, 8]);
+    }
 }

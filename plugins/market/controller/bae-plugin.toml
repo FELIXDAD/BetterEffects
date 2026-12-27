@@ -15,6 +15,7 @@ tags = ["null", "parent", "rig", "group", "control"]
 cover = "images/cover.jpg"
 about = "Makes a null in the middle of the selected layers and parents them to it. It begins with the first of them and ends with the last. Layers that have a parent already keep it, their topmost parent gets the null."
 changes = "First version."
+repository = "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/controller"
 
 [script]
 entry = "scripts/main.js"

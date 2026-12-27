@@ -15,6 +15,7 @@ tags = ["chromatic", "aberration", "rgb split", "glitch", "spectrum", "lens"]
 cover = "images/cover.jpg"
 about = "Unlike shifting red and blue, it goes through the whole spectrum, so edges get a soft rainbow. Straight in one direction, or outwards from a point as in a lens, with the middle left sharp."
 changes = "First version."
+repository = "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/prism-split"
 
 [[effect]]
 id = "prism-split"

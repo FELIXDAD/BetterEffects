@@ -15,6 +15,7 @@ tags = ["text", "typewriter", "letters", "title", "kinetic", "typography"]
 cover = "images/cover.jpg"
 about = "For text layers. The words stay text: type others and the animation is still right. It begins where the layer begins. How long it takes and how far the letters move are two sliders in Effect Controls."
 changes = "First version."
+repository = "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/text-motion"
 
 [[preset]]
 id = "typewriter"

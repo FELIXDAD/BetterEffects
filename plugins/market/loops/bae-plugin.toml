@@ -15,6 +15,7 @@ tags = ["loop", "float", "pulse", "spin", "wiggle", "shake", "idle"]
 cover = "images/cover.jpg"
 about = "Small movements that never end: for icons, stickers and backgrounds that should not stand still. Two sliders in Effect Controls set how long one round takes and how large it is. They work on what the layer does already."
 changes = "First version."
+repository = "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/loops"
 
 [[preset]]
 id = "float"

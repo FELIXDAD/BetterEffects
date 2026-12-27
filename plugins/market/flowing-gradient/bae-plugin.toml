@@ -15,6 +15,7 @@ tags = ["gradient", "background", "mesh", "fluid", "aurora", "loop"]
 cover = "images/cover.jpg"
 about = "A soft background that moves by itself. Choose the colours, how large and how twisted the shapes are and how fast they go; set a loop length and the end meets the beginning."
 changes = "First version."
+repository = "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/flowing-gradient"
 
 [[effect]]
 id = "flowing-gradient"
