@@ -5256,7 +5256,10 @@
       "id": "distort",
       "label": "自由变换",
       "group": null,
-      "options": null
+      "options": null,
+      "observations": [
+        "transform-options"
+      ]
     },
     {
       "id": "placeRasterSmartObject",
@@ -5353,13 +5356,19 @@
       "id": "PuppetWarpTool",
       "label": "操控变形",
       "group": null,
-      "options": null
+      "options": null,
+      "observations": [
+        "transform-options"
+      ]
     },
     {
       "id": "PerspectiveWarpTool",
       "label": "透视变形",
       "group": null,
-      "options": null
+      "options": null,
+      "observations": [
+        "transform-options"
+      ]
     },
     {
       "id": "selectionLabRefineTool",

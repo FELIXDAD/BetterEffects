@@ -19,7 +19,7 @@ Photoshop 27.3.1 · Windows 11 专业版 26200 · 简体中文 · 2026-12-27。�
 | PS-TRANSFORMBAR-009 | 1280 × 900 px，100%，无选区，背景副本 | 编辑 → 操控变形 · Puppet Warp，观察后按 Esc | 正常模式、正常密度、扩展 2 像素、显示网格已勾。三角网格覆盖像素层。未放图钉，深度两按钮变灰。旋转自动和角度 0° 均禁用。无浮动任务栏。 退出后历史记录数与当前历史项不变。 |
 | PS-TRANSFORMBAR-010 | 1280 × 900 px，100%，无选区，背景副本 | 编辑 → 透视变形 · Perspective Warp，观察后按 Esc | 版面激活，变形、三个校正按钮变灰。图中上部出现带示意图的操作提示，未画四边形。没有数值框或下方任务栏。 退出后历史记录数与当前历史项不变。 |
 
-覆盖 `ps:menu/edit-2207`、`ps:panel/contextual-task-bar`、`ps:menu/edit-2201`、`ps:menu/edit-2205`、`ps:menu/edit-2202`、`ps:menu/edit-2204`、`ps:menu/edit-2203`、`ps:menu/edit-2219`、`ps:menu/edit-2220`、`ps:menu/edit-2221`、`ps:menu/edit-17001`。
+覆盖 `ps:menu/edit-2207`、`ps:panel/contextual-task-bar`、`ps:tool/distort`、`ps:menu/edit-2201`、`ps:menu/edit-2205`、`ps:menu/edit-2202`、`ps:menu/edit-2204`、`ps:menu/edit-2203`、`ps:menu/edit-2219`、`ps:menu/edit-2220`、`ps:menu/edit-2221`、`ps:tool/PuppetWarpTool`、`ps:menu/edit-17001`、`ps:tool/PerspectiveWarpTool`。
 
 ## 共同状态
 

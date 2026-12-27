@@ -12,7 +12,8 @@
       "id": "PS-TRANSFORMBAR-001",
       "covers": [
         "ps:menu/edit-2207",
-        "ps:panel/contextual-task-bar"
+        "ps:panel/contextual-task-bar",
+        "ps:tool/distort"
       ],
       "start": "1280 × 900 px，100%，无选区，背景副本",
       "action": "编辑 → 自由变换 · Free Transform，观察后按 Esc",
@@ -99,7 +100,8 @@
     {
       "id": "PS-TRANSFORMBAR-009",
       "covers": [
-        "ps:menu/edit-2221"
+        "ps:menu/edit-2221",
+        "ps:tool/PuppetWarpTool"
       ],
       "start": "1280 × 900 px，100%，无选区，背景副本",
       "action": "编辑 → 操控变形 · Puppet Warp，观察后按 Esc",
@@ -109,7 +111,8 @@
     {
       "id": "PS-TRANSFORMBAR-010",
       "covers": [
-        "ps:menu/edit-17001"
+        "ps:menu/edit-17001",
+        "ps:tool/PerspectiveWarpTool"
       ],
       "start": "1280 × 900 px，100%，无选区，背景副本",
       "action": "编辑 → 透视变形 · Perspective Warp，观察后按 Esc",
