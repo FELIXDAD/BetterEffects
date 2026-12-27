@@ -330,9 +330,9 @@ fn strip(
         .stored(store)
         .encode(target, &one)
     };
-    let steps = (0..16).map(|n| 1 << n);
+    let mut steps = (0..16).map(|n| 1 << n);
     let k = steps.clone().find(|k| push.along(around) / k + 2 <= most);
-    let k = k.or(steps.last()).unwrap_or(1);
+    let k = k.or(steps.next_back()).unwrap_or(1);
     if k == 1 {
         let one = drawn(
             target,
