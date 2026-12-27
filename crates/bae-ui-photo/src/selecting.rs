@@ -1,10 +1,12 @@
 //! What is selected in a document: the tools that select, the line that marches around it, and
 //! the Move tool. It is not in the project; changing it is a step to undo all the same.
 
-use std::sync::Arc;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use bae_blocks::Blocks;
-use bae_model::PrimPath;
+use bae_model::{CommandError, PrimPath};
 use bae_photo::brush::Area;
 use bae_photo::query::{self, PhotoInfo};
 use bae_photo::select::{How, Part, Selection, Shape};
@@ -14,6 +16,7 @@ use bae_ui_panels::table::{self, Is, Side, Step, Value};
 use bae_ui_panels::view::Screen;
 use bae_vector::kurbo::Point;
 use egui::{Color32, Modifiers, PointerButton, Pos2, Rect, Shape as Drawn, Stroke, Ui, vec2};
+use parking_lot::Mutex;
 use serde_json::json;
 
 use crate::state::SharedPhoto;
@@ -31,59 +34,178 @@ pub mod ids {
     pub const NUDGE: &str = "photo.nudge";
 }
 
-/// What a document has selected.
+/// What a document has selected. It is worked out on another thread, which takes longer than a
+/// frame on a large canvas; the line around it is seen at once, and whoever needs the pixels waits.
 pub struct Chosen {
-    /// For the commands.
-    pub parts: Vec<Part>,
-    pub made: Arc<Selection>,
-    line: Line,
+    canvas: Area,
+    blocks: Blocks,
+    /// Seen until it is known: round what was drawn and what was selected before, each so far from
+    /// where it was.
+    first: Vec<(Ways, [i32; 2])>,
+    made: OnceLock<Result<Made, String>>,
+    /// Somebody has it selected now: only then its pixels are kept.
+    is_used: AtomicBool,
 }
 
-/// The line around it, in pixels of the document.
-enum Line {
-    /// Round what was drawn.
-    Ways(Vec<Vec<[f64; 2]>>),
-    /// Along the pixels.
-    Edges(Vec<[i32; 4]>),
+struct Made {
+    /// For the commands.
+    parts: Vec<Part>,
+    ways: Ways,
+    is_empty: bool,
+    pixels: Mutex<Option<Arc<Selection>>>,
 }
+
+/// Closed lines, in pixels of the document.
+type Ways = Arc<Vec<Vec<[f64; 2]>>>;
+/// What a selection is made of, and its pixels.
+type Work = Result<(Vec<Part>, Arc<Selection>), CommandError>;
 
 /// More parts than this become one of pixels.
 const PARTS: usize = 12;
 
 impl Chosen {
-    fn of(
-        parts: Vec<Part>,
+    fn begin(
+        first: Vec<(Ways, [i32; 2])>,
         info: &PhotoInfo,
         blocks: &Blocks,
-    ) -> Result<Option<Arc<Self>>, String> {
-        let made = Selection::of(&parts, canvas(info), blocks).map_err(|e| e.to_string())?;
-        Ok(Chosen::made(parts, made, canvas(info), blocks))
+        work: impl FnOnce(Area, &Blocks) -> Work + Send + 'static,
+    ) -> Arc<Self> {
+        let chosen = Arc::new(Chosen {
+            canvas: canvas(info),
+            blocks: blocks.clone(),
+            first,
+            made: OnceLock::new(),
+            is_used: AtomicBool::new(true),
+        });
+        let to = chosen.clone();
+        rayon::spawn(move || {
+            // (Somebody may be waiting for it, whatever happens.)
+            let made = catch_unwind(AssertUnwindSafe(|| to.make(work)));
+            let made = made.unwrap_or_else(|_| Err("the selection could not be made".to_owned()));
+            _ = to.made.set(made);
+            to.forget_unused();
+        });
+        chosen
     }
 
-    fn made(
-        mut parts: Vec<Part>,
-        made: Selection,
-        canvas: Area,
+    fn of(
+        parts: Vec<Part>,
+        first: Vec<(Ways, [i32; 2])>,
+        info: &PhotoInfo,
         blocks: &Blocks,
-    ) -> Option<Arc<Self>> {
-        if made.is_empty() {
-            return None;
-        }
+    ) -> Arc<Self> {
+        Chosen::begin(first, info, blocks, |canvas, blocks| {
+            let pixels = Selection::of(&parts, canvas, blocks)?;
+            Ok((parts, pixels))
+        })
+    }
+
+    fn make(&self, work: impl FnOnce(Area, &Blocks) -> Work) -> Result<Made, String> {
+        let made = work(self.canvas, &self.blocks);
+        let (mut parts, mut pixels) = made.map_err(|e| e.to_string())?;
         if parts.len() > PARTS || parts.is_empty() {
-            parts = vec![made.kept(blocks)];
+            parts = vec![pixels.kept(&self.blocks)];
+            // (What the commands are told is what they find made.)
+            pixels = Selection::of(&parts, self.canvas, &self.blocks).unwrap_or(pixels);
         }
-        let line = match &parts[..] {
-            [one] if one.how == How::Add && one.feather == 0.0 => {
-                way(&one.shape).and_then(|w| on_canvas(&one.shape, w, canvas))
-            }
+        let own = match &parts[..] {
+            [one] => drawn(one, self.canvas),
             _ => None,
         };
-        Some(Arc::new(Chosen {
-            line: line.map_or_else(|| Line::Edges(made.outline()), |way| Line::Ways(vec![way])),
+        let around = || {
+            let corners = |way: Vec<[i32; 2]>| way.iter().map(|c| c.map(f64::from)).collect();
+            Arc::new(pixels.outline().into_iter().map(corners).collect())
+        };
+        Ok(Made {
+            ways: own.unwrap_or_else(around),
             parts,
-            made: Arc::new(made),
-        }))
+            is_empty: pixels.is_empty(),
+            pixels: Mutex::new(Some(pixels)),
+        })
     }
+
+    /// What came of it, when that is known.
+    fn made(&self) -> Option<&Made> {
+        self.made.wait().as_ref().ok()
+    }
+
+    /// For the commands.
+    pub fn parts(&self) -> Vec<Part> {
+        self.made().map_or_else(Vec::new, |made| made.parts.clone())
+    }
+
+    /// How much of each pixel is selected.
+    pub fn pixels(&self) -> Arc<Selection> {
+        let Some(made) = self.made() else {
+            return Arc::default();
+        };
+        let mut pixels = made.pixels.lock();
+        let again = || Selection::of(&made.parts, self.canvas, &self.blocks).unwrap_or_default();
+        pixels.get_or_insert_with(again).clone()
+    }
+
+    /// It is selected (again): it will be asked for.
+    pub fn used(self: &Arc<Self>) {
+        self.is_used.store(true, Ordering::Relaxed);
+        let made = self.made.get().and_then(|made| made.as_ref().ok());
+        if made.is_some_and(|made| made.pixels.try_lock().is_some_and(|p| p.is_none())) {
+            let again = self.clone();
+            rayon::spawn(move || {
+                again.pixels();
+                again.forget_unused();
+            });
+        }
+    }
+
+    /// Something else is: only the steps to undo have it, for which the parts are enough.
+    pub fn unused(&self) {
+        self.is_used.store(false, Ordering::Relaxed);
+        self.forget_unused();
+    }
+
+    fn forget_unused(&self) {
+        if let Some(Ok(made)) = self.made.get()
+            && !self.is_used.load(Ordering::Relaxed)
+            && let Some(mut pixels) = made.pixels.try_lock()
+        {
+            *pixels = None;
+        }
+    }
+
+    #[cfg(test)]
+    pub fn is_kept(&self) -> bool {
+        self.made().is_some_and(|made| made.pixels.lock().is_some())
+    }
+
+    /// Whether anything is selected after all, or why not. `None`: it is not known yet.
+    pub fn is_something(&self) -> Option<Result<bool, &str>> {
+        let made = self.made.get()?;
+        Some(made.as_ref().map(|m| !m.is_empty).map_err(String::as_str))
+    }
+
+    /// The lines around it, as far as is known now.
+    fn ways(&self) -> Vec<(Ways, [i32; 2])> {
+        match self.made.get() {
+            Some(Ok(made)) => vec![(made.ways.clone(), [0; 2])],
+            _ => self.first.clone(),
+        }
+    }
+
+    /// Whether a pixel is in it, as far as is known now.
+    fn is_at(&self, pixel: [i32; 2]) -> bool {
+        let made = self.made.get().and_then(|made| made.as_ref().ok());
+        let pixels = made.and_then(|made| made.pixels.try_lock()?.clone());
+        pixels.is_some_and(|pixels| pixels.at(pixel) >= 128)
+    }
+}
+
+/// The line around one part by itself. `None`: only its pixels say where that is.
+fn drawn(part: &Part, canvas: Area) -> Option<Ways> {
+    if part.how != How::Add || part.feather != 0.0 {
+        return None;
+    }
+    let way = on_canvas(&part.shape, way(&part.shape)?, canvas)?;
+    Some(Arc::new(vec![way]))
 }
 
 /// `way` where it does not leave the canvas: nothing is selected outside. `None`: it goes along
@@ -161,7 +283,7 @@ fn choose(
 ) {
     let was = {
         let mut state = state.lock();
-        let was = state.chosen.get(photo).cloned();
+        let was = state.seen(photo);
         if was.is_none() && is.is_none() {
             return;
         }
@@ -205,13 +327,11 @@ pub fn act(
         return true;
     };
     let photo = &info.path;
-    let now = state.lock().chosen.get(photo).cloned();
+    let now = state.lock().chosen(photo);
     match action.id.as_str() {
         ids::ALL => {
-            let all = plain(Shape::All);
-            if let Ok(chosen) = Chosen::of(vec![all], &info, blocks) {
-                choose(state, cx, photo, chosen, "Select All");
-            }
+            let all = Chosen::of(vec![plain(Shape::All)], Vec::new(), &info, blocks);
+            choose(state, cx, photo, Some(all), "Select All");
         }
         ids::NONE => choose(state, cx, photo, None, "Deselect"),
         ids::AGAIN => {
@@ -222,15 +342,26 @@ pub fn act(
         }
         ids::INVERSE => {
             if let Some(now) = now {
-                let rest = now.made.inverse(canvas(&info));
-                let rest = Chosen::made(Vec::new(), rest, canvas(&info), blocks);
-                choose(state, cx, photo, rest, "Select Inverse");
+                let (mut parts, pixels) = (now.parts(), now.pixels());
+                let rest = Chosen::begin(now.ways(), &info, blocks, move |canvas, blocks| {
+                    // (One part is known by its shape: that is less to say than its pixels.)
+                    if let [one] = &mut parts[..]
+                        && one.how == How::Add
+                    {
+                        one.how = How::Subtract;
+                        parts.insert(0, plain(Shape::All));
+                        let rest = Selection::of(&parts, canvas, blocks)?;
+                        return Ok((parts, rest));
+                    }
+                    Ok((Vec::new(), Arc::new(pixels.inverse(canvas))))
+                });
+                choose(state, cx, photo, Some(rest), "Select Inverse");
             }
         }
         ids::CLEAR => {
             let layers = state.lock().layers(cx.stage);
             let color = ink(state, &info, "background");
-            let parts = now.map(|now| now.parts.clone());
+            let parts = now.map(|now| now.parts());
             let clear = json!({"layers": layers, "selection": parts, "color": color});
             cx.invoke_with("photo.clear", clear);
         }
@@ -242,7 +373,7 @@ pub fn act(
             let fill = json!({
                 "to": to,
                 "color": ink(state, &info, with.unwrap_or_default()),
-                "selection": now.map(|now| now.parts.clone()),
+                "selection": now.map(|now| now.parts()),
                 "keep_transparency": action.params.get("keep").is_some(),
             });
             cx.invoke_with("photo.fill", fill);
@@ -282,12 +413,12 @@ fn nudge(
     }
     if let Some(now) = now {
         let moved = elsewhere(&now, by, info, blocks);
-        choose(state, cx, &info.path, moved, "Move Selection");
+        choose(state, cx, &info.path, Some(moved), "Move Selection");
     }
 }
 
 /// What is selected, moved.
-fn elsewhere(now: &Chosen, by: [i32; 2], info: &PhotoInfo, blocks: &Blocks) -> Option<Arc<Chosen>> {
+fn elsewhere(now: &Chosen, by: [i32; 2], info: &PhotoInfo, blocks: &Blocks) -> Arc<Chosen> {
     let [x, y] = by.map(f64::from);
     let shift = |part: &Part| {
         let ends = |[l, t, r, b]: [f64; 4]| [l + x, t + y, r + x, b + y];
@@ -304,15 +435,19 @@ fn elsewhere(now: &Chosen, by: [i32; 2], info: &PhotoInfo, blocks: &Blocks) -> O
             ..part.clone()
         })
     };
-    let parts: Option<Vec<Part>> = now.parts.iter().map(shift).collect();
+    let mut first = now.ways();
+    for (_, there) in &mut first {
+        *there = [there[0] + by[0], there[1] + by[1]];
+    }
+    let parts: Option<Vec<Part>> = now.parts().iter().map(shift).collect();
     match parts {
-        Some(parts) => Chosen::of(parts, info, blocks).ok().flatten(),
-        None => Chosen::made(
-            Vec::new(),
-            now.made.moved(by, canvas(info)),
-            canvas(info),
-            blocks,
-        ),
+        Some(parts) => Chosen::of(parts, first, info, blocks),
+        None => {
+            let pixels = now.pixels();
+            Chosen::begin(first, info, blocks, move |canvas, _| {
+                Ok((Vec::new(), Arc::new(pixels.moved(by, canvas))))
+            })
+        }
     }
 }
 
@@ -425,6 +560,8 @@ enum Drag {
         from: [f64; 2],
         by: [i32; 2],
         layers: Vec<PrimPath>,
+        /// Where they are seen.
+        shown: [i32; 2],
     },
 }
 
@@ -542,14 +679,14 @@ impl Selecting {
                 } if over && desk.area.contains(*pos) => {
                     self.press(cx, desk, tool, at(*pos), *modifiers);
                 }
-                egui::Event::PointerMoved(pos) => self.go(cx, desk, at(*pos), held, space),
+                egui::Event::PointerMoved(pos) => self.go(desk, at(*pos), held, space),
                 egui::Event::PointerButton {
                     pos,
                     button: PointerButton::Primary,
                     pressed: false,
                     ..
                 } => {
-                    self.go(cx, desk, at(*pos), held, space);
+                    self.go(desk, at(*pos), held, space);
                     self.release(cx, desk, tool, held);
                 }
                 egui::Event::Key {
@@ -576,6 +713,17 @@ impl Selecting {
         }
         if self.drag.is_some() && !ui.input(|i| i.pointer.primary_down()) {
             self.release(cx, desk, tool, held);
+        }
+        // (A mouse can move several times in a frame: the last is seen.)
+        if let Some(Drag::Layers {
+            by, layers, shown, ..
+        }) = &mut self.drag
+            && by != shown
+        {
+            *shown = *by;
+            let mut move_ = json!({"layers": layers, "by": by});
+            move_[bae_model::PREVIEW] = true.into();
+            cx.invoke_with("photo.move", move_);
         }
         if over {
             let icon = match tool {
@@ -673,17 +821,11 @@ impl Selecting {
             from: at,
             by: [0; 2],
             layers,
+            shown: [0; 2],
         });
     }
 
-    fn go(
-        &mut self,
-        cx: &mut PanelContext<'_>,
-        desk: &Desk<'_>,
-        at: [f64; 2],
-        held: Modifiers,
-        space: bool,
-    ) {
+    fn go(&mut self, desk: &Desk<'_>, at: [f64; 2], held: Modifiers, space: bool) {
         let whole = |from: [f64; 2]| {
             let by = [at[0] - from[0], at[1] - from[1]].map(|v| v.round() as i32);
             match held.shift {
@@ -710,15 +852,8 @@ impl Selecting {
                     way.push(at);
                 }
             }
-            Some(Drag::Selection { from, by }) => *by = whole(*from),
-            Some(Drag::Layers { from, by, layers }) => {
-                let now = whole(*from);
-                if now != *by {
-                    *by = now;
-                    let mut move_ = json!({"layers": layers, "by": now});
-                    move_[bae_model::PREVIEW] = true.into();
-                    cx.invoke_with("photo.move", move_);
-                }
+            Some(Drag::Selection { from, by } | Drag::Layers { from, by, .. }) => {
+                *by = whole(*from);
             }
             None => {}
         }
@@ -755,10 +890,10 @@ impl Selecting {
                 choose(desk.state, cx, photo, None, "Deselect");
             }
             Some(Drag::Selection { by, .. }) => {
-                let now = desk.state.lock().chosen.get(photo).cloned();
+                let now = desk.state.lock().chosen(photo);
                 if let Some(now) = now {
                     let moved = elsewhere(&now, by, desk.info, desk.blocks);
-                    choose(desk.state, cx, photo, moved, "Move Selection");
+                    choose(desk.state, cx, photo, Some(moved), "Move Selection");
                 }
             }
             Some(Drag::Layers { by: [0, 0], .. }) => {
@@ -809,48 +944,56 @@ impl Selecting {
         label: &str,
     ) {
         let (now, part) = {
-            let state = desk.state.lock();
+            let mut state = desk.state.lock();
             let part = Part {
                 shape,
                 how: how.unwrap_or_default(),
                 feather: state.marquee.feather,
                 hard: !state.marquee.antialias,
             };
-            (state.chosen.get(&desk.info.path).cloned(), part)
+            (state.chosen(&desk.info.path), part)
         };
-        let mut parts = match (&now, how) {
-            (Some(now), Some(_)) => now.parts.clone(),
+        let (mut parts, mut first) = match (&now, how) {
+            (Some(now), Some(_)) => (now.parts(), now.ways()),
             // (Less of nothing is nothing; what both have as well.)
             (None, Some(How::Subtract | How::Intersect)) => return,
-            _ => Vec::new(),
+            _ => Default::default(),
         };
+        first.extend(way(&part.shape).map(|way| (Arc::new(vec![way]), [0; 2])));
         parts.push(part);
-        match Chosen::of(parts, desk.info, desk.blocks) {
-            Ok(chosen) => choose(desk.state, cx, &desk.info.path, chosen, label),
-            Err(why) => cx.notice(why),
-        }
+        let chosen = Chosen::of(parts, first, desk.info, desk.blocks);
+        choose(desk.state, cx, &desk.info.path, Some(chosen), label);
     }
 
     /// What is selected, and what is being drawn.
-    pub fn paint(&self, ui: &Ui, desk: &Desk<'_>, tool: Option<&'static str>) {
+    pub fn paint(
+        &self,
+        ui: &Ui,
+        cx: &mut PanelContext<'_>,
+        desk: &Desk<'_>,
+        tool: Option<&'static str>,
+    ) {
         let p = ui.painter().with_clip_rect(desk.area);
         let held = ui.input(|i| i.modifiers);
         let time = ui.input(|i| i.time);
-        let place = |[x, y]: [f64; 2]| desk.screen.place_of(Point::new(x, y));
         let mut shown = false;
         let mut line = |way: &[[f64; 2]], by: [i32; 2], closed: bool| {
             shown = true;
-            let by = by.map(f64::from);
-            let mut way: Vec<Pos2> = way
-                .iter()
-                .map(|c| place([c[0] + by[0], c[1] + by[1]]))
-                .collect();
-            if closed && let Some(first) = way.first() {
-                way.push(*first);
-            }
-            march(&p, &way, time);
+            let [x, y] = by.map(f64::from);
+            let place = |c: &[f64; 2]| desk.screen.place_of(Point::new(c[0] + x, c[1] + y));
+            let first = way.first().filter(|_| closed);
+            march(&p, way.iter().chain(first).map(place), desk.area, time);
         };
-        let chosen = desk.state.lock().chosen.get(&desk.info.path).cloned();
+        let chosen = {
+            let mut state = desk.state.lock();
+            if let Some(why) = state.settle(&desk.info.path) {
+                cx.notice(why);
+            }
+            state.seen(&desk.info.path)
+        };
+        if chosen.as_ref().is_some_and(|c| c.is_something().is_none()) {
+            ui.ctx().request_repaint();
+        }
         let by = match &self.drag {
             Some(Drag::Selection { by, .. }) => *by,
             _ => [0; 2],
@@ -860,18 +1003,10 @@ impl Selecting {
             &self.drag,
             Some(Drag::Box { how: None, .. } | Drag::Lasso(_, None))
         );
-        match chosen.as_ref().filter(|_| !replaced).map(|c| &c.line) {
-            Some(Line::Ways(ways)) => ways.iter().for_each(|way| line(way, by, true)),
-            Some(Line::Edges(edges)) => {
-                for [a, b, c, d] in edges {
-                    line(
-                        &[[a, b], [c, d]].map(|p| p.map(|v| f64::from(*v))),
-                        by,
-                        false,
-                    );
-                }
-            }
-            None => {}
+        let ways = chosen.filter(|_| !replaced).map(|c| c.ways());
+        for (ways, there) in ways.into_iter().flatten() {
+            let by = [there[0] + by[0], there[1] + by[1]];
+            ways.iter().for_each(|way| line(way, by, true));
         }
         match (&self.drag, tool) {
             (Some(Drag::Box { from, to, free, .. }), Some(tool)) => {
@@ -914,7 +1049,7 @@ fn takes(desk: &Desk<'_>, at: [f64; 2], held: Modifiers) -> bool {
     let state = desk.state.lock();
     let pixel = at.map(|v| v.floor() as i32);
     how(held, &state.marquee.how).is_none()
-        && (state.chosen.get(&desk.info.path)).is_some_and(|c| c.made.at(pixel) >= 128)
+        && (state.seen(&desk.info.path)).is_some_and(|c| c.is_at(pixel))
 }
 
 /// One of eight ways.
@@ -954,46 +1089,95 @@ fn hit(
     None
 }
 
-/// A line of black and white that goes on with the time.
-fn march(p: &egui::Painter, way: &[Pos2], time: f64) {
+/// A line of black and white that goes on with the time. Of a long one only what is in `area` is
+/// drawn, and no more corners than are seen.
+fn march(p: &egui::Painter, way: impl Iterator<Item = Pos2>, area: Rect, time: f64) {
     const DASH: f32 = 4.0;
-    p.add(Drawn::line(way.to_vec(), Stroke::new(1.0, Color32::BLACK)));
+    let area = area.expand(2.0);
     let start = (time * 10.0).rem_euclid(f64::from(DASH * 2.0)) as f32;
     let mut white = egui::Mesh::default();
-    let mut gone = -start;
-    for ends in way.windows(2) {
-        let (from, by) = (ends[0], ends[1] - ends[0]);
+    // How far the piece begins after a white dash does.
+    let mut gone = start;
+    let mut black: Vec<Pos2> = Vec::new();
+    let done = |black: &mut Vec<Pos2>| {
+        if black.len() > 1 {
+            let line = std::mem::take(black);
+            p.add(Drawn::line(line, Stroke::new(1.0, Color32::BLACK)));
+        }
+        black.clear();
+    };
+    let mut way = way.peekable();
+    let Some(mut from) = way.next() else {
+        return;
+    };
+    while let Some(to) = way.next() {
+        let by = to - from;
         let length = by.length();
-        if length <= 0.0 || length > 1e6 {
+        // (What is shorter than a pixel goes with what comes next.)
+        if (length < 0.7 && way.peek().is_some()) || length <= 0.0 {
             continue;
         }
         let along = by / length;
-        let across = vec2(-along.y, along.x) * 0.5;
-        // The first dash that has something of this piece.
-        let first = (-gone / (DASH * 2.0)).floor().max(0.0);
-        let mut at = gone + first * DASH * 2.0;
-        while at < length {
-            let (a, b) = (at.max(0.0), (at + DASH).min(length));
-            if b > a {
-                let n = white.vertices.len() as u32;
-                for corner in [
-                    from + along * a - across,
-                    from + along * b - across,
-                    from + along * b + across,
-                    from + along * a + across,
-                ] {
-                    white.colored_vertex(corner, Color32::WHITE);
-                }
-                white.add_triangle(n, n + 1, n + 2);
-                white.add_triangle(n, n + 2, n + 3);
+        let seen = within(from, along, length, area);
+        if let Some([first, last]) = seen {
+            if first > 0.0 {
+                done(&mut black);
             }
-            at += DASH * 2.0;
+            if black.is_empty() {
+                black.push(from + along * first);
+            }
+            black.push(from + along * last);
+            if last < length {
+                done(&mut black);
+            }
+            let across = vec2(-along.y, along.x) * 0.5;
+            let mut at = ((first + gone) / (DASH * 2.0)).floor() * DASH * 2.0 - gone;
+            while at < last {
+                let (a, b) = (at.max(first), (at + DASH).min(last));
+                if b > a {
+                    let n = white.vertices.len() as u32;
+                    for corner in [
+                        from + along * a - across,
+                        from + along * b - across,
+                        from + along * b + across,
+                        from + along * a + across,
+                    ] {
+                        white.colored_vertex(corner, Color32::WHITE);
+                    }
+                    white.add_triangle(n, n + 1, n + 2);
+                    white.add_triangle(n, n + 2, n + 3);
+                }
+                at += DASH * 2.0;
+            }
+        } else {
+            done(&mut black);
         }
-        gone = (gone - length).rem_euclid(DASH * 2.0) - DASH * 2.0;
+        gone = (gone + length).rem_euclid(DASH * 2.0);
+        from = to;
     }
+    done(&mut black);
     if !white.is_empty() {
         p.add(Drawn::mesh(white));
     }
+}
+
+/// From where to where of its length a piece of a line is in `area`.
+fn within(from: Pos2, along: egui::Vec2, length: f32, area: Rect) -> Option<[f32; 2]> {
+    let mut ends = [0.0, length];
+    for (from, along, least, most) in [
+        (from.x, along.x, area.left(), area.right()),
+        (from.y, along.y, area.top(), area.bottom()),
+    ] {
+        if along.abs() < 1e-6 {
+            if from < least || from > most {
+                return None;
+            }
+            continue;
+        }
+        let (a, b) = ((least - from) / along, (most - from) / along);
+        ends = [ends[0].max(a.min(b)), ends[1].min(a.max(b))];
+    }
+    (ends[0] < ends[1]).then_some(ends)
 }
 
 pub const ZH: &[(&str, &str)] = &[
@@ -1028,6 +1212,20 @@ mod tests {
         );
         assert!(of(Shape::Ellipse([10.0, 10.0, 90.0, 70.0])).is_some());
         assert!(of(Shape::Ellipse([10.0, 10.0, 190.0, 70.0])).is_none());
+    }
+
+    #[test]
+    fn only_what_is_seen_of_a_long_line_is_drawn() {
+        let area = Rect::from_min_max(Pos2::ZERO, Pos2::new(100.0, 50.0));
+        let of = |from: [f32; 2], to: [f32; 2]| {
+            let (from, to) = (Pos2::from(from), Pos2::from(to));
+            let length = (to - from).length();
+            within(from, (to - from) / length, length, area)
+        };
+        assert_eq!(of([-900.0, 10.0], [900.0, 10.0]), Some([900.0, 1000.0]));
+        assert_eq!(of([20.0, 40.0], [20.0, 10.0]), Some([0.0, 30.0]));
+        assert_eq!(of([-10.0, 60.0], [200.0, 60.0]), None);
+        assert_eq!(of([-10.0, 20.0], [-5.0, 0.0]), None);
     }
 
     #[test]
