@@ -5,6 +5,8 @@
 //! The ones only Premiere has are not among [`crate::builtins`]: no menu, script or test of
 //! After Effects' is to find them. The renderer finds them by name as any other.
 
+mod blur;
+
 use std::sync::{Arc, OnceLock};
 
 use bae_gpu::{GpuContext, wgpu};
@@ -37,7 +39,13 @@ pub struct ClipEffect {
 
 /// Every effect of Premiere's panel BAE has, in the panel's order of categories.
 pub fn list() -> Vec<ClipEffect> {
-    let shared = SHARED.iter().filter_map(|s| {
+    // (Of those it draws in its own way there is one here.)
+    let differs = |s: &Shared| {
+        let own = own().iter().map(|of| of.info.match_name.as_str());
+        own.filter_map(|name| name.strip_prefix("AE."))
+            .any(|name| name == s.0)
+    };
+    let shared = SHARED.iter().filter(|s| !differs(s)).filter_map(|s| {
         let of = crate::get(s.0)?;
         let mut info = of.info.clone();
         info.category = s.1.to_owned();
@@ -85,15 +93,21 @@ pub fn category_zh(category: &str) -> &'static str {
     }
 }
 
-/// Those After Effects does not have.
+/// Those After Effects does not have, and those it has that Premiere draws otherwise: they keep
+/// the `AE.` their name has in a Premiere project, After Effects' own is the one without.
 pub fn own() -> &'static [Builtin] {
     static OWN: OnceLock<Vec<Builtin>> = OnceLock::new();
-    OWN.get_or_init(|| Rule::ALL.into_iter().map(Rule::builtin).collect())
+    OWN.get_or_init(|| {
+        let own = Rule::ALL.into_iter().map(Rule::builtin);
+        own.chain(blur::all()).collect()
+    })
 }
 
 /// Compiles them ahead of the first.
 pub fn prewarm(gpu: &Arc<GpuContext>, format: wgpu::TextureFormat) -> Result<(), RenderError> {
-    kernel(&gpu::runtime(gpu), format).map(drop)
+    let rt = gpu::runtime(gpu);
+    blur::prewarm(&rt, format)?;
+    kernel(&rt, format).map(drop)
 }
 
 /// After Effects' match name; category and names in Premiere 26.
@@ -177,6 +191,7 @@ enum Rule {
     Gamma,
     ColorBalance,
     Extract,
+    LinearWipe,
 }
 
 /// The shapes of the shader (`Clip` there).
@@ -193,6 +208,7 @@ enum Kind {
     Luma,
     Levels,
     Extract,
+    Wipe,
 }
 
 /// What the shader goes by: where a pixel comes from, and five times four numbers.
@@ -204,7 +220,7 @@ struct Told {
 }
 
 impl Rule {
-    const ALL: [Rule; 14] = [
+    const ALL: [Rule; 15] = [
         Rule::Crop,
         Rule::HorizontalFlip,
         Rule::VerticalFlip,
@@ -219,6 +235,7 @@ impl Rule {
         Rule::Gamma,
         Rule::ColorBalance,
         Rule::Extract,
+        Rule::LinearWipe,
     ];
 
     fn builtin(self) -> Builtin {
@@ -328,6 +345,16 @@ impl Rule {
                     }
                 }
                 (b, "levels", "色阶")
+            }
+            Rule::LinearWipe => {
+                let name = "Linear Wipe (Legacy)";
+                let b = DefBuilder::new("AE.ADBE Linear Wipe", name, "Transition");
+                let mut b = share(b, 1, "Transition Completion", "过渡完成", 0.0);
+                let start = Some(Value::Float(90.0));
+                b.push(2, "Wipe Angle", "擦除角度", ParamKind::Angle, start);
+                let (far, some) = ([0.0, 32000.0], percent);
+                let b = b.slider(3, "Feather", "羽化", 0.0, far, some, 1, "none");
+                (b, "linear-wipe", "线性擦除（旧版）")
             }
             Rule::Gamma => {
                 let name = "Gamma Correction";
@@ -464,12 +491,26 @@ impl Rule {
                 let part = |k| of(k).map(|v| v / 255.0);
                 let (low, high, dark) = (part(0), part(1), part(2));
                 let less = |a: [f64; 4], b: [f64; 4]| std::array::from_fn(|i| a[i] - b[i]);
-                let wide: [f64; 4] = less(high, low);
-                let times = wide.map(|d| 1.0 / if d.abs() < 1e-6 { 1e-6 } else { d });
+                // (The other way round everything from the first on is white.)
+                let times = less(high, low).map(|d: f64| 1.0 / d.max(1e-5));
                 Told {
                     more: of(4).map(|v| 100.0 / v.max(0.1)),
                     ..told(Kind::Levels, [low, times, dark, less(part(3), dark)])
                 }
+            }
+            Rule::LinearWipe => {
+                let a = v.f(2).to_radians();
+                let (x, y) = (a.sin(), -a.cos());
+                let long = width * x.abs() + height * y.abs();
+                let part = part(1).clamp(0.0, 1.0);
+                // (Before it begins nothing of the layer is gone, at its end all of it.)
+                let far = match part {
+                    p if p <= 0.0 => -1e9,
+                    p if p >= 1.0 => 1e9,
+                    p => (p - 0.5) * long,
+                };
+                let soft = (0.13 * v.f(3) * v.p.scale).max(1.0);
+                told(Kind::Wipe, [[x, y, far, soft], none, none, none])
             }
             Rule::Gamma => {
                 let power = [v.f(1) / 10.0, v.f(1) / 10.0, v.f(1) / 10.0, 0.0];

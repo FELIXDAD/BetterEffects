@@ -36,6 +36,7 @@ const ALPHA: u32 = 6u;
 const LUMA: u32 = 7u;
 const LEVELS: u32 = 8u;
 const EXTRACT: u32 = 9u;
+const WIPE: u32 = 10u;
 
 fn at(p: vec2<i32>) -> vec4<f32> {
     let q = p - u.src.xy;
@@ -61,10 +62,12 @@ fn between(p: vec2<f32>) -> vec4<f32> {
 
 fn straight(c: vec4<f32>) -> vec3<f32> { return c.rgb / max(c.a, 1e-6); }
 
-// From a (w: of all three) on, times b, to a power (e), times d and c more.
+// From a (w: of all three) on, times b, to a power (e), times d and c more: what goes in first of
+// all three, what comes out of them last.
 fn levels(rgb: vec3<f32>) -> vec3<f32> {
-    let all = pow(saturate((rgb - u.a.w) * u.b.w), vec3(u.e.w)) * u.d.w + u.c.w;
-    return pow(saturate((all - u.a.xyz) * u.b.xyz), u.e.xyz) * u.d.xyz + u.c.xyz;
+    let all = pow(saturate((rgb - u.a.w) * u.b.w), vec3(u.e.w));
+    let own = pow(saturate((all - u.a.xyz) * u.b.xyz), u.e.xyz) * u.d.xyz + u.c.xyz;
+    return own * u.d.w + u.c.w;
 }
 
 @compute @workgroup_size(8, 8)
@@ -128,10 +131,18 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         case EXTRACT: {
             c = at(p);
             // White between two brightnesses (a.xy), with a slope across each (a.z), or black.
-            let y = dot(straight(c), vec3(0.299, 0.587, 0.114));
+            // (Between two of the 256 it is the upper one's.)
+            let y = dot(straight(c), vec3(0.299, 0.587, 0.114)) + 0.5 / 255.0;
             let part = saturate((vec2(y - u.a.x, u.a.y - y)) / u.a.z + 0.5);
             let white = part.x * part.y;
             c = vec4(vec3(select(white, 1.0 - white, u.a.w > 0.0)) * c.a, c.a);
+        }
+        case WIPE: {
+            // How far beyond a line (a: the way it goes, how far it is from the middle) a pixel
+            // is; the line is as soft as a.w.
+            let far = dot(q - u.layer.zw / 2.0, u.a.xy) - u.a.z;
+            let part = saturate(far / u.a.w + 0.5);
+            c = at(p) * (part * part * (3.0 - 2.0 * part));
         }
         case LUMA, default: {
             c = at(p);
