@@ -31,10 +31,12 @@ pub mod prproj;
 pub mod timeline;
 mod to_comp;
 mod to_sequence;
+pub mod transitions;
 pub mod xmeml;
 
 pub use command::{
-    ImportTimeline, ImportTimelineParams, Imported, plan, preview, read_once, register_commands,
+    ImportTimeline, ImportTimelineParams, Imported, open_into, plan, preview, read_once,
+    register_commands,
 };
 pub use from_comp::{Abilities, Exported, Render, from_comp};
 pub use timeline::Timeline;
