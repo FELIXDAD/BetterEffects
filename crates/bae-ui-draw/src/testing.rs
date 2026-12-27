@@ -13,6 +13,8 @@ pub struct Desk {
     pub resources: bae_app::Resources,
     pub state: SharedDraw,
     pub drawing: PrimPath,
+    /// What it was made with, topmost first.
+    pub objects: Vec<PrimPath>,
 }
 
 pub fn me() -> AuthorId {
@@ -39,10 +41,10 @@ impl Desk {
         let mut stage = Stage::new();
         let make = |tx: &mut Transaction<'_>| {
             let made = build::drawing(tx, build::NewDrawing::default())?;
-            build::artwork(tx, &made.layer, art)?;
-            Ok::<_, bae_model::CommandError>(made.path)
+            let objects = build::artwork(tx, &made.layer, art)?;
+            Ok::<_, bae_model::CommandError>((made.path, objects))
         };
-        let (drawing, _) = stage.transact(&me(), "New", make).unwrap();
+        let ((drawing, objects), _) = stage.transact(&me(), "New", make).unwrap();
         let mut commands = CommandRegistry::with_builtins();
         bae_draw::register_commands(&mut commands).unwrap();
         let state = SharedDraw::default();
@@ -54,6 +56,7 @@ impl Desk {
             resources,
             state,
             drawing,
+            objects,
         }
     }
 

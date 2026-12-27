@@ -419,6 +419,8 @@ impl Panel for Canvas {
         let response = response.labeled(egui::WidgetType::Other, tr("Canvas"));
         let (asked, tool) = {
             let mut state = self.state.lock();
+            // (Another project has others.)
+            self.looks.clone_from(&state.looks);
             (state.asked(), state.tool)
         };
         self.look(cx.stage, &drawing);
@@ -439,6 +441,12 @@ impl Panel for Canvas {
         self.looks.insert(drawing.clone(), look);
         self.paint(ui, cx, &drawing);
         let screen = self.screen(ui, &drawing);
+        {
+            let mut state = self.state.lock();
+            state.looks.clone_from(&self.looks);
+            let pointer = response.hover_pos();
+            state.pointer = pointer.zip(screen).map(|(p, screen)| screen.point_at(p));
+        }
         let (Some(screen), Some(tiles)) = (screen, &self.tiles) else {
             return;
         };

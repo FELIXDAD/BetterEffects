@@ -16,12 +16,22 @@ use bae_ui_panels::table::{
 };
 use serde_json::{Map, Value as Json, json};
 
-use crate::{WORKSPACE, documents, state, tools};
+use crate::selected::SelectedPanel;
+use crate::{WORKSPACE, appearance, documents, state, tools};
 
 bae_ui_panels::tables!(tables);
 
 /// The panels with code of their own.
 const OWN: &[&str] = &[crate::LAYERS, DOCUMENT];
+/// The panels about what is selected.
+const SELECTED: &[&str] = &[
+    crate::PROPERTIES,
+    "ai.transform",
+    "ai.align",
+    "ai.pathfinder",
+    "ai.stroke",
+    "ai.transparency",
+];
 /// What the Properties panel is while nothing is selected: no panel of its own.
 const DOCUMENT: &str = "ai.properties.document";
 
@@ -245,6 +255,11 @@ pub fn register(app: &mut AppBuilder) {
             tools::TOOLS => {
                 Box::new(TablePanel::new(window, tools::Tools::new(spawn))) as Box<dyn Panel>
             }
+            id if SELECTED.contains(&id) => {
+                let without = (id == crate::PROPERTIES).then(|| tables().get(DOCUMENT));
+                Box::new(SelectedPanel::new(spawn, window, without.flatten()))
+            }
+            appearance::APPEARANCE => Box::new(appearance::AppearancePanel::new(spawn, window)),
             _ => Box::new(TablePanel::new(window, NotYet)),
         });
         // (The menus say where it is in the Window menu.)
