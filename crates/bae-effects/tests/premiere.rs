@@ -208,7 +208,9 @@ fn alpha_is_adjusted() {
 #[test]
 fn the_panel_lists_them_with_premieres_names() {
     let list = premiere::list();
-    assert_eq!(list.len(), 57 + premiere::own().len());
+    // (What Premiere draws in its own way is there once.)
+    let shared = 57 - bae_interop_edit::AS_PREMIERE.len();
+    assert_eq!(list.len(), shared + premiere::own().len());
     for e in &list {
         let name = e.info.match_name.as_str();
         assert_eq!(e.def.match_name, name);

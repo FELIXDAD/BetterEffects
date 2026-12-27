@@ -271,6 +271,7 @@ const LET_DOWN: blur::Pixels = blur::Pixels {
     alone: false,
     wgsl: &[bae_gpu::Wgsl::plain(
         "
+fn first(c: vec4<f32>) -> vec4<f32> { return c; }
 fn last(p: vec2<i32>, c: vec4<f32>) -> vec4<f32> {
     let q = vec2<f32>(p) + 0.5 - u.args[0].xy;
     let far = max(min(q, u.args[0].zw - q), vec2<f32>(0.0));
