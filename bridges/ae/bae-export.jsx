@@ -9,6 +9,8 @@
 // e.g. from a wrapper script run with `AfterFX -r wrapper.jsx`:
 //     var BAE_EXPORT_OPTIONS = {outputPath: "C:/out/project.bae-interchange.json"};
 //     $.evalFile("C:/bae/bridges/ae/bae-export.jsx");
+// With `layersOf: <CompItem>, layers: [<Layer>, ...]` the file has only these layers and what they need
+// (docs/interop/bae-interchange.md 3.1), which is what a copy is; bae-layers.jsx does that.
 // Tests define BAE_EXPORT_NO_AUTORUN = true and call BAE_EXPORT.buildDocument directly.
 
 (function (global) {
@@ -1651,7 +1653,11 @@
 
         var layersPrim = null;
         var compCtx = this.compCtx(comp, path);
+        var copied = this.options.layersOf === comp ? this.withParents(this.options.layers) : null;
         for (var i = 1; i <= comp.numLayers; i++) {
+            if (copied && !copied["$" + i]) {
+                continue;
+            }
             if (!layersPrim) {
                 layersPrim = addChild(prim, newPrim("layers", null));
             }
@@ -1842,8 +1848,50 @@
         return prim;
     };
 
+    /** The indices ("$<index>") of `layers` and of the layers they are children of. */
+    Exporter.prototype.withParents = function (layers) {
+        var keep = {};
+        for (var i = 0; i < layers.length; i++) {
+            for (var layer = layers[i]; layer; layer = tryGet(layer, "parent")) {
+                keep["$" + layer.index] = true;
+            }
+        }
+        return keep;
+    };
+
+    /** The comp of the copied layers, their sources and what is in those; no folders. */
+    Exporter.prototype.copiedItems = function (comp, layers) {
+        var out = [comp];
+        var seen = {};
+        var queue = [];
+        seen[itemKey(comp)] = true;
+        function take(layer) {
+            var src = tryGet(layer, "source");
+            if (src && !hasOwn(seen, itemKey(src))) {
+                seen[itemKey(src)] = true;
+                out.push(src);
+                if (src instanceof CompItem) {
+                    queue.push(src);
+                }
+            }
+        }
+        for (var key in this.withParents(layers)) {
+            take(comp.layer(Number(key.substr(1))));
+        }
+        while (queue.length) {
+            var inner = queue.pop();
+            for (var l = 1; l <= inner.numLayers; l++) {
+                take(inner.layer(l));
+            }
+        }
+        return out;
+    };
+
     /** Items to export: everything, or the selected comps plus what they use. */
     Exporter.prototype.selectItems = function (project) {
+        if (this.options.layersOf) {
+            return this.copiedItems(this.options.layersOf, this.options.layers);
+        }
         var all = [];
         for (var i = 1; i <= project.numItems; i++) {
             all.push(project.item(i));
@@ -1959,6 +2007,13 @@
         if (project.file) {
             doc.source.project_path = slashPath(project.file.fsName);
             doc.source.project_name = decodeName(project.file.name);
+        }
+        if (options.layersOf) {
+            var copiedCtx = ex.compCtx(options.layersOf, ex.itemPaths[itemKey(options.layersOf)]);
+            doc.copied = {comp: copiedCtx.path, layers: [], time: BAE.toFlicks(options.layersOf.time)};
+            for (i = 0; i < options.layers.length; i++) {
+                doc.copied.layers.push(copiedCtx.layerPaths[options.layers[i].index]);
+            }
         }
         ex.stats.seconds = (new Date().getTime() - started) / 1000;
         return doc;
