@@ -715,9 +715,15 @@
         "on"
       ],
       "observations": [
+        "avif-options",
         "bmp-options",
+        "eps-options",
+        "gif-options",
+        "jpeg2000-options",
+        "jxl-options",
         "png-options",
         "psd-options",
+        "raw-options",
         "save-copy",
         "targa-options",
         "tiff-options",
