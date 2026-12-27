@@ -47,7 +47,10 @@ UNITS = {
 
 def initial_fields(file, ident):
     """Index the observed state for this effect, including gallery choices."""
-    layouts = load(file)["layout"]
+    layouts = load(file).get("layout")
+    if not layouts:
+        # Immediate commands have a history observation but no parameter window.
+        return None
     if any("filterId" in view for view in layouts):
         matches = [view for view in layouts if view.get("filterId") == ident]
         if len(matches) != 1:

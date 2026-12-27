@@ -356,7 +356,10 @@
       "kind": "adjustment",
       "label": "反相",
       "en": "Invert",
-      "parameters": null
+      "parameters": null,
+      "observations": [
+        "direct-filters"
+      ]
     },
     {
       "id": "image-1704",
@@ -547,7 +550,10 @@
       "kind": "adjustment",
       "label": "去色",
       "en": "Desaturate",
-      "parameters": null
+      "parameters": null,
+      "observations": [
+        "direct-filters"
+      ]
     },
     {
       "id": "image-1822",
@@ -805,7 +811,10 @@
       "kind": "filter",
       "label": "查找边缘",
       "en": "Find Edges",
-      "parameters": null
+      "parameters": null,
+      "observations": [
+        "direct-filters"
+      ]
     },
     {
       "id": "filter-d494",
@@ -907,7 +916,10 @@
       "kind": "filter",
       "label": "曝光过度",
       "en": "Solarize",
-      "parameters": null
+      "parameters": null,
+      "observations": [
+        "direct-filters"
+      ]
     },
     {
       "id": "filter-d500",
@@ -1359,7 +1371,10 @@
       "kind": "filter",
       "label": "进一步模糊",
       "en": "Blur More",
-      "parameters": null
+      "parameters": null,
+      "observations": [
+        "direct-filters"
+      ]
     },
     {
       "id": "filter-d518",
@@ -1444,14 +1459,20 @@
       "kind": "filter",
       "label": "模糊",
       "en": "Blur",
-      "parameters": null
+      "parameters": null,
+      "observations": [
+        "direct-filters"
+      ]
     },
     {
       "id": "filter-d521",
       "kind": "filter",
       "label": "平均",
       "en": "Average",
-      "parameters": null
+      "parameters": null,
+      "observations": [
+        "direct-filters"
+      ]
     },
     {
       "id": "filter-d522",
@@ -2103,21 +2124,30 @@
       "kind": "filter",
       "label": "进一步锐化",
       "en": "Sharpen More",
-      "parameters": null
+      "parameters": null,
+      "observations": [
+        "direct-filters"
+      ]
     },
     {
       "id": "filter-d541",
       "kind": "filter",
       "label": "锐化",
       "en": "Sharpen",
-      "parameters": null
+      "parameters": null,
+      "observations": [
+        "direct-filters"
+      ]
     },
     {
       "id": "filter-d542",
       "kind": "filter",
       "label": "锐化边缘",
       "en": "Sharpen Edges",
-      "parameters": null
+      "parameters": null,
+      "observations": [
+        "direct-filters"
+      ]
     },
     {
       "id": "filter-d543",
@@ -2163,7 +2193,10 @@
       "kind": "filter",
       "label": "NTSC 颜色",
       "en": "NTSC Colors",
-      "parameters": null
+      "parameters": null,
+      "observations": [
+        "direct-filters"
+      ]
     },
     {
       "id": "filter-d546",
@@ -2834,7 +2867,10 @@
       "kind": "filter",
       "label": "彩块化",
       "en": "Facet",
-      "parameters": null
+      "parameters": null,
+      "observations": [
+        "direct-filters"
+      ]
     },
     {
       "id": "filter-d571",
@@ -2941,7 +2977,10 @@
       "kind": "filter",
       "label": "碎片",
       "en": "Fragment",
-      "parameters": null
+      "parameters": null,
+      "observations": [
+        "direct-filters"
+      ]
     },
     {
       "id": "filter-d576",
@@ -2979,7 +3018,10 @@
       "kind": "filter",
       "label": "分层云彩",
       "en": "Difference Clouds",
-      "parameters": null
+      "parameters": null,
+      "observations": [
+        "direct-filters"
+      ]
     },
     {
       "id": "filter-d579",
@@ -3029,7 +3071,10 @@
       "kind": "filter",
       "label": "云彩",
       "en": "Clouds",
-      "parameters": null
+      "parameters": null,
+      "observations": [
+        "direct-filters"
+      ]
     },
     {
       "id": "filter-d583",
@@ -3636,7 +3681,10 @@
       "kind": "filter",
       "label": "去斑",
       "en": "Despeckle",
-      "parameters": null
+      "parameters": null,
+      "observations": [
+        "direct-filters"
+      ]
     },
     {
       "id": "filter-d602",
