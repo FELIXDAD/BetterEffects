@@ -870,7 +870,7 @@
         "ai:panel/AdobeLayerPalette1",
         "ai:menu/AdobeLayerPalette1"
       ],
-      "status": "外观、面板菜单、标签右键",
+      "status": "外观、菜单、行与选区、锁定、拖动排序",
       "record": "layers.md",
       "screenshots": [
         "layers.png",
@@ -878,10 +878,73 @@
         "layers-wide.png",
         "layers-fold.png",
         "layers-panel-menu.png",
-        "layers-tab-menu.png"
+        "layers-tab-menu.png",
+        "layers-selection-pair-menu.png",
+        "layers-selection-empty.png",
+        "layers-selection-single.png",
+        "layers-selection-pair.png",
+        "layers-selection-stroke.png",
+        "layers-selection-expand.png",
+        "layers-selection-single-open.png",
+        "layers-selection-pair-open.png",
+        "layers-selection-none-open.png",
+        "layers-selection-name-a.png",
+        "layers-selection-name-ctrl-c.png",
+        "layers-selection-name-shift-d.png",
+        "layers-selection-after-context.png",
+        "layers-selection-target-a.png",
+        "layers-selection-target-b-shift.png",
+        "layers-selection-marker-c.png",
+        "layers-selection-marker-d-shift.png",
+        "layers-selection-target-locked.png",
+        "layers-selection-marker-locked.png",
+        "layers-selection-marker-hidden.png",
+        "layers-selection-target-hidden.png",
+        "layers-selection-row-b.png",
+        "layers-selection-selected-before-eye.png",
+        "layers-selection-eye-a.png",
+        "layers-selection-restore-eye-a.png",
+        "layers-selection-selected-before-lock.png",
+        "layers-selection-lock-a.png",
+        "layers-selection-unlock-a.png",
+        "layers-selection-target-first-layer.png",
+        "layers-selection-marker-first-layer.png",
+        "layers-selection-target-outer.png",
+        "layers-selection-open-outer.png",
+        "layers-selection-open-inner.png",
+        "layers-selection-target-inner.png",
+        "layers-selection-marker-inner.png",
+        "layers-selection-target-outer-nested.png",
+        "layers-selection-close-outer.png",
+        "layers-selection-deselected.png",
+        "layers-selection-marker-layer-empty.png",
+        "layers-selection-alt-layer-name.png",
+        "layers-selection-alt-outer-name.png",
+        "layers-selection-close-layer.png",
+        "layers-selection-open-all.png",
+        "layers-selection-eye-b.png",
+        "layers-selection-eye-b-undo.png",
+        "layers-selection-lock-c.png",
+        "layers-selection-lock-c-undo.png",
+        "layers-selection-select-a-row.png",
+        "layers-selection-reorder-above-c.png",
+        "layers-selection-reorder-above-c-undo.png",
+        "layers-selection-cancel-drag.png",
+        "layers-selection-shift-mid.png",
+        "layers-selection-shift-mid-undo.png",
+        "layers-selection-ctrl-mid.png",
+        "layers-selection-ctrl-mid-undo.png",
+        "layers-selection-alt-mid.png",
+        "layers-selection-alt-mid-undo.png",
+        "layers-selection-alt-release.png",
+        "layers-selection-alt-release-undo.png",
+        "layers-selection-shift-release.png",
+        "layers-selection-shift-release-undo.png",
+        "layers-selection-ctrl-release.png",
+        "layers-selection-ctrl-release-undo.png"
       ],
       "first": "AI-LAYERS-001",
-      "last": "AI-LAYERS-008",
+      "last": "AI-LAYERS-071",
       "sizeViews": {
         "scope": "floating panel",
         "normal": {
@@ -1445,7 +1508,7 @@
         "ai:panel/Adobe Stroke Palette",
         "ai:menu/Adobe Stroke Palette"
       ],
-      "status": "外观、面板菜单、标签右键",
+      "status": "外观、展开选项、虚线、焦点与输入",
       "record": "stroke.md",
       "screenshots": [
         "stroke.png",
@@ -1453,10 +1516,43 @@
         "stroke-wide.png",
         "stroke-fold.png",
         "stroke-panel-menu.png",
-        "stroke-tab-menu.png"
+        "stroke-tab-menu.png",
+        "stroke-selection-expanded-menu.png",
+        "stroke-selection-compact.png",
+        "stroke-selection-compact-d.png",
+        "stroke-selection-expanded-d.png",
+        "stroke-selection-expanded-none.png",
+        "stroke-selection-expanded-a.png",
+        "stroke-selection-expanded-ad.png",
+        "stroke-selection-return-d.png",
+        "stroke-selection-round-cap.png",
+        "stroke-selection-project-cap.png",
+        "stroke-selection-round-join.png",
+        "stroke-selection-bevel-join.png",
+        "stroke-selection-inside.png",
+        "stroke-selection-outside.png",
+        "stroke-selection-increase.png",
+        "stroke-selection-decrease.png",
+        "stroke-selection-dash-on.png",
+        "stroke-selection-gap-1.png",
+        "stroke-selection-dash-2.png",
+        "stroke-selection-gap-2.png",
+        "stroke-selection-dash-3.png",
+        "stroke-selection-gap-3.png",
+        "stroke-selection-width-esc.png",
+        "stroke-selection-width-arithmetic.png",
+        "stroke-selection-miter-enter.png",
+        "stroke-selection-esc-six.png",
+        "stroke-selection-enter-tab.png",
+        "stroke-selection-one-up.png",
+        "stroke-selection-one-down.png",
+        "stroke-selection-large-up.png",
+        "stroke-selection-measurement.png",
+        "stroke-selection-decimal.png",
+        "stroke-selection-large-down.png"
       ],
       "first": "AI-STROKE-001",
-      "last": "AI-STROKE-008",
+      "last": "AI-STROKE-041",
       "sizeViews": {
         "scope": "floating panel",
         "normal": {
@@ -2236,7 +2332,7 @@
         "ai:panel/Adobe Artboard Palette",
         "ai:menu/Adobe Artboard Palette"
       ],
-      "status": "外观、面板菜单、标签右键",
+      "status": "外观、菜单、画板列表操作",
       "record": "artboards.md",
       "screenshots": [
         "artboards.png",
@@ -2244,10 +2340,40 @@
         "artboards-wide.png",
         "artboards-fold.png",
         "artboards-panel-menu.png",
-        "artboards-tab-menu.png"
+        "artboards-tab-menu.png",
+        "artboards-selection-row-one-menu.png",
+        "artboards-selection-new-two-menu.png",
+        "artboards-selection-ctrl-third-menu.png",
+        "artboards-selection-first.png",
+        "artboards-selection-row-one.png",
+        "artboards-selection-new-two.png",
+        "artboards-selection-new-third.png",
+        "artboards-selection-back-first.png",
+        "artboards-selection-ctrl-third.png",
+        "artboards-selection-shift-second.png",
+        "artboards-selection-single-two.png",
+        "artboards-selection-double-first.png",
+        "artboards-selection-for-up.png",
+        "artboards-selection-move-up.png",
+        "artboards-selection-move-up-undo.png",
+        "artboards-selection-for-down.png",
+        "artboards-selection-move-down.png",
+        "artboards-selection-move-down-undo.png",
+        "artboards-selection-for-delete.png",
+        "artboards-selection-delete-two.png",
+        "artboards-selection-delete-two-undo.png",
+        "artboards-selection-first-before-insert.png",
+        "artboards-selection-insert.png",
+        "artboards-selection-insert-undo.png",
+        "artboards-selection-two-again.png",
+        "artboards-selection-two-right.png",
+        "artboards-selection-drag-start.png",
+        "artboards-selection-drag.png",
+        "artboards-selection-drag-undo.png",
+        "artboards-selection-back-to-art.png"
       ],
       "first": "AI-ARTBOARDS-001",
-      "last": "AI-ARTBOARDS-008",
+      "last": "AI-ARTBOARDS-038",
       "sizeViews": {
         "scope": "floating panel",
         "normal": {
@@ -2655,7 +2781,7 @@
         "ai:panel/Adobe Transparency Palette Menu Item",
         "ai:menu/Adobe Transparency Palette Menu Item"
       ],
-      "status": "外观、面板菜单、标签右键",
+      "status": "外观、混合值、不透明度与蒙版",
       "record": "transparency.md",
       "screenshots": [
         "transparency.png",
@@ -2663,10 +2789,40 @@
         "transparency-wide.png",
         "transparency-fold.png",
         "transparency-panel-menu.png",
-        "transparency-tab-menu.png"
+        "transparency-tab-menu.png",
+        "transparency-selection-more-menu.png",
+        "transparency-selection-mask-made-menu.png",
+        "transparency-selection-release-menu.png",
+        "transparency-selection-disable-menu.png",
+        "transparency-selection-unlink-menu.png",
+        "transparency-selection-single.png",
+        "transparency-selection-more.png",
+        "transparency-selection-empty.png",
+        "transparency-selection-pair.png",
+        "transparency-selection-stroke.png",
+        "transparency-selection-single-return.png",
+        "transparency-selection-forty.png",
+        "transparency-selection-mixed.png",
+        "transparency-selection-mixed-after-undo.png",
+        "transparency-selection-escape.png",
+        "transparency-selection-down.png",
+        "transparency-selection-shift-down.png",
+        "transparency-selection-high.png",
+        "transparency-selection-decimal.png",
+        "transparency-selection-mask-start.png",
+        "transparency-selection-mask-made.png",
+        "transparency-selection-clip.png",
+        "transparency-selection-invert.png",
+        "transparency-selection-release.png",
+        "transparency-selection-release-undo.png",
+        "transparency-selection-disable.png",
+        "transparency-selection-disable-undo.png",
+        "transparency-selection-unlink.png",
+        "transparency-selection-unlink-undo.png",
+        "transparency-selection-mask-made-undo.png"
       ],
       "first": "AI-TRANSPARENCY-001",
-      "last": "AI-TRANSPARENCY-008",
+      "last": "AI-TRANSPARENCY-038",
       "sizeViews": {
         "scope": "floating panel",
         "normal": {
@@ -2955,10 +3111,10 @@
       }
     }
   ],
-  "menuSummary": "本轮补量 44 个面板或栏的 147 个弹出菜单。面板菜单 69 个，子菜单 33 个，标签右键菜单 45 个，共 1150 个非分隔行。按出现位置计数，相同命令可以出现在多个面板。属性和上下文任务栏内部的更多选项另见各页。",
+  "menuSummary": "本轮补量 44 个面板或栏的 157 个弹出菜单。面板菜单 79 个，子菜单 33 个，标签右键菜单 45 个，共 1247 个非分隔行。按出现位置计数，相同命令可以出现在多个面板。属性和上下文任务栏内部的更多选项另见各页。",
   "menuCount": {
-    "面板菜单": 69,
-    "条目": 1150,
+    "面板菜单": 79,
+    "条目": 1247,
     "标签右键": 45,
     "子菜单": 33
   },
@@ -2972,5 +3128,169 @@
     "宽高均变": 27,
     "宽高未变": 14,
     "只变高": 2
-  }
+  },
+  "behaviorComparisons": [
+    {
+      "operation": "点名称、目标圈、选区列",
+      "check": "蓝底标的是列表行。双圈和右端红方块可以在另一行出现，文档选区单独读取。",
+      "record": "layers.md",
+      "cases": [
+        "AI-LAYERS-018",
+        "AI-LAYERS-022",
+        "AI-LAYERS-024",
+        "AI-LAYERS-025"
+      ]
+    },
+    {
+      "operation": "整层选择",
+      "check": "本例有七项。点整层目标圈选中五项。点选区列或 Alt 点层名选中七项，包含仍隐藏、仍锁定的项。",
+      "record": "layers.md",
+      "cases": [
+        "AI-LAYERS-037",
+        "AI-LAYERS-038",
+        "AI-LAYERS-047",
+        "AI-LAYERS-048"
+      ]
+    },
+    {
+      "operation": "从 A 行拖到 C 的上缘",
+      "check": "按 Esc 取消。按住 Alt 到松开鼠标会复制，提前松 Alt 则重新排序。撤销菜单名称随之变化。",
+      "record": "layers.md",
+      "cases": [
+        "AI-LAYERS-057",
+        "AI-LAYERS-058",
+        "AI-LAYERS-059",
+        "AI-LAYERS-064",
+        "AI-LAYERS-066"
+      ]
+    },
+    {
+      "operation": "单击或双击画板编号",
+      "check": "单击改活动画板。双击同时更新视图中心，并按目标画板调整缩放。",
+      "record": "artboards.md",
+      "cases": [
+        "AI-ARTBOARDS-015",
+        "AI-ARTBOARDS-020",
+        "AI-ARTBOARDS-038"
+      ]
+    },
+    {
+      "operation": "三块画板中选两块、全选、只选中间一块",
+      "check": "选首尾时上下移动灰显，删除可用。全选后删除也灰显。单选中间一块时四个按钮均亮。",
+      "record": "artboards.md",
+      "cases": [
+        "AI-ARTBOARDS-016",
+        "AI-ARTBOARDS-018",
+        "AI-ARTBOARDS-019"
+      ]
+    },
+    {
+      "operation": "新建、拖行和撤销",
+      "check": "新行在当前行之后。画布上的新画板在最右。撤销新建保留视图中心。拖行只改编号次序。",
+      "record": "artboards.md",
+      "cases": [
+        "AI-ARTBOARDS-031",
+        "AI-ARTBOARDS-032",
+        "AI-ARTBOARDS-036",
+        "AI-ARTBOARDS-037"
+      ]
+    },
+    {
+      "operation": "改数后按 Esc、Tab 或 Shift+Tab",
+      "check": "在 X 或宽度框中按 Esc 会应用输入。X 按 Tab 进入 Y，Shift+Tab 则进入倾斜。",
+      "record": "transform.md",
+      "cases": [
+        "AI-TRANSFORM-026",
+        "AI-TRANSFORM-027",
+        "AI-TRANSFORM-029",
+        "AI-TRANSFORM-039"
+      ]
+    },
+    {
+      "operation": "间距框输入 -20 后按 Enter，再点水平分布间距",
+      "check": "Enter 后位置和撤销菜单均未改变。点分布间距后两矩形重叠 20 pt。",
+      "record": "align.md",
+      "cases": [
+        "AI-ALIGN-060",
+        "AI-ALIGN-061"
+      ]
+    },
+    {
+      "operation": "普通单击和 Alt 单击交集",
+      "check": "普通结果为 80 × 60 pt 的蓝色路径。Alt 结果是可扩展的复合形状，脚本外框为 180 × 180 pt。",
+      "record": "pathfinder.md",
+      "cases": [
+        "AI-PATHFINDER-018",
+        "AI-PATHFINDER-028"
+      ]
+    },
+    {
+      "operation": "单个矩形建立、两条路径扩展",
+      "check": "单个矩形也可以建立复合形状。对相交的两个矩形，扩展按钮与菜单命令得到相同的 8 个锚点。",
+      "record": "pathfinder.md",
+      "cases": [
+        "AI-PATHFINDER-046",
+        "AI-PATHFINDER-048",
+        "AI-PATHFINDER-050",
+        "AI-PATHFINDER-051"
+      ]
+    },
+    {
+      "operation": "换边角或把描边对齐到内外侧",
+      "check": "换成圆角和斜角后，限制框空白但属性仍为 10。内外侧切换可改变可见外框。",
+      "record": "stroke.md",
+      "cases": [
+        "AI-STROKE-019",
+        "AI-STROKE-020",
+        "AI-STROKE-021",
+        "AI-STROKE-022"
+      ]
+    },
+    {
+      "operation": "勾选虚线并依次填写间隙和虚线",
+      "check": "第一框自动出现 12 pt。之后每一次 Enter 独立成为一个可撤销的描边步骤。",
+      "record": "stroke.md",
+      "cases": [
+        "AI-STROKE-025",
+        "AI-STROKE-026",
+        "AI-STROKE-027",
+        "AI-STROKE-028",
+        "AI-STROKE-029",
+        "AI-STROKE-030"
+      ]
+    },
+    {
+      "operation": "编辑 2 pt 粗细",
+      "check": "Esc 会应用 6 pt。另一次输入 5 后按 Tab 进入限制。Shift+↑ 直接到 10 pt，Shift+↓ 临时关闭描边。",
+      "record": "stroke.md",
+      "cases": [
+        "AI-STROKE-034",
+        "AI-STROKE-035",
+        "AI-STROKE-038",
+        "AI-STROKE-041"
+      ]
+    },
+    {
+      "operation": "比较框中数值与对象不透明度",
+      "check": "40% 和 100% 混选显示 0%。输入 63.5 并按 Enter 后显示 64%，对象保留 63.5%。",
+      "record": "transparency.md",
+      "cases": [
+        "AI-TRANSPARENCY-016",
+        "AI-TRANSPARENCY-017",
+        "AI-TRANSPARENCY-018",
+        "AI-TRANSPARENCY-023"
+      ]
+    },
+    {
+      "operation": "释放、停用、取消链接蒙版",
+      "check": "释放后恢复两条路径的选择。停用显示红叉。取消链接显示带斜线的链条，蒙版仍在。",
+      "record": "transparency.md",
+      "cases": [
+        "AI-TRANSPARENCY-029",
+        "AI-TRANSPARENCY-032",
+        "AI-TRANSPARENCY-035",
+        "AI-TRANSPARENCY-038"
+      ]
+    }
+  ]
 }

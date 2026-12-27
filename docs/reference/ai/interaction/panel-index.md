@@ -8,7 +8,7 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 
 另见[工具双击去向](tool-double-click.md)、[所有工具](advanced-drawer.md)、[分组菜单](tool-flyouts.md)、[各工具的控制栏](tool-control-bar.md)、[窗口菜单](menu-window.md)和[首选项 16 个分类](preferences.md)。
 
-本轮补量 44 个面板或栏的 147 个弹出菜单。面板菜单 69 个，子菜单 33 个，标签右键菜单 45 个，共 1150 个非分隔行。按出现位置计数，相同命令可以出现在多个面板。属性和上下文任务栏内部的更多选项另见各页。
+本轮补量 44 个面板或栏的 157 个弹出菜单。面板菜单 79 个，子菜单 33 个，标签右键菜单 45 个，共 1247 个非分隔行。按出现位置计数，相同命令可以出现在多个面板。属性和上下文任务栏内部的更多选项另见各页。
 
 | 面板 | 证据 | 编号或原因 | 本机截图数 | 清单 ID |
 |---|---|---|---|---|
@@ -29,7 +29,7 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | [变换](transform.md) | 外观、弹出菜单、参考点、数值框 | AI-TRANSFORM-001 至 AI-TRANSFORM-058 | 56 | `ai:panel/AdobeTransformObjects1`、`ai:menu/AdobeTransformObjects1` |
 | [变量](variables.md) | 外观、面板菜单、标签右键 | AI-VARIABLES-001 至 AI-VARIABLES-009 | 7 | `ai:panel/Adobe Variables Palette Menu Item`、`ai:menu/Adobe Variables Palette Menu Item` |
 | [图像描摹](image-trace.md) | 外观、标签右键 | AI-IMAGETRACE-001 至 AI-IMAGETRACE-006 | 5 | `ai:panel/Adobe Vectorize Panel`、`ai:menu/Adobe Vectorize Panel` |
-| [图层](layers.md) | 外观、面板菜单、标签右键 | AI-LAYERS-001 至 AI-LAYERS-008 | 6 | `ai:panel/AdobeLayerPalette1`、`ai:menu/AdobeLayerPalette1` |
+| [图层](layers.md) | 外观、菜单、行与选区、锁定、拖动排序 | AI-LAYERS-001 至 AI-LAYERS-071 | 69 | `ai:panel/AdobeLayerPalette1`、`ai:menu/AdobeLayerPalette1` |
 | [图形样式](graphic-styles.md) | 外观、面板菜单、标签右键 | AI-GRAPHICSTYLES-001 至 AI-GRAPHICSTYLES-009 | 7 | `ai:panel/Adobe Style Palette`、`ai:menu/Adobe Style Palette` |
 | [图案选项](pattern-options.md) | 外观、面板菜单、标签右键 | AI-PATTERNOPTIONS-001 至 AI-PATTERNOPTIONS-008 | 6 | `ai:panel/Adobe Pattern Panel Toggle`、`ai:menu/Adobe Pattern Panel Toggle` |
 | [外观](appearance.md) | 外观、面板菜单、标签右键 | AI-APPEARANCE-001 至 AI-APPEARANCE-008 | 6 | `ai:panel/Style Palette`、`ai:menu/Style Palette` |
@@ -38,7 +38,7 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | [属性](properties.md) | 外观、选区、快速操作、弹层 | AI-PROPERTIES-001 至 AI-PROPERTIES-044 | 38 | `ai:panel/Adobe Property Palette`、`ai:menu/Adobe Property Palette` |
 | 库 | 只查菜单，未点，可选 | 云端资源库入口 | 0 | `ai:panel/Adobe CSXS Extension com.adobe.DesignLibraries.angularLibraries`、`ai:menu/Adobe CSXS Extension com.adobe.DesignLibraries.angularLibraries` |
 | [拼合器预览](flattener-preview.md) | 外观、面板菜单、标签右键 | AI-FLATTENER-001 至 AI-FLATTENER-008 | 6 | `ai:panel/Adobe Flattening Preview`、`ai:menu/Adobe Flattening Preview` |
-| [描边](stroke.md) | 外观、面板菜单、标签右键 | AI-STROKE-001 至 AI-STROKE-008 | 6 | `ai:panel/Adobe Stroke Palette`、`ai:menu/Adobe Stroke Palette` |
+| [描边](stroke.md) | 外观、展开选项、虚线、焦点与输入 | AI-STROKE-001 至 AI-STROKE-041 | 39 | `ai:panel/Adobe Stroke Palette`、`ai:menu/Adobe Stroke Palette` |
 | [OpenType](opentype.md) | 外观、面板菜单、标签右键 | AI-OPENTYPE-001 至 AI-OPENTYPE-009 | 7 | `ai:panel/internal palettes posing as plug-in menus-opentype`、`ai:menu/internal palettes posing as plug-in menus-opentype` |
 | [Reflow 查看器](reflow-viewer.md) | 外观、标签右键 | AI-REFLOW-001 至 AI-REFLOW-006 | 5 | `ai:panel/ReflowWindowMenu`、`ai:menu/ReflowWindowMenu` |
 | [制表符](tabs.md) | 外观、面板菜单、标签右键 | AI-TABS-001 至 AI-TABS-008 | 6 | `ai:panel/internal palettes posing as plug-in menus-tab`、`ai:menu/internal palettes posing as plug-in menus-tab` |
@@ -53,13 +53,13 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | [渐变](gradient.md) | 外观、面板菜单、标签右键 | AI-GRADIENT-001 至 AI-GRADIENT-008 | 6 | `ai:panel/Adobe Gradient Palette`、`ai:menu/Adobe Gradient Palette` |
 | 版本历史记录 | 只查菜单，未点，灰 | 云文档历史入口 | 0 | `ai:panel/Adobe Version History File Menu Item`、`ai:menu/Adobe Version History File Menu Item` |
 | [特性](attributes.md) | 外观、面板菜单、标签右键 | AI-ATTRIBUTES-001 至 AI-ATTRIBUTES-008 | 6 | `ai:panel/internal palettes posing as plug-in menus-attributes`、`ai:menu/internal palettes posing as plug-in menus-attributes` |
-| [画板](artboards.md) | 外观、面板菜单、标签右键 | AI-ARTBOARDS-001 至 AI-ARTBOARDS-008 | 6 | `ai:panel/Adobe Artboard Palette`、`ai:menu/Adobe Artboard Palette` |
+| [画板](artboards.md) | 外观、菜单、画板列表操作 | AI-ARTBOARDS-001 至 AI-ARTBOARDS-038 | 36 | `ai:panel/Adobe Artboard Palette`、`ai:menu/Adobe Artboard Palette` |
 | [画笔](brushes.md) | 外观、面板菜单、标签右键 | AI-BRUSHES-001 至 AI-BRUSHES-017 | 15 | `ai:panel/Adobe BrushManager Menu Item`、`ai:menu/Adobe BrushManager Menu Item` |
 | [符号](symbols.md) | 外观、面板菜单、标签右键 | AI-SYMBOLS-001 至 AI-SYMBOLS-009 | 7 | `ai:panel/Adobe Symbol Palette`、`ai:menu/Adobe Symbol Palette` |
 | [色板](swatches.md) | 外观、面板菜单、标签右键 | AI-SWATCHES-001 至 AI-SWATCHES-021 | 19 | `ai:panel/Adobe Swatches Menu Item`、`ai:menu/Adobe Swatches Menu Item` |
 | [资源导出](asset-export.md) | 外观、面板菜单、标签右键 | AI-ASSETEXPORT-001 至 AI-ASSETEXPORT-008 | 6 | `ai:panel/Adobe SmartExport Panel Menu Item`、`ai:menu/Adobe SmartExport Panel Menu Item` |
 | [路径查找器](pathfinder.md) | 外观、菜单、十个按钮与复合形状 | AI-PATHFINDER-001 至 AI-PATHFINDER-051 | 48 | `ai:panel/AdobePathfinderPalette1`、`ai:menu/AdobePathfinderPalette1` |
-| [透明度](transparency.md) | 外观、面板菜单、标签右键 | AI-TRANSPARENCY-001 至 AI-TRANSPARENCY-008 | 6 | `ai:panel/Adobe Transparency Palette Menu Item`、`ai:menu/Adobe Transparency Palette Menu Item` |
+| [透明度](transparency.md) | 外观、混合值、不透明度与蒙版 | AI-TRANSPARENCY-001 至 AI-TRANSPARENCY-038 | 36 | `ai:panel/Adobe Transparency Palette Menu Item`、`ai:menu/Adobe Transparency Palette Menu Item` |
 | [链接](links.md) | 外观、面板菜单、标签右键 | AI-LINKS-001 至 AI-LINKS-019 | 16 | `ai:panel/Adobe LinkPalette Menu Item`、`ai:menu/Adobe LinkPalette Menu Item` |
 | [颜色](color.md) | 外观、面板菜单、标签右键 | AI-COLOR-001 至 AI-COLOR-008 | 6 | `ai:panel/Adobe Color Palette`、`ai:menu/Adobe Color Palette` |
 | [颜色参考](color-guide.md) | 外观、面板菜单、标签右键 | AI-COLORGUIDE-001 至 AI-COLORGUIDE-008 | 6 | `ai:panel/Adobe Harmony Palette`、`ai:menu/Adobe Harmony Palette` |
@@ -129,3 +129,25 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 |---|---|---|---|---|
 | [帮助栏 / Help Bar](help-bar.md) | 554 × 25.33 | 1420.67 × 25.33 | 2460.67 × 25.33 | `ai:panel/帮助栏`、`ai:menu/#-2147483547` |
 | [控制 / Control](control.md) | 646 × 35.33 | 1512.67 × 35.33 | 2552.67 × 35.33 | `ai:panel/drover control palette plugin`、`ai:menu/drover control palette plugin` |
+
+## 复测时容易混淆的状态
+
+下表引用分表的原编号。单击和双击、按键时机、面板读数、对象属性、撤销结果分别核对。图稿、焦点、缩放和点位见各分表。
+
+| 操作 | 观察点 | 对应记录 |
+|---|---|---|
+| 点名称、目标圈、选区列 | 蓝底标的是列表行。双圈和右端红方块可以在另一行出现，文档选区单独读取。 | [图层](layers.md) AI-LAYERS-018、022、024、025 |
+| 整层选择 | 本例有七项。点整层目标圈选中五项。点选区列或 Alt 点层名选中七项，包含仍隐藏、仍锁定的项。 | [图层](layers.md) AI-LAYERS-037、038、047、048 |
+| 从 A 行拖到 C 的上缘 | 按 Esc 取消。按住 Alt 到松开鼠标会复制，提前松 Alt 则重新排序。撤销菜单名称随之变化。 | [图层](layers.md) AI-LAYERS-057、058、059、064、066 |
+| 单击或双击画板编号 | 单击改活动画板。双击同时更新视图中心，并按目标画板调整缩放。 | [画板](artboards.md) AI-ARTBOARDS-015、020、038 |
+| 三块画板中选两块、全选、只选中间一块 | 选首尾时上下移动灰显，删除可用。全选后删除也灰显。单选中间一块时四个按钮均亮。 | [画板](artboards.md) AI-ARTBOARDS-016、018、019 |
+| 新建、拖行和撤销 | 新行在当前行之后。画布上的新画板在最右。撤销新建保留视图中心。拖行只改编号次序。 | [画板](artboards.md) AI-ARTBOARDS-031、032、036、037 |
+| 改数后按 Esc、Tab 或 Shift+Tab | 在 X 或宽度框中按 Esc 会应用输入。X 按 Tab 进入 Y，Shift+Tab 则进入倾斜。 | [变换](transform.md) AI-TRANSFORM-026、027、029、039 |
+| 间距框输入 -20 后按 Enter，再点水平分布间距 | Enter 后位置和撤销菜单均未改变。点分布间距后两矩形重叠 20 pt。 | [对齐](align.md) AI-ALIGN-060、061 |
+| 普通单击和 Alt 单击交集 | 普通结果为 80 × 60 pt 的蓝色路径。Alt 结果是可扩展的复合形状，脚本外框为 180 × 180 pt。 | [路径查找器](pathfinder.md) AI-PATHFINDER-018、028 |
+| 单个矩形建立、两条路径扩展 | 单个矩形也可以建立复合形状。对相交的两个矩形，扩展按钮与菜单命令得到相同的 8 个锚点。 | [路径查找器](pathfinder.md) AI-PATHFINDER-046、048、050、051 |
+| 换边角或把描边对齐到内外侧 | 换成圆角和斜角后，限制框空白但属性仍为 10。内外侧切换可改变可见外框。 | [描边](stroke.md) AI-STROKE-019、020、021、022 |
+| 勾选虚线并依次填写间隙和虚线 | 第一框自动出现 12 pt。之后每一次 Enter 独立成为一个可撤销的描边步骤。 | [描边](stroke.md) AI-STROKE-025、026、027、028、029、030 |
+| 编辑 2 pt 粗细 | Esc 会应用 6 pt。另一次输入 5 后按 Tab 进入限制。Shift+↑ 直接到 10 pt，Shift+↓ 临时关闭描边。 | [描边](stroke.md) AI-STROKE-034、035、038、041 |
+| 比较框中数值与对象不透明度 | 40% 和 100% 混选显示 0%。输入 63.5 并按 Enter 后显示 64%，对象保留 63.5%。 | [透明度](transparency.md) AI-TRANSPARENCY-016、017、018、023 |
+| 释放、停用、取消链接蒙版 | 释放后恢复两条路径的选择。停用显示红叉。取消链接显示带斜线的链条，蒙版仍在。 | [透明度](transparency.md) AI-TRANSPARENCY-029、032、035、038 |
