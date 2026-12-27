@@ -93,7 +93,9 @@ impl Command for PasteFromAe {
         }
         let mut copies = copy_layers(&theirs, &layers, copied.time);
 
-        let (moved, new) = destinations(tx, &theirs, &comp, plan.tree.children)?;
+        // (A layer that is there only as another's parent shows something, too.)
+        let shown = shown_by(&theirs, &comp, copies.iter().map(|c| &c.tree));
+        let (moved, new) = destinations(tx, &theirs, shown.into_values().collect())?;
         let follow = |path: &PrimPath| {
             let mut moved = moved.iter();
             moved.find_map(|(from, to)| path.reparent(from, to))
@@ -141,12 +143,11 @@ fn theirs(trees: &[PrimTree]) -> Result<Stage, CommandError> {
 
 type Moves = Vec<(PrimPath, PrimPath)>;
 
-/// Where the items (`trees`, those of the stage `theirs`) are in the project from now on, and
-/// those that are not in it yet; all but `comp`, whose layers are copied.
+/// Where the items (`trees`, at the root of the stage `theirs`) are in the project from now on,
+/// and those that are not in it yet.
 fn destinations(
     tx: &mut Transaction<'_>,
     theirs: &Stage,
-    comp: &PrimPath,
     trees: Vec<PrimTree>,
 ) -> Result<(Moves, Vec<(PrimPath, PrimTree)>), CommandError> {
     let stage = tx.stage();
@@ -160,9 +161,6 @@ fn destinations(
     let (mut new, mut taken) = (Vec::new(), HashSet::new());
     for mut tree in trees {
         let from = child(&PrimPath::root(), &tree.name)?;
-        if from == *comp {
-            continue;
-        }
         let same = identity(theirs, &from).and_then(|key| here.get(&key));
         if let Some(same) = same {
             moved.push((from, same.clone()));
@@ -211,30 +209,24 @@ impl Alone {
         if stage.has_prim(&settings) {
             items.insert(settings.clone(), composed_tree(stage, &settings));
         }
-        let mut shown = Vec::new();
-        let mut see = |tree: &PrimTree| {
-            each_ref(tree, &mut |path: &PrimPath| shown.push(path.clone()));
-            std::mem::take(&mut shown)
-        };
-        let mut todo: Vec<PrimPath> = copied.iter().flat_map(|c| see(&c.tree)).collect();
-        while let Some(path) = todo.pop() {
-            let Some(item) = item_of(stage, &path) else {
-                continue;
-            };
-            if item == *comp || items.contains_key(&item) {
-                continue;
-            }
-            let tree = composed_tree(stage, &item);
-            todo.extend(see(&tree));
+        for (item, tree) in shown_by(stage, comp, copied.iter().map(|c| &c.tree)) {
             for folder in item.ancestors().filter(|f| !f.is_root()) {
                 items.entry(folder).or_insert_with_key(|f| bare(stage, f));
             }
             items.insert(item, tree);
         }
+        let mut comp = bare(stage, comp);
+        let mut layers = PrimTree {
+            name: query::LAYERS.to_owned(),
+            spec: Default::default(),
+            children: Vec::new(),
+        };
+        layers.spec.prim_type = Some(PrimType::FOLDER);
+        comp.children.push(layers);
         // (A folder's path is before those of what is in it.)
         Alone {
             items: items.into_iter().collect(),
-            comp: bare(stage, comp),
+            comp,
             copied,
         }
     }
@@ -266,6 +258,29 @@ impl Alone {
         stage.clear_undo();
         Ok(stage)
     }
+}
+
+/// The items of `stage` that `layers` of `comp` show, and those these show. (A parent, a matte or an
+/// effect's layer is in `comp`: that is not shown.)
+fn shown_by<'t>(
+    stage: &Stage,
+    comp: &PrimPath,
+    layers: impl Iterator<Item = &'t PrimTree>,
+) -> BTreeMap<PrimPath, PrimTree> {
+    let mut todo = Vec::new();
+    for layer in layers {
+        each_ref(layer, &mut |path: &PrimPath| todo.push(path.clone()));
+    }
+    let mut shown = BTreeMap::new();
+    while let Some(path) = todo.pop() {
+        let item = item_of(stage, &path);
+        if let Some(item) = item.filter(|i| i != comp && !shown.contains_key(i)) {
+            let tree = composed_tree(stage, &item);
+            each_ref(&tree, &mut |path: &PrimPath| todo.push(path.clone()));
+            shown.insert(item, tree);
+        }
+    }
+    shown
 }
 
 /// The prim at `path` as it is, without what is in it.

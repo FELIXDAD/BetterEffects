@@ -137,7 +137,7 @@ fn pasted_where_a_copy_of_bae_would_be() {
     assert!(stage.has_prim(deep.unwrap().as_prim_ref().unwrap()));
     // Nothing else came: not the comp they were copied in, not the null.
     let items = paths(&out["items"]);
-    assert_eq!(items.len(), 7, "{items:?}");
+    assert_eq!(items.len(), 8, "{items:?}");
     assert!(items.iter().all(|item| stage.has_prim(item)));
     assert_eq!(query::comps(stage).len(), 3);
     // The registry of this test knows no effects.
