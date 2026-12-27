@@ -593,10 +593,7 @@ pub fn ease_dimensions(attr: &str, spec: &AttrSpec, value: &Value) -> usize {
 pub fn sample_attr(stage: &Stage, path: &PrimPath, attr: &str, t: Time) -> Option<Value> {
     let view = stage.prim(path)?;
     match view.attr(attr) {
-        Some(spec) if spec.is_animated() => {
-            let curve = bae_anim::curve_of(&view, attr, spec)?;
-            Some(curve.sample(t))
-        }
+        Some(spec) if spec.is_animated() => bae_anim::keyed_value(&view, attr, spec, t),
         None if attr.starts_with(bae_model::essential::OVERRIDE_PREFIX) => {
             essential_default(stage, path, attr, t)
         }

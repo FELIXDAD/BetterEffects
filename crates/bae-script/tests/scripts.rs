@@ -205,6 +205,12 @@ fn script_windows_have_sizes() {
         fill.size = [400, 300];
         fill.layout.resize();
         r.push(String(a.size), String(b.location), String(b.size));
+        var help = new Window("palette", "Help"), long = "";
+        for (var i = 0; i < 30; i++) long += "The quick brown fox ";
+        var text = help.add("statictext", undefined, long, {multiline: true}), given = help.add("statictext", [15, 15, 315, 95], long, {multiline: true});
+        var two = help.add("statictext", undefined, "one\ntwo", {multiline: true}), one = help.add("statictext", undefined, "one\ntwo");
+        help.layout.layout(true);
+        r.push(text.size.width, text.size.height > 300, String(given.size), two.size.height, one.size.height);
         r
     "#);
     assert_eq!(
@@ -230,7 +236,63 @@ fn script_windows_have_sizes() {
             "click false",
             "370,128",
             "0,97",
-            "370,31"
+            "370,31",
+            200,
+            true,
+            "300,80",
+            54,
+            19
+        ]))
+    );
+}
+
+/// `list.selection == 1`, `layers[list.selection.index]`, `"use " + list.selection.text`: how a
+/// script finds out what was chosen (AE 26.2.1).
+#[test]
+fn a_list_item_is_its_number_or_its_text() {
+    let out = Fx::new().ok(r#"
+        var w = new Window("palette", "Lists"), list = w.add("dropdownlist", undefined, ["zero", "one", "two"]);
+        list.selection = 1;
+        var s = list.selection, found = -1;
+        for (var i = 0; i < 3; i++) if (list.selection == i) found = i;
+        [found, Number(s), s.valueOf(), String(s), s == "one", s.index, list.find("two").index, list.items[1] === s]
+    "#);
+    assert_eq!(out, norm(json!([1, 1, 1, "one", false, 1, 2, true])));
+}
+
+/// A script that chooses in a list hears of it as when the user does, once and only when the
+/// choice is another one; it does not for any other control (AE 26.2.1).
+#[test]
+fn a_choice_the_script_makes_is_told_to_it() {
+    let out = Fx::new().ok(r#"
+        var w = new Window("palette", "Told"), told = [], r = [];
+        var list = w.add("dropdownlist", undefined, ["a", "b", "c"]), box = w.add("listbox", undefined, ["a", "b", "c"], {multiselect: true});
+        var tree = w.add("treeview"), node = tree.add("node", "n"), check = w.add("checkbox"), slider = w.add("slider");
+        list.onChange = function () { told.push("list " + (this.selection && this.selection.text)); };
+        box.onChange = function () { told.push("box " + (this.selection ? this.selection.length : 0)); };
+        tree.onChange = function () { told.push("tree"); };
+        tree.onExpand = function (item) { told.push("open " + item.text); };
+        check.onClick = check.onChange = slider.onChange = slider.onChanging = function () { told.push("not this"); };
+        list.selection = 1; list.selection = 1; list.selection = list.items[2]; list.remove(2); list.items[0].selected = true;
+        list.removeAll(); list.add("item", "z"); list.selection = 0;
+        box.selection = [0, 2]; box.selection = [0, 2]; box.selection = null;
+        tree.selection = node; node.expanded = true; node.expanded = true;
+        check.value = true; slider.value = 30;
+        told
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            "list b",
+            "list c",
+            "list null",
+            "list a",
+            "list null",
+            "list z",
+            "box 2",
+            "box 0",
+            "tree",
+            "open n"
         ]))
     );
 }
@@ -296,6 +358,38 @@ fn unused_styles_and_markers_are_as_they_start() {
     assert_eq!(
         out,
         norm(json!([false, 5, 5, false, 100, true, 9, false, true]))
+    );
+}
+
+/// A layer that is not 3D has no depth (AE 26.2.1): an expression's third number is dropped, a
+/// script's too, and it is not there when the layer becomes 3D. A layer has its item's label.
+#[test]
+fn flat_layers_have_no_depth_and_layers_their_items_label() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 640, 360, 1, 4, 25), l = c.layers.addSolid([1, 1, 1], "S", 40, 40, 1);
+        var r = [];
+        l.position.expression = "[1, 2, 3]"; r.push(l.position.value, l.position.valueAtTime(1, false)); l.position.expression = "";
+        l.scale.expression = "[50, 60, 70]"; r.push(l.scale.value); l.scale.expression = "";
+        l.position.setValue([7, 8, 9]); l.threeDLayer = true; r.push(l.position.value);
+        l.position.expression = "[1, 2, 3]"; r.push(l.position.value);
+        r.push(l.label, l.source.label, c.layers.add(l.source).label, c.layers.addNull().source.label);
+        l.source.label = 9; r.push(c.layers.add(l.source).label);
+        r
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            [1, 2, 0],
+            [1, 2, 0],
+            [50, 60, 100],
+            [7, 8, 0],
+            [1, 2, 3],
+            1,
+            1,
+            1,
+            1,
+            9
+        ]))
     );
 }
 
@@ -1183,6 +1277,48 @@ fn held_layers_and_missing_members_read_as_before() {
     "#;
     let expected = expected.replace("\n        ", "").replace("GONE", gone);
     assert_eq!(out.to_string(), format!("[{}]", expected.trim()));
+}
+
+/// What is beyond AE's limits is an error in a script, in AE's words; the speed of a
+/// position below nothing is nothing (AE 26.2.1 says none of that).
+#[test]
+fn numbers_beyond_what_ae_takes() {
+    let mut fx = Fx::new();
+    let out = fx.ok(
+        r#"
+        var comp = app.project.items.addComp("Comp", 1000, 1000, 1, 4, 30);
+        var layer = comp.layers.addSolid([1, 0, 0], "s", 100, 100, 1);
+        function no(set) { try { set(); return "taken"; } catch (e) { return e.message.replace("After Effects error: Unable to set ", ""); } }
+        var place = layer.property("Position"), back = [new KeyframeEase(-300, 50)];
+        place.setValueAtTime(0, [100, 500]); place.setValueAtTime(2, [900, 500]);
+        place.setTemporalEaseAtKey(1, back, back);
+        [no(function () { comp.shutterAngle = 900; }), no(function () { comp.shutterPhase = -400; }),
+         no(function () { comp.motionBlurSamplesPerFrame = 100; }), no(function () { comp.motionBlurSamplesPerFrame = 3.5; }),
+         no(function () { comp.motionBlurAdaptiveSampleLimit = 1; }), no(function () { layer.stretch = 99999; }),
+         comp.shutterAngle, layer.stretch, place.keyOutTemporalEase(1)[0].speed];
+        "#,
+    );
+    let quoted = |name: &str, why: &str| json!(format!("\u{201c}{name}\u{201d}. {why}"));
+    assert_eq!(
+        out,
+        json!([
+            quoted("shutterAngle", "Value 900 out of range 0 to 720."),
+            quoted("shutterPhase", "Value -400 out of range -360 to 360."),
+            quoted(
+                "motionBlurSamplesPerFrame",
+                "Value 100 out of range 2 to 64."
+            ),
+            quoted("motionBlurSamplesPerFrame", "3.5 is not an integer."),
+            quoted(
+                "motionBlurAdaptiveSampleLimit",
+                "Value 1 out of range 16 to 256."
+            ),
+            quoted("stretch", "Value 99999 out of range -9900 to 9900."),
+            180.0,
+            100.0,
+            0.0
+        ])
+    );
 }
 
 /// Generic attribute commands cannot write an Asset's file reference: a
@@ -4260,6 +4396,38 @@ fn scripts_reach_the_geometry_options() {
     );
 }
 
+/// It reads the file of footage the project has, and names none: a script may.
+/// (AE's scripts do it with the menu command, which needs the window.)
+#[test]
+fn a_script_makes_shapes_of_an_illustrator_file() {
+    let mut fx = Fx::new();
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../bae-interop-ai/tests/data/illustrator/structure.ai"
+    );
+    fx.ok(r#"app.project.items.addComp("Board", 300, 200, 1, 5, 30); 1"#);
+    let comp = query::comps(&fx.stage)[0].clone();
+    let text = |value: &str| json!({"type": "enum", "value": value});
+    let size = |value: i64| json!({"type": "int", "value": value});
+    let attrs = json!({"kind": text("vector"), "width": size(300), "height": size(200)});
+    let import = json!({"comp": comp, "files": [{"path": file, "attrs": attrs}]});
+    fx.reg
+        .execute(&mut fx.stage, &fx.author, "item.import", import)
+        .unwrap();
+    let made = fx.ok(
+        r#"
+        var comp, items = app.project.items;
+        for (var i = 1; i <= items.length; i++) if (items[i] instanceof CompItem) comp = items[i];
+        var art = comp.layer(1);
+        var made = bae.commands.invoke("layer.create_shapes_from_vector", { layers: [art.primPath] });
+        var shape = comp.layer(1);
+        [comp.numLayers, made.layers[0] == shape.primPath, art.enabled,
+         shape.property("ADBE Root Vectors Group").numProperties > 1];
+        "#,
+    );
+    assert_eq!(made, json!([2.0, true, false, true]));
+}
+
 /// The Tracker panel's trackers are in the layer's Motion Trackers group (#2246).
 #[test]
 fn scripts_read_motion_trackers() {
@@ -4289,4 +4457,41 @@ fn scripts_read_motion_trackers() {
             3
         ]))
     );
+}
+
+/// Sound turned into keyframes, tracked points: scripts set one for every frame. Each
+/// used to copy and write all of them, and the script was stopped after 30 seconds (AE:
+/// 0.2 s). One undo step takes them all back.
+#[test]
+fn thousands_of_keyframes_are_set_in_one_go() {
+    let mut fx = Fx::new();
+    fx.ok(
+        "var c = app.project.items.addComp('C', 100, 100, 1, 200, 60);
+        c.layers.addSolid([1, 1, 1], 'S', 10, 10, 1).rotation.setValueAtTime(0, 7); 1",
+    );
+    let out = fx.ok(
+        "var s = app.project.item(1).layer(1), ts = [], vs = [], ps = [];
+        for (var i = 0; i < 10800; i++) { ts.push(i / 60); vs.push(i % 90); ps.push([i % 90, i % 70]); }
+        s.rotation.setValuesAtTimes(ts, vs);
+        s.position.setValuesAtTimes(ts, ps);
+        for (var i = 0; i < 3000; i++) s.opacity.setValueAtTime(ts[i], vs[i]);
+        var last; for (var i = 0; i < 3000; i++) last = s.scale.addKey(ts[i]);
+        [s.rotation.numKeys, s.position.numKeys, s.opacity.numKeys, s.scale.numKeys, last,
+            s.rotation.keyValue(10800), s.position.keyValue(100)[1], s.opacity.keyValue(95), s.scale.addKey(1)]",
+    );
+    assert_eq!(
+        out,
+        json!([
+            10800.0, 10800.0, 3000.0, 3000.0, 3000.0, 89.0, 29.0, 4.0, 61.0
+        ])
+    );
+    fx.stage.undo(&fx.author).unwrap();
+    let comp = fx.comps().pop().unwrap();
+    let layer = query::comp_layers(&fx.stage, &comp).remove(0);
+    let keys =
+        |attr: &str| query::attr_spec(&fx.stage, &layer, attr).map_or(0, |s| s.keyframes.len());
+    assert_eq!(keys("transform:rotation"), 1);
+    for attr in ["position", "opacity", "scale"] {
+        assert_eq!(keys(&format!("transform:{attr}")), 0, "{attr}");
+    }
 }

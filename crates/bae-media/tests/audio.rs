@@ -493,3 +493,55 @@ fn sound_that_loops_goes_on_at_the_next_sample() {
         assert!(steps(10_000..heard.len()) < usual * 1.01, "{stretch}");
     }
 }
+
+/// Movies whose picture and sound begin apart (`fixtures/generate_offsets.sh`): the source
+/// begins with the first picture, and the sound is where the movie has it (After Effects
+/// 26.2.1). One in fragments has its sound at all.
+#[test]
+fn sound_begins_where_the_movie_has_it() {
+    tone_begins("late-sound.mp4", 1.0, 1.6);
+    tone_begins("late-picture.mp4", 0.48, 1.58);
+    tone_begins("fragmented.mp4", 1.0, 1.6);
+    tone_begins("pieces.mp4", 1.0, 1.6);
+}
+
+/// An MP3 file with a varying bit rate that does not say its length: 3 s of silence, 3 of noise.
+#[test]
+fn an_mp3_without_a_length_is_counted() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let path = fixtures.join("no-length.mp3");
+    let mut source = FileAudio::open(&path).unwrap();
+    let info = source.info().clone();
+    let length = info.frame_count.unwrap() as f64 / f64::from(info.sample_rate);
+    assert!((6.0..6.2).contains(&length), "{length} s");
+    assert_eq!(audio::probe(&path)[0], info);
+    // The end is there.
+    let late = source
+        .read(u64::from(info.sample_rate) * 11 / 2, 2000)
+        .unwrap();
+    assert_eq!(late.frames(), 2000);
+    assert!(late.samples.iter().any(|v| v.abs() > 0.05));
+}
+
+/// In the time of the source `file` the tone begins at `tone`, and the source is `length` long.
+fn tone_begins(file: &str, tone: f64, length: f64) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(file);
+    let mut source = FileAudio::open(&path).unwrap();
+    assert_eq!(audio::probe(&path)[0], *source.info(), "{file}");
+    let frames = source.info().frame_count.unwrap() as f64 / f64::from(RATE);
+    assert!((frames - length).abs() < 0.03, "{file}: {frames} s");
+    let whole = source.read(0, u64::from(RATE) * 3).unwrap().samples;
+    let heard = whole.iter().position(|v| v.abs() > 0.1);
+    let heard = heard.unwrap_or_else(|| panic!("{file} is silent")) as f64 / f64::from(RATE);
+    assert!((heard - tone).abs() < 0.005, "{file}: heard at {heard} s");
+    // The same from anywhere: in the silence, across the beginning, after a jump back.
+    for start in [60_000, 100, 22_000, 47_000, 0, 30_000] {
+        let part = source.read(start, 4000).unwrap().samples;
+        let same = &whole[start as usize..start as usize + 4000];
+        let apart = |(a, b): (&f32, &f32)| (a - b).abs() > 2e-3;
+        assert_eq!(part.len(), 4000, "{file} at {start}");
+        assert!(!part.iter().zip(same).any(apart), "{file} at {start}");
+    }
+}

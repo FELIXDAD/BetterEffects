@@ -159,7 +159,7 @@ pub fn edit_notice(stage: &bae_model::Stage, notes: &[bae_model::EditNote]) -> S
                     attr,
                     proposal,
                 } => Some((path, attr, proposal)),
-                EditNote::Hidden { .. } => None,
+                EditNote::Hidden { .. } | EditNote::Adjusted { .. } => None,
             })
             .collect();
         let (path, attr, proposal) = picked.first()?;
@@ -219,7 +219,8 @@ pub fn edit_notice_action(
 ) -> Option<NoticeAction> {
     use bae_model::EditNote;
     // The notice names a take-over or a kept value first; then this is not it.
-    if !writable || notes.iter().any(|n| !matches!(n, EditNote::Hidden { .. })) {
+    let other = |n: &EditNote| !matches!(n, EditNote::Hidden { .. } | EditNote::Adjusted { .. });
+    if !writable || notes.iter().any(other) {
         return None;
     }
     let moves: Vec<serde_json::Value> = notes
@@ -471,6 +472,8 @@ impl Workspace {
                     bae_ui::settings::IMPORT_SKIN,
                     bae_ui::settings::EXPORT_SKIN,
                     crate::updates::CHECK_NOW,
+                    super::downloads::BUTTONS[0],
+                    super::downloads::BUTTONS[1],
                     crate::folders::ADD,
                     crate::folders::AGAIN,
                 ])
@@ -557,6 +560,10 @@ impl Workspace {
             }
             if id == crate::updates::CHECK_NOW {
                 self.check_for_updates();
+                return false;
+            }
+            if let Some(page) = super::downloads::page_of(id) {
+                bae_platform::open(std::path::Path::new(&page));
                 return false;
             }
             if super::clear_cache::SETTINGS_BUTTONS.contains(&id.as_str())

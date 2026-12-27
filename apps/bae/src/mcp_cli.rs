@@ -283,10 +283,15 @@ impl AppModule for McpCliModule {
             }
             let workspace = workspace.shared();
             let tracks = crate::agent_track::AgentTracks::new(ctx.app, frames.clone(), false);
+            let effects = bae_effects::registries::ae_effect_lookup(ctx.app.resources());
             let mut server = BaeMcpServer::new(workspace.clone(), options)
                 .with_renderer(frames)
+                .with_effects(bae_agent::EffectLookup::new(move |name| {
+                    effects(name).map(Arc::new)
+                }))
                 .with_analyses(Arc::new(tracks))
                 .with_audit_log(Arc::new(audit))
+                .with_footage_reader(Arc::new(bae_ui_motion::import::read_footage))
                 // Autosave failures in the app's words (issue #111).
                 .with_save_error_text(Arc::new(|path, error| {
                     crate::file_error::describe_save_error(path, error)

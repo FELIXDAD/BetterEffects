@@ -370,6 +370,56 @@ fn scripts_open_and_save_projects() {
     assert!(!said.contains(LOST), "{said}");
 }
 
+/// A number an effect does not take is brought to the nearest it does, and the reply
+/// says so; the effect's definition knows its limits, the project does not.
+#[test]
+fn numbers_beyond_an_effects_limits_are_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("limits.bae");
+    let mut mcp = Mcp::start(&[project.as_os_str(), "--create".as_ref()]);
+    let made = mcp.script(
+        "var c = app.project.items.addComp('C', 64, 64, 1, 1, 25);
+         c.layers.addSolid([1, 0, 0], 'S', 64, 64, 1)
+           .property('ADBE Effect Parade').addProperty('ADBE Gaussian Blur 2'); 1",
+    );
+    assert_eq!(made["result"], 1);
+    let stage = Project::open(&project).unwrap().stage;
+    let blur = stage.traverse().into_iter().find(|path| {
+        let name = stage
+            .prim(path)
+            .and_then(|p| p.value("match_name").cloned());
+        name.is_some_and(|name| name.as_str() == Some("ADBE Gaussian Blur 2"))
+    });
+    let blur = blur.unwrap().to_string();
+    let set = |value: f64| json!({"path": blur, "attr": "param:0001", "value": {"type": "float", "value": value}});
+    let reply = mcp.call("attr_set", set(-5.0)).unwrap();
+    let said = reply["adjusted"].to_string();
+    assert!(
+        said.contains("-5 is below the limit of 0: 0 was used"),
+        "{reply}"
+    );
+    assert!(said.contains(&blur), "{reply}");
+    let reply = mcp.call("attr_set", set(12.5)).unwrap();
+    assert!(reply["adjusted"].is_null(), "{reply}");
+    // In a batch, and at a time.
+    let key = json!({"path": blur, "attr": "param:0001", "time": 0,
+                     "keyframe": {"value": {"type": "float", "value": -7.0}}});
+    let batch = json!({"commands": [{"command": "attr_set", "params": set(3.0)},
+                                    {"command": "key_set", "params": key}]});
+    let reply = mcp.call("command_batch", batch).unwrap();
+    assert_eq!(
+        reply["adjusted"].as_array().map(Vec::len),
+        Some(1),
+        "{reply}"
+    );
+    let kept = mcp.script(
+        "app.project.item(1).layer(1).property('ADBE Effect Parade').property(1)
+           .property(1).keyValue(1)",
+    );
+    assert_eq!(kept["result"].as_f64(), Some(0.0), "{kept}");
+    mcp.end();
+}
+
 /// `--create --from` makes BAE's project of an After Effects one; `--no-autosave` leaves
 /// saving to scripts, and what they did not save is said at the end.
 #[test]
@@ -422,4 +472,61 @@ fn unsaved_work_is_said() {
         .unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("is there already"));
+}
+
+/// An agent names a file, and nothing else: it is footage of the size, length and
+/// rate the file has, as a script's `importFile` makes it. Without that it was one
+/// pixel wide.
+#[test]
+fn a_file_that_is_only_named_is_looked_into() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("Film.bae");
+    let movie = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../crates/bae-media/tests/fixtures/h264-192x128.mp4");
+    let mut mcp = Mcp::start(&["--create".as_ref(), project.as_os_str()]);
+    let size = |mcp: &mut Mcp, item: &Json| {
+        let item = mcp.call("prim_get", json!({"path": item})).unwrap();
+        let attrs = &item["attributes"];
+        [
+            "width",
+            "height",
+            "frame_rate",
+            "duration",
+            "has_audio",
+            "alpha_mode",
+        ]
+        .map(|attr| attrs[attr]["value"].clone())
+    };
+    let script = format!(
+        "app.project.importFile(new ImportOptions({})).primPath",
+        js(&movie)
+    );
+    let by_script = mcp.script(&script)["result"].clone();
+    let by_script = size(&mut mcp, &by_script);
+    assert_eq!(by_script[0]["value"], 192, "{by_script:?}");
+
+    let file = json!({"path": movie});
+    let one = mcp.call("item_import", json!({"files": [file]})).unwrap();
+    assert_eq!(size(&mut mcp, &one["output"]["items"][0]), by_script);
+
+    // In a batch, with a comp made for it.
+    let import = json!({"files": [file], "create_comp": true});
+    let batch = json!({"commands": [{"command": "item.import", "params": import}]});
+    let made = mcp.call("command_batch", batch).unwrap();
+    assert_eq!(size(&mut mcp, &made["output"]["items"][0]), by_script);
+
+    // One that is not there, or is no footage, is an error, and nothing is imported.
+    let count = |mcp: &mut Mcp| mcp.script("app.project.numItems")["result"].clone();
+    let before = count(&mut mcp);
+    let text = dir.path().join("notes.mp4");
+    std::fs::write(&text, "not a movie").unwrap();
+    for path in [dir.path().join("none.mp4"), text] {
+        let files = json!([file, {"path": path}]);
+        let error = mcp
+            .call("item_import", json!({"files": files}))
+            .unwrap_err();
+        assert!(error.contains("cannot import"), "{error}");
+    }
+    assert_eq!(count(&mut mcp), before);
+    mcp.end();
 }

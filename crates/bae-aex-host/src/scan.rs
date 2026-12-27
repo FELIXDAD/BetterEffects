@@ -524,6 +524,7 @@ mod folder_tests {
     use super::*;
 
     /// A plug-in file of this system, empty.
+    #[cfg(any(windows, target_os = "macos"))]
     fn put(path: PathBuf) -> PathBuf {
         if cfg!(windows) {
             let path = path.with_extension("aex");

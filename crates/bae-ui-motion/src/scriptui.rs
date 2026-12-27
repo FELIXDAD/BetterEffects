@@ -249,30 +249,22 @@ impl bae_ui::DialogHost for Host {
             }
             let root = shown(&window);
             let title = label(root);
-            // (A script opens one window after another, each with a size of its own.)
-            let id = egui::Id::new(("scriptui", window.id, root["id"].as_u64()));
+            let id = window_id(&window, root);
             match root["type"].as_str() {
                 Some("dialog") => {
-                    let result =
-                        bae_ui::dialog::window(ctx, id, title, |ui| draw_window(ui, cx, &window));
+                    let result = bae_ui::dialog::window(ctx, id, title, |ui| {
+                        draw_window(ui, cx, &window, root);
+                    });
                     if result.is_none() && bae_ui::dialog::closed_by_title_bar(ctx, id) && !waits {
                         send(cx, &window, json!({"close": true}));
                     }
                 }
-                Some("palette" | "window") => {
-                    let mut open = true;
-                    let mut frame = egui::Window::new(title).id(id).open(&mut open);
-                    // As large as the script made it, as in AE.
-                    let size = pair(&root["size"]).filter(|s| s.x > 0. && s.y > 0.);
-                    if let Some(size) = size {
-                        frame = frame.default_size(size);
-                    }
-                    frame.show(ctx, |ui| draw_window(ui, cx, &window));
-                    if !open && !waits {
-                        send(cx, &window, json!({"close": true}));
-                    }
-                }
+                Some("palette" | "window") => palette(ctx, cx, &window, root),
                 _ => {}
+            }
+            // The others the script has open: palettes, of which each answers for itself.
+            for other in others(root).filter(|w| w["type"] != "panel") {
+                palette(ctx, cx, &window, other);
             }
             if rendering || window.is_running() {
                 self.progress(ctx, cx, &window, rendering);
@@ -305,8 +297,13 @@ impl Panel for Dock {
             cx.invoke(super::scripts::REPORT);
         }
         for w in self.windows.windows() {
-            if w.panel.as_ref() == Some(&self.panel) && shown(&w)["type"] == "panel" {
-                draw_window(ui, cx, &w);
+            if w.panel.as_ref() == Some(&self.panel) {
+                // (Behind a dialog, it is one of the others.)
+                let root = shown(&w);
+                let mut all = std::iter::once(root).chain(others(root));
+                if let Some(panel) = all.find(|w| w["type"] == "panel") {
+                    draw_window(ui, cx, &w, panel);
+                }
             }
         }
     }
@@ -340,15 +337,41 @@ fn shown(w: &ScriptWindow) -> &Value {
     }
 }
 
-/// Draws what [`shown`] says. While the script is away it looks as before, but
-/// does not answer: nobody hears the events.
-fn draw_window(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, w: &ScriptWindow) {
+/// The windows a script has open besides `root`.
+fn others(root: &Value) -> impl Iterator<Item = &Value> {
+    root["others"].as_array().into_iter().flatten()
+}
+
+/// A palette of the script of `window`. (A script opens one after another, or several: each has
+/// a size of its own.)
+fn palette(ctx: &egui::Context, cx: &mut PanelContext<'_>, window: &ScriptWindow, root: &Value) {
+    let id = window_id(window, root);
+    let mut open = true;
+    let mut frame = egui::Window::new(label(root)).id(id).open(&mut open);
+    // As large as the script made it, as in AE.
+    let size = pair(&root["size"]).filter(|s| s.x > 0. && s.y > 0.);
+    if let Some(size) = size {
+        frame = frame.default_size(size);
+    }
+    frame.show(ctx, |ui| draw_window(ui, cx, window, root));
+    if !open && !is_away(window) {
+        send(cx, window, json!({"close": true, "id": root["id"]}));
+    }
+}
+
+fn window_id(window: &ScriptWindow, root: &Value) -> egui::Id {
+    egui::Id::new(("scriptui", window.id, root["id"].as_u64()))
+}
+
+/// Draws `root`, one of the windows [`shown`] has. While the script is away it looks as before,
+/// but does not answer: nobody hears the events.
+fn draw_window(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, w: &ScriptWindow, root: &Value) {
     ui.scope(|ui| {
         if is_away(w) {
             ui.visuals_mut().disabled_alpha = 1.0;
             ui.disable();
         }
-        draw(ui, cx, w, shown(w));
+        draw(ui, cx, w, root);
     });
 }
 
@@ -787,12 +810,22 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                     response = Some(r);
                 }
                 "statictext" => {
-                    // One line, unless the script asks for more (AE).
+                    // One line, unless the script asks for more: then as wide as it says, or 200
+                    // (AE 26).
                     let label = egui::Label::new(rich(text));
-                    response = Some(ui.add(match node["multiline"] == true {
-                        true => label,
-                        false => label.extend(),
-                    }));
+                    response = Some(if node["multiline"] == true {
+                        let size = size.unwrap_or_default();
+                        let width = if size.x > 0. { size.x } else { 200. };
+                        let lines = egui::Layout::top_down(egui::Align::Min);
+                        ui.allocate_ui_with_layout(egui::vec2(width, size.y), lines, |ui| {
+                            ui.set_max_width(width);
+                            ui.set_min_height(size.y);
+                            ui.add(label)
+                        })
+                        .inner
+                    } else {
+                        ui.add(label.extend())
+                    });
                 }
                 "edittext" => {
                     let mut value = text.to_owned();

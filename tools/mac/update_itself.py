@@ -3,11 +3,13 @@
     python3 tools/mac/update_itself.py old/BAE.app new.dmg broken.dmg out_folder project
 
 For the packages and how the old BAE has to be compiled see tools/windows/releases_page.py; the BAE in
-broken.dmg says its version and otherwise ends at once. With “without asking” on in Preferences the new
-version is downloaded by itself, put in place when BAE is closed, and there when it is opened again,
-with a signature that holds. Then comes the broken one: it is opened, ends, and the next time the
-version before is back. At the end BAE is told to quit with something unsaved, and stays. Puts a BAE into /Applications and opens windows: only for a computer nobody
-uses. Ends with 1 where something is not as it should be.
+broken.dmg says its version and otherwise ends at once. The new version is downloaded by itself: where
+new.dmg has a small package beside it for this old one, only that. BAE restarts with it when the
+button is clicked, with the same project and a signature that holds. Then comes the broken one: it is
+put in place when BAE is closed, is opened, ends, and the next time the version before is back. At the
+end BAE is told to quit with something unsaved, and stays. Prints how long the restart took. Puts a BAE
+into /Applications, opens windows and takes the pointer: only for a computer nobody uses. Ends with 1
+where something is not as it should be.
 """
 
 import glob
@@ -21,23 +23,46 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "windows"))
-from releases_page import Page, publish, serve  # noqa: E402
+from releases_page import Page, downloaded, publish, serve  # noqa: E402
 
 APP = "/Applications/BAE.app"
 PROGRAM = APP + "/Contents/MacOS/bae"
 # (Not the helper for plug-ins, whose name begins like it.)
 ITSELF = f"^{PROGRAM}( |$)"
 STATE = "/Applications/.BAE-update/state.json"
+WINDOWS = """
+ObjC.import("CoreGraphics");
+const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0)));
+const large = all.filter(w => w.kCGWindowLayer === 0 && w.kCGWindowBounds.Width > 500);
+JSON.stringify(large.map(w => [w.kCGWindowOwnerPID, ...["X", "Y", "Width", "Height"].map(k => w.kCGWindowBounds[k])]));
+"""
+CLICK = """
+ObjC.import("CoreGraphics");
+for (const kind of [5, 1, 2]) { // moved, down, up
+    $.CGEventPost(0, $.CGEventCreateMouseEvent(null, kind, {x: %f, y: %f}, 0));
+    delay(0.05);
+}
+"""
 
 
-def until(there, seconds):
+def until(there, seconds, every=0.5):
     end = time.time() + seconds
     while time.time() < end:
         found = there()
         if found:
             return found
-        time.sleep(0.5)
+        time.sleep(every)
     return None
+
+
+def script(text):
+    done = subprocess.run(["osascript", "-l", "JavaScript", "-e", text], capture_output=True, text=True, check=True)
+    return done.stdout
+
+
+def window(pids):
+    """The window of one of these programs: left, top, width, height."""
+    return next((place for pid, *place in json.loads(script(WINDOWS)) if str(pid) in pids), None)
 
 
 def running():
@@ -62,7 +87,7 @@ class Test:
         self.out, self.failed, self.shots = out, 0, 0
         self.home = os.path.join(out, "home")
         os.makedirs(os.path.join(self.home, "config"))
-        settings = {"updates.install_automatically": True, "startup_repair.enable_home_screen": False}
+        settings = {"startup_repair.enable_home_screen": False}
         with open(os.path.join(self.home, "config", "preferences.json"), "w") as file:
             json.dump({"kind": "bae-preferences", "version": 1, "data": settings}, file)
 
@@ -82,7 +107,21 @@ class Test:
     def ask_to_quit(self):
         """As the Dock's Quit does, or logging out."""
         end = f"$.NSRunningApplication.runningApplicationWithProcessIdentifier({running()[0]}).terminate"
-        subprocess.run(["osascript", "-l", "JavaScript", "-e", 'ObjC.import("AppKit"); ' + end], check=True)
+        script('ObjC.import("AppKit"); ' + end)
+
+    def restart(self):
+        """The button of the box at the lower right."""
+        before = running()
+        left, top, width, height = window(before)
+        # (Above the line with the two download pages.)
+        script(CLICK % (left + width - 300, top + height - 90))
+        clicked = time.time()
+        gone = until(lambda: not set(before) & set(running()), 30, 0.02)
+        ended = time.time() - clicked
+        self.add(gone, "the button of the box ends the old BAE")
+        there = gone and until(lambda: window(running()), 120, 0.02)
+        print(f"TIME after the click: the old BAE ended {ended:.1f} s, the new window {time.time() - clicked:.1f} s")
+        self.add(there, "BAE is there again")
 
     def close(self):
         self.ask_to_quit()
@@ -130,20 +169,21 @@ def main():
     test.open(project)
     test.add(until(running, 60), "it runs")
     test.add(until(lambda: phase() == "ready", 300), "the new version is downloaded and waits")
+    time.sleep(6)
     test.shot("ready")
+    small = [name for name in Page.packages if f"-from-{first}-" in name and name.endswith(".zip")]
+    test.add(downloaded() == (small or [os.path.basename(new)]), f"downloaded: {downloaded()}")
     test.good("while it runs", first)
-    test.close()
-    test.add(until(lambda: phase() == "trying", 60), "it is put in place when BAE is closed")
-    test.good("closed", second)
-    test.open(project)
-    test.add(until(lambda: phase() not in ("trying", "swapping"), 180), "opened again it works")
+    test.restart()
+    test.add(until(lambda: phase() not in ("ready", "trying", "swapping"), 180), "it works")
     time.sleep(5)
     test.shot("updated")
+    test.good("updated", second)
 
     third = publish(broken)
     test.add(until(lambda: phase() == "ready", 300), "the next version waits")
     test.close()
-    test.add(until(lambda: phase() == "trying" and version() == third, 60), "it is put in place")
+    test.add(until(lambda: phase() == "trying" and version() == third, 60), "it is put in place when BAE is closed")
     test.open(project)
     until(lambda: not running(), 30)
     time.sleep(1)

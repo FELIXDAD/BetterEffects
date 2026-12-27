@@ -1093,7 +1093,12 @@ impl RunState<'_, '_, '_> {
                     conv.import(&Value::Float(n))
                         .ok_or_else(|| format!("{n} is not a value of this property"))?
                 }
-                None => from_js(template.as_ref(), value)?,
+                None => without_depth(
+                    self.stage(),
+                    &path,
+                    &attr,
+                    from_js(template.as_ref(), value)?,
+                ),
             };
             self.invoke(
                 "attr.set_at",
@@ -1167,8 +1172,10 @@ impl RunState<'_, '_, '_> {
             )?;
         }
         self.plugin_hears(&path, &attr, t)?;
-        let index = self.keys(&path, &attr).iter().position(|k| *k == kt);
-        Ok(json!(index.map_or(0, |i| i + 1)))
+        let index = query::attr_spec(self.stage(), &path, &attr)
+            .filter(|s| s.keyframes.contains_key(&kt))
+            .map_or(0, |s| s.keyframes.range(..=kt).count());
+        Ok(json!(index))
     }
 
     fn key_at(&self, args: &Json) -> Result<(PrimPath, String, Time), String> {
@@ -1688,6 +1695,30 @@ fn style_field(attr: &str) -> Result<&'static layer_styles::Field, String> {
     bae_model::effect::param_id(attr)
         .and_then(layer_styles::field_by_id)
         .ok_or_else(|| format!("{attr} is not a layer style value"))
+}
+
+/// `v` of a layer as AE has it (26.2.1): the Position and the Anchor Point of a layer that is not
+/// 3D have no depth, whatever an expression or a script gives them, and its Scale's is 100.
+fn without_depth(stage: &Stage, path: &PrimPath, attr: &str, v: Value) -> Value {
+    let depth = match attr {
+        "transform:position" | "transform:anchor_point" => 0.0,
+        "transform:scale" => 100.0,
+        _ => return v,
+    };
+    let flat = || {
+        let aimed = matches!(
+            query::layer_kind(stage, path).as_deref(),
+            Some("camera" | "light")
+        );
+        let three_d = stage
+            .prim(path)
+            .is_some_and(|l| bool_attr(&l, "three_d", false));
+        query::is_layer(stage, path) && !aimed && !three_d
+    };
+    match v {
+        Value::Vec3([x, y, _]) if flat() => Value::Vec3([x, y, depth]),
+        v => v,
+    }
 }
 
 /// The style value `attr` of a layer's styles, at `path` whether the layer has them yet or not.
@@ -2272,6 +2303,7 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             if let Some(on) = s.reference(&p, &attr, value.as_ref()) {
                 return Ok(on);
             }
+            let value = value.map(|v| without_depth(s.stage(), &p, &attr, v));
             Ok(match value {
                 Some(v) => to_script(s.stage(), &p, &attr, &v),
                 // No layer chosen (a light's).

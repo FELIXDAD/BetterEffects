@@ -27,6 +27,8 @@ pub enum Problem {
     NotAPackage,
     /// These programs of its folder run: another BAE, one that an agent uses, a plug-in's.
     InUse(String),
+    /// Another BAE of this user gets it at the moment.
+    Elsewhere,
     /// The new version does not start on this computer.
     DoesNotStart(String),
     /// The new version ended before its window was there.
@@ -71,14 +73,19 @@ impl Problem {
     pub fn by_hand(&self) -> bool {
         !matches!(
             self,
-            Problem::NoConnection(_) | Problem::NoRelease | Problem::Stopped | Problem::InUse(_)
+            Problem::NoConnection(_)
+                | Problem::NoRelease
+                | Problem::Stopped
+                | Problem::InUse(_)
+                | Problem::Elsewhere
         )
     }
 
     pub fn sentence(&self) -> String {
         match self {
             Problem::NoConnection(why) => {
-                tr("Could not reach the download page: {why}").replace("{why}", why)
+                tr("There is no connection: neither GitHub nor rimlight.studio answers. ({why})")
+                    .replace("{why}", why)
             }
             Problem::NoRelease => tr("The download page did not say which version is the newest.").into(),
             Problem::NoPackage => tr("This version has no package that BAE can install by itself.").into(),
@@ -95,6 +102,7 @@ impl Problem {
                 tr("{programs} is still running and uses BAE’s files. The update is installed when BAE is closed and that has ended.")
                     .replace("{programs}", programs)
             }
+            Problem::Elsewhere => tr("Another BAE is downloading this version right now.").into(),
             Problem::DoesNotStart(why) => {
                 tr("The new version does not start on this computer: {why}").replace("{why}", why)
             }
@@ -111,8 +119,12 @@ impl Problem {
 
 pub(crate) const ZH: &[(&str, &str)] = &[
     (
-        "Could not reach the download page: {why}",
-        "连不上下载页：{why}",
+        "Another BAE is downloading this version right now.",
+        "另一个 BAE 正在下载这一版。",
+    ),
+    (
+        "There is no connection: neither GitHub nor rimlight.studio answers. ({why})",
+        "连不上网：GitHub 和 rimlight.studio 都没有回答。（{why}）",
     ),
     (
         "The download page did not say which version is the newest.",

@@ -105,7 +105,7 @@ pub use input::{
 };
 pub use layer_cache::{LayerCache, LayerCacheStats};
 pub use light::{Light, LightKind, Material};
-pub use module::{OpenProject, ProjectOpener, RenderModule, ZH};
+pub use module::{FindMissingFonts, FontCheck, OpenProject, ProjectOpener, RenderModule, ZH};
 pub use motion::{CompMotionBlur, LayerSample};
 pub use pool::PoolStats;
 pub use renderer::{
@@ -115,7 +115,7 @@ pub use renderer::{
 pub use request::{BitDepth, RenderPurpose, RenderRequest, Resolution, WorkFormat};
 pub use source::{
     BatchTarget, ContentPlane, EncodeContext, FrameBatch, FrameBatches, GpuImage, ImageAlpha,
-    LayerSource, SourceProvider, SourceProviders, SourceRequest,
+    LayerSource, MovingContent, SourceProvider, SourceProviders, SourceRequest,
 };
 
 thread_local! {
