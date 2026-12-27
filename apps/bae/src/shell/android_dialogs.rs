@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use bae_android_host::Pick;
 use bae_ui::files::{FilePicker, OpenRequest, SaveRequest};
 
-use super::dialogs::{Native, NativePicker};
+use super::dialogs::{Native, NativePicker, offered, with_extension};
 use crate::files::{FileDialogs, NoDialogs, UnsavedChoice};
 use crate::i18n::tr;
 
@@ -63,13 +63,13 @@ impl FilePicker for NativePicker {
             true => Pick::Files,
             false => Pick::File,
         };
-        pick(mode, &request.title, &allowed(&request.filters), None, "")
+        pick(mode, &request.title, &offered(&request.filters), None, "")
     }
 
     fn save(&self, request: &SaveRequest) -> Option<PathBuf> {
         save(
             &request.title,
-            &allowed(&request.filters),
+            &offered(&request.filters),
             request.directory.as_deref(),
             &request.file_name,
         )
@@ -81,27 +81,13 @@ pub(super) fn show_message(title: &str, description: &str) {
 }
 
 fn one(mode: Pick, title: &str, extensions: &[&str], dir: Option<&Path>) -> Option<PathBuf> {
-    pick(mode, title, extensions, dir, "").into_iter().next()
+    pick(mode, title, extensions, dir, "").pop()
 }
 
-/// A path to save at; a name without one of `extensions` gets the first.
+/// A path to save at.
 fn save(title: &str, extensions: &[&str], dir: Option<&Path>, name: &str) -> Option<PathBuf> {
-    let path = pick(Pick::Save, title, extensions, dir, name)
-        .into_iter()
-        .next()?;
-    let has = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|has| extensions.iter().any(|e| e.eq_ignore_ascii_case(has)));
-    Some(match extensions.first() {
-        Some(first) if !has => {
-            let mut path = path.into_os_string();
-            path.push(".");
-            path.push(first);
-            path.into()
-        }
-        _ => path,
-    })
+    let path = pick(Pick::Save, title, extensions, dir, name).pop()?;
+    Some(with_extension(path, extensions))
 }
 
 fn pick(
@@ -118,17 +104,4 @@ fn pick(
         .into_iter()
         .map(PathBuf::from)
         .collect()
-}
-
-/// The extensions a request allows; none means any file.
-fn allowed(filters: &[(String, Vec<String>)]) -> Vec<&str> {
-    let all: Vec<&str> = filters
-        .iter()
-        .flat_map(|(_, extensions)| extensions)
-        .map(String::as_str)
-        .collect();
-    match all.iter().any(|&e| e.is_empty() || e == "*") {
-        true => Vec::new(),
-        false => all,
-    }
 }
