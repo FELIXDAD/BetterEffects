@@ -152,9 +152,15 @@ fn whole(to: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut beside = to.file_name().unwrap_or_default().to_owned();
     beside.push(format!(".{}.part", std::process::id()));
     let beside = to.with_file_name(beside);
-    let done = std::fs::write(&beside, bytes)
-        .and_then(|()| std::fs::File::open(&beside)?.sync_all())
-        .and_then(|()| std::fs::rename(&beside, to));
+    let write = || {
+        let mut file = std::fs::File::create(&beside)?;
+        std::io::Write::write_all(&mut file, bytes)?;
+        file.sync_all()?;
+        // (Windows does not rename a file that is open.)
+        drop(file);
+        std::fs::rename(&beside, to)
+    };
+    let done = write();
     if done.is_err() {
         let _ = std::fs::remove_file(&beside);
     }
