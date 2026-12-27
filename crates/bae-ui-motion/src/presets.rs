@@ -385,7 +385,9 @@ pub fn register_preset_index(
 }
 
 /// Lists the presets again: plug-ins that have some came or went.
-pub fn presets_changed(resources: &bae_app::Resources) -> impl Fn() + Send + Sync + 'static {
+pub fn presets_changed(
+    resources: &bae_app::Resources,
+) -> impl Fn() + Send + Sync + 'static + use<> {
     let index = resources.get::<Arc<PresetIndex>>().cloned();
     move || {
         if let Some(index) = &index {
