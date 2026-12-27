@@ -1575,7 +1575,7 @@ mod tests {
 
     use bae_model::{PrimPath, Time};
     use bae_model::{Project, TimeRange, Value};
-    use bae_render::{ExportAlpha, ProxyUse, RenderError, Renderer};
+    use bae_render::{ExportAlpha, LayerSwitchUse, ProxyUse, RenderError, Renderer};
 
     use super::*;
 
@@ -1821,9 +1821,6 @@ mod tests {
         let id = q.add_frame(&comp_info("/comps/a", "Main"), Path::new("/renders"), 45);
         let item = q.item_mut(id).unwrap();
         assert_eq!((item.start, item.end), (45, 45));
-        assert_eq!(item.resolution, QueueResolution::Current);
-        assert_eq!(item.motion_blur, SwitchUse::Current);
-        assert_eq!(item.layers, LayerSwitchUse::CURRENT);
         assert_eq!(item.resolution, QueueResolution::Current);
         assert_eq!(item.motion_blur, SwitchUse::Current);
         assert_eq!(item.layers, LayerSwitchUse::CURRENT);
