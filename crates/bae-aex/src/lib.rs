@@ -14,6 +14,7 @@ mod input_reuse;
 pub mod learned;
 mod several;
 mod sound;
+pub mod stay;
 mod tree;
 
 pub use bae_aex_host::windows;
@@ -228,6 +229,7 @@ pub fn load_installed(app: &mut bae_app::App, wait: bool) {
     let registries = runtime.registries().clone();
     let notices = runtime.with_host(|h| h.notices().clone());
     let cache = Arc::new(catalog::CacheFile::new(dirs.cache.join("aex-plugins.json")));
+    let stays = dirs.cache.join("aex-stays.json");
     let dirs = dirs.clone();
     let again = Again {
         packages: runtime.clone(),
@@ -265,6 +267,9 @@ pub fn load_installed(app: &mut bae_app::App, wait: bool) {
                 "effects that come with AE and BAE does not have yet, run from AE's plug-in: {}",
                 done.from_ae.join(", ")
             );
+        }
+        if !wait {
+            stay::start(done.general, &runner, &stays, &notices);
         }
     };
     if wait {

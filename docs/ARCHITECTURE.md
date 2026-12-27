@@ -392,7 +392,7 @@ WASM 作为沙箱化的跨平台 CPU 插件形态，后续再评估。
 | 多帧渲染（MFR）的线程安全声明 | 插件声明线程安全性，不安全的插件串行调用 |
 | GPU 渲染（Metal、DirectX 12、CUDA、OpenCL） | 通过 wgpu-hal 暴露原生 Metal / D3D12 设备和纹理句柄 |
 | 自定义界面（效果控件面板里的自绘控件、合成查看器里的手柄，Drawbot） | 效果控件面板预留"自定义绘制区域"接口；合成查看器预留插件叠加层和鼠标事件 |
-| AEGP 通用插件（菜单、面板、访问和修改工程） | 映射到命令系统和脚本 API。范围最大，最后考虑 |
+| AEGP 通用插件（菜单、面板、访问和修改工程） | 映射到命令系统和脚本 API。只要空闲时间的（FX Console 这类）已经常驻，见 `docs/spec/aex-compat.md` 3.14；菜单和面板最后考虑 |
 | 平台：Windows 的 .aex 是 DLL；macOS 的 .plugin 是 bundle，Apple Silicon 上需要原生 arm64 版本 | 兼容层按平台分别实现 |
 
 原则：

@@ -220,6 +220,8 @@ pub struct Registered {
     /// Effects that come with AE (in its application folder) that BAE does
     /// not have, registered from the installed plug-in.
     pub from_ae: Vec<String>,
+    /// The files with general plug-ins ([`crate::stay`]).
+    pub general: Vec<PathBuf>,
 }
 
 /// The description cache for one scan. The app can save a partial scan
@@ -465,6 +467,7 @@ fn register_known(
     } = found;
     let mut done = Registered {
         problems: skipped,
+        general: general.clone(),
         ..Registered::default()
     };
     let runner = stamp(runner_exe);

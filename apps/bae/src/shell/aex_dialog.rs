@@ -122,7 +122,7 @@ impl Shell {
 
     /// The window a plug-in's own one belongs to; only Windows has such a thing
     /// between programs. `None`: there is none yet.
-    fn owner_window(&self) -> Option<usize> {
+    pub(super) fn owner_window(&self) -> Option<usize> {
         let _view = self.view.as_ref()?;
         #[cfg(windows)]
         return dialogs::hwnd(&_view.window).map(|h| h.0 as usize);
