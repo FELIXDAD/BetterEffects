@@ -347,6 +347,30 @@ fn it_keeps_to_its_share_of_the_card() {
     show(&mut screen, &desk.blocks, &plan, 0);
 }
 
+/// While nothing is drawn its memory can be had; what is drawn next is as it was.
+#[test]
+fn a_canvas_that_rests_gives_its_memory_back() {
+    let Some(mut screen) = screen() else { return };
+    let mut desk = Desk::new(8);
+    let photo = desk.photo.clone();
+    (0..2).for_each(|_| _ = desk.layer(&photo, json!({"opacity": 60})));
+    let plan = desk.plan();
+    show(&mut screen, &desk.blocks, &plan, 0);
+    let before: Vec<_> = ALL.iter().map(|at| screen.read(*at)).collect();
+    // (It is being worked on: nothing goes.)
+    screen.rests(Duration::ZERO);
+    show(&mut screen, &desk.blocks, &plan, 0);
+    screen.rests(Duration::from_secs(5));
+    let still: Vec<_> = ALL.iter().map(|at| screen.read(*at)).collect();
+    assert!(still == before, "what is seen stays");
+    // Something else is to be seen: the tiles are read again.
+    desk.layer(&photo, json!({"opacity": 0}));
+    let plan = desk.plan();
+    show(&mut screen, &desk.blocks, &plan, 0);
+    let after: Vec<_> = ALL.iter().map(|at| screen.read(*at)).collect();
+    assert!(after == before);
+}
+
 #[test]
 fn the_card_blends_as_the_processor() {
     blends(8);
