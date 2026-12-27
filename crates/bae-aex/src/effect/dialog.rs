@@ -2,7 +2,7 @@
 //! values and parameter order. The project stores only stable disk ids.
 
 use super::*;
-use bae_aex_host::ipc::{Dialog, DialogResult, KeptData};
+use bae_aex_host::ipc::{Dialog, DialogResult, KeptData, PluginScript};
 pub use bae_aex_host::ipc::{DialogAction, ParamControls};
 use bae_aex_host::ui::UiAnswer;
 use bae_model::{PrimType, Stage, effect::param_attr};
@@ -330,7 +330,7 @@ fn ask_quietly(
             dialog.owner = bae_aex_host::windows::unseen_owner();
         }
         let (path, pick) = (plugin.path.clone(), &mut super::drawn::pick);
-        let script = &mut |source: &str| super::scripts::run(&plugin.name, source);
+        let script = &mut |asked: &PluginScript| super::scripts::run(&plugin.name, asked);
         runner.dialog(path, plugin.effect, dialog, |_, _| None, pick, script)
     };
     let clicked = dialog.action.may_take_long();
@@ -494,7 +494,7 @@ pub fn new_state(name: &str) -> Option<Vec<u8>> {
     };
     // Asked once: no runner stays for it.
     let (path, pick) = (fx.plugin.path.clone(), &mut super::drawn::pick);
-    let script = &mut |source: &str| super::scripts::run(&fx.plugin.name, source);
+    let script = &mut |asked: &PluginScript| super::scripts::run(&fx.plugin.name, asked);
     let effect = fx.plugin.effect;
     let mut ask = || {
         let mut runner = fx.plugin.start_runner()?;
@@ -726,7 +726,7 @@ pub fn run(
                 Some(([width, height], pixels))
             },
             &mut super::drawn::pick,
-            &mut |source| super::scripts::run(&fx.plugin.name, source),
+            &mut |asked| super::scripts::run(&fx.plugin.name, asked),
         )
         .map_err(|e| e.to_string())?;
     let result = check_preview(result, preview_error)?;

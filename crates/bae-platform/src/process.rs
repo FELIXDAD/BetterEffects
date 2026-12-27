@@ -123,6 +123,24 @@ pub fn graphics_memory(pid: u32) -> Option<[u64; 2]> {
     }
 }
 
+/// Puts `window` (an HWND) of the process `pid` before this program's, which has to be the
+/// one in front: no other may do that. Windows only.
+pub fn bring_forward(pid: u32, window: usize) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            AllowSetForegroundWindow, SetForegroundWindow,
+        };
+        // SAFETY: a process id, and a window that may be gone.
+        unsafe {
+            AllowSetForegroundWindow(pid);
+            SetForegroundWindow(window as _);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (pid, window);
+}
+
 /// The name of the program the process `pid` runs, as its file is called, without the
 /// ending. Windows only; none for a process of the system or one that ended.
 pub fn program_name(pid: u32) -> Option<String> {
