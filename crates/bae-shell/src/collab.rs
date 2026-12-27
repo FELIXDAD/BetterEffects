@@ -19,7 +19,7 @@ use bae_sync::{
     Access, ClientId, ConnectionState, ConnectionStatus, Failure, PeerPresence, Playhead,
     PresenceState, PropertyRef,
 };
-use bae_ui::craft::{Crafts, name_of, place_of};
+use bae_ui::craft::{Crafts, name_of};
 use bae_ui::presence::Collaborator;
 use bae_ui::{Invocation, ToolbarBadge};
 use egui::{Color32, Ui};
@@ -1564,7 +1564,7 @@ impl ToolbarBadge for Badge {
         // The others' faces, left of the status.
         let faces = faces_fit
             .then(|| {
-                let place = |who: &_| place_of(&self.0, stage, who);
+                let place = |who: &_| bae_ui::craft::place_of(&self.0, stage, who);
                 bae_ui_panels::people::faces(ui, resources, &place)
             })
             .flatten();
