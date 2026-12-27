@@ -57,31 +57,37 @@
   "controls": [
     {
       "label": "精度",
+      "english": "Precision",
       "rect": [81.33, 52.0, 71.33, 21.33],
       "value": "0.0283 pt，全选"
     },
     {
       "label": "删除冗余点",
+      "english": "Remove Redundant Points",
       "rect": [23.33, 84.0, 12.0, 12.0],
       "value": "未选"
     },
     {
       "label": "分割和轮廓将删除未上色图稿",
+      "english": "Divide and Outline Will Remove Unpainted Artwork",
       "rect": [23.33, 108.67, 12.0, 12.0],
       "value": "未选"
     },
     {
       "label": "默认值",
+      "english": "Defaults",
       "rect": [22.0, 144.67, 92.67, 26.0],
       "value": "可用，未点"
     },
     {
       "label": "确定",
+      "english": "OK",
       "rect": [134.0, 144.67, 92.67, 26.0],
       "value": "粗框"
     },
     {
       "label": "取消",
+      "english": "Cancel",
       "rect": [231.33, 144.67, 92.67, 26.0],
       "value": "可用"
     }
@@ -114,5 +120,6 @@
       "result": "对话框关闭，回到同一文档。",
       "status": "实测"
     }
-  ]
+  ],
+  "controlLocale": "英文为对照译名。截图和控件读数来自简体中文版。"
 }

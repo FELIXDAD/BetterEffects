@@ -78,51 +78,61 @@
   "controls": [
     {
       "label": "设置组",
+      "english": "Settings",
       "rect": [22.67, 59.33, 301.33, 115.33],
       "value": "三个数字框"
     },
     {
       "label": "粗细",
+      "english": "Thickness",
       "rect": [130.67, 76.67, 58.0, 21.33],
       "value": "0.25，pt 在框外"
     },
     {
       "label": "高度 / 宽度",
+      "english": "Height / Width",
       "rect": [130.67, 108.0, 58.0, 21.33],
       "value": "100%"
     },
     {
       "label": "色调减淡",
+      "english": "Tint Reduction",
       "rect": [130.67, 139.33, 58.0, 20.67],
       "value": "40%"
     },
     {
       "label": "选项组",
+      "english": "Options",
       "rect": [22.67, 197.33, 301.33, 72.67],
       "value": "两个复选框"
     },
     {
       "label": "印刷色陷印",
+      "english": "Traps with Process Color",
       "rect": [33.33, 216.0, 12.0, 12.0],
       "value": "未选"
     },
     {
       "label": "反向陷印",
+      "english": "Reverse Traps",
       "rect": [33.33, 241.33, 12.0, 12.0],
       "value": "未选"
     },
     {
       "label": "默认值",
+      "english": "Defaults",
       "rect": [22.0, 292.0, 92.67, 26.0],
       "value": "左下角"
     },
     {
       "label": "确定",
+      "english": "OK",
       "rect": [135.33, 292.0, 92.67, 26.0],
       "value": "粗框"
     },
     {
       "label": "取消",
+      "english": "Cancel",
       "rect": [232.0, 292.0, 92.67, 26.0],
       "value": "可用"
     }
@@ -155,5 +165,6 @@
       "result": "对话框关闭，回到同一文档。",
       "status": "实测"
     }
-  ]
+  ],
+  "controlLocale": "英文为对照译名。截图和控件读数来自简体中文版。"
 }
