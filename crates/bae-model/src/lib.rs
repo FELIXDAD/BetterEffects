@@ -31,6 +31,7 @@ mod ids;
 mod json;
 mod kept;
 pub mod layer_styles;
+pub mod making;
 mod op;
 pub mod outline;
 mod parts;
