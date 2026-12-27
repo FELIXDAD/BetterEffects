@@ -25,7 +25,7 @@ use crate::{
 bae_ui_panels::tables!(tables);
 
 /// The panels with code of their own.
-const OWN: &[&str] = &[crate::LAYERS, DOCUMENT];
+const OWN: &[&str] = &[DOCUMENT];
 /// The panels about what is selected.
 const SELECTED: &[&str] = &[
     crate::PROPERTIES,
@@ -285,6 +285,7 @@ pub fn register(app: &mut AppBuilder) {
             type_panels::CHARACTER | type_panels::PARAGRAPH => {
                 Box::new(type_panels::TypePanel::new(spawn, window))
             }
+            crate::LAYERS => Box::new(crate::layers::Layers::new(spawn, window)),
             artboards::ARTBOARDS => Box::new(artboards::ArtboardsPanel::new(spawn, window)),
             info::INFO | info::DOCUMENT_INFO => Box::new(info::InfoPanel::new(spawn, window)),
             appearance::APPEARANCE => Box::new(appearance::AppearancePanel::new(spawn, window)),
