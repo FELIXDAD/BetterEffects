@@ -1,0 +1,128 @@
+== cargo test --no-fail-fast -p bae-ui-photo -p bae-photo -p bae-interop-photo
+--
+    |    ^^^^^
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+--
+  --> crates/bae-platform/src/dirs.rs:98:5
+96 | struct Names {
+   |        ----- field in this struct
+97 |     /// Among those of other applications: `BPR`.
+98 |     name: String,
+   |     ^^^^
+--
+  --> crates/bae-interop-photo/examples/through.rs:31:9
+31 |     let mut run = |stage: &mut Stage, id: &str, params: Json| -> Json {
+   |         ----^^^
+   |         |
+   |         help: remove this `mut`
+--
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/files.rs (target/debug/build/bae-interop-photo/acff6a91a19ca46d/out/files-acff6a91a19ca46d)
+
+running 7 tests
+test a_file_is_a_document_and_nobody_changed_it ... ok
+test a_file_on_the_disk_is_opened_and_saved ... ok
+--
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.30s
+
+     Running unittests src/lib.rs (target/debug/build/bae-photo/39f47cf473e88ba9/out/bae_photo-39f47cf473e88ba9)
+
+running 24 tests
+test blend::tests::every_mode_has_its_name ... ok
+test brush::tests::a_tip_can_be_flat_and_turned ... ok
+--
+test result: ok. 23 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 35.73s
+
+     Running tests/area.rs (target/debug/build/bae-photo/887227cdfb2c49a9/out/area-887227cdfb2c49a9)
+
+running 5 tests
+test a_whole_canvas_of_one_color_is_kept_once ... ok
+test a_selection_is_kept_and_comes_back ... ok
+--
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+
+     Running tests/commands.rs (target/debug/build/bae-photo/35a453e40d12ce07/out/commands-35a453e40d12ce07)
+
+running 7 tests
+test masks_are_made_changed_and_taken_away ... ok
+test groups_are_made_and_undone_and_what_shows_a_layer_follows_it ... ok
+--
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/compose.rs (target/debug/build/bae-photo/3427cc212fcaeffb/out/compose-3427cc212fcaeffb)
+
+running 10 tests
+test a_tile_knows_what_it_is_made_of ... ok
+test a_small_layer_changes_only_its_own_tiles ... ok
+--
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.91s
+
+     Running tests/paint.rs (target/debug/build/bae-photo/25c7a0b75e8f735c/out/paint-25c7a0b75e8f735c)
+
+running 8 tests
+test a_stroke_covers_as_a_whole ... ok
+test nothing_is_painted_where_it_is_locked_or_cannot_be ... ok
+--
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.10s
+
+     Running tests/query.rs (target/debug/build/bae-photo/54cfa4fb05451026/out/query-54cfa4fb05451026)
+
+running 5 tests
+test a_layer_of_a_comp_shows_a_document_an_artboard_or_a_layer ... ok
+test what_is_clipped_to_a_clipped_layer_is_clipped_to_its_base ... ok
+--
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/bae-ui-photo/ae516e88eab65973/out/bae_ui_photo-ae516e88eab65973)
+
+running 34 tests
+test brushes::tests::keys_do_what_photoshop_does ... ok
+test canvas_tests::how_long_a_lasso_takes_on_a_large_canvas ... ignored, a measurement
+--
+test result: ok. 31 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 21.12s
+
+   Doc-tests bae_interop_photo
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests bae_photo
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests bae_ui_photo
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+== cargo clippy --keep-going -p bae-ui-photo -p bae-photo -p bae-interop-photo -p bae-ui-panels --no-deps --all-targets -- -D warnings
+--
+    |    ^^^^^
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+--
+  --> crates/bae-platform/src/dirs.rs:98:5
+96 | struct Names {
+   |        ----- field in this struct
+97 |     /// Among those of other applications: `BPR`.
+98 |     name: String,
+   |     ^^^^
+--
+error: variable does not need to be mutable
+  --> crates/bae-interop-photo/examples/through.rs:31:9
+31 |     let mut run = |stage: &mut Stage, id: &str, params: Json| -> Json {
+   |         ----^^^
+   |         |
+   |         help: remove this `mut`
+--
+error: could not compile `bae-interop-photo` (example "through") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+--
+FAILED: cargo clippy --keep-going -p bae-ui-photo -p bae-photo -p bae-interop-photo -p bae-ui-panels --no-deps --all-targets -- -D warnings
+run 52142312168 bad=1
