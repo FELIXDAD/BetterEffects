@@ -3,7 +3,7 @@
 
 use super::*;
 use bae_aex_host::ipc::{Dialog, DialogResult, KeptData};
-pub use bae_aex_host::ipc::{DialogAction, ParamControls};
+pub use bae_aex_host::ipc::{DialogAction, ParamControls, ParamUi};
 use bae_aex_host::ui::UiAnswer;
 use bae_model::{PrimType, Stage, effect::param_attr};
 use bae_render::{AnimEvaluator, CompEvaluator, graph::CompFrames};
@@ -399,6 +399,15 @@ impl AexEffect {
     pub fn button(&self, id: u32) -> Option<&str> {
         match &self.params.iter().find(|p| p.disk_id.0 == id)?.kind {
             ParamKind::Button { label } => Some(label),
+            _ => None,
+        }
+    }
+
+    /// The text beside the box of checkbox `id`; its name is in the name column. `None`
+    /// for other parameters.
+    pub fn beside_box(&self, id: u32) -> Option<&str> {
+        match &self.params.iter().find(|p| p.disk_id.0 == id)?.kind {
+            ParamKind::Checkbox { label, .. } => Some(label),
             _ => None,
         }
     }

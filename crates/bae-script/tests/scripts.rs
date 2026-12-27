@@ -1906,6 +1906,14 @@ fn layer_and_path_parameters_are_indices() {
             true
         ]))
     );
+    // How much of the layer the effect reads (BAE's own: After Effects' scripts cannot say).
+    let out = fx.ok(r#"
+        var e = app.project.item(1).layer("R").property("ADBE Effect Parade").property(1), was = e.property(1).layerSource;
+        e.property(1).layerSource = 3;
+        var bad; try { e.property(1).layerSource = 4; } catch (x) { bad = true; }
+        [was, e.property(1).layerSource, e.property(2).layerSource, e.property(3).layerSource === undefined, bad]
+    "#);
+    assert_eq!(out, norm(json!([1, 3, 1, true, true])));
 }
 
 /// Text ▸ Path Options and More Options as AE 26.2.1 has them: where they are,
