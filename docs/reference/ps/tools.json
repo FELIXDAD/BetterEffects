@@ -100,7 +100,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Move Tool",
+      "enSource": "translation"
     },
     {
       "id": "artboardTool",
@@ -169,7 +171,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Artboard Tool",
+      "enSource": "translation"
     },
     {
       "id": "marqueeRectTool",
@@ -254,7 +258,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Rectangular Marquee Tool",
+      "enSource": "translation"
     },
     {
       "id": "marqueeEllipTool",
@@ -338,7 +344,9 @@
         "option-limits-select",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Elliptical Marquee Tool",
+      "enSource": "translation"
     },
     {
       "id": "marqueeSingleRowTool",
@@ -420,7 +428,9 @@
         "option-limits-select",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Single Row Marquee Tool",
+      "enSource": "translation"
     },
     {
       "id": "marqueeSingleColumnTool",
@@ -502,7 +512,9 @@
         "option-limits-select",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Single Column Marquee Tool",
+      "enSource": "translation"
     },
     {
       "id": "selectionBrushTool",
@@ -551,7 +563,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Selection Brush Tool",
+      "enSource": "translation"
     },
     {
       "id": "lassoTool",
@@ -611,7 +625,9 @@
         "option-limits-select",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Lasso Tool",
+      "enSource": "translation"
     },
     {
       "id": "polySelTool",
@@ -671,7 +687,9 @@
         "option-limits-select",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Polygonal Lasso Tool",
+      "enSource": "translation"
     },
     {
       "id": "magneticLassoTool",
@@ -761,7 +779,9 @@
         "option-limits-select",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Magnetic Lasso Tool",
+      "enSource": "translation"
     },
     {
       "id": "magicLassoTool",
@@ -867,7 +887,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Object Selection Tool",
+      "enSource": "translation"
     },
     {
       "id": "quickSelectTool",
@@ -951,7 +973,9 @@
         "option-limits-select",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Quick Selection Tool",
+      "enSource": "translation"
     },
     {
       "id": "magicWandTool",
@@ -1041,7 +1065,9 @@
         "option-limits-select",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Magic Wand Tool",
+      "enSource": "translation"
     },
     {
       "id": "cropTool",
@@ -1129,7 +1155,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Crop Tool",
+      "enSource": "translation"
     },
     {
       "id": "perspectiveCropTool",
@@ -1192,7 +1220,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Perspective Crop Tool",
+      "enSource": "translation"
     },
     {
       "id": "sliceTool",
@@ -1231,7 +1261,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Slice Tool",
+      "enSource": "translation"
     },
     {
       "id": "sliceSelectTool",
@@ -1348,7 +1380,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Slice Select Tool",
+      "enSource": "translation"
     },
     {
       "id": "framedGroupTool",
@@ -1418,7 +1452,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Frame Tool",
+      "enSource": "translation"
     },
     {
       "id": "eyedropperTool",
@@ -1452,7 +1488,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Eyedropper Tool",
+      "enSource": "translation"
     },
     {
       "id": "colorSamplerTool",
@@ -1479,7 +1517,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Color Sampler Tool",
+      "enSource": "translation"
     },
     {
       "id": "rulerTool",
@@ -1554,7 +1594,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Ruler Tool",
+      "enSource": "translation"
     },
     {
       "id": "textAnnotTool",
@@ -1593,7 +1635,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Note Tool",
+      "enSource": "translation"
     },
     {
       "id": "countTool",
@@ -1667,7 +1711,9 @@
         "option-limits-retouch",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Count Tool",
+      "enSource": "translation"
     },
     {
       "id": "spotHealingBrushTool",
@@ -1728,7 +1774,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Spot Healing Brush Tool",
+      "enSource": "translation"
     },
     {
       "id": "removeTool",
@@ -1741,7 +1789,9 @@
       "activeInGroup": false,
       "observations": [
         "tool-groups"
-      ]
+      ],
+      "en": "Remove Tool",
+      "enSource": "translation"
     },
     {
       "id": "magicStampTool",
@@ -1833,7 +1883,9 @@
         "option-limits-retouch",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Healing Brush Tool",
+      "enSource": "translation"
     },
     {
       "id": "patchSelection",
@@ -1911,7 +1963,9 @@
         "option-limits-retouch",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Patch Tool",
+      "enSource": "translation"
     },
     {
       "id": "recomposeSelection",
@@ -1985,7 +2039,9 @@
         "option-limits-retouch",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Content-Aware Move Tool",
+      "enSource": "translation"
     },
     {
       "id": "redEyeTool",
@@ -2017,7 +2073,9 @@
         "option-limits-retouch",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Red Eye Tool",
+      "enSource": "translation"
     },
     {
       "id": "paintbrushTool",
@@ -2115,7 +2173,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Brush Tool",
+      "enSource": "translation"
     },
     {
       "id": "pencilTool",
@@ -2209,7 +2269,9 @@
         "option-limits-paint",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Pencil Tool",
+      "enSource": "translation"
     },
     {
       "id": "colorReplacementBrushTool",
@@ -2289,7 +2351,9 @@
         "option-limits-paint",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Color Replacement Tool",
+      "enSource": "translation"
     },
     {
       "id": "wetBrushTool",
@@ -2420,7 +2484,9 @@
         "option-limits-paint",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Mixer Brush Tool",
+      "enSource": "translation"
     },
     {
       "id": "cloneStampTool",
@@ -2527,7 +2593,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Clone Stamp Tool",
+      "enSource": "translation"
     },
     {
       "id": "patternStampTool",
@@ -2627,7 +2695,9 @@
         "option-limits-paint",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Pattern Stamp Tool",
+      "enSource": "translation"
     },
     {
       "id": "historyBrushTool",
@@ -2704,7 +2774,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "History Brush Tool",
+      "enSource": "translation"
     },
     {
       "id": "artBrushTool",
@@ -2788,7 +2860,9 @@
         "option-limits-paint",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Art History Brush Tool",
+      "enSource": "translation"
     },
     {
       "id": "eraserTool",
@@ -2891,7 +2965,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Eraser Tool",
+      "enSource": "translation"
     },
     {
       "id": "backgroundEraserTool",
@@ -2965,7 +3041,9 @@
         "option-limits-erase",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Background Eraser Tool",
+      "enSource": "translation"
     },
     {
       "id": "magicEraserTool",
@@ -3015,7 +3093,9 @@
         "option-limits-erase",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Magic Eraser Tool",
+      "enSource": "translation"
     },
     {
       "id": "gradientTool",
@@ -3091,7 +3171,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Gradient Tool",
+      "enSource": "translation"
     },
     {
       "id": "bucketTool",
@@ -3165,7 +3247,9 @@
         "option-limits-erase",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Paint Bucket Tool",
+      "enSource": "translation"
     },
     {
       "id": "blurTool",
@@ -3226,7 +3310,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Blur Tool",
+      "enSource": "translation"
     },
     {
       "id": "sharpenTool",
@@ -3292,7 +3378,9 @@
         "option-limits-erase",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Sharpen Tool",
+      "enSource": "translation"
     },
     {
       "id": "smudgeTool",
@@ -3358,7 +3446,9 @@
         "option-limits-erase",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Smudge Tool",
+      "enSource": "translation"
     },
     {
       "id": "adjustmentBrushTool",
@@ -3443,7 +3533,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Adjustment Brush Tool",
+      "enSource": "translation"
     },
     {
       "id": "dodgeTool",
@@ -3512,7 +3604,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Dodge Tool",
+      "enSource": "translation"
     },
     {
       "id": "burnInTool",
@@ -3580,7 +3674,9 @@
         "option-limits-erase",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Burn Tool",
+      "enSource": "translation"
     },
     {
       "id": "saturationTool",
@@ -3648,7 +3744,9 @@
         "option-limits-erase",
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Sponge Tool",
+      "enSource": "translation"
     },
     {
       "id": "penTool",
@@ -3730,7 +3828,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Pen Tool",
+      "enSource": "translation"
     },
     {
       "id": "freeformPenTool",
@@ -3811,7 +3911,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Freeform Pen Tool",
+      "enSource": "translation"
     },
     {
       "id": "curvaturePenTool",
@@ -3886,7 +3988,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Curvature Pen Tool",
+      "enSource": "translation"
     },
     {
       "id": "addKnotTool",
@@ -3905,7 +4009,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Add Anchor Point Tool",
+      "enSource": "translation"
     },
     {
       "id": "deleteKnotTool",
@@ -3924,7 +4030,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Delete Anchor Point Tool",
+      "enSource": "translation"
     },
     {
       "id": "convertKnotTool",
@@ -3943,7 +4051,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Convert Point Tool",
+      "enSource": "translation"
     },
     {
       "id": "typeCreateOrEditTool",
@@ -4025,7 +4135,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Horizontal Type Tool",
+      "enSource": "translation"
     },
     {
       "id": "typeVerticalCreateOrEditTool",
@@ -4106,7 +4218,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Vertical Type Tool",
+      "enSource": "translation"
     },
     {
       "id": "typeVerticalCreateMaskTool",
@@ -4187,7 +4301,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Vertical Type Mask Tool",
+      "enSource": "translation"
     },
     {
       "id": "typeCreateMaskTool",
@@ -4268,7 +4384,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Horizontal Type Mask Tool",
+      "enSource": "translation"
     },
     {
       "id": "pathComponentSelectTool",
@@ -4368,7 +4486,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Path Selection Tool",
+      "enSource": "translation"
     },
     {
       "id": "directSelectTool",
@@ -4467,7 +4587,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Direct Selection Tool",
+      "enSource": "translation"
     },
     {
       "id": "rectangleTool",
@@ -4579,7 +4701,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Rectangle Tool",
+      "enSource": "translation"
     },
     {
       "id": "ellipseTool",
@@ -4678,7 +4802,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Ellipse Tool",
+      "enSource": "translation"
     },
     {
       "id": "triangleTool",
@@ -4789,7 +4915,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Triangle Tool",
+      "enSource": "translation"
     },
     {
       "id": "polygonTool",
@@ -4906,7 +5034,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Polygon Tool",
+      "enSource": "translation"
     },
     {
       "id": "StarTool",
@@ -5029,7 +5159,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Star Tool",
+      "enSource": "translation"
     },
     {
       "id": "lineTool",
@@ -5140,7 +5272,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Line Tool",
+      "enSource": "translation"
     },
     {
       "id": "customShapeTool",
@@ -5251,7 +5385,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Custom Shape Tool",
+      "enSource": "translation"
     },
     {
       "id": "handTool",
@@ -5291,7 +5427,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Hand Tool",
+      "enSource": "translation"
     },
     {
       "id": "rotateTool",
@@ -5330,7 +5468,9 @@
       "observations": [
         "options",
         "tool-groups"
-      ]
+      ],
+      "en": "Rotate View Tool",
+      "enSource": "translation"
     },
     {
       "id": "zoomTool",
@@ -5394,7 +5534,9 @@
         "options",
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Zoom Tool",
+      "enSource": "translation"
     },
     {
       "id": "editToolbar",
@@ -5406,7 +5548,9 @@
       "observations": [
         "tool-groups",
         "toolbar"
-      ]
+      ],
+      "en": "Edit Toolbar",
+      "enSource": "translation"
     },
     {
       "id": "selectionLabLassoTool",
@@ -5415,7 +5559,9 @@
       "options": null,
       "observations": [
         "select-and-mask"
-      ]
+      ],
+      "en": "Lasso Tool",
+      "enSource": "translation"
     },
     {
       "id": "patchMatchLassoTool",
@@ -5424,19 +5570,25 @@
       "options": null,
       "observations": [
         "content-aware-fill"
-      ]
+      ],
+      "en": "Lasso Tool",
+      "enSource": "translation"
     },
     {
       "id": "selectionLabPolyLassoTool",
       "label": "多边形套索工具",
       "group": null,
-      "options": null
+      "options": null,
+      "en": "Polygonal Lasso Tool",
+      "enSource": "translation"
     },
     {
       "id": "patchMatchPolyLassoTool",
       "label": "多边形套索工具",
       "group": null,
-      "options": null
+      "options": null,
+      "en": "Polygonal Lasso Tool",
+      "enSource": "translation"
     },
     {
       "id": "selectionLabMagicLassoTool",
@@ -5445,7 +5597,9 @@
       "options": null,
       "observations": [
         "select-and-mask"
-      ]
+      ],
+      "en": "Object Selection Tool",
+      "enSource": "translation"
     },
     {
       "id": "selectionLabSmartBrushTool",
@@ -5454,19 +5608,25 @@
       "options": null,
       "observations": [
         "select-and-mask"
-      ]
+      ],
+      "en": "Quick Selection Tool",
+      "enSource": "translation"
     },
     {
       "id": "eyedropper2Tool",
       "label": "吸管工具",
       "group": null,
-      "options": null
+      "options": null,
+      "en": "Eyedropper Tool",
+      "enSource": "translation"
     },
     {
       "id": "removeBrushTool",
       "label": "移除工具",
       "group": null,
-      "options": null
+      "options": null,
+      "en": "Remove Tool",
+      "enSource": "translation"
     },
     {
       "id": "selectionLabDumbBrushTool",
@@ -5475,7 +5635,9 @@
       "options": null,
       "observations": [
         "select-and-mask"
-      ]
+      ],
+      "en": "Brush Tool",
+      "enSource": "translation"
     },
     {
       "id": "patchMatchHandTool",
@@ -5484,14 +5646,18 @@
       "options": null,
       "observations": [
         "content-aware-fill"
-      ]
+      ],
+      "en": "Hand Tool",
+      "enSource": "translation"
     },
     {
       "id": "neuralGalleryHandTool",
       "label": "抓手工具",
       "group": null,
       "options": null,
-      "scope": "excluded"
+      "scope": "excluded",
+      "en": "Hand Tool",
+      "enSource": "translation"
     },
     {
       "id": "patchMatchZoomTool",
@@ -5500,14 +5666,18 @@
       "options": null,
       "observations": [
         "content-aware-fill"
-      ]
+      ],
+      "en": "Zoom Tool",
+      "enSource": "translation"
     },
     {
       "id": "neuralGalleryZoomTool",
       "label": "缩放工具",
       "group": null,
       "options": null,
-      "scope": "excluded"
+      "scope": "excluded",
+      "en": "Zoom Tool",
+      "enSource": "translation"
     },
     {
       "id": "distort",
@@ -5516,25 +5686,33 @@
       "options": null,
       "observations": [
         "transform-options"
-      ]
+      ],
+      "en": "Free Transform",
+      "enSource": "translation"
     },
     {
       "id": "placeRasterSmartObject",
       "label": "置入",
       "group": null,
-      "options": null
+      "options": null,
+      "en": "Place",
+      "enSource": "translation"
     },
     {
       "id": "placeVectorTool",
       "label": "置入",
       "group": null,
-      "options": null
+      "options": null,
+      "en": "Place",
+      "enSource": "translation"
     },
     {
       "id": "CATracePenTool",
       "label": "内容感知描摹工具",
       "group": null,
-      "options": null
+      "options": null,
+      "en": "Content-Aware Tracing Tool",
+      "enSource": "translation"
     },
     {
       "id": "targetedAdjustorTool",
@@ -5546,13 +5724,17 @@
       "id": "eyedropperPlusTool",
       "label": "添加到取样",
       "group": null,
-      "options": null
+      "options": null,
+      "en": "Add to Sample",
+      "enSource": "translation"
     },
     {
       "id": "eyedropperMinusTool",
       "label": "从取样中减去",
       "group": null,
-      "options": null
+      "options": null,
+      "en": "Subtract from Sample",
+      "enSource": "translation"
     },
     {
       "id": "blackAndWhiteTool",
@@ -5607,7 +5789,9 @@
         "path-blur",
         "spin-blur",
         "tilt-shift"
-      ]
+      ],
+      "en": "Blur Gallery",
+      "enSource": "translation"
     },
     {
       "id": "PuppetWarpTool",
@@ -5616,7 +5800,9 @@
       "options": null,
       "observations": [
         "transform-options"
-      ]
+      ],
+      "en": "Puppet Warp",
+      "enSource": "translation"
     },
     {
       "id": "PerspectiveWarpTool",
@@ -5625,7 +5811,9 @@
       "options": null,
       "observations": [
         "transform-options"
-      ]
+      ],
+      "en": "Perspective Warp",
+      "enSource": "translation"
     },
     {
       "id": "selectionLabRefineTool",
@@ -5634,7 +5822,9 @@
       "options": null,
       "observations": [
         "select-and-mask"
-      ]
+      ],
+      "en": "Refine Edge Brush Tool",
+      "enSource": "translation"
     },
     {
       "id": "patchMatchTool",
@@ -5643,7 +5833,9 @@
       "options": null,
       "observations": [
         "content-aware-fill"
-      ]
+      ],
+      "en": "Content-Aware Fill Workspace",
+      "enSource": "translation"
     },
     {
       "id": "patchMatchSamplingBrushTool",
@@ -5652,41 +5844,53 @@
       "options": null,
       "observations": [
         "content-aware-fill"
-      ]
+      ],
+      "en": "Sampling Brush Tool",
+      "enSource": "translation"
     },
     {
       "id": "patchMatchAlignmentTool",
       "label": "对齐工具",
       "group": null,
-      "options": null
+      "options": null,
+      "en": "Alignment Tool",
+      "enSource": "translation"
     },
     {
       "id": "neuralGalleryTool",
       "label": "Neural Filters",
       "group": null,
       "options": null,
-      "scope": "excluded"
+      "scope": "excluded",
+      "en": "Neural Filters",
+      "enSource": "translation"
     },
     {
       "id": "neuralGalleryBrushTool",
       "label": "取样画笔工具",
       "group": null,
       "options": null,
-      "scope": "excluded"
+      "scope": "excluded",
+      "en": "Sampling Brush Tool",
+      "enSource": "translation"
     },
     {
       "id": "neuralGallerySelectionBrushTool",
       "label": "添加到选区",
       "group": null,
       "options": null,
-      "scope": "excluded"
+      "scope": "excluded",
+      "en": "Add to Selection",
+      "enSource": "translation"
     },
     {
       "id": "neuralGallerySelectionRemovalBrushTool",
       "label": "从选区中减去",
       "group": null,
       "options": null,
-      "scope": "excluded"
+      "scope": "excluded",
+      "en": "Subtract from Selection",
+      "enSource": "translation"
     }
   ]
 }

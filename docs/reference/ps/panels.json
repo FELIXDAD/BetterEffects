@@ -20,7 +20,9 @@
         "tool-groups",
         "toolbar",
         "workspace"
-      ]
+      ],
+      "en": "Tools",
+      "enSource": "menu"
     },
     {
       "id": "static.options",
@@ -35,7 +37,9 @@
         "option-limits-select",
         "options",
         "workspace"
-      ]
+      ],
+      "en": "Options",
+      "enSource": "menu"
     },
     {
       "id": "static.actions",
@@ -77,7 +81,9 @@
       "visible": false,
       "observations": [
         "actions"
-      ]
+      ],
+      "en": "Actions",
+      "enSource": "menu"
     },
     {
       "id": "static.gradients",
@@ -105,7 +111,9 @@
       "visible": false,
       "observations": [
         "gradients"
-      ]
+      ],
+      "en": "Gradients",
+      "enSource": "menu"
     },
     {
       "id": "static.styles",
@@ -133,7 +141,9 @@
       "visible": false,
       "observations": [
         "styles"
-      ]
+      ],
+      "en": "Styles",
+      "enSource": "menu"
     },
     {
       "id": "static.swatches",
@@ -162,7 +172,9 @@
       "visible": false,
       "observations": [
         "swatches"
-      ]
+      ],
+      "en": "Swatches",
+      "enSource": "menu"
     },
     {
       "id": "static.patterns",
@@ -190,7 +202,9 @@
       "visible": false,
       "observations": [
         "patterns"
-      ]
+      ],
+      "en": "Patterns",
+      "enSource": "menu"
     },
     {
       "id": "static.histogram",
@@ -209,7 +223,9 @@
       "visible": false,
       "observations": [
         "histogram"
-      ]
+      ],
+      "en": "Histogram",
+      "enSource": "menu"
     },
     {
       "id": "static.info",
@@ -224,7 +240,9 @@
       "visible": false,
       "observations": [
         "info"
-      ]
+      ],
+      "en": "Info",
+      "enSource": "menu"
     },
     {
       "id": "static.paths",
@@ -246,7 +264,9 @@
       "visible": false,
       "observations": [
         "paths"
-      ]
+      ],
+      "en": "Paths",
+      "enSource": "menu"
     },
     {
       "id": "static.customshapes",
@@ -273,7 +293,9 @@
       "visible": false,
       "observations": [
         "shapes"
-      ]
+      ],
+      "en": "Shapes",
+      "enSource": "menu"
     },
     {
       "id": "static.toolpresets",
@@ -306,7 +328,9 @@
       "visible": false,
       "observations": [
         "tool-presets"
-      ]
+      ],
+      "en": "Tool Presets",
+      "enSource": "menu"
     },
     {
       "id": "static.picker",
@@ -338,7 +362,9 @@
         "color",
         "foreground-color",
         "workspace"
-      ]
+      ],
+      "en": "Color",
+      "enSource": "menu"
     },
     {
       "id": "static.channels",
@@ -360,7 +386,9 @@
       "visible": false,
       "observations": [
         "channels"
-      ]
+      ],
+      "en": "Channels",
+      "enSource": "menu"
     },
     {
       "id": "static.layers",
@@ -422,7 +450,9 @@
         "layers",
         "rename-layer",
         "workspace"
-      ]
+      ],
+      "en": "Layers",
+      "enSource": "menu"
     },
     {
       "id": "static.comps",
@@ -449,7 +479,9 @@
       "visible": false,
       "observations": [
         "layer-comps"
-      ]
+      ],
+      "en": "Layer Comps",
+      "enSource": "menu"
     },
     {
       "id": "static.animation",
@@ -530,7 +562,9 @@
       "visible": false,
       "observations": [
         "timeline"
-      ]
+      ],
+      "en": "Timeline",
+      "enSource": "menu"
     },
     {
       "id": "static.clonesource",
@@ -554,7 +588,9 @@
       "visible": false,
       "observations": [
         "clone-source"
-      ]
+      ],
+      "en": "Clone Source",
+      "enSource": "menu"
     },
     {
       "id": "static.measurement",
@@ -576,14 +612,18 @@
       "visible": false,
       "observations": [
         "measurement-log"
-      ]
+      ],
+      "en": "Measurement Log",
+      "enSource": "menu"
     },
     {
       "id": "static.transmutesandbox",
       "label": "Transmute Sandbox",
       "menu": null,
       "shortcuts": [],
-      "visible": false
+      "visible": false,
+      "en": "Transmute Sandbox",
+      "enSource": "panel"
     },
     {
       "id": "static.history",
@@ -603,7 +643,9 @@
       "visible": false,
       "observations": [
         "history"
-      ]
+      ],
+      "en": "History",
+      "enSource": "menu"
     },
     {
       "id": "static.navigator",
@@ -617,7 +659,9 @@
       "visible": false,
       "observations": [
         "navigator"
-      ]
+      ],
+      "en": "Navigator",
+      "enSource": "menu"
     },
     {
       "id": "static.patchmatchfillpreview",
@@ -627,7 +671,9 @@
       "visible": false,
       "observations": [
         "content-aware-fill"
-      ]
+      ],
+      "en": "Preview",
+      "enSource": "translation"
     },
     {
       "id": "static.textcharacter",
@@ -637,7 +683,9 @@
       "visible": false,
       "observations": [
         "character"
-      ]
+      ],
+      "en": "Character",
+      "enSource": "menu"
     },
     {
       "id": "static.textparagraph",
@@ -647,7 +695,9 @@
       "visible": false,
       "observations": [
         "paragraph"
-      ]
+      ],
+      "en": "Paragraph",
+      "enSource": "menu"
     },
     {
       "id": "static.textcharstyle",
@@ -657,7 +707,9 @@
       "visible": false,
       "observations": [
         "character-styles"
-      ]
+      ],
+      "en": "Character Styles",
+      "enSource": "menu"
     },
     {
       "id": "static.textparastyle",
@@ -667,7 +719,9 @@
       "visible": false,
       "observations": [
         "paragraph-styles"
-      ]
+      ],
+      "en": "Paragraph Styles",
+      "enSource": "menu"
     },
     {
       "id": "static.textglyphspanel",
@@ -677,7 +731,9 @@
       "visible": false,
       "observations": [
         "glyphs"
-      ]
+      ],
+      "en": "Glyphs",
+      "enSource": "menu"
     },
     {
       "id": "static.annotation",
@@ -687,7 +743,9 @@
       "visible": false,
       "observations": [
         "notes"
-      ]
+      ],
+      "en": "Notes",
+      "enSource": "menu"
     },
     {
       "id": "static.properties",
@@ -709,7 +767,9 @@
         "properties-smart-object",
         "properties-type",
         "workspace"
-      ]
+      ],
+      "en": "Properties",
+      "enSource": "menu"
     },
     {
       "id": "dynamic.uxp/com.adobe.cai.uxp/panel",
@@ -717,7 +777,9 @@
       "menu": "window-7785",
       "shortcuts": [],
       "visible": false,
-      "scope": "excluded"
+      "scope": "excluded",
+      "en": "Content Credentials (Beta)",
+      "enSource": "menu"
     },
     {
       "id": "dynamic.uxp/com.adobe.cclibrariespanel/ccLibrariesPanel",
@@ -725,7 +787,9 @@
       "menu": "window-d875",
       "shortcuts": [],
       "visible": false,
-      "scope": "excluded"
+      "scope": "excluded",
+      "en": "Libraries",
+      "enSource": "translation"
     },
     {
       "id": "dynamic.uxp/com.adobe.ccx.comments-webview/ccx-comments-uxp-webview",
@@ -733,7 +797,9 @@
       "menu": null,
       "shortcuts": [],
       "visible": false,
-      "scope": "excluded"
+      "scope": "excluded",
+      "en": "Comments",
+      "enSource": "translation"
     },
     {
       "id": "dynamic.uxp/com.adobe.ccx.sharesheet/invite",
@@ -741,7 +807,9 @@
       "menu": null,
       "shortcuts": [],
       "visible": false,
-      "scope": "excluded"
+      "scope": "excluded",
+      "en": "Invite to Edit",
+      "enSource": "panel"
     },
     {
       "id": "dynamic.uxp/com.adobe.ccx.sharesheet/review",
@@ -749,7 +817,9 @@
       "menu": null,
       "shortcuts": [],
       "visible": false,
-      "scope": "excluded"
+      "scope": "excluded",
+      "en": "Share for Review",
+      "enSource": "panel"
     },
     {
       "id": "dynamic.uxp/com.adobe.ccx.timeline/ccxTimeline",
@@ -757,7 +827,9 @@
       "menu": null,
       "shortcuts": [],
       "visible": false,
-      "scope": "excluded"
+      "scope": "excluded",
+      "en": "Version History",
+      "enSource": "translation"
     },
     {
       "id": "dynamic.uxp/com.adobe.photoshop-material-filters/substanceMaterialPanel",
@@ -768,14 +840,18 @@
       "observations": [
         "materials",
         "parametric-properties"
-      ]
+      ],
+      "en": "Materials",
+      "enSource": "menu"
     },
     {
       "id": "dynamic.uxp/com.adobe.photoshop-material-filters/substanceFilterPanel",
       "label": "参数滤镜",
       "menu": null,
       "shortcuts": [],
-      "visible": false
+      "visible": false,
+      "en": "Parametric Filters",
+      "enSource": "translation"
     },
     {
       "id": "dynamic.uxp/com.adobe.photoshop-material-filters/substancePropertiesPanel",
@@ -785,7 +861,9 @@
       "visible": false,
       "observations": [
         "parametric-properties"
-      ]
+      ],
+      "en": "Parametric Properties",
+      "enSource": "translation"
     },
     {
       "id": "static.create",
@@ -825,7 +903,9 @@
       "visible": false,
       "observations": [
         "adjustments"
-      ]
+      ],
+      "en": "Adjustments",
+      "enSource": "menu"
     },
     {
       "id": "dynamic.uxp/com.adobe.pluginspanel/pluginsPanel",
@@ -833,7 +913,9 @@
       "menu": null,
       "shortcuts": [],
       "visible": false,
-      "scope": "excluded"
+      "scope": "excluded",
+      "en": "Plugins",
+      "enSource": "translation"
     },
     {
       "id": "static.brushstyler",
@@ -849,7 +931,9 @@
       "observations": [
         "brush-profile",
         "brush-settings"
-      ]
+      ],
+      "en": "Brush Settings",
+      "enSource": "menu"
     },
     {
       "id": "static.brushpresets",
@@ -878,14 +962,18 @@
       "visible": false,
       "observations": [
         "brushes"
-      ]
+      ],
+      "en": "Brushes",
+      "enSource": "menu"
     },
     {
       "id": "static.ocio",
       "label": "OpenColorIO",
       "menu": "window-2346",
       "shortcuts": [],
-      "visible": false
+      "visible": false,
+      "en": "OpenColorIO",
+      "enSource": "menu"
     },
     {
       "id": "static.smartbrush",
@@ -895,7 +983,9 @@
       "visible": false,
       "observations": [
         "select-and-mask"
-      ]
+      ],
+      "en": "Properties",
+      "enSource": "translation"
     },
     {
       "id": "static.patchmatch",
@@ -905,7 +995,9 @@
       "visible": false,
       "observations": [
         "content-aware-fill"
-      ]
+      ],
+      "en": "Content-Aware Fill",
+      "enSource": "translation"
     },
     {
       "id": "dynamic.swf.csxs.com.adobe.DesignLibraries.angular",
@@ -913,7 +1005,9 @@
       "menu": "window-d875",
       "shortcuts": [],
       "visible": false,
-      "scope": "excluded"
+      "scope": "excluded",
+      "en": "Libraries",
+      "enSource": "translation"
     },
     {
       "id": "contextual-task-bar",
@@ -924,14 +1018,18 @@
       "observations": [
         "contextual-task-bar",
         "transform-options"
-      ]
+      ],
+      "en": "Contextual Task Bar",
+      "enSource": "menu"
     },
     {
       "id": "canvas-hud",
       "label": "画布 HUD",
       "menu": "window-8022",
       "shortcuts": [],
-      "visible": null
+      "visible": null,
+      "en": "Canvas HUD",
+      "enSource": "menu"
     }
   ]
 }
