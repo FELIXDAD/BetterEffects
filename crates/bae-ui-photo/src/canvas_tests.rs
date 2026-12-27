@@ -498,6 +498,8 @@ fn how_long_a_lasso_takes_on_a_large_canvas() {
         {
             let mut state = state.lock();
             (state.tool, state.marquee.feather) = ("lasso", feather);
+            // (Begun on what is selected it would move that.)
+            state.choose(&desk.photo, None);
         }
         let mut seed = 1u32;
         let mut jump = || {
