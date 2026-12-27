@@ -330,7 +330,7 @@
   - **图层信息问了才发**：每帧把 200 个图层的名字、开关、源发给插件要 1.4–2.9 毫秒，多数插件从不问。分三档（`LayerDetail`）：只有位置；名字、开关和源（问过 Layer 套件的）；整棵属性树和预合成（走过 Dynamic Stream 的）。插件第一次问，BAE 记住（`aex-learned.json`，下次启动还在），同一帧带上再画一遍；以前这一帧没有效果，导出时记成失败。
   - **图层参数是“无”**：`checkout_layer` 成功、范围为空，`checkout_layer_pixels` 给空指针。BAE 一样。
   - **“AEGP Mask Suite”** 在 AE 里只有第 1 版，和 “AEGP Layer Mask Suite”（第 2 版起）不是一个。
-  - **给插件渲染的图层**（`AEGP_RenderAndCheckoutLayerFrame`）：文字、形状图层在合成坐标里，AE 只裁到有内容的范围；纯色、素材、预合成在自己的坐标里；折叠变换的预合成没有画面。文字轮廓（Text Layer 套件）也在合成坐标里，形状的路径在图层坐标里。文字、形状图层带 `AEGP_LayerFlag_COLLAPSE`，没有音频的图层也带 `AUDIO_ACTIVE`。没改过名的图层，`AEGP_GetLayerName` 给空名字。
+  - **给插件渲染的图层**（`AEGP_RenderAndCheckoutLayerFrame`）：文字、形状图层在合成坐标里，AE 只裁到有内容的范围；纯色、素材、预合成在自己的坐标里；折叠变换的预合成没有画面。文字轮廓（Text Layer 套件）也在合成坐标里，形状的路径在图层坐标里。三维文字图层的轮廓按二维算：位置、缩放和 Z 旋转算，X、Y 旋转、方向、Z 位置和摄像机不算，父级也一样。轮廓的顺序：TrueType 字体从字体里最后一个在线上的点（包括两个线外点之间隐含的）倒着走到第一个，PostScript 字体（CFF）照字体的顺序，“从文字创建形状”也是这样。`PF_PathVertexInfo` 的切线是切线端点的绝对坐标，Mask Outline 套件的是相对顶点的。文字、形状图层带 `AEGP_LayerFlag_COLLAPSE`，没有音频的图层也带 `AUDIO_ACTIVE`。没改过名的图层，`AEGP_GetLayerName` 给空名字。
   - **半透明边缘的颜色**：发给插件的画面早就是直通颜色，这条路又除了一次透明度，边缘偏亮（FMT 的玻璃类效果也走这里）。
   - **到 `SMART_RENDER` 才渲染别的图层的插件**（Swarm Builder）：AE 当场渲染，BAE 要事先知道。画的时候缺了哪张就记下来，这一帧补上再画一遍；下一帧按离当前时间同样远的位置提前渲好（和读其他时间的图层同一套，`host/times.rs`）。以前是每帧先对着空白画面试跑一次 `SMART_RENDER`：取过 Layer Render Options 套件的插件每帧都画两遍；按 `PF_GetCurrentState` 给输入做缓存的插件（LaForge 全套）还会把空白当成这一帧存下来，只剩水印。
   - **缺着东西画的那一帧**（图层、声音、表达式的值还没送到）：之后图层参数和带表达式的参数换一个状态号（`Instance::missed`），插件为残缺那一帧存下的结果不会再被用到。
