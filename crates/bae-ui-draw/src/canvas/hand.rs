@@ -323,6 +323,7 @@ fn what_is_dragged_goes_with_the_pointer() {
     hand.drag(from, by(22.0, 103.0), SHIFT);
     assert_eq!(hand.corner("A"), [180.0, 240.0]);
     hand.desk.undo();
+    hand.click([98.0, 109.0], NONE);
     hand.drag(from, by(90.0, 71.0), SHIFT);
     assert_eq!(hand.corner("A"), [260.5, 220.5]);
     hand.desk.undo();
@@ -516,8 +517,9 @@ fn single_anchors_are_selected_and_go() {
     ];
     assert_eq!(hand.of("A"), side);
     hand.desk.undo();
+    // (Held by D's upper edge.)
     hand.drag([214.0, 169.0], [252.0, 223.0], NONE);
-    assert_eq!(hand.of("A"), box_of([218.0, 194.0, 160.0, 100.0]));
+    assert_eq!(hand.of("A"), box_of([218.0, 190.0, 160.0, 100.0]));
     hand.desk.undo();
     hand.click([240.0, 199.0], NONE);
     hand.drag(first, [233.0, 179.0], NONE);

@@ -293,6 +293,7 @@ impl Shapes {
     }
 
     /// One frame of the pointer over the canvas with `tool`.
+    #[allow(clippy::too_many_arguments)]
     pub fn pointer(
         &mut self,
         ui: &Ui,
