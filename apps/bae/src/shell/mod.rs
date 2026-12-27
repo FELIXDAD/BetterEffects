@@ -5011,6 +5011,10 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        #[cfg(target_os = "android")]
+        if let Some(held) = crate::android::modifiers(&event) {
+            self.window_event(event_loop, id, WindowEvent::ModifiersChanged(held.into()));
+        }
         if let WindowEvent::Focused(front) = event
             && let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>()
         {

@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use winit::event::WindowEvent;
+use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::platform::android::activity::AndroidApp;
 
 static APP: OnceLock<AndroidApp> = OnceLock::new();
@@ -91,6 +93,35 @@ pub(crate) fn copied(output: &egui::PlatformOutput) {
             bae_android_host::set_clipboard_text(text);
         }
     }
+}
+
+/// Which of Ctrl, Shift, Alt and Meta are held, if `event` changes that: winit does not say so
+/// on Android.
+pub(crate) fn modifiers(event: &WindowEvent) -> Option<ModifiersState> {
+    static HELD: Mutex<ModifiersState> = Mutex::new(ModifiersState::empty());
+    let mut held = HELD.lock().unwrap();
+    match event {
+        WindowEvent::KeyboardInput { event, .. } => {
+            let key = match event.physical_key {
+                PhysicalKey::Code(KeyCode::ControlLeft | KeyCode::ControlRight) => {
+                    ModifiersState::CONTROL
+                }
+                PhysicalKey::Code(KeyCode::ShiftLeft | KeyCode::ShiftRight) => {
+                    ModifiersState::SHIFT
+                }
+                PhysicalKey::Code(KeyCode::AltLeft | KeyCode::AltRight) => ModifiersState::ALT,
+                PhysicalKey::Code(KeyCode::SuperLeft | KeyCode::SuperRight) => {
+                    ModifiersState::SUPER
+                }
+                _ => return None,
+            };
+            held.set(key, event.state.is_pressed());
+        }
+        // (Let go of in another app.)
+        WindowEvent::Focused(false) => *held = ModifiersState::empty(),
+        _ => return None,
+    }
+    Some(*held)
 }
 
 /// Takes what the on-screen keyboard typed. `kind`: 0 text, 1 Backspace, 2 Enter, 3 Delete.
