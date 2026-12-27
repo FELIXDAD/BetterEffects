@@ -1085,6 +1085,9 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "data-sets-to-files"
       ]
     },
     {
@@ -1850,6 +1853,9 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "import-data-sets"
       ]
     },
     {
@@ -5686,7 +5692,8 @@
         "on"
       ],
       "observations": [
-        "variables"
+        "variables",
+        "variables-visibility"
       ]
     },
     {
@@ -5711,6 +5718,10 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "data-sets",
+        "variables-visibility"
       ]
     },
     {
@@ -5733,6 +5744,9 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "apply-data-set"
       ]
     },
     {
