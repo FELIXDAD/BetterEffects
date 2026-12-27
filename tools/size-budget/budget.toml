@@ -40,9 +40,13 @@ max_mib = 42.0
 [app.targets."x86_64-pc-windows-msvc"]
 max_mib = 50.0
 
-# Linux ELF links Vulkan/SPIR-V, X11+Wayland and AT-SPI/zbus (58.19 MiB stripped;
-# 26.58 MiB as tar.gz).
+# Linux（2026-12-27）：#2675 量到 58.19 MiB。比 Windows 多的是 Vulkan 和 SPIR-V、X11 和 Wayland 两套窗口、
+# 读屏和文件窗口走的 D-Bus。
 [app.targets."x86_64-unknown-linux-gnu"]
+max_mib = 60.0
+
+# 安卓：APK 里的 libbae_android.so（2026-12-27，#2703）。
+[app.targets."aarch64-linux-android"]
 max_mib = 60.0
 
 # 解压后的应用包：macOS 的 BAE.app，Windows 的程序及依赖目录。

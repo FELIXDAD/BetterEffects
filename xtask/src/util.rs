@@ -203,7 +203,11 @@ impl Target {
     }
 
     pub fn is_linux(&self) -> bool {
-        self.triple.contains("-linux")
+        self.triple.contains("-linux-gnu")
+    }
+
+    pub fn is_android(&self) -> bool {
+        self.triple.ends_with("-linux-android")
     }
 
     /// First component of the triple (`aarch64`, `x86_64`).

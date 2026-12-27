@@ -1932,6 +1932,7 @@ impl crate::Device for super::Device {
             super::PipelineCache,
         >,
     ) -> Result<super::RenderPipeline, crate::PipelineError> {
+        log::debug!("render pipeline {:?}", desc.label);
         let dynamic_states = [
             vk::DynamicState::VIEWPORT,
             vk::DynamicState::SCISSOR,
@@ -2232,6 +2233,7 @@ impl crate::Device for super::Device {
             super::PipelineCache,
         >,
     ) -> Result<super::ComputePipeline, crate::PipelineError> {
+        log::debug!("compute pipeline {:?}", desc.label);
         let compiled = self.compile_stage(
             &desc.stage,
             naga::ShaderStage::Compute,

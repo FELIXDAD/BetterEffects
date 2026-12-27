@@ -19,7 +19,7 @@ pub fn android_main(app: AndroidApp) {
 
 /// `BaeActivity.nativeInput(int kind, String text)`, on Android's UI thread.
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_bae_port_BaeActivity_nativeInput<'a>(
+extern "system" fn Java_io_github_felixdad_bae_BaeActivity_nativeInput<'a>(
     mut env: JNIEnv<'a>,
     _class: JClass<'a>,
     kind: jint,

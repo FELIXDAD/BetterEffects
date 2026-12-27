@@ -1,14 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.bae.port">
+    package="io.github.felixdad.bae">
 
-    <!-- Projects refer to footage by path, so BAE needs real files, not content URIs. -->
+    <!-- Projects refer to footage by path, so BAE needs real files, not content URIs. Asked for
+         when a file is opened or saved the first time. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- Working on a project together through a hub; plug-ins from the market. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
-    <!-- extractNativeLibs: FFmpeg is loaded by path (BAE_FFMPEG_DIR). -->
+    <!-- extractNativeLibs: the library is compressed in the APK, less than half as much to
+         download. -->
     <application
         android:label="BAE"
         android:icon="@drawable/icon"

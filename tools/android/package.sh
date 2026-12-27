@@ -1,56 +1,49 @@
 #!/usr/bin/env bash
-# target/dist/BAE-<version>-android-<abi>.apk, with the SDK's own tools (no Gradle).
-# Signed with ANDROID_KEYSTORE (path) / ANDROID_KEYSTORE_PASSWORD, or a debug key kept under
-# target/keystore, which the workflow caches so that later builds install over earlier ones.
+# Packs the built library with the SDK's own tools (no Gradle):
+#   tools/android/package.sh <aarch64|x86_64> [<folder with licences>]
+# → <target>/dist/BAE-<version>-<arch>-android.apk
+# Signed with a key made on the spot, which is for trying it out only: the next one is another,
+# and Android then wants the installed BAE removed first. For a release: tools/android/sign.sh.
 set -euo pipefail
 arch="${1:?aarch64 or x86_64}"
-root="$(cd "$(dirname "$0")/../.." && pwd)"
-cd "$root"
+notices="${2:-}"
+[[ -z "$notices" ]] || notices="$(cd "$notices" && pwd)"
+cd "$(dirname "$0")/../.."
 case "$arch" in aarch64) abi=arm64-v8a ;; x86_64) abi=x86_64 ;; *) exit 2 ;; esac
+target="${CARGO_TARGET_DIR:-target}"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-sdk="${ANDROID_HOME:?the Android SDK}"
-tools="$sdk/build-tools/$(ls -d "$sdk"/build-tools/*/ | xargs -n1 basename | sort -V | tail -1)"
-platform="$sdk/platforms/android-35/android.jar"
-[[ -f "$platform" ]] || platform="$sdk/platforms/android-$(ls "$sdk/platforms" | grep '^android-[0-9]' | sed 's/android-//' | sort -V | tail -1)/android.jar"
-work="target/apk-$abi"
+# 0.2.8 is 20800: a later version has to have a higher one.
+IFS=.- read -r major minor patch _ <<< "$version"
+code="${VERSION_CODE:-$((major * 1000000 + minor * 10000 + patch * 100))}"
+sdk="${ANDROID_HOME:?the folder of the Android SDK}"
+newest() { ls "$1" | grep -E "$2" | sort -V | tail -1; }
+tools="$sdk/build-tools/$(newest "$sdk/build-tools" '^[0-9.]+$')"
+platform="$sdk/platforms/$(newest "$sdk/platforms" '^android-[0-9.]+$')/android.jar"
+work="$target/apk-$abi"
 rm -rf "$work"
-mkdir -p "$work"/{res,gen,classes,dex,root/lib/$abi} target/dist
+mkdir -p "$work"/{gen,classes,dex,root/lib/$abi,root/assets/licenses} "$target/dist"
 
 "$tools/aapt2" compile --dir apps/bae/android/res -o "$work/res.zip"
 "$tools/aapt2" link -I "$platform" --manifest apps/bae/android/AndroidManifest.xml \
-  --min-sdk-version 30 --target-sdk-version 34 \
-  --version-code "${VERSION_CODE:-1}" --version-name "$version" \
+  --min-sdk-version 30 --target-sdk-version 34 --version-code "$code" --version-name "$version" \
   --java "$work/gen" -o "$work/base.apk" "$work/res.zip"
-
 find apps/bae/android/java "$work/gen" -name '*.java' > "$work/sources.txt"
 javac -nowarn --release 11 -encoding UTF-8 -classpath "$platform" -d "$work/classes" "@$work/sources.txt"
 find "$work/classes" -name '*.class' > "$work/classes.txt"
 "$tools/d8" --release --min-api 30 --lib "$platform" --output "$work/dex" "@$work/classes.txt"
 
-cp "target/$arch-linux-android/release/libbae_android.so" "$work/root/lib/$abi/"
-cp "target/ffmpeg-android-$arch"/*.so "$work/root/lib/$abi/"
+cp "$target/$arch-linux-android/release/libbae_android.so" "$work/root/lib/$abi/"
 cp "$work/dex/classes.dex" "$work/root/"
-mkdir -p "$work/root/assets/licenses"
 cp LICENSE "$work/root/assets/licenses/BAE.txt"
-cp "target/ffmpeg-android-$arch/LICENSE.txt" "$work/root/assets/licenses/FFmpeg.txt"
-cp "target/ffmpeg-android-$arch/LICENSE.dav1d.txt" "$work/root/assets/licenses/dav1d.txt"
-cp assets/licenses/ufbx.txt "$work/root/assets/licenses/"
-(cd "$work/root" && zip -qr ../base.apk .)
+[[ -z "$notices" ]] || cp -R "$notices/." "$work/root/assets/licenses/"
+(cd "$work/root" && zip -9 -qr ../base.apk .)
 "$tools/zipalign" -f -p 4 "$work/base.apk" "$work/aligned.apk"
 
-if [[ -z "${ANDROID_KEYSTORE:-}" ]]; then
-  ANDROID_KEYSTORE=target/keystore/debug.p12
-  ANDROID_KEYSTORE_PASSWORD=android
-  if [[ ! -f "$ANDROID_KEYSTORE" ]]; then
-    mkdir -p target/keystore
-    keytool -genkeypair -keystore "$ANDROID_KEYSTORE" -storetype PKCS12 -storepass android \
-      -alias bae -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=BAE debug"
-  fi
-fi
-export ANDROID_KEYSTORE_PASSWORD
-out="target/dist/BAE-$version-android-$abi.apk"
-"$tools/apksigner" sign --ks "$ANDROID_KEYSTORE" --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+keytool -genkeypair -keystore "$work/trial.p12" -storetype PKCS12 -storepass android -alias bae \
+  -keyalg RSA -keysize 2048 -validity 365 -dname "CN=BAE trial" 2>/dev/null
+out="$target/dist/BAE-$version-$arch-android.apk"
+"$tools/apksigner" sign --ks "$work/trial.p12" --ks-pass pass:android --v4-signing-enabled false \
   --out "$out" "$work/aligned.apk"
-"$tools/apksigner" verify --print-certs "$out"
-rm -f "$out.idsig"
+"$tools/apksigner" verify "$out"
+rm -rf "$work"
 ls -l "$out"

@@ -1,4 +1,4 @@
-package dev.bae.port;
+package io.github.felixdad.bae;
 
 import android.app.AlertDialog;
 import android.app.NativeActivity;
@@ -10,6 +10,8 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
+import android.system.ErrnoException;
+import android.system.Os;
 import android.text.InputType;
 import android.view.KeyEvent;
 import android.view.View;
@@ -20,6 +22,7 @@ import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.Toast;
 
 import java.util.concurrent.CountDownLatch;
 
@@ -42,6 +45,8 @@ public final class BaeActivity extends NativeActivity {
     private boolean resumed;
     /** The dialog BAE's thread waits for. */
     private Waiting waiting;
+    /** The user was sent to the settings to allow access to the files. */
+    private boolean askedForFiles;
 
     static native void nativeInput(int kind, String text);
 
@@ -66,12 +71,23 @@ public final class BaeActivity extends NativeActivity {
 
     @Override
     protected void onCreate(Bundle state) {
-        // Before super: it starts BAE's thread, which asks for libraryDir().
+        // Before super: it starts BAE's thread.
         current = this;
+        // For looking into a problem (docs/BUILDING.md):
+        // adb shell am start -S -n io.github.felixdad.bae/.BaeActivity -e BAE_WARM_UP all
+        for (String name : new String[] {"BAE_LOG", "BAE_WARM_UP"}) {
+            String value = getIntent().getStringExtra(name);
+            if (value != null) {
+                try {
+                    Os.setenv(name, value, true);
+                } catch (ErrnoException e) {
+                    // Without it, then.
+                }
+            }
+        }
         super.onCreate(state);
         keyboard = new KeyboardView(this);
         addContentView(keyboard, new ViewGroup.LayoutParams(1, 1));
-        askForFiles();
     }
 
     @Override
@@ -112,14 +128,17 @@ public final class BaeActivity extends NativeActivity {
         android.os.Process.killProcess(android.os.Process.myPid());
     }
 
-    private void askForFiles() {
-        if (Environment.isExternalStorageManager()) {
-            return;
-        }
-        new AlertDialog.Builder(this)
+    /**
+     * What is shown instead of the files as long as BAE may not read them. The settings are
+     * another activity: the dialog BAE waits for is cancelled then, and the user opens the
+     * files again when they come back.
+     */
+    private AlertDialog askForFiles() {
+        return new AlertDialog.Builder(this)
                 .setTitle(R.string.files_title)
                 .setMessage(R.string.files_message)
                 .setPositiveButton(R.string.files_allow, (d, w) -> {
+                    askedForFiles = true;
                     Uri app = Uri.parse("package:" + getPackageName());
                     try {
                         startActivity(new Intent(
@@ -172,12 +191,19 @@ public final class BaeActivity extends NativeActivity {
         synchronized (lock) {
             resumed = true;
         }
+        if (askedForFiles) {
+            askedForFiles = false;
+            if (Environment.isExternalStorageManager()) {
+                Toast.makeText(this, R.string.files_again, Toast.LENGTH_LONG).show();
+            }
+        }
     }
 
     /** Paths separated by line feeds; null when cancelled. */
     static String pick(int mode, String title, String extensions, String folder, String name) {
-        return ask((activity, waiting) ->
-                new FileBrowser(activity, waiting, mode, title, extensions, folder, name).open());
+        return ask((activity, waiting) -> Environment.isExternalStorageManager()
+                ? new FileBrowser(activity, waiting, mode, title, extensions, folder, name).open()
+                : activity.askForFiles());
     }
 
     static void message(String title, String body) {
@@ -186,11 +212,6 @@ public final class BaeActivity extends NativeActivity {
                 .setMessage(body)
                 .setPositiveButton(android.R.string.ok, null)
                 .show());
-    }
-
-    static String libraryDir() {
-        BaeActivity activity = current;
-        return activity == null ? null : activity.getApplicationInfo().nativeLibraryDir;
     }
 
     static String clipboardText() {

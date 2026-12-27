@@ -30,19 +30,19 @@ pub fn android_main(app: AndroidApp) {
         .unwrap_or_else(|| PathBuf::from("/data/local/tmp"));
     let cache = files.with_file_name("cache");
     let _ = std::fs::create_dir_all(&cache);
-    let libraries = bae_android_host::library_dir().unwrap_or_default();
     // SAFETY: BAE has started no other thread yet.
     unsafe {
         std::env::set_var("BAE_HOME", &files);
         std::env::set_var("HOME", "/storage/emulated/0");
         std::env::set_var("TMPDIR", &cache);
-        std::env::set_var("BAE_FFMPEG_DIR", libraries);
     }
     let _ = APP.set(app);
     let _ = crate::run();
     // The process stays when an activity ends, but winit makes one event loop per process:
-    // the next start needs a new one.
-    std::process::exit(0);
+    // the next start needs a new one. Without the C library's clean-up, under which the
+    // graphics driver goes away while threads still use it.
+    // SAFETY: ends the process.
+    unsafe { libc::_exit(0) }
 }
 
 pub(crate) fn app() -> AndroidApp {

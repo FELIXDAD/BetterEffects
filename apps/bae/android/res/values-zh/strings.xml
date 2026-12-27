@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="files_title">文件访问权限</string>
-    <string name="files_message">工程按路径引用素材。BAE 需要“所有文件访问权限”才能打开和保存它们。</string>
+    <string name="files_message">项目按路径引用素材。BAE 要有“所有文件访问权限”，才能打开和保存项目、读取素材。</string>
+    <string name="files_again">现在可以打开和保存文件了，请再点一次。</string>
     <string name="files_allow">去开启</string>
     <string name="new_folder">新建文件夹</string>
 </resources>

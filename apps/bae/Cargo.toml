@@ -82,6 +82,7 @@ rfd = { workspace = true, features = ["xdg-portal", "wayland"] }
 # Android: the activity's dialogs and clipboard (`shell::android_dialogs`) and the
 # native-activity window.
 bae-android-host.workspace = true
+libc.workspace = true
 winit = { workspace = true, features = ["android-native-activity"] }
 
 # Save As on Windows drives IFileSaveDialog itself (`shell::win_save`, issue #126).

@@ -1,4 +1,4 @@
-//! Calls the static methods of `dev.bae.port.BaeActivity`.
+//! Calls the static methods of `BaeActivity` (`apps/bae/android`).
 //!
 //! The dialogs block the calling thread until they are closed, as the Mac's and Windows'
 //! do. That is BAE's own thread, never Android's UI thread, which draws the dialog; the
@@ -11,7 +11,7 @@ use jni::errors::Result;
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::{JNIEnv, JavaVM};
 
-const ACTIVITY: &str = "dev.bae.port.BaeActivity";
+const ACTIVITY: &str = "io.github.felixdad.bae.BaeActivity";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
@@ -95,11 +95,6 @@ pub fn show_keyboard(show: bool) {
         env.call_static_method(class, "showKeyboard", "(Z)V", &[JValue::Bool(show.into())])?;
         Ok(())
     });
-}
-
-/// Where Android unpacked the APK's `lib*.so`.
-pub fn library_dir() -> Option<String> {
-    string("libraryDir")
 }
 
 fn string(method: &str) -> Option<String> {

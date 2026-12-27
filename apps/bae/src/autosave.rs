@@ -76,6 +76,8 @@ struct Written {
 /// Auto-save timer.
 pub struct AutoSave {
     since: Instant,
+    /// The next copy does not wait for its time.
+    hurried: bool,
     /// Where untitled projects' copies go without a custom folder.
     untitled: Option<PathBuf>,
     /// The state the last copy holds.
@@ -104,6 +106,7 @@ impl AutoSave {
     pub fn new(untitled: Option<PathBuf>) -> Self {
         Self {
             since: Instant::now(),
+            hurried: false,
             untitled,
             copied: None,
             failures: 0,
@@ -184,6 +187,18 @@ impl AutoSave {
         }
     }
 
+    /// The next [`Self::tick`] makes a copy, if there is something new to copy.
+    #[cfg(target_os = "android")]
+    pub fn hurry(&mut self) {
+        self.hurried = true;
+    }
+
+    /// Whether a copy is being written.
+    #[cfg(target_os = "android")]
+    pub fn is_writing(&self) -> bool {
+        self.running.is_some()
+    }
+
     /// Saves a copy when due and the project changed since it was saved
     /// and since the last copy; returns where, once it is written.
     pub fn tick(
@@ -206,7 +221,8 @@ impl AutoSave {
         }
         let started = queue.is_some_and(|q| q.lock().take_render_start());
         let on_render = started && prefs.bool("project.auto_save_on_render_queue");
-        if !on_render && self.deadline(prefs).is_none_or(|d| now < d) {
+        let asked = on_render || std::mem::take(&mut self.hurried);
+        if !asked && self.deadline(prefs).is_none_or(|d| now < d) {
             return None;
         }
         self.since = now;

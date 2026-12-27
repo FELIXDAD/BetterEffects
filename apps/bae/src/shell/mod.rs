@@ -37,8 +37,6 @@ mod mac_panels;
 #[cfg(target_os = "macos")]
 mod mac_quit;
 pub(crate) mod menu;
-#[cfg(target_os = "android")]
-mod menu_bar;
 mod native_menus;
 mod numpad;
 #[cfg(target_os = "macos")]
@@ -3999,8 +3997,6 @@ impl Shell {
             (menu.map(|menu| (menu, &mut self.menu_bar)), None)
         };
         let opening = self.reading.as_ref().map(|job| job.path.as_path());
-        #[cfg(target_os = "android")]
-        let (menu_bar, mut menu_chosen) = (self.menu.as_ref(), None);
         let output = view.egui_ctx.run_ui(input, |ui| {
             #[cfg(not(any(target_os = "macos", windows)))]
             if let Some((menu, bar)) = &mut menu_bar {
@@ -4032,12 +4028,6 @@ impl Shell {
             let _ = self.proxy.send_event(event);
         }
         self.ui_passes += 1;
-        #[cfg(target_os = "android")]
-        if let Some(id) = menu_chosen {
-            let _ = self
-                .proxy
-                .send_event(UserEvent::Menu(muda::MenuEvent { id }, None));
-        }
         #[cfg(target_os = "android")]
         crate::android::set_ime(output.platform_output.ime.is_some());
         // The floating windows' passes (run inside the main one).
@@ -4938,6 +4928,14 @@ impl ApplicationHandler<UserEvent> for Shell {
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(view) = self.view.as_mut() {
             view.surface.resize(0, 0);
+        }
+        // From here on the system may end BAE without another word.
+        self.autosave.hurry();
+        self.run_autosave();
+        let began = Instant::now();
+        while self.autosave.is_writing() && began.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(10));
+            self.run_autosave();
         }
     }
 

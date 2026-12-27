@@ -33,6 +33,7 @@ Builds `bae` in release mode and packages it into <target-dir>/dist/:
   macOS    BAE.app (ad-hoc signed, not notarized) and BAE-<version>-<arch>-macos.dmg
   Windows  BAE-<version>-<arch>-windows.zip (bae.exe, LICENSE, README.md)
   Linux    BAE-<version>-<arch>-linux.tar.gz (bae, install.sh, icon, list entry, file types)
+  Android  BAE-<version>-<arch>-android.apk, with a trial signature (docs/BUILDING.md)
 All include ThirdPartyNotices/ (licenses of bundled third-party assets).
 ";
 
@@ -107,9 +108,12 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let ws = Workspace::load()?;
     let budgets = Budgets::load(&ws)?;
     let target = Target::resolve(build.target)?;
+    if target.is_android() {
+        return package_android(&ws, &budgets, &target, build.no_build);
+    }
     if !target.is_macos() && !target.is_windows() && !target.is_linux() {
         bail!(
-            "`dist` packages macOS, Windows and Linux targets only, not `{}`",
+            "`dist` packages macOS, Windows, Linux and Android targets only, not `{}`",
             target.triple
         );
     }
@@ -336,6 +340,49 @@ fn package_windows(
     let zip = dist.join(format!("{name}.zip"));
     zip_dir(&stage, &zip, stamp)?;
     Ok((stage, zip))
+}
+
+/// The APK, with the tools of the Android SDK and NDK (`tools/android/`).
+fn package_android(
+    ws: &Workspace,
+    budgets: &Budgets,
+    target: &Target,
+    no_build: bool,
+) -> Result<()> {
+    let version = &ws.package(APP_PACKAGE)?.version;
+    let dist = ws.target_directory.join("dist");
+    let notices = tempfile::tempdir()?;
+    copy_third_party_notices(ws, notices.path())?;
+    let script = match no_build {
+        true => "package.sh",
+        false => "build.sh",
+    };
+    util::run(
+        Command::new("bash")
+            .arg(ws.workspace_root.join("tools/android").join(script))
+            .arg(target.arch())
+            .arg(notices.path().join("ThirdPartyNotices"))
+            .env("CARGO_TARGET_DIR", &ws.target_directory),
+    )?;
+    let library = ws
+        .target_directory
+        .join(&target.triple)
+        .join("release/libbae_android.so");
+    let apk = dist.join(format!(
+        "{BUNDLE_NAME}-{version}-{}-android.apk",
+        target.arch()
+    ));
+    let rows = [("app", &library), ("installer", &apk)]
+        .into_iter()
+        .map(|(budget, file)| {
+            let what = format!("`{}`", file_name(file));
+            let size = util::dir_size(file)?;
+            Ok(budgets.get(budget)?.row(what, size, &target.triple))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let markdown = util::size_table(&format!("BAE package: {}", target.triple), &rows);
+    println!("\n{markdown}");
+    util::append_step_summary(&markdown)
 }
 
 /// What the Linux package has besides the program and its licences: from
