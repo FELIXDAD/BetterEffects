@@ -1,0 +1,40 @@
+name: tmp uisize size mac
+on: { push: { branches: ['tmp/uisize-size-mac'] } }
+permissions: { contents: write }
+concurrency: { group: 'uisize-size-mac', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0', RUST_BACKTRACE: 1 }
+jobs:
+  run:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: tmp/uisize-size-src, fetch-depth: 2 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: 'uisize-mac', save-if: true, cache-on-failure: true }
+      - run: mkdir -p ../keep
+      - if: '!cancelled()'
+        run: |
+          set -o pipefail; echo '### cargo build --locked -p bae && mkdir -p ../exe && cp target/debug/bae ../exe/after && cp target/debug/bae target/bae-after' >> ../out.txt; { cargo build --locked -p bae && mkdir -p ../exe && cp target/debug/bae ../exe/after && cp target/debug/bae target/bae-after; } 2>&1 | tee -a ../out.txt
+      - if: '!cancelled()'
+        run: |
+          set -o pipefail; echo '### cargo test --locked -p bae-shell --lib -- acceptance::tools acceptance::narrow_window acceptance::layout acceptance::dialogs acceptance::settings acceptance::appearance_preferences acceptance::shortcuts_dialog acceptance::i18n_scan' >> ../out.txt; { cargo test --locked -p bae-shell --lib -- acceptance::tools acceptance::narrow_window acceptance::layout acceptance::dialogs acceptance::settings acceptance::appearance_preferences acceptance::shortcuts_dialog acceptance::i18n_scan; } 2>&1 | tee -a ../out.txt
+      - if: '!cancelled()'
+        run: |
+          set -o pipefail; echo '### BAE_TEXT_REPORT=$PWD/../keep cargo test --locked -p bae-shell --lib -- acceptance::text_size' >> ../out.txt; { BAE_TEXT_REPORT=$PWD/../keep cargo test --locked -p bae-shell --lib -- acceptance::text_size; } 2>&1 | tee -a ../out.txt
+      - if: '!cancelled()'
+        run: |
+          set -o pipefail; echo '### git checkout -q HEAD^ -- crates apps && cargo build --locked -p bae && cp target/debug/bae ../exe/before; git checkout -q HEAD -- crates apps' >> ../out.txt; { git checkout -q HEAD^ -- crates apps && cargo build --locked -p bae && cp target/debug/bae ../exe/before; git checkout -q HEAD -- crates apps; } 2>&1 | tee -a ../out.txt
+      - if: '!cancelled()'
+        run: |
+          set -o pipefail; echo '### python3 uisize/frames.py ../exe/before ../exe/after' >> ../out.txt; { python3 uisize/frames.py ../exe/before ../exe/after; } 2>&1 | tee -a ../out.txt
+      - uses: actions/upload-artifact@v4
+        if: '!cancelled()'
+        with: { name: program, path: 'target/bae-after', retention-days: 2 }
+      - if: always()
+        run: |
+          git switch -q --orphan result && git clean -fdxq -e target 2>/dev/null; mv ../out.txt . || echo nothing > out.txt; cp -r ../keep . 2>/dev/null || true
+          git add out.txt keep 2>/dev/null || git add out.txt; git -c user.name=ci -c user.email=ci@example.invalid commit -qm 'result ${{ job.status }}'
+          git push -qf origin HEAD:refs/heads/tmp/uisize-size-mac-out
