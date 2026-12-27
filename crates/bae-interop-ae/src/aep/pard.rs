@@ -505,10 +505,12 @@ pub(super) fn param(mn: &str, pard: &[u8], pdnm: Option<&str>) -> Option<EffectP
         _ => return None,
     };
     let mut name = f.cstr(16, 32);
-    if name.is_empty() && !matches!(kind, ParamKind::Popup { .. }) {
+    let nameless = name.trim().is_empty() && matches!(kind, ParamKind::Checkbox);
+    if (name.is_empty() || nameless) && !matches!(kind, ParamKind::Popup { .. }) {
         // A checkbox or button named by its caption.
         name = pdnm.unwrap_or_default().to_owned();
     }
+    let nameless = nameless && !name.is_empty();
     let still = flags & CANNOT_TIME_VARY != 0;
     let slider = matches!(kind, ParamKind::Slider { .. });
     Some(EffectParamDef {
@@ -532,6 +534,7 @@ pub(super) fn param(mn: &str, pard: &[u8], pdnm: Option<&str>) -> Option<EffectP
             ae_type: f.u8(15),
             default_ref,
             former_id: None,
+            nameless,
         },
     })
 }
@@ -693,6 +696,7 @@ mod tests {
         assert!(slider.flags.cannot_time_vary);
         // Named by its caption; hidden.
         assert_eq!(checkbox.name, "Glow");
+        assert!(checkbox.flags.nameless);
         assert_eq!(checkbox.default, Some(Value::Bool(true)));
         assert!(checkbox.flags.hidden);
         // A fraction of the layer's size.

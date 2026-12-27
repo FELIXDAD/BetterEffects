@@ -894,6 +894,9 @@ impl AnimEvaluator {
             out.content = self.content(stage, l, depth, passed)?;
             out.unseen = matches!(&out.content, LayerContent::Comp(_))
                 && matches!(&l.source, LayerSource::Comp { nested: Some(n), .. } if n.unseen);
+            if let (LayerKind::Null, LayerSource::Asset { info, .. }) = (&l.kind, &l.source) {
+                out.read_as = (info.kind == "solid").then(|| Box::new(solid(info)));
+            }
             for read in &l.read_precomps {
                 let Some(r) = ec.layers.iter().find(|r| r.path == read.layer) else {
                     continue;
@@ -1204,14 +1207,7 @@ impl AnimEvaluator {
                 }
             },
             LayerSource::Asset { asset, time, info } => Ok(match info.kind.as_str() {
-                "solid" => LayerContent::Solid {
-                    color: info
-                        .solid_color
-                        .unwrap_or([0.5, 0.5, 0.5, 1.0])
-                        .map(|v| v as f32),
-                    width: info.width,
-                    height: info.height,
-                },
+                "solid" => solid(info),
                 "footage" | "sequence" | "placeholder"
                     if let Some((proxy, file)) = self.proxy_for(stage, asset, false) =>
                 {
@@ -1319,6 +1315,18 @@ impl AnimEvaluator {
                 _ => LayerContent::None,
             }),
         }
+    }
+}
+
+/// A solid's colour and size.
+fn solid(info: &bae_anim::AssetInfo) -> LayerContent {
+    LayerContent::Solid {
+        color: info
+            .solid_color
+            .unwrap_or([0.5, 0.5, 0.5, 1.0])
+            .map(|v| v as f32),
+        width: info.width,
+        height: info.height,
     }
 }
 

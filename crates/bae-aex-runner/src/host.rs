@@ -988,6 +988,7 @@ impl Call {
                 whole: None,
                 others: Vec::new(),
                 layer_ids: Vec::new(),
+                apart: Vec::new(),
                 input_asked: None,
                 asks_whole: false,
                 wanted: Vec::new(),
@@ -1263,6 +1264,8 @@ pub(crate) struct FrameCall {
     others: Vec<(u32, LayerTime, ae::PF_EffectWorld)>,
     /// Layer parameters set to a layer: the parameter and the layer's id.
     pub(crate) layer_ids: Vec<(usize, u32)>,
+    /// [`FrameContext::apart`], by where the parameter is among the effect's.
+    apart: Vec<usize>,
     /// What of the input the plug-in checked out (SMART_PRE_RENDER).
     input_asked: Option<ae::PF_LRect>,
     /// It asked for its layer with `preserve_rgb_of_zero_alpha`
@@ -1714,6 +1717,23 @@ impl FrameCall {
             .position(|(p, t, _)| *p as usize == index && self.is_now(t.time, t.scale))
     }
 
+    /// It draws with layer parameter `index`, one [`Self::apart`]: that is made for the
+    /// next frame too. Whether BAE did not send it for this one.
+    fn reads_unsent(&mut self, index: usize) -> bool {
+        let at = self.when.at;
+        let read = (
+            index as u32,
+            LayerTime {
+                time: at.time,
+                scale: at.scale,
+            },
+        );
+        if self.rendering && !self.read.contains(&read) {
+            self.read.push(read);
+        }
+        self.param_layer(index).is_none()
+    }
+
     /// What a checkout of layer parameter `param`'s layer (0: the effect's
     /// own) at `t`, not the frame's time, gets. One BAE did not send is noted:
     /// BAE renders the layer then and sends it next time.
@@ -1752,7 +1772,10 @@ impl FrameCall {
     fn layer_then(&mut self, index: usize, t: LayerTime) -> ae::PF_LayerDef {
         let own = self.own_layer(index);
         let got = if own || self.layer_id(index).is_some() {
-            let whose = if own { 0 } else { index as u32 };
+            let whose = match own && !self.apart.contains(&index) {
+                true => 0,
+                false => index as u32,
+            };
             if self.rendering && !self.read.contains(&(whose, t)) {
                 self.read.push((whose, t));
             }
@@ -2305,7 +2328,9 @@ unsafe fn checkout(
         return ae::PF_Err_NONE as ae::PF_Err;
     }
     let index = index as usize;
-    let def = if frame.is_now(what_time, time_scale) {
+    let now = frame.is_now(what_time, time_scale);
+    let apart = now && frame.apart.contains(&index);
+    let def = if now && !(apart && frame.reads_unsent(index)) {
         frame.defs.get(index).copied()
     } else {
         let Some(&now) = frame.defs.get(index) else {
@@ -2630,7 +2655,12 @@ unsafe extern "C" fn checkout_layer(
     if !frame.rendering && time_scale > 0 {
         frame.ask_values(asked_time.seconds());
     }
-    let checkout = if !frame.own_layer(index as usize) {
+    let checkout = if frame.apart.contains(&(index as usize)) {
+        match frame.param_layer(index as usize) {
+            Some(i) if frame.is_now(what_time, time_scale) => Checkout::Other(i),
+            _ => frame.at_another_time(index as u32, asked_time),
+        }
+    } else if !frame.own_layer(index as usize) {
         match frame.param_layer(index as usize) {
             // (0: set to none.)
             _ if frame.layer_id(index as usize).unwrap_or(0) == 0 => Checkout::Nothing,
@@ -2666,6 +2696,7 @@ unsafe extern "C" fn checkout_layer(
     }
     // (A missing one: as big as the input.)
     let bounds = match checkout {
+        Checkout::Missing if frame.apart.contains(&(index as usize)) => frame.whole_rect(),
         Checkout::Input | Checkout::Missing => world_rect(&frame.input),
         Checkout::Other(i) => world_rect(&frame.others[i].2),
         Checkout::Nothing => lrect(0, 0),
@@ -5991,7 +6022,8 @@ impl Module {
             }
         }
         // Layer parameters on the effect's own layer (set to it, or left at
-        // a default of "this layer") check out its input.
+        // a default of "this layer") check out its input, or what BAE sent for them.
+        let at = when.at;
         for (i, def) in defs.iter_mut().enumerate().skip(1) {
             if def.param_type != ae::PF_Param_LAYER {
                 continue;
@@ -6008,7 +6040,12 @@ impl Module {
                 // (Its default stays: that is what says whose picture it is.)
                 // SAFETY: a layer definition's member is `ld`.
                 let dephault = unsafe { def.u.ld.dephault };
-                def.u.ld = own_picture(input);
+                let mut sent = others.iter_mut();
+                let apart = sent.find(|(p, t, _)| *p as usize == i && t.is(at.time, at.scale));
+                def.u.ld = match apart {
+                    Some((.., w)) => own_picture(w),
+                    None => own_picture(input),
+                };
                 def.u.ld.dephault = dephault;
             }
         }
@@ -6067,6 +6104,7 @@ impl Module {
                 input_asked: None,
                 asks_whole: false,
                 wanted: Vec::new(),
+                apart: context.apart.iter().map(|i| *i as usize).collect(),
                 asked_values: std::sync::Mutex::default(),
                 arbitrary,
                 comp: comp.iter().map(|l| comp_slot(&when, l)).collect(),
@@ -8642,6 +8680,148 @@ pub(crate) mod tests {
         assert_eq!(again.count(), 4);
         assert_eq!(render(&mut instance, 11, false).unwrap(), 11);
         module.forget(instance);
+    }
+
+    /// A SmartFX effect with a layer parameter that starts on its own layer: 100 times the
+    /// red of what PF_CHECKOUT_PARAM gives it, 10 times that of the SmartFX checkout, and
+    /// the red of its input.
+    unsafe extern "C" fn itself_and_its_input(
+        cmd: ae::PF_Cmd,
+        in_data: *mut ae::PF_InData,
+        out_data: *mut ae::PF_OutData,
+        _: ae::PF_ParamList,
+        _: *mut ae::PF_LayerDef,
+        extra: *mut c_void,
+    ) -> ae::PF_Err {
+        // SAFETY: the host's structs of each command.
+        unsafe {
+            let (i, o) = (&mut *in_data, &mut *out_data);
+            let (now, step, scale) = (i.current_time, i.time_step, i.time_scale);
+            match cmd as u32 {
+                c if c == ae::PF_Cmd_GLOBAL_SETUP as u32 => {
+                    o.out_flags2 = ae::PF_OutFlag2_SUPPORTS_SMART_RENDER as _;
+                }
+                c if c == ae::PF_Cmd_PARAMS_SETUP as u32 => {
+                    let mut def: ae::PF_ParamDef = std::mem::zeroed();
+                    def.param_type = ae::PF_Param_LAYER;
+                    def.u.ld.dephault = ae::PF_LayerDefault_MYSELF as _;
+                    i.inter.add_param.unwrap()(i.effect_ref, -1, &mut def);
+                    o.num_params = 2;
+                }
+                c if c == ae::PF_Cmd_SMART_PRE_RENDER as u32 => {
+                    let x = &mut *extra.cast::<ae::PF_PreRenderExtra>();
+                    let request = (*x.input).output_request;
+                    let mut result: ae::PF_CheckoutResult = std::mem::zeroed();
+                    let checkout = (*x.cb).checkout_layer.unwrap();
+                    for (at, id) in [(1, 1), (0, 0)] {
+                        checkout(
+                            i.effect_ref,
+                            at,
+                            id,
+                            &request,
+                            now,
+                            step,
+                            scale,
+                            &mut result,
+                        );
+                    }
+                    (*x.output).result_rect = result.result_rect;
+                    (*x.output).max_result_rect = result.max_result_rect;
+                }
+                c if c == ae::PF_Cmd_SMART_RENDER as u32 => {
+                    let cb = &*(*extra.cast::<ae::PF_SmartRenderExtra>()).cb;
+                    let red = |w: &ae::PF_LayerDef| (*w.data).red;
+                    let mut sum = 0;
+                    for (id, times) in [(1, 10), (0, 1)] {
+                        let mut world = std::ptr::null_mut();
+                        let e = cb.checkout_layer_pixels.unwrap()(i.effect_ref, id, &mut world);
+                        if e != 0 {
+                            return e;
+                        }
+                        sum += times * red(&*world);
+                    }
+                    let mut def: ae::PF_ParamDef = std::mem::zeroed();
+                    let checkout = i.inter.checkout_param.unwrap();
+                    checkout(i.effect_ref, 1, now, step, scale, &mut def);
+                    sum += 100 * red(&def.u.ld);
+                    let mut output = std::ptr::null_mut();
+                    cb.checkout_output.unwrap()(i.effect_ref, &mut output);
+                    (*(*output).data).red = sum;
+                }
+                _ => {}
+            }
+        }
+        0
+    }
+
+    /// AE 26.2.1 gives a layer parameter on the effect's own layer that layer's source,
+    /// which its masks and the effects before make another picture than the input: BAE
+    /// says so, and sends it when the plug-in asks.
+    #[test]
+    fn its_own_layer_can_be_another_picture_than_its_input() {
+        let module = super::dialog::tests::set_up("Itself", itself_and_its_input);
+        let (when, input, depth) = (still_frame(), Rect::sized(4, 2), Depth::Eight);
+        let now = LayerTime {
+            time: when.at.time,
+            scale: when.at.scale,
+        };
+        for (value, apart, asks, red) in [
+            (ParamValue::None, false, vec![], 111),
+            (ParamValue::None, true, vec![(1, now)], 221),
+            (ParamValue::Layer(when.layer.id), true, vec![(1, now)], 221),
+        ] {
+            let kept = Default::default();
+            let mut instance = module.instance(1, &when, [4, 2], &kept).unwrap();
+            let context = FrameContext {
+                apart: if apart { vec![1] } else { Vec::new() },
+                ..FrameContext::default()
+            };
+            let values = [value];
+            let pre = module
+                .bounds(
+                    &mut instance,
+                    &when,
+                    &values,
+                    input,
+                    None,
+                    depth,
+                    &[],
+                    &context,
+                )
+                .unwrap();
+            assert_eq!(pre.times, asks);
+            let layer = |red: u8| [255, red, 0, 0].repeat(8);
+            let (mut one, mut two, mut out) = (layer(1), layer(2), layer(0));
+            fn world(pixels: &mut [u8]) -> World<'_> {
+                World {
+                    width: 4,
+                    height: 2,
+                    depth: Depth::Eight,
+                    origin: [0, 0],
+                    pixels,
+                }
+            }
+            let mut others = match apart {
+                true => vec![(1, now, world(&mut two))],
+                false => Vec::new(),
+            };
+            module
+                .render(
+                    &mut instance,
+                    &when,
+                    &values,
+                    &mut world(&mut one),
+                    &mut others,
+                    &mut [],
+                    &[],
+                    &context,
+                    &mut world(&mut out),
+                )
+                .unwrap();
+            drop(others);
+            assert_eq!(out[1], red);
+            module.forget(instance);
+        }
     }
 
     /// An 8-bit SmartFX effect that asks for as much of parameter 1's layer as the

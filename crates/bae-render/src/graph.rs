@@ -61,7 +61,8 @@ mod under;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use bae_model::{PrimPath, Time};
+use bae_model::effect::layer_stage_id;
+use bae_model::{PrimPath, Time, Value};
 use glam::{DAffine2, DMat4, DVec2};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
@@ -1364,12 +1365,7 @@ pub trait CompFrames {
     }
 
     /// What property `attr` of `layer` is at comp time `time`, after its expression.
-    fn expressed(
-        &mut self,
-        _layer: &PrimPath,
-        _attr: &str,
-        _time: Time,
-    ) -> Option<bae_model::Value> {
+    fn expressed(&mut self, _layer: &PrimPath, _attr: &str, _time: Time) -> Option<Value> {
         None
     }
 
@@ -1553,6 +1549,33 @@ fn alone(comp: &RenderComp, path: &PrimPath, source: bool) -> RenderComp {
         }
     }
     out
+}
+
+/// Whether the picture of `from`, one of `layers`, with its effects takes `to` with its
+/// effects: it is that layer, or an effect of it is set to one that does.
+fn reads(layers: &[RenderLayer], from: &PrimPath, to: &PrimPath) -> bool {
+    let (mut found, mut next) = (vec![from], 0);
+    while let Some(&path) = found.get(next) {
+        if path == to {
+            return true;
+        }
+        next += 1;
+        let Some(layer) = layers.iter().find(|l| l.path == *path) else {
+            continue;
+        };
+        for effect in layer.effects.iter().filter(|e| e.enabled) {
+            for (id, value) in &effect.params {
+                let menu = layer_stage_id(*id);
+                if let Value::PrimRef(read) = value
+                    && matches!(effect.param(menu), Some(Value::Int(3)))
+                    && !found.contains(&read)
+                {
+                    found.push(read);
+                }
+            }
+        }
+    }
+    false
 }
 
 /// `comp` with layer `path` as an effect that is set to it reads it: on, without its
@@ -6334,7 +6357,7 @@ impl Builder<'_, '_> {
             effect: put_back.def().match_name.clone(),
             enabled: true,
             params: opaque
-                .then_some((1, bae_model::Value::Bool(true)))
+                .then_some((1, Value::Bool(true)))
                 .into_iter()
                 .collect(),
         };
@@ -6391,7 +6414,7 @@ impl Builder<'_, '_> {
         };
         let (parameter_keys, document) = self.effect_keys(&*effect, &instance);
         instance.path.hash(&mut h);
-        crate::input::hash_value(&bae_model::Value::String(instance.effect.clone()), &mut h);
+        crate::input::hash_value(&Value::String(instance.effect.clone()), &mut h);
         for (id, value) in &instance.params {
             id.hash(&mut h);
             crate::input::hash_value(value, &mut h);
@@ -7037,9 +7060,28 @@ impl Builder<'_, '_> {
             };
             layer = &read;
         }
+        let null;
+        if by.is_some()
+            && let Some(content) = &layer.read_as
+        {
+            null = RenderLayer {
+                content: (**content).clone(),
+                ..layer.clone()
+            };
+            layer = &null;
+        }
+        // An adjustment layer set to itself is what is below it, whatever the menu says
+        // (AE 26.2.1).
+        let below = by == Some(&dep.layer)
+            && layer.adjustment
+            && matches!(
+                dep.stage,
+                LayerStage::Source | LayerStage::Masks | LayerStage::EffectsAndMasks
+            );
         // Resolve Essential Properties first. A matching crop then shares the
         // ordinary precomp node, even when a different layer requested it.
         if let Some((bounds, roi)) = region
+            && !below
             && dep.stage == LayerStage::Source
             && let LayerContent::Comp(nested) = &layer.content
             && scale == 1.0
@@ -7059,8 +7101,24 @@ impl Builder<'_, '_> {
             return Ok(None);
         }
         let mut stage = dep.stage.clone();
+        if below {
+            let Some(first) = layer.effects.first() else {
+                return Ok(None);
+            };
+            stage = LayerStage::BeforeEffect {
+                effect: first.path.clone(),
+                native_motion_blur: true,
+            };
+        } else if stage == LayerStage::EffectsAndMasks && by.is_some() && layer.adjustment {
+            // Its effects are for what is below it (AE 26.2.1).
+            stage = LayerStage::Masks;
+        }
         let whole = matches!(stage, LayerStage::EffectsAndMasks | LayerStage::Rendered);
-        if whole && self.resolving.contains(&dep.layer) {
+        // The effect's own layer, or one that reads that back with its effects, comes
+        // without effects, from whichever of them the loop is looked at (AE 26.2.1).
+        let looped = stage == LayerStage::EffectsAndMasks
+            && by.is_some_and(|by| reads(&at.layers, &dep.layer, by));
+        if whole && (looped || self.resolving.contains(&dep.layer)) {
             self.warn(format!(
                 "{}: circular layer reference, using the layer with its masks",
                 dep.layer
