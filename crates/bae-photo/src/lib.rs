@@ -38,3 +38,5 @@ pub const MASK: &str = "mask";
 pub const VECTOR_MASK: &str = "vector_mask";
 pub const ADJUST: &str = "adjust";
 pub const FILTERS: &str = "filters";
+/// As in a layer of a comp.
+pub const STYLES: &str = "layer_styles";

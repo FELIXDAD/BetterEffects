@@ -1,8 +1,8 @@
 //! A document as it is seen: its layers one on the other, a tile at a time.
 //!
 //! [`Plan::of`] takes what the project says at one moment; the pictures are made from that on any
-//! thread. Pixels, groups, clipping, masks, opacity, fill and all blending modes. Not yet: text,
-//! shapes, smart objects, adjustments, styles ([`Plan::lacks`]).
+//! thread. Pixels, groups, clipping, masks, opacity, fill and all blending modes. What is not
+//! drawn yet is said ([`Plan::lacks`]).
 
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::Arc;
@@ -11,6 +11,7 @@ use bae_blocks::Record;
 use bae_model::tiles::Content;
 use bae_model::{BlockName, PrimPath, Stage, Tiles, Value};
 
+use crate::STYLES;
 use crate::blend::{self, Mode};
 use crate::query::{self, ColorMode, Layer, LayerKind, PhotoInfo};
 use crate::stack::{self, Stroke};
@@ -22,11 +23,35 @@ const PIXELS: usize = SIDE_ * SIDE_;
 /// Red, green, blue, times how much is there, and that.
 type Pixel = [f32; 4];
 
-/// What of the layers is not drawn as Photoshop does.
+/// Something that is not drawn as Photoshop does.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lack {
-    pub layer: PrimPath,
-    pub kind: LayerKind,
+    /// The layer, or the document.
+    pub of: PrimPath,
+    pub what: Missing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Missing {
+    /// The whole layer: a text, a shape.
+    Layer(LayerKind),
+    /// Drop Shadow, Stroke and so on, and what goes with them (Blend Interior Effects as Group).
+    Styles,
+    SmartFilters,
+    MaskFeather,
+    VectorMask,
+    Knockout,
+    BlendIf,
+    /// The channels that the layer leaves as they are.
+    Channels,
+    /// Blend Clipped Layers as Group is off.
+    ClippedAlone,
+    /// What is outside a frame is seen, too.
+    FrameEdge,
+    /// CMYK and Lab: put together in RGB, not ink by ink. The colors are others.
+    ColorMode(ColorMode),
+    /// 32 bits: linear colors, shown as if they were the screen's.
+    Linear,
 }
 
 #[derive(Clone, Debug)]
@@ -91,14 +116,27 @@ impl<F: FnMut(BlockName) -> Option<Arc<Record>>> Source for F {
 pub struct Picture {
     /// Row by row, straight, 8 bits: red, green, blue, how much is there.
     pub rgba: Vec<u8>,
-    /// Blocks that were not there: it is without them.
+    /// Blocks that were not there: it is without them, or with strokes that lie on the wrong
+    /// thing. It is right once they come.
     pub missing: Vec<BlockName>,
+    /// Blocks that are there and do not fit the layer: it is without them for good.
+    pub unfit: Vec<BlockName>,
 }
 
 impl Plan {
     pub fn of(stage: &Stage, photo: &PrimPath) -> Option<Self> {
         let info = query::photo_info(stage, photo)?;
         let mut lacks = Vec::new();
+        let mut of_all = |what| {
+            let of = photo.clone();
+            lacks.push(Lack { of, what });
+        };
+        if matches!(info.mode, ColorMode::Cmyk | ColorMode::Lab) {
+            of_all(Missing::ColorMode(info.mode));
+        }
+        if info.depth == 32 {
+            of_all(Missing::Linear);
+        }
         let layers = nodes(stage, query::layers(stage, photo), &mut lacks);
         Some(Plan {
             info,
@@ -112,14 +150,11 @@ impl Plan {
     }
 
     /// Whether anything is in this tile, and a number that is another one when something of it
-    /// changes. (The same for as long as the program runs.)
+    /// changes: only layers with something there count. (The same for as long as the program
+    /// runs.)
     pub fn stamp(&self, at: [i32; 2]) -> Option<u64> {
         let mut hasher = rustc_hash::FxHasher::default();
-        let mut some = false;
-        self.layers
-            .iter()
-            .for_each(|n| n.stamp(at, &mut hasher, &mut some));
-        some.then(|| hasher.finish())
+        stamps(&self.layers, at, &mut hasher).then(|| hasher.finish())
     }
 
     /// The tile whose first pixel is `at` × 256, as the layers count.
@@ -128,6 +163,7 @@ impl Plan {
             at: at.map(|v| v * i32::from(SIDE)),
             blocks,
             missing: Vec::new(),
+            unfit: Vec::new(),
             info: &self.info,
             levels: match self.info.depth {
                 32 => 0.0,
@@ -146,6 +182,7 @@ impl Plan {
         Picture {
             rgba,
             missing: draw.missing,
+            unfit: draw.unfit,
         }
     }
 }
@@ -200,7 +237,57 @@ fn nodes(stage: &Stage, layers: Vec<Layer>, lacks: &mut Vec<Lack>) -> Vec<Node> 
     out.into_iter().filter_map(|(_, node)| node).collect()
 }
 
+/// Whether it has a style that is on.
+fn has_styles(stage: &Stage, layer: &PrimPath) -> bool {
+    let styles = layer.child(STYLES).map(|f| stage.children(&f));
+    let on = |style: &PrimPath| {
+        let view = stage.prim(style);
+        view.is_some_and(|v| v.value("enabled") != Some(&Value::Bool(false)))
+    };
+    styles.is_ok_and(|all| all.iter().any(on))
+}
+
+/// What of a layer is not drawn, beside its kind.
+fn lacking(stage: &Stage, layer: &Layer, lacks: &mut Vec<Lack>) {
+    let Some(view) = stage.prim(&layer.path) else {
+        return;
+    };
+    let says = |attr: &str| match view.value(attr) {
+        Some(Value::FloatList(v)) => !v.is_empty(),
+        v => v
+            .and_then(Value::as_str)
+            .is_some_and(|s| !matches!(s, "" | "none")),
+    };
+    let alone = view.value("blend:clipped") == Some(&Value::Bool(false));
+    let on = |part: &Option<PrimPath>| {
+        let view = part.as_ref().and_then(|p| stage.prim(p));
+        view.filter(|v| v.value("enabled") != Some(&Value::Bool(false)))
+    };
+    let feather = |v: Option<&Value>| matches!(v, Some(Value::Float(v)) if *v > 0.0);
+    let mask = on(&layer.mask);
+    for (what, there) in [
+        (Missing::Styles, has_styles(stage, &layer.path)),
+        (Missing::SmartFilters, !layer.filters.is_empty()),
+        (
+            Missing::MaskFeather,
+            mask.is_some_and(|m| feather(m.value("feather"))),
+        ),
+        (Missing::VectorMask, on(&layer.vector_mask).is_some()),
+        (Missing::Knockout, says("knockout")),
+        (Missing::BlendIf, says("blend:if")),
+        (Missing::Channels, says("blend:channels")),
+        (Missing::ClippedAlone, alone),
+        (Missing::FrameEdge, layer.kind == LayerKind::Frame),
+    ] {
+        if there {
+            let of = layer.path.clone();
+            lacks.push(Lack { of, what });
+        }
+    }
+}
+
 fn node(stage: &Stage, layer: Layer, lacks: &mut Vec<Lack>) -> Option<Node> {
+    lacking(stage, &layer, lacks);
     let mode = Mode::parse(&layer.blend).unwrap_or_default();
     let what = match layer.kind {
         LayerKind::Pixels => What::Pixels(placed(stage, &layer.path)?),
@@ -228,8 +315,8 @@ fn node(stage: &Stage, layer: Layer, lacks: &mut Vec<Lack>) -> Option<Node> {
         }
         kind => {
             lacks.push(Lack {
-                layer: layer.path,
-                kind,
+                of: layer.path,
+                what: Missing::Layer(kind),
             });
             return None;
         }
@@ -266,11 +353,13 @@ impl Placed {
     fn stamp(&self, from: [i32; 2], to: &mut rustc_hash::FxHasher) -> bool {
         let mut some = false;
         for (tile, corner) in self.parts(from) {
-            for part in self.tiles.at(tile) {
-                some = true;
+            for part in self.tiles.stack(tile) {
                 (tile, corner).hash(to);
                 match part.content {
-                    Content::Block(name) => name.hash(to),
+                    Content::Block(name) => {
+                        some = true;
+                        name.hash(to);
+                    }
                     Content::Nothing => 1u8.hash(to),
                     Content::Beneath => 2u8.hash(to),
                 }
@@ -280,37 +369,57 @@ impl Placed {
     }
 }
 
+/// Whether any of `nodes` has something in the tile; of each that has, its stamp.
+fn stamps(nodes: &[Node], at: [i32; 2], to: &mut rustc_hash::FxHasher) -> bool {
+    let mut some = false;
+    for stamp in nodes.iter().filter_map(|n| n.stamp(at)) {
+        stamp.hash(to);
+        some = true;
+    }
+    some
+}
+
 impl Node {
-    fn stamp(&self, at: [i32; 2], to: &mut rustc_hash::FxHasher, some: &mut bool) {
+    /// `None`: nothing of it is there, whatever is set.
+    fn stamp(&self, at: [i32; 2]) -> Option<u64> {
+        let mut hasher = rustc_hash::FxHasher::default();
+        let to = &mut hasher;
         (self.mode as u8, self.opacity.to_bits(), self.fill.to_bits()).hash(to);
         let from = at.map(|v| v * i32::from(SIDE));
-        if let What::Pixels(placed) = &self.what {
-            *some |= placed.stamp(from, to);
-        }
-        if let Some(mask) = &self.mask {
-            (mask.outside.to_bits(), mask.density.to_bits()).hash(to);
-            if let Some(pixels) = &mask.pixels {
-                pixels.stamp(from, to);
-            }
-        }
-        match &self.what {
-            What::Pixels(_) => {}
-            What::Group(layers) => layers.iter().for_each(|n| n.stamp(at, to, some)),
+        let some = match &self.what {
+            What::Pixels(placed) => placed.stamp(from, to),
+            What::Group(layers) => stamps(layers, at, to),
             What::Board {
                 at: board,
                 size,
                 ground,
                 layers,
             } => {
+                let is_in = |i: usize| {
+                    let from = i64::from(from[i]) - i64::from(board[i]);
+                    from < i64::from(size[i]) && from + i64::from(SIDE) > 0
+                };
+                if !is_in(0) || !is_in(1) {
+                    return None;
+                }
                 (board, size).hash(to);
                 ground.map(|g| g.map(f32::to_bits)).hash(to);
-                *some |= ground.is_some();
-                layers.iter().for_each(|n| n.stamp(at, to, some));
+                stamps(layers, at, to) || ground.is_some()
             }
+        };
+        if !some {
+            return None;
         }
-        self.clipped.iter().for_each(|n| n.stamp(at, to, some));
         // (Where one ends and the next begins.)
         0xffu8.hash(to);
+        if let Some(mask) = &self.mask {
+            (mask.outside.to_bits(), mask.density.to_bits()).hash(to);
+            if let Some(pixels) = &mask.pixels {
+                pixels.stamp(from, to);
+            }
+        }
+        stamps(&self.clipped, at, to);
+        Some(hasher.finish())
     }
 }
 
@@ -319,6 +428,7 @@ struct Draw<'d> {
     at: [i32; 2],
     blocks: &'d mut dyn Source,
     missing: Vec<BlockName>,
+    unfit: Vec<BlockName>,
     info: &'d PhotoInfo,
     levels: f32,
 }
@@ -457,28 +567,47 @@ impl Draw<'_> {
 
     /// What is in a place, all strokes on each other. `None`: nothing.
     fn laid(&mut self, tiles: &Tiles, at: [i32; 2], alpha: bool) -> Option<Vec<u8>> {
-        let mut records = Vec::new();
+        let mut records: Vec<(BlockName, Arc<Record>)> = Vec::new();
         for tile in tiles.stack(at) {
             match tile.content {
                 Content::Block(name) => match self.blocks.block(name) {
-                    Some(record) if record.format == tiles.format() => records.push(record),
-                    Some(_) => {}
+                    Some(record) if record.format == tiles.format() => records.push((name, record)),
+                    Some(_) => self.unfit.push(name),
                     None => self.missing.push(name),
                 },
                 Content::Nothing => records.clear(),
                 Content::Beneath => {}
             }
         }
-        if let [one] = &records[..] {
+        if let [(_, one)] = &records[..] {
             return Some(one.pixels.clone());
         }
-        let mut under = Vec::with_capacity(records.len());
-        for record in &records {
-            under.push(record.was.and_then(|was| self.blocks.block(was)));
+        // What each was painted on, where that is not what is there: without it a stroke lies as
+        // if there had been nothing.
+        let mut under: Vec<Option<Arc<Record>>> = Vec::with_capacity(records.len());
+        let (mut there, mut as_it_is) = (None, true);
+        for (name, record) in &records {
+            let on_this = as_it_is && record.was.is_some() && record.was == there;
+            as_it_is = there.is_none() || on_this || record.cover.is_none();
+            there = Some(*name);
+            under.push(match record.was {
+                Some(was) if !as_it_is => match self.blocks.block(was) {
+                    Some(on) if on.format == record.format => Some(on),
+                    Some(_) => {
+                        self.unfit.push(was);
+                        None
+                    }
+                    None => {
+                        self.missing.push(was);
+                        None
+                    }
+                },
+                _ => None,
+            });
         }
         let strokes = records.iter().zip(&under);
         let strokes: Vec<Stroke<'_>> = strokes
-            .map(|(left, on)| Stroke {
+            .map(|((_, left), on)| Stroke {
                 left,
                 on: on.as_deref(),
             })

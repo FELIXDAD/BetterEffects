@@ -327,6 +327,8 @@ mod tests {
         );
         let half = 128.0 / 255.0;
         let mut wrong = Vec::new();
+        // The largest difference of each kind of document, in levels of 8 bits.
+        let mut largest = Vec::new();
         for (format, top, levels) in [
             ("rgb8", 255.0, 255.0),
             ("rgb16", 65535.0, 65535.0),
@@ -348,6 +350,7 @@ mod tests {
                 };
                 let rows: Vec<Vec<&str>> = lines.map(|l| l.split(',').collect()).collect();
                 assert_eq!(rows.len(), 1156, "{path}");
+                let mut group = (0.0f32, "");
                 for (name, mode) in COLUMNS {
                     let Some(at) = column(name) else { continue };
                     let (mut worst, mut off) = (0.0f32, 0);
@@ -378,10 +381,14 @@ mod tests {
                     let few = matches!(mode, Mode::DarkerColor | Mode::LighterColor) && off <= 6;
                     if off > 0 && !few {
                         wrong.push(format!("{format} {kind} {name}: {worst:.2}, {off} values"));
+                    } else if !few && worst > group.0 {
+                        group = (worst, name);
                     }
                 }
+                largest.push(format!("{format} {kind}: {:.2} ({})", group.0, group.1));
             }
         }
+        println!("{largest:#?}");
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 

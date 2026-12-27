@@ -4,8 +4,10 @@ use std::sync::Arc;
 
 use bae_blocks::{Blocks, OpenBlocks, Record};
 use bae_model::tiles::Content;
-use bae_model::{AuthorId, BlockName, CommandRegistry, Op, PrimPath, Stage, Tiles, Value};
-use bae_photo::compose::Plan;
+use bae_model::{
+    AuthorId, BlockName, CommandRegistry, Op, PrimPath, Stage, Sublayer, SublayerId, Tiles, Value,
+};
+use bae_photo::compose::{Missing, Plan};
 use bae_photo::query::{self, ColorMode};
 use bae_photo::tiles::{self, SIDE};
 use serde_json::{Value as Json, json};
@@ -242,4 +244,170 @@ fn a_tile_knows_what_it_is_made_of() {
     let picture = plan.tile([0, 0], &mut nothing);
     assert_eq!(picture.missing.len(), 2);
     assert!(query::photo_info(&desk.stage, &photo).is_some());
+}
+
+/// What is set on a layer counts only where the layer is.
+#[test]
+fn a_small_layer_changes_only_its_own_tiles() {
+    let mut desk = Desk::new();
+    let photo = desk.photo.clone();
+    let small = desk.layer(&photo, [255, 0, 0, 255], 0, 100);
+    let clipped = desk.layer(&photo, [0, 0, 255, 255], 0, 300);
+    desk.run("photo.clip", json!({"layers": [clipped], "clip": true}));
+    let stamps = |desk: &Desk| {
+        let plan = Plan::of(&desk.stage, &desk.photo).unwrap();
+        [[0, 0], [1, 0], [1, 1]].map(|at| plan.stamp(at).unwrap())
+    };
+    let changes = |desk: &mut Desk, id: &str, params: Json| {
+        let before = stamps(desk);
+        desk.run(id, params);
+        let now = stamps(desk);
+        [0, 1, 2].map(|i| now[i] != before[i])
+    };
+    let only_there = [true, false, false];
+    for (layer, what) in [(&small, "opacity"), (&clipped, "fill_opacity")] {
+        let params = json!({"layers": [layer], what: 40});
+        let did = changes(&mut desk, "photo.update_layers", params);
+        assert_eq!(did, only_there, "{what}");
+    }
+    let mask = json!({"layer": small, "hide": true});
+    assert_eq!(changes(&mut desk, "photo.create_mask", mask), only_there);
+    // An empty layer is nowhere, wherever it is.
+    let empty = json!({"within": photo});
+    let did = changes(&mut desk, "photo.create_layer", empty);
+    assert_eq!(did, [false; 3]);
+}
+
+#[test]
+fn outside_an_artboard_there_is_nothing() {
+    let mut desk = Desk::new();
+    let photo = desk.photo.clone();
+    let under = query::layers(&desk.stage, &photo)[0].path.clone();
+    let out = desk.run(
+        "photo.create_layer",
+        json!({"within": photo, "kind": "artboard"}),
+    );
+    let board = path(&out["path"]);
+    desk.set(&board, "board:size", Value::Vec2([200.0, 100.0]));
+    desk.set(&board, "position", Value::Vec2([300.0, 0.0]));
+    // Its layer is larger than it.
+    desk.layer(&board, [255, 0, 0, 255], 0, 900);
+    desk.run("photo.layer_from_background", json!({"layer": under}));
+    desk.run("photo.delete_layers", json!({"layers": [under]}));
+    let plan = Plan::of(&desk.stage, &photo).unwrap();
+    let there = [[0, 0], [1, 0], [2, 0], [1, 1]].map(|at| plan.stamp(at).is_some());
+    assert_eq!(there, [false, true, false, false]);
+}
+
+/// A stroke lies on something else than it was painted on, and that is not there: it is said.
+#[test]
+fn what_a_stroke_was_painted_on_is_missing_too() {
+    let mut desk = Desk::new();
+    let photo = desk.photo.clone();
+    let red = desk.layer(&photo, [255, 0, 0, 255], 0, 256);
+    let root = SublayerId::root();
+    let now = desk.stage.sublayer(&root).unwrap();
+    let (start, bytes) = (now.version(), now.export_snapshot().unwrap());
+    let theirs = Sublayer::from_snapshot(root.clone(), &bytes).unwrap();
+    let mut other = Stage::from_sublayers(vec![theirs]).unwrap();
+    let one = |stage: &Stage| match stage.prim(&red).unwrap().value("pixels") {
+        Some(Value::Tiles(tiles)) => (**tiles).clone(),
+        _ => panic!("no pixels"),
+    };
+    let was = one(&desk.stage).blocks().next().unwrap();
+    // Two people paint on it at the same time, each half of all of it.
+    for (stage, level) in [(&mut desk.stage, 10u8), (&mut other, 200)] {
+        let mut record = (*desk.blocks.read(was).unwrap()).clone();
+        record.pixels.iter_mut().step_by(4).for_each(|v| *v = level);
+        record.was = Some(was);
+        record.cover = Some(vec![128; 256 * 256]);
+        let name = desk.blocks.put(record);
+        let mut tiles = one(stage);
+        tiles.put([([0, 0], Content::Block(name))]);
+        let set = Op::SetValue {
+            path: red.clone(),
+            attr: "pixels".into(),
+            value: Some(Value::Tiles(tiles.into())),
+        };
+        let edit = |tx: &mut bae_model::Transaction<'_>| tx.apply(set).map(|_| ());
+        let done = stage.transact::<_, bae_model::ModelError>(&me(), "paint", edit);
+        done.unwrap();
+    }
+    let theirs = other.sublayer(&root).unwrap().export_updates(&start);
+    desk.stage.import_updates(&root, &theirs.unwrap()).unwrap();
+    let plan = Plan::of(&desk.stage, &photo).unwrap();
+    let mut all = |name: BlockName| desk.blocks.read(name).ok();
+    assert!(plan.tile([0, 0], &mut all).missing.is_empty());
+    let mut without = |name: BlockName| (name != was).then(|| desk.blocks.read(name).ok())?;
+    let picture = plan.tile([0, 0], &mut without);
+    assert_eq!(picture.missing, [was]);
+    assert!(picture.unfit.is_empty());
+}
+
+/// Whatever is not drawn as Photoshop does is said, and nothing else.
+#[test]
+fn what_is_not_drawn_is_said() {
+    let mut desk = Desk::new();
+    let photo = desk.photo.clone();
+    let red = desk.layer(&photo, [255, 0, 0, 255], 0, 100);
+    let out = desk.run("photo.create_mask", json!({"layer": red}));
+    let mask = path(&out["path"]);
+    let lacks = |desk: &Desk| -> Vec<Missing> {
+        let plan = Plan::of(&desk.stage, &desk.photo).unwrap();
+        plan.lacks().iter().map(|l| l.what).collect()
+    };
+    assert_eq!(lacks(&desk), []);
+    for (at, attr, value, what) in [
+        (&mask, "feather", Value::Float(3.0), Missing::MaskFeather),
+        (
+            &red,
+            "knockout",
+            Value::Enum("deep".into()),
+            Missing::Knockout,
+        ),
+        (
+            &red,
+            "blend:channels",
+            Value::String("g".into()),
+            Missing::Channels,
+        ),
+        (
+            &red,
+            "blend:if",
+            Value::FloatList(vec![0.0, 0.2, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0]),
+            Missing::BlendIf,
+        ),
+        (
+            &red,
+            "blend:clipped",
+            Value::Bool(false),
+            Missing::ClippedAlone,
+        ),
+        (&photo, "color:depth", Value::Int(32), Missing::Linear),
+        (
+            &photo,
+            "color:mode",
+            Value::Enum("cmyk".into()),
+            Missing::ColorMode(ColorMode::Cmyk),
+        ),
+    ] {
+        let was = lacks(&desk).len();
+        desk.set(at, attr, value);
+        let now = lacks(&desk);
+        assert!(
+            now.len() == was + 1 && now.contains(&what),
+            "{attr}: {now:?}"
+        );
+    }
+    // Hidden, or switched off: there is nothing to be missed.
+    desk.run(
+        "photo.update_mask",
+        json!({"layers": [red], "enabled": false}),
+    );
+    assert!(!lacks(&desk).contains(&Missing::MaskFeather));
+    desk.run(
+        "photo.update_layers",
+        json!({"layers": [red], "visible": false}),
+    );
+    assert_eq!(lacks(&desk).len(), 2);
 }
