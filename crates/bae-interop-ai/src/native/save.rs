@@ -1171,7 +1171,9 @@ impl<'p> Save<'_, 'p> {
         // Only what is about it is another: its name, whether it is locked.
         let same_look = was.as_ref().filter(|(own, was)| {
             let there = close(to, place::in_drawing(&before.stage, &own.path));
-            there && same_self(view, was, &["name", "visible", "locked"])
+            there
+                && same_self(view, was, &["name", "visible", "locked"])
+                && self.same_swatches(view, was)
         });
         if let Some((own, _)) = same_look {
             let drawn = own.part.all.start..own.part.about.start;
@@ -1337,7 +1339,7 @@ impl<'p> Save<'_, 'p> {
                 |attr: &str| same_value(view.static_value(attr), kept.was.static_value(attr));
             let mut names = view.attr_names();
             names.extend(kept.was.attr_names());
-            names.into_iter().filter(of_look).all(same)
+            names.into_iter().filter(of_look).all(same) && self.same_swatches(view, &kept.was)
         });
         let own = own.filter(|own| own.part.kind == PartKind::Styled && was.is_some());
         let called = own.and_then(|own| {
