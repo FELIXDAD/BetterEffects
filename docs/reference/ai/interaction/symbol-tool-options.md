@@ -2,7 +2,7 @@
 
 Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中文 · 3840 × 2160，150% · 2026-12-27
 
-本表 8 条，实测 8 条。已测喷枪页三个数值框的越界处理。其他页未试越界。各页初值和灰显状态均在未选对象时读取。
+双击入口 8 条。新增 42 条输入记录和 4 条跨窗口复测。已逐页测三项输入边界。方法、压感和切换文档后的保留行为未测。
 
 - 实机在单画板 RGB 文档中双击。高级工具栏双列停靠在左边。先切到目标工具，确认高亮，再在同一按钮连续单击两次，间隔约 70 ms。模态选项用 Esc 退出。
 - 以下位置和大小都是系统显示缩放 100% 的 px，用 150% 实测值除以 1.5。双击点相对应用窗口左上角。对话框内部坐标相对系统窗口外接框，含透明边缘。画布显示 47.06%，只影响画布。
@@ -25,7 +25,7 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 
 ## 共同布局
 
-对话框为 452 × 420.67。八个入口的窗口大小一样，选中页和下面的内容不同。上方数值相同。
+对话框为 452 × 420.67。八个入口的窗口大小一样，选中页和下面的内容不同。首轮八张截图的上方数值相同。测过密度后再开，密度会保留，见末节。
 
 | 控件 | 左、上、宽、高 (px) | 打开时 |
 |---|---|---|
@@ -60,3 +60,101 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | 符号着色器 | tool-symbol-stainer.png | 452 × 420.67 | 13.33 | (123.33, 54, 64.67, 16)、(123.33, 116, 64.67, 16)、(123.33, 147.33, 64.67, 15.33) |
 | 符号滤色器 | tool-symbol-screener.png | 452 × 420.67 | 13.33 | (123.33, 54, 64.67, 16)、(123.33, 116, 64.67, 16)、(123.33, 147.33, 64.67, 15.33) |
 | 符号样式器 | tool-symbol-styler.png | 452 × 420.67 | 13.33 | (123.33, 54, 64.67, 16)、(123.33, 116, 64.67, 16)、(123.33, 147.33, 64.67, 15.33) |
+
+## 键入越界值后按 Tab
+
+本组另用单列高级工具栏。画布 47.06%，未选图稿。切到目标工具后双击同一按钮。下表双击点相对主窗，字段点击点相对选项窗左上角。两者均为系统 100% 的 px，由 150% 实测值除以 1.5。英文为对照译名。
+
+依次点入各框，核对文本框焦点，按 Ctrl+A 后输入，不带单位。失焦前读回键入的全部字符，再按 Tab 读回显示值。各框先试正数，再试负数。未弹出提示。最后按 Esc 取消整个窗口。结果适用于本次失焦，不推断提交后精度。
+
+其余七个入口的三项失焦范围与喷枪相同。直径 1 至 999 pt，强度和符号组密度均为 1 至 10。移位器本次从密度 5 开始。紧缩器至样式器依次再开时密度为 1，跨窗口对照见末节。
+
+| 工具 | 双击点 | 打开时截图 | 最后一次 Tab 后截图 |
+|---|---|---|---|
+| 符号移位器 | 24, 664 | tool-symbol-shifter-input.png | tool-symbol-shifter-input-after.png |
+| 符号紧缩器 | 24, 664 | tool-symbol-scruncher-input.png | tool-symbol-scruncher-input-after.png |
+| 符号缩放器 | 24, 664 | tool-symbol-sizer-input.png | tool-symbol-sizer-input-after.png |
+| 符号旋转器 | 24, 664 | tool-symbol-spinner-input.png | tool-symbol-spinner-input-after.png |
+| 符号着色器 | 24, 664 | tool-symbol-stainer-input.png | tool-symbol-stainer-input-after.png |
+| 符号滤色器 | 24, 664 | tool-symbol-screener-input.png | tool-symbol-screener-input-after.png |
+| 符号样式器 | 24, 664 | tool-symbol-styler-input.png | tool-symbol-styler-input-after.png |
+
+| 工具 | 字段 | 点击点 | 打开时 | 输入 99999 后 | 输入 −99999 后 |
+|---|---|---|---|---|---|
+| 符号移位器 | 直径 / Diameter | 155.33, 62 | 200 pt | 999 pt | 1 pt |
+| 符号移位器 | 强度 / Intensity | 155.33, 124 | 8 | 10 | 1 |
+| 符号移位器 | 符号组密度 / Symbol Set Density | 155.33, 154.67 | 5 | 10 | 1 |
+| 符号紧缩器 | 直径 / Diameter | 155.33, 62 | 200 pt | 999 pt | 1 pt |
+| 符号紧缩器 | 强度 / Intensity | 155.33, 124 | 8 | 10 | 1 |
+| 符号紧缩器 | 符号组密度 / Symbol Set Density | 155.33, 154.67 | 1 | 10 | 1 |
+| 符号缩放器 | 直径 / Diameter | 155.33, 62 | 200 pt | 999 pt | 1 pt |
+| 符号缩放器 | 强度 / Intensity | 155.33, 124 | 8 | 10 | 1 |
+| 符号缩放器 | 符号组密度 / Symbol Set Density | 155.33, 154.67 | 1 | 10 | 1 |
+| 符号旋转器 | 直径 / Diameter | 155.33, 62 | 200 pt | 999 pt | 1 pt |
+| 符号旋转器 | 强度 / Intensity | 155.33, 124 | 8 | 10 | 1 |
+| 符号旋转器 | 符号组密度 / Symbol Set Density | 155.33, 154.67 | 1 | 10 | 1 |
+| 符号着色器 | 直径 / Diameter | 155.33, 62 | 200 pt | 999 pt | 1 pt |
+| 符号着色器 | 强度 / Intensity | 155.33, 124 | 8 | 10 | 1 |
+| 符号着色器 | 符号组密度 / Symbol Set Density | 155.33, 154.67 | 1 | 10 | 1 |
+| 符号滤色器 | 直径 / Diameter | 155.33, 62 | 200 pt | 999 pt | 1 pt |
+| 符号滤色器 | 强度 / Intensity | 155.33, 124 | 8 | 10 | 1 |
+| 符号滤色器 | 符号组密度 / Symbol Set Density | 155.33, 154.67 | 1 | 10 | 1 |
+| 符号样式器 | 直径 / Diameter | 155.33, 62 | 200 pt | 999 pt | 1 pt |
+| 符号样式器 | 强度 / Intensity | 155.33, 124 | 8 | 10 | 1 |
+| 符号样式器 | 符号组密度 / Symbol Set Density | 155.33, 154.67 | 1 | 10 | 1 |
+
+| 编号 | 工具 | 按键前 | 操作 | 结果 | 清单 ID |
+|---|---|---|---|---|---|
+| AI-SYMINPUT-001 | 符号移位器 | 直径 200 pt | 全选，输入 99999，按 Tab | 999 pt | `ai:tool/Adobe Symbol Shifter Tool` |
+| AI-SYMINPUT-002 | 符号移位器 | 直径 999 pt | 全选，输入 -99999，按 Tab | 1 pt | `ai:tool/Adobe Symbol Shifter Tool` |
+| AI-SYMINPUT-003 | 符号移位器 | 强度 8 | 全选，输入 99999，按 Tab | 10 | `ai:tool/Adobe Symbol Shifter Tool` |
+| AI-SYMINPUT-004 | 符号移位器 | 强度 10 | 全选，输入 -99999，按 Tab | 1 | `ai:tool/Adobe Symbol Shifter Tool` |
+| AI-SYMINPUT-005 | 符号移位器 | 符号组密度 5 | 全选，输入 99999，按 Tab | 10 | `ai:tool/Adobe Symbol Shifter Tool` |
+| AI-SYMINPUT-006 | 符号移位器 | 符号组密度 10 | 全选，输入 -99999，按 Tab | 1 | `ai:tool/Adobe Symbol Shifter Tool` |
+| AI-SYMINPUT-007 | 符号紧缩器 | 直径 200 pt | 全选，输入 99999，按 Tab | 999 pt | `ai:tool/Adobe Symbol Scruncher Tool` |
+| AI-SYMINPUT-008 | 符号紧缩器 | 直径 999 pt | 全选，输入 -99999，按 Tab | 1 pt | `ai:tool/Adobe Symbol Scruncher Tool` |
+| AI-SYMINPUT-009 | 符号紧缩器 | 强度 8 | 全选，输入 99999，按 Tab | 10 | `ai:tool/Adobe Symbol Scruncher Tool` |
+| AI-SYMINPUT-010 | 符号紧缩器 | 强度 10 | 全选，输入 -99999，按 Tab | 1 | `ai:tool/Adobe Symbol Scruncher Tool` |
+| AI-SYMINPUT-011 | 符号紧缩器 | 符号组密度 1 | 全选，输入 99999，按 Tab | 10 | `ai:tool/Adobe Symbol Scruncher Tool` |
+| AI-SYMINPUT-012 | 符号紧缩器 | 符号组密度 10 | 全选，输入 -99999，按 Tab | 1 | `ai:tool/Adobe Symbol Scruncher Tool` |
+| AI-SYMINPUT-013 | 符号缩放器 | 直径 200 pt | 全选，输入 99999，按 Tab | 999 pt | `ai:tool/Adobe Symbol Sizer Tool` |
+| AI-SYMINPUT-014 | 符号缩放器 | 直径 999 pt | 全选，输入 -99999，按 Tab | 1 pt | `ai:tool/Adobe Symbol Sizer Tool` |
+| AI-SYMINPUT-015 | 符号缩放器 | 强度 8 | 全选，输入 99999，按 Tab | 10 | `ai:tool/Adobe Symbol Sizer Tool` |
+| AI-SYMINPUT-016 | 符号缩放器 | 强度 10 | 全选，输入 -99999，按 Tab | 1 | `ai:tool/Adobe Symbol Sizer Tool` |
+| AI-SYMINPUT-017 | 符号缩放器 | 符号组密度 1 | 全选，输入 99999，按 Tab | 10 | `ai:tool/Adobe Symbol Sizer Tool` |
+| AI-SYMINPUT-018 | 符号缩放器 | 符号组密度 10 | 全选，输入 -99999，按 Tab | 1 | `ai:tool/Adobe Symbol Sizer Tool` |
+| AI-SYMINPUT-019 | 符号旋转器 | 直径 200 pt | 全选，输入 99999，按 Tab | 999 pt | `ai:tool/Adobe Symbol Spinner Tool` |
+| AI-SYMINPUT-020 | 符号旋转器 | 直径 999 pt | 全选，输入 -99999，按 Tab | 1 pt | `ai:tool/Adobe Symbol Spinner Tool` |
+| AI-SYMINPUT-021 | 符号旋转器 | 强度 8 | 全选，输入 99999，按 Tab | 10 | `ai:tool/Adobe Symbol Spinner Tool` |
+| AI-SYMINPUT-022 | 符号旋转器 | 强度 10 | 全选，输入 -99999，按 Tab | 1 | `ai:tool/Adobe Symbol Spinner Tool` |
+| AI-SYMINPUT-023 | 符号旋转器 | 符号组密度 1 | 全选，输入 99999，按 Tab | 10 | `ai:tool/Adobe Symbol Spinner Tool` |
+| AI-SYMINPUT-024 | 符号旋转器 | 符号组密度 10 | 全选，输入 -99999，按 Tab | 1 | `ai:tool/Adobe Symbol Spinner Tool` |
+| AI-SYMINPUT-025 | 符号着色器 | 直径 200 pt | 全选，输入 99999，按 Tab | 999 pt | `ai:tool/Adobe Symbol Stainer Tool` |
+| AI-SYMINPUT-026 | 符号着色器 | 直径 999 pt | 全选，输入 -99999，按 Tab | 1 pt | `ai:tool/Adobe Symbol Stainer Tool` |
+| AI-SYMINPUT-027 | 符号着色器 | 强度 8 | 全选，输入 99999，按 Tab | 10 | `ai:tool/Adobe Symbol Stainer Tool` |
+| AI-SYMINPUT-028 | 符号着色器 | 强度 10 | 全选，输入 -99999，按 Tab | 1 | `ai:tool/Adobe Symbol Stainer Tool` |
+| AI-SYMINPUT-029 | 符号着色器 | 符号组密度 1 | 全选，输入 99999，按 Tab | 10 | `ai:tool/Adobe Symbol Stainer Tool` |
+| AI-SYMINPUT-030 | 符号着色器 | 符号组密度 10 | 全选，输入 -99999，按 Tab | 1 | `ai:tool/Adobe Symbol Stainer Tool` |
+| AI-SYMINPUT-031 | 符号滤色器 | 直径 200 pt | 全选，输入 99999，按 Tab | 999 pt | `ai:tool/Adobe Symbol Screener Tool` |
+| AI-SYMINPUT-032 | 符号滤色器 | 直径 999 pt | 全选，输入 -99999，按 Tab | 1 pt | `ai:tool/Adobe Symbol Screener Tool` |
+| AI-SYMINPUT-033 | 符号滤色器 | 强度 8 | 全选，输入 99999，按 Tab | 10 | `ai:tool/Adobe Symbol Screener Tool` |
+| AI-SYMINPUT-034 | 符号滤色器 | 强度 10 | 全选，输入 -99999，按 Tab | 1 | `ai:tool/Adobe Symbol Screener Tool` |
+| AI-SYMINPUT-035 | 符号滤色器 | 符号组密度 1 | 全选，输入 99999，按 Tab | 10 | `ai:tool/Adobe Symbol Screener Tool` |
+| AI-SYMINPUT-036 | 符号滤色器 | 符号组密度 10 | 全选，输入 -99999，按 Tab | 1 | `ai:tool/Adobe Symbol Screener Tool` |
+| AI-SYMINPUT-037 | 符号样式器 | 直径 200 pt | 全选，输入 99999，按 Tab | 999 pt | `ai:tool/Adobe Symbol Styler Tool` |
+| AI-SYMINPUT-038 | 符号样式器 | 直径 999 pt | 全选，输入 -99999，按 Tab | 1 pt | `ai:tool/Adobe Symbol Styler Tool` |
+| AI-SYMINPUT-039 | 符号样式器 | 强度 8 | 全选，输入 99999，按 Tab | 10 | `ai:tool/Adobe Symbol Styler Tool` |
+| AI-SYMINPUT-040 | 符号样式器 | 强度 10 | 全选，输入 -99999，按 Tab | 1 | `ai:tool/Adobe Symbol Styler Tool` |
+| AI-SYMINPUT-041 | 符号样式器 | 符号组密度 1 | 全选，输入 99999，按 Tab | 10 | `ai:tool/Adobe Symbol Styler Tool` |
+| AI-SYMINPUT-042 | 符号样式器 | 符号组密度 10 | 全选，输入 -99999，按 Tab | 1 | `ai:tool/Adobe Symbol Styler Tool` |
+
+## 按 Esc 后切换符号工具
+
+首次逐页只读时，八个工具的密度框都显示 5。本轮依次从移位器测到样式器，每页在密度为 1 时按 Esc。紧缩器至样式器再打开时密度已为 1。下表是同一文档内切换工具的结果，跨文档和重启未测。双击点按单列工具栏计算。
+
+| 编号 | 起始状态 | 操作 | 结果 | 本机截图 | 清单 ID |
+|---|---|---|---|---|---|
+| AI-SYMCANCEL-001 | 移位器打开时直径 200 pt、强度 8、密度 5。三项都已用 Tab 移到下限 1 | 按 Esc，切到紧缩器，双击 (24, 664) | 直径回到 200 pt，强度回到 8。密度仍为 1。 | tool-symbol-shifter-input-after.png、tool-symbol-scruncher-input.png | `ai:tool/Adobe Symbol Shifter Tool`、`ai:tool/Adobe Symbol Scruncher Tool` |
+| AI-SYMCANCEL-002 | 样式器三个数值都已移到下限后按 Esc，暂时切回选择工具 | 切到喷枪，双击 (24, 664) | 直径 200 pt、强度 8，密度仍为 1。 | tool-symbol-sprayer-recheck.png | `ai:tool/Adobe Symbol Styler Tool`、`ai:tool/Adobe Symbol Sprayer Tool` |
+| AI-SYMCANCEL-003 | 喷枪的密度框为 1 | 点框心 (155.33, 154.67)，Ctrl+A 后键入 5，按 Tab | 密度显示 5。 | tool-symbol-sprayer-recheck-five.png | `ai:tool/Adobe Symbol Sprayer Tool` |
+| AI-SYMCANCEL-004 | 喷枪密度框为 5 | 按 Esc，切到移位器，双击 (24, 664) | 密度恢复为 5，直径 200 pt，强度 8。最后按 Esc 退出。 | tool-symbol-shifter-recheck.png | `ai:tool/Adobe Symbol Sprayer Tool`、`ai:tool/Adobe Symbol Shifter Tool` |

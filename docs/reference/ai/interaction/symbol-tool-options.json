@@ -11,9 +11,9 @@
   },
   "title": "符号工具选项（Symbolism Tools Options）",
   "coverage": {
-    "total": 8,
-    "observed": 8,
-    "remaining": "已测喷枪页三个数值框的越界处理。其他页未试越界。各页初值和灰显状态均在未选对象时读取。"
+    "total": 54,
+    "observed": 54,
+    "remaining": "已逐页测三项输入边界。方法、压感和切换文档后的保留行为未测。"
   },
   "setup": [
     "- 实机在单画板 RGB 文档中双击。高级工具栏双列停靠在左边。先切到目标工具，确认高亮，再在同一按钮连续单击两次，间隔约 70 ms。模态选项用 Esc 退出。",
@@ -124,6 +124,902 @@
       "action": "展开第 23 槽，点第 8 项。在高级工具栏双击符号样式器工具 (55.33, 342.67)",
       "result": "符号工具选项，第 8 页。方法可选。中央显示样式提示。",
       "status": "实测"
+    },
+    {
+      "id": "AI-SYMINPUT-001",
+      "tool": "符号移位器",
+      "dialog": "符号工具选项",
+      "field": "直径 / Diameter",
+      "initial": "200 pt",
+      "editorCenter": [
+        155.33,
+        62.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Shifter Tool"
+      ],
+      "before": "直径 200 pt",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "999 pt",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-002",
+      "tool": "符号移位器",
+      "dialog": "符号工具选项",
+      "field": "直径 / Diameter",
+      "initial": "200 pt",
+      "editorCenter": [
+        155.33,
+        62.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Shifter Tool"
+      ],
+      "before": "直径 999 pt",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1 pt",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMINPUT-003",
+      "tool": "符号移位器",
+      "dialog": "符号工具选项",
+      "field": "强度 / Intensity",
+      "initial": "8",
+      "editorCenter": [
+        155.33,
+        124.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Shifter Tool"
+      ],
+      "before": "强度 8",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "10",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-004",
+      "tool": "符号移位器",
+      "dialog": "符号工具选项",
+      "field": "强度 / Intensity",
+      "initial": "8",
+      "editorCenter": [
+        155.33,
+        124.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Shifter Tool"
+      ],
+      "before": "强度 10",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMINPUT-005",
+      "tool": "符号移位器",
+      "dialog": "符号工具选项",
+      "field": "符号组密度 / Symbol Set Density",
+      "initial": "5",
+      "editorCenter": [
+        155.33,
+        154.67
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Shifter Tool"
+      ],
+      "before": "符号组密度 5",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "10",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-006",
+      "tool": "符号移位器",
+      "dialog": "符号工具选项",
+      "field": "符号组密度 / Symbol Set Density",
+      "initial": "5",
+      "editorCenter": [
+        155.33,
+        154.67
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Shifter Tool"
+      ],
+      "before": "符号组密度 10",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMINPUT-007",
+      "tool": "符号紧缩器",
+      "dialog": "符号工具选项",
+      "field": "直径 / Diameter",
+      "initial": "200 pt",
+      "editorCenter": [
+        155.33,
+        62.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Scruncher Tool"
+      ],
+      "before": "直径 200 pt",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "999 pt",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-008",
+      "tool": "符号紧缩器",
+      "dialog": "符号工具选项",
+      "field": "直径 / Diameter",
+      "initial": "200 pt",
+      "editorCenter": [
+        155.33,
+        62.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Scruncher Tool"
+      ],
+      "before": "直径 999 pt",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1 pt",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMINPUT-009",
+      "tool": "符号紧缩器",
+      "dialog": "符号工具选项",
+      "field": "强度 / Intensity",
+      "initial": "8",
+      "editorCenter": [
+        155.33,
+        124.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Scruncher Tool"
+      ],
+      "before": "强度 8",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "10",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-010",
+      "tool": "符号紧缩器",
+      "dialog": "符号工具选项",
+      "field": "强度 / Intensity",
+      "initial": "8",
+      "editorCenter": [
+        155.33,
+        124.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Scruncher Tool"
+      ],
+      "before": "强度 10",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMINPUT-011",
+      "tool": "符号紧缩器",
+      "dialog": "符号工具选项",
+      "field": "符号组密度 / Symbol Set Density",
+      "initial": "1",
+      "editorCenter": [
+        155.33,
+        154.67
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Scruncher Tool"
+      ],
+      "before": "符号组密度 1",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "10",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-012",
+      "tool": "符号紧缩器",
+      "dialog": "符号工具选项",
+      "field": "符号组密度 / Symbol Set Density",
+      "initial": "1",
+      "editorCenter": [
+        155.33,
+        154.67
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Scruncher Tool"
+      ],
+      "before": "符号组密度 10",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMINPUT-013",
+      "tool": "符号缩放器",
+      "dialog": "符号工具选项",
+      "field": "直径 / Diameter",
+      "initial": "200 pt",
+      "editorCenter": [
+        155.33,
+        62.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Sizer Tool"
+      ],
+      "before": "直径 200 pt",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "999 pt",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-014",
+      "tool": "符号缩放器",
+      "dialog": "符号工具选项",
+      "field": "直径 / Diameter",
+      "initial": "200 pt",
+      "editorCenter": [
+        155.33,
+        62.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Sizer Tool"
+      ],
+      "before": "直径 999 pt",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1 pt",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMINPUT-015",
+      "tool": "符号缩放器",
+      "dialog": "符号工具选项",
+      "field": "强度 / Intensity",
+      "initial": "8",
+      "editorCenter": [
+        155.33,
+        124.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Sizer Tool"
+      ],
+      "before": "强度 8",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "10",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-016",
+      "tool": "符号缩放器",
+      "dialog": "符号工具选项",
+      "field": "强度 / Intensity",
+      "initial": "8",
+      "editorCenter": [
+        155.33,
+        124.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Sizer Tool"
+      ],
+      "before": "强度 10",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMINPUT-017",
+      "tool": "符号缩放器",
+      "dialog": "符号工具选项",
+      "field": "符号组密度 / Symbol Set Density",
+      "initial": "1",
+      "editorCenter": [
+        155.33,
+        154.67
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Sizer Tool"
+      ],
+      "before": "符号组密度 1",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "10",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-018",
+      "tool": "符号缩放器",
+      "dialog": "符号工具选项",
+      "field": "符号组密度 / Symbol Set Density",
+      "initial": "1",
+      "editorCenter": [
+        155.33,
+        154.67
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Sizer Tool"
+      ],
+      "before": "符号组密度 10",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMINPUT-019",
+      "tool": "符号旋转器",
+      "dialog": "符号工具选项",
+      "field": "直径 / Diameter",
+      "initial": "200 pt",
+      "editorCenter": [
+        155.33,
+        62.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Spinner Tool"
+      ],
+      "before": "直径 200 pt",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "999 pt",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-020",
+      "tool": "符号旋转器",
+      "dialog": "符号工具选项",
+      "field": "直径 / Diameter",
+      "initial": "200 pt",
+      "editorCenter": [
+        155.33,
+        62.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Spinner Tool"
+      ],
+      "before": "直径 999 pt",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1 pt",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMINPUT-021",
+      "tool": "符号旋转器",
+      "dialog": "符号工具选项",
+      "field": "强度 / Intensity",
+      "initial": "8",
+      "editorCenter": [
+        155.33,
+        124.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Spinner Tool"
+      ],
+      "before": "强度 8",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "10",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-022",
+      "tool": "符号旋转器",
+      "dialog": "符号工具选项",
+      "field": "强度 / Intensity",
+      "initial": "8",
+      "editorCenter": [
+        155.33,
+        124.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Spinner Tool"
+      ],
+      "before": "强度 10",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMINPUT-023",
+      "tool": "符号旋转器",
+      "dialog": "符号工具选项",
+      "field": "符号组密度 / Symbol Set Density",
+      "initial": "1",
+      "editorCenter": [
+        155.33,
+        154.67
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Spinner Tool"
+      ],
+      "before": "符号组密度 1",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "10",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-024",
+      "tool": "符号旋转器",
+      "dialog": "符号工具选项",
+      "field": "符号组密度 / Symbol Set Density",
+      "initial": "1",
+      "editorCenter": [
+        155.33,
+        154.67
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Spinner Tool"
+      ],
+      "before": "符号组密度 10",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMINPUT-025",
+      "tool": "符号着色器",
+      "dialog": "符号工具选项",
+      "field": "直径 / Diameter",
+      "initial": "200 pt",
+      "editorCenter": [
+        155.33,
+        62.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Stainer Tool"
+      ],
+      "before": "直径 200 pt",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "999 pt",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-026",
+      "tool": "符号着色器",
+      "dialog": "符号工具选项",
+      "field": "直径 / Diameter",
+      "initial": "200 pt",
+      "editorCenter": [
+        155.33,
+        62.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Stainer Tool"
+      ],
+      "before": "直径 999 pt",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1 pt",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMINPUT-027",
+      "tool": "符号着色器",
+      "dialog": "符号工具选项",
+      "field": "强度 / Intensity",
+      "initial": "8",
+      "editorCenter": [
+        155.33,
+        124.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Stainer Tool"
+      ],
+      "before": "强度 8",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "10",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-028",
+      "tool": "符号着色器",
+      "dialog": "符号工具选项",
+      "field": "强度 / Intensity",
+      "initial": "8",
+      "editorCenter": [
+        155.33,
+        124.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Stainer Tool"
+      ],
+      "before": "强度 10",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMINPUT-029",
+      "tool": "符号着色器",
+      "dialog": "符号工具选项",
+      "field": "符号组密度 / Symbol Set Density",
+      "initial": "1",
+      "editorCenter": [
+        155.33,
+        154.67
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Stainer Tool"
+      ],
+      "before": "符号组密度 1",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "10",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-030",
+      "tool": "符号着色器",
+      "dialog": "符号工具选项",
+      "field": "符号组密度 / Symbol Set Density",
+      "initial": "1",
+      "editorCenter": [
+        155.33,
+        154.67
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Stainer Tool"
+      ],
+      "before": "符号组密度 10",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMINPUT-031",
+      "tool": "符号滤色器",
+      "dialog": "符号工具选项",
+      "field": "直径 / Diameter",
+      "initial": "200 pt",
+      "editorCenter": [
+        155.33,
+        62.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Screener Tool"
+      ],
+      "before": "直径 200 pt",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "999 pt",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-032",
+      "tool": "符号滤色器",
+      "dialog": "符号工具选项",
+      "field": "直径 / Diameter",
+      "initial": "200 pt",
+      "editorCenter": [
+        155.33,
+        62.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Screener Tool"
+      ],
+      "before": "直径 999 pt",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1 pt",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMINPUT-033",
+      "tool": "符号滤色器",
+      "dialog": "符号工具选项",
+      "field": "强度 / Intensity",
+      "initial": "8",
+      "editorCenter": [
+        155.33,
+        124.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Screener Tool"
+      ],
+      "before": "强度 8",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "10",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-034",
+      "tool": "符号滤色器",
+      "dialog": "符号工具选项",
+      "field": "强度 / Intensity",
+      "initial": "8",
+      "editorCenter": [
+        155.33,
+        124.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Screener Tool"
+      ],
+      "before": "强度 10",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMINPUT-035",
+      "tool": "符号滤色器",
+      "dialog": "符号工具选项",
+      "field": "符号组密度 / Symbol Set Density",
+      "initial": "1",
+      "editorCenter": [
+        155.33,
+        154.67
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Screener Tool"
+      ],
+      "before": "符号组密度 1",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "10",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-036",
+      "tool": "符号滤色器",
+      "dialog": "符号工具选项",
+      "field": "符号组密度 / Symbol Set Density",
+      "initial": "1",
+      "editorCenter": [
+        155.33,
+        154.67
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Screener Tool"
+      ],
+      "before": "符号组密度 10",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMINPUT-037",
+      "tool": "符号样式器",
+      "dialog": "符号工具选项",
+      "field": "直径 / Diameter",
+      "initial": "200 pt",
+      "editorCenter": [
+        155.33,
+        62.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Styler Tool"
+      ],
+      "before": "直径 200 pt",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "999 pt",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-038",
+      "tool": "符号样式器",
+      "dialog": "符号工具选项",
+      "field": "直径 / Diameter",
+      "initial": "200 pt",
+      "editorCenter": [
+        155.33,
+        62.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Styler Tool"
+      ],
+      "before": "直径 999 pt",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1 pt",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMINPUT-039",
+      "tool": "符号样式器",
+      "dialog": "符号工具选项",
+      "field": "强度 / Intensity",
+      "initial": "8",
+      "editorCenter": [
+        155.33,
+        124.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Styler Tool"
+      ],
+      "before": "强度 8",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "10",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-040",
+      "tool": "符号样式器",
+      "dialog": "符号工具选项",
+      "field": "强度 / Intensity",
+      "initial": "8",
+      "editorCenter": [
+        155.33,
+        124.0
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Styler Tool"
+      ],
+      "before": "强度 10",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMINPUT-041",
+      "tool": "符号样式器",
+      "dialog": "符号工具选项",
+      "field": "符号组密度 / Symbol Set Density",
+      "initial": "1",
+      "editorCenter": [
+        155.33,
+        154.67
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Styler Tool"
+      ],
+      "before": "符号组密度 1",
+      "action": "全选，输入 99999，按 Tab",
+      "result": "10",
+      "status": "实测",
+      "input": "99999",
+      "beforeTab": "99999"
+    },
+    {
+      "id": "AI-SYMINPUT-042",
+      "tool": "符号样式器",
+      "dialog": "符号工具选项",
+      "field": "符号组密度 / Symbol Set Density",
+      "initial": "1",
+      "editorCenter": [
+        155.33,
+        154.67
+      ],
+      "covers": [
+        "ai:tool/Adobe Symbol Styler Tool"
+      ],
+      "before": "符号组密度 10",
+      "action": "全选，输入 -99999，按 Tab",
+      "result": "1",
+      "status": "实测",
+      "input": "-99999",
+      "beforeTab": "-99999"
+    },
+    {
+      "id": "AI-SYMCANCEL-001",
+      "covers": [
+        "ai:tool/Adobe Symbol Shifter Tool",
+        "ai:tool/Adobe Symbol Scruncher Tool"
+      ],
+      "before": "移位器打开时直径 200 pt、强度 8、密度 5。三项都已用 Tab 移到下限 1",
+      "action": "按 Esc，切到紧缩器，双击 (24, 664)",
+      "result": "直径回到 200 pt，强度回到 8。密度仍为 1。",
+      "status": "实测",
+      "evidence": [
+        "tool-symbol-shifter-input-after.png",
+        "tool-symbol-scruncher-input.png"
+      ]
+    },
+    {
+      "id": "AI-SYMCANCEL-002",
+      "covers": [
+        "ai:tool/Adobe Symbol Styler Tool",
+        "ai:tool/Adobe Symbol Sprayer Tool"
+      ],
+      "before": "样式器三个数值都已移到下限后按 Esc，暂时切回选择工具",
+      "action": "切到喷枪，双击 (24, 664)",
+      "result": "直径 200 pt、强度 8，密度仍为 1。",
+      "status": "实测",
+      "evidence": [
+        "tool-symbol-sprayer-recheck.png"
+      ]
+    },
+    {
+      "id": "AI-SYMCANCEL-003",
+      "covers": [
+        "ai:tool/Adobe Symbol Sprayer Tool"
+      ],
+      "before": "喷枪的密度框为 1",
+      "action": "点框心 (155.33, 154.67)，Ctrl+A 后键入 5，按 Tab",
+      "result": "密度显示 5。",
+      "status": "实测",
+      "evidence": [
+        "tool-symbol-sprayer-recheck-five.png"
+      ]
+    },
+    {
+      "id": "AI-SYMCANCEL-004",
+      "covers": [
+        "ai:tool/Adobe Symbol Sprayer Tool",
+        "ai:tool/Adobe Symbol Shifter Tool"
+      ],
+      "before": "喷枪密度框为 5",
+      "action": "按 Esc，切到移位器，双击 (24, 664)",
+      "result": "密度恢复为 5，直径 200 pt，强度 8。最后按 Esc 退出。",
+      "status": "实测",
+      "evidence": [
+        "tool-symbol-shifter-recheck.png"
+      ]
     }
   ],
   "layouts": [
@@ -434,5 +1330,75 @@
     "density": 5,
     "method": "用户定义",
     "displayBrush": true
+  },
+  "inputChecks": {
+    "method": "本组另用单列高级工具栏。画布 47.06%，未选图稿。切到目标工具后双击同一按钮。下表双击点相对主窗，字段点击点相对选项窗左上角。两者均为系统 100% 的 px，由 150% 实测值除以 1.5。英文为对照译名。",
+    "steps": "依次点入各框，核对文本框焦点，按 Ctrl+A 后输入，不带单位。失焦前读回键入的全部字符，再按 Tab 读回显示值。各框先试正数，再试负数。未弹出提示。最后按 Esc 取消整个窗口。结果适用于本次失焦，不推断提交后精度。",
+    "findings": "其余七个入口的三项失焦范围与喷枪相同。直径 1 至 999 pt，强度和符号组密度均为 1 至 10。移位器本次从密度 5 开始。紧缩器至样式器依次再开时密度为 1，跨窗口对照见末节。",
+    "screens": [
+      {
+        "tool": "符号移位器",
+        "button": [
+          24.0,
+          664.0
+        ],
+        "opening": "tool-symbol-shifter-input.png",
+        "last": "tool-symbol-shifter-input-after.png"
+      },
+      {
+        "tool": "符号紧缩器",
+        "button": [
+          24.0,
+          664.0
+        ],
+        "opening": "tool-symbol-scruncher-input.png",
+        "last": "tool-symbol-scruncher-input-after.png"
+      },
+      {
+        "tool": "符号缩放器",
+        "button": [
+          24.0,
+          664.0
+        ],
+        "opening": "tool-symbol-sizer-input.png",
+        "last": "tool-symbol-sizer-input-after.png"
+      },
+      {
+        "tool": "符号旋转器",
+        "button": [
+          24.0,
+          664.0
+        ],
+        "opening": "tool-symbol-spinner-input.png",
+        "last": "tool-symbol-spinner-input-after.png"
+      },
+      {
+        "tool": "符号着色器",
+        "button": [
+          24.0,
+          664.0
+        ],
+        "opening": "tool-symbol-stainer-input.png",
+        "last": "tool-symbol-stainer-input-after.png"
+      },
+      {
+        "tool": "符号滤色器",
+        "button": [
+          24.0,
+          664.0
+        ],
+        "opening": "tool-symbol-screener-input.png",
+        "last": "tool-symbol-screener-input-after.png"
+      },
+      {
+        "tool": "符号样式器",
+        "button": [
+          24.0,
+          664.0
+        ],
+        "opening": "tool-symbol-styler-input.png",
+        "last": "tool-symbol-styler-input-after.png"
+      }
+    ]
   }
 }
