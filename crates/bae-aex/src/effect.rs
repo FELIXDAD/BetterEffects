@@ -188,13 +188,13 @@ pub fn idle(
     scripts::serve(script);
     let info = active_comp.map(|c| comp_info(c, 1.0));
     let comp = info.as_ref().map(|c| c.id);
-    let plugins: Vec<Arc<Plugin>> = PLUGINS
+    let effects: Vec<Arc<AexEffect>> = PLUGINS
         .lock()
         .iter()
         .filter_map(std::sync::Weak::upgrade)
-        .map(|effect| effect.plugin.clone())
         .collect();
-    for plugin in plugins {
+    for effect in effects {
+        let plugin = &effect.plugin;
         let Some(mut state) = plugin.state.try_lock() else {
             continue;
         };
@@ -208,6 +208,16 @@ pub fn idle(
             script(&plugin.name, source)
         }) {
             Ok(after) => state.idled = Some((comp, after)),
+            // It asks the user something: it starts again where they see it, and asks then.
+            Err(RunnerError::Unseen) => {
+                (state.runner, state.memory) = (None, None);
+                let effect = effect.clone();
+                std::thread::spawn(move || {
+                    let warm = default_warm_up(effect.params.len());
+                    effect.plugin.warm_own(&warm, || true);
+                    bae_gpu::warm_up::request_redraw();
+                });
+            }
             Err(e) => {
                 tracing::warn!("{}: idle time: {e}", plugin.name);
                 state.idled = Some((comp, stamp));
@@ -1107,13 +1117,25 @@ impl Plugin {
         }
     }
 
-    /// Starts a runner for it.
+    /// Starts a runner for it, whose windows nobody sees.
     pub(crate) fn start_runner(&self) -> Result<Runner, RunnerError> {
+        self.started(Runner::start_for)
+    }
+
+    /// Starts one for what the user clicked on.
+    pub(crate) fn start_runner_for_user(&self) -> Result<Runner, RunnerError> {
+        self.started(Runner::start_for_user)
+    }
+
+    fn started(
+        &self,
+        start: fn(&std::path::Path, &std::path::Path) -> Result<Runner, RunnerError>,
+    ) -> Result<Runner, RunnerError> {
         // Of runners whose first frames follow one another at once, every
         // fourth takes 2 s more (on Windows 30 s were seen); with 100 ms
         // between them none does.
         static SAPPHIRE: Turns = Turns::new(Duration::from_millis(100));
-        let mut runner = Runner::start_for(&self.runner_exe, &self.path)?;
+        let mut runner = start(&self.runner_exe, &self.path)?;
         if self.match_name.starts_with("S_") {
             runner.starts_alone(&SAPPHIRE);
         }
@@ -1187,7 +1209,7 @@ impl Plugin {
         match result {
             Ok(v) => Ok(v),
             // Not the plug-in's fault: no crash counted, nobody told.
-            Err(e @ (RunnerError::Abandoned | RunnerError::CudaCrashed)) => {
+            Err(e @ (RunnerError::Abandoned | RunnerError::CudaCrashed | RunnerError::Unseen)) => {
                 tracing::debug!("{}: {e}", self.name);
                 state.runner = None;
                 state.memory = None;
@@ -1278,7 +1300,7 @@ impl Plugin {
         // What it says or does for want of the graphics card's memory differs with
         // every plug-in: any of it once more, with room and without CUDA.
         if let Err(e) = &loaded
-            && (make_room(self) || matches!(e, RunnerError::CudaCrashed))
+            && (matches!(e, RunnerError::CudaCrashed | RunnerError::Unseen) || make_room(self))
         {
             tracing::info!("{}: {e}; it starts once more", self.name);
             runner = self.start_runner().map_err(|e| e.to_string())?;
@@ -3818,11 +3840,13 @@ fn ae_layer_id(layers: &[bae_render::effect::SceneLayer], layer: &PrimPath) -> u
 const MORE_VALUES: &str = "the plug-in asks for an animated parameter at more times";
 
 /// Whether the frame failed (`e`) only for what BAE did not say of its
-/// `layers`, and can, or because CUDA crashed: planned again, it comes.
+/// `layers`, and can, or because CUDA crashed or the user is to see a window of its:
+/// planned again, it comes.
 fn asked_more(e: &str, layers: &[bae_render::effect::SceneLayer]) -> bool {
     let again = [
         RunnerError::NeedsTimes,
         RunnerError::CudaCrashed,
+        RunnerError::Unseen,
         RunnerError::NeedsSounds(Vec::new()),
     ];
     e == ONCE_MORE

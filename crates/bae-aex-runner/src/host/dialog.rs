@@ -271,6 +271,9 @@ impl Module {
 
     /// Runs a UI command of the effect.
     pub fn answer(&self, dialog: Dialog, asks: Asks) -> Result<DialogResult, Error> {
+        // What it opens belongs to BAE's window, which has the keys again when that closes.
+        #[cfg(windows)]
+        OWNER.store(dialog.owner, Ordering::Relaxed);
         if dialog.action == DialogAction::About {
             let out = self.command(ae::PF_Cmd_ABOUT as u32, "ABOUT", &mut Call::default())?;
             return Ok(DialogResult {

@@ -31,6 +31,7 @@ mod illustrator_link;
 mod last_line;
 mod misplaced;
 mod plugin_failures;
+mod plugin_waits;
 mod recent;
 #[cfg(test)]
 mod save_roundtrip;
