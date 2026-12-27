@@ -137,7 +137,7 @@ impl Document {
         // Effects BAE has are matched by the registries the effect crates
         // published (as when opening an `.aep`).
         let resources = bae_app::Resources::default();
-        self.write_aep_with(path, bae_ui_panels::effects::ae_effect_lookup(&resources))
+        self.write_aep_with(path, bae_effects::registries::ae_effect_lookup(&resources))
     }
 
     fn write_aep_with(

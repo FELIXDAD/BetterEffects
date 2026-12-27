@@ -256,7 +256,7 @@ impl Document {
             // (Not all of it: an import can be about a hundred thousand things.)
             let changes = event.changes.iter().filter(|c| may(c)).cloned().collect();
             edits.lock().unwrap().push(StageEvent {
-                origin: event.origin.clone(),
+                origin: event.origin,
                 author: None,
                 sublayers: Vec::new(),
                 changes,
@@ -268,7 +268,7 @@ impl Document {
 
     /// The blocks that the local edits speak of are in the project from now on: others get them,
     /// also those that an undo brought back.
-    pub(super) fn say_blocks(&mut self) {
+    pub(super) fn say_blocks(&self) {
         let edits = std::mem::take(&mut *self.pixels.edits.lock().unwrap());
         let stage = &self.project.stage;
         for event in &edits {
@@ -289,7 +289,7 @@ impl Document {
     }
 
     /// For a save; `None`: there are none. `alone`: nobody else has the project open.
-    pub(super) fn blocks_to_save(&mut self, alone: bool) -> Option<TakeIn> {
+    pub(super) fn blocks_to_save(&self, alone: bool) -> Option<TakeIn> {
         self.say_blocks();
         let stage = self.main_stage();
         let pinned = self.pixels.pinned.lock().unwrap();
@@ -440,7 +440,7 @@ impl Document {
 
     /// Before the project is put away: its edits go from the team folder into its file, and need
     /// their pixels there.
-    pub(super) fn blocks_to_leave(&mut self) -> Option<Leaving> {
+    pub(super) fn blocks_to_leave(&self) -> Option<Leaving> {
         self.say_blocks();
         if !has_photos(&self.project.stage) {
             return None;

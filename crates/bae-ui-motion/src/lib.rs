@@ -100,9 +100,9 @@ mod workspaces;
 use bae_app::{AppBuilder, AppModule};
 use bae_ui::{ActionHandler, ActionInfo, KeymapBindings, MenuItemSpec, PanelKind};
 
+pub use bae_effects::registries::ae_effect_lookup;
 pub(crate) use bae_ui::drag as drag_feedback;
 pub use bae_ui_panels::dates;
-pub use bae_ui_panels::effects::ae_effect_lookup;
 use bae_ui_panels::{columns as panel_columns, footage_status, media_library};
 pub use dialogs::{MotionDialogs, SharedDialogs};
 pub use gpu_preview::{PreviewEffects, PreviewSources};
@@ -450,7 +450,7 @@ impl AppModule for MotionUiModule {
         // Process-wide copy for code without resources (timeline labels). An
         // app without effect modules (tests) must not replace a real one.
         if !registries.defs.is_empty() {
-            effects::set_global(registries.clone());
+            bae_effects::registries::publish(registries.clone());
         }
         // Pseudo effects' definitions, from the projects that carry them.
         let _ = app.register_arc::<dyn bae_ui::DialogHost>(

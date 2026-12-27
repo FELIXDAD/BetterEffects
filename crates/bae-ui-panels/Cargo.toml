@@ -16,6 +16,8 @@ testing = []
 bae-aex.workspace = true
 bae-anim.workspace = true
 bae-app.workspace = true
+# What After Effects' effects are called; the tables stay out of programs that do not ask.
+bae-catalog.workspace = true
 bae-effects.workspace = true
 bae-gpu.workspace = true
 bae-import.workspace = true

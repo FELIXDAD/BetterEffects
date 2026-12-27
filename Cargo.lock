@@ -709,6 +709,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bae-catalog"
+version = "0.2.5"
+dependencies = [
+ "flate2",
+ "serde_json",
+]
+
+[[package]]
 name = "bae-cep"
 version = "0.2.5"
 dependencies = [
@@ -781,6 +789,7 @@ dependencies = [
  "bae-app",
  "bae-color",
  "bae-gpu",
+ "bae-i18n",
  "bae-interop-edit",
  "bae-media",
  "bae-model",
@@ -1445,6 +1454,7 @@ dependencies = [
  "bae-app",
  "bae-artwork",
  "bae-blocks",
+ "bae-catalog",
  "bae-color",
  "bae-effects",
  "bae-gpu",
@@ -1491,6 +1501,7 @@ dependencies = [
  "bae-aex",
  "bae-anim",
  "bae-app",
+ "bae-catalog",
  "bae-effects",
  "bae-gpu",
  "bae-import",

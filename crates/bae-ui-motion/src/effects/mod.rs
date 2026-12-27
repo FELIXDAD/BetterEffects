@@ -19,23 +19,22 @@ pub use bae_ui_panels::effects::{
     APPLY, AeEffect, EffectRegistries, param_label_of, same_in_chinese,
 };
 pub(crate) use bae_ui_panels::effects::{
-    EffectDrag, ae_params, chinese, definition, instance_controls, instance_name, is_missing,
-    layer_of, param_label, param_of, param_position, popup_of, registries, reorder_index,
-    shown_name, slider_range,
+    EffectDrag, chinese, definition, instance_controls, instance_name, is_missing, layer_of,
+    param_label, param_of, param_position, popup_of, registries, reorder_index, shown_name,
+    slider_range,
 };
 #[cfg(test)]
 pub(crate) use bae_ui_panels::effects::{
-    below_project_depth, effect_name, global, gpu_accelerated, layer_masks, option_labels,
+    ae_params, below_project_depth, effect_name, global, gpu_accelerated, layer_masks,
+    option_labels,
 };
 pub(crate) use bae_ui_panels::effects::{listed_category, manager};
 pub use bae_ui_panels::presets::LAST as LAST_PRESET;
 pub(crate) use plugin_ui::color_picker as plugin_color_picker;
 
-use std::sync::Arc;
-
 #[cfg(test)]
 use bae_model::EffectDef;
-use bae_model::{EffectParamDef, ParamKind, PrimPath, Stage};
+use bae_model::{PrimPath, Stage};
 use bae_render::effect::registry_id;
 use bae_ui::i18n;
 use bae_ui::menu::{MenuItemSpec, MenuPos};
@@ -73,104 +72,6 @@ pub(crate) fn register_i18n() {
         "Click to add a point. Drag to adjust. Shift-drag vertically. Ctrl/Cmd-click to remove.",
         "单击添加控制点，拖动调整。按住 Shift 垂直拖动，按住 Ctrl 或 Command 单击移除。",
     )]);
-}
-
-pub(crate) fn set_global(registries: EffectRegistries) {
-    bae_ui_panels::effects::set_directory(crate::catalog::ae_effects);
-    bae_anim::set_effect_params(Arc::new(ParamNames(registries.clone())));
-    bae_ui_panels::effects::set_global(registries);
-}
-
-/// Parameter names for expressions (`effect("Gaussian Blur")("Blurriness")`,
-/// `("模糊度")` as zh AE writes it) from the effect definitions.
-struct ParamNames(EffectRegistries);
-
-impl bae_anim::EffectParams for ParamNames {
-    fn id(&self, match_name: &str, name: &str) -> Option<u32> {
-        let def = self.0.def(match_name)?;
-        let named = |is: &dyn Fn(&EffectParamDef) -> bool| def.params.iter().find(|p| is(p));
-        // The effect's own Chinese names first: the shared translations have
-        // not all of them ("Contrast" is missing there).
-        let info = self.0.info(match_name);
-        let zh = |id: u32| {
-            let names = info.as_ref().map_or(&[][..], |i| &i.param_names_zh);
-            names.iter().any(|(i, zh)| *i == id && zh == name)
-        };
-        named(&|p| p.name == name || p.match_name.as_deref() == Some(name))
-            .or_else(|| named(&|p| zh(p.id)))
-            .or_else(|| named(&|p| i18n::translation(&p.name) == Some(name)))
-            .map(|p| p.id)
-    }
-
-    fn name(&self, match_name: &str, id: u32) -> Option<String> {
-        let def = self.0.def(match_name)?;
-        def.param(id).map(|p| p.name.clone())
-    }
-
-    fn count(&self, match_name: &str) -> Option<usize> {
-        Some(ae_params(&*self.0.def(match_name)?).count())
-    }
-
-    fn id_at(&self, match_name: &str, index: usize) -> Option<u32> {
-        let def = self.0.def(match_name)?;
-        ae_params(&def).nth(index.checked_sub(1)?).map(|p| p.id)
-    }
-
-    fn position(&self, match_name: &str, id: u32) -> Option<usize> {
-        param_position(&*self.0.def(match_name)?, id)
-    }
-
-    fn defaults(&self, match_name: &str) -> Vec<(u32, bae_model::Value)> {
-        let Some(def) = self.0.def(match_name) else {
-            return Vec::new();
-        };
-        // A point whose default is a fraction of the layer is not the same
-        // on every layer.
-        def.params
-            .iter()
-            .filter(|p| {
-                p.flags.point_default_space() == bae_model::effect::PointDefaultSpace::Pixels
-            })
-            .filter_map(|p| Some((p.id, p.default.clone()?)))
-            .collect()
-    }
-
-    fn counts(&self, match_name: &str, id: u32) -> bool {
-        let def = self.0.def(match_name);
-        let kind = def.as_ref().and_then(|def| Some(&def.param(id)?.kind));
-        matches!(kind, Some(ParamKind::Slider { integer: true, .. }))
-    }
-
-    fn shares(&self, match_name: &str) -> Vec<(u32, [f64; 2])> {
-        let Some(def) = self.0.def(match_name) else {
-            return Vec::new();
-        };
-        let range = |p: &EffectParamDef| match &p.kind {
-            ParamKind::Slider {
-                valid_min,
-                valid_max,
-                display,
-                ..
-            } if display == "fraction" => Some([*valid_min, *valid_max]),
-            _ => None,
-        };
-        // Those of 0 to 100 are percentages as they are.
-        def.params
-            .iter()
-            .filter_map(|p| Some((p.id, range(p)?)))
-            .filter(|(_, r)| r[1] > r[0] && *r != [0.0, 100.0])
-            .collect()
-    }
-
-    fn range(&self, match_name: &str, id: u32) -> Option<[f64; 2]> {
-        self.0.def(match_name)?.param(id)?.kind.range()
-    }
-
-    fn is_plugin(&self, match_name: &str) -> bool {
-        // (BAE's own CC Particle World reads the Opacity Map there.)
-        let def = self.0.def(match_name);
-        def.is_some_and(|def| def.plugin.is_some() || match_name == "CC Particle World")
-    }
 }
 
 /// Brings to the front the Effect Controls that shows `layer`: one locked to
@@ -591,6 +492,7 @@ mod tests;
 
 #[cfg(test)]
 mod directory_tests {
+
     use super::*;
 
     /// A plug-in effect AE does not list joins the Effect menu under its
@@ -724,6 +626,8 @@ pub(crate) use zh::ZH;
 
 /// Registers this module's Chinese strings and panel (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
+    // (Before anything asks for a name.)
+    bae_ui_panels::effects::set_directory(crate::catalog::ae_effects);
     bae_ui::i18n::register(ZH);
     crate::register_panel(
         app,
