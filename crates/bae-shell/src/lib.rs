@@ -26,7 +26,6 @@ mod document;
 mod emergency;
 mod expr_corpus;
 mod file_association;
-mod file_error;
 mod files;
 mod headless;
 mod i18n;
@@ -59,6 +58,7 @@ mod windowless;
 use std::process::ExitCode;
 
 use bae_app::AppBuilder;
+use bae_host::file_error;
 use bae_platform::Product;
 
 /// One of the desktop programs.
