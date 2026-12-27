@@ -63,4 +63,5 @@ echo "ended with $code"
 [[ "$code" -eq 0 ]] || { tail -40 "$out/said.txt"; exit 1; }
 cp "$BAE_HOME"/logs/*.log "$out/" 2>/dev/null || true
 ! ls "$BAE_HOME"/logs/crashes/crash-* 2>/dev/null
+[[ -z "$(find "$BAE_HOME" -name session-running)" ]] || { echo "it ended before its end"; exit 1; }
 echo "== the package works"
