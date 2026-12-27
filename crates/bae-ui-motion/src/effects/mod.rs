@@ -414,10 +414,8 @@ pub(crate) fn layer_stage(stage: &Stage, effect: &PrimPath, attr: &str) -> Optio
 
 /// The entry of [`bae_model::effect::LAYER_STAGES`] `value` is, from 1.
 pub(crate) fn stage_number(value: Option<bae_model::Value>) -> i64 {
-    match value {
-        Some(bae_model::Value::Int(n)) => n.clamp(1, 3),
-        _ => 1,
-    }
+    let menu = value.and_then(|v| v.as_f64());
+    menu.map_or(1, |n| (n.round() as i64).clamp(1, 3))
 }
 
 /// Whether `attr` of `effect` is no parameter but how much of the layer of one is read

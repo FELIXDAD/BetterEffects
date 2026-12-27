@@ -1567,7 +1567,7 @@ fn reads(layers: &[RenderLayer], from: &PrimPath, to: &PrimPath) -> bool {
             for (id, value) in &effect.params {
                 let menu = layer_stage_id(*id);
                 if let Value::PrimRef(read) = value
-                    && matches!(effect.param(menu), Some(Value::Int(3)))
+                    && effect.param(menu).and_then(Value::as_f64) == Some(3.0)
                     && !found.contains(&read)
                 {
                     found.push(read);
