@@ -36,7 +36,6 @@ mod craft;
 mod data_layers;
 pub mod demo;
 pub mod dialogs;
-pub mod disk_frames;
 mod display_color;
 pub mod effects;
 mod effects_in_use;

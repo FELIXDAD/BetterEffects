@@ -617,7 +617,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
             Proxy::new(proxy.clone()),
             prefs.current().preview_cache_dir(&dirs.cache),
         );
-        app.insert_resource(bae_ui_motion::disk_frames::DiskFrames::new(
+        app.insert_resource(bae_ui_panels::disk_frames::DiskFrames::new(
             dirs.cache.clone(),
             &prefs,
         ));
@@ -1119,7 +1119,7 @@ impl Shell {
             }
             if let Some(disk) = self
                 .app
-                .resource::<Arc<bae_ui_motion::disk_frames::DiskFrames>>()
+                .resource::<Arc<bae_ui_panels::disk_frames::DiskFrames>>()
             {
                 tasks.push(disk.clone());
             }
