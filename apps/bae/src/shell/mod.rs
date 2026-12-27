@@ -38,9 +38,11 @@ mod numpad;
 mod open_documents;
 mod play_report;
 mod project_read;
+mod redraws;
 #[cfg(any(windows, test))]
 mod save_guard;
 mod script_bindings;
+mod seen;
 pub(crate) mod system_color;
 #[cfg(windows)]
 mod win_dpi;
@@ -695,6 +697,10 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         native_menu_shown: None,
         repaint_at: None,
         last_present: None,
+        redraws: Default::default(),
+        hidden: None,
+        passed: None,
+        owed: false,
         to_show: None,
         last_resize: None,
         recoveries: 0,
@@ -1004,6 +1010,14 @@ struct Shell {
     repaint_at: Option<Instant>,
     /// When the last frame reached the surface (paces idle repaints).
     last_present: Option<Instant>,
+    /// Who asks for the pictures.
+    redraws: redraws::Redraws,
+    /// Whether nobody sees any of the windows, and when they were looked at.
+    hidden: Option<(Instant, bool)>,
+    /// When the interface's last pass was.
+    passed: Option<Instant>,
+    /// The windows have not shown the last pass: nobody saw them.
+    owed: bool,
     /// When others' edits were taken in that no frame has shown yet, and how
     /// long this thread was busy with them after.
     to_show: Option<(Instant, Duration)>,
@@ -3072,7 +3086,9 @@ impl Shell {
         (last + interval).saturating_duration_since(Instant::now())
     }
 
+    #[track_caller]
     fn request_redraw(&self) {
+        self.redraws.asked(std::panic::Location::caller());
         if let Some(view) = &self.view {
             view.window.request_redraw();
             // Floating windows on: a covered or minimized window may not be
@@ -3904,6 +3920,32 @@ impl Shell {
         false
     }
 
+    /// Whether nobody sees any of BAE's windows ([`seen`]): then they are not drawn.
+    fn is_hidden(&mut self, now: Instant) -> bool {
+        // (Those count the pictures that come to the screen.)
+        let Some(view) = &self.view else {
+            return false;
+        };
+        // (Windows shows a window empty that has not been drawn yet.)
+        let empty = cfg!(windows) && self.last_present.is_none();
+        if self.smoke.is_some() || self.play_report.is_some() || empty {
+            return false;
+        }
+        let fresh = |at: Instant| now.saturating_duration_since(at) < seen::LOOK;
+        if self.hidden.is_none_or(|(at, _)| !fresh(at)) {
+            let hidden = seen::hidden(&view.window)
+                && self.floats.borrow().windows().all(|w| seen::hidden(w));
+            self.hidden = Some((now, hidden));
+        }
+        self.hidden.is_some_and(|(_, hidden)| hidden)
+    }
+
+    /// Where nobody sees the windows: the interface has no other pass before this.
+    fn next_hidden_pass(&self) -> Option<Instant> {
+        self.hidden.filter(|(_, hidden)| *hidden)?;
+        Some(self.passed? + seen::PACE)
+    }
+
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         // Floating windows on: every window asking draws one frame (it draws
         // them all).
@@ -3911,6 +3953,21 @@ impl Shell {
             && std::mem::replace(&mut self.redrawn, true)
         {
             return;
+        }
+        // Nobody sees it: what goes on in the interface goes on, a few times a second and
+        // without a picture. (A command may wait for the pass, `CommitGate`.)
+        let now = Instant::now();
+        let hidden = self.is_hidden(now);
+        if hidden
+            && !self.gate.is_waiting()
+            && let Some(at) = self.next_hidden_pass().filter(|at| now < *at)
+        {
+            self.repaint_at = Some(self.repaint_at.map_or(at, |other| other.min(at)));
+            return;
+        }
+        (self.passed, self.owed) = (Some(now), hidden);
+        if let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>() {
+            session.lock().set_window_seen(!hidden);
         }
         if let Some(locks) = self.app.resource::<bae_ui::keylocks::KeyLocks>() {
             locks.set_caps_lock(caps_lock::on());
@@ -4005,6 +4062,7 @@ impl Shell {
         let resources = self.app.resources();
         let mut invocations = Vec::new();
         let opening = self.reading.as_ref().map(|job| job.path.as_path());
+        let events = input.events.len();
         let output = view.egui_ctx.run_ui(input, |ui| {
             invocations = workspace.ui(ui, status, document, resources);
             // A project dropped where no panel took it opens (#866).
@@ -4016,6 +4074,14 @@ impl Shell {
             }
         });
         self.ui_passes += 1;
+        let causes = view.egui_ctx.repaint_causes();
+        let session = self.app.resource::<bae_ui_motion::SharedSession>();
+        let works = session.is_some_and(|s| s.lock().is_playing())
+            || crate::view_state::rendering(&self.app).is_some();
+        let now = Instant::now();
+        if let Some(told) = self.redraws.drawn(now, &causes, events, works) {
+            tracing::info!("{told}");
+        }
         // The floating windows' passes (run inside the main one).
         let (float_passes, float_textures) = {
             let mut floats = self.floats.borrow_mut();
@@ -4189,7 +4255,11 @@ impl Shell {
         // is not relied on: if the one that ends it did not come, the old
         // picture would stay for good (#1160).
         let before = Instant::now();
-        let frame = view.surface.acquire();
+        let frame = if hidden {
+            Ok(None)
+        } else {
+            view.surface.acquire()
+        };
         let waited = before.elapsed();
         match frame {
             Ok(Some(frame)) => {
@@ -4224,7 +4294,7 @@ impl Shell {
                     Err(GpuError::DeviceLost(_)) => device_lost = true,
                     Err(error) => tracing::warn!("frame skipped: {error}"),
                     // (macOS says the same of a window it does not show.)
-                    Ok(_) if cfg!(windows) && view.surface.behind() => {
+                    Ok(_) if cfg!(windows) && !hidden && view.surface.behind() => {
                         tracing::debug!("the GPU is behind: this frame is left out");
                         view.window.request_redraw();
                     }
@@ -4256,7 +4326,7 @@ impl Shell {
             if let Some(view) = self.view.as_mut() {
                 view.renderer.set_windows(1 + float_frames.len());
             }
-            if !device_lost {
+            if !device_lost && !hidden {
                 device_lost = self.present_floats(float_frames, background);
                 // Nothing presented to a hidden main window paces the frames:
                 // count this one as shown, so idle repaints wait a refresh.
@@ -4283,6 +4353,7 @@ impl Shell {
         view.gpu.poll();
         if let Some(shapes) = screenshot_shapes
             && (presented || view.surface.behind())
+            && !hidden
             && !device_lost
         {
             let ppp = output.pixels_per_point;
@@ -4983,6 +5054,15 @@ impl ApplicationHandler<UserEvent> for Shell {
         if matches!(event, WindowEvent::Resized(_)) {
             self.redrawn = false;
         }
+        if matches!(
+            event,
+            WindowEvent::Focused(_)
+                | WindowEvent::Occluded(_)
+                | WindowEvent::Resized(_)
+                | WindowEvent::Moved(_)
+        ) {
+            self.hidden = None;
+        }
         // The user is at work: a shared folder's large compaction waits
         // (#1110).
         if matches!(
@@ -5445,6 +5525,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             .resource::<bae_ui_motion::SharedSession>()
             .and_then(|s| s.lock().playback_deadline())
         {
+            let at = self.next_hidden_pass().map_or(at, |next| at.max(next));
             if at <= now {
                 self.request_redraw();
             } else {
@@ -5457,6 +5538,16 @@ impl ApplicationHandler<UserEvent> for Shell {
                 self.request_redraw();
             } else {
                 deadline = Some(deadline.map_or(at, |d| d.min(at)));
+            }
+        }
+        // Not every system says that a window is seen again.
+        if self.owed {
+            if self.is_hidden(now) {
+                let at = now + seen::LOOK_AGAIN;
+                deadline = Some(deadline.map_or(at, |d| d.min(at)));
+            } else {
+                self.owed = false;
+                self.request_redraw();
             }
         }
         event_loop.set_control_flow(deadline.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
