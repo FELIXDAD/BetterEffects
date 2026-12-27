@@ -271,6 +271,9 @@ pub struct EditSession {
     pub(crate) reveal: Option<PrimPath>,
     /// Edit points that are selected, instead of clips.
     pub points: Option<Points>,
+    /// A gap that is selected, while nothing else is ([`EditSession::gap`]): its track, and a
+    /// time in it.
+    gap: Option<(PrimPath, Time)>,
     /// A transition that is selected, while nothing else is ([`EditSession::fade`]).
     fade: Option<PrimPath>,
     /// Effects that are selected in Effect Controls.
@@ -279,6 +282,12 @@ pub struct EditSession {
     pub(crate) scrub: Option<Scrub>,
     /// Clips that were cut or copied.
     pub(crate) copied: Vec<bae_edit::Copied>,
+    /// The clips there were before others were pasted, from when to when: those are selected.
+    pasted: Option<(HashSet<PrimPath>, Time, Time)>,
+    /// The sequences there were before the user asked for a new one: that is shown.
+    pub(crate) before: Option<HashSet<PrimPath>>,
+    /// How the source goes into the sequence once the user has said how it fits (Fit Clip).
+    pub(crate) fits: Option<&'static str>,
     pub tool: Tool,
     /// Dragged things stick to edges (Snap in Timeline).
     pub snap: bool,
@@ -316,10 +325,14 @@ impl Default for EditSession {
             items: Vec::new(),
             reveal: None,
             points: None,
+            gap: None,
             fade: None,
             effects: Vec::new(),
             scrub: None,
             copied: Vec::new(),
+            pasted: None,
+            before: None,
+            fits: None,
             tool: Tool::default(),
             snap: true,
             linked: true,
@@ -350,6 +363,12 @@ impl EditSession {
             return;
         }
         self.synced = Some(stage.revision());
+        if let Some(before) = self.before.take() {
+            let all = stage.prims_of(&PrimType::SEQUENCE);
+            if let Some(new) = all.iter().find(|p| !before.contains(*p)) {
+                self.show(new);
+            }
+        }
         let deck = self.deck;
         let is = |p: &PrimPath| match deck {
             Deck::Program => query::is_sequence(stage, p),
@@ -377,6 +396,15 @@ impl EditSession {
                 }
             }
             if let Some(t) = self.timelines.get(&active) {
+                if let Some((before, from, to)) = self.pasted.take() {
+                    let new = t.clips().map(|(_, c)| c);
+                    let new = new.filter(|c| c.place.start() >= from && c.place.end() <= to);
+                    let new = new.map(|c| c.path.clone()).filter(|c| !before.contains(c));
+                    let new: HashSet<_> = new.collect();
+                    if !new.is_empty() {
+                        self.selected = new;
+                    }
+                }
                 self.selected.retain(|c| t.clip(c).is_some());
                 self.marked.retain(|m| stage.prim(m).is_some());
                 let there = |p: &Points| p.ends.iter().all(|(c, _)| t.clip(c).is_some());
@@ -384,6 +412,24 @@ impl EditSession {
                 self.fade = self.fade.take().filter(|p| stage.prim(p).is_some());
             }
         }
+    }
+
+    /// Clips are being pasted there: they are what is selected afterwards.
+    pub(crate) fn pasted(&mut self, from: Time, to: Time) {
+        let all = self.timeline().into_iter().flat_map(|t| t.clips());
+        let all = all.map(|(_, c)| c.path.clone()).collect();
+        self.pasted = Some((all, from, to));
+    }
+
+    /// A new sequence is asked for: it is shown when it is there.
+    pub(crate) fn awaits(&mut self, stage: &Stage) {
+        self.before = Some(
+            stage
+                .prims_of(&PrimType::SEQUENCE)
+                .iter()
+                .cloned()
+                .collect(),
+        );
     }
 
     /// Brings a sequence to the front.
@@ -624,13 +670,14 @@ impl EditSession {
         }
     }
 
-    /// The clips on the targeted tracks; `every`: on all of them.
+    /// The clips on the targeted tracks; `every`, or where none is targeted: on all of them
+    /// (PR-TIMELINE-110 to 112).
     pub fn aimed(&self, every: bool) -> Option<impl Iterator<Item = (usize, &query::Clip)>> {
         let t = self.timeline()?;
         let view = self.views.get(self.active.as_ref()?);
-        let on = move |track: &TrackInfo| {
-            every || view.map_or_else(|| at_first(track), |v| v.targeted(track))
-        };
+        let own = move |t: &TrackInfo| view.map_or_else(|| at_first(t), |v| v.targeted(t));
+        let every = every || !t.tracks.iter().any(|t| own(&t.info));
+        let on = move |track: &TrackInfo| every || own(track);
         Some(t.clips().filter(move |(i, _)| on(&t.tracks[*i].info)))
     }
 
@@ -670,8 +717,24 @@ impl EditSession {
         self.fade.as_ref().filter(|_| alone)
     }
 
+    /// The gap that is selected: its track, and from when to when it is.
+    pub fn gap(&self) -> Option<(usize, TimeRange)> {
+        let alone = self.selected.is_empty() && self.points.is_none() && self.fade.is_none();
+        let (path, at) = self.gap.as_ref().filter(|_| alone)?;
+        let t = self.timeline()?;
+        let track = t.tracks.iter().position(|t| t.info.path == *path)?;
+        Some((track, t.gap_at(track, *at)?))
+    }
+
+    /// Selects the gap of a track at a time, and nothing else.
+    pub(crate) fn pick_gap(&mut self, track: PrimPath, at: Time) {
+        self.pick_fade(None);
+        self.gap = Some((track, at));
+    }
+
     /// Selects a transition, or none, and nothing else.
     pub(crate) fn pick_fade(&mut self, transition: Option<PrimPath>) {
+        self.gap = None;
         self.selected.clear();
         self.points = None;
         self.fade = transition;

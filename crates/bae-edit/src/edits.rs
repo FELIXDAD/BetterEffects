@@ -520,14 +520,10 @@ impl Draft<'_> {
         &mut self,
         clips: &[PrimPath],
         linked: bool,
-        speed: f64,
-        reverse: bool,
+        how: Retime,
         ripple: bool,
         sync_lock: bool,
     ) -> Result<(), Refused> {
-        if !(speed.is_finite() && (0.01..=1_000_000.0).contains(&speed)) {
-            return refuse("the speed has to be more than 0");
-        }
         let chosen = self.chosen(clips, linked)?;
         let timeline = self.timeline();
         let rate = timeline.sequence.frame_rate;
@@ -537,7 +533,15 @@ impl Draft<'_> {
         let mut groups: BTreeMap<(Option<&str>, usize), Vec<Change>> = BTreeMap::new();
         for (n, at) in chosen.into_iter().enumerate() {
             let clip = timeline.clip_at(at);
-            let new = clip.place.retimed(speed, reverse, rate);
+            let was = &clip.place;
+            // (How long it would be at 100 %.)
+            let long = was.duration().0 as f64 * was.speed / 100.0;
+            let speed = how.duration.map(|d| long * 100.0 / d.0 as f64);
+            let speed = how.speed.or(speed).unwrap_or(was.speed);
+            if !(speed.is_finite() && (0.01..=1_000_000.0).contains(&speed)) {
+                return refuse("the speed has to be more than 0");
+            }
+            let new = was.retimed(speed, how.reverse.unwrap_or(was.reverse), rate);
             let link = clip.link.as_deref();
             let mut nth = if link.is_some() { 0 } else { n };
             while let Some(group) = groups.get(&(link, nth)) {
@@ -618,6 +622,39 @@ impl Draft<'_> {
             count += 1;
         }
         Ok(count)
+    }
+
+    /// Closes the gap of a track at `at`: what follows moves up, on the tracks with their sync
+    /// lock on too, as far as all of them have room (PR-TIMELINE-025, 172 and 175).
+    pub fn close_gap(&mut self, track: usize, at: Time, sync_lock: bool) -> Result<(), Refused> {
+        self.unlocked(track)?;
+        let Some(gap) = self.timeline().gap_at(track, at) else {
+            return refuse("there is no gap");
+        };
+        let all = self.in_sync(&[track], sync_lock).into_iter();
+        let all: Vec<_> = all.map(|t| (t, gap.start, gap.end)).collect();
+        match self.close(&all) > Time::ZERO {
+            true => Ok(()),
+            false => refuse("the gap is not one on the other tracks that move along"),
+        }
+    }
+
+    /// Closes all gaps that all tracks have (PR-TIMELINE-169); how many.
+    pub fn close_gaps(&mut self) -> Result<usize, Refused> {
+        let t = self.timeline();
+        let (gaps, tracks) = (t.gaps(|_| true), t.tracks.len());
+        if (0..tracks).any(|i| t.tracks[i].info.locked && !t.tracks[i].clips().is_empty()) {
+            return refuse("a track is locked");
+        }
+        // From the end on, so that the ones before stay where they are.
+        for gap in gaps.iter().rev() {
+            let all: Vec<_> = (0..tracks).map(|i| (i, gap.start, gap.end)).collect();
+            self.close(&all);
+        }
+        match gaps.len() {
+            0 => refuse("there is no gap that all tracks have"),
+            n => Ok(n),
+        }
     }
 
     /// Takes clips away. `ripple`: what follows moves up, on the tracks with
@@ -737,6 +774,17 @@ pub struct Points {
     pub source_out: Time,
     /// Percent.
     pub speed: f64,
+}
+
+/// What of a clip's speed is another one ([`Draft::retime`]): what is left out stays what it is
+/// for each of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Retime {
+    /// Percent.
+    pub speed: Option<f64>,
+    /// As fast as makes it this long; `speed` goes before it.
+    pub duration: Option<Time>,
+    pub reverse: Option<bool>,
 }
 
 /// What gives way when the in and out points of a source and those of a sequence are not

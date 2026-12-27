@@ -3,7 +3,7 @@
 
 mod common;
 
-use bae_edit::{Draft, Edge, Move, Timeline, Trim, Way};
+use bae_edit::{Draft, Edge, Move, Retime, Timeline, Trim, Way};
 use bae_model::{AuthorId, PrimType, Stage, Time, Value};
 use common::{
     SEQUENCE, clip, create, edit, names, p, picture, place, project, read, run, s, set, transition,
@@ -803,6 +803,22 @@ fn speed() {
     let (back, place) = go(json!({"reverse": true}));
     assert_eq!(back, "v1: 0-4@1 4-6@2.96 6-7@1");
     assert_eq!(place.source_range(Time(FRAME)), (s(1.0), s(3.0)));
+    // As long as is said; backwards at the speed each has; nothing said, nothing changed.
+    let (_, place) = go(json!({"duration": s(1.0)}));
+    assert_eq!((place.speed, place.duration()), (200.0, s(1.0)));
+    let mut stage = film(&[(0.0, 4.0), (10.0, 12.0)]);
+    let both = [clip("v1/v1_0"), clip("v1/v1_1")];
+    let slow = json!({"clips": [both[1]], "speed": 50.0});
+    run(&mut stage, "clip.set_speed", slow);
+    run(
+        &mut stage,
+        "clip.set_speed",
+        json!({"clips": both, "reverse": true}),
+    );
+    let t = read(&stage);
+    let place = |i: usize| t.clip(&p(&both[i])).unwrap().1.place;
+    assert_eq!((place(0).speed, place(1).speed), (100.0, 50.0));
+    assert!(place(0).reverse && place(1).reverse);
     let mut stage = film(&[(0.0, 4.0)]);
     let none = json!({"clips": [clip("v1/v1_0")], "speed": 0.0});
     assert!(try_run(&mut stage, "clip.set_speed", none).is_err());
@@ -937,7 +953,14 @@ fn what_is_shown_is_what_is_written() {
                 6 => draft.slide(&one[0], linked, by).map(|_| ()),
                 7 => {
                     let speed = [25.0, 90.5, 100.0, 300.0][next(4)];
-                    draft.retime(&one, linked, speed, next(3) == 0, next(2) == 0, sync)
+                    {
+                        let how = Retime {
+                            speed: Some(speed),
+                            reverse: Some(next(3) == 0),
+                            ..Retime::default()
+                        };
+                        draft.retime(&one, linked, how, next(2) == 0, sync)
+                    }
                 }
                 _ => draft.delete(&one, linked, next(2) == 0, sync),
             };
@@ -1000,6 +1023,23 @@ fn copied_clips_are_pasted() {
         set(tx, &clip(&name), "transform:opacity", Value::Float(40.0));
         common::transition(tx, &format!("{name}/transition_in"), 0.5, 0.5, false);
     });
+    // One over the cut stays there unless both clips of it are copied (PR-TIMELINE-054).
+    let t = read(&stage);
+    assert!(
+        bae_edit::copied(&stage, &t, &all)[0]
+            .clip
+            .children
+            .is_empty()
+    );
+    let both = [t.tracks[0].clips()[0].path.clone(), all[0].clone()];
+    assert_eq!(
+        bae_edit::copied(&stage, &t, &both)[1].clip.children.len(),
+        1
+    );
+    edit(&mut stage, |tx| {
+        let own = Value::Enum("own".into());
+        set(tx, &clip(&format!("{name}/transition_in")), "sides", own);
+    });
     let t = read(&stage);
     let kept = bae_edit::copied(&stage, &t, &all);
     let kinds: Vec<_> = kept.iter().map(|c| (c.kind.as_str(), c.up)).collect();
@@ -1043,4 +1083,50 @@ fn copied_clips_are_pasted() {
     assert_eq!(videos.len(), 3);
     assert_eq!(videos[2].clips()[0].place.start(), s(0.0));
     assert_eq!(videos[0].clips()[0].place.start(), s(4.0));
+}
+
+/// PR-TIMELINE-163 to 176: the picture has a longer gap than the sound; closed goes what both have.
+#[test]
+fn gaps_are_closed() {
+    let mut stage = project();
+    edit(&mut stage, |tx| {
+        for (track, clips) in [
+            ("v1", [(0.0, 8.0), (24.0, 32.0)]),
+            ("a1", [(0.0, 16.0), (24.0, 32.0)]),
+        ] {
+            for (i, (from, to)) in clips.iter().enumerate() {
+                place(tx, &format!("{track}/{track}_{i}"), *from, *to);
+            }
+        }
+    });
+    let starts = |stage: &Stage| -> Vec<f64> {
+        let t = read(stage);
+        t.clips()
+            .map(|(_, c)| c.place.start().as_seconds())
+            .collect()
+    };
+    let t = read(&stage);
+    let common: Vec<_> = t
+        .gaps(|_| true)
+        .into_iter()
+        .map(|g| (g.start, g.end))
+        .collect();
+    assert_eq!(common, [(s(16.0), s(24.0))]);
+    let v1 = t
+        .tracks
+        .iter()
+        .position(|t| t.info.path.name() == "v1")
+        .unwrap();
+    assert_eq!(t.gap_at(v1, s(20.0)).map(|g| g.start), Some(s(8.0)));
+    assert!(t.gap_at(v1, s(40.0)).is_none());
+    let one = |at: f64| json!({"sequence": SEQUENCE, "track": t.tracks[v1].info.path, "at": s(at)});
+    let author = AuthorId::new("user:test").unwrap();
+    for params in [json!({ "sequence": SEQUENCE }), one(20.0)] {
+        run(&mut stage, "gap.close", params);
+        assert_eq!(starts(&stage), [0.0, 16.0, 0.0, 16.0]);
+        assert!(stage.undo(&author).is_some());
+    }
+    assert!(stage.redo(&author).is_some());
+    // The gap that is left is none for the sound under it.
+    assert!(try_run(&mut stage, "gap.close", one(9.0)).is_err());
 }
