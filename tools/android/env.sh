@@ -1,8 +1,8 @@
 # Environment for the Android build: source tools/android/env.sh [aarch64|x86_64]
 #
-# Requires ANDROID_NDK_HOME (set by the GitHub runner's Android SDK image). The release
-# profile settings keep linking within a 16 GB runner; upstream's default fat LTO needs
-# more memory on Android.
+# Requires ANDROID_NDK_HOME (set by the GitHub runner's Android SDK image). Optimized as on the
+# desktop, but without line numbers for crash reports: linking takes about 13 minutes and fits
+# in the 16 GB of a GitHub runner.
 ARCH="${1:-${ARCH:-aarch64}}"
 case "$ARCH" in
   aarch64|x86_64) ;;
@@ -46,7 +46,5 @@ if [[ -z "${LIBCLANG_PATH:-}" ]]; then
 fi
 
 export CARGO_INCREMENTAL=0
-export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-thin}"
-export CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-16}"
 export CARGO_PROFILE_RELEASE_DEBUG="${CARGO_PROFILE_RELEASE_DEBUG:-false}"
 export CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO="${CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO:-off}"

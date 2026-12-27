@@ -82,6 +82,7 @@ unsafe extern "C" {
     -> isize;
     fn AMediaCodec_getOutputBuffer(c: *mut RawCodec, index: usize, size: *mut usize) -> *mut u8;
     fn AMediaCodec_getOutputFormat(c: *mut RawCodec) -> *mut RawFormat;
+    fn AMediaCodec_getBufferFormat(c: *mut RawCodec, index: usize) -> *mut RawFormat;
     fn AMediaCodec_releaseOutputBuffer(c: *mut RawCodec, index: usize, render: bool) -> i32;
 
     fn AMediaFormat_new() -> *mut RawFormat;
@@ -92,6 +93,12 @@ unsafe extern "C" {
         f: *mut RawFormat,
         name: *const c_char,
         out: *mut *const c_char,
+    ) -> bool;
+    fn AMediaFormat_getBuffer(
+        f: *mut RawFormat,
+        name: *const c_char,
+        out: *mut *const u8,
+        size: *mut usize,
     ) -> bool;
     fn AMediaFormat_getRect(
         f: *mut RawFormat,
@@ -163,6 +170,16 @@ impl Format {
         unsafe {
             (AMediaFormat_getString(self.0.as_ptr(), name.as_ptr(), &mut value) && !value.is_null())
                 .then(|| CStr::from_ptr(value).to_owned())
+        }
+    }
+
+    pub fn bytes(&self, name: &CStr) -> Option<&[u8]> {
+        let (mut start, mut size) = (std::ptr::null(), 0);
+        // SAFETY: as in `int`; the bytes belong to the format and stay as long as it does.
+        unsafe {
+            (AMediaFormat_getBuffer(self.0.as_ptr(), name.as_ptr(), &mut start, &mut size)
+                && !start.is_null())
+            .then(|| std::slice::from_raw_parts(start, size))
         }
     }
 
@@ -431,9 +448,16 @@ impl Codec {
     }
 
     /// How its buffers are laid out from now on.
+    /// Of what comes out.
     pub fn format(&self) -> Option<Format> {
-        // SAFETY: a started decoder; the format is the caller's.
+        // SAFETY: a started codec; the format is the caller's.
         NonNull::new(unsafe { AMediaCodec_getOutputFormat(self.0.as_ptr()) }).map(Format)
+    }
+
+    /// Of what is in the buffer `index`: with the layout of a picture.
+    pub fn format_of(&self, index: usize) -> Option<Format> {
+        // SAFETY: a started decoder; the format is the caller's.
+        NonNull::new(unsafe { AMediaCodec_getBufferFormat(self.0.as_ptr(), index) }).map(Format)
     }
 
     /// What is in the buffer `index`, until it is given back.

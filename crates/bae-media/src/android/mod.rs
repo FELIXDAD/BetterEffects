@@ -203,102 +203,166 @@ struct Source {
     cancel: Arc<AtomicBool>,
 }
 
-/// How a picture is laid out in the decoder's buffer.
+/// Where the samples of a plane are: the first of the picture, and the bytes from
+/// one to the next and from row to row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Plane {
+    at: usize,
+    step: usize,
+    stride: usize,
+}
+
+/// A picture in a buffer of the decoder's.
 struct Picture<'a> {
     bytes: &'a [u8],
     /// Bits of a sample; more than 8 are in the high bits of two bytes.
     bits: u8,
-    /// Cb and Cr side by side, else each in a plane of its own.
-    pairs: bool,
-    /// Bytes from a row to the next, and rows of luma in the buffer.
-    stride: usize,
-    rows: usize,
-    left: usize,
-    top: usize,
+    /// Y', Cb, Cr; the last two half as wide and high.
+    planes: [Plane; 3],
 }
 
 impl<'a> Picture<'a> {
     fn of(format: &Format, bytes: &'a [u8], video: &VideoInfo) -> Result<Self, MediaError> {
-        let number = |name| {
-            let value = format.int(name).and_then(|v| usize::try_from(v).ok());
-            value.filter(|v| *v > 0)
+        let described = format.bytes(c"image-data").and_then(described);
+        let (bits, mut planes) = match described {
+            Some(described) => described,
+            None => usual(format, video)?,
         };
-        let (bits, pairs) = match format.int(c"color-format") {
-            // COLOR_FormatYUV420Planar, …PackedPlanar
-            Some(19 | 20) => (8, false),
-            // …SemiPlanar, …PackedSemiPlanar, …Flexible (every decoder that says so has pairs)
-            Some(21 | 39 | 0x7f42_0888) => (8, true),
-            // COLOR_FormatYUVP010
-            Some(54) => (10, true),
-            other => {
-                return Err(MediaError::Unsupported(format!(
-                    "pictures of the layout {other:?} from the decoder"
-                )));
-            }
-        };
-        let (width, height) = (video.width as usize, video.height as usize);
-        let sample = usize::from(bits > 8) + 1;
-        let mut stride = number(c"stride").unwrap_or(width * sample);
-        if stride < width * sample {
-            // (In samples.)
-            stride *= sample;
-        }
         let [left, top, ..] = format.rect(c"crop").unwrap_or_default();
+        let [left, top] = [left, top].map(|v| usize::try_from(v).unwrap_or(0));
+        for (i, plane) in planes.iter_mut().enumerate() {
+            let half = usize::from(i > 0) + 1;
+            plane.at += left / half * plane.step + top / half * plane.stride;
+        }
         Ok(Self {
             bytes,
             bits,
-            pairs,
-            stride,
-            rows: number(c"slice-height").unwrap_or(height),
-            left: usize::try_from(left).unwrap_or(0) * sample,
-            top: usize::try_from(top).unwrap_or(0),
+            planes,
         })
     }
 
-    /// The planes from the picture's first sample on, and their strides: luma,
-    /// then the pairs, or Cb and Cr.
-    fn planes(&self) -> Option<Vec<(&'a [u8], u32)>> {
-        let luma = self.stride * self.rows;
-        let half = |n: usize| n / 2;
-        let mut planes = vec![(self.top * self.stride + self.left, self.stride)];
-        if self.pairs {
-            planes.push((luma + half(self.top) * self.stride + self.left, self.stride));
-        } else {
-            let stride = half(self.stride);
-            let at = luma + half(self.top) * stride + half(self.left);
-            planes.push((at, stride));
-            planes.push((at + stride * half(self.rows), stride));
-        }
+    /// Cb and Cr are side by side.
+    fn has_pairs(&self) -> bool {
+        let sample = usize::from(self.bits > 8) + 1;
+        let [_, cb, cr] = self.planes;
+        cb.step == 2 * sample
+            && cr
+                == Plane {
+                    at: cb.at + sample,
+                    ..cb
+                }
+    }
+
+    /// The planes as they are in the buffer, and their strides: luma, then the
+    /// pairs, or Cb and Cr. `None` where they are in another order.
+    fn rows(&self) -> Option<Vec<(&'a [u8], u32)>> {
+        let sample = usize::from(self.bits > 8) + 1;
+        let [y, cb, cr] = self.planes;
+        let planes = match self.has_pairs() {
+            true => vec![y, cb],
+            false if cb.step == sample && cr.step == sample => vec![y, cb, cr],
+            false => return None,
+        };
         planes
             .into_iter()
-            .map(|(at, stride)| Some((self.bytes.get(at..)?, stride as u32)))
+            .map(|p| Some((self.bytes.get(p.at..)?, p.stride as u32)))
             .collect()
     }
 
     /// Tightly packed, Cb and Cr in pairs ([`YuvLayout`]).
     fn packed(&self, width: usize, height: usize) -> Option<Vec<u8>> {
-        let planes = self.planes()?;
         let sample = usize::from(self.bits > 8) + 1;
         let (cw, ch) = (width.div_ceil(2), height.div_ceil(2));
-        let row = |plane: usize, y: usize, length: usize| {
-            let (bytes, stride) = planes[plane];
-            let at = y * stride as usize;
-            bytes.get(at..at + length)
+        let [luma, cb, cr] = self.planes;
+        let row = |plane: Plane, y: usize, samples: usize| {
+            let at = plane.at + y * plane.stride;
+            self.bytes.get(at..at + (samples - 1) * plane.step + sample)
         };
         let mut out = Vec::with_capacity((width * height + 2 * cw * ch) * sample);
         for y in 0..height {
-            out.extend_from_slice(row(0, y, width * sample)?);
+            let row = row(luma, y, width)?;
+            match luma.step == sample {
+                true => out.extend_from_slice(row),
+                false => out.extend(row.chunks(luma.step).flat_map(|s| &s[..sample])),
+            }
         }
         for y in 0..ch {
-            if self.pairs {
-                out.extend_from_slice(row(1, y, 2 * cw * sample)?);
-            } else {
-                let pairs = row(1, y, cw)?.iter().zip(row(2, y, cw)?);
-                out.extend(pairs.flat_map(|(b, r)| [*b, *r]));
+            if self.has_pairs() {
+                let at = cb.at + y * cb.stride;
+                out.extend_from_slice(self.bytes.get(at..at + 2 * cw * sample)?);
+                continue;
             }
+            let [cb, cr] = [(cb, row(cb, y, cw)?), (cr, row(cr, y, cw)?)]
+                .map(|(plane, row)| row.chunks(plane.step).map(|s| &s[..sample]));
+            out.extend(cb.zip(cr).flat_map(|(cb, cr)| cb.iter().chain(cr)));
         }
         Some(out)
     }
+}
+
+/// The layout Android describes with a picture (`MediaImage2` in its
+/// `VideoAPI.h`): `COLOR_FormatYUV420Flexible` alone does not say it.
+fn described(image: &[u8]) -> Option<(u8, [Plane; 3])> {
+    let numbers = image.as_chunks::<4>().0;
+    let number = |i: usize| numbers.get(i).map(|b| u32::from_ne_bytes(*b) as usize);
+    // YUV or YUVA; planes, width, height, bits, bits with those left empty.
+    let (1 | 2, bits, room) = (number(0)?, number(4)?, number(5)?) else {
+        return None;
+    };
+    let plane = |i: usize| {
+        let at = 6 + 5 * i;
+        // (An image that is upside down has a negative stride: too large here.)
+        let plane = Plane {
+            at: number(at)?,
+            step: number(at + 1)?,
+            stride: number(at + 2)?,
+        };
+        let half = if i > 0 { 2 } else { 1 };
+        let fits = plane.step >= room / 8 && plane.step <= 16 && plane.stride < 1 << 20;
+        (fits && [number(at + 3)?, number(at + 4)?] == [half; 2]).then_some(plane)
+    };
+    let bits = match (bits, room) {
+        (8, 8) => 8,
+        (10, 16) => 10,
+        _ => return None,
+    };
+    Some((bits, [plane(0)?, plane(1)?, plane(2)?]))
+}
+
+/// The layout a color format has where the picture comes without a description.
+fn usual(format: &Format, video: &VideoInfo) -> Result<(u8, [Plane; 3]), MediaError> {
+    let number = |name| {
+        let value = format.int(name).and_then(|v| usize::try_from(v).ok());
+        value.filter(|v| *v > 0)
+    };
+    let (bits, pairs) = match format.int(c"color-format") {
+        // COLOR_FormatYUV420Planar, …PackedPlanar, …Flexible
+        Some(19 | 20 | 0x7f42_0888) => (8, false),
+        // …SemiPlanar, …PackedSemiPlanar
+        Some(21 | 39) => (8, true),
+        // COLOR_FormatYUVP010
+        Some(54) => (10, true),
+        other => {
+            return Err(MediaError::Unsupported(format!(
+                "pictures of the layout {other:?} from the decoder"
+            )));
+        }
+    };
+    let (width, height) = (video.width as usize, video.height as usize);
+    let sample = usize::from(bits > 8) + 1;
+    let mut stride = number(c"stride").unwrap_or(width * sample);
+    if stride < width * sample {
+        // (In samples.)
+        stride *= sample;
+    }
+    let rows = number(c"slice-height").unwrap_or(height);
+    let plane = |at, step, stride| Plane { at, step, stride };
+    let luma = stride * rows;
+    let [cb, cr] = match pairs {
+        true => [0, sample].map(|at| plane(luma + at, 2 * sample, stride)),
+        false => [0, stride / 2 * (rows / 2)].map(|at| plane(luma + at, sample, stride / 2)),
+    };
+    Ok((bits, [plane(0, sample, stride), cb, cr]))
 }
 
 impl Source {
@@ -437,7 +501,7 @@ impl Source {
         let video = self.info.video.as_ref().expect("a movie has a picture");
         let result = (|| {
             let bytes = decoder.bytes(lent.index, &lent.info);
-            let (Some(bytes), Some(format)) = (bytes, decoder.format()) else {
+            let (Some(bytes), Some(format)) = (bytes, decoder.format_of(lent.index)) else {
                 return Err(MediaError::decode(&self.info.path, "no picture"));
             };
             with(&Picture::of(&format, bytes, video)?, video, &self.display)
@@ -493,9 +557,19 @@ impl MediaSource for Source {
     ) -> Result<GpuFrame, MediaError> {
         self.picture(request.index, |picture, video, display| {
             crate::timing::note_decoder("MediaCodec".into());
-            let planes = picture
-                .planes()
-                .ok_or_else(|| MediaError::Unsupported("a picture that is too small".into()))?;
+            let small = || MediaError::Unsupported("a picture that is too small".into());
+            let [width, height] = [video.width, video.height].map(|v| v as usize);
+            let packed;
+            let planes = match picture.rows() {
+                Some(planes) => planes,
+                None => {
+                    packed = picture.packed(width, height).ok_or_else(small)?;
+                    let row = width * (usize::from(picture.bits > 8) + 1);
+                    let (luma, pairs) = packed.split_at(row * height);
+                    let pair = row.next_multiple_of(2 * (row / width));
+                    vec![(luma, row as u32), (pairs, pair as u32)]
+                }
+            };
             let shift = if picture.bits > 8 {
                 16 - picture.bits
             } else {
@@ -581,4 +655,75 @@ fn sound_info(format: &Format) -> Option<AudioInfo> {
             .map(|d| (d as f64 * f64::from(sample_rate) / 1e6).round() as u64),
         codec: codec_name(mime).to_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `MediaImage2`, with the planes' offsets, steps and strides.
+    fn image(bits: u32, room: u32, planes: [[i32; 3]; 3]) -> Vec<u8> {
+        let mut numbers = vec![1, 3, 192, 128, bits, room];
+        for (i, plane) in planes.into_iter().enumerate() {
+            let half = if i > 0 { 2 } else { 1 };
+            numbers.extend(plane.map(i32::cast_unsigned));
+            numbers.extend([half; 2]);
+        }
+        numbers.extend([0; 5]);
+        numbers.into_iter().flat_map(u32::to_ne_bytes).collect()
+    }
+
+    #[test]
+    fn a_layout_is_read_from_its_description() {
+        let plane = |at, step, stride| Plane { at, step, stride };
+        let separate = image(8, 8, [[0, 1, 192], [24_576, 1, 96], [30_720, 1, 96]]);
+        let planes = [plane(0, 1, 192), plane(24_576, 1, 96), plane(30_720, 1, 96)];
+        assert_eq!(described(&separate), Some((8, planes)));
+        // Cr before Cb.
+        let pairs = image(8, 8, [[0, 1, 256], [32_769, 2, 256], [32_768, 2, 256]]);
+        let planes = [
+            plane(0, 1, 256),
+            plane(32_769, 2, 256),
+            plane(32_768, 2, 256),
+        ];
+        assert_eq!(described(&pairs), Some((8, planes)));
+        let deep = image(10, 16, [[0, 2, 384], [49_152, 4, 384], [49_154, 4, 384]]);
+        assert_eq!(described(&deep).unwrap().0, 10);
+        // Upside down, or not a picture of Y'CbCr.
+        assert_eq!(described(&image(8, 8, [[0, 1, -192]; 3])), None);
+        assert_eq!(described(&[0; 104]), None);
+        assert_eq!(described(&[1, 0]), None);
+    }
+
+    #[test]
+    fn a_picture_is_packed_whatever_its_layout() {
+        // 4 × 2: Y' 1 to 8, Cb 10 and 11, Cr 20 and 21.
+        let packed = [1, 2, 3, 4, 5, 6, 7, 8, 10, 20, 11, 21];
+        let plane = |at, step, stride| Plane { at, step, stride };
+        for (bytes, planes, has_rows) in [
+            (
+                &[1, 2, 3, 4, 0, 5, 6, 7, 8, 0, 10, 11, 0, 20, 21][..],
+                [plane(0, 1, 5), plane(10, 1, 3), plane(13, 1, 3)],
+                true,
+            ),
+            (
+                &[1, 2, 3, 4, 5, 6, 7, 8, 10, 20, 11, 21],
+                [plane(0, 1, 4), plane(8, 2, 4), plane(9, 2, 4)],
+                true,
+            ),
+            (
+                &[1, 2, 3, 4, 5, 6, 7, 8, 20, 10, 21, 11],
+                [plane(0, 1, 4), plane(9, 2, 4), plane(8, 2, 4)],
+                false,
+            ),
+        ] {
+            let picture = Picture {
+                bytes,
+                bits: 8,
+                planes,
+            };
+            assert_eq!(picture.packed(4, 2).unwrap(), packed);
+            assert_eq!(picture.rows().is_some(), has_rows);
+        }
+    }
 }
