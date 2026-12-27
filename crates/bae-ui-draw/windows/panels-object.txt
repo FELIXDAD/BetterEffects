@@ -122,8 +122,8 @@ panel ai.pathfinder "Pathfinder" "路径查找器"
 
 panel ai.layers "Layers" "图层"
   menu
-    item new "New Layer..." "新建图层..." opens=ai.layer_options
-    item new_sub "New Sublayer..." "新建子图层..." opens=ai.layer_options
+    item new "New Layer" "新建图层"
+    item new_sub "New Sublayer" "新建子图层"
     item duplicate "Duplicate Current Layer" "复制当前层"
     item delete "Delete Current Layer" "删除当前层"
     item delete_hidden "Delete Hidden Layers" "删除隐藏图层"
@@ -152,7 +152,7 @@ panel ai.layers "Layers" "图层"
     item paste_remembers "Paste Remembers Layers" "粘贴时记住图层"
     line
     item panel_options "Panel Options..." "面板选项..." opens=ai.layers_options
-  own list "Layers" "图层" high=260
+  own list "Layers" "图层"
   row
     note count
     button export "Collect For Export" "收集以导出" icon=collect

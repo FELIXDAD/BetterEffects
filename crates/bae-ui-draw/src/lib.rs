@@ -80,12 +80,8 @@ impl AppModule for DrawUiModule {
             debug_assert!(false, "actions: {error}");
         }
         let canvas = PanelKind::new("Canvas", |spawn| Box::new(canvas::Canvas::new(spawn)));
-        // Covers in part: `ai:panel/AdobeLayerPalette1`: no dragging, thumbnails, panel menu, layer options
-        let layers = PanelKind::new("Layers", |spawn| Box::new(layers::Layers::new(spawn)) as _);
-        for (id, kind) in [("canvas", canvas), (LAYERS, layers.edits_project())] {
-            if let Err(error) = app.register(id, kind.hidden_from_window_menu()) {
-                debug_assert!(false, "panel {id}: {error}");
-            }
+        if let Err(error) = app.register("canvas", canvas.hidden_from_window_menu()) {
+            debug_assert!(false, "canvas: {error}");
         }
         // Covers in part: `ai:menu/zoomin`, `ai:menu/zoomout`: not compared with Illustrator in a window yet
         // Covers in part: `ai:menu/fitin`, `ai:menu/fitall`: not compared with Illustrator in a window yet

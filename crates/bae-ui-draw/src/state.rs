@@ -113,6 +113,9 @@ pub struct DrawState {
     pub carried: Option<Carried>,
     /// Objects, in no order.
     selection: Vec<PrimPath>,
+    /// Hidden and locked objects that are selected with these: the Layers panel shows them so.
+    /// (Illustrator changes them with the others; here nothing does until they are free.)
+    held: Vec<PrimPath>,
     /// The revision at which all of them were there.
     there: Option<u64>,
     /// What the panels show of them.
@@ -172,6 +175,7 @@ impl Default for DrawState {
             board: None,
             carried: None,
             selection: Vec::new(),
+            held: Vec::new(),
             there: None,
             seen: Arc::default(),
             later: None,
@@ -201,6 +205,7 @@ impl DrawState {
             if self.drawing.take().is_some() {
                 self.layer = None;
                 self.selection.clear();
+                self.held.clear();
             }
             self.drawing = open.first().cloned();
         }
@@ -219,6 +224,7 @@ impl DrawState {
         if self.drawing.as_ref() != Some(&drawing) {
             self.layer = None;
             self.selection.clear();
+            self.held.clear();
             self.drawing = Some(drawing);
         }
     }
@@ -354,6 +360,37 @@ impl DrawState {
         self.later = None;
         self.there = None;
         self.selection = objects;
+        self.held.clear();
+    }
+
+    /// Selects those that are free; the others are only shown so.
+    pub fn select_with_held(
+        &mut self,
+        objects: Vec<PrimPath>,
+        is_free: impl Fn(&PrimPath) -> bool,
+    ) {
+        let (free, held) = objects.into_iter().partition(|o| is_free(o));
+        self.select(free);
+        self.held = held;
+    }
+
+    /// All that is shown as selected.
+    pub fn marked(&mut self, stage: &Stage) -> Vec<PrimPath> {
+        let mut all = self.selection(stage);
+        all.extend(self.held.iter().filter(|h| stage.has_prim(h)).cloned());
+        all
+    }
+
+    /// `path` and what is in it is not selected any more.
+    pub fn deselect_in(&mut self, stage: &Stage, path: &PrimPath) {
+        let mut all = self.marked(stage);
+        let held = std::mem::take(&mut self.held);
+        let before = all.len();
+        all.retain(|o| !path.is_prefix_of(o));
+        match all.len() == before {
+            true => self.held = held,
+            false => self.select_with_held(all, |o| !held.contains(o)),
+        }
     }
 
     /// Selects those with these names of prims after the command that is about to run.
@@ -385,6 +422,11 @@ impl DrawState {
 
     pub fn choose_layer(&mut self, layer: PrimPath) {
         self.layer = Some(layer);
+    }
+
+    /// The layer new artwork goes into, as it was when a panel last looked.
+    pub fn chosen_layer(&self) -> Option<&PrimPath> {
+        self.layer.as_ref()
     }
 }
 
