@@ -319,12 +319,15 @@ fn what_is_dragged_goes_with_the_pointer() {
     hand.desk.undo();
     hand.pull(from, by(119.0, 56.0), NONE);
     assert_eq!(hand.corner("A"), [299.0, 196.0]);
+    // (Escape does not give it up.)
     hand.key(Key::Escape, NONE);
     hand.button(false);
     assert_eq!(
         (hand.corner("A"), hand.selected()),
-        ([180.0, 140.0], "A".into())
+        ([299.0, 196.0], "A".into())
     );
+    hand.desk.undo();
+    assert_eq!(hand.corner("A"), [180.0, 140.0]);
     // 041, 043: a copy if Alt is down in the end.
     hand.drag(from, by(100.0, 57.0), ALT);
     assert_eq!(hand.count(), 10);
