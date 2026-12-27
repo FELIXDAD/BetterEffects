@@ -170,7 +170,8 @@ fn differ(screen: &Card, plan: &Plan, blocks: &Blocks) -> (u8, usize) {
         let mut read = |name: BlockName| blocks.read(name).ok();
         let theirs = plan.tile(at, &mut read).rgba;
         let ours = screen.read(at);
-        for (ours, theirs) in ours.chunks_exact(4).zip(theirs.chunks_exact(4)) {
+        let (ours, theirs) = (ours.as_chunks::<4>().0, theirs.as_chunks::<4>().0);
+        for (ours, theirs) in ours.iter().zip(theirs) {
             let a = f32::from(theirs[3]) / 255.0;
             for c in 0..4 {
                 // (On the screen colors are times how much there is of them.)
