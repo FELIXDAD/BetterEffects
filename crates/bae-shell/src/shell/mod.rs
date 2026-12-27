@@ -567,7 +567,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
                     }
                 }
                 tracing::info!("opened {}", path.display());
-                crate::view_state::restore(&mut app, &document);
+                crate::view_state::restore(&app, &document);
             }
             // A missing template at startup: the blank project, without a
             // dialog on every launch (File > New Project says why).
@@ -1451,7 +1451,7 @@ impl Shell {
         // Saves record the open comps; another project restores its own.
         let outcome = self.with_dialogs(inv, |shell, dialogs| {
             crate::view_state::run_file_command(
-                &mut shell.app,
+                &shell.app,
                 &mut shell.document,
                 &mut shell.workspace,
                 dialogs,
@@ -3394,7 +3394,7 @@ impl Shell {
                 let (source, report) = report.unzip();
                 self.autosave.settle(&self.document);
                 crate::view_state::open_read_project(
-                    &mut self.app,
+                    &self.app,
                     &mut self.document,
                     &mut self.workspace,
                     &job.path,
