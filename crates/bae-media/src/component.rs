@@ -1,6 +1,7 @@
 //! In-process optional decoder. Resolve only the pinned ABI in BAE's data
 //! directory (on Linux also among the system's libraries). No external
 //! executable or temporary movie.
+use crate::mp4::Fragments;
 use crate::{
     AlphaMode, ColorInfo, CpuFrame, FrameRate, FrameRequest, GpuFrame, MediaError, MediaFormat,
     MediaGpu, MediaInfo, MediaKind, MediaSource, PixelAspect, SampleType, VideoInfo,
@@ -67,7 +68,7 @@ fn dimensions(path: &Path, w: i32, h: i32) -> Result<(u32, u32), MediaError> {
     }
     Ok((w as u32, h as u32))
 }
-fn metadata(reader: &Reader) -> Result<MediaInfo, MediaError> {
+fn metadata(reader: &Reader, fragments: Option<Fragments>) -> Result<MediaInfo, MediaError> {
     let s = reader.stream();
     let p = reader.params();
     let (width, height) = dimensions(&reader.path, p.width, p.height)?;
@@ -75,12 +76,19 @@ fn metadata(reader: &Reader) -> Result<MediaInfo, MediaError> {
     if !rate.valid() {
         return Err(MediaError::decode(&reader.path, "unknown frame rate"));
     }
-    let count = if s.frames > 0 {
+    let rate = FrameRate::new(rate.num as u32, rate.den as u32);
+    // (FFmpeg counts the pictures the header has and takes the wait on the first into the rate.)
+    let rate = fragments
+        .and_then(|f| crate::time::frame_rate_from_f64(f.rate()))
+        .unwrap_or(rate);
+    let count = if let Some(fragments) = fragments {
+        Some(fragments.samples)
+    } else if s.frames > 0 {
         Some(s.frames as u64)
     } else {
         reader
             .duration(s)
-            .map(|v| (v * rate.seconds()).round().max(1.) as u64)
+            .map(|v| (v * rate.as_f64()).round().max(1.) as u64)
     };
     let aspect = if p.aspect.valid() {
         PixelAspect::new(p.aspect.num as u32, p.aspect.den as u32)
@@ -93,7 +101,7 @@ fn metadata(reader: &Reader) -> Result<MediaInfo, MediaError> {
     let video = VideoInfo {
         width,
         height,
-        frame_rate: Some(FrameRate::new(rate.num as u32, rate.den as u32)),
+        frame_rate: Some(rate),
         frame_count: count,
         pixel_aspect: aspect,
         bit_depth: depth,
@@ -148,15 +156,17 @@ impl MediaFormat for Movies {
         #[cfg(not(windows))]
         let try_hw = cfg!(target_os = "macos");
         let reader = Reader::open(path, 0, try_hw, cancel)?;
-        let info = metadata(&reader)?;
-        let orientation = crate::mp4::read_moov(path)
-            .as_deref()
-            .and_then(crate::mp4::orientation)
-            .unwrap_or_default();
+        let moov = crate::mp4::read_moov(path);
+        let moov = moov.as_deref();
+        let fragments = moov.and_then(|moov| crate::mp4::fragments(path, moov));
+        let info = metadata(&reader, fragments)?;
+        let orientation = moov.and_then(crate::mp4::orientation).unwrap_or_default();
         let display = crate::orientation::Display::new(&info, orientation);
         let video = info.video.as_ref().unwrap();
+        let wait = fragments.map_or(0.0, |f| f.wait(1_000_000) as f64 / 1e6);
         Ok(Box::new(Movie {
-            queue: queue::Queue::new(reader, video.frame_rate.unwrap(), video.frame_count),
+            queue: queue::Queue::new(reader, video, wait),
+            wait,
             info,
             display,
             #[cfg(windows)]
@@ -166,6 +176,8 @@ impl MediaFormat for Movies {
 }
 struct Movie {
     queue: queue::Queue,
+    /// The first picture is shown so much longer than the others, in seconds.
+    wait: f64,
     info: MediaInfo,
     display: crate::orientation::Display,
     #[cfg(windows)]
@@ -261,8 +273,7 @@ impl MediaSource for Movie {
                     // Avoid a device-to-host transfer on every subsequent
                     // frame when the renderer uses a different adapter.
                     let reader = Reader::open(&self.info.path, 0, false, self.queue.cancel())?;
-                    self.queue =
-                        queue::Queue::new(reader, video.frame_rate.unwrap(), video.frame_count);
+                    self.queue = queue::Queue::new(reader, video, self.wait);
                     img = self.get(request.index)?;
                 }
             }
