@@ -5,17 +5,17 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use bae_agent::{ScriptHost, Served, WorkspaceMut};
+use bae_host::script_services::Desktop;
 use bae_model::loro::VersionVector;
 use bae_model::{Project, Stage, SublayerId};
 use bae_script::ScriptWindows;
 use bae_sync::History;
-use bae_ui_motion::script_services::Desktop;
 use serde_json::{Value, json};
 
 use crate::agent_render::GpuFrames;
-use crate::document::{AepSource, Document};
-use crate::files;
-use crate::i18n::tr;
+use bae_host::aep::{self, AepSource};
+use bae_host::files;
+use bae_i18n::tr;
 
 /// A project as it was read.
 pub struct Opened {
@@ -45,9 +45,9 @@ impl Opened {
 /// save, sync spec 4.9), or After Effects' own.
 pub fn open(path: &Path) -> anyhow::Result<Opened> {
     if files::opens_as_ae(path) {
-        let effects = bae_ui_motion::ae_effect_lookup(&bae_app::Resources::default());
-        let (opened, (source, report)) = Document::load_ae(path, &effects)?;
-        let lacks = (!report.is_clean()).then(|| bae_ui_motion::ae_import_text(&report));
+        let effects = bae_effects::registries::ae_effect_lookup(&bae_app::Resources::default());
+        let (opened, (source, report)) = aep::load_ae(path, &effects)?;
+        let lacks = (!report.is_clean()).then(|| bae_host::ae_report::text(&report));
         return Ok(Opened {
             project: opened.project,
             history: None,
@@ -58,7 +58,7 @@ pub fn open(path: &Path) -> anyhow::Result<Opened> {
     let mut project = crate::model_cli::open_with_fonts(path)?;
     // A history that does not read is left to who uses it, who says so and keeps it.
     let mut history = bae_agent::load_named_versions(&project).ok();
-    crate::collab::read_shared(path, &mut project.stage, history.as_mut())?;
+    files::read_shared(path, &mut project.stage, history.as_mut())?;
     Ok(Opened {
         project,
         history,
@@ -71,7 +71,7 @@ pub fn open(path: &Path) -> anyhow::Result<Opened> {
 /// did not come over on stderr.
 pub fn open_named(path: &Path) -> anyhow::Result<Opened> {
     let opened = open(path)
-        .map_err(|error| anyhow::anyhow!(crate::file_error::describe_open(path, &error)))?;
+        .map_err(|error| anyhow::anyhow!(bae_host::file_error::describe_open(path, &error)))?;
     if let Some(lacks) = &opened.lacks {
         tracing::warn!("{}: {lacks}", path.display());
     }
@@ -199,7 +199,7 @@ impl Projects {
             _ => None,
         };
         let opened = match &path {
-            Some(path) => open(path).map_err(|e| crate::file_error::describe_open(path, &e))?,
+            Some(path) => open(path).map_err(|e| bae_host::file_error::describe_open(path, &e))?,
             None => Opened::new(),
         };
         *ws.project = opened.project;
@@ -228,7 +228,7 @@ impl Projects {
             return self.save_bae(ws, Some(&target));
         }
         let mut open = self.open.lock().unwrap();
-        let lacks = crate::document::save_ae(ws.project, &mut open.ae, &target)
+        let lacks = aep::save_ae(ws.project, &mut open.ae, &target)
             .map_err(|error| files::save_error(&target, &error))?;
         drop(open);
         self.is_saved(&ws.project.stage);
@@ -241,7 +241,7 @@ impl Projects {
         let before = ws.project.location().map(Path::to_owned);
         let target = target.or(before.as_deref()).ok_or(NO_FILE)?.to_owned();
         let left_out = bae_package::embed::save_as(ws.project, &target)
-            .map_err(|error| crate::file_error::describe_save_error(&target, &error))?;
+            .map_err(|error| bae_host::file_error::describe_save_error(&target, &error))?;
         let place = ws.project.location().map(Path::to_owned);
         if place != before {
             // The named versions go along.

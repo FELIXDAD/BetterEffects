@@ -31,8 +31,7 @@ use bae_package::{
 use bae_platform::cli::{self, CliSubcommand};
 use clap::{Arg, ArgAction};
 
-use crate::document::Document;
-use crate::i18n::tr;
+use bae_i18n::tr;
 
 /// Implements the reserved `pack` subcommand.
 #[derive(Debug, Default)]
@@ -186,12 +185,12 @@ pub fn pack(
     options: &PackOptions,
     write: WriteOptions,
 ) -> anyhow::Result<bae_package::PackageReport> {
-    let opened = if crate::files::opens_as_ae(project) {
+    let opened = if bae_host::files::opens_as_ae(project) {
         crate::windowless::open_named(project)?.project
     } else {
         // A shared folder with everyone's edits since its last save (sync spec 4.9).
-        Document::load_with_logs(project)
-            .map_err(|error| anyhow::anyhow!(crate::file_error::describe_open(project, &error)))?
+        bae_host::files::load_with_logs(project)
+            .map_err(|error| anyhow::anyhow!(bae_host::file_error::describe_open(project, &error)))?
             .project
     };
     bae_package::pack(&PackSource::project(&opened), out, options, write)
@@ -350,7 +349,7 @@ fn describe_pack_error(out: &Path, error: PackageError) -> String {
             tr("{n} asset file(s) are missing; nothing was written.")
                 .replace("{n}", &list.len().to_string())
         }
-        _ => return crate::file_error::describe_save(out, &anyhow::Error::new(error)),
+        _ => return bae_host::file_error::describe_save(out, &anyhow::Error::new(error)),
     };
     tracing::debug!("cannot pack {}: {error}", out.display());
     sentence
@@ -461,8 +460,7 @@ mod tests {
             let done = reg.execute(&mut project.stage, &user, id, params);
             done.unwrap().output
         };
-        let probed =
-            bae_ui_motion::import::probe(std::slice::from_ref(&movie), &Default::default());
+        let probed = bae_host::import::probe(std::slice::from_ref(&movie), &Default::default());
         let made = run("item.import", json!({"files": probed.files}));
         let comp = run(
             "comp.create",
@@ -486,7 +484,7 @@ mod tests {
 
         let comp = PrimPath::new(&comp).unwrap();
         let heard = |file: &Path| {
-            let opened = Document::load_with_logs(file).unwrap();
+            let opened = bae_host::files::load_with_logs(file).unwrap();
             let files = bae_render::AssetFiles::open(Some(file));
             let mut mix =
                 bae_media::mix::AudioMix::with_files(&opened.project.stage, &comp, &|asset| {

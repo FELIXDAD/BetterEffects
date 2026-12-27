@@ -17,7 +17,6 @@ mod acceptance;
 mod ae_prefs;
 mod agent_feed;
 mod agent_host;
-mod agent_render;
 mod autosave;
 mod cep;
 mod collab;
@@ -30,9 +29,6 @@ mod headless;
 mod i18n;
 mod illustrator_link;
 mod last_line;
-mod mcp_cli;
-mod model_cli;
-mod pack_cli;
 mod plugin_failures;
 mod recent;
 #[cfg(test)]
@@ -51,7 +47,6 @@ mod ui;
 mod ui_text;
 mod unlike_illustrator;
 mod view_state;
-mod windowless;
 
 use std::process::ExitCode;
 
@@ -182,10 +177,10 @@ fn assemble_modules(mut builder: AppBuilder) -> AppBuilder {
     builder
         .add_module(bae_platform::PlatformModule)
         .add_module(bae_gpu::GpuModule)
-        .add_module(model_cli::ModelCliModule)
-        .add_module(mcp_cli::McpCliModule)
+        .add_module(bae_commands::ModelCliModule)
+        .add_module(bae_commands::McpCliModule)
         // `bae pack`: one self-contained .baez (bae-package).
-        .add_module(pack_cli::PackCliModule)
+        .add_module(bae_commands::PackCliModule)
         .add_module(bae_render::RenderModule)
         // Built-in effects (07) in the effect registries renderers and the UI read.
         .add_module(bae_effects::EffectsModule)

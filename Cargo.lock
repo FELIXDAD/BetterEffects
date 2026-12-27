@@ -549,6 +549,7 @@ dependencies = [
  "bae-anim",
  "bae-app",
  "bae-cep",
+ "bae-commands",
  "bae-effects",
  "bae-gpu",
  "bae-host",
@@ -743,6 +744,34 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "bae-commands"
+version = "0.2.5"
+dependencies = [
+ "anyhow",
+ "bae-agent",
+ "bae-app",
+ "bae-effects",
+ "bae-gpu",
+ "bae-host",
+ "bae-i18n",
+ "bae-media",
+ "bae-model",
+ "bae-motion",
+ "bae-package",
+ "bae-platform",
+ "bae-prefs",
+ "bae-render",
+ "bae-script",
+ "bae-sync",
+ "bae-text",
+ "clap",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]

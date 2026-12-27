@@ -70,6 +70,7 @@ rust-motion-psd = { version = "1.1.0", default-features = false }
 bae-actions = { path = "crates/bae-actions" }
 bae-app = { path = "crates/bae-app" }
 bae-catalog = { path = "crates/bae-catalog" }
+bae-commands = { path = "crates/bae-commands" }
 bae-host = { path = "crates/bae-host" }
 bae-i18n = { path = "crates/bae-i18n" }
 bae-platform = { path = "crates/bae-platform" }
@@ -365,6 +366,14 @@ opt-level = "s"
 [profile.release.package.bae-i18n]
 opt-level = "s"
 [profile.release.package.bae-actions]
+opt-level = "s"
+# What was in bae-ui-motion and the app until programs without a window used it too: files,
+# the render queue's list, what scripts ask for, the commands.
+[profile.release.package.bae-catalog]
+opt-level = "s"
+[profile.release.package.bae-host]
+opt-level = "s"
+[profile.release.package.bae-commands]
 opt-level = "s"
 # AE plug-ins: which there are, their dialogs, what each frame hands them. The pixels are
 # moved by the GPU and drawn by the plug-in, in a process of its own.
