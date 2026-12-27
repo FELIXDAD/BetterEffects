@@ -22,6 +22,7 @@
 //!
 //! `wgpu` is re-exported so dependants use exactly the pinned version.
 
+pub mod beat;
 pub mod caps;
 pub mod channels;
 mod context;

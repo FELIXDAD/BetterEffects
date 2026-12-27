@@ -42,12 +42,15 @@ mod project_read;
 mod save_guard;
 mod script_bindings;
 pub(crate) mod system_color;
+mod upkeep;
 #[cfg(windows)]
 mod win_dpi;
 #[cfg(windows)]
 mod win_import;
 #[cfg(any(windows, test))]
 mod win_keys;
+#[cfg(windows)]
+mod win_loops;
 #[cfg(windows)]
 mod win_menu_colors;
 #[cfg(windows)]
@@ -692,6 +695,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         native_menus: Vec::new(),
         native_menu_shown: None,
         repaint_at: None,
+        begin_at: None,
+        heard: None,
         last_present: None,
         to_show: None,
         last_resize: None,
@@ -708,6 +713,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         prefs,
         menu_lang: bae_ui::i18n::lang(),
         menu_registry_generation: 0,
+        menu_items: Default::default(),
+        menu_made: Default::default(),
         autosave: crate::autosave::AutoSave::default(),
         saving: None,
         after_save: None,
@@ -953,6 +960,9 @@ struct Shell {
     /// The UI language the menu bar was built in.
     menu_lang: bae_ui::Lang,
     menu_registry_generation: u64,
+    /// When the menu bar's items are looked over, and when it is made anew.
+    menu_items: upkeep::Upkeep,
+    menu_made: upkeep::Upkeep,
     workspace: Workspace,
     workbench_file: Option<SettingsFile<WorkbenchSettings>>,
     document: Document,
@@ -981,8 +991,12 @@ struct Shell {
     /// the menu's lines by id number, until its menu event comes.
     native_menu_shown: Option<(egui::Id, egui::ViewportId, Vec<Vec<usize>>)>,
     repaint_at: Option<Instant>,
+    /// The next picture is begun then, not before ([`Shell::is_time`]).
+    begin_at: Option<Instant>,
     /// When the last frame reached the surface (paces idle repaints).
     last_present: Option<Instant>,
+    /// When the oldest pointer event no frame has shown yet came.
+    heard: Option<Instant>,
     /// When others' edits were taken in that no frame has shown yet, and how
     /// long this thread was busy with them after.
     to_show: Option<(Instant, Duration)>,
@@ -1040,6 +1054,8 @@ struct WindowView {
     surface: WindowSurface,
     /// [`Self::refresh_rate`], and when it was asked for.
     refresh: Option<(Instant, Option<u32>)>,
+    /// When the window's pictures are begun ([`Shell::is_time`]).
+    beat: bae_gpu::beat::Beat,
     egui_ctx: egui::Context,
     egui_state: egui_winit::State,
     viewport_info: egui::ViewportInfo,
@@ -1072,6 +1088,19 @@ impl WindowView {
         rate
     }
 }
+
+/// Whether pictures are begun for the display's refreshes ([`bae_gpu::beat`]).
+const ON_THE_BEAT: bool = cfg!(windows);
+
+/// How a window's pictures reach the display while nothing plays. On Windows one
+/// after the other as in playback, each begun when it is time ([`Shell::is_time`]):
+/// the newest one given whenever it is done is often not finished when the display
+/// looks, and then nothing new is shown.
+const PACE: PresentModePreference = if ON_THE_BEAT {
+    PresentModePreference::Ordered
+} else {
+    PresentModePreference::LowLatency
+};
 
 /// The time between two pictures of a screen with this refresh rate; of a usual
 /// one if it does not say.
@@ -1125,7 +1154,7 @@ impl Shell {
             present_mode: if self.smoke.is_some() {
                 PresentModePreference::NoVsync
             } else {
-                PresentModePreference::LowLatency
+                PACE
             },
             color: surface_color(&self.prefs.current()),
             ..SurfaceOptions::default()
@@ -1296,6 +1325,7 @@ impl Shell {
             gpu,
             surface,
             refresh: None,
+            beat: bae_gpu::beat::Beat::new(refresh_interval(None)),
             egui_ctx,
             egui_state,
             viewport_info,
@@ -1353,6 +1383,7 @@ impl Shell {
     /// panel and the workbench first, then the shell's own actions, then the
     /// document (undo/redo and `bae-model` commands).
     fn dispatch(&mut self, event_loop: &ActiveEventLoop, inv: Invocation) {
+        self.menu_items.asked();
         // No key of the user's, which the viewer keeps to itself during a drag.
         if inv.id == bae_aex::effect::dialog::ACTION {
             self.open_aex_dialog(inv.params);
@@ -2550,10 +2581,18 @@ impl Shell {
             return;
         }
         let language_changed = self.menu_lang != lang;
+        let now = Instant::now();
+        // (Plug-ins are found a few at a time: not a new menu bar for each.)
+        if !language_changed && let Some(at) = self.menu_made.later(now) {
+            self.repaint_at = Some(self.repaint_at.map_or(at, |other| other.min(at)));
+            return;
+        }
         self.menu_lang = lang;
         bae_motion::names::set_chinese(lang == bae_ui::Lang::Zh);
         if self.menu.is_some() {
             self.build_menu(language_changed);
+            self.menu_made.done(now);
+            self.menu_items.asked();
         }
         // CEP pages: the host environment (its UI locale) changed, with
         // AE's theme event.
@@ -3024,6 +3063,10 @@ impl Shell {
         let (Some(view), Some(last)) = (&self.view, self.last_present) else {
             return Duration::ZERO;
         };
+        if ON_THE_BEAT && view.beat.knows() {
+            // Each picture waits for its time anyway.
+            return Duration::ZERO;
+        }
         let playing = self
             .app
             .resource::<bae_ui_motion::SharedSession>()
@@ -3037,6 +3080,49 @@ impl Shell {
             .and_then(|m| m.refresh_rate_millihertz());
         let interval = refresh_interval(millihertz);
         (last + interval).saturating_duration_since(Instant::now())
+    }
+
+    /// Whether the picture a window asks for is begun now. If not it is asked for
+    /// again when it is time, just before the display takes the next one: what comes
+    /// from the hand until then is in it.
+    fn is_time(&mut self) -> bool {
+        /// A timer is as good as this.
+        const SOON: Duration = Duration::from_micros(200);
+        if !ON_THE_BEAT || self.smoke.is_some() || self.last_resize.is_some() {
+            return true;
+        }
+        let playing = self
+            .app
+            .resource::<bae_ui_motion::SharedSession>()
+            .is_some_and(|s| s.lock().is_playing());
+        let Some(view) = self.view.as_mut() else {
+            return true;
+        };
+        // Playback has its own clock.
+        #[cfg(windows)]
+        let free = playing || win_loops::inside(&view.window);
+        #[cfg(not(windows))]
+        let free = playing;
+        if free {
+            self.begin_at = None;
+            return true;
+        }
+        let now = Instant::now();
+        let at = match self.begin_at {
+            Some(at) => at,
+            None => {
+                let period = refresh_interval(view.refresh_rate());
+                view.beat.set_period(period);
+                view.beat.begin(now, view.surface.shown())
+            }
+        };
+        if at <= now + SOON {
+            self.begin_at = None;
+            return true;
+        }
+        self.begin_at = Some(at);
+        self.repaint_at = Some(self.repaint_at.map_or(at, |other| other.min(at)));
+        false
     }
 
     fn request_redraw(&self) {
@@ -3056,7 +3142,9 @@ impl Shell {
     /// An event of a floating panel window.
     fn float_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if matches!(event, WindowEvent::RedrawRequested) {
-            self.redraw(event_loop);
+            if self.is_time() {
+                self.redraw(event_loop);
+            }
             return;
         }
         let Some(view) = self.view.as_mut() else {
@@ -3900,6 +3988,34 @@ impl Shell {
         }
         let frame_start = Instant::now();
         tracing::trace!(frame = view.status.frames, "redraw");
+        if self.smoke.is_none()
+            && let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>()
+        {
+            let ordered = session.lock().ordered_preview();
+            let refresh = if ordered {
+                view.surface
+                    .set_present_mode(PresentModePreference::Ordered);
+                view.refresh_rate()
+            } else {
+                view.surface.set_present_mode(PACE);
+                None
+            };
+            session.lock().set_preview_refresh(refresh);
+        }
+        // The image to draw in comes first: what waits for the display or the GPU does so
+        // before the input is taken, and the picture shows where the hand is after it.
+        let mut early = ON_THE_BEAT.then(|| {
+            let before = Instant::now();
+            (view.surface.acquire(), before.elapsed())
+        });
+        if early.as_ref().is_some_and(|(_, waited)| *waited > NOTICED)
+            && view.egui_state.is_pointer_in_window()
+            && let Some(at) = pointer_over(&view.window)
+        {
+            // (Its message is still to come.)
+            let moved = egui::Event::PointerMoved(at / view.egui_ctx.zoom_factor());
+            view.egui_state.egui_input_mut().events.push(moved);
+        }
 
         egui_winit::update_viewport_info(
             &mut view.viewport_info,
@@ -3947,27 +4063,26 @@ impl Shell {
         if let Some(registry) = registry.as_deref() {
             view.renderer.sync_viewports(&view.gpu, registry);
         }
-        if self.smoke.is_none()
-            && let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>()
-        {
-            let ordered = session.lock().ordered_preview();
-            let refresh = if ordered {
-                view.surface
-                    .set_present_mode(PresentModePreference::Ordered);
-                view.refresh_rate()
-            } else {
-                view.surface
-                    .set_present_mode(PresentModePreference::LowLatency);
-                None
-            };
-            session.lock().set_preview_refresh(refresh);
-        }
         let workspace = &mut self.workspace;
         let status = &view.status;
         let document = &self.document;
         let resources = self.app.resources();
         let mut invocations = Vec::new();
         let opening = self.reading.as_ref().map(|job| job.path.as_path());
+        let events = input.events.len();
+        // What a command can be done to changes with a click or a key, not with a move.
+        let only_moves = |e: &egui::Event| {
+            use egui::Event::{MouseMoved, MouseWheel, PointerGone, PointerMoved, Zoom};
+            matches!(
+                e,
+                PointerMoved(_) | PointerGone | MouseMoved(_) | MouseWheel { .. } | Zoom(_)
+            )
+        };
+        if !input.events.iter().all(only_moves) {
+            self.menu_items.asked();
+        }
+        let heard = self.heard.take();
+        let before_ui = Instant::now();
         let output = view.egui_ctx.run_ui(input, |ui| {
             invocations = workspace.ui(ui, status, document, resources);
             // A project dropped where no panel took it opens (#866).
@@ -3979,6 +4094,7 @@ impl Shell {
             }
         });
         self.ui_passes += 1;
+        let ui_took = before_ui.elapsed();
         // The floating windows' passes (run inside the main one).
         let (float_passes, float_textures) = {
             let mut floats = self.floats.borrow_mut();
@@ -4017,7 +4133,16 @@ impl Shell {
                     .is_some_and(|w| self.cep.page_takes_edit_keys(&w));
             #[cfg(not(target_os = "macos"))]
             let text_focus = view.egui_ctx.text_edit_focused() || float_typing;
-            menu.sync(workspace.keymap(), &cx, text_focus);
+            let now = Instant::now();
+            match self.menu_items.later(now) {
+                None => {
+                    menu.sync(workspace.keymap(), &cx, text_focus);
+                    self.menu_items.done(now);
+                }
+                Some(at) => {
+                    self.repaint_at = Some(self.repaint_at.map_or(at, |other| other.min(at)));
+                }
+            }
             #[cfg(windows)]
             win_keys::follow(workspace.keymap());
             menu.sync_recent_presets(resources);
@@ -4091,6 +4216,8 @@ impl Shell {
                 .set_translucent(bae_ui::dock::translucent_window(&view.egui_ctx));
             let active = view.window.has_focus() || self.floats.borrow().any_focused();
             let options = SurfaceOptions {
+                // Never one after the other: a panel on a slower display would hold up
+                // the main window's pictures.
                 present_mode: PresentModePreference::LowLatency,
                 color: surface_color(&self.prefs.current()),
                 ..SurfaceOptions::default()
@@ -4147,15 +4274,18 @@ impl Shell {
 
         let mut presented = false;
         let mut device_lost = false;
+        let mut drew = Duration::ZERO;
         // While the window is covered there is no frame to draw in: the
         // surface asks the window itself each time. The last `Occluded` event
         // is not relied on: if the one that ends it did not come, the old
         // picture would stay for good (#1160).
-        let before = Instant::now();
-        let frame = view.surface.acquire();
-        let waited = before.elapsed();
+        let (frame, waited) = early.take().unwrap_or_else(|| {
+            let before = Instant::now();
+            (view.surface.acquire(), before.elapsed())
+        });
         match frame {
             Ok(Some(frame)) => {
+                let before = Instant::now();
                 view.renderer.render(
                     &view.gpu,
                     &view.egui_ctx,
@@ -4167,6 +4297,11 @@ impl Shell {
                 view.window.pre_present_notify();
                 let suboptimal = frame.is_suboptimal();
                 frame.present();
+                drew = before.elapsed();
+                if ON_THE_BEAT && let Some(number) = view.surface.last_presented() {
+                    let took = frame_start.elapsed().saturating_sub(waited);
+                    view.beat.presented(number, took);
+                }
                 if let Some(session) = session {
                     session.lock().frame_presented(Instant::now());
                 }
@@ -4280,7 +4415,14 @@ impl Shell {
             // that the UI never stalls, and how much of it was waiting for
             // the screen or the GPU.
             let waited = waited.as_secs_f32() * 1000.0;
-            tracing::debug!(target: "bae_frame", ms, waited);
+            // `ui`: the panels; `draw`: their picture given to the GPU; `age`: since the
+            // oldest move or click it shows.
+            let ui = ui_took.as_secs_f32() * 1000.0;
+            let draw = drew.as_secs_f32() * 1000.0;
+            let age = heard.map_or(0.0, |at| at.elapsed().as_secs_f32() * 1000.0);
+            let lead = view.beat.lead().as_secs_f32() * 1000.0;
+            let late = view.beat.late();
+            tracing::debug!(target: "bae_frame", ms, waited, ui, draw, age, events, lead, late);
             let status = &mut view.status;
             status.frame_ms = if status.frames == 0 {
                 ms
@@ -4818,6 +4960,8 @@ fn double_click_distance() -> Option<f32> {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 /// Files opened from outside (Finder, Explorer, a later launch): the first
 /// project opens, else every file is imported.
+/// The hand goes on noticeably while the window waits longer than this for its image.
+const NOTICED: Duration = Duration::from_micros(500);
 /// How often the window redraws while agents' tool calls run.
 const AGENT_REDRAW: Duration = Duration::from_millis(33);
 
@@ -4957,6 +5101,12 @@ impl ApplicationHandler<UserEvent> for Shell {
         ) {
             self.document.note_activity();
         }
+        if matches!(
+            event,
+            WindowEvent::MouseInput { .. } | WindowEvent::CursorMoved { .. }
+        ) {
+            self.heard.get_or_insert_with(Instant::now);
+        }
         // Moving the pointer alone holds nothing back.
         match &event {
             WindowEvent::MouseInput { state, .. } => {
@@ -4999,7 +5149,9 @@ impl ApplicationHandler<UserEvent> for Shell {
         if matches!(event, WindowEvent::RedrawRequested) {
             // Not an input event: egui-winit answers it with `repaint: true`, and
             // honouring that would redraw forever (no idle).
-            self.redraw(event_loop);
+            if self.is_time() {
+                self.redraw(event_loop);
+            }
             return;
         }
         if let Some(at) = pointer_unsaid(&event, &view.window, &view.egui_ctx) {

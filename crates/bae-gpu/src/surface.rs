@@ -474,6 +474,58 @@ impl WindowSurface {
         self.behind.is_some()
     }
 
+    /// What the system says of the pictures this window has shown, for
+    /// [`crate::beat::Beat`]. `None`: it says nothing (not on Direct3D 12, or not now).
+    pub fn shown(&self) -> Option<crate::beat::Shown> {
+        #[cfg(windows)]
+        {
+            use windows::Win32::Graphics::Dxgi::DXGI_FRAME_STATISTICS;
+            use windows::Win32::System::Performance::{
+                QueryPerformanceCounter, QueryPerformanceFrequency,
+            };
+            // SAFETY: the swapchain is only asked.
+            let hal = unsafe { self.surface.as_hal::<wgpu::hal::api::Dx12>() }?;
+            let swap_chain = hal.swap_chain()?;
+            let mut said = DXGI_FRAME_STATISTICS::default();
+            let (mut counter, mut frequency) = (0, 0);
+            // SAFETY: queries that write to the variables they are given.
+            let presented = unsafe {
+                swap_chain.GetFrameStatistics(&mut said).ok()?;
+                QueryPerformanceFrequency(&mut frequency).ok()?;
+                QueryPerformanceCounter(&mut counter).ok()?;
+                swap_chain.GetLastPresentCount().ok()?
+            };
+            let now = Instant::now();
+            // (Nothing was shown yet.)
+            if said.SyncQPCTime <= 0 || frequency <= 0 {
+                return None;
+            }
+            let ago = (counter - said.SyncQPCTime).max(0) as f64 / frequency as f64;
+            Some(crate::beat::Shown {
+                presented,
+                shown: said.PresentCount,
+                shown_at: said.PresentRefreshCount,
+                refresh: said.SyncRefreshCount,
+                time: now.checked_sub(Duration::try_from_secs_f64(ago).ok()?)?,
+            })
+        }
+        #[cfg(not(windows))]
+        None
+    }
+
+    /// The number the system gave the picture presented last ([`Self::shown`]).
+    pub fn last_presented(&self) -> Option<u32> {
+        #[cfg(windows)]
+        {
+            // SAFETY: the swapchain is only asked.
+            let hal = unsafe { self.surface.as_hal::<wgpu::hal::api::Dx12>() }?;
+            // SAFETY: a query without arguments.
+            unsafe { hal.swap_chain()?.GetLastPresentCount() }.ok()
+        }
+        #[cfg(not(windows))]
+        None
+    }
+
     /// The GPU is behind. When it has nothing left to do and the system still
     /// says of no image that it is free, the next acquire goes on all the same:
     /// a window that stays as it is would be worse.
