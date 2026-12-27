@@ -177,6 +177,64 @@ fn collection_loops_ask_the_host_a_few_times_and_refresh_after_edits() {
     );
 }
 
+/// A script asks where the controls of its window are and how large (AE 26.2.1): there is no size
+/// before the first layout, one that is set holds, `notify` clicks as a user does.
+#[test]
+fn script_windows_have_sizes() {
+    let out = Fx::new().ok(r#"
+        var w = new Window("palette", "Sizes"), g = w.add("group"), ok = g.add("button", undefined, "OK"), check = g.add("checkbox", undefined, "Check me");
+        var p = w.add("panel", undefined, "Panel"), wide = p.add("button", undefined, "x");
+        wide.size = [200, 40];
+        var r = [ok.size === undefined, p.bounds === undefined, String(wide.size)];
+        w.layout.layout(true);
+        r.push(String(ok.size), String(wide.size), String(p.size), String(p.location), String(w.size), ok.bounds.right, wide.windowBounds.left);
+        p.size.height = Math.min(p.size.height, 30);
+        r.push(String(p.size), p.bounds.bottom - p.bounds.top);
+        w.layout.layout(true);
+        r.push(String(p.size));
+        ok.bounds = [1, 2, 51, 22];
+        ok.size.width = 77;
+        r.push(String(ok.bounds), ok.bounds[2], ok.size.length);
+        check.onClick = function () { r.push("click " + this.value); };
+        check.notify(); check.notify("onClick"); check.notify("onChange");
+        var fill = new Window("palette", "Fill");
+        fill.alignChildren = ["fill", "fill"];
+        var a = fill.add("button", undefined, "a"), row = fill.add("group"), b = row.add("button", undefined, "b");
+        b.alignment = ["fill", "bottom"];
+        fill.layout.layout(true);
+        fill.size = [400, 300];
+        fill.layout.resize();
+        r.push(String(a.size), String(b.location), String(b.size));
+        r
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            true,
+            true,
+            "200,40",
+            "80,31",
+            "200,40",
+            "230,60",
+            "15,61",
+            "260,136",
+            80,
+            30,
+            "230,30",
+            30,
+            "230,60",
+            "1,2,78,22",
+            78,
+            2,
+            "click true",
+            "click false",
+            "370,128",
+            "0,97",
+            "370,31"
+        ]))
+    );
+}
+
 #[test]
 fn creates_comps_and_layers_like_ae() {
     let mut fx = Fx::new();

@@ -937,6 +937,7 @@ impl AnimEvaluator {
             // The fx switch turns the whole effect stack off; All On turns even
             // the effects on that are off themselves (AE 26.2.1).
             let all_on = switches.effects == SwitchUse::Checked;
+            out.effects_off = !l.effects.is_empty() && !switches.effects.of(l.switches.effects);
             out.effects = l
                 .effects
                 .iter()
