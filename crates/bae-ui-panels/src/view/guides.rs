@@ -66,6 +66,15 @@ impl Targets {
         self.points.push((middle, Kind::Center));
     }
 
+    /// A line across all of the document, or down.
+    pub fn add_line(&mut self, across: bool, at: f64) {
+        self.marks[usize::from(across)].push(Mark {
+            at,
+            from: f64::NEG_INFINITY,
+            to: f64::INFINITY,
+        });
+    }
+
     pub fn add_point(&mut self, at: Point) {
         self.points.push((at, Kind::Anchor));
     }
@@ -130,6 +139,8 @@ impl Targets {
         let first = marks.partition_point(|m| m.at < at - SAME);
         let same = marks[first..].iter().take_while(|m| m.at <= at + SAME);
         let gap = |m: &Mark| (m.from - own[1]).max(own[0] - m.to).max(0.0);
+        // (A guide is seen as it is.)
+        let same = same.filter(|m| m.from.is_finite());
         let near = same.min_by(|a, b| gap(a).total_cmp(&gap(b)))?;
         let ends = [near.from.min(own[0]), near.to.max(own[1])];
         Some(ends.map(|end| match axis {
@@ -247,6 +258,12 @@ mod tests {
         let held = all.hold_point(Point::new(482.0, 141.0), 4.0, [true; 2]);
         assert_eq!(held.by, Vec2::new(-2.0, -1.0));
         assert_eq!(held.point, Some((Point::new(480.0, 140.0), Kind::Anchor)));
+        // A guide.
+        let mut all = targets();
+        all.add_line(true, 300.0);
+        all.sort();
+        let held = all.hold_point(Point::new(20.0, 302.0), 4.0, [true; 2]);
+        assert_eq!((held.by, held.lines.len()), (Vec2::new(0.0, -2.0), 0));
         // Only down: the edge.
         let held = all.hold_point(Point::new(600.0, 238.5), 4.0, [true; 2]);
         assert_eq!(held.by, Vec2::new(0.0, 1.5));

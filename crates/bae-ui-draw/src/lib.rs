@@ -162,6 +162,11 @@ const VIEWS: &[&str] = &[
     canvas::ids::RULERS,
     canvas::ids::SMART_GUIDES,
     canvas::ids::SNAP_TO_POINT,
+    canvas::ids::GUIDES_SHOW,
+    canvas::ids::GUIDES_LOCK,
+    canvas::ids::GUIDES_MAKE,
+    canvas::ids::GUIDES_RELEASE,
+    canvas::ids::GUIDES_CLEAR,
 ];
 
 /// Whether this module does it.
