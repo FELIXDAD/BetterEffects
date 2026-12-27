@@ -2825,6 +2825,16 @@ impl Shell {
         }
     }
 
+    /// A layer with more shapes than can be drawn at a time is not in the picture.
+    fn show_undrawn_layer(&mut self) {
+        if let Some(layer) = bae_render::source::undrawn_layer() {
+            let name = bae_motion::query::display_name_of(self.document.stage(), &layer);
+            let text =
+                tr("“{layer}” has too many shapes to be drawn: it is missing in the picture.");
+            self.set_notice(text.replace("{layer}", &name));
+        }
+    }
+
     /// Named versions or branches of the open project that cannot be read
     /// (they are not saved meanwhile), or a save that wrote the project
     /// without them, or once they could be read again.
@@ -3704,6 +3714,7 @@ impl Shell {
         }
         self.show_plugin_notices();
         self.free_memory();
+        self.show_undrawn_layer();
         self.show_gpu_memory_notice();
         self.show_storage_notice();
         let Some(view) = self.view.as_mut() else {

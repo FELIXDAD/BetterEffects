@@ -98,6 +98,20 @@ pub(super) fn births(kind: Kind, popup: impl Fn(u32) -> i64) -> Option<(u32, u32
     })
 }
 
+/// When the first particle of `kind` is born, and the first moment that shows any, in seconds
+/// with frames `frame` long (AE 26.2.1, at 10, 24, 30 and 60 frames a second).
+fn begins(kind: Kind, frame: f64) -> (f64, f64) {
+    match kind {
+        // The first frame has some already: a frame's worth, at most a thirtieth of a second's.
+        Kind::World => (-frame.min(1. / 30.), 0.),
+        // The first two frames are empty, though in the third the oldest is two frames old.
+        Kind::Systems => (0., 2. * frame),
+        // Here it is one.
+        Kind::Classic | Kind::ClassicLe => (frame, 2. * frame),
+        _ => (0., 0.),
+    }
+}
+
 /// One batch per linear interval intersecting the live window. Cumulative areas
 /// keep an absolute birth ID across edits in rate, changes of lifetime and seeks.
 /// And how many particles there are in all: of more than [`MOST_AT_ONCE`] the last are drawn.
@@ -127,7 +141,13 @@ pub(super) fn batches(kind: Kind, scene: &Scene<'_>) -> (Vec<Batch>, u64) {
         rate.value = rate.value.max(3. / (density * life.value.max(0.001)));
     }
     let end = scene.p.p.time.as_seconds().max(0.);
-    let start = (end - life.track.map_or(life.value, |c| c.maximum_through(end))).max(0.);
+    let frame = scene.p.p.frame_rate.as_f64().recip().clamp(0.001, 1.);
+    let (begin, shown) = begins(kind, frame);
+    if end < shown - 0.01 * frame {
+        return (vec![Batch::default()], 0);
+    }
+    let oldest = end - life.track.map_or(life.value, |c| c.maximum_through(end));
+    let start = oldest.max(begin.max(0.));
     let mut times = vec![start, end];
     for track in [rate.track, life.track].into_iter().flatten() {
         times.extend(track.breaks(start, end));
@@ -137,16 +157,23 @@ pub(super) fn batches(kind: Kind, scene: &Scene<'_>) -> (Vec<Batch>, u64) {
     let births = |area: f64| (area * density + 0.5).floor() as u64;
     let born = births(rate.at(end).1);
     let earliest = born.saturating_sub(u64::from(MOST_AT_ONCE));
-    let all = born - births(rate.at(start).1).min(born);
+    let mut all = born - births(rate.at(start).1).min(born);
     let mut batches = Vec::new();
-    if kind == Kind::Drizzle && end < life.at(0.).0 {
+    let before = match kind {
         // It has rained before the layer begins.
+        Kind::Drizzle => life.at(0.).0,
+        _ => (-begin).max(0.),
+    };
+    if before > 0. && end < life.at(0.).0 {
+        // (With numbers of their own: those born later stay who they are.)
         let (rate, life) = (rate.at(0.).0 * density, life.at(0.).0);
         let first = 1 << 31;
+        let count = (rate * before).round() as u64;
+        all += count;
         batches.push(Batch {
             first,
-            count: (rate * life).round().min(f64::from(MOST_AT_ONCE)) as u32,
-            start: -life,
+            count: count.min(u64::from(MOST_AT_ONCE)) as u32,
+            start: -before,
             area: first as f64,
             rate,
             life,
