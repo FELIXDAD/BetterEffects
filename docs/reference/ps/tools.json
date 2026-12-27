@@ -2045,8 +2045,10 @@
         {
           "label": "不透明度",
           "initialText": "100%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITPAINT-001"
         },
         {
           "label": "不透明度压力",
@@ -2057,8 +2059,10 @@
         {
           "label": "流量",
           "initialText": "100%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITPAINT-002"
         },
         {
           "label": "喷枪",
@@ -2081,8 +2085,10 @@
         {
           "label": "角度",
           "initialText": "0°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -180,
+          "maximum": 180,
+          "unit": "°",
+          "rangeCase": "PS-LIMITPAINT-003"
         },
         {
           "label": "大小压力",
@@ -2105,6 +2111,7 @@
         "brush-profile",
         "brush-settings",
         "brush-tool",
+        "option-limits-paint",
         "options",
         "tool-groups",
         "toolbar"
@@ -2136,8 +2143,10 @@
         {
           "label": "不透明度",
           "initialText": "100%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITPAINT-004"
         },
         {
           "label": "不透明度压力",
@@ -2148,8 +2157,10 @@
         {
           "label": "平滑",
           "initialText": "10%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITPAINT-005"
         },
         {
           "label": "平滑设置",
@@ -2160,8 +2171,10 @@
         {
           "label": "角度值",
           "initialText": "0°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -180,
+          "maximum": 180,
+          "unit": "°",
+          "rangeCase": "PS-LIMITPAINT-006"
         },
         {
           "label": "自动抹除框",
@@ -2193,6 +2206,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-paint",
         "options",
         "tool-groups"
       ]
@@ -2241,8 +2255,10 @@
         {
           "label": "容差",
           "initialText": "30%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITPAINT-007"
         },
         {
           "label": "消除锯齿",
@@ -2253,8 +2269,10 @@
         {
           "label": "角度",
           "initialText": "0°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -180,
+          "maximum": 180,
+          "unit": "°",
+          "rangeCase": "PS-LIMITPAINT-008"
         },
         {
           "label": "大小压力",
@@ -2268,6 +2286,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-paint",
         "options",
         "tool-groups"
       ]
@@ -2316,26 +2335,34 @@
         {
           "label": "潮湿",
           "initialText": "80%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITPAINT-009"
         },
         {
           "label": "载入",
           "initialText": "75%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITPAINT-010"
         },
         {
           "label": "混合",
           "initialText": "90%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITPAINT-011"
         },
         {
           "label": "流量",
           "initialText": "100%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITPAINT-012"
         },
         {
           "label": "喷枪",
@@ -2346,8 +2373,10 @@
         {
           "label": "平滑",
           "initialText": "10%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITPAINT-013"
         },
         {
           "label": "平滑设置",
@@ -2358,8 +2387,10 @@
         {
           "label": "角度",
           "initialText": "0°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -180,
+          "maximum": 180,
+          "unit": "°",
+          "rangeCase": "PS-LIMITPAINT-014"
         },
         {
           "label": "取样框",
@@ -2386,6 +2417,7 @@
       "activeInGroup": false,
       "observations": [
         "brush-settings",
+        "option-limits-paint",
         "options",
         "tool-groups"
       ]
@@ -2422,8 +2454,10 @@
         {
           "label": "不透明度",
           "initialText": "100%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITPAINT-015"
         },
         {
           "label": "不透明度压力",
@@ -2434,8 +2468,10 @@
         {
           "label": "流量",
           "initialText": "100%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITPAINT-016"
         },
         {
           "label": "喷枪",
@@ -2446,8 +2482,10 @@
         {
           "label": "角度",
           "initialText": "0°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -180,
+          "maximum": 180,
+          "unit": "°",
+          "rangeCase": "PS-LIMITPAINT-017"
         },
         {
           "label": "对齐框",
@@ -2485,6 +2523,7 @@
       ],
       "activeInGroup": true,
       "observations": [
+        "option-limits-paint",
         "options",
         "tool-groups",
         "toolbar"
@@ -2516,8 +2555,10 @@
         {
           "label": "不透明度",
           "initialText": "100%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITPAINT-018"
         },
         {
           "label": "不透明度压力",
@@ -2528,8 +2569,10 @@
         {
           "label": "流量",
           "initialText": "100%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITPAINT-019"
         },
         {
           "label": "喷枪",
@@ -2540,8 +2583,10 @@
         {
           "label": "角度",
           "initialText": "0°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -180,
+          "maximum": 180,
+          "unit": "°",
+          "rangeCase": "PS-LIMITPAINT-020"
         },
         {
           "label": "图案预览",
@@ -2579,6 +2624,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-paint",
         "options",
         "tool-groups"
       ]
@@ -2609,8 +2655,10 @@
         {
           "label": "不透明度",
           "initialText": "100%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITPAINT-021"
         },
         {
           "label": "不透明度压力",
@@ -2621,8 +2669,10 @@
         {
           "label": "流量",
           "initialText": "100%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITPAINT-022"
         },
         {
           "label": "喷枪",
@@ -2633,8 +2683,10 @@
         {
           "label": "角度",
           "initialText": "0°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -180,
+          "maximum": 180,
+          "unit": "°",
+          "rangeCase": "PS-LIMITPAINT-023"
         },
         {
           "label": "大小压力",
@@ -2648,6 +2700,7 @@
       ],
       "activeInGroup": true,
       "observations": [
+        "option-limits-paint",
         "options",
         "tool-groups",
         "toolbar"
@@ -2679,8 +2732,10 @@
         {
           "label": "不透明度",
           "initialText": "100%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITPAINT-024"
         },
         {
           "label": "不透明度压力",
@@ -2697,20 +2752,26 @@
         {
           "label": "区域",
           "initialText": "50px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 500,
+          "unit": "px",
+          "rangeCase": "PS-LIMITPAINT-025"
         },
         {
           "label": "容差",
           "initialText": "0%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "unit": "%",
+          "rangeCase": "PS-LIMITPAINT-026"
         },
         {
           "label": "角度",
           "initialText": "0°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -180,
+          "maximum": 180,
+          "unit": "°",
+          "rangeCase": "PS-LIMITPAINT-027"
         },
         {
           "label": "大小压力",
@@ -2724,6 +2785,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-paint",
         "options",
         "tool-groups"
       ]
