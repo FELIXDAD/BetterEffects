@@ -319,7 +319,6 @@ pub(crate) fn video_range(moov: &[u8]) -> Option<(i64, i64)> {
 
 /// The samples of a track of a movie in fragments, whose header has the length of the first
 /// fragment alone, or none.
-#[cfg_attr(target_os = "linux", allow(dead_code))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Fragments {
     pub samples: u64,
@@ -330,7 +329,6 @@ pub(crate) struct Fragments {
     pub scale: u32,
 }
 
-#[cfg(any(windows, target_vendor = "apple", test))]
 impl Fragments {
     /// Pictures in a second, without the wait on the first (After Effects 26.2.1).
     pub fn rate(&self) -> f64 {
@@ -345,7 +343,6 @@ impl Fragments {
 }
 
 /// [`Fragments`] of the first video track; `None` for a movie that is not in any.
-#[cfg(any(windows, target_vendor = "apple", test))]
 pub(crate) fn fragments(path: &Path, moov: &[u8]) -> Option<Fragments> {
     find(moov, b"mvex")?;
     fragments_of(path, moov, video_track(moov)?)

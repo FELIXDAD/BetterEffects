@@ -329,17 +329,28 @@ impl Source {
             });
             Some((count, spread(first, last, count, 1e7)))
         });
+        let fragments = moov
+            .as_deref()
+            .and_then(|moov| crate::mp4::fragments(path, moov));
+        // In fragments the first picture waits for the sound's encoder: the others are
+        // counted from there.
+        let start = start + fragments.map_or(0, |f| f.wait(1_000_000));
         let fps = table
             .and_then(|(_, fps)| fps)
+            .or_else(|| Some(fragments?.rate()))
             .or_else(|| spread(start, *times.last()?, times.len(), 1e6))
             .or_else(|| track.format.int(c"frame-rate").map(f64::from))
             .filter(|fps| (0.1..=1000.0).contains(fps))
             .unwrap_or(30.0);
         let rate = FrameRate::from_fps(fps);
-        let count = table.map(|(count, _)| count as u64).or_else(|| {
-            let seconds = duration? as f64 / 1e6;
-            Some((seconds * rate.as_f64()).round().max(1.0) as u64)
-        });
+        let samples = fragments.map(|f| f.samples);
+        let count = table
+            .map(|(count, _)| count as u64)
+            .or(samples)
+            .or_else(|| {
+                let seconds = duration? as f64 / 1e6;
+                Some((seconds * rate.as_f64()).round().max(1.0) as u64)
+            });
 
         let size = |name| {
             let value = track.format.int(name).and_then(|v| u32::try_from(v).ok());
@@ -406,7 +417,7 @@ impl Source {
         }
         while let Some(lent) = self.track.next(&self.cancel)? {
             let at = ((lent.info.time - self.start) as f64 / frame).round() as i64;
-            if at >= index {
+            if at.max(0) >= index {
                 self.next = Some(index + 1);
                 return Ok(lent);
             }
