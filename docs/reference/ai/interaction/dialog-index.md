@@ -231,9 +231,12 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 下列记录供按操作查找。没有额外计入前两表。
 
 - [重新排列](rearrange-artboards.md) AI-REARRANGE-001 至 002。点对象 ▸ 画板 ▸ 重新排列画板。
-- [画板选项](artboard-options.md) AI-DBL-084、AI-ARTBOARDFIELDS-001 至 010。在高级工具栏双击画板工具 (55.33, 366.67)。
+- [画板选项](artboard-options.md) AI-DBL-084、AI-ARTBOARDFIELDS-001 至 010、AI-BOARDMENU-001 至 002、AI-BOARDPRESET-001 至 006、AI-BOARDREF-001 至 014。在高级工具栏双击画板工具 (55.33, 366.67)。
 - [拾色器](color-picker.md) AI-PICKER-001 至 005。在高级工具栏双击填色方块，距主窗口左上 (27.33, 450)。
 - [脚本置入警告](place-unsupported.md) AI-PLACEWARNING-001 至 004。脚本向文档的 placedItems 集合添加对象，把 file 指向本地生成的 120 × 96 SVG，图中只有一个矩形。
+
+[20 个工具的入口对照](tool-double-click.md)列出每种工具双击和画板单击分别打开的窗口。以下单击位置均为画布 47.06%，系统 150% 换算到 100% 的 px。
+
 - [矩形](rectangle-size.md) AI-RECTDRAW-001 至 006。在画板空白处单击。相对应用左上 (1212.67,686)。
 - [圆角矩形](rounded-rectangle-size.md) AI-ROUNDDRAW-001 至 008。在画板空白处单击。相对应用左上 (1212.67,686)。
 - [椭圆](ellipse-size.md) AI-ELLIPSEDRAW-001 至 006。在画板空白处单击。相对应用左上 (1212.67,686)。
