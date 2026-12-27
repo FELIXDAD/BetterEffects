@@ -101,7 +101,7 @@ fn pasted_where_a_copy_of_bae_would_be() {
     let keys: Vec<(Time, Value)> = (position.keyframes.iter())
         .map(|(t, k)| (*t, k.value.clone()))
         .collect();
-    let second = Time::from_seconds(1);
+    let second = Time::from_seconds(1.0);
     assert_eq!(
         keys,
         [
