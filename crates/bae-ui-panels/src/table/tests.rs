@@ -74,6 +74,15 @@ panel test.columns "Columns" "分栏"
     group "Right" "右"
       check e "In Right" "右内"
 
+panel test.pages "Pages" "分页"
+  tabs page wide=150
+    tab "Blending" "混合"
+      number much "Much:" "多少：" 0..100
+    tab "Shadow" "投影" check=shadow is=on
+      number far "Far:" "多远：" 0..100
+    tab "Glow" "发光" check=glow
+      number wide "Wide:" "多宽：" 0..100
+
 dialog test.offset "Offset Path" "偏移路径" runs=art.offset_path preview wide=300
   number offset "Offset:" "位移：" -1000..1000 in=length decimals=4 is=10
   choice joins "Joins:" "连接："
@@ -106,6 +115,7 @@ fn a_table_is_read_as_it_is_written() {
         [
             ("test.all", Place::Panel),
             ("test.columns", Place::Panel),
+            ("test.pages", Place::Panel),
             ("test.offset", Place::Dialog),
             ("test.bar", Place::Bar)
         ]
@@ -310,7 +320,6 @@ fn key(key: Key) -> Event {
     }
 }
 
-/// What a panel's side was asked, with some controls that work.
 #[test]
 fn a_row_can_have_columns_and_groups() {
     let window = tables().get("test.columns").unwrap();
@@ -329,6 +338,46 @@ fn a_row_can_have_columns_and_groups() {
     assert!(at("In Left").top() > at("Below").bottom());
 }
 
+#[test]
+fn pages_can_be_a_list_at_the_left_with_checks() {
+    let window = tables().get("test.pages").unwrap();
+    let mut seen = Seen::new();
+    let mut side = Works::default();
+    let mut draw = |ui: &mut Ui, cx: &mut PanelContext<'_>| show(ui, cx, window, &mut side);
+    for _ in 0..3 {
+        seen.frame(vec![], &mut draw);
+    }
+    // Of the same name are the check and the page, which is wider.
+    let of = |seen: &Seen, name: &str| -> Vec<Rect> {
+        let those = seen.named.iter().filter(|(n, ..)| n == name);
+        let mut all: Vec<Rect> = those.map(|(_, rect, _)| *rect).collect();
+        all.sort_by(|a, b| a.width().total_cmp(&b.width()));
+        all
+    };
+    let pages = ["Blending", "Shadow", "Glow"].map(|n| of(&seen, n));
+    assert_eq!(pages.each_ref().map(Vec::len), [1, 2, 2]);
+    let names = pages.each_ref().map(|p| *p.last().unwrap());
+    assert!(names.windows(2).all(|n| n[1].top() >= n[0].bottom()));
+    assert!(names.iter().all(|n| n.left() == names[0].left()));
+    assert!(pages[1][0].right() < names[1].left());
+    assert!(seen.of("Much:").0.left() > names[0].right());
+    // The page changes with its name; the check only when somebody made it.
+    let press = |seen: &mut Seen, at: Pos2, draw: Drawn<'_>| {
+        seen.frame(vec![Event::PointerMoved(at), button(at, true)], draw);
+        seen.frame(vec![button(at, false)], draw);
+        seen.frame(vec![], draw);
+    };
+    press(&mut seen, names[2].center(), &mut draw);
+    let seen_now = |seen: &Seen| ["Wide:", "Much:"].map(|n| !of(seen, n).is_empty());
+    assert_eq!(seen_now(&seen), [true, false]);
+    for check in [pages[2][0], pages[1][0]] {
+        press(&mut seen, check.center(), &mut draw);
+    }
+    assert_eq!(seen_now(&seen), [true, false]);
+    assert_eq!(side.did, [("shadow", Value::On(false), Step::Done)]);
+}
+
+/// What a panel's side was asked, with some controls that work.
 #[derive(Default)]
 struct Works {
     did: Vec<(&'static str, Value, Step)>,
@@ -339,7 +388,7 @@ impl Side for Works {
     fn is(&self, _: &PanelContext<'_>, control: &Part) -> Is {
         match control.id {
             "size" => Is::Now(Value::Number(12.0)),
-            "dashed" => Is::Now(Value::On(true)),
+            "dashed" | "shadow" => Is::Now(Value::On(true)),
             "joins" => Is::Now(Value::Text("round".into())),
             "limit" => Is::Now(Value::Number(4.0)),
             "order" => Is::Mixed,

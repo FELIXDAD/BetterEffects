@@ -6,13 +6,13 @@ use std::collections::HashSet;
 
 use bae_draw::query;
 use bae_model::{PrimPath, PrimType, Stage, Value};
-use bae_ui::i18n::tr;
 use bae_ui::icons::{self, Icon};
 use bae_ui::theme::color;
 use bae_ui::{Accessible as _, Panel, PanelContext, PanelSpawn};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use serde_json::json;
 
+use crate::i18n::tr;
 use crate::state::{self, SharedDraw};
 
 const ROW: f32 = 22.0;
