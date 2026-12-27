@@ -2,7 +2,7 @@
 
 Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中文 · 3840 × 2160，150% · 2026-12-27
 
-53 条实测。已测选区和关键对象、选项的显示和收起、六种对齐、六种分布、两种自动间距及一步撤销。自定间距、单选对齐画板和预览边界另测。
+67 条实测。已测选区、关键对象、显示与隐藏选项、六种对齐与六种分布、自动与指定间距、单选对齐画板和一步撤销。间距输入上下限和使用预览边界的影响还没测。
 
 实机截图量可见边界，原生编辑区按窗口矩形读数。坐标原点在浮窗左上，排除阴影。系统缩放从 150% 换算到 100%，所有尺寸、位置和拖量均为 px，按实测除以 1.5。画布缩放不参与换算。 [结构化数据](align.json) 另列各状态的原生输入区、横边线和可见内容分组。
 
@@ -179,3 +179,34 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 - A、B 起初顶边相同。A+B+D 做垂直顶、居中、底分布，三次都移动了 A，顶边分别落在 265、275、285。自动垂直分布间距时 A 顶边落在 285，两侧空隙均为 5 pt。这里只用了这一组相同顶边的样本。
 - 点右下角的关键对象按钮，再点水平左对齐。脚本分别按 A→B 和 B→A 加选，两次都保持 B 不动。按 C→B→A 加选，保持 C 不动。手动指定 A 或 B 为关键对象时，以点中的那一条为准。仅记录这三种选入次序，不推断其他图层的规则。
 - 上表 22 条对齐和分布操作都显示还原对齐。Ctrl+Z 一次后，菜单显示重做对齐。
+
+## 关键对象和指定间距 / Distribute Spacing
+
+沿用上表四条路径。A、B 的画布点击位置见 015 和 016。每对先选中指定路径，再单击其中一条设为关键对象。按 Enter 后读面板原生输入框和路径位置。点分布按钮后再次读数，再按一次 Ctrl+Z。每组都检查四条路径回到原位。间距框与两个分布间距按钮没有独立清单 ID。
+
+| 编号 | 起始状态 | 操作 | 结果 | 本机截图 | 清单 ID |
+|---|---|---|---|---|---|
+| AI-ALIGN-054 | 选 A+B+C，点 A 设为关键对象，框内 0 pt | 点间距框 (104.67, 195.33)，Ctrl+A 后输入 24，按 Enter | 读回 24 pt。位置不变。还原与重做两行不变。 | align-selection-ha24-value.png | `ai:panel/AdobeAlignObjects2`、`ai:menu/AdobeAlignObjects2` |
+| AI-ALIGN-055 | 选 A+B+C，点 A 设为关键对象，间距 24 pt | 点水平分布间距 (48.67, 195.33) | A(180, 140)、B(364, 140)、C(488, 140)。两个间距均为 24 pt。还原对齐。一次撤销恢复。 | align-selection-ha24.png | `ai:panel/AdobeAlignObjects2`、`ai:menu/AdobeAlignObjects2`、`ai:menu/undo` |
+| AI-ALIGN-056 | 选 A+B+C，点 B 设为关键对象，框内 24 pt | 点间距框 (104.67, 195.33)，Ctrl+A 后输入 24，按 Enter | 读回 24 pt。位置不变。还原与重做两行不变。 | align-selection-hb24-value.png | `ai:panel/AdobeAlignObjects2`、`ai:menu/AdobeAlignObjects2` |
+| AI-ALIGN-057 | 选 A+B+C，点 B 设为关键对象，间距 24 pt | 点水平分布间距 (48.67, 195.33) | A(296, 140)、B(480, 140)、C(604, 140)。两个间距均为 24 pt。还原对齐。一次撤销恢复。 | align-selection-hb24.png | `ai:panel/AdobeAlignObjects2`、`ai:menu/AdobeAlignObjects2`、`ai:menu/undo` |
+| AI-ALIGN-058 | 选 A+D，点 A 设为关键对象，框内 24 pt | 点间距框 (104.67, 195.33)，Ctrl+A 后输入 16，按 Enter | 读回 16 pt。位置不变。还原与重做两行不变。 | align-selection-va16-value.png | `ai:panel/AdobeAlignObjects2`、`ai:menu/AdobeAlignObjects2` |
+| AI-ALIGN-059 | 选 A+D，点 A 设为关键对象，间距 16 pt | 点垂直分布间距 (18.67, 195.33) | A(180, 140)、D(180, 256)。间距为 16 pt。还原对齐。一次撤销恢复。 | align-selection-va16.png | `ai:panel/AdobeAlignObjects2`、`ai:menu/AdobeAlignObjects2`、`ai:menu/undo` |
+| AI-ALIGN-060 | 选 A+B，点 A 设为关键对象，框内 16 pt | 点间距框 (104.67, 195.33)，Ctrl+A 后输入 -20，按 Enter | 读回 -20 pt。位置不变。还原与重做两行不变。 | align-selection-ha-negative-value.png | `ai:panel/AdobeAlignObjects2`、`ai:menu/AdobeAlignObjects2` |
+| AI-ALIGN-061 | 选 A+B，点 A 设为关键对象，间距 -20 pt | 点水平分布间距 (48.67, 195.33) | A(180, 140)、B(320, 140)。重叠 20 pt。还原对齐。一次撤销恢复。 | align-selection-ha-negative.png | `ai:panel/AdobeAlignObjects2`、`ai:menu/AdobeAlignObjects2`、`ai:menu/undo` |
+
+- 从第一组撤销后，改选关键对象 B，间距仍为 24 pt。下一组从水平切到垂直时也读到 24 pt。选区变化和撤销均未把这里的值重置为 0。
+- 输入 −20 时可见单位右端被截，原生框读回 −20 pt。A 右边在 x=340，B 左边在 x=320。最后选 A+B，指定 A，输入 0 并按 Enter，确认读回 0 pt。
+
+## 单选对齐画板 / Align to Artboard
+
+每次先清空选区，再单选 A，右下方画板按钮自动亮起。画板宽高 1200 × 720 pt，A 宽高 160 × 100 pt，初始左上角 (180, 140)。结果坐标以画板左上角为原点。
+
+| 编号 | 起始状态 | 操作 | 结果 | 本机截图 | 清单 ID |
+|---|---|---|---|---|---|
+| AI-ALIGN-062 | 选 A | 点水平左对齐 (18, 79.33) | A(0, 140)。还原对齐。一次撤销恢复。 | align-selection-align-a1.png | `ai:panel/AdobeAlignObjects2`、`ai:menu/AdobeAlignObjects2`、`ai:menu/Horizontal Align Left`、`ai:menu/undo` |
+| AI-ALIGN-063 | 选 A | 点水平居中对齐 (54.67, 79.33) | A(520, 140)。还原对齐。一次撤销恢复。 | align-selection-align-a2.png | `ai:panel/AdobeAlignObjects2`、`ai:menu/AdobeAlignObjects2`、`ai:menu/Horizontal Align Center`、`ai:menu/undo` |
+| AI-ALIGN-064 | 选 A | 点水平右对齐 (91.33, 79.33) | A(1040, 140)。还原对齐。一次撤销恢复。 | align-selection-align-a3.png | `ai:panel/AdobeAlignObjects2`、`ai:menu/AdobeAlignObjects2`、`ai:menu/Horizontal Align Right`、`ai:menu/undo` |
+| AI-ALIGN-065 | 选 A | 点垂直顶对齐 (150, 79.33) | A(180, 0)。还原对齐。一次撤销恢复。 | align-selection-align-a4.png | `ai:panel/AdobeAlignObjects2`、`ai:menu/AdobeAlignObjects2`、`ai:menu/Vertical Align Top`、`ai:menu/undo` |
+| AI-ALIGN-066 | 选 A | 点垂直居中对齐 (187.33, 79.33) | A(180, 310)。还原对齐。一次撤销恢复。 | align-selection-align-a5.png | `ai:panel/AdobeAlignObjects2`、`ai:menu/AdobeAlignObjects2`、`ai:menu/Vertical Align Center`、`ai:menu/undo` |
+| AI-ALIGN-067 | 选 A | 点垂直底对齐 (222.67, 79.33) | A(180, 620)。还原对齐。一次撤销恢复。 | align-selection-align-a6.png | `ai:panel/AdobeAlignObjects2`、`ai:menu/AdobeAlignObjects2`、`ai:menu/Vertical Align Bottom`、`ai:menu/undo` |
