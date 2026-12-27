@@ -2,7 +2,7 @@
 
 Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中文 · 3840 × 2160，150% · 2026-12-27
 
-10 条实测。本轮测外观。没有调用库服务或授权入口。尚未逐项验证菜单执行、输入边界、快捷键焦点和撤销。
+19 条实测。本轮测外观。没有调用库服务或授权入口。尚未逐项验证菜单执行、输入边界、快捷键焦点和撤销。
 
 实机截图量可见边界，原生编辑区按窗口矩形读数。坐标原点在浮窗左上，排除阴影。系统缩放从 150% 换算到 100%，所有尺寸、位置和拖量均为 px，按实测除以 1.5。画布缩放不参与换算。 [结构化数据](links.json) 另列各状态的原生输入区、横边线和可见内容分组。
 
@@ -127,3 +127,60 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | 6 | 自动折叠图标面板 | Auto-Collapse Iconic Panels | 可用 | — | 2, 102.67, 181.33, 23.33 |
 | 7 | 自动显示隐藏面板 | Auto-Show Hidden Panels | 可用、勾选 | — | 2, 126, 181.33, 23.33 |
 | 8 | 用户界面首选项... | User Interface Preferences... | 可用 | — | 2, 149.33, 181.33, 23.33 |
+
+## 选中一个链接文件
+
+1200 × 720 pt RGB，画布 47.06%。两个测试文件均为自行生成的 160 × 100 px、72 ppi、RGB JPEG。第二个文件只去掉第一个文件的 XMP 数据段，已核对解码像素相同。每次只置入一张图，脚本定位至 (874, 186) pt 并选中。下文点击位置相对浮窗，子菜单悬停位置相对父菜单，均按系统 150% 折到 100%。
+
+| 编号 | 起始状态 | 操作 | 结果 | 清单 ID |
+|---|---|---|---|---|
+| AI-LINKS-011 | 选中自制 JPEG，文件有 XMP 标题 | 窗口 ▸ 链接 | 蓝灰色选中行有左侧缩览图、文件名、右侧链接标志。详情收起。 | `ai:panel/Adobe LinkPalette Menu Item`、`ai:menu/Adobe LinkPalette Menu Item` |
+| AI-LINKS-012 | 选中这一项 | 点菜单 (230, 27.33) | 菜单 224 × 554。编辑原稿显示为在 Photoshop 中编辑。仅授权图像、在 Bridge 中显示灰显。 | `ai:panel/Adobe LinkPalette Menu Item`、`ai:menu/Adobe LinkPalette Menu Item` |
+| AI-LINKS-013 | 菜单展开 | 移至复制信息 (210, 509.33) | 子菜单只有一条复制命令，带当前文件名，可以点。未复制。 | `ai:panel/Adobe LinkPalette Menu Item`、`ai:menu/Adobe LinkPalette Menu Item` |
+| AI-LINKS-014 | 选中该行 | 右击文件名 (82, 62) | 未见弹出菜单。行保持选中。 | `ai:panel/Adobe LinkPalette Menu Item`、`ai:menu/Adobe LinkPalette Menu Item` |
+| AI-LINKS-015 | 详情收起 | 点底栏三角 (18.67, 157.33) | 浮窗顶边和列表原位不动，向下增加 246.67。底栏下显示链接信息。 | `ai:panel/Adobe LinkPalette Menu Item`、`ai:menu/Adobe LinkPalette Menu Item` |
+| AI-LINKS-016 | 详情展开 | 再点同一位置 | 底栏三角向右，恢复 242 × 176.67。 | `ai:panel/Adobe LinkPalette Menu Item`、`ai:menu/Adobe LinkPalette Menu Item` |
+| AI-LINKS-017 | 有 XMP 标题的 JPEG 仍被选中 | 从面板菜单选择链接文件信息 | 打开以图像文件名为标题的窗口。文档标题显示 Sample。按 Esc 回到测试文档。 | `ai:panel/Adobe LinkPalette Menu Item`、`ai:menu/Adobe LinkPalette Menu Item` |
+| AI-LINKS-018 | 另置入同像素、同分辨率，去掉 XMP 的 JPEG | 点菜单 (230, 27.33) | 链接文件信息灰显。其余 21 项的名称、启用和勾选状态保持不变。 | `ai:panel/Adobe LinkPalette Menu Item`、`ai:menu/Adobe LinkPalette Menu Item` |
+| AI-LINKS-019 | 对照样本的菜单展开 | 移至复制信息 (210, 509.33) | 仍为一项。命令里的文件名换成对照图的名称。 | `ai:panel/Adobe LinkPalette Menu Item`、`ai:menu/Adobe LinkPalette Menu Item` |
+
+- 两个样本的面板图为 links-jpeg.png、links-bare.png。首行可见选中底 (6.67, 48, 228, 32)，#374E63。缩览图 (11.33, 56.67, 25.33, 15.33)。文件名左缘约 48，字高约 10。链接标志中心约 (219.33, 64)。
+- links-jpeg-row.png 中有“链接”小提示。links-jpeg-expanded.png 中，底栏图案仍在原处，三角改为向下。详情外框约 (5.33, 166, 230.67, 228.67)，下方的两个翻页箭头均灰。
+- 这次有 XMP 的图像可以开[链接文件信息](link-file-info.md)。去掉 XMP 后该项灰显，和上次的[本地 PNG](placement-options.md)相同。不能仅凭扩展名判断该项是否可用。未执行库、授权、外部编辑或复制命令。
+
+### 详情字段
+
+标签右齐，冒号在 x≈64。值从 x≈74 开始。首行文字顶边 y≈173.33。字段为只读显示，位置一行的值带点线，未点击。英文为对照译名。
+
+| 中文 | 英文 | 文字顶边 y | 样本显示 |
+|---|---|---|---|
+| 名称 | Name | 173.33 | 文件名，带扩展名 |
+| 格式 | Format | 193.33 | JPG（链接的文件） |
+| 色彩空间 | Color Space | 213.33 | RGB |
+| 位置 | Location | 235.33 | 本地文件夹，省略路径 |
+| PPI | PPI | 257.33 | 72 |
+| 尺寸 | Dimensions | 275.33 | 160x100 |
+| 缩放 | Scale | 295.33 | 100%, 100% |
+| 旋转 | Rotation | 295.33 | 0°，与缩放同一行，值从 x≈184.67 开始 |
+| 大小 | Size | 315.33 | 1310 字节 (1.3k) |
+| 创建日期 | Created | 335.33 | 年月日，时分 |
+| 修改日期 | Modified | 355.33 | 年月日，时分 |
+| 透明 | Transparent | 375.33 | 否 |
+
+### 面板菜单随选中行变化
+
+两个主菜单起点 (239.33, 20)，宽高 224 × 554。复制信息的子菜单起点 (459.33, 516)，宽高 232.67 × 27.33。JSON 含四张菜单图的逐行状态和可见边界。两份主菜单分别见 links-jpeg-menu.png、links-bare-menu.png。各自子菜单文件名加 -copy。
+
+| 行 | 命令 | 英文 | 空列表 | 有 XMP | 去掉 XMP |
+|---|---|---|---|---|---|
+| 1 | 从 CC 库重新链接... | Relink from CC Libraries... | 灰显 | 可用 | 可用 |
+| 2 | 重新链接... | Relink... | 灰显 | 可用 | 可用 |
+| 3 | 转到链接 | Go to Link | 灰显 | 可用 | 可用 |
+| 4 | 在 Photoshop 中编辑 | Edit in Photoshop | 灰显，编辑原稿 | 可用 | 可用 |
+| 5 | 更新链接 | Update Link | 灰显 | 可用 | 可用 |
+| 7 | 置入选项... | Placement Options... | 灰显 | 可用 | 可用 |
+| 9 | 嵌入图像 | Embed Image | 灰显 | 可用 | 可用 |
+| 12 | 显示在资源管理器中... | Show in Explorer... | 灰显 | 可用 | 可用 |
+| 13 | 链接文件信息... | Link File Info... | 灰显 | 可用 | 灰显 |
+
+第 25 行“复制信息”仍带子菜单箭头。空列表时是灰显的占位项，选中样本后，子菜单中出现可用的复制当前文件名命令。
