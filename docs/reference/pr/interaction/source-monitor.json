@@ -683,7 +683,15 @@
           "#424242",
           "#8B8B8B"
         ]
-      }
+      },
+      "controls": [
+        {"label": "标题", "physical": [16, 18, 88, 17], "rect100": [10.67, 12, 58.67, 11.33]},
+        {"label": "分隔线", "physical": [2, 269, 641, 2], "rect100": [1.33, 179.33, 427.33, 1.33]},
+        {"label": "重置布局", "physical": [15, 288, 110, 36], "rect100": [10, 192, 73.33, 24]},
+        {"label": "确定", "physical": [456, 288, 80, 36], "rect100": [304, 192, 53.33, 24]},
+        {"label": "取消", "physical": [550, 288, 80, 36], "rect100": [366.67, 192, 53.33, 24]}
+      ],
+      "boundsNotes": "按 RGB 最大分量大于 88 量图形的可见范围，不包含周围留白。图形框列写 x、y、宽、高，单位为 100% 像素。按钮的完整点击范围没量。第一行第 1 列和第 2 列的图形各宽 5〔3.33〕像素。第四行第 5、6 列是空白，空格框放在第 7 列。确定与取消外框间距 14〔9.33〕，取消右边和窗口右边之间余 15〔10〕。重置布局的底色为 #0E0E0E。"
     },
     {
       "id": "PR-SOURCE-MONITOR-201",
@@ -704,7 +712,9 @@
       "defaultPosition": 3,
       "files": [
         "source-monitor-button-editor-tips.png"
-      ]
+      ],
+      "inkPhysical": [49, 67, 5, 20],
+      "ink100": [32.67, 44.67, 3.33, 13.33]
     },
     {
       "id": "PR-SOURCE-MONITOR-202",
@@ -723,7 +733,9 @@
       "column": 2,
       "defaultVisible": true,
       "defaultPosition": 4,
-      "files": []
+      "files": [],
+      "inkPhysical": [123, 67, 5, 20],
+      "ink100": [82, 44.67, 3.33, 13.33]
     },
     {
       "id": "PR-SOURCE-MONITOR-203",
@@ -742,7 +754,9 @@
       "column": 3,
       "defaultVisible": false,
       "defaultPosition": null,
-      "files": []
+      "files": [],
+      "inkPhysical": [195, 67, 15, 20],
+      "ink100": [130, 44.67, 10, 13.33]
     },
     {
       "id": "PR-SOURCE-MONITOR-204",
@@ -761,7 +775,9 @@
       "column": 4,
       "defaultVisible": false,
       "defaultPosition": null,
-      "files": []
+      "files": [],
+      "inkPhysical": [279, 67, 15, 20],
+      "ink100": [186, 44.67, 10, 13.33]
     },
     {
       "id": "PR-SOURCE-MONITOR-205",
@@ -780,7 +796,9 @@
       "column": 5,
       "defaultVisible": true,
       "defaultPosition": 5,
-      "files": []
+      "files": [],
+      "inkPhysical": [352, 67, 22, 20],
+      "ink100": [234.67, 44.67, 14.67, 13.33]
     },
     {
       "id": "PR-SOURCE-MONITOR-206",
@@ -799,7 +817,9 @@
       "column": 6,
       "defaultVisible": true,
       "defaultPosition": 9,
-      "files": []
+      "files": [],
+      "inkPhysical": [429, 67, 20, 20],
+      "ink100": [286, 44.67, 13.33, 13.33]
     },
     {
       "id": "PR-SOURCE-MONITOR-207",
@@ -817,7 +837,9 @@
       "column": 7,
       "defaultVisible": false,
       "defaultPosition": null,
-      "files": []
+      "files": [],
+      "inkPhysical": [505, 67, 25, 20],
+      "ink100": [336.67, 44.67, 16.67, 13.33]
     },
     {
       "id": "PR-SOURCE-MONITOR-208",
@@ -836,7 +858,9 @@
       "column": 1,
       "defaultVisible": true,
       "defaultPosition": 2,
-      "files": []
+      "files": [],
+      "inkPhysical": [42, 124, 14, 15],
+      "ink100": [28, 82.67, 9.33, 10]
     },
     {
       "id": "PR-SOURCE-MONITOR-209",
@@ -855,7 +879,9 @@
       "column": 2,
       "defaultVisible": false,
       "defaultPosition": null,
-      "files": []
+      "files": [],
+      "inkPhysical": [114, 124, 27, 14],
+      "ink100": [76, 82.67, 18, 9.33]
     },
     {
       "id": "PR-SOURCE-MONITOR-210",
@@ -874,7 +900,9 @@
       "column": 3,
       "defaultVisible": false,
       "defaultPosition": null,
-      "files": []
+      "files": [],
+      "inkPhysical": [192, 124, 27, 14],
+      "ink100": [128, 82.67, 18, 9.33]
     },
     {
       "id": "PR-SOURCE-MONITOR-211",
@@ -892,7 +920,9 @@
       "column": 4,
       "defaultVisible": true,
       "defaultPosition": 6,
-      "files": []
+      "files": [],
+      "inkPhysical": [276, 124, 17, 14],
+      "ink100": [184, 82.67, 11.33, 9.33]
     },
     {
       "id": "PR-SOURCE-MONITOR-212",
@@ -910,7 +940,9 @@
       "column": 5,
       "defaultVisible": true,
       "defaultPosition": 8,
-      "files": []
+      "files": [],
+      "inkPhysical": [352, 124, 17, 14],
+      "ink100": [234.67, 82.67, 11.33, 9.33]
     },
     {
       "id": "PR-SOURCE-MONITOR-213",
@@ -928,7 +960,9 @@
       "column": 6,
       "defaultVisible": true,
       "defaultPosition": 7,
-      "files": []
+      "files": [],
+      "inkPhysical": [432, 124, 14, 14],
+      "ink100": [288, 82.67, 9.33, 9.33]
     },
     {
       "id": "PR-SOURCE-MONITOR-214",
@@ -946,7 +980,9 @@
       "column": 7,
       "defaultVisible": false,
       "defaultPosition": null,
-      "files": []
+      "files": [],
+      "inkPhysical": [504, 120, 25, 19],
+      "ink100": [336, 80, 16.67, 12.67]
     },
     {
       "id": "PR-SOURCE-MONITOR-215",
@@ -964,7 +1000,9 @@
       "column": 1,
       "defaultVisible": false,
       "defaultPosition": null,
-      "files": []
+      "files": [],
+      "inkPhysical": [37, 175, 23, 20],
+      "ink100": [24.67, 116.67, 15.33, 13.33]
     },
     {
       "id": "PR-SOURCE-MONITOR-216",
@@ -983,7 +1021,9 @@
       "column": 2,
       "defaultVisible": true,
       "defaultPosition": 10,
-      "files": []
+      "files": [],
+      "inkPhysical": [112, 175, 29, 19],
+      "ink100": [74.67, 116.67, 19.33, 12.67]
     },
     {
       "id": "PR-SOURCE-MONITOR-217",
@@ -1002,7 +1042,9 @@
       "column": 3,
       "defaultVisible": true,
       "defaultPosition": 11,
-      "files": []
+      "files": [],
+      "inkPhysical": [190, 175, 29, 19],
+      "ink100": [126.67, 116.67, 19.33, 12.67]
     },
     {
       "id": "PR-SOURCE-MONITOR-218",
@@ -1020,7 +1062,9 @@
       "column": 4,
       "defaultVisible": false,
       "defaultPosition": null,
-      "files": []
+      "files": [],
+      "inkPhysical": [270, 175, 27, 22],
+      "ink100": [180, 116.67, 18, 14.67]
     },
     {
       "id": "PR-SOURCE-MONITOR-219",
@@ -1038,7 +1082,9 @@
       "column": 5,
       "defaultVisible": true,
       "defaultPosition": 12,
-      "files": []
+      "files": [],
+      "inkPhysical": [351, 177, 21, 17],
+      "ink100": [234, 118, 14, 11.33]
     },
     {
       "id": "PR-SOURCE-MONITOR-220",
@@ -1056,7 +1102,9 @@
       "column": 6,
       "defaultVisible": true,
       "defaultPosition": 13,
-      "files": []
+      "files": [],
+      "inkPhysical": [430, 177, 19, 18],
+      "ink100": [286.67, 118, 12.67, 12]
     },
     {
       "id": "PR-SOURCE-MONITOR-221",
@@ -1074,7 +1122,9 @@
       "column": 7,
       "defaultVisible": false,
       "defaultPosition": null,
-      "files": []
+      "files": [],
+      "inkPhysical": [504, 179, 27, 14],
+      "ink100": [336, 119.33, 18, 9.33]
     },
     {
       "id": "PR-SOURCE-MONITOR-222",
@@ -1092,7 +1142,9 @@
       "column": 1,
       "defaultVisible": false,
       "defaultPosition": null,
-      "files": []
+      "files": [],
+      "inkPhysical": [33, 228, 32, 22],
+      "ink100": [22, 152, 21.33, 14.67]
     },
     {
       "id": "PR-SOURCE-MONITOR-223",
@@ -1110,7 +1162,9 @@
       "column": 2,
       "defaultVisible": false,
       "defaultPosition": null,
-      "files": []
+      "files": [],
+      "inkPhysical": [116, 229, 23, 22],
+      "ink100": [77.33, 152.67, 15.33, 14.67]
     },
     {
       "id": "PR-SOURCE-MONITOR-224",
@@ -1128,7 +1182,9 @@
       "column": 3,
       "defaultVisible": false,
       "defaultPosition": null,
-      "files": []
+      "files": [],
+      "inkPhysical": [196, 229, 21, 22],
+      "ink100": [130.67, 152.67, 14, 14.67]
     },
     {
       "id": "PR-SOURCE-MONITOR-225",
@@ -1146,7 +1202,9 @@
       "column": 4,
       "defaultVisible": true,
       "defaultPosition": 1,
-      "files": []
+      "files": [],
+      "inkPhysical": [273, 229, 22, 23],
+      "ink100": [182, 152.67, 14.67, 15.33]
     },
     {
       "id": "PR-SOURCE-MONITOR-226",
@@ -1164,7 +1222,9 @@
       "column": 7,
       "defaultVisible": true,
       "defaultPosition": null,
-      "files": []
+      "files": [],
+      "inkPhysical": [510, 222, 15, 37],
+      "ink100": [340, 148, 10, 24.67]
     },
     {
       "id": "PR-SOURCE-MONITOR-300",
