@@ -10,6 +10,9 @@ use bae_model::{PrimPath, Stage, Time};
 use egui::Pos2;
 use serde_json::{Value, json};
 
+use super::lines::Bending;
+use crate::monitor::Pair;
+
 /// Something held.
 #[derive(Clone, Debug)]
 pub(crate) enum Drag {
@@ -42,6 +45,8 @@ pub(crate) enum Drag {
         linked: bool,
         cuts: bool,
     },
+    /// The line of a clip, or a keyframe on it.
+    Line(Bending),
     /// A rectangle that is looked at closer, a click on it, or with `out` farther away.
     Zoom {
         out: bool,
@@ -70,6 +75,8 @@ pub(crate) struct Held {
     pub apart: bool,
     /// Of guests: the tracks for the picture and for the sound.
     pub onto: [Option<usize>; 2],
+    /// Beyond the last track: on a new one of this kind, which is behind all others in `onto`.
+    pub fresh: Option<TrackKind>,
 }
 
 /// Something held, from the press on: what it needs to know of the other clips is worked
@@ -265,6 +272,21 @@ impl Grip {
         })
     }
 
+    /// The pictures at the ends of what is trimmed, slipped or slid, as it is now.
+    pub fn pair(&self, t: &Timeline) -> Option<Pair> {
+        let shown = self.last.as_ref()?.2.as_deref().unwrap_or(t);
+        match &self.drag {
+            // (Of what is stretched the monitor shows nothing: PR-TOOLS-152.)
+            Drag::Trim { ends, how } if *how != Trim::Stretch => {
+                let (clip, edge) = ends.first()?;
+                Pair::at(shown, clip, *edge)
+            }
+            Drag::Slip { clip } => Pair::slipped(shown, clip),
+            Drag::Slide { clip } => Pair::slid(shown, clip),
+            _ => None,
+        }
+    }
+
     /// What writes down what was shown last, and that.
     pub fn done(self, t: &Timeline) -> Option<(Arc<Timeline>, &'static str, Value)> {
         let (held, _, shown) = self.last?;
@@ -312,6 +334,8 @@ impl Drag {
             let laid = bae_edit::grown(t, transition, outwards(*before, held.by))?;
             return Some(t.with_transition(&laid));
         }
+        let with = held.fresh.map(|kind| t.with_track(kind));
+        let t = with.as_ref().unwrap_or(t);
         let mut draft = Draft::new(stage, t);
         let (by, linked) = (held.by, held.linked);
         let way = match held.insert {
@@ -345,6 +369,7 @@ impl Drag {
             Drag::Fade { .. }
             | Drag::Frame { .. }
             | Drag::Zoom { .. }
+            | Drag::Line(_)
             | Drag::Playhead
             | Drag::Pan { .. } => return None,
         };
@@ -364,11 +389,13 @@ impl Drag {
                 let (first, then) = all.split_first()?;
                 let then: Vec<_> = then.iter().map(part).collect();
                 let [video, audio] = paths(t, held.onto);
+                let new: Vec<_> = held.fresh.iter().map(|kind| kind.as_str()).collect();
                 let params = json!({
                     "source": first.source, "source_in": first.source_in,
                     "source_out": first.source_in + first.duration,
                     "then": then, "at": by, "mode": mode,
                     "video": video, "audio": audio,
+                    "new_tracks": new, "sequence": t.sequence.path,
                 });
                 ("clip.place", params)
             }
@@ -376,7 +403,7 @@ impl Drag {
                 let of = kind(t, *track, held).map(TrackKind::as_str);
                 let params = json!({
                     "clips": clips, "by": by, "up": held.up, "up_only": of, "mode": mode,
-                    "copy": held.copy, "linked": linked,
+                    "copy": held.copy, "linked": linked, "new_tracks": held.fresh.is_some(),
                 });
                 ("clip.move", params)
             }
@@ -411,9 +438,11 @@ impl Drag {
                 "transition.set",
                 json!({"transition": transition, "grow": outwards(*before, by)}),
             ),
-            Drag::Frame { .. } | Drag::Zoom { .. } | Drag::Playhead | Drag::Pan { .. } => {
-                return None;
-            }
+            Drag::Frame { .. }
+            | Drag::Zoom { .. }
+            | Drag::Line(_)
+            | Drag::Playhead
+            | Drag::Pan { .. } => return None,
         })
     }
 }

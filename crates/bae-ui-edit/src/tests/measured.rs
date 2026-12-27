@@ -514,3 +514,175 @@ fn an_end_is_stretched() {
     b.drag(at("V1", 3.97), at("V1", 4.97));
     assert_eq!(b.picture(), four().picture());
 }
+
+/// PR-TOOLS-188 to 203: the pen puts a keyframe on the line and nowhere else, dragged it takes
+/// its time and its value along; the pointer moves a line that has none.
+#[test]
+fn lines_are_bent() {
+    let mut b = four();
+    for kind in [V, A] {
+        let path = b.track(kind, 1);
+        let mut session = b.session.lock();
+        session.view().unwrap().high.insert(path, 64.0);
+    }
+    b.frame(Vec::new());
+    // V1 ends at 214, A1 begins at 219: 100 % and 0 dB are so far below their upper edges.
+    let (opaque, loud) = (150.0 + 15.3, 219.0 + 29.3);
+    let on = |seconds: f32, y: f32| pos2(ZERO + seconds * SECOND, y);
+    let line = |b: &Bench, track: usize, clip: usize, attr: &str| {
+        let t = b.timeline();
+        let all: Vec<_> = t.tracks.iter().filter(|t| !t.clips().is_empty()).collect();
+        let view = b.stage.prim(&all[track].clips()[clip].path).unwrap();
+        let spec = view.attr(attr).cloned().unwrap_or_default();
+        let keys = spec.keyframes.iter();
+        let keys = keys.map(|(t, k)| (t.as_seconds(), k.value.as_f64().unwrap()));
+        (
+            spec.value.and_then(|v| v.as_f64()),
+            keys.collect::<Vec<_>>(),
+        )
+    };
+    let near = |found: &[(f64, f64)], is: (f64, f64)| {
+        let [(t, v)] = found else {
+            panic!("{found:?}");
+        };
+        assert!(
+            (t - is.0).abs() < 0.011 && (v - is.1).abs() < 0.3,
+            "{found:?} {is:?}"
+        );
+    };
+    b.take(Tool::Pen);
+    b.click(on(7.0, loud + 20.0));
+    assert_eq!((b.picked().as_str(), b.said.len()), ("", 0));
+    b.click(on(7.0, loud));
+    assert_eq!(b.picked(), "V1 6 A1 6");
+    near(&line(&b, 1, 3, "audio:level").1, (5.0, 0.0));
+    b.drag(on(7.0, loud), on(7.3, loud + 14.0));
+    near(&line(&b, 1, 3, "audio:level").1, (5.3, -14.9));
+    b.undo();
+    near(&line(&b, 1, 3, "audio:level").1, (5.0, 0.0));
+    b.with(Modifiers::SHIFT, |b| {
+        b.drag(on(7.0, loud), on(7.3, loud + 14.0))
+    });
+    near(&line(&b, 1, 3, "audio:level").1, (5.3, 0.0));
+    b.undo();
+    b.with(Modifiers::ALT, |b| {
+        b.drag(on(7.0, loud), on(7.3, loud + 14.0))
+    });
+    near(&line(&b, 1, 3, "audio:level").1, (5.0, -14.9));
+    b.undo();
+    // It is selected, and goes alone.
+    b.action("edit.clear", Value::Null);
+    assert_eq!(line(&b, 1, 3, "audio:level").1, []);
+    assert_eq!(b.picture(), four().picture());
+
+    b.take(Tool::Selection);
+    b.drag(on(3.0, opaque), on(3.2, opaque + 14.0));
+    let (value, keys) = line(&b, 0, 1, "transform:opacity");
+    assert!(
+        keys.is_empty() && (value.unwrap() - 65.0).abs() < 0.1,
+        "{value:?}"
+    );
+    assert_eq!(b.picture(), four().picture());
+    b.undo();
+    // Farther below the clip is taken.
+    b.drag(on(3.0, opaque + 25.0), on(3.0 + 6.0, opaque + 25.0));
+    assert_eq!(b.picture()[0], "V1 0-2@4 4-6@4 6-8@4 8-10@4");
+}
+
+/// PR-PROGRAM-MONITOR-601, 606, 607 and 609 to 611: the nearest cut is trimmed by frames, the
+/// playhead stays on it, each time is one step back, and a click in the timeline is the end of it.
+#[test]
+fn a_cut_is_trimmed_by_frames() {
+    let mut b = four();
+    b.look_at(3.88);
+    b.action("edit.trim", Value::Null);
+    b.frame(Vec::new());
+    assert_eq!(b.now(), 4.0);
+    let points = b.session.lock().points.clone().unwrap();
+    assert_eq!((points.ends.len(), points.how), (4, bae_edit::Trim::Roll));
+    for (by, there) in [(1, "2-4.04@4 4.04-6@4.04"), (-5, "2-3.84@4 3.84-6@3.84")] {
+        b.action("edit.trim_by", json!({ "by": by }));
+        b.frame(Vec::new());
+        let is = format!("V1 0-2@4 {there} 6-8@4");
+        assert_eq!(b.picture(), [is.clone(), is.replace('V', "A")]);
+    }
+    assert_eq!((b.now(), b.session.lock().trims), (3.84, Some(s(4.0))));
+    b.click(at("V2", 1.0));
+    assert_eq!(b.session.lock().trims, None);
+    b.undo();
+    b.undo();
+    assert_eq!(b.picture(), four().picture());
+    assert_eq!(b.now(), 3.84);
+}
+
+/// Not measured yet, but what everybody knows of it: Q and W take away what is before and behind
+/// the playhead, E and its like bring a cut to it, `;` and `'` take away what is marked.
+#[test]
+fn to_the_playhead() {
+    let done = |at: f64, id: &str, params: Value| {
+        let mut b = four();
+        b.look_at(at);
+        b.action(id, params);
+        b.frame(Vec::new());
+        let there = b.picture();
+        assert_eq!(there[1], there[0].replace('V', "A"));
+        (there[0].clone(), b.now())
+    };
+    let trim = "edit.trim_to_playhead";
+    let head = done(3.0, trim, json!({"side": "head", "close": true}));
+    assert_eq!(head, ("V1 0-2@4 2-3@5 3-5@4 5-7@4".into(), 2.0));
+    let tail = done(3.0, trim, json!({"side": "tail", "close": true}));
+    assert_eq!(tail, ("V1 0-2@4 2-3@4 3-5@4 5-7@4".into(), 3.0));
+    let gap = done(3.0, trim, json!({"side": "head"}));
+    assert_eq!(gap, ("V1 0-2@4 3-4@5 4-6@4 6-8@4".into(), 3.0));
+    let next = done(3.0, "edit.extend_edit", json!({"to": "next"}));
+    assert_eq!(next, ("V1 0-2@4 2-3@4 3-6@3 6-8@4".into(), 3.0));
+    let previous = done(3.0, "edit.extend_edit", json!({"to": "previous"}));
+    assert_eq!(previous, ("V1 0-3@4 3-4@5 4-6@4 6-8@4".into(), 3.0));
+
+    for (close, there) in [
+        (false, "V1 0-1@4 3-4@5 4-6@4 6-8@4"),
+        (true, "V1 0-1@4 1-2@5 2-4@4 4-6@4"),
+    ] {
+        let mut b = four();
+        b.action("edit.lift", json!({ "close": close }));
+        assert_eq!(b.picture(), four().picture());
+        b.look_at(1.0);
+        b.action("edit.mark", json!({"what": "in"}));
+        b.look_at(2.96);
+        b.action("edit.mark", json!({"what": "out"}));
+        b.action("edit.lift", json!({ "close": close }));
+        assert_eq!(b.picture(), [there.to_owned(), there.replace('V', "A")]);
+        b.frame(Vec::new());
+        assert_eq!(b.session.lock().marks(), (None, None));
+        // One step back.
+        b.undo();
+        assert_eq!(b.picture(), four().picture());
+    }
+}
+
+/// A click that is over within a frame, as on a slow computer, is one too.
+#[test]
+fn a_click_within_a_frame() {
+    let mut b = four();
+    let click = |b: &mut Bench, at: Pos2, button: PointerButton| {
+        let of = |pressed| Event::PointerButton {
+            pos: at,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        b.frame(vec![Event::PointerMoved(at)]);
+        b.frame(vec![of(true), of(false)]);
+        b.frame(Vec::new());
+    };
+    click(&mut b, at("V1", 3.0), PointerButton::Primary);
+    assert_eq!(b.picked(), "V1 2 A1 2");
+    assert!(!b.panel.drafts() && b.said.is_empty());
+    click(&mut b, pos2(ZERO + 500.0, 40.0), PointerButton::Primary);
+    assert_eq!(b.now(), 5.0);
+    assert!(!egui::Popup::is_any_open(&b.ctx));
+    click(&mut b, at("V1", 5.0), PointerButton::Secondary);
+    assert_eq!(b.picked(), "V1 4 A1 4");
+    assert!(egui::Popup::is_any_open(&b.ctx));
+}
