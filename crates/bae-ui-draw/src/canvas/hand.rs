@@ -1,7 +1,7 @@
 //! The tools as a hand uses them: the pointer goes over a canvas where a point of the screen is
 //! one of the drawing, without a graphics card. The drawing, the places and what comes of it are
 //! those measured in Illustrator (docs/reference/ai/interaction: selection.md,
-//! direct-selection.md, group-selection.md), without what snaps.
+//! direct-selection.md, group-selection.md); smart guides were on there.
 
 use bae_draw::units::Units;
 use bae_draw::{NewArt, NewKind, place, query, shape};
@@ -306,7 +306,8 @@ fn what_is_dragged_goes_with_the_pointer() {
     // AI-SELECT-034 to 040, 046.
     let mut hand = hand(Tool::Selection);
     hand.drag(from, by(92.0, 38.0), NONE);
-    assert_eq!(hand.of("A"), box_of([272.0, 178.0, 160.0, 100.0]));
+    // (Its lower edge is held by that of B.)
+    assert_eq!(hand.of("A"), box_of([272.0, 180.0, 160.0, 100.0]));
     hand.desk.undo();
     assert_eq!(hand.corner("A"), [180.0, 140.0]);
     hand.click([98.0, 109.0], NONE);
@@ -318,6 +319,10 @@ fn what_is_dragged_goes_with_the_pointer() {
         (hand.corner("A"), hand.selected()),
         ([180.0, 140.0], "".into())
     );
+    // 038: straight down, held by the lower edge of C.
+    hand.drag(from, by(22.0, 103.0), SHIFT);
+    assert_eq!(hand.corner("A"), [180.0, 240.0]);
+    hand.desk.undo();
     hand.drag(from, by(90.0, 71.0), SHIFT);
     assert_eq!(hand.corner("A"), [260.5, 220.5]);
     hand.desk.undo();
@@ -414,9 +419,17 @@ fn the_group_selection_goes_outwards() {
     hand.drag(e, [574.0, 461.0], NONE);
     assert_eq!(
         (hand.selected(), hand.corner("E")),
-        ("E".into(), [528.0, 421.0])
+        ("E".into(), [530.0, 421.0])
     );
     assert_eq!(hand.corner("F"), [600.0, 390.0]);
+    hand.desk.undo();
+    // (Held by the middle of B. 023: a copy by what it is of; 024: with Ctrl by nothing.)
+    hand.pull(e, [574.0, 461.0], NONE);
+    hand.keys = Modifiers::COMMAND;
+    hand.to([574.0, 461.0]);
+    hand.button(false);
+    hand.keys = NONE;
+    assert_eq!(hand.corner("E"), [528.0, 421.0]);
     hand.desk.undo();
     hand.drag(e, [574.0, 461.0], SHIFT);
     // (E was selected: Shift takes it out, as with the selection tool.)

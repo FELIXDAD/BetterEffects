@@ -3,6 +3,7 @@
 mod boards;
 mod direct;
 mod eyedropper;
+pub mod guides;
 #[cfg(test)]
 mod hand;
 pub mod letters;
@@ -51,6 +52,8 @@ pub mod ids {
     pub const FIT_ALL: &str = "draw.fit_all";
     pub const ACTUAL_SIZE: &str = "draw.actual_size";
     pub const RULERS: &str = "draw.rulers";
+    pub const SMART_GUIDES: &str = "draw.smart_guides";
+    pub const SNAP_TO_POINT: &str = "draw.point_snap";
     pub const CLEAR: &str = "draw.clear";
 }
 
@@ -204,6 +207,14 @@ impl Canvas {
             ids::ZOOM_IN => look.step(area, true, area.center(), view::DRAWING),
             ids::ZOOM_OUT => look.step(area, false, area.center(), view::DRAWING),
             ids::ACTUAL_SIZE => look.zoom_to(area, 1.0, area.center(), view::DRAWING),
+            ids::SMART_GUIDES => {
+                let on = &mut self.state.lock().guides.lines;
+                *on = !*on;
+            }
+            ids::SNAP_TO_POINT => {
+                let on = &mut self.state.lock().guides.points;
+                *on = !*on;
+            }
             ids::RULERS => {
                 let mut state = self.state.lock();
                 state.rulers = !state.rulers;
@@ -309,7 +320,7 @@ impl Canvas {
                 (self.turns).pointer(ui, cx, response, screen, units, state, tool);
             }
             tool if tool.draws() && (free || self.shapes.is_busy()) => {
-                (self.shapes).pointer(ui, cx, response, screen, tool, state);
+                (self.shapes).pointer(ui, cx, response, screen, units, tool, state);
             }
             _ => {}
         }
