@@ -1,0 +1,1575 @@
+## cargo test --locked -p bae-aex --lib gpu_frame -- --nocapture
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded allocator-api2 v0.2.21
+  Downloaded ahash v0.8.12
+  Downloaded anstream v1.0.0
+  Downloaded bytemuck_derive v1.12.1
+  Downloaded thread_local v1.1.10
+  Downloaded clap v4.6.8
+  Downloaded clap_builder v4.6.7
+  Downloaded aho-corasick v1.1.5
+  Downloaded byteorder v1.5.0
+  Downloaded clap_lex v1.1.2
+  Downloaded cfg-if v1.0.5
+  Downloaded bit-vec v0.9.1
+  Downloaded bitflags v2.13.2
+  Downloaded cc v1.11.2
+  Downloaded append-only-bytes v0.1.12
+  Downloaded bit-set v0.10.0
+  Downloaded serde_columnar_derive v0.3.7
+  Downloaded zerofrom-derive v0.1.8
+  Downloaded blake3 v1.8.7
+  Downloaded bytemuck v1.25.2
+  Downloaded leb128 v0.2.7
+  Downloaded linebender_resource_handle v0.1.1
+  Downloaded loro-rle v1.6.0
+  Downloaded harfrust v0.15.0
+  Downloaded heapless v0.9.4
+  Downloaded serde_columnar v0.3.14
+  Downloaded serde_core v1.0.229
+  Downloaded spin v0.9.9
+  Downloaded static_assertions v1.1.0
+  Downloaded synstructure v0.14.0
+  Downloaded tinyvec v1.13.3
+  Downloaded toml v1.2.1+spec-1.1.0
+  Downloaded twox-hash v2.1.5
+  Downloaded utf_types v1.0.0
+  Downloaded yoke v0.8.4
+  Downloaded zerovec-derive v0.11.7
+  Downloaded darling v0.20.11
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded log v0.4.35
+  Downloaded serde v1.0.229
+  Downloaded tempfile v3.27.0
+  Downloaded wide v0.7.33
+  Downloaded adler2 v2.0.1
+  Downloaded arbitrary v1.5.0
+  Downloaded half v2.7.1
+  Downloaded icu_locale_fallback v2.3.0
+  Downloaded hash32 v0.2.1
+  Downloaded heapless v0.7.17
+  Downloaded heapless v0.8.0
+  Downloaded dlib v0.5.3
+  Downloaded fontique v0.13.0
+  Downloaded icu_properties v2.3.0
+  Downloaded icu_properties_data v2.3.0
+  Downloaded serde_json v1.0.154
+  Downloaded effectcraft-psd v0.9.2
+  Downloaded archery v1.2.3
+  Downloaded displaydoc v0.2.7
+  Downloaded skrifa v0.49.0
+  Downloaded syn v1.0.109
+  Downloaded thiserror v2.0.21
+  Downloaded directories v6.0.0
+  Downloaded getrandom v0.2.17
+  Downloaded heck v0.5.0
+  Downloaded image v0.25.10
+  Downloaded fastrand v2.5.0
+  Downloaded naga-types v30.0.2
+  Downloaded yoke-derive v0.8.4
+  Downloaded zeroize v1.9.2
+  Downloaded embedded-io v0.4.0
+  Downloaded ensure-cov v0.1.0
+  Downloaded errno v0.3.15
+  Downloaded fnv v1.0.7
+  Downloaded postcard v1.1.3
+  Downloaded presser v0.3.1
+  Downloaded writeable v0.6.4
+  Downloaded xxhash-rust v0.8.21
+  Downloaded utf8parse v0.2.2
+  Downloaded constant_time_eq v0.6.1
+  Downloaded itoa v1.0.19
+  Downloaded num-rational v0.4.2
+  Downloaded rand_core v0.9.5
+  Downloaded toml_datetime v1.1.3+spec-1.1.0
+  Downloaded parking_lot_core v0.9.12
+  Downloaded thiserror v1.0.69
+  Downloaded thiserror-impl v2.0.21
+  Downloaded toml_writer v1.2.0+spec-1.1.0
+  Downloaded utf8_iter v1.1.0
+  Downloaded wgpu-types v30.0.2
+  Downloaded yeslogic-fontconfig-sys v6.0.1
+  Downloaded zerotrie v0.2.5
+  Downloaded zmij v1.0.23
+  Downloaded anstyle-query v1.1.5
+  Downloaded arref v0.1.0
+  Downloaded cfg_aliases v0.2.2
+  Downloaded cpufeatures v0.3.1
+  Downloaded crossbeam-deque v0.8.8
+  Downloaded darling_macro v0.20.11
+  Downloaded derive_arbitrary v1.5.0
+  Downloaded dirs-sys v0.5.0
+  Downloaded document-features v0.2.12
+  Downloaded either v1.19.0
+  Downloaded embedded-io v0.6.1
+  Downloaded enum-as-inner v0.5.1
+  Downloaded enum-as-inner v0.6.1
+  Downloaded enum_dispatch v0.3.13
+  Downloaded equivalent v1.0.3
+  Downloaded fdeflate v0.3.7
+  Downloaded foldhash v0.2.0
+  Downloaded font-types v0.12.7
+  Downloaded hash32 v0.3.1
+  Downloaded heck v0.4.1
+  Downloaded icu_locale_fallback_data v2.3.0
+  Downloaded ident_case v1.0.1
+  Downloaded imbl v7.0.2
+  Downloaded litemap v0.8.3
+  Downloaded nu-ansi-term v0.50.3
+  Downloaded option-ext v0.2.0
+  Downloaded shlex v2.0.1
+  Downloaded thiserror-impl v1.0.69
+  Downloaded typed-path v0.13.0
+  Downloaded wgpu-core-deps-windows-linux-android v30.0.2
+  Downloaded winnow v1.0.5
+  Downloaded zerovec v0.11.9
+  Downloaded zlib-rs v0.6.8
+  Downloaded zune-jpeg v0.5.15
+  Downloaded anstyle v1.0.14
+  Downloaded anstyle-parse v1.0.0
+  Downloaded anyhow v1.0.104
+  Downloaded arc-swap v1.9.5
+  Downloaded arrayvec v0.7.8
+  Downloaded autocfg v1.5.1
+  Downloaded byteorder-lite v0.1.0
+  Downloaded bytes v1.12.2
+  Downloaded cobs v0.3.0
+  Downloaded codespan-reporting v0.13.1
+  Downloaded constant_time_eq v0.4.2
+  Downloaded crc32fast v1.5.5
+  Downloaded crossbeam-epoch v0.9.21
+  Downloaded crossbeam-utils v0.8.23
+  Downloaded diff v0.1.13
+  Downloaded euclid v0.22.14
+  Downloaded flate2 v1.1.11
+  Downloaded generic-btree v0.10.8
+  Downloaded getrandom v0.3.4
+  Downloaded getrandom v0.4.3
+  Downloaded gpu-allocator v0.28.0
+  Downloaded hashbrown v0.16.1
+  Downloaded icu_locale_core v2.4.0
+  Downloaded icu_provider v2.4.0
+  Downloaded kurbo v0.13.1
+  Downloaded loro-delta v1.18.0
+  Downloaded rand_chacha v0.3.1
+  Downloaded ref-cast v1.0.27
+  Downloaded rustix v1.1.6
+  Downloaded serde_spanned v1.1.3
+  Downloaded zerofrom v0.1.8
+  Downloaded colorchoice v1.0.5
+  Downloaded dyn-clone v1.0.20
+  Downloaded lz4_flex v0.11.7
+  Downloaded memmap2 v0.9.12
+  Downloaded potential_utf v0.1.6
+  Downloaded proc-macro2 v1.0.107
+  Downloaded rand v0.8.8
+  Downloaded rust-motion-psd v1.1.0
+  Downloaded hashbrown v0.17.1
+  Downloaded icu_normalizer v2.3.0
+  Downloaded matchers v0.2.0
+  Downloaded darling_core v0.20.11
+  Downloaded glam v0.34.3
+  Downloaded icu_normalizer_data v2.3.0
+  Downloaded num-iter v0.1.46
+  Downloaded parley_emoji v0.13.0
+  Downloaded icu_collections v2.3.0
+  Downloaded num-complex v0.4.6
+  Downloaded pin-project-lite v0.2.18
+  Downloaded version_check v0.9.5
+  Downloaded zerocopy-derive v0.8.63
+  Downloaded zeroize_derive v1.5.0
+  Downloaded is_terminal_polyfill v1.70.2
+  Downloaded lazy_static v1.5.1
+  Downloaded loro_fractional_index v1.18.0
+  Downloaded md5 v0.7.0
+  Downloaded pkg-config v0.3.34
+  Downloaded parley_engine v0.13.0
+  Downloaded num v0.4.3
+  Downloaded once_cell v1.21.4
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded stable_deref_trait v1.2.1
+  Downloaded lock_api v0.4.14
+  Downloaded memchr v2.8.3
+  Downloaded moxcms v0.8.1
+  Downloaded parley_data v0.13.0
+  Downloaded scopeguard v1.2.0
+  Downloaded ordered-float v5.5.1
+  Downloaded quote v1.0.47
+  Downloaded serde_derive v1.0.229
+  Downloaded strsim v0.11.1
+  Downloaded wgpu-naga-bridge v30.0.2
+  Downloaded miniz_oxide v0.9.1
+  Downloaded pollster v0.4.0
+  Downloaded rustc_version v0.4.1
+  Downloaded simd-adler32 v0.3.10
+  Downloaded rust-motion-color v1.1.0
+  Downloaded schemars_derive v1.2.3
+  Downloaded rustc-hash v2.1.3
+  Downloaded rand_xoshiro v0.7.0
+  Downloaded parking_lot v0.12.5
+  Downloaded semver v1.0.28
+  Downloaded miniz_oxide v0.8.9
+  Downloaded rquickjs-core v0.14.0
+  Downloaded schemars v1.2.3
+  Downloaded imbl-sized-chunks v0.2.0
+  Downloaded num-integer v0.1.47
+  Downloaded rayon v1.12.0
+  Downloaded yansi v1.0.1
+  Downloaded zune-core v0.5.3
+  Downloaded ruzstd v0.9.1
+  Downloaded rustc-hash v1.1.0
+  Downloaded libloading v0.8.9
+  Downloaded loro-kv-store v1.18.0
+  Downloaded nonmax v0.5.5
+  Downloaded ppv-lite86 v0.2.21
+  Downloaded tinystr v0.8.5
+  Downloaded tracing-core v0.1.36
+  Downloaded renderdoc-sys v1.1.0
+  Downloaded unicode-ident v1.0.27
+  Downloaded loro-thunderdome v0.6.2
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded tracing-attributes v0.1.31
+  Downloaded tracing-log v0.2.0
+  Downloaded num-bigint v0.4.8
+  Downloaded rand_core v0.6.4
+  Downloaded read-fonts v0.46.0
+  Downloaded rustversion v1.0.23
+  Downloaded sharded-slab v0.1.7
+  Downloaded smallvec v1.16.6
+  Downloaded toml_parser v1.1.5+spec-1.1.0
+  Downloaded zerocopy v0.8.63
+  Downloaded polycool v0.4.0
+  Downloaded profiling v1.0.18
+  Downloaded safe_arch v0.7.4
+  Downloaded parlance v0.1.1
+  Downloaded icu_segmenter_data v2.3.0
+  Downloaded rquickjs v0.14.0
+  Downloaded litrs v1.0.1
+  Downloaded quick_cache v0.6.24
+  Downloaded raw-window-handle v0.6.2
+  Downloaded relative-path v2.0.3
+  Downloaded num-traits v0.2.19
+  Downloaded indexmap v2.14.2
+  Downloaded rayon-core v1.13.0
+  Downloaded pretty_assertions v1.4.1
+  Downloaded unicode-normalization v0.1.26
+  Downloaded itertools v0.11.0
+  Downloaded itertools v0.12.1
+  Downloaded png v0.18.1
+  Downloaded icu_segmenter v2.3.0
+  Downloaded libm v0.2.16
+  Downloaded parley v0.13.0
+  Downloaded tracing-subscriber v0.3.23
+  Downloaded unicode-width v0.2.3
+  Downloaded zip v9.8.0
+  Downloaded wgpu v30.0.2
+  Downloaded rust-motion-cms v1.1.0
+  Downloaded syn v3.0.10
+  Downloaded ufbx v0.11.8
+  Downloaded syn v2.0.119
+  Downloaded pxfm v0.1.30
+  Downloaded regex-syntax v0.8.12
+  Downloaded loro v1.18.0
+  Downloaded tracing v0.1.44
+  Downloaded regex-automata v0.4.19
+  Downloaded linesweeper v0.5.0
+  Downloaded libc v0.2.191
+  Downloaded naga v30.0.2
+  Downloaded rquickjs-sys v0.14.0
+  Downloaded linux-raw-sys v0.12.1
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.229
+   Compiling serde v1.0.229
+   Compiling cfg-if v1.0.5
+   Compiling libc v0.2.191
+   Compiling stable_deref_trait v1.2.1
+   Compiling foldhash v0.2.0
+   Compiling once_cell v1.21.4
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling equivalent v1.0.3
+   Compiling libm v0.2.16
+   Compiling autocfg v1.5.1
+   Compiling allocator-api2 v0.2.21
+   Compiling num-traits v0.2.19
+   Compiling thiserror v2.0.21
+   Compiling zerocopy v0.8.63
+   Compiling hashbrown v0.17.1
+   Compiling scopeguard v1.2.0
+   Compiling parking_lot_core v0.9.12
+   Compiling lock_api v0.4.14
+   Compiling synstructure v0.14.0
+   Compiling byteorder v1.5.0
+   Compiling find-msvc-tools v0.1.15
+   Compiling either v1.19.0
+   Compiling strsim v0.11.1
+   Compiling shlex v2.0.1
+   Compiling cc v1.11.2
+   Compiling indexmap v2.14.2
+   Compiling zmij v1.0.23
+   Compiling simd-adler32 v0.3.10
+   Compiling memchr v2.8.3
+   Compiling serde_json v1.0.154
+   Compiling hashbrown v0.16.1
+   Compiling itoa v1.0.19
+   Compiling rustversion v1.0.23
+   Compiling adler2 v2.0.1
+   Compiling semver v1.0.28
+   Compiling rustc_version v0.4.1
+   Compiling serde_derive v1.0.229
+   Compiling bytemuck_derive v1.12.1
+   Compiling thiserror-impl v2.0.21
+   Compiling bytemuck v1.25.2
+   Compiling zerofrom-derive v0.1.8
+   Compiling yoke-derive v0.8.4
+   Compiling zerocopy-derive v0.8.63
+   Compiling smallvec v1.16.6
+   Compiling arrayvec v0.7.8
+   Compiling parking_lot v0.12.5
+   Compiling num-integer v0.1.47
+   Compiling zerofrom v0.1.8
+   Compiling fnv v1.0.7
+   Compiling ident_case v1.0.1
+   Compiling crc32fast v1.5.5
+   Compiling darling_core v0.20.11
+   Compiling heapless v0.7.17
+   Compiling bitflags v2.13.2
+   Compiling tracing-core v0.1.36
+   Compiling zlib-rs v0.6.8
+   Compiling yoke v0.8.4
+   Compiling rustc-hash v2.1.3
+   Compiling thiserror v1.0.69
+   Compiling num-bigint v0.4.8
+   Compiling flate2 v1.1.11
+   Compiling thiserror-impl v1.0.69
+   Compiling miniz_oxide v0.9.1
+   Compiling itertools v0.11.0
+   Compiling hash32 v0.2.1
+   Compiling spin v0.9.9
+   Compiling version_check v0.9.5
+   Compiling getrandom v0.3.4
+   Compiling ahash v0.8.12
+   Compiling num-rational v0.4.2
+   Compiling num-iter v0.1.46
+   Compiling tracing-attributes v0.1.31
+   Compiling darling_macro v0.20.11
+   Compiling cobs v0.3.0
+   Compiling hash32 v0.3.1
+   Compiling num-complex v0.4.6
+   Compiling getrandom v0.2.17
+   Compiling pin-project-lite v0.2.18
+   Compiling syn v1.0.109
+   Compiling heapless v0.9.4
+   Compiling rand_core v0.6.4
+   Compiling num v0.4.3
+   Compiling postcard v1.1.3
+   Compiling ppv-lite86 v0.2.21
+   Compiling derive_arbitrary v1.5.0
+   Compiling thread_local v1.1.10
+   Compiling heck v0.5.0
+   Compiling darling v0.20.11
+   Compiling serde_columnar_derive v0.3.7
+   Compiling append-only-bytes v0.1.12
+   Compiling heapless v0.8.0
+   Compiling loro-rle v1.6.0
+   Compiling enum-as-inner v0.6.1
+   Compiling rand_chacha v0.3.1
+   Compiling arbitrary v1.5.0
+   Compiling safe_arch v0.7.4
+   Compiling loro-thunderdome v0.6.2
+   Compiling nonmax v0.5.5
+   Compiling twox-hash v2.1.5
+   Compiling rand_core v0.9.5
+   Compiling leb128 v0.2.7
+   Compiling getrandom v0.4.3
+   Compiling arref v0.1.0
+   Compiling heck v0.4.1
+   Compiling generic-btree v0.10.8
+   Compiling tracing v0.1.44
+   Compiling rand_xoshiro v0.7.0
+   Compiling lz4_flex v0.11.7
+   Compiling wide v0.7.33
+   Compiling quick_cache v0.6.24
+   Compiling rand v0.8.8
+   Compiling constant_time_eq v0.6.1
+   Compiling zerovec-derive v0.11.7
+   Compiling imbl-sized-chunks v0.2.0
+   Compiling ref-cast v1.0.27
+   Compiling archery v1.2.3
+   Compiling xxhash-rust v0.8.21
+   Compiling yansi v1.0.1
+   Compiling bytes v1.12.2
+   Compiling serde_columnar v0.3.14
+   Compiling loro-common v1.18.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-common)
+   Compiling cfg_aliases v0.2.2
+   Compiling ensure-cov v0.1.0
+   Compiling diff v0.1.13
+   Compiling loro-kv-store v1.18.0
+   Compiling enum-as-inner v0.5.1
+   Compiling zerovec v0.11.9
+   Compiling loro-delta v1.18.0
+   Compiling pretty_assertions v1.4.1
+   Compiling imbl v7.0.2
+   Compiling loro_fractional_index v1.18.0
+   Compiling enum_dispatch v0.3.13
+   Compiling zeroize_derive v1.5.0
+   Compiling displaydoc v0.2.7
+   Compiling ref-cast-impl v1.0.27
+   Compiling blake3 v1.8.7
+   Compiling itertools v0.12.1
+   Compiling serde_derive_internals v0.30.0
+   Compiling md5 v0.7.0
+   Compiling crossbeam-utils v0.8.23
+   Compiling rquickjs-sys v0.14.0
+   Compiling libloading v0.8.9
+   Compiling zeroize v1.9.2
+   Compiling log v0.4.35
+   Compiling cpufeatures v0.3.1
+   Compiling typed-path v0.13.0
+   Compiling dyn-clone v1.0.20
+   Compiling writeable v0.6.4
+   Compiling constant_time_eq v0.4.2
+   Compiling crossbeam-epoch v0.9.21
+   Compiling tinyvec v1.13.3
+   Compiling unicode-normalization v0.1.26
+   Compiling zip v9.8.0
+   Compiling loro-internal v1.18.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-internal)
+   Compiling schemars_derive v1.2.3
+   Compiling crossbeam-deque v0.8.8
+   Compiling tinystr v0.8.5
+   Compiling rayon-core v1.13.0
+   Compiling litemap v0.8.3
+   Compiling icu_locale_core v2.4.0
+   Compiling potential_utf v0.1.6
+   Compiling zerotrie v0.2.5
+   Compiling utf_types v1.0.0
+   Compiling utf8_iter v1.1.0
+   Compiling icu_provider v2.4.0
+   Compiling schemars v1.2.3
+   Compiling bae-anim v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-anim)
+   Compiling font-types v0.12.7
+   Compiling rustc-hash v1.1.0
+   Compiling naga-types v30.0.2
+   Compiling read-fonts v0.46.0
+   Compiling loro v1.18.0
+   Compiling bae-model v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-model)
+   Compiling rquickjs-core v0.14.0
+   Compiling rquickjs v0.14.0
+   Compiling rayon v1.12.0
+   Compiling icu_collections v2.3.0
+   Compiling naga v30.0.2
+   Compiling miniz_oxide v0.8.9
+   Compiling glam v0.34.3
+   Compiling icu_properties_data v2.3.0
+   Compiling unicode-width v0.2.3
+   Compiling icu_locale_fallback_data v2.3.0
+   Compiling bit-vec v0.9.1
+   Compiling pkg-config v0.3.34
+   Compiling yeslogic-fontconfig-sys v6.0.1
+   Compiling bit-set v0.10.0
+   Compiling codespan-reporting v0.13.1
+   Compiling half v2.7.1
+   Compiling polycool v0.4.0
+   Compiling memmap2 v0.9.12
+   Compiling static_assertions v1.1.0
+   Compiling utf8parse v0.2.2
+   Compiling icu_segmenter_data v2.3.0
+   Compiling icu_normalizer_data v2.3.0
+   Compiling raw-window-handle v0.6.2
+   Compiling wgpu-types v30.0.2
+   Compiling anstyle-parse v1.0.0
+   Compiling kurbo v0.13.1
+   Compiling rust-motion-cms v1.1.0
+   Compiling dlib v0.5.3
+   Compiling wgpu-hal v30.0.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-hal)
+   Compiling bae-color v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-color)
+   Compiling arc-swap v1.9.5
+   Compiling anstyle-query v1.1.5
+   Compiling colorchoice v1.0.5
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling presser v0.3.1
+   Compiling anstyle v1.0.14
+   Compiling anstream v1.0.0
+   Compiling gpu-allocator v0.28.0
+   Compiling wgpu-naga-bridge v30.0.2
+   Compiling bae-app v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-app)
+   Compiling rust-motion-color v1.1.0
+   Compiling icu_locale_fallback v2.3.0
+   Compiling icu_properties v2.3.0
+   Compiling skrifa v0.49.0
+   Compiling ordered-float v5.5.1
+   Compiling clap_lex v1.1.2
+   Compiling parlance v0.1.1
+   Compiling lazy_static v1.5.1
+   Compiling option-ext v0.2.0
+   Compiling anyhow v1.0.104
+   Compiling profiling v1.0.18
+   Compiling renderdoc-sys v1.1.0
+   Compiling zune-core v0.5.3
+   Compiling linebender_resource_handle v0.1.1
+   Compiling fontique v0.13.0
+   Compiling zune-jpeg v0.5.15
+   Compiling dirs-sys v0.5.0
+   Compiling sharded-slab v0.1.7
+   Compiling clap_builder v4.6.7
+   Compiling icu_normalizer v2.3.0
+   Compiling icu_segmenter v2.3.0
+   Compiling parley_data v0.13.0
+   Compiling rust-motion-psd v1.1.0
+   Compiling linesweeper v0.5.0
+   Compiling effectcraft-psd v0.9.2
+   Compiling harfrust v0.15.0
+   Compiling tracing-log v0.2.0
+   Compiling wgpu-core v30.0.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-core)
+   Compiling bae-interop-ae v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-ae)
+   Compiling nu-ansi-term v0.50.3
+   Compiling litrs v1.0.1
+   Compiling rustix v1.1.6
+   Compiling parley_emoji v0.13.0
+   Compiling tracing-subscriber v0.3.23
+   Compiling document-features v0.2.12
+   Compiling parley_engine v0.13.0
+   Compiling bae-interop-psd v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-psd)
+   Compiling bae-vector v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-vector)
+   Compiling clap v4.6.8
+   Compiling directories v6.0.0
+   Compiling wgpu-core-deps-windows-linux-android v30.0.2
+   Compiling wgpu v30.0.2
+   Compiling linux-raw-sys v0.12.1
+   Compiling bae-platform v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-platform)
+warning: function `worth` is never used
+   --> crates/bae-platform/src/clipboard.rs:165:4
+    |
+165 | fn worth(kind: &str, all: &[String]) -> bool {
+    |    ^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `bae-platform` (lib) generated 1 warning
+   Compiling parley v0.13.0
+   Compiling ufbx v0.11.8
+   Compiling fdeflate v0.3.7
+   Compiling ruzstd v0.9.1
+   Compiling pxfm v0.1.30
+   Compiling moxcms v0.8.1
+   Compiling bae-interop-ai v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-ai)
+   Compiling png v0.18.1
+   Compiling bae-text v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-text)
+warning: function `run_of` is never used
+  --> crates/bae-text/src/outline.rs:60:15
+   |
+60 | pub(crate) fn run_of(run: &GlyphRun, glyph: crate::layout::PositionedGlyph) -> GlyphRun {
+   |               ^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `wider_than_a_contour` is never used
+  --> crates/bae-text/src/outline.rs:72:15
+   |
+72 | pub(crate) fn wider_than_a_contour(run: &GlyphRun, glyph: u32, width: f64) -> bool {
+   |               ^^^^^^^^^^^^^^^^^^^^
+
+warning: `bae-text` (lib) generated 2 warnings
+   Compiling bae-vision v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-vision)
+   Compiling bae-script v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-script)
+   Compiling bae-render v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-render)
+   Compiling winnow v1.0.5
+   Compiling byteorder-lite v0.1.0
+   Compiling pollster v0.4.0
+   Compiling bae-gpu v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu)
+   Compiling image v0.25.10
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling bae-motion v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-motion)
+   Compiling bae-ipc v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ipc)
+   Compiling bae-package v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-package)
+   Compiling bae-extendscript v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-extendscript)
+   Compiling serde_spanned v1.1.3
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling toml v1.2.1+spec-1.1.0
+   Compiling fastrand v2.5.0
+   Compiling bae-plugin-sdk v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-plugin-sdk)
+warning: constant `STRAIGHT` is never used
+  --> crates/bae-render/src/color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INWARDS` is never used
+  --> crates/bae-render/src/color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+warning: method `for_one_frame` is never used
+   --> crates/bae-render/src/source.rs:213:19
+    |
+158 | impl GpuImage {
+    | ------------- method in this implementation
+...
+213 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+
+warning: field `revision` is never read
+  --> crates/bae-render/src/source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+
+   Compiling tempfile v3.27.0
+   Compiling bae-plugin v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-plugin)
+   Compiling bae-aex-host v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-aex-host)
+warning: `bae-render` (lib) generated 4 warnings
+   Compiling bae-aex v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-aex)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5m 01s
+     Running unittests src/lib.rs (target/debug/build/bae-aex/c5266fdf3df677d6/out/bae_aex-c5266fdf3df677d6)
+
+running 1 test
+
+thread 'gpu_frame::tests::frames_have_ae_s_rows' (9642) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: <wgpu::api::instance::Instance>::new
+   3: create_instance
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:927:20
+   4: {async_fn#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:416:24
+   5: block_on<bae_gpu::context::{impl#5}::new_headless_async::{async_fn_env#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/pollster-0.4.0/src/lib.rs:126:28
+   6: <bae_gpu::context::GpuContext>::new_headless
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:411:9
+   7: bae_gpu::testing::shared_context::{closure#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:39:15
+   8: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:50
+   9: {closure#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:572:19
+  10: {closure#0}<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:40
+  11: <std::sys::sync::once::futex::Once>::call
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sys/sync/once/futex.rs:183:21
+  12: call_once_force<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:20
+  13: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:571:19
+  14: get_or_try_init<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:439:14
+  15: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:20
+  16: bae_gpu::testing::shared_context
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:36:25
+  17: frames_have_ae_s_rows
+             at ./src/gpu_frame.rs:745:25
+  18: bae_aex::gpu_frame::tests::frames_have_ae_s_rows::{closure#0}
+             at ./src/gpu_frame.rs:744:31
+  19: <bae_aex::gpu_frame::tests::frames_have_ae_s_rows::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+  20: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+test gpu_frame::tests::frames_have_ae_s_rows ... FAILED
+
+failures:
+
+failures:
+    gpu_frame::tests::frames_have_ae_s_rows
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 73 filtered out; finished in 0.05s
+
+error: test failed, to rerun pass `-p bae-aex --lib`
+## exit 101
+## cargo test --locked -p bae-media --lib cache
+ Downloading crates ...
+  Downloaded dasp_sample v0.11.0
+  Downloaded bit_field v0.10.4
+  Downloaded extended v0.1.0
+  Downloaded lebe v0.5.3
+  Downloaded multiversion-macros v0.8.1
+  Downloaded alsa v0.11.0
+  Downloaded quick-error v2.0.1
+  Downloaded multiversion v0.8.1
+  Downloaded fax v0.2.7
+  Downloaded alsa-sys v0.4.0
+  Downloaded image-webp v0.2.4
+  Downloaded cpal v0.18.2
+  Downloaded exr v1.74.3
+  Downloaded rtrb v0.4.1
+  Downloaded regex-lite v0.1.9
+  Downloaded symphonia-common v0.6.1
+  Downloaded symphonia-bundle-flac v0.6.1
+  Downloaded symphonia-codec-pcm v0.6.1
+  Downloaded symphonia-format-riff v0.6.1
+  Downloaded symphonia v0.6.1
+  Downloaded symphonia-bundle-mp3 v0.6.1
+  Downloaded symphonia-metadata v0.6.1
+  Downloaded target-features v0.1.6
+  Downloaded symphonia-codec-aac v0.6.1
+  Downloaded symphonia-format-isomp4 v0.6.1
+  Downloaded symphonia-core v0.6.1
+  Downloaded tiff v0.11.3
+  Downloaded weezl v0.1.12
+  Downloaded zune-inflate v0.2.54
+   Compiling syn v3.0.10
+   Compiling num-complex v0.4.6
+   Compiling stable_deref_trait v1.2.1
+   Compiling arrayvec v0.7.8
+   Compiling heapless v0.9.4
+   Compiling regex-lite v0.1.9
+   Compiling num v0.4.3
+   Compiling heapless v0.8.0
+   Compiling generic-btree v0.10.8
+   Compiling target-features v0.1.6
+   Compiling serde_derive_internals v0.30.0
+   Compiling loro-delta v1.18.0
+   Compiling alsa-sys v0.4.0
+   Compiling blake3 v1.8.7
+   Compiling quick-error v2.0.1
+   Compiling rustix v1.1.6
+   Compiling multiversion-macros v0.8.1
+   Compiling extended v0.1.0
+   Compiling cpal v0.18.2
+   Compiling fax v0.2.7
+   Compiling linux-raw-sys v0.12.1
+   Compiling weezl v0.1.12
+   Compiling image-webp v0.2.4
+   Compiling alsa v0.11.0
+   Compiling zune-inflate v0.2.54
+   Compiling lebe v0.5.3
+   Compiling bit_field v0.10.4
+   Compiling dasp_sample v0.11.0
+   Compiling tempfile v3.27.0
+   Compiling serde_derive v1.0.229
+   Compiling bytemuck_derive v1.12.1
+   Compiling thiserror-impl v2.0.21
+   Compiling derive_arbitrary v1.5.0
+   Compiling bytemuck v1.25.2
+   Compiling half v2.7.1
+   Compiling safe_arch v0.7.4
+   Compiling wide v0.7.33
+   Compiling imbl v7.0.2
+   Compiling arbitrary v1.5.0
+   Compiling thiserror v2.0.21
+   Compiling cobs v0.3.0
+   Compiling gpu-allocator v0.28.0
+   Compiling ref-cast-impl v1.0.27
+   Compiling schemars_derive v1.2.3
+   Compiling tiff v0.11.3
+   Compiling serde v1.0.229
+   Compiling ref-cast v1.0.27
+   Compiling multiversion v0.8.1
+   Compiling image v0.25.10
+   Compiling smallvec v1.16.6
+   Compiling parking_lot_core v0.9.12
+   Compiling parking_lot v0.12.5
+   Compiling symphonia-core v0.6.1
+   Compiling heapless v0.7.17
+   Compiling postcard v1.1.3
+   Compiling naga-types v30.0.2
+   Compiling serde_columnar v0.3.14
+   Compiling loro-rle v1.6.0
+   Compiling loro-common v1.18.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-common)
+   Compiling symphonia-metadata v0.6.1
+   Compiling wgpu-types v30.0.2
+   Compiling naga v30.0.2
+   Compiling quick_cache v0.6.24
+   Compiling loro-kv-store v1.18.0
+   Compiling loro_fractional_index v1.18.0
+   Compiling loro-internal v1.18.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-internal)
+   Compiling symphonia-common v0.6.1
+   Compiling wgpu-naga-bridge v30.0.2
+   Compiling wgpu-hal v30.0.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-hal)
+   Compiling wgpu-core-deps-windows-linux-android v30.0.2
+   Compiling schemars v1.2.3
+   Compiling wgpu-core v30.0.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-core)
+   Compiling loro v1.18.0
+   Compiling bae-model v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-model)
+   Compiling bae-app v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-app)
+   Compiling tracing-subscriber v0.3.23
+   Compiling rust-motion-color v1.1.0
+   Compiling rust-motion-psd v1.1.0
+   Compiling bae-platform v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-platform)
+warning: function `worth` is never used
+   --> crates/bae-platform/src/clipboard.rs:165:4
+    |
+165 | fn worth(kind: &str, all: &[String]) -> bool {
+    |    ^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `bae-platform` (lib) generated 1 warning
+   Compiling wgpu v30.0.2
+   Compiling symphonia-format-isomp4 v0.6.1
+   Compiling symphonia-codec-aac v0.6.1
+   Compiling symphonia-bundle-flac v0.6.1
+   Compiling symphonia-format-riff v0.6.1
+   Compiling symphonia-codec-pcm v0.6.1
+   Compiling symphonia-bundle-mp3 v0.6.1
+   Compiling bae-gpu v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu)
+   Compiling symphonia v0.6.1
+   Compiling bae-interop-psd v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-psd)
+   Compiling bae-anim v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-anim)
+   Compiling exr v1.74.3
+   Compiling rtrb v0.4.1
+   Compiling bae-media v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-media)
+warning: function `hevc_layout` is never used
+   --> crates/bae-media/src/mp4.rs:428:15
+    |
+428 | pub(crate) fn hevc_layout(moov: &[u8]) -> Option<(u8, u8)> {
+    |               ^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `bae-media` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 27s
+     Running unittests src/lib.rs (target/debug/build/bae-media/83ceb2cb9aa527fb/out/bae_media-83ceb2cb9aa527fb)
+
+running 7 tests
+test cache::tests::keys_separate_variants ... ok
+test cache::tests::source_ids_track_content ... ok
+test cache::tests::frames_decoded_ahead_stay_until_they_are_shown ... FAILED
+test cache::tests::pictures_made_ready_give_way_to_those_being_drawn ... FAILED
+test cache::tests::pictures_that_turn_out_small_make_room_for_the_others ... FAILED
+test cache::tests::the_pictures_of_a_frame_stay_while_it_is_drawn_again ... FAILED
+test conform::tests::cache_reopens_pcm_and_clean_only_removes_missing_originals ... ok
+
+failures:
+
+---- cache::tests::frames_decoded_ahead_stay_until_they_are_shown stdout ----
+
+thread 'cache::tests::frames_decoded_ahead_stay_until_they_are_shown' (11652) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: <wgpu::api::instance::Instance>::new
+   3: create_instance
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:927:20
+   4: {async_fn#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:416:24
+   5: block_on<bae_gpu::context::{impl#5}::new_headless_async::{async_fn_env#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/pollster-0.4.0/src/lib.rs:126:28
+   6: <bae_gpu::context::GpuContext>::new_headless
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:411:9
+   7: bae_gpu::testing::shared_context::{closure#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:39:15
+   8: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:50
+   9: {closure#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:572:19
+  10: {closure#0}<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:40
+  11: <std::sys::sync::once::futex::Once>::call
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sys/sync/once/futex.rs:183:21
+  12: call_once_force<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:20
+  13: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:571:19
+  14: get_or_try_init<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:439:14
+  15: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:20
+  16: bae_gpu::testing::shared_context
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:36:25
+  17: bae_media::cache::tests::frames_decoded_ahead_stay_until_they_are_shown
+             at ./src/cache.rs:669:25
+  18: bae_media::cache::tests::frames_decoded_ahead_stay_until_they_are_shown::{closure#0}
+             at ./src/cache.rs:668:56
+  19: <bae_media::cache::tests::frames_decoded_ahead_stay_until_they_are_shown::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+  20: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- cache::tests::pictures_made_ready_give_way_to_those_being_drawn stdout ----
+
+thread 'cache::tests::pictures_made_ready_give_way_to_those_being_drawn' (11654) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: <wgpu::api::instance::Instance>::new
+   3: create_instance
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:927:20
+   4: {async_fn#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:416:24
+   5: block_on<bae_gpu::context::{impl#5}::new_headless_async::{async_fn_env#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/pollster-0.4.0/src/lib.rs:126:28
+   6: <bae_gpu::context::GpuContext>::new_headless
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:411:9
+   7: bae_gpu::testing::shared_context::{closure#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:39:15
+   8: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:50
+   9: {closure#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:572:19
+  10: {closure#0}<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:40
+  11: <std::sys::sync::once::futex::Once>::call
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sys/sync/once/futex.rs:183:21
+  12: call_once_force<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:20
+  13: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:571:19
+  14: get_or_try_init<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:439:14
+  15: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:20
+  16: bae_gpu::testing::shared_context
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:36:25
+  17: bae_media::cache::tests::pictures_made_ready_give_way_to_those_being_drawn
+             at ./src/cache.rs:597:25
+  18: bae_media::cache::tests::pictures_made_ready_give_way_to_those_being_drawn::{closure#0}
+             at ./src/cache.rs:596:59
+  19: <bae_media::cache::tests::pictures_made_ready_give_way_to_those_being_drawn::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+  20: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- cache::tests::pictures_that_turn_out_small_make_room_for_the_others stdout ----
+
+thread 'cache::tests::pictures_that_turn_out_small_make_room_for_the_others' (11655) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: <wgpu::api::instance::Instance>::new
+   3: create_instance
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:927:20
+   4: {async_fn#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:416:24
+   5: block_on<bae_gpu::context::{impl#5}::new_headless_async::{async_fn_env#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/pollster-0.4.0/src/lib.rs:126:28
+   6: <bae_gpu::context::GpuContext>::new_headless
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:411:9
+   7: bae_gpu::testing::shared_context::{closure#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:39:15
+   8: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:50
+   9: {closure#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:572:19
+  10: {closure#0}<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:40
+  11: <std::sys::sync::once::futex::Once>::call
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sys/sync/once/futex.rs:183:21
+  12: call_once_force<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:20
+  13: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:571:19
+  14: get_or_try_init<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:439:14
+  15: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:20
+  16: bae_gpu::testing::shared_context
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:36:25
+  17: bae_media::cache::tests::pictures_that_turn_out_small_make_room_for_the_others
+             at ./src/cache.rs:645:25
+  18: bae_media::cache::tests::pictures_that_turn_out_small_make_room_for_the_others::{closure#0}
+             at ./src/cache.rs:644:63
+  19: <bae_media::cache::tests::pictures_that_turn_out_small_make_room_for_the_others::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+  20: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- cache::tests::the_pictures_of_a_frame_stay_while_it_is_drawn_again stdout ----
+
+thread 'cache::tests::the_pictures_of_a_frame_stay_while_it_is_drawn_again' (11657) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: <wgpu::api::instance::Instance>::new
+   3: create_instance
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:927:20
+   4: {async_fn#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:416:24
+   5: block_on<bae_gpu::context::{impl#5}::new_headless_async::{async_fn_env#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/pollster-0.4.0/src/lib.rs:126:28
+   6: <bae_gpu::context::GpuContext>::new_headless
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:411:9
+   7: bae_gpu::testing::shared_context::{closure#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:39:15
+   8: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:50
+   9: {closure#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:572:19
+  10: {closure#0}<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:40
+  11: <std::sys::sync::once::futex::Once>::call
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sys/sync/once/futex.rs:183:21
+  12: call_once_force<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:20
+  13: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:571:19
+  14: get_or_try_init<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:439:14
+  15: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:20
+  16: bae_gpu::testing::shared_context
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:36:25
+  17: bae_media::cache::tests::the_pictures_of_a_frame_stay_while_it_is_drawn_again
+             at ./src/cache.rs:575:25
+  18: bae_media::cache::tests::the_pictures_of_a_frame_stay_while_it_is_drawn_again::{closure#0}
+             at ./src/cache.rs:574:62
+  19: <bae_media::cache::tests::the_pictures_of_a_frame_stay_while_it_is_drawn_again::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+  20: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    cache::tests::frames_decoded_ahead_stay_until_they_are_shown
+    cache::tests::pictures_made_ready_give_way_to_those_being_drawn
+    cache::tests::pictures_that_turn_out_small_make_room_for_the_others
+    cache::tests::the_pictures_of_a_frame_stay_while_it_is_drawn_again
+
+test result: FAILED. 3 passed; 4 failed; 0 ignored; 0 measured; 164 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `-p bae-media --lib`
+## exit 101
+## cargo test --locked -p bae-media --test gpu
+warning: function `worth` is never used
+   --> crates/bae-platform/src/clipboard.rs:165:4
+    |
+165 | fn worth(kind: &str, all: &[String]) -> bool {
+    |    ^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `bae-platform` (lib) generated 1 warning
+   Compiling bae-media v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-media)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.69s
+     Running tests/gpu.rs (target/debug/build/bae-media/f2e42a71bdf691b4/out/gpu-f2e42a71bdf691b4)
+
+running 6 tests
+test exr_uploads_without_clamping ... FAILED
+test frame_cache_serves_repeats ... FAILED
+test full_floats_are_those_of_the_file ... FAILED
+test sixteen_bit_png_keeps_precision ... FAILED
+test lazy_exr_channels_are_charged_and_released_once ... FAILED
+test straight_png_becomes_premultiplied_half_float ... FAILED
+
+failures:
+
+---- exr_uploads_without_clamping stdout ----
+
+thread 'exr_uploads_without_clamping' (11712) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: <wgpu::api::instance::Instance>::new
+   3: create_instance
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:927:20
+   4: {async_fn#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:416:24
+   5: block_on<bae_gpu::context::{impl#5}::new_headless_async::{async_fn_env#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/pollster-0.4.0/src/lib.rs:126:28
+   6: <bae_gpu::context::GpuContext>::new_headless
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:411:9
+   7: bae_gpu::testing::shared_context::{closure#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:39:15
+   8: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:50
+   9: {closure#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:572:19
+  10: {closure#0}<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:40
+  11: <std::sys::sync::once::futex::Once>::call
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sys/sync/once/futex.rs:183:21
+  12: call_once_force<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:20
+  13: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:571:19
+  14: get_or_try_init<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:439:14
+  15: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:20
+  16: bae_gpu::testing::shared_context
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:36:25
+  17: gpu::common::gpu
+             at ./tests/common/mod.rs:50:5
+  18: exr_uploads_without_clamping
+             at ./tests/gpu.rs:109:21
+  19: gpu::exr_uploads_without_clamping::{closure#0}
+             at ./tests/gpu.rs:108:34
+  20: <gpu::exr_uploads_without_clamping::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+  21: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- frame_cache_serves_repeats stdout ----
+
+thread 'frame_cache_serves_repeats' (11713) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: <wgpu::api::instance::Instance>::new
+   3: create_instance
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:927:20
+   4: {async_fn#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:416:24
+   5: block_on<bae_gpu::context::{impl#5}::new_headless_async::{async_fn_env#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/pollster-0.4.0/src/lib.rs:126:28
+   6: <bae_gpu::context::GpuContext>::new_headless
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:411:9
+   7: bae_gpu::testing::shared_context::{closure#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:39:15
+   8: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:50
+   9: {closure#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:572:19
+  10: {closure#0}<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:40
+  11: <std::sys::sync::once::futex::Once>::call
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sys/sync/once/futex.rs:183:21
+  12: call_once_force<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:20
+  13: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:571:19
+  14: get_or_try_init<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:439:14
+  15: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:20
+  16: bae_gpu::testing::shared_context
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:36:25
+  17: gpu::common::gpu
+             at ./tests/common/mod.rs:50:5
+  18: frame_cache_serves_repeats
+             at ./tests/gpu.rs:202:21
+  19: gpu::frame_cache_serves_repeats::{closure#0}
+             at ./tests/gpu.rs:201:32
+  20: <gpu::frame_cache_serves_repeats::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+  21: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- full_floats_are_those_of_the_file stdout ----
+
+thread 'full_floats_are_those_of_the_file' (11714) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: <wgpu::api::instance::Instance>::new
+   3: create_instance
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:927:20
+   4: {async_fn#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:416:24
+   5: block_on<bae_gpu::context::{impl#5}::new_headless_async::{async_fn_env#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/pollster-0.4.0/src/lib.rs:126:28
+   6: <bae_gpu::context::GpuContext>::new_headless
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:411:9
+   7: bae_gpu::testing::shared_context::{closure#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:39:15
+   8: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:50
+   9: {closure#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:572:19
+  10: {closure#0}<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:40
+  11: <std::sys::sync::once::futex::Once>::call
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sys/sync/once/futex.rs:183:21
+  12: call_once_force<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:20
+  13: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:571:19
+  14: get_or_try_init<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:439:14
+  15: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:20
+  16: bae_gpu::testing::shared_context
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:36:25
+  17: gpu::common::gpu
+             at ./tests/common/mod.rs:50:5
+  18: full_floats_are_those_of_the_file
+             at ./tests/gpu.rs:260:21
+  19: gpu::full_floats_are_those_of_the_file::{closure#0}
+             at ./tests/gpu.rs:257:39
+  20: <gpu::full_floats_are_those_of_the_file::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+  21: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- sixteen_bit_png_keeps_precision stdout ----
+
+thread 'sixteen_bit_png_keeps_precision' (11716) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: <wgpu::api::instance::Instance>::new
+   3: create_instance
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:927:20
+   4: {async_fn#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:416:24
+   5: block_on<bae_gpu::context::{impl#5}::new_headless_async::{async_fn_env#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/pollster-0.4.0/src/lib.rs:126:28
+   6: <bae_gpu::context::GpuContext>::new_headless
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:411:9
+   7: bae_gpu::testing::shared_context::{closure#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:39:15
+   8: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:50
+   9: {closure#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:572:19
+  10: {closure#0}<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:40
+  11: <std::sys::sync::once::futex::Once>::call
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sys/sync/once/futex.rs:183:21
+  12: call_once_force<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:20
+  13: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:571:19
+  14: get_or_try_init<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:439:14
+  15: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:20
+  16: bae_gpu::testing::shared_context
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:36:25
+  17: gpu::common::gpu
+             at ./tests/common/mod.rs:50:5
+  18: sixteen_bit_png_keeps_precision
+             at ./tests/gpu.rs:80:21
+  19: gpu::sixteen_bit_png_keeps_precision::{closure#0}
+             at ./tests/gpu.rs:79:37
+  20: <gpu::sixteen_bit_png_keeps_precision::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+  21: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- lazy_exr_channels_are_charged_and_released_once stdout ----
+
+thread 'lazy_exr_channels_are_charged_and_released_once' (11715) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: <wgpu::api::instance::Instance>::new
+   3: create_instance
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:927:20
+   4: {async_fn#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:416:24
+   5: block_on<bae_gpu::context::{impl#5}::new_headless_async::{async_fn_env#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/pollster-0.4.0/src/lib.rs:126:28
+   6: <bae_gpu::context::GpuContext>::new_headless
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:411:9
+   7: bae_gpu::testing::shared_context::{closure#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:39:15
+   8: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:50
+   9: {closure#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:572:19
+  10: {closure#0}<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:40
+  11: <std::sys::sync::once::futex::Once>::call
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sys/sync/once/futex.rs:183:21
+  12: call_once_force<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:20
+  13: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:571:19
+  14: get_or_try_init<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:439:14
+  15: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:20
+  16: bae_gpu::testing::shared_context
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:36:25
+  17: gpu::common::gpu
+             at ./tests/common/mod.rs:50:5
+  18: lazy_exr_channels_are_charged_and_released_once
+             at ./tests/gpu.rs:134:21
+  19: gpu::lazy_exr_channels_are_charged_and_released_once::{closure#0}
+             at ./tests/gpu.rs:133:53
+  20: <gpu::lazy_exr_channels_are_charged_and_released_once::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+  21: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- straight_png_becomes_premultiplied_half_float stdout ----
+
+thread 'straight_png_becomes_premultiplied_half_float' (11717) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: <wgpu::api::instance::Instance>::new
+   3: create_instance
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:927:20
+   4: {async_fn#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:416:24
+   5: block_on<bae_gpu::context::{impl#5}::new_headless_async::{async_fn_env#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/pollster-0.4.0/src/lib.rs:126:28
+   6: <bae_gpu::context::GpuContext>::new_headless
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:411:9
+   7: bae_gpu::testing::shared_context::{closure#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:39:15
+   8: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:50
+   9: {closure#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:572:19
+  10: {closure#0}<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:40
+  11: <std::sys::sync::once::futex::Once>::call
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sys/sync/once/futex.rs:183:21
+  12: call_once_force<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:20
+  13: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:571:19
+  14: get_or_try_init<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:439:14
+  15: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:20
+  16: bae_gpu::testing::shared_context
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:36:25
+  17: gpu::common::gpu
+             at ./tests/common/mod.rs:50:5
+  18: straight_png_becomes_premultiplied_half_float
+             at ./tests/gpu.rs:31:21
+  19: gpu::straight_png_becomes_premultiplied_half_float::{closure#0}
+             at ./tests/gpu.rs:30:51
+  20: <gpu::straight_png_becomes_premultiplied_half_float::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+  21: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    exr_uploads_without_clamping
+    frame_cache_serves_repeats
+    full_floats_are_those_of_the_file
+    lazy_exr_channels_are_charged_and_released_once
+    sixteen_bit_png_keeps_precision
+    straight_png_becomes_premultiplied_half_float
+
+test result: FAILED. 0 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p bae-media --test gpu`
+## exit 101
+## cargo clippy --locked -p bae-aex -p bae-media -p bae-gpu --all-targets -- -D warnings
+    Checking serde_core v1.0.229
+    Checking cfg-if v1.0.5
+    Checking libm v0.2.16
+    Checking bytemuck v1.25.2
+    Checking libc v0.2.191
+    Checking foldhash v0.2.0
+    Checking equivalent v1.0.3
+    Checking once_cell v1.21.4
+    Checking allocator-api2 v0.2.21
+    Checking thiserror v2.0.21
+    Checking zerocopy v0.8.63
+    Checking num-traits v0.2.19
+    Checking stable_deref_trait v1.2.1
+    Checking hashbrown v0.17.1
+    Checking scopeguard v1.2.0
+    Checking lock_api v0.4.14
+    Checking simd-adler32 v0.3.10
+    Checking unicode-ident v1.0.27
+    Checking adler2 v2.0.1
+    Checking memchr v2.8.3
+    Checking log v0.4.35
+    Checking zmij v1.0.23
+    Checking serde v1.0.229
+    Checking bitflags v2.13.2
+    Checking indexmap v2.14.2
+    Checking hashbrown v0.16.1
+    Checking smallvec v1.16.6
+    Checking arrayvec v0.7.8
+    Checking parking_lot_core v0.9.12
+    Checking itoa v1.0.19
+    Checking crc32fast v1.5.5
+    Checking parking_lot v0.12.5
+    Checking serde_json v1.0.154
+    Checking miniz_oxide v0.9.1
+    Checking tracing-core v0.1.36
+    Checking zlib-rs v0.6.8
+    Checking num-complex v0.4.6
+    Checking pin-project-lite v0.2.18
+    Checking tracing v0.1.44
+    Checking thread_local v1.1.10
+    Checking either v1.19.0
+    Checking byteorder v1.5.0
+    Checking lazy_static v1.5.1
+    Checking libloading v0.8.9
+    Checking num-integer v0.1.47
+    Checking rustc-hash v2.1.3
+    Checking itertools v0.11.0
+    Checking num-bigint v0.4.8
+    Checking flate2 v1.1.11
+    Checking half v2.7.1
+    Checking hash32 v0.2.1
+    Checking spin v0.9.9
+    Checking rustc-hash v1.1.0
+    Checking naga-types v30.0.2
+    Checking heapless v0.7.17
+    Checking thiserror v1.0.69
+    Checking num-iter v0.1.46
+    Checking hash32 v0.3.1
+    Checking getrandom v0.2.17
+    Checking cobs v0.3.0
+    Checking bit-vec v0.9.1
+    Checking unicode-width v0.2.3
+    Checking num-rational v0.4.2
+    Checking codespan-reporting v0.13.1
+    Checking postcard v1.1.3
+    Checking bit-set v0.10.0
+    Checking rand_core v0.6.4
+    Checking num v0.4.3
+    Checking getrandom v0.3.4
+    Checking ppv-lite86 v0.2.21
+    Checking static_assertions v1.1.0
+    Checking utf8parse v0.2.2
+    Checking append-only-bytes v0.1.12
+    Checking raw-window-handle v0.6.2
+    Checking anstyle-parse v1.0.0
+    Checking loro-rle v1.6.0
+    Checking ahash v0.8.12
+    Checking wgpu-types v30.0.2
+    Checking naga v30.0.2
+    Checking rand_chacha v0.3.1
+    Checking arbitrary v1.5.0
+    Checking serde_columnar v0.3.14
+    Checking heapless v0.9.4
+    Checking arc-swap v1.9.5
+    Checking proc-macro2 v1.0.107
+    Checking safe_arch v0.7.4
+    Checking anstyle-query v1.1.5
+    Checking rand_core v0.9.5
+    Checking colorchoice v1.0.5
+    Checking loro-thunderdome v0.6.2
+    Checking arref v0.1.0
+    Checking nonmax v0.5.5
+    Checking presser v0.3.1
+    Checking leb128 v0.2.7
+    Checking is_terminal_polyfill v1.70.2
+    Checking twox-hash v2.1.5
+    Checking anstyle v1.0.14
+    Checking lz4_flex v0.11.7
+    Checking anstream v1.0.0
+    Checking loro-common v1.18.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-common)
+    Checking gpu-allocator v0.28.0
+    Checking generic-btree v0.10.8
+    Checking rand_xoshiro v0.7.0
+    Checking wide v0.7.33
+    Checking bae-app v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-app)
+    Checking rand v0.8.8
+    Checking quick_cache v0.6.24
+    Checking heapless v0.8.0
+    Checking ordered-float v5.5.1
+    Checking imbl-sized-chunks v0.2.0
+    Checking clap_lex v1.1.2
+    Checking strsim v0.11.1
+    Checking yansi v1.0.1
+    Checking ensure-cov v0.1.0
+    Checking option-ext v0.2.0
+    Checking renderdoc-sys v1.1.0
+    Checking diff v0.1.13
+    Checking archery v1.2.3
+    Checking profiling v1.0.18
+    Checking xxhash-rust v0.8.21
+    Checking bytes v1.12.2
+    Checking pretty_assertions v1.4.1
+    Checking imbl v7.0.2
+    Checking dirs-sys v0.5.0
+    Checking clap_builder v4.6.7
+    Checking loro-kv-store v1.18.0
+    Checking loro-delta v1.18.0
+    Checking loro_fractional_index v1.18.0
+    Checking getrandom v0.4.3
+    Checking sharded-slab v0.1.7
+    Checking itertools v0.12.1
+    Checking tracing-log v0.2.0
+    Checking nu-ansi-term v0.50.3
+    Checking md5 v0.7.0
+    Checking tracing-subscriber v0.3.23
+    Checking clap v4.6.8
+    Checking wgpu-naga-bridge v30.0.2
+    Checking zeroize v1.9.2
+    Checking wgpu-hal v30.0.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-hal)
+    Checking ref-cast v1.0.27
+    Checking constant_time_eq v0.6.1
+    Checking anyhow v1.0.104
+    Checking directories v6.0.0
+    Checking loro-internal v1.18.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-internal)
+    Checking typed-path v0.13.0
+    Checking constant_time_eq v0.4.2
+    Checking dyn-clone v1.0.20
+    Checking cpufeatures v0.3.1
+    Checking tinyvec v1.13.3
+    Checking wgpu-core-deps-windows-linux-android v30.0.2
+    Checking wgpu-core v30.0.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-core)
+    Checking unicode-normalization v0.1.26
+    Checking zip v9.8.0
+    Checking blake3 v1.8.7
+    Checking schemars v1.2.3
+    Checking bae-platform v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-platform)
+error: function `worth` is never used
+   --> crates/bae-platform/src/clipboard.rs:165:4
+    |
+165 | fn worth(kind: &str, all: &[String]) -> bool {
+    |    ^^^^^
+    |
+    = note: `-D dead-code` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[expect(dead_code)]` or `#[allow(dead_code)]`
+
+error: unneeded `return` statement
+   --> crates/bae-platform/src/lib.rs:155:9
+    |
+155 |         return;
+    |         ^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_return
+    = note: `-D clippy::needless-return` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::needless_return)]`
+help: remove `return`
+    |
+154 -     if recorded(Launch::Sound) {
+155 -         return;
+154 +     if recorded(Launch::Sound) {
+    |
+
+    Checking crossbeam-utils v0.8.23
+error: could not compile `bae-platform` (lib) due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...
+## exit 101
+all: 1
