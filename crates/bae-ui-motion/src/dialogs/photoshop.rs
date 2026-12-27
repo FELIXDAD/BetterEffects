@@ -278,7 +278,7 @@ impl PhotoshopDialog {
     }
 }
 
-fn label(kind: ImportKind) -> &'static str {
+pub(super) fn label(kind: ImportKind) -> &'static str {
     match kind {
         ImportKind::Footage => "Footage",
         ImportKind::Composition => "Composition",

@@ -153,7 +153,10 @@ impl VectorFootageProvider {
     fn layered(&self, file: &std::path::Path, page: u32) -> Found<Layers> {
         let key = (file.to_owned(), page);
         let known = self.layers.lock().entry(key).or_default().clone();
-        known.get(file, || crate::draw_layers(file, page).map(Arc::new))
+        known.get(file, || {
+            let kept = (page == 0).then(|| crate::kept::take(file)).flatten();
+            kept.map_or_else(|| crate::draw_layers(file, page).map(Arc::new), Ok)
+        })
     }
 }
 

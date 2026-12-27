@@ -13,6 +13,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 
 use bae_catalog::script::{menu_command, menu_item, script_id};
+use bae_model::art_layer::ArtLayer;
 use bae_model::{PrimPath, Stage};
 use serde_json::{Value, json};
 
@@ -1166,7 +1167,11 @@ impl bae_script::ScriptApplication for Desktop {
             "photoshop" => {
                 let kind =
                     serde_json::from_value(args["kind"].clone()).map_err(|e| e.to_string())?;
-                bae_import::photoshop::script_photoshop(&self.path(args)?, kind)
+                let path = self.path(args)?;
+                if bae_import::is_vector(&path) {
+                    return bae_import::script_art(&path, kind);
+                }
+                bae_import::photoshop::script_photoshop(&path, kind)
             }
             "import" => {
                 let layer = bae_model::psd::LayerImage::KEY;
@@ -1174,10 +1179,27 @@ impl bae_script::ScriptApplication for Desktop {
                     return Err("reloading one layer of a Photoshop file is not supported by BAE scripting yet".into());
                 }
                 let path = self.path(args)?;
+                // One layer of an Illustrator file stays that layer, or is the one of its
+                // name in another file.
+                let item = args["item"].as_str().and_then(|p| PrimPath::new(p).ok());
+                let view = item.as_ref().and_then(|item| stage.prim(item));
+                if let Some(view) = view.filter(|v| ArtLayer::from_asset(v).is_some())
+                    && bae_import::is_vector(&path)
+                {
+                    let defaults = bae_import::ImportDefaults::default();
+                    let mut probed = bae_import::probe(std::slice::from_ref(&path), &defaults);
+                    let file = probed.files.pop();
+                    let mut file = file.ok_or("the file cannot be read")?;
+                    if args["keep"] == true {
+                        bae_import::stay_layer(&view, &mut file, &mut probed);
+                    } else if !bae_import::become_layer(&view, &mut file, &probed) {
+                        return Err("the file has no layer of that name".into());
+                    }
+                    return Ok(json!(file));
+                }
                 let (sequence, alphabetical) = (&args["sequence"], &args["alphabetical"]);
                 let end = |i: usize| args["range"][i].as_i64();
                 // Read again, a part of a sequence is that part.
-                let item = args["item"].as_str().and_then(|p| PrimPath::new(p).ok());
                 let part = item.filter(|_| args["keep"] == true);
                 let part =
                     part.and_then(|item| bae_model::asset::sequence_part(&stage.prim(&item)?));

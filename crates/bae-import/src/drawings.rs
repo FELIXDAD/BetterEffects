@@ -1,11 +1,16 @@
 //! What of an Illustrator or PDF file is not drawn as footage, said when it is imported, and
 //! which of its layers an item is once the file is read again.
 
+use std::path::Path;
+use std::sync::Arc;
+
 use bae_i18n::tr;
 use bae_interop_ai::Lack;
 use bae_model::PrimView;
 use bae_model::art_layer::ArtLayer;
+use bae_model::psd::ImportKind;
 use bae_motion::ImportFile;
+use bae_motion::art_import::{ArtDocument, ArtDocumentLayer};
 
 use crate::{Probed, file_name};
 
@@ -21,11 +26,39 @@ pub fn stay_layer(item: &PrimView<'_>, file: &mut ImportFile, probed: &mut Probe
     };
     let found = layer.among(names.iter().map(String::as_str));
     if found.is_none() {
-        let name = file_name(std::path::Path::new(&file.path));
+        let name = file_name(Path::new(&file.path));
         let gone = tr(GONE).replace("{layer}", &layer.name);
         probed.notices.push(format!("{name} — {gone}"));
     }
     is_layer(item, file, layer, found, names);
+}
+
+/// The layers of the Illustrator or PDF file at `path`, read here and now, for
+/// `item.import_art`. What draws them next does not read the file again.
+pub fn read_layers(path: &Path) -> Result<ArtDocument, String> {
+    let layers = bae_interop_ai::draw_layers(path, 0).map_err(|e| e.to_string())?;
+    let layer = |l: &bae_interop_ai::Layer| ArtDocumentLayer {
+        name: l.name.clone(),
+        visible: l.visible,
+        area: l.area,
+    };
+    let document = ArtDocument {
+        size: layers.size,
+        corner: layers.corner,
+        layers: layers.layers.iter().map(layer).collect(),
+    };
+    bae_interop_ai::keep_layers(path, Arc::new(layers));
+    Ok(document)
+}
+
+/// A script's import of the file at `path` as a composition: what `item.import_art` takes.
+pub fn script_art(path: &Path, kind: ImportKind) -> Result<serde_json::Value, String> {
+    let document = read_layers(path)?;
+    let defaults = crate::ImportDefaults::default();
+    Ok(serde_json::json!({
+        "file": path, "document": document, "kind": kind, "fps": defaults.sequence_fps,
+        "duration": defaults.still_duration, "parent": "/",
+    }))
 }
 
 /// Another file, `file` of `probed`, takes the place of the one of `item`: an item that is one
@@ -42,7 +75,7 @@ pub fn become_layer(item: &PrimView<'_>, file: &mut ImportFile, probed: &Probed)
     let Some(found) = same.min_by_key(|i| at(*i)) else {
         return false;
     };
-    let name = file_name(std::path::Path::new(&file.path));
+    let name = file_name(Path::new(&file.path));
     file.name = Some(format!("{}/{name}", layer.name));
     is_layer(item, file, layer, Some(found), names);
     true
