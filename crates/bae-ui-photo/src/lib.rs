@@ -63,6 +63,10 @@ impl AppModule for PhotoUiModule {
         let craft: Arc<dyn Craft> = Arc::new(craft::PhotoCraft(state.clone()));
         app.insert_resource(state);
         app.insert_resource(bae_ui::own_steps::OwnSteps::default());
+        let shaders = screen::Shaders::default();
+        app.insert_resource(shaders.clone());
+        let warm = app.register_arc::<dyn bae_gpu::WarmUp>("photo.canvas", Arc::new(shaders));
+        debug_assert!(warm.is_ok(), "{warm:?}");
         let registered = app
             .register_arc::<dyn Craft>(WORKSPACE, craft)
             .and_then(|()| app.register_arc::<dyn ActionHandler>(WORKSPACE, Arc::new(Views)));

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use bae_blocks::Blocks;
 use bae_gpu::viewport::{ViewportTextureId, ViewportTextureRegistry};
-use bae_gpu::{GpuContext, wgpu};
+use bae_gpu::{GpuContext, WarmUp, wgpu};
 use bae_media::memory;
 use bae_model::{BlockName, PrimPath, Tiles};
 use bae_photo::blend::Mode;
@@ -374,11 +374,17 @@ struct Found {
 }
 
 impl Card {
-    pub fn new(gpu: Arc<GpuContext>, registry: Arc<ViewportTextureRegistry>) -> Self {
-        let pipes = Arc::new(OnceLock::new());
-        let (device, to) = (gpu.device().clone(), pipes.clone());
-        // (It takes a moment on Windows; the processor draws until then.)
-        rayon::spawn(move || _ = to.set(Pipes::new(&device)));
+    pub fn new(
+        gpu: Arc<GpuContext>,
+        registry: Arc<ViewportTextureRegistry>,
+        shaders: &Shaders,
+    ) -> Self {
+        let pipes = shaders.of(&gpu);
+        if pipes.get().is_none() {
+            // (It takes a moment on Windows; the processor draws until then.)
+            let (device, to) = (gpu.device().clone(), pipes.clone());
+            rayon::spawn(move || _ = to.get_or_init(|| Pipes::new(&device)));
+        }
         let sheet_most = SHEET.min(gpu.limits().max_texture_array_layers);
         let held = Arc::new(Sheets(Mutex::new(Held {
             sheets: Vec::new(),
@@ -1346,6 +1352,47 @@ impl Pool {
                 depth_or_array_layers: 1,
             },
         );
+    }
+}
+
+/// The shaders of all canvases, made when the program starts and part of a package for Windows:
+/// there the first document would wait for them.
+#[derive(Clone, Default)]
+pub struct Shaders(Arc<Mutex<Option<Made>>>);
+
+/// Those of a graphics card.
+type Made = (Weak<GpuContext>, Arc<OnceLock<Pipes>>);
+
+impl Shaders {
+    fn of(&self, gpu: &Arc<GpuContext>) -> Arc<OnceLock<Pipes>> {
+        let mut made = self.0.lock();
+        match &*made {
+            Some((of, pipes)) if of.as_ptr() == Arc::as_ptr(gpu) => pipes.clone(),
+            _ => {
+                let pipes = Arc::default();
+                *made = Some((Arc::downgrade(gpu), Arc::clone(&pipes)));
+                pipes
+            }
+        }
+    }
+}
+
+impl WarmUp for Shaders {
+    fn name(&self) -> &str {
+        "photo canvas"
+    }
+
+    fn priority(&self) -> u8 {
+        1
+    }
+
+    fn run(&self, gpu: &Arc<GpuContext>) -> Result<(), String> {
+        self.of(gpu).get_or_init(|| Pipes::new(gpu.device()));
+        Ok(())
+    }
+
+    fn for_distribution(&self, gpu: &Arc<GpuContext>) {
+        Pipes::new(gpu.device());
     }
 }
 

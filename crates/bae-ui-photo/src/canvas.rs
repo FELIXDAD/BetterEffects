@@ -24,7 +24,7 @@ use serde_json::json;
 
 use crate::painting::{Asks, Painting};
 use crate::pictures::{self, Pictures};
-use crate::screen::{Card, Drew, Seen};
+use crate::screen::{Card, Drew, Seen, Shaders};
 use crate::selecting::{self, Desk, Selecting};
 use crate::state::{self, SharedPhoto};
 use crate::status::{self, Status};
@@ -493,7 +493,8 @@ fn screen(resources: &bae_app::Resources) -> Option<Card> {
     let gpu = resources.get::<Arc<GpuContext>>()?.clone();
     let registry = resources.get::<Arc<ViewportTextureRegistry>>()?.clone();
     let not = std::env::var_os("BAE_PHOTO_PROCESSOR").is_some();
-    (!not).then(|| Card::new(gpu, registry))
+    let shaders = resources.get::<Shaders>().cloned().unwrap_or_default();
+    (!not).then(|| Card::new(gpu, registry, &shaders))
 }
 
 /// Left, top, right, bottom of the canvas, as the layers count.

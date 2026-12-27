@@ -134,6 +134,24 @@ class Route(Mouse):
         self.settle()
         return ImageGrab.grab(tuple(int(v) for v in self.canvas())).convert("RGB")
 
+    def shows(self, text):
+        """The document is on the screen, not only open: how long that took, which is a second at most."""
+        began = time.time()
+
+        def there():
+            seen = self.seen()
+            seen.thumbnail((200, 200))
+            ground = seen.getpixel((3, 3))
+            other = sum(1 for p in seen.get_flattened_data() if not near(p, ground))
+            return other > seen.size[0] * seen.size[1] * 0.2
+
+        came = until(there, 120, None)
+        self.settle(12)
+        took = time.time() - began
+        # (Looking takes a second or two by itself, and there is no graphics card here.)
+        self.step(f"{text}: on the screen after {took:.0f} s", came and took < 12)
+        return came
+
     def notice(self, pattern, seconds=8):
         return until(lambda: [n for n, *_ in self.panels.read() if re.search(pattern, n)], seconds, None)
 
@@ -148,7 +166,7 @@ def same(a, b):
 
     if a.size != b.size:
         return max(a.size[0] * a.size[1], b.size[0] * b.size[1])
-    return sum(1 for p in ImageChops.difference(a, b).getdata() if max(p) > 2)
+    return sum(1 for p in ImageChops.difference(a, b).get_flattened_data() if max(p) > 2)
 
 
 def start(exe, out, *more):
@@ -189,6 +207,7 @@ def layers(d):
     base = "^base · (Visibility|可见性)$"
     d.step("the layers are in the panel", d.rects("· (Visibility|可见性)$", RIGHT))
     d.changes("an eye clicked", lambda: d.hand.click(d.middle(base, RIGHT)))
+    d.changes("and once more", lambda: d.hand.click(d.middle(base, RIGHT)), undo=False)
     d.hand.click(d.middle("^base$", RIGHT))
     d.settle()
 
@@ -288,12 +307,12 @@ def main():
         # (To see the rest.)
         d.file(lambda: press("Ctrl+O"), picture)
     there = until(d.photo_layers, 60, None)
-    d.settle(12)
     d.step(f"the .psd is a document with {len(there or [])} layers", there)
     if not there:
         print("the window names:", [n[0] for n in d.panels.read()])
         results.end(bae)
     print("the document:", d.said(d.photos()[0])[:3000], flush=True)
+    d.shows("the document")
     d.seen().save(os.path.join(out, "as_opened.png"))
     for text, part in (("layers", layers), ("painting", paints), ("history", history), ("what is not made", not_made)):
         tries(d, text, part)
@@ -324,7 +343,7 @@ def main():
         def again(d, name=name, file=file):
             d.file(d.home_open, file)
             until(d.photo_layers, 60, None)
-            d.settle(12)
+            d.shows(name)
             now = d.seen()
             now.save(os.path.join(out, f"again_{n}.png"))
             off = same(last, now)
@@ -334,7 +353,7 @@ def main():
                 press("Ctrl+A")
                 press("Alt+Backspace")
                 time.sleep(4)
-                quits(d, bae, "something unsaved", "^(Don.t Save|不保存)$")
+                quits(d, bae, "something unsaved", "^(Don.t Save|不保存)")
 
         tries(d, f"{name} again", again)
         bae.process.kill()

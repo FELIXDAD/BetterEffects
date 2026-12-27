@@ -46,6 +46,13 @@ impl Side for NotYet {
 
     fn set(&mut self, _: &mut PanelContext<'_>, _: &Part, _: Value, _: Step) {}
 
+    fn ran(&self, cx: &mut PanelContext<'_>, does: &Invocation) {
+        if does.id == "photo.create_layer" {
+            let state = crate::state::of(cx.resources);
+            state.lock().select_new_after(cx.stage);
+        }
+    }
+
     fn unit(&self, _: &PanelContext<'_>, name: &str) -> Unit {
         unit(name)
     }
