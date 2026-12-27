@@ -10,9 +10,10 @@ use bae_model::{PrimPath, Stage, Time};
 use bae_ui::theme::{self, color as colors};
 use egui::{Align2, Color32, FontId, Painter, Rect, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 
-use super::scale::{ROW, Scale, step};
+use super::scale::{Rows, Scale, step};
 use crate::habits::Colors;
-use crate::session::Points;
+use crate::markers;
+use crate::session::{EditSession, Points, Shows};
 use crate::timecode::timecode;
 
 fn shade(own: &Colors, kind: TrackKind, enabled: bool, selected: bool) -> Color32 {
@@ -32,39 +33,41 @@ pub(super) struct Look<'a> {
     pub stage: &'a Stage,
     pub selected: &'a HashSet<PrimPath>,
     pub scale: Scale,
-    pub down: f32,
     pub colors: &'a Colors,
+    pub shows: Shows,
+    pub session: &'a EditSession,
 }
 
 impl Look<'_> {
-    fn row(&self, y: f32) -> Rect {
-        let area = self.scale.area;
-        let top = area.top() + y - self.down;
-        Rect::from_min_size(pos2(area.left(), top), vec2(area.width(), ROW - 1.0))
-    }
-
-    pub fn tracks(&self, p: &Painter, t: &Timeline, rows: &[(usize, f32)]) {
-        for (i, y) in rows {
-            let row = self.row(*y);
+    pub fn tracks(&self, p: &Painter, t: &Timeline, rows: &Rows) {
+        let line = Stroke::new(1.0, colors::ROW);
+        let across = self.scale.area.x_range();
+        for row in rows.seen() {
             // (While something is held a track may be gone already.)
-            let Some(track) = t.tracks.get(*i).filter(|_| row.intersects(self.scale.area)) else {
+            let Some(track) = t.tracks.get(row.track) else {
                 continue;
             };
-            p.rect_filled(row, 0.0, colors::ROW);
-            self.clips(p, track, row);
+            let p = p.with_clip_rect(rows.halves[row.half].intersect(p.clip_rect()));
+            // (The line is on the side away from the middle.)
+            let rect = match row.half {
+                0 => row.rect.with_min_y(row.rect.top() + 1.0),
+                _ => row.rect.with_max_y(row.rect.bottom() - 1.0),
+            };
+            let edge = [rect.top() - 0.5, rect.bottom() + 0.5][row.half];
+            p.hline(across, edge, line);
+            self.clips(&p, track, rect);
             if track.info.locked {
-                hatch(p, row);
+                hatch(&p, rect);
             }
         }
         let end = self.scale.x(t.duration());
-        if self.scale.area.x_range().contains(end) {
-            let line = Stroke::new(1.0, colors::DIVIDER);
+        if across.contains(end) {
             p.vline(end, self.scale.area.y_range(), line);
         }
     }
 
     /// Brackets at the ends that are selected; in another colour where the rest moves along.
-    pub fn points(&self, p: &Painter, t: &Timeline, rows: &[(usize, f32)], points: &Points) {
+    pub fn points(&self, p: &Painter, t: &Timeline, rows: &Rows, points: &Points) {
         let color = match points.how {
             Trim::Ripple => self.colors.ripple,
             _ => self.colors.end,
@@ -73,10 +76,11 @@ impl Look<'_> {
             let Some((track, clip)) = t.clip(clip) else {
                 continue;
             };
-            let Some((_, y)) = rows.iter().find(|(i, _)| *i == track) else {
+            let Some(row) = rows.of_track(track) else {
                 continue;
             };
-            let row = self.row(*y).shrink2(vec2(0.0, 1.0));
+            let p = p.with_clip_rect(rows.halves[row.half].intersect(p.clip_rect()));
+            let row = row.rect.shrink2(vec2(0.0, 1.5));
             // (Its arms point into the clip.)
             let (x, into) = match edge {
                 Edge::In => (self.scale.x(clip.place.start()), 1.0),
@@ -157,8 +161,23 @@ impl Look<'_> {
                 self.transition(p, clip, t, comes, rect);
             }
         }
+        if self.shows.clip_markers && body.width() > 12.0 {
+            let p = p.with_clip_rect(body.intersect(p.clip_rect()));
+            for m in markers::on_clip(self.session, self.stage, clip) {
+                let end =
+                    m.at + clip.place.time_of(m.marker.duration) - clip.place.time_of(Time::ZERO);
+                let x = (self.scale.x(m.at), self.scale.x(end));
+                let on = self.session.marked.contains(&m.marker.path);
+                let color = markers::color(self.session.habits, &m.marker);
+                markers::draw(&p, x, body.top() + 14.0, color, on);
+            }
+        }
+        let named = match kind {
+            TrackKind::Audio => self.shows.audio_names,
+            _ => self.shows.video_names,
+        };
         let seen = body.intersect(self.scale.area);
-        if seen.width() < 26.0 {
+        if !named || seen.width() < 26.0 || body.height() < 14.0 {
             return;
         }
         let name = self.name(clip);
@@ -205,7 +224,8 @@ impl Look<'_> {
         };
         let to = to.min(clip.place.end());
         let x = self.scale.x(from)..=self.scale.x(to);
-        let rect = Rect::from_x_y_ranges(x, row.top() + 15.0..=row.bottom() - 2.0);
+        let top = row.top() + (row.height() / 3.0).min(15.0);
+        let rect = Rect::from_x_y_ranges(x, top..=row.bottom() - 2.0);
         if rect.width() < 2.0 {
             return;
         }
@@ -216,7 +236,6 @@ impl Look<'_> {
     }
 
     pub fn ruler(&self, p: &Painter, ruler: Rect, t: &Timeline) {
-        p.rect_filled(ruler, 0.0, colors::PANEL);
         let rate = t.sequence.frame_rate;
         let frame = rate.frame_duration().as_seconds() * self.scale.scale;
         let (big, parts) = step(frame, rate.as_f64().round() as i64, 90.0);
@@ -227,13 +246,13 @@ impl Look<'_> {
         for n in (first..=last).step_by(big.max(1) as usize) {
             let x = self.scale.x(rate.frame_to_time(n));
             p.vline(x, ruler.bottom() - 9.0..=ruler.bottom(), line);
-            let at = pos2(x + 4.0, ruler.top() + 3.0);
+            let at = pos2(x + 1.0, ruler.top() + 8.0);
             let text = timecode(rate, rate.frame_to_time(n + zero));
             p.text(
                 at,
-                Align2::LEFT_TOP,
+                Align2::LEFT_CENTER,
                 text,
-                FontId::proportional(10.0),
+                FontId::proportional(11.0),
                 colors::TEXT_DIM,
             );
             for part in 1..parts {
