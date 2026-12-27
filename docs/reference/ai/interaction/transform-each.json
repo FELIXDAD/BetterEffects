@@ -127,96 +127,115 @@
   "controls": [
     {
       "label": "水平缩放",
+      "english": "Horizontal scale",
       "rect": [246.0, 76.67, 77.33, 20.67],
       "value": "100%，全选"
     },
     {
       "label": "垂直缩放",
+      "english": "Vertical scale",
       "rect": [246.0, 112.0, 77.33, 20.0],
       "value": "100%"
     },
     {
       "label": "约束比例",
+      "english": "Constrain Proportions",
       "rect": [368.0, 96.0, 16.67, 16.67],
       "value": "断链"
     },
     {
       "label": "水平移动",
+      "english": "Horizontal move",
       "rect": [266.0, 186.67, 77.33, 20.67],
       "value": "0 pt"
     },
     {
       "label": "垂直移动",
+      "english": "Vertical move",
       "rect": [266.0, 222.0, 77.33, 20.0],
       "value": "0 pt"
     },
     {
       "label": "旋转盘",
+      "english": "Rotation dial",
       "rect": [91.33, 297.33, 34.67, 34.67],
       "value": "向右"
     },
     {
       "label": "角度",
+      "english": "Angle",
       "rect": [132.0, 304.67, 58.67, 20.0],
       "value": "0°"
     },
     {
       "label": "变换对象",
+      "english": "Transform Objects",
       "rect": [33.33, 388.67, 12.0, 12.0],
       "value": "已选"
     },
     {
       "label": "变换图案",
+      "english": "Transform Patterns",
       "rect": [33.33, 413.33, 12.0, 12.0],
       "value": "未选"
     },
     {
       "label": "缩放描边和效果",
+      "english": "Scale Strokes & Effects",
       "rect": [33.33, 438.67, 12.0, 12.0],
       "value": "未选"
     },
     {
       "label": "缩放圆角",
+      "english": "Scale Corners",
       "rect": [33.33, 464.0, 12.0, 12.0],
       "value": "未选"
     },
     {
       "label": "镜像 X",
+      "english": "Reflect X",
       "rect": [249.33, 388.67, 12.0, 12.0],
       "value": "未选"
     },
     {
       "label": "镜像 Y",
+      "english": "Reflect Y",
       "rect": [249.33, 413.33, 12.0, 12.0],
       "value": "未选"
     },
     {
       "label": "随机",
+      "english": "Random",
       "rect": [249.33, 438.67, 12.0, 12.0],
       "value": "未选"
     },
     {
       "label": "参考点",
+      "english": "Reference Point",
       "rect": [32.0, 500.0, 19.33, 19.33],
       "value": "九点，中心选中"
     },
     {
       "label": "预览",
+      "english": "Preview",
       "rect": [23.33, 564.0, 12.0, 12.0],
       "value": "已选"
     },
     {
       "label": "复制",
+      "english": "Copy",
       "rect": [109.33, 558.0, 92.0, 26.0],
       "value": "可用"
     },
     {
       "label": "确定",
+      "english": "OK",
       "rect": [221.33, 558.0, 92.0, 26.0],
       "value": "粗框"
     },
     {
       "label": "取消",
+      "english": "Cancel",
       "rect": [318.0, 558.0, 92.0, 26.0],
       "value": "可用"
     }
@@ -246,5 +265,6 @@
       "result": "对话框关闭，回到同一文档。",
       "status": "实测"
     }
-  ]
+  ],
+  "controlLocale": "英文为对照译名。截图和控件读数来自简体中文版。"
 }
