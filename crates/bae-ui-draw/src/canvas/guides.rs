@@ -16,7 +16,8 @@ use crate::state::DrawState;
 
 /// Points of the screen from which on something is held (Illustrator's first Snapping Tolerance).
 const NEAR: f64 = 4.0;
-/// Of more pieces than this only the edges are looked at, not their anchors.
+/// Of more pieces than this only the edges are looked at, as they are seen: with their strokes, and
+/// not their anchors. (To begin a drag is to take no longer than a frame.)
 const MOST: usize = 2000;
 
 /// Which of it is on, as the View menu has it.
@@ -83,6 +84,12 @@ impl Guides {
             if !stays(path) {
                 continue;
             }
+            if !few {
+                if on.lines {
+                    targets.add(units.list()[unit as usize].bounds);
+                }
+                continue;
+            }
             let to = place::in_drawing(stage, path);
             // (Without the strokes, as Illustrator does.)
             let is = place::bounds_with(stage, path, to);
@@ -91,7 +98,7 @@ impl Guides {
             {
                 targets.add(is);
             }
-            if on.points && few {
+            if on.points {
                 anchors(stage, path, to, &mut targets);
             }
         }
