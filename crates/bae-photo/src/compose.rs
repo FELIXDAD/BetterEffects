@@ -9,13 +9,13 @@ use std::sync::Arc;
 
 use bae_blocks::Record;
 use bae_model::tiles::Content;
-use bae_model::{BlockName, PrimPath, Stage, Tiles, Value};
+use bae_model::{BlockName, PrimPath, Stage, TileFormat, Tiles, Value};
 
 use crate::STYLES;
 use crate::blend::{self, Mode};
 use crate::query::{self, ColorMode, Layer, LayerKind, PhotoInfo};
 use crate::stack::{self, Stroke};
-use crate::tiles::SIDE;
+use crate::tiles::{self, SIDE};
 
 const SIDE_: usize = SIDE as usize;
 const PIXELS: usize = SIDE_ * SIDE_;
@@ -88,6 +88,8 @@ enum What {
 
 #[derive(Clone, Debug)]
 struct Placed {
+    /// The layer or the mask whose they are.
+    of: PrimPath,
     tiles: Arc<Tiles>,
     at: [i32; 2],
 }
@@ -137,12 +139,18 @@ impl Plan {
         if info.depth == 32 {
             of_all(Missing::Linear);
         }
-        let layers = nodes(stage, query::layers(stage, photo), &mut lacks);
+        let layers = nodes(stage, &info, query::layers(stage, photo), &mut lacks);
         Some(Plan {
             info,
             layers,
             lacks,
         })
+    }
+
+    /// The same with other pixels on the layer, or the mask, `of`: a stroke that is not over yet.
+    /// `false`: it is not to be seen.
+    pub fn put(&mut self, of: &PrimPath, tiles: Arc<Tiles>) -> bool {
+        self.layers.iter_mut().any(|n| n.put(of, &tiles))
     }
 
     pub fn lacks(&self) -> &[Lack] {
@@ -186,22 +194,22 @@ impl Plan {
     }
 }
 
-fn placed(stage: &Stage, path: &PrimPath) -> Option<Placed> {
+/// `format`: of its pixels while it has none.
+fn placed(stage: &Stage, path: &PrimPath, format: TileFormat) -> Option<Placed> {
     let view = stage.prim(path)?;
-    let Some(Value::Tiles(tiles)) = view.value("pixels") else {
-        return None;
+    let tiles = match view.value("pixels") {
+        Some(Value::Tiles(tiles)) => tiles.clone(),
+        _ => Arc::new(Tiles::new(format)),
     };
     let at = match view.value("position") {
         Some(Value::Vec2(v)) if v.iter().all(|v| v.is_finite()) => v.map(|v| v.round() as i32),
         _ => [0; 2],
     };
-    Some(Placed {
-        tiles: tiles.clone(),
-        at,
-    })
+    let of = path.clone();
+    Some(Placed { of, tiles, at })
 }
 
-fn mask(stage: &Stage, path: &PrimPath) -> Option<Mask> {
+fn mask(stage: &Stage, path: &PrimPath, depth: u8) -> Option<Mask> {
     let view = stage.prim(path)?;
     let is = |attr: &str| view.value(attr) != Some(&Value::Bool(false));
     let density = match view.value("density") {
@@ -209,20 +217,23 @@ fn mask(stage: &Stage, path: &PrimPath) -> Option<Mask> {
         _ => 1.0,
     };
     is("enabled").then(|| Mask {
-        pixels: placed(stage, path),
+        pixels: placed(stage, path, tiles::mask_format(depth)),
         outside: if is("outside") { 1.0 } else { 0.0 },
         density,
     })
 }
 
 /// `layers`: the topmost first.
-fn nodes(stage: &Stage, layers: Vec<Layer>, lacks: &mut Vec<Lack>) -> Vec<Node> {
+fn nodes(stage: &Stage, info: &PhotoInfo, layers: Vec<Layer>, lacks: &mut Vec<Lack>) -> Vec<Node> {
     let mut out: Vec<(PrimPath, Option<Node>)> = Vec::new();
     for layer in layers.into_iter().rev() {
         let path = layer.path.clone();
         let clipped = layer.clipped.clone();
         // (Hidden: what is clipped to it is not seen either.)
-        let node = layer.visible.then(|| node(stage, layer, lacks)).flatten();
+        let node = layer
+            .visible
+            .then(|| node(stage, info, layer, lacks))
+            .flatten();
         match clipped {
             Some(base) => {
                 let base = out.iter_mut().rev().find(|(path, _)| *path == base);
@@ -285,13 +296,16 @@ fn lacking(stage: &Stage, layer: &Layer, lacks: &mut Vec<Lack>) {
     }
 }
 
-fn node(stage: &Stage, layer: Layer, lacks: &mut Vec<Lack>) -> Option<Node> {
+fn node(stage: &Stage, info: &PhotoInfo, layer: Layer, lacks: &mut Vec<Lack>) -> Option<Node> {
     lacking(stage, &layer, lacks);
     let mode = Mode::parse(&layer.blend).unwrap_or_default();
     let what = match layer.kind {
-        LayerKind::Pixels => What::Pixels(placed(stage, &layer.path)?),
+        LayerKind::Pixels => {
+            let format = tiles::format(info.mode, info.depth);
+            What::Pixels(placed(stage, &layer.path, format)?)
+        }
         LayerKind::Group | LayerKind::Frame => {
-            What::Group(nodes(stage, query::layers(stage, &layer.path), lacks))
+            What::Group(nodes(stage, info, query::layers(stage, &layer.path), lacks))
         }
         LayerKind::Artboard => {
             let shown = query::shown(stage, &layer.path)?;
@@ -309,7 +323,7 @@ fn node(stage: &Stage, layer: Layer, lacks: &mut Vec<Lack>) -> Option<Node> {
                     },
                     _ => None,
                 },
-                layers: nodes(stage, query::layers(stage, &layer.path), lacks),
+                layers: nodes(stage, info, query::layers(stage, &layer.path), lacks),
             }
         }
         kind => {
@@ -325,7 +339,7 @@ fn node(stage: &Stage, layer: Layer, lacks: &mut Vec<Lack>) -> Option<Node> {
         mode,
         opacity: layer.opacity as f32,
         fill: layer.fill_opacity as f32,
-        mask: layer.mask.and_then(|path| mask(stage, &path)),
+        mask: layer.mask.and_then(|path| mask(stage, &path, info.depth)),
         clipped: Vec::new(),
     })
 }
@@ -379,6 +393,26 @@ fn stamps(nodes: &[Node], at: [i32; 2], to: &mut rustc_hash::FxHasher) -> bool {
 }
 
 impl Node {
+    fn put(&mut self, of: &PrimPath, tiles: &Arc<Tiles>) -> bool {
+        let mask = self.mask.as_mut().and_then(|m| m.pixels.as_mut());
+        let own = match &mut self.what {
+            What::Pixels(placed) => Some(placed),
+            _ => None,
+        };
+        for placed in [own, mask].into_iter().flatten() {
+            if placed.of == *of {
+                placed.tiles = tiles.clone();
+                return true;
+            }
+        }
+        let within = match &mut self.what {
+            What::Group(layers) | What::Board { layers, .. } => &mut layers[..],
+            What::Pixels(_) => &mut [],
+        };
+        let mut more = within.iter_mut().chain(&mut self.clipped);
+        more.any(|n| n.put(of, tiles))
+    }
+
     /// `None`: nothing of it is there, whatever is set.
     fn stamp(&self, at: [i32; 2]) -> Option<u64> {
         let mut hasher = rustc_hash::FxHasher::default();

@@ -249,6 +249,10 @@ impl Ink {
         self.tiles.is_empty()
     }
 
+    pub fn at(&self, at: [i32; 2]) -> Option<&[u16]> {
+        self.tiles.get(&at).map(|ink| &**ink)
+    }
+
     /// The pixels where `dab` may leave ink.
     pub fn area(&self, dab: &Dab) -> Area {
         let r = self.tip.reaches(dab.radius);
@@ -260,7 +264,8 @@ impl Ink {
         own.and(self.within)
     }
 
-    pub fn print(&mut self, dabs: &[Dab]) {
+    /// The tiles where it changed.
+    pub fn print(&mut self, dabs: &[Dab]) -> Vec<[i32; 2]> {
         let side = i32::from(SIDE);
         // Which of them touch which tile.
         let mut work: FxHashMap<[i32; 2], Vec<(Dab, Area)>> = FxHashMap::default();
@@ -287,8 +292,10 @@ impl Ink {
         let tip = self.tip;
         work.par_iter_mut()
             .for_each(|(at, dabs, ink)| print(&tip, *at, dabs, ink));
+        let changed = work.iter().map(|(at, ..)| *at).collect();
         let done = work.into_iter().map(|(at, _, ink)| (at, ink));
         self.tiles.extend(done);
+        changed
     }
 }
 

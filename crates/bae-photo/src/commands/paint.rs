@@ -3,12 +3,15 @@
 use super::*;
 use crate::blend::Mode;
 use crate::brush::{Area, Brush, Ink, Point, Tip, Way};
-use crate::paint::{self, NotHere, Paint, Stroke};
+use crate::paint::{self, Ground, NotHere, Paint, Stroke};
 use crate::query::ColorMode;
 use crate::tiles;
-use bae_blocks::Blocks;
+use bae_blocks::{Blocks, Record};
 use bae_model::tiles::Content;
 use bae_model::{BlockName, TileFormat, Tiles};
+use rayon::prelude::*;
+use rustc_hash::FxHashMap;
+use std::sync::Arc;
 
 /// Where something is painted.
 struct Canvas {
@@ -171,14 +174,9 @@ impl Command for PaintStroke {
     const DESCRIPTION: &'static str = "Paint a stroke of a round brush on a pixel layer or a mask of a photo document, or erase with it.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<PaintOutput, CommandError> {
-        let canvas = canvas(tx.stage(), &p.to)?;
-        let paint = paint_of(&canvas, &p)?;
         let blocks = blocks(&self.0)?;
-        if !(1.0..=crate::brush::MAX_SIZE).contains(&p.brush.size) {
-            return Err(fail("a brush is from 1 to 5000 pixels across"));
-        }
-        let mut ink = Ink::new(Tip::of(&p.brush), canvas.within);
-        let mut way = Way::new(p.brush);
+        let mut painter = Painter::begin(tx.stage(), blocks, &p)?;
+        let mut points = Vec::with_capacity(p.points.len());
         for point in &p.points {
             let (at, pressure) = match point[..] {
                 [x, y] => ([x, y], 1.0),
@@ -188,25 +186,126 @@ impl Command for PaintStroke {
             if !at.iter().all(|v| v.is_finite()) || !pressure.is_finite() {
                 return Err(fail("a point is not a number"));
             }
-            let at = [0, 1].map(|i| at[i] - f64::from(canvas.at[i]));
-            ink.print(&way.go(Point { at, pressure }));
+            points.push(Point { at, pressure });
+        }
+        painter.go(&points).map_err(not_here)?;
+        let new = painter.end();
+        canvas(tx.stage(), &p.to)?.put(tx, new)
+    }
+}
+
+fn not_here(NotHere(names): NotHere) -> CommandError {
+    let count = names.len();
+    fail(format!(
+        "{count} pieces of the picture are not here yet: nothing was painted"
+    ))
+}
+
+/// A stroke while it is painted: whoever shows it on the way and whoever stores it have the same.
+pub struct Painter {
+    blocks: Blocks,
+    canvas: Canvas,
+    stroke: Stroke,
+    ground: Ground,
+    way: Way,
+    ink: Ink,
+    /// What came of it so far, by the places.
+    made: FxHashMap<[i32; 2], (BlockName, Arc<Record>)>,
+}
+
+impl Painter {
+    /// `p` without its points. It fails where nothing can be painted.
+    pub fn begin(stage: &Stage, blocks: Blocks, p: &StrokeParams) -> Result<Self, CommandError> {
+        let canvas = canvas(stage, &p.to)?;
+        if !(1.0..=crate::brush::MAX_SIZE).contains(&p.brush.size) {
+            return Err(fail("a brush is from 1 to 5000 pixels across"));
         }
         let stroke = Stroke {
-            ink: &ink,
-            paint,
+            paint: paint_of(&canvas, p)?,
             opacity: (p.opacity.unwrap_or(100.0) / 100.0).clamp(0.0, 1.0) as f32,
             keeps_alpha: canvas.keeps_alpha,
             on_white: canvas.on_white,
         };
-        let new = paint::on(&blocks, &canvas.tiles, &stroke, canvas.alpha).map_err(
-            |NotHere(names)| {
-                let count = names.len();
-                fail(format!(
-                    "{count} pieces of the picture are not here yet: nothing was painted"
-                ))
-            },
-        )?;
-        canvas.put(tx, new)
+        Ok(Painter {
+            ground: stroke.ground(&blocks, canvas.format),
+            way: Way::new(p.brush),
+            ink: Ink::new(Tip::of(&p.brush), canvas.within),
+            made: FxHashMap::default(),
+            blocks,
+            canvas,
+            stroke,
+        })
+    }
+
+    /// What is painted on.
+    pub fn to(&self) -> &PrimPath {
+        &self.canvas.path
+    }
+
+    /// The brush goes on to `points`, in pixels of the document. The areas of the document that
+    /// change: of each tile where it begins.
+    pub fn go(&mut self, points: &[Point]) -> Result<Vec<[i32; 2]>, NotHere> {
+        let at = self.canvas.at;
+        let mut dabs = Vec::new();
+        for point in points {
+            dabs.extend(self.way.go(Point {
+                at: [0, 1].map(|i| point.at[i] - f64::from(at[i])),
+                pressure: point.pressure,
+            }));
+        }
+        let changed = self.ink.print(&dabs);
+        let one = |at: &[i32; 2]| {
+            let ink = self.ink.at(*at).unwrap_or_default();
+            let (tiles, alpha) = (&self.canvas.tiles, self.canvas.alpha);
+            let made = paint::on(
+                &self.blocks,
+                tiles,
+                *at,
+                ink,
+                &self.stroke,
+                &self.ground,
+                alpha,
+            );
+            made.map(|made| made.map(|record| (*at, (record.name(), Arc::new(record)))))
+        };
+        let made: Vec<_> = changed.par_iter().map(one).collect();
+        let mut missing = Vec::new();
+        for made in made {
+            match made {
+                Ok(made) => self.made.extend(made),
+                Err(NotHere(names)) => missing.extend(names),
+            }
+        }
+        if !missing.is_empty() {
+            return Err(NotHere(missing));
+        }
+        let corner = |tile: [i32; 2]| [0, 1].map(|i| tile[i] * i32::from(tiles::SIDE) + at[i]);
+        Ok(changed.into_iter().map(corner).collect())
+    }
+
+    /// The pixels as they are with the stroke so far.
+    pub fn tiles(&self) -> Tiles {
+        let mut tiles = self.canvas.tiles.clone();
+        let made = self.made.iter();
+        tiles.put(made.map(|(at, (name, _))| (*at, Content::Block(*name))));
+        tiles
+    }
+
+    /// A block of [`Painter::tiles`] that is in no store yet.
+    pub fn block(&self, name: BlockName) -> Option<Arc<Record>> {
+        let mut made = self.made.values();
+        made.find(|(own, _)| *own == name).map(|(_, r)| r.clone())
+    }
+
+    /// It is over: what [`PutPixels`] is to put there, which is in the store now.
+    pub fn end(self) -> Vec<([i32; 2], Content)> {
+        let mut new: Vec<_> = self.made.into_iter().collect();
+        new.sort_unstable_by_key(|([x, y], _)| [*y, *x]);
+        let put = |(at, (_, record)): ([i32; 2], (BlockName, Arc<Record>))| {
+            let record = Arc::unwrap_or_clone(record);
+            (at, Content::Block(self.blocks.put(record)))
+        };
+        new.into_iter().map(put).collect()
     }
 }
 

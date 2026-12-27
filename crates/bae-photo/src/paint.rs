@@ -6,10 +6,8 @@
 use bae_blocks::{Blocks, Record};
 use bae_model::tiles::Content;
 use bae_model::{BlockName, TileFormat, Tiles};
-use rayon::prelude::*;
 
 use crate::blend::{self, Mode};
-use crate::brush::Ink;
 use crate::compose;
 
 /// What a stroke leaves where all is ink.
@@ -21,10 +19,9 @@ pub enum Paint {
     Nothing,
 }
 
+/// How ink counts.
 #[derive(Clone, Debug)]
-pub struct Stroke<'i> {
-    /// As the pixels it goes on count: from their first one on.
-    pub ink: &'i Ink,
+pub struct Stroke {
     pub paint: Paint,
     /// How much all of the ink covers, 0–1.
     pub opacity: f32,
@@ -39,52 +36,47 @@ pub struct Stroke<'i> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NotHere(pub Vec<BlockName>);
 
-/// What `stroke` makes of `tiles`: the new blocks, by their places. `alpha`: the last channel says
-/// how much there is of the others. Places it changes nothing in are left out.
+impl Stroke {
+    /// What there is where nobody painted yet, if it is not nothing. (A block like others: two may
+    /// paint first on the same place at the same time.)
+    pub fn ground(&self, blocks: &Blocks, format: TileFormat) -> Ground {
+        self.on_white.then(|| {
+            let count = usize::from(format.side) * usize::from(format.side);
+            let count = count * usize::from(format.channels);
+            let pixels = match format.bytes {
+                4 => 1.0f32.to_le_bytes().repeat(count),
+                bytes => vec![255; count * usize::from(bytes)],
+            };
+            let white = Record::new(format, pixels.clone()).expect("as many as there are");
+            (blocks.put(white), pixels)
+        })
+    }
+}
+
+/// [`Stroke::ground`].
+pub type Ground = Option<(BlockName, Vec<u8>)>;
+
+/// What `stroke`, whose ink is `ink` there, makes of the place `at` of `tiles`. `alpha`: the last
+/// channel says how much there is of the others. `None`: nothing changes.
 pub fn on(
     blocks: &Blocks,
     tiles: &Tiles,
-    stroke: &Stroke<'_>,
+    at: [i32; 2],
+    ink: &[u16],
+    stroke: &Stroke,
+    ground: &Ground,
     alpha: bool,
-) -> Result<Vec<([i32; 2], Content)>, NotHere> {
-    let mut ink: Vec<([i32; 2], &[u16])> = stroke.ink.tiles().collect();
-    ink.sort_unstable_by_key(|([x, y], _)| [*y, *x]);
+) -> Result<Option<Record>, NotHere> {
     let format = tiles.format();
-    // (A block like others: two may paint first on the same place at the same time.)
-    let white = stroke.on_white.then(|| {
-        let count = usize::from(format.side) * usize::from(format.side);
-        let count = count * usize::from(format.channels);
-        let pixels = match format.bytes {
-            4 => 1.0f32.to_le_bytes().repeat(count),
-            bytes => vec![255; count * usize::from(bytes)],
-        };
-        let white = Record::new(format, pixels.clone()).expect("as many as there are");
-        (blocks.put(white), pixels)
-    });
-    let one = |(at, ink): &([i32; 2], &[u16])| {
-        let under = under(blocks, tiles, *at, alpha)?.or_else(|| white.clone());
-        let pixels = under.as_ref().map(|(_, pixels)| &pixels[..]);
-        let Some((pixels, cover)) = tile(format, pixels, ink, stroke, alpha) else {
-            return Ok(None);
-        };
-        let mut record = Record::new(format, pixels).expect("as many as there were");
-        record.was = under.map(|(name, _)| name);
-        record.cover = cover.iter().any(|c| *c < 255).then_some(cover);
-        Ok(Some((*at, Content::Block(blocks.put(record)))))
+    let under = under(blocks, tiles, at, alpha)?.or_else(|| ground.clone());
+    let pixels = under.as_ref().map(|(_, pixels)| &pixels[..]);
+    let Some((pixels, cover)) = tile(format, pixels, ink, stroke, alpha) else {
+        return Ok(None);
     };
-    let done: Vec<Result<Option<_>, NotHere>> = ink.par_iter().map(one).collect();
-    let mut out = Vec::with_capacity(done.len());
-    let mut missing = Vec::new();
-    for tile in done {
-        match tile {
-            Ok(tile) => out.extend(tile),
-            Err(NotHere(names)) => missing.extend(names),
-        }
-    }
-    match missing.is_empty() {
-        true => Ok(out),
-        false => Err(NotHere(missing)),
-    }
+    let mut record = Record::new(format, pixels).expect("as many as there were");
+    record.was = under.map(|(name, _)| name);
+    record.cover = cover.iter().any(|c| *c < 255).then_some(cover);
+    Ok(Some(record))
 }
 
 /// What is to be seen in a place, and the block it is: where several people painted at the same
@@ -119,7 +111,7 @@ fn tile(
     format: TileFormat,
     was: Option<&[u8]>,
     ink: &[u16],
-    stroke: &Stroke<'_>,
+    stroke: &Stroke,
     alpha: bool,
 ) -> Option<(Vec<u8>, Vec<u8>)> {
     let size = usize::from(format.channels) * usize::from(format.bytes);
@@ -183,7 +175,7 @@ fn pixels<L: Level>(
     out: &mut [u8],
     cover: &mut [u8],
     ink: &[u16],
-    stroke: &Stroke<'_>,
+    stroke: &Stroke,
     format: TileFormat,
     alpha: bool,
 ) -> bool {
