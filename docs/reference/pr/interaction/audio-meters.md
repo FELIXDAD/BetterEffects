@@ -1,8 +1,8 @@
 # 音频仪表 / Audio Meters
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。外观实测。操作细节、键盘焦点、撤销、错误与其他内容状态另测。共 5 项。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。外观 5 项，输出检查、六档电平和停播 8 项。高于 −30 dBFS 未量，等能静音。其他仪表模式与交互待测。共 13 项。
 
-以下各项覆盖 「pr:panel/audio-meters」、「pr:menu/window.audio-meters」。详见 [audio-meters.json](audio-meters.json)。
+101 至 105 覆盖 「pr:panel/audio-meters」、「pr:menu/window.audio-meters」。详见 [audio-meters.json](audio-meters.json)。
 
 ## 面板布局
 
@@ -59,3 +59,114 @@ JSON 的 sample.ink100 按菜单顺序列出顶层各项的文字范围。左侧
 ## 量尺与颜色
 
 JSON 的 sample 按行列出文字和控件的可见范围。相邻笔画可能合在一起，不能从中推断点击区域。色值取自界面显示。四个尺寸都在停靠状态量取，含黑边。此处最小指横向拖分隔线能达到的最窄值。
+
+## 低电平渐变与停播回落
+
+自制 48 kHz、24 位双声道同相测试音。1 kHz 正弦从 −68 dBFS 渐入。每 2 秒进入下一档，档间按分贝连续上升 0.8 秒，每档保持约 1.2 秒。最后一档峰值 −30.01 dBFS，此后静音。用源监视器播放。仪表左上位于屏幕 (2768,1120)〔1845.33,746.67〕，保持 60 dB 范围、颜色渐变和动态峰值。每条读左 x 50〔33.33〕和右 x 106〔70.67〕的竖列。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+左列主体 x 24 到 78〔16 到 52〕，右列主体 x 80 到 135〔53.33 到 90〕，中隔 x 79〔52.67〕。读数取峰值黄线下第一行纯绿色条，避开抗锯齿。条内同一高度的颜色随高度渐变。接近底部时没有足够的绿条可读。按监视器时码对齐各档。播放和屏幕采集同开时，播放头和墙钟不同步。
+
+| 编号末三位 | 试音峰值 | 源秒数与帧 | 纯黄线 y（100%） | 绿条首行 y（100%） | 首行颜色 |
+|---|---:|---:|---:|---:|---|
+| 107 | −60 dBFS | 01:02 | 587.33 | 无 | 没看清 |
+| 108 | −54 dBFS | 03:03 | 532.67 | 533.33 | #379A46 |
+| 109 | −48 dBFS | 05:03 | 477.33 | 478.67 | #37A746 |
+| 110 | −42 dBFS | 07:01 | 423.33 | 424.67 | #37B546 |
+| 111 | −36 dBFS | 09:01 | 368.67 | 369.33 | #37C346 |
+| 112 | −30.01 dBFS | 11:02 | 313.33 | 314.67 | #37D046 |
+
+### PR-AUDIO-METERS-106 测试前的范围检查
+
+「pr:panel/audio-meters」、「pr:menu/edit.preferences.audio-hardware」
+
+源监视器未播放。在首选项的音频硬件页展开默认输出，查看是否有无输出或无设备一项。按 Esc 收起，退出首选项。
+
+当前设备类型的列表仅有系统默认与设备选项。未改输出设备与系统音量。只用已核对峰值不高于 −30 dBFS 的自制信号。静止时左右仅下沿有黄线。
+
+本机图名为 audio-meters-b-low-idle.png。尺寸 196 × 938〔130.67 × 625.33〕。
+
+另见本机图 preferences-b-audio.png。
+
+### PR-AUDIO-METERS-107 峰值 −60 dBFS
+
+「pr:panel/audio-meters」、「pr:panel/source-monitor」
+
+源监视器从 0 连续播放同一条测试音。在 00:00:01:02 取仪表图，读这一档的峰线和绿色条。
+
+左右一致。纯黄峰线 #FFFF00 在 y 881〔587.33〕。本档看不到独立的绿条，不能从黄线推出 −60 dBFS 的绿色值。
+
+本机图名为 audio-meters-b-step60.png。尺寸 196 × 938〔130.67 × 625.33〕。
+
+另见本机图 source-monitor-b-step60.png。
+
+### PR-AUDIO-METERS-108 峰值 −54 dBFS
+
+「pr:panel/audio-meters」、「pr:panel/source-monitor」
+
+源监视器从 0 连续播放同一条测试音。在 00:00:03:03 取仪表图，读这一档的峰线和绿色条。
+
+左右一致。纯黄峰线 #FFFF00 在 y 799〔532.67〕。其下首行纯色条 y 800〔533.33〕为 #379A46，底部 y 881〔587.33〕为 #378C46。
+
+本机图名为 audio-meters-b-step54.png。尺寸 196 × 938〔130.67 × 625.33〕。
+
+另见本机图 source-monitor-b-step54.png。
+
+### PR-AUDIO-METERS-109 峰值 −48 dBFS
+
+「pr:panel/audio-meters」、「pr:panel/source-monitor」
+
+源监视器从 0 连续播放同一条测试音。在 00:00:05:03 取仪表图，读这一档的峰线和绿色条。
+
+左右一致。纯黄峰线 #FFFF00 在 y 716〔477.33〕。其下首行纯色条 y 718〔478.67〕为 #37A746，底部 y 881〔587.33〕为 #378C46。
+
+本机图名为 audio-meters-b-step48.png。尺寸 196 × 938〔130.67 × 625.33〕。
+
+另见本机图 source-monitor-b-step48.png。
+
+### PR-AUDIO-METERS-110 峰值 −42 dBFS
+
+「pr:panel/audio-meters」、「pr:panel/source-monitor」
+
+源监视器从 0 连续播放同一条测试音。在 00:00:07:01 取仪表图，读这一档的峰线和绿色条。
+
+左右一致。纯黄峰线 #FFFF00 在 y 635〔423.33〕。其下首行纯色条 y 637〔424.67〕为 #37B546，底部 y 881〔587.33〕为 #378C46。
+
+本机图名为 audio-meters-b-step42.png。尺寸 196 × 938〔130.67 × 625.33〕。
+
+另见本机图 source-monitor-b-step42.png。
+
+### PR-AUDIO-METERS-111 峰值 −36 dBFS
+
+「pr:panel/audio-meters」、「pr:panel/source-monitor」
+
+源监视器从 0 连续播放同一条测试音。在 00:00:09:01 取仪表图，读这一档的峰线和绿色条。
+
+左右一致。纯黄峰线 #FFFF00 在 y 553〔368.67〕。其下首行纯色条 y 554〔369.33〕为 #37C346，底部 y 881〔587.33〕为 #378C46。
+
+本机图名为 audio-meters-b-step36.png。尺寸 196 × 938〔130.67 × 625.33〕。
+
+另见本机图 source-monitor-b-step36.png。
+
+### PR-AUDIO-METERS-112 峰值 −30.01 dBFS
+
+「pr:panel/audio-meters」、「pr:panel/source-monitor」
+
+源监视器从 0 连续播放同一条测试音。在 00:00:11:02 取仪表图，读这一档的峰线和绿色条。
+
+左右一致。纯黄峰线 #FFFF00 在 y 470〔313.33〕。其下首行纯色条 y 472〔314.67〕为 #37D046，底部 y 881〔587.33〕为 #378C46。
+
+本机图名为 audio-meters-b-step30.png。尺寸 196 × 938〔130.67 × 625.33〕。
+
+另见本机图 source-monitor-b-step30.png。
+
+### PR-AUDIO-METERS-113 播放中按空格停止
+
+「pr:panel/audio-meters」、「pr:panel/source-monitor」
+
+最后一档仍有信号。按键前绿条顶部约在 y 472〔314.67〕，黄线 y 470〔313.33〕。在源监视器按空格停播。以发出按键前的时刻为零，记录后续每次采集开始和结束时间。
+
+停在 00:00:11:13。首张停播图采于 37.42 至 48.31 ms，已经只剩 y 881、882〔587.33、588〕的底线。共 71 次采样，直到约 1.51 秒都没有再次抬起。只能确定本次不迟于 48.31 ms 到底。没看清中间过程，无法给出每秒多少分贝。这个结果只对应按空格停止，播放信号自行变小另测。
+
+本机图名为 audio-meters-b-stepstop0.png。尺寸 196 × 938〔130.67 × 625.33〕。
+
+另见本机图 audio-meters-b-steppre.png、source-monitor-b-stepend.png、audio-meters-b-stepstop1.png、audio-meters-b-stepstop2.png、audio-meters-b-stepstop3.png、audio-meters-b-stepstop4.png、audio-meters-b-stepstop5.png、audio-meters-b-stepstop6.png、audio-meters-b-stepstop7.png、audio-meters-b-stepstop8.png、audio-meters-b-stepstop9.png、audio-meters-b-stepstop10.png、audio-meters-b-stepstop11.png、audio-meters-b-stepstop12.png、audio-meters-b-stepstop13.png、audio-meters-b-stepstop14.png、audio-meters-b-stepstop16.png、audio-meters-b-stepstop20.png、audio-meters-b-stepstop24.png、audio-meters-b-stepstop28.png、audio-meters-b-stepstop32.png、audio-meters-b-stepstop36.png、audio-meters-b-stepstop40.png、audio-meters-b-stepstop44.png、audio-meters-b-stepstop48.png、audio-meters-b-stepstop52.png、audio-meters-b-stepstop56.png、audio-meters-b-stepstop60.png、audio-meters-b-stepstop64.png、audio-meters-b-stepstop68.png。
