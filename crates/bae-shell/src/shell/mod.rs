@@ -164,6 +164,7 @@ impl AppModule for ShellModule {
             Arc::new(mac_panels::NotificationWarmUp),
         );
         ui::register_panels(app);
+        bae_ui_panels::project::elsewhere::register(app);
         // BAE's own menu entries (History and Agent panels, Agent workspace),
         // registered next to the AE menus the motion workspace contributes.
         let owner = app.current_owner();

@@ -1237,6 +1237,7 @@ dependencies = [
  "bae-ui",
  "bae-ui-collab",
  "bae-ui-motion",
+ "bae-ui-panels",
  "bae-vector",
  "cc",
  "clap",
