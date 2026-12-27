@@ -455,7 +455,7 @@ impl Gui {
                 };
                 // As `Shell::start_read` and `finish_read`, read at once.
                 if let Some(files::FileOutcome::Read(path)) = outcome {
-                    let lookup = bae_ui_panels::effects::ae_effect_lookup(app.resources());
+                    let lookup = bae_effects::registries::ae_effect_lookup(app.resources());
                     match files::read_project(&path, &lookup) {
                         Ok((opened, report)) => crate::view_state::open_read_project(
                             app,

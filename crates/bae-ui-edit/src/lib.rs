@@ -14,6 +14,7 @@ mod face;
 pub mod habits;
 mod markers;
 mod meters;
+mod mixer;
 mod monitor;
 mod play;
 mod project;
@@ -86,15 +87,6 @@ impl AppModule for EditUiModule {
         windows::register(app, habits, &own, &session);
         bae_ui::i18n::register(bae_ui_panels::project::ZH);
         bae_ui::i18n::register(bae_ui_panels::values::ZH);
-        // What an effect's parameters are, for Effect Controls.
-        let registries = bae_ui_panels::effects::EffectRegistries {
-            defs: app.registry(),
-            infos: app.registry(),
-        };
-        if !registries.defs.is_empty() {
-            bae_ui_panels::effects::set_global(registries.clone());
-        }
-        app.insert_resource(registries);
         let sequences = std::sync::Arc::new(project::Sequences);
         if let Err(error) = app.register_arc::<dyn ItemKind>("Sequence", sequences) {
             debug_assert!(false, "sequences as items: {error}");

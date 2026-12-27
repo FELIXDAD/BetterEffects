@@ -335,7 +335,7 @@ fn render_offscreen(
                 }
                 // As the shell, read at once (no worker).
                 if let Some(crate::files::FileOutcome::Read(path)) = outcome {
-                    let lookup = bae_ui_panels::effects::ae_effect_lookup(resources);
+                    let lookup = bae_effects::registries::ae_effect_lookup(resources);
                     match crate::files::read_project(&path, &lookup) {
                         Ok((opened, read)) => {
                             document.replace_read(opened, read.and_then(|(source, _)| source));

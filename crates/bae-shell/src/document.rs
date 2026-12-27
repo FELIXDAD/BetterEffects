@@ -2066,7 +2066,7 @@ impl Document {
     /// [`Document::replace`]).
     pub fn open(&mut self, path: &Path) -> anyhow::Result<()> {
         if crate::files::opens_as_premiere(path) {
-            let lookup = bae_ui_panels::effects::ae_effect_lookup(&Default::default());
+            let lookup = bae_effects::registries::ae_effect_lookup(&Default::default());
             let (opened, _) = Self::load_premiere(path, &lookup)?;
             self.replace(opened);
             return Ok(());
@@ -2076,7 +2076,7 @@ impl Document {
             // effect crates published.
             let (opened, (source, _)) = Self::load_ae(
                 path,
-                &bae_ui_panels::effects::ae_effect_lookup(&Default::default()),
+                &bae_effects::registries::ae_effect_lookup(&Default::default()),
             )?;
             self.replace_from_ae(opened, source);
             return Ok(());
@@ -2918,7 +2918,7 @@ impl Document {
         let pending = sharing
             .behind_since
             .is_some_and(|t| now.duration_since(t) >= PENDING_SHOWN_AFTER);
-        let too_large = if hub {
+        let too_large = if online {
             connection.session().too_large(&docs)
         } else {
             Vec::new()
