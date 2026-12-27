@@ -91,8 +91,15 @@ def main():
     bae.front()
 
     # As a person opens it: its menu item is only for the window (a script is told so).
-    Mouse(bae, "").menu("Window", "Create Nulls From Paths.jsx")
-    time.sleep(6)
+    # It opens among the panels on the right; its own menu undocks it.
+    mouse = Mouse(bae, "")
+    mouse.menu("Window", "Create Nulls From Paths.jsx")
+    time.sleep(3)
+    mouse.hand.click(mouse.middle("^Create Nulls From Paths · Panel Menu$"))
+    mouse.settle()
+    bae.shot("panel menu")
+    mouse.hand.click(mouse.middle("^Undock Panel$"))
+    time.sleep(5)
     bae.shot("floating")
     results.add(edge(), "a floating panel has its line all around")
     results.end(bae)
