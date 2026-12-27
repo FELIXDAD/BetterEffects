@@ -68,6 +68,20 @@ pub struct ForSave {
 #[derive(Clone, Debug)]
 pub struct Blocks(Arc<Inner>);
 
+/// The blocks of whatever project is open: commands that make pixels put them there.
+#[derive(Clone, Debug, Default)]
+pub struct OpenBlocks(Arc<Mutex<Option<Blocks>>>);
+
+impl OpenBlocks {
+    pub fn set(&self, blocks: Option<Blocks>) {
+        *self.0.lock() = blocks;
+    }
+
+    pub fn get(&self) -> Option<Blocks> {
+        self.0.lock().clone()
+    }
+}
+
 #[derive(Debug)]
 struct Inner {
     /// The folder of all projects' blocks on this computer.

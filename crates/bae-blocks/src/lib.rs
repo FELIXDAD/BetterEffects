@@ -15,7 +15,9 @@ mod shelf;
 mod store;
 
 pub use record::Record;
-pub use store::{Blocks, FOLDER, ForSave, NotThere, from_team, needed, places_of, team_files};
+pub use store::{
+    Blocks, FOLDER, ForSave, NotThere, OpenBlocks, from_team, needed, places_of, team_files,
+};
 
 /// Where the files are that documents were opened from (`.psd`, `.ai`), whole, in a project's file.
 pub const ORIGINALS: &str = "assets/originals/";
