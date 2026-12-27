@@ -9,7 +9,7 @@ use std::os::fd::AsRawFd as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{OnceLock, mpsc};
+use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -48,51 +48,47 @@ fn not_started(error: io::Error) -> MediaError {
     MediaError::NoEncoder(MISSING)
 }
 
-/// What is missing to write `codec`. Looked for again every few seconds where
-/// there is no program: it may be installed meanwhile.
+/// What is missing to write `codec`.
 pub(crate) fn missing(codec: VideoCodec) -> Option<&'static str> {
-    static LOOKED: Mutex<Option<Instant>> = Mutex::new(None);
-    if Encoders::found().is_none() {
-        let mut looked = LOOKED.lock();
-        if looked.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
-            return Some(MISSING);
-        }
-        *looked = Some(Instant::now());
-    }
-    match Encoders::get() {
-        Ok(encoders) => encoders.of(codec).is_none().then_some(LIMITED),
-        Err(_) => Some(MISSING),
-    }
+    encoder_of(codec).err()
+}
+
+/// The program's encoder of `codec`, or what is missing.
+fn encoder_of(codec: VideoCodec) -> Result<&'static str, &'static str> {
+    let encoders = Encoders::get().ok_or(MISSING)?;
+    encoders.of(codec).ok_or(LIMITED)
 }
 
 /// The encoders of that program BAE uses, by their names in it.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 struct Encoders {
     h264: Option<&'static str>,
     hevc: Option<&'static str>,
     prores: Option<&'static str>,
 }
 
-static FOUND: OnceLock<Encoders> = OnceLock::new();
-
 impl Encoders {
-    /// Asked until there is a program that answers: it may be installed while
-    /// BAE runs.
-    fn get() -> Result<&'static Self, MediaError> {
-        if let Some(found) = Self::found() {
-            return Ok(found);
+    /// `None`: there is no program. While anything is missing it is asked again every few
+    /// seconds: that may be installed meanwhile.
+    fn get() -> Option<Self> {
+        static FOUND: Mutex<Option<(Instant, Option<Encoders>)>> = Mutex::new(None);
+        let mut found = FOUND.lock();
+        if let Some((asked, encoders)) = *found
+            && (encoders.is_some_and(Self::all) || asked.elapsed() < Duration::from_secs(3))
+        {
+            return encoders;
         }
-        let list = ffmpeg()
-            .arg("-encoders")
-            .stdin(Stdio::null())
-            .output()
-            .map_err(not_started)?;
-        let list = String::from_utf8_lossy(&list.stdout).into_owned();
-        Ok(FOUND.get_or_init(|| Self::in_list(&list)))
+        let list = ffmpeg().arg("-encoders").stdin(Stdio::null()).output();
+        let encoders = list
+            .inspect_err(|error| tracing::debug!("ffmpeg: {error}"))
+            .ok()
+            .map(|list| Self::in_list(&String::from_utf8_lossy(&list.stdout)));
+        *found = Some((Instant::now(), encoders));
+        encoders
     }
 
-    fn found() -> Option<&'static Self> {
-        FOUND.get()
+    fn all(self) -> bool {
+        self.h264.is_some() && self.hevc.is_some() && self.prores.is_some()
     }
 
     /// `list`: lines like ` V....D libx264   libx264 H.264 / AVC (codec h264)`.
@@ -111,7 +107,7 @@ impl Encoders {
         }
     }
 
-    fn of(&self, codec: VideoCodec) -> Option<&'static str> {
+    fn of(self, codec: VideoCodec) -> Option<&'static str> {
         match codec {
             VideoCodec::H264 => self.h264,
             VideoCodec::Hevc => self.hevc,
@@ -251,9 +247,7 @@ struct FfmpegEncoder {
 
 impl FfmpegEncoder {
     fn new(settings: &EncodeSettings) -> Result<Self, MediaError> {
-        let encoder = Encoders::get()?
-            .of(settings.codec)
-            .ok_or(MediaError::NoEncoder(LIMITED))?;
+        let encoder = encoder_of(settings.codec).map_err(MediaError::NoEncoder)?;
         if settings.codec == VideoCodec::Hevc && settings.has_alpha() {
             return Err(MediaError::NoEncoder(NO_ALPHA));
         }
@@ -643,7 +637,7 @@ impl Trimmer for FfmpegTrimmer {
 
     /// Without the program the movie goes into the package whole.
     fn supports(&self, info: &MediaInfo) -> bool {
-        info.kind == MediaKind::Movie && Encoders::get().is_ok()
+        info.kind == MediaKind::Movie && Encoders::get().is_some()
     }
 
     fn trim(&self, request: &TrimRequest) -> Result<TrimResult, MediaError> {
@@ -846,58 +840,76 @@ mod tests {
             let (cb, cr) = ((b - y) / 1.8556, (r - y) / 1.5748);
             [16.0 + 219.0 * y, 128.0 + 224.0 * cb, 128.0 + 224.0 * cr]
         };
+        let prores = VideoCodec::ProRes(ProResProfile::Hq);
         let folder = tempfile::tempdir().unwrap();
-        for (width, height) in [(1280, 720), (640, 480)] {
-            for rgb in [
-                [200, 60, 30],
-                [30, 180, 60],
-                [20, 40, 220],
-                [255, 255, 255],
-                [0, 0, 0],
-            ] {
-                let path = folder.path().join("colour.mp4");
-                let rate = FrameRate::FPS_24;
-                let mut settings =
-                    EncodeSettings::new(&path, VideoCodec::H264, width, height, rate);
-                settings.quality = Some(1.0);
-                let mut encoder = FfmpegWriterFormat.create(&settings).unwrap();
-                let pixel = [rgb[0], rgb[1], rgb[2], 255];
-                let frame = CpuFrame {
-                    width,
-                    height,
-                    format: PixelFormat::Rgba8,
-                    data: pixel.repeat((width * height) as usize),
-                    alpha: AlphaMode::Opaque,
-                    color: crate::ColorInfo::srgb(),
-                    pixel_aspect: crate::PixelAspect::SQUARE,
-                };
-                for _ in 0..3 {
-                    encoder.push_frame(&frame).unwrap();
+        for (codec, bits, name) in [
+            (VideoCodec::H264, 8, "colour.mp4"),
+            (VideoCodec::Hevc, 10, "colour.mp4"),
+            (prores, 10, "colour.mov"),
+        ] {
+            for (width, height) in [(1280, 720), (640, 480)] {
+                for rgb in [
+                    [200, 60, 30],
+                    [30, 180, 60],
+                    [20, 40, 220],
+                    [255, 255, 255],
+                    [0, 0, 0],
+                ] {
+                    let path = folder.path().join(name);
+                    let rate = FrameRate::FPS_24;
+                    let mut settings = EncodeSettings::new(&path, codec, width, height, rate);
+                    settings.bit_depth = bits;
+                    settings.quality = Some(1.0);
+                    write(&settings, rgb);
+                    let got = numbers(&path, (width * height) as usize);
+                    let want = ycbcr(rgb);
+                    let off = got.iter().zip(want).map(|(a, b)| (a - b).abs());
+                    assert!(
+                        off.fold(0.0, f64::max) <= 1.5,
+                        "{codec:?}, {rgb:?} at {width}×{height}: {got:?}, not {want:?}"
+                    );
+                    let movie = MediaFormats::builtin()
+                        .open(&path, &OpenOptions::default())
+                        .unwrap();
+                    let color = &movie.info().video.as_ref().unwrap().color;
+                    assert_eq!(color.matrix, MatrixCoefficients::Bt709, "{codec:?}");
                 }
-                encoder.finish().unwrap();
-                // The numbers in the file, not what a reader makes of them.
-                let read = ffmpeg()
-                    .arg("-i")
-                    .arg(&path)
-                    .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p"])
-                    .arg("pipe:1")
-                    .output()
-                    .unwrap();
-                let luma = (width * height) as usize;
-                let at = [luma / 2, luma + luma / 8, luma + luma / 4 + luma / 8];
-                let got = at.map(|i| f64::from(read.stdout[i]));
-                let want = ycbcr(rgb);
-                let off = got.iter().zip(want).map(|(a, b)| (a - b).abs());
-                assert!(
-                    off.fold(0.0, f64::max) <= 1.5,
-                    "{codec:?} {bits} bits, {rgb:?} at {width}×{height}: {got:?}, not {want:?}"
-                );
-                let movie = MediaFormats::builtin()
-                    .open(&path, &OpenOptions::default())
-                    .unwrap();
-                let color = &movie.info().video.as_ref().unwrap().color;
-                assert_eq!(color.matrix, MatrixCoefficients::Bt709);
             }
         }
+    }
+
+    /// Three frames of one colour.
+    #[cfg(feature = "movie-tests")]
+    fn write(settings: &EncodeSettings, [r, g, b]: [u8; 3]) {
+        let (width, height) = (settings.width, settings.height);
+        let frame = CpuFrame {
+            width,
+            height,
+            format: PixelFormat::Rgba8,
+            data: [r, g, b, 255].repeat((width * height) as usize),
+            alpha: AlphaMode::Opaque,
+            color: crate::ColorInfo::srgb(),
+            pixel_aspect: crate::PixelAspect::SQUARE,
+        };
+        let mut encoder = FfmpegWriterFormat.create(settings).unwrap();
+        for _ in 0..3 {
+            encoder.push_frame(&frame).unwrap();
+        }
+        encoder.finish().unwrap();
+    }
+
+    /// Y', Cb and Cr in the middle of the first frame of `path`: the numbers in the file, not
+    /// what a reader makes of them.
+    #[cfg(feature = "movie-tests")]
+    fn numbers(path: &Path, luma: usize) -> [f64; 3] {
+        let read = ffmpeg()
+            .arg("-i")
+            .arg(path)
+            .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p"])
+            .arg("pipe:1")
+            .output()
+            .unwrap();
+        let at = [luma / 2, luma + luma / 8, luma + luma / 4 + luma / 8];
+        at.map(|i| f64::from(read.stdout[i]))
     }
 }
