@@ -177,7 +177,9 @@ fn export_aep() -> CliSubcommand {
 /// Opens a project for a command without a window. The fonts in its package go before installed
 /// ones, as in the window.
 pub(crate) fn open_with_fonts(path: &Path) -> Result<Project, bae_package::PackageError> {
-    let opened = bae_package::open_project(path)?;
+    // (An AE project's footage is looked for in the folders above it.)
+    let whole = std::path::absolute(path);
+    let opened = bae_package::open_project(whole.as_deref().unwrap_or(path))?;
     bae_text::add_project_fonts(opened.font_data());
     Ok(opened.project)
 }
