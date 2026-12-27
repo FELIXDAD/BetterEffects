@@ -49,6 +49,7 @@ impl Bench {
     fn new() -> Self {
         let mut commands = CommandRegistry::with_builtins();
         bae_edit::register_commands(&mut commands).unwrap();
+        bae_motion::register_commands(&mut commands);
         let session = SharedEdit::default();
         let mut bench = Bench {
             ctx: bae_ui::testing::ctx_with_fonts(),
@@ -178,6 +179,7 @@ impl Bench {
             self.said.push(id.clone());
             let own = [
                 "attr.",
+                "key.",
                 "clip.",
                 "gap.",
                 "track.",
@@ -837,7 +839,6 @@ fn the_room_of_the_tracks() {
 #[test]
 fn markers_are_added_and_found() {
     let mut b = Bench::new();
-    bae_motion::register_commands(&mut b.commands);
     let source = SharedEdit::both().1;
     b.session.lock().source = Some(source.clone());
     b.film(0.0, 4.0);
@@ -1153,7 +1154,6 @@ fn a_right_click_selects_what_it_is_on() {
 #[test]
 fn labels_of_clips() {
     let mut b = Bench::new();
-    bae_motion::register_commands(&mut b.commands);
     b.film(0.0, 3.0);
     b.film(3.0, 6.0);
     b.plain();
@@ -1217,7 +1217,6 @@ impl Bench {
 fn dialogs_do_what_they_say() {
     let text = |t: &str| Said::Text(t.into());
     let mut b = Bench::new();
-    bae_motion::register_commands(&mut b.commands);
     b.film(0.0, 4.0);
     // Nothing is selected: there is nothing to do it to.
     assert_eq!(b.dialog("pr.speed", &[]), None);
