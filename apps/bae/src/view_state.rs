@@ -541,7 +541,7 @@ mod tests {
         }
         remember(&app, &mut doc);
         doc.save_as(&bae).unwrap();
-        crate::pack_cli::pack(
+        bae_commands::pack_cli::pack(
             &bae,
             &baez,
             &bae_package::PackOptions::default(),

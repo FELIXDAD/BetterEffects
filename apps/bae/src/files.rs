@@ -18,8 +18,8 @@ use bae_ui::action::ids;
 use crate::document::{AeRefused, Document};
 use crate::i18n::tr;
 pub use bae_host::files::{
-    SHARED_TARGET, is_ae_project, is_bae_project_dir, is_foreign_folder, left_out_text, open_error,
-    opens_as_ae, place_for_script, save_error, save_target, with_project_extension,
+    SHARED_TARGET, is_ae_project, is_bae_project_dir, is_foreign_folder, left_out_text, no_file,
+    open_error, opens_as_ae, save_error, save_target, with_project_extension,
 };
 
 /// The answer to "Save changes before closing?".
@@ -879,18 +879,6 @@ fn unasked(
         doc.add_save_note(refused.left_out(false).replace('\n', "  "));
     }
     (outcome, lacks, dialogs.errors)
-}
-
-/// Why a script's save without a file does not save a project that has none.
-/// `converted`: it is of that older After Effects.
-pub fn no_file(converted: Option<&str>) -> String {
-    let name_one = "name one, as in app.project.save(new File(path))";
-    match converted {
-        Some(version) => format!(
-            "the project was opened from a file of After Effects {version} and is converted now; as in After Effects, it has no file of its own yet: {name_one}"
-        ),
-        None => format!("the project has no file yet: {name_one}"),
-    }
 }
 
 /// The save of a script or an agent, to `target` or where the project is.

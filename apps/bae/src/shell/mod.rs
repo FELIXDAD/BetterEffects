@@ -1155,7 +1155,10 @@ impl Shell {
         }
         #[cfg(windows)]
         crate::view_state::prepare_project_effects(&self.app, &self.document);
-        if let Some(frames) = self.app.resource::<Arc<crate::agent_render::GpuFrames>>() {
+        if let Some(frames) = self
+            .app
+            .resource::<Arc<bae_commands::agent_render::GpuFrames>>()
+        {
             frames.set_gpu(gpu.clone());
         }
         // The UI thread never waits for the warm-up (see `warm_up`).
@@ -1178,7 +1181,10 @@ impl Shell {
             {
                 tasks.push(disk.clone());
             }
-            if let Some(frames) = self.app.resource::<Arc<crate::agent_render::GpuFrames>>() {
+            if let Some(frames) = self
+                .app
+                .resource::<Arc<bae_commands::agent_render::GpuFrames>>()
+            {
                 tasks.push(frames.clone());
             }
             // Frames drawn without something still warming up are incomplete
@@ -2347,7 +2353,7 @@ impl Shell {
             return;
         };
         // Frames for agents: the compositor, its GPU given by the warm-up.
-        let frames = Arc::new(crate::agent_render::GpuFrames::for_app(
+        let frames = Arc::new(bae_commands::agent_render::GpuFrames::for_app(
             &self.app,
             self.prefs.clone(),
         ));
@@ -2374,7 +2380,7 @@ impl Shell {
             .cloned();
         let draw: crate::illustrator_link::Draw = Box::new(move |stage, comp| {
             let desktop = desktop.as_ref().ok_or("nothing to draw with")?;
-            desktop.draw(stage, comp)
+            bae_ui_motion::artwork::Drawn::first_frame(desktop, stage, comp)
         });
         let link = crate::illustrator_link::Link::start(&dirs.state, draw, move |ask| {
             let _ = proxy

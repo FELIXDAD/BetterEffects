@@ -75,7 +75,7 @@ impl AppModule for ModelCliModule {
                 };
                 match m.get_one::<PathBuf>("out") {
                     Some(out) => std::fs::write(out, text + "\n")?,
-                    None => println!("{text}"),
+                    None => bae_platform::outln!("{text}"),
                 }
                 Ok(ExitCode::SUCCESS)
             });
@@ -83,7 +83,7 @@ impl AppModule for ModelCliModule {
         // (issue #111): export-json, pack, mcp here; `bae render` (bae-render)
         // through this resource.
         app.insert_resource(cli::ProjectOpenError(std::sync::Arc::new(|path, error| {
-            crate::file_error::describe_open(path, error)
+            bae_host::file_error::describe_open(path, error)
         })));
         // `bae render` (bae-render) opens a shared folder with everyone's edits
         // since its last save, like export-json, pack and mcp here (sync spec
@@ -106,7 +106,7 @@ impl AppModule for ModelCliModule {
         // language through the app's translation table (`bae render --comp`,
         // #302).
         app.insert_resource(cli::Translator(std::sync::Arc::new(|en| {
-            crate::i18n::tr(en).to_owned()
+            bae_i18n::tr(en).to_owned()
         })));
         for command in [export, export_aep()] {
             if let Err(error) = cli::implement(&registry, app.current_owner(), command) {

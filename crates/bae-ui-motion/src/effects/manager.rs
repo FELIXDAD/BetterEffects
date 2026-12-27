@@ -1,94 +1,33 @@
 //! Enabled effects are a user preference, applied before the first project opens.
-use bae_model::ColdSort as _;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 
 use bae_app::App;
-use bae_model::EffectDef;
-use bae_platform::settings::{SettingsFile, VersionedSettings};
+use bae_host::installed_effects::{Disabled, Installed, InstalledEffect};
+use bae_model::ColdSort as _;
 use bae_ui::dialog::{self, Outcome};
 use bae_ui::{PanelContext, tr};
-use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-struct Disabled(BTreeSet<String>);
-impl VersionedSettings for Disabled {
-    const KIND: &'static str = "disabled-effects";
-    const VERSION: u32 = 1;
-}
-
-#[derive(Debug)]
-struct InstalledEffect {
-    def: Arc<EffectDef>,
-    location: Option<PathBuf>,
-}
-
-#[derive(Debug)]
-pub(super) struct Installed {
-    rows: Vec<InstalledEffect>,
-    at_start: Disabled,
-    next_start: Mutex<Disabled>,
-    file: SettingsFile<Disabled>,
-}
-
-impl Installed {
-    pub(super) fn location(&self, match_name: &str) -> Option<&std::path::Path> {
-        self.rows
-            .iter()
-            .find(|row| row.def.match_name == match_name)?
-            .location
-            .as_deref()
-    }
-
-    pub(super) fn disabled(&self, name: &str) -> bool {
-        self.at_start.0.contains(name)
-    }
-}
-
-/// Snapshots installed effects, then withdraws disabled definitions, render kernels and menu entries.
+/// [`bae_host::installed_effects::configure`], and without the disabled effects' menu entries.
 pub fn configure(app: &mut App, packages: HashMap<String, PathBuf>) {
-    let Some(dirs) = app.resource::<bae_platform::AppDirs>() else {
+    bae_host::installed_effects::configure(app, packages);
+    let menu = app.registry::<bae_ui::menu::MenuItemSpec>();
+    let Some(installed) = app.resource::<Installed>() else {
         return;
     };
-    let file = SettingsFile::<Disabled>::new(dirs.config_file("disabled-effects.json"));
-    let disabled = file.load().value;
-    let defs = app.registry::<EffectDef>();
-    let kernels = app.registry::<dyn bae_render::Effect>();
-    let menu = app.registry::<bae_ui::menu::MenuItemSpec>();
-    let binary = std::env::current_exe().ok();
-    let mut rows = Vec::new();
-    for entry in defs.snapshot().iter() {
-        let def = entry.item().clone();
-        let location = match &def.plugin {
-            Some(p) => packages.get(&p.id).cloned(),
-            None => binary.clone(),
-        };
-        if disabled.0.contains(&def.match_name) {
-            defs.unregister(entry.id());
-            kernels.unregister(entry.id());
-        }
-        rows.push(InstalledEffect { def, location });
+    if installed.at_start.0.is_empty() {
+        return;
     }
-    if !disabled.0.is_empty() {
-        for entry in menu.snapshot().iter() {
-            let spec = entry.item();
-            if spec.action == super::APPLY
-                && spec.params["match_name"]
-                    .as_str()
-                    .is_some_and(|m| disabled.0.contains(m))
-            {
-                menu.unregister(entry.id());
-            }
+    for entry in menu.snapshot().iter() {
+        let spec = entry.item();
+        if spec.action == super::APPLY
+            && spec.params["match_name"]
+                .as_str()
+                .is_some_and(|m| installed.disabled(m))
+        {
+            menu.unregister(entry.id());
         }
     }
-    rows.cold_sort_by(|a, b| a.def.name.cmp(&b.def.name));
-    app.insert_resource(Installed {
-        rows,
-        next_start: Mutex::new(disabled.clone()),
-        at_start: disabled,
-        file,
-    });
 }
 
 /// AE 26's columns and their widths (File Path takes the rest).
@@ -416,6 +355,8 @@ fn path(row: &InstalledEffect) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bae_model::EffectDef;
+    use bae_platform::settings::SettingsFile;
     #[test]
     fn disabling_removes_kernel_and_definition_until_reenabled() {
         let dir = tempfile::tempdir().unwrap();

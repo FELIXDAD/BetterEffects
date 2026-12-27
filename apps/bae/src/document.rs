@@ -42,7 +42,7 @@ mod single_file_tests;
 pub(crate) mod stored;
 #[cfg(all(test, feature = "profile-sync"))]
 mod sync_perf;
-pub use aep::{AeRead, AepSource, save_ae};
+pub use aep::{AeRead, AepSource};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1937,17 +1937,6 @@ impl Document {
         Ok(opened)
     }
 
-    /// [`Document::load`] with the edits of everyone sharing a project
-    /// folder since its last save ([`crate::collab::read_shared`]), for
-    /// reading it without joining the sharing: `bae pack`, `bae --headless`.
-    /// Opening a project to edit it joins the sharing instead, which reads
-    /// those edits as it goes.
-    pub fn load_with_logs(path: &Path) -> anyhow::Result<OpenedProject> {
-        let mut opened = Self::load(path)?;
-        crate::collab::read_shared(path, &mut opened.project.stage, None)?;
-        Ok(opened)
-    }
-
     /// Adopt the exact bytes and model loaded by the Open Project worker.
     pub fn replace_from_ae(&mut self, opened: impl Into<ReadProject>, source: AepSource) {
         self.replace(opened);
@@ -2077,12 +2066,12 @@ impl Document {
     }
 
     /// [`Document::open`], with a shared folder's edits since its last save
-    /// ([`Document::load_with_logs`]): `bae --headless <project>`.
+    /// ([`bae_host::files::load_with_logs`]): `bae --headless <project>`.
     pub fn open_with_logs(&mut self, path: &Path) -> anyhow::Result<()> {
         if crate::files::opens_as_ae(path) {
             return self.open(path);
         }
-        let opened = Self::load_with_logs(path)?;
+        let opened = bae_host::files::load_with_logs(path)?;
         self.replace(opened);
         Ok(())
     }
@@ -5801,7 +5790,7 @@ mod tests {
         make_sublayers_while_sharing(&mut alice, &mut bob);
 
         sync_until(&mut alice, &mut bob, |a, b| !a.is_dirty() && !b.is_dirty());
-        let read = Document::load_with_logs(&path).unwrap();
+        let read = bae_host::files::load_with_logs(&path).unwrap();
         let read: Vec<&str> = read
             .project
             .stage
