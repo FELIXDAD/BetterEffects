@@ -3,6 +3,7 @@
 //! through `bae-edit` and changed by its commands.
 
 mod drag;
+mod drops;
 mod ends;
 mod heads;
 mod paint;
@@ -21,6 +22,7 @@ use egui::{CursorIcon, Key, PointerButton, Pos2, Rect, Sense, Ui, pos2, vec2};
 use serde_json::json;
 
 use crate::actions;
+use crate::effects::Lists;
 use crate::habits::Hold;
 use crate::markers;
 use crate::monitor::PartDrag;
@@ -55,6 +57,8 @@ pub(crate) struct TimelinePanel {
     /// A track whose name is written, that name, and whether it has not begun yet.
     naming: Option<(PrimPath, String, bool)>,
     marks: Option<markers::Dragged>,
+    /// What there is to be dragged onto clips.
+    lists: Option<Lists>,
 }
 
 /// What was let go: shown until the command for it has run, so that nothing jumps back in
@@ -76,7 +80,13 @@ impl TimelinePanel {
             guests: None,
             naming: None,
             marks: None,
+            lists: None,
         }
+    }
+
+    pub fn with(mut self, lists: Lists) -> Self {
+        self.lists = Some(lists);
+        self
     }
 
     /// Something else is shown than the project has.
@@ -229,6 +239,7 @@ impl TimelinePanel {
             long: &|points| scale.long(points),
         };
         markers::on_ruler(ui, cx, session, &own, &mut self.marks);
+        self.effects_over(ui, cx, session, &t, (&scale, &rows));
         self.heads(ui, cx, session, &t, (&rows, heads));
         middle(ui, session, &rows, tracks.union(heads));
         let up = ui.input(|i| i.pointer.any_released());
