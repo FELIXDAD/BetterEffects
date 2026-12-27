@@ -1,0 +1,32 @@
+name: tmp la colours
+on: { push: { branches: ['tmp/la-collin'] } }
+permissions: { contents: write, actions: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+jobs:
+  read:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-22.04] }
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: tmp-la-colours }
+      - uses: actions/download-artifact@v4
+        with: { name: samples, path: s, run-id: 52163544049, github-token: '${{ github.token }}' }
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q >/dev/null; sudo apt-get install -yq libasound2-dev libudev-dev pkg-config >/dev/null 2>&1
+      - run: |
+          export BAE_HOME="$PWD/home"; mkdir -p r
+          git fetch -q --depth 1 origin tmp/la-collin-src && git checkout -q -f FETCH_HEAD || true
+          if [ "$RUNNER_OS" = Linux ]; then cargo test --locked -p bae-media --lib -- --ignored the_component_is_downloaded; fi
+          cargo run --locked -p bae-media --example decoded_colours -- s/* > "r/$RUNNER_OS.txt"; wc -l r/*
+      - if: always()
+        run: |
+          cp -r r out; cd out; echo "${{ job.status }}" > status.txt; git init -q; git config user.name bae; git config user.email bae@users.noreply.github.com; git add .; git commit -qm out
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/tmp/la-collin-out
+      - uses: actions/upload-artifact@v4
+        with: { name: 'read-${{ runner.os }}', path: r, retention-days: 3 }
