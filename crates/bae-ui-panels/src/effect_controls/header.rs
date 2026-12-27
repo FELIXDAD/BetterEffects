@@ -9,7 +9,9 @@ use bae_ui::{Accessible as _, PanelContext, drag, tr, widgets};
 use egui::{Color32, Rect, Response, Sense, Ui, UiBuilder, pos2, vec2};
 use serde_json::json;
 
-use super::rows::{ROW_H, STEP, ae_row, params, recursive_click, short_of_memory, value_x};
+use super::rows::{
+    RESET_W, ROW_H, STEP, ae_row, params, recursive_click, reset_button, short_of_memory, value_x,
+};
 use super::{Controls, ControlsSide, ControlsState, Do, GUTTER, Look, Shown, is_fixed};
 use crate::effects::{
     EffectDrag, below_project_depth, effect_name, gpu_accelerated, instance_name, layer_of,
@@ -20,6 +22,9 @@ use crate::values;
 
 /// AE's warning triangle (an 8-bpc effect in a deeper project).
 const DEPTH_WARNING: Color32 = Color32::from_rgb(0xe8, 0xc4, 0x1c);
+
+/// Where the title of a [`super::Part`] starts, after its twirl.
+const PART_X: f32 = 26.0;
 
 /// Draws what `shown` has. `false`: there is nothing.
 pub fn show(
@@ -40,10 +45,12 @@ pub fn show(
         }
     }
     let look = side.look();
+    // The craft's part is right of a panel that ends before it.
+    let mut place = ui.available_rect_before_wrap();
+    place.max.x -= look.beside;
+    state.edge = place.right();
+    state.starts_closed = look.starts_closed;
     if look.beside > 0.0 {
-        // The craft's part is right of a panel that ends before it.
-        let mut place = ui.available_rect_before_wrap();
-        place.max.x -= look.beside;
         ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
             parts(ui, cx, side, state, &look, shown);
         });
@@ -62,10 +69,19 @@ fn parts(
     shown: &Shown,
 ) {
     for part in &shown.parts {
-        if let Some(title) = &part.title {
-            ae_row(ui, look, |ui, _| {
+        if let (Some(title), Some(key)) = (&part.title, part.key()) {
+            let mut open = !state.collapsed.contains(&key);
+            ae_row(ui, look, |ui, left| {
+                values::goto(ui, left + PART_X - 12.0);
+                if widgets::disclosure(ui, &mut open).clicked() {
+                    state.set_key_open(key, open);
+                }
+                values::goto(ui, left + PART_X);
                 ui.label(egui::RichText::new(title).color(color::TEXT_STRONG));
             });
+            if !open {
+                continue;
+            }
         }
         for c in &part.all {
             one(ui, cx, side, state, look, c, shown.now, 0);
@@ -95,7 +111,7 @@ fn one(
             short_of_memory(side, cx.stage, effect, def, now)
         });
     let line = header(ui, cx, side, state, look, c, now, warning, inside);
-    side.header(ui, cx, c, super::rows::beside(&line, look));
+    side.header(ui, cx, c, super::rows::beside(&line, state.edge, look));
     if state.collapsed.contains(&c.key()) {
         return;
     }
@@ -371,14 +387,27 @@ fn header(
             }
             // About... is in the effect's context menu.
             if def.is_some() {
-                values::goto(ui, edge + value_x(ui, look));
-                if widgets::link(ui, tr("Reset")).clicked() {
+                let reset = if look.reset_buttons {
+                    // In line with the ones of the rows.
+                    let place = Rect::from_x_y_ranges(right - RESET_W..=right, top..=top + height);
+                    let id = ui.id().with(("reset", key.as_str()));
+                    reset_button(ui, place, id, &name)
+                } else {
+                    values::goto(ui, edge + value_x(ui, look));
+                    widgets::link(ui, tr("Reset"))
+                };
+                if reset.clicked() {
                     side.act(cx, Do::Reset { of: c, now });
+                }
+                if look.reset_buttons {
+                    values::goto(ui, edge + value_x(ui, look));
                 }
                 if let Some(plugin) = def.and_then(dialog::registered)
                     && let Some(label) = plugin.options()
                 {
-                    ui.add_space(10.0);
+                    if !look.reset_buttons {
+                        ui.add_space(10.0);
+                    }
                     if widgets::link(
                         ui,
                         if label.is_empty() {

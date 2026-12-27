@@ -270,6 +270,8 @@ pub struct EditSession {
     pub points: Option<Points>,
     /// A transition that is selected, while nothing else is ([`EditSession::fade`]).
     fade: Option<PrimPath>,
+    /// Clips that were cut or copied.
+    pub(crate) copied: Vec<bae_edit::Copied>,
     pub tool: Tool,
     /// Dragged things stick to edges (Snap in Timeline).
     pub snap: bool,
@@ -307,6 +309,7 @@ impl Default for EditSession {
             items: Vec::new(),
             points: None,
             fade: None,
+            copied: Vec::new(),
             tool: Tool::default(),
             snap: true,
             linked: true,

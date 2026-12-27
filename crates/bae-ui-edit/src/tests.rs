@@ -994,3 +994,61 @@ fn a_transition_is_picked_and_cleared() {
     b.frame(Vec::new());
     assert_eq!(b.session.lock().fade(), None);
 }
+
+/// Clips are cut and come back at the playhead, on the tracks that are targeted; the playhead is
+/// behind them then. What is copied can be pasted again, and makes room where it is inserted.
+#[test]
+fn clips_are_cut_and_pasted() {
+    let mut b = Bench::new();
+    b.film(0.0, 3.0);
+    b.film(3.0, 6.0);
+    b.plain();
+    let places = |b: &Bench, track: usize| -> Vec<(f64, f64)> {
+        let t = b.timeline();
+        let clips = t.tracks[track].clips().iter();
+        clips
+            .map(|c| (c.place.start().as_seconds(), c.place.end().as_seconds()))
+            .collect()
+    };
+    b.action("edit.paste", Value::Null);
+    assert_eq!(places(&b, 0), [(0.0, 3.0), (3.0, 6.0)]);
+    b.click(at("V1", 1.0));
+    b.action("edit.cut", Value::Null);
+    assert_eq!(places(&b, 0), [(3.0, 6.0)]);
+    b.session.lock().go_to(s(8.0));
+    b.action("edit.paste", Value::Null);
+    assert_eq!(places(&b, 0), [(3.0, 6.0), (8.0, 11.0)]);
+    assert_eq!(b.session.lock().playhead(), s(11.0));
+    b.session.lock().go_to(s(3.0));
+    b.action("edit.paste", json!({"insert": true}));
+    assert_eq!(places(&b, 0), [(3.0, 6.0), (6.0, 9.0), (11.0, 14.0)]);
+    // Picture and sound came together.
+    let audio = b
+        .timeline()
+        .tracks
+        .iter()
+        .position(|t| t.info.kind == TrackKind::Audio);
+    assert_eq!(places(&b, audio.unwrap()), places(&b, 0));
+}
+
+/// Where no sequence is open yet, what is dragged onto the timeline makes one and is in it.
+#[test]
+fn the_first_one_dropped_makes_a_sequence() {
+    let mut b = Bench::new();
+    bae_ui::drag::install(&b.ctx);
+    let old = b.timeline().sequence.path;
+    b.run("prim.delete", json!({ "path": old }));
+    b.frame(Vec::new());
+    assert!(b.session.lock().active.is_none());
+    let to = pos2(600.0, 200.0);
+    let film = PrimPath::new("/film").unwrap();
+    egui::DragAndDrop::set_payload(&b.ctx, bae_ui::drag::ItemDrag(vec![film]));
+    b.frame(vec![Event::PointerMoved(to)]);
+    b.frame(Vec::new());
+    assert!(bae_ui::drag::accepted(&b.ctx));
+    let release = b.button(to, false);
+    b.frame(vec![release]);
+    b.frame(Vec::new());
+    assert_eq!(b.picture(), ["V1 0-20@0", "A1 0-20@0"]);
+    assert!(b.session.lock().active.is_some());
+}
