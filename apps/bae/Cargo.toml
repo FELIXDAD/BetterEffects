@@ -78,6 +78,12 @@ wry.workspace = true
 # are already in the tree through accesskit_unix and winit).
 rfd = { workspace = true, features = ["xdg-portal", "wayland"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+# Android: the activity's dialogs and clipboard (`shell::android_dialogs`) and the
+# native-activity window.
+bae-android-host.workspace = true
+winit = { workspace = true, features = ["android-native-activity"] }
+
 # Save As on Windows drives IFileSaveDialog itself (`shell::win_save`, issue #126).
 # Same 0.62 line wgpu-hal already links; only the shell dialog bindings are added.
 [target.'cfg(windows)'.dependencies]
