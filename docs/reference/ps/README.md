@@ -67,6 +67,20 @@ Photoshop 27.3.1，Windows 11 专业版 26200，简体中文，3840 × 2160，14
 
 例如 `ps:menu/layer-1166` 在单个可见像素层上显示“向下合并”，多选时显示“合并图层”。单独选中隐藏或全锁的 A 时该项变灰。选中矩形后，图像调整里的色调均化会多出省略号。
 
+## 数值范围和下拉项
+
+在 `tools.json` 的 `options` 与 `filters.json` 的 `parameters` 中，`rangeCase` 指向范围实测编号，`listCase` 指向下拉框实测编号。用编号查同页的 `cases`。上下限随条件变化时还要看 `when` 和 `fixturePx`。初始显示、可键入的字符、移焦后显示、滑轨端点分别核对。原框灰显时先按记录启用。
+
+| 部分 | 实测记录 |
+| --- | --- |
+| 工具选项栏 | [选区](interaction/option-limits-select.md)、[修复](interaction/option-limits-retouch.md)、[绘画](interaction/option-limits-paint.md)、[擦除与明暗](interaction/option-limits-erase.md)、[形状](interaction/option-limits-shape.md)、[画板、文字与视图](interaction/option-limits-canvas.md)、[下拉框](interaction/option-lists.md) |
+| 图像调整 | [影调](interaction/tonal-ranges.md)、[色彩](interaction/color-ranges.md)、[匹配、替换颜色和黑白](interaction/match-ranges.md) |
+| 滤镜库 | [初值](interaction/gallery-effects.md)、[129 个滑块](interaction/gallery-ranges.md)、[16 个下拉框](interaction/gallery-lists.md) |
+| 常规滤镜 | [模糊和边缘](interaction/blur-ranges.md)、[锐化、杂色和位移](interaction/noise-ranges.md)、[扭曲和拼贴](interaction/distort-ranges.md)、[像素化和油画](interaction/pixel-ranges.md)、[波浪联动](interaction/wave-pair.md)、[自定矩阵](interaction/custom-ranges.md)、[滤镜与调整的下拉框](interaction/filter-lists.md) |
+| 镜头、液化与消失点 | [启用条件](interaction/filter-states.md)、[数值框](interaction/workspace-filter-ranges.md)、[下拉框](interaction/lens-filter-lists.md) |
+
+例如液化初始工具的速率框灰显为 0。单击左侧第 4 个工具后速率为 80，输入范围为 0 至 100。波浪的最小波长改成 500 后按 Tab，最大波长从 120 改成 501。若键入 9999 并确认范围提示，焦点还在原框，两个值暂为 998 和 120。
+
 ## 外观记录
 
 每份记录的 `cases` 按操作编号排列，`covers` 反查清单。外观数据在 `layout` 数组里。每项 `screenshot` 对应本机中文界面截图的文件名，仓库只含测量数据。
