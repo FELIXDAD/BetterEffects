@@ -2,7 +2,7 @@
 
 Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中文 · 3840 × 2160，150% · 2026-12-27
 
-本表 5 条，实测 5 条。已量八条滑条的两端。未测手输边界、压感设备和保真度内部数值。
+双击入口 5 条，八条滑条已测两端。新增 18 条输入记录。未测固定模式下灰显的变化量、压感设备和保真度内部值。
 
 - 实机在单画板 RGB 文档中双击。高级工具栏双列停靠在左边。先切到目标工具，确认高亮，再在同一按钮连续单击两次，间隔约 70 ms。模态选项用 Esc 退出。
 - 以下位置和大小都是系统显示缩放 100% 的 px，用 150% 实测值除以 1.5。双击点相对应用窗口左上角。对话框内部坐标相对系统窗口外接框，含透明边缘。画布显示 47.06%，只影响画布。
@@ -22,7 +22,7 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 
 ## 滑条两端
 
-在选项窗内按住滑条，先拖过左端，再拖过右端。保持按下时分别读取文本框。用 Esc 关闭窗口。这里测到的是滑条端点，手输值和确定时的校验未测。
+在选项窗内按住滑条，先拖过左端，再拖过右端。保持按下时分别读取文本框。用 Esc 关闭窗口。此处为滑条端点。手输后按 Tab 的结果见末节，按确定时的校验未测。
 
 | 工具 | 控件 | 初值 | 左端 | 右端 |
 |---|---|---|---|---|
@@ -87,3 +87,51 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | 铅笔 | tool-freehand.png | 374 × 459.33 | 13.33 | (262.67, 233.33, 38.67, 15.33)、(262.67, 289.33, 38.67, 15.33) |
 | 平滑 | tool-freehand-smooth.png | 336 × 201.33 | — | — |
 | 橡皮擦 | tool-eraser.png | 510.67 × 354.67 | 13.33 | (214.67, 164, 38.67, 16)、(414.67, 164, 52.67, 16)、(214.67, 207.33, 38.67, 15.33)、(414.67, 207.33, 52.67, 15.33)、(214.67, 250, 38.67, 16)、(414.67, 250, 52.67, 16) |
+
+## 键入越界值后按 Tab
+
+本组另用单列高级工具栏。画布 47.06%，未选图稿。切到目标工具后双击同一按钮。下表双击点相对主窗，字段点击点相对选项窗左上角。两者均为系统 100% 的 px，由 150% 实测值除以 1.5。英文为对照译名。
+
+依次点入各框，核对文本框焦点，按 Ctrl+A 后输入，不带单位。失焦前读回键入的全部字符，再按 Tab 读回显示值。各框先试正数，再试负数。未弹出提示。最后按 Esc 取消整个窗口。结果适用于本次失焦，不推断提交后精度。
+
+画笔范围下限为 2 px。铅笔的闭合距离和编辑范围下限都是 0 px，三框上限同为 20 px。斑点画笔大小下限 1 pt，橡皮擦最小显示 0 pt。两窗角度都回到 ±180°，圆度均在 0% 至 100% 内。八项可拖数值的失焦结果和原滑条端点一致。
+
+| 工具 | 双击点 | 打开时截图 | 最后一次 Tab 后截图 |
+|---|---|---|---|
+| 画笔 | 24, 328 | tool-brush-input.png | tool-brush-input-after.png |
+| 斑点画笔 | 24, 328 | tool-blob-brush-input.png | tool-blob-brush-input-after.png |
+| 铅笔 | 24, 352 | tool-freehand-input.png | tool-freehand-input-after.png |
+| 橡皮擦 | 24, 376 | tool-eraser-input.png | tool-eraser-input-after.png |
+
+| 工具 | 字段 | 点击点 | 打开时 | 输入 99999 后 | 输入 −99999 后 |
+|---|---|---|---|---|---|
+| 画笔 | 范围 / Within | 271.33, 240.67 | 12 px | 20 px | 2 px |
+| 斑点画笔 | 大小 / Size | 244, 332.67 | 10 pt | 1296 pt | 1 pt |
+| 斑点画笔 | 角度 / Angle | 244, 364 | 0° | 180° | -180° |
+| 斑点画笔 | 圆度 / Roundness | 244, 394.67 | 100% | 100% | 0% |
+| 铅笔 | 闭合距离 / Close paths within | 282, 240.67 | 15 px | 20 px | 0 px |
+| 铅笔 | 范围 / Within | 282, 296.67 | 6 px | 20 px | 0 px |
+| 橡皮擦 | 角度 / Angle | 234, 172 | 0° | 180° | -180° |
+| 橡皮擦 | 圆度 / Roundness | 234, 214.67 | 100% | 100% | 0% |
+| 橡皮擦 | 大小 / Size | 234, 258 | 10 pt | 1296 pt | 0 pt |
+
+| 编号 | 工具 | 按键前 | 操作 | 结果 | 清单 ID |
+|---|---|---|---|---|---|
+| AI-BRUSHINPUT-001 | 画笔 | 范围 12 px | 全选，输入 99999，按 Tab | 20 px | `ai:tool/Adobe Brush Tool` |
+| AI-BRUSHINPUT-002 | 画笔 | 范围 20 px | 全选，输入 -99999，按 Tab | 2 px | `ai:tool/Adobe Brush Tool` |
+| AI-BRUSHINPUT-003 | 斑点画笔 | 大小 10 pt | 全选，输入 99999，按 Tab | 1296 pt | `ai:tool/Adobe Blob Brush Tool` |
+| AI-BRUSHINPUT-004 | 斑点画笔 | 大小 1296 pt | 全选，输入 -99999，按 Tab | 1 pt | `ai:tool/Adobe Blob Brush Tool` |
+| AI-BRUSHINPUT-005 | 斑点画笔 | 角度 0° | 全选，输入 99999，按 Tab | 180° | `ai:tool/Adobe Blob Brush Tool` |
+| AI-BRUSHINPUT-006 | 斑点画笔 | 角度 180° | 全选，输入 -99999，按 Tab | -180° | `ai:tool/Adobe Blob Brush Tool` |
+| AI-BRUSHINPUT-007 | 斑点画笔 | 圆度 100% | 全选，输入 99999，按 Tab | 100% | `ai:tool/Adobe Blob Brush Tool` |
+| AI-BRUSHINPUT-008 | 斑点画笔 | 圆度 100% | 全选，输入 -99999，按 Tab | 0% | `ai:tool/Adobe Blob Brush Tool` |
+| AI-BRUSHINPUT-009 | 铅笔 | 闭合距离 15 px | 全选，输入 99999，按 Tab | 20 px | `ai:tool/Adobe Freehand Tool` |
+| AI-BRUSHINPUT-010 | 铅笔 | 闭合距离 20 px | 全选，输入 -99999，按 Tab | 0 px | `ai:tool/Adobe Freehand Tool` |
+| AI-BRUSHINPUT-011 | 铅笔 | 范围 6 px | 全选，输入 99999，按 Tab | 20 px | `ai:tool/Adobe Freehand Tool` |
+| AI-BRUSHINPUT-012 | 铅笔 | 范围 20 px | 全选，输入 -99999，按 Tab | 0 px | `ai:tool/Adobe Freehand Tool` |
+| AI-BRUSHINPUT-013 | 橡皮擦 | 角度 0° | 全选，输入 99999，按 Tab | 180° | `ai:tool/Adobe Eraser Tool` |
+| AI-BRUSHINPUT-014 | 橡皮擦 | 角度 180° | 全选，输入 -99999，按 Tab | -180° | `ai:tool/Adobe Eraser Tool` |
+| AI-BRUSHINPUT-015 | 橡皮擦 | 圆度 100% | 全选，输入 99999，按 Tab | 100% | `ai:tool/Adobe Eraser Tool` |
+| AI-BRUSHINPUT-016 | 橡皮擦 | 圆度 100% | 全选，输入 -99999，按 Tab | 0% | `ai:tool/Adobe Eraser Tool` |
+| AI-BRUSHINPUT-017 | 橡皮擦 | 大小 10 pt | 全选，输入 99999，按 Tab | 1296 pt | `ai:tool/Adobe Eraser Tool` |
+| AI-BRUSHINPUT-018 | 橡皮擦 | 大小 1296 pt | 全选，输入 -99999，按 Tab | 0 pt | `ai:tool/Adobe Eraser Tool` |
