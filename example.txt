@@ -1,0 +1,17 @@
+   Compiling loro-common v1.18.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-common)
+   Compiling wgpu-hal v30.0.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-hal)
+   Compiling wgpu-core v30.0.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-core)
+   Compiling bae-app v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-app)
+   Compiling bae-android-host v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-android-host)
+   Compiling loro-kv-store v1.18.0
+   Compiling bae-anim v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-anim)
+   Compiling bae-platform v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-platform)
+   Compiling loro-internal v1.18.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-internal)
+   Compiling wgpu-core-deps-windows-linux-android v30.0.2
+   Compiling wgpu v30.0.2
+   Compiling bae-gpu v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu)
+   Compiling loro v1.18.0
+   Compiling bae-model v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-model)
+   Compiling bae-interop-psd v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-psd)
+   Compiling bae-media v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-media)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 53.12s

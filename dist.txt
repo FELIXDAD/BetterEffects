@@ -1,0 +1,69 @@
+$ bash /home/runner/work/betterAfterEffects/betterAfterEffects/tools/android/build.sh x86_64 /tmp/.tmpUAwSTB/ThirdPartyNotices
+   Compiling loro-common v1.18.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-common)
+   Compiling wgpu-hal v30.0.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-hal)
+   Compiling bae-app v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-app)
+   Compiling bae-android-host v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-android-host)
+   Compiling wgpu-core v30.0.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-core)
+   Compiling bae-platform v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-platform)
+   Compiling loro-kv-store v1.18.0
+   Compiling loro-internal v1.18.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-internal)
+   Compiling bae-anim v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-anim)
+   Compiling vello_common v0.1.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/vello_common)
+   Compiling wgpu-core-deps-windows-linux-android v30.0.2
+   Compiling vello_cpu v0.1.0
+   Compiling bae-color v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-color)
+   Compiling vello_shaders v0.12.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/vello_shaders)
+   Compiling bae-render v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-render)
+   Compiling bae-interop-ae v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-ae)
+   Compiling bae-script v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-script)
+   Compiling bae-i18n v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-i18n)
+   Compiling epaint v0.36.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/epaint)
+   Compiling wgpu v30.0.2
+   Compiling bae-gpu v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu)
+   Compiling loro v1.18.0
+   Compiling bae-model v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-model)
+   Compiling vello v0.12.0
+   Compiling bae-ipc v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ipc)
+   Compiling bae-extendscript v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-extendscript)
+   Compiling bae-prefs v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-prefs)
+   Compiling bae-plugin-sdk v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-plugin-sdk)
+   Compiling egui v0.36.2
+   Compiling bae-catalog v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-catalog)
+   Compiling bae-interop-psd v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-psd)
+   Compiling bae-media v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-media)
+   Compiling bae-package v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-package)
+   Compiling bae-vision v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-vision)
+   Compiling bae-effects v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-effects)
+   Compiling bae-sync v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-sync)
+   Compiling bae-vector v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-vector)
+   Compiling bae-text v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-text)
+   Compiling bae-interop-ai v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-ai)
+   Compiling bae-actions v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-actions)
+   Compiling bae-aex-host v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-aex-host)
+   Compiling bae-track v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-track)
+   Compiling bae-ui v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui)
+   Compiling bae-motion v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-motion)
+   Compiling bae-cep v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-cep)
+   Compiling bae-ui-motion v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui-motion)
+   Compiling bae-delta v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-delta)
+   Compiling bae-shell v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-shell)
+   Compiling bae-update v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-update)
+   Compiling egui-wgpu v0.36.2
+   Compiling egui-winit v0.36.2
+   Compiling bae-agent v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-agent)
+   Compiling bae-import v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-import)
+   Compiling bae-ui-collab v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui-collab)
+   Compiling bae-plugin v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-plugin)
+   Compiling bae-aex v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-aex)
+   Compiling bae-host v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-host)
+   Compiling bae-android v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/apps/bae-android)
+    Finished `release` profile [optimized] target(s) in 5m 10s
+-rw-r--r-- 1 runner runner 26404230 Dec 27 22:17 /home/runner/work/betterAfterEffects/betterAfterEffects/target/dist/BAE-0.2.5-x86_64-android.apk
+
+### BAE package: x86_64-linux-android
+
+| Artifact | Size | Budget | Headroom | Result |
+|---|---:|---:|---:|---|
+| `libbae_android.so` | 58.74 MiB (61,594,936 B) | 50.00 MiB | -8.74 MiB (-17.5%) | FAIL (over budget) |
+| `BAE-0.2.5-x86_64-android.apk` | 25.18 MiB (26,404,230 B) | 20.00 MiB | -5.18 MiB (-25.9%) | over (not enforced) |
+

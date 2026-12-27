@@ -1,0 +1,11 @@
+Performing Streamed Install
+Success
+Starting: Intent { cmp=io.github.felixdad.bae/.BaeActivity }
+Status: ok
+LaunchState: COLD
+Activity: io.github.felixdad.bae/.BaeActivity
+TotalTime: 3340
+WaitTime: 3361
+Complete
+== a menu opens
+== a new composition, saved

@@ -1,0 +1,2 @@
+start check failed
+./decoded_colours s/hevc10-bt2020-hlg-full.mp4 hangs
