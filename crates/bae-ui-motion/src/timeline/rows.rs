@@ -1955,8 +1955,10 @@ impl TimelinePanel {
             state.store(ui.ctx(), field_id);
             ui.memory_mut(|m| m.request_focus(field_id));
         }
-        // Keypad Enter ends editing (Return adds a line).
+        // Keypad Enter ends editing (Return adds a line), but for an open
+        // completion it writes that (AE).
         let keypad = ui.memory(|m| m.has_focus(field_id))
+            && !crate::expr_menu::assist::has_list(ui, field_id)
             && ui.input_mut(|i| bae_ui::keymap::consume_pad_enter(i, egui::Modifiers::NONE));
         let shown = crate::expr_menu::assist::show(
             ui,
