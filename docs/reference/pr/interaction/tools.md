@@ -1,6 +1,6 @@
 # 工具 / Tools
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已测外观、13 个工具键的三种焦点和无标签上沿。各工具的拖动与修饰键待测。共 22 项。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已测外观、13 个工具键的三种焦点、无标签上沿、两种选择轨道工具的选区与拖动。其他工具拖动待补。共 47 项。
 
 101 至 105 覆盖 「pr:panel/tools」、「pr:menu/window.tools」。详见 [tools.json](tools.json)。
 
@@ -328,3 +328,287 @@ JSON 的每个 sample 按行列出亮字和控件的可见范围。相邻笔画�
 本机图名为 tools-b-topdown.png。尺寸 81 × 134〔54 × 89.33〕。
 
 另见本机图 tools-b-grab.png、tools-b-release.png。
+
+## 向前、向后选择轨道工具
+
+时间轴有焦点。25 fps，四对链接音视频在 V1、A1 无缝排列。第 1 至 4 对的起点分别是 0、800、1600、2400，尾部边界为 3200。V1、A1 为目标，未锁定。V2 空。每次单击后播放头仍在 967，未写入序列入出点。位置以时间轴面板左上角为原点。两次切换工具前后均检查了工具栏选中行。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+123 至 130 开着链接选择。131 至 138 点时间轴 (135,98)〔90,65.33〕 关掉链接选择，打开序列菜单核对勾已消失。测完点回，核对菜单恢复勾选。用 Shift+A 激活向后选择工具后先把组合键全部松开。文中 Shift 单击是之后另外按住的 Shift。
+
+### PR-TOOLS-123 向前选择，点第二段画面
+
+「pr:panel/tools」、「pr:tool/track-select-forward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」
+
+点空白取消选择，按 A。单击 (789,474)〔526,316〕。
+
+有白框的段号为 V1 2、3、4，A1 2、3、4。第二段本身也在内。
+
+本机图名为 timeline-b-fstv.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 tools-c-forward.png。
+
+### PR-TOOLS-124 向前选择，点第三段声音
+
+「pr:panel/tools」、「pr:tool/track-select-forward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」
+
+保留 123 的白框。单击 (1161,592)〔774,394.67〕。
+
+有白框的段号为 V1 3、4，A1 3、4。两轨的第二段都失去白框。
+
+本机图名为 timeline-b-fsta.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TOOLS-125 向前选择，Shift 点第二段画面
+
+「pr:panel/tools」、「pr:tool/track-select-forward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」
+
+保留 124 的白框。按住 Shift 单击 (789,474)〔526,316〕，再松开 Shift。
+
+有白框的段号为 V1 2、3、4，A1 2、3、4。链接声音仍被一起选中。按住 Shift 后指针改变，松开后恢复。
+
+本机图名为 timeline-b-fstshift.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TOOLS-126 向前选择，点 V2 空白
+
+「pr:panel/tools」、「pr:tool/track-select-forward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」
+
+保留 125 的白框。单击 (789,368)〔526,245.33〕。
+
+有白框的段号为 V1 2、3、4，A1 2、3、4。V2 为空。这一次点空处前后相同，见关闭链接后换位置的对照。
+
+本机图名为 timeline-b-fstempty.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TOOLS-127 向后选择，点第三段画面
+
+「pr:panel/tools」、「pr:tool/track-select-backward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」
+
+按 Shift+A 切到向后选择轨道工具，松开两个键。单击 (1161,474)〔774,316〕。
+
+有白框的段号为 V1 1、2、3，A1 1、2、3。只留下第三对及其左边的片段。
+
+本机图名为 timeline-b-bstv.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 tools-c-backward.png。
+
+### PR-TOOLS-128 向后选择，点第二段声音
+
+「pr:panel/tools」、「pr:tool/track-select-backward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」
+
+保留 127 的白框。单击 (789,592)〔526,394.67〕。
+
+有白框的段号为 V1 1、2，A1 1、2。两轨第三段均失去白框。
+
+本机图名为 timeline-b-bsta.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TOOLS-129 向后选择，Shift 点第三段声音
+
+「pr:panel/tools」、「pr:tool/track-select-backward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」
+
+保留 128 的白框。按住 Shift 单击 (1161,592)〔774,394.67〕，再松开 Shift。
+
+有白框的段号为 V1 1、2、3，A1 1、2、3。链接画面也被选中。按住 Shift 后指针改变，松开后恢复。
+
+本机图名为 timeline-b-bstshift.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TOOLS-130 向后选择，点 V2 空白
+
+「pr:panel/tools」、「pr:tool/track-select-backward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」
+
+保留 129 的白框。单击 (1161,368)〔774,245.33〕。
+
+有白框的段号为 V1 1、2、3，A1 1、2、3。本次选区不变，点 V2 前后均只到第三段。
+
+本机图名为 timeline-b-bstempty.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TOOLS-131 向前选择，Shift 限在 V1
+
+「pr:panel/tools」、「pr:tool/track-select-forward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」
+
+关闭链接选择，取消白框，按 A。按住 Shift 单击 (789,474)〔526,316〕，再松开 Shift。
+
+有白框的段号为 V1 2、3、4，A1 无。声音轨没有白框。对照 125。按住 Shift 后指针改变，松开后恢复。
+
+本机图名为 timeline-b-fsolo.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TOOLS-132 向前选择，普通单击 A1
+
+「pr:panel/tools」、「pr:tool/track-select-forward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」
+
+仍关着链接选择，保留 131 的白框。单击 (1161,592)〔774,394.67〕。
+
+有白框的段号为 V1 3、4，A1 3、4。两轨都从第三段开始选，第二段失去白框。
+
+本机图名为 timeline-b-fsoloav.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TOOLS-133 向前选择，Shift 点空轨
+
+「pr:panel/tools」、「pr:tool/track-select-forward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」
+
+保留 132 的白框。按住 Shift 单击 (789,368)〔526,245.33〕，再松开 Shift。
+
+有白框的段号为 V1 无，A1 无。原白框全部消失。按住 Shift 后指针改变，松开后恢复。
+
+本机图名为 timeline-b-fsoloempty.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TOOLS-134 向前选择，普通单击空轨
+
+「pr:panel/tools」、「pr:tool/track-select-forward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」
+
+V2 为空，各轨没有白框。单击 (1161,368)〔774,245.33〕。
+
+有白框的段号为 V1 3、4，A1 3、4。虽然按在空轨，V1、A1 都从第三段开始选。
+
+本机图名为 timeline-b-fsoloemptyall.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TOOLS-135 向后选择，Shift 限在 A1
+
+「pr:panel/tools」、「pr:tool/track-select-backward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」
+
+按 Shift+A 切换为向后选择，松开两键。按住 Shift 单击 (1161,592)〔774,394.67〕，再松开 Shift。
+
+有白框的段号为 V1 无，A1 1、2、3。只选中第三段声音及前面的声音。对照 129。按住 Shift 后指针改变，松开后恢复。
+
+本机图名为 timeline-b-bsolo.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TOOLS-136 向后选择，普通单击 V1
+
+「pr:panel/tools」、「pr:tool/track-select-backward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」
+
+仍关着链接选择，保留 135 的白框。单击 (789,474)〔526,316〕。
+
+有白框的段号为 V1 1、2，A1 1、2。画面、声音均选到第二段。
+
+本机图名为 timeline-b-bsoloav.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TOOLS-137 向后选择，Shift 点空轨
+
+「pr:panel/tools」、「pr:tool/track-select-backward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」
+
+保留 136 的白框。按住 Shift 单击 (1161,368)〔774,245.33〕，再松开 Shift。
+
+有白框的段号为 V1 无，A1 无。原白框全部消失。按住 Shift 后指针改变，松开后恢复。
+
+本机图名为 timeline-b-bsoloempty.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TOOLS-138 向后选择，普通单击空轨
+
+「pr:panel/tools」、「pr:tool/track-select-backward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」
+
+V2 为空，各轨没有白框。单击 (789,368)〔526,245.33〕。
+
+有白框的段号为 V1 1、2，A1 1、2。空轨上的横坐标决定两轨都选到第二段。点回链接选择，按 A 再按 V 恢复原工具，保存后四对片段和原始区间一致。
+
+本机图名为 timeline-b-bsoloemptyall.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 tools-c-pointer.png。
+
+## 选择轨道时拖动鼠标
+
+时间轴面板为坐标原点。沿用 123 的四对链接片段，吸附、同步锁定、链接选择开，标尺每 800 帧约 360〔240〕像素。播放头固定在第 967 帧。每次都从原来的四对开始，向前工具在 V1 第二段 (789,474)〔526,316〕 按下，向后工具在 V1 第三段 (1161,474)〔774,316〕 按下。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+### PR-TOOLS-139 把第二对及后面所有片段向右拖
+
+「pr:panel/tools」、「pr:tool/track-select-forward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/edit.undo」
+
+使用向前选择轨道工具。右移 23〔15.33〕像素，停一下。继续到总位移 45〔30〕像素，松开。
+
+提示从 +00:00:02:03 到 +00:00:04:00。第一对不动，第 2 至 4 对均右移 100 帧，起点为 900、1700、2500。V1、A1 都空出 [800,900)，末端延长至 3300。第二至第四对白框保留，撤销后白框消失。编辑菜单写撤消。Ctrl+Z 一次恢复。
+
+本机图名为 timeline-b-fwdrag1.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-fwdrag1drag.png、timeline-b-fwdrag1to.png、timeline-b-fwdrag1undo.png。
+
+### PR-TOOLS-140 拖动中按 Esc
+
+「pr:panel/tools」、「pr:tool/track-select-forward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」、「pr:menu/sequence.snap-in-timeline」
+
+使用向前选择轨道工具。同方向拖到 45〔30〕像素。保持左键按下，按 Esc 再松鼠标。
+
+还没松开鼠标时，指针已从拖动状态回到向前选轨状态。松手后四对区间不变，第二到第四对仍有白框。
+
+本机图名为 timeline-b-fwcancel.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-fwcanceldrag.png、timeline-b-fwcancelto.png、timeline-b-fwcancelesc.png。
+
+### PR-TOOLS-141 选区已经顶到序列起点
+
+「pr:panel/tools」、「pr:tool/track-select-backward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」、「pr:menu/sequence.snap-in-timeline」
+
+使用向后选择轨道工具。向左拖 45〔30〕像素后松开。
+
+前三对出现白框。第一对左端仍为 0，四对片段都没有移动。
+
+本机图名为 timeline-b-bwdrag1.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-bwdrag1drag.png、timeline-b-bwdrag1to.png。
+
+### PR-TOOLS-142 向前选择，拖动中切换 Shift
+
+「pr:panel/tools」、「pr:tool/track-select-forward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/edit.undo」
+
+使用向前选择轨道工具。先向右拖 23〔15.33〕像素，再按住 Shift，继续向右拖到总位移 45〔30〕。松开 Shift，继续到 63〔42〕后松开鼠标。
+
+按修饰键前提示 +00:00:02:03。按住后提示回到 +00:00:00:00，预览回原位。松开后又能横移。最终提示 +00:00:06:17，第二段起点吸到 967。第二到第四对均右移 167 帧，第一对不动。末尾到 3367。编辑菜单写撤消。Ctrl+Z 一次恢复。
+
+本机图名为 timeline-b-fwshift.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-fwshiftdrag.png、timeline-b-fwshiftheld.png、timeline-b-fwshiftreleased.png、timeline-b-fwshiftundo.png。
+
+### PR-TOOLS-143 向前选择，拖动中切换 Alt
+
+「pr:panel/tools」、「pr:tool/track-select-forward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/edit.undo」
+
+使用向前选择轨道工具。先向右拖 23〔15.33〕像素，再按住 Alt，继续向右拖到总位移 45〔30〕。松开 Alt，继续到 63〔42〕后松开鼠标。
+
+按修饰键前提示 +00:00:02:03。按住时提示 +00:00:04:00。按下和松开时未测到指针变化。此处先松键，不能据此判断一直按到放下是否复制。最终提示 +00:00:06:17，第二段起点吸到 967。第二到第四对均右移 167 帧，第一对不动。末尾到 3367。编辑菜单写撤消。Ctrl+Z 一次恢复。
+
+本机图名为 timeline-b-fwalt.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-fwaltdrag.png、timeline-b-fwaltheld.png、timeline-b-fwaltreleased.png、timeline-b-fwaltundo.png。
+
+### PR-TOOLS-144 向前选择，拖动中切换 Ctrl
+
+「pr:panel/tools」、「pr:tool/track-select-forward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/edit.undo」
+
+使用向前选择轨道工具。先向右拖 23〔15.33〕像素，再按住 Ctrl，继续向右拖到总位移 45〔30〕。松开 Ctrl，继续到 63〔42〕后松开鼠标。
+
+按修饰键前提示 +00:00:02:03。按住时指针改变，插入位置出现竖虚线和多轨三角标，提示 +00:00:04:00。松键后指针和预览恢复普通拖动。最终提示 +00:00:06:17，第二段起点吸到 967。第二到第四对均右移 167 帧，第一对不动。末尾到 3367。编辑菜单写撤消。Ctrl+Z 一次恢复。
+
+本机图名为 timeline-b-fwctrl.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-fwctrldrag.png、timeline-b-fwctrlheld.png、timeline-b-fwctrlreleased.png、timeline-b-fwctrlundo.png。
+
+### PR-TOOLS-145 向后选择，拖动中切换 Shift
+
+「pr:panel/tools」、「pr:tool/track-select-backward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/edit.undo」
+
+使用向后选择轨道工具。先向右拖 23〔15.33〕像素，再按住 Shift，继续向右拖到总位移 45〔30〕。松开 Shift，继续到 63〔42〕后松开鼠标。
+
+按修饰键前提示 +00:00:02:03。按住后提示回到 +00:00:00:00，预览回原位。松开后又能横移。最终提示 +00:00:06:17，第二段起点吸到 967。前三对起点为 167、967、1767。第四对缩为 [2567,3200)，源入点变为 967。编辑菜单写撤消。Ctrl+Z 一次恢复。
+
+本机图名为 timeline-b-bwshift.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-bwshiftdrag.png、timeline-b-bwshiftheld.png、timeline-b-bwshiftreleased.png、timeline-b-bwshiftundo.png。
+
+### PR-TOOLS-146 向后选择，拖动中切换 Alt
+
+「pr:panel/tools」、「pr:tool/track-select-backward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/edit.undo」
+
+使用向后选择轨道工具。先向右拖 23〔15.33〕像素，再按住 Alt，继续向右拖到总位移 45〔30〕。松开 Alt，继续到 63〔42〕后松开鼠标。
+
+按修饰键前提示 +00:00:02:03。按住时提示 +00:00:04:00。按下和松开时未测到指针变化。此处先松键，不能据此判断一直按到放下是否复制。最终提示 +00:00:06:17，第二段起点吸到 967。前三对起点为 167、967、1767。第四对缩为 [2567,3200)，源入点变为 967。编辑菜单写撤消。Ctrl+Z 一次恢复。
+
+本机图名为 timeline-b-bwalt.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-bwaltdrag.png、timeline-b-bwaltheld.png、timeline-b-bwaltreleased.png、timeline-b-bwaltundo.png。
+
+### PR-TOOLS-147 向后选择，拖动中切换 Ctrl
+
+「pr:panel/tools」、「pr:tool/track-select-backward」、「pr:panel/timeline」、「pr:menu/sequence.linked-selection」、「pr:menu/sequence.snap-in-timeline」、「pr:menu/edit.undo」
+
+使用向后选择轨道工具。先向右拖 23〔15.33〕像素，再按住 Ctrl，继续向右拖到总位移 45〔30〕。松开 Ctrl，继续到 63〔42〕后松开鼠标。
+
+按修饰键前提示 +00:00:02:03。按住时指针改变，插入位置出现竖虚线和多轨三角标，提示 +00:00:04:00。松键后指针和预览恢复普通拖动。最终提示 +00:00:06:17，第二段起点吸到 967。前三对起点为 167、967、1767。第四对缩为 [2567,3200)，源入点变为 967。编辑菜单写撤消。Ctrl+Z 一次恢复。
+
+本机图名为 timeline-b-bwctrl.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-bwctrldrag.png、timeline-b-bwctrlheld.png、timeline-b-bwctrlreleased.png、timeline-b-bwctrlundo.png。
