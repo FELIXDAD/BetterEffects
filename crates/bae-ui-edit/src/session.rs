@@ -268,12 +268,19 @@ pub struct EditSession {
     pub items: Vec<PrimPath>,
     /// Edit points that are selected, instead of clips.
     pub points: Option<Points>,
+    /// A transition that is selected, while nothing else is ([`EditSession::fade`]).
+    fade: Option<PrimPath>,
+    /// Clips that were cut or copied.
+    pub(crate) copied: Vec<bae_edit::Copied>,
     pub tool: Tool,
     /// Dragged things stick to edges (Snap in Timeline).
     pub snap: bool,
     /// A clip brings what it is linked with (Linked Selection).
     pub linked: bool,
     pub shows: Shows,
+    /// The default transition of pictures and that of sounds, and how long one is.
+    pub(crate) fades: [String; 2],
+    pub(crate) fade_long: Time,
     /// Playing begins again at the end (Loop Playback).
     pub repeat: bool,
     /// Which of the shuttle's keys were down when a panel was drawn last.
@@ -301,10 +308,14 @@ impl Default for EditSession {
             markers: Markers::default(),
             items: Vec::new(),
             points: None,
+            fade: None,
+            copied: Vec::new(),
             tool: Tool::default(),
             snap: true,
             linked: true,
             shows: Shows::default(),
+            fades: PREMIERE.fades.map(str::to_owned),
+            fade_long: Time::from_seconds(1.0),
             repeat: false,
             held: [false; 3],
             creeps: None,
@@ -320,6 +331,10 @@ impl EditSession {
     /// As the project is now: what is gone is not open and not selected any more. A
     /// project that has a sequence shows one. Nothing is done where nothing changed.
     pub fn sync(&mut self, stage: &Stage) {
+        if self.fade().is_none() {
+            // (It does not come back once the other selection is gone.)
+            self.fade = None;
+        }
         let read = |p: &PrimPath| self.timelines.contains_key(p);
         if self.synced == Some(stage.revision()) && self.active.as_ref().is_none_or(read) {
             return;
@@ -356,6 +371,7 @@ impl EditSession {
                 self.marked.retain(|m| stage.prim(m).is_some());
                 let there = |p: &Points| p.ends.iter().all(|(c, _)| t.clip(c).is_some());
                 self.points = self.points.take().filter(there);
+                self.fade = self.fade.take().filter(|p| stage.prim(p).is_some());
             }
         }
     }
@@ -368,8 +384,7 @@ impl EditSession {
         if self.active.as_ref() != Some(sequence) {
             self.transport.stop();
             self.active = Some(sequence.clone());
-            self.selected.clear();
-            self.points = None;
+            self.pick_fade(None);
             self.synced = None;
         }
     }
@@ -379,8 +394,7 @@ impl EditSession {
         if self.active.as_ref() == Some(sequence) {
             self.transport.stop();
             self.active = self.open.last().cloned();
-            self.selected.clear();
-            self.points = None;
+            self.pick_fade(None);
             self.synced = None;
         }
     }
@@ -630,6 +644,19 @@ impl EditSession {
             let on = !view.patch[usize::from(sound)].off;
             on.then(|| t.tracks[track].info.path.clone())
         })
+    }
+
+    /// The transition that is selected.
+    pub fn fade(&self) -> Option<&PrimPath> {
+        let alone = self.selected.is_empty() && self.points.is_none();
+        self.fade.as_ref().filter(|_| alone)
+    }
+
+    /// Selects a transition, or none, and nothing else.
+    pub(crate) fn pick_fade(&mut self, transition: Option<PrimPath>) {
+        self.selected.clear();
+        self.points = None;
+        self.fade = transition;
     }
 
     /// Selects a clip with what goes along with it, or takes it out again (`more`: the

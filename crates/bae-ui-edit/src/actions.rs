@@ -11,8 +11,10 @@ use bae_model::Time;
 use bae_ui::{ActionHandler, ActionInfo, CommandVariant, Invocation, PanelContext};
 use serde_json::{Value, json};
 
+use crate::effects;
 use crate::habits::Habits;
 use crate::markers;
+use crate::project;
 use crate::session::{Deck, EditSession, SharedEdit, Tool};
 use crate::timeline::{fit, zoom};
 
@@ -25,9 +27,11 @@ const PLAY_MARKED: &str = "edit.play_in_to_out";
 pub(crate) const LOOP: &str = "edit.loop";
 pub(crate) const MARK: &str = "edit.mark";
 const CLEAR_MARKS: &str = "edit.clear_marks";
+pub(crate) const IMPORT: &str = "edit.import";
 pub(crate) const INSERT: &str = "edit.insert";
 pub(crate) const OVERWRITE: &str = "edit.overwrite";
 pub(crate) const MARKER: &str = "edit.marker";
+const TRANSITION: &str = "edit.transition";
 const TARGET: &str = "edit.target";
 const PATCH: &str = "edit.patch";
 const HEIGHT: &str = "edit.track_height";
@@ -40,6 +44,10 @@ pub(crate) const DESELECT: &str = "edit.deselect_all";
 const SELECT_HERE: &str = "edit.select_at_playhead";
 pub(crate) const CLEAR: &str = "edit.clear";
 const RIPPLE_DELETE: &str = "edit.ripple_delete";
+pub(crate) const CUT: &str = "edit.cut";
+pub(crate) const COPY: &str = "edit.copy";
+pub(crate) const PASTE: &str = "edit.paste";
+const ENABLE: &str = "edit.enable";
 const ADD_EDIT: &str = "edit.add_edit";
 const LINK: &str = "edit.link";
 const NUDGE: &str = "edit.nudge";
@@ -111,6 +119,12 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
     let habits = session.habits;
     if !habits.actions.iter().any(|(id, _)| *id == action.id) {
         return false;
+    }
+    if action.id == IMPORT {
+        // (The window that asks waits for the user: nothing is held meanwhile.)
+        drop(session);
+        project::ask(shared, cx);
+        return true;
     }
     session.sync(cx.stage);
     let params = &action.params;
@@ -224,8 +238,7 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
             session.selected = all.map(|(_, c)| c.path.clone()).collect();
         }
         DESELECT => {
-            session.selected.clear();
-            session.points = None;
+            session.pick_fade(None);
         }
         SELECT_HERE => {
             let now = session.playhead();
@@ -240,6 +253,21 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
             };
             place(&mut session, mode, cx);
         }
+        TRANSITION => {
+            for (sound, of) in [(false, "video"), (true, "audio")] {
+                if word("of").is_some_and(|w| w != of) {
+                    continue;
+                }
+                let ends = effects::meant(&session, sound);
+                // (Both are asked for: what there is of them is enough.)
+                if ends.is_empty() && word("of").is_none() {
+                    continue;
+                }
+                let name = &session.fades[usize::from(sound)];
+                let align = bae_edit::Align::Center;
+                effects::put_transition(name, &ends, session.fade_long, align, cx);
+            }
+        }
         MARKER => markers::run(&mut session, word("what").unwrap_or("add"), cx),
         TARGET | PATCH | HEIGHT => {
             let half = match word("of") {
@@ -249,11 +277,60 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
             };
             tracks(&mut session, &action.id, half, number("by"));
         }
+        CLEAR | RIPPLE_DELETE if session.fade().is_some() => {
+            let gone: Vec<_> = session.fade().into_iter().collect();
+            cx.invoke_with("transition.remove", json!({ "transitions": gone }));
+        }
         CLEAR | RIPPLE_DELETE if chosen.is_empty() => cx.notice("No clip is selected."),
         CLEAR | RIPPLE_DELETE => {
             let ripple = action.id == RIPPLE_DELETE;
             let params = json!({"clips": chosen, "ripple": ripple, "linked": linked});
             cx.invoke_with("clip.delete", params);
+        }
+        CUT | COPY | ENABLE if chosen.is_empty() => cx.notice("No clip is selected."),
+        CUT | COPY => {
+            let t = session.timeline();
+            let kept = t.map(|t| bae_edit::copied(cx.stage, t, &chosen));
+            session.copied = kept.unwrap_or_default();
+            if action.id == CUT {
+                let params = json!({"clips": chosen, "linked": false});
+                cx.invoke_with("clip.delete", params);
+            }
+        }
+        PASTE if session.copied.is_empty() => cx.notice("Nothing was copied."),
+        PASTE => {
+            // From the lowest track that is targeted on, else from the first.
+            let targets = session.targets();
+            let t = session.timeline();
+            let lowest = |kind: TrackKind| {
+                let mut own = t?.tracks.iter().map(|t| &t.info).filter(|i| i.kind == kind);
+                let on = own.clone().find(|i| targets.contains(&i.path));
+                on.or_else(|| own.next()).map(|i| i.path.clone())
+            };
+            let [video, audio] = [TrackKind::Video, TrackKind::Audio].map(lowest);
+            let at = session.playhead();
+            let insert = params.get("insert").and_then(Value::as_bool) == Some(true);
+            let ends = session.copied.iter().map(|c| c.after + c.duration());
+            let long = ends.max().unwrap_or_default();
+            let params = json!({
+                "sequence": sequence, "at": at, "clips": session.copied,
+                "video": video, "audio": audio,
+                "mode": if insert { "insert" } else { "overwrite" },
+            });
+            cx.invoke_with("clip.paste", params);
+            session.go_to(at + long);
+        }
+        ENABLE => {
+            // All of them, unless all are.
+            let t = session.timeline();
+            let on = t.is_some_and(|t| {
+                let mut all = chosen.iter().filter_map(|c| t.clip(c));
+                all.any(|(_, c)| !c.enabled)
+            });
+            let value = json!(bae_model::Value::Bool(on));
+            let one = |c| json!({"path": c, "attr": "enabled", "time": Time::ZERO, "value": value});
+            let edits: Vec<_> = chosen.iter().map(one).collect();
+            cx.invoke_with("attr.set_many", json!({ "edits": edits }));
         }
         ADD_EDIT => {
             // Of what is selected, else on the tracks that are targeted.

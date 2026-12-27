@@ -45,6 +45,8 @@ pub struct Habits {
     /// Of the Project panel.
     pub columns: &'static [Column],
     pub colors: Colors,
+    /// The default transitions, of pictures and of sounds, until the user has others.
+    pub fades: [&'static str; 2],
     /// The colours of markers and what they are called, by their number.
     pub markers: [(Color32, &'static str); 8],
     pub ends: Ends,

@@ -59,6 +59,9 @@ fn over_a_cut_it_is_one() {
         // A second in the middle: twelve frames before, thirteen after.
         assert_eq!(there(&stage, 1, true), Some((12, 13, true)));
         assert_eq!(there(&stage, 0, false), None);
+        let own = stage.prim(&p(made[0].as_str().unwrap())).unwrap();
+        let name = own.value("match_name").and_then(Value::as_str);
+        assert_eq!(name, Some("AE_Impact_Dissolve"));
     }
     for (align, is) in [("start", (0, 25, true)), ("end", (25, 0, true))] {
         run(

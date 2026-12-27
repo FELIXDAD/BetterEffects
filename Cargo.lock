@@ -1046,6 +1046,7 @@ name = "bae-package"
 version = "0.2.5"
 dependencies = [
  "bae-anim",
+ "bae-blocks",
  "bae-model",
  "schemars",
  "serde",
@@ -1059,6 +1060,8 @@ dependencies = [
 name = "bae-photo"
 version = "0.2.5"
 dependencies = [
+ "bae-app",
+ "bae-blocks",
  "bae-gpu",
  "bae-model",
  "blake3",
@@ -1073,6 +1076,10 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "rayon",
  "rustc-hash 2.1.3",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
  "winit",
 ]
 
@@ -1261,6 +1268,7 @@ dependencies = [
 name = "bae-sync"
 version = "0.2.5"
 dependencies = [
+ "bae-blocks",
  "bae-model",
  "blake3",
  "notify",
@@ -1363,10 +1371,14 @@ version = "0.2.5"
 dependencies = [
  "bae-app",
  "bae-edit",
+ "bae-effects",
  "bae-gpu",
+ "bae-import",
+ "bae-interop-edit",
  "bae-media",
  "bae-model",
  "bae-motion",
+ "bae-prefs",
  "bae-render",
  "bae-ui",
  "bae-ui-panels",
