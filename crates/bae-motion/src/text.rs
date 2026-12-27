@@ -302,7 +302,9 @@ impl Command for SetTextBox {
         let Some(mut spec) = query::attr_spec(tx.stage(), &p.layer, SOURCE).cloned() else {
             return Err(fail(format!("{} is not a text layer", p.layer)));
         };
-        let size = [p.size[0].max(1.0), p.size[1].max(1.0)];
+        let size = p
+            .size
+            .map(|side| tx.within(&p.layer, "size", side, [1.0, f64::INFINITY]));
         for value in spec
             .value
             .iter_mut()
@@ -589,7 +591,8 @@ pub struct TextStyleChange {
 }
 
 impl TextStyleChange {
-    /// `doc` with the change applied.
+    /// `doc` with the change applied. (What is written of it is within AE's limits,
+    /// see `bae_model::limits`.)
     pub fn apply(&self, doc: &mut TextDocument, range: std::ops::Range<usize>) {
         let defaults = TextDocument::new("", DEFAULT_FONT, DEFAULT_SIZE);
         doc.edit_styles(range.clone(), |doc| {
@@ -611,10 +614,10 @@ impl TextStyleChange {
                 doc.font = stored_font(f.clone());
             }
             if let Some(v) = self.font_size {
-                doc.font_size = v.clamp(0.1, 1296.0);
+                doc.font_size = v;
             }
             if let Some(v) = self.leading {
-                doc.leading = Some(v.max(0.0));
+                doc.leading = Some(v);
             }
             if self.auto_leading == Some(true) {
                 doc.leading = None;
@@ -626,19 +629,19 @@ impl TextStyleChange {
                 (doc.auto_kern, doc.kerning) = (kern, 0.0);
             }
             if let Some(v) = self.kerning {
-                (doc.auto_kern, doc.kerning) = (bae_model::AutoKern::None, whole_kerning(v));
+                (doc.auto_kern, doc.kerning) = (bae_model::AutoKern::None, v);
             }
             if let Some(v) = self.baseline_shift {
                 doc.baseline_shift = v;
             }
             if let Some(v) = self.vertical_scale {
-                doc.vertical_scale = v.clamp(1.0, 10000.0);
+                doc.vertical_scale = v;
             }
             if let Some(v) = self.horizontal_scale {
-                doc.horizontal_scale = v.clamp(1.0, 10000.0);
+                doc.horizontal_scale = v;
             }
             if let Some(v) = self.tsume {
-                doc.tsume = v.clamp(0.0, 100.0);
+                doc.tsume = v;
             }
             if let Some(c) = self.fill_color {
                 doc.fill_color = c;
@@ -665,7 +668,7 @@ impl TextStyleChange {
                 doc.stroke_off_color = None;
             }
             if let Some(v) = self.stroke_width {
-                doc.stroke_width = v.max(0.0);
+                doc.stroke_width = v;
             }
             if let Some(v) = self.stroke_over_fill {
                 doc.stroke_over_fill = v;
@@ -702,7 +705,7 @@ impl TextStyleChange {
             }
         });
         if let Some(v) = self.first_kerning {
-            doc.first_kerning = whole_kerning(v);
+            doc.first_kerning = v;
         }
         if doc.box_size.is_some() {
             let settings = &mut doc.text_box;
@@ -752,11 +755,6 @@ impl TextStyleChange {
             }
         });
     }
-}
-
-/// Kerning as AE keeps it: whole, −1000 to 1000.
-fn whole_kerning(v: f64) -> f64 {
-    v.round().clamp(-1000.0, 1000.0)
 }
 
 pub struct SetTextStyle;
