@@ -22,9 +22,9 @@ rustc-hash.workspace = true
 serde_json.workspace = true
 smallvec.workspace = true
 
-# It has no bindings for Android with it: they are made from its headers.
+# QuickJS comes without bindings for Android: they are made from its headers.
 [target.'cfg(target_os = "android")'.dependencies]
-rquickjs = { workspace = true, features = ["bindgen"] }
+rquickjs-sys = { workspace = true, features = ["bindgen"] }
 
 [[bench]]
 name = "expressions"
