@@ -1139,6 +1139,9 @@
         "on",
         "on",
         "on"
+      ],
+      "observations": [
+        "render-video"
       ]
     },
     {
@@ -5221,7 +5224,10 @@
       ],
       "titles": {
         "selection": "色调均化..."
-      }
+      },
+      "observations": [
+        "equalize"
+      ]
     },
     {
       "id": "image-1808",
@@ -8965,6 +8971,9 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "replace-footage"
       ]
     },
     {
@@ -8989,6 +8998,9 @@
         "off",
         "off",
         "off"
+      ],
+      "observations": [
+        "interpret-footage"
       ]
     },
     {

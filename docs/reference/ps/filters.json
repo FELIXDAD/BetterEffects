@@ -625,7 +625,10 @@
       "kind": "adjustment",
       "label": "色调均化",
       "en": "Equalize",
-      "parameters": null
+      "parameters": null,
+      "observations": [
+        "equalize"
+      ]
     },
     {
       "id": "filter-8820",
