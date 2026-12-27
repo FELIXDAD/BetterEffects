@@ -1,0 +1,34 @@
+name: tmp la words
+on: { push: { branches: ['tmp/la-words'] } }
+permissions: { contents: write }
+concurrency: { group: 'tmp/la-words', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: line-tables-only, CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+jobs:
+  run:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 80
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: the newest source
+        run: |
+          if git fetch -q --depth 1 origin tmp/la-words-src 2>/dev/null; then git checkout -q -f FETCH_HEAD; fi
+          git log -1 --format=%s
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: tmp-la-ubuntu, save-if: false }
+      - run: 'sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev fonts-noto-cjk fonts-dejavu-core >/dev/null'
+      - name: tests
+        run: |
+          mkdir -p out
+          t() { n=$1; shift; cargo test --locked "$@" > out/test-$n.txt 2>&1 || echo "$n failed" >> out/failed.txt; grep -E "^test result|panicked|FAILED|^error" out/test-$n.txt | head -20 || true; }
+          t prefs -p bae-prefs -p bae-catalog
+          t settings -p bae-ui --lib settings
+          t motion -p bae-ui-motion --lib -- context_menu effects::tests flowchart collect_files package_project catalog::tests
+          test ! -s out/failed.txt
+      - if: always()
+        run: |
+          mkdir -p out; echo "${{ job.status }}" > out/status.txt
+          cd out; git init -q; git config user.name bae; git config user.email bae@users.noreply.github.com
+          git add .; git commit -qm "output of words"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/tmp/la-words-out

@@ -1,5 +1,6 @@
 //! In-process optional decoder. Resolve only the pinned ABI in BAE's data
-//! directory. No system search, external executable or temporary movie.
+//! directory (on Linux also among the system's libraries). No external
+//! executable or temporary movie.
 use crate::{
     AlphaMode, ColorInfo, CpuFrame, FrameRate, FrameRequest, GpuFrame, MediaError, MediaFormat,
     MediaGpu, MediaInfo, MediaKind, MediaSource, PixelAspect, SampleType, VideoInfo,
@@ -15,10 +16,21 @@ mod admission;
 #[cfg(windows)]
 mod cuda;
 mod ffi;
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(
+    all(windows, target_arch = "x86_64"),
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
 mod install;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub use install::install;
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub use install::{download_size, download_url, install, install_from};
 mod pixels;
 mod queue;
 mod reader;
@@ -191,6 +203,26 @@ impl MediaSource for Movie {
     }
     fn interrupt_handle(&self) -> Option<Arc<AtomicBool>> {
         Some(self.queue.cancel())
+    }
+    /// From the sample table, for the clips a package is cut to (the other
+    /// systems cut with their own readers).
+    #[cfg(target_os = "linux")]
+    fn sync_frames(&mut self) -> Option<Vec<i64>> {
+        let video = self.info.video.as_ref()?;
+        let (rate, count) = (video.frame_rate?, video.frame_count? as i64);
+        let moov = crate::mp4::read_moov(&self.info.path)?;
+        let scale = 10_000_000 * i128::from(rate.den);
+        let index = |time: i64| {
+            ((i128::from(time) * i128::from(rate.num) + scale / 2).div_euclid(scale)) as i64
+        };
+        let mut sync: Vec<i64> = crate::mp4::video_samples(&moov)?
+            .filter(|s| s.sync)
+            .map(|s| index(s.presentation))
+            .filter(|index| (0..count).contains(index))
+            .collect();
+        sync.sort_unstable();
+        sync.dedup();
+        Some(sync)
     }
     fn decode_cpu(&mut self, request: &FrameRequest) -> Result<CpuFrame, MediaError> {
         let mut img = self.get(request.index)?;
