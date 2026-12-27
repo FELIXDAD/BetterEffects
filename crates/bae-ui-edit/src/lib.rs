@@ -6,6 +6,7 @@
 //! layout below.
 
 mod actions;
+mod controls;
 mod craft;
 mod effects;
 mod face;
@@ -83,6 +84,16 @@ impl AppModule for EditUiModule {
         let own = habits.panels.iter().map(|(id, _)| *id).collect();
         windows::register(app, habits, &own);
         bae_ui::i18n::register(bae_ui_panels::project::ZH);
+        bae_ui::i18n::register(bae_ui_panels::values::ZH);
+        // What an effect's parameters are, for Effect Controls.
+        let registries = bae_ui_panels::effects::EffectRegistries {
+            defs: app.registry(),
+            infos: app.registry(),
+        };
+        if !registries.defs.is_empty() {
+            bae_ui_panels::effects::set_global(registries.clone());
+        }
+        app.insert_resource(registries);
         let sequences = std::sync::Arc::new(project::Sequences);
         if let Err(error) = app.register_arc::<dyn ItemKind>("Sequence", sequences) {
             debug_assert!(false, "sequences as items: {error}");
@@ -126,6 +137,14 @@ impl AppModule for EditUiModule {
                     let (session, lists) = (session.clone(), lists.clone());
                     Box::new(effects::EffectsPanel::new(session, lists))
                 }),
+                // Covers in part: `pr:PR-FX-003`: no presets, no masks, only one clip at a time
+                // Covers in part: `pr:PR-FX-004`: not in the picture
+                // Covers in part: `pr:panel/effect-controls`: no menu of its own, no controls of the source
+                "edit_effect_controls" => PanelKind::new(*title, move |_| {
+                    let (session, lists) = (session.clone(), lists.clone());
+                    Box::new(controls::ControlsPanel::new(session, lists))
+                })
+                .edits_project(),
                 // Covers in part: `pr:panel/tools`: ten tools, not in groups
                 "edit_tools" => PanelKind::new(*title, move |_| {
                     Box::new(tools::ToolsPanel::new(session.clone()))
