@@ -920,10 +920,18 @@
         "links-panel-menu.png",
         "links-panel-menu-24.png",
         "links-panel-menu-25.png",
-        "links-tab-menu.png"
+        "links-tab-menu.png",
+        "links-jpeg-menu.png",
+        "links-jpeg-menu-copy.png",
+        "links-bare-menu.png",
+        "links-bare-menu-copy.png",
+        "links-jpeg.png",
+        "links-jpeg-expanded.png",
+        "links-jpeg-row.png",
+        "links-bare.png"
       ],
       "first": "AI-LINKS-001",
-      "last": "AI-LINKS-010"
+      "last": "AI-LINKS-019"
     },
     {
       "name": "颜色",
@@ -983,11 +991,11 @@
       "last": "AI-WAND-028"
     }
   ],
-  "menuSummary": "本轮补量 44 个面板或栏的 116 个弹出菜单。面板菜单 40 个，子菜单 31 个，标签右键菜单 45 个，共 955 个非分隔行。按出现位置计数，相同命令可以出现在多个面板。上下文任务栏的更多选项另见该页。",
+  "menuSummary": "本轮补量 44 个面板或栏的 120 个弹出菜单。面板菜单 42 个，子菜单 33 个，标签右键菜单 45 个，共 1001 个非分隔行。按出现位置计数，相同命令可以出现在多个面板。上下文任务栏的更多选项另见该页。",
   "menuCount": {
-    "面板菜单": 40,
-    "条目": 955,
+    "面板菜单": 42,
+    "条目": 1001,
     "标签右键": 45,
-    "子菜单": 31
+    "子菜单": 33
   }
 }

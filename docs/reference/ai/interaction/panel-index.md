@@ -8,7 +8,7 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 
 另见[工具双击去向](tool-double-click.md)、[各工具的控制栏](tool-control-bar.md)、[窗口菜单](menu-window.md)和[首选项 16 个分类](preferences.md)。
 
-本轮补量 44 个面板或栏的 116 个弹出菜单。面板菜单 40 个，子菜单 31 个，标签右键菜单 45 个，共 955 个非分隔行。按出现位置计数，相同命令可以出现在多个面板。上下文任务栏的更多选项另见该页。
+本轮补量 44 个面板或栏的 120 个弹出菜单。面板菜单 42 个，子菜单 33 个，标签右键菜单 45 个，共 1001 个非分隔行。按出现位置计数，相同命令可以出现在多个面板。上下文任务栏的更多选项另见该页。
 
 | 面板 | 证据 | 编号或原因 | 本机截图数 | 清单 ID |
 |---|---|---|---|---|
@@ -60,7 +60,7 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | [资源导出](asset-export.md) | 外观、面板菜单、标签右键 | AI-ASSETEXPORT-001 至 AI-ASSETEXPORT-008 | 6 | `ai:panel/Adobe SmartExport Panel Menu Item`、`ai:menu/Adobe SmartExport Panel Menu Item` |
 | [路径查找器](pathfinder.md) | 外观、面板菜单、标签右键 | AI-PATHFINDER-001 至 AI-PATHFINDER-008 | 6 | `ai:panel/AdobePathfinderPalette1`、`ai:menu/AdobePathfinderPalette1` |
 | [透明度](transparency.md) | 外观、面板菜单、标签右键 | AI-TRANSPARENCY-001 至 AI-TRANSPARENCY-008 | 6 | `ai:panel/Adobe Transparency Palette Menu Item`、`ai:menu/Adobe Transparency Palette Menu Item` |
-| [链接](links.md) | 外观、面板菜单、标签右键 | AI-LINKS-001 至 AI-LINKS-010 | 8 | `ai:panel/Adobe LinkPalette Menu Item`、`ai:menu/Adobe LinkPalette Menu Item` |
+| [链接](links.md) | 外观、面板菜单、标签右键 | AI-LINKS-001 至 AI-LINKS-019 | 16 | `ai:panel/Adobe LinkPalette Menu Item`、`ai:menu/Adobe LinkPalette Menu Item` |
 | [颜色](color.md) | 外观、面板菜单、标签右键 | AI-COLOR-001 至 AI-COLOR-008 | 6 | `ai:panel/Adobe Color Palette`、`ai:menu/Adobe Color Palette` |
 | [颜色参考](color-guide.md) | 外观、面板菜单、标签右键 | AI-COLORGUIDE-001 至 AI-COLORGUIDE-008 | 6 | `ai:panel/Adobe Harmony Palette`、`ai:menu/Adobe Harmony Palette` |
 | [魔棒](magic-wand.md) | 外观、面板菜单、标签右键 | AI-WAND-001 至 AI-WAND-028 | 6 | `ai:panel/AI Magic Wand`、`ai:menu/AI Magic Wand` |
