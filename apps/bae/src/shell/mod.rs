@@ -94,7 +94,7 @@ pub(crate) const GPU_LOST_NOTICE: &str = "The graphics card stopped responding. 
 pub(crate) const CROWDED_NOTICE: &str = "Other programs have {others} of the graphics card's {total} of memory. BAE takes less for now and is slower.";
 /// The same, where the program that has most is known.
 pub(crate) const CROWDED_BY_NOTICE: &str = "Other programs have {others} of the graphics card's {total} of memory, {program} the most ({most}). BAE takes less for now and is slower.";
-pub(crate) const GPU_MEMORY_NOTICE: &str = "BAE ran out of GPU memory. Cached frames were dropped so you can keep working. If this happens again, lower Maximum GPU Memory Usage in Preferences > Memory & CPU, or quit other applications that use the GPU.";
+pub(crate) const GPU_MEMORY_NOTICE: &str = "Not enough graphics memory: BAE draws with less at a time, which is slower, and leaves out what it cannot draw. Your project is safe and can be saved.";
 use bae_ui::history::HistoryLog;
 use window_state::{WindowState, WorkbenchSettings};
 
@@ -2949,13 +2949,10 @@ impl Shell {
     }
 
     /// A GPU allocation failed (once per run): caches already gave memory
-    /// back, BAE goes on; the user learns why frames may have gone missing.
+    /// back, BAE goes on with the last picture; the user learns why.
     fn show_gpu_memory_notice(&mut self) {
         if bae_media::memory::take_notice() {
-            self.workspace.alert(PendingAlert::new(Alert::ok(
-                AlertKind::Warning,
-                tr(GPU_MEMORY_NOTICE),
-            )));
+            self.set_notice(tr(GPU_MEMORY_NOTICE).to_owned());
         }
         if let Some(crowded) = bae_media::memory::take_crowded() {
             self.set_notice(crowded_notice(&crowded));
