@@ -9,6 +9,7 @@ Photoshop 27.3.1，Windows 11 专业版 26200，简体中文，3840 × 2160，14
 | 要对照的部分 | 实测入口 |
 | --- | --- |
 | 窗口与工具栏 | [无文档主屏幕](interaction/home.md)、[文档标签与排列](interaction/document-tabs.md)、[右击工具组](interaction/tool-groups.md)、[选项栏](interaction/options.md)、[变换选项栏](interaction/transform-options.md) |
+| 菜单弹窗 | [文件](interaction/menu-file.md)、[编辑](interaction/menu-edit.md)、[图像](interaction/menu-image.md)、[图层](interaction/menu-layer.md)、[文字](interaction/menu-type.md)、[选择](interaction/menu-select.md)、[滤镜](interaction/menu-filter.md)、[视图](interaction/menu-view.md)、[增效工具](interaction/menu-plugins.md)、[窗口](interaction/menu-window.md)、[帮助](interaction/menu-help.md) |
 | 图层与属性 | [图层面板](interaction/layers.md)、[行内重命名](interaction/rename-layer.md)、[图层样式](interaction/layer-style.md)、[像素](interaction/properties-pixel.md)、[形状](interaction/properties-shape.md)、[画板](interaction/properties-artboard.md)、[蒙版](interaction/properties-mask.md)、[18 种调整](interaction/properties-adjustments.md) |
 | 图像处理 | [滤镜库 47 项](interaction/gallery-effects.md)、[直接生成历史项的 16 个命令](interaction/direct-filters.md)、[渐变编辑器](interaction/gradient-editor.md)、[颜色净化](interaction/decontaminate.md)、[色调均化](interaction/equalize.md) |
 | 文件与输出 | [存储副本](interaction/save-copy.md)、[PNG](interaction/png-options.md)、[TIFF](interaction/tiff-options.md)、[GIF](interaction/gif-options.md)、[WebP](interaction/webp-options.md)、[JPEG 2000](interaction/jpeg2000-options.md)、[渲染视频](interaction/render-video.md)、[数据组](interaction/data-sets.md) |
@@ -16,7 +17,7 @@ Photoshop 27.3.1，Windows 11 专业版 26200，简体中文，3840 × 2160，14
 ### 已知缺口
 
 - 在七个初始状态中，OpenColorIO 面板与变换、参数滤镜的菜单入口隐藏。画布 HUD 灰显。Transmute Sandbox 仅在面板接口中出现，没找到对应窗口菜单。未变更首选项去开启这些入口。
-- 火焰、图片框、树在七个初始状态均灰显。另在普通层副本上建立矩形工作路径，三个入口仍不可用。不能从这些结果推断是否与硬件或首选项有关。Neural Filters、AI 降噪、AI 锐化、天空替换、匹配字体均未启动。后几项的联网或模型依赖没验证。
+- 火焰、图片框、树在七个初始状态和矩形工作路径下，动作管理器均返回禁用。实际展开[滤镜菜单](interaction/menu-filter.md)时，普通像素层上三项均显示黑字，Windows 菜单也报告可用。未执行这三项。Neural Filters、AI 降噪、AI 锐化、天空替换、匹配字体均未启动。后几项的联网或模型依赖没验证。
 - 打包与增强型控件在初始状态均灰显。未采远程连接、系统信息、关于页面、联机帮助、外部应用、扫描仪和清除用户设置类确认窗口。Adobe 服务及云文档只记入口。
 - 存储副本的普通 JPEG 格式选项没看清。三次尝试中未获得可信的 JPEG 选项窗口，有一次仍然进入 [Photoshop 格式选项](interaction/psd-options.md)。JPEG 2000、JPEG XL 各有独立窗口，不能代用。文件格式的后续确认、部分二级面板及错误提示仍需补测。
 - 各布局的最窄宽度可能受同列面板限制。没有标明测得上限、下限的数值只表示当前样本。未取得系统字体信息的自绘文字只量可见边界。图标区只给位置、大小和状态，不提供原图。
@@ -60,6 +61,8 @@ Photoshop 27.3.1，Windows 11 专业版 26200，简体中文，3840 × 2160，14
 | multi | 显示 A，新增空层 B，同时选中 A 和 B |
 
 菜单组另列在 `groups`，用 `parent` 串接上一级 ID，顶层按实际菜单栏从左至右排列。组和命令各有独立状态。例如普通像素层上 `ps:menu/layer-group-1230` 显示“将图层与选区对齐”，多选图层时显示“对齐”。标题差别在 `labelByState` 和 `enByState` 中。
+
+菜单外观共 91 个展开状态、1,635 行，含分隔线。11 个主菜单都量了无文档和普通像素层两种状态。65 个子菜单量了 59 个，余下“最近打开文件”和“选择性粘贴”灰显，四个滤镜组隐藏。展开记录按菜单组引用清单，单行用 `controls[].menu` 对应命令或下级组。行的 `enabled`、`checked` 来自当时的 Windows 弹窗。清单的 `states` 来自 Photoshop 动作管理器。勾选和灰显可以同时存在，界面对照优先用同状态下的弹窗数据。
 
 例如 `ps:menu/layer-1166` 在单个可见像素层上显示“向下合并”，多选时显示“合并图层”。单独选中隐藏或全锁的 A 时该项变灰。选中矩形后，图像调整里的色调均化会多出省略号。
 

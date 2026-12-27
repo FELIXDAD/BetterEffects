@@ -2,7 +2,7 @@
 
 Photoshop 27.3.1，Windows 11，简体中文，144 DPI。所有坐标以原图像素除以 1.5 换算到 100%。
 
-共 293 对记录、1366 条用例。285 对包含 layout 数组，共 725 张已量布局。面板清单 49 项，其中 8 项属服务或联网入口。其余 41 项中，37 项已有实测关联。关联数不表示操作已全部覆盖。
+共 304 对记录、1457 条用例。296 对包含 layout 数组，共 816 张已量布局。面板清单 49 项，其中 8 项属服务或联网入口。其余 41 项中，37 项已有实测关联。关联数不表示操作已全部覆盖。
 
 顶层位置和取色见 [工作区](interaction/workspace.md)，此记录用 areas 存放矩形。
 
@@ -218,6 +218,17 @@ Photoshop 27.3.1，Windows 11，简体中文，144 DPI。所有坐标以原图�
 | [选择数据点](interaction/measurement-points.md) | 4 | 3 | 1 | 1 | — |
 | [测量比例](interaction/measurement-scale.md) | 2 | 1 | 0 | 0 | — |
 | [中间值](interaction/median.md) | 2 | 1 | 0 | 0 | — |
+| [编辑菜单](interaction/menu-edit.md) | 6 | 6 | 0 | 0 | — |
+| [文件菜单](interaction/menu-file.md) | 6 | 6 | 0 | 0 | — |
+| [滤镜菜单](interaction/menu-filter.md) | 12 | 12 | 0 | 0 | — |
+| [帮助菜单](interaction/menu-help.md) | 3 | 3 | 0 | 0 | — |
+| [图像菜单](interaction/menu-image.md) | 9 | 9 | 0 | 0 | — |
+| [图层菜单](interaction/menu-layer.md) | 27 | 27 | 0 | 0 | — |
+| [增效工具菜单](interaction/menu-plugins.md) | 2 | 2 | 0 | 0 | — |
+| [选择菜单](interaction/menu-select.md) | 4 | 4 | 0 | 0 | — |
+| [文字菜单](interaction/menu-type.md) | 10 | 10 | 0 | 0 | — |
+| [视图菜单](interaction/menu-view.md) | 8 | 8 | 0 | 0 | — |
+| [窗口菜单](interaction/menu-window.md) | 4 | 4 | 0 | 0 | — |
 | [键盘快捷键和菜单](interaction/menus.md) | 4 | 3 | 1 | 1 | — |
 | [合并到 HDR Pro](interaction/merge-hdr.md) | 2 | 1 | 0 | 0 | — |
 | [铜版雕刻](interaction/mezzotint.md) | 2 | 1 | 0 | 0 | — |
