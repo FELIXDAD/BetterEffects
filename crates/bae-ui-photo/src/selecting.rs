@@ -8,7 +8,6 @@ use bae_model::PrimPath;
 use bae_photo::brush::Area;
 use bae_photo::query::{self, PhotoInfo};
 use bae_photo::select::{How, Part, Selection, Shape};
-use bae_ui::i18n::tr;
 use bae_ui::own_steps::{OwnChange, OwnSteps};
 use bae_ui::{Invocation, PanelContext};
 use bae_ui_panels::table::{self, Is, Side, Step, Value};
@@ -648,7 +647,7 @@ impl Selecting {
 
     fn take_layers(
         &mut self,
-        cx: &mut PanelContext<'_>,
+        cx: &PanelContext<'_>,
         desk: &Desk<'_>,
         at: [f64; 2],
         held: Modifiers,
