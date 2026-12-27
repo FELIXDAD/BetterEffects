@@ -926,6 +926,8 @@ pub(crate) fn effect_nodes(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
                     let data = ("param:0004"..="param:0007").contains(n);
                     !(match_name_of == bae_motion::puppet::PUPPET && data)
                 })
+                // Nor is how much of a layer parameter's layer is read.
+                .filter(|n| !crate::effects::is_layer_stage(stage, &e, n))
                 .collect();
             params.sort_unstable();
             let match_name = query::static_value(&v, "match_name")
@@ -947,6 +949,7 @@ pub(crate) fn effect_nodes(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
                         .and_then(|id| {
                             control(id)
                                 .map(|u| u.name.clone())
+                                .filter(|name| !name.trim().is_empty())
                                 .or_else(|| crate::effects::param_label_of(&match_name, id))
                         })
                         .unwrap_or_else(|| {

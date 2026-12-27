@@ -372,7 +372,7 @@
       - 前面的效果画出来的图比图层小时（蒙版后面的投影），交给插件的画面补到整个图层，四周透明。
       - 素材自己藏的也给：图层的第一个效果是这种插件时，这个素材的画面不乘透明度就上传（`FootageColor::hidden`）。同一个合成里别的图层也用这一份，不会存两份；它们画出来差不到一级（最后多取一次整）。
       - BAE 还不给的：隔着变换的，预合成里的，素材自己藏的又隔着别的效果或在 1/2、1/4 预览里盖了蒙版的。
-    - 指向自己图层的图层参数（LaForge 的 Split Screen 默认就是），AE 给没有蒙版、没有效果的原图，BAE 给插件自己的输入。
+    - 指向自己图层的图层参数（LaForge 的 Split Screen 默认就是），AE 按旁边的菜单给：“源”是没有蒙版、没有效果的原图，“蒙版”“效果和蒙版”都只带蒙版；效果在调整图层上时，三项都是它下面的画面，不带蒙版。BAE 一样（2026-12-27）：这张图和插件的输入不同时，`FrameContext::apart` 告诉 runner 是哪个参数，插件真的来要，才跟着 `PreRendered::times` 渲染一张送过去；没要的、和输入相同的（没有蒙版，又是第一个效果），什么都不多做。
     - 范围还不一样的：折叠的预合成 BAE 给整个合成，AE 给里面有东西的那一块；羽化的范围比 AE 每边大几像素；相减的蒙版 AE 把它的范围也算进去。
   - **效果互相调用**：主效果问到自己的参数流（`AEGP_GetNewEffectStreamByIndex`）、它的上级和它在上级里的序号，就知道自己是第几个效果；图层上别的效果按序号拿到句柄，问得到匹配名、安装编号、参数流和数值，也叫得动（`AEGP_EffectCallGeneric`，做法见 `docs/spec/aex-compat.md` §3.14）。测试用自己写的一对效果（`crates/bae-aex-runner/examples/talks.rs`）。Stardust 1.6.0 的主效果这样找到了节点、节点也答了；用脚本加上去的节点没有连线（连线由它的面板写进效果自己的数据），所以还没有粒子，要拿 AE 里做好的 Stardust 工程再试。
   - **工程在哪（where the project is）**：自己写的探针插件在 AE 26.2.1 里量的。没存过盘时 `AEGP_GetProjectPath` 给一个空字符串的句柄，不报错；存过盘给完整路径（UTF-16）。`AEGP_GetProjectName` 是文件名（UTF-8），没存过盘时主线程上是“无标题项目”，渲染线程上是空的；BAE 两处都给空的。`AEGP_ProjectIsDirty` 在渲染线程上总是 0。效果刚加上（`SEQUENCE_SETUP`）时 `AEGP_ConvertEffectToCompTime`、`AEGP_GetLayerIndex` 已经能答。LaForge 的 53 个效果每一帧都要工程路径，要不到就报错，再拿没填过的句柄去释放：BAE 没有的函数失败时，指针类的输出一律填空；`AEGP Memory Suite` 只认自己给出去、还没还回来的句柄。
