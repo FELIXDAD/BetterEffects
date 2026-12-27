@@ -305,6 +305,8 @@ const ZH: &[(&str, &str)] = &[
     ),
     ("{name}: not done yet", "{name}：还没做"),
     ("No document is closed", "没有关掉的文档"),
+    ("Color Field", "色域"),
+    ("Color Slider", "颜色滑块"),
     ("Set foreground color", "设置前景色"),
     ("Set background color", "设置背景色"),
     (TITLE, "基本功能"),
