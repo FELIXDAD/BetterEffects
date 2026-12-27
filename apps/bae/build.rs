@@ -10,11 +10,8 @@ use std::{env, fs};
 
 fn main() {
     build_sha();
-    let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("set by cargo"));
-    let res = manifest.join("../../assets/icons/app/bae.res");
-    println!("cargo:rerun-if-changed={}", res.display());
+    windows_resources();
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     if target_os == "macos" {
         println!("cargo:rerun-if-changed=src/shell/mac_panels.m");
         println!("cargo:rerun-if-changed=src/file_association.m");
@@ -26,6 +23,15 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=UserNotifications");
         println!("cargo:rustc-link-lib=framework=UniformTypeIdentifiers");
     }
+}
+
+/// The icon and the version of every program (`apps/*`).
+pub fn windows_resources() {
+    let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("set by cargo"));
+    let res = manifest.join("../../assets/icons/app/bae.res");
+    println!("cargo:rerun-if-changed={}", res.display());
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     if target_os == "windows" && target_env == "msvc" {
         let mut resources = fs::read(&res)
             .unwrap_or_else(|error| panic!("{}: {error}; run `cargo xtask icons`", res.display()));
@@ -50,7 +56,7 @@ fn main() {
 /// (tools/crash/symbolize.py). Set explicitly, else CI's `GITHUB_SHA`, else
 /// `git rev-parse HEAD`; empty in debug and test builds, which then do not
 /// rebuild on every commit.
-fn build_sha() {
+pub fn build_sha() {
     println!("cargo:rerun-if-env-changed=BAE_BUILD_SHA");
     println!("cargo:rerun-if-env-changed=GITHUB_SHA");
     let set = |name: &str| env::var(name).ok().filter(|v| !v.is_empty());

@@ -75,7 +75,7 @@ impl AppModule for ModelCliModule {
                 };
                 match m.get_one::<PathBuf>("out") {
                     Some(out) => std::fs::write(out, text + "\n")?,
-                    None => println!("{text}"),
+                    None => bae_platform::outln!("{text}"),
                 }
                 Ok(ExitCode::SUCCESS)
             });
@@ -83,7 +83,7 @@ impl AppModule for ModelCliModule {
         // (issue #111): export-json, pack, mcp here; `bae render` (bae-render)
         // through this resource.
         app.insert_resource(cli::ProjectOpenError(std::sync::Arc::new(|path, error| {
-            crate::file_error::describe_open(path, error)
+            bae_host::file_error::describe_open(path, error)
         })));
         // `bae render` (bae-render) opens a shared folder with everyone's edits
         // since its last save, like export-json, pack and mcp here (sync spec
@@ -106,7 +106,7 @@ impl AppModule for ModelCliModule {
         // language through the app's translation table (`bae render --comp`,
         // #302).
         app.insert_resource(cli::Translator(std::sync::Arc::new(|en| {
-            crate::i18n::tr(en).to_owned()
+            bae_i18n::tr(en).to_owned()
         })));
         for command in [export, export_aep()] {
             if let Err(error) = cli::implement(&registry, app.current_owner(), command) {
@@ -152,7 +152,7 @@ fn export_aep() -> CliSubcommand {
             let path = |name| ctx.matches.get_one::<PathBuf>(name).expect("required");
             let (project, out) = (path("project"), path("out"));
             anyhow::ensure!(
-                crate::files::is_ae_project(out),
+                bae_host::files::is_ae_project(out),
                 "name a file with the extension .aep"
             );
             anyhow::ensure!(!out.exists(), "{} is there already", out.display());
@@ -162,7 +162,7 @@ fn export_aep() -> CliSubcommand {
                 Some(older) => {
                     bae_host::aep::save_older_ae(&opened.project, opened.ae.as_ref(), out, older)?
                 }
-                None => crate::document::save_ae(&opened.project, &mut opened.ae, out)?,
+                None => bae_host::aep::save_ae(&opened.project, &mut opened.ae, out)?,
             };
             for text in lacks {
                 eprintln!("{text}");

@@ -30,6 +30,7 @@ mod playback_sequence;
 mod playback_survey;
 mod playback_worker;
 mod says_why;
+mod script_view;
 mod track_survey;
 mod viewer_frames;
 

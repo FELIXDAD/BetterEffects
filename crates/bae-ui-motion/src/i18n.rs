@@ -195,6 +195,8 @@ pub(crate) fn all() -> Vec<(&'static str, &'static str)> {
         crate::timeline::ZH,
         crate::project::ZH,
         crate::menus::ZH,
+        bae_host::render_queue::zh::ZH,
+        bae_import::ZH,
         crate::render_queue::ZH,
         crate::context_menu::ZH,
         crate::panels::ZH,

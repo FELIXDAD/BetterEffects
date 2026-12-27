@@ -6,7 +6,7 @@ use bae_interop_ae::EffectLookup;
 use std::path::Path;
 
 pub(crate) use bae_host::aep::AeRefused;
-pub use bae_host::aep::{AeRead, AepSource, save_ae};
+pub use bae_host::aep::{AeRead, AepSource};
 
 impl Document {
     pub fn load_ae(
