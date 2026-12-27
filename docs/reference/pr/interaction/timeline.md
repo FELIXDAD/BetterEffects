@@ -1,6 +1,6 @@
 # 时间轴 / Timelines
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 62 项。已测外观、剪辑、字幕、菜单、图形、单轨切分、标记、轨高、时码、粘贴及居中过渡的两端。其他对齐、修饰键和边界情况待测。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 71 项。已测外观、剪辑、字幕、菜单、图形、单轨切分、标记、轨高、时码、粘贴及过渡。短片段上先后顺序和拖动碰边见 058 至 066。其他修饰键及焦点组合待测。
 
 101 至 105 覆盖 「pr:panel/timeline」、「pr:menu/window.timelines」。详见 [timeline.json](timeline.json)。
 
@@ -1205,3 +1205,107 @@ A1 的 M 亮绿 #67DEA8。再点同一处关闭，M 与 S 的有色背景都消�
 本机图名为 timeline-b-trright.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
 
 另见本机图 timeline-b-trrightmoving.png。
+
+## 短片段两边的过渡
+
+25 fps，切点在 800。选择工具，V1/A1 为目标。用同一段连续素材再切出一段短片段，切点两侧有足够的源画面。没有片段白框。默认视频过渡是 25 帧的交叉溶解。所有区间都不含右边界，按最接近的整数帧记。JSON 另列保存的起止和切点偏移，单位为帧。以时间轴左上为原点。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。 拖动坐标以时间轴左上角为原点。
+
+### PR-TIMELINE-058 10 帧片段，先加头部过渡
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-video-transition」、「pr:menu/edit.undo」、「pr:menu/sequence.add-edit」
+
+V1、A1 在 800 已切开。移到 810 按 Ctrl+K，得到中段 [800,810)。再回到 800，按 Ctrl+D。
+
+没有弹窗。V1 新过渡范围约 [788,810)，长 22 帧。前一段占 12 帧，中段只够用 10 帧。原片段边界不变。
+
+本机图名为 timeline-b-tinyfirst.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-shortgap.png。
+
+### PR-TIMELINE-059 再加尾部过渡
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-video-transition」、「pr:menu/edit.undo」
+
+中段已被头部过渡覆盖。移到 810 按 Ctrl+D。
+
+原过渡 [788,810) 不动。新过渡为 [810,823)，只占后段 13 帧。Ctrl+Z 一次仅移除新过渡，再按一次移除原过渡。
+
+本机图名为 timeline-b-tinysecond.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-060 10 帧片段，先加尾部过渡
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-video-transition」、「pr:menu/edit.undo」
+
+撤销两处过渡，保留中段 [800,810)。在 810 按 Ctrl+D。
+
+先加的过渡约 [800,823)，长 23 帧，向左只占中段 10 帧，向右占后段 13 帧。
+
+本机图名为 timeline-b-tinyrev1.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-061 再加头部过渡
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-video-transition」、「pr:menu/edit.undo」
+
+尾部过渡已占完整中段。在 800 按 Ctrl+D。
+
+原过渡仍为 [800,823)，后加的头部过渡为 [788,800)，只占前段 12 帧。这组调换了先后顺序，仍由新过渡缩短。Ctrl+Z 每次撤销一个。
+
+本机图名为 timeline-b-tinyrev2.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-062 换成 20 帧中段
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-video-transition」、「pr:menu/edit.undo」、「pr:menu/sequence.add-edit」
+
+依次撤销新增的两处过渡和 810 的切分。在 820 按 Ctrl+K，回到 800 按 Ctrl+D。
+
+中段是 [800,820)。虽然短于默认过渡的 25 帧，跨切点的两侧都放得下各自那部分。V1 写入完整 [788,813)。
+
+本机图名为 timeline-b-midfirst.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-063 两处默认过渡只重叠一部分
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-video-transition」、「pr:menu/edit.undo」
+
+头部过渡已占中段前 13 帧。到 820 按 Ctrl+D。移到 840，避开过渡再看。
+
+第一处仍为 [788,813)。新过渡为 [814,833)，长 19 帧。两者之间留出约一帧的窄缝。保存的边界分别约为 813.00000027、814.00000024 帧。没有把剩下的 7 帧全部填满。
+
+本机图名为 timeline-b-midsecond.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-midboth.png。
+
+### PR-TIMELINE-064 延长左边的过渡
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-video-transition」、「pr:menu/edit.undo」、「pr:tool/selection」
+
+过渡为 [788,813) 和 [814,833)，播放头 840。把第一处的右端从 (1200,477)〔800,318〕 向右拖 62〔41.33〕到 (1262,477)〔841.33,318〕。
+
+第一处只延长到 [787,814)，两端各延长约一帧，右端停在相邻过渡的左端。第二处保持 [814,833)，没有被推走。Ctrl+Z 一次复原。
+
+本机图名为 timeline-b-meetleft.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-meetleftmoving.png。
+
+### PR-TIMELINE-065 延长右边的过渡
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-video-transition」、「pr:menu/edit.undo」、「pr:tool/selection」
+
+恢复上述一帧空隙。把第二处的左端从 (1215,477)〔810,318〕 向左拖 62〔41.33〕到 (1153,477)〔768.67,318〕。
+
+第二处只延长到 [813,834)，左端与第一处右端相接。第一处仍为 [788,813)。Ctrl+Z 一次复原。
+
+本机图名为 timeline-b-meetright.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-meetrightmoving.png。
+
+### PR-TIMELINE-066 片尾只剩一段 20 帧的短片段
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-video-transition」、「pr:menu/edit.undo」、「pr:menu/edit.copy」、「pr:menu/edit.paste」
+
+依次撤销过渡，保留 [800,820)。复制这对音视频，按 End 到尾部粘贴，得到 [3200,3220)。取消选择，跳到末端 3220，按 Ctrl+D。保存后把播放头退到 3200。
+
+V1 只在片尾加单边交叉溶解，范围为 [3200,3220)，正好占满 20 帧。工程里只有出片段一侧，没有入片段。没有弹媒体不足提示，没有压到前一片段。序列总长仍为 3220 帧。
+
+本机图名为 timeline-b-endonly.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-midplain.png、timeline-b-tailselect.png、timeline-b-tailpaste.png、timeline-b-atend.png、timeline-b-endaway.png。
