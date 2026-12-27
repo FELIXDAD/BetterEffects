@@ -299,7 +299,7 @@ impl MenuBar {
     /// open the pointer alone does.
     fn title(
         &mut self,
-        ui: &mut Ui,
+        ui: &Ui,
         rect: Rect,
         i: usize,
         label: &Label,
