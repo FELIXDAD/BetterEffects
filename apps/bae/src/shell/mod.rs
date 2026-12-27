@@ -1474,6 +1474,22 @@ impl Shell {
             ids::NOTICE => {
                 if let Some(text) = inv.params["text"].as_str() {
                     self.say(text.to_owned(), inv.params["log"].as_str());
+                    if let Some(view) = &mut self.view {
+                        view.status.notice_action = ui::NoticeAction::of(&inv.params);
+                        view.status.notice_kept = inv.params["stays"] == true;
+                    }
+                }
+            }
+            ids::REVEAL_FILE => {
+                self.set_notice(String::new());
+                if let Some(path) = inv.params["path"].as_str() {
+                    bae_platform::reveal_nearest(path.into());
+                }
+            }
+            ids::SHOW_PANEL => {
+                self.set_notice(String::new());
+                if let Some(panel) = inv.params["panel"].as_str() {
+                    self.workspace.show_panel(panel);
                 }
             }
             // Edit ▸ Purge: the motion module empties the memory caches; the
@@ -2939,21 +2955,10 @@ impl Shell {
         let Some(view) = &mut self.view else {
             return;
         };
-        let status = &mut view.status;
-        match waiting.first() {
-            Some(waiting) if status.is_free() => {
-                let (text, action) = crate::plugin_waits::notice(waiting);
-                if !status.notice_stays || status.notice != text {
-                    status.say(text);
-                    (status.notice_action, status.notice_stays) = (Some(action), true);
-                }
-            }
+        let waits = waiting.first().map(crate::plugin_waits::notice);
+        if view.status.say_waiting(waits) {
             // (When the other notice goes nothing else may have BAE draw again.)
-            Some(_) => (view.egui_ctx).request_repaint_after(Duration::from_millis(250)),
-            None if status.notice_stays => {
-                status.say(String::new());
-            }
-            None => {}
+            (view.egui_ctx).request_repaint_after(Duration::from_millis(250));
         }
     }
 
@@ -3959,6 +3964,9 @@ impl Shell {
             view.egui_ctx.request_repaint();
         }
         let mut input = view.egui_state.take_egui_input(&view.window);
+        if input.focused {
+            view.status.user_is_there(&input.events);
+        }
         input
             .viewports
             .insert(egui::ViewportId::ROOT, view.viewport_info.clone());
