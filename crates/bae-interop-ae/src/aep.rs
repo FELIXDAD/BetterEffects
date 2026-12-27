@@ -46,6 +46,7 @@ pub use write::{
 };
 pub(crate) mod arbitrary_map;
 mod color;
+mod default_camera;
 mod ffx;
 mod font_records;
 mod footage_colors;
@@ -1402,6 +1403,8 @@ impl<'a> Reader<'a> {
             size: it.size.unwrap_or((0, 0)),
             pixel_aspect,
         };
+
+        self.default_camera(chunk, &path, clock, comp, s);
 
         // Layers, topmost first; ids to prim names for parents and mattes.
         let lists: Vec<&Chunk<'_>> = chunk
