@@ -1,0 +1,41 @@
+name: tmp la a64
+on: { push: { branches: ['tmp/la-a64'] } }
+permissions: { contents: write, actions: read }
+concurrency: { group: 'tmp/la-a64', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: line-tables-only, CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: the newest source
+        run: |
+          if git fetch -q --depth 1 origin tmp/la-a64-src 2>/dev/null; then git checkout -q -f FETCH_HEAD; fi
+          git log -1 --format=%s
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - run: rustup toolchain install || rustup show; rustup target add aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: tmp-la-a64, save-if: true, cache-on-failure: true }
+      - run: sudo apt-get update -q >/dev/null; sudo apt-get install -y -q libclang-dev >/dev/null
+      - name: build
+        run: |
+          mkdir -p out; set -o pipefail
+          export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+          source tools/android/env.sh aarch64
+          cargo clippy --locked -p bae-android -p bae-android-host -p bae-shell -p bae-media -p bae-platform -p bae-gpu --target aarch64-linux-android -- -D warnings > out/clippy.txt 2>&1 || echo "clippy failed" > out/failed.txt
+          grep -E "^(error|warning)" -A6 out/clippy.txt | head -80 || true
+          cargo xtask dist --target aarch64-linux-android > out/dist.txt 2>&1 || { grep -E "^error" -A12 out/dist.txt | head -150; tail -30 out/dist.txt; exit 1; }
+          tail -30 out/dist.txt
+          unzip -l target/dist/*.apk > out/apk.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: apk, path: target/dist/*.apk, retention-days: 7 }
+      - if: always()
+        run: |
+          mkdir -p out; echo "${{ job.status }}" > out/status.txt
+          cd out; git init -q; git config user.name bae; git config user.email bae@users.noreply.github.com
+          git add .; git commit -qm "output of a64"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/tmp/la-a64-out

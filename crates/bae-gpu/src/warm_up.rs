@@ -105,6 +105,22 @@ pub trait WarmUp: Send + Sync {
 /// wait for the user last, logs the time of each and the total, and requests a
 /// redraw after each task.
 pub fn spawn(gpu: Arc<GpuContext>, mut tasks: Vec<Arc<dyn WarmUp>>) {
+    // Pixel 10: PowerVR's fragment compiler can segfault in vkCreateGraphicsPipelines
+    // (#2703). Until it is known which pipeline that is, none is made before it is needed;
+    // `BAE_WARM_UP=all` makes them all, and the log's last one is it.
+    #[cfg(target_os = "android")]
+    if gpu.adapter_info().vendor == 0x1010
+        && std::env::var_os("BAE_WARM_UP").is_none_or(|v| v != "all")
+    {
+        tracing::info!("PowerVR: using on-demand compositor and effect pipelines");
+        tasks.retain(|task| {
+            !matches!(
+                task.name(),
+                "compositor" | "compositor (blend modes)" | "effects"
+            )
+        });
+    }
+
     tasks.sort_by_key(|t| (t.waits(), t.priority()));
     RUNNING.store(true, Ordering::Release);
     let spawned = std::thread::Builder::new()
@@ -119,6 +135,8 @@ pub fn spawn(gpu: Arc<GpuContext>, mut tasks: Vec<Arc<dyn WarmUp>>) {
                     give_way();
                 }
                 let t = Instant::now();
+                #[cfg(target_os = "android")]
+                tracing::info!("warm-up starting: {}", task.name());
                 if let Err(e) = task.run(&gpu) {
                     tracing::warn!("warm-up {}: {e}", task.name());
                 }

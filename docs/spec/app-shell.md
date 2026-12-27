@@ -9,7 +9,9 @@
 | `crates/bae-app` | `AppBuilder`、`AppModule`、资源类型表（`Resources`）、运行时注册表（`Registry<T>`）。不依赖界面、GPU 和平台，任何 crate 都可以实现 `AppModule`。 |
 | `crates/bae-platform` | 目录、日志、崩溃报告与紧急保存、单实例、设置文件、命令行（子命令注册表）。`PlatformModule` 注册保留子命令的占位。 |
 | `crates/bae-gpu` | 全进程唯一的 `GpuContext`、窗口表面、能力报告、计时、回读/上传、原生句柄、`ViewportTextureRegistry`。`GpuModule` 注册 `bae gpu-info`。 |
+| `apps/bae/main.rs`、`crates/bae-shell` | 程序的入口只有一行；`apps/bae/src` 整个是 `bae-shell` 这个 crate（文件不在它自己的文件夹里），好单独按小体积编：给 `bae` 设的优化级别管的是整个程序最后那一步。 |
 | `apps/bae/src/main.rs` | **只做组装**：按顺序 `add_module(...)`，然后交给 `startup::run`。 |
+| `apps/bae-android/`、`apps/bae/android/` | Android 入口：NativeActivity 加载的动态库（`android_main`、JNI 输入），Activity、文件浏览器、清单和文字。其余和桌面一样是 `bae-shell`，`apps/bae/src/android.rs` 是它和 Activity 之间的那一层。 |
 | `apps/bae/src/startup.rs` | 解析命令行 → 目录 → 日志 → 崩溃钩子 → 分派到界面 / 无界面 / 子命令。 |
 | `apps/bae/src/shell/` | winit 窗口、事件循环、原生菜单（muda）、窗口位置记忆、设备丢失恢复、`--smoke-test`。 |
 | `apps/bae/src/ui/` | egui-wgpu 渲染器（与渲染共用设备）、视口纹理桥接、占位工作区（egui_dock）和状态栏。 |
@@ -66,6 +68,7 @@ bae render | mcp …          其他工作流实现
 - 窗口位置、大小、最大化、全屏保存在 `<state>/window.json`（版本化设置文件），只有仍在某个显示器上的位置才会恢复；`--smoke-test` 不写入。
 - 单实例：界面模式在 `<state>/bae-gui.lock` 上加锁，第二个实例提示后退出（以后改为把参数转给已运行的实例）。`--smoke-test` 和 `--headless` 不加锁。
 - 原生菜单栏：muda。菜单项 id 就是命令 id（`file.open_project`、`app.quit` …）。"文件"菜单的项和各模块的菜单一样注册在 `Registry<MenuItemSpec>`（`shell::menu::file_items`），菜单上显示当前键位表绑定的快捷键；编辑菜单不设置原生快捷键，避免在 macOS 上抢走 egui 的 Cmd+Z / Cmd+C，快捷键由 11 的快捷键系统处理。
+- Linux 和 Android 的菜单栏画在窗口里：`bae_ui::menu_bar` 画，菜单还是 `shell::menu` 建的那一套（数据结构是 `shell::plain_menu`），点击按菜单 id 走 `UserEvent::Menu`；快捷键由 11 的快捷键系统处理。
 - egui 的根视口命令（自绘标题栏的拖动、最小化、最大化、关闭）通过 `egui_winit::process_viewport_commands` 执行；`ViewportCommand::Close` 会关闭应用（除非同一帧有 `CancelClose`）。
 - 额外视口（浮动面板）：暂时 `ctx.set_embed_viewports(true)`，egui 把它们画成主窗口内的浮动窗。原生多窗口（每个视口一个 winit 窗口 + 一个 surface，共用同一设备）是后续工作。
 

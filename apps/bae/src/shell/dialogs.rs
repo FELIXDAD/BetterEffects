@@ -1,6 +1,6 @@
 //! Native file dialogs for the file commands (rfd): NSOpenPanel / NSSavePanel
 //! sheets on macOS, IFileOpenDialog / IFileSaveDialog on Windows, owned by the
-//! main window. Other platforms fall back to [`NoDialogs`]. Save As on Windows
+//! main window (Android's are in `android_dialogs.rs`). Save As on Windows
 //! is our own IFileSaveDialog ([`super::win_save`]), which treats a `.bae`
 //! folder as the project it is instead of walking into it. Questions and errors
 //! are AE-style alerts, not native message boxes ([`crate::files::Asking`]).
@@ -16,12 +16,10 @@ use std::sync::Arc;
 use winit::window::Window;
 
 use crate::files::{FileDialogs, NoDialogs, UnsavedChoice};
-#[cfg(any(target_os = "macos", windows))]
 use crate::i18n::tr;
 
 /// The native dialogs, as sheets / owned windows of `parent`.
 pub struct Native {
-    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     parent: Option<Arc<Window>>,
 }
 
@@ -31,7 +29,6 @@ impl Native {
     }
 }
 
-#[cfg(any(target_os = "macos", windows))]
 impl Native {
     fn files(&self) -> rfd::FileDialog {
         let dialog = rfd::FileDialog::new();
@@ -40,9 +37,41 @@ impl Native {
             None => dialog,
         }
     }
+
+    /// A folder for a preference; the panel starts at `initial`.
+    pub(super) fn pick_folder(&self, initial: Option<&Path>) -> Option<PathBuf> {
+        let dialog = self.files();
+        match initial {
+            Some(initial) => dialog.set_directory(initial),
+            None => dialog,
+        }
+        .pick_folder()
+    }
+
+    /// A skin file to import.
+    pub(super) fn pick_skin(&self) -> Option<PathBuf> {
+        self.files()
+            .add_filter(tr("BAE Skin"), &["toml"])
+            .pick_file()
+    }
+
+    /// Where the skin `name` is exported to.
+    pub(super) fn save_skin(&self, name: &str) -> Option<PathBuf> {
+        self.files()
+            .add_filter(tr("BAE Skin"), &["toml"])
+            .set_file_name(format!("{name}.toml"))
+            .save_file()
+    }
 }
 
-#[cfg(any(target_os = "macos", windows))]
+/// The system's message box, for a failure after the main window is gone.
+pub(super) fn show_message(title: &str, description: &str) {
+    rfd::MessageDialog::new()
+        .set_title(title)
+        .set_description(description)
+        .show();
+}
+
 impl FileDialogs for Native {
     fn pick_project(&mut self) -> Option<PathBuf> {
         // After Effects projects open too (#866).
@@ -51,7 +80,7 @@ impl FileDialogs for Native {
         return dialog
             .add_filter(tr("All Acceptable Files"), &["bae", "baez", "aep", "mogrt"])
             .pick_file_or_folder();
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         return dialog
             .add_filter(
                 tr("All Acceptable Files"),
@@ -97,6 +126,20 @@ impl FileDialogs for Native {
                 parent: self.parent.as_deref().and_then(hwnd),
             })
         }
+        #[cfg(target_os = "linux")]
+        {
+            let mut dialog = self
+                .files()
+                .set_title(tr("Save As"))
+                .set_file_name(name)
+                .add_filter(tr("BAE Project"), &["bae"])
+                .add_filter(tr("BAE Package"), &["baez"])
+                .add_filter(tr("After Effects Project (.aep)"), &["aep"]);
+            if let Some(dir) = dir {
+                dialog = dialog.set_directory(dir);
+            }
+            dialog.save_file()
+        }
     }
 
     fn save_dialog_confirms_replace(&self) -> bool {
@@ -135,33 +178,9 @@ pub(super) fn hwnd(window: &Window) -> Option<windows::Win32::Foundation::HWND> 
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
-impl FileDialogs for Native {
-    fn pick_project(&mut self) -> Option<PathBuf> {
-        NoDialogs.pick_project()
-    }
-
-    fn pick_save_path(&mut self, name: &str, dir: Option<&Path>) -> Option<PathBuf> {
-        NoDialogs.pick_save_path(name, dir)
-    }
-
-    fn ask_unsaved(&mut self, name: &str) -> UnsavedChoice {
-        NoDialogs.ask_unsaved(name)
-    }
-
-    fn confirm_replace(&mut self, name: &str) -> bool {
-        NoDialogs.confirm_replace(name)
-    }
-
-    fn error(&mut self, message: &str) {
-        NoDialogs.error(message);
-    }
-}
-
 /// The native open panel for modules ([`bae_ui::files::FilePicker`]): File >
 /// Import and other choosers, owned by the main window.
 pub struct NativePicker {
-    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     parent: Option<Arc<Window>>,
 }
 
@@ -182,14 +201,12 @@ impl bae_ui::files::FilePicker for NativePicker {
         super::win_import::pick(&request.title, self.parent.as_deref().and_then(hwnd))
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     fn pick_folder(&self, title: &str) -> Option<PathBuf> {
         Native::new(self.parent.clone())
             .files()
             .set_title(title)
             .pick_folder()
     }
-    #[cfg(any(target_os = "macos", windows))]
     fn open(&self, request: &bae_ui::files::OpenRequest) -> Vec<PathBuf> {
         let mut dialog = Native::new(self.parent.clone())
             .files()
@@ -212,12 +229,6 @@ impl bae_ui::files::FilePicker for NativePicker {
         }
     }
 
-    #[cfg(not(any(target_os = "macos", windows)))]
-    fn open(&self, _request: &bae_ui::files::OpenRequest) -> Vec<PathBuf> {
-        Vec::new()
-    }
-
-    #[cfg(any(target_os = "macos", windows))]
     fn save(&self, request: &bae_ui::files::SaveRequest) -> Option<PathBuf> {
         let mut dialog = Native::new(self.parent.clone())
             .files()
@@ -229,6 +240,9 @@ impl bae_ui::files::FilePicker for NativePicker {
         for (label, extensions) in &request.filters {
             dialog = dialog.add_filter(label, extensions);
         }
-        dialog.save_file()
+        let chosen = dialog.save_file();
+        #[cfg(target_os = "linux")]
+        let chosen = chosen.map(|path| request.with_extension(path));
+        chosen
     }
 }

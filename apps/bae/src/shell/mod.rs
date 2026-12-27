@@ -18,9 +18,13 @@
 
 mod aex_dialog;
 pub(crate) mod builtin_scripts;
-#[cfg(any(target_os = "macos", windows))]
 mod caps_lock;
+#[cfg(any(target_os = "macos", windows))]
 mod cep_views;
+#[cfg(not(any(target_os = "macos", windows)))]
+#[path = "cep_views_stub.rs"]
+mod cep_views;
+#[cfg_attr(target_os = "android", path = "android_dialogs.rs")]
 mod dialogs;
 mod floating;
 #[cfg(any(target_os = "macos", windows))]
@@ -36,6 +40,8 @@ mod native_menus;
 mod numpad;
 #[cfg(target_os = "macos")]
 mod open_documents;
+#[cfg(not(any(target_os = "macos", windows)))]
+mod plain_menu;
 mod play_report;
 mod project_read;
 #[cfg(any(windows, test))]
@@ -54,10 +60,14 @@ mod win_menu_colors;
 mod win_save;
 mod window_state;
 
+#[cfg(not(any(target_os = "macos", windows)))]
+use plain_menu as muda;
+
 // The menu acceptance tests check the same labels as the native menu.
 #[cfg(all(test, any(target_os = "macos", windows)))]
 pub(crate) use menu::undo_redo_text;
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -252,6 +262,7 @@ enum UserEvent {
     AexDialog(Box<Result<bae_aex::effect::dialog::Changes, String>>),
     /// An AE plug-in waits for a script to be run ([`bae_aex::effect::scripts`]): that is
     /// done with the idle time after every event.
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     AexScript,
     /// An AE plug-in's answer to a change of the user's, and the undo step of it.
     AexAnswer(
@@ -417,6 +428,11 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         use winit::platform::windows::EventLoopBuilderExtWindows as _;
         builder.with_msg_hook(win_keys::hook());
     }
+    #[cfg(target_os = "android")]
+    {
+        use winit::platform::android::EventLoopBuilderExtAndroid as _;
+        builder.with_android_app(crate::android::app());
+    }
     let event_loop = match builder.build() {
         Ok(event_loop) => event_loop,
         Err(error) => {
@@ -429,6 +445,16 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         }
     };
     let proxy = event_loop.create_proxy();
+    #[cfg(target_os = "android")]
+    {
+        let proxy = std::sync::Mutex::new(proxy.clone());
+        crate::android::set_waker(move || {
+            let _ = proxy.lock().unwrap().send_event(UserEvent::Repaint {
+                delay: Duration::ZERO,
+            });
+        });
+    }
+    #[cfg(any(target_os = "macos", windows))]
     {
         let proxy = proxy.clone();
         muda::MenuEvent::set_event_handler(Some(move |event| {
@@ -690,6 +716,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         pressed_in: None,
         dragging: false,
         native_menus: Vec::new(),
+        #[cfg(not(any(target_os = "macos", windows)))]
+        menu_bar: Default::default(),
         native_menu_shown: None,
         repaint_at: None,
         last_present: None,
@@ -776,7 +804,10 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         tracing::error!("event loop error: {error}");
         return ExitCode::FAILURE;
     }
+    #[cfg(any(target_os = "macos", windows))]
     muda::MenuEvent::set_event_handler(None::<fn(muda::MenuEvent)>);
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    bae_platform::process::end_without_clean_up();
     crate::recent::finish();
     let exit_code = shell.exit_code;
     let updates = shell.workspace.updates.take();
@@ -789,10 +820,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         // (It waits until this process has ended, with all it still writes.)
         if let Err(problem) = updates.finish(true, project.clone()) {
             tracing::error!("the new version is not installed: {problem:?}");
-            rfd::MessageDialog::new()
-                .set_title(bae_platform::APP_NAME)
-                .set_description(problem.sentence())
-                .show();
+            dialogs::show_message(bae_platform::APP_NAME, &problem.sentence());
             drop(instance);
             let again = std::env::current_exe()
                 .and_then(|exe| std::process::Command::new(exe).args(project).spawn());
@@ -818,14 +846,14 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         });
         // The window is gone: the system's message box says why.
         if let Err(error) = launched {
-            rfd::MessageDialog::new()
-                .set_title(if safe {
+            dialogs::show_message(
+                if safe {
                     tr("Start in Safe Mode...")
                 } else {
                     bae_platform::APP_NAME
-                })
-                .set_description(error.to_string())
-                .show();
+                },
+                &error.to_string(),
+            );
             return ExitCode::FAILURE;
         }
         away.wait();
@@ -977,6 +1005,9 @@ struct Shell {
     /// System menus asked for in the last frame by popups too big for their
     /// floating panel window (`bae_ui::native_menu`), shown in `about_to_wait`.
     native_menus: Vec<bae_ui::native_menu::Request>,
+    /// The menu bar drawn in the window.
+    #[cfg(not(any(target_os = "macos", windows)))]
+    menu_bar: bae_ui::menu_bar::MenuBar,
     /// The popup whose system menu was shown, its viewport and the paths of
     /// the menu's lines by id number, until its menu event comes.
     native_menu_shown: Option<(egui::Id, egui::ViewportId, Vec<Vec<usize>>)>,
@@ -1196,6 +1227,8 @@ impl Shell {
 
         let egui_ctx = egui::Context::default();
         bae_ui::theme::apply(&egui_ctx);
+        #[cfg(target_os = "android")]
+        egui_ctx.set_zoom_factor(crate::android::zoom(&window));
         // Double-clicks follow the system setting, as in AE (egui's 0.3 s,
         // measured between frames, missed ordinary double-clicks, #735).
         egui_ctx.options_mut(|o| o.input_options.max_double_click_delay = double_click_time());
@@ -2715,23 +2748,21 @@ impl Shell {
                         .pick_project()
                         .map(|p| crate::document::project_path(&p))
                 } else {
-                    let mut dialog = rfd::FileDialog::new();
-                    if let Some(view) = &self.view {
-                        dialog = dialog.set_parent(&*view.window);
-                    }
-                    if matches!(
+                    let initial = if matches!(
                         key,
                         "disk.media_cache_database_folder" | "disk.media_cache_folder"
                     ) && let Some(dirs) = self.app.resource::<AppDirs>()
                     {
                         let chosen = self.workspace.settings_draft().str(key);
-                        dialog = dialog.set_directory(if chosen.is_empty() {
-                            dirs.cache.as_path()
+                        Some(if chosen.is_empty() {
+                            dirs.cache.clone()
                         } else {
-                            std::path::Path::new(chosen)
-                        });
-                    }
-                    dialog.pick_folder()
+                            PathBuf::from(chosen)
+                        })
+                    } else {
+                        None
+                    };
+                    self.native_dialogs().pick_folder(initial.as_deref())
                 };
                 if let Some(path) = picked {
                     self.workspace
@@ -2767,13 +2798,10 @@ impl Shell {
                 let folder = self.workspace.chosen_folder();
                 folder.map(|f| folders::without(draft, &f))
             }
-            ADD => {
-                let mut dialog = rfd::FileDialog::new();
-                if let Some(view) = &self.view {
-                    dialog = dialog.set_parent(&*view.window);
-                }
-                dialog.pick_folder().map(|f| folders::with(draft, &f))
-            }
+            ADD => self
+                .native_dialogs()
+                .pick_folder(None)
+                .map(|folder| folders::with(draft, &folder)),
             _ => return false,
         };
         if let Some(text) = changed {
@@ -2788,11 +2816,7 @@ impl Shell {
     /// Preferences ▸ Appearance ▸ Skin ▸ Import…: a skin file becomes a
     /// custom skin (selected in the dialog, kept on OK).
     fn import_skin(&mut self) {
-        let mut dialog = rfd::FileDialog::new().add_filter(tr("BAE Skin"), &["toml"]);
-        if let Some(view) = &self.view {
-            dialog = dialog.set_parent(&*view.window);
-        }
-        let Some(path) = dialog.pick_file() else {
+        let Some(path) = self.native_dialogs().pick_skin() else {
             return;
         };
         let imported = std::fs::read_to_string(&path)
@@ -2811,13 +2835,7 @@ impl Shell {
         let Some((name, text)) = self.workspace.skin_to_export() else {
             return;
         };
-        let mut dialog = rfd::FileDialog::new()
-            .add_filter(tr("BAE Skin"), &["toml"])
-            .set_file_name(format!("{name}.toml"));
-        if let Some(view) = &self.view {
-            dialog = dialog.set_parent(&*view.window);
-        }
-        if let Some(path) = dialog.save_file()
+        if let Some(path) = self.native_dialogs().save_skin(&name)
             && let Err(error) = std::fs::write(&path, text)
         {
             let text =
@@ -3638,10 +3656,12 @@ impl Shell {
         if self.smoke.is_some() {
             Box::new(NoDialogs)
         } else {
-            Box::new(dialogs::Native::new(
-                self.view.as_ref().map(|v| v.window.clone()),
-            ))
+            Box::new(self.native_dialogs())
         }
+    }
+
+    fn native_dialogs(&self) -> dialogs::Native {
+        dialogs::Native::new(self.view.as_ref().map(|v| v.window.clone()))
     }
 
     /// Runs `run` with the file dialogs for `inv`: none in smoke tests (they
@@ -3906,6 +3926,8 @@ impl Shell {
             view.egui_ctx.request_repaint();
         }
         let mut input = view.egui_state.take_egui_input(&view.window);
+        #[cfg(target_os = "android")]
+        crate::android::take_input(&mut input.events);
         input
             .viewports
             .insert(egui::ViewportId::ROOT, view.viewport_info.clone());
@@ -3958,9 +3980,32 @@ impl Shell {
         let document = &self.document;
         let resources = self.app.resources();
         let mut invocations = Vec::new();
+        // Not during a full-screen preview, as on Windows.
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let (mut menu_bar, mut chosen) = {
+            let preview = resources
+                .get::<bae_ui_motion::SharedSession>()
+                .is_some_and(|session| session.lock().fullscreen_preview());
+            let menu = self.menu.as_ref().filter(|_| !preview);
+            (menu.map(|menu| (menu, &mut self.menu_bar)), None)
+        };
         let opening = self.reading.as_ref().map(|job| job.path.as_path());
         let output = view.egui_ctx.run_ui(input, |ui| {
-            invocations = workspace.ui(ui, status, document, resources);
+            #[cfg(not(any(target_os = "macos", windows)))]
+            if let Some((menu, bar)) = &mut menu_bar {
+                let (strip, mut below) = bae_ui::menu_bar::row(ui);
+                let shown = bar.show(ui, strip, *menu);
+                chosen = chosen.take().or(shown.chosen);
+                invocations = bar.rest(&ui.ctx().clone(), || {
+                    workspace.ui(&mut below, status, document, resources)
+                });
+            } else {
+                invocations = workspace.ui(ui, status, document, resources);
+            }
+            #[cfg(any(target_os = "macos", windows))]
+            {
+                invocations = workspace.ui(ui, status, document, resources);
+            }
             // A project dropped where no panel took it opens (#866).
             if let Some(path) = bae_ui_motion::import::untaken_project_drop(ui.ctx()) {
                 invocations.extend(open_files_invocation(&[path]));
@@ -3969,7 +4014,15 @@ impl Shell {
                 project_read::progress(ui.ctx(), path);
             }
         });
+        #[cfg(not(any(target_os = "macos", windows)))]
+        if let Some(id) = chosen {
+            let id = muda::MenuId::new(id);
+            let event = UserEvent::Menu(muda::MenuEvent { id }, None);
+            let _ = self.proxy.send_event(event);
+        }
         self.ui_passes += 1;
+        #[cfg(target_os = "android")]
+        crate::android::set_ime(output.platform_output.ime.is_some());
         // The floating windows' passes (run inside the main one).
         let (float_passes, float_textures) = {
             let mut floats = self.floats.borrow_mut();
@@ -3980,7 +4033,7 @@ impl Shell {
             self.native_menus
                 .extend(bae_ui::native_menu::take_requests(&view.egui_ctx));
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             menu::sync_title_theme(&view.window);
             for window in self.floats.borrow().windows() {
@@ -4024,6 +4077,8 @@ impl Shell {
             menu.sync_preview_visibility(&view.window, resources);
         }
         let alone = copies(&output.platform_output).then(clipboard::alone);
+        #[cfg(target_os = "android")]
+        crate::android::copied(&output.platform_output);
         view.egui_state.handle_platform_output_with_event_loop(
             &view.window,
             event_loop,
@@ -4862,7 +4917,37 @@ fn with_exe_icon(attributes: winit::window::WindowAttributes) -> winit::window::
 }
 
 impl ApplicationHandler<UserEvent> for Shell {
+    /// Android takes the window's surface away while BAE is in the background: nothing is
+    /// drawn until `resumed` has the next one.
+    #[cfg(target_os = "android")]
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(view) = self.view.as_mut() {
+            view.surface.resize(0, 0);
+        }
+        // From here on the system may end BAE without another word.
+        self.autosave.hurry();
+        self.run_autosave();
+        let began = Instant::now();
+        while self.autosave.is_writing() && began.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(10));
+            self.run_autosave();
+        }
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        // Android made a new surface for the window: draw on it from now on.
+        #[cfg(target_os = "android")]
+        if let Some(view) = self.view.as_mut() {
+            match view.gpu.create_surface(view.window.clone()) {
+                Ok(surface) => {
+                    view.surface.replace_surface(surface);
+                    let size = view.window.inner_size();
+                    view.surface.resize(size.width, size.height);
+                    view.window.request_redraw();
+                }
+                Err(error) => tracing::error!("cannot recreate the surface: {error}"),
+            }
+        }
         if self.view.is_some() {
             return;
         }
@@ -4925,6 +5010,10 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        #[cfg(target_os = "android")]
+        if let Some(held) = crate::android::modifiers(&event) {
+            self.window_event(event_loop, id, WindowEvent::ModifiersChanged(held.into()));
+        }
         if let WindowEvent::Focused(front) = event
             && let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>()
         {
@@ -5043,6 +5132,10 @@ impl ApplicationHandler<UserEvent> for Shell {
                 view.window.request_redraw();
             }
             WindowEvent::Focused(true) => {
+                #[cfg(target_os = "android")]
+                if let Some(text) = clipboard::text() {
+                    view.egui_state.set_clipboard_text(text);
+                }
                 self.workspace.window_focused();
                 view.window.request_redraw();
             }

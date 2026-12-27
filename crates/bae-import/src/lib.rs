@@ -412,7 +412,8 @@ pub fn probe_file(
             | bae_media::MediaError::DecoderComponentRequired
             | bae_media::MediaError::UnsupportedH264422TenBit),
         ) => {
-            out.needs_decoder |= !bae_media::component::installed();
+            // (On Android there is none to add.)
+            out.needs_decoder |= !cfg!(target_os = "android") && !bae_media::component::installed();
             out.failed
                 .push(format!("{} — {}", file_name(path), tr(&error.to_string())));
         }

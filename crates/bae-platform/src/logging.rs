@@ -32,8 +32,14 @@ use crate::time::UtcTime;
 
 /// Filter used when nothing else is configured. Keep per-frame GPU,
 /// CRDT export and plug-in diagnostics behind explicit logging.
+#[cfg(not(target_os = "android"))]
 pub const DEFAULT_FILTER: &str = "info,wgpu_core=warn,wgpu_hal=warn,naga=warn,egui_wgpu=warn,winit=warn,\
      loro=warn,bae_aex_runner=warn";
+/// Android's also names each pipeline before the driver makes it: there are drivers that
+/// crash over one.
+#[cfg(target_os = "android")]
+pub const DEFAULT_FILTER: &str = "info,wgpu_core=warn,wgpu_hal=warn,wgpu_hal::vulkan::device=debug,\
+     naga=warn,egui_wgpu=warn,winit=warn,loro=warn";
 
 /// Environment variable with filter directives (takes precedence over `RUST_LOG`).
 pub const LOG_ENV: &str = "BAE_LOG";
@@ -177,8 +183,12 @@ pub fn init(options: &LogOptions) -> Result<LogGuard, LogError> {
         let ansi = options
             .stderr_ansi
             .unwrap_or_else(|| io::stderr().is_terminal());
+        #[cfg(not(target_os = "android"))]
+        let writer = io::stderr;
+        #[cfg(target_os = "android")]
+        let writer = logcat::Line::default;
         tracing_subscriber::fmt::layer()
-            .with_writer(io::stderr)
+            .with_writer(writer)
             .with_ansi(ansi)
             .with_target(true)
     });
@@ -202,6 +212,43 @@ pub fn init(options: &LogOptions) -> Result<LogGuard, LogError> {
 
     tracing::debug!(filter = %filter_str, file = ?file_path, "logging initialized");
     Ok(LogGuard)
+}
+
+/// Android's system log (`adb logcat -s BAE`) instead of the standard error, which leads
+/// nowhere there. A line is in it at once: the last one before a crash in a driver, too.
+#[cfg(target_os = "android")]
+mod logcat {
+    use std::ffi::{CString, c_char, c_int};
+    use std::io;
+
+    #[link(name = "log")]
+    unsafe extern "C" {
+        fn __android_log_write(priority: c_int, tag: *const c_char, text: *const c_char) -> c_int;
+    }
+
+    #[derive(Default)]
+    pub struct Line(Vec<u8>);
+
+    impl io::Write for Line {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Drop for Line {
+        fn drop(&mut self) {
+            const INFO: c_int = 4;
+            if let Ok(text) = CString::new(std::mem::take(&mut self.0)) {
+                // SAFETY: two strings that end with a zero, only read.
+                unsafe { __android_log_write(INFO, c"BAE".as_ptr(), text.as_ptr()) };
+            }
+        }
+    }
 }
 
 /// Each warning once per session (#1239): a library can log the same
