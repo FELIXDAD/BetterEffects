@@ -642,7 +642,7 @@ impl RenderQueuePanel {
         let project = cx
             .resources
             .get::<bae_ui::files::ProjectFile>()
-            .and_then(|p| p.get());
+            .and_then(|p| p.named());
         if let Some((id, module, dialog)) = &mut self.naming
             && let Some(store) = store
             && dialog.show(ui, store)
@@ -1651,6 +1651,16 @@ mod tests {
             project: None,
         };
         assert!(!ctx.apply(module, "[projectFolder]/[compName].[extension]"));
+        // One of an older After Effects has a name before it has a file.
+        ctx.project = Some(Path::new("Film (converted).aep"));
+        assert!(!ctx.apply(module, "[projectFolder]/[compName].[extension]"));
+        assert!(ctx.apply(module, "[projectName].[extension]"));
+        assert!(
+            module.output.contains("Film (converted)"),
+            "{}",
+            module.output
+        );
+        ctx.project = None;
         assert!(ctx.apply(module, "[compName]/[width]x[height].[extension]"));
         let named = module.output.clone();
         assert_eq!(

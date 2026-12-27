@@ -760,7 +760,7 @@ impl Desktop {
                     let name = path.as_str().ok_or("expected a file")?;
                     *path = json!(self.output(Path::new(name)));
                 }
-                let project = self.0.project.get();
+                let project = self.0.project.named();
                 let item = (id, module);
                 scripting::set(
                     &mut queue,
