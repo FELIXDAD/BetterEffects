@@ -7,6 +7,7 @@
 
 mod actions;
 mod craft;
+mod effects;
 mod face;
 pub mod habits;
 mod markers;
@@ -14,7 +15,6 @@ mod meters;
 mod monitor;
 mod play;
 mod project;
-mod rail;
 mod session;
 #[cfg(test)]
 mod tests;
@@ -35,6 +35,13 @@ use bae_ui_panels::{ItemKind, ProjectPanel};
 /// Id of the workspace and of the craft ([`bae_ui::Craft`]) it belongs to.
 pub const WORKSPACE: &str = bae_ui::workspace::EDIT;
 
+/// What a thing in the project is called.
+fn name_of(stage: &bae_model::Stage, path: &bae_model::PrimPath) -> String {
+    let view = stage.prim(path);
+    let own = view.as_ref().and_then(|v| v.value("name")?.as_str());
+    own.unwrap_or(path.name()).to_owned()
+}
+
 /// Registers the workspace, its panels, menus and shortcuts.
 #[derive(Debug, Default)]
 pub struct EditUiModule;
@@ -52,6 +59,7 @@ impl AppModule for EditUiModule {
         bae_ui::i18n::register(zh::ZH);
         let craft: Arc<dyn bae_ui::Craft> = Arc::new(craft::EditCraft::new(&session));
         let _ = app.register_arc::<dyn bae_ui::Craft>(WORKSPACE, craft);
+        bae_ui_panels::import::register_text();
         app.insert_resource(session.clone());
         actions::register(app, habits);
         let everywhere = std::sync::Arc::new(actions::Everywhere(session.clone()));
@@ -70,8 +78,13 @@ impl AppModule for EditUiModule {
             sources: app.registry::<dyn bae_render::SourceProvider>(),
             effects: app.registry::<dyn bae_render::Effect>(),
         };
+        let lists = effects::Lists {
+            effects: app.registry(),
+            transitions: app.registry(),
+        };
         for (id, title) in habits.panels {
             let (session, source, kit) = (session.clone(), source.clone(), kit.clone());
+            let lists = lists.clone();
             let kinds = kinds.clone();
             let kind = match *id {
                 // Covers in part: `pr:PR-TL-001`: no meters, no thumbnails, the mix only to be seen
@@ -87,9 +100,18 @@ impl AppModule for EditUiModule {
                 // Covers in part: `pr:PR-TL-007`: not to markers and in and out points, not measured
                 // Covers in part: `pr:panel/timeline`: no menu of its own
                 "edit_timeline" => PanelKind::new(*title, move |_| {
-                    Box::new(timeline::TimelinePanel::new(session.clone()))
+                    Box::new(timeline::TimelinePanel::new(session.clone()).with(lists.clone()))
                 })
                 .edits_project(),
+                // Covers in part: `pr:PR-FX-001`: no bins of one's own, no presets, only one of the filters
+                // Covers in part: `pr:PR-FX-002`: on pictures only, not into Effect Controls and the monitor
+                // Covers in part: `pr:PR-FX-016`: Premiere's zones around a cut are not measured
+                // Covers in part: `pr:PR-FX-017`: how long one is cannot be set, and it is not kept
+                // Covers in part: `pr:panel/effects`: no bins of one's own, no presets
+                "edit_effects" => PanelKind::new(*title, move |_| {
+                    let (session, lists) = (session.clone(), lists.clone());
+                    Box::new(effects::EffectsPanel::new(session, lists))
+                }),
                 // Covers in part: `pr:panel/tools`: ten tools, not in groups
                 "edit_tools" => PanelKind::new(*title, move |_| {
                     Box::new(tools::ToolsPanel::new(session.clone()))
@@ -149,7 +171,7 @@ impl AppModule for EditUiModule {
                 }),
                 // Covers in part: `pr:PR-PRJ-007`: opens in place only
                 // Covers in part: `pr:PR-PRJ-008`: no freeform view, no pictures in the icon view
-                // Covers in part: `pr:panel/project`: no freeform view, no pictures, no files imported
+                // Covers in part: `pr:panel/project`: no freeform view, no pictures
                 "edit_project" => PanelKind::new(*title, move |spawn| {
                     let side = project::EditSide {
                         program: session.clone(),
