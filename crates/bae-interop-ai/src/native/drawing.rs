@@ -274,20 +274,26 @@ struct Reader<'d> {
     notes: Vec<Kept>,
 }
 
+/// What the data say before the first layer: colors and gradients.
+pub(super) fn setup_of(head: &str) -> Setup {
+    let mut setup = Setup::default();
+    for line in head.split(['\r', '\n']).map(str::trim_end) {
+        match line.strip_prefix('%') {
+            Some(comment) => setup.comment(comment),
+            None => {
+                let (args, op) = line.rsplit_once(' ').unwrap_or(("", line));
+                setup.line(args, op);
+            }
+        }
+    }
+    setup
+}
+
 impl<'d> Reader<'d> {
     fn new(data: &'d [u8], cut: &Parts) -> Self {
         // (Pictures in brushes and symbols are no text.)
         let (head, _) = image::split(&data[cut.head.clone()]);
-        let mut setup = Setup::default();
-        for line in head.split(['\r', '\n']).map(str::trim_end) {
-            match line.strip_prefix('%') {
-                Some(comment) => setup.comment(comment),
-                None => {
-                    let (args, op) = line.rsplit_once(' ').unwrap_or(("", line));
-                    setup.line(args, op);
-                }
-            }
-        }
+        let mut setup = setup_of(&head);
         setup.read_profile(&head);
         let fingerprint = format!("{:x}", md5::compute(data));
         Reader {

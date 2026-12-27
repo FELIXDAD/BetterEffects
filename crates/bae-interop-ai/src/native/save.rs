@@ -13,18 +13,20 @@ use std::sync::Arc;
 
 use bae_draw::place::{self, Placed};
 use bae_draw::{look, query, shape};
-use bae_interop_ae::IllustratorText;
+use bae_interop_ae::{IllustratorText, TextOnPath};
 use bae_model::making::{create, ensure_folder};
-use bae_model::outline::Contour;
+use bae_model::outline::{Anchor, Contour};
 use bae_model::{AuthorId, PrimPath, PrimType, PrimView, Stage, TextDocument, Value};
-use bae_vector::kurbo::{Affine, Point, Vec2};
+use bae_vector::kurbo::{Affine, BezPath, Point, Vec2};
+use bae_vector::{Gradient, GradientKind, LineCap, LineJoin, StrokeStyle};
 
 use super::drawing::{self, OpenedDrawing, Ranges};
 use super::engine::Engine;
 use super::image;
-use super::look::BLENDS;
+use super::look::{BLENDS, Ramp, UP};
 use super::moved::Move;
 use super::parts::{self, Part, PartKind};
+use super::ramps::{self, Ramps};
 use super::setup::Setup;
 use super::write::{Ids, number, string};
 use crate::import::blend_token;
@@ -100,6 +102,9 @@ pub(crate) fn save(
         texts: None,
         first_texts: Vec::new(),
         page: None,
+        ramps: Ramps::of(&mut drawing::setup_of(
+            &image::split(&data[cut.head.clone()]).0,
+        )),
     };
     out.page = out.ruler.or_else(|| super::setup::page(&out.out));
     for layer in query::layers(stage, drawing).iter().rev() {
@@ -119,6 +124,7 @@ pub(crate) fn save(
             None => out.lose(LostKind::Text, None),
         }
     }
+    out.ramps.write(&mut out.out);
     out.lost.sort_unstable();
     out.lost.dedup();
     Ok(SavedDrawing {
@@ -389,6 +395,16 @@ struct Save<'s, 'p> {
     first_texts: Vec<IllustratorText>,
     /// Where the text engine has the origin of the page.
     page: Option<Vec2>,
+    ramps: Ramps,
+}
+
+/// How a path is painted: what is said of that before it, and what after each of its outlines.
+#[derive(Default)]
+struct Coat {
+    fill: bool,
+    stroke: bool,
+    /// Where its gradients lie.
+    gradients: Vec<String>,
 }
 
 impl<'p> Save<'_, 'p> {
@@ -490,7 +506,7 @@ impl<'p> Save<'_, 'p> {
             self.path(&view, own, to);
         } else if is(&PrimType::ART_GROUP) && view.value("live:kind").is_none() {
             self.group(art, &view, own, to);
-        } else if is(&PrimType::ART_TEXT) && self.text(&view, own, to) {
+        } else if is(&PrimType::ART_TEXT) && self.text(art, &view, own, to) {
             // (All of it is written.)
         } else {
             // What cannot be written anew stays as it was, if it was there.
@@ -556,7 +572,13 @@ impl<'p> Save<'_, 'p> {
     }
 
     /// Writes a text that says something else now, or that is new. `false`: it is not known how.
-    fn text(&mut self, view: &PrimView<'_>, own: Option<&Own<'p>>, to: Affine) -> bool {
+    fn text(
+        &mut self,
+        art: &PrimPath,
+        view: &PrimView<'_>,
+        own: Option<&Own<'p>>,
+        to: Affine,
+    ) -> bool {
         let source = |view: &PrimView<'_>| match view.value("text:source") {
             Some(Value::TextDocument(source)) => Some((**source).clone()),
             _ => None,
@@ -575,31 +597,35 @@ impl<'p> Save<'_, 'p> {
                 let Some(before) = source(&was) else {
                     return false;
                 };
-                self.changed_text(view, (own, &was, &before), &now, to)
+                self.changed_text(art, view, (own, &was, &before), &now, to)
             }
-            None => self.new_text(view, now, to),
+            None => self.new_text(art, view, now, to),
         }
     }
 
     fn changed_text(
         &mut self,
+        art: &PrimPath,
         view: &PrimView<'_>,
         (own, was, before): (&Own<'p>, &PrimView<'_>, &TextDocument),
         now: &TextDocument,
         to: Affine,
     ) -> bool {
-        // (Its box is an outline of its own there.)
-        let a_box = |d: &TextDocument| (d.box_size, d.box_position, d.text_box, d.line_orientation);
-        if a_box(before) != a_box(now) {
+        // (Whether it is in a box at all, how far from its sides, and which way the lines go.)
+        let kind = |d: &TextDocument| (d.box_size.is_some(), d.text_box, d.line_orientation);
+        if kind(before) != kind(now) {
             return false;
         }
+        let around = Around::of(self.stage, art, now);
+        let around =
+            around.filter(|a| Some(a) != Around::of(&self.was.stage, &own.path, before).as_ref());
         let there = place::in_drawing(&self.was.stage, &own.path);
         if there.determinant().abs() < 1e-12 {
             return false;
         }
         let how = to * there.inverse();
         let drawn = own.part.all.start..own.part.about.start;
-        let Some((lines, texts)) = Move::new(how, self.ruler).lines(&self.data[drawn]) else {
+        let Some((mut lines, texts)) = Move::new(how, self.ruler).lines(&self.data[drawn]) else {
             return false;
         };
         let data = self.data;
@@ -613,6 +639,19 @@ impl<'p> Save<'_, 'p> {
         }
         if !close(how, Affine::IDENTITY) && engine.place(*story, how).is_none() {
             return false;
+        }
+        if let Some(around) = &around {
+            let (curves, closed) = around.curves(to);
+            if curves.is_empty() || engine.shape(*story, &curves, closed).is_none() {
+                return false;
+            }
+            // It is in the object, too: `X= … X+`.
+            let from = parts::find(&lines, 0, b"\rX=\r").map(|at| at + 4);
+            let upto = from.and_then(|from| parts::find(&lines, from - 1, b"\rX+\r"));
+            if let Some((from, upto)) = from.zip(upto) {
+                let new = self.around(around, to);
+                lines.splice(from..upto + 1, new);
+            }
         }
         let mut want = own.before.clone();
         want.line(&format!("{} A", u8::from(flag(view, "locked", false))));
@@ -635,13 +674,39 @@ impl<'p> Save<'_, 'p> {
         true
     }
 
-    fn new_text(&mut self, view: &PrimView<'_>, now: TextDocument, to: Affine) -> bool {
-        // (Where a path begins that a text runs along is not known here.)
-        let kind = view.value("text:kind").and_then(Value::as_str);
-        let Some(page) = self.page.filter(|_| kind != Some("path")) else {
+    fn new_text(
+        &mut self,
+        art: &PrimPath,
+        view: &PrimView<'_>,
+        now: TextDocument,
+        to: Affine,
+    ) -> bool {
+        let Some(page) = self.page else {
             return false;
         };
-        let new = illustrator_text(&now, Affine::translate(page) * to);
+        let to_canvas = Affine::translate(page) * to;
+        let mut new = illustrator_text(&now, to_canvas);
+        if view.value("text:kind").and_then(Value::as_str) == Some("path") {
+            let Some(around) = Around::of(self.stage, art, &now) else {
+                return false;
+            };
+            let (curves, closed) = around.curves(to_canvas);
+            if curves.is_empty() {
+                return false;
+            }
+            // (The path is on the canvas itself.)
+            let each = curves.iter().map(|c| {
+                let [a, b, c, d] = c;
+                [a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y]
+            });
+            new = illustrator_text(&now, Affine::IDENTITY);
+            new.on_path = Some(TextOnPath {
+                // (Closed, it stops just before where it began, as in Illustrator.)
+                range: [0.0, curves.len() as f64 - if closed { 0.01 } else { 0.0 }],
+                curves: each.collect(),
+                flipped: false,
+            });
+        }
         let data = self.data;
         let engine = self.texts.get_or_insert_with(|| Engine::read(data));
         let story = match engine {
@@ -664,6 +729,17 @@ impl<'p> Save<'_, 'p> {
         }
         self.about_text(view, &now);
         true
+    }
+
+    /// The lines of what a text is in or runs along: a path that is not painted.
+    fn around(&mut self, around: &Around, to: Affine) -> Vec<u8> {
+        let before = std::mem::take(&mut self.out);
+        for contour in &around.contours {
+            self.line(&format!("{} As", contour.anchors.len()));
+            self.contour(contour, to * around.to);
+            self.line(if contour.closed { "n" } else { "N" });
+        }
+        std::mem::replace(&mut self.out, before)
     }
 
     /// The name of a text, which is its first words if it has none, and how it is seen.
@@ -865,7 +941,11 @@ impl<'p> Save<'_, 'p> {
             lines.for_each(|l| self.line(l));
             return self.about_path(view, was);
         }
-        let (fill, stroke) = self.paint(view);
+        let drawn = to * place::bez_path(&outline);
+        let mut coat = self.paint(view, was.as_ref(), &drawn, to);
+        if guide || clips {
+            coat.gradients.clear();
+        }
         let compound = contours.len() > 1;
         if compound {
             self.line("*u");
@@ -873,7 +953,8 @@ impl<'p> Save<'_, 'p> {
         for contour in contours {
             self.line(&format!("{} As", contour.anchors.len()));
             self.contour(contour, to);
-            let paint = match (clips, fill, stroke) {
+            coat.gradients.iter().for_each(|l| self.line(l));
+            let paint = match (clips, coat.fill, coat.stroke) {
                 (true, ..) | (_, false, false) => "n",
                 (_, true, true) => "b",
                 (_, true, false) => "f",
@@ -889,6 +970,10 @@ impl<'p> Save<'_, 'p> {
                 (true, false) => self.line("(N) *"),
                 (false, true) => self.line(paint),
                 (false, false) => self.line(&paint.to_uppercase()),
+            }
+            if !coat.gradients.is_empty() {
+                let of_stroke = coat.gradients.iter().any(|l| l == "1 Bb");
+                self.line(if of_stroke { "2 BB" } else { "0 BB" });
             }
         }
         if compound {
@@ -917,8 +1002,93 @@ impl<'p> Save<'_, 'p> {
         text.windows(9).any(|w| w == b"LiveShape")
     }
 
-    /// The fill and the stroke of a path. Which of them it has.
-    fn paint(&mut self, view: &PrimView<'_>) -> (bool, bool) {
+    /// The lines that hold where an object of the file is painted.
+    fn painted(&self, own: &Own<'p>) -> Lines {
+        let mut lines = own.before.clone();
+        let (text, _) = image::split(&self.data[own.part.all.start..own.part.about.start]);
+        for line in text.split(['\r', '\n']) {
+            lines.line(line);
+        }
+        lines
+    }
+
+    /// Whether `item` is painted with what it was painted with: maybe with a color that has a name
+    /// there, or a pattern.
+    fn same_paint(&self, view: &PrimView<'_>, was: &PrimView<'_>, item: &str) -> bool {
+        let pattern = |stage: &Stage, view: &PrimView<'_>| {
+            let pattern = view.value(&look::attr(item, "pattern"))?.as_prim_ref()?;
+            let name = stage.prim(pattern)?.value("name")?.as_str()?.to_owned();
+            Some(name)
+        };
+        let same = |what: &&str| {
+            let attr = look::attr(item, what);
+            same_value(view.static_value(&attr), was.static_value(&attr))
+        };
+        let all = ["kind", "color", "ink", "swatch", "tint", "pattern"];
+        all.iter().all(same) && pattern(self.stage, view) == pattern(&self.was.stage, was)
+    }
+
+    /// The color of `item`, and its inks.
+    fn color(&self, view: &PrimView<'_>, item: &str) -> ([f64; 3], Option<[f64; 4]>) {
+        let of = |what: &str| view.value(&look::attr(item, what));
+        let swatch = of("swatch").and_then(Value::as_prim_ref);
+        let swatch = swatch.and_then(|s| self.stage.prim(s));
+        let swatch = swatch.filter(|_| of("kind").and_then(Value::as_str) == Some("swatch"));
+        let (color, ink) = match &swatch {
+            Some(swatch) => (swatch.value("color"), swatch.value("ink")),
+            None => (of("color"), of("ink")),
+        };
+        let rgb = match color {
+            Some(Value::Color([r, g, b, _])) => [*r, *g, *b],
+            _ => [0.5; 3],
+        };
+        let inks = match ink {
+            Some(Value::FloatList(v)) => <[f64; 4]>::try_from(v.as_slice()).ok(),
+            _ => None,
+        };
+        let tint = of("tint").and_then(Value::as_f64).unwrap_or(100.0);
+        let part = tint.clamp(0.0, 100.0) / 100.0;
+        (
+            rgb.map(|v| 1.0 - (1.0 - v) * part),
+            inks.map(|all| all.map(|v| v * part)),
+        )
+    }
+
+    /// The gradient of `item` where it is in the drawing.
+    fn gradient(view: &PrimView<'_>, item: &str, to: Affine) -> Gradient {
+        let of = |what: &str| view.value(&look::attr(item, what));
+        let number = |what: &str| of(what).and_then(Value::as_f64).unwrap_or(0.0);
+        let two = |what: &str, or: [f64; 2]| match of(what) {
+            Some(Value::Vec2(v)) => *v,
+            _ => or,
+        };
+        let point = |[x, y]: [f64; 2]| Point::new(x, y);
+        let kind = match of("gradient_type").and_then(Value::as_str) {
+            Some("radial" | "freeform") => GradientKind::Radial {
+                highlight_length: number("highlight_length"),
+                highlight_angle: number("highlight_angle"),
+            },
+            _ => GradientKind::Linear,
+        };
+        let [w, h] = two("gradient_scale", [100.0; 2]).map(|v| v / 100.0);
+        let turn = Affine::rotate(number("gradient_rotation").to_radians());
+        Gradient {
+            kind,
+            start: point(two("start_point", [0.0; 2])),
+            end: point(two("end_point", [100.0, 0.0])),
+            stops: Vec::new(),
+            transform: to * turn * Affine::scale_non_uniform(w, h),
+        }
+    }
+
+    /// Says how a path is painted that is drawn along `outline`. `was`: as it was in the file.
+    fn paint(
+        &mut self,
+        view: &PrimView<'_>,
+        was: Option<&(&Own<'p>, PrimView<'_>)>,
+        outline: &BezPath,
+        to: Affine,
+    ) -> Coat {
         let mut found: [Option<String>; 2] = [None, None];
         let mut more = false;
         let mut order = Vec::new();
@@ -939,58 +1109,89 @@ impl<'p> Save<'_, 'p> {
         if more || order.starts_with(&[0, 1]) {
             self.lose(LostKind::Look, name(view));
         }
+        let was = was.map(|(own, was)| (self.painted(own), was, own.path.clone()));
         let mut want = self.now.clone();
+        let mut coat = Coat {
+            fill: found[0].is_some(),
+            stroke: found[1].is_some(),
+            gradients: Vec::new(),
+        };
         for (which, item) in found.iter().enumerate() {
             let Some(item) = item else { continue };
             let of = |what: &str| view.value(&look::attr(item, what));
             let on = |what: &str| u8::from(flag(view, &look::attr(item, what), false));
             want.line(&format!("{} {}", on("overprint"), ["O", "R"][which]));
-            if of("kind").and_then(Value::as_str) != Some("color") {
-                self.lose(LostKind::Paint, name(view));
+            let kind = of("kind").and_then(Value::as_str).unwrap_or("none");
+            if kind == "gradient" {
+                let name = self.ramps.name(Ramp::read(view, item, self.cmyk));
+                let gradient = Self::gradient(view, item, to);
+                let covered = match which {
+                    1 => Some(ramps::stroked(outline, &stroke_style(view, item))),
+                    _ => None,
+                };
+                let on = covered.as_ref().unwrap_or(outline);
+                let canvas = Affine::translate(self.ruler.unwrap_or_default());
+                let lines = ramps::laid(&gradient, &name, on, which == 1, UP, canvas);
+                coat.gradients.extend(lines);
+                continue;
             }
-            let inks = match of("ink") {
-                Some(Value::FloatList(v)) => <[f64; 4]>::try_from(v.as_slice()).ok(),
-                _ => None,
-            };
-            let rgb = match of("color") {
-                Some(Value::Color([r, g, b, _])) => [*r, *g, *b],
-                _ => [0.5; 3],
-            };
-            let list = |v: &[f64]| v.iter().map(|v| number(*v)).collect::<Vec<_>>().join(" ");
-            let line = match self.cmyk {
-                true => {
-                    let inks = inks.unwrap_or_else(|| plain_inks(rgb));
-                    format!("{} {}", list(&inks), ["k", "K"][which])
+            let same = was
+                .as_ref()
+                .filter(|(_, was, _)| self.same_paint(view, was, item));
+            let kept = same.and_then(|(lines, was, path)| {
+                let line = lines.get([FILL, STROKE][which], self.cmyk);
+                if kind != "pattern" {
+                    return Some(line.to_owned());
                 }
-                false => format!("0 0 0 0 {} {}", list(&rgb), ["Xa", "XA"][which]),
-            };
+                // (It goes with the object.)
+                let at = |view: &PrimView<'_>| match view.value(&look::attr(item, "pattern_at")) {
+                    Some(Value::FloatList(v)) => {
+                        Some(Affine::new(<[f64; 6]>::try_from(v.as_slice()).ok()?))
+                    }
+                    _ => None,
+                };
+                let there = place::in_drawing(&self.was.stage, path) * at(was)?;
+                let by = to * at(view)? * there.inverse();
+                by.is_finite()
+                    .then(|| Move::new(by, self.ruler).pattern(line))?
+            });
+            let line = kept.unwrap_or_else(|| {
+                if kind == "pattern" {
+                    self.lose(LostKind::Paint, name(view));
+                }
+                let (rgb, inks) = self.color(view, item);
+                let list = |v: &[f64]| v.iter().map(|v| number(*v)).collect::<Vec<_>>().join(" ");
+                match self.cmyk {
+                    true => {
+                        let inks = inks.unwrap_or_else(|| plain_inks(rgb));
+                        format!("{} {}", list(&inks), ["k", "K"][which])
+                    }
+                    false => format!("0 0 0 0 {} {}", list(&rgb), ["Xa", "XA"][which]),
+                }
+            });
             want.line(&line);
         }
         let (opacity, blend) = whole(view);
         want.line(&format!("{blend} {} 0 0 0 Xy", number(opacity)));
         if let Some(item) = &found[1] {
-            let of = |what: &str| view.value(&look::attr(item, what));
-            let float = |what: &str, or: f64| of(what).and_then(Value::as_f64).unwrap_or(or);
-            let one_of = |what: &str, all: [&str; 2]| {
-                let is = of(what).and_then(Value::as_str);
-                is.and_then(|is| all.iter().position(|a| *a == is))
-                    .map_or(0, |i| i + 1)
+            let style = stroke_style(view, item);
+            let cap = match style.cap {
+                LineCap::Butt => 0,
+                LineCap::Round => 1,
+                LineCap::Projecting => 2,
             };
-            let dashes = match of("dashes") {
-                Some(Value::FloatList(v)) => v
-                    .iter()
-                    .take(6)
-                    .map(|v| number(*v) + " ")
-                    .collect::<String>(),
-                _ => String::new(),
+            let join = match style.join {
+                LineJoin::Miter => 0,
+                LineJoin::Round => 1,
+                LineJoin::Bevel => 2,
             };
+            let dashes = style.dashes.iter().take(6);
+            let dashes: String = dashes.map(|v| number(*v) + " ").collect();
             want.line(&format!(
-                "{} J {} j {} w {} M [{dashes}]{} d",
-                one_of("line_cap", ["round", "projecting"]),
-                one_of("line_join", ["round", "bevel"]),
-                number(float("width", 1.0)),
-                number(float("miter_limit", 10.0)),
-                number(float("dash_offset", 0.0)),
+                "{cap} J {join} j {} w {} M [{dashes}]{} d",
+                number(style.width),
+                number(style.miter_limit),
+                number(style.dash_offset),
             ));
         }
         let even = found[0].as_ref().is_some_and(|item| {
@@ -999,7 +1200,7 @@ impl<'p> Save<'_, 'p> {
         });
         want.line(if even { "1 XR" } else { "0 XR" });
         self.hold(&want, &(2..SLOTS).collect::<Vec<_>>());
-        (found[0].is_some(), found[1].is_some())
+        coat
     }
 
     /// A contour from its first anchor on; closed, it ends there.
@@ -1038,6 +1239,63 @@ impl<'p> Save<'_, 'p> {
     }
 }
 
+/// The box a text is in, or the path it runs along.
+#[derive(Debug, PartialEq)]
+struct Around {
+    contours: Vec<Contour>,
+    /// To the text's own coordinates.
+    to: Affine,
+}
+
+impl Around {
+    /// `None`: it is at a point.
+    fn of(stage: &Stage, art: &PrimPath, text: &TextDocument) -> Option<Self> {
+        let mut inside = stage.children(art);
+        inside.retain(|c| stage.prim(c).is_some_and(|v| v.is_a(&PrimType::ART_PATH)));
+        if let Some(line) = inside.first().and_then(|c| stage.prim(c)) {
+            let mut contours = shape::outline(&line)?.contours;
+            contours.retain(|c| c.anchors.len() > 1);
+            return Some(Around {
+                contours,
+                to: Placed::of(&line).matrix(),
+            });
+        }
+        let [w, h] = text.box_size?;
+        let [x, y] = text.box_position.unwrap_or([-w / 2.0, -h / 2.0]);
+        // (From below on the left, as Illustrator draws it.)
+        let corners = [[x, y + h], [x, y], [x + w, y], [x + w, y + h]];
+        let box_of = Contour {
+            closed: true,
+            anchors: corners.map(Anchor::corner).to_vec(),
+        };
+        Some(Around {
+            contours: vec![box_of],
+            to: Affine::IDENTITY,
+        })
+    }
+
+    /// The curves of the first of it, and whether that comes back to where it begins.
+    fn curves(&self, to: Affine) -> (Vec<[Point; 4]>, bool) {
+        let Some(contour) = self.contours.first() else {
+            return (Vec::new(), false);
+        };
+        let to = to * self.to;
+        let at = |p: [f64; 2], by: [f64; 2]| to * Point::new(p[0] + by[0], p[1] + by[1]);
+        let all = &contour.anchors;
+        let last = all.len() - usize::from(!contour.closed);
+        let curve = |i: usize| {
+            let (a, b) = (&all[i], &all[(i + 1) % all.len()]);
+            [
+                at(a.at, [0.0; 2]),
+                at(a.at, a.out),
+                at(b.at, b.into),
+                at(b.at, [0.0; 2]),
+            ]
+        };
+        ((0..last).map(curve).collect(), contour.closed)
+    }
+}
+
 /// A text of the drawing at `to`, on the canvas.
 fn illustrator_text(text: &TextDocument, to: Affine) -> IllustratorText {
     let [a, b, c, d, x, y] = to.as_coeffs();
@@ -1047,6 +1305,32 @@ fn illustrator_text(text: &TextDocument, to: Affine) -> IllustratorText {
         axes: [[a, b], [c, d]],
         on_path: None,
         unread: Vec::new(),
+    }
+}
+
+/// The line of a stroke, without what only its appearance has.
+fn stroke_style(view: &PrimView<'_>, item: &str) -> StrokeStyle {
+    let of = |what: &str| view.value(&look::attr(item, what));
+    let float = |what: &str, or: f64| of(what).and_then(Value::as_f64).unwrap_or(or);
+    StrokeStyle {
+        width: float("width", 1.0),
+        cap: match of("line_cap").and_then(Value::as_str) {
+            Some("round") => LineCap::Round,
+            Some("projecting") => LineCap::Projecting,
+            _ => LineCap::Butt,
+        },
+        join: match of("line_join").and_then(Value::as_str) {
+            Some("round") => LineJoin::Round,
+            Some("bevel") => LineJoin::Bevel,
+            _ => LineJoin::Miter,
+        },
+        miter_limit: float("miter_limit", 10.0),
+        dashes: match of("dashes") {
+            Some(Value::FloatList(v)) => v.to_vec(),
+            _ => Vec::new(),
+        },
+        dash_offset: float("dash_offset", 0.0),
+        ..StrokeStyle::default()
     }
 }
 

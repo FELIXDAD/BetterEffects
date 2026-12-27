@@ -17,6 +17,7 @@ pub(crate) mod mesh;
 mod moved;
 mod parts;
 pub(crate) mod pattern;
+mod ramps;
 pub(crate) mod save;
 pub(crate) mod setup;
 mod style;

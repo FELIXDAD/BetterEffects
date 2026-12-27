@@ -583,7 +583,9 @@ impl Shown {
                     "transform:r",
                 ];
                 let own = ["path", "points", "look"].iter().any(|p| n.starts_with(p));
-                !own && !not.iter().any(|p| n.starts_with(p))
+                let placed = [":start_point", ":end_point", ":pattern_at", ":pattern"];
+                let placed = placed.iter().any(|p| n.ends_with(p)) || n.contains(":gradient_");
+                !own && !placed && !not.iter().any(|p| n.starts_with(p))
             };
             let mut names: Vec<&str> = view.attr_names().into_iter().filter(seen).collect();
             names.sort_unstable();
@@ -593,6 +595,36 @@ impl Shown {
                 let usual = bae_model::schema::attr_def(view.prim_type().unwrap(), name);
                 if usual.and_then(|d| d.default.to_value()).as_ref() != Some(value) {
                     text += &format!(" {name}={value:?}");
+                }
+            }
+            // Gradients and patterns where they are in the drawing.
+            for item in look::items(&view) {
+                let to = place::in_drawing(&all.0, art);
+                let of = |what: &str| view.value(&look::attr(&item, what));
+                let two = |what: &str, or: [f64; 2]| match of(what) {
+                    Some(Value::Vec2(v)) => *v,
+                    _ => or,
+                };
+                if of("kind") == enumerated("gradient").as_ref() {
+                    let [w, h] = two("gradient_scale", [100.0; 2]).map(|v| v / 100.0);
+                    let turned = of("gradient_rotation").and_then(Value::as_f64);
+                    let turn = Affine::rotate(turned.unwrap_or(0.0).to_radians());
+                    let to = to * turn * Affine::scale_non_uniform(w, h);
+                    let ends = ["start_point", "end_point"].map(|p| {
+                        let [x, y] = two(p, [0.0; 2]);
+                        to * Point::new(x, y)
+                    });
+                    let kind = of("gradient_type");
+                    text += &format!(" {item}: {kind:?} from {:.2} to {:.2}", ends[0], ends[1]);
+                }
+                if let Some(Value::FloatList(at)) = of("pattern_at") {
+                    let at = to * Affine::new(at.as_slice().try_into().unwrap());
+                    let Some(Value::PrimRef(pattern)) = of("pattern") else {
+                        panic!("{item}")
+                    };
+                    let name = all.value(pattern, "name");
+                    let at = at.as_coeffs().map(|v| format!("{v:.3}")).join(" ");
+                    text += &format!(" {item}: {name:?} at {at}");
                 }
             }
             if let Some(outline) = shape::outline(&view) {
@@ -787,6 +819,104 @@ fn what_was_changed_is_saved_as_it_is() {
     let (again, lost) = shown.again(&file);
     assert_eq!(lost, [LostKind::Placed]);
     assert_eq!(again.told().len(), shown.told().len());
+}
+
+/// A path that gets another shape is painted as it was: with its gradient, a color that has a name,
+/// a pattern, all where they were.
+#[test]
+fn a_changed_path_keeps_what_it_is_painted_with() {
+    let piece = commented(&rectangle([100.0, -220.0, 5.0, 10.0], "f", ""));
+    let pattern =
+        format!("%AI3_BeginPattern: (Dots)\n(Dots) 100 200 110 220\n{piece}%AI3_EndPattern\n");
+    let points = "4 As\n280 -190 m\n280 -150 L\n360 -150 L\n360 -190 L\n280 -190 L\n";
+    let gradient = |name: &str, how: &str| {
+        format!(
+            "{points}{how}1 (Mine) 0 0 0 1 1 0 0 1 0 0 1 Bg\n80 0 0 -40 280 -150 Xm\n80 0 0 -40 280 -150 Bm\n{}\n0 BB\n{}",
+            if how == "Bb\n" { "f" } else { "s" },
+            named(name)
+        )
+    };
+    let art = [
+        gradient("filled", "Bb\n"),
+        gradient("line", "1 Bb\n"),
+        format!(
+            "0 0.2 0.8 0 (Red one) 0.25 x\n{}",
+            rectangle([0.0, 0.0, 40.0, 30.0], "f", "spot")
+        ),
+        format!(
+            "(Dots) 0 0 1 1 0 0 0 0 0 [1 0 0 1 3 4] p\n{}",
+            rectangle([0.0, 200.0, 40.0, 30.0], "f", "dotted")
+        ),
+    ];
+    let file = file(&[pattern, layer("Art", USUAL, &art.concat())]);
+    let names = ["filled", "line", "spot", "dotted"];
+    let check = |shown: &Shown| {
+        let (again, lost) = shown.again(&file);
+        assert_eq!(lost, []);
+        for (is, wanted) in again.told().iter().zip(shown.told()) {
+            assert_eq!(*is, wanted);
+        }
+        let saved = save_drawing(&shown.0, &shown.1, Some(file.as_bytes())).unwrap();
+        String::from_utf8(saved.data).unwrap()
+    };
+    let mut shown = Shown::new(open_drawing(file.as_bytes()).unwrap());
+    for name in names {
+        let path = shown.named(name);
+        let change = json!([{"do": "set", "contour": 0, "anchor": 0, "at": [-70.0, 30.0]}]);
+        shown.run("art.set_path", json!({"path": path, "changes": change}));
+    }
+    let text = check(&shown);
+    assert!(text.contains("\r0 0.2 0.8 0 (Red one) 0.25 x\r"));
+    assert_eq!(text.matches("%AI5_BeginGradient").count(), 1);
+    // Moved and turned on top of that, all goes along.
+    let objects: Vec<PrimPath> = names.iter().map(|n| shown.named(n)).collect();
+    let turned = json!({"objects": objects, "rotate": 30.0, "move": [7.0, 8.0]});
+    shown.run("art.transform", turned);
+    check(&shown);
+    // Other colors are another gradient of the list: once, for two that have it.
+    let red = json!({"type": "color", "value": [1.0, 0.0, 0.0, 1.0]});
+    let list = |v: &[f64]| json!({"type": "float_list", "value": v});
+    let set = json!({
+        "fill:kind": {"type": "enum", "value": "gradient"},
+        "fill:colors": list(&[0.0, 0.0, 1.0, 0.0, 0.4, 0.5, 0.5, 0.5, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.25]),
+        "fill:color_stops": {"type": "int", "value": 3},
+        "fill:gradient_type": {"type": "enum", "value": "radial"},
+        "fill:start_point": {"type": "vec2", "value": [5.0, 6.0]},
+        "fill:end_point": {"type": "vec2", "value": [25.0, 6.0]},
+    });
+    let two = json!([shown.named("spot"), shown.named("filled")]);
+    shown.run("art.set_look", json!({"objects": two, "set": set}));
+    let paint = json!({"objects": [shown.named("dotted")], "set": {
+        "fill:kind": {"type": "enum", "value": "color"},
+        "fill:color": red,
+    }});
+    shown.run("art.set_look", paint);
+    let saved = save_drawing(&shown.0, &shown.1, Some(file.as_bytes())).unwrap();
+    assert_eq!(saved.lost, []);
+    let text = String::from_utf8(saved.data.clone()).unwrap();
+    assert_eq!(text.matches("%AI5_BeginGradient").count(), 2, "{text}");
+    let again = Shown::new(open_drawing(&saved.data).unwrap());
+    for name in names {
+        let of = |shown: &Shown, what: &str| shown.of(name, &format!("fill:{what}"));
+        assert_eq!(of(&again, "kind"), of(&shown, "kind"), "{name}");
+        assert_eq!(of(&again, "gradient_type"), of(&shown, "gradient_type"));
+    }
+    let colors = |shown: &Shown| {
+        let of = |what: &str| shown.of("spot", &format!("fill:{what}"));
+        let Some(Value::FloatList(list)) = of("colors") else {
+            panic!("it has a gradient")
+        };
+        let count = |what: &str| of(what).and_then(|v| v.as_f64()).unwrap_or(0.0) as usize;
+        let all = bae_model::gradient::GradientColors::parse(
+            &list,
+            count("color_stops"),
+            count("opacity_stops"),
+        );
+        let at = [0.0, 0.2, 0.4, 0.7, 1.0];
+        at.map(|t| (all.color_at(t), all.alpha_at(t)))
+            .map(|([r, g, b], a)| [r, g, b, a].map(|v| (v * 1000.0).round()))
+    };
+    assert_eq!(colors(&again), colors(&shown));
 }
 
 /// A whole file: everybody else sees it, and Illustrator's data are in it.
@@ -1099,4 +1229,98 @@ fn texts_are_saved_as_they_are() {
         write(name, &saved.data);
         check(&Shown::new(open_drawing(&saved.data).unwrap()));
     }
+}
+
+/// The box a text is in and the path one runs along: new ones, and others later.
+#[test]
+fn boxes_and_paths_of_texts_are_saved() {
+    let mut stage = Stage::new();
+    let me = AuthorId::new("user:me").unwrap();
+    let mut commands = CommandRegistry::with_builtins();
+    bae_draw::register_commands(&mut commands).unwrap();
+    let new = json!({"name": "New", "artboards": [{"name": "One", "origin": [0, 0], "size": [400, 300]}]});
+    let made = commands.execute(&mut stage, &me, "drawing.create", new);
+    let made = made.unwrap().output;
+    let mut boxed = TextDocument::new("In a box with a few words", "Helvetica", 14.0);
+    (boxed.box_size, boxed.box_position) = (Some([90.0, 40.0]), Some([0.0, 0.0]));
+    let along = TextDocument::new("Along a curve", "Helvetica", 14.0);
+    let arc = json!([{"closed": false, "anchors": [
+        [0.0, 0.0, 0.0, 0.0, 30.0, -40.0], [120.0, 0.0, -30.0, -40.0, 0.0, 0.0]]}]);
+    let ring = json!([{"closed": true, "anchors": [
+        [0.0, -40.0, -22.0, 0.0, 22.0, 0.0], [40.0, 0.0, 0.0, -22.0, 0.0, 22.0],
+        [0.0, 40.0, 22.0, 0.0, -22.0, 0.0], [-40.0, 0.0, 0.0, 22.0, 0.0, -22.0]]}]);
+    let drawing = PrimPath::new(made["path"].as_str().unwrap()).unwrap();
+    let mut shown = Shown(stage, drawing);
+    let objects = json!([
+        {"kind": "text", "at": [20, 30], "source": boxed, "name": "Boxed"},
+        {"kind": "text", "at": [150, 60], "source": along, "along": arc, "name": "Arc"},
+        {"kind": "text", "at": [80, 160], "source": along, "along": ring, "name": "Ring"},
+    ]);
+    shown.run(
+        "art.create",
+        json!({"within": made["layer"], "objects": objects}),
+    );
+    // What each is in, in the drawing.
+    let around = |shown: &Shown, name: &str| -> Vec<[i64; 2]> {
+        let path = shown.named(name);
+        let to = place::in_drawing(&shown.0, &path);
+        let at = |to: Affine, x: f64, y: f64| {
+            let p = to * Point::new(x, y);
+            [p.x, p.y].map(|v| (v * 100.0).round() as i64)
+        };
+        let Some(line) = shown.0.children(&path).into_iter().next() else {
+            let Some(Value::TextDocument(doc)) = shown.of(name, "text:source") else {
+                panic!("{name}")
+            };
+            let ([x, y], [w, h]) = (doc.box_position.unwrap(), doc.box_size.unwrap());
+            return vec![at(to, x, y), at(to, x + w, y + h)];
+        };
+        let outline = shape::outline(&shown.0.prim(&line).unwrap()).unwrap();
+        let to = place::in_drawing(&shown.0, &line);
+        let anchors = outline.anchors().flat_map(|a| {
+            [[0.0; 2], a.out, a.into].map(|by| at(to, a.at[0] + by[0], a.at[1] + by[1]))
+        });
+        anchors.collect()
+    };
+    let names = ["Boxed", "Arc", "Ring"];
+    let check = |shown: &Shown, original: Option<&[u8]>, name: &str| {
+        let saved = save_drawing_file(&shown.0, &shown.1, &NoSources, original).unwrap();
+        assert_eq!(saved.lost, [], "{name}");
+        if let Some(folder) = std::env::var_os("BAE_AI_WRITE_OUT") {
+            std::fs::write(std::path::Path::new(&folder).join(name), &saved.data).unwrap();
+        }
+        let again = Shown::new(open_drawing(&saved.data).unwrap());
+        for name in names {
+            let near = |a: &[i64; 2], b: &[i64; 2]| (0..2).all(|k| (a[k] - b[k]).abs() < 2);
+            let (is, wanted) = (around(&again, name), around(shown, name));
+            let same = is.len() == wanted.len() && is.iter().zip(&wanted).all(|(a, b)| near(a, b));
+            assert!(same, "{name}: {is:?} {wanted:?}");
+        }
+        (saved.data, again)
+    };
+    let (first, mut shown) = check(&shown, None, "around-1.ai");
+    // Another size, turned and moved; a curve with one more anchor.
+    let boxed = shown.named("Boxed");
+    let Some(Value::TextDocument(mut doc)) = shown.of("Boxed", "text:source") else {
+        panic!("it is a text")
+    };
+    (doc.box_size, doc.box_position) = (Some([150.0, 60.0]), Some([10.0, 5.0]));
+    let set = |tx: &mut bae_model::Transaction<'_>| {
+        bae_model::making::set(tx, &boxed, "text:source", Value::TextDocument(doc))
+    };
+    shown.0.transact(&me, "Edit", set).unwrap();
+    let two = json!([boxed, shown.named("Ring")]);
+    shown.run(
+        "art.transform",
+        json!({"objects": two, "rotate": 20.0, "move": [5.0, 12.0]}),
+    );
+    for (name, at) in [("Arc", [130.0, 20.0]), ("Ring", [70.0, 0.0])] {
+        let line = shown.0.children(&shown.named(name)).remove(0);
+        let change = json!([{"do": "set", "contour": 0, "anchor": 1, "at": at}]);
+        shown.run("art.set_path", json!({"path": line, "changes": change}));
+    }
+    let line = shown.0.children(&shown.named("Arc")).remove(0);
+    let more = json!([{"do": "insert", "contour": 0, "anchor": 2, "at": [180.0, -10.0]}]);
+    shown.run("art.set_path", json!({"path": line, "changes": more}));
+    check(&shown, Some(&first), "around-2.ai");
 }
