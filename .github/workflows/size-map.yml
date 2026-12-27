@@ -1,0 +1,46 @@
+name: size map
+on:
+  push:
+    branches: ['tmp/size-*']
+concurrency:
+  group: size-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  map:
+    name: windows
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - run: cargo install rustfilt --root "$RUNNER_TEMP/tools" 2>&1 | tail -2
+      - run: |
+          mkdir -p out
+          top=$(git rev-parse HEAD)
+          for what in f44e7fb5ecdf642eb5e2f15ab2712dabd0d53591 822aae171b72537e8847a61fb3d7f57d6cb7c5f7; do
+            git checkout -q "$what"
+            name=${what//[^a-zA-Z0-9.]/_}
+            began=$SECONDS
+            cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/$name.map")"
+            echo "$name built in $((SECONDS - began)) s"
+            cp target/release/bae.exe "out/$name.exe"
+            "$RUNNER_TEMP/tools/bin/rustfilt" -h -i "out/$name.map" -o "out/$name.map.txt" || "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/$name.map" -o "out/$name.map.txt"
+            rm "out/$name.map"
+            ls -l "out/$name.exe" "out/$name.map.txt"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: size-map, path: out, retention-days: 7 }
