@@ -161,12 +161,13 @@ pub(super) fn value_control(
     button: Option<&str>,
 ) -> Edit {
     let OwnRow {
-        of: effect,
+        of,
         def,
         param,
         now,
         ..
     } = row;
+    let effect = &of.prim;
     let id = ui.id().with(("fx-param", effect.as_str(), param.id));
     // Lumetri's selectors: a swatch and an eyedropper (white balance, the
     // HSL key colors and the curve hue pickers).

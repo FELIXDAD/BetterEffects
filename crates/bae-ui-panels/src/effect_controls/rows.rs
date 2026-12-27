@@ -15,7 +15,7 @@ use super::value::{
     display_scale, expanded_control, layer_picker, popup_well, slider_area, value_control,
     value_right,
 };
-use super::{At, ControlsSide, ControlsState, Do, Look, OwnRow, attr_of};
+use super::{At, Controls, ControlsSide, ControlsState, Do, Look, OwnRow, attr_of};
 use crate::effects::{chinese, instance_controls, layer_of, param_label, slider_range};
 use crate::values::{self, Edit};
 
@@ -444,12 +444,13 @@ pub(super) fn params(
     side: &mut dyn ControlsSide,
     state: &mut ControlsState,
     look: &Look,
-    effect: &PrimPath,
+    of: &Controls,
     def: &EffectDef,
     now: Time,
     inside: usize,
 ) {
-    side.above(ui, cx, effect, def);
+    let effect = &of.prim;
+    side.above(ui, cx, of);
     if def.match_name == "ADBE Deflicker" && ui.button(tr("Set Frame")).clicked() {
         let local = side.key_time(cx.stage, effect, now);
         cx.invoke_with(
@@ -536,7 +537,7 @@ pub(super) fn params(
             _ => {}
         }
         let row = OwnRow {
-            of: effect,
+            of,
             def,
             param,
             depth,
@@ -605,12 +606,13 @@ fn param_row(
     own: Option<[f32; 2]>,
 ) {
     let OwnRow {
-        of: effect,
+        of,
         def,
         param,
         depth,
         now,
     } = row;
+    let effect = &of.prim;
     let stage = cx.stage;
     let attr = attr_of(def, row_param(side, stage, effect, def, param.id, now));
     let hue_channel = (def.match_name == "ADBE HUE SATURATION").then(|| {
@@ -776,7 +778,7 @@ fn param_row(
             let w = (left + value_x(ui, look) - 4.0 - ui.cursor().left()).max(0.0);
             let (r, name) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::click());
             let ink = if disabled { GREYED_TEXT } else { color::TEXT };
-            let text = if unnamed { "" } else { &label };
+            let text = if unnamed { "" } else { label.as_str() };
             side.name(ui, cx, at, r, (text, ink), &name);
         } else {
             // A checkbox's name is beside its box: its marks stay at the end
@@ -847,7 +849,7 @@ fn param_row(
             }
             if param.name == "Reset Control" {
                 if ui.button(tr("Reset")).clicked() {
-                    side.act(cx, Do::Reset { of: effect, now });
+                    side.act(cx, Do::Reset { of, now });
                 }
                 return;
             }
@@ -1286,12 +1288,13 @@ fn own_control(
     disabled: bool,
 ) {
     let OwnRow {
-        of: effect,
+        of,
         def,
         param,
         now,
         ..
     } = row;
+    let effect = &of.prim;
     let stage = cx.stage;
     let playing = side.is_playing();
     let value = |p: &EffectParamDef| side.value(stage, effect, &param_attr(p.id), now);

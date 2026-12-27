@@ -34,7 +34,7 @@ pub fn show(
         return false;
     }
     if cx.focused && state.rename.is_none() && bae_ui::panel_key_pressed(ui, egui::Key::Enter) {
-        let selected = all().find(|c| !c.is_fixed() && side.is_selected(&c.prim));
+        let selected = all().find(|c| !c.is_fixed() && side.is_selected(c));
         if let Some(c) = selected {
             state.rename = Some((c.prim.clone(), instance_name(cx.stage, &c.prim)));
         }
@@ -94,7 +94,7 @@ fn one(
         });
     let line = header(ui, cx, side, state, look, c, now, warning, inside);
     side.header(ui, cx, c, super::rows::beside(&line, look));
-    if state.collapsed.contains(effect.as_str()) {
+    if state.collapsed.contains(&c.key()) {
         return;
     }
     if state.show_presets && !c.is_fixed() {
@@ -132,7 +132,7 @@ fn one(
         });
     }
     match &c.def {
-        Some(def) => params(ui, cx, side, state, look, effect, def, now, inside),
+        Some(def) => params(ui, cx, side, state, look, c, def, now, inside),
         None => {
             // Missing effect (plugin not installed): values stay untouched.
             ui.horizontal(|ui| {
@@ -189,7 +189,8 @@ fn header(
     let (effect, def, match_name) = (&c.prim, c.def.as_deref(), &c.match_name);
     let (enabled, fixed) = (c.enabled, c.is_fixed());
     let name = c.name(stage);
-    let selected = side.is_selected(effect);
+    let selected = side.is_selected(c);
+    let key = c.key();
     // AE 26: a lighter band, no rule; selected effects are lighter still
     // (their points show in the viewer).
     let edge = ui.max_rect().left();
@@ -214,17 +215,17 @@ fn header(
             ui.spacing_mut().interact_size.y = ROW_H + 1.0;
             ui.set_min_height(ROW_H + 1.0);
             values::goto(ui, left + 3.0);
-            let mut open = !state.collapsed.contains(effect.as_str());
+            let mut open = !state.collapsed.contains(&key);
             if widgets::disclosure(ui, &mut open).clicked() {
-                match def {
-                    Some(def) if recursive_click(ui) => state.twirl_all(effect, def, open),
-                    _ => state.set_open(effect, open),
+                if let Some(def) = def.filter(|_| recursive_click(ui)) {
+                    state.twirl_params(effect, def, &def.params, open);
                 }
+                state.set_key_open(key.clone(), open);
             }
             // The fx box is the effect's on/off switch (AE: 14 pt, one point
             // below the band's top, with a dark ring).
             let fx = Rect::from_min_size(pos2(left + 18.0, top + 1.0), vec2(14.0, 14.0));
-            let resp = ui.interact(fx, ui.id().with(("fx", effect.as_str())), Sense::click());
+            let resp = ui.interact(fx, ui.id().with(("fx", key.as_str())), Sense::click());
             ui.advance_cursor_after_rect(fx);
             let resp = resp.labeled_toggle(
                 egui::WidgetType::Checkbox,
@@ -247,7 +248,7 @@ fn header(
                 bae_ui::icons::paint(ui.painter(), fx.shrink(1.0), bae_ui::icons::Icon::Fx, ink);
             }
             if resp.clicked() {
-                let (of, on) = (effect, !enabled);
+                let (of, on) = (c, !enabled);
                 side.act(cx, Do::Enable { of, on });
             }
             // AE's GPU badge: 12 x 11 pt, two points below the fx box's top;
@@ -306,7 +307,7 @@ fn header(
                     rename_field(ui, rect, buffer, ui.id().with(("effect-name", effect)))
                 {
                     if let Some(new_name) = result.filter(|s| !s.trim().is_empty() && s != &name) {
-                        let (of, name) = (effect, new_name.as_str());
+                        let (of, name) = (c, new_name.as_str());
                         side.act(cx, Do::Rename { of, name });
                     }
                     state.rename = None;
@@ -332,7 +333,7 @@ fn header(
                     // AE: the effects are now the selection (Delete removes
                     // them, not their layer).
                     let mods = ui.input(|i| i.modifiers);
-                    side.click(cx, effect, mods);
+                    side.click(cx, c, mods);
                 }
                 if !fixed {
                     // Drag effect headers (the selected ones when this is one of
@@ -361,13 +362,13 @@ fn header(
                         }
                     }
                 }
-                title.context_menu(|ui| effect_menu(ui, cx, side, effect, def, match_name, now));
+                title.context_menu(|ui| effect_menu(ui, cx, side, c, now));
             }
             // About... is in the effect's context menu.
             if def.is_some() {
                 values::goto(ui, edge + value_x(ui, look));
                 if widgets::link(ui, tr("Reset")).clicked() {
-                    side.act(cx, Do::Reset { of: effect, now });
+                    side.act(cx, Do::Reset { of: c, now });
                 }
                 if let Some(plugin) = def.and_then(dialog::registered)
                     && let Some(label) = plugin.options()
@@ -414,15 +415,14 @@ pub(super) fn effect_menu(
     ui: &mut Ui,
     cx: &mut PanelContext<'_>,
     side: &mut dyn ControlsSide,
-    effect: &PrimPath,
-    def: Option<&EffectDef>,
-    match_name: &str,
+    of: &Controls,
     now: Time,
 ) {
+    let (effect, def, match_name) = (&of.prim, of.def.as_deref(), of.match_name.as_str());
     use bae_ui::native_menu::{Outcome, instead_of_popup};
     if def.is_some_and(is_fixed) {
         if ui.button(tr("Reset")).clicked() {
-            side.act(cx, Do::Reset { of: effect, now });
+            side.act(cx, Do::Reset { of, now });
             ui.close();
         }
         return;
@@ -468,7 +468,6 @@ pub(super) fn effect_menu(
             ui.close();
         }
     }
-    let of = effect;
     match chosen.as_deref() {
         Some("reset") => side.act(cx, Do::Reset { of, now }),
         Some("about") => invoke_dialog(cx, effect, now, DialogAction::About),

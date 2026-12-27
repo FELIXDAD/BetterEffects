@@ -47,7 +47,8 @@ pub use rows::{
 };
 
 /// The category of a definition that describes what is fixed on a clip. Each parameter's
-/// `match_name` is the attribute it is, `transform:position`.
+/// `match_name` is the attribute it is, `transform:position`. No two parameters of what is fixed
+/// on one clip have the same number.
 pub const FIXED: &str = "* Fixed";
 
 /// Whether `def` describes something fixed: it is not removed, moved, renamed or dragged.
@@ -102,6 +103,14 @@ impl Controls {
         }
     }
 
+    /// Names it among all in a panel: what is fixed on a clip is one prim.
+    fn key(&self) -> String {
+        match self.is_fixed() {
+            true => format!("{}#{}", self.prim, self.match_name),
+            false => self.prim.to_string(),
+        }
+    }
+
     fn is_fixed(&self) -> bool {
         self.def.as_deref().is_some_and(is_fixed)
     }
@@ -144,11 +153,11 @@ pub struct Shown {
 pub enum Do<'a> {
     /// The fx switch.
     Enable {
-        of: &'a PrimPath,
+        of: &'a Controls,
         on: bool,
     },
     Rename {
-        of: &'a PrimPath,
+        of: &'a Controls,
         name: &'a str,
     },
     /// The stopwatch.
@@ -171,14 +180,14 @@ pub enum Do<'a> {
         to: &'a Value,
     },
     Reset {
-        of: &'a PrimPath,
+        of: &'a Controls,
         now: Time,
     },
     Duplicate {
-        of: &'a PrimPath,
+        of: &'a Controls,
     },
     Remove {
-        of: &'a PrimPath,
+        of: &'a Controls,
     },
     /// Moves effects of `on` before `before`, else after the last one.
     Move {
@@ -244,7 +253,8 @@ pub trait ControlsSide {
     fn let_go(&mut self);
 
     fn act(&mut self, cx: &mut PanelContext<'_>, act: Do<'_>) {
-        do_it(cx, self.key(cx, &act), act);
+        let key = self.key(cx, &act);
+        do_it(cx, key, act);
     }
 
     /// The key time of what `act` is about.
@@ -254,15 +264,15 @@ pub trait ControlsSide {
             | Do::Key { at, .. }
             | Do::ToKey { at, .. }
             | Do::ResetValue { at, .. } => self.key_time(cx.stage, at.prim, at.now),
-            Do::Reset { of, now } => self.key_time(cx.stage, of, *now),
+            Do::Reset { of, now } => self.key_time(cx.stage, &of.prim, *now),
             _ => Time::ZERO,
         }
     }
 
-    fn is_selected(&self, effect: &PrimPath) -> bool;
+    fn is_selected(&self, of: &Controls) -> bool;
 
-    /// The name of `effect` was clicked.
-    fn click(&mut self, cx: &mut PanelContext<'_>, effect: &PrimPath, modifiers: Modifiers);
+    /// The name of `of` was clicked.
+    fn click(&mut self, cx: &mut PanelContext<'_>, of: &Controls, modifiers: Modifiers);
 
     /// What dragging `effect` takes.
     fn dragged(&self, stage: &Stage, effect: &PrimPath) -> EffectDrag {
@@ -309,8 +319,8 @@ pub trait ControlsSide {
     }
 
     /// Above the parameters of an open one.
-    fn above(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, of: &PrimPath, def: &EffectDef) {
-        let _ = (ui, cx, of, def);
+    fn above(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, of: &Controls) {
+        let _ = (ui, cx, of);
     }
 
     /// Draws the whole row of `param` another way. `false`: as usual.
@@ -400,7 +410,7 @@ pub trait ControlsSide {
 /// A row the craft may draw itself.
 #[derive(Clone, Copy, Debug)]
 pub struct OwnRow<'a> {
-    pub of: &'a PrimPath,
+    pub of: &'a Controls,
     pub def: &'a EffectDef,
     pub param: &'a EffectParamDef,
     /// How many groups it is in, and one.
@@ -413,11 +423,11 @@ pub fn do_it(cx: &mut PanelContext<'_>, key: Time, act: Do<'_>) {
     match act {
         Do::Enable { of, on } => cx.invoke_with(
             "effect.set_enabled",
-            json!({"effects": [of], "enabled": on}),
+            json!({"effects": [of.prim], "enabled": on}),
         ),
         Do::Rename { of, name } => cx.invoke_with(
             "attr.set",
-            json!({"path": of, "attr": "name", "value": Value::String(name.to_owned())}),
+            json!({"path": of.prim, "attr": "name", "value": Value::String(name.to_owned())}),
         ),
         Do::Animate { at, on } => cx.invoke_with(
             "attr.set_animated",
@@ -428,10 +438,10 @@ pub fn do_it(cx: &mut PanelContext<'_>, key: Time, act: Do<'_>) {
             json!({"path": at.prim, "attr": at.attr, "time": key, "value": to}),
         ),
         Do::Reset { of, .. } => {
-            cx.invoke_with("effect.reset", json!({"effects": [of], "time": key}));
+            cx.invoke_with("effect.reset", json!({"effects": [of.prim], "time": key}));
         }
-        Do::Duplicate { of } => cx.invoke_with("effect.duplicate", json!({"effects": [of]})),
-        Do::Remove { of } => cx.invoke_with("effect.remove", json!({"effects": [of]})),
+        Do::Duplicate { of } => cx.invoke_with("effect.duplicate", json!({"effects": [of.prim]})),
+        Do::Remove { of } => cx.invoke_with("effect.remove", json!({"effects": [of.prim]})),
         Do::Move { on, moved, before } => {
             let index = crate::effects::reorder_index(cx.stage, on, moved, before);
             cx.invoke_with("effect.reorder", json!({"effects": moved, "index": index}));
@@ -453,7 +463,7 @@ pub fn do_it(cx: &mut PanelContext<'_>, key: Time, act: Do<'_>) {
 #[derive(Default)]
 pub struct ControlsState {
     rename: Option<(PrimPath, String)>,
-    /// Collapsed effects (AE shows new effects expanded).
+    /// Collapsed effects (AE shows new effects expanded), by [`Controls::key`].
     collapsed: HashSet<String>,
     pub show_presets: bool,
     /// Parameters whose slider / dial row is shown.
@@ -481,6 +491,14 @@ impl ControlsState {
 
     pub fn is_open(&self, effect: &PrimPath) -> bool {
         !self.collapsed.contains(effect.as_str())
+    }
+
+    fn set_key_open(&mut self, key: String, open: bool) {
+        if open {
+            self.collapsed.remove(&key);
+        } else {
+            self.collapsed.insert(key);
+        }
     }
 
     /// Opens or closes `effect` with all its groups and twirled rows (AE:
