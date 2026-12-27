@@ -12,7 +12,7 @@
   "panel": "控制",
   "english": "Control",
   "method": "坐标和尺寸均为系统缩放 100% 的 px，由实测物理像素除以 1.5，保留至多两位小数。矩形为左、上、宽、高。以各截图左上角为原点。画布缩放不影响界面读数。",
-  "status": "顶部停放实测。窄窗是采样宽度，绝对最小宽度和各组消失的临界值没测。尚未试底部停放、拖离、编辑焦点和撤销。",
+  "status": "顶部停放实测。各工具的控制栏另测到最小宽度。各组消失的临界值没测。尚未试底部停放、拖离、编辑焦点和撤销。",
   "states": {
     "none": {
       "label": "未选，宽",
@@ -523,6 +523,676 @@
       "action": "Esc 后再次点窗口 ▸ 控制",
       "result": "整条隐藏。未见浮动面板的双箭头折叠条。",
       "status": "实测"
+    },
+    {
+      "id": "AI-CONTROL-009",
+      "covers": [
+        "ai:panel/drover control palette plugin",
+        "ai:menu/drover control palette plugin"
+      ],
+      "before": "控制，未选图稿",
+      "action": "单击菜单按钮 (2529.33, 18)",
+      "result": "185.33 × 1068.67，45 项。0 项灰显，44 项勾选。",
+      "status": "实测",
+      "menuState": "control-panel-menu"
     }
-  ]
+  ],
+  "menuMeasurements": {
+    "method": "单画板 RGB，1200 × 720 pt，画布 47.06%，未选图稿。控制栏外框 2552.67 × 35.33。按系统 150% 实测值除以 1.5，以下单位均为 100% 下的 px。点击位置和菜单起点相对控制栏左上角。行矩形相对各自菜单，依次为左、上、宽、高。",
+    "style": "系统菜单字体 Microsoft YaHei UI，Windows 在 144 dpi 下返回高度 18 物理 px，折合 12 px，字重 400。底色 #F9F9F9，主字 #000000，灰字 #9F9F9F，分隔线 #D7D7D7，外边 #E5E5E5。",
+    "states": {
+      "control-panel-menu": {
+        "screenshot": "control-panel-menu.png",
+        "offset": [2350.0, 2.0],
+        "size": [185.33, 1068.67],
+        "rows": [
+          {
+            "role": "item",
+            "label": "停放到顶部",
+            "english": "Dock to Top",
+            "rect": [2.0, 2.0, 181.33, 23.33],
+            "visible": [
+              [12.67, 10.67, 9.33, 6.0],
+              [37.33, 8.0, 60.0, 12.0]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "停放到底部",
+            "english": "Dock to Bottom",
+            "rect": [2.0, 25.33, 181.33, 23.33],
+            "visible": [
+              [37.33, 31.33, 60.0, 12.0]
+            ],
+            "checked": false,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "separator",
+            "rect": [2.0, 48.67, 181.33, 7.33],
+            "visible": [
+              [8.67, 52.0, 168.0, 0.67]
+            ]
+          },
+          {
+            "role": "item",
+            "label": "对齐功能快速访问",
+            "english": "Quick Access to Alignment",
+            "rect": [2.0, 56.0, 181.33, 23.33],
+            "visible": [
+              [12.67, 64.67, 9.33, 6.0],
+              [37.33, 62.0, 95.33, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "separator",
+            "rect": [2.0, 79.33, 181.33, 7.33],
+            "visible": [
+              [8.67, 82.67, 168.0, 0.67]
+            ]
+          },
+          {
+            "role": "item",
+            "label": "全局编辑",
+            "english": "Global Edit",
+            "rect": [2.0, 86.67, 181.33, 23.33],
+            "visible": [
+              [12.67, 95.33, 9.33, 6.0],
+              [37.33, 92.0, 48.0, 12.0]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "剪切蒙版",
+            "english": "Clipping Mask",
+            "rect": [2.0, 110.0, 181.33, 23.33],
+            "visible": [
+              [12.67, 118.67, 9.33, 6.0],
+              [37.33, 116.0, 48.0, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "变换",
+            "english": "Transform",
+            "rect": [2.0, 133.33, 181.33, 23.33],
+            "visible": [
+              [12.67, 142.0, 9.33, 6.0],
+              [37.33, 139.33, 24.0, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "合并实时上色",
+            "english": "Merge Live Paint",
+            "rect": [2.0, 156.67, 181.33, 23.33],
+            "visible": [
+              [12.67, 165.33, 9.33, 6.0],
+              [37.33, 162.0, 72.0, 12.0]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "图像",
+            "english": "Image",
+            "rect": [2.0, 180.0, 181.33, 23.33],
+            "visible": [
+              [12.67, 188.67, 9.33, 6.0],
+              [38.0, 186.0, 23.33, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "图形样式",
+            "english": "Graphic Styles",
+            "rect": [2.0, 203.33, 181.33, 23.33],
+            "visible": [
+              [12.67, 212.0, 9.33, 6.0],
+              [38.0, 209.33, 47.33, 12.0]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "垂直对齐",
+            "english": "Vertical Alignment",
+            "rect": [2.0, 226.67, 181.33, 23.33],
+            "visible": [
+              [12.67, 235.33, 9.33, 6.0],
+              [37.33, 232.67, 48.0, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "填色和描边",
+            "english": "Fill and Stroke",
+            "rect": [2.0, 250.0, 181.33, 23.33],
+            "visible": [
+              [12.67, 258.67, 9.33, 6.0],
+              [37.33, 255.33, 60.0, 12.0]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "字符",
+            "english": "Character",
+            "rect": [2.0, 273.33, 181.33, 23.33],
+            "visible": [
+              [12.67, 282.0, 9.33, 6.0],
+              [37.33, 278.67, 24.0, 12.0]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "实时上色",
+            "english": "Live Paint",
+            "rect": [2.0, 296.67, 181.33, 23.33],
+            "visible": [
+              [12.67, 305.33, 9.33, 6.0],
+              [37.33, 302.0, 48.0, 12.0]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "实时转角",
+            "english": "Live Corners",
+            "rect": [2.0, 320.0, 181.33, 23.33],
+            "visible": [
+              [12.67, 328.67, 9.33, 6.0],
+              [37.33, 326.0, 47.33, 12.0]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "宽度配置文件",
+            "english": "Width Profile",
+            "rect": [2.0, 343.33, 181.33, 23.33],
+            "visible": [
+              [12.67, 352.0, 9.33, 6.0],
+              [37.33, 348.67, 72.0, 12.0]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "对象类型",
+            "english": "Object Type",
+            "rect": [2.0, 366.67, 181.33, 23.33],
+            "visible": [
+              [12.67, 375.33, 9.33, 6.0],
+              [37.33, 372.67, 48.0, 12.0]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "对齐",
+            "english": "Align",
+            "rect": [2.0, 390.0, 181.33, 23.33],
+            "visible": [
+              [12.67, 398.67, 9.33, 6.0],
+              [37.33, 396.0, 24.0, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "对齐字形",
+            "english": "Align to Glyph Bounds",
+            "rect": [2.0, 413.33, 181.33, 23.33],
+            "visible": [
+              [12.67, 422.0, 9.33, 6.0],
+              [37.33, 418.67, 48.0, 12.0]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "封套扭曲",
+            "english": "Envelope Distort",
+            "rect": [2.0, 436.67, 181.33, 23.33],
+            "visible": [
+              [12.67, 445.33, 9.33, 6.0],
+              [37.33, 442.67, 47.33, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "尺寸",
+            "english": "Dimensions",
+            "rect": [2.0, 460.0, 181.33, 23.33],
+            "visible": [
+              [12.67, 468.67, 9.33, 6.0],
+              [37.33, 466.0, 24.0, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "形状",
+            "english": "Shape",
+            "rect": [2.0, 483.33, 181.33, 23.33],
+            "visible": [
+              [12.67, 492.0, 9.33, 6.0],
+              [37.33, 489.33, 24.0, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "径向重复",
+            "english": "Radial Repeat",
+            "rect": [2.0, 506.67, 181.33, 23.33],
+            "visible": [
+              [12.67, 515.33, 9.33, 6.0],
+              [37.33, 512.67, 48.0, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "描摹",
+            "english": "Image Trace",
+            "rect": [2.0, 530.0, 181.33, 23.33],
+            "visible": [
+              [12.67, 538.67, 9.33, 6.0],
+              [37.33, 536.0, 24.0, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "操控变形",
+            "english": "Puppet Warp",
+            "rect": [2.0, 553.33, 181.33, 23.33],
+            "visible": [
+              [12.67, 562.0, 9.33, 6.0],
+              [37.33, 558.67, 48.0, 12.0]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "文档",
+            "english": "Document",
+            "rect": [2.0, 576.67, 181.33, 23.33],
+            "visible": [
+              [12.67, 585.33, 9.33, 6.0],
+              [37.33, 582.0, 24.0, 12.0]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "模型",
+            "english": "Mockup",
+            "rect": [2.0, 600.0, 181.33, 23.33],
+            "visible": [
+              [12.67, 608.67, 9.33, 6.0],
+              [37.33, 606.0, 24.0, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "段落",
+            "english": "Paragraph",
+            "rect": [2.0, 623.33, 181.33, 23.33],
+            "visible": [
+              [12.67, 632.0, 9.33, 6.0],
+              [37.33, 629.33, 24.0, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "渐变工具",
+            "english": "Gradient Tool",
+            "rect": [2.0, 646.67, 181.33, 23.33],
+            "visible": [
+              [12.67, 655.33, 9.33, 6.0],
+              [37.33, 652.67, 48.0, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "焦点模式",
+            "english": "Focus Mode",
+            "rect": [2.0, 670.0, 181.33, 23.33],
+            "visible": [
+              [12.67, 678.67, 9.33, 6.0],
+              [37.33, 676.0, 48.0, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "生成",
+            "english": "Generate",
+            "rect": [2.0, 693.33, 181.33, 23.33],
+            "visible": [
+              [12.67, 702.0, 9.33, 6.0],
+              [37.33, 699.33, 24.67, 10.67]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "生成式扩展",
+            "english": "Generative Expand",
+            "rect": [2.0, 716.67, 181.33, 23.33],
+            "visible": [
+              [12.67, 725.33, 9.33, 6.0],
+              [37.33, 722.67, 60.0, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "画板",
+            "english": "Artboard",
+            "rect": [2.0, 740.0, 181.33, 23.33],
+            "visible": [
+              [12.67, 748.67, 9.33, 6.0],
+              [37.33, 746.67, 24.0, 10.67]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "画笔",
+            "english": "Brushes",
+            "rect": [2.0, 763.33, 181.33, 23.33],
+            "visible": [
+              [12.67, 772.0, 9.33, 6.0],
+              [37.33, 768.67, 24.0, 12.0]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "符号",
+            "english": "Symbol",
+            "rect": [2.0, 786.67, 181.33, 23.33],
+            "visible": [
+              [12.67, 795.33, 9.33, 6.0],
+              [37.33, 792.0, 24.67, 12.0]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "缠绕",
+            "english": "Intertwine",
+            "rect": [2.0, 810.0, 181.33, 23.33],
+            "visible": [
+              [12.67, 818.67, 9.33, 6.0],
+              [37.33, 815.33, 24.0, 12.0]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "网格重复",
+            "english": "Grid Repeat",
+            "rect": [2.0, 833.33, 181.33, 23.33],
+            "visible": [
+              [12.67, 842.0, 9.33, 6.0],
+              [38.0, 839.33, 47.33, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "色板信息",
+            "english": "Swatch Info",
+            "rect": [2.0, 856.67, 181.33, 23.33],
+            "visible": [
+              [12.67, 865.33, 9.33, 6.0],
+              [37.33, 862.0, 48.0, 12.0]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "裁剪图像",
+            "english": "Crop Image",
+            "rect": [2.0, 880.0, 181.33, 23.33],
+            "visible": [
+              [12.67, 888.67, 9.33, 6.0],
+              [37.33, 886.0, 48.0, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "路径上的对象",
+            "english": "Objects on Path",
+            "rect": [2.0, 903.33, 181.33, 23.33],
+            "visible": [
+              [12.67, 912.0, 9.33, 6.0],
+              [37.33, 909.33, 72.0, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "选择相同内容",
+            "english": "Select Similar",
+            "rect": [2.0, 926.67, 181.33, 23.33],
+            "visible": [
+              [12.67, 935.33, 9.33, 6.0],
+              [37.33, 932.67, 72.0, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "透明度",
+            "english": "Opacity",
+            "rect": [2.0, 950.0, 181.33, 23.33],
+            "visible": [
+              [12.67, 958.67, 9.33, 6.0],
+              [37.33, 956.0, 36.0, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "透视",
+            "english": "Perspective",
+            "rect": [2.0, 973.33, 181.33, 23.33],
+            "visible": [
+              [12.67, 982.0, 9.33, 6.0],
+              [37.33, 979.33, 24.0, 12.0]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "重新着色图稿",
+            "english": "Recolor Artwork",
+            "rect": [2.0, 996.67, 181.33, 23.33],
+            "visible": [
+              [12.67, 1005.33, 9.33, 6.0],
+              [37.33, 1002.0, 72.0, 12.0]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "锚点",
+            "english": "Anchor Point",
+            "rect": [2.0, 1020.0, 181.33, 23.33],
+            "visible": [
+              [12.67, 1028.67, 9.33, 6.0],
+              [37.33, 1026.0, 24.0, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "镜像重复",
+            "english": "Mirror Repeat",
+            "rect": [2.0, 1043.33, 181.33, 23.33],
+            "visible": [
+              [12.67, 1052.0, 9.33, 6.0],
+              [37.33, 1049.33, 48.0, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          }
+        ],
+        "click": [2529.33, 18.0],
+        "title": "面板菜单 / Panel Menu"
+      }
+    }
+  }
 }
