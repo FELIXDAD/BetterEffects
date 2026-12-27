@@ -103,10 +103,10 @@ mod workspaces;
 use bae_app::{AppBuilder, AppModule};
 use bae_ui::{ActionHandler, ActionInfo, KeymapBindings, MenuItemSpec, PanelKind};
 
-pub use ae_panels::character::installed_fonts_changed;
 pub use bae_effects::registries::ae_effect_lookup;
 pub(crate) use bae_ui::drag as drag_feedback;
 pub use bae_ui_panels::dates;
+pub use bae_ui_panels::fonts::installed_fonts_changed;
 use bae_ui_panels::{columns as panel_columns, footage_status, media_library};
 pub use dialogs::ae_import::text as ae_import_text;
 pub use dialogs::{MotionDialogs, SharedDialogs};
