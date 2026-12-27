@@ -676,10 +676,11 @@ dependencies = [
 
 [[package]]
 name = "bae-blocks"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "bae-model",
  "blake3",
+ "libc",
  "lz4_flex",
  "parking_lot",
  "rayon",

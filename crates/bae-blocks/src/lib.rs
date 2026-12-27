@@ -8,9 +8,11 @@
 //!
 //! Nothing is made for a project without blocks: no folder, no thread.
 
+mod memory;
 mod pack;
 mod record;
+mod shelf;
 mod store;
 
 pub use record::Record;
-pub use store::{Blocks, FOLDER, NotThere, needed};
+pub use store::{Blocks, FOLDER, ForSave, NotThere, needed, places_of};
