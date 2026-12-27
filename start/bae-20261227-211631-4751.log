@@ -1,0 +1,6 @@
+2026-12-27T21:16:31.841163Z  INFO main bae_shell::startup: BAE 0.2.5 (x86_64-linux, release)
+2026-12-27T21:16:31.841411Z  INFO main bae_aex: bae-aex-runner not found: AE plug-ins are not loaded
+2026-12-27T21:16:31.855572Z  WARN bae-ui-fonts bae_ui::theme: no system font for ui-ko
+2026-12-27T21:16:31.855583Z  WARN bae-ui-fonts bae_ui::theme: no system font for ui-symbols
+2026-12-27T21:16:31.855732Z  INFO bae-ui-fonts bae_ui::theme: UI fonts: DejaVu Sans, Noto Sans CJK SC, Noto Sans CJK JP, DejaVu Sans, Noto Sans CJK SC (14.1 ms)
+2026-12-27T21:16:32.001552Z  INFO         main bae_gpu::context: GPU device created adapter=llvmpipe (LLVM 15.0.7, 256 bits) backend=Vulkan device_type=Cpu driver=llvmpipe

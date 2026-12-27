@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "artifact": "app",
+  "package": "bae",
+  "version": "0.2.5",
+  "target": "x86_64-unknown-linux-gnu",
+  "profile": "release",
+  "binary": "/home/runner/work/betterAfterEffects/betterAfterEffects/target/release/bae",
+  "bytes": 58832352,
+  "mib": 56.106903076171875,
+  "budget_mib": 60.0,
+  "budget_bytes": 62914560,
+  "headroom_bytes": 4082208,
+  "enforced": true,
+  "within_budget": true,
+  "pass": true
+}

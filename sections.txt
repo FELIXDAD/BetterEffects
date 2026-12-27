@@ -1,0 +1,37 @@
+/home/runner/work/betterAfterEffects/betterAfterEffects/target/release/bae  :
+section                  size       addr
+.interp                    28        736
+.note.ABI-tag              32        764
+.note.gnu.build-id         36        796
+.dynsym                  8856        832
+.gnu.version              738       9688
+.gnu.version_r            560      10428
+.gnu.hash                  28      10992
+.dynstr                  5628      11020
+.rela.dyn             2089512      16648
+.rela.plt                1992    2106160
+.gcc_except_table        7880    2108152
+.rodata               4073312    2116096
+.debug_gdb_scripts         34    6189408
+.eh_frame_hdr          401740    6189444
+.eh_frame             3071468    6591184
+.text                47138009    9666752
+.init                      27   56804764
+.fini                      13   56804792
+.plt                     1344   56804816
+.tdata                   2321   56810256
+.tbss                    1872   56812584
+.fini_array                 8   56812584
+.init_array                16   56812592
+.data.rel.ro          1711832   56812608
+.dynamic                  496   58524440
+.got                     3368   58524936
+.got.plt                  688   58528304
+.relro_padding           2848   58528992
+.tm_clone_table             0   58533088
+.data                  308816   58533120
+.bss                     9680   58841952
+.comment                  185          0
+Total                58843367
+
+

@@ -1,0 +1,39 @@
+== installs
+BAE is installed: /tmp/tmp.tikZn7SFdI/prefix/lib/bae/bae
+BAE 已安装，可以在应用列表里打开。
+bae 0.2.5 (x86_64-linux, release)
+	linux-vdso.so.1 (0x00007ffd3391a000)
+	libasound.so.2 => /lib/x86_64-linux-gnu/libasound.so.2 (0x00007f79112fd000)
+	libfontconfig.so.1 => /lib/x86_64-linux-gnu/libfontconfig.so.1 (0x00007f79112b3000)
+	libgcc_s.so.1 => /lib/x86_64-linux-gnu/libgcc_s.so.1 (0x00007f7911293000)
+	libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6 (0x00007f79111ac000)
+	libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007f7910e00000)
+	/lib64/ld-linux-x86-64.so.2 (0x00007f7914c2f000)
+	libfreetype.so.6 => /lib/x86_64-linux-gnu/libfreetype.so.6 (0x00007f79110e2000)
+	libexpat.so.1 => /lib/x86_64-linux-gnu/libexpat.so.1 (0x00007f79110af000)
+	libuuid.so.1 => /lib/x86_64-linux-gnu/libuuid.so.1 (0x00007f79110a6000)
+	libpng16.so.16 => /lib/x86_64-linux-gnu/libpng16.so.16 (0x00007f791106b000)
+	libz.so.1 => /lib/x86_64-linux-gnu/libz.so.1 (0x00007f791104f000)
+	libbrotlidec.so.1 => /lib/x86_64-linux-gnu/libbrotlidec.so.1 (0x00007f7911041000)
+	libbrotlicommon.so.1 => /lib/x86_64-linux-gnu/libbrotlicommon.so.1 (0x00007f7910ddd000)
+== draws without a window
+ALSA lib confmisc.c:855:(parse_card) cannot find card '0'
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) error evaluating strings
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1334:(snd_func_refer) error evaluating name
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5705:(snd_config_expand) Evaluate error: No such file or directory
+ALSA lib pcm.c:2664:(snd_pcm_open_noupdate) Unknown PCM default
+2026-12-27T21:16:31.841140Z  INFO bae_shell::startup: BAE 0.2.5 (x86_64-linux, release)
+2026-12-27T21:16:31.841408Z  INFO bae_aex: bae-aex-runner not found: AE plug-ins are not loaded
+2026-12-27T21:16:31.855559Z  WARN bae_ui::theme: no system font for ui-ko
+2026-12-27T21:16:31.855581Z  WARN bae_ui::theme: no system font for ui-symbols
+2026-12-27T21:16:31.855726Z  INFO bae_ui::theme: UI fonts: DejaVu Sans, Noto Sans CJK SC, Noto Sans CJK JP, DejaVu Sans, Noto Sans CJK SC (14.1 ms)
+2026-12-27T21:16:32.001539Z  INFO bae_gpu::context: GPU device created adapter=llvmpipe (LLVM 15.0.7, 256 bits) backend=Vulkan device_type=Cpu driver=llvmpipe
+smoke test passed: 30 frames 1280×720 offscreen in 665.1 ms (22.17 ms/frame) on llvmpipe (LLVM 15.0.7, 256 bits) (Vulkan, software)
+== opens its window
+== its menus open
+== it closes
+ended with 0
+== the package works

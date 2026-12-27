@@ -1,0 +1,18 @@
+$ tar --owner=0 --group=0 --numeric-owner -czf /home/runner/work/betterAfterEffects/betterAfterEffects/target/dist/BAE-0.2.5-x86_64-linux.tar.gz -C /home/runner/work/betterAfterEffects/betterAfterEffects/target/dist BAE-0.2.5-x86_64-linux
+
+Packaged BAE 0.2.5 for x86_64-unknown-linux-gnu:
+  /home/runner/work/betterAfterEffects/betterAfterEffects/target/dist/BAE-0.2.5-x86_64-linux  (56.16 MiB)
+  /home/runner/work/betterAfterEffects/betterAfterEffects/target/dist/BAE-0.2.5-x86_64-linux.tar.gz  (25.89 MiB)
+
+### BAE package: x86_64-unknown-linux-gnu
+
+| Artifact | Size | Budget | Headroom | Result |
+|---|---:|---:|---:|---|
+| `BAE-0.2.5-x86_64-linux` (unpacked) | 56.16 MiB (58,889,811 B) | 62.00 MiB | +5.84 MiB (9.4%) | within (not enforced) |
+| `BAE-0.2.5-x86_64-linux.tar.gz` | 25.89 MiB (27,149,175 B) | 20.00 MiB | -5.89 MiB (-29.5%) | over (not enforced) |
+
+total 26528
+drwxr-xr-x 3 runner runner     4096 Dec 27 21:16 .
+drwxr-xr-x 5 runner runner     4096 Dec 27 21:04 ..
+drwxr-xr-x 6 runner runner     4096 Dec 27 21:16 BAE-0.2.5-x86_64-linux
+-rw-r--r-- 1 runner runner 27149175 Dec 27 21:16 BAE-0.2.5-x86_64-linux.tar.gz

@@ -1,0 +1,60 @@
+   Compiling wgpu-core-deps-windows-linux-android v30.0.2
+   Compiling vello_cpu v0.1.0
+   Compiling bae-color v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-color)
+   Compiling vello_shaders v0.12.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/vello_shaders)
+   Compiling bae-render v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-render)
+   Compiling bae-interop-ae v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-ae)
+   Compiling bae-script v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-script)
+   Compiling bae-i18n v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-i18n)
+   Compiling epaint v0.36.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/epaint)
+   Compiling wgpu v30.0.2
+   Compiling loro v1.18.0
+   Compiling bae-model v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-model)
+   Compiling bae-gpu v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu)
+   Compiling vello v0.12.0
+   Compiling bae-ipc v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ipc)
+   Compiling bae-extendscript v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-extendscript)
+   Compiling bae-prefs v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-prefs)
+   Compiling bae-interop-psd v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-psd)
+   Compiling bae-media v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-media)
+   Compiling bae-package v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-package)
+   Compiling bae-vision v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-vision)
+   Compiling bae-plugin-sdk v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-plugin-sdk)
+   Compiling egui v0.36.2
+   Compiling bae-catalog v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-catalog)
+   Compiling bae-effects v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-effects)
+   Compiling bae-sync v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-sync)
+   Compiling bae-vector v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-vector)
+   Compiling bae-interop-ai v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-ai)
+   Compiling bae-text v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-text)
+   Compiling bae-motion v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-motion)
+   Compiling bae-actions v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-actions)
+   Compiling bae-aex-host v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-aex-host)
+   Compiling bae-plugin v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-plugin)
+   Compiling bae-track v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-track)
+   Compiling bae-aex v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-aex)
+   Compiling bae-import v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-import)
+   Compiling bae-ui v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui)
+   Compiling bae-cep v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-cep)
+   Compiling bae-ui-motion v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui-motion)
+   Compiling bae-delta v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-delta)
+   Compiling bae-shell v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-shell)
+   Compiling bae-update v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-update)
+   Compiling egui-wgpu v0.36.2
+   Compiling bae-ui-collab v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui-collab)
+   Compiling egui-winit v0.36.2
+   Compiling bae-host v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-host)
+   Compiling bae-agent v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-agent)
+   Compiling bae v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/apps/bae)
+    Finished `release` profile [optimized + debuginfo] target(s) in 12m 04s
+
+### BAE release size: x86_64-unknown-linux-gnu
+
+| Artifact | Size | Budget | Headroom | Result |
+|---|---:|---:|---:|---|
+| `bae` (app) | 56.11 MiB (58,832,352 B) | 60.00 MiB | +3.89 MiB (6.5%) | PASS |
+
+`bae` 0.2.5, profile `release`. Budget `[app]` (bae executable (release, stripped), enforced) from `tools/size-budget/budget.toml`.
+
+size report written to out/size-report.json
+Per-crate breakdown skipped: cargo-bloat is not installed (cargo install cargo-bloat).
