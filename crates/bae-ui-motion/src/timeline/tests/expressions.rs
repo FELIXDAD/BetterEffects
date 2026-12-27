@@ -305,6 +305,10 @@ fn expression_language_menu_groups_follow_ae() {
         "attr.set_expression",
         json!({"path": layer, "attr": POS, "source": "value"}),
     );
+    h.session()
+        .lock()
+        .open_expressions
+        .insert((layer.clone(), POS.to_owned()));
     let mut tl = h.bars();
     h.frame(&mut tl, Vec::new(), Modifiers::NONE);
     let (_, _, eq, _) = tl.last_expr[0].clone();
