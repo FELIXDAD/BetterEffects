@@ -27,6 +27,8 @@ adb shell wm size 1280x800
 adb shell wm density 160
 # (Else the system explains the full screen over the first app that uses it, once.)
 adb shell settings put secure immersive_mode_confirmations confirmed
+# (After it has started, Android puts on its colours, and every window is made anew for that.)
+sleep 25
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 adb shell getprop ro.build.version.release

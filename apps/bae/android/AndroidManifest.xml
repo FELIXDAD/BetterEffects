@@ -22,7 +22,8 @@
         android:resizeableActivity="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
         <!-- Every change of configuration that can be named is taken in place (mcc, mnc: the SIM
-             card answers late); BaeActivity.onDestroy has the others. -->
+             card answers late). BaeActivity.onDestroy has the others: new colours of the system
+             cannot be named. -->
         <activity
             android:name=".BaeActivity"
             android:exported="true"
