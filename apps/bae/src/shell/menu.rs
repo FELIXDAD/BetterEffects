@@ -1,4 +1,5 @@
-//! Native menu bar (muda).
+//! The menu bar: the system's (muda) on macOS and Windows, drawn in the window
+//! elsewhere (`bae_ui::menu_bar`, from [`super::plain_menu`]).
 //!
 //! The menu bar is the registered `Registry<MenuItemSpec>` tree: After Effects
 //! 26's menus, which the motion workspace builds from its AE command catalog
@@ -21,8 +22,14 @@ use std::sync::Arc;
 use bae_ui::action::ids;
 use bae_ui::menu::{APP_MENU, MenuContext, MenuEntry, MenuItemSpec, MenuPos, MenuTree};
 use bae_ui::{Chord, Invocation, Keymap};
+#[cfg(target_os = "macos")]
+use muda::AboutMetadata;
+#[cfg(any(target_os = "macos", windows))]
 use muda::accelerator::{Accelerator, Code, Modifiers};
-use muda::{AboutMetadata, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use muda::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+
+#[cfg(not(any(target_os = "macos", windows)))]
+use super::plain_menu as muda;
 
 use crate::i18n::tr;
 
@@ -126,7 +133,7 @@ pub fn key_equivalent_modifiers() -> Option<egui::Modifiers> {
 }
 
 /// Windows menus match accelerators exactly.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 pub fn key_equivalent_modifiers() -> Option<egui::Modifiers> {
     None
 }
@@ -324,6 +331,7 @@ impl Native {
         }
     }
 
+    #[cfg(any(target_os = "macos", windows))]
     fn set_accelerator(&self, accelerator: Option<Accelerator>) {
         let _ = match self {
             Native::Plain(i) => i.set_accelerator(accelerator),
@@ -756,6 +764,7 @@ impl AppMenu {
             if keys_changed {
                 let chord = shell_chord(keymap, &c.spec.invocation());
                 if chord != c.chord {
+                    #[cfg(any(target_os = "macos", windows))]
                     c.item.set_accelerator(chord.as_ref().and_then(accelerator));
                     c.chord = chord;
                 }
@@ -878,108 +887,66 @@ impl AppMenu {
                 }
             }
         }
+        // (Elsewhere it is drawn in the window.)
         #[cfg(not(any(target_os = "macos", windows)))]
-        {
-            let _ = window;
-            tracing::debug!("using in-window egui menu bar on this platform");
-        }
-    }
-
-    /// Draws the application menu bar inside the main window on Linux using
-    /// egui, walking the same synchronized `muda::Menu` tree used by macOS and
-    /// Windows. Works identically on X11, Wayland, and headless Xvfb without
-    /// pulling in GTK. Returns the clicked menu item id, if any.
-    #[cfg(target_os = "linux")]
-    pub fn draw_linux_bar(&self, ui: &mut egui::Ui) -> Option<String> {
-        let mut clicked = None;
-        let frame =
-            egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(6, 2));
-        egui::Panel::top("bae_linux_menu_bar")
-            .frame(frame)
-            .show(ui, |ui| {
-                egui::MenuBar::new().ui(ui, |ui| {
-                    for kind in self.menu.items() {
-                        if let muda::MenuItemKind::Submenu(sub) = kind {
-                            let title = unescape_menu_text(&sub.text());
-                            ui.add_enabled_ui(sub.is_enabled(), |ui| {
-                                ui.menu_button(title, |ui| {
-                                    ui.set_min_width(210.0);
-                                    self.draw_linux_submenu(ui, &sub, &mut clicked);
-                                });
-                            });
-                        }
-                    }
-                });
-            });
-        clicked
-    }
-
-    #[cfg(target_os = "linux")]
-    fn draw_linux_submenu(
-        &self,
-        ui: &mut egui::Ui,
-        submenu: &Submenu,
-        clicked: &mut Option<String>,
-    ) {
-        for kind in submenu.items() {
-            match kind {
-                muda::MenuItemKind::Predefined(_) => {
-                    ui.separator();
-                }
-                muda::MenuItemKind::Submenu(sub) => {
-                    let title = unescape_menu_text(&sub.text());
-                    ui.add_enabled_ui(sub.is_enabled(), |ui| {
-                        ui.menu_button(title, |ui| {
-                            ui.set_min_width(200.0);
-                            self.draw_linux_submenu(ui, &sub, clicked);
-                        });
-                    });
-                }
-                muda::MenuItemKind::MenuItem(item) => {
-                    let id = item.id().as_ref();
-                    let label = unescape_menu_text(&item.text());
-                    let mut button = egui::Button::new(label);
-                    if let Some(chord) = self.contributed_chord(id) {
-                        button = button.shortcut_text(chord.to_string());
-                    }
-                    if ui.add_enabled(item.is_enabled(), button).clicked() {
-                        *clicked = Some(id.to_owned());
-                        ui.close();
-                    }
-                }
-                muda::MenuItemKind::Check(item) => {
-                    let id = item.id().as_ref();
-                    let prefix = if item.is_checked() { "✓ " } else { "   " };
-                    let label = format!("{prefix}{}", unescape_menu_text(&item.text()));
-                    let mut button = egui::Button::new(label);
-                    if let Some(chord) = self.contributed_chord(id) {
-                        button = button.shortcut_text(chord.to_string());
-                    }
-                    if ui.add_enabled(item.is_enabled(), button).clicked() {
-                        *clicked = Some(id.to_owned());
-                        ui.close();
-                    }
-                }
-                muda::MenuItemKind::Icon(item) => {
-                    let id = item.id().as_ref();
-                    let label = unescape_menu_text(&item.text());
-                    let mut button = egui::Button::new(label);
-                    if let Some(chord) = self.contributed_chord(id) {
-                        button = button.shortcut_text(chord.to_string());
-                    }
-                    if ui.add_enabled(item.is_enabled(), button).clicked() {
-                        *clicked = Some(id.to_owned());
-                        ui.close();
-                    }
-                }
-            }
-        }
+        let _ = window;
     }
 }
 
-#[cfg(target_os = "linux")]
-fn unescape_menu_text(raw: &str) -> String {
-    raw.replace("&&", "&")
+/// The menus for the bar drawn in the window ([`bae_ui::menu_bar`]).
+#[cfg(not(any(target_os = "macos", windows)))]
+impl bae_ui::menu_bar::Menus for AppMenu {
+    fn titles(&self) -> Vec<bae_ui::menu_bar::Title> {
+        let title = |menu: Submenu| bae_ui::menu_bar::Title {
+            text: menu.text(),
+            enabled: menu.is_enabled(),
+        };
+        self.submenus().map(title).collect()
+    }
+
+    fn lines(&self, menu: usize) -> Vec<bae_ui::menu_bar::Line> {
+        let menu = self.submenus().nth(menu);
+        menu.map_or_else(Vec::new, |menu| self.lines_of(&menu.items()))
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+impl AppMenu {
+    fn submenus(&self) -> impl Iterator<Item = Submenu> + use<> {
+        self.menu.items().into_iter().filter_map(|item| match item {
+            muda::MenuItemKind::Submenu(menu) => Some(menu),
+            _ => None,
+        })
+    }
+
+    fn lines_of(&self, items: &[muda::MenuItemKind]) -> Vec<bae_ui::menu_bar::Line> {
+        use bae_ui::menu_bar::Line;
+        use muda::MenuItemKind as Kind;
+        let line = |id: &muda::MenuId, text: String, enabled: bool, checked: Option<bool>| {
+            let id = id.as_ref();
+            Line::Item {
+                id: id.to_owned(),
+                text,
+                enabled,
+                checked,
+                keys: self.contributed_chord(id).map(|chord| chord.display()),
+            }
+        };
+        items
+            .iter()
+            .map(|item| match item {
+                // (The others are the Mac's.)
+                Kind::Separator => Line::Separator,
+                Kind::Submenu(menu) => Line::Submenu {
+                    text: menu.text(),
+                    enabled: menu.is_enabled(),
+                    lines: self.lines_of(&menu.items()),
+                },
+                Kind::MenuItem(i) => line(i.id(), i.text(), i.is_enabled(), None),
+                Kind::Check(i) => line(i.id(), i.text(), i.is_enabled(), Some(i.is_checked())),
+            })
+            .collect()
+    }
 }
 
 #[cfg(windows)]
@@ -1071,13 +1038,15 @@ pub(crate) fn native_text(text: &str) -> String {
 
 /// The keyboard shortcut a popup's system menu shows next to a line running
 /// `invocation` ([`super::native_menus`]): the menu bar's.
+#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn popup_accelerator(keymap: &Keymap, invocation: &Invocation) -> Option<Accelerator> {
     accelerator(&shell_chord(keymap, invocation)?)
 }
 
 /// The system's own item for a macOS application-menu action, if it has one.
+#[cfg(target_os = "macos")]
 fn predefined(spec: &MenuItemSpec) -> Option<PredefinedMenuItem> {
-    if !cfg!(target_os = "macos") || spec.path.first().map(String::as_str) != Some(APP_MENU) {
+    if spec.path.first().map(String::as_str) != Some(APP_MENU) {
         return None;
     }
     let owned = native_text(spec.display_title());
@@ -1151,6 +1120,7 @@ fn append_entries(
         match e {
             MenuEntry::Separator => menu.append(&PredefinedMenuItem::separator())?,
             MenuEntry::Item { id, spec } => {
+                #[cfg(target_os = "macos")]
                 if let Some(item) = predefined(spec) {
                     menu.append(&item)?;
                     continue;
@@ -1245,6 +1215,7 @@ fn shell_chord(keymap: &Keymap, invocation: &Invocation) -> Option<Chord> {
 }
 
 /// The native accelerator for a chord (`None` for keys the menu cannot show).
+#[cfg(any(target_os = "macos", windows))]
 fn accelerator(chord: &Chord) -> Option<Accelerator> {
     use egui::Key as K;
     let code = match chord.key {
@@ -1391,12 +1362,6 @@ fn about_metadata() -> AboutMetadata {
         comments: Some(tr("GPU-first motion graphics and compositing.").to_owned()),
         ..Default::default()
     }
-}
-
-#[cfg(not(target_os = "macos"))]
-#[allow(dead_code)]
-fn about_metadata() -> AboutMetadata {
-    AboutMetadata::default()
 }
 
 /// "Undo New Layer" / "撤消 新建图层": the Edit menu's undo and redo items. `label` is
@@ -1847,6 +1812,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(target_os = "macos", windows))]
     fn chords_become_native_accelerators() {
         let cmd = if cfg!(target_os = "macos") {
             Modifiers::META
