@@ -3,6 +3,7 @@ use crate::{
     AlphaMode, ColorInfo, CpuFrame, FrameRequest, MediaError, MediaFormat, MediaInfo, MediaKind,
     MediaSource, PixelAspect, PixelFormat, SampleType, TransferFunction, VideoInfo,
 };
+use bae_interop_psd::import::{self, Before};
 use bae_interop_psd::{bounds, decode, format::PsdFile};
 use bae_model::psd::LayerImage;
 use parking_lot::Mutex;
@@ -16,6 +17,28 @@ struct DocumentCache {
     opened: HashMap<(PathBuf, u64, SystemTime), Weak<PsdFile>>,
     /// Keep the last accepted import alive between the dialog and its first media consumer.
     pending: Option<Arc<PsdFile>>,
+    /// Photoshop's ids of the layers of each file, as it is and as it was before it changed.
+    ids: HashMap<PathBuf, Ids>,
+}
+
+/// The size of a file and when it was written.
+type Version = (u64, SystemTime);
+
+#[derive(Default)]
+struct Ids {
+    now: Option<(Version, Vec<Option<u32>>)>,
+    before: Option<Before>,
+}
+
+/// The layers of the file at `path` as it was before the version of it that is known now;
+/// `None` where nobody read that one.
+pub fn before(path: &Path) -> Option<Before> {
+    DOCUMENTS.lock().ids.get(&one_name(path))?.before.clone()
+}
+
+/// A file is asked for by several paths (Windows' short names, links): the one it has.
+fn one_name(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_owned())
 }
 static DOCUMENTS: LazyLock<Mutex<DocumentCache>> = LazyLock::new(Mutex::default);
 
@@ -31,7 +54,18 @@ pub fn prepare(path: &Path, reload: bool) -> Result<Arc<PsdFile>, MediaError> {
     }
     let bytes = std::fs::read(path).map_err(|e| MediaError::io(path, e))?;
     let doc = Arc::new(PsdFile::from_bytes(&bytes).map_err(|e| MediaError::decode(path, e))?);
+    let name = one_name(path);
     let mut cache = DOCUMENTS.lock();
+    let ids = cache.ids.entry(name).or_default();
+    let version = (key.1, key.2);
+    if (ids.now.as_ref()).is_none_or(|(of, _)| *of != version) {
+        let before = ids.now.replace((version, import::ids(&doc)));
+        ids.before = before.map(|((_, time), ids)| {
+            let since = time.duration_since(SystemTime::UNIX_EPOCH);
+            let time = since.map_or(0, |since| since.as_millis() as i64);
+            Before { time, ids }
+        });
+    }
     if !reload && let Some(existing) = cache.opened.get(&key).and_then(Weak::upgrade) {
         return Ok(existing);
     }
