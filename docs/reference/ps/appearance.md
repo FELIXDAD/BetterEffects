@@ -2,7 +2,7 @@
 
 Photoshop 27.3.1，Windows 11，简体中文，144 DPI。所有坐标以原图像素除以 1.5 换算到 100%。
 
-共 309 对记录、1562 条用例。301 对包含 layout 数组，共 921 张已量布局。面板清单 49 项，其中 8 项属服务或联网入口。其余 41 项中，37 项已有实测关联。关联数不表示操作已全部覆盖。
+共 310 对记录、1576 条用例。302 对包含 layout 数组，共 935 张已量布局。面板清单 49 项，其中 8 项属服务或联网入口。其余 41 项中，37 项已有实测关联。关联数不表示操作已全部覆盖。
 
 顶层位置和取色见 [工作区](interaction/workspace.md)，此记录用 areas 存放矩形。
 
@@ -13,7 +13,7 @@ Photoshop 27.3.1，Windows 11，简体中文，144 DPI。所有坐标以原图�
 | 中文名或接口名 | ID | 入口 | 记录 |
 | --- | --- | --- | --- |
 | 工具 | `static.toolbar` | 可用 | [background-color](interaction/background-color.md)、[foreground-color](interaction/foreground-color.md)、[tool-groups](interaction/tool-groups.md)、[toolbar](interaction/toolbar.md)、[workspace](interaction/workspace.md) |
-| 选项 | `static.options` | 可用 | [option-limits-erase](interaction/option-limits-erase.md)、[option-limits-paint](interaction/option-limits-paint.md)、[option-limits-retouch](interaction/option-limits-retouch.md)、[option-limits-select](interaction/option-limits-select.md)、[option-limits-shape](interaction/option-limits-shape.md)、[options](interaction/options.md)、[workspace](interaction/workspace.md) |
+| 选项 | `static.options` | 可用 | [option-limits-canvas](interaction/option-limits-canvas.md)、[option-limits-erase](interaction/option-limits-erase.md)、[option-limits-paint](interaction/option-limits-paint.md)、[option-limits-retouch](interaction/option-limits-retouch.md)、[option-limits-select](interaction/option-limits-select.md)、[option-limits-shape](interaction/option-limits-shape.md)、[options](interaction/options.md)、[workspace](interaction/workspace.md) |
 | 动作 | `static.actions` | 可用 | [actions](interaction/actions.md) |
 | 渐变 | `static.gradients` | 可用 | [gradients](interaction/gradients.md) |
 | 样式 | `static.styles` | 可用 | [styles](interaction/styles.md) |
@@ -252,6 +252,7 @@ Photoshop 27.3.1，Windows 11，简体中文，144 DPI。所有坐标以原图�
 | [打开为](interaction/open-as.md) | 4 | 3 | 1 | 1 | — |
 | [打开为智能对象](interaction/open-smart-object.md) | 4 | 3 | 1 | 1 | — |
 | [打开](interaction/open.md) | 4 | 3 | 1 | 1 | — |
+| [画板、裁剪、文字与旋转视图选项栏范围](interaction/option-limits-canvas.md) | 14 | 14 | 0 | 0 | — |
 | [橡皮擦、填充与明暗调整选项栏范围](interaction/option-limits-erase.md) | 24 | 24 | 0 | 0 | — |
 | [绘画与图章选项栏范围](interaction/option-limits-paint.md) | 27 | 27 | 0 | 0 | — |
 | [计数与修复选项栏范围](interaction/option-limits-retouch.md) | 10 | 10 | 0 | 0 | — |

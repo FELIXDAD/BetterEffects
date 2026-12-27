@@ -118,14 +118,18 @@
         {
           "label": "宽度",
           "initialText": "750px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1.0,
+          "maximum": 32000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITCANVAS-001"
         },
         {
           "label": "高度",
           "initialText": "1334px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1.0,
+          "maximum": 32000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITCANVAS-002"
         },
         {
           "label": "背景色",
@@ -169,6 +173,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-canvas",
         "options",
         "tool-groups"
       ],
@@ -1083,8 +1088,10 @@
         {
           "label": "宽",
           "initialText": "空",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1.0,
+          "maximum": 300000.0,
+          "unit": null,
+          "rangeCase": "PS-LIMITCANVAS-003"
         },
         {
           "label": "互换",
@@ -1095,8 +1102,10 @@
         {
           "label": "高",
           "initialText": "空",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1.0,
+          "maximum": 300000.0,
+          "unit": null,
+          "rangeCase": "PS-LIMITCANVAS-004"
         },
         {
           "label": "清除",
@@ -1152,6 +1161,7 @@
       ],
       "activeInGroup": true,
       "observations": [
+        "option-limits-canvas",
         "options",
         "tool-groups",
         "toolbar"
@@ -1167,8 +1177,10 @@
         {
           "label": "宽",
           "initialText": "空",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1.0,
+          "maximum": 300000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITCANVAS-005"
         },
         {
           "label": "互换",
@@ -1179,14 +1191,18 @@
         {
           "label": "高",
           "initialText": "空",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1.0,
+          "maximum": 300000.0,
+          "unit": "px",
+          "rangeCase": "PS-LIMITCANVAS-006"
         },
         {
           "label": "分辨率",
           "initialText": "空",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1.0,
+          "maximum": 29999.999,
+          "unit": "ppi",
+          "rangeCase": "PS-LIMITCANVAS-007"
         },
         {
           "label": "单位",
@@ -1218,6 +1234,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-canvas",
         "options",
         "tool-groups"
       ],
@@ -4086,8 +4103,10 @@
         {
           "label": "字号",
           "initialText": "50点",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.01,
+          "maximum": 1296.0,
+          "unit": "pt",
+          "rangeCase": "PS-LIMITCANVAS-008"
         },
         {
           "label": "左对齐",
@@ -4137,6 +4156,7 @@
       ],
       "activeInGroup": true,
       "observations": [
+        "option-limits-canvas",
         "options",
         "tool-groups",
         "toolbar"
@@ -4170,8 +4190,10 @@
         {
           "label": "字号",
           "initialText": "50点",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.01,
+          "maximum": 1296.0,
+          "unit": "pt",
+          "rangeCase": "PS-LIMITCANVAS-009"
         },
         {
           "label": "顶对齐",
@@ -4221,6 +4243,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-canvas",
         "options",
         "tool-groups"
       ],
@@ -4253,8 +4276,10 @@
         {
           "label": "字号",
           "initialText": "50点",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.01,
+          "maximum": 1296.0,
+          "unit": "pt",
+          "rangeCase": "PS-LIMITCANVAS-010"
         },
         {
           "label": "顶对齐",
@@ -4304,6 +4329,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-canvas",
         "options",
         "tool-groups"
       ],
@@ -4336,8 +4362,10 @@
         {
           "label": "字号",
           "initialText": "50点",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.01,
+          "maximum": 1296.0,
+          "unit": "pt",
+          "rangeCase": "PS-LIMITCANVAS-011"
         },
         {
           "label": "左对齐",
@@ -4387,6 +4415,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-canvas",
         "options",
         "tool-groups"
       ],
@@ -5509,8 +5538,10 @@
         {
           "label": "旋转角度",
           "initialText": "0°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -180,
+          "maximum": 180,
+          "unit": "°",
+          "rangeCase": "PS-LIMITCANVAS-012"
         },
         {
           "label": "圆盘",
@@ -5536,6 +5567,7 @@
       ],
       "activeInGroup": false,
       "observations": [
+        "option-limits-canvas",
         "options",
         "tool-groups"
       ],

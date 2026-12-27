@@ -31,6 +31,7 @@
       "shortcuts": [],
       "visible": true,
       "observations": [
+        "option-limits-canvas",
         "option-limits-erase",
         "option-limits-paint",
         "option-limits-retouch",
