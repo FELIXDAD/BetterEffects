@@ -1030,3 +1030,25 @@ fn clips_are_cut_and_pasted() {
         .position(|t| t.info.kind == TrackKind::Audio);
     assert_eq!(places(&b, audio.unwrap()), places(&b, 0));
 }
+
+/// Where no sequence is open yet, what is dragged onto the timeline makes one and is in it.
+#[test]
+fn the_first_one_dropped_makes_a_sequence() {
+    let mut b = Bench::new();
+    bae_ui::drag::install(&b.ctx);
+    let old = b.timeline().sequence.path;
+    b.run("prim.delete", json!({ "path": old }));
+    b.frame(Vec::new());
+    assert!(b.session.lock().active.is_none());
+    let to = pos2(600.0, 200.0);
+    let film = PrimPath::new("/film").unwrap();
+    egui::DragAndDrop::set_payload(&b.ctx, bae_ui::drag::ItemDrag(vec![film]));
+    b.frame(vec![Event::PointerMoved(to)]);
+    b.frame(Vec::new());
+    assert!(bae_ui::drag::accepted(&b.ctx));
+    let release = b.button(to, false);
+    b.frame(vec![release]);
+    b.frame(Vec::new());
+    assert_eq!(b.picture(), ["V1 0-20@0", "A1 0-20@0"]);
+    assert!(b.session.lock().active.is_some());
+}

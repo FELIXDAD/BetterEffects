@@ -12,7 +12,7 @@ mod waves;
 
 use std::sync::Arc;
 
-use bae_edit::query::{Clip, TrackKind};
+use bae_edit::query::{self, Clip, TrackKind};
 use bae_edit::{Guest, Timeline, nearest_frame};
 use bae_model::{PrimPath, PrimType, Time};
 use bae_ui::dock::{DocumentTab, DocumentTabAction};
@@ -172,6 +172,7 @@ impl Panel for TimelinePanel {
                     "No sequence is open. Open a project or make a new sequence.",
                 ))
             });
+            first(ui, cx, &session, whole);
             return;
         };
         let left = whole.with_max_x(whole.left() + HEADS);
@@ -745,6 +746,32 @@ impl Coming {
             picture: true,
             sound: true,
         })
+    }
+}
+
+/// While no sequence is open: what is let go in `whole` makes one, as large and as fast as it is.
+fn first(ui: &Ui, cx: &mut PanelContext<'_>, session: &EditSession, whole: Rect) {
+    let over = ui.rect_contains_pointer(whole);
+    let Some(coming) = Coming::of(ui.ctx()).filter(|_| over) else {
+        return;
+    };
+    let source = session.source.as_ref().map(|s| s.lock());
+    let part = |item: &PrimPath| {
+        query::source(cx.stage, item)?;
+        let marks = source.as_ref().map(|s| s.marks_of(item));
+        let (from, to) = marks.unwrap_or_default();
+        Some(json!({ "source": item, "source_in": from, "source_out": to }))
+    };
+    let parts: Vec<_> = coming.items.iter().filter_map(part).collect();
+    if parts.is_empty() {
+        return;
+    }
+    bae_ui::drag::accept(ui.ctx());
+    let line = egui::Stroke::new(2.0, colors::ACCENT);
+    let edge = egui::StrokeKind::Inside;
+    ui.painter().rect_stroke(whole.shrink(1.0), 0.0, line, edge);
+    if ui.input(|i| i.pointer.any_released()) {
+        cx.invoke_with("sequence.from_items", json!({ "items": parts }));
     }
 }
 
