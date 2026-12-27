@@ -9,6 +9,7 @@ mod canvas;
 #[cfg(test)]
 mod canvas_tests;
 mod craft;
+mod dialogs;
 mod layers;
 mod names;
 mod painting;
@@ -108,6 +109,7 @@ fn names_in_chinese() {
         brushes::ZH,
         selecting::ZH,
         canvas::ZH,
+        dialogs::ZH,
     ] {
         bae_ui::i18n::register(table);
     }
