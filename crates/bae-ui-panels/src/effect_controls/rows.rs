@@ -1255,7 +1255,7 @@ fn row_buttons(
     buttons.spacing_mut().item_spacing.x = 0.0;
     if look.key_buttons && spec.is_animated() {
         let now = side.key_time(cx.stage, at.prim, at.now);
-        let times = || spec.keyframes.iter().map(|(time, _)| *time);
+        let times = || spec.keyframes.keys().copied();
         let on = times().any(|t| t == now);
         let (before, after) = (times().any(|t| t < now), times().any(|t| t > now));
         match widgets::keyframe_nav_for(buttons, before, on, after, label) {
