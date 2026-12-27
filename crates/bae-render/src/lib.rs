@@ -90,8 +90,8 @@ pub use error::{RenderError, TOO_MANY_SHAPES};
 pub use eval::{CompEvaluator, MockEvaluator};
 pub use export::{
     ExportAlpha, ExportFormat, ExportJob, ExportReadback, ExportReport, ExportSettings,
-    ExportStats, ExportedFrame, FailedEffect, FailedFootage, READBACK_DEPTH, ReadFrame,
-    ReadbackFormat, ShortEffect, existing_files, export_frames, frame_file, frame_spans,
+    ExportStats, ExportedFrame, FailedEffect, FailedFootage, NO_CONSTANT_BIT_RATE, READBACK_DEPTH,
+    ReadFrame, ReadbackFormat, ShortEffect, existing_files, export_frames, frame_file, frame_spans,
     has_frame_run,
 };
 pub use geom::{IRect, Rect};

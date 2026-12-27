@@ -252,6 +252,17 @@ fn args(cmd: clap::Command) -> clap::Command {
             ),
     )
     .arg(
+        Arg::new("bitrate-mode")
+            .long("bitrate-mode")
+            .value_name("MODE")
+            .value_parser(["vbr", "cbr"])
+            .requires("bitrate")
+            .help(
+                "With --bitrate: vbr (default), the rate on average, or cbr, the rate held all \
+                 the time",
+            ),
+    )
+    .arg(
         Arg::new("threads")
             .long("threads")
             .value_name("N")
@@ -378,6 +389,11 @@ pub const ZH: &[(&str, &str)] = &[
     // One composition of a list, and the list joined one item at a time.
     ("\"{name}\" ({path})", "“{name}”（{path}）"),
     ("{list}, {item}", "{list}、{item}"),
+    // `--bitrate-mode cbr` on an encoder without it.
+    (
+        crate::NO_CONSTANT_BIT_RATE,
+        "这台电脑的编码器没有固定码率，已按 VBR 导出",
+    ),
 ];
 
 /// `template` with each `{placeholder}` replaced by its value, left to right in
@@ -639,6 +655,9 @@ fn run(
             .get_one::<String>("bits")
             .map(|b| b.parse().expect("checked by clap")),
         bit_rate: m.get_one::<u64>("bitrate").copied(),
+        constant_bit_rate: m
+            .get_one::<String>("bitrate-mode")
+            .is_some_and(|m| m == "cbr"),
         threads: m.get_one::<u32>("threads").map(|n| *n as usize),
         alpha: match m.get_one::<String>("alpha").map(String::as_str) {
             Some("premultiplied") => ExportAlpha::Premultiplied,
@@ -768,6 +787,10 @@ fn run(
                     "compression": compression,
                     "bits": settings.bits,
                     "bit_rate": settings.bit_rate,
+                    // What was written (the warnings say when it is not what
+                    // was asked for).
+                    "constant_bit_rate": settings.constant_bit_rate
+                        && !report.no_constant_bit_rate,
                     "pattern": out_pattern.to_string_lossy(),
                     "files": s.files,
                     "bytes": s.bytes,
@@ -831,7 +854,7 @@ fn run(
         );
     } else {
         for w in &report.warnings {
-            eprintln!("warning: {w}");
+            eprintln!("warning: {}", wording.translate.tr(w));
         }
         if sequence {
             println!(
@@ -930,6 +953,31 @@ mod tests {
             lookup_error(&stage, "{list} {name}", &chinese()),
             "找不到合成“{list} {name}”。项目中的合成：“v”（/comps/v）、“片头 ✨”（/comps/Opening）"
         );
+    }
+
+    #[test]
+    fn a_movie_that_is_not_cbr_is_said_in_chinese() {
+        assert_eq!(
+            chinese().tr(crate::NO_CONSTANT_BIT_RATE),
+            "这台电脑的编码器没有固定码率，已按 VBR 导出"
+        );
+    }
+
+    #[test]
+    fn bitrate_mode_goes_with_a_bitrate() {
+        let parse = |options: &[&str]| {
+            let mut line = vec!["render", "p.bae", "--comp", "main", "-o", "out.mp4"];
+            line.extend(options);
+            args(clap::Command::new("render")).try_get_matches_from(line)
+        };
+        let m = parse(&["--bitrate", "8", "--bitrate-mode", "cbr"]).unwrap();
+        assert_eq!(
+            m.get_one::<String>("bitrate-mode").map(String::as_str),
+            Some("cbr")
+        );
+        assert!(parse(&["--bitrate", "8"]).is_ok());
+        assert!(parse(&["--bitrate-mode", "cbr"]).is_err());
+        assert!(parse(&["--bitrate", "8", "--bitrate-mode", "2pass"]).is_err());
     }
 
     #[test]
