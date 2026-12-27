@@ -11,9 +11,9 @@
   },
   "title": "透视网格选项（Perspective Grid Options）",
   "coverage": {
-    "total": 2,
-    "observed": 2,
-    "remaining": "本次没有变更构件位置，未测临时平面移动。"
+    "total": 3,
+    "observed": 3,
+    "remaining": "实测构件位置菜单。未更改位置或测试临时平面移动。"
   },
   "setup": [
     "- 实机在单画板 RGB 文档中双击。高级工具栏双列停靠在左边。先切到目标工具，确认高亮，再在同一按钮连续单击两次，间隔约 70 ms。模态选项用 Esc 退出。",
@@ -68,6 +68,19 @@
         "tool-perspective-selection.png"
       ],
       "kind": "dialog"
+    },
+    {
+      "id": "AI-GRIDWIDGET-001",
+      "tool": "透视网格",
+      "covers": [
+        "ai:tool/Perspective Grid Tool",
+        "ai:menu/Adobe Advanced Toolbar Menu"
+      ],
+      "before": "打开透视网格选项",
+      "action": "点构件位置下拉 (175.33, 86.67)",
+      "result": "4 项。上－左 打勾。",
+      "status": "实测",
+      "screenshot": "tool-perspective-grid-menus-position.png"
     }
   ],
   "layouts": [
@@ -122,5 +135,115 @@
         "确定、取消按钮左约 23.33、120.67，顶约 289.33，宽约 92，高约 26。确定的外描边较粗。两窗均未见数值框。"
       ]
     }
-  ]
+  ],
+  "popupMeasurements": {
+    "tool-perspective-grid-menus": {
+      "tool": "透视网格",
+      "toolId": "ai:tool/Perspective Grid Tool",
+      "button": [24.0, 520.0],
+      "dialog": {
+        "screenshot": "tool-perspective-grid-menus.png",
+        "contentAreas": [],
+        "editorFaces": [],
+        "size": [234.0, 352.67],
+        "colors": [
+          "#323232",
+          "#F3F3F3",
+          "#2A2A2A",
+          "#2E2E2E",
+          "#CDCDCD",
+          "#303030"
+        ],
+        "edges": [
+          [266.0, "#2A2A2A"],
+          [266.67, "#2E2E2E"]
+        ],
+        "textHeights": [],
+        "editBoxes": [],
+        "visibleGroups": [
+          [23.33, 52.67, 12.67, 12.67],
+          [40.67, 53.33, 104.0, 12.0],
+          [150.0, 53.33, 15.33, 12.0],
+          [23.33, 82.0, 51.33, 12.0],
+          [80.67, 82.0, 15.33, 12.0],
+          [100.0, 86.0, 2.0, 6.67],
+          [114.67, 82.0, 38.67, 11.33],
+          [170.67, 85.33, 8.0, 4.67],
+          [34.67, 110.0, 76.0, 12.0],
+          [32.67, 138.0, 108.0, 12.0],
+          [149.33, 138.0, 52.0, 12.0],
+          [32.67, 153.33, 116.67, 12.0],
+          [156.0, 154.67, 32.0, 9.33],
+          [32.67, 169.33, 16.67, 12.0],
+          [60.0, 169.33, 140.67, 12.0],
+          [32.67, 184.67, 31.33, 12.0],
+          [33.33, 212.67, 12.0, 12.67],
+          [50.67, 213.33, 90.67, 12.0],
+          [146.67, 213.33, 15.33, 12.0],
+          [33.33, 238.0, 12.0, 12.0],
+          [51.33, 238.67, 64.67, 12.0],
+          [120.67, 238.67, 15.33, 12.0],
+          [23.33, 288.67, 92.0, 26.67],
+          [120.0, 288.67, 92.67, 26.67]
+        ]
+      },
+      "menus": {
+        "position": {
+          "screenshot": "tool-perspective-grid-menus-position.png",
+          "contentAreas": [],
+          "editorFaces": [],
+          "size": [77.33, 88.67],
+          "colors": [
+            "#323232",
+            "#3E3E3E",
+            "#8E8E8E"
+          ],
+          "edges": [],
+          "textHeights": [],
+          "editBoxes": [],
+          "visibleGroups": [
+            [5.33, 8.0, 10.67, 8.0],
+            [22.0, 6.0, 35.33, 10.67],
+            [22.0, 28.0, 36.0, 10.67],
+            [22.67, 50.0, 34.67, 11.33],
+            [22.67, 72.67, 35.33, 10.67]
+          ],
+          "click": [175.33, 86.67],
+          "offset": [107.33, 98.0],
+          "label": "构件位置 / Widget Position",
+          "options": [
+            {
+              "label": "上－左",
+              "english": "Top Left",
+              "checked": true,
+              "dimmed": false,
+              "text": [22.0, 6.0, 35.33, 10.67]
+            },
+            {
+              "label": "上－右",
+              "english": "Top Right",
+              "checked": false,
+              "dimmed": false,
+              "text": [22.0, 28.0, 36.0, 10.67]
+            },
+            {
+              "label": "下－左",
+              "english": "Bottom Left",
+              "checked": false,
+              "dimmed": false,
+              "text": [22.67, 50.0, 34.67, 11.33]
+            },
+            {
+              "label": "下－右",
+              "english": "Bottom Right",
+              "checked": false,
+              "dimmed": false,
+              "text": [22.67, 72.67, 35.33, 10.67]
+            }
+          ],
+          "separatorY": []
+        }
+      }
+    }
+  }
 }
