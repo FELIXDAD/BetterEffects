@@ -2147,7 +2147,7 @@
 
 - **What it does:** Previews how the comp will look after output to a different device or after a non-colour-managed display; per viewer, preview only.
 - **Exact semantics:**
-  - View > Simulate Output menu: No Output Simulation (无输出模拟), Legacy Macintosh RGB (Gamma 1.8), Internet Standard RGB (sRGB), Kodak 5218 To Kodak 2383, additional HDTV/SDTV presets UNVERIFIED, Custom… The selection is per viewer; Custom settings are shared by all views.
+  - View > Simulate Output menu: No Output Simulation (无输出模拟), Legacy Macintosh RGB (Gamma 1.8), Internet Standard RGB (sRGB), Kodak 5218 To Kodak 2383, additional HDTV/SDTV presets UNVERIFIED, My Custom RGB, Custom… The selection is per viewer; Custom settings are shared by all views. Custom Output Simulation: Name, Project Working Space, Output Profile (Working Space or a profile), Preserve RGB (Reinterpret As instead of Convert To), Simulation Profile, Monitor Profile; the name is My Custom RGB's in the menu.
   - Pipeline:
     ```
     1. working -> output profile                     (as the real render would)
@@ -2174,7 +2174,13 @@
   - OCIO effects (OCIO File Transform, OCIO Color Space Transform, OCIO Display Transform) work without OCIO project mode: see effects.md, Utility.
 - **Priority:** P2
 - **Owner:** bae-color
-- **Notes:** BAE decision: no OpenColorIO library (size/runtime rule). Ship built-in analytic transforms for an "ACES subset" (ACEScg, ACES2065-1, ACEScct, sRGB/Rec.709/Rec.2020/P3-D65 encodings, ACES 1.x/2.0 output transforms as baked 3D LUTs generated at build time) and read simple custom configs later (P2).
+- **Notes:** BAE does not link OpenColorIO: it reads the configurations itself (`crates/bae-color/src/ocio`) and has the texts of the three AE 26 comes with, 21 KB packed. ACES 1.2 names 91 tables of 430 MB; BAE computes the ones it needs from what they were made of (`ocio/tables.rs`), a table of 65³ points like AE's own for an output transform, because a saturated colour between its points is up to 0.17 off the exact transform and AE shows it so.
+- **Measured in AE 26.2.1** (2026-12-27, `sampleImage` at 32 bpc, projects made by changing the JSON of an `.aep`):
+  - A file has the space the configuration's file rules give it, else that of the role `default`: ACES2065-1 in all three, for a PNG as for an EXR. Interpret As Linear Light and the profile in the file do nothing.
+  - Files are converted to the working space; its numbers are what is composited. Solids and colours are numbers of the working space: 0.18, 0.5, 0.9 under 50 % of 1, 0, 0 is 0.59, 0.25, 0.45, in ACEScg as in ACEScct. No working space, or Raw on either side: numbers as they are.
+  - A file called Output – sRGB goes through the inverse of the output transform (0.18 → 0.075, 1 → 16.29).
+  - `.aep`: `pcms` has the engine and the configuration, `PwCs` the working space, `pdvc` the display, a source's `CLRS` its own space after `ocsp`: JSON with the name a user sees and what was picked in base64 (`ocio/named.rs`; the format is described at length by the py_aep project).
+  - Scripts can set the engine and the configuration, not the spaces.
 
 ### AE-CMP-460 · HDR working spaces and HDR display preview (HDR 工作空间与 HDR 预览)
 

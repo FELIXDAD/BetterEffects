@@ -412,6 +412,8 @@ struct Footage {
     /// Interpret As Linear Light, where it is not "On for 32 bpc", as AE
     /// gives every item.
     linear_light: Option<&'static str>,
+    /// Its color space, where OCIO manages the project's colors.
+    ocio: Option<String>,
     loops: u32,
     /// The file's rate, where it is shown at another.
     file_fps: Option<f64>,
@@ -586,6 +588,7 @@ fn footage(item: &Chunk<'_>) -> Option<Footage> {
             alpha: None,
             inverted: false,
             linear_light: None,
+            ocio: None,
             loops: 1,
             file_fps: None,
             settings: Vec::new(),
@@ -633,6 +636,7 @@ fn footage(item: &Chunk<'_>) -> Option<Footage> {
             Some(l) if l.data.first() == Some(&1) => Some("on"),
             _ => None,
         },
+        ocio: pin.list_child(b"CLRS").and_then(footage_colors::assigned),
         loops: sspc.u32(126).unwrap_or(1),
         solid: None,
         placeholder,
@@ -950,6 +954,10 @@ fn read_as_named(bytes: &[u8], file_name: &str) -> Result<Interchange, Error> {
     }
     let folders = reader.folders();
     let mut assets = reader.assets();
+    let config = color::configuration(doc.root("project")).flatten();
+    assets
+        .iter_mut()
+        .for_each(|a| color::automatic(a, config.as_deref()));
     let comps = reader.comps();
     say_what_was_longer(&mut assets, &comps);
     for (name, list) in [("folders", folders), ("assets", assets), ("comps", comps)] {
@@ -1139,6 +1147,9 @@ impl<'a> Reader<'a> {
                         }
                         if let Some(mode) = f.linear_light {
                             set(&mut t.spec, "linear_light", Value::Enum(mode.into()));
+                        }
+                        if let Some(space) = &f.ocio {
+                            set(&mut t.spec, "color_space", Value::String(space.clone()));
                         }
                         if f.loops > 1 {
                             set(&mut t.spec, "loop", Value::Int(i64::from(f.loops)));
