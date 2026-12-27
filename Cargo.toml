@@ -72,6 +72,7 @@ rust-motion-psd = { version = "1.1.0", default-features = false }
 bae-actions = { path = "crates/bae-actions" }
 bae-app = { path = "crates/bae-app" }
 bae-i18n = { path = "crates/bae-i18n" }
+bae-import = { path = "crates/bae-import" }
 bae-platform = { path = "crates/bae-platform" }
 bae-prefs = { path = "crates/bae-prefs" }
 bae-gpu = { path = "crates/bae-gpu" }
@@ -85,6 +86,7 @@ bae-ui-collab = { path = "crates/bae-ui-collab" }
 bae-shell = { path = "crates/bae-shell" }
 bae-ui-draw = { path = "crates/bae-ui-draw" }
 bae-ui-edit = { path = "crates/bae-ui-edit" }
+bae-ui-panels = { path = "crates/bae-ui-panels" }
 bae-render = { path = "crates/bae-render", default-features = false }
 bae-ui = { path = "crates/bae-ui" }
 bae-color = { path = "crates/bae-color" }
@@ -101,6 +103,8 @@ bae-motion = { path = "crates/bae-motion" }
 bae-vision = { path = "crates/bae-vision" }
 bae-vector = { path = "crates/bae-vector" }
 bae-draw = { path = "crates/bae-draw" }
+bae-photo = { path = "crates/bae-photo" }
+bae-blocks = { path = "crates/bae-blocks" }
 bae-ui-motion = { path = "crates/bae-ui-motion" }
 bae-effects = { path = "crates/bae-effects" }
 bae-text = { path = "crates/bae-text" }
@@ -365,6 +369,10 @@ opt-level = "s"
 [profile.release.package.bae-agent]
 opt-level = "s"
 [profile.release.package.bae-ui-motion]
+opt-level = "s"
+[profile.release.package.bae-ui-panels]
+opt-level = "s"
+[profile.release.package.bae-import]
 opt-level = "s"
 [profile.release.package.bae-motion]
 opt-level = "s"

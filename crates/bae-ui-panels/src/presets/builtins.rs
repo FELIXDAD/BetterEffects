@@ -3,7 +3,9 @@
 use bae_model::{Keyframe, Time, Value, effect::param_attr};
 use bae_motion::effect::PresetEffect;
 
-pub(crate) struct Recipe {
+/// A preset that comes with BAE.
+pub struct Recipe {
+    /// Its folders, `/` between them.
     pub folder: &'static str,
     pub name: &'static str,
     effect: &'static str,
@@ -41,7 +43,7 @@ impl Recipe {
 
 // Sorted by folder so the panel can visit each branch without allocating a tree.
 #[rustfmt::skip]
-pub(crate) const LIBRARY: &[Recipe] = &[
+pub const LIBRARY: &[Recipe] = &[
     Recipe { folder: "Adobe Express/In", name: "Soft Focus Entrance", effect: "ADBE Gaussian Blur 2", values: &[], ramp: Some((1, 20.0, 0.0, 0.4)) },
     Recipe { folder: "Adobe Express/Looping", name: "Light Drift", effect: "ADBE Fractal Noise", values: &[(4, 76.0)], ramp: Some((23, 0.0, 360.0, 4.0)) },
     Recipe { folder: "Adobe Express/Out", name: "Soft Focus Exit", effect: "ADBE Gaussian Blur 2", values: &[], ramp: Some((1, 0.0, 20.0, 0.4)) },
