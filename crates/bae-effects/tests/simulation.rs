@@ -1020,6 +1020,48 @@ fn particle_texture_clocks_match_in_playback_and_after_a_seek() {
     }
 }
 
+/// The first four frames as each effect is when it is applied, in After Effects 26.2.1: how
+/// many pixels of a 1920 x 1080 layer are lit, at 30 frames a second. CC Particle World has
+/// particles in the first frame, the older ones none before the third.
+#[test]
+fn particles_begin_with_the_frame_they_begin_with_in_ae() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(1920, 1080);
+    let format = TextureFormat::Rgba16Float;
+    let input = Pixels::new(rect, |_, _| [0., 0., 0., 1.]).upload(&gpu, format);
+    let mut target = Standalone::new(gpu.clone(), format);
+    let mut lit = |name: &str, frame: i64| {
+        let inst = instance(name, vec![]);
+        let mut p = EffectParams::new(&inst);
+        p.layer_bounds = rect;
+        p.frame_rate = bae_model::FrameRate::FPS_30;
+        p.time = p.frame_rate.frame_to_time(frame);
+        let out = builtin(name).render(&mut target, &p, &input, rect);
+        let out = out.unwrap();
+        target.finish().unwrap();
+        let shown = |c: &&[f32; 4]| c[..3].iter().any(|v| *v > 8.5 / 255.);
+        Pixels::download(&gpu, &out)
+            .data
+            .iter()
+            .filter(shown)
+            .count()
+    };
+    for (name, in_ae) in [
+        ("CC Particle World", [3618, 11933, 20702, 29293]),
+        ("CC Particle Systems II", [0, 0, 11725, 22451]),
+        ("CC PS Classic", [0, 0, 404, 1887]),
+        ("CC PS LE Classic", [0, 0, 4658, 7254]),
+    ] {
+        let got = [0, 1, 2, 3].map(|frame| lit(name, frame));
+        println!("{name}: {got:?}, in AE {in_ae:?}");
+        for (got, in_ae) in got.into_iter().zip(in_ae) {
+            assert_eq!(got == 0, in_ae == 0, "{name}");
+            let off = got.abs_diff(in_ae);
+            assert!(off <= in_ae * 3 / 10 + 2500, "{name}: {got}, in AE {in_ae}");
+        }
+    }
+}
+
 /// What the particles of CC PS Classic and CC PS LE Classic grow with, in After Effects
 /// 26.2.1: Velocity in Rain Drops and Star Light, Turbulence in the others that are not lines.
 /// How much of a 640 x 360 layer they cover, by both.
