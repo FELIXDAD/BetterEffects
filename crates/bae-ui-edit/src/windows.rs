@@ -68,26 +68,39 @@ pub(crate) struct State {
 struct Lines<'a> {
     habits: &'static Habits,
     state: &'a dyn Fn(&str, &Json) -> State,
-    chosen: Option<Invocation>,
+    own: &'a dyn Fn(&str) -> Option<State>,
+    chosen: Option<Chosen>,
 }
 
-/// The dialog a line opens: what the menu bar's line of the same name does.
-fn opens(line: &str) -> Option<&'static str> {
-    let menus = tables().get(menu_bar().id)?;
-    let window = menus.part(line)?.runs.opens?;
-    let is = |w: &table::Window| w.place == Place::Dialog;
-    tables().get(window).filter(|w| is(w)).map(|w| w.id)
+/// What was chosen in a menu: the line, and what the habits or a dialog do for it.
+pub(crate) struct Chosen {
+    pub line: &'static str,
+    pub does: Option<Invocation>,
+}
+
+/// What a line does of itself, or the menu bar's line of the same name: a dialog it opens, an
+/// action all programs have.
+fn does(line: &Part) -> Option<Invocation> {
+    let menus = tables().get(menu_bar().id);
+    let other = menus.and_then(|m| m.part(line.id)).map(|l| l.runs);
+    [Some(line.runs), other]
+        .into_iter()
+        .flatten()
+        .find_map(|runs| {
+            let window = runs.opens.and_then(|id| tables().get(id));
+            let dialog = window.filter(|w| w.place == Place::Dialog).map(|w| w.id);
+            dialog.or(runs.action).map(Invocation::new)
+        })
 }
 
 impl Side for Lines<'_> {
     fn is(&self, _: &PanelContext<'_>, line: &Part) -> Is {
-        let Some((id, json)) = self.habits.line(line.id) else {
-            return match opens(line.id) {
-                Some(_) => Is::Now(Value::On(false)),
-                None => Is::NotDone,
-            };
+        let now = match ((self.own)(line.id), self.habits.line(line.id)) {
+            (Some(now), _) => now,
+            (_, Some((id, json))) => (self.state)(id, &params(json)),
+            _ if does(line).is_some() => State::default(),
+            _ => return Is::NotDone,
         };
-        let now = (self.state)(id, &params(json));
         match now.off {
             true => Is::Idle(None),
             false => Is::Now(Value::On(now.on)),
@@ -97,7 +110,10 @@ impl Side for Lines<'_> {
     fn set(&mut self, _: &mut PanelContext<'_>, line: &Part, _: Value, _: Step) {
         let doing = self.habits.line(line.id);
         let doing = doing.map(|(id, json)| Invocation::with_params(id, params(json)));
-        self.chosen = doing.or_else(|| opens(line.id).map(Invocation::new));
+        self.chosen = Some(Chosen {
+            line: line.id,
+            does: doing.or_else(|| does(line)),
+        });
     }
 }
 
@@ -108,10 +124,22 @@ pub(crate) fn menu(
     (habits, name): (&'static Habits, &str),
     state: &dyn Fn(&str, &Json) -> State,
 ) -> Option<Invocation> {
+    menu_with(ui, cx, (habits, name), state, &|_| None)?.does
+}
+
+/// As [`menu`], where `own` says how the lines are that the panel itself does.
+pub(crate) fn menu_with(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    (habits, name): (&'static Habits, &str),
+    state: &dyn Fn(&str, &Json) -> State,
+    own: &dyn Fn(&str) -> Option<State>,
+) -> Option<Chosen> {
     let window = tables().get(&format!("{CONTEXT}{name}"))?;
     let mut lines = Lines {
         habits,
         state,
+        own,
         chosen: None,
     };
     let most = ui.ctx().content_rect().height() - 24.0;
@@ -229,9 +257,30 @@ mod tests {
         let known: HashSet<_> = PREMIERE.actions.iter().map(|(id, _)| *id).collect();
         for (line, (id, json)) in PREMIERE.lines {
             assert!(lines.contains(line), "{line}");
-            assert!(known.contains(id) || id.starts_with("timeline."), "{id}");
+            assert!(
+                known.contains(id)
+                    || ["timeline.", "monitor."]
+                        .iter()
+                        .any(|of| id.starts_with(of)),
+                "{id}"
+            );
             params(json);
         }
+    }
+
+    /// Pictures of all of them, where somebody wants them (docs/spec/table-windows.md).
+    #[test]
+    fn pictures_of_the_windows() {
+        let Some(folder) = table::pictures::wanted() else {
+            return;
+        };
+        let sides = || {
+            let (program, _) = SharedEdit::both();
+            let dialogs = TableDialogs::new(tables(), Dialogs::new(program));
+            (dialogs, Box::new(NotYet(&PREMIERE)) as Box<dyn Side>)
+        };
+        let made = table::pictures::sheets(tables(), &sides, &[], &folder);
+        println!("{:#?}", made.unwrap());
     }
 
     #[test]
