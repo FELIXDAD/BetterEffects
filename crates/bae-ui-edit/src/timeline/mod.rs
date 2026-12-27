@@ -74,6 +74,14 @@ struct Settling {
     frame: u64,
 }
 
+/// The gap under the pointer: its track, and a time in it. (Behind the last clip there is none:
+/// PR-TIMELINE-024.)
+fn gap(t: &Timeline, row: Option<&Row>, at: Time) -> Option<(PrimPath, Time)> {
+    let track = row?.track;
+    let gap = t.gap_at(track, at)?;
+    Some((t.tracks[track].info.path.clone(), gap.start))
+}
+
 impl TimelinePanel {
     pub fn new(session: SharedEdit) -> Self {
         TimelinePanel {
@@ -270,6 +278,9 @@ impl TimelinePanel {
             shows,
             session,
         };
+        if let Some((track, gap)) = session.gap() {
+            look.gap(&ui.painter_at(tracks), &rows, track, gap);
+        }
         look.tracks(&ui.painter_at(tracks), shown, &rows);
         if shows.waves {
             let of = (cx.stage, cx.resources);
@@ -559,7 +570,13 @@ impl TimelinePanel {
                     }
                     Some("clip")
                 }
-                _ => None,
+                _ => {
+                    let gap = gap(t, rows.at(at.y), scale.time(at.x));
+                    gap.map(|(track, at)| {
+                        session.pick_gap(track, at);
+                        "gap"
+                    })
+                }
             };
             return;
         }
@@ -646,6 +663,9 @@ impl TimelinePanel {
                 session.points = None;
                 if !more {
                     session.pick_fade(None);
+                    if let Some((track, at)) = gap(t, rows.at(at.y), scale.time(at.x)) {
+                        session.pick_gap(track, at);
+                    }
                 }
                 Some(Drag::Frame { before, more })
             }
@@ -670,12 +690,21 @@ impl TimelinePanel {
             let word = |key: &str| what[key].as_str().unwrap_or_default();
             let mut state = State::default();
             match id {
+                "edit.ripple_delete" if let Some((track, gap)) = session.gap() => {
+                    let mut draft = bae_edit::Draft::new(stage, t);
+                    state.off = draft.close_gap(track, gap.start, true).is_err();
+                }
                 "edit.enable" => state.on = own.iter().all(|c| c.enabled),
                 "edit.link" => {
                     state.off = match what["on"].as_bool() {
                         Some(true) => linked || own.len() < 2,
                         _ => !linked,
                     }
+                }
+                "edit.clip_set" if what["to"].is_number() => {
+                    let to = what["to"].as_u64();
+                    let is = |c: &&Clip| Some(bae_edit::query::label(stage, c) as u64) == to;
+                    state.on = own.iter().all(is);
                 }
                 "edit.clip_set" => {
                     let is = |c: &&Clip| {
