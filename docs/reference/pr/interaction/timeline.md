@@ -1,6 +1,6 @@
 # 时间轴 / Timelines
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 251 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记、时码、过渡、音量、目标轨、锁定、输出、启用、链接、编组、间隙、轻移、框选、同轨和跨轨拖放、吸附及扩展编辑点。其他焦点和编辑边界待补。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 275 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记、时码、过渡、音量、目标轨、锁定、输出、启用、链接、编组、间隙、轻移、框选、同轨和跨轨拖放、吸附、扩展编辑点、跟随选择、连接的编辑点与键盘缩放。其他焦点和编辑边界待补。
 
 101 至 105 覆盖 「pr:panel/timeline」、「pr:menu/window.timelines」。详见 [timeline.json](timeline.json)。
 
@@ -3414,3 +3414,257 @@ V1 和 A1 的第一段都在 700 结束。下一段起点仍为 800，留下 [70
 本机图名为 timeline-b-exsame.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
 
 另见本机图 timeline-b-exsamebefore.png。
+
+## 选择跟随播放指示器 / Selection Follows Playhead
+
+沿用 067 的 25 fps 序列。四对链接片段各长 800 帧，起点依次为 0、800、1600、2400。链接选择开启。先把 V1、A1 都设为目标轨。只有这两轨上有内容。时间轴获得焦点，时码框已退出输入状态。点位从面板左上角算。双轨白框均用上下边线核对。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。
+
+### PR-TIMELINE-252 关闭跟随时用时码定位
+
+「pr:panel/timeline」、「pr:menu/sequence.selection-follows-playhead」
+
+序列菜单里的「选择跟随播放指示器」未勾选。点空白清空选择，输入时码到 967。
+
+播放头在 967，四对片段都没有白框。
+
+本机图名为 timeline-b-sfoff.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-253 原地开启跟随
+
+「pr:panel/timeline」、「pr:menu/sequence.selection-follows-playhead」
+
+接上条，停在 967。勾选「序列 › 选择跟随播放指示器」。
+
+播放头没有移动，第二对立刻出现白框。
+
+本机图名为 timeline-b-sfon.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-254 在同一段内前进一帧
+
+「pr:panel/timeline」、「pr:menu/sequence.selection-follows-playhead」
+
+跟随开启，停在 967，第二对有白框。按 Right。
+
+到 968，第二对仍选中。
+
+本机图名为 timeline-b-sfonright.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-255 跳到下一个切点
+
+「pr:panel/timeline」、「pr:menu/sequence.selection-follows-playhead」
+
+第 968 帧，第二对有白框。按 Down。
+
+播放头到 1600，白框从左侧第二对移到右侧第三对。
+
+本机图名为 timeline-b-sfondown.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-256 不移动播放头，手动清空
+
+「pr:panel/timeline」、「pr:menu/sequence.selection-follows-playhead」
+
+第 1600 帧，第三对有白框。点空轨 (505,340)〔336.67,226.67〕。
+
+白框消失。播放头保持在 1600，菜单仍勾选。
+
+本机图名为 timeline-b-sfclear.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-257 在同一段内用时码重新定位
+
+「pr:panel/timeline」、「pr:menu/sequence.selection-follows-playhead」
+
+接上条，跟随仍开，没有白框。输入时码到 2250 并回车。
+
+仍在第三段，第三对重新出现白框。
+
+本机图名为 timeline-b-sftime.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-258 播放头到序列末端
+
+「pr:panel/timeline」、「pr:menu/sequence.selection-follows-playhead」
+
+第 2250 帧，第三对有白框。按 End。
+
+到 3200，已在第四段最后一帧之后。原白框仍在第三对。
+
+本机图名为 timeline-b-sfend.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-259 在标尺上定位
+
+「pr:panel/timeline」、「pr:menu/sequence.selection-follows-playhead」
+
+接上条，播放头在 3200，第三对有白框。点标尺 (1510,95)〔1006.67,63.33〕。
+
+到 2663，白框切换到第四对。
+
+本机图名为 timeline-b-sfrule.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-260 只指定视频目标
+
+「pr:panel/timeline」、「pr:menu/sequence.selection-follows-playhead」
+
+跟随和链接选择开启。关 A1 目标，保留 V1。输入时码到 275。
+
+第一段视频和第一段音频均选中。与 107 的 D 只选视频不同。
+
+本机图名为 timeline-b-sfonv.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-261 只指定音频目标
+
+「pr:panel/timeline」、「pr:menu/sequence.selection-follows-playhead」
+
+接上条，第一对有白框。关 V1 目标，开 A1。输入时码到 1200。
+
+第二段视频、音频均选中。对照 115，D 只选音频。
+
+本机图名为 timeline-b-sfona.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-262 关闭所有目标
+
+「pr:panel/timeline」、「pr:menu/sequence.selection-follows-playhead」
+
+接上条，跟随开启。把 A1 也关掉。输入时码到 2700。
+
+第四段视频、音频同时出现白框。
+
+本机图名为 timeline-b-sfnil.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-263 在段内关闭跟随
+
+「pr:panel/timeline」、「pr:menu/sequence.selection-follows-playhead」
+
+重新开启 V1、A1，定位到 275，第一对有白框。取消勾选「选择跟随播放指示器」。
+
+仍在 275，第一对的白框保留。
+
+本机图名为 timeline-b-sfreturn.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-264 关闭后再跳到切点
+
+「pr:panel/timeline」、「pr:menu/sequence.selection-follows-playhead」
+
+接上条。按 Down。
+
+到 800，白框仍在第一对。
+
+本机图名为 timeline-b-sfoffdown.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+## 显示连接的编辑点 / Show Through Edits
+
+前两段源帧连续。第二、三段交界处从源第 1599 帧跳回 0。第三、四段源帧连续。以同一播放头位置切换显示，并比较开、关两张图的逐像素差。坐标和尺寸继续按 150%〔100%〕给出。
+
+### PR-TIMELINE-265 增加一个连续切点
+
+「pr:panel/timeline」、「pr:menu/sequence.show-through-edits」、「pr:menu/sequence.add-edit」
+
+关闭跟随选择及「显示连接的编辑点」，V1、A1 均为目标，定位到 2000。清空选择，按 Ctrl+K。
+
+第三对分成 [1600,2000) 和 [2000,2400)，源入点分别为 0、400。上下均切开，未选中。
+
+本机图名为 timeline-b-stcut.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-266 移走遮住切点的播放头
+
+「pr:panel/timeline」、「pr:menu/sequence.show-through-edits」
+
+保留上条的五对片段。将播放头移到 967。
+
+四处切点都能看见，均无白色双三角。
+
+本机图名为 timeline-b-sthidden.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-267 哪些切点出现标记
+
+「pr:panel/timeline」、「pr:menu/sequence.show-through-edits」
+
+停在 967。勾选「序列 › 显示连接的编辑点」。
+
+800、2000、2400 处各出现一对上下分列的白色双三角。1600 处没有。图形含背景的差分框大小 15 × 14〔10 × 9.33〕，背景主色 #3A5570，浅色部分常见 #DBE7F3。三列左边缘 x 为 661、1201、1381〔440.67、800.67、920.67〕。V1 与 A1 顶边 y 为 456、560〔304、373.33〕。
+
+本机图名为 timeline-b-stvisible.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-268 关闭显示
+
+「pr:panel/timeline」、「pr:menu/sequence.show-through-edits」
+
+接上条。再次点击同一菜单项。
+
+六处双三角消失，五对片段的起止帧、源入点和链接组不变。
+
+本机图名为 timeline-b-sthideagain.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-269 显示开关和撤消栈
+
+「pr:panel/timeline」、「pr:menu/sequence.show-through-edits」、「pr:menu/edit.undo」
+
+显示已关闭，播放头在 967。查看编辑菜单，再按一次 Ctrl+Z。
+
+菜单只写「撤消」。2000 的切点消失，四对复原。显示开关仍关，播放头仍在 967。
+
+本机图名为 timeline-b-stundo.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+## 等号、减号、反斜杠缩放 / Zoom In, Zoom Out, Zoom to Sequence
+
+同一 3200 帧序列，时间轴宽 1945〔1296.67〕。按反斜杠适合序列后定位到第 967 帧，点第二对视频 (886,474)〔590.67,316〕，链接选择开启。每步保留第二对音视频白框，序列入出点为空。下列横坐标依次为第二段白框左沿、蓝色播放头线、下方导航条右端圆心。播放头线在轨道上方空白处量，圆心取暗色内圈中点，约有 1 像素误差。
+
+### PR-TIMELINE-270 第一次放大
+
+「pr:panel/timeline」、「pr:menu/sequence.zoom-in」
+
+初始三处 x 为 669、744、732〔446、496、488〕。按一次 =。
+
+三处 x 为 960、1110、501〔640、740、334〕。播放头仍在 967。从片头到播放头的屏幕距离发生变化。第二段起点到播放头的距离从 75 到 150〔50 到 100〕。
+
+本机图名为 timeline-b-zup1.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-zorig.png。
+
+### PR-TIMELINE-271 第二次放大
+
+「pr:panel/timeline」、「pr:menu/sequence.zoom-in」
+
+接上条。按一次 =。
+
+三处 x 为 810、1110、381〔540、740、254〕。播放头仍在 967。播放头在面板内的横坐标不动。第二段起点与它相距 300〔200〕，右端已出画。
+
+本机图名为 timeline-b-zup2.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-272 第一次缩小
+
+「pr:panel/timeline」、「pr:menu/sequence.zoom-out」
+
+接上条。按一次 -。
+
+三处 x 为 960、1110、501〔640、740、334〕。播放头仍在 967。这三处回到 270 的位置。
+
+本机图名为 timeline-b-zdown1.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-273 再次缩小到原宽度
+
+「pr:panel/timeline」、「pr:menu/sequence.zoom-out」
+
+接上条。按一次 -。
+
+三处 x 为 669、744、732〔446、496、488〕。播放头仍在 967。播放头线离开中间，三处横坐标回到最初。
+
+本机图名为 timeline-b-zdown2.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-274 缩到比适合序列更小
+
+「pr:panel/timeline」、「pr:menu/sequence.zoom-out」
+
+接上条。按一次 -。
+
+三处 x 为 489、526、1084〔326、350.67、722.67〕。播放头仍在 967。画面中整条序列缩短，末段右边出现大片空白。
+
+本机图名为 timeline-b-zdown3.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-275 缩放到序列
+
+「pr:panel/timeline」
+
+接上条。按一次 反斜杠键。
+
+三处 x 为 669、744、732〔446、496、488〕。播放头仍在 967。三处与起始画面相同。快捷键表有此命令，顶层菜单清单未列单独一项。
+
+本机图名为 timeline-b-zfit.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
