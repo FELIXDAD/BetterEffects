@@ -58,7 +58,7 @@ impl AppModule for PhotoUiModule {
         app.add_module(bae_photo::PhotoModule::default());
         app.add_module(bae_interop_photo::PhotoFilesModule);
         names_in_chinese();
-        bae_ui::basics::register(app, WORKSPACE, TITLE);
+        bae_ui::basics::names_in_chinese();
         let state = state::SharedPhoto::default();
         let craft: Arc<dyn Craft> = Arc::new(craft::PhotoCraft(state.clone()));
         app.insert_resource(state);
@@ -353,6 +353,19 @@ mod tests {
         assert!(bae_ui::i18n::has_translation(&preset.title));
         let conflicts = keymap().conflicts();
         assert!(conflicts.is_empty(), "{conflicts:?}");
+        // One line of a name in each menu: with two, the program would take the other one.
+        let menus = app.registry::<MenuItemSpec>().snapshot();
+        let mut lines = std::collections::HashSet::new();
+        for (id, item) in menus.iter().map(|e| (e.id().to_string(), e.item())) {
+            let shown = !item.is_placeholder && item.workspace.as_deref() == Some(WORKSPACE);
+            let line = (item.path.clone(), item.title.clone());
+            assert!(
+                !shown || lines.insert(line),
+                "{id}: {} is there twice",
+                item.title
+            );
+        }
+        assert!(!lines.is_empty());
         let commands = app.registry::<dyn bae_model::DynCommand>().snapshot();
         let titles = commands.iter().map(|c| c.item().info());
         let titles: Vec<_> = titles

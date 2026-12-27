@@ -18,7 +18,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bae_window import HOME_OPEN_PROJECT, Bae, Results, until, write  # noqa: E402
+from bae_window import Bae, Results, until, write  # noqa: E402
 from press_keys import Panels, press  # noqa: E402
 from use_mouse import Mouse  # noqa: E402
 
@@ -102,9 +102,18 @@ class Route(Mouse):
         return True
 
     def canvas(self):
-        """Where the document is on the screen, by its edge: a dark line around it."""
-        left, top, right, bottom = self.rect("^(Canvas|画布)$", CANVAS)
-        return left, top, right, bottom
+        """The panel's picture: of all that is called so the largest."""
+        all_ = self.rects("^(Canvas|画布)$", CANVAS)
+        return max(all_, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
+
+    def field(self, pattern):
+        """A control whose name stands before it, too: the one at the right."""
+        left, top, right, bottom = max(self.rects(pattern, RIGHT), key=lambda r: r[0])
+        return (left + right) / 2, (top + bottom) / 2
+
+    def home_open(self):
+        """Open on the Home screen, by its name."""
+        self.hand.click(self.middle("^(Open project|Open file|打开项目|打开文件)$"))
 
     def on(self, x, y):
         """A place of the canvas panel, in parts of it."""
@@ -180,13 +189,13 @@ def main():
     d = Route(bae, results)
 
     # ---- open
-    opened = d.file(lambda: d.hand.click(bae.at_points(HOME_OPEN_PROJECT)), picture)
+    opened = d.file(d.home_open, picture)
     d.step("Home: Open shows the system's window", opened)
     there = until(d.photo_layers, 60, None)
     d.settle(12)
     d.step(f"the .psd is a document with {len(there or [])} layers", there)
     if not there:
-        print("the window names:", [n[0] for n in d.panels.read()][:120])
+        print("the window names:", [n[0] for n in d.panels.read()])
         results.end(bae)
     print("the right side names:", [n for n in d.panels.read() if n[1] > 1400 * bae.scale()][:80], flush=True)
     print("the document:", d.said(d.photos()[0])[:3000], flush=True)
@@ -201,7 +210,7 @@ def main():
     d.settle()
 
     def opacity():
-        d.hand.click(d.middle("^(Opacity|不透明度)", RIGHT))
+        d.hand.click(d.field("^(Opacity:|不透明度：)$"))
         d.settle()
         write("40")
         press("Enter")
@@ -209,7 +218,7 @@ def main():
     d.changes("opacity typed", opacity, "40|0\\.4")
 
     def blending():
-        d.hand.click(d.middle("^(Blending Mode|混合模式)", RIGHT))
+        d.hand.click(d.field("^(Blending Mode|混合模式)$"))
         d.settle()
         d.hand.click(d.middle("^(Multiply|正片叠底)$"))
 
@@ -283,7 +292,7 @@ def main():
     for name, file in (("the project", project), ("the .psd", psd)):
         bae = start(a.exe, os.path.join(out, "2" if file == project else "3"))
         d = Route(bae, results)
-        d.file(lambda: d.hand.click(bae.at_points(HOME_OPEN_PROJECT)), file)
+        d.file(d.home_open, file)
         until(d.photo_layers, 60, None)
         d.settle(12)
         now = d.seen()
