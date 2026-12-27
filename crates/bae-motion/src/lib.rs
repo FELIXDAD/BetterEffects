@@ -94,6 +94,7 @@ pub mod essential;
 pub mod essential_media;
 pub mod expressions;
 pub mod fill;
+pub mod from_ae;
 pub mod import;
 pub mod interpret;
 pub mod items;

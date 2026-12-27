@@ -722,6 +722,8 @@ pub const KEYS: &[Key] = &[
     k("TLOutlinePano", "CompTimeZoomWorkArea", "", "motion.timeline.zoom_to_work_area", "", C, Done, MAC_ONLY),
     // Shown in AE 26's Edit ▸ Purge menu but not in its shortcut file.
     k("Menu", "PurgeAllCaches", "Alt+Z", "motion.edit.purge", r#"{"what":"all_caches"}"#, B, Done, 0),
+    // BAE's own: A for After Effects.
+    k("Menu", "CopyToAfterEffects", "Ctrl+Alt+Shift+A", "motion.edit.copy_to_after_effects", "", B, Done, 0),
 ];
 
 /// AE 26.2.1 macOS defaults that are not the Windows chord with Ctrl → Cmd and
