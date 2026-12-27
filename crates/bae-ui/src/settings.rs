@@ -57,6 +57,11 @@ fn tr(en: &str) -> &str {
     crate::i18n::tr(en)
 }
 
+/// A label of the dialog in the UI language.
+pub fn text(en: &str) -> &str {
+    tr(en)
+}
+
 /// Window title: "Preferences" on both platforms. On macOS the app menu item reads
 /// "Settings…" (the system renames AE's Preferences item since macOS 13), but the
 /// window keeps its title (`docs/reference/ae/mac/menus.md` §4).

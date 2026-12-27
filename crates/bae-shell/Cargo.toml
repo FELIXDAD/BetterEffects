@@ -17,6 +17,7 @@ profile-sync = ["bae-sync/test-nas", "bae-ui/profile-panels"]
 path = "../../apps/bae/src/main.rs"
 
 [dependencies]
+roxmltree = "0.21.2"
 anyhow.workspace = true
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 clap.workspace = true

@@ -2707,6 +2707,15 @@ impl Shell {
                 }
             } else if request == bae_ui::settings::IMPORT_SKIN {
                 self.import_skin();
+            } else if request == crate::ae_import::CHOOSE_FOLDER {
+                let mut dialog = rfd::FileDialog::new();
+                if let Some(view) = &self.view {
+                    dialog = dialog.set_parent(&*view.window);
+                }
+                if let Some(folder) = dialog.pick_folder() {
+                    self.workspace.add_ae_folder(&folder);
+                }
+                self.request_redraw();
             } else if request == bae_ui::settings::EXPORT_SKIN {
                 self.export_skin();
             } else if let Some(key) = request.strip_prefix("choose:") {

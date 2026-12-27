@@ -204,6 +204,17 @@ AFTER = {
         '.ae("General Section/Show Tip of the Day"))',
         {"Show Tip of the Day": "显示每日提示"},
     ),
+    # BAE's own (apps/bae `ae_import`).
+    ("startup_repair", "migrate_previous_version_settings"): (
+        'Item::Button("startup_repair.import_from_ae", "Import from After Effects..."), '
+        'Item::Info("Takes over the preferences, keyboard shortcuts, workspaces and script panels of an After Effects on this computer, '
+        'or of a copied one. It can be put back.", "")',
+        {
+            "Import from After Effects...": "从 After Effects 导入...",
+            "Takes over the preferences, keyboard shortcuts, workspaces and script panels of an After Effects on this computer, or of a copied one. It can be put back.":
+                "把这台电脑上（或从别处拷来的）After Effects 的首选项、快捷键、工作区和脚本面板搬过来，可以还原。",
+        },
+    ),
 }
 
 # BAE's own controls before an AE control: (page, control id) -> (item,
@@ -336,10 +347,12 @@ def pref(page, c):
         e += ".quiet()"
     if key in UNSUPPORTED or GROUP in UNSUPPORTED_GROUPS:
         e += ".unsupported()"
-    pk = c.get("preferencesKey")
-    if pk:
-        e += f".ae({s(pk['section'] + '/' + pk['key'])})"
-    return e
+    return e + ae(c.get("preferencesKey"))
+
+
+def ae(pk):
+    """The call that names AE's key, in its preferences files."""
+    return f".ae({s(pk['section'] + '/' + pk['key'])})" if pk else ""
 
 
 def item(page, c):
@@ -349,17 +362,17 @@ def item(page, c):
     tr(label, c.get("labelZh", ""))
     if cid in {"media_cache_database_choose", "media_cache_choose"}:
         key = "disk." + cid.removesuffix("_choose") + "_folder"
-        return f'Item::Row(&[Item::Button({s("choose:" + key)}, {s(label)}), Item::P(path({s(key)}, {s(label)}).quiet())])'
+        return f'Item::Row(&[Item::Button({s("choose:" + key)}, {s(label)}), Item::P(path({s(key)}, {s(label)}).quiet(){ae(c.get("preferencesKey"))})])'
     if cid in PATHS:
         key = PATHS[cid][0]
         e = f"path({s(key)}, {s(label)}).quiet()"
         if "enabledWhen" in c:
             e += f".when({when(c['enabledWhen'], page)})"
-        return f"Item::P({e})"
+        return f"Item::P({e}{ae(c.get('preferencesKey'))})"
     if t == "label_color_entry":
         i = c["index"]
-        color = f"color({s(f'{page}.label_color_{i}')}, \"\", {s(c['defaultColorHex'].lower())}).ae({s(c['preferencesKey']['section'] + '/' + c['preferencesKey']['key'])})"
-        name = f"text({s(f'{page}.label_name_{i}')}, \"\", {s(label)})"
+        color = f"color({s(f'{page}.label_color_{i}')}, \"\", {s(c['defaultColorHex'].lower())}){ae(c['preferencesKey'])}"
+        name = f"text({s(f'{page}.label_name_{i}')}, \"\", {s(label)}){ae(c.get('nameKey'))}"
         return f"Item::Row(&[Item::P({color}), Item::P({name})])"
     if t in ("button", "icon_button", "link"):
         bid = f"choose:{CHOOSE[cid]}" if cid in CHOOSE else f"{page}.{cid}"

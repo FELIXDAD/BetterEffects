@@ -37,6 +37,7 @@ mod claims;
 mod filenames;
 mod item_menu;
 pub(crate) use filenames::add as add_to_queue;
+pub mod ae_templates;
 pub(crate) mod scripting;
 pub(crate) mod templates;
 use item_menu::{ItemAction, LogMode, RenderLog};
