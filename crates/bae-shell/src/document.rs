@@ -270,6 +270,9 @@ pub enum SharingNotice {
         layers: Vec<String>,
         saved: bool,
     },
+    /// Files that documents were opened from are nowhere to be found: what only they have cannot
+    /// be saved in their format again.
+    MissingOriginals { count: usize },
     /// What is painted cannot be written on this computer: it is only in memory.
     PixelsNotWritten { why: String },
 }
@@ -2059,7 +2062,7 @@ impl Document {
     /// [`Document::replace`]).
     pub fn open(&mut self, path: &Path) -> anyhow::Result<()> {
         if crate::files::opens_as_premiere(path) {
-            let lookup = bae_ui_motion::ae_effect_lookup(&Default::default());
+            let lookup = bae_effects::registries::ae_effect_lookup(&Default::default());
             let (opened, _) = Self::load_premiere(path, &lookup)?;
             self.replace(opened);
             return Ok(());
@@ -2067,8 +2070,10 @@ impl Document {
         if crate::files::opens_as_ae(path) {
             // Headless: effects BAE has are matched by the registries the
             // effect crates published.
-            let (opened, (source, _)) =
-                Self::load_ae(path, &bae_ui_motion::ae_effect_lookup(&Default::default()))?;
+            let (opened, (source, _)) = Self::load_ae(
+                path,
+                &bae_effects::registries::ae_effect_lookup(&Default::default()),
+            )?;
             self.replace_from_ae(opened, source);
             return Ok(());
         }

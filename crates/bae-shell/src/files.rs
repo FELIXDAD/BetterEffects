@@ -17,7 +17,7 @@ use crate::document::{AeRefused, Document};
 use crate::i18n::tr;
 pub use bae_host::files::{
     SHARED_TARGET, is_ae_project, is_bae_project_dir, is_foreign_folder, left_out_text, open_error,
-    opens_as_ae, opens_as_premiere, place_for_script, save_error, save_target,
+    opens_as_ae, opens_as_premiere, opens_on_drop, place_for_script, save_error, save_target,
     with_project_extension,
 };
 

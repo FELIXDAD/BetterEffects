@@ -51,7 +51,7 @@ pub(crate) fn drop_on_panel(ui: &egui::Ui, cx: &mut PanelContext<'_>) {
         if paths.is_empty() {
             return;
         }
-        take_drop(ui.ctx());
+        bae_ui::drag::take_files(ui.ctx());
         // A project opens (an After Effects one anywhere but the Project
         // panel, as in AE); the other files are imported.
         let (projects, paths): (Vec<PathBuf>, Vec<PathBuf>) =
@@ -91,31 +91,6 @@ pub fn is_bae_project(path: &std::path::Path) -> bool {
 /// A file a drop outside the Project panel opens instead of importing.
 pub fn opens_on_drop(path: &std::path::Path) -> bool {
     is_aep(path) || bae_interop_ae::mogrt::is_template(path) || is_bae_project(path)
-}
-
-const DROP_TAKEN: &str = "bae-ui-motion.drop-taken";
-
-/// A panel took this frame's dropped files (the Project panel imports them,
-/// a comp or the timeline imports or opens them).
-pub(crate) fn take_drop(ctx: &egui::Context) {
-    let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(DROP_TAKEN), pass));
-}
-
-/// A project dropped this frame where no panel took it (the window's other
-/// parts): the window opens it (`file.open_project`).
-pub fn untaken_project_drop(ctx: &egui::Context) -> Option<PathBuf> {
-    let pass = ctx.cumulative_pass_nr();
-    if ctx.data(|d| d.get_temp::<u64>(egui::Id::new(DROP_TAKEN))) == Some(pass) {
-        return None;
-    }
-    ctx.input(|i| {
-        i.raw
-            .dropped_files
-            .iter()
-            .map(|f| f.path().to_owned())
-            .find(|p| opens_on_drop(p))
-    })
 }
 
 /// Import `paths` into `parent` (default the assets folder): one
