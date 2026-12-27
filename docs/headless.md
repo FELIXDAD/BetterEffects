@@ -52,6 +52,15 @@ tools/headless/release.sh v0.2.6 upload   # 查过就传到同一个发布页
 
 它把那一版并进 `headless`，剩下的由 GitHub 做（`headless-release.yml`）：两个系统各编一次，在另一台没装过 BAE 的机器上解开包，跑 `tools/headless/checks.py`。查的是：文件和许可证齐全、不缺系统库、Mac 签名、从零启动、效果参数的表达式、`.aep` 来回、中文字体、三种视频，再和发布页上的完整版比一遍。完整版改了而这里没跟上的，比较时会一条条列出来，包就不会传上去。结果在分支 `tmp/headless-release-<版本>`。
 
+传上去以后还要签名，不然 `bae-cli update` 不肯装。私钥只在发布的人手里，所以在他的电脑上做，把 `.sig` 和差分包传到同一个发布页：
+
+```sh
+gh release download v0.2.8 -p 'BAE-CLI-*.zip' -D now
+gh release download v0.2.7 -p 'BAE-CLI-*.zip' -D earlier
+cargo xtask sign now/BAE-CLI-*.zip --from earlier
+gh release upload v0.2.8 now/*.sig now/*-from-*.zip
+```
+
 真的 AE 插件和“不比完整版慢”要在自己的机器上查，GitHub 上没有插件，快慢也不准：
 
 ```sh
