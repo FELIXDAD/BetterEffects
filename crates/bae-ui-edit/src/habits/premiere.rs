@@ -98,6 +98,8 @@ pub static PREMIERE: Habits = Habits {
         ("edit.link", "Link"),
         ("edit.linked", "Linked Selection"),
         ("edit.group", "Group"),
+        ("edit.trim", "Trim Edit"),
+        ("edit.trim_by", "Trim Forward"),
         ("edit.clip_set", "Clip Settings"),
         ("edit.reveal", "Reveal in Project"),
         ("edit.nudge", "Nudge Clip Selection"),
@@ -106,6 +108,7 @@ pub static PREMIERE: Habits = Habits {
         ("edit.close_gap", "Close Gap"),
     ],
     // Covers in part: `pr:menu/markers.mark-clip`, `pr:menu/markers.mark-selection`: from PR-TIMELINE-099 to 124; a selection only as far as its clips go
+    // Covers in part: `pr:menu/sequence.trim-edit`: no playing around the cut, no trimming on the pictures
     // Covers in part: `pr:menu/file.new.project`, `pr:menu/file.open-project`, `pr:menu/file.close`: not tried beside Premiere yet
     // Covers in part: `pr:menu/file.close-project`, `pr:menu/file.save`, `pr:menu/file.save-as`: not tried beside Premiere yet
     // Covers in part: `pr:menu/file.save-a-copy`, `pr:menu/file.revert`, `pr:menu/file.import`: not tried beside Premiere yet
@@ -150,6 +153,7 @@ pub static PREMIERE: Habits = Habits {
         ("clip_link_or_not", ("edit.link", "")),
         ("clip_unlink", ("edit.link", r#"{"on":false}"#)),
         ("clip_group", ("edit.group", r#"{"on":true}"#)),
+        ("sequence_trim_edit", ("edit.trim", "")),
         ("clip_ungroup", ("edit.group", r#"{"on":false}"#)),
         ("markers_mark_clip", ("edit.mark", r#"{"what":"clip"}"#)),
         (
@@ -444,6 +448,10 @@ pub static PREMIERE: Habits = Habits {
         (("edit.mark", r#"{"what":"clip"}"#), "Mark Clip"),
         (("edit.mark", r#"{"what":"selection"}"#), "Mark Selection"),
         (("edit.group", r#"{"on":false}"#), "Ungroup"),
+        (("edit.trim_by", r#"{"by":1}"#), "Trim Forward"),
+        (("edit.trim_by", r#"{"by":-1}"#), "Trim Backward"),
+        (("edit.trim_by", r#"{"by":5}"#), "Trim Forward Many"),
+        (("edit.trim_by", r#"{"by":-5}"#), "Trim Backward Many"),
         (
             ("edit.select_next", r#"{"to":"previous"}"#),
             "Select Previous Clip",
@@ -563,6 +571,11 @@ pub static PREMIERE: Habits = Habits {
         ("X", ("edit.mark", r#"{"what":"clip"}"#)),
         ("/", ("edit.mark", r#"{"what":"selection"}"#)),
         ("Cmd+G", ("edit.group", "")),
+        ("Shift+T", ("edit.trim", "")),
+        ("Cmd+Right", ("edit.trim_by", r#"{"by":1}"#)),
+        ("Cmd+Left", ("edit.trim_by", r#"{"by":-1}"#)),
+        ("Cmd+Shift+Right", ("edit.trim_by", r#"{"by":5}"#)),
+        ("Cmd+Shift+Left", ("edit.trim_by", r#"{"by":-5}"#)),
         ("Cmd+Shift+G", ("edit.group", r#"{"on":false}"#)),
         ("Cmd+X", ("edit.cut", "")),
         ("Cmd+C", ("edit.copy", "")),
@@ -1237,6 +1250,11 @@ const ZH: &[(&str, &str)] = &[
     ("Mark Clip", "标记片段"),
     ("Mark Selection", "标记选择项"),
     ("Group", "编组"),
+    ("Trim Edit", "修剪编辑"),
+    ("Trim Forward", "向前修剪"),
+    ("Trim Backward", "向后修剪"),
+    ("Trim Forward Many", "大幅向前修剪"),
+    ("Trim Backward Many", "大幅向后修剪"),
     ("Ungroup", "取消编组"),
     ("Clear", "清除"),
     ("Motion", "运动"),
