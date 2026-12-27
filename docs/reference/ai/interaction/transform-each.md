@@ -2,7 +2,7 @@
 
 Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中文 · 3840 × 2160，150% · 2026-12-27
 
-2 条记录。已测打开、初始界面和 Esc 退出。尚未测试输入边界、快捷键焦点、确认后的结果和撤销。
+13 条实测。已测初值、输入失焦和 Esc 取消。未测确定后的结果与撤销。
 
 坐标和尺寸均为系统缩放 100% 的 px，由实测物理像素除以 1.5，保留至多两位小数。矩形为左、上、宽、高。以各截图左上角为原点。画布缩放不影响界面读数。 [结构化数据](transform-each.json) 逐状态列出原生文本框和可见内容分组。可见内容为像素边界，点击热区另测。
 
@@ -55,3 +55,27 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | 复制 | Copy | 109.33, 558, 92, 26 | 可用 |
 | 确定 | OK | 221.33, 558, 92, 26 | 粗框 |
 | 取消 | Cancel | 318, 558, 92, 26 | 可用 |
+
+## 键入和失焦
+
+沿用 001 的画板。仅选中红色矩形 A，左上角 (180, 140) pt，160 × 100 pt，无描边。画布显示 47.06%（脚本 View.zoom = 1）。每次点框内原生编辑区中心，确认焦点后按 Ctrl+A，键入数字，再按 Tab。先读取 Tab 前的文本，再读取焦点移出后的值。最后按 Esc，仍选中 A，四个测试对象的位置和尺寸未变。
+
+打开时 transform-each-input.png，最后一次 Tab 后 transform-each-input-after.png。坐标相对对话框左上角，按系统 100% 的 px 表示。
+
+约束比例保持断开。水平和垂直缩放各从 100% 开始，失焦后显示 4000% 或 -4000%。两项移动从 0 pt 开始，显示 4000 pt 或 -4000 pt。角度显示 360° 或 -360°，没有折回 0°。
+
+本组输入失焦时均未弹出警告。
+
+| 编号 | 起始状态 | 操作 | 结果 | 本机截图 | 清单 ID |
+|---|---|---|---|---|---|
+| AI-EACH-003 | 预览已勾选 | 点预览 (29.33, 570) | 勾选消失。以下输入期间保持未选。 | transform-each-input-no-preview.png | `ai:menu/Transform3` |
+| AI-EACH-004 | 水平缩放 原值 100% | 点 (284.67, 86.67)，Ctrl+A，键入 99999，按 Tab | Tab 前 99999，Tab 后 4000%。 | transform-each-input-tab-0-99999.png | `ai:menu/Transform3` |
+| AI-EACH-005 | 水平缩放 原值 4000% | 点 (284.67, 86.67)，Ctrl+A，键入 -99999，按 Tab | Tab 前 -99999，Tab 后 -4000%。 | transform-each-input-tab-0-minus99999.png | `ai:menu/Transform3` |
+| AI-EACH-006 | 垂直缩放 原值 100% | 点 (284.67, 122)，Ctrl+A，键入 99999，按 Tab | Tab 前 99999，Tab 后 4000%。 | transform-each-input-tab-1-99999.png | `ai:menu/Transform3` |
+| AI-EACH-007 | 垂直缩放 原值 4000% | 点 (284.67, 122)，Ctrl+A，键入 -99999，按 Tab | Tab 前 -99999，Tab 后 -4000%。 | transform-each-input-tab-1-minus99999.png | `ai:menu/Transform3` |
+| AI-EACH-008 | 水平移动 原值 0 pt | 点 (304.67, 196.67)，Ctrl+A，键入 99999，按 Tab | Tab 前 99999，Tab 后 4000 pt。 | transform-each-input-tab-2-99999.png | `ai:menu/Transform3` |
+| AI-EACH-009 | 水平移动 原值 4000 pt | 点 (304.67, 196.67)，Ctrl+A，键入 -99999，按 Tab | Tab 前 -99999，Tab 后 -4000 pt。 | transform-each-input-tab-2-minus99999.png | `ai:menu/Transform3` |
+| AI-EACH-010 | 垂直移动 原值 0 pt | 点 (304.67, 232)，Ctrl+A，键入 99999，按 Tab | Tab 前 99999，Tab 后 4000 pt。 | transform-each-input-tab-3-99999.png | `ai:menu/Transform3` |
+| AI-EACH-011 | 垂直移动 原值 4000 pt | 点 (304.67, 232)，Ctrl+A，键入 -99999，按 Tab | Tab 前 -99999，Tab 后 -4000 pt。 | transform-each-input-tab-3-minus99999.png | `ai:menu/Transform3` |
+| AI-EACH-012 | 角度 原值 0° | 点 (161.33, 314.67)，Ctrl+A，键入 99999，按 Tab | Tab 前 99999，Tab 后 360°。 | transform-each-input-tab-4-99999.png | `ai:menu/Transform3` |
+| AI-EACH-013 | 角度 原值 360° | 点 (161.33, 314.67)，Ctrl+A，键入 -99999，按 Tab | Tab 前 -99999，Tab 后 -360°。 | transform-each-input-tab-4-minus99999.png | `ai:menu/Transform3` |
