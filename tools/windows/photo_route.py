@@ -229,7 +229,7 @@ def main():
     a1, b1, c1, d1 = d.on(0.40, 0.40), d.on(0.60, 0.60), d.on(0.50, 0.50), d.on(0.70, 0.50)
     d.hand.drag(a1, b1)
     d.settle()
-    left, top, right, bottom = d.rect("^(Color Field|色域|颜色字段)", RIGHT)
+    left, top, right, bottom = d.rect("^(Color Field|颜色场)", RIGHT)
     d.hand.click((right - 4, top + 4))
     d.settle()
     press("B")
