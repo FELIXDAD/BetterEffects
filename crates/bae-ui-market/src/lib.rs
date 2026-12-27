@@ -23,7 +23,7 @@ pub use service::{Changed, Service, State};
 /// The panel's id.
 pub const PANEL: &str = bae_ui::PLUGIN_MARKET;
 
-/// Registers the panel and the question before code is installed. The app makes the
+/// Registers the panel, and that a package dropped onto the window is installed. The app makes the
 /// [`Service`] with [`Service::start`] once it has its folders.
 pub struct MarketUiModule;
 
@@ -55,7 +55,12 @@ fn is_package(path: &std::path::Path) -> bool {
 struct Host;
 
 impl DialogHost for Host {
-    fn is_open(&self, resources: &bae_app::Resources) -> bool {
+    /// (The question is the panel's, in whichever window that is: the others can be used.)
+    fn is_open(&self, _: &bae_app::Resources) -> bool {
+        false
+    }
+
+    fn takes_escape(&self, resources: &bae_app::Resources) -> bool {
         (resources.get::<Arc<Service>>()).is_some_and(|s| s.state().asked.is_some())
     }
 
@@ -63,7 +68,6 @@ impl DialogHost for Host {
         let Some(service) = cx.resources.get::<Arc<Service>>().cloned() else {
             return;
         };
-        ask::ui(ctx, &service);
         // A `.baeplugin` dropped anywhere onto the window is installed.
         let dropped = ctx.input(|i| {
             let paths = i.raw.dropped_files.iter().map(|f| f.path().to_owned());

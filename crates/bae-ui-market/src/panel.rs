@@ -178,9 +178,17 @@ impl Panel for MarketPanel {
             Page::One(id) => self.details_ui(&mut page, &service, &id),
         }
         ui.allocate_rect(whole, Sense::hover());
+        crate::ask::ui(ui.ctx(), &service);
         if let Some(template) = self.begin.take() {
             let params = serde_json::json!({ "template": template });
             cx.invoke_with(bae_ui::action::ids::NEW_PROJECT, params);
+        }
+    }
+
+    fn on_close(&mut self, cx: &mut PanelContext<'_>) {
+        // Nobody can answer any more.
+        if let Some(service) = cx.resources.get::<Arc<Service>>() {
+            service.answer(false);
         }
     }
 
