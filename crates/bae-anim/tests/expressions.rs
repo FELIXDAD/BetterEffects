@@ -4551,7 +4551,8 @@ fn layers_tell_whether_they_are_still() {
 
 /// One keyframe of another layer's property is found without going through all of them
 /// (#2542: sound turned into keyframes has one for every frame), and it is the one that
-/// counting through them finds, in the comp's order also where a layer runs backwards.
+/// counting through them finds. They count in the layer's order, which is the comp's from its
+/// end where the layer runs backwards (AE 26.2.1).
 #[test]
 fn a_keyframe_is_found_as_counting_finds_it() {
     let times = [0.5, 1.0, 1.25, 2.0, 3.5, 3.75];
@@ -4602,6 +4603,12 @@ fn a_keyframe_is_found_as_counting_finds_it() {
             let text = |i: usize| comp.layers[i].text.as_ref().unwrap().text.clone();
             assert_eq!(text(1), text(2), "stretch {stretch}, {i}");
             assert!(text(1).starts_with("6|"), "{}", text(1));
+            let first = if stretch < 0.0 {
+                "|3.5|10|15|"
+            } else {
+                "|10|15|"
+            };
+            assert!(text(1).contains(first), "{}", text(1));
             let own = comp.layers[3].transform.rotation.z;
             assert!((6111.0..6147.0).contains(&own), "{own}");
         }
