@@ -502,8 +502,9 @@ pub fn run(
     let comp = ancestor(&PrimType::COMP).ok_or("missing composition")?;
     let layer = ancestor(&PrimType::LAYER).ok_or("missing effect layer")?;
     let mut eval = AnimEvaluator::new(base);
+    // (The time may be before or after the layer: AE asks the plug-in then too.)
     let scene = eval
-        .evaluate(stage, &comp, time)
+        .evaluate_beyond(stage, &comp, time, &layer)
         .map_err(|e| e.to_string())?;
     let index = scene
         .layers

@@ -1152,8 +1152,8 @@
     valueAtTime: function (t, preExpression) { return fromHost(H("sample", { path: this._p, attr: this._a, time: t, preExpression: !!preExpression })); },
     setValue: function (v) { this._write(g.__within(this, "setValue", 1, v)); },
     _write: function (v) { H("set", { path: this._p, attr: this._a, value: toHost(v) }); },
-    _writeAt: function (t, v) {
-      H("set", { path: this._p, attr: this._a, value: toHost(v), time: t, key: true });
+    _writeAt: function (t, v, untold) {
+      H("set", { path: this._p, attr: this._a, value: toHost(v), time: t, key: true, untold: untold });
     },
     setValueAtTime: function (t, v) {
       try { v = g.__within(this, "setValueAtTime", 2, v); }
@@ -1165,12 +1165,14 @@
       }
       this._writeAt(t, v);
     },
-    // One after the other, up to one that is refused (AE).
+    // One after the other, up to one that is refused (AE). A plug-in that watches the
+    // parameter hears of the first, then of them all at the comp's time (AE).
     setValuesAtTimes: function (times, values) {
       if (times.length !== values.length)
         g.__refuse("setValuesAtTimes", 2, "Value array does not have " + times.length + " elements.");
       for (var i = 0; i < times.length; i++)
-        this._writeAt(times[i], g.__within(this, "setValuesAtTimes", 2, values[i]));
+        this._writeAt(times[i], g.__within(this, "setValuesAtTimes", 2, values[i]), i > 0);
+      if (times.length > 1) H("pluginHears", { path: this._p, attr: this._a });
     },
     setValueAtKey: function (i, v) {
       var count = this.numKeys;

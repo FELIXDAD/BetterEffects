@@ -1096,7 +1096,9 @@ impl RunState<'_, '_, '_> {
                 json!({ "path": path, "attr": attr, "animated": true, "time": kt }),
             )?;
         }
-        self.plugin_hears(&path, &attr, t)?;
+        if !args.get("untold").and_then(Json::as_bool).unwrap_or(false) {
+            self.plugin_hears(&path, &attr, t)?;
+        }
         Ok(Json::Null)
     }
 
@@ -2285,6 +2287,12 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
         }
         "effect" => s.effect(&path(args, "path")?),
         "set" => s.set(args),
+        // After several values at once (`setValuesAtTimes`), at the comp's time.
+        "pluginHears" => {
+            let (path, attr) = (path(args, "path")?, string(args, "attr")?);
+            s.plugin_hears(&path, &attr, s.now(&path))?;
+            Ok(Json::Null)
+        }
         "aeItems" => {
             let (stage, folder) = (s.stage(), path(args, "path")?);
             let mut all = stage.children(&folder);

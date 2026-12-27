@@ -18,6 +18,7 @@ pub fn glyph_outlines(run: &GlyphRun) -> Vec<Option<BezPath>> {
     use skrifa::MetadataProvider;
     use skrifa::instance::{LocationRef, NormalizedCoord as Coord, Size};
     use skrifa::outline::DrawSettings;
+    use skrifa::outline::pen::PathStyle;
 
     let Ok(font) = skrifa::FontRef::from_index(run.font.data.as_ref(), run.font.index) else {
         return vec![None; run.glyphs.len()];
@@ -36,12 +37,12 @@ pub fn glyph_outlines(run: &GlyphRun) -> Vec<Option<BezPath>> {
         .map(|g| {
             let outline = outlines.get(skrifa::GlyphId::new(g.id))?;
             let mut pen = KurboPen(BezPath::new());
-            outline
-                .draw(
-                    DrawSettings::unhinted(Size::new(run.font_size), LocationRef::new(&coords)),
-                    &mut pen,
-                )
-                .ok()?;
+            // (HarfBuzz's style: a contour that begins off the curve begins at its next
+            // point, so its last vertex is the last of the font, see `as_in_ae`.)
+            let settings =
+                DrawSettings::unhinted(Size::new(run.font_size), LocationRef::new(&coords))
+                    .with_path_style(PathStyle::HarfBuzz);
+            outline.draw(settings, &mut pen).ok()?;
             if pen.0.is_empty() {
                 return None;
             }
@@ -174,9 +175,9 @@ fn is_true_type(run: &GlyphRun) -> bool {
 }
 
 /// A glyph's contours as AE 26.2.1 gives them (Create Shapes from Text, a plug-in's
-/// text outlines): those of TrueType fonts the other way round, from their last point
-/// to their first, so that all fonts turn alike; without a contour of one point only.
-/// Where Trim Paths begins depends on it.
+/// text outlines): those of TrueType fonts the other way round, from the last point on
+/// the curve to the first, so that all fonts turn alike; without a contour of one point
+/// only. Where Trim Paths begins depends on it.
 fn as_in_ae(path: BezPath, true_type: bool) -> BezPath {
     use kurbo::PathEl;
     let path = if true_type {
@@ -184,16 +185,25 @@ fn as_in_ae(path: BezPath, true_type: bool) -> BezPath {
     } else {
         path
     };
-    let (mut out, mut begin) = (BezPath::new(), None);
-    for &element in path.elements() {
-        match element {
-            PathEl::MoveTo(_) => begin = Some(element),
-            // (A point alone: nothing was drawn from it.)
-            PathEl::ClosePath if begin.is_some() => {}
-            _ => {
-                out.extend(begin.take());
-                out.push(element);
+    let mut out = BezPath::new();
+    for contour in path.elements().split_inclusive(|e| *e == PathEl::ClosePath) {
+        let [PathEl::MoveTo(begin), drawn @ .., PathEl::ClosePath] = contour else {
+            out.extend(contour.iter().copied());
+            continue;
+        };
+        let [first, others @ ..] = drawn else {
+            continue;
+        };
+        // A curve that closed the contour is drawn first now: AE begins behind it.
+        let closed_by_it = others.last().and_then(PathEl::end_point) == Some(*begin);
+        match first.end_point().filter(|_| true_type && closed_by_it) {
+            Some(behind) => {
+                out.move_to(behind);
+                out.extend(others.iter().copied());
+                out.push(*first);
+                out.close_path();
             }
+            None => out.extend(contour.iter().copied()),
         }
     }
     out
@@ -320,14 +330,13 @@ mod tests {
     /// their first, a PostScript one's as they are; one of a point alone is none.
     #[test]
     fn contours_turn_as_in_ae() {
-        let square = "M0 0 L10 0 L10 10 L0 10 Z M5 5 Z M20 0 C22 0 24 2 24 4 L20 4 Z";
-        let square = BezPath::from_svg(square).unwrap();
-        let turned = as_in_ae(square.clone(), true);
-        let as_text = "M0 10 L10 10 L10 0 L0 0 Z M20 4 L24 4 C24 2 22 0 20 0 Z";
-        assert_eq!(turned, BezPath::from_svg(as_text).unwrap());
-        let kept = as_in_ae(square, false);
-        let as_text = "M0 0 L10 0 L10 10 L0 10 Z M20 0 C22 0 24 2 24 4 L20 4 Z";
-        assert_eq!(kept, BezPath::from_svg(as_text).unwrap());
+        let path = |text: &str| BezPath::from_svg(text).unwrap();
+        // Closed by a line, a point alone, closed by a curve.
+        let drawn = path("M0 0 L10 0 L10 10 L0 10 Z M5 5 Z M20 0 L30 0 L30 9 C22 8 21 3 20 0 Z");
+        let turned = path("M0 10 L10 10 L10 0 L0 0 Z M30 9 L30 0 L20 0 C21 3 22 8 30 9 Z");
+        assert_eq!(as_in_ae(drawn.clone(), true), turned);
+        let kept = path("M0 0 L10 0 L10 10 L0 10 Z M20 0 L30 0 L30 9 C22 8 21 3 20 0 Z");
+        assert_eq!(as_in_ae(drawn, false), kept);
     }
 
     /// Six bars on a circle with Force Alignment and an animator's Tracking of
