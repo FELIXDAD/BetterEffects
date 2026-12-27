@@ -64,3 +64,68 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | [颜色](color.md) | 外观、面板菜单、标签右键 | AI-COLOR-001 至 AI-COLOR-008 | 6 | `ai:panel/Adobe Color Palette`、`ai:menu/Adobe Color Palette` |
 | [颜色参考](color-guide.md) | 外观、面板菜单、标签右键 | AI-COLORGUIDE-001 至 AI-COLORGUIDE-008 | 6 | `ai:panel/Adobe Harmony Palette`、`ai:menu/Adobe Harmony Palette` |
 | [魔棒](magic-wand.md) | 外观、面板菜单、标签右键 | AI-WAND-001 至 AI-WAND-028 | 6 | `ai:panel/AI Magic Wand`、`ai:menu/AI Magic Wand` |
+
+## 三次测量和图标状态
+
+共 43 个浮动面板。单位为系统 100% 下的 px，由系统 150% 的截图尺寸除以 1.5。依次列出起始外框、向内拖后、接着向外拖后、折叠成图标后的宽 × 高。两次拖量见各页。这里记录实际停下的位置，未据此推定允许的最小值或最大值。
+
+三次测量中，14 个面板的外框与画面像素都没变，2 个只变高，27 个宽高均有变化。分类按三次实测尺寸统计。只在一个方向拖动过的面板，另一方向能否调整仍需另测。
+
+魔棒用恢复描边和透明选项后的五行状态。最初打开时高 186，重新显示两组选项后高 186.67。折叠后的尺寸包含同组的其他标签。
+
+浮窗记录中的 sizeViews.cases 与四个状态按顺序对应。samePixelsAfterInward 比较起始与向内拖后，samePixelsAfterOutward 比较向内与向外拖后。
+
+| 面板 | 平常 | 向内拖后 | 向外拖后 | 图标状态 | 三次对比 | 清单 ID |
+|---|---|---|---|---|---|---|
+| [3D 和材质 / 3D and Materials](3d-and-materials.md) | 242 × 501.33 | 242 × 501.33 | 423.33 × 606.67 | 111.33 × 55.33 | 宽高均变 | `ai:panel/Adobe 3D Panel` |
+| [CSS 属性（已弃用） / CSS Properties (Deprecated)](css-properties.md) | 242 × 261.33 | 242 × 261.33 | 423.33 × 366.67 | 158 × 55.33 | 宽高均变 | `ai:panel/CSS Menu Item` |
+| [Retype / Retype](retype.md) | 262 × 611.33 | 262 × 611.33 | 262 × 611.33 | 96 × 55.33 | 宽高未变 | `ai:panel/ReTypeWindowMenu` |
+| [SVG 交互 / SVG Interactivity](svg-interactivity.md) | 242 × 228.67 | 232 × 228.67 | 413.33 × 333.33 | 107.33 × 83.33 | 宽高均变 | `ai:panel/Adobe SVG Interactivity Palette` |
+| [信息 / Info](info.md) | 340 × 116.67 | 340 × 116.67 | 340 × 116.67 | 92 × 83.33 | 宽高未变 | `ai:panel/internal palettes posing as plug-in menus-info` |
+| [分色预览 / Separations Preview](separations-preview.md) | 242 × 207.33 | 232 × 207.33 | 413.33 × 312.67 | 104 × 55.33 | 宽高均变 | `ai:panel/Adobe Separation Preview Panel` |
+| [动作 / Actions](actions.md) | 242 × 176 | 232 × 176.67 | 413.33 × 281.33 | 80 × 83.33 | 宽高均变 | `ai:panel/Adobe Action Palette` |
+| [历史记录 / History](history.md) | 232 × 161.33 | 232 × 161.33 | 413.33 × 266.67 | 104 × 55.33 | 宽高均变 | `ai:panel/Adobe History Panel Menu Item` |
+| [变换 / Transform](transform.md) | 232 × 341.33 | 232 × 341.33 | 232 × 341.33 | 116 × 111.33 | 宽高未变 | `ai:panel/AdobeTransformObjects1` |
+| [变量 / Variables](variables.md) | 242 × 261.33 | 232 × 261.33 | 413.33 × 366.67 | 107.33 × 83.33 | 宽高均变 | `ai:panel/Adobe Variables Palette Menu Item` |
+| [图像描摹 / Image Trace](image-trace.md) | 291.33 × 408.67 | 291.33 × 408.67 | 291.33 × 513.33 | 104 × 55.33 | 只变高 | `ai:panel/Adobe Vectorize Panel` |
+| [图层 / Layers](layers.md) | 242 × 234 | 232 × 203.33 | 413.33 × 308.67 | 39.33 × 83.33 | 宽高均变 | `ai:panel/AdobeLayerPalette1` |
+| [图形样式 / Graphic Styles](graphic-styles.md) | 242 × 351.33 | 232 × 131.33 | 413.33 × 398.67 | 39.33 × 83.33 | 宽高均变 | `ai:panel/Adobe Style Palette` |
+| [图案选项 / Pattern Options](pattern-options.md) | 303.33 × 449.33 | 303.33 × 449.33 | 303.33 × 449.33 | 103.33 × 55.33 | 宽高未变 | `ai:panel/Adobe Pattern Panel Toggle` |
+| [外观 / Appearance](appearance.md) | 242 × 192 | 232 × 145.33 | 413.33 × 250.67 | 39.33 × 83.33 | 宽高均变 | `ai:panel/Style Palette` |
+| [对齐 / Align](align.md) | 241.33 × 215.33 | 241.33 × 215.33 | 241.33 × 215.33 | 116 × 111.33 | 宽高未变 | `ai:panel/AdobeAlignObjects2` |
+| [导航器 / Navigator](navigator.md) | 282 × 183.33 | 232 × 183.33 | 428.67 × 288.67 | 92 × 83.33 | 宽高均变 | `ai:panel/AdobeNavigator` |
+| [属性 / Properties](properties.md) | 252 × 501.33 | 252 × 501.33 | 252 × 606.67 | 80 × 55.33 | 只变高 | `ai:panel/Adobe Property Palette` |
+| [拼合器预览 / Flattener Preview](flattener-preview.md) | 492 × 246 | 465.33 × 246.67 | 646.67 × 351.33 | 116 × 55.33 | 宽高均变 | `ai:panel/Adobe Flattening Preview` |
+| [描边 / Stroke](stroke.md) | 232 × 74 | 232 × 74 | 232 × 74 | 39.33 × 111.33 | 宽高未变 | `ai:panel/Adobe Stroke Palette` |
+| [OpenType / OpenType](opentype.md) | 250 × 203.33 | 250 × 203.33 | 250 × 203.33 | 115.33 × 111.33 | 宽高未变 | `ai:panel/internal palettes posing as plug-in menus-opentype` |
+| [Reflow 查看器 / Reflow Viewer](reflow-viewer.md) | 232 × 541.33 | 232 × 541.33 | 232 × 541.33 | 136 × 55.33 | 宽高未变 | `ai:panel/ReflowWindowMenu` |
+| [制表符 / Tabs](tabs.md) | 432 × 116 | 432 × 116 | 613.33 × 116.67 | 92 × 55.33 | 宽高均变 | `ai:panel/internal palettes posing as plug-in menus-tab` |
+| [字形 / Glyphs](glyphs.md) | 406 × 224 | 398 × 224.67 | 579.33 × 329.33 | 80 × 55.33 | 宽高均变 | `ai:panel/alternate glyph palette plugin 2` |
+| [字符 / Character](character.md) | 232 × 257.33 | 232 × 257.33 | 232 × 257.33 | 115.33 × 111.33 | 宽高未变 | `ai:panel/internal palettes posing as plug-in menus-character` |
+| [字符样式 / Character Styles](character-styles.md) | 242 × 162 | 232 × 162.67 | 413.33 × 267.33 | 104 × 83.33 | 宽高均变 | `ai:panel/Character Styles` |
+| [段落 / Paragraph](paragraph.md) | 234 × 295.33 | 234 × 295.33 | 234 × 295.33 | 115.33 × 111.33 | 宽高未变 | `ai:panel/internal palettes posing as plug-in menus-paragraph` |
+| [段落样式 / Paragraph Styles](paragraph-styles.md) | 242 × 162.67 | 232 × 162.67 | 413.33 × 267.33 | 104 × 83.33 | 宽高均变 | `ai:panel/Adobe Paragraph Styles Palette` |
+| [文档信息 / Document Info](document-info.md) | 242 × 308 | 232 × 308.67 | 413.33 × 413.33 | 104 × 83.33 | 宽高均变 | `ai:panel/DocInfo1` |
+| [模型 / Mockup](mockup.md) | 232 × 601.33 | 232 × 601.33 | 413.33 × 706.67 | 80 × 55.33 | 宽高均变 | `ai:panel/Adobe Vector Edge Panel` |
+| [渐变 / Gradient](gradient.md) | 413.33 × 501.33 | 232 × 396.67 | 560 × 547.33 | 39.33 × 111.33 | 宽高均变 | `ai:panel/Adobe Gradient Palette` |
+| [特性 / Attributes](attributes.md) | 232 × 88.67 | 232 × 88.67 | 232 × 88.67 | 104 × 83.33 | 宽高未变 | `ai:panel/internal palettes posing as plug-in menus-attributes` |
+| [画板 / Artboards](artboards.md) | 242 × 233.33 | 232 × 161.33 | 413.33 × 280.67 | 39.33 × 55.33 | 宽高均变 | `ai:panel/Adobe Artboard Palette` |
+| [画笔 / Brushes](brushes.md) | 242 × 162.67 | 232 × 162.67 | 413.33 × 267.33 | 39.33 × 111.33 | 宽高均变 | `ai:panel/Adobe BrushManager Menu Item` |
+| [符号 / Symbols](symbols.md) | 242 × 162.67 | 232 × 162.67 | 413.33 × 267.33 | 39.33 × 111.33 | 宽高均变 | `ai:panel/Adobe Symbol Palette` |
+| [色板 / Swatches](swatches.md) | 242 × 215.33 | 232 × 215.33 | 413.33 × 320.67 | 39.33 × 111.33 | 宽高均变 | `ai:panel/Adobe Swatches Menu Item` |
+| [资源导出 / Asset Export](asset-export.md) | 272 × 511.33 | 272 × 511.33 | 453.33 × 616.67 | 103.33 × 55.33 | 宽高均变 | `ai:panel/Adobe SmartExport Panel Menu Item` |
+| [路径查找器 / Pathfinder](pathfinder.md) | 232 × 150.67 | 232 × 150.67 | 232 × 150.67 | 116 × 111.33 | 宽高未变 | `ai:panel/AdobePathfinderPalette1` |
+| [透明度 / Transparency](transparency.md) | 233.33 × 147.33 | 233.33 × 147.33 | 233.33 × 147.33 | 39.33 × 111.33 | 宽高未变 | `ai:panel/Adobe Transparency Palette Menu Item` |
+| [链接 / Links](links.md) | 242 × 176.67 | 232 × 142.67 | 413.33 × 247.33 | 80 × 83.33 | 宽高均变 | `ai:panel/Adobe LinkPalette Menu Item` |
+| [颜色 / Color](color.md) | 240 × 164.67 | 232 × 164.67 | 413.33 × 269.33 | 39.33 × 83.33 | 宽高均变 | `ai:panel/Adobe Color Palette` |
+| [颜色参考 / Color Guide](color-guide.md) | 242 × 201.33 | 232 × 201.33 | 413.33 × 306.67 | 39.33 × 83.33 | 宽高均变 | `ai:panel/Adobe Harmony Palette` |
+| [魔棒 / Magic Wand](magic-wand.md) | 232 × 186.67 | 232 × 186.67 | 232 × 186.67 | 79.33 × 55.33 | 宽高未变 | `ai:panel/AI Magic Wand` |
+
+### 随主窗宽度变化的栏
+
+这两条跟随主窗。三列按栏本身的宽度排序。[上下文任务栏](contextual-task-bar.md)另按选择数量测宽。[新建窗口](new-window.md)只量了文档标签区。
+
+| 栏 | 窄窗 | 常规窗 | 宽窗 | 清单 ID |
+|---|---|---|---|---|
+| [帮助栏 / Help Bar](help-bar.md) | 554 × 25.33 | 1420.67 × 25.33 | 2460.67 × 25.33 | `ai:panel/帮助栏`、`ai:menu/#-2147483547` |
+| [控制 / Control](control.md) | 646 × 35.33 | 1512.67 × 35.33 | 2552.67 × 35.33 | `ai:panel/drover control palette plugin`、`ai:menu/drover control palette plugin` |
