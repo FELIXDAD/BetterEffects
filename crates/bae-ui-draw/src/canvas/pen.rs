@@ -85,6 +85,11 @@ impl Pen {
         self.pressed.is_some()
     }
 
+    /// A path is being drawn, whether the button is down or not.
+    pub fn is_drawing(&self) -> bool {
+        self.drawn.is_some() || self.coming.is_some() || self.pressed.is_some()
+    }
+
     /// The path that is drawn is done: what comes next is another.
     pub fn stop(&mut self) {
         *self = Pen::default();
