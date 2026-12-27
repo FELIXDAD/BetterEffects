@@ -239,4 +239,9 @@ fn the_panel_lists_them_with_premieres_names() {
             own.info.match_name
         );
     }
+    // A sequence of a project has these with `AE.`, and only these.
+    let names = premiere::own().iter().map(|e| e.info.match_name.as_str());
+    let mut names: Vec<_> = names.filter(|n| n.starts_with("AE.")).collect();
+    names.sort_unstable();
+    assert_eq!(names, bae_interop_edit::AS_PREMIERE);
 }
