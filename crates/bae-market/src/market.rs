@@ -37,10 +37,13 @@ impl Source {
     /// BAE's own.
     pub fn bae() -> Self {
         // (Another only in a program that was compiled to try it, as in `bae_update`.)
-        let trying = option_env!("BAE_MARKET_CATALOG").zip(option_env!("BAE_MARKET_KEY"));
-        let (addresses, keys) = match &trying {
-            Some((address, key)) => (std::slice::from_ref(address), std::slice::from_ref(key)),
-            None => (CATALOGS, KEYS),
+        const ADDRESS: Option<&str> = option_env!("BAE_MARKET_CATALOG");
+        const KEY: Option<&str> = option_env!("BAE_MARKET_KEY");
+        let (addresses, keys) = match (&ADDRESS, &KEY) {
+            (Some(address), Some(key)) => {
+                (std::slice::from_ref(address), std::slice::from_ref(key))
+            }
+            _ => (CATALOGS, KEYS),
         };
         let key = |key: &&str| from_hex(key)?.try_into().ok();
         Self {
