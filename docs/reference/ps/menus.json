@@ -14530,6 +14530,7 @@
         "off"
       ],
       "observations": [
+        "distort-ranges",
         "tiles"
       ]
     },
@@ -14584,6 +14585,7 @@
         "off"
       ],
       "observations": [
+        "distort-ranges",
         "extrude"
       ]
     },
@@ -15030,6 +15032,7 @@
         "off"
       ],
       "observations": [
+        "distort-ranges",
         "radial-blur"
       ]
     },
@@ -15138,6 +15141,7 @@
         "off"
       ],
       "observations": [
+        "distort-ranges",
         "smart-blur"
       ]
     },
@@ -15355,6 +15359,7 @@
         "off"
       ],
       "observations": [
+        "distort-ranges",
         "ripple"
       ]
     },
@@ -15466,6 +15471,7 @@
         "off"
       ],
       "observations": [
+        "distort-ranges",
         "pinch"
       ]
     },
@@ -15548,6 +15554,7 @@
         "off"
       ],
       "observations": [
+        "distort-ranges",
         "spherize"
       ]
     },
@@ -15575,6 +15582,7 @@
         "off"
       ],
       "observations": [
+        "distort-ranges",
         "zigzag"
       ]
     },
@@ -15602,6 +15610,7 @@
         "off"
       ],
       "observations": [
+        "distort-ranges",
         "twirl"
       ]
     },
@@ -15629,7 +15638,8 @@
         "off"
       ],
       "observations": [
-        "displace"
+        "displace",
+        "distort-ranges"
       ]
     },
     {

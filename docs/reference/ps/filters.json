@@ -961,18 +961,21 @@
           "label": "拼贴数",
           "initialText": "10",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 99,
+          "rangeCase": "PS-DISTORTRANGE-001"
         },
         {
           "label": "最大位移",
           "initialText": "10",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 99,
+          "rangeCase": "PS-DISTORTRANGE-002"
         }
       ],
       "observations": [
+        "distort-ranges",
         "tiles"
       ]
     },
@@ -996,18 +999,21 @@
           "label": "大小",
           "initialText": "30",
           "unit": "px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 2,
+          "maximum": 255,
+          "rangeCase": "PS-DISTORTRANGE-003"
         },
         {
           "label": "深度",
           "initialText": "30",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 255,
+          "rangeCase": "PS-DISTORTRANGE-004"
         }
       ],
       "observations": [
+        "distort-ranges",
         "extrude"
       ]
     },
@@ -1497,11 +1503,13 @@
           "label": "数量",
           "initialText": "10",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "rangeCase": "PS-DISTORTRANGE-005"
         }
       ],
       "observations": [
+        "distort-ranges",
         "radial-blur"
       ]
     },
@@ -1595,18 +1603,21 @@
           "label": "半径",
           "initialText": "3.0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.1,
+          "maximum": 100.0,
+          "rangeCase": "PS-DISTORTRANGE-006"
         },
         {
           "label": "阈值",
           "initialText": "25.0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.1,
+          "maximum": 100.0,
+          "rangeCase": "PS-DISTORTRANGE-007"
         }
       ],
       "observations": [
+        "distort-ranges",
         "smart-blur"
       ]
     },
@@ -1965,11 +1976,13 @@
           "label": "数量",
           "initialText": "100",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-DISTORTRANGE-008"
         }
       ],
       "observations": [
+        "distort-ranges",
         "ripple"
       ]
     },
@@ -2073,11 +2086,13 @@
           "label": "数量",
           "initialText": "50",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": -100,
+          "maximum": 100,
+          "rangeCase": "PS-DISTORTRANGE-009"
         }
       ],
       "observations": [
+        "distort-ranges",
         "pinch"
       ]
     },
@@ -2137,11 +2152,13 @@
           "label": "数量",
           "initialText": "100",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": -100,
+          "maximum": 100,
+          "rangeCase": "PS-DISTORTRANGE-010"
         }
       ],
       "observations": [
+        "distort-ranges",
         "spherize"
       ]
     },
@@ -2155,18 +2172,21 @@
           "label": "数量",
           "initialText": "10",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -100,
+          "maximum": 100,
+          "rangeCase": "PS-DISTORTRANGE-011"
         },
         {
           "label": "起伏",
           "initialText": "5",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 20,
+          "rangeCase": "PS-DISTORTRANGE-012"
         }
       ],
       "observations": [
+        "distort-ranges",
         "zigzag"
       ]
     },
@@ -2180,11 +2200,13 @@
           "label": "角度",
           "initialText": "50",
           "unit": "°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-DISTORTRANGE-013"
         }
       ],
       "observations": [
+        "distort-ranges",
         "twirl"
       ]
     },
@@ -2198,19 +2220,22 @@
           "label": "水平比例",
           "initialText": "10",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-DISTORTRANGE-014"
         },
         {
           "label": "垂直比例",
           "initialText": "10",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-DISTORTRANGE-015"
         }
       ],
       "observations": [
-        "displace"
+        "displace",
+        "distort-ranges"
       ]
     },
     {

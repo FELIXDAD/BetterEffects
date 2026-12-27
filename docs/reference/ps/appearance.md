@@ -2,7 +2,7 @@
 
 Photoshop 27.3.1，Windows 11，简体中文，144 DPI。所有坐标以原图像素除以 1.5 换算到 100%。
 
-共 318 对记录、1897 条用例。310 对包含 layout 数组，共 1159 张已量布局。面板清单 49 项，其中 8 项属服务或联网入口。其余 41 项中，37 项已有实测关联。关联数不表示操作已全部覆盖。
+共 319 对记录、1912 条用例。311 对包含 layout 数组，共 1174 张已量布局。面板清单 49 项，其中 8 项属服务或联网入口。其余 41 项中，37 项已有实测关联。关联数不表示操作已全部覆盖。
 
 顶层位置和取色见 [工作区](interaction/workspace.md)，此记录用 areas 存放矩形。
 
@@ -139,6 +139,7 @@ Photoshop 27.3.1，Windows 11，简体中文，144 DPI。所有坐标以原图�
 | [载入多个 DICOM 文件](interaction/dicom-files.md) | 4 | 3 | 1 | 1 | — |
 | [扩散](interaction/diffuse.md) | 2 | 1 | 0 | 0 | — |
 | [置换](interaction/displace.md) | 2 | 1 | 0 | 0 | — |
+| [扭曲、拼贴、凸出与模糊输入边界](interaction/distort-ranges.md) | 15 | 15 | 0 | 0 | — |
 | [文档标签和排列](interaction/document-tabs.md) | 13 | 13 | 0 | 0 | — |
 | [双色调选项](interaction/duotone.md) | 2 | 1 | 0 | 0 | — |
 | [复制图像](interaction/duplicate-image.md) | 2 | 1 | 0 | 0 | — |
