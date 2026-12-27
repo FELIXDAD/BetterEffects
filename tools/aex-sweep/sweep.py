@@ -13,6 +13,7 @@ anew) and saves the project; BAE opens that project and draws the same frames. T
 --start      parameters set in every composition: `{"Core Type": 2, "Glow Intensity": 20}` (names or match names)
 --only       a part of a parameter's name
 --time       the second that is drawn (1)
+--depth      8, 16 or 32 bits per channel (8)
 --adjust     the effect is on an adjustment layer over a picture instead of a layer of its own
 
 Needs numpy and Pillow. Nothing of a plug-in is changed, copied elsewhere or sent anywhere.
@@ -35,6 +36,26 @@ LIST = "for (var i = 0; i < app.effects.length; i++) { var f = app.effects[i]; i
 SCENE = r"""
 var S = %(settings)s, W = %(w)d, H = %(h)d;
 %(setup)s
+app.project.bitsPerChannel = S.depth;
+// For setups: what an effect may need besides its layer.
+function put(l, name, v) { l.property("ADBE Transform Group").property("ADBE " + name).setValue(v); return l; }
+function outline(l, x, y, r, open) {
+    var m = l.property("ADBE Mask Parade").addProperty("ADBE Mask Atom"), s = new Shape(), k = r * 0.5523;
+    s.vertices = [[x, y - r], [x + r, y], [x, y + r], [x - r, y]]; s.inTangents = [[-k, 0], [0, -k], [k, 0], [0, k]]; s.outTangents = [[k, 0], [0, k], [-k, 0], [0, -k]];
+    s.closed = !open; m.property("ADBE Mask Shape").setValue(s); m.maskMode = MaskMode.NONE; return m;
+}
+function words(c, t, size) {
+    var l = c.layers.addText(t), p = l.property("ADBE Text Properties").property("ADBE Text Document"), d = p.value;
+    d.resetCharStyle(); d.font = "ArialMT"; d.fontSize = size; d.fillColor = [1, 0.8, 0.3]; d.justification = ParagraphJustification.CENTER_JUSTIFY; p.setValue(d);
+    return put(l, "Position", [W / 2, H / 2 + size / 3]);
+}
+function camera(c) {
+    var l = c.layers.addCamera("camera", [W / 2, H / 2]), p = l.property("ADBE Transform Group").property("ADBE Position");
+    p.setValueAtTime(0, [W * 0.2, H * 0.2, -500]); p.setValueAtTime(3, [W * 0.9, H * 0.7, -350]); return l;
+}
+function light(c, name, type, x, y, z) {
+    var l = c.layers.addLight(name, [W / 2, H / 2]); l.lightType = type; return put(l, "Position", [x, y, z]);
+}
 function find(e, name) {
     for (var i = 1; i <= e.numProperties; i++) { var p = e.property(i); if (p.matchName === name || p.name === name) return p; }
     throw new Error("no parameter " + name);
@@ -86,7 +107,9 @@ DRAW = r"""
 var all = %(all)s, made = [];
 for (var i = 0; i < all.length; i++) {
     var s = scene(all[i].id);
-    try { if (all[i].match) find(s[2], all[i].match).setValue(all[i].value); made.push([s[0], all[i].id]); }
+    try {
+        if (all[i].mask) outline(s[1], W / 2, H / 2, H / 3);
+        if (all[i].match) find(s[2], all[i].match).setValue(all[i].value); made.push([s[0], all[i].id]); }
     catch (x) { say("refused " + all[i].id + ": " + x.message); s[0].remove(); }
 }
 app.project.save(new File(%(project)s));
@@ -138,11 +161,16 @@ def variants(parameters, only):
             tried = [([1, 0.25, 0.1, 1], None)]
         elif p["kind"] == "point":
             tried = [([W * 0.3, H * 0.7] + [0] * (len(value or [0, 0]) - 2), None)]
+        elif p["kind"] == "layer":
+            # (From the top: the effect's own, the disc, the picture behind; a setup's layers come before.)
+            tried = [(n, f"layer {n}") for n in (1, 2, 3)]
+        elif p["kind"] == "mask":
+            tried = [(1, "a mask")]
         else:
             continue
         for value, text in tried:
             shown = text if text else ",".join(f"{v:g}" for v in value) if isinstance(value, list) else f"{value:g}"
-            yield {"id": f"{p['i']:03d}-{len(shown)}{re.sub(r'[^A-Za-z0-9.]+', '', shown)[:18]}", "match": p["match"], "value": value,
+            yield {"mask": p["kind"] == "mask", "id": f"{p['i']:03d}-{len(shown)}{re.sub(r'[^A-Za-z0-9.]+', '', shown)[:18]}", "match": p["match"], "value": value,
                    "name": p["name"], "shown": shown}
 
 
@@ -158,6 +186,7 @@ def main():
     o.add_argument("--start", default="{}")
     o.add_argument("--only")
     o.add_argument("--time", default="1")
+    o.add_argument("--depth", type=int, choices=(8, 16, 32), default=8)
     o.add_argument("--adjust", action="store_true")
     o.add_argument("--again", action="store_true")
     o.add_argument("--part", type=int, default=40, help="compositions of one project")
@@ -171,7 +200,7 @@ def main():
     from PIL import Image
 
     setup = open(asked.setup).read() if asked.setup else ""
-    settings = json.dumps({"effect": asked.effect, "start": json.loads(asked.start), "adjust": asked.adjust})
+    settings = json.dumps({"effect": asked.effect, "start": json.loads(asked.start), "adjust": asked.adjust, "depth": asked.depth})
     head = SCENE % {"settings": settings, "w": W, "h": H, "setup": setup}
     known = os.path.join(out, "parameters.json")
     if asked.again or not os.path.exists(known):

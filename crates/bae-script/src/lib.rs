@@ -898,7 +898,7 @@ mod tests {
                 .unwrap()
                 .push((attr.into(), time.as_seconds()));
             Ok(vec![
-                serde_json::json!({"path": effect, "attr": "param:0002", "value": bae_model::Value::Float(5.0)}),
+                serde_json::json!({"path": effect, "attr": "param:0002", "time": time, "value": bae_model::Value::Float(5.0)}),
             ])
         }
         fn render_samples(
