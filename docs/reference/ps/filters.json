@@ -206,26 +206,30 @@
           "label": "青转红",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -100,
+          "maximum": 100,
+          "rangeCase": "PS-ADJUSTCOLORRANGE-001"
         },
         {
           "label": "洋红转绿",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -100,
+          "maximum": 100,
+          "rangeCase": "PS-ADJUSTCOLORRANGE-003"
         },
         {
           "label": "黄转蓝",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -100,
+          "maximum": 100,
+          "rangeCase": "PS-ADJUSTCOLORRANGE-005"
         }
       ],
       "observations": [
-        "color-balance"
+        "color-balance",
+        "color-ranges"
       ]
     },
     {
@@ -305,11 +309,13 @@
           "label": "浓度",
           "initialText": "25%",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-ADJUSTCOLORRANGE-007"
         }
       ],
       "observations": [
+        "color-ranges",
         "photo-filter"
       ]
     },
@@ -323,33 +329,38 @@
           "label": "红",
           "initialText": "100",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -200,
+          "maximum": 200,
+          "rangeCase": "PS-ADJUSTCOLORRANGE-009"
         },
         {
           "label": "绿",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -200,
+          "maximum": 200,
+          "rangeCase": "PS-ADJUSTCOLORRANGE-011"
         },
         {
           "label": "蓝",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -200,
+          "maximum": 200,
+          "rangeCase": "PS-ADJUSTCOLORRANGE-013"
         },
         {
           "label": "常量",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -200,
+          "maximum": 200,
+          "rangeCase": "PS-ADJUSTCOLORRANGE-015"
         }
       ],
       "observations": [
-        "channel-mixer"
+        "channel-mixer",
+        "color-ranges"
       ]
     },
     {
@@ -389,11 +400,13 @@
           "label": "色阶",
           "initialText": "4",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 2,
+          "maximum": 255,
+          "rangeCase": "PS-ADJUSTCOLORRANGE-017"
         }
       ],
       "observations": [
+        "color-ranges",
         "posterize"
       ]
     },
@@ -407,11 +420,13 @@
           "label": "阈值色阶",
           "initialText": "128",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 255,
+          "rangeCase": "PS-ADJUSTCOLORRANGE-019"
         }
       ],
       "observations": [
+        "color-ranges",
         "threshold"
       ]
     },
@@ -435,32 +450,37 @@
           "label": "青",
           "initialText": "0%",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": -100,
+          "maximum": 100,
+          "rangeCase": "PS-ADJUSTCOLORRANGE-020"
         },
         {
           "label": "洋红",
           "initialText": "0%",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": -100,
+          "maximum": 100,
+          "rangeCase": "PS-ADJUSTCOLORRANGE-022"
         },
         {
           "label": "黄",
           "initialText": "0%",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": -100,
+          "maximum": 100,
+          "rangeCase": "PS-ADJUSTCOLORRANGE-024"
         },
         {
           "label": "黑",
           "initialText": "0%",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": -100,
+          "maximum": 100,
+          "rangeCase": "PS-ADJUSTCOLORRANGE-026"
         }
       ],
       "observations": [
+        "color-ranges",
         "selective-color"
       ]
     },
@@ -474,18 +494,21 @@
           "label": "阴影",
           "initialText": "35%",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-ADJUSTCOLORRANGE-028"
         },
         {
           "label": "高光",
           "initialText": "0%",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-ADJUSTCOLORRANGE-030"
         }
       ],
       "observations": [
+        "color-ranges",
         "shadows-highlights"
       ]
     },

@@ -2,7 +2,7 @@
 
 Photoshop 27.3.1，Windows 11，简体中文，144 DPI。所有坐标以原图像素除以 1.5 换算到 100%。
 
-共 312 对记录、1653 条用例。304 对包含 layout 数组，共 996 张已量布局。面板清单 49 项，其中 8 项属服务或联网入口。其余 41 项中，37 项已有实测关联。关联数不表示操作已全部覆盖。
+共 313 对记录、1684 条用例。305 对包含 layout 数组，共 997 张已量布局。面板清单 49 项，其中 8 项属服务或联网入口。其余 41 项中，37 项已有实测关联。关联数不表示操作已全部覆盖。
 
 顶层位置和取色见 [工作区](interaction/workspace.md)，此记录用 areas 存放矩形。
 
@@ -97,7 +97,7 @@ Photoshop 27.3.1，Windows 11，简体中文，144 DPI。所有坐标以原图�
 | [Camera Raw 滤镜](interaction/camera-raw-filter.md) | 5 | 3 | 1 | 0 | — |
 | [Camera Raw 首选项](interaction/camera-raw-preferences.md) | 7 | 6 | 0 | 0 | — |
 | [画布大小](interaction/canvas-size.md) | 2 | 1 | 0 | 0 | — |
-| [通道混合器](interaction/channel-mixer.md) | 2 | 1 | 0 | 0 | — |
+| [通道混和器](interaction/channel-mixer.md) | 2 | 1 | 0 | 0 | — |
 | [通道](interaction/channels.md) | 4 | 3 | 1 | 1 | 11 |
 | [字符样式](interaction/character-styles.md) | 4 | 3 | 1 | 1 | 12 |
 | [字符](interaction/character.md) | 2 | 1 | 0 | 0 | 20 |
@@ -106,6 +106,7 @@ Photoshop 27.3.1，Windows 11，简体中文，144 DPI。所有坐标以原图�
 | [彩色半调](interaction/color-halftone.md) | 2 | 1 | 0 | 0 | — |
 | [颜色查找](interaction/color-lookup.md) | 2 | 1 | 0 | 0 | — |
 | [颜色范围](interaction/color-range.md) | 2 | 1 | 0 | 0 | — |
+| [颜色与通道输入边界](interaction/color-ranges.md) | 31 | 1 | 0 | 0 | — |
 | [颜色设置](interaction/color-settings.md) | 2 | 1 | 0 | 0 | — |
 | [颜色表](interaction/color-table.md) | 2 | 1 | 0 | 0 | — |
 | [颜色](interaction/color.md) | 4 | 3 | 1 | 1 | 18 |

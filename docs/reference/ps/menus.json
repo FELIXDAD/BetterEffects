@@ -6254,7 +6254,8 @@
         "off"
       ],
       "observations": [
-        "color-balance"
+        "color-balance",
+        "color-ranges"
       ]
     },
     {
@@ -6310,6 +6311,7 @@
         "off"
       ],
       "observations": [
+        "color-ranges",
         "photo-filter"
       ]
     },
@@ -6337,7 +6339,8 @@
         "off"
       ],
       "observations": [
-        "channel-mixer"
+        "channel-mixer",
+        "color-ranges"
       ]
     },
     {
@@ -6444,6 +6447,7 @@
         "off"
       ],
       "observations": [
+        "color-ranges",
         "posterize"
       ]
     },
@@ -6471,6 +6475,7 @@
         "off"
       ],
       "observations": [
+        "color-ranges",
         "threshold"
       ]
     },
@@ -6526,6 +6531,7 @@
         "off"
       ],
       "observations": [
+        "color-ranges",
         "selective-color"
       ]
     },
@@ -6553,6 +6559,7 @@
         "off"
       ],
       "observations": [
+        "color-ranges",
         "shadows-highlights"
       ]
     },
