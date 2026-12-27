@@ -1,6 +1,6 @@
 # 时间轴 / Timelines
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 178 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记、时码、过渡、音量插值、目标轨、锁定、输出、启用、链接、编组和间隙。轻移及更多拖动组合待测。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 185 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记、时码、过渡、音量、目标轨、锁定、输出、启用、链接、编组、间隙和轻移。拖动期间修饰键和焦点组合待测。
 
 101 至 105 覆盖 「pr:panel/timeline」、「pr:menu/window.timelines」。详见 [timeline.json](timeline.json)。
 
@@ -2483,3 +2483,94 @@ V1 第二段有白框。按 Delete。
 V1 第二段回到原位、恢复和下方声音的链接。回到最初的四对连续片段。
 
 本机图名为 timeline-b-gundov.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+## 轻移、相邻片段和不同步标志
+
+四对首尾相接的链接片段，区间为 [0,800)、[800,1600)、[1600,2400)、[2400,3200)。V1 与 A1 是目标，链接选择、吸附和同步锁定开。每次从这四对原始位置开始。播放头在第 1800 帧，不随轻移改变。先单击视频选中链接对。第一、三、四段的单击位置分别为 (451,474)〔300.67,316〕、(1161,474)〔774,316〕、(1512,474)〔1008,316〕，相对于时间轴面板左上角。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+### PR-TIMELINE-179 跨轨上移
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+选中第三对，V2 和 A2 为空。按 Alt+Up 一次。
+
+V1 第三段移到 V2，声音留在 A1，仍相互链接。两段都在 [1600,2400)，均有白框。撤销后只剩 A1 第三段有白框。编辑菜单写撤消。Ctrl+Z 一次恢复全部片段位置、源入点和链接关系。
+
+本机图名为 timeline-b-nup.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-nupundo.png。
+
+### PR-TIMELINE-180 跨轨下移
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+选中第三对，V2 和 A2 为空。按 Alt+Down 一次。
+
+A1 第三段移到 A2，画面留在 V1。两段都在 [1600,2400)，链接和白框保留。撤销后只剩 V1 第三段有白框。编辑菜单写撤消。Ctrl+Z 一次恢复全部片段位置、源入点和链接关系。
+
+本机图名为 timeline-b-ndown.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-ndownundo.png。
+
+### PR-TIMELINE-181 向右覆盖一帧
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+选中第三对，V2 和 A2 为空。按 Alt+Right 一次。
+
+第三对到 [1601,2401)，时长不变，仍有白框。前面空一帧 [1600,1601)。第四对缩成 [2401,3200)，源入点从 800 变成 801。撤销后没有白框。编辑菜单写撤消。Ctrl+Z 一次恢复全部片段位置、源入点和链接关系。
+
+本机图名为 timeline-b-nright.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-nrightundo.png。
+
+### PR-TIMELINE-182 向左覆盖一帧
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+选中第三对，V2 和 A2 为空。按 Alt+Left 一次。
+
+第三对到 [1599,2399)，仍有白框。第二对尾部缩到 1599，源入点不变。第三对与第四对之间空一帧 [2399,2400)。撤销后没有白框。编辑菜单写撤消。Ctrl+Z 一次恢复全部片段位置、源入点和链接关系。
+
+本机图名为 timeline-b-nleft.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-nleftundo.png。
+
+### PR-TIMELINE-183 第一段已在起点
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+第一对已选，左端为 0。按 Alt+Left 一次。
+
+四对均没有移动或缩短，第一对白框保留。没有试这一步的撤销。
+
+本机图名为 timeline-b-nfirst.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-184 最后一段向右
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+最后一对已选，尾边界为 3200。按 Alt+Right 一次。
+
+最后一对移到 [2401,3201)，前面留一帧空白，序列延长一帧。撤销后无白框。编辑菜单写撤消。Ctrl+Z 一次恢复全部片段位置、源入点和链接关系。
+
+本机图名为 timeline-b-nlast.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-nlastundo.png。
+
+### PR-TIMELINE-185 只移动链接画面
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+按住 Alt 单击第三段画面后松开，白框只在 V1。按 Alt+Right 一次。
+
+V1 同 181。A1 的所有片段都原地不动。第三对仍链接，视频左上显示 +1，声音左上显示 −1。两块底色 #EEE1E1，红边像素含 #E40000，外沿约 32 × 19〔21.33 × 12.67〕。撤销后不同步标志消失。编辑菜单写撤消。Ctrl+Z 一次恢复全部片段位置、源入点和链接关系。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 画面 +1 | 688 | 278 | 21.33 | 12.67 |
+| 声音 −1 | 688 | 347.33 | 21.33 | 12.67 |
+
+本机图名为 timeline-b-nonly.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-nonlyundo.png。
