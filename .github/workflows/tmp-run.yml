@@ -1,0 +1,24 @@
+name: tmp does it end
+on: { push: { branches: ['tmp/hl-exit'] } }
+permissions: { contents: read }
+concurrency: { group: hl-windows, cancel-in-progress: false }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, PYTHONIOENCODING: utf-8, CARGO_PROFILE_RELEASE_LTO: 'false', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16', CARGO_PROFILE_RELEASE_DEBUG: 'line-tables-only', CARGO_PROFILE_RELEASE_STRIP: 'none' }
+jobs:
+  exit:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: What looks into programs
+        run: ls "C:/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe" || choco install -y --no-progress windows-sdk-10-version-2104-windbg || true
+      - run: rustup toolchain install || rustup show
+      - run: cargo build --release -p bae -p bae-aex-runner
+      - name: Open and close
+        run: |
+          python -c "import gzip;open('eyes.aep','wb').write(gzip.open('crates/bae-interop-ae/tests/aep/eyes.aep.gz').read())"
+          mkdir -p app && cp target/release/{bae,bae-aex-runner}.exe target/release/*.pdb app/
+          python tmp-exit/exit_loop.py app/bae.exe eyes.aep out 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: exit, path: "out/*.txt", retention-days: 7 }
