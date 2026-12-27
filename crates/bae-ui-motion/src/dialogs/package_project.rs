@@ -295,7 +295,11 @@ impl PackageProjectDialog {
     pub(crate) fn ui(&mut self, ctx: &egui::Context, cx: &PanelContext<'_>) -> bool {
         let worker = self
             .worker
-            .get_or_insert_with(|| spawn(cx, self.location.clone(), ctx.clone()))
+            .get_or_insert_with(|| {
+                let open = cx.resources.get::<bae_blocks::OpenBlocks>();
+                let blocks = open.and_then(|open| open.get());
+                spawn(cx.stage, blocks, self.location.clone(), ctx.clone())
+            })
             .clone();
         if !self.poll(cx, &worker) {
             return false;
@@ -559,9 +563,12 @@ fn progress(ctx: &egui::Context, worker: &Worker, done: usize, total: usize, fil
 
 /// Starts the worker: it materializes a copy of the project, then scans and
 /// packages as asked until the dialog goes away.
-fn spawn(cx: &PanelContext<'_>, location: Option<PathBuf>, ui: egui::Context) -> Arc<Worker> {
-    let stage = cx.stage;
-    let blocks = (cx.resources.get::<bae_blocks::OpenBlocks>()).and_then(|open| open.get());
+fn spawn(
+    stage: &bae_model::Stage,
+    blocks: Option<bae_blocks::Blocks>,
+    location: Option<PathBuf>,
+    ui: egui::Context,
+) -> Arc<Worker> {
     let read = stage.snapshot_reader();
     let (requests, incoming) = mpsc::channel::<Request>();
     let (tx, replies) = mpsc::channel();
@@ -768,7 +775,7 @@ mod tests {
             serde_json::json!({"files": [{"path": clip, "name": "clip.png"}]}),
         )
         .unwrap();
-        let worker = spawn(&stage, None, egui::Context::default());
+        let worker = spawn(&stage, None, None, egui::Context::default());
         let out = dir.path().join("Shot.baez");
         let package = || {
             let request = Request::Package(PackOptions::default(), out.clone(), false);

@@ -33,7 +33,8 @@ fn size(folder: &Path) -> u64 {
     let all = std::fs::read_dir(folder).into_iter().flatten().flatten();
     all.map(|e| match e.path().is_dir() {
         true => size(&e.path()),
-        false => e.metadata().map_or(0, |m| m.len()),
+        // (Of the file: what Windows has in the folder's list can be older.)
+        false => std::fs::metadata(e.path()).map_or(0, |m| m.len()),
     })
     .sum()
 }
