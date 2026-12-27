@@ -1559,6 +1559,9 @@ fn several_fills_and_strokes_are_a_look() {
         for_illustrator(shown, &format!("{what}.ai"));
         let plain = save_drawing(&shown.0, &shown.1, &NoSources, Some(file)).unwrap();
         let text = String::from_utf8_lossy(&plain.data).into_owned();
+        // (What a look is painted with is there before it.)
+        let at = |what: &str| text.find(what).unwrap();
+        assert!(at("%AI5_BeginGradient") < at("/KnownStyle"), "{what}");
         assert_eq!(text.matches("/KnownStyle").count(), looks, "{what}: {text}");
         let again = Shown::new(open_drawing(&saved.data).unwrap());
         for (is, wanted) in again.told().iter().zip(shown.told()) {
@@ -1614,7 +1617,7 @@ fn masks_are_saved() {
         "fill:color": {"type": "color", "value": [1.0, 1.0, 1.0, 1.0]}});
     let square = |name: &str, at: [f64; 2]| json!({"kind": "shape", "shape": "rectangle", "at": at, "size": [20, 10], "name": name, "set": white});
     let mut single = square("single", [100.0, 50.0]);
-    single["mask"] = json!({"objects": [square("light", [95.0, 50.0])], "set": {"inverted": {"type": "bool", "value": true}}});
+    single["mask"] = json!({"objects": [square("light", [-5.0, 0.0])], "set": {"inverted": {"type": "bool", "value": true}}});
     let group = json!({"kind": "group", "name": "both", "objects": [square("a", [200.0, 50.0]), square("b", [230.0, 50.0])],
         "mask": {"objects": [square("half", [215.0, 50.0])], "set": {"clip": {"type": "bool", "value": false}}}});
     let layer = query::layers(&shown.0, &shown.1)[0].to_string();

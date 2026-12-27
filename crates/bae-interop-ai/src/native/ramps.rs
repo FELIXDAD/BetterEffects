@@ -57,6 +57,14 @@ impl Ramps {
         }
         let first = parts::find(data, 0, b"%AI5_BeginGradient: ");
         let at = first.or_else(|| {
+            // (Looks are painted with them: Illustrator opens no file that has them later.)
+            if let Some(styles) = parts::find(data, 0, b"%AI9_BeginArtStyles") {
+                let begin = b"%AI5_Begin_NonPrinting";
+                let before = data[..styles]
+                    .windows(begin.len())
+                    .rposition(|w| w == begin);
+                return Some(before.unwrap_or(styles));
+            }
             let after = [&b"%AI9_BeginDocumentData"[..], b"%%EndSetup"];
             after.iter().find_map(|line| parts::find(data, 0, line))
         });
