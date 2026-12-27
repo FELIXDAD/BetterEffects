@@ -512,10 +512,24 @@
         "align-selection-key-a-left.png",
         "align-selection-key-b-left.png",
         "align-selection-key-left-reverse.png",
-        "align-selection-key-left-cba.png"
+        "align-selection-key-left-cba.png",
+        "align-selection-ha24-value.png",
+        "align-selection-ha24.png",
+        "align-selection-hb24-value.png",
+        "align-selection-hb24.png",
+        "align-selection-va16-value.png",
+        "align-selection-va16.png",
+        "align-selection-ha-negative-value.png",
+        "align-selection-ha-negative.png",
+        "align-selection-align-a1.png",
+        "align-selection-align-a2.png",
+        "align-selection-align-a3.png",
+        "align-selection-align-a4.png",
+        "align-selection-align-a5.png",
+        "align-selection-align-a6.png"
       ],
       "first": "AI-ALIGN-001",
-      "last": "AI-ALIGN-053"
+      "last": "AI-ALIGN-067"
     },
     {
       "name": "导航器",
@@ -1012,7 +1026,7 @@
         "ai:panel/AdobePathfinderPalette1",
         "ai:menu/AdobePathfinderPalette1"
       ],
-      "status": "外观、面板菜单、标签右键",
+      "status": "外观、菜单、十个按钮与复合形状",
       "record": "pathfinder.md",
       "screenshots": [
         "pathfinder.png",
@@ -1020,10 +1034,48 @@
         "pathfinder-wide.png",
         "pathfinder-fold.png",
         "pathfinder-panel-menu.png",
-        "pathfinder-tab-menu.png"
+        "pathfinder-tab-menu.png",
+        "pathfinder-selection-single-menu.png",
+        "pathfinder-selection-pair-menu.png",
+        "pathfinder-selection-button1-menu.png",
+        "pathfinder-selection-button2-menu.png",
+        "pathfinder-selection-button3-menu.png",
+        "pathfinder-selection-button4-menu.png",
+        "pathfinder-selection-button5-menu.png",
+        "pathfinder-selection-button6-menu.png",
+        "pathfinder-selection-button7-menu.png",
+        "pathfinder-selection-button8-menu.png",
+        "pathfinder-selection-button9-menu.png",
+        "pathfinder-selection-button10-menu.png",
+        "pathfinder-selection-alt1-menu.png",
+        "pathfinder-selection-alt2-menu.png",
+        "pathfinder-selection-alt3-menu.png",
+        "pathfinder-selection-alt4-menu.png",
+        "pathfinder-selection-compound-menu.png",
+        "pathfinder-selection-empty.png",
+        "pathfinder-selection-single.png",
+        "pathfinder-selection-pair.png",
+        "pathfinder-selection-three.png",
+        "pathfinder-selection-group.png",
+        "pathfinder-selection-button1.png",
+        "pathfinder-selection-button2.png",
+        "pathfinder-selection-button3.png",
+        "pathfinder-selection-button4.png",
+        "pathfinder-selection-button5.png",
+        "pathfinder-selection-button6.png",
+        "pathfinder-selection-button7.png",
+        "pathfinder-selection-button8.png",
+        "pathfinder-selection-button9.png",
+        "pathfinder-selection-button10.png",
+        "pathfinder-selection-alt1.png",
+        "pathfinder-selection-alt2.png",
+        "pathfinder-selection-alt3.png",
+        "pathfinder-selection-alt4.png",
+        "pathfinder-selection-expand.png",
+        "pathfinder-selection-release.png"
       ],
       "first": "AI-PATHFINDER-001",
-      "last": "AI-PATHFINDER-008"
+      "last": "AI-PATHFINDER-047"
     },
     {
       "name": "透明度",
@@ -1131,10 +1183,10 @@
       "last": "AI-WAND-028"
     }
   ],
-  "menuSummary": "本轮补量 44 个面板或栏的 129 个弹出菜单。面板菜单 51 个，子菜单 33 个，标签右键菜单 45 个，共 1042 个非分隔行。按出现位置计数，相同命令可以出现在多个面板。属性和上下文任务栏内部的更多选项另见各页。",
+  "menuSummary": "本轮补量 44 个面板或栏的 146 个弹出菜单。面板菜单 68 个，子菜单 33 个，标签右键菜单 45 个，共 1144 个非分隔行。按出现位置计数，相同命令可以出现在多个面板。属性和上下文任务栏内部的更多选项另见各页。",
   "menuCount": {
-    "面板菜单": 51,
-    "条目": 1042,
+    "面板菜单": 68,
+    "条目": 1144,
     "标签右键": 45,
     "子菜单": 33
   }
