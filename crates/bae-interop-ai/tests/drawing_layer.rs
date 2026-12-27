@@ -83,7 +83,7 @@ impl Desk {
             create("/comps/main", PrimType::COMP),
             set("/comps/main", "width", Value::Int(1920)),
             set("/comps/main", "height", Value::Int(1080)),
-            set("/comps/main", "duration", Value::Time(Time::from_secs(5))),
+            set("/comps/main", "duration", Value::Time(Time::from_seconds(5.0))),
             create("/comps/main/layers", PrimType::FOLDER),
             create("/comps/main/layers/logo", PrimType::LAYER),
             set(
