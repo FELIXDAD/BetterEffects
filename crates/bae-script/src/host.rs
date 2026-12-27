@@ -2202,10 +2202,8 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             }
             let set = s.stage().prim(&p).and_then(|v| v.value(&menu).cloned());
             let first = || s.effect_param(&p, &menu, |p| p.default.clone()).flatten();
-            Ok(match set.or_else(first) {
-                Some(Value::Int(n)) => json!(n),
-                _ => json!(1),
-            })
+            let set = set.or_else(first).and_then(|v| v.as_f64());
+            Ok(json!(set.map_or(1, |n| n.round() as i64)))
         }
         "selectProp" => {
             let (p, attr) = (path(args, "path")?, string(args, "attr")?);

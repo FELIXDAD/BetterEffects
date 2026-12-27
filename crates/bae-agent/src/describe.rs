@@ -428,10 +428,8 @@ fn layer_read(stage: &Stage, effect: &PrimView<'_>, name: &str, spec: &AttrSpec)
         return None;
     }
     let attr = param_attr(layer_stage_id(id));
-    let set = match effect.value(&attr) {
-        Some(Value::Int(n)) => *n,
-        _ => 1,
-    };
+    let set = effect.value(&attr).and_then(Value::as_f64);
+    let set = set.map_or(1, |n| n.round() as i64);
     let menu = (1..)
         .zip(LAYER_STAGES)
         .map(|(n, what)| format!("{n} {what}"));
