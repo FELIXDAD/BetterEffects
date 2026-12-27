@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+bae-actions.workspace = true
 bae-aex.workspace = true
 bae-anim.workspace = true
 bae-app.workspace = true
@@ -27,6 +28,7 @@ bae-package.workspace = true
 bae-platform.workspace = true
 bae-prefs.workspace = true
 bae-render = { workspace = true, features = ["media"] }
+bae-script.workspace = true
 bae-sync.workspace = true
 bae-text.workspace = true
 serde_json.workspace = true

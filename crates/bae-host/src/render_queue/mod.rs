@@ -53,6 +53,9 @@ impl std::fmt::Debug for Repaint {
     }
 }
 
+/// Enter / Return in the Render Queue panel: Render.
+pub const START: &str = "motion.comp.start_rendering";
+
 pub const NO_LOG: &str = "The render log could not be written: {error}";
 
 /// Formats offered in the panel and by `bae render --format`.

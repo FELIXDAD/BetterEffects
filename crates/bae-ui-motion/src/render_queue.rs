@@ -310,8 +310,7 @@ pub(crate) fn create_proxy(cx: &mut PanelContext<'_>, session: &crate::SharedSes
 /// The Render Queue panel.
 /// The Render Queue panel's own AE shortcuts (`RQOutlinePano`, `CPanoRender`).
 pub(crate) mod keys {
-    /// Enter / Return: Render.
-    pub const START: &str = "motion.comp.start_rendering";
+    pub use bae_host::render_queue::START;
     /// Cmd/Ctrl+. or Esc: Stop.
     pub const STOP: &str = "motion.comp.stop_rendering";
     /// Down / Up (Shift adds): the next / previous render item.

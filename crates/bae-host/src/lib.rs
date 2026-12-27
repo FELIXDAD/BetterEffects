@@ -9,6 +9,7 @@ pub mod file_error;
 pub mod files;
 pub mod import;
 pub mod render_queue;
+pub mod script_services;
 pub mod snapshot;
 pub mod xmp;
 mod zh;

@@ -254,4 +254,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Pictures not found: {names}.",
         "找不到贴图：{names}（在项目面板右键这个素材，选“查找缺失的贴图”）。",
     ),
+    // $$$/AE/BEE/LStr/0740: writing a file without the preference.
+    (
+        crate::script_services::PERMISSION_DENIED,
+        "权限被拒绝（是否启用了“首选项”>“脚本和表达式”>“允许脚本写入文件和访问网络”？）",
+    ),
+    ("Select a folder", "选择文件夹"),
 ];
