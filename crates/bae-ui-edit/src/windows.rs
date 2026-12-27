@@ -274,6 +274,8 @@ mod tests {
         let Some(folder) = table::pictures::wanted() else {
             return;
         };
+        i18n::register(PREMIERE.zh);
+        i18n::register(crate::zh::ZH);
         let sides = || {
             let (program, _) = SharedEdit::both();
             let dialogs = TableDialogs::new(tables(), Dialogs::new(program));

@@ -6,9 +6,7 @@ panel pr.export "Export" "导出" wide=1500
   row
     column wide=304
       note "Destinations" "目标"
-      row
-        note "Media File" "媒体文件"
-        toggle media_file "Media File" "媒体文件" is=on
+      toggle media_file "Media File" "媒体文件" is=on
       button add_destination "Add Media File Destination" "添加媒体文件目标" icon=Add
     column wide=480
       note "Settings" "设置"
