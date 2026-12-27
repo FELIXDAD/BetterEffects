@@ -1,0 +1,115 @@
+== cargo test -p bae-ui-photo -p bae-ui-panels
+--
+    |    ^^^^^
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+--
+  --> crates/bae-platform/src/dirs.rs:98:5
+96 | struct Names {
+   |        ----- field in this struct
+97 |     /// Among those of other applications: `BPR`.
+98 |     name: String,
+   |     ^^^^
+--
+error: cannot find macro `json` in this scope
+   --> crates/bae-ui-photo/src/thumbs.rs:317:47
+317 |         let layer = run("photo.create_layer", json!({"within": photo}));
+    |                                               ^^^^
+
+error: cannot find macro `json` in this scope
+   --> crates/bae-ui-photo/src/thumbs.rs:315:13
+315 |             json!({"name": "a", "size": [512, 512], "background": "transparent"}),
+    |             ^^^^
+
+error[E0425]: cannot find type `Transaction` in this scope
+   --> crates/bae-ui-photo/src/thumbs.rs:325:30
+325 |         let edit = |tx: &mut Transaction<'_>| tx.apply(pixels).map(|_| ());
+    |                              ^^^^^^^^^^^ not found in this scope
+
+error[E0425]: cannot find type `ModelError` in this scope
+   --> crates/bae-ui-photo/src/thumbs.rs:326:29
+326 |         stage.transact::<_, ModelError>(&me, "put", edit).unwrap();
+    |                             ^^^^^^^^^^ not found in this scope
+help: you might be missing a type parameter
+--
+error[E0433]: cannot find type `CommandRegistry` in this scope
+   --> crates/bae-ui-photo/src/thumbs.rs:306:28
+306 |         let mut commands = CommandRegistry::new();
+    |                            ^^^^^^^^^^^^^^^ use of undeclared type `CommandRegistry`
+
+Some errors have detailed explanations: E0425, E0433.
+For more information about an error, try `rustc --explain E0425`.
+error: could not compile `bae-ui-photo` (lib test) due to 5 previous errors
+warning: build failed, waiting for other jobs to finish...
+FAILED: cargo test -p bae-ui-photo -p bae-ui-panels
+== cargo test -p bae-photo
+--
+    |    ^^^^^
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+--
+  --> crates/bae-platform/src/dirs.rs:98:5
+96 | struct Names {
+   |        ----- field in this struct
+97 |     /// Among those of other applications: `BPR`.
+98 |     name: String,
+   |     ^^^^
+--
+error[E0597]: `kernel` does not live long enough
+    --> crates/bae-photo/src/select.rs:1088:13
+1080 |       fn soft(from: &Selection, by: f64) -> impl Fn([i32; 2]) -> f64 {
+     |                     - let's call the lifetime of this reference `'1`
+1081 |           let kernel = bell(by);
+     |               ------ binding `kernel` declared here
+1082 |           let [wide, high] = CANVAS.to.map(|v| v as usize);
+--
+error: could not compile `bae-photo` (lib test) due to 1 previous error
+FAILED: cargo test -p bae-photo
+== cargo clippy -p bae-photo -p bae-ui-photo -p bae-ui-panels --no-deps --all-targets -- -D warnings
+--
+    |    ^^^^^
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+--
+  --> crates/bae-platform/src/dirs.rs:98:5
+96 | struct Names {
+   |        ----- field in this struct
+97 |     /// Among those of other applications: `BPR`.
+98 |     name: String,
+   |     ^^^^
+--
+error: using `chunks_exact` with a constant chunk size
+   --> crates/bae-photo/src/select.rs:595:29
+595 |     for (y, line) in pixels.chunks_exact(SIDE_).enumerate() {
+    |                             ^^^^^^^^^^^^^^^^^^^ help: consider using `as_chunks` instead: `as_chunks::<SIDE_>().0.iter()`
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+    = note: `-D clippy::chunks-exact-to-as-chunks` implied by `-D warnings`
+--
+error: very complex type used. Consider factoring parts into `type` definitions
+   --> crates/bae-photo/src/select.rs:821:12
+821 |     meets: &(dyn Fn(&Lines, &mut Vec<(usize, f64)>) + Sync),
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#type_complexity
+    = note: `-D clippy::type-complexity` implied by `-D warnings`
+--
+error: could not compile `bae-photo` (lib) due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...
+FAILED: cargo clippy -p bae-photo -p bae-ui-photo -p bae-ui-panels --no-deps --all-targets -- -D warnings
+== git fetch -q --depth=1 origin 34e8212492b495faf5f29bd9e946eb56a512a008; echo IyEvYmluL2Jhc2gKIyBUaGUgbWVhc3VyZW1lbnRzIG9mIHRoZSB0cmlhbCBicmFuY2g6IHRoZSBpbnRlcmZhY2UsIHRoZW4gc2VsZWN0LnJzIG5ldyBhbmQgb2xkLgpjYXJnbyB0ZXN0
+== UI error: cannot find macro `json` in this scope
+== UI error: cannot find macro `json` in this scope
+== UI error[E0425]: cannot find type `Transaction` in this scope
+== UI error[E0425]: cannot find type `ModelError` in this scope
+== UI error[E0433]: cannot find type `CommandRegistry` in this scope
+== UI error: could not compile `bae-ui-photo` (lib test) due to 5 previous errors
+== NEW    Compiling thiserror-impl v2.0.21
+== NEW    Compiling thiserror v2.0.21
+== NEW error[E0597]: `kernel` does not live long enough
+== NEW For more information about this error, try `rustc --explain E0597`.
+== NEW error: could not compile `bae-photo` (lib test) due to 1 previous error
+== OLD TIME an ellipse: selected, with its line (ms), pieces of it: [(91, 227, 17848), (88, 223, 17848), (88, 220, 17848)]
+== OLD TIME feather 5: selected, with its line (ms), pieces of it: [(992, 1135, 17848), (1003, 1146, 17848), (1018, 1158, 17848)]
+== OLD TIME feather 100: selected, with its line (ms), pieces of it: [(11230, 11488, 17852), (11189, 11456, 17852), (11163, 11425, 17852)]
+== OLD TIME a ragged lasso: selected, with its line (ms), pieces of it: [(440, 566, 39977), (431, 559, 39977), (428, 553, 39977)]
+== OLD test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 21 filtered out; finished in 40.17s
+run 52119793999 bad=1
