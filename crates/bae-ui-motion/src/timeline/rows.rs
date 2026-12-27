@@ -848,12 +848,9 @@ impl TimelinePanel {
                             pos2(l + cols.x(Column::Switches), rect.bottom()),
                         ),
                         rid("group_name"),
-                        // Effect rows drag (reorder, copy onto another layer).
-                        if effect.is_some() {
-                            Sense::click_and_drag()
-                        } else {
-                            Sense::click()
-                        },
+                        // Effect rows drag (reorder, copy onto another layer);
+                        // any item to Effects & Presets, to be saved there.
+                        Sense::click_and_drag(),
                     )
                     .labeled_toggle(
                         egui::WidgetType::SelectableLabel,
@@ -897,6 +894,15 @@ impl TimelinePanel {
                             );
                         }
                     }
+                }
+                // A mask, a shape, a text animator; Transform, Effects and the
+                // like stay (AE).
+                if effect.is_none() && crate::session::group_prim(id).is_some() {
+                    crate::drag_feedback::source(
+                        &name,
+                        || crate::drag_feedback::Ghost::of(&name, 1),
+                        || crate::presets::save::Part::Group(id.clone()),
+                    );
                 }
                 if name.clicked() && ui.input(|i| i.modifiers.alt && i.modifiers.shift) {
                     // AE: Alt/Opt+Shift-click hides the group from the outline.
@@ -1351,20 +1357,17 @@ impl TimelinePanel {
             name_rect.right() - 5.0,
             id.with("origin"),
         );
-        // Dragged to the Essential Graphics panel, it is published there.
-        if !attr.starts_with(bae_model::essential::OVERRIDE_PREFIX)
-            && bae_motion::essential::can_publish(stage, path, attr)
-        {
-            crate::drag_feedback::source(
-                &nresp,
-                || crate::drag_feedback::Ghost::of(&nresp, 1),
-                || crate::essential_graphics::PropDrag {
-                    path: path.clone(),
-                    attr: attr.to_owned(),
-                    label: prop_name.clone(),
-                },
-            );
-        }
+        // Dragged to the Essential Graphics panel, it is published there; to
+        // Effects & Presets, it is saved in a preset.
+        crate::drag_feedback::source(
+            &nresp,
+            || crate::drag_feedback::Ghost::of(&nresp, 1),
+            || crate::essential_graphics::PropDrag {
+                path: path.clone(),
+                attr: attr.to_owned(),
+                label: prop_name.clone(),
+            },
+        );
         let hide = nresp.clicked() && ui.input(|i| i.modifiers.alt && i.modifiers.shift);
         if hide {
             // AE: Alt/Opt+Shift-click hides the property from the outline.
