@@ -202,7 +202,8 @@ fn what_a_clip_has() {
     };
     assert_eq!(path.vertices[2], [960.0, 1080.0]);
     let effects = m.stage.children(&p(&format!("{clip}/effects")));
-    let [effect, older] = [0, 1].map(|i| effects[i].to_string());
+    // (The file has the last one first.)
+    let [older, effect] = [0, 1].map(|i| effects[i].to_string());
     assert_eq!(m.word(&effect, "match_name"), "ADBE Gaussian Blur 2");
     assert_eq!(m.number(&effect, "param:0001"), 12.0);
     // (One Premiere draws in another way than After Effects says so.)
