@@ -83,29 +83,33 @@ impl OpenBlocks {
 }
 
 #[derive(Debug)]
-struct Inner {
+pub(crate) struct Inner {
     /// The folder of all projects' blocks on this computer.
     root: PathBuf,
     /// This one's in it: made with the first block.
-    own: PathBuf,
+    pub(crate) own: PathBuf,
     /// (The standard one: on a Mac whoever has it goes first while the UI waits for it. With
     /// another one a thread that had to stop in the middle held painting up for 10 ms.)
     memory: std::sync::Mutex<Memory>,
     /// Something is to be written, or was.
     changed: Condvar,
-    disks: Mutex<Disks>,
+    pub(crate) disks: Mutex<Disks>,
     me: Weak<Inner>,
 }
 
 /// What is where.
 #[derive(Default)]
-struct Disks {
+pub(crate) struct Disks {
     /// By [`Kind`].
     shelves: [Shelf; 4],
     project: Option<InProject>,
     team: Option<Team>,
     /// What was left of earlier programs was looked through.
     searched_left: bool,
+    /// The file of our own that is written into.
+    pub(crate) written_into: Option<usize>,
+    /// [`Blocks::also_in`].
+    also_in: Vec<PathBuf>,
     /// Says that this program uses its folder in the cache, and those that were left which it
     /// reads: nobody cleans them away meanwhile, however old they are.
     in_use: Vec<fs::File>,
@@ -159,13 +163,13 @@ struct Found {
 
 /// What is in the project's file.
 #[derive(Default)]
-struct OnFile {
+pub(crate) struct OnFile {
     shelf: Shelf,
     entries: Arc<[String]>,
 }
 
 /// A number nobody else has.
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     use std::hash::{BuildHasher as _, RandomState};
     let n = RandomState::new().hash_one((SystemTime::now(), std::process::id()));
     format!("{n:016x}")
@@ -195,6 +199,16 @@ impl Blocks {
 
     pub fn memory(&self) -> u64 {
         self.0.memory().bytes
+    }
+
+    /// Whether there is room for more: not when they cannot be written ([`Blocks::trouble`]: why)
+    /// and there are as many in memory as may be. Whoever is about to make blocks asks first.
+    pub fn room(&self) -> Result<(), String> {
+        let memory = self.0.memory();
+        match &memory.trouble {
+            Some(why) if memory.waiting >= memory.limit => Err(why.clone()),
+            _ => Ok(()),
+        }
     }
 
     /// Why blocks could not be written on this computer, while that is so: they stay in memory.
@@ -344,6 +358,22 @@ impl Blocks {
         needed: impl IntoIterator<Item = BlockName>,
         tidy: bool,
     ) -> io::Result<ForSave> {
+        self.missing_in_file(needed, tidy, true)
+    }
+
+    /// For a copy of the project beside it (auto-save) that is not to be large: only what is not
+    /// in the project's file yet; that is where the others are to be looked for
+    /// ([`Blocks::also_in`]). Whoever wrote the copy deletes the files.
+    pub fn for_autosave(&self, needed: impl IntoIterator<Item = BlockName>) -> io::Result<ForSave> {
+        self.missing_in_file(needed, false, false)
+    }
+
+    fn missing_in_file(
+        &self,
+        needed: impl IntoIterator<Item = BlockName>,
+        tidy: bool,
+        of_project: bool,
+    ) -> io::Result<ForSave> {
         let mut needed: Vec<BlockName> = needed.into_iter().collect();
         needed.sort_unstable();
         needed.dedup();
@@ -360,7 +390,9 @@ impl Blocks {
             let id = new_id();
             self.0.own_folder()?;
             let source = self.0.own.join(format!("save-{id}.{EXT}"));
-            self.0.memory().for_save.push(source.clone());
+            if of_project {
+                self.0.memory().for_save.push(source.clone());
+            }
             let (written, missing) = self.0.copy(&new, &source)?;
             out.missing = missing;
             if let Some(source) = written {
@@ -399,6 +431,34 @@ impl Blocks {
             forget: Vec::new(),
             missing,
         })
+    }
+
+    /// This project is a copy of the one at `project`: what it does not have may be there.
+    pub fn also_in(&self, project: &Path) {
+        let mut disks = self.0.disks.lock();
+        disks.also_in.push(project.to_owned());
+        disks.searched_left = false;
+    }
+
+    /// The project says that these are in it: whoever edits it says so of every edit, also of one
+    /// that is undone or done again. The others get them ([`Blocks::send`]), and once neither the
+    /// project nor its history says so any more they can go ([`Blocks::clear`]).
+    pub fn said(&self, names: impl IntoIterator<Item = BlockName>) {
+        let names: Vec<BlockName> = names.into_iter().collect();
+        for names in names.chunks(TURN) {
+            let mut memory = self.0.memory();
+            memory.said_by_edits.extend(names);
+        }
+        self.send(names);
+    }
+
+    /// Gives back disk space on this computer after a save: of what is in the project's file, and
+    /// of what was in the project once and is not `in_use` any more (by it, by its history). How
+    /// many bytes. In the background: it may copy some.
+    pub fn clear(&self, in_use: impl IntoIterator<Item = BlockName>) -> io::Result<u64> {
+        let in_use: HashSet<BlockName> = in_use.into_iter().collect();
+        self.0.look_in_project();
+        self.0.clear_own(&in_use)
     }
 
     /// The project is at `path` now, written or not: its blocks are read from there.
@@ -542,11 +602,11 @@ fn files_of(folder: &Path, who: &str, own: bool) -> Vec<PathBuf> {
 }
 
 impl Disks {
-    fn shelf(&self, kind: Kind) -> &Shelf {
+    pub(crate) fn shelf(&self, kind: Kind) -> &Shelf {
         &self.shelves[kind as usize]
     }
 
-    fn shelf_mut(&mut self, kind: Kind) -> &mut Shelf {
+    pub(crate) fn shelf_mut(&mut self, kind: Kind) -> &mut Shelf {
         &mut self.shelves[kind as usize]
     }
 
@@ -581,6 +641,10 @@ impl Disks {
 }
 
 impl OnFile {
+    pub(crate) fn has(&self, name: BlockName) -> bool {
+        self.shelf.find(name).is_some()
+    }
+
     /// Which of `needed` are to be written into the file, and which files in it go.
     fn to_save(&self, needed: &[BlockName], tidy: bool) -> (Vec<BlockName>, Vec<usize>) {
         let files = &self.shelf.there.files;
@@ -612,7 +676,7 @@ impl OnFile {
 }
 
 impl Inner {
-    fn memory(&self) -> MutexGuard<'_, Memory> {
+    pub(crate) fn memory(&self) -> MutexGuard<'_, Memory> {
         self.memory.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -850,7 +914,7 @@ impl Inner {
     }
 
     /// What is in the project's file, as it is known. Nothing, if it is not.
-    fn on_file(&self) -> OnFile {
+    pub(crate) fn on_file(&self) -> OnFile {
         let said = self.memory().said;
         let disks = self.disks.lock();
         let Some(project) = disks.project.as_ref().filter(|p| p.said == said) else {
@@ -913,6 +977,14 @@ impl Inner {
         if std::mem::replace(&mut self.disks.lock().searched_left, true) {
             return false;
         }
+        let also = self.disks.lock().also_in.clone();
+        let mut new = false;
+        for path in also {
+            match shelf::in_project(&path) {
+                Ok((there, ..)) => new |= self.disks.lock().shelf_mut(Kind::Left).take(there),
+                Err(e) => tracing::warn!("{}: {e}", path.display()),
+            }
+        }
         // An earlier BAE that unpacks a project puts them beside it.
         let project = self.memory().project.clone();
         let beside = project.and_then(|p| Some(p.parent()?.join(FOLDER)));
@@ -920,7 +992,6 @@ impl Inner {
         let left = left
             .map(|folder| folder.path())
             .filter(|path| *path != self.own);
-        let mut new = false;
         for folder in beside.into_iter().chain(left) {
             let files = files_in(&folder);
             if !files.is_empty() && folder.starts_with(&self.root) {
@@ -959,7 +1030,7 @@ impl Inner {
 
     /// Writes `names` into a new file at `to`, from wherever they are: where it is, unless there is
     /// nothing in it, and those that are nowhere.
-    fn copy(
+    pub(crate) fn copy(
         &self,
         names: &[BlockName],
         to: &Path,
@@ -1079,8 +1150,10 @@ impl Inner {
         }
         let packed = records.par_iter().with_min_len(SHARE);
         let packed: Vec<Vec<u8>> = packed.map(|(_, r)| r.pack()).collect();
-        if let Some((full, _)) = writer.take_if(|(w, _)| w.size() > FULL) {
+        let next = std::mem::take(&mut self.memory().next_file);
+        if let Some((full, _)) = writer.take_if(|(w, _)| next || w.size() > FULL) {
             full.finish()?;
+            self.disks.lock().written_into = None;
         }
         let (writer, file) = match writer {
             Some(writer) => writer,
@@ -1088,7 +1161,9 @@ impl Inner {
                 self.own_folder()?;
                 let new = Writer::create(&self.own.join(format!("{}.{EXT}", new_id())))?;
                 let part = new.part()?;
-                let file = self.disks.lock().shelf_mut(Kind::Own).add_file(part, 0);
+                let mut disks = self.disks.lock();
+                let file = disks.shelf_mut(Kind::Own).add_file(part, 0);
+                disks.written_into = Some(file);
                 writer.insert((new, file))
             }
         };

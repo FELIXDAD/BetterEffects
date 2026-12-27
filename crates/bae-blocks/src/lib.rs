@@ -11,6 +11,7 @@
 mod memory;
 mod pack;
 mod record;
+mod scratch;
 mod shelf;
 mod store;
 
