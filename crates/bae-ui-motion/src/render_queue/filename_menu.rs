@@ -34,7 +34,7 @@ impl Editor {
         let project = cx
             .resources
             .get::<bae_ui::files::ProjectFile>()
-            .and_then(|p| p.get());
+            .and_then(|p| p.named());
         let context = Context {
             comp: &comp,
             start: item.start,
@@ -235,7 +235,7 @@ pub(crate) fn add(cx: &PanelContext<'_>, comp: &CompInfo, frame: Option<i64>) {
         let project = cx
             .resources
             .get::<bae_ui::files::ProjectFile>()
-            .and_then(|p| p.get());
+            .and_then(|p| p.named());
         Context {
             comp,
             start: item.start,

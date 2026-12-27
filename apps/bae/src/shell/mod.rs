@@ -596,7 +596,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     let project_file = app
         .resource::<bae_ui::files::ProjectFile>()
         .expect("script project location");
-    project_file.set(document.location().map(std::path::Path::to_owned));
+    document.tell(project_file);
     crate::i18n::apply_setting(prefs.current().str(bae_prefs::keys::LANGUAGE));
     bae_ui::settings::apply(&prefs.current());
     document.set_undo_limit(prefs.current().levels_of_undo());
@@ -1502,7 +1502,7 @@ impl Shell {
             self.autosave.reset();
         }
         if let Some(file) = self.app.resource::<bae_ui::files::ProjectFile>() {
-            file.set(self.document.location().map(std::path::Path::to_owned));
+            self.document.tell(file);
         }
         // Edited together with whoever else has it open (nothing to share or
         // join).
@@ -3508,8 +3508,8 @@ impl Shell {
                 }
                 self.autosave.reset();
                 self.autosave.opened(&job.path);
-                let location = self.document.location().map(std::path::Path::to_owned);
-                self.offer_left_copy(location.as_deref());
+                let kept = self.document.kept_at().map(std::path::Path::to_owned);
+                self.offer_left_copy(kept.as_deref());
                 if let Some(report) = report
                     && let Some(shared) = self.app.resource::<bae_ui_motion::SharedDialogs>()
                 {
@@ -4775,8 +4775,8 @@ impl ApplicationHandler<UserEvent> for Shell {
                 // `bae <project>` on a folder that was shared joins it again.
                 if self.smoke.is_none() && self.document.sharing().is_none() {
                     self.join_team();
-                    let location = self.document.location().map(std::path::Path::to_owned);
-                    self.offer_left_copy(location.as_deref());
+                    let kept = self.document.kept_at().map(std::path::Path::to_owned);
+                    self.offer_left_copy(kept.as_deref());
                 }
             }
             Err(error) => self.fail(event_loop, &error),

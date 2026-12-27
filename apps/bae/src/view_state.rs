@@ -263,7 +263,7 @@ fn file_command(
         ),
     };
     if let Some(location) = app.resource::<bae_ui::files::ProjectFile>() {
-        location.set(doc.location().map(std::path::Path::to_owned));
+        doc.tell(location);
     }
     if outcome == Some(FileOutcome::Replaced) {
         project_opened(app, doc, workspace);
@@ -323,7 +323,7 @@ pub fn open_read_project(
         doc.replace(opened);
     }
     if let Some(location) = app.resource::<bae_ui::files::ProjectFile>() {
-        location.set(doc.location().map(std::path::Path::to_owned));
+        doc.tell(location);
     }
     project_opened(app, doc, workspace);
     if let Some(requests) = app.resource::<bae_ui_motion::script_services::Requests>() {
