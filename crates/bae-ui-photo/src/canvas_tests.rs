@@ -67,6 +67,7 @@ impl Desk {
         let mut resources = Resources::new();
         resources.insert(open);
         resources.insert(SharedPhoto::default());
+        resources.insert(bae_ui::own_steps::OwnSteps::default());
         let id = PanelId::new("ps.canvas");
         let canvas = Canvas::new(&PanelSpawn {
             id: &id,
@@ -127,10 +128,15 @@ impl Desk {
         for asked in requests.invocations {
             if self.commands.infos().any(|i| i.id == asked.id) {
                 let id = &asked.id;
-                let done = self
-                    .commands
-                    .execute(&mut self.stage, &author, id, asked.params);
-                done.unwrap();
+                let mut params = asked.params;
+                if bae_model::take_preview(&mut params) {
+                    let command = self.commands.get(id).unwrap().clone();
+                    let shown = |tx: &mut bae_model::Transaction<'_>| command.run_json(tx, params);
+                    self.stage.preview(&author, &|_| true, shown).unwrap();
+                } else {
+                    let done = self.commands.execute(&mut self.stage, &author, id, params);
+                    done.unwrap();
+                }
             }
             self.asked.push(asked.id);
         }
@@ -361,6 +367,73 @@ fn a_stroke_is_seen_while_it_is_painted_and_is_one_step() {
         Desk::button([60.0, 60.0], false, none),
     ]);
     assert_eq!(desk.asked, [bae_ui::action::ids::NOTICE]);
+}
+
+#[test]
+fn a_marquee_holds_the_brush_and_what_is_selected_is_cleared_and_moved() {
+    let mut desk = Desk::new();
+    let name = desk.blocks.put(record(RED));
+    desk.put(name);
+    let red = Color32::from_rgb(RED[0], RED[1], RED[2]);
+    desk.until(|p| at(p, [128, 128]) == red);
+    let state = crate::state::of(&desk.resources);
+    let none = egui::Modifiers::NONE;
+    let moved = |at| egui::Event::PointerMoved(place(at));
+    let drag = |desk: &mut Desk, from: [f32; 2], to: [f32; 2], held: egui::Modifiers| {
+        desk.see(vec![moved(from)]);
+        desk.see(vec![Desk::button(from, true, held)]);
+        desk.see(vec![moved(to)]);
+        desk.see(vec![Desk::button(to, false, held)]);
+    };
+    state.lock().tool = "marquee";
+    drag(&mut desk, [40.0, 40.0], [100.0, 90.0], none);
+    let photo = desk.photo.clone();
+    let chosen = |at: [i32; 2]| state.lock().chosen.get(&photo).map(|c| c.made.at(at));
+    assert_eq!(
+        [chosen([40, 40]), chosen([99, 89]), chosen([100, 89])],
+        [Some(255), Some(255), Some(0)]
+    );
+    assert_eq!(
+        desk.asked.pop().as_deref(),
+        Some(bae_ui::action::ids::OWN_STEP)
+    );
+    // With Alt a hole in it.
+    drag(&mut desk, [60.0, 50.0], [70.0, 60.0], egui::Modifiers::ALT);
+    assert_eq!([chosen([65, 55]), chosen([75, 55])], [Some(0), Some(255)]);
+    // A brush leaves ink there only.
+    {
+        let mut state = state.lock();
+        (state.tool, state.foreground) = ("brush", [0.0, 0.0, 1.0]);
+        let mut set = state.set_of("brush");
+        set.brush.size = 30.0;
+        state.sets.insert("brush", set);
+    }
+    drag(&mut desk, [20.0, 55.0], [180.0, 55.0], none);
+    let picture = desk.until(|p| at(p, [80, 55]) == Color32::BLUE);
+    assert_eq!(
+        [
+            at(&picture, [30, 55]),
+            at(&picture, [65, 55]),
+            at(&picture, [120, 55])
+        ],
+        [red; 3]
+    );
+    let start = Instant::now();
+    while !desk.asked.iter().any(|id| id == "photo.put_pixels") {
+        assert!(start.elapsed() < Duration::from_secs(20));
+        desk.see(Vec::new());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Clicked beside it: nothing is selected. And the layer goes with the Move tool.
+    state.lock().tool = "marquee";
+    drag(&mut desk, [200.0, 200.0], [200.0, 200.0], none);
+    assert_eq!(chosen([80, 55]), None);
+    state.lock().tool = "move";
+    drag(&mut desk, [128.0, 128.0], [168.0, 118.0], none);
+    let picture = desk.until(|p| at(p, [120, 45]) == Color32::BLUE);
+    assert_eq!(at(&picture, [290, 100]), red);
+    let undo = desk.stage.undo_label(&me()).map(str::to_owned);
+    assert_eq!(undo.as_deref(), Some("Move"));
 }
 
 /// `BAE_PICTURES=<folder>`: pictures of the canvas with five layers, and with strokes, in each

@@ -17,6 +17,7 @@ mod properties;
 mod screen;
 #[cfg(test)]
 mod screen_tests;
+mod selecting;
 mod state;
 mod status;
 mod tools;
@@ -53,6 +54,7 @@ impl AppModule for PhotoUiModule {
         let state = state::SharedPhoto::default();
         let craft: Arc<dyn Craft> = Arc::new(craft::PhotoCraft(state.clone()));
         app.insert_resource(state);
+        app.insert_resource(bae_ui::own_steps::OwnSteps::default());
         let registered = app
             .register_arc::<dyn Craft>(WORKSPACE, craft)
             .and_then(|()| app.register_arc::<dyn ActionHandler>(WORKSPACE, Arc::new(Views)));
@@ -104,6 +106,7 @@ fn names_in_chinese() {
         craft::ZH,
         status::ZH,
         brushes::ZH,
+        selecting::ZH,
         canvas::ZH,
     ] {
         bae_ui::i18n::register(table);
@@ -128,7 +131,18 @@ const ACTIONS: &[&str] = &[
     brushes::SIZE,
     brushes::HARDNESS,
     brushes::DIGIT,
+    selecting::ids::ALL,
+    selecting::ids::NONE,
+    selecting::ids::AGAIN,
+    selecting::ids::INVERSE,
+    selecting::ids::CLEAR,
+    selecting::ids::FILL,
+    selecting::ids::NUDGE,
 ];
+
+fn blocks(cx: &PanelContext<'_>) -> Option<bae_blocks::Blocks> {
+    cx.resources.get::<bae_blocks::OpenBlocks>()?.get()
+}
 
 /// [`ACTIONS`], whatever has the focus.
 #[derive(Debug)]
@@ -159,6 +173,9 @@ impl ActionHandler for Views {
                 (state.foreground, state.background) = (state.background, state.foreground);
             }
             _ if brushes::key(&state, action, cx) => {}
+            _ if selecting::act(&state, action, blocks(cx).as_ref(), cx) => {}
+            // (The command of this name, with all it needs.)
+            selecting::ids::CLEAR => return false,
             view => state.lock().ask(view),
         }
         true
@@ -208,6 +225,36 @@ fn keymap() -> Keymap {
         let params = serde_json::json!({ "by": by });
         let key = bae_ui::Binding::new(chord, action);
         own.push(bae_ui::Binding { params, ..key });
+    }
+    for (chord, params) in [
+        ("Alt+Backspace", serde_json::json!({"with": "foreground"})),
+        ("Cmd+Backspace", serde_json::json!({"with": "background"})),
+        (
+            "Alt+Shift+Backspace",
+            serde_json::json!({"with": "foreground", "keep": true}),
+        ),
+        (
+            "Cmd+Shift+Backspace",
+            serde_json::json!({"with": "background", "keep": true}),
+        ),
+    ] {
+        let key = bae_ui::Binding::new(chord, selecting::ids::FILL);
+        own.push(bae_ui::Binding { params, ..key });
+    }
+    for chord in ["Backspace", "Delete"] {
+        own.push(bae_ui::Binding::new(chord, selecting::ids::CLEAR));
+    }
+    for (key, [x, y]) in [
+        ("ArrowLeft", [-1, 0]),
+        ("ArrowRight", [1, 0]),
+        ("ArrowUp", [0, -1]),
+        ("ArrowDown", [0, 1]),
+    ] {
+        for (shift, by) in [("", 1), ("Shift+", 10)] {
+            let params = serde_json::json!({ "by": [x * by, y * by] });
+            let key = bae_ui::Binding::new(&format!("{shift}{key}"), selecting::ids::NUDGE);
+            own.push(bae_ui::Binding { params, ..key });
+        }
     }
     for digit in 0..10 {
         let one = serde_json::json!({ "digit": digit });

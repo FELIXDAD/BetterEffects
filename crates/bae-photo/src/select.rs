@@ -280,6 +280,88 @@ impl Selection {
         some.then_some(ink)
     }
 
+    /// The same elsewhere; what leaves the canvas is gone.
+    pub fn moved(&self, by: [i32; 2], canvas: Area) -> Selection {
+        let Some(bounds) = self.bounds() else {
+            return Selection::default();
+        };
+        let area = Area {
+            from: [0, 1].map(|i| bounds.from[i] + by[i]),
+            to: [0, 1].map(|i| bounds.to[i] + by[i]),
+        };
+        made(area.and(canvas), &|[x, y]| self.at([x - by[0], y - by[1]]))
+    }
+
+    /// As one part, whose pixels are in the store.
+    pub fn kept(&self, blocks: &Blocks) -> Part {
+        let format = crate::tiles::mask_format(8);
+        let one = |(at, many): (&[i32; 2], &Many)| Tile {
+            at: *at,
+            block: match many {
+                Many::All => None,
+                Many::Some(pixels) => {
+                    let record = bae_blocks::Record::new(format, pixels.to_vec());
+                    record.map(|record| blocks.put(record).to_string())
+                }
+            },
+        };
+        let mut tiles: Vec<Tile> = self.tiles.iter().map(one).collect();
+        tiles.sort_unstable_by_key(|tile| [tile.at[1], tile.at[0]]);
+        Part {
+            shape: Shape::Pixels(tiles),
+            how: How::Add,
+            feather: 0.0,
+            hard: false,
+        }
+    }
+
+    /// The line around what is selected by half or more: from and to of each piece, which go
+    /// along the pixels.
+    pub fn outline(&self) -> Vec<[i32; 4]> {
+        let side = i32::from(SIDE);
+        let one = |tile: &[i32; 2]| {
+            let corner = tile.map(|v| v * side);
+            let is = |x: i32, y: i32| self.at([corner[0] + x, corner[1] + y]) >= 128;
+            let mut out = Vec::new();
+            // (Of two pixels the one that is selected has the line: each is found once.)
+            for (x, y, down) in [(0, -1, false), (0, 1, false), (-1, 0, true), (1, 0, true)] {
+                let after = i32::from(x + y > 0);
+                for a in 0..side {
+                    let mut from = None;
+                    for b in 0..=side {
+                        let at = if down { [a, b] } else { [b, a] };
+                        let edge = b < side && is(at[0], at[1]) && !is(at[0] + x, at[1] + y);
+                        match (edge, from) {
+                            (true, None) => from = Some(b),
+                            (false, Some(start)) => {
+                                from = None;
+                                let line = a + after;
+                                let ends = match down {
+                                    true => [line, start, line, b],
+                                    false => [start, line, b, line],
+                                };
+                                out.push([0, 1, 0, 1].map(|i| corner[i]));
+                                let last = out.last_mut().expect("just pushed");
+                                (0..4).for_each(|i| last[i] += ends[i]);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            out
+        };
+        let edge = |at: &&[i32; 2]| {
+            // (A tile that is all selected and has only such around it has no line in it.)
+            let all = |at: &[i32; 2]| self.tiles.get(at) == Some(&Many::All);
+            let [x, y] = **at;
+            let around = [[x, y], [x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]];
+            !around.iter().all(all)
+        };
+        let tiles: Vec<&[i32; 2]> = self.tiles.keys().filter(edge).collect();
+        tiles.into_par_iter().flat_map_iter(one).collect()
+    }
+
     /// Its tiles as blocks, for [`Shape::Pixels`].
     pub fn tiles(&self) -> impl Iterator<Item = ([i32; 2], Option<&[u8]>)> {
         self.tiles.iter().map(|(at, many)| match many {
@@ -657,6 +739,31 @@ mod tests {
         let circle = serde_json::json!({"ellipse": [10, 10, 200, 200]});
         let once = of(serde_json::json!([circle]));
         assert_eq!(of(serde_json::json!([circle, circle])), once);
+    }
+
+    #[test]
+    fn the_line_goes_all_around() {
+        let some = of(serde_json::json!([{"rectangle": [100, 100, 400, 300]}]));
+        let length =
+            |all: &[[i32; 4]]| -> i32 { all.iter().map(|[a, b, c, d]| (c - a) + (d - b)).sum() };
+        assert_eq!(length(&some.outline()), 2 * (300 + 200));
+        let hole = of(serde_json::json!([{"rectangle": [100, 100, 400, 300]},
+            {"rectangle": [200, 150, 220, 170], "how": "subtract"}]));
+        assert_eq!(length(&hole.outline()), 2 * (300 + 200) + 80);
+        // To the edge of the canvas and beyond; and one that was moved.
+        let moved = some.moved([-150, 0], CANVAS);
+        let bounds = moved.bounds().unwrap();
+        assert_eq!((bounds.from, bounds.to), ([0, 100], [250, 300]));
+        assert_eq!(length(&moved.outline()), 2 * (250 + 200));
+    }
+
+    #[test]
+    fn what_is_kept_as_pixels_is_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocks = Blocks::new(dir.path(), None);
+        let some = of(serde_json::json!([{"ellipse": [30, 40, 530, 390], "feather": 4}]));
+        let again = Selection::of(&[some.kept(&blocks)], CANVAS, &blocks).unwrap();
+        assert_eq!(again, some);
     }
 
     #[test]

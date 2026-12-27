@@ -292,6 +292,7 @@ fn a_stroke_is_the_same_on_the_way_and_when_it_is_stored() {
     for (erase, mode, hardness) in [
         (false, "normal", 0),
         (false, "multiply", 100),
+        (false, "screen", 20),
         (true, "normal", 50),
     ] {
         let mut desk = Desk::new(8);
@@ -303,6 +304,10 @@ fn a_stroke_is_the_same_on_the_way_and_when_it_is_stored() {
         show(&mut screen, &desk.blocks, &plan, 0);
         let params = json!({"to": layer, "points": [], "color": [0.9, 0.3, 0.1], "opacity": 70,
             "blend_mode": mode, "erase": erase,
+            "selection": (mode == "screen").then(|| json!([
+                {"ellipse": [60, 90, 430, 380], "feather": 3},
+                {"rectangle": [150, 0, 200, 500], "how": "subtract"},
+            ])),
             "brush": {"size": 90, "hardness": hardness, "roundness": 60, "angle": 30, "flow": 40}});
         let params: StrokeParams = serde_json::from_value(params).unwrap();
         let mut painter = Painter::begin(&desk.stage, desk.blocks.clone(), &params).unwrap();

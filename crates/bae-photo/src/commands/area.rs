@@ -22,7 +22,7 @@ pub(super) fn canvas_of(info: &PhotoInfo) -> Area {
     }
 }
 
-fn photo_of(stage: &Stage, path: &PrimPath) -> Result<PhotoInfo, CommandError> {
+pub(super) fn photo_of(stage: &Stage, path: &PrimPath) -> Result<PhotoInfo, CommandError> {
     let photo = query::photo_of(stage, path);
     let info = photo.and_then(|p| query::photo_info(stage, &p));
     info.ok_or_else(|| fail(format!("{path} is in no photo document")))
