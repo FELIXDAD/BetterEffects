@@ -732,7 +732,7 @@ pub static PREMIERE: Habits = Habits {
         ("Shift+End", ("edit.go", r#"{"to":"clip_end"}"#)),
         ("X", ("edit.mark", r#"{"what":"clip"}"#)),
         ("/", ("edit.mark", r#"{"what":"selection"}"#)),
-        ("Cmd+G", ("edit.group", "")),
+        ("Cmd+G", ("edit.group", r#"{"on":true}"#)),
         ("Shift+T", ("edit.trim", "")),
         ("Cmd+T", ("edit.trim_type", "")),
         (";", ("edit.lift", "")),
