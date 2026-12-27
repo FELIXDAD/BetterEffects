@@ -25,8 +25,11 @@ lower="${RUST_TARGET//-/_}"
 upper="${lower^^}"
 export "CC_$lower=$TARGET_CC" "CXX_$lower=$TARGET_CC++" "AR_$lower=$TOOLCHAIN/llvm-ar"
 export "CARGO_TARGET_${upper}_LINKER=$TARGET_CC"
-# Android 15 devices may use 16 KB pages.
-export "CARGO_TARGET_${upper}_RUSTFLAGS=-Clink-arg=-Wl,-z,max-page-size=16384"
+# Android 15 devices may use 16 KB pages. Functions with the same code are linked once, as on
+# the desktop; the addresses to be set at the start are packed, which Android 11 can read.
+flags="-Clink-arg=-Wl,-z,max-page-size=16384 -Clink-arg=-Wl,--icf=all"
+flags+=" -Clink-arg=-Wl,--pack-dyn-relocs=android+relr"
+export "CARGO_TARGET_${upper}_RUSTFLAGS=$flags"
 
 # rquickjs-sys runs bindgen from the host, so tell clang the Android target and sysroot.
 ndk_sysroot="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot"

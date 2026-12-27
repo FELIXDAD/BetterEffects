@@ -382,6 +382,8 @@ fn package_android(
     let dist = ws.target_directory.join("dist");
     let notices = tempfile::tempdir()?;
     copy_third_party_notices(ws, notices.path())?;
+    // (Movies go through Android's decoders, no component is added.)
+    std::fs::remove_file(notices.path().join("ThirdPartyNotices/FFmpeg.txt"))?;
     let script = match no_build {
         true => "package.sh",
         false => "build.sh",
