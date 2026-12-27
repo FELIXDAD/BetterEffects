@@ -146,6 +146,26 @@ fn arguments(cmd: Command) -> Command {
             .arg(json()),
     )
     .subcommand(
+        Command::new("release-entry")
+            .about("List a .baeplugin file in the folder of the plugin market")
+            .arg(package("The .baeplugin file, as it can be downloaded"))
+            .arg(
+                Arg::new("market")
+                    .long("market")
+                    .value_name("DIR")
+                    .default_value("market")
+                    .value_parser(value_parser!(PathBuf))
+                    .help("The folder `market` of BAE's repository"),
+            )
+            .arg(
+                Arg::new("url")
+                    .long("url")
+                    .value_name("URL")
+                    .help("Where it can be downloaded; without it, it is copied into the folder"),
+            )
+            .arg(json()),
+    )
+    .subcommand(
         Command::new("pack")
             .about("Check a plugin folder and write it as one .baeplugin file")
             .arg(package("The folder with bae-plugin.toml"))
@@ -198,6 +218,7 @@ fn run(ctx: &mut SubcommandContext<'_>) -> anyhow::Result<ExitCode> {
         "disable" => each(matches, |id| enable(store, dirs, id, false)),
         "info" => info(&market, matches),
         "pack" => pack(store, matches),
+        "release-entry" => release_entry(store, matches),
         other => anyhow::bail!("unknown subcommand {other}"),
     };
     let answer = done.unwrap_or_else(|problem| failed(&problem));
@@ -559,6 +580,22 @@ fn pack(store: &Store, matches: &ArgMatches) -> Result<Answer, Problem> {
     ))
 }
 
+fn release_entry(store: &Store, matches: &ArgMatches) -> Result<Answer, Problem> {
+    let package = path(matches);
+    let staged = store.stage(package)?;
+    let market = matches.get_one::<PathBuf>("market").expect("has a default");
+    let url = matches.get_one::<String>("url").map(String::as_str);
+    let entry = crate::enter(&staged, package, url, market, &bae_platform::today())?;
+    let text = tr("{name} {version} is listed in {file}")
+        .replace("{name}", entry.listing.name.get())
+        .replace("{version}", &staged.package.version().to_string())
+        .replace("{file}", &entry.file.display().to_string());
+    Ok(Answer::new(
+        text,
+        json!({"status": "listed", "file": entry.file, "entry": entry.listing}),
+    ))
+}
+
 /// The name in the user's language.
 fn name(manifest: &PluginManifest, locale: &Locale) -> String {
     let zh = (bae_i18n::lang() == bae_i18n::Lang::Zh).then(|| locale.get(&["plugin", "name"]));
@@ -635,6 +672,9 @@ fn describe(manifest: &PluginManifest, locale: &Locale) -> (String, Value) {
         "homepage": p.homepage,
         "level": Level::of(manifest),
         "contents": inside,
+        "effect_ids": (manifest.effects.iter()).map(|e| manifest.effect_full_id(e)).collect::<Vec<_>>(),
+        "template_files": manifest.templates.iter().map(|t| t.file.as_str()).collect::<Vec<_>>(),
+        "preset_files": manifest.presets.iter().map(|p| p.file.as_str()).collect::<Vec<_>>(),
     });
     (text, json)
 }
