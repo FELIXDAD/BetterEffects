@@ -140,16 +140,31 @@ impl Goes {
         self.whole.iter().chain(parts).cloned().collect()
     }
 
-    /// The box around all that goes, and the anchor of it at `at`.
-    fn lies(&self, stage: &Stage, at: Point, near: f64) -> (Option<Rect>, Option<Point>) {
+    /// The box around all that goes, and the anchor at `at`, of `hit`.
+    fn lies(
+        &self,
+        stage: &Stage,
+        state: &mut DrawState,
+        hit: Option<PrimPath>,
+        at: Point,
+        near: f64,
+    ) -> (Option<Rect>, Option<Point>) {
         let mut anchors: Vec<Point> = Vec::new();
         let mut areas: Vec<Rect> = Vec::new();
-        for path in &self.whole {
-            let to = place::in_drawing(stage, path);
-            areas.extend(place::bounds_with(stage, path, to));
-            if let Some(lies) = Lies::of(stage, path) {
-                anchors.extend(lies.all().map(|(_, a)| lies.place(a)));
+        // (Of very many the box is known: to begin is to take no longer than a frame.)
+        if self.whole.len() > MOST
+            && let Some(frame) = state.frame(stage)
+        {
+            areas.push(frame.to.transform_rect_bbox(frame.area));
+        } else {
+            for path in &self.whole {
+                let to = place::in_drawing(stage, path);
+                areas.extend(place::bounds_with(stage, path, to));
             }
+        }
+        let hit = hit.filter(|hit| self.whole.contains(hit));
+        if let Some(lies) = hit.and_then(|hit| Lies::of(stage, &hit)) {
+            anchors.extend(lies.all().map(|(_, a)| lies.place(a)));
         }
         for (_, lies, some) in &self.parts {
             let points = some
@@ -673,6 +688,7 @@ impl Direct {
             let piece = self.before.as_ref().and_then(|l| l.piece(at));
             piece.is_some_and(|(_, straight)| !straight)
         };
+        let held = hit.path().cloned();
         self.doing = match hit {
             Hit::Handle { path, at, out } => Doing::Turning { path, at, out },
             Hit::Piece { path, at, t } if curved(at) => Doing::Bending { from, path, at, t },
@@ -680,7 +696,7 @@ impl Direct {
                 self.goes = self.goes(stage);
                 self.goes.carries = carries(units, &self.goes.whole);
                 (self.guides).begin(stage, state, units, area, &self.goes.paths());
-                let (area, grabbed) = self.goes.lies(stage, from, near);
+                let (area, grabbed) = self.goes.lies(stage, state, held, from, near);
                 Doing::Moving {
                     from,
                     area,

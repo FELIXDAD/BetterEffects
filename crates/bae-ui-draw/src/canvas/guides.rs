@@ -67,9 +67,15 @@ impl Guides {
                 }
             }
         }
-        for path in goes.iter().filter(|_| on.lines) {
-            let is = place::bounds_with(stage, path, place::in_drawing(stage, path));
-            is.into_iter().for_each(|is| self.own.add(is));
+        if on.lines && goes.len() <= MOST {
+            for path in goes {
+                let is = place::bounds_with(stage, path, place::in_drawing(stage, path));
+                is.into_iter().for_each(|is| self.own.add(is));
+            }
+        } else if on.lines
+            && let Some(frame) = state.frame(stage)
+        {
+            self.own.add(frame.to.transform_rect_bbox(frame.area));
         }
         self.own.sort();
         let goes: std::collections::HashSet<&str> = goes.iter().map(|p| p.as_str()).collect();

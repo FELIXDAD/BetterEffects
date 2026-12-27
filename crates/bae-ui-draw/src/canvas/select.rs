@@ -337,7 +337,7 @@ impl Select {
                         let goes = state.selection(cx.stage);
                         let area = seen(response.rect, screen);
                         (self.guides).begin(cx.stage, state, units, area, &goes);
-                        let frame = Frame::of(cx.stage, &goes);
+                        let frame = state.frame(cx.stage);
                         Doing::Moving {
                             from,
                             area: frame.map(|f| f.to.transform_rect_bbox(f.area)),

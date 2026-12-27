@@ -996,6 +996,9 @@ fn how_long_a_drag_of_ten_thousand_takes() {
             hand.desk.go(|cx| panels.look(cx));
             times.push([worked, run - worked, begun.elapsed() - run]);
         }
+        // (It begins when it went far enough.)
+        let begins = times[1..6].iter().map(|t| t.iter().sum::<Duration>());
+        println!("  begins {:.1}", begins.max().unwrap().as_secs_f64() * 1e3);
         let middle = |k: usize| {
             let mut all: Vec<f64> = times[10..]
                 .iter()
