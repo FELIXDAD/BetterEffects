@@ -1453,10 +1453,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("ProRes export requires macOS.", "ProRes 导出需要 macOS。"),
     (
-        "BAE cannot yet decode H.264 4:2:2 10-bit on Windows. Convert the footage to ProRes or H.264 4:2:0 first.",
-        "Windows 版 BAE 暂时无法解码 H.264 4:2:2 10 位素材。可以先转成 ProRes 或 H.264 4:2:0。",
-    ),
-    (
         "HEVC decoding is unsupported. Check that Windows HEVC Video Extensions are installed.",
         "系统不支持此 HEVC 视频。请检查是否已安装 Windows「HEVC 视频扩展」。",
     ),
@@ -1920,7 +1916,9 @@ mod tests {
     /// This module's Chinese, without switching the UI language under other
     /// tests.
     fn zh(en: &'static str) -> &'static str {
-        ZH.iter()
+        bae_host::render_queue::zh::ZH
+            .iter()
+            .chain(ZH)
             .chain(crate::dialogs::replace_files::ZH)
             .find(|(key, _)| *key == en)
             .map_or(en, |(_, zh)| zh)

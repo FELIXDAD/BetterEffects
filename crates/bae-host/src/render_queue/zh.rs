@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(crate) const ZH: &[(&str, &str)] = &[
+pub const ZH: &[(&str, &str)] = &[
     (
         BARS_MISSING,
         "“{file}”的文件丢失，渲染成了彩条（图层 {layers}，第 {frames} 帧）",

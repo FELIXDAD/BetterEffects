@@ -30,7 +30,7 @@ pub mod filenames;
 mod log;
 pub mod scripting;
 pub mod templates;
-pub(crate) mod zh;
+pub mod zh;
 pub use log::{LogMode, RenderLog};
 pub use templates::{Library, Span, Store, Template};
 
