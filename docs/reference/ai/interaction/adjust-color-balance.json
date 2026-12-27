@@ -91,52 +91,62 @@
     {
       "label": "颜色模式",
       "rect": [117.33, 52.0, 68.0, 21.33],
-      "value": "RGB，蓝框"
+      "value": "RGB，蓝框",
+      "english": "Color Mode"
     },
     {
       "label": "转换",
       "rect": [33.33, 84.0, 12.0, 12.0],
-      "value": "未选"
+      "value": "未选",
+      "english": "Convert"
     },
     {
       "label": "红色",
       "rect": [310.67, 108.0, 44.67, 20.0],
-      "value": "0%"
+      "value": "0%",
+      "english": "Red"
     },
     {
       "label": "绿色",
       "rect": [310.67, 138.0, 44.67, 20.0],
-      "value": "0%"
+      "value": "0%",
+      "english": "Green"
     },
     {
       "label": "蓝色",
       "rect": [310.67, 168.0, 44.67, 20.0],
-      "value": "0%"
+      "value": "0%",
+      "english": "Blue"
     },
     {
       "label": "填色",
       "rect": [33.33, 274.0, 12.0, 12.0],
-      "value": "已选"
+      "value": "已选",
+      "english": "Fill"
     },
     {
       "label": "描边",
       "rect": [204.0, 274.0, 12.0, 12.0],
-      "value": "已选"
+      "value": "已选",
+      "english": "Stroke"
     },
     {
       "label": "预览",
       "rect": [23.33, 330.67, 12.0, 12.0],
-      "value": "未选"
+      "value": "未选",
+      "english": "Preview"
     },
     {
       "label": "确定",
       "rect": [185.33, 324.67, 92.67, 26.0],
-      "value": "粗框"
+      "value": "粗框",
+      "english": "OK"
     },
     {
       "label": "取消",
       "rect": [282.0, 324.67, 92.67, 26.0],
-      "value": "可用"
+      "value": "可用",
+      "english": "Cancel"
     }
   ],
   "layout": [
@@ -164,5 +174,6 @@
       "result": "对话框关闭，回到同一文档。",
       "status": "实测"
     }
-  ]
+  ],
+  "controlLocale": "英文为对照译名。截图和界面读数来自简体中文版。"
 }

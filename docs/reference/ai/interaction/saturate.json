@@ -55,27 +55,32 @@
     {
       "label": "强度滑杆",
       "rect": [82.0, 56.0, 198.67, 12.0],
-      "value": "略偏右"
+      "value": "略偏右",
+      "english": "Intensity slider"
     },
     {
       "label": "强度",
       "rect": [286.0, 52.0, 51.33, 20.0],
-      "value": "10%，全选"
+      "value": "10%，全选",
+      "english": "Intensity"
     },
     {
       "label": "预览",
       "rect": [23.33, 100.0, 12.0, 12.0],
-      "value": "未选"
+      "value": "未选",
+      "english": "Preview"
     },
     {
       "label": "确定",
       "rect": [157.33, 94.0, 92.67, 26.0],
-      "value": "粗框"
+      "value": "粗框",
+      "english": "OK"
     },
     {
       "label": "取消",
       "rect": [254.0, 94.0, 92.67, 26.0],
-      "value": "可用"
+      "value": "可用",
+      "english": "Cancel"
     }
   ],
   "layout": [
@@ -103,5 +108,6 @@
       "result": "对话框关闭，回到同一文档。",
       "status": "实测"
     }
-  ]
+  ],
+  "controlLocale": "英文为对照译名。截图和界面读数来自简体中文版。"
 }
