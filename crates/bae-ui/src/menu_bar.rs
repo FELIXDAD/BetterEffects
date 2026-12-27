@@ -297,14 +297,7 @@ impl MenuBar {
 
     /// Draws a title; a press opens or closes its menu, and with another one
     /// open the pointer alone does.
-    fn title(
-        &mut self,
-        ui: &Ui,
-        rect: Rect,
-        i: usize,
-        label: &Label,
-        enabled: bool,
-    ) -> Response {
+    fn title(&mut self, ui: &Ui, rect: Rect, i: usize, label: &Label, enabled: bool) -> Response {
         let sense = match enabled {
             true => Sense::click(),
             false => Sense::hover(),
