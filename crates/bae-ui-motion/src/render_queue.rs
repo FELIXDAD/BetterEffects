@@ -52,11 +52,11 @@ pub const FORMATS: &[ExportFormat] = &[
     ExportFormat::Exr,
     ExportFormat::H264,
     ExportFormat::Hevc,
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     ExportFormat::QuickTimeH264,
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     ExportFormat::QuickTimeHevc,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     ExportFormat::ProRes422,
     ExportFormat::ProRes,
     ExportFormat::ProRes4444,
@@ -397,6 +397,22 @@ pub fn format_available(format: ExportFormat) -> bool {
         || cfg!(any(target_os = "macos", target_os = "linux"))
 }
 
+/// What this computer lacks to write `format`, though it is offered
+/// ([`format_available`]): English, for [`tr`]. Linux writes movies with the
+/// `ffmpeg` of its distribution, which not everybody has.
+pub(crate) fn cannot_encode(format: ExportFormat) -> Option<&'static str> {
+    use bae_media::{ProResProfile, VideoCodec};
+    let codec = match format {
+        ExportFormat::H264 | ExportFormat::QuickTimeH264 => VideoCodec::H264,
+        ExportFormat::Hevc | ExportFormat::QuickTimeHevc => VideoCodec::Hevc,
+        ExportFormat::ProRes | ExportFormat::ProRes422 | ExportFormat::ProRes4444 => {
+            VideoCodec::ProRes(ProResProfile::Hq)
+        }
+        _ => return None,
+    };
+    bae_media::missing_encoder(codec)
+}
+
 #[cfg(windows)]
 fn probe_movie_formats() {
     static STARTED: std::sync::Once = std::sync::Once::new();
@@ -513,10 +529,10 @@ pub fn default_channels(format: ExportFormat) -> Channels {
 
 /// A new output module's format: AE's Movie Default, "H.264 - Match Render
 /// Settings - 15 Mbps" (systems without an H.264 encoder: PNG Sequence).
-pub(crate) const DEFAULT_FORMAT: ExportFormat = if cfg!(any(target_os = "macos", windows)) {
-    ExportFormat::H264
-} else {
+pub(crate) const DEFAULT_FORMAT: ExportFormat = if cfg!(target_os = "android") {
     ExportFormat::Png
+} else {
+    ExportFormat::H264
 };
 
 /// Target bit rate of a new H.264 / HEVC output module, in Mbps (AE 26's
@@ -4630,7 +4646,7 @@ mod tests {
         let item = &q.items()[0];
         assert_eq!((item.start, item.end, item.frame_count()), (3, 8, 6));
         let first = &item.outputs[0];
-        if cfg!(any(target_os = "macos", windows)) {
+        if DEFAULT_FORMAT == ExportFormat::H264 {
             assert_eq!(first.format, ExportFormat::H264);
             assert_eq!(
                 PathBuf::from(&first.output),
@@ -5995,7 +6011,7 @@ mod tests {
         let mut q = RenderQueue::default();
         let id = q.add(&comp_info("/comps/a", "A"), Path::new("/r"));
         let module = &q.items().iter().find(|i| i.id == id).unwrap().outputs[0];
-        if cfg!(any(target_os = "macos", windows)) {
+        if DEFAULT_FORMAT == ExportFormat::H264 {
             assert_eq!(
                 om_template(module),
                 Some("H.264 - Match Render Settings - 15 Mbps")

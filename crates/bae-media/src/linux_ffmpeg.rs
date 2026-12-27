@@ -11,7 +11,9 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{OnceLock, mpsc};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
 
 use crate::audio::AudioBuffer;
 use crate::export::{
@@ -45,6 +47,23 @@ fn missing(error: io::Error) -> MediaError {
     MediaError::NoEncoder(MISSING)
 }
 
+/// What is missing to write `codec`. Looked for again every few seconds where
+/// there is no program: it may be installed meanwhile.
+pub(crate) fn missing(codec: VideoCodec) -> Option<&'static str> {
+    static LOOKED: Mutex<Option<Instant>> = Mutex::new(None);
+    if Encoders::found().is_none() {
+        let mut looked = LOOKED.lock();
+        if looked.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
+            return Some(MISSING);
+        }
+        *looked = Some(Instant::now());
+    }
+    match Encoders::get() {
+        Ok(encoders) => encoders.of(codec).is_none().then_some(LIMITED),
+        Err(_) => Some(MISSING),
+    }
+}
+
 /// The encoders of that program BAE uses, by their names in it.
 #[derive(Debug)]
 struct Encoders {
@@ -53,12 +72,13 @@ struct Encoders {
     prores: Option<&'static str>,
 }
 
+static FOUND: OnceLock<Encoders> = OnceLock::new();
+
 impl Encoders {
     /// Asked until there is a program that answers: it may be installed while
     /// BAE runs.
     fn get() -> Result<&'static Self, MediaError> {
-        static FOUND: OnceLock<Encoders> = OnceLock::new();
-        if let Some(found) = FOUND.get() {
+        if let Some(found) = Self::found() {
             return Ok(found);
         }
         let list = ffmpeg()
@@ -68,6 +88,10 @@ impl Encoders {
             .map_err(missing)?;
         let list = String::from_utf8_lossy(&list.stdout).into_owned();
         Ok(FOUND.get_or_init(|| Self::in_list(&list)))
+    }
+
+    fn found() -> Option<&'static Self> {
+        FOUND.get()
     }
 
     /// `list`: lines like ` V....D libx264   libx264 H.264 / AVC (codec h264)`.
@@ -719,5 +743,73 @@ mod tests {
         let said = told(&settings);
         assert!(said.contains("out_color_matrix=bt2020"), "{said}");
         assert!(said.contains("-colorspace 9 "), "{said}");
+    }
+
+    /// The colours a movie is written with, by the `ffmpeg` that is there. Both
+    /// kinds are tried on GitHub: the one of Ubuntu 22.04 (4.4), which takes
+    /// BT.601 where nobody names a matrix, and FFmpeg 8.
+    #[test]
+    #[cfg(feature = "movie-tests")]
+    fn a_movie_has_the_colours_it_was_given() {
+        // Y'CbCr of BT.709, 8 bits, from its definition.
+        let ycbcr = |rgb: [u8; 3]| {
+            let [r, g, b] = rgb.map(|v| f64::from(v) / 255.0);
+            let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            let (cb, cr) = ((b - y) / 1.8556, (r - y) / 1.5748);
+            [16.0 + 219.0 * y, 128.0 + 224.0 * cb, 128.0 + 224.0 * cr]
+        };
+        let folder = tempfile::tempdir().unwrap();
+        for (width, height) in [(1280, 720), (640, 480)] {
+            for rgb in [
+                [200, 60, 30],
+                [30, 180, 60],
+                [20, 40, 220],
+                [255, 255, 255],
+                [0, 0, 0],
+            ] {
+                let path = folder.path().join("colour.mp4");
+                let rate = FrameRate::FPS_24;
+                let mut settings =
+                    EncodeSettings::new(&path, VideoCodec::H264, width, height, rate);
+                settings.quality = Some(1.0);
+                let mut encoder = FfmpegWriterFormat.create(&settings).unwrap();
+                let pixel = [rgb[0], rgb[1], rgb[2], 255];
+                let frame = CpuFrame {
+                    width,
+                    height,
+                    format: PixelFormat::Rgba8,
+                    data: pixel.repeat((width * height) as usize),
+                    alpha: AlphaMode::Opaque,
+                    color: crate::ColorInfo::srgb(),
+                    pixel_aspect: crate::PixelAspect::SQUARE,
+                };
+                for _ in 0..3 {
+                    encoder.push_frame(&frame).unwrap();
+                }
+                encoder.finish().unwrap();
+                // The numbers in the file, not what a reader makes of them.
+                let read = ffmpeg()
+                    .arg("-i")
+                    .arg(&path)
+                    .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p"])
+                    .arg("pipe:1")
+                    .output()
+                    .unwrap();
+                let luma = (width * height) as usize;
+                let at = [luma / 2, luma + luma / 8, luma + luma / 4 + luma / 8];
+                let got = at.map(|i| f64::from(read.stdout[i]));
+                let want = ycbcr(rgb);
+                let off = got.iter().zip(want).map(|(a, b)| (a - b).abs());
+                assert!(
+                    off.fold(0.0, f64::max) <= 1.5,
+                    "{rgb:?} at {width}×{height}: {got:?}, not {want:?}"
+                );
+                let movie = MediaFormats::builtin()
+                    .open(&path, &OpenOptions::default())
+                    .unwrap();
+                let color = &movie.info().video.as_ref().unwrap().color;
+                assert_eq!(color.matrix, MatrixCoefficients::Bt709);
+            }
+        }
     }
 }
