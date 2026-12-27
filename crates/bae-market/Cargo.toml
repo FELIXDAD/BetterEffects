@@ -21,7 +21,7 @@ bae-plugin.workspace = true
 # Fetching, signatures, unpacking.
 bae-update.workspace = true
 clap.workspace = true
-semver.workspace = true
+semver = { workspace = true, features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = { version = "0.11.1", default-features = false }
