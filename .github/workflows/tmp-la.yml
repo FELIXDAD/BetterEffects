@@ -1,0 +1,42 @@
+name: tmp la lin
+on: { push: { branches: ['tmp/la-lin'] } }
+permissions: { contents: write, actions: read }
+concurrency: { group: 'tmp/la-lin', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: line-tables-only, CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+jobs:
+  run:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 70
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: the newest source
+        run: |
+          if git fetch -q --depth 1 origin tmp/la-lin-src 2>/dev/null; then git checkout -q -f FETCH_HEAD; fi
+          git log -1 --format=%s
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: tmp-la-ubuntu, save-if: true }
+      - run: 'sudo timeout 400 apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive timeout 600 apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libxdo-dev fonts-noto-cjk fonts-dejavu-core ffmpeg libxml2-utils desktop-file-utils shared-mime-info >/dev/null'
+      - name: check
+        run: |
+          mkdir -p out
+          cargo clippy --locked --keep-going -p bae -p bae-shell -p bae-media -p bae-platform -p bae-render -p bae-ui -p bae-ui-motion -p bae-update -p xtask --all-targets -- -D warnings > out/clippy.txt 2>&1 || echo "clippy failed" > out/failed.txt
+          grep -E "^(error|warning)" -A14 out/clippy.txt | head -260 || true
+      - name: tests
+        run: |
+          export BAE_HOME=$PWD/component-home RUST_BACKTRACE=1
+          t() { n=$1; shift; echo "== cargo test $*" > out/test-$n.txt; cargo test --locked "$@" >> out/test-$n.txt 2>&1 || echo "$n failed" >> out/failed.txt; grep -E "^test result|panicked|FAILED" out/test-$n.txt | head -20; }
+          t install -p bae-media --lib -- --ignored the_component_is_downloaded
+          t colours -p bae-media --features movie-tests --lib -- linux_ffmpeg gif component
+          t menus -p bae-ui-motion --lib -- effects::tests::panel_menus
+          desktop-file-validate assets/linux/*.desktop > out/desktop.txt 2>&1 || echo "desktop file" >> out/failed.txt
+          xmllint --noout assets/linux/*.xml >> out/desktop.txt 2>&1 || true
+          cat out/failed.txt 2>/dev/null; true
+      - run: 'test ! -s out/failed.txt'
+      - if: always()
+        run: |
+          mkdir -p out; echo "${{ job.status }}" > out/status.txt
+          cd out; git init -q; git config user.name bae; git config user.email bae@users.noreply.github.com
+          git add .; git commit -qm "output of lin"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/tmp/la-lin-out
