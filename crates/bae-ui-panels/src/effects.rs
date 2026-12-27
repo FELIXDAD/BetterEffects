@@ -11,10 +11,23 @@ use bae_render::effect::registry_id;
 use crate::presets::{Parts, PresetSource};
 
 mod ae_effect;
+pub mod manager;
 mod names;
 
 pub use ae_effect::AeEffect;
 pub use names::*;
+
+/// Puts the effect `match_name` on what is selected.
+pub const APPLY: &str = "motion.effect.apply";
+
+/// The category an effect is listed under: a plug-in may name none.
+pub fn listed_category(category: &str) -> &str {
+    if category.trim().is_empty() {
+        "Uncategorized"
+    } else {
+        category
+    }
+}
 
 /// The app's effect registries (definitions and catalog entries), as an app
 /// resource for the panels and menus.

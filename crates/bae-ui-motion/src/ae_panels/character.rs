@@ -49,18 +49,12 @@ pub(crate) fn prewarm() {
     });
 }
 
-/// The installed fonts changed (the app hears it from the OS): they are
-/// scanned again in the background, then text is laid out and drawn again
-/// (a missing font that is now installed draws) and the font menu lists the
-/// families anew.
-pub fn installed_fonts_changed() {
-    bae_text::reload_system_fonts(|| {
-        bae_gpu::warm_up::request_redraw();
-        // This thread goes on drawing the menu's sample pages.
-        if let Some(fonts) = FONTS.get() {
-            font_menu::index(fonts);
-        }
-    });
+/// The installed fonts changed and were read again: the font menu lists the families anew. (This
+/// thread goes on drawing the menu's sample pages.)
+pub(crate) fn fonts_changed() {
+    if let Some(fonts) = FONTS.get() {
+        font_menu::index(fonts);
+    }
 }
 
 /// The font index, once it has the faces of all fonts, those of opened

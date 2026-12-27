@@ -36,9 +36,13 @@ pub struct Selection {
 }
 
 /// A project that was just opened ([`Craft::project_opened`]).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Opened<'a> {
+    pub resources: &'a bae_app::Resources,
     pub stage: &'a Stage,
+    /// Where it is saved: a project of BAE's, or an After Effects one saved as such. `None`: a
+    /// new one, or one only read from another file.
+    pub place: Option<&'a std::path::Path>,
     /// What [`Craft::save_view`] wrote when it was saved, by this program or another.
     pub view: &'a Map<String, Value>,
     /// The Adobe file it was read from, when it is not one of BAE's.
@@ -180,6 +184,12 @@ pub trait Craft: Send + Sync + 'static {
         Playback::default()
     }
 
+    /// While something plays: which picture is on the screen, counted from the first one.
+    /// (Dropped ones count.) For measurements.
+    fn picture(&self) -> Option<u64> {
+        None
+    }
+
     /// How often the screen shows a picture (millihertz) while
     /// [`Playback::every_picture`]; else `None`.
     fn set_refresh(&self, millihertz: Option<u32>) {
@@ -255,6 +265,13 @@ pub trait Craft: Send + Sync + 'static {
     /// “Path”, “clip.mov”) and its name (“Position”). `None`: not one of this craft's
     /// prims. Motion is asked last: it has a name for whatever the others do not know.
     fn name_of(&self, stage: &Stage, prim: &PrimPath, attr: &str) -> Option<(String, String)>;
+
+    /// Where someone else is, in the user's words: “Comp 1 ▸ Text 3 ▸ Position”. `None`: in
+    /// nothing of this craft's.
+    fn place_of(&self, stage: &Stage, who: &crate::presence::Collaborator) -> Option<String> {
+        let _ = (stage, who);
+        None
+    }
 }
 
 /// Whether something of `of` (a menu item, a handler, shortcuts; `None`: everybody's)
@@ -268,15 +285,28 @@ pub type Crafts = bae_app::Registry<dyn Craft>;
 
 /// `attr` of `prim` in the user's words ([`Craft::name_of`]), whichever craft knows it.
 pub fn name_of(crafts: &Crafts, stage: &Stage, prim: &PrimPath, attr: &str) -> (String, String) {
+    motion_last(crafts)
+        .into_iter()
+        .find_map(|craft| craft.name_of(stage, prim, attr))
+        .unwrap_or_else(|| (prim.to_string(), attr.to_owned()))
+}
+
+/// Motion has a word for whatever the others do not know.
+fn motion_last(crafts: &Crafts) -> Vec<std::sync::Arc<dyn Craft>> {
     let all = crafts.snapshot();
     let (last, first): (Vec<_>, Vec<_>) = all
         .iter()
         .partition(|e| &**e.id() == crate::workspace::MOTION);
-    first
-        .into_iter()
-        .chain(last)
-        .find_map(|e| e.item().name_of(stage, prim, attr))
-        .unwrap_or_else(|| (prim.to_string(), attr.to_owned()))
+    let all = first.into_iter().chain(last);
+    all.map(|e| e.item().clone()).collect()
+}
+
+/// Where someone else is ([`Craft::place_of`]); empty when nothing tells.
+pub fn place_of(crafts: &Crafts, stage: &Stage, who: &crate::presence::Collaborator) -> String {
+    let mut places = motion_last(crafts).into_iter();
+    places
+        .find_map(|craft| craft.place_of(stage, who).filter(|place| !place.is_empty()))
+        .unwrap_or_default()
 }
 
 /// The playhead of the composition or sequence `prim` is in ([`Craft::time_of`]), whichever

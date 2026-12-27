@@ -15,6 +15,10 @@ use serde::{Deserialize, Serialize};
 
 pub mod builtins;
 
+/// Action: Apply Recently Used Animation Preset (AE: Cmd+Opt+Shift+F, the
+/// newest of Animation ▸ Recent Animation Presets); `{"index": 1}`: an older one.
+pub const LAST: &str = "motion.anim.recent_animation_preset";
+
 /// Extension of BAE's preset files.
 pub const EXTENSION: &str = "baepreset";
 /// Extension of AE's preset files.

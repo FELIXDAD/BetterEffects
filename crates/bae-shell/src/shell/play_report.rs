@@ -14,8 +14,7 @@ use bae_media::MediaLibrary;
 use bae_media::timing::{self, Totals};
 use bae_model::PrimPath;
 use bae_motion::query;
-use bae_ui::Invocation;
-use bae_ui_motion::SharedSession;
+use bae_ui::{Craft, Invocation};
 use serde_json::{Value, json};
 
 use crate::document::{Document, Outcome};
@@ -65,7 +64,7 @@ impl PlayReport {
     pub(super) fn next(
         &mut self,
         document: &mut Document,
-        session: &SharedSession,
+        craft: &dyn Craft,
         media: Option<&MediaLibrary>,
     ) -> Next {
         let Some(comp) = self.comp.clone() else {
@@ -77,7 +76,7 @@ impl PlayReport {
                 None => named(document),
             };
             if let Some(comp) = comp {
-                session.lock().open_comp(&comp);
+                craft.show(document.stage(), &comp, None);
                 self.comp = Some(comp);
                 self.opened = Instant::now();
             }
@@ -97,7 +96,7 @@ impl PlayReport {
             return Next::Press(Invocation::new("motion.play"));
         };
         let at = playing.since.elapsed().as_secs_f64();
-        let pictures = session.lock().preview_pictures();
+        let pictures = craft.picture();
         if let Some(count) = pictures
             && playing.shown.last().is_none_or(|(_, last)| *last < count)
             && count > 0

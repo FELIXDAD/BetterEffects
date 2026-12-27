@@ -19,7 +19,7 @@ use bae_sync::{
     Access, ClientId, ConnectionState, ConnectionStatus, Failure, PeerPresence, Playhead,
     PresenceState, PropertyRef,
 };
-use bae_ui::craft::{Crafts, name_of};
+use bae_ui::craft::{Crafts, name_of, place_of};
 use bae_ui::presence::Collaborator;
 use bae_ui::{Invocation, ToolbarBadge};
 use egui::{Color32, Ui};
@@ -1383,8 +1383,10 @@ fn details(view: &SyncView) -> Option<String> {
 /// The connection's state in the toolbar, left of the workspaces; a click
 /// shows the folder, Details and Retry. An AE project says it is
 /// edited by one person at a time. The others' faces
-/// follow it on the left ([`bae_ui_motion::presence::faces`]).
-pub struct Badge;
+/// follow it on the left ([`bae_ui_panels::people::faces`]).
+///
+/// Its field: who says where they are.
+pub struct Badge(pub Arc<Crafts>);
 
 impl ToolbarBadge for Badge {
     fn ui(
@@ -1472,7 +1474,7 @@ impl ToolbarBadge for Badge {
             && ui.available_width()
                 >= width(&line(false).0)
                     + ui.spacing().item_spacing.x
-                    + bae_ui_motion::presence::ONE_FACE_W;
+                    + bae_ui_panels::people::ONE_FACE_W;
         let (text, dot) = line(!faces_fit);
         let full = line(true).0;
         let galley = ui.painter().layout_no_wrap(
@@ -1561,7 +1563,10 @@ impl ToolbarBadge for Badge {
         });
         // The others' faces, left of the status.
         let faces = faces_fit
-            .then(|| bae_ui_motion::presence::faces(ui, resources, stage))
+            .then(|| {
+                let place = |who: &_| place_of(&self.0, stage, who);
+                bae_ui_panels::people::faces(ui, resources, &place)
+            })
             .flatten();
         out.or(faces)
     }

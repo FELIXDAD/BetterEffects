@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use bae_app::{App, Resources};
 use bae_gpu::viewport::{ViewportTextureId, ViewportTextureRegistry};
+use bae_ui::shell_part::{OverHome, ShellPart};
 use bae_ui::{
     Invocation, Panel, PanelContext, PanelKind, Workbench, WorkbenchContext, WorkbenchState,
 };
@@ -340,6 +341,8 @@ pub(crate) fn hardware_information(
 /// The workbench plus shell-owned windows.
 pub struct Workspace {
     workbench: Workbench,
+    /// What the programs' own libraries have to do with the window.
+    parts: Vec<Arc<dyn ShellPart>>,
     fullscreen_before_preview: Option<bool>,
     following: super::follow::Following,
     show_about: bool,
@@ -390,22 +393,9 @@ impl Workspace {
             .resource::<Arc<bae_prefs::PrefsStore>>()
             .cloned()
             .unwrap_or_default();
-        bae_ui_motion::tools::configure_camera_keys(app, &prefs);
-        if let Some(session) = app.resource::<bae_ui_motion::SharedSession>().cloned() {
-            let apply = move |p: &bae_prefs::Preferences| {
-                session.configure_output(
-                    p.str("audio.audio_default_output"),
-                    p.str("audio.audio_latency_ms")
-                        .parse()
-                        .expect("validated latency"),
-                );
-                session.lock().set_audio_mapping(
-                    p.str("audio.audio_map_left") == "channel_2",
-                    p.str("audio.audio_map_right") == "channel_1",
-                );
-            };
-            apply(&prefs.current());
-            prefs.subscribe(apply);
+        let parts = bae_ui::shell_part::parts(app);
+        for part in &parts {
+            part.started(app);
         }
         let mut workbench = Workbench::new(app, state);
         // Keyboard Shortcuts presets are files in the config folder (AE: aeks/).
@@ -415,6 +405,7 @@ impl Workspace {
         );
         Self {
             workbench,
+            parts,
             fullscreen_before_preview: None,
             following: super::follow::Following::default(),
             show_about: false,
@@ -614,37 +605,23 @@ impl Workspace {
         self.dismiss_home();
     }
 
-    /// Whether the shortcut of `id` works while Home shows.
-    fn works_over_home(id: &str) -> bool {
+    /// Whether the shortcut of `id` works while Home shows, and whether it opens, starts or
+    /// imports a project ([`Self::project_opening`]).
+    fn over_home(parts: &[Arc<dyn ShellPart>], id: &str) -> OverHome {
         use bae_ui::action::ids;
-        use bae_ui_motion::actions::ids as motion;
-        Self::opens_project(id)
-            || matches!(
-                id,
-                ids::OPEN_RECENT
-                    | ids::KEYBOARD_SHORTCUTS
-                    | ids::QUIT
-                    | motion::NEW_COMP
-                    | motion::PROJECT_SETTINGS
-            )
-    }
-
-    /// Whether `id` opens, starts or imports a project ([`Self::project_opening`]).
-    fn opens_project(id: &str) -> bool {
-        use bae_ui_motion::actions::ids as motion;
-        matches!(
-            id,
-            bae_ui::action::ids::OPEN_PROJECT
-                | bae_ui::action::ids::NEW_PROJECT
-                | motion::IMPORT_FILE
-                | motion::IMPORT_MULTIPLE
-                | motion::IMPORT_AE_PROJECT
-                | motion::IMPORT_PREMIERE_PROJECT
-                | motion::IMPORT_PREMIERE_SEQUENCE
-                | "ae.import"
-                | "timeline.import"
-                | "item.import"
-        )
+        match id {
+            ids::OPEN_PROJECT
+            | ids::NEW_PROJECT
+            | "ae.import"
+            | "timeline.import"
+            | "item.import" => OverHome::OpensProject,
+            ids::OPEN_RECENT | ids::KEYBOARD_SHORTCUTS | ids::QUIT => OverHome::Works,
+            _ => parts
+                .iter()
+                .map(|part| part.over_home(id))
+                .find(|over| *over != OverHome::No)
+                .unwrap_or_default(),
+        }
     }
 
     /// Close the startup Home screen as soon as a command or project takes its place.
@@ -824,25 +801,19 @@ impl Workspace {
                 ui.ctx().request_repaint_after(delay);
             }
         }
-        if let Some(session) = resources.get::<bae_ui_motion::SharedSession>() {
-            let audio_page = self.settings.is_open() && self.settings.page() == "audio";
-            if audio_page && !self.audio_page_visible {
-                session.refresh_output_devices();
-            }
-            self.audio_page_visible = audio_page;
-            if audio_page {
-                let s = session.lock();
-                let devices = s.output_devices();
-                self.settings.set_audio_output(
-                    s.audio_output_info(),
-                    s.audio_buffer_ms(),
-                    &devices.default_name,
-                    devices.outputs.clone(),
-                );
-                if s.audio_device_pending() {
-                    ui.ctx()
-                        .request_repaint_after(std::time::Duration::from_millis(50));
-                }
+        let audio_page = self.settings.is_open() && self.settings.page() == "audio";
+        let look = audio_page && !self.audio_page_visible;
+        self.audio_page_visible = audio_page;
+        if audio_page && let Some(now) = self.parts.iter().find_map(|p| p.audio_output(look)) {
+            let device = now
+                .device
+                .as_ref()
+                .map(|(name, n, rate)| (name.as_str(), *n, *rate));
+            self.settings
+                .set_audio_output(device, now.buffer_ms, &now.default_name, now.outputs);
+            if now.pending {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(50));
             }
         }
         let mut fullscreen = self.playback().full_screen;
@@ -900,7 +871,8 @@ impl Workspace {
         let mut over_home = Vec::new();
         if self.home {
             if !self.workbench.modal_open(resources) {
-                let takes = &Self::works_over_home;
+                let parts = &self.parts;
+                let takes = &|id: &str| Self::over_home(parts, id) != OverHome::No;
                 over_home = (self.workbench).shortcuts_over_a_page(ui.ctx(), resources, takes);
             }
             if over_home.is_empty() {
@@ -997,7 +969,7 @@ impl Workspace {
                 super::clear_cache::clear(purge, resources, prefs, root.as_deref());
                 if purge == super::clear_cache::Purge::All {
                     out.push(Invocation::with_params(
-                        bae_ui_motion::actions::ids::PURGE,
+                        bae_ui::action::ids::PURGE,
                         serde_json::json!({"what": "image_cache_memory"}),
                     ));
                 }
@@ -1047,7 +1019,7 @@ impl Workspace {
         doc: &Document,
         resources: &Resources,
     ) -> Option<Invocation> {
-        if Self::opens_project(&inv.id) {
+        if Self::over_home(&self.parts, &inv.id) == OverHome::OpensProject {
             self.project_opening();
         }
         let title = String::new();
@@ -1100,7 +1072,7 @@ impl Workspace {
     /// What to say when nothing took `inv`; None: that is no surprise. In the UI language, and
     /// for the log.
     pub fn not_taken(&self, app: &App, inv: &Invocation) -> Option<(String, String)> {
-        if bae_ui_motion::why::is_quiet(&inv.id) {
+        if self.parts.iter().any(|part| part.is_quiet(&inv.id)) {
             return None;
         }
         let info = app.get_registry::<bae_ui::ActionInfo>();

@@ -1,17 +1,19 @@
 //! What a workspace's library has to do with the program as a whole, whichever workspace is in
-//! front: settings of sound, the screen's colors, installed fonts, files dropped on the window.
+//! front: where sound goes, the screen's colors, installed fonts, what is said of a file that
+//! was opened.
 //! What goes by the workspace in front (selection, playing, menus) is [`crate::Craft`]'s.
 //!
 //! A module registers its part in `bae_app::Registry<dyn ShellPart>`; the shell calls all of
 //! them, on the UI thread. Every method does nothing unless said otherwise.
 
 use std::any::Any;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use bae_app::{App, Resources};
 use bae_model::Stage;
 
-use crate::{Invocation, Opened};
+use crate::Invocation;
 
 /// The extended (HDR) range a window's picture is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -22,34 +24,28 @@ pub enum ExtendedDisplay {
     DisplayP3,
 }
 
-/// What a command does to the Home screen, over which only some work.
+/// Whether a command works over the Home screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OverHome {
-    /// It does not work there.
     #[default]
     No,
     Works,
-    /// It opens, starts or imports a project: Home goes away.
+    /// It opens, starts or imports a project: Home goes away, for all of this run.
     OpensProject,
 }
 
 /// Where sound goes now, for Preferences ▸ Audio Hardware.
 #[derive(Clone, Debug, Default)]
 pub struct AudioOutput {
-    /// What is said of the device in use.
-    pub info: String,
+    /// The device in use, its channels and its samples a second.
+    pub device: Option<(String, u16, u32)>,
     pub buffer_ms: Option<f64>,
+    /// The system's.
     pub default_name: String,
-    pub outputs: Vec<String>,
-    /// Another device is being opened: ask again soon.
+    /// All there are: id and name.
+    pub outputs: Arc<[(String, String)]>,
+    /// Devices are looked for, or another one is being opened: ask again soon.
     pub pending: bool,
-}
-
-/// A small project that shows what the workspace can do, for pictures of it.
-#[derive(Clone, Debug)]
-pub struct Demo {
-    /// The commands that make it.
-    pub steps: Vec<Invocation>,
 }
 
 pub trait ShellPart: Send + Sync + 'static {
@@ -69,17 +65,12 @@ pub trait ShellPart: Send + Sync + 'static {
         let _ = space;
     }
 
-    /// Fonts were installed or removed.
+    /// Fonts were installed or removed, and are read. (On a thread of its own.)
     fn fonts_changed(&self) {}
 
-    /// Another project is open. `place`: its file. (Before [`crate::Craft::project_opened`].)
-    fn project_opened(&self, app: &App, project: &Opened<'_>, place: Option<&Path>) {
-        let _ = (app, project, place);
-    }
-
-    /// The project that was just opened is an After Effects one: `report`, an
-    /// `bae_interop_ae::ImportReport`, says what of it was not read. `true`: it is seen to that
-    /// the user hears of it.
+    /// The project that was just opened is an After Effects one: `report`, a
+    /// `bae_interop_ae::ImportReport`, says what of it was not read. `true`: the user hears of
+    /// it.
     fn read_from_ae(&self, app: &App, report: &dyn Any) -> bool {
         let _ = (app, report);
         false
@@ -91,18 +82,13 @@ pub trait ShellPart: Send + Sync + 'static {
         None
     }
 
-    /// Whether `file`, dropped where no panel takes it, is opened (it is no footage).
-    fn opens_on_drop(&self, file: &Path) -> bool {
-        let _ = file;
-        false
-    }
-
-    /// The command that imports `files` (dropped on the program's icon).
+    /// The command that imports `files` (opened from outside: dropped on the program's icon).
     fn import(&self, files: &[PathBuf]) -> Option<Invocation> {
         let _ = files;
         None
     }
 
+    /// Whether `command` works while Home shows.
     fn over_home(&self, command: &str) -> OverHome {
         let _ = command;
         OverHome::No
@@ -114,14 +100,10 @@ pub trait ShellPart: Send + Sync + 'static {
         false
     }
 
-    /// The letter that opens the menu titled `title` with Alt (Windows).
-    fn mnemonic(&self, title: &str) -> Option<char> {
-        let _ = title;
-        None
-    }
-
-    fn demo(&self) -> Option<Demo> {
-        None
+    /// The commands that make a small project which shows what the workspace can do, for
+    /// pictures of it.
+    fn demo(&self) -> Vec<Invocation> {
+        Vec::new()
     }
 
     /// Opens what [`ShellPart::demo`] made.
@@ -136,11 +118,8 @@ pub trait ShellPart: Send + Sync + 'static {
     }
 }
 
-/// The parts of a program.
-pub type ShellParts = bae_app::Registry<dyn ShellPart>;
-
 /// Every part `app` has.
-pub fn parts(app: &App) -> Vec<std::sync::Arc<dyn ShellPart>> {
+pub fn parts(app: &App) -> Vec<Arc<dyn ShellPart>> {
     app.get_registry::<dyn ShellPart>()
         .map(|all| all.snapshot().iter().map(|e| e.item().clone()).collect())
         .unwrap_or_default()

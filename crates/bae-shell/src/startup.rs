@@ -160,7 +160,7 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
             })
         })
         .unwrap_or_default();
-    bae_ui_motion::effects::manager::configure(&mut app, packages);
+    bae_ui_panels::effects::manager::configure(&mut app, packages);
 
     // Messages of subcommands (e.g. why `bae export-json` cannot open a file)
     // follow the UI language too.
