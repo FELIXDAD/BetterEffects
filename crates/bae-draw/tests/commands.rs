@@ -1903,6 +1903,14 @@ fn swatches_are_kept_grouped_and_followed() {
         json!({"swatch": mine, "name": "Yours", "set": {"color": color(0.6)}}),
     );
     assert_eq!(is(&me), 0.6);
+    // A gradient is in no group.
+    let ramp = json!({"name": "ramp", "set": {"swatch_kind": kind("gradient")}});
+    let ramp = json!({"drawing": drawing, "into": group, "swatches": [ramp]});
+    let ramp = me.run("swatch.create", ramp)["swatches"][0].clone();
+    assert_eq!(names(&me), format!("Yours, next, ramp, {both}"));
+    me.run("swatch.move", json!({"swatches": [ramp], "into": group}));
+    assert_eq!(names(&me), format!("Yours, next, ramp, {both}"));
+    me.run("swatch.delete", json!({"swatches": [ramp]}));
     // Into the group: what is painted with it finds it there.
     let moved = me.run(
         "swatch.move",

@@ -1791,9 +1791,10 @@ fn swatches_are_read_and_saved() {
     let again = Shown::new(open_drawing(&saved.data).unwrap());
     let mut wanted = list(&shown);
     assert_eq!(wanted[1], "Green one process 0.10 0.70 0.30 100%");
-    // (Of two gradients with one name the second has another.)
-    wanted[5] = wanted[5].replace("Mine gradient", "Mine 2 gradient");
-    assert_eq!(wanted[5].matches("Mine 2").count(), 1, "{wanted:?}");
+    // (Illustrator has no gradient in a color group: it is before them. Of two gradients with one
+    // name the second has another.)
+    wanted[4] = wanted[4].replace("Mine gradient", "Mine 2 gradient");
+    assert_eq!(wanted[4].matches("Mine 2").count(), 1, "{wanted:?}");
     assert_eq!(list(&again), wanted);
     assert_eq!(painted(&again, "both", "fill"), "Green one 100");
     assert_eq!(painted(&again, "both", "stroke"), "Spotty 50");

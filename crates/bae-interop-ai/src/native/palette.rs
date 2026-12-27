@@ -369,14 +369,28 @@ pub(super) fn write(
         }
         let _ = write!(lines, "({})\rPc\r", string(&name));
     };
-    for entry in swatches::entries(stage, drawing) {
+    // (Single ones come first, and no gradient and no pattern is in a group.)
+    let is_color = |path: &PrimPath| {
+        let view = stage.prim(path);
+        let kind = view.as_ref().and_then(|v| v.value("swatch_kind")?.as_str());
+        !matches!(kind, Some("gradient" | "pattern"))
+    };
+    let entries = swatches::entries(stage, drawing);
+    for entry in &entries {
         match entry {
-            Entry::Swatch(path) => one(&path, &mut lines),
-            Entry::Group(path, inside) => {
-                let name = name_of(stage, &path);
-                let _ = write!(lines, "1 ({}) 1 Pg\r", string(&name));
-                inside.iter().for_each(|p| one(p, &mut lines));
+            Entry::Swatch(path) => one(path, &mut lines),
+            Entry::Group(_, inside) => {
+                let others = inside.iter().filter(|p| !is_color(p));
+                others.for_each(|p| one(p, &mut lines));
             }
+        }
+    }
+    for entry in &entries {
+        if let Entry::Group(path, inside) = entry {
+            let name = name_of(stage, path);
+            let _ = write!(lines, "1 ({}) 1 Pg\r", string(&name));
+            let colors = inside.iter().filter(|p| is_color(p));
+            colors.for_each(|p| one(p, &mut lines));
         }
     }
     lines.push_str("PB\r");

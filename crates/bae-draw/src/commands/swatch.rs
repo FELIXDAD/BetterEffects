@@ -65,6 +65,12 @@ pub fn add(
     Ok(path)
 }
 
+/// Color groups are of colors only: Illustrator opens a file with another swatch in one without it.
+fn is_color(kind: Option<&Value>) -> bool {
+    let kind = kind.and_then(Value::as_str).unwrap_or("process");
+    kind == "process" || kind == "spot"
+}
+
 fn folder(tx: &mut Transaction<'_>, drawing: &PrimPath) -> Result<PrimPath, CommandError> {
     if query::drawing_info(tx.stage(), drawing).is_none() {
         return Err(fail(format!("{drawing} is not a drawing")));
@@ -126,7 +132,7 @@ impl Command for CreateSwatches {
     type Output = SwatchesOutput;
     const ID: &'static str = "swatch.create";
     const TITLE: &'static str = "New Swatch";
-    const DESCRIPTION: &'static str = "Add colors, gradients or patterns to the swatches of a drawing, alone or in a new color group. A swatch with `global` changes everything painted with it when it is changed: paint with fill:kind swatch and fill:swatch.";
+    const DESCRIPTION: &'static str = "Add colors, gradients or patterns to the swatches of a drawing, alone or in a new color group (gradients and patterns are never in one). A swatch with `global` changes everything painted with it when it is changed: paint with fill:kind swatch and fill:swatch.";
 
     fn run(
         &self,
@@ -149,12 +155,13 @@ impl Command for CreateSwatches {
         }
         let mut swatches = Vec::with_capacity(p.swatches.len());
         for new in p.swatches {
-            let at = match &group {
+            let group = group.as_ref();
+            let group = group.filter(|_| is_color(new.set.get("swatch_kind")));
+            let at = match group {
                 Some(_) => None,
                 None => before_groups(tx.stage(), &folder),
             };
-            let within = group.as_ref().unwrap_or(&folder);
-            swatches.push(add(tx, within, new, at)?);
+            swatches.push(add(tx, group.unwrap_or(&folder), new, at)?);
         }
         Ok(SwatchesOutput { swatches, group })
     }
@@ -174,8 +181,15 @@ fn put(
         let all = tx.stage().children(within).into_iter();
         all.skip(at).find(|p| !swatches.contains(p))
     });
+    let is_group = tx.stage().require_prim(within)?;
+    let is_group = is_group.is_a(&PrimType::SWATCH_GROUP);
     for swatch in swatches {
-        require(tx.stage(), swatch, &both)?;
+        let view = require(tx.stage(), swatch, &both)?;
+        if is_group && !is_color(view.value("swatch_kind")) {
+            // (It stays where it is.)
+            moved.push((swatch.clone(), swatch.clone()));
+            continue;
+        }
         let to = child(within, swatch.name())?;
         if to != *swatch && tx.stage().has_prim(&to) {
             return Err(fail(format!("{to} is there already")));
