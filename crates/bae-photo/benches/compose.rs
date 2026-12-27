@@ -164,7 +164,7 @@ fn strokes(stage: &Stage, blocks: &Blocks, photo: &PrimPath, memory: u64, mode: 
         let params: StrokeParams = serde_json::from_value(params).unwrap();
         let mut painter = Painter::begin(stage, blocks.clone(), &params).unwrap();
         let base = Plan::of(stage, photo).unwrap();
-        let mut times = Vec::new();
+        let (mut times, mut most) = (Vec::new(), 0);
         for n in 0..120 {
             // (2400 pixels a second at 120 samples.)
             let across = f64::from(n * 20);
@@ -183,11 +183,16 @@ fn strokes(stage: &Stage, blocks: &Blocks, photo: &PrimPath, memory: u64, mode: 
                 let at = [x.div_euclid(side), y.div_euclid(side)];
                 plan.tile(at, &mut read).rgba.len()
             };
-            assert!(changed.par_iter().map(one).sum::<usize>() > 0 || changed.is_empty());
-            times.push(start.elapsed().as_secs_f64() * 1e3);
+            let made = changed.par_iter().map(one).sum::<usize>();
+            // (A large brush leaves a print only now and then.)
+            if made > 0 {
+                times.push(start.elapsed().as_secs_f64() * 1e3);
+                most = most.max(changed.len());
+            }
         }
+        let count = times.len();
         println!(
-            "{memory} MB, 20 layers {mode}, brush {size}: {:.1} ms (slowest {:.1})",
+            "{memory} MB, 20 layers {mode}, brush {size}, {count} of 120 samples, {most} tiles: {:.1} ms (slowest {:.1})",
             paint::at(&mut times, 0.5),
             paint::at(&mut times, 1.0),
         );

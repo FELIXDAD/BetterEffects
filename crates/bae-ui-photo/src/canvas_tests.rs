@@ -479,11 +479,13 @@ fn pictures() {
             modifiers: none,
         };
         desk.see(vec![egui::Event::PointerMoved(way(0))]);
-        desk.see(vec![button(way(0), true)]);
-        for n in 1..90 {
-            desk.see(vec![egui::Event::PointerMoved(way(n))]);
-        }
-        desk.see(vec![button(way(89), false)]);
+        let mut go = |event| {
+            let output = desk.frame_with(vec![event]);
+            desk.camera.skip(output);
+        };
+        go(button(way(0), true));
+        (1..90).for_each(|n| go(egui::Event::PointerMoved(way(n))));
+        go(button(way(89), false));
         desk.still();
     }
     both(&mut desk, "brush");
