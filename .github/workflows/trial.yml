@@ -3,7 +3,7 @@
 name: trial package
 on:
   push:
-    branches: ['trial/*-????-??-??']
+    branches: ['trial/*-[0-9]+-[0-9]+-[0-9]+']
 concurrency:
   group: ${{ github.ref }}
   cancel-in-progress: true
