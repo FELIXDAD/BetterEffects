@@ -93,7 +93,6 @@ const FROM_INK: &[&str] = &[
     "ADBE Emboss",
     "ADBE Find Edges",
     "ADBE Posterize",
-    "ADBE Roughen Edges",
     "ADBE Threshold2",
     "CC Burn Film",
     "CC Threshold",

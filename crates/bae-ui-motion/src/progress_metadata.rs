@@ -6,7 +6,6 @@
 //!   (footage: file, kind, size, dates, dimensions, rate, duration; comps:
 //!   their settings), filtered by the search field like AE's panel.
 
-use bae_host::xmp::{DC, DM, FIELDS};
 use bae_model::{FrameRate, PrimPath, Stage, Time, Value};
 use bae_ui::dialog::{self, Outcome};
 use bae_ui::theme::{self, color};
@@ -115,6 +114,8 @@ pub struct MetadataPanel {
     hidden: [BTreeSet<String>; 2],
     display: Option<(usize, BTreeSet<String>)>,
 }
+
+use bae_import::xmp::{DC, DM, FIELDS};
 
 impl Panel for MetadataPanel {
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {

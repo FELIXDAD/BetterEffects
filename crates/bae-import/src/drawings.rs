@@ -34,7 +34,7 @@ const PICTURES: &str = "Pictures are missing: BAE cannot read how they are kept:
 const PATTERN: &str = "A pattern is missing: it has too many pieces.";
 const CONTENT: &str = "It was saved without PDF content, so only Illustrator’s note about that shows. Save it again with “Create PDF Compatible File” on.";
 
-pub(crate) const ZH: &[(&str, &str)] = &[
+pub const ZH: &[(&str, &str)] = &[
     (
         FONTS,
         "少了一些字：这些字体没有嵌在文件里：{names}。请嵌入字体，或者把文字转成轮廓，再存一次。",
@@ -44,6 +44,20 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         CONTENT,
         "这个文件存的时候没有带 PDF 内容，所以只能看到 Illustrator 的提示文字。请在 Illustrator 里勾上“创建 PDF 兼容文件”，再存一次。",
+    ),
+    // Of sequences and 3D models.
+    ("Unsupported camera codec", "暂不支持这种相机编码"),
+    ("Missing frames", "缺少帧"),
+    ("{n} camera(s)", "{n} 台摄像机"),
+    ("{n} light(s)", "{n} 盏灯"),
+    (
+        "{n} curve(s) or NURBS surface(s)",
+        "{n} 条曲线或 NURBS 曲面",
+    ),
+    ("Not imported: {parts}.", "没有导入：{parts}。"),
+    (
+        "Pictures not found: {names}.",
+        "找不到贴图：{names}（在项目面板右键这个素材，选“查找缺失的贴图”）。",
     ),
 ];
 
@@ -82,7 +96,7 @@ mod tests {
             text.len()
         );
         std::fs::write(&file, data).unwrap();
-        let probed = crate::import::probe(&[file], &Default::default());
+        let probed = super::super::probe(&[file], &Default::default());
         let height = probed.files[0].attrs.get("height");
         assert_eq!(height, Some(&bae_model::Value::Int(41)));
         assert_eq!(probed.notices.len(), 1);

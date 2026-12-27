@@ -75,3 +75,6 @@ pub(crate) fn playing(stage: &Stage, layer: &PrimPath) -> Option<String> {
     let name = asset::model_clip(&clips, clip).map(|i| clips[i].0.clone());
     name.or_else(|| (!clip.is_empty()).then(|| clip.to_owned()))
 }
+
+#[cfg(test)]
+pub(crate) use bae_import::model_notice as notice;
