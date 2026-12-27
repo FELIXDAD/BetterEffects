@@ -53,6 +53,7 @@ impl AppModule for EditUiModule {
         bae_ui::i18n::register(zh::ZH);
         let craft: Arc<dyn bae_ui::Craft> = Arc::new(craft::EditCraft::new(&session));
         let _ = app.register_arc::<dyn bae_ui::Craft>(WORKSPACE, craft);
+        bae_ui_panels::import::register_text();
         app.insert_resource(session.clone());
         actions::register(app, habits);
         let everywhere = std::sync::Arc::new(actions::Everywhere(session.clone()));
@@ -164,7 +165,7 @@ impl AppModule for EditUiModule {
                 }),
                 // Covers in part: `pr:PR-PRJ-007`: opens in place only
                 // Covers in part: `pr:PR-PRJ-008`: no freeform view, no pictures in the icon view
-                // Covers in part: `pr:panel/project`: no freeform view, no pictures, no files imported
+                // Covers in part: `pr:panel/project`: no freeform view, no pictures
                 "edit_project" => PanelKind::new(*title, move |spawn| {
                     let side = project::EditSide {
                         program: session.clone(),

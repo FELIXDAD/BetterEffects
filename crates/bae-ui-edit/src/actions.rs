@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::effects;
 use crate::habits::Habits;
 use crate::markers;
+use crate::project;
 use crate::session::{Deck, EditSession, SharedEdit, Tool};
 use crate::timeline::{fit, zoom};
 
@@ -26,6 +27,7 @@ const PLAY_MARKED: &str = "edit.play_in_to_out";
 pub(crate) const LOOP: &str = "edit.loop";
 pub(crate) const MARK: &str = "edit.mark";
 const CLEAR_MARKS: &str = "edit.clear_marks";
+pub(crate) const IMPORT: &str = "edit.import";
 pub(crate) const INSERT: &str = "edit.insert";
 pub(crate) const OVERWRITE: &str = "edit.overwrite";
 pub(crate) const MARKER: &str = "edit.marker";
@@ -113,6 +115,12 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
     let habits = session.habits;
     if !habits.actions.iter().any(|(id, _)| *id == action.id) {
         return false;
+    }
+    if action.id == IMPORT {
+        // (The window that asks waits for the user: nothing is held meanwhile.)
+        drop(session);
+        project::ask(shared, cx);
+        return true;
     }
     session.sync(cx.stage);
     let params = &action.params;
