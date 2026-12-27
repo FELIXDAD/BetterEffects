@@ -58,10 +58,15 @@ impl Chosen {
         blocks: &Blocks,
     ) -> Result<Option<Arc<Self>>, String> {
         let made = Selection::of(&parts, canvas(info), blocks).map_err(|e| e.to_string())?;
-        Ok(Chosen::made(parts, made, blocks))
+        Ok(Chosen::made(parts, made, canvas(info), blocks))
     }
 
-    fn made(mut parts: Vec<Part>, made: Selection, blocks: &Blocks) -> Option<Arc<Self>> {
+    fn made(
+        mut parts: Vec<Part>,
+        made: Selection,
+        canvas: Area,
+        blocks: &Blocks,
+    ) -> Option<Arc<Self>> {
         if made.is_empty() {
             return None;
         }
@@ -69,15 +74,32 @@ impl Chosen {
             parts = vec![made.kept(blocks)];
         }
         let line = match &parts[..] {
-            [one] if one.how == How::Add && one.feather == 0.0 => way(&one.shape).map(|w| vec![w]),
+            [one] if one.how == How::Add && one.feather == 0.0 => {
+                way(&one.shape).and_then(|w| on_canvas(&one.shape, w, canvas))
+            }
             _ => None,
         };
         Some(Arc::new(Chosen {
-            line: line.map_or_else(|| Line::Edges(made.outline()), Line::Ways),
+            line: line.map_or_else(|| Line::Edges(made.outline()), |way| Line::Ways(vec![way])),
             parts,
             made: Arc::new(made),
         }))
     }
+}
+
+/// `way` where it does not leave the canvas: nothing is selected outside. `None`: it goes along
+/// what is left of it.
+fn on_canvas(shape: &Shape, mut way: Vec<[f64; 2]>, canvas: Area) -> Option<Vec<[f64; 2]>> {
+    let [from, to] = [canvas.from, canvas.to].map(|c| c.map(f64::from));
+    if let Shape::Rectangle(_) = shape {
+        // (One that is cut off is a rectangle again.)
+        for corner in &mut way {
+            *corner = [0, 1].map(|i| corner[i].clamp(from[i], to[i]));
+        }
+        return Some(way);
+    }
+    let inside = |c: &[f64; 2]| (0..2).all(|i| c[i] >= from[i] && c[i] <= to[i]);
+    way.iter().all(inside).then_some(way)
 }
 
 /// The way around a shape. `None`: it is only known as pixels.
@@ -202,7 +224,7 @@ pub fn act(
         ids::INVERSE => {
             if let Some(now) = now {
                 let rest = now.made.inverse(canvas(&info));
-                let rest = Chosen::made(Vec::new(), rest, blocks);
+                let rest = Chosen::made(Vec::new(), rest, canvas(&info), blocks);
                 choose(state, cx, photo, rest, "Select Inverse");
             }
         }
@@ -286,7 +308,12 @@ fn elsewhere(now: &Chosen, by: [i32; 2], info: &PhotoInfo, blocks: &Blocks) -> O
     let parts: Option<Vec<Part>> = now.parts.iter().map(shift).collect();
     match parts {
         Some(parts) => Chosen::of(parts, info, blocks).ok().flatten(),
-        None => Chosen::made(Vec::new(), now.made.moved(by, canvas(info)), blocks),
+        None => Chosen::made(
+            Vec::new(),
+            now.made.moved(by, canvas(info)),
+            canvas(info),
+            blocks,
+        ),
     }
 }
 
@@ -987,6 +1014,22 @@ pub const ZH: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_line_does_not_leave_the_canvas() {
+        let canvas = Area {
+            from: [0; 2],
+            to: [100, 80],
+        };
+        let of = |shape: Shape| on_canvas(&shape, way(&shape).unwrap(), canvas);
+        let cut = of(Shape::Rectangle([50.0, -20.0, 300.0, 40.0])).unwrap();
+        assert_eq!(
+            cut,
+            [[50.0, 0.0], [100.0, 0.0], [100.0, 40.0], [50.0, 40.0]]
+        );
+        assert!(of(Shape::Ellipse([10.0, 10.0, 90.0, 70.0])).is_some());
+        assert!(of(Shape::Ellipse([10.0, 10.0, 190.0, 70.0])).is_none());
+    }
 
     #[test]
     fn keys_shape_a_marquee() {
