@@ -61,6 +61,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "效果“{effect}”需要 {asked} 幅画面，显存放不下，只用了 {used} 幅（第 {frames} 帧）",
     ),
     (
+        "Layer “{layer}” has too many shapes to be drawn. It is missing in frames {frames}",
+        "图层“{layer}”的图形太多，画不出来，第 {frames} 帧里没有它",
+    ),
+    (
         "Effect “{effect}” took {memory} of memory and was stopped before the computer ran out. Frames {frames} were rendered without it: try smaller settings",
         "效果“{effect}”占了 {memory} 内存，为了不拖垮电脑已被结束。第 {frames} 帧没有这个效果，请把参数改小再试",
     ),
