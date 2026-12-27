@@ -123,12 +123,22 @@ const ZH: &[(&str, &str)] = &[
     (crate::autosave::SILENT, "项目所在的文件夹没有响应。"),
     (
         crate::autosave::ON_THIS_COMPUTER,
-        "无法访问项目所在的文件夹。自动保存已把副本存到这台电脑：{path}",
+        "{error}自动保存已把副本存到这台电脑：{path}",
     ),
     (
         crate::autosave::LEFT_COPY,
-        "上次无法访问这个项目所在的文件夹时，那段时间的改动存在这台电脑的一份副本里：\n\n{path}\n\n要打开这份副本吗？项目本身不会改变。",
+        "上次写不进这个项目所在的文件夹，那段时间的改动存在这台电脑的一份副本里：\n\n{path}\n\n要打开这份副本吗？项目本身不会改变。",
     ),
+    (
+        crate::autosave::UNSAVED_COPY,
+        "BAE 上次没有正常退出。没保存的修改在 {time} 存的一份副本里：\n\n{path}\n\n要打开这份副本吗？打开后是一个还没保存过的项目，不会覆盖任何文件。",
+    ),
+    (
+        crate::autosave::UNSAVED_PROJECT,
+        "BAE 上次没有正常退出，“{name}”还有没保存的修改：\n\n{path}\n\n打开这个项目就能恢复，现在打开吗？",
+    ),
+    (crate::autosave::NOT_NEEDED, "不用了"),
+    ("{name} (recovered)", "{name}（恢复）"),
     ("Open Copy", "打开副本"),
     ("Not Now", "以后再说"),
     (
@@ -623,6 +633,10 @@ mod tests {
                 crate::autosave::SILENT,
                 crate::autosave::ON_THIS_COMPUTER,
                 crate::autosave::LEFT_COPY,
+                crate::autosave::UNSAVED_COPY,
+                crate::autosave::UNSAVED_PROJECT,
+                crate::autosave::NOT_NEEDED,
+                "{name} (recovered)",
                 "Open Copy",
                 "Not Now",
                 crate::autosave::IN_USE,

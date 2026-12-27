@@ -1805,7 +1805,10 @@ pub fn alert(ctx: &egui::Context, id: Id, alert: &Alert) -> Option<usize> {
             );
         });
     if let Some(shown) = shown {
+        // The alert is right above its blocker wherever that is, so that goes to the
+        // top too: a page opened in the same frame (Home at the start) would cover both.
         let layer = shown.response.layer_id;
+        ctx.move_to_top(blocker_layer(id));
         ctx.move_to_top(layer);
         ctx.set_sublayer(blocker_layer(id), layer);
     }
