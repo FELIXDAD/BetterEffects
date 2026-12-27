@@ -984,9 +984,9 @@ impl Workspace {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs());
-            if let Some(choice) = home::show(ui.ctx(), area, rows, now) {
-                let craft = self.workbench.craft_id();
-                let own = self.parts.iter().find_map(|part| part.home(craft));
+            let craft = self.workbench.craft_id();
+            let own = self.parts.iter().find_map(|part| part.home(craft));
+            if let Some(choice) = home::show(ui.ctx(), area, rows, now, own.is_some()) {
                 let [new, open] = own.unwrap_or_else(|| {
                     use bae_ui::action::ids::{NEW_PROJECT, OPEN_PROJECT};
                     [NEW_PROJECT, OPEN_PROJECT].map(Invocation::new)
