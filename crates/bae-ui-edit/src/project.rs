@@ -2,9 +2,13 @@
 //! sequence is as an item of it.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use bae_edit::query;
+use bae_import::ImportDefaults;
 use bae_model::{PrimPath, PrimType, Stage};
+use bae_prefs::PrefsStore;
+use bae_ui::files::{OpenRequest, SharedFilePicker};
 use bae_ui::icons::{self, Icon};
 use bae_ui::{Invocation, PanelContext, tr};
 use bae_ui_panels::columns::Column;
@@ -54,26 +58,55 @@ pub(crate) struct EditSide {
 }
 
 /// Files that are projects themselves: opened, not imported.
-const PROJECTS: [&str; 4] = ["bae", "baez", "prproj", "aep"];
+const PROJECTS: [&str; 3] = ["bae", "baez", "aep"];
+
+/// Files into the project, into the folder `into`: another program's timeline as sequences,
+/// everything else as footage.
+fn import(cx: &mut PanelContext<'_>, files: Vec<PathBuf>, into: Option<PrimPath>) {
+    let is = |f: &PathBuf| f.is_file() && bae_interop_edit::is_timeline_file(f);
+    let (timelines, files): (Vec<_>, Vec<_>) = files.into_iter().partition(is);
+    let project = cx.resources.get::<bae_ui::files::ProjectFile>();
+    let home = project.and_then(|p| Some(p.get()?.parent()?.to_owned()));
+    for file in timelines {
+        let params = json!({ "file": file, "make": "sequences", "project_dir": home });
+        cx.invoke_with("timeline.import", params);
+    }
+    let prefs = cx.resources.get::<Arc<PrefsStore>>();
+    let prefs = prefs.map(|p| p.current()).unwrap_or_default();
+    bae_ui_panels::import::start(cx, files, into, ImportDefaults::of(&prefs));
+}
+
+/// File > Import: which files, the user says. (Not while a frame is drawn.)
+pub(crate) fn ask(program: &SharedEdit, cx: &mut PanelContext<'_>) {
+    let into = folder(program, cx);
+    let request = OpenRequest {
+        title: tr("Import").to_owned(),
+        multiple: true,
+        folders: true,
+        ..OpenRequest::default()
+    };
+    let files = SharedFilePicker::open(cx.resources, &request);
+    import(cx, files, into);
+}
+
+/// The folder that is selected, or that of what is.
+fn folder(program: &SharedEdit, cx: &PanelContext<'_>) -> Option<PrimPath> {
+    let first = program.lock().items.first()?.clone();
+    let is = |p: &PrimPath| {
+        let view = cx.stage.prim(p);
+        view.is_some_and(|v| v.is_a(&PrimType::FOLDER))
+    };
+    match is(&first) {
+        true => Some(first),
+        false => first.parent().filter(|p| !p.is_root() && is(p)),
+    }
+}
 
 impl EditSide {
     /// A sequence with `items` in it, one behind the other.
     fn sequence_of(cx: &mut PanelContext<'_>, items: &[PrimPath]) {
         let items: Vec<_> = items.iter().map(|i| json!({ "source": i })).collect();
         cx.invoke_with("sequence.from_items", json!({ "items": items }));
-    }
-
-    /// In the folder that is selected, or that of what is.
-    fn folder(&self, cx: &PanelContext<'_>) -> Option<PrimPath> {
-        let first = self.program.lock().items.first()?.clone();
-        let is = |p: &PrimPath| {
-            let view = cx.stage.prim(p);
-            view.is_some_and(|v| v.is_a(&PrimType::FOLDER))
-        };
-        match is(&first) {
-            true => Some(first),
-            false => first.parent().filter(|p| !p.is_root() && is(p)),
-        }
     }
 
     fn new_sequence(cx: &mut PanelContext<'_>) {
@@ -165,10 +198,12 @@ impl ProjectSide for EditSide {
             ui.separator();
         }
         line(ui, "New Bin", &mut || {
-            let into = self.folder(cx);
+            let into = folder(&self.program, cx);
             self.new_folder(cx, into.as_ref());
         });
         line(ui, "New Sequence", &mut || Self::new_sequence(cx));
+        ui.separator();
+        line(ui, "Import...", &mut || cx.invoke(actions::IMPORT));
         chosen
     }
 
@@ -208,7 +243,7 @@ impl ProjectSide for EditSide {
         _: &egui::Context,
         cx: &mut PanelContext<'_>,
         files: Vec<PathBuf>,
-        _: Option<PrimPath>,
+        into: Option<PrimPath>,
     ) {
         let is = |f: &&PathBuf| {
             let of = f.extension().and_then(|e| e.to_str());
@@ -219,7 +254,7 @@ impl ProjectSide for EditSide {
                 let params = json!({ "path": project });
                 cx.invoke_with(bae_ui::action::ids::OPEN_PROJECT, params);
             }
-            None => cx.notice(tr("Importing files is not made yet.")),
+            None => import(cx, files, into),
         }
     }
 
@@ -248,4 +283,41 @@ impl ProjectSide for EditSide {
 
 fn word<'a>(action: &'a Invocation, key: &str) -> Option<&'a str> {
     action.params.get(key).and_then(Value::as_str)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use bae_app::Resources;
+    use bae_model::AuthorId;
+    use bae_ui::PanelId;
+    use bae_ui::panel::PanelRequests;
+
+    use super::*;
+
+    /// Another program's timeline comes as sequences, beside where the project is saved; what is
+    /// footage goes the way all programs share.
+    #[test]
+    fn a_timeline_comes_as_sequences() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../bae-interop-edit/tests/data/premiere_sample.prproj");
+        let (stage, mut resources) = (Stage::new(), Resources::default());
+        let saved = bae_ui::files::ProjectFile::default();
+        saved.set(Some("/films/cut.bae".into()));
+        resources.insert(saved);
+        let author = AuthorId::new("user:test").unwrap();
+        let mut requests = PanelRequests::default();
+        let id = PanelId::from("edit_project");
+        let mut cx = PanelContext::new(&id, "Project", &stage, &author, &resources, &mut requests);
+        let picture = PathBuf::from("/films/beach.png");
+        import(&mut cx, vec![file.clone(), picture], None);
+        let [one] = &requests.invocations[..] else {
+            panic!("{:?}", requests.invocations);
+        };
+        assert_eq!(one.id, "timeline.import");
+        assert_eq!(one.params["make"], "sequences");
+        assert_eq!(one.params["project_dir"], "/films");
+        assert_eq!(one.params["file"], json!(file));
+    }
 }

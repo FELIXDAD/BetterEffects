@@ -43,6 +43,7 @@ fn set(stage: &mut Stage, tiles: Tiles) {
 fn get(stage: &Stage) -> Tiles {
     match stage.prim(&layer()).unwrap().value("pixels") {
         Some(Value::Tiles(t)) => (**t).clone(),
+        None => Tiles::new(FORMAT),
         other => panic!("{other:?}"),
     }
 }
@@ -162,6 +163,63 @@ fn two_people_paint_and_one_undoes() {
         assert_eq!(at(&b, [0, 0]), [1000]);
         assert_eq!(at(&b, [1, 1]), [1004 + (side as u32 - 3), 7]);
     }
+}
+
+/// On a new layer, on which nothing is yet: nobody replaces what the other paints.
+#[test]
+fn two_people_paint_first_on_an_empty_layer() {
+    let mut a = start(0);
+    run(
+        &mut a,
+        Op::SetValue {
+            path: layer(),
+            attr: "pixels".into(),
+            value: None,
+        },
+    );
+    let mut b = copy(&a);
+    paint(&mut a, &[([0, 0], 1), ([1, 0], 2)]);
+    paint(&mut b, &[([1, 0], 7), ([2, 0], 8)]);
+    meet(&mut a, &mut b);
+    let there = |s: &Stage| {
+        let mut all = [0, 1, 2].map(|x| at(s, [x, 0]));
+        for place in &mut all {
+            place.sort_unstable();
+            // (Nothing, below what others painted.)
+            place.retain(|n| *n != 0);
+        }
+        all
+    };
+    assert_eq!(get(&a).left_out, 0);
+    assert_eq!(there(&b), [vec![1], vec![2, 7], vec![8]]);
+    // One goes on, and takes it all back; the other's stays.
+    paint(&mut a, &[([3, 0], 3)]);
+    meet(&mut a, &mut b);
+    a.undo(&me()).unwrap();
+    a.undo(&me()).unwrap();
+    meet(&mut a, &mut b);
+    assert_eq!(there(&b), [vec![], vec![7], vec![8]]);
+    assert_eq!(there(&copy(&a)), there(&b));
+    a.redo(&me()).unwrap();
+    meet(&mut a, &mut b);
+    assert_eq!(there(&b), [vec![1], vec![2, 7], vec![8]]);
+    // Two who begin in different formats: one of them counts, and the other can be taken out.
+    let mut a = start(0);
+    let nothing = Op::SetValue {
+        path: layer(),
+        attr: "pixels".into(),
+        value: None,
+    };
+    run(&mut a, nothing);
+    let mut b = copy(&a);
+    paint(&mut a, &[([0, 0], 1)]);
+    let mut other = Tiles::new(TileFormat { bytes: 2, ..FORMAT });
+    other.put([([1, 0], block(9))]);
+    set(&mut b, other);
+    meet(&mut a, &mut b);
+    assert_eq!((get(&a).len(), get(&a).left_out), (1, 1));
+    let left = a.sublayer(&root()).unwrap().left_out(&layer(), "pixels");
+    assert_eq!(left.len(), 1);
 }
 
 #[test]

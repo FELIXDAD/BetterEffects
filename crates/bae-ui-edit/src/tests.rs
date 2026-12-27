@@ -172,7 +172,14 @@ impl Bench {
     fn apply(&mut self, requests: PanelRequests) {
         for Invocation { id, params } in requests.invocations {
             self.said.push(id.clone());
-            let own = ["clip.", "track.", "sequence.", "marker."];
+            let own = [
+                "clip.",
+                "track.",
+                "sequence.",
+                "marker.",
+                "effect.",
+                "transition.",
+            ];
             if !self.refuses && own.iter().any(|of| id.starts_with(of)) {
                 self.run(&id, params);
             }
@@ -871,4 +878,119 @@ fn markers_are_added_and_found() {
     b.action("edit.marker", json!({"what": "clear_all"}));
     assert!(times(&b, cut.as_str()).is_empty());
     assert_eq!(times(&b, "/film"), [6.0]);
+}
+
+/// Dragged out of the Effects panel: an effect onto the clip under the pointer, or onto all that
+/// are selected when that is one of them; a transition over the cut that is near, by where it is
+/// let go. And the keys for the default ones.
+#[test]
+fn effects_and_transitions_are_dropped_on_clips() {
+    use bae_ui_panels::effects::EffectDrag;
+    let mut app = bae_app::AppBuilder::new();
+    app.add_module(bae_effects::EffectsModule);
+    let mut b = Bench::new();
+    bae_motion::effect::register_effect_commands(&mut b.commands, app.registry());
+    bae_ui::drag::install(&b.ctx);
+    b.panel = TimelinePanel::new(b.session.clone()).with(crate::effects::Lists {
+        effects: app.registry(),
+        transitions: app.registry(),
+    });
+    b.film(0.0, 3.0);
+    b.film(3.0, 6.0);
+    b.plain();
+    let drop = |b: &mut Bench, what: EffectDrag, to: Pos2| -> bool {
+        egui::DragAndDrop::set_payload(&b.ctx, what);
+        b.frame(vec![Event::PointerMoved(to)]);
+        let taken = bae_ui::drag::accepted(&b.ctx);
+        let release = b.button(to, false);
+        b.frame(vec![release]);
+        egui::DragAndDrop::clear_payload(&b.ctx);
+        b.frame(Vec::new());
+        taken
+    };
+    let effects = |b: &Bench| -> Vec<usize> {
+        let t = b.timeline();
+        let all = t.clips().map(|(_, c)| c.path.child("effects").unwrap());
+        all.map(|p| b.stage.children(&p).len()).collect()
+    };
+    let blur = || EffectDrag::Effect("ADBE Echo".into());
+    assert!(drop(&mut b, blur(), at("V1", 1.0)));
+    assert_eq!(effects(&b), [1, 0, 0, 0]);
+    // Not on a sound, nor beside the clips.
+    assert!(!drop(&mut b, blur(), at("A1", 1.0)));
+    assert!(!drop(&mut b, blur(), at("V2", 1.0)));
+    b.action("edit.select_all", Value::Null);
+    assert!(drop(&mut b, blur(), at("V1", 4.0)));
+    assert_eq!(effects(&b), [2, 1, 0, 0]);
+
+    let cut = |b: &Bench, kind: TrackKind| {
+        let t = b.timeline();
+        let mut all = t.tracks.iter().filter(|t| t.info.kind == kind);
+        let own = all.next().unwrap().clips()[1].transition_in.clone();
+        own.map(|t| {
+            let frames = |t: Time| (t.as_seconds() * 25.0).round() as i64;
+            (t.match_name, frames(t.before), frames(t.after))
+        })
+    };
+    let push = || EffectDrag::Transition("AE_Impact_Dissolve".into());
+    for (place, before, after) in [(3.0, 12, 13), (3.4, 0, 25), (2.6, 25, 0)] {
+        assert!(drop(&mut b, push(), at("V1", place)));
+        let is = Some(("AE_Impact_Dissolve".to_owned(), before, after));
+        assert_eq!(cut(&b, TrackKind::Video), is);
+    }
+    assert!(!drop(&mut b, push(), at("A1", 3.0)));
+    assert!(drop(
+        &mut b,
+        EffectDrag::Transition("Constant Gain".into()),
+        at("A1", 3.0)
+    ));
+    assert_eq!(cut(&b, TrackKind::Audio).unwrap().0, "Constant Gain");
+    while b.stage.undo(&b.author).is_some() && cut(&b, TrackKind::Video).is_some() {}
+
+    // The keys: at the cut under the playhead.
+    b.session.lock().selected.clear();
+    b.session.lock().go_to(s(3.0));
+    b.action("edit.transition", json!({"of": "video"}));
+    assert_eq!(cut(&b, TrackKind::Video).unwrap().1, 12);
+    assert_eq!(cut(&b, TrackKind::Audio), None);
+    b.action("edit.transition", Value::Null);
+    assert_eq!(cut(&b, TrackKind::Audio).unwrap().0, "Constant Power");
+}
+
+/// A transition is selected where it is drawn, below the names of the clips, and goes with the
+/// key; above it the cut is taken hold of as ever.
+#[test]
+fn a_transition_is_picked_and_cleared() {
+    let mut b = Bench::new();
+    b.film(0.0, 3.0);
+    b.film(3.0, 6.0);
+    b.plain();
+    let clip = b.timeline().tracks[0].clips()[1].path.clone();
+    let made = b.run(
+        "transition.add",
+        json!({
+            "ends": [{"clip": clip, "edge": "in"}], "duration": s(2.0),
+            "match_name": "AE_Impact_Dissolve",
+        }),
+    );
+    let path = PrimPath::new(made["transitions"][0].as_str().unwrap()).unwrap();
+    b.frame(Vec::new());
+    let low = at("V1", 2.6) + egui::vec2(0.0, 10.0);
+    b.click(low);
+    assert_eq!(b.session.lock().fade(), Some(&path));
+    assert_eq!(b.selected(), 0);
+    // Beside it the clip is.
+    b.click(at("V1", 1.0) + egui::vec2(0.0, 10.0));
+    assert_eq!(b.session.lock().fade(), None);
+    assert_eq!(b.selected(), 2);
+    // Above it the cut.
+    b.click(at("V1", 3.03) - egui::vec2(0.0, 17.0));
+    assert!(b.session.lock().points.is_some());
+    b.click(low);
+    b.action("edit.clear", Value::Null);
+    let t = b.timeline();
+    assert!(t.clip(&clip).unwrap().1.transition_in.is_none());
+    assert_eq!(t.tracks[0].clips().len(), 2);
+    b.frame(Vec::new());
+    assert_eq!(b.session.lock().fade(), None);
 }

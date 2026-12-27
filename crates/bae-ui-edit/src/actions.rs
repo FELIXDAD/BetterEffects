@@ -11,8 +11,10 @@ use bae_model::Time;
 use bae_ui::{ActionHandler, ActionInfo, CommandVariant, Invocation, PanelContext};
 use serde_json::{Value, json};
 
+use crate::effects;
 use crate::habits::Habits;
 use crate::markers;
+use crate::project;
 use crate::session::{Deck, EditSession, SharedEdit, Tool};
 use crate::timeline::{fit, zoom};
 
@@ -25,9 +27,11 @@ const PLAY_MARKED: &str = "edit.play_in_to_out";
 pub(crate) const LOOP: &str = "edit.loop";
 pub(crate) const MARK: &str = "edit.mark";
 const CLEAR_MARKS: &str = "edit.clear_marks";
+pub(crate) const IMPORT: &str = "edit.import";
 pub(crate) const INSERT: &str = "edit.insert";
 pub(crate) const OVERWRITE: &str = "edit.overwrite";
 pub(crate) const MARKER: &str = "edit.marker";
+const TRANSITION: &str = "edit.transition";
 const TARGET: &str = "edit.target";
 const PATCH: &str = "edit.patch";
 const HEIGHT: &str = "edit.track_height";
@@ -111,6 +115,12 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
     let habits = session.habits;
     if !habits.actions.iter().any(|(id, _)| *id == action.id) {
         return false;
+    }
+    if action.id == IMPORT {
+        // (The window that asks waits for the user: nothing is held meanwhile.)
+        drop(session);
+        project::ask(shared, cx);
+        return true;
     }
     session.sync(cx.stage);
     let params = &action.params;
@@ -224,8 +234,7 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
             session.selected = all.map(|(_, c)| c.path.clone()).collect();
         }
         DESELECT => {
-            session.selected.clear();
-            session.points = None;
+            session.pick_fade(None);
         }
         SELECT_HERE => {
             let now = session.playhead();
@@ -240,6 +249,21 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
             };
             place(&mut session, mode, cx);
         }
+        TRANSITION => {
+            for (sound, of) in [(false, "video"), (true, "audio")] {
+                if word("of").is_some_and(|w| w != of) {
+                    continue;
+                }
+                let ends = effects::meant(&session, sound);
+                // (Both are asked for: what there is of them is enough.)
+                if ends.is_empty() && word("of").is_none() {
+                    continue;
+                }
+                let name = &session.fades[usize::from(sound)];
+                let align = bae_edit::Align::Center;
+                effects::put_transition(name, &ends, session.fade_long, align, cx);
+            }
+        }
         MARKER => markers::run(&mut session, word("what").unwrap_or("add"), cx),
         TARGET | PATCH | HEIGHT => {
             let half = match word("of") {
@@ -248,6 +272,10 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
                 _ => None,
             };
             tracks(&mut session, &action.id, half, number("by"));
+        }
+        CLEAR | RIPPLE_DELETE if session.fade().is_some() => {
+            let gone: Vec<_> = session.fade().into_iter().collect();
+            cx.invoke_with("transition.remove", json!({ "transitions": gone }));
         }
         CLEAR | RIPPLE_DELETE if chosen.is_empty() => cx.notice("No clip is selected."),
         CLEAR | RIPPLE_DELETE => {

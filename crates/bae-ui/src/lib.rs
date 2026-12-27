@@ -47,6 +47,7 @@ pub mod theme;
 pub mod titlebar;
 pub mod toolbar;
 pub mod widgets;
+pub mod work;
 pub mod workbench;
 pub mod workspace;
 
@@ -54,7 +55,7 @@ use bae_app::{AppBuilder, AppModule};
 
 pub use a11y::Accessible;
 pub use action::{ActionHandler, ActionInfo, Actions, CommandVariant, Invocation};
-pub use craft::{ClipEnd, Craft, Opened, Part, Playback, Selection};
+pub use craft::{At, ClipEnd, Craft, Opened, Part, Playback, Selection};
 pub use dialog::DialogHost;
 pub use dock::{Dock, DropZone, Frame, FrameId, Layout, Node, PanelHost, PanelId, TabInfo};
 pub use i18n::{Lang, tr};
