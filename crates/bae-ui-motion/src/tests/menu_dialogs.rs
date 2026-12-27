@@ -195,3 +195,48 @@ fn a_photoshop_picture_becomes_its_layers() {
     h.dialog_frame(Vec::new());
     assert!(!h.dialogs().is_open() && said.invocations.is_empty());
 }
+
+/// The same with an Illustrator file: a layer for each of its layers, as large as what is in it.
+#[test]
+fn an_illustrator_picture_becomes_its_layers() {
+    use bae_model::art_layer::ArtLayer;
+    const ITEM: &str = "menu.file.replace_footage.with_layered_comp";
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../bae-interop-ai/tests/data/illustrator/art_layers.ai");
+    let mut h = Harness::new();
+    let (comp, _, _) = h.comp_with_layers();
+    let whole = bae_import::probe(&[file], &Default::default()).files;
+    let out = h.run("item.import", json!({"files": whole, "comp": comp}));
+    let footage = PrimPath::new(out["items"][0].as_str().unwrap()).unwrap();
+    let source = |h: &Harness, layer: &PrimPath| {
+        let source = h.stage.prim(layer).unwrap().value("source").cloned();
+        source.and_then(|v| v.as_prim_ref().cloned()).unwrap()
+    };
+    h.session().lock().selected_items = vec![footage.clone()];
+    pick(&h, ITEM);
+    let deadline = hang_deadline();
+    let requests = loop {
+        let requests = h.dialog_frame(Vec::new());
+        if !requests.invocations.is_empty() {
+            break requests;
+        }
+        assert!(std::time::Instant::now() < deadline, "the file is not read");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    h.apply(requests);
+    assert!(!h.dialogs().is_open() && !h.stage.has_prim(&footage));
+    let layered = source(&h, &query::comp_layers(&h.stage, &comp).remove(0));
+    let layers = query::comp_layers(&h.stage, &layered);
+    let names: Vec<_> = layers
+        .iter()
+        .map(|l| query::display_name_of(&h.stage, l))
+        .collect();
+    assert_eq!((names.len(), names[0].as_str()), (16, "Title"));
+    let one = source(&h, &layers[0]);
+    let layer = ArtLayer::from_asset(&h.stage.prim(&one).unwrap()).unwrap();
+    assert!(layer.index == 15 && layer.area.is_some(), "{layer:?}");
+    h.session().lock().selected_items = vec![one];
+    let said = pick(&h, ITEM);
+    h.dialog_frame(Vec::new());
+    assert!(!h.dialogs().is_open() && said.invocations.is_empty());
+}
