@@ -1394,10 +1394,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Remove Output Module", "移除输出模块"),
     ("Not yet specified", "未指定"),
     ("Output Movie To", "将影片输出到"),
-    (
-        "Output modules must use different files.",
-        "每个输出模块需要使用不同的文件。",
-    ),
     ("Video Codec", "视频编解码器"),
     ("Save Frame As File", "帧另存为文件"),
     // AE 26's Render Queue (渲染队列) terms.
@@ -1431,7 +1427,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("File Name and Location Templates", "文件名称和位置模板"),
     ("Add Property...", "添加属性..."),
     ("Template:", "模板:"),
-    ("Please wait.", "请稍候。"),
     ("Log:", "日志:"),
     // Render Queue (AE 简体中文界面用词)
     ("Window", "窗口"),
@@ -1442,14 +1437,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Rendering", "正在渲染"),
     ("Queued", "已加入队列"),
     ("Done", "完成"),
-    (
-        "Effect “{effect}” used {used} of the {asked} pictures its settings ask for (frames {frames}): GPU memory has no room for more",
-        "效果“{effect}”需要 {asked} 幅画面，显存放不下，只用了 {used} 幅（第 {frames} 帧）",
-    ),
-    (
-        "Effect “{effect}” took {memory} of memory and was stopped before the computer ran out. Frames {frames} were rendered without it: try smaller settings",
-        "效果“{effect}”占了 {memory} 内存，为了不拖垮电脑已被结束。第 {frames} 帧没有这个效果，请把参数改小再试",
-    ),
     ("Failed", "失败"),
     (
         "Stopped ({done}/{total} frames)",
@@ -1458,11 +1445,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Stop", "停止"),
     ("Render Again", "重新渲染"),
     ("Output To", "输出到"),
-    // Output module (AE 26 输出模块设置)
-    ("PNG Sequence", "PNG 序列"),
-    ("QuickTime (Animation)", "QuickTime (动画)"),
-    ("TIFF Sequence", "TIFF 序列"),
-    ("OpenEXR Sequence", "OpenEXR 序列"),
     ("Target Bitrate", "目标比特率"),
     (
         "This format has no alpha channel.",
@@ -1490,80 +1472,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Show in Explorer", "在资源管理器中显示"),
     ("Show in Folder", "在文件夹中显示"),
     ("Rendering needs a GPU.", "渲染需要 GPU。"),
-    (
-        "Choose where to render: Output To is empty.",
-        "请选择渲染输出位置：“输出到”为空。",
-    ),
-    (
-        "The frames are outside the composition (0–{last}).",
-        "帧范围超出了合成（0–{last}）。",
-    ),
-    ("The composition no longer exists.", "合成已不存在。"),
-    (
-        "The GPU stopped drawing, so the frames would come out black. Save the project and restart BAE, then render again.",
-        "GPU 已停止绘制，渲染出来的帧会是全黑的。请保存项目、重新启动 BAE 后再渲染。",
-    ),
-    (
-        "The render stopped at frame {frame}: the footage “{file}” could not be read ({reason}). Check the file, or import it again, then render again.",
-        "渲染停在了第 {frame} 帧：素材“{file}”读不出来（{reason}）。请检查这个文件，或者重新导入，然后再渲染。",
-    ),
-    // A render that failed (#302): writing the output, preparing the project.
-    (
-        "There is not enough disk space to write “{file}”. Free up some space or choose another output folder.",
-        "磁盘空间不足，无法写入“{file}”。请清出一些空间，或者换一个输出文件夹。",
-    ),
-    (
-        "You don't have permission to replace “{file}”. Choose another file name, or make the file writable.",
-        "没有权限替换“{file}”。请换一个文件名，或者把这个文件改成可写。",
-    ),
-    (
-        "You don't have permission to write to “{folder}”. Choose another output folder.",
-        "没有权限写入“{folder}”。请换一个输出文件夹。",
-    ),
-    (
-        "The folder “{folder}” does not exist. Choose another output folder.",
-        "文件夹“{folder}”不存在。请换一个输出文件夹。",
-    ),
-    (
-        "The file “{file}” cannot be overwritten because it is used in this render. Choose another file name.",
-        "由于文件“{file}”将用于渲染，因此无法被覆盖。请换一个文件名。",
-    ),
-    (
-        "The system's video encoder stopped answering. What was rendered is in “{file}”, but the end of the movie is missing. Restart BAE before you render again.",
-        "系统的视频编码器没有反应了。已经渲染的部分在“{file}”里，但影片缺少结尾。请先重启 BAE，再重新渲染。",
-    ),
-    (
-        "{codec} could not be encoded at {size}. Choose HEVC or ProRes, or a smaller size in the output module.",
-        "无法用 {codec} 编码 {size} 的画面。请改用 HEVC 或 ProRes，或者在输出模块里把尺寸改小。",
-    ),
-    (
-        "{codec} could not be encoded at {size}. Choose ProRes, or a smaller size in the output module.",
-        "无法用 {codec} 编码 {size} 的画面。请改用 ProRes，或者在输出模块里把尺寸改小。",
-    ),
-    (
-        "Another item of this render just wrote “{file}”. Choose another file name.",
-        "这次渲染里的另一项刚写过“{file}”。请换一个文件名。",
-    ),
-    (
-        "The file “{file}” already exists. Turn off Skip existing files, or choose another file name.",
-        "文件“{file}”已存在。请关掉“跳过现有文件”，或者换一个文件名。",
-    ),
-    (
-        "“{file}” is in use by another program. Close it there, then render again.",
-        "“{file}”正被别的程序占用。请在那个程序里关掉它，再重新渲染。",
-    ),
-    (
-        "The path “{file}” is too long. Choose a shorter output folder or file name.",
-        "路径“{file}”太长。请换一个短一些的输出文件夹或文件名。",
-    ),
-    (
-        "“{file}” could not be written. The render log has the details.",
-        "无法写入“{file}”。详情见渲染日志。",
-    ),
-    (
-        "The project could not be prepared for rendering.",
-        "无法准备要渲染的项目。",
-    ),
     (
         "The file will be saved as .{ext} to match the format.",
         "文件会按格式保存为 .{ext}。",

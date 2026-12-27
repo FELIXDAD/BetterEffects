@@ -448,6 +448,5 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (NO_GUIDES, "这不是参考线文件。"),
     (STROKE_LOST, "这一笔没有保存：{error}"),
     (NO_SOUND_DEVICE, "没有可用的声音输出设备：{error}"),
-    (NO_LOG, "渲染日志没能写入：{error}"),
     (NO_ITEM_FILE, "选中的项目没有对应的文件。"),
 ];
