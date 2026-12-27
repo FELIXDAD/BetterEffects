@@ -18,6 +18,8 @@ use winit::window::Window;
 use crate::files::{FileDialogs, NoDialogs, UnsavedChoice};
 #[cfg(any(target_os = "macos", windows))]
 use crate::i18n::tr;
+#[cfg(any(target_os = "macos", windows))]
+use bae_model::project::{BAEZ_EXTENSION, PROJECT_EXTENSIONS};
 
 /// The native dialogs, as sheets / owned windows of `parent`.
 pub struct Native {
@@ -42,6 +44,16 @@ impl Native {
     }
 }
 
+/// What this program's own projects are called in the Save dialog.
+#[cfg(any(target_os = "macos", windows))]
+fn own_project() -> &'static str {
+    tr(match bae_platform::product().extension {
+        "bai" => "BAI Project",
+        "bpr" => "BPR Project",
+        _ => "BAE Project",
+    })
+}
+
 #[cfg(any(target_os = "macos", windows))]
 impl FileDialogs for Native {
     fn pick_project(&mut self) -> Option<PathBuf> {
@@ -49,7 +61,8 @@ impl FileDialogs for Native {
         let dialog = self.files().set_title(tr("Open Project"));
         // Premiere's own in the program that edits (`files::opens_as_premiere`).
         let premiere = bae_platform::product().workspace == bae_platform::BPR.workspace;
-        let mut all = vec!["bae", "baez", "aep", "mogrt"];
+        let mut all = PROJECT_EXTENSIONS.to_vec();
+        all.extend([BAEZ_EXTENSION, "aep", "mogrt"]);
         all.extend(premiere.then_some("prproj"));
         #[cfg(target_os = "macos")]
         {
@@ -60,15 +73,14 @@ impl FileDialogs for Native {
         #[cfg(windows)]
         {
             all.push("json");
+            let mut own = PROJECT_EXTENSIONS.to_vec();
+            own.extend([BAEZ_EXTENSION, "json"]);
             let mut dialog = dialog.add_filter(tr("All Acceptable Files"), &all);
             if premiere {
                 dialog = dialog.add_filter(tr("Premiere Project (.prproj)"), &["prproj"]);
             }
             dialog
-                .add_filter(
-                    tr("BAE Project (.bae, .baez, project.json)"),
-                    &["bae", "baez", "json"],
-                )
+                .add_filter(tr("BAE Project (.bae, .baez, project.json)"), &own)
                 .add_filter(tr("After Effects Project (.aep)"), &["aep"])
                 .add_filter(tr("Motion Graphics Template (.mogrt)"), &["mogrt"])
                 .pick_file()
@@ -83,7 +95,7 @@ impl FileDialogs for Native {
                 .set_title(tr("Save As"))
                 .set_file_name(name)
                 .set_format_label(tr("Format:"))
-                .add_filter(tr("BAE Project"), &["bae"])
+                .add_filter(own_project(), &[bae_platform::product().extension])
                 .add_filter(tr("BAE Package"), &["baez"])
                 .add_filter(tr("After Effects Project (.aep)"), &["aep"]);
             if let Some(dir) = dir {
@@ -99,7 +111,7 @@ impl FileDialogs for Native {
                 name,
                 dir,
                 types: &[
-                    (tr("BAE Project"), "bae"),
+                    (own_project(), bae_platform::product().extension),
                     (tr("BAE Package"), "baez"),
                     (tr("After Effects Project (.aep)"), "aep"),
                 ],
