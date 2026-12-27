@@ -253,6 +253,9 @@ fn rough_output(@builtin(global_invocation_id) id: vec3<u32>) {
     let q = (vec2<f32>(p) + 0.5 - f.arg[1].xy) / f.arg[1].zw;
     var rgb = straight(select(blur, c, c.a > 0.0));
     let b = min(blur.a, 1.0);
+    // Roughen, Roughen Color and Spiky: the colours run into each other near an edge, as
+    // the blur has them.
+    if mode <= 2 || mode == 4 { rgb = mix(straight(blur), rgb, c.a * b); }
     let slope = 4.0 * b * (1.0 - b);
     var coverage = c.a;
     if mode <= 4 {
