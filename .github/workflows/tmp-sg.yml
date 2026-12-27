@@ -1,0 +1,20 @@
+name: tmp script-ai
+on: { push: { branches: ['tmp/sg-script-ai'] } }
+permissions: { contents: read }
+concurrency: { group: sg-script-ai, cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: line-tables-only, CARGO_PROFILE_TEST_DEBUG: line-tables-only, RUST_BACKTRACE: 1 }
+jobs:
+  t:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: 'tmp-sg-ae', save-if: true, cache-on-failure: true }
+      - run: |
+          cargo test --locked -p bae-script --test scripts -- illustrator point_footage 2>&1 | tail -20
+          cargo test --locked -p bae-motion --lib -- vector_outlines 2>&1 | tail -20
+          cargo test --locked -p bae-agent --lib -- guide 2>&1 | tail -20
