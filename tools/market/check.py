@@ -176,10 +176,28 @@ def draw(bae, home, entry, info, out, f):
                 f.look.append(f"{name}: with its first values it changes nothing one could see")
             else:
                 f.fine.append(f"{name} draws")
-        for template in info.get("template_files", []):
-            f.fine.append(f"template {Path(template).name}")
+        folder = home / "plugins" / entry["id"] / info["version"]
+        moved = 0
+        for number, preset in enumerate(info.get("preset_files", [])):
+            if preset.endswith(".baepreset"):
+                c, layer = comp(f"preset {number}", "c.layers.addText('Preset')")
+                held = json.loads((folder / preset).read_text("utf-8"))
+                parts = ("effects", "properties", "styles", "contents")
+                held = {k: held[k] for k in parts if k in held}
+                mcp.tool("effect_apply_preset", layers=[layer], **held)
+                moved += 1
+        if moved:
+            f.fine.append(f"{moved} presets go onto a layer")
     finally:
         mcp.close()
+    for template in info.get("template_files", []):
+        env = dict(os.environ, BAE_HOME=str(home))
+        done = subprocess.run([bae, "--headless", str(folder / template)], env=env, capture_output=True, text=True,
+                              timeout=120)
+        if done.returncode:
+            f.wrong.append(f"{template} does not open: {done.stderr.strip()[-300:]}")
+        else:
+            f.fine.append(f"{Path(template).name} opens")
 
 
 def package(bae, entry, version, market, out, f):
