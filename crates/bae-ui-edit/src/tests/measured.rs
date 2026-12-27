@@ -886,3 +886,109 @@ fn how_a_cut_is_trimmed() {
     b.click(at("V1", 3.78));
     assert_eq!(b.session.lock().trims, Some(s(3.8)));
 }
+
+/// PR-TIMELINE-276 to 282: from the playhead on the picture stands still and its sound goes on, or
+/// it does for two seconds in between. What stands still is linked with nothing, and what was
+/// selected stays selected. The window says which frame it is (how it opens is
+/// PR-FRAME-HOLD-101; what it does was not measured).
+#[test]
+fn a_frame_is_held() {
+    let mut b = four();
+    let held = |b: &Bench, kind| -> Vec<Option<f64>> {
+        let t = b.timeline();
+        let frame = t.sequence.frame_rate.frame_duration();
+        let all = t.clips().filter(|(i, _)| t.tracks[*i].info.kind == kind);
+        let shows = all.map(|(_, c)| Some((c.held(frame)?.as_seconds() * 100.0).round() / 100.0));
+        shows.collect()
+    };
+    // How many each picture is linked with, itself too.
+    let linked = |b: &Bench| -> Vec<usize> {
+        let t = b.timeline();
+        let all = t.tracks[0].clips().iter();
+        all.map(|c| t.linked(&c.path).len().max(1)).collect()
+    };
+    // With its sound or the picture alone, in the clip or at its last frame.
+    for (alone, at_) in [(false, 2.4), (true, 2.4), (false, 3.96)] {
+        b.look_at(8.5);
+        b.session.lock().selected.clear();
+        let keys = if alone {
+            Modifiers::ALT
+        } else {
+            Modifiers::NONE
+        };
+        b.with(keys, |b| b.click(at("V1", 3.0)));
+        b.look_at(at_);
+        b.action("edit.hold_frame", Value::Null);
+        b.frame(Vec::new());
+        let there = [
+            format!("V1 0-2@4 2-{at_}@4 {at_}-4@{} 4-6@4 6-8@4", at_ + 2.0),
+            "A1 0-2@4 2-4@4 4-6@4 6-8@4".to_owned(),
+        ];
+        assert_eq!(b.picture(), there);
+        assert_eq!(held(&b, V), [None, None, Some(at_ + 2.0), None, None]);
+        assert_eq!(linked(&b), [2, 2, 1, 2, 2]);
+        assert_eq!(b.picked(), if alone { "V1 2" } else { "V1 2 A1 2" });
+        assert_eq!(b.now(), at_);
+        b.undo();
+        assert_eq!(b.picture(), four().picture());
+    }
+    // Two seconds go in, on the track of the sound as nothing, also of a picture alone.
+    for alone in [false, true] {
+        b.session.lock().selected.clear();
+        let keys = if alone {
+            Modifiers::ALT
+        } else {
+            Modifiers::NONE
+        };
+        b.with(keys, |b| b.click(at("V1", 3.0)));
+        b.look_at(2.4);
+        b.action("edit.hold_frame", json!({"insert": true}));
+        b.frame(Vec::new());
+        let there = [
+            "V1 0-2@4 2-2.4@4 2.4-4.4@4.4 4.4-6@4.4 6-8@4 8-10@4",
+            "A1 0-2@4 2-2.4@4 4.4-6@4.4 6-8@4 8-10@4",
+        ];
+        assert_eq!(b.picture(), there);
+        assert_eq!(held(&b, V)[2..4], [Some(4.4), None]);
+        assert_eq!(linked(&b), [2, 2, 1, 2, 2, 2]);
+        b.undo();
+    }
+    // At its first frame it goes in before the clip; beside what is selected nothing happens.
+    b.look_at(2.0);
+    b.action("edit.hold_frame", json!({"insert": true}));
+    b.frame(Vec::new());
+    let there = [
+        "V1 0-2@4 2-4@4 4-6@4 6-8@4 8-10@4",
+        "A1 0-2@4 4-6@4 6-8@4 8-10@4",
+    ];
+    assert_eq!(b.picture(), there);
+    assert_eq!(held(&b, V)[1..3], [Some(4.0), None]);
+    b.undo();
+    b.look_at(4.5);
+    b.action("edit.hold_frame", Value::Null);
+    b.frame(Vec::new());
+    assert_eq!(b.picture(), four().picture());
+    b.session.lock().selected.clear();
+
+    let text = |t: &str| Said::Text(t.into());
+    assert_eq!(b.dialog("pr.frame_hold", &[]), None);
+    b.click(at("V1", 2.5));
+    b.look_at(2.6);
+    for (says, is) in [
+        (vec![], Some(4.6)),
+        (vec![("where", text("in"))], Some(4.0)),
+        (vec![("where", text("out"))], Some(5.96)),
+        (vec![("where", text("playhead"))], Some(4.6)),
+        // (The film says no rate: thirty a second.)
+        (vec![("frame", text("00:00:05:06"))], Some(5.2)),
+        (
+            vec![("where", text("sequence")), ("frame", text("00:00:03:00"))],
+            Some(5.0),
+        ),
+        (vec![("on", Said::On(false))], None),
+    ] {
+        b.dialog("pr.frame_hold", &says).unwrap();
+        assert_eq!(held(&b, V), [None, is, None, None], "{says:?}");
+    }
+    assert_eq!(held(&b, A), [None; 4]);
+}
