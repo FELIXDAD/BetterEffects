@@ -4,22 +4,39 @@ import json
 from pathlib import Path
 
 
+def screenshots(value):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == "screenshot":
+                yield item
+            else:
+                yield from screenshots(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from screenshots(item)
+
+
 def verify(root, shots):
     count = states = rects = 0
     seen = set()
-    for path in sorted((root / "interaction").glob("*.json")):
+    folder = root / "interaction"
+    records = sorted(folder.glob("*.json"))
+    if {p.stem for p in records} != {p.stem for p in folder.glob("*.md")}:
+        raise ValueError("Different Markdown and JSON record sets")
+    images = set()
+    for path in records:
         doc = json.loads(path.read_text(encoding="utf-8"))
         text = path.with_suffix(".md").read_text(encoding="utf-8")
         count += 1
-        if "layout" not in doc:
-            continue
         for case in doc["cases"]:
             if case["id"] not in text:
                 raise ValueError(f"{path.name}: case missing in Markdown: {case['id']}")
-        for view in doc["layout"]:
-            name = view["screenshot"]
+        for name in screenshots(doc):
             if not name.endswith(".png") or "/" in name or "\\" in name or ":" in name:
                 raise ValueError(f"{path.name}: invalid screenshot name")
+            images.add(name)
+        for view in doc.get("layout", []):
+            name = view["screenshot"]
             if name in seen:
                 raise ValueError(f"Duplicate measurement: {name}")
             seen.add(name)
@@ -40,7 +57,12 @@ def verify(root, shots):
                         raise ValueError(f"{name}: empty {key} rectangle")
                     rects += 1
             states += 1
-    print(f"{count} document pairs, {states} measured layouts, {rects} rectangles")
+    if shots:
+        missing = sorted(name for name in images if not (shots / name).is_file())
+        if missing:
+            raise ValueError(f"Missing local screenshots: {missing}")
+    print(f"{count} document pairs, {states} measured layouts, {rects} rectangles, "
+          f"{len(images)} referenced screenshots")
 
 
 if __name__ == "__main__":
