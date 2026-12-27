@@ -560,67 +560,77 @@
           "label": "半径",
           "initialText": "27",
           "unit": "px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 500,
+          "rangeCase": "PS-HDRRANGE-001"
         },
         {
           "label": "强度",
           "initialText": "0.52",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.1,
+          "maximum": 4.0,
+          "rangeCase": "PS-HDRRANGE-002"
         },
         {
           "label": "灰度系数",
           "initialText": "1.00",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.01,
+          "maximum": 9.99,
+          "rangeCase": "PS-HDRRANGE-003"
         },
         {
           "label": "曝光度",
           "initialText": "0.00",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -5.0,
+          "maximum": 5.0,
+          "rangeCase": "PS-HDRRANGE-004"
         },
         {
           "label": "细节",
           "initialText": "+30",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": -100,
+          "maximum": 300,
+          "rangeCase": "PS-HDRRANGE-005"
         },
         {
           "label": "阴影",
           "initialText": "0",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": -100,
+          "maximum": 100,
+          "rangeCase": "PS-HDRRANGE-006"
         },
         {
           "label": "高光",
           "initialText": "0",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": -100,
+          "maximum": 100,
+          "rangeCase": "PS-HDRRANGE-007"
         },
         {
           "label": "自然饱和度",
           "initialText": "0",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": -100,
+          "maximum": 100,
+          "rangeCase": "PS-HDRRANGE-008"
         },
         {
           "label": "饱和度",
           "initialText": "+20",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": -100,
+          "maximum": 100,
+          "rangeCase": "PS-HDRRANGE-009"
         }
       ],
       "observations": [
+        "hdr-ranges",
         "hdr-toning"
       ]
     },

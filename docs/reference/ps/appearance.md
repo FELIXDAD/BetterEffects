@@ -2,7 +2,7 @@
 
 Photoshop 27.3.1，Windows 11，简体中文，144 DPI。所有坐标以原图像素除以 1.5 换算到 100%。
 
-共 326 对记录、2017 条用例。317 对包含 layout 数组，共 1276 张已量布局。面板清单 49 项，其中 8 项属服务或联网入口。其余 41 项中，37 项已有实测关联。关联数不表示操作已全部覆盖。
+共 327 对记录、2026 条用例。318 对包含 layout 数组，共 1285 张已量布局。面板清单 49 项，其中 8 项属服务或联网入口。其余 41 项中，37 项已有实测关联。关联数不表示操作已全部覆盖。
 
 顶层位置和取色见 [工作区](interaction/workspace.md)，此记录用 areas 存放矩形。
 
@@ -186,6 +186,7 @@ Photoshop 27.3.1，Windows 11，简体中文，144 DPI。所有坐标以原图�
 | [渐变](interaction/gradients.md) | 4 | 3 | 1 | 1 | 17 |
 | [从图层建立组](interaction/group-from-layers.md) | 2 | 1 | 0 | 0 | — |
 | [从 32 位转为 16 位时的 HDR 色调](interaction/hdr-conversion.md) | 2 | 1 | 0 | 0 | — |
+| [HDR 色调输入边界](interaction/hdr-ranges.md) | 9 | 9 | 0 | 0 | — |
 | [HDR 色调](interaction/hdr-toning.md) | 2 | 1 | 0 | 0 | — |
 | [高反差保留](interaction/high-pass.md) | 2 | 1 | 0 | 0 | — |
 | [直方图](interaction/histogram.md) | 4 | 3 | 1 | 1 | 8 |
