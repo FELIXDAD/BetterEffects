@@ -134,7 +134,7 @@ pub(crate) struct Placed {
 }
 
 /// Those of the sequence in front, or of its clips that show `whose`.
-fn listed(
+pub(crate) fn listed(
     session: &EditSession,
     stage: &Stage,
     t: &Timeline,
