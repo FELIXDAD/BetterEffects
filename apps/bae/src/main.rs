@@ -17,6 +17,7 @@ mod acceptance;
 mod agent_feed;
 mod agent_host;
 mod agent_render;
+mod agent_track;
 mod autosave;
 mod cep;
 mod collab;

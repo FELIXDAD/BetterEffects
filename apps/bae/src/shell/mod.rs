@@ -2284,6 +2284,8 @@ impl Shell {
             self.prefs.clone(),
         ));
         service.set_renderer(frames.clone());
+        let tracks = crate::agent_track::AgentTracks::new(&self.app, frames.clone(), true);
+        service.set_analyses(Arc::new(tracks));
         self.app.insert_resource(frames);
         let proxy = std::sync::Mutex::new(self.proxy.clone());
         service.set_wake(move || {

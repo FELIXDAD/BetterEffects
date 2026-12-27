@@ -9,7 +9,7 @@ use bae_model::BezierPath;
 
 /// AE's two face-tracking Methods, after the others in its popup; BAE lists
 /// them greyed (they need a face landmark model).
-pub(crate) const FACE_METHODS: [&str; 2] = [
+pub const FACE_METHODS: [&str; 2] = [
     "Face Tracking (Outline Only)",
     "Face Tracking (Detailed Features)",
 ];
@@ -17,7 +17,7 @@ pub(crate) const FACE_METHODS: [&str; 2] = [
 /// The Tracker panel's Method for masks (AE's order; AE's two face-tracking
 /// methods are not offered).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum MaskMethod {
+pub enum MaskMethod {
     Position,
     PositionRotation,
     #[default]
@@ -27,7 +27,7 @@ pub(crate) enum MaskMethod {
 }
 
 impl MaskMethod {
-    pub(crate) const ALL: [(MaskMethod, &'static str); 5] = [
+    pub const ALL: [(MaskMethod, &'static str); 5] = [
         (MaskMethod::Position, "Position"),
         (MaskMethod::PositionRotation, "Position & Rotation"),
         (
@@ -62,15 +62,31 @@ impl MaskMethod {
     }
 }
 
+/// The `attr.set_many` edits that key the tracked mask paths.
+pub fn keys(
+    stage: &Stage,
+    frames: &[(Time, Vec<(PrimPath, BezierPath)>)],
+) -> Vec<serde_json::Value> {
+    frames
+        .iter()
+        .flat_map(|(t, paths)| {
+            paths.iter().map(move |(m, path)| {
+                serde_json::json!({"path": m, "attr": "path", "time": query::to_key_time(stage, m, *t),
+                       "value": Value::Bezier(path.clone().into())})
+            })
+        })
+        .collect()
+}
+
 /// How a mask moves from one frame to the next.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Warp {
+pub enum Warp {
     Affine(DAffine2),
     Homography(DMat3),
 }
 
 impl Warp {
-    pub(crate) fn point(&self, p: DVec2) -> DVec2 {
+    pub fn point(&self, p: DVec2) -> DVec2 {
         match self {
             Warp::Affine(a) => a.transform_point2(p),
             Warp::Homography(h) => {
@@ -81,7 +97,7 @@ impl Warp {
     }
 
     /// `path` moved: its vertices, and its tangent handles as points.
-    pub(crate) fn path(&self, path: &BezierPath) -> BezierPath {
+    pub fn path(&self, path: &BezierPath) -> BezierPath {
         let mut out = path.clone();
         for (i, v) in path.vertices.iter().enumerate() {
             let v = DVec2::from(*v);
@@ -100,7 +116,7 @@ impl Warp {
 
 /// The transform of `method` that best takes `from` to `to` (least squares;
 /// Perspective needs four points). `None` without enough points.
-pub(crate) fn fit(method: MaskMethod, from: &[DVec2], to: &[DVec2]) -> Option<Warp> {
+pub fn fit(method: MaskMethod, from: &[DVec2], to: &[DVec2]) -> Option<Warp> {
     let n = from.len().min(to.len());
     let method = method.within(n)?;
     let mean = |v: &[DVec2]| v[..n].iter().copied().sum::<DVec2>() / n as f64;
@@ -216,12 +232,12 @@ impl Analysis<'_> {
     /// Follows `masks` (path at the start frame each) from the start frame in
     /// the analysis direction; `emit` gets every frame's paths, the start's
     /// first.
-    pub(super) fn track_masks(
+    pub fn track_masks(
         &self,
         masks: &[(PrimPath, BezierPath)],
         method: MaskMethod,
         picture: &mut impl FnMut(Time) -> Result<Image, String>,
-        mut emit: impl FnMut(Time, Vec<(PrimPath, BezierPath)>) -> Result<(), String>,
+        mut emit: impl FnMut(Time, Vec<(PrimPath, BezierPath)>, f64) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut t = self.start;
         if t < self.lo || t >= self.hi || t + self.stride < self.lo || t + self.stride >= self.hi {
@@ -230,7 +246,7 @@ impl Analysis<'_> {
         let mut previous = picture(t)?;
         let mut paths: Vec<(PrimPath, BezierPath)> = masks.to_vec();
         let mut velocity = vec![DVec2::ZERO; paths.len()];
-        emit(t, paths.clone())?;
+        emit(t, paths.clone(), 100.)?;
         while !self.stop.load(Ordering::Relaxed) {
             let next = t + self.stride;
             if next < self.lo || next >= self.hi {
@@ -241,6 +257,7 @@ impl Analysis<'_> {
                 f64::from(image.texture().width().max(2)),
                 f64::from(image.texture().height().max(2)),
             );
+            let mut sure = 100_f64;
             for ((_, path), v) in paths.iter_mut().zip(&mut velocity) {
                 let (from, feature) = probes(path, method);
                 let feature = feature.min(limit);
@@ -262,7 +279,7 @@ impl Analysis<'_> {
                     &self.gpu.gpu,
                     image.texture(),
                     &regions,
-                    super::super::gpu::Options {
+                    crate::gpu::Options {
                         channel: 1,
                         subpixel: true,
                         field: image.field,
@@ -270,6 +287,8 @@ impl Analysis<'_> {
                         enhance: 0,
                     },
                 )?;
+                let alike: f64 = hits.iter().map(|h| f64::from(h[2]).clamp(0., 1.)).sum();
+                sure = sure.min(100. * alike / hits.len().max(1) as f64);
                 let (mut src, mut dst) = (Vec::new(), Vec::new());
                 for (p, hit) in from.iter().zip(&hits) {
                     if hit[2] < MIN_CONFIDENCE {
@@ -288,7 +307,7 @@ impl Analysis<'_> {
                         / src.len() as f64;
                 }
             }
-            emit(next, paths.clone())?;
+            emit(next, paths.clone(), sure)?;
             t = next;
             previous = image;
             if self.single {

@@ -609,6 +609,8 @@ function __key(k, index) {
   k.index = index;
   Object.defineProperty(k, "toString", { value: function () { return String(this.value); } });
   Object.defineProperty(k, "__isKey", { value: true });
+  // `key(1)[0]` is of its value, as the property's own (AE).
+  for (var i = 0; i < 4; i++) Object.defineProperty(k, i, { get: __component(i) });
   return k;
 }
 // A property that does not animate: its value at every time.
@@ -1274,12 +1276,17 @@ TextStyle.prototype = {
 });
 
 // `transform.position[0]` and `.length` read the value, as in AE: getters on
-// the prototype (a Proxy would trap every method and field access).
+// the prototype (a Proxy would trap every method and field access). A number has one
+// component: `transform.rotation[0]`, `effect("Speed")("Slider")[0]` (AE 26.2.1).
+function __component(i) {
+  return function () {
+    var v = this.value;
+    if (__isArr(v) || typeof v === "string") return v[i];
+    return i === 0 && (typeof v === "number" || typeof v === "boolean") ? v : undefined;
+  };
+}
 (function () {
-  function index(i) {
-    return function () { var v = this.value; return __isArr(v) || typeof v === "string" ? v[i] : undefined; };
-  }
-  for (var i = 0; i < 16; i++) Object.defineProperty(Property.prototype, String(i), { get: index(i) });
+  for (var i = 0; i < 16; i++) Object.defineProperty(Property.prototype, String(i), { get: __component(i) });
   Object.defineProperty(Property.prototype, "length", {
     get: function () { var v = this.value; return __isArr(v) || typeof v === "string" ? v.length : 1; },
   });

@@ -1538,16 +1538,16 @@ unsafe extern "C" fn installed_name<const WHICH: usize>(
     let (Some(names), false) = (at.and_then(|i| all.get(i)), out.is_null()) else {
         return crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err);
     };
-    let bytes = match WHICH {
-        // (A match name is UTF-8, the others the system's text.)
-        0 => names[0].clone().into_bytes(),
-        _ => crate::host::to_platform_text(&names[WHICH]),
-    };
     let most = [
         ae::AEGP_MAX_EFFECT_MATCH_NAME_SIZE,
         ae::AEGP_MAX_EFFECT_NAME_SIZE,
         ae::AEGP_MAX_EFFECT_CATEGORY_NAME_SIZE,
     ][WHICH] as usize;
+    let bytes = match WHICH {
+        // (A match name is UTF-8, the others the system's text.)
+        0 => names[0].clone().into_bytes(),
+        _ => crate::host::platform_text_in(&names[WHICH], most),
+    };
     let n = bytes.len().min(most - 1);
     // SAFETY: the plug-in's buffer of that size.
     unsafe {
@@ -2734,8 +2734,7 @@ static PERSISTENT_DATA_SUITE3: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
 /// AEGP_ReportInfo: what the plug-in would show the user.
 unsafe extern "C" fn report_info(_: ae::AEGP_PluginID, info: *const std::ffi::c_char) -> ae::A_Err {
     if !info.is_null() {
-        // SAFETY: plug-ins pass a C string.
-        let text = unsafe { std::ffi::CStr::from_ptr(info) }.to_string_lossy();
+        let text = crate::host::c_str(info);
         eprintln!("bae-aex-runner: the plug-in reports: {text}");
     }
     ok()

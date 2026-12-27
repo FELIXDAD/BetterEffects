@@ -2287,6 +2287,18 @@ impl AexEffect {
         crate::sound::listen(params, asks, layer_of, again)
     }
 
+    /// How much of the layer layer parameter `index` is set to the plug-in gets: what the
+    /// menu beside it says, its source at first (AE).
+    fn stage_of(&self, params: &EffectParams<'_>, index: u32) -> LayerStage {
+        let param = self.params.iter().find(|p| p.index == index);
+        let menu = param.map(|p| bae_model::effect::layer_stage_id(p.disk_id.0));
+        match menu.and_then(|id| params.popup(id)) {
+            Some(2) => LayerStage::Masks,
+            Some(3) => LayerStage::EffectsAndMasks,
+            _ => LayerStage::Source,
+        }
+    }
+
     fn param_layers(&self, params: &EffectParams<'_>) -> Vec<(u32, LayerDependency)> {
         self.layer_inputs(params.effect)
             .map(|(index, layer)| {
@@ -2295,7 +2307,7 @@ impl AexEffect {
                     LayerDependency {
                         layer: layer.clone(),
                         time: params.comp_time,
-                        stage: LayerStage::EffectsAndMasks,
+                        stage: self.stage_of(params, index),
                     },
                 )
             })

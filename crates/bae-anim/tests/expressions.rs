@@ -1206,6 +1206,47 @@ fn property_index_and_length_read_its_value() {
     assert_eq!(ec.layers[0].transform.rotation.z, 122.0);
 }
 
+/// A property of one number has one component (AE 26.2.1): `transform.rotation[0]`, a slider's, a
+/// key's. Its value is a plain number, which has none.
+#[test]
+fn a_number_property_has_one_component() {
+    let s = stage(|b| {
+        let l = b.layer(MAIN, "A", "solid");
+        b.set(&l, "transform:opacity", 80.0);
+        let mut keyed = AttrSpec::default();
+        for (t, x) in [(0.0, 3.0), (2.0, 7.0)] {
+            let at = Keyframe::linear(Value::Vec3([x, 9.0, 0.0]));
+            keyed.keyframes.insert(secs(t), at);
+        }
+        b.spec(&l, "transform:position", keyed);
+        for (name, source) in [
+            ("one", "thisComp.layer('A').transform.opacity[0] + 1"),
+            (
+                "keys",
+                "thisComp.layer('A').transform.position.key(2)[0] * 10 + thisComp.layer('A').transform.position.key(1)[1]",
+            ),
+            ("own", "[transform.rotation[0] + thisProperty[0]]"),
+            (
+                "value",
+                "thisComp.layer('A').transform.opacity.value[0] === undefined ? 1 : 2",
+            ),
+        ] {
+            let reader = b.layer(MAIN, name, "null");
+            b.expr(&reader, "transform:rotation", 5.0, source);
+        }
+    });
+    let ec = eval(&s, 1.0);
+    assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+    let z = |name: &str| {
+        let layer = ec.layers.iter().find(|l| &*l.name == name).unwrap();
+        layer.transform.rotation.z
+    };
+    assert_eq!(
+        [z("one"), z("keys"), z("own"), z("value")],
+        [81.0, 79.0, 10.0, 1.0]
+    );
+}
+
 fn doc(text: &str) -> Value {
     Value::TextDocument(Box::new(TextDocument::new(text, "ArialMT", 50.0)))
 }

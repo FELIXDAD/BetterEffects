@@ -566,6 +566,7 @@ dependencies = [
  "bae-script",
  "bae-sync",
  "bae-text",
+ "bae-track",
  "bae-ui",
  "bae-ui-collab",
  "bae-ui-motion",
@@ -1247,6 +1248,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bae-track"
+version = "0.2.5"
+dependencies = [
+ "bae-anim",
+ "bae-app",
+ "bae-gpu",
+ "bae-model",
+ "bae-motion",
+ "bae-render",
+ "flate2",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "bae-ui"
 version = "0.2.5"
 dependencies = [
@@ -1308,6 +1324,7 @@ dependencies = [
  "bae-render",
  "bae-script",
  "bae-text",
+ "bae-track",
  "bae-ui",
  "bae-vector",
  "bae-vision",

@@ -4802,6 +4802,7 @@ impl Run<'_> {
                     }
                     return l.0.borrow().get(i as usize).cloned();
                 }
+                let property = matches!(&a, V::Prop(_));
                 let (a, V::N(i)) = (self.val(a)?, i) else {
                     return None;
                 };
@@ -4813,6 +4814,8 @@ impl Run<'_> {
                     V::A(a) => V::N(*a.get(i as usize)?),
                     V::Strings(a) => V::S(a.get(i as usize)?.clone()),
                     V::Args(a) => a.get(i as usize)?.clone(),
+                    // A property of one number has one component.
+                    V::N(n) if property && i == 0.0 => V::N(n),
                     _ => return None,
                 }
             }
