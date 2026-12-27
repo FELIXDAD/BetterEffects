@@ -51,7 +51,10 @@
             52.67,
             21.33
           ],
-          "enabled": true
+          "enabled": true,
+          "name": "叠加模式",
+          "en": "Overlay Mode",
+          "display": "正常"
         },
         {
           "kind": "Edit",
@@ -67,7 +70,10 @@
             "face": "Tahoma",
             "lfHeight": -16,
             "px": 10.67
-          }
+          },
+          "name": "不透明度",
+          "en": "Opacity",
+          "display": "100%"
         },
         {
           "kind": "Static",
@@ -83,7 +89,9 @@
             "face": "Tahoma",
             "lfHeight": -16,
             "px": 10.67
-          }
+          },
+          "name": "不透明度",
+          "en": "Opacity"
         },
         {
           "kind": "Edit",
@@ -99,7 +107,10 @@
             "face": "Tahoma",
             "lfHeight": -16,
             "px": 10.67
-          }
+          },
+          "name": "帧位移",
+          "en": "Frame Offset",
+          "display": "0"
         },
         {
           "kind": "Static",
@@ -115,7 +126,9 @@
             "face": "Tahoma",
             "lfHeight": -16,
             "px": 10.67
-          }
+          },
+          "name": "帧位移",
+          "en": "Frame Offset"
         },
         {
           "kind": "Static",
@@ -131,7 +144,9 @@
             "face": "Tahoma",
             "lfHeight": -16,
             "px": 10.67
-          }
+          },
+          "name": "角度单位",
+          "en": "Angle Unit"
         },
         {
           "kind": "Edit",
@@ -147,7 +162,10 @@
             "face": "Tahoma",
             "lfHeight": -16,
             "px": 10.67
-          }
+          },
+          "name": "旋转",
+          "en": "Rotation",
+          "display": "0.0"
         },
         {
           "kind": "Edit",
@@ -163,7 +181,10 @@
             "face": "Tahoma",
             "lfHeight": -16,
             "px": 10.67
-          }
+          },
+          "name": "高度",
+          "en": "Height",
+          "display": "100.0%"
         },
         {
           "kind": "Static",
@@ -179,7 +200,9 @@
             "face": "Tahoma",
             "lfHeight": -16,
             "px": 10.67
-          }
+          },
+          "name": "高度",
+          "en": "Height"
         },
         {
           "kind": "Edit",
@@ -195,7 +218,10 @@
             "face": "Tahoma",
             "lfHeight": -16,
             "px": 10.67
-          }
+          },
+          "name": "宽度",
+          "en": "Width",
+          "display": "100.0%"
         },
         {
           "kind": "Static",
@@ -211,7 +237,9 @@
             "face": "Tahoma",
             "lfHeight": -16,
             "px": 10.67
-          }
+          },
+          "name": "宽度",
+          "en": "Width"
         },
         {
           "kind": "Edit",
@@ -227,7 +255,10 @@
             "face": "Tahoma",
             "lfHeight": -16,
             "px": 10.67
-          }
+          },
+          "name": "垂直位移",
+          "en": "Y Offset",
+          "display": "0 像素"
         },
         {
           "kind": "Static",
@@ -243,7 +274,9 @@
             "face": "Tahoma",
             "lfHeight": -16,
             "px": 10.67
-          }
+          },
+          "name": "垂直位移",
+          "en": "Y Offset"
         },
         {
           "kind": "Edit",
@@ -259,7 +292,10 @@
             "face": "Tahoma",
             "lfHeight": -16,
             "px": 10.67
-          }
+          },
+          "name": "水平位移",
+          "en": "X Offset",
+          "display": "0 像素"
         },
         {
           "kind": "Static",
@@ -275,7 +311,9 @@
             "face": "Tahoma",
             "lfHeight": -16,
             "px": 10.67
-          }
+          },
+          "name": "水平位移",
+          "en": "X Offset"
         },
         {
           "kind": "Static",
@@ -291,7 +329,9 @@
             "face": "Tahoma",
             "lfHeight": -16,
             "px": 10.67
-          }
+          },
+          "name": "位移",
+          "en": "Offset"
         },
         {
           "kind": "Static",
@@ -330,6 +370,134 @@
         30.0,
         260.0,
         266.0
+      ],
+      "ink": [
+        {
+          "label": "来源 1",
+          "rect": [
+            60.0,
+            36.67,
+            25.33,
+            25.33
+          ]
+        },
+        {
+          "label": "来源 2",
+          "rect": [
+            90.67,
+            40.67,
+            19.33,
+            16.67
+          ]
+        },
+        {
+          "label": "来源 3",
+          "rect": [
+            119.33,
+            40.67,
+            19.33,
+            16.67
+          ]
+        },
+        {
+          "label": "来源 4",
+          "rect": [
+            148.67,
+            40.67,
+            19.33,
+            16.67
+          ]
+        },
+        {
+          "label": "来源 5",
+          "rect": [
+            177.33,
+            40.67,
+            19.33,
+            16.67
+          ]
+        },
+        {
+          "label": "水平翻转",
+          "rect": [
+            112.0,
+            96.0,
+            16.0,
+            12.67
+          ]
+        },
+        {
+          "label": "垂直翻转",
+          "rect": [
+            114.67,
+            128.0,
+            12.0,
+            16.0
+          ]
+        },
+        {
+          "label": "锁定比例",
+          "rect": [
+            236.67,
+            104.0,
+            19.33,
+            32.67
+          ]
+        },
+        {
+          "label": "复位变换",
+          "rect": [
+            236.67,
+            155.33,
+            13.33,
+            12.0
+          ]
+        },
+        {
+          "label": "锁定帧",
+          "rect": [
+            167.33,
+            190.0,
+            53.33,
+            12.0
+          ]
+        },
+        {
+          "label": "显示叠加",
+          "rect": [
+            6.67,
+            220.0,
+            66.0,
+            12.0
+          ]
+        },
+        {
+          "label": "已剪切",
+          "rect": [
+            175.33,
+            232.0,
+            54.0,
+            12.0
+          ]
+        },
+        {
+          "label": "自动隐藏",
+          "rect": [
+            176.0,
+            248.67,
+            65.33,
+            12.0
+          ]
+        },
+        {
+          "label": "反相",
+          "rect": [
+            176.0,
+            264.67,
+            41.33,
+            12.0
+          ]
+        }
       ]
     }
   ],
