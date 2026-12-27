@@ -2,7 +2,7 @@
 
 Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中文 · 3840 × 2160，150% · 2026-12-27
 
-3 条记录。已测打开、初始界面和 Esc 退出。尚未测试输入边界、快捷键焦点、确认后的结果和撤销。
+13 条实测。已测初值、输入失焦和 Esc 取消。未测三点透视、保存预设与确认后的结果。
 
 坐标和尺寸均为系统缩放 100% 的 px，由实测物理像素除以 1.5，保留至多两位小数。矩形为左、上、宽、高。以各截图左上角为原点。画布缩放不影响界面读数。 [结构化数据](define-grid.json) 逐状态列出原生文本框和可见内容分组。可见内容为像素边界，点击热区另测。
 
@@ -58,3 +58,26 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | 不透明度 | Opacity | 330, 534.67, 38.67, 20.67 | 50% |
 | 确定 | OK | 189.33, 592, 92.67, 26 | 粗框 |
 | 取消 | Cancel | 286, 592, 92.67, 26 | 可用 |
+
+## 键入和失焦
+
+沿用 001 的画板。仅选中红色矩形 A，左上角 (180, 140) pt，160 × 100 pt，无描边。画布显示 47.06%（脚本 View.zoom = 1）。每次点框内原生编辑区中心，确认焦点后按 Ctrl+A，键入数字，再按 Tab。先读取 Tab 前的文本，再读取焦点移出后的值。最后按 Esc，仍选中 A，四个测试对象的位置和尺寸未变。
+
+打开时 define-grid-input.png，最后一次 Tab 后 define-grid-input-after.png。坐标相对对话框左上角，按系统 100% 的 px 表示。
+
+保持两点透视、磅和 1∶1 缩放。网格线间隔与视距的上限读数同为 16383 pt，下限分别为 5 pt 和 1 pt。水平高度能保留负值，两个端点是 ±16383 pt。视角落在 1° 到 89°，不透明度落在 0% 到 100%。第三个消失点的两个框均灰显，未输入。
+
+本组输入失焦时均未弹出警告。
+
+| 编号 | 起始状态 | 操作 | 结果 | 本机截图 | 清单 ID |
+|---|---|---|---|---|---|
+| AI-DEFINEGRID-004 | 网格线间隔 原值 30 pt | 点 (169.33, 214)，Ctrl+A，键入 99999，按 Tab | Tab 前 99999，Tab 后 16383 pt。 | define-grid-input-tab-0-99999.png | `ai:menu/Define Perspective Grid` |
+| AI-DEFINEGRID-005 | 网格线间隔 原值 16383 pt | 点 (169.33, 214)，Ctrl+A，键入 -99999，按 Tab | Tab 前 -99999，Tab 后 5 pt。 | define-grid-input-tab-0-minus99999.png | `ai:menu/Define Perspective Grid` |
+| AI-DEFINEGRID-006 | 视角 原值 45° | 点 (169.33, 282.67)，Ctrl+A，键入 99999，按 Tab | Tab 前 99999，Tab 后 89°。 | define-grid-input-tab-1-99999.png | `ai:menu/Define Perspective Grid` |
+| AI-DEFINEGRID-007 | 视角 原值 89° | 点 (169.33, 282.67)，Ctrl+A，键入 -99999，按 Tab | Tab 前 -99999，Tab 后 1°。 | define-grid-input-tab-1-minus99999.png | `ai:menu/Define Perspective Grid` |
+| AI-DEFINEGRID-008 | 视距 原值 480 pt | 点 (169.33, 314)，Ctrl+A，键入 99999，按 Tab | Tab 前 99999，Tab 后 16383 pt。 | define-grid-input-tab-2-99999.png | `ai:menu/Define Perspective Grid` |
+| AI-DEFINEGRID-009 | 视距 原值 16383 pt | 点 (169.33, 314)，Ctrl+A，键入 -99999，按 Tab | Tab 前 -99999，Tab 后 1 pt。 | define-grid-input-tab-2-minus99999.png | `ai:menu/Define Perspective Grid` |
+| AI-DEFINEGRID-010 | 水平高度 原值 250 pt | 点 (169.33, 344.67)，Ctrl+A，键入 99999，按 Tab | Tab 前 99999，Tab 后 16383 pt。 | define-grid-input-tab-3-99999.png | `ai:menu/Define Perspective Grid` |
+| AI-DEFINEGRID-011 | 水平高度 原值 16383 pt | 点 (169.33, 344.67)，Ctrl+A，键入 -99999，按 Tab | Tab 前 -99999，Tab 后 -16383 pt。 | define-grid-input-tab-3-minus99999.png | `ai:menu/Define Perspective Grid` |
+| AI-DEFINEGRID-012 | 不透明度 原值 50% | 点 (349.33, 544.67)，Ctrl+A，键入 99999，按 Tab | Tab 前 99999，Tab 后 100%。 | define-grid-input-tab-6-99999.png | `ai:menu/Define Perspective Grid` |
+| AI-DEFINEGRID-013 | 不透明度 原值 100% | 点 (349.33, 544.67)，Ctrl+A，键入 -99999，按 Tab | Tab 前 -99999，Tab 后 0%。 | define-grid-input-tab-6-minus99999.png | `ai:menu/Define Perspective Grid` |
