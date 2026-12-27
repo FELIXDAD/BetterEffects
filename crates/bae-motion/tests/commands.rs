@@ -3871,6 +3871,63 @@ fn a_path_parameter_starts_on_the_layers_mask() {
     assert_eq!((value(2), value(3), value(4)), (None, None, None));
 }
 
+/// Clips of a sequence have effects as layers do; those only Premiere has bring their parameters.
+#[test]
+fn effects_go_on_clips() {
+    use bae_model::effect::{EffectDef, EffectParamDef, ParamKind};
+    let mut fx = Fx::new();
+    let defs = std::sync::Arc::new(bae_app::Registry::<EffectDef>::new());
+    bae_motion::effect::register_effect_commands(&mut fx.reg, defs);
+    for (path, kind) in [
+        ("/cut", "Sequence"),
+        ("/cut/v1", "Track"),
+        ("/cut/v1/clip", "Clip"),
+        ("/bin", "Folder"),
+    ] {
+        fx.run("prim.create", json!({"path": path, "prim_type": kind}));
+    }
+    let def = EffectDef {
+        match_name: "PR.ADBE Clip Name".into(),
+        name: "Clip Name".into(),
+        category: String::new(),
+        plugin: None,
+        params: vec![EffectParamDef {
+            id: 1,
+            name: "Size".into(),
+            match_name: None,
+            kind: ParamKind::Checkbox,
+            default: Some(Value::Bool(false)),
+            flags: Default::default(),
+        }],
+        thread_safe: true,
+        gpu: true,
+    };
+    let apply = |on: &str, def: Option<&EffectDef>| {
+        json!({
+            "layers": [on], "match_name": "PR.ADBE Clip Name", "definition": def,
+            "values": {"param:0001": {"type": "bool", "value": true}},
+        })
+    };
+    let out = fx.run("effect.apply", apply("/cut/v1/clip", Some(&def)));
+    let effect = p(out["effects"][0].as_str().unwrap());
+    assert_eq!(effect.parent().unwrap(), p("/cut/v1/clip/effects"));
+    assert_eq!(fx.value(&effect, "param:0001"), Some(Value::Bool(true)));
+    assert!(
+        fx.try_run("effect.apply", apply("/cut/v1/clip", None))
+            .is_err()
+    );
+    assert!(
+        fx.try_run("effect.apply", apply("/bin", Some(&def)))
+            .is_err()
+    );
+    fx.run(
+        "attr.set",
+        json!({"path": "/cut/v1", "attr": "locked", "value": {"type": "bool", "value": true}}),
+    );
+    let locked = fx.try_run("effect.apply", apply("/cut/v1/clip", Some(&def)));
+    assert!(locked.unwrap_err().contains("locked"));
+}
+
 /// An AE preset's effect the app does not define (a pseudo effect carrying
 /// its definition), renamed, with points as fractions of the layer and an
 /// expression, plus layer properties: one step, keys from the playhead.
