@@ -1,6 +1,6 @@
 # 项目 / Projects
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已实测外观、右键菜单、导入与新建项目项。键盘焦点、拖动、撤销和异常输入待补。共 22 项。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已实测外观、右键菜单、导入、新建项目项、16 种标签及项目项和时间轴实例的颜色关联。键盘焦点、拖动和异常输入待补。共 42 项。
 
 101 至 105 覆盖 「pr:panel/project」、「pr:menu/window.projects」。详见 [project.json](project.json)。
 
@@ -523,3 +523,247 @@ JSON 的 sample 按行列出文字和控件的可见范围。相邻笔画可能�
 本机图名为 project-offline-added.png。尺寸 680 × 810〔453.33 × 540〕。
 
 另见本机图 edit-offline.png。
+
+## 项目项与时间轴实例的标签 / Labels
+
+本机标签预设显示「默认（修改）」，中文界面显示下列英文标签名。这里只改自建项目内的标签，不动首选项。其他预设及各类素材的分配见 [首选项 117 至 124](preferences.md)。项目为列表，按帧速率升序显示自制声音、带声音的视频、序列。第二行的同一素材在时间轴内分成四对链接片段。项目色块取中心点，时间轴的比较点避开缩略图、关键帧和白框。菜单坐标从子菜单内容区算，面板点位从各面板左上角算。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。
+
+### PR-PROJECT-123 编辑菜单中的标签组与颜色
+
+「pr:panel/project」、「pr:panel/timeline」、「pr:menu/edit.label.select-label-group」
+
+在时间轴选中第二对链接片段，原色 Iris。打开「编辑 › 标签」。
+
+子菜单内容区 240 × 546〔160 × 364〕。首行「选择标签组」高 35〔23.33〕，分隔区高 11〔7.33〕。下方 16 色，通常行高 31〔20.67〕，本次有勾的 Iris 行高 35〔23.33〕。未勾行色块左沿 x=14〔9.33〕，大小 21 × 21〔14 × 14〕。已勾行用勾号替代色块。项目第二行色块含描边约 20 × 20〔13.33 × 13.33〕，水平、垂直穿过中心的纯色部分各 16〔10.67〕。
+
+本机图名为 project-c-lpbaseline.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpinit.png、timeline-b-lpstart.png。
+
+### PR-PROJECT-124 项目标签 1 · Violet
+
+「pr:panel/project」、「pr:menu/edit.label.violet」、「pr:panel/timeline」
+
+时间轴未选片段。点项目第二行 (292,232)〔194.67,154.67〕，原标签 Iris。打开「编辑 › 标签」，点第 1 个颜色 Violet。
+
+项目第二行色块中心 (48,232)〔32,154.67〕 为 #3E0AAE。另两行及时间轴已有四对音视频均未随之改色。改完后打开编辑菜单，「撤消」灰显。从菜单选回 Iris，实测恢复 #004B67。
+
+本机图名为 project-c-lpp1.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpp1.png、project-c-lpp1back.png。
+
+### PR-PROJECT-125 项目标签 2 · Iris
+
+「pr:panel/project」、「pr:menu/edit.label.iris」、「pr:panel/timeline」
+
+时间轴未选片段。点项目第二行 (292,232)〔194.67,154.67〕，原标签 Iris。打开「编辑 › 标签」，点第 2 个颜色 Iris。
+
+项目第二行色块中心 (48,232)〔32,154.67〕 为 #004B67。另两行及时间轴已有四对音视频均未随之改色。选回当前行后画面同色。没有执行撤消。
+
+本机图名为 project-c-lpp2.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpp2.png。
+
+### PR-PROJECT-126 项目标签 3 · Caribbean
+
+「pr:panel/project」、「pr:menu/edit.label.caribbean」、「pr:panel/timeline」
+
+时间轴未选片段。点项目第二行 (292,232)〔194.67,154.67〕，原标签 Iris。打开「编辑 › 标签」，点第 3 个颜色 Caribbean。
+
+项目第二行色块中心 (48,232)〔32,154.67〕 为 #2A5507。另两行及时间轴已有四对音视频均未随之改色。「撤消」亮。一次 Ctrl+Z 后色块仍为 #2A5507，再看仍同色。该步究竟撤消了什么没看清。从菜单选回 Iris，实测恢复 #004B67。
+
+本机图名为 project-c-lpp3.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpp3.png、project-c-lpp3back.png、project-c-lpp3undo.png、project-c-lpp3later.png。
+
+### PR-PROJECT-127 项目标签 4 · Lavender
+
+「pr:panel/project」、「pr:menu/edit.label.lavender」、「pr:panel/timeline」
+
+时间轴未选片段。点项目第二行 (292,232)〔194.67,154.67〕，原标签 Iris。打开「编辑 › 标签」，点第 4 个颜色 Lavender。
+
+项目第二行色块中心 (48,232)〔32,154.67〕 为 #751187。另两行及时间轴已有四对音视频均未随之改色。改完后打开编辑菜单，「撤消」灰显。从菜单选回 Iris，实测恢复 #004B67。
+
+本机图名为 project-c-lpp4.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpp4.png、project-c-lpp4back.png。
+
+### PR-PROJECT-128 项目标签 5 · Cerulean
+
+「pr:panel/project」、「pr:menu/edit.label.cerulean」、「pr:panel/timeline」
+
+时间轴未选片段。点项目第二行 (292,232)〔194.67,154.67〕，原标签 Iris。打开「编辑 › 标签」，点第 5 个颜色 Cerulean。
+
+项目第二行色块中心 (48,232)〔32,154.67〕 为 #05555B。另两行及时间轴已有四对音视频均未随之改色。改完后打开编辑菜单，「撤消」亮，未按。从菜单选回 Iris，实测恢复 #004B67。
+
+本机图名为 project-c-lpp5.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpp5.png、project-c-lpp5back.png。
+
+### PR-PROJECT-129 项目标签 6 · Forest
+
+「pr:panel/project」、「pr:menu/edit.label.forest」、「pr:panel/timeline」
+
+时间轴未选片段。点项目第二行 (292,232)〔194.67,154.67〕，原标签 Iris。打开「编辑 › 标签」，点第 6 个颜色 Forest。
+
+项目第二行色块中心 (48,232)〔32,154.67〕 为 #3D4A00。另两行及时间轴已有四对音视频均未随之改色。改完后打开编辑菜单，「撤消」灰显。从菜单选回 Iris，实测恢复 #004B67。
+
+本机图名为 project-c-lpp6.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpp6.png、project-c-lpp6back.png。
+
+### PR-PROJECT-130 项目标签 7 · Rose
+
+「pr:panel/project」、「pr:menu/edit.label.rose」、「pr:panel/timeline」
+
+时间轴未选片段。点项目第二行 (292,232)〔194.67,154.67〕，原标签 Iris。打开「编辑 › 标签」，点第 7 个颜色 Rose。
+
+项目第二行色块中心 (48,232)〔32,154.67〕 为 #8C0235。另两行及时间轴已有四对音视频均未随之改色。保存并重新点选这行后，「撤消」灰显。从菜单选回 Iris，实测恢复 #004B67。
+
+本机图名为 project-c-lpp7.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpp7.png、project-c-lpp7back.png。
+
+### PR-PROJECT-131 项目标签 8 · Mango
+
+「pr:panel/project」、「pr:menu/edit.label.mango」、「pr:panel/timeline」
+
+时间轴未选片段。点项目第二行 (292,232)〔194.67,154.67〕，原标签 Iris。打开「编辑 › 标签」，点第 8 个颜色 Mango。
+
+项目第二行色块中心 (48,232)〔32,154.67〕 为 #893A04。另两行及时间轴已有四对音视频均未随之改色。改完后打开编辑菜单，「撤消」亮，未按。从菜单选回 Iris，实测恢复 #004B67。
+
+本机图名为 project-c-lpp8.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpp8.png、project-c-lpp8back.png。
+
+### PR-PROJECT-132 项目标签 9 · Purple
+
+「pr:panel/project」、「pr:menu/edit.label.purple」、「pr:panel/timeline」
+
+时间轴未选片段。点项目第二行 (292,232)〔194.67,154.67〕，原标签 Iris。打开「编辑 › 标签」，点第 9 个颜色 Purple。
+
+项目第二行色块中心 (48,232)〔32,154.67〕 为 #6100B7。另两行及时间轴已有四对音视频均未随之改色。改完后打开编辑菜单，「撤消」亮，未按。从菜单选回 Iris，实测恢复 #004B67。
+
+本机图名为 project-c-lpp9.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpp9.png、project-c-lpp9back.png。
+
+### PR-PROJECT-133 项目标签 10 · Blue
+
+「pr:panel/project」、「pr:menu/edit.label.blue」、「pr:panel/timeline」
+
+时间轴未选片段。点项目第二行 (292,232)〔194.67,154.67〕，原标签 Iris。打开「编辑 › 标签」，点第 10 个颜色 Blue。
+
+项目第二行色块中心 (48,232)〔32,154.67〕 为 #122D9A。另两行及时间轴已有四对音视频均未随之改色。改完后打开编辑菜单，「撤消」亮，未按。从菜单选回 Iris，实测恢复 #004B67。
+
+本机图名为 project-c-lpp10.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpp10.png、project-c-lpp10back.png。
+
+### PR-PROJECT-134 项目标签 11 · Teal
+
+「pr:panel/project」、「pr:menu/edit.label.teal」、「pr:panel/timeline」
+
+时间轴未选片段。点项目第二行 (292,232)〔194.67,154.67〕，原标签 Iris。打开「编辑 › 标签」，点第 11 个颜色 Teal。
+
+项目第二行色块中心 (48,232)〔32,154.67〕 为 #014E45。另两行及时间轴已有四对音视频均未随之改色。改完后打开编辑菜单，「撤消」亮，未按。从菜单选回 Iris，实测恢复 #004B67。
+
+本机图名为 project-c-lpp11.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpp11.png、project-c-lpp11back.png。
+
+### PR-PROJECT-135 项目标签 12 · Magenta
+
+「pr:panel/project」、「pr:menu/edit.label.magenta」、「pr:panel/timeline」
+
+时间轴未选片段。点项目第二行 (292,232)〔194.67,154.67〕，原标签 Iris。打开「编辑 › 标签」，点第 12 个颜色 Magenta。
+
+项目第二行色块中心 (48,232)〔32,154.67〕 为 #840D58。另两行及时间轴已有四对音视频均未随之改色。改完后打开编辑菜单，「撤消」亮，未按。从菜单选回 Iris，实测恢复 #004B67。
+
+本机图名为 project-c-lpp12.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpp12.png、project-c-lpp12back.png。
+
+### PR-PROJECT-136 项目标签 13 · Tan
+
+「pr:panel/project」、「pr:menu/edit.label.tan」、「pr:panel/timeline」
+
+时间轴未选片段。点项目第二行 (292,232)〔194.67,154.67〕，原标签 Iris。打开「编辑 › 标签」，点第 13 个颜色 Tan。
+
+项目第二行色块中心 (48,232)〔32,154.67〕 为 #6F5A45。另两行及时间轴已有四对音视频均未随之改色。改完后打开编辑菜单，「撤消」亮，未按。从菜单选回 Iris，实测恢复 #004B67。
+
+本机图名为 project-c-lpp13.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpp13.png、project-c-lpp13back.png。
+
+### PR-PROJECT-137 项目标签 14 · Green
+
+「pr:panel/project」、「pr:menu/edit.label.green」、「pr:panel/timeline」
+
+时间轴未选片段。点项目第二行 (292,232)〔194.67,154.67〕，原标签 Iris。打开「编辑 › 标签」，点第 14 个颜色 Green。
+
+项目第二行色块中心 (48,232)〔32,154.67〕 为 #0D5D27。另两行及时间轴已有四对音视频均未随之改色。改完后打开编辑菜单，「撤消」亮，未按。从菜单选回 Iris，实测恢复 #004B67。
+
+本机图名为 project-c-lpp14.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpp14.png、project-c-lpp14back.png。
+
+### PR-PROJECT-138 项目标签 15 · Brown
+
+「pr:panel/project」、「pr:menu/edit.label.brown」、「pr:panel/timeline」
+
+时间轴未选片段。点项目第二行 (292,232)〔194.67,154.67〕，原标签 Iris。打开「编辑 › 标签」，点第 15 个颜色 Brown。
+
+项目第二行色块中心 (48,232)〔32,154.67〕 为 #5D3B06。另两行及时间轴已有四对音视频均未随之改色。改完后打开编辑菜单，「撤消」亮，未按。从菜单选回 Iris，实测恢复 #004B67。
+
+本机图名为 project-c-lpp15.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpp15.png、project-c-lpp15back.png。
+
+### PR-PROJECT-139 项目标签 16 · Yellow
+
+「pr:panel/project」、「pr:menu/edit.label.yellow」、「pr:panel/timeline」
+
+时间轴未选片段。点项目第二行 (292,232)〔194.67,154.67〕，原标签 Iris。打开「编辑 › 标签」，点第 16 个颜色 Yellow。
+
+项目第二行色块中心 (48,232)〔32,154.67〕 为 #6F6619。另两行及时间轴已有四对音视频均未随之改色。改完后打开编辑菜单，「撤消」亮，未按。从菜单选回 Iris，实测恢复 #004B67。
+
+本机图名为 project-c-lpp16.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpp16.png、project-c-lpp16back.png。
+
+### PR-PROJECT-140 只给时间轴的一对换色
+
+「pr:panel/project」、「pr:panel/timeline」、「pr:menu/edit.label.rose」
+
+时间轴定位第 967 帧。链接选择开启。点时间轴 V1 (886,474)〔590.67,316〕，第二对选中。执行「编辑 › 标签 › Rose」。
+
+时间轴第二对保留白框，填色从 #005576 变为 #A40D43。再开菜单时勾在 Rose。其余三对及项目第二行源素材始终为 #004B67。
+
+本机图名为 project-c-lptrose.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lptrose.png。
+
+### PR-PROJECT-141 取消选择后的实例颜色
+
+「pr:panel/project」、「pr:panel/timeline」、「pr:menu/edit.label.rose」
+
+接上条。点时间轴空白 (550,347)〔366.67,231.33〕。
+
+第二对失去白框，选中时的 #A40D43 变为 #8C0235。与标签菜单的 Rose 色块一致。其余三对及项目第二行源素材始终为 #004B67。
+
+本机图名为 project-c-lptrosedim.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lptrosedim.png。
+
+### PR-PROJECT-142 撤消时间轴的改色
+
+「pr:panel/project」、「pr:panel/timeline」、「pr:menu/edit.label.rose」、「pr:menu/edit.undo」
+
+接上条，第二对已无白框。打开编辑菜单，看到「撤消」。关菜单后按一次 Ctrl+Z。
+
+第二对恢复 #004B67。再点第二对核对，标签菜单的勾回到 Iris。其余三对及项目第二行源素材始终为 #004B67。
+
+本机图名为 project-c-lptroseundo.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lptroseundo.png。
