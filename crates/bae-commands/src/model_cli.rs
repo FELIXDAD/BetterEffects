@@ -152,7 +152,7 @@ fn export_aep() -> CliSubcommand {
             let path = |name| ctx.matches.get_one::<PathBuf>(name).expect("required");
             let (project, out) = (path("project"), path("out"));
             anyhow::ensure!(
-                crate::files::is_ae_project(out),
+                bae_host::files::is_ae_project(out),
                 "name a file with the extension .aep"
             );
             anyhow::ensure!(!out.exists(), "{} is there already", out.display());
@@ -162,7 +162,7 @@ fn export_aep() -> CliSubcommand {
                 Some(older) => {
                     bae_host::aep::save_older_ae(&opened.project, opened.ae.as_ref(), out, older)?
                 }
-                None => crate::document::save_ae(&opened.project, &mut opened.ae, out)?,
+                None => bae_host::aep::save_ae(&opened.project, &mut opened.ae, out)?,
             };
             for text in lacks {
                 eprintln!("{text}");

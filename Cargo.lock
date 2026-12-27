@@ -763,6 +763,7 @@ dependencies = [
  "bae-gpu",
  "bae-host",
  "bae-i18n",
+ "bae-interop-ae",
  "bae-interop-ai",
  "bae-media",
  "bae-model",
