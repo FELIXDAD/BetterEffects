@@ -849,6 +849,23 @@ name = "bae-i18n"
 version = "0.2.5"
 
 [[package]]
+name = "bae-import"
+version = "0.2.5"
+dependencies = [
+ "bae-i18n",
+ "bae-interop-ai",
+ "bae-interop-psd",
+ "bae-media",
+ "bae-model",
+ "bae-motion",
+ "bae-prefs",
+ "bae-render",
+ "roxmltree",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "bae-interop-ae"
 version = "0.2.5"
 dependencies = [
@@ -1370,6 +1387,7 @@ dependencies = [
  "bae-color",
  "bae-effects",
  "bae-gpu",
+ "bae-import",
  "bae-interop-ae",
  "bae-interop-ai",
  "bae-interop-edit",
@@ -1410,6 +1428,7 @@ version = "0.2.5"
 dependencies = [
  "bae-app",
  "bae-gpu",
+ "bae-import",
  "bae-media",
  "bae-model",
  "bae-motion",
