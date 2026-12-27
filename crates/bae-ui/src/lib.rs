@@ -31,6 +31,7 @@ pub mod icons;
 pub mod keylocks;
 pub mod keymap;
 pub mod menu;
+pub mod menu_bar;
 pub mod native_menu;
 pub mod panel;
 pub mod pointers;

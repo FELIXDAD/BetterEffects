@@ -1,0 +1,42 @@
+name: tmp la pkg
+on: { push: { branches: ['tmp/la-pkg'] } }
+permissions: { contents: write }
+concurrency: { group: 'tmp/la-pkg', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: line-tables-only, CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+jobs:
+  run:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: the newest source
+        run: |
+          if git fetch -q --depth 1 origin tmp/la-pkg-src 2>/dev/null; then git checkout -q -f FETCH_HEAD; fi
+          git log -1 --format=%s
+      - run: rustup toolchain install || rustup show
+      - run: |
+          sudo apt-get update -q; sudo apt-get install -y -q libasound2-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev pkg-config >/dev/null
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: tmp-la-pkg, save-if: true }
+      - name: build
+        run: |
+          mkdir -p out; set -o pipefail
+          cargo xtask size --json out/size-report.json 2>&1 | tail -60 | tee out/size.txt
+          cargo xtask dist --no-build 2>&1 | tail -30 | tee out/dist.txt
+          bin=$(jq -r .binary out/size-report.json); size -A "$bin" > out/sections.txt; ls -la target/dist >> out/dist.txt
+      - name: start
+        run: |
+          sudo apt-get install -y -q xvfb xdotool imagemagick mesa-vulkan-drivers libvulkan1 libxkbcommon-x11-0 fonts-noto-cjk >/dev/null
+          set -o pipefail; tools/linux/start_check.sh "$(ls target/dist/BAE-*-linux.tar.gz)" out/start 2>&1 | tee out/start.txt
+      - if: always()
+        run: 'mkdir -p out; find out -name "*.png" -size +900k -exec mogrify -resize 60% {} + 2>/dev/null; true'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: package, path: target/dist/*.tar.gz, retention-days: 7 }
+      - if: always()
+        run: |
+          mkdir -p out; echo "${{ job.status }}" > out/status.txt
+          cd out; git init -q; git config user.name bae; git config user.email bae@users.noreply.github.com
+          git add .; git commit -qm "output of pkg"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/tmp/la-pkg-out
