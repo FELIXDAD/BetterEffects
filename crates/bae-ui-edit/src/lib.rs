@@ -72,7 +72,7 @@ impl AppModule for EditUiModule {
                 }),
                 // Covers in part: `pr:PR-MON-002`: clips are not dragged in the picture
                 // Covers in part: `pr:PR-MON-004`: to the end, in to out and in a loop only
-                // Covers in part: `pr:PR-MON-005`: no sound but at once, no slow ones
+                // Covers in part: `pr:PR-MON-005`: no sound but at once
                 // Covers in part: `pr:PR-MON-006`: all tracks count, no ends of clips, no markers
                 // Covers in part: `pr:PR-MON-014`: one resolution, playing or not
                 // Covers in part: `pr:PR-MON-015`: no keys, a larger picture is not moved
@@ -86,7 +86,8 @@ impl AppModule for EditUiModule {
                     ))
                 }),
                 // Covers in part: `pr:PR-MON-001`: no list of what was open lately, no waveform of a sound
-                // Covers in part: `pr:PR-MON-009`: of four points the source's out point does not count
+                // Covers: `pr:PR-MON-009`
+                // Covers in part: `pr:PR-MON-010`: no window that asks what gives way
                 // Covers in part: `pr:PR-MON-011`: not dropped on the program monitor, no patching of tracks
                 // Covers in part: `pr:PR-MON-022`: its clips do not show
                 // Covers in part: `pr:panel/source-monitor`: no menu of its own, no settings, no waveform of a sound
