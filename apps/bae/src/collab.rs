@@ -11,7 +11,7 @@
 //! edits show up on the other machines within about a second. A `.bae`
 //! folder of an earlier version has the logs in itself.
 
-pub use bae_host::files::{others_edit, read_shared, was_shared};
+pub use bae_host::files::{others_edit, was_shared};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
