@@ -759,26 +759,45 @@
           "label": "缩放",
           "initialText": "100",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 50,
+          "maximum": 150,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-001",
+          "fixturePx": [
+            1280,
+            900
+          ],
+          "when": "鱼眼，初始焦距 15.00 mm，裁剪因子 1.00"
         },
         {
           "label": "焦距",
           "initialText": "15.00",
           "unit": "mm",
-          "minimum": null,
-          "maximum": null
+          "minimum": 2.53,
+          "maximum": 75.94,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-002",
+          "fixturePx": [
+            1280,
+            900
+          ],
+          "when": "鱼眼，初始焦距 15.00 mm，裁剪因子 1.00"
         },
         {
           "label": "裁剪因子",
           "initialText": "1.00",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.1,
+          "maximum": 10.0,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-003",
+          "fixturePx": [
+            1280,
+            900
+          ],
+          "when": "鱼眼，初始焦距 15.00 mm，裁剪因子 1.00"
         }
       ],
       "observations": [
-        "adaptive-wide-angle"
+        "adaptive-wide-angle",
+        "workspace-filter-ranges"
       ]
     },
     {
@@ -815,12 +834,106 @@
           "label": "网格大小",
           "initialText": "64",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 8,
+          "maximum": 256,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-011",
+          "when": "勾选显示网格"
+        },
+        {
+          "label": "移去扭曲",
+          "initialText": "0.00",
+          "unit": null,
+          "when": "镜头校正的自定页",
+          "minimum": -100.0,
+          "maximum": 100.0,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-012"
+        },
+        {
+          "label": "修复红/青边",
+          "initialText": "0.00",
+          "unit": null,
+          "when": "镜头校正的自定页",
+          "minimum": -100.0,
+          "maximum": 100.0,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-013"
+        },
+        {
+          "label": "修复绿/洋红边",
+          "initialText": "0.00",
+          "unit": null,
+          "when": "镜头校正的自定页",
+          "minimum": -100.0,
+          "maximum": 100.0,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-014"
+        },
+        {
+          "label": "修复蓝/黄边",
+          "initialText": "0.00",
+          "unit": null,
+          "when": "镜头校正的自定页",
+          "minimum": -100.0,
+          "maximum": 100.0,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-015"
+        },
+        {
+          "label": "数量",
+          "initialText": "0",
+          "unit": null,
+          "when": "镜头校正的自定页",
+          "minimum": -100,
+          "maximum": 100,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-016"
+        },
+        {
+          "label": "中点",
+          "initialText": "+50",
+          "unit": null,
+          "when": "镜头校正的自定页",
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-017"
+        },
+        {
+          "label": "垂直透视",
+          "initialText": "0",
+          "unit": null,
+          "when": "镜头校正的自定页",
+          "minimum": -100,
+          "maximum": 100,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-018"
+        },
+        {
+          "label": "水平透视",
+          "initialText": "0",
+          "unit": null,
+          "when": "镜头校正的自定页",
+          "minimum": -100,
+          "maximum": 100,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-019"
+        },
+        {
+          "label": "角度",
+          "initialText": "0.00",
+          "unit": "°",
+          "when": "镜头校正的自定页",
+          "minimum": -360.0,
+          "maximum": 360.0,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-020"
+        },
+        {
+          "label": "比例",
+          "initialText": "100",
+          "unit": "%",
+          "when": "镜头校正的自定页",
+          "minimum": 50,
+          "maximum": 150,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-021"
         }
       ],
       "observations": [
-        "lens-correction"
+        "filter-states",
+        "lens-correction",
+        "workspace-filter-ranges"
       ]
     },
     {
@@ -833,40 +946,49 @@
           "label": "大小",
           "initialText": "100",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 15000,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-022"
         },
         {
           "label": "密度",
           "initialText": "50",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-023"
         },
         {
           "label": "压力",
           "initialText": "100",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-024"
         },
         {
           "label": "速率",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-025",
+          "when": "左侧第 4 个工具"
         },
         {
           "label": "背景不透明度",
           "initialText": "50",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-026",
+          "when": "勾选显示网格及显示背景"
         }
       ],
       "observations": [
-        "liquify"
+        "filter-states",
+        "liquify",
+        "workspace-filter-ranges"
       ]
     },
     {
@@ -879,8 +1001,9 @@
           "label": "网格大小",
           "initialText": "100",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 1000,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-027"
         },
         {
           "label": "角度",
@@ -891,7 +1014,9 @@
         }
       ],
       "observations": [
-        "vanishing-point"
+        "filter-states",
+        "vanishing-point",
+        "workspace-filter-ranges"
       ]
     },
     {
@@ -1559,54 +1684,64 @@
           "label": "模糊焦距",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 255,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-004",
+          "when": "深度映射的源选透明度"
         },
         {
           "label": "半径",
           "initialText": "15",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-005"
         },
         {
           "label": "叶片弯度",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-006"
         },
         {
           "label": "旋转",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 360,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-007"
         },
         {
           "label": "亮度",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-008"
         },
         {
           "label": "阈值",
           "initialText": "255",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 255,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-009"
         },
         {
           "label": "数量",
           "initialText": "0",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-WORKSPACEFILTERRANGE-010"
         }
       ],
       "observations": [
-        "lens-blur"
+        "filter-states",
+        "lens-blur",
+        "workspace-filter-ranges"
       ]
     },
     {

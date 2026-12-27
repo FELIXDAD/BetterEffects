@@ -14214,7 +14214,8 @@
         "off"
       ],
       "observations": [
-        "adaptive-wide-angle"
+        "adaptive-wide-angle",
+        "workspace-filter-ranges"
       ]
     },
     {
@@ -14315,7 +14316,9 @@
         "off"
       ],
       "observations": [
-        "lens-correction"
+        "filter-states",
+        "lens-correction",
+        "workspace-filter-ranges"
       ]
     },
     {
@@ -14342,7 +14345,9 @@
         "off"
       ],
       "observations": [
-        "liquify"
+        "filter-states",
+        "liquify",
+        "workspace-filter-ranges"
       ]
     },
     {
@@ -14369,7 +14374,9 @@
         "off"
       ],
       "observations": [
-        "vanishing-point"
+        "filter-states",
+        "vanishing-point",
+        "workspace-filter-ranges"
       ]
     },
     {
@@ -15064,7 +15071,9 @@
         "off"
       ],
       "observations": [
-        "lens-blur"
+        "filter-states",
+        "lens-blur",
+        "workspace-filter-ranges"
       ]
     },
     {
