@@ -312,6 +312,7 @@ pub fn left_out_text(target: &Path, left_out: &bae_package::LeftOut) -> String {
     list("Other projects it refers to:", left_out.projects.clone());
     text
 }
+
 /// Why a script's save without a file does not save a project that has none.
 /// `converted`: it is of that older After Effects.
 pub fn no_file(converted: Option<&str>) -> String {
