@@ -1,0 +1,43 @@
+name: size map
+on:
+  push:
+    branches: ['tmp/size-*']
+concurrency:
+  group: size-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  map:
+    name: windows
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - run: cargo install rustfilt --root "$RUNNER_TEMP/tools" 2>&1 | tail -2
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "78bcc1abe4d77a537fe71f433466f7ba854ba2d3"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/p2545.map")" 
+          echo "p2545 built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/p2545.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/p2545.map" -o "out/p2545.map.txt"
+          rm "out/p2545.map"
+          echo "SIZE p2545 $(stat -c %s out/p2545.exe)"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "p2545", path: out, retention-days: 7 }
