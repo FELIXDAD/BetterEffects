@@ -3,9 +3,11 @@
 
 use bae_ui::{Binding, PanelContext, PanelSpawn};
 use bae_ui_panels::table::{Is, Part, Side, Step, Value as Shown, Window, tool_keys};
+use egui::Ui;
 use serde_json::json;
 
 use crate::i18n::tr;
+use crate::selected::Selected;
 use crate::state::{self, SharedDraw};
 
 /// The action of the tools' keys: `{"id": …}`.
@@ -102,12 +104,15 @@ pub fn choose(cx: &mut PanelContext<'_>, id: &str) {
 
 pub struct Tools {
     state: SharedDraw,
+    /// The colors of what is selected.
+    selected: Selected,
 }
 
 impl Tools {
     pub fn new(spawn: &PanelSpawn<'_>) -> Self {
         Tools {
             state: state::of(spawn.resources),
+            selected: Selected::new(spawn),
         }
     }
 }
@@ -125,6 +130,15 @@ impl Side for Tools {
     fn press(&mut self, cx: &mut PanelContext<'_>, control: &Part) {
         cx.invoke_with(CHOOSE, json!({"id": control.id}));
     }
-}
 
-pub const ZH: &[(&str, &str)] = &[("Tools", "工具")];
+    /// The fill in front of the stroke, as they are of what is selected or drawn next.
+    fn own(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, _: &Part) -> bool {
+        self.selected.look(cx);
+        ui.horizontal(|ui| {
+            for (item, name) in [("fill", tr("Fill")), ("stroke", tr("Stroke"))] {
+                self.selected.paint(ui, cx, item, name);
+            }
+        });
+        true
+    }
+}
