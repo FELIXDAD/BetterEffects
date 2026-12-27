@@ -200,6 +200,10 @@ pub enum Do<'a> {
 /// How the panel is laid out. The default is After Effects' way.
 #[derive(Clone, Copy, Debug)]
 pub struct Look {
+    /// How high a row is, a header with the line under it.
+    pub row: f32,
+    /// The dark line under each row, that much higher. 0: rows touch.
+    pub line: f32,
     /// Where the values start in a panel this wide.
     pub value_x: fn(f32) -> f32,
     /// How much of the panel's right is the craft's: the little timeline. 0: nothing.
@@ -214,6 +218,8 @@ pub struct Look {
 impl Default for Look {
     fn default() -> Self {
         Look {
+            row: ROW_H,
+            line: 1.0,
             value_x: |width| (width / 2.0 + 15.0).round(),
             beside: 0.0,
             key_buttons: false,

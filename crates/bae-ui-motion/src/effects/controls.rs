@@ -310,7 +310,7 @@ fn camera_rows(ui: &mut Ui, cx: &mut PanelContext<'_>, of: OwnRow<'_>, look: &Lo
         return false;
     }
     for row in rows(cx, effect, param) {
-        ae_row(ui, |ui, left| {
+        ae_row(ui, look, |ui, left| {
             goto(ui, left + 27.0 + STEP * of.depth.saturating_sub(1) as f32);
             let end = left + value_x(ui, look) - 4.0;
             let Some((caption, enabled)) = row.button else {

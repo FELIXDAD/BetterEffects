@@ -9,7 +9,7 @@ use bae_ui::{Accessible as _, PanelContext, drag, tr, widgets};
 use egui::{Color32, Rect, Response, Sense, Ui, UiBuilder, pos2, vec2};
 use serde_json::json;
 
-use super::rows::{ROW_H, STEP, params, recursive_click, short_of_memory, value_x};
+use super::rows::{ROW_H, STEP, ae_row, params, recursive_click, short_of_memory, value_x};
 use super::{Controls, ControlsSide, ControlsState, Do, GUTTER, Look, Shown, is_fixed};
 use crate::effects::{
     EffectDrag, below_project_depth, effect_name, gpu_accelerated, instance_name, layer_of,
@@ -63,7 +63,9 @@ fn parts(
 ) {
     for part in &shown.parts {
         if let Some(title) = &part.title {
-            ui.label(egui::RichText::new(title).color(color::TEXT_STRONG));
+            ae_row(ui, look, |ui, _| {
+                ui.label(egui::RichText::new(title).color(color::TEXT_STRONG));
+            });
         }
         for c in &part.all {
             one(ui, cx, side, state, look, c, shown.now, 0);
@@ -197,8 +199,11 @@ fn header(
     let left = edge + STEP * inside as f32;
     let right = ui.max_rect().right() - GUTTER;
     let top = ui.cursor().top();
+    let height = look.row + look.line;
+    // The icons are in the middle, also of higher ones.
+    let icons = top + (height - ROW_H - 1.0) / 2.0;
     ui.painter().rect_filled(
-        Rect::from_min_max(pos2(edge, top), pos2(right, top + ROW_H + 1.0)),
+        Rect::from_min_max(pos2(edge, top), pos2(right, top + height)),
         0.0,
         if selected {
             color::ROW_SELECTED
@@ -206,14 +211,14 @@ fn header(
             color::ROW
         },
     );
-    let size = vec2(ui.available_width(), ROW_H + 1.0);
+    let size = vec2(ui.available_width(), height);
     ui.allocate_ui_with_layout(
         size,
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            ui.spacing_mut().interact_size.y = ROW_H + 1.0;
-            ui.set_min_height(ROW_H + 1.0);
+            ui.spacing_mut().interact_size.y = height;
+            ui.set_min_height(height);
             values::goto(ui, left + 3.0);
             let mut open = !state.collapsed.contains(&key);
             if widgets::disclosure(ui, &mut open).clicked() {
@@ -224,7 +229,7 @@ fn header(
             }
             // The fx box is the effect's on/off switch (AE: 14 pt, one point
             // below the band's top, with a dark ring).
-            let fx = Rect::from_min_size(pos2(left + 18.0, top + 1.0), vec2(14.0, 14.0));
+            let fx = Rect::from_min_size(pos2(left + 18.0, icons + 1.0), vec2(14.0, 14.0));
             let resp = ui.interact(fx, ui.id().with(("fx", key.as_str())), Sense::click());
             ui.advance_cursor_after_rect(fx);
             let resp = resp.labeled_toggle(
@@ -256,7 +261,7 @@ fn header(
             // triangle when the effect works in fewer bits than the project
             // (BAE: also when GPU memory has no room for what it needs).
             if let Some(warning) = warning {
-                let badge = Rect::from_min_size(pos2(left + 37.0, top + 2.0), vec2(13.0, 12.0));
+                let badge = Rect::from_min_size(pos2(left + 37.0, icons + 2.0), vec2(13.0, 12.0));
                 let p = ui.painter();
                 p.add(egui::Shape::convex_polygon(
                     vec![
@@ -282,7 +287,7 @@ fn header(
                 .on_hover_text(warning);
                 values::goto(ui, left + 56.0);
             } else if gpu_accelerated(match_name, def) {
-                let badge = Rect::from_min_size(pos2(left + 37.0, top + 3.0), vec2(12.0, 11.0));
+                let badge = Rect::from_min_size(pos2(left + 37.0, icons + 3.0), vec2(12.0, 11.0));
                 ui.painter().rect_filled(badge, 2.0, color::ICON);
                 let band = if selected {
                     color::ROW_SELECTED
@@ -315,7 +320,7 @@ fn header(
             } else {
                 let title = ui
                     .allocate_ui_with_layout(
-                        vec2(name_w, ROW_H + 1.0),
+                        vec2(name_w, height),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
                             ui.add(

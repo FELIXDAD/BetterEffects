@@ -380,7 +380,8 @@ pub(super) fn recursive_click(ui: &Ui) -> bool {
 }
 
 // AE 26's Effect Controls, measured at 100 % (from the panel's left edge).
-/// Row height; a 1 pt dark rule follows each parameter row (17 pt pitch).
+/// The height of After Effects' rows, and of the controls in a row; a 1 pt dark rule
+/// follows each parameter row (17 pt pitch).
 pub const ROW_H: f32 = 16.0;
 
 /// The value column's offset from the panel's left edge: AE 26.2 starts it at
@@ -411,29 +412,35 @@ pub(super) fn beside(line: &Response, look: &Look) -> Rect {
     Rect::from_x_y_ranges(x..=x + look.beside, line.rect.y_range())
 }
 
-/// One AE row: [`ROW_H`] tall, laid out left to right with no spacing from
+/// One row, [`Look::row`] tall, laid out left to right with no spacing from
 /// the panel's left edge (`left`), then the dark rule under it.
-pub fn ae_row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui, f32) -> R) -> egui::InnerResponse<R> {
+pub fn ae_row<R>(
+    ui: &mut Ui,
+    look: &Look,
+    add: impl FnOnce(&mut Ui, f32) -> R,
+) -> egui::InnerResponse<R> {
     let left = ui.max_rect().left();
     let right = ui.max_rect().right() - GUTTER;
-    let size = vec2(ui.available_width(), ROW_H);
+    let size = vec2(ui.available_width(), look.row);
     let inner = ui.allocate_ui_with_layout(
         size,
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            ui.spacing_mut().interact_size.y = ROW_H;
-            ui.set_min_height(ROW_H);
+            ui.spacing_mut().interact_size.y = look.row;
+            ui.set_min_height(look.row);
             add(ui, left)
         },
     );
-    let top = ui.cursor().top();
-    ui.painter().rect_filled(
-        Rect::from_min_max(pos2(left, top), pos2(right, top + 1.0)),
-        0.0,
-        color::SEPARATOR,
-    );
-    ui.add_space(1.0);
+    if look.line > 0.0 {
+        let top = ui.cursor().top();
+        ui.painter().rect_filled(
+            Rect::from_min_max(pos2(left, top), pos2(right, top + look.line)),
+            0.0,
+            color::SEPARATOR,
+        );
+        ui.add_space(look.line);
+    }
     inner
 }
 
@@ -505,7 +512,7 @@ pub(super) fn params(
                 }
                 if hidden_from.is_none() {
                     let mut open = state.group_open(effect, param);
-                    ae_row(ui, |ui, left| {
+                    ae_row(ui, look, |ui, left| {
                         values::goto(ui, left + 18.0 + STEP * depth.saturating_sub(1) as f32);
                         if widgets::disclosure(ui, &mut open).clicked() {
                             if recursive_click(ui) {
@@ -739,7 +746,7 @@ fn param_row(
     };
     let mut edit = Edit::None;
     let expression = spec.expression.as_ref().is_some_and(|e| e.enabled);
-    let line = ae_row(ui, |ui, left| {
+    let line = ae_row(ui, look, |ui, left| {
         let x = left + STEP * depth.saturating_sub(1) as f32;
         if twirl.is_some() {
             values::goto(ui, x + 18.0);
@@ -776,7 +783,7 @@ fn param_row(
         values::goto(ui, x + if animatable { NAME_X } else { 27.0 });
         if !matches!(param.kind, ParamKind::Checkbox) {
             let w = (left + value_x(ui, look) - 4.0 - ui.cursor().left()).max(0.0);
-            let (r, name) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::click());
+            let (r, name) = ui.allocate_exact_size(vec2(w, look.row), Sense::click());
             let ink = if disabled { GREYED_TEXT } else { color::TEXT };
             let text = if unnamed { "" } else { label.as_str() };
             side.name(ui, cx, at, r, (text, ink), &name);
@@ -785,7 +792,7 @@ fn param_row(
             // of the (empty) name column, in line with the others, and so
             // does its row for the pointers on it.
             let w = (left + value_x(ui, look) - 4.0 - ui.cursor().left()).max(0.0);
-            let row = Rect::from_min_size(ui.cursor().min, vec2(w, ROW_H));
+            let row = Rect::from_min_size(ui.cursor().min, vec2(w, look.row));
             side.no_name(ui, cx, at, row);
         }
         if animatable && (look.key_buttons || look.reset_buttons) {
@@ -1124,7 +1131,7 @@ fn param_row(
                     edit = e;
                 }
             } else {
-                ae_row(ui, |ui, left| {
+                ae_row(ui, look, |ui, left| {
                     let vx = left + value_x(ui, look);
                     values::goto(ui, vx);
                     if let Some(e) = expanded_control(ui, param, value.as_ref()) {
@@ -1238,7 +1245,10 @@ fn row_buttons(
     );
     let row = ui.max_rect();
     let right = row.right() - GUTTER;
-    let place = Rect::from_x_y_ranges(right - nav - reset..=right, row.top()..=row.top() + ROW_H);
+    let place = Rect::from_x_y_ranges(
+        right - nav - reset..=right,
+        row.top()..=row.top() + look.row,
+    );
     let layout = egui::Layout::left_to_right(egui::Align::Center);
     let build = UiBuilder::new().max_rect(place).layout(layout);
     let buttons = &mut ui.new_child(build);

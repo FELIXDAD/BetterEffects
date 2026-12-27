@@ -19,6 +19,35 @@ fn controls(prim: &str, def: Option<EffectDef>, match_name: &str) -> Controls {
     }
 }
 
+/// Rows as high as the craft wants, headers too, one under the other.
+#[test]
+fn rows_are_as_high_as_asked_for() {
+    for (look, pitch) in [
+        (Look::default(), 17.0),
+        (
+            Look {
+                row: 21.0,
+                line: 0.0,
+                ..Look::default()
+            },
+            21.0,
+        ),
+    ] {
+        let ctx = egui::Context::default();
+        let mut tops = Vec::new();
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            tops.clear();
+            for _ in 0..3 {
+                tops.push(ui.cursor().top());
+                ae_row(ui, &look, |ui, _| ui.label("Position"));
+            }
+        });
+        output.textures_delta.clear();
+        assert_eq!([tops[1] - tops[0], tops[2] - tops[1]], [pitch; 2]);
+    }
+}
+
 /// What is fixed on a clip is one prim: each part opens and closes for itself, and its
 /// parameters are the clip's attributes.
 #[test]
