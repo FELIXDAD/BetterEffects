@@ -2,11 +2,16 @@
 """Makes tools/headless/hot.txt: the functions the time goes to in what `bae-cli` is used for,
 which stay fast while everything else is compiled for size.
 
-    sample.py <bae-cli> <symbols.tsv.gz of it> [--write] [--only <job>...]
+    sample.py <bae-cli> <symbols.tsv.gz of it> [--write | --add] [--only <job>...]
 
 One command, about four minutes, on a Mac nobody measures on: it samples a released program
 (macOS `sample`) in every job, nothing has to be built. symbols.tsv.gz is `symdump`'s list; the
 builds on GitHub keep it beside the program. Without --write the list goes to standard output.
+
+A new list takes two rounds. `--write` on a program that was built without it finds what the
+time goes to. Small functions are not seen in that one: they are part of whoever calls them, which
+they no longer are when everything is compiled for size. `--add` on a program built with the list
+finds those.
 
 A line is: the job a function matters most in, its share of that job's time in percent, its
 name. hot.py refuses to build with a list whose functions are gone."""
@@ -81,7 +86,7 @@ EXPRESSIONS = """(function () {
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("program", type=Path); a.add_argument("symbols", type=Path)
-    a.add_argument("--write", action="store_true"); a.add_argument("--only", nargs="*")
+    a.add_argument("--write", action="store_true"); a.add_argument("--add", action="store_true"); a.add_argument("--only", nargs="*")
     a = a.parse_args()
     program, symbols, repository = str(a.program.resolve()), Symbols(a.symbols), HERE.parents[1]
     with tempfile.TemporaryDirectory() as folder:
@@ -170,8 +175,13 @@ def main():
             # (Good and Turing: as much of the time is in functions never seen as in those seen once.)
             unseen = 100 * sum(1 for n in own.values() if n == 1) / max(1, whole)
             print(f"{name}: {whole} ms in {len(own)} functions, {mine} hot, about {unseen:.0f}% not seen; " + ", ".join(f"{100 * n / max(1, whole):.0f}% {f[:46]}" for f, n in own.most_common(2)), file=sys.stderr, flush=True)
+        if a.add:
+            for line in (HERE / "hot.txt").read_text("utf-8").splitlines():
+                if line.startswith("#"): continue
+                job, share, f = line.split("\t", 2)
+                if f not in best or best[f][1] < float(share): best[f] = (job, float(share))
         text = "# Made by tools/headless/sample.py: the job a function matters most in, percent of its time there, name.\n" + "".join(f"{job}\t{share:.2f}\t{f}\n" for f, (job, share) in sorted(best.items()))
-        if a.write: (HERE / "hot.txt").write_text(text, "utf-8")
+        if a.write or a.add: (HERE / "hot.txt").write_text(text, "utf-8")
         else: sys.stdout.write(text)
         print(f"{len(best)} functions", file=sys.stderr)
 

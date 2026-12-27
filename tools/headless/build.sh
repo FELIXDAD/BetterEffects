@@ -6,8 +6,10 @@
 #   plain   as every release is built
 #   std     the standard library compiled with the program
 #   hot     everything for size but the functions the time goes to (hot.txt, made by sample.py). Their
-#           names are taken from a build without it, which is left in <output folder>/before
-#   fresh   the list is made anew from that build before it is used (on a Mac)
+#           names are taken from a build with everything for size, left in <output folder>/small: in
+#           one for speed the small ones are gone, part of whoever calls them
+#   before  also one without all this, in <output folder>/before, to compare with
+#   fresh   the list is made anew from those two before it is used (on a Mac)
 #   anyway  a list that is out of date does not stop the build
 #
 # Leaves the two programs, their symbols and sizes.tsv.
@@ -61,13 +63,14 @@ rustup component add llvm-tools
 (cd tools/tiny/symdump && cargo build --release --target-dir "$root/target/tools")
 symdump=$root/target/tools/release/symdump
 if has hot; then
-  build "" "$out/before"
-  if has fresh; then
-    "$py" tools/headless/sample.py "$out/before/bae-cli" "$out/before/symbols.tsv.gz" --write || has anyway
-  fi
+  sample() { "$py" tools/headless/sample.py "$out/$1/bae-cli" "$out/$1/symbols.tsv.gz" "$2" || has anyway; }
+  if has before || has fresh; then build "" "$out/before"; fi
+  if has fresh; then sample before --write; fi
+  build "-Cllvm-args=-force-attribute=minsize" "$out/small"
+  if has fresh; then sample small --add; fi
   cp tools/headless/hot.txt "$out/"
   anyway=; if has anyway; then anyway=--anyway; fi
-  "$py" tools/headless/hot.py "$out/before/names" "$symdump" tools/headless/hot.txt $anyway ${windows:+--system windows} > hot.rsp
+  "$py" tools/headless/hot.py "$out/small/names" "$symdump" tools/headless/hot.txt $anyway ${windows:+--system windows} > hot.rsp
   build "-Cllvm-args=@$root/hot.rsp" "$out"
 else
   build "" "$out"

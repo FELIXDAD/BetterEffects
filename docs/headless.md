@@ -39,7 +39,7 @@ Mac（arm64），GitHub 机器，发布编法。1 MB 是一百万字节，“下
 - **没有界面的代码**：`python3 tools/ci/test_no_window.py`，不用编译，不到一秒。egui、winit、wry、muda、rfd、accesskit 和 `bae-ui*` 从哪条路进来都会报出那条路。`dev` 上每个 PR 也跑它。
 - **和完整版做得一样**：`python3 tools/tiny/compare.py --live <bae> <bae-cli>`，没有差别就返回 0。比命令行、MCP 工具、脚本接口、效果，再让两边各做 172 件 agent 常做的事（`tools/tiny/same.py`）。
 - **不变慢**：`python3 tools/headless/speed.py <没瘦的 bae-cli> <瘦过的 bae-cli>`，每样三遍，轮流跑，只看最好的一遍。没瘦的每轮多跑一份当对照；慢了超过 3%，又超过它自己和自己的差别，就算不过，返回 1。先确认机器空着。
-- **热函数清单没过时**：`tools/headless/hot.txt` 列出要保持最快的函数，其余按最小体积编。编的时候逐个核对名字，哪样活儿有 1% 以上的时间落在已经不存在的函数上，就停下来报错。重新生成是一条命令，在没人测量的 Mac 上约两分钟：`python3 tools/headless/sample.py <没瘦的 bae-cli> <它的 symbols.tsv.gz> --write`。`build.sh` 加上 `fresh` 会先编没瘦的、当场取样、再用新清单编瘦的。
+- **热函数清单没过时**：`tools/headless/hot.txt` 列出要保持最快的函数，其余按最小体积编。编的时候逐个核对名字，哪样活儿有 1% 以上的时间落在已经不存在的函数上，就停下来报错。重新做一份：`build.sh std,hot,fresh`，它先编一份没瘦的、一份全按最小体积编的，各取样一次，再用新清单编。两份都要取：小函数在没瘦的程序里已经并进调用它的地方，看不见。手头有程序时也可以直接取样，约三分钟，机器要空着：`python3 tools/headless/sample.py <bae-cli> <它的 symbols.tsv.gz> --write`（没瘦的）或 `--add`（瘦过的）。
 
 ## 发一版
 

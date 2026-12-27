@@ -6,7 +6,8 @@
 set -euo pipefail
 root=$(git rev-parse --show-toplevel)
 # (There is nothing to sample in it, and the list has to be able to stop it.)
-options=$(echo "$1" | tr , '\n' | grep -vx 'fresh\|anyway' | paste -sd, -)
+options=$(echo "$1" | tr , '\n' | grep -vx 'fresh\|anyway\|before' | paste -sd, -)
+[[ ",$options," != *,hot,* ]] || options+=,before
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 cd "$work"
 mkdir -p tools/tiny apps/bae-cli/src crates/bae-aex-runner/src

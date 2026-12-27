@@ -5,7 +5,8 @@
     RUSTFLAGS=-Cllvm-args=@hot.rsp cargo build ...
 
 The names in a program change with its packages, their features and the compiler, not with
-these options: take them from a build of the same sources without them.
+these options: take them from a build of the same sources where everything is for size, which has
+the small functions too.
 
 A function of the list that is not in the program is a function that would be slow without
 anybody noticing: code moved or changed since the list was made. Then there are no options but
