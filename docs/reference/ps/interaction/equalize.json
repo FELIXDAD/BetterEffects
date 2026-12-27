@@ -1,0 +1,158 @@
+{
+  "source": {
+    "application": "Photoshop",
+    "version": "27.3.1",
+    "platform": "Windows 11 Pro 26200",
+    "locale": "zh_CN",
+    "date": "2026-12-27"
+  },
+  "summary": "系统窗口无可调大小边框。折叠状态、输入上下限和焦点操作未测。初值来自本次打开窗口时的状态。",
+  "cases": [
+    {
+      "id": "PS-EQUALIZE-001",
+      "covers": [
+        "ps:menu/image-1702",
+        "ps:filter/image-1702"
+      ],
+      "start": "在普通像素层从 (200,150) 到 (810,520) 建立矩形选区",
+      "action": "图像 → 调整 → 色调均化",
+      "result": "窗口 553 × 201 物理像素，折算 368.67 × 134.0 px。选项区的第二个单选项选中，意为使用选区确定整个图像的均化。第一项只改选中范围，未选中。系统报告右边有确定与取消，截图中两处未显示可辨标签。",
+      "screenshot": "equalize.png"
+    },
+    {
+      "id": "PS-EQUALIZE-002",
+      "covers": [
+        "ps:menu/image-1702",
+        "ps:filter/image-1702"
+      ],
+      "start": "已读初始值，未执行确认",
+      "action": "按 Esc",
+      "result": "关闭窗口并返回 Photoshop 主窗口。"
+    }
+  ],
+  "layout": [
+    {
+      "sizePx": [
+        553,
+        201
+      ],
+      "size": [
+        368.67,
+        134.0
+      ],
+      "controls": [
+        {
+          "kind": "Button",
+          "label": "仅所选区域",
+          "rect": [
+            27.33,
+            62.0,
+            246.0,
+            18.0
+          ],
+          "enabled": true,
+          "font": {
+            "face": "Tahoma",
+            "lfHeight": -18,
+            "px": 12.0
+          }
+        },
+        {
+          "kind": "Button",
+          "label": "基于选区处理整图",
+          "rect": [
+            27.33,
+            88.0,
+            246.0,
+            18.0
+          ],
+          "enabled": true,
+          "font": {
+            "face": "Tahoma",
+            "lfHeight": -18,
+            "px": 12.0
+          }
+        },
+        {
+          "kind": "Button",
+          "label": "确定",
+          "rect": [
+            298.0,
+            46.0,
+            52.67,
+            26.0
+          ],
+          "enabled": true,
+          "font": {
+            "face": "Tahoma",
+            "lfHeight": -18,
+            "px": 12.0
+          }
+        },
+        {
+          "kind": "Button",
+          "label": "取消",
+          "rect": [
+            298.0,
+            80.0,
+            52.67,
+            26.0
+          ],
+          "enabled": true,
+          "font": {
+            "face": "Tahoma",
+            "lfHeight": -18,
+            "px": 12.0
+          }
+        }
+      ],
+      "frequentColors": [
+        "#323232",
+        "#F3F3F3",
+        "#3C3C3C",
+        "#262626",
+        "#E1E1E1",
+        "#171717",
+        "#161616"
+      ],
+      "ink": [],
+      "screenshot": "equalize.png",
+      "fields": [],
+      "styleResizable": false,
+      "colorCounts": [
+        {
+          "color": "#323232",
+          "pixels": 67088
+        },
+        {
+          "color": "#262626",
+          "pixels": 935
+        },
+        {
+          "color": "#E1E1E1",
+          "pixels": 777
+        },
+        {
+          "color": "#955732",
+          "pixels": 300
+        },
+        {
+          "color": "#323257",
+          "pixels": 288
+        },
+        {
+          "color": "#323278",
+          "pixels": 258
+        },
+        {
+          "color": "#AF7832",
+          "pixels": 202
+        },
+        {
+          "color": "#CCCCCC",
+          "pixels": 201
+        }
+      ]
+    }
+  ]
+}
