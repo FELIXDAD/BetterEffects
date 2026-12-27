@@ -79,5 +79,10 @@ objc2-av-foundation = { workspace = true, features = ["AVAssetWriter", "AVAssetW
 # Test fixtures are generated in code: JPEG / WebP encoders (tests only).
 image = { workspace = true, features = ["jpeg", "tiff", "webp"] }
 
+[features]
+# Linux: the tests that read and write movies run too. They need the decoder component in
+# `BAE_HOME` (or FFmpeg 8 in the system) and `ffmpeg` (docs/BUILDING.md).
+movie-tests = []
+
 [lints]
 workspace = true

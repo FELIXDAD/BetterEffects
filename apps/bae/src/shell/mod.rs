@@ -39,6 +39,8 @@ mod native_menus;
 mod numpad;
 #[cfg(target_os = "macos")]
 mod open_documents;
+#[cfg(not(any(target_os = "macos", windows)))]
+mod plain_menu;
 mod play_report;
 mod project_read;
 #[cfg(any(windows, test))]
@@ -56,6 +58,9 @@ mod win_menu_colors;
 #[cfg(windows)]
 mod win_save;
 mod window_state;
+
+#[cfg(not(any(target_os = "macos", windows)))]
+use plain_menu as muda;
 
 // The menu acceptance tests check the same labels as the native menu.
 #[cfg(all(test, any(target_os = "macos", windows)))]
@@ -433,6 +438,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         }
     };
     let proxy = event_loop.create_proxy();
+    #[cfg(any(target_os = "macos", windows))]
     {
         let proxy = proxy.clone();
         muda::MenuEvent::set_event_handler(Some(move |event| {
@@ -694,6 +700,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         pressed_in: None,
         dragging: false,
         native_menus: Vec::new(),
+        #[cfg(not(any(target_os = "macos", windows)))]
+        menu_bar: Default::default(),
         native_menu_shown: None,
         repaint_at: None,
         last_present: None,
@@ -780,6 +788,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         tracing::error!("event loop error: {error}");
         return ExitCode::FAILURE;
     }
+    #[cfg(any(target_os = "macos", windows))]
     muda::MenuEvent::set_event_handler(None::<fn(muda::MenuEvent)>);
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     bae_platform::process::end_without_clean_up();
@@ -983,6 +992,9 @@ struct Shell {
     /// System menus asked for in the last frame by popups too big for their
     /// floating panel window (`bae_ui::native_menu`), shown in `about_to_wait`.
     native_menus: Vec<bae_ui::native_menu::Request>,
+    /// The menu bar drawn in the window.
+    #[cfg(not(any(target_os = "macos", windows)))]
+    menu_bar: bae_ui::menu_bar::MenuBar,
     /// The popup whose system menu was shown, its viewport and the paths of
     /// the menu's lines by id number, until its menu event comes.
     native_menu_shown: Option<(egui::Id, egui::ViewportId, Vec<Vec<usize>>)>,
@@ -3964,24 +3976,29 @@ impl Shell {
         let document = &self.document;
         let resources = self.app.resources();
         let mut invocations = Vec::new();
-        #[cfg(target_os = "linux")]
-        let linux_menu = self.menu.as_ref();
-        #[cfg(target_os = "linux")]
-        let mut clicked_menu_id: Option<String> = None;
+        // Not during a full-screen preview, as on Windows.
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let (mut menu_bar, mut chosen) = {
+            let preview = resources
+                .get::<bae_ui_motion::SharedSession>()
+                .is_some_and(|session| session.lock().fullscreen_preview());
+            let menu = self.menu.as_ref().filter(|_| !preview);
+            (menu.map(|menu| (menu, &mut self.menu_bar)), None)
+        };
         let opening = self.reading.as_ref().map(|job| job.path.as_path());
         let output = view.egui_ctx.run_ui(input, |ui| {
-            #[cfg(target_os = "linux")]
-            if let Some(menu) = linux_menu {
-                clicked_menu_id = menu.draw_linux_bar(ui);
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::NONE)
-                    .show(ui, |ui| {
-                        invocations = workspace.ui(ui, status, document, resources);
-                    });
+            #[cfg(not(any(target_os = "macos", windows)))]
+            if let Some((menu, bar)) = &mut menu_bar {
+                let (strip, mut below) = bae_ui::menu_bar::row(ui);
+                let shown = bar.show(ui, strip, *menu);
+                chosen = chosen.take().or(shown.chosen);
+                invocations = bar.rest(&ui.ctx().clone(), || {
+                    workspace.ui(&mut below, status, document, resources)
+                });
             } else {
                 invocations = workspace.ui(ui, status, document, resources);
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(any(target_os = "macos", windows))]
             {
                 invocations = workspace.ui(ui, status, document, resources);
             }
@@ -3993,14 +4010,11 @@ impl Shell {
                 project_read::progress(ui.ctx(), path);
             }
         });
-        #[cfg(target_os = "linux")]
-        if let Some(id) = clicked_menu_id {
-            let _ = self.proxy.send_event(UserEvent::Menu(
-                muda::MenuEvent {
-                    id: muda::MenuId::new(id),
-                },
-                None,
-            ));
+        #[cfg(not(any(target_os = "macos", windows)))]
+        if let Some(id) = chosen {
+            let id = muda::MenuId::new(id);
+            let event = UserEvent::Menu(muda::MenuEvent { id }, None);
+            let _ = self.proxy.send_event(event);
         }
         self.ui_passes += 1;
         // The floating windows' passes (run inside the main one).
