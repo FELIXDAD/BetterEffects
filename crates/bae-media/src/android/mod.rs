@@ -3,6 +3,7 @@
 //! The pictures stay Y'CbCr and become colours on the GPU, by the pass that does
 //! it for the other systems' decoders ([`MediaGpu::upload_planes`]).
 
+pub(crate) mod encode;
 mod ffi;
 pub(crate) mod sound;
 

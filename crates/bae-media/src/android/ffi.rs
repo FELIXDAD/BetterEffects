@@ -12,6 +12,8 @@ struct RawExtractor(c_void);
 struct RawCodec(c_void);
 #[repr(C)]
 struct RawFormat(c_void);
+#[repr(C)]
+struct RawMuxer(c_void);
 
 /// `AMediaCodecBufferInfo`.
 #[repr(C)]
@@ -24,6 +26,9 @@ pub struct BufferInfo {
     pub flags: u32,
 }
 
+/// `AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG`: what a decoder needs before the first
+/// picture.
+pub const CONFIG: u32 = 2;
 /// `AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM`.
 pub const END: u32 = 4;
 
@@ -50,6 +55,8 @@ unsafe extern "C" {
     fn AMediaExtractor_seekTo(e: *mut RawExtractor, time: i64, mode: c_int) -> i32;
 
     fn AMediaCodec_createDecoderByType(mime: *const c_char) -> *mut RawCodec;
+    fn AMediaCodec_createEncoderByType(mime: *const c_char) -> *mut RawCodec;
+    fn AMediaCodec_getInputFormat(c: *mut RawCodec) -> *mut RawFormat;
     fn AMediaCodec_delete(c: *mut RawCodec) -> i32;
     fn AMediaCodec_configure(
         c: *mut RawCodec,
@@ -77,6 +84,7 @@ unsafe extern "C" {
     fn AMediaCodec_getOutputFormat(c: *mut RawCodec) -> *mut RawFormat;
     fn AMediaCodec_releaseOutputBuffer(c: *mut RawCodec, index: usize, render: bool) -> i32;
 
+    fn AMediaFormat_new() -> *mut RawFormat;
     fn AMediaFormat_delete(f: *mut RawFormat) -> i32;
     fn AMediaFormat_getInt32(f: *mut RawFormat, name: *const c_char, out: *mut i32) -> bool;
     fn AMediaFormat_getInt64(f: *mut RawFormat, name: *const c_char, out: *mut i64) -> bool;
@@ -94,6 +102,20 @@ unsafe extern "C" {
         bottom: *mut i32,
     ) -> bool;
     fn AMediaFormat_setInt32(f: *mut RawFormat, name: *const c_char, value: i32);
+    fn AMediaFormat_setFloat(f: *mut RawFormat, name: *const c_char, value: f32);
+    fn AMediaFormat_setString(f: *mut RawFormat, name: *const c_char, value: *const c_char);
+
+    fn AMediaMuxer_new(file: c_int, format: c_int) -> *mut RawMuxer;
+    fn AMediaMuxer_delete(m: *mut RawMuxer) -> i32;
+    fn AMediaMuxer_addTrack(m: *mut RawMuxer, format: *const RawFormat) -> isize;
+    fn AMediaMuxer_start(m: *mut RawMuxer) -> i32;
+    fn AMediaMuxer_stop(m: *mut RawMuxer) -> i32;
+    fn AMediaMuxer_writeSampleData(
+        m: *mut RawMuxer,
+        track: usize,
+        data: *const u8,
+        info: *const BufferInfo,
+    ) -> i32;
 }
 
 /// `media_status_t` as a result.
@@ -115,6 +137,12 @@ impl Drop for Format {
 }
 
 impl Format {
+    /// An empty one.
+    pub fn new() -> Self {
+        // SAFETY: allocates; there is no more memory otherwise.
+        Self(NonNull::new(unsafe { AMediaFormat_new() }).expect("memory for a format"))
+    }
+
     pub fn int(&self, name: &CStr) -> Option<i32> {
         let mut value = 0;
         // SAFETY: a live format, a string with its zero, a place for the value.
@@ -158,6 +186,16 @@ impl Format {
     pub fn set_int(&self, name: &CStr, value: i32) {
         // SAFETY: as in `int`.
         unsafe { AMediaFormat_setInt32(self.0.as_ptr(), name.as_ptr(), value) };
+    }
+
+    pub fn set_float(&self, name: &CStr, value: f32) {
+        // SAFETY: as in `int`.
+        unsafe { AMediaFormat_setFloat(self.0.as_ptr(), name.as_ptr(), value) };
+    }
+
+    pub fn set_text(&self, name: &CStr, value: &CStr) {
+        // SAFETY: as in `int`; the value is copied.
+        unsafe { AMediaFormat_setString(self.0.as_ptr(), name.as_ptr(), value.as_ptr()) };
     }
 }
 
@@ -248,7 +286,7 @@ pub enum Output {
     Later,
 }
 
-/// A started decoder.
+/// A started decoder or encoder.
 pub struct Codec(NonNull<RawCodec>);
 
 // SAFETY: not bound to a thread, used by one at a time.
@@ -282,6 +320,59 @@ impl Codec {
             done(AMediaCodec_start(raw.as_ptr()))?;
             Ok(this)
         }
+    }
+
+    /// An encoder for `mime`, started to write what `format` says.
+    pub fn encoder(mime: &CStr, format: &Format) -> Result<Self, i32> {
+        // `AMEDIACODEC_CONFIGURE_FLAG_ENCODE`
+        const ENCODE: u32 = 1;
+        // SAFETY: as in `start`.
+        unsafe {
+            let raw = NonNull::new(AMediaCodec_createEncoderByType(mime.as_ptr())).ok_or(-1)?;
+            let this = Self(raw);
+            let format = format.0.as_ptr();
+            done(AMediaCodec_configure(
+                raw.as_ptr(),
+                format,
+                null_mut(),
+                null_mut(),
+                ENCODE,
+            ))?;
+            done(AMediaCodec_start(raw.as_ptr()))?;
+            Ok(this)
+        }
+    }
+
+    /// How an encoder wants its input.
+    pub fn input_format(&self) -> Option<Format> {
+        // SAFETY: a started encoder; the format is the caller's.
+        NonNull::new(unsafe { AMediaCodec_getInputFormat(self.0.as_ptr()) }).map(Format)
+    }
+
+    /// An empty input buffer, waited for up to `wait` microseconds.
+    pub fn room(&self, wait: i64) -> Result<Option<usize>, i32> {
+        // SAFETY: started.
+        let index = unsafe { AMediaCodec_dequeueInputBuffer(self.0.as_ptr(), wait) };
+        match index {
+            0.. => Ok(Some(index as usize)),
+            -1 => Ok(None),
+            code => Err(code as i32),
+        }
+    }
+
+    /// The input buffer `index`, ours until it is queued.
+    pub fn input(&mut self, index: usize) -> Option<&mut [u8]> {
+        let mut size = 0;
+        // SAFETY: a buffer that was handed out and not queued yet; `&mut self` lends it once.
+        unsafe {
+            let start = AMediaCodec_getInputBuffer(self.0.as_ptr(), index, &mut size);
+            (!start.is_null()).then(|| std::slice::from_raw_parts_mut(start, size))
+        }
+    }
+
+    pub fn queue(&mut self, index: usize, size: usize, time: u64, flags: u32) -> Result<(), i32> {
+        // SAFETY: a buffer that was handed out; nothing borrows it (`&mut self`).
+        done(unsafe { AMediaCodec_queueInputBuffer(self.0.as_ptr(), index, 0, size, time, flags) })
     }
 
     pub fn flush(&self) -> Result<(), i32> {
@@ -364,5 +455,61 @@ impl Codec {
     pub fn release(&mut self, index: usize) {
         // SAFETY: as in `bytes`; nothing borrows it (`&mut self`).
         unsafe { AMediaCodec_releaseOutputBuffer(self.0.as_ptr(), index, false) };
+    }
+}
+
+/// Writes tracks into an MP4 file.
+pub struct Muxer {
+    raw: NonNull<RawMuxer>,
+    _file: File,
+}
+
+// SAFETY: not bound to a thread, used by one at a time.
+unsafe impl Send for Muxer {}
+
+impl Drop for Muxer {
+    fn drop(&mut self) {
+        // SAFETY: owned, given back once.
+        unsafe { AMediaMuxer_delete(self.raw.as_ptr()) };
+    }
+}
+
+impl Muxer {
+    /// `file`: open for reading and writing, empty.
+    pub fn new(file: File) -> Result<Self, i32> {
+        const MP4: c_int = 0;
+        // SAFETY: an open file, which stays open as long as the muxer.
+        let raw = unsafe { AMediaMuxer_new(file.as_raw_fd(), MP4) };
+        let raw = NonNull::new(raw).ok_or(-1)?;
+        Ok(Self { raw, _file: file })
+    }
+
+    /// The new track's number.
+    pub fn add(&self, format: &Format) -> Result<usize, i32> {
+        // SAFETY: a muxer that was not started, a live format.
+        let number = unsafe { AMediaMuxer_addTrack(self.raw.as_ptr(), format.0.as_ptr()) };
+        usize::try_from(number).map_err(|_| number as i32)
+    }
+
+    pub fn start(&self) -> Result<(), i32> {
+        // SAFETY: a live muxer.
+        done(unsafe { AMediaMuxer_start(self.raw.as_ptr()) })
+    }
+
+    pub fn stop(&self) -> Result<(), i32> {
+        // SAFETY: a live muxer.
+        done(unsafe { AMediaMuxer_stop(self.raw.as_ptr()) })
+    }
+
+    pub fn write(&self, track: usize, sample: &[u8], info: &BufferInfo) -> Result<(), i32> {
+        let info = BufferInfo {
+            offset: 0,
+            size: sample.len() as i32,
+            ..*info
+        };
+        // SAFETY: a started muxer; it reads `size` bytes of the sample.
+        done(unsafe {
+            AMediaMuxer_writeSampleData(self.raw.as_ptr(), track, sample.as_ptr(), &info)
+        })
     }
 }

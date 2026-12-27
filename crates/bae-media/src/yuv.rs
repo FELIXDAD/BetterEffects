@@ -487,10 +487,7 @@ pub(crate) fn p010_from_rgba_half(frame: &crate::CpuFrame, color: &ColorInfo) ->
 }
 
 /// Where [`nv12_from_bgra`] writes: two planes and their row strides.
-#[cfg_attr(
-    not(any(target_vendor = "apple", target_os = "linux")),
-    allow(dead_code)
-)]
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) struct Nv12<'a> {
     pub luma: &'a mut [u8],
     pub luma_stride: usize,
@@ -504,10 +501,7 @@ pub(crate) struct Nv12<'a> {
 /// which leaves the movie about half a level darker. Chroma is sited as
 /// decoders assume it, at the left pixel of each pair and between the two
 /// rows. `width` and `height` are even. Large frames take a few threads.
-#[cfg_attr(
-    not(any(target_vendor = "apple", target_os = "linux")),
-    allow(dead_code)
-)]
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn nv12_from_bgra(
     bytes: &[u8],
     stride: usize,
@@ -564,20 +558,14 @@ pub(crate) fn nv12_from_bgra(
 }
 
 /// B, G, R weights of [`nv12_from_bgra`], in 1/65536 of a code.
-#[cfg_attr(
-    not(any(target_vendor = "apple", target_os = "linux")),
-    allow(dead_code)
-)]
+#[cfg_attr(windows, allow(dead_code))]
 struct NvWeights {
     y: [i32; 3],
     cb: [i32; 3],
     cr: [i32; 3],
 }
 
-#[cfg_attr(
-    not(any(target_vendor = "apple", target_os = "linux")),
-    allow(dead_code)
-)]
+#[cfg_attr(windows, allow(dead_code))]
 impl NvWeights {
     fn new((kr, kb): (f32, f32)) -> Self {
         let (kr, kb) = (f64::from(kr), f64::from(kb));

@@ -395,6 +395,7 @@ pub fn format_available(format: ExportFormat) -> bool {
         || format == ExportFormat::QuickTimeAnimation
         || format.is_image()
         || cfg!(any(target_os = "macos", target_os = "linux"))
+        || cfg!(target_os = "android") && matches!(format, ExportFormat::H264 | ExportFormat::Hevc)
 }
 
 /// What this computer lacks to write `format`, though it is offered
@@ -528,12 +529,8 @@ pub fn default_channels(format: ExportFormat) -> Channels {
 }
 
 /// A new output module's format: AE's Movie Default, "H.264 - Match Render
-/// Settings - 15 Mbps" (systems without an H.264 encoder: PNG Sequence).
-pub(crate) const DEFAULT_FORMAT: ExportFormat = if cfg!(target_os = "android") {
-    ExportFormat::Png
-} else {
-    ExportFormat::H264
-};
+/// Settings - 15 Mbps".
+pub(crate) const DEFAULT_FORMAT: ExportFormat = ExportFormat::H264;
 
 /// Target bit rate of a new H.264 / HEVC output module, in Mbps (AE 26's
 /// Movie Default "H.264 - Match Render Settings - 15 Mbps").
@@ -4121,6 +4118,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "装着的 FFmpeg 写不了这种格式。请换成完整的 FFmpeg（Fedora 用 RPM Fusion 里的）再渲染，或者改用别的格式。",
     ),
     (
+        "This phone cannot write the movie in this format and size. Choose H.264, or a smaller size.",
+        "这台手机写不了这种格式和尺寸的影片。请改用 H.264，或者把尺寸改小。",
+    ),
+    (
         "HEVC movies written on Linux have no alpha channel. Choose ProRes 4444, or no alpha channel.",
         "在 Linux 上导出的 HEVC 不带 Alpha 通道。请选 ProRes 4444，或者不要 Alpha 通道。",
     ),
@@ -4646,19 +4647,11 @@ mod tests {
         let item = &q.items()[0];
         assert_eq!((item.start, item.end, item.frame_count()), (3, 8, 6));
         let first = &item.outputs[0];
-        if DEFAULT_FORMAT == ExportFormat::H264 {
-            assert_eq!(first.format, ExportFormat::H264);
-            assert_eq!(
-                PathBuf::from(&first.output),
-                dir.join("Main_ v2/Main_ v2.mp4")
-            );
-        } else {
-            assert_eq!(first.format, ExportFormat::Png);
-            assert_eq!(
-                PathBuf::from(&first.output),
-                dir.join("Main_ v2/Main_ v2_[####].png")
-            );
-        }
+        assert_eq!(first.format, ExportFormat::H264);
+        assert_eq!(
+            PathBuf::from(&first.output),
+            dir.join("Main_ v2/Main_ v2.mp4")
+        );
         q.item_mut(a).unwrap().outputs[0].set_format(ExportFormat::Tiff);
         assert!(q.items()[0].outputs[0].output.ends_with("_[####].tif"));
         assert_eq!(q.queued(), 2);
@@ -6011,13 +6004,11 @@ mod tests {
         let mut q = RenderQueue::default();
         let id = q.add(&comp_info("/comps/a", "A"), Path::new("/r"));
         let module = &q.items().iter().find(|i| i.id == id).unwrap().outputs[0];
-        if DEFAULT_FORMAT == ExportFormat::H264 {
-            assert_eq!(
-                om_template(module),
-                Some("H.264 - Match Render Settings - 15 Mbps")
-            );
-            assert!(module.output.ends_with(".mp4"), "{}", module.output);
-        }
+        assert_eq!(
+            om_template(module),
+            Some("H.264 - Match Render Settings - 15 Mbps")
+        );
+        assert!(module.output.ends_with(".mp4"), "{}", module.output);
         assert_eq!(module.audio, QueueAudio::for_format(module.format));
     }
 

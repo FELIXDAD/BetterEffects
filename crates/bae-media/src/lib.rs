@@ -157,6 +157,8 @@ pub fn builtin_encoders() -> Vec<Arc<dyn EncoderFormat>> {
     encoders.push(Arc::new(media_foundation::MfWriterFormat));
     #[cfg(target_os = "linux")]
     encoders.push(Arc::new(linux_ffmpeg::FfmpegWriterFormat));
+    #[cfg(target_os = "android")]
+    encoders.push(Arc::new(android::encode::MovieFormat));
     encoders
 }
 

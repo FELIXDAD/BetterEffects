@@ -320,7 +320,7 @@ pub struct ColorInfo {
 impl ColorInfo {
     /// The matrix of a movie written from R'G'B' frames in these colours: it
     /// follows the primaries where the tags leave it open.
-    #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+    #[cfg(not(windows))]
     pub(crate) fn movie_matrix(&self) -> MatrixCoefficients {
         match self.matrix {
             MatrixCoefficients::Identity | MatrixCoefficients::Unspecified => {
