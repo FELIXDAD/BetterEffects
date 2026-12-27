@@ -54,6 +54,10 @@ pub(super) const ALLOWED: &[&str] = &[
     "Dirt",
     "Clamp",
     "Chroma",
+    "LaForge",
+    "Crates",
+    "Long",
+    "Shadow",
     // The protocol agents connect with (Agent panel: "MCP 已开启 · 端口 …").
     "MCP",
     // About: the license (SPDX id) and the platform the build is for.
