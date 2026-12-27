@@ -8,6 +8,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "没有打开序列。打开一个工程，或者新建序列。",
     ),
     ("No clip is selected.", "没有选中片段。"),
+    ("Nothing was copied.", "还没有复制东西。"),
     ("Linked Selection", "链接选择项"),
     ("Toggle Track Lock", "切换轨道锁定"),
     ("Toggle Track Output", "切换轨道输出"),
