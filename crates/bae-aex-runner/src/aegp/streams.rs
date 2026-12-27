@@ -232,6 +232,30 @@ fn slot_seconds(frame: &FrameCall, id: u32, mode: ae::AEGP_LTimeMode, seconds: f
     }
 }
 
+/// Comp seconds of the effect's comp when layer `id` of it is at `seconds` of its own;
+/// `None` for a layer of a comp in it.
+fn comp_seconds(frame: &FrameCall, id: u32, seconds: f64) -> Option<f64> {
+    let slot = frame.slot(id)?;
+    let outside = frame.nested_around(id).is_none();
+    outside.then(|| slot.when.layer.to_comp(seconds))
+}
+
+/// Layer `id` when it is at `seconds` of its own, if BAE sent that; `what` is as now else.
+fn slot_then<'a>(
+    frame: &'a mut FrameCall,
+    id: u32,
+    seconds: f64,
+    what: &'static str,
+) -> Option<&'a crate::host::CompSlot> {
+    match comp_seconds(frame, id, seconds) {
+        Some(t) => frame.then_at(t, what)?.slot(id),
+        None => {
+            crate::gaps::as_now(what);
+            None
+        }
+    }
+}
+
 /// [`has_stream`] of layer `id`.
 fn layer_has(frame: &FrameCall, id: u32, which: i32) -> bool {
     (frame.slot(id)).is_some_and(|s| has_stream(s.when.layer.kind, which))
@@ -687,7 +711,11 @@ fn value_at(
                     // The frame is drawn again with what it gives.
                     frame.want_layers(LayerDetail::Keys);
                 } else if !now {
-                    crate::gaps::as_now("an expression of a layer's");
+                    let then = slot_then(frame, layer, asked, "an expression of a layer's");
+                    let then = then.and_then(|s| s.streams.iter().find(|x| x.which == which));
+                    if let Some(v) = then.and_then(|x| x.expression.as_ref()?.value) {
+                        return Ok(layer_value(which, &v));
+                    }
                 }
                 return Ok(layer_value(which, &value));
             }
@@ -712,16 +740,35 @@ fn value_at(
                 frame.tells_of_now();
             }
             let e = super::dynamic::entry(frame, layer, index).ok_or("that property")?;
-            if !now && e.animated {
-                crate::gaps::as_now("an animated property");
+            let value = tree_value(e)?;
+            if e.animated {
+                // (In layer time: of that layer, not of the effect's.)
+                let seconds = f64::from(t.value) / f64::from(t.scale.max(1));
+                let asked = slot_seconds(frame, layer, mode, seconds);
+                let comp = ae::AEGP_LTimeMode_CompTime as ae::AEGP_LTimeMode;
+                let current = slot_seconds(frame, layer, comp, frame.when.comp_seconds());
+                if (asked - current).abs() > 0.5 / f64::from(t.scale.max(1))
+                    && let Some(then) = slot_then(frame, layer, asked, "an animated property")
+                    && let Some(e) = then.entries().get(index as usize)
+                {
+                    return Ok(tree_value(e)?);
+                }
             }
-            Ok(tree_value(e)?)
+            Ok(value)
         }
         StreamRef::Mask { index, which } => {
-            if !now {
-                crate::gaps::as_now("a mask");
+            let mut then = None;
+            if !now && frame.masks_move {
+                let seconds = f64::from(t.value) / f64::from(t.scale.max(1));
+                let t = match super::in_comp(mode) {
+                    true => seconds,
+                    false => frame.when.layer.to_comp(seconds),
+                };
+                let at = frame.then_at(t, "a mask");
+                then = at.and_then(|m| m.masks.get(index)).cloned();
             }
-            let m = frame.masks.get(index).ok_or("that mask")?;
+            let m = then.as_ref().or(frame.masks.get(index));
+            let m = m.ok_or("that mask")?;
             Ok(match which {
                 OUTLINE => ae::AEGP_StreamVal2 {
                     mask: new_outline(m),

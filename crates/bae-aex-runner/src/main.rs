@@ -905,12 +905,20 @@ impl State {
                                 &context,
                                 &mut output,
                             )?;
-                            Ok((instance.take_asked_values(), instance.take_unheard()))
+                            Ok((
+                                instance.take_asked_values(),
+                                instance.take_unheard(),
+                                instance.take_moments(),
+                            ))
                         }) {
-                        Ok((asked, unheard)) if asked.is_empty() && unheard.is_empty() => {
+                        Ok((asked, unheard, moments))
+                            if asked.is_empty() && unheard.is_empty() && moments.is_empty() =>
+                        {
                             Reply::Rendered
                         }
-                        Ok((asked, unheard)) => Reply::RenderedAsking(asked, unheard),
+                        Ok((asked, unheard, moments)) => {
+                            Reply::RenderedAsking(asked, unheard, moments)
+                        }
                         Err(e) => failure(e),
                     };
                     if let Some(began) = began {

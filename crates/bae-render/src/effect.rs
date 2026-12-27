@@ -785,6 +785,10 @@ pub struct EffectParams<'a> {
     /// What is otherwise than now at each [`Self::history`] time, for an effect with a scene
     /// ([`Effect::uses_scene`]); empty otherwise.
     pub history_at: &'a [AtTime],
+    /// The comp at the times asked for ([`Effect::scene_times`]).
+    pub moments: &'a [Moment],
+    /// Some of [`Self::mask_paths`] may be otherwise at other times.
+    pub masks_move: bool,
     /// The frame is not the rendered comp's own at its time: another one reads it, as an
     /// Echo after the effect does at earlier times.
     pub aside: bool,
@@ -871,6 +875,18 @@ pub struct AtTime {
     pub masks: Vec<RenderMask>,
 }
 
+/// The comp at another time, for an effect that asks what is in it then
+/// ([`Effect::scene_times`]).
+#[derive(Clone, Debug)]
+pub struct Moment {
+    /// Comp time.
+    pub time: Time,
+    /// [`EffectParams::comp_layers`] then.
+    pub layers: Arc<[SceneLayer]>,
+    /// [`EffectParams::mask_paths`] then.
+    pub masks: Vec<RenderMask>,
+}
+
 /// One of the parts an effect draws in ([`Effect::layers_at_once`]).
 #[derive(Clone, Copy, Debug)]
 pub struct EffectPart<'a> {
@@ -920,6 +936,8 @@ impl<'a> EffectParams<'a> {
             comp_table: None,
             history: &[],
             history_at: &[],
+            moments: &[],
+            masks_move: false,
             aside: false,
             ahead: &[],
             layer_time_scale: 1.0,
@@ -1260,6 +1278,12 @@ pub trait Effect: Send + Sync {
     /// [`Effect::uses_comp_layers`].
     fn layer_detail(&self) -> LayerDetail {
         LayerDetail::Placement
+    }
+
+    /// Comp times to say what the comp's layers and the masks are at, besides the frame's
+    /// ([`EffectParams::moments`]). Only with [`Effect::uses_comp_layers`].
+    fn scene_times(&self, _params: &EffectParams<'_>) -> Vec<Time> {
+        Vec::new()
     }
 
     /// Reads what layers sound like ([`SceneLayer::comp_sound`]).
