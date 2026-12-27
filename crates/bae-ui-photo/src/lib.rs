@@ -9,6 +9,7 @@ mod canvas;
 #[cfg(test)]
 mod canvas_tests;
 mod craft;
+mod history;
 mod layers;
 mod names;
 mod open;
@@ -102,6 +103,7 @@ fn names_in_chinese() {
         names::ZH,
         craft::ZH,
         status::ZH,
+        history::ZH,
         brushes::ZH,
         canvas::ZH,
         open::ZH,
