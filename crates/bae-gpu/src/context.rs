@@ -291,6 +291,26 @@ pub fn out_of_memory_errors() -> u64 {
     OUT_OF_MEMORY.load(Ordering::Relaxed)
 }
 
+thread_local! {
+    static OUT_OF_MEMORY_HERE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// [`out_of_memory_errors`] of what this thread asked for: whether something it just made is
+/// what it should be.
+pub fn out_of_memory_here() -> u64 {
+    OUT_OF_MEMORY_HERE.get()
+}
+
+/// Counts one as refused on this thread, for tests (which leave out what is to be missing).
+pub fn simulate_out_of_memory() {
+    note_out_of_memory();
+}
+
+fn note_out_of_memory() {
+    OUT_OF_MEMORY.fetch_add(1, Ordering::Relaxed);
+    OUT_OF_MEMORY_HERE.set(OUT_OF_MEMORY_HERE.get() + 1);
+}
+
 /// Handle returned by [`GpuContext::on_device_lost`]; pass it to
 /// [`GpuContext::remove_device_lost_callback`] to unsubscribe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -578,7 +598,8 @@ impl GpuContext {
                 if matches!(error, wgpu::Error::OutOfMemory { .. }) {
                     // Not a bug: caches give memory back and BAE goes on
                     // (bae_media::memory watches the count).
-                    OUT_OF_MEMORY.fetch_add(1, Ordering::Relaxed);
+                    // (wgpu tells on the thread that asked.)
+                    note_out_of_memory();
                     tracing::error!("GPU out of memory: {error}");
                     return;
                 }
