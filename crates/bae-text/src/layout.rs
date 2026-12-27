@@ -730,6 +730,7 @@ impl TextLayout {
 }
 
 /// Characters that move together.
+#[cfg(feature = "render")]
 pub(crate) struct Moving {
     pub layout: TextLayout,
     pub opacity: f32,
@@ -740,6 +741,7 @@ pub(crate) struct Moving {
 /// The characters of `layouts`, one text at several times, by how they move, in the order they
 /// are drawn, and otherwise as in the first: as AE 26.2.1 blurs text. `None` when more than
 /// their places changes that it can tell, or they are not drawn one over the other.
+#[cfg(feature = "render")]
 pub(crate) fn moving(layouts: &[&TextLayout]) -> Option<Vec<Moving>> {
     /// More are drawn as a whole.
     const MOST: usize = 512;
