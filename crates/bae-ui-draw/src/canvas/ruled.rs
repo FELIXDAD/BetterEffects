@@ -51,7 +51,7 @@ pub struct Shown {
 #[derive(Clone, Debug, Default)]
 pub struct Lines {
     at: Option<(u64, PrimPath)>,
-    pub all: Arc<Vec<Line>>,
+    pub all: Arc<[Line]>,
 }
 
 impl Lines {
@@ -59,11 +59,10 @@ impl Lines {
         let revision = stage.revision();
         if let Some((known, of)) = &self.at
             && of == drawing
+            && (*known == revision || !self.is_other(stage, *known))
         {
-            if *known == revision || !self.is_other(stage, *known) {
-                self.at = Some((revision, drawing.clone()));
-                return;
-            }
+            self.at = Some((revision, drawing.clone()));
+            return;
         }
         let mut all = Vec::new();
         let mut open = query::layers(stage, drawing);
@@ -82,7 +81,7 @@ impl Lines {
                 open.extend(query::artwork(stage, &path));
             }
         }
-        self.all = Arc::new(all);
+        self.all = all.into();
         self.at = Some((revision, drawing.clone()));
     }
 

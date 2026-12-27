@@ -1276,7 +1276,7 @@ fn guides_hold_and_go() {
     assert_eq!(look(&mut hand), [Some((true, 350.0))]);
     assert_eq!(
         hand.desk.state.lock().selection(&hand.desk.stage),
-        [line.clone()]
+        std::slice::from_ref(&line)
     );
     hand.desk.undo();
     look(&mut hand);

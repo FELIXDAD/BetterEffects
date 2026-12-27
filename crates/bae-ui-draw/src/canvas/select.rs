@@ -462,13 +462,14 @@ impl Select {
                 return Doing::Turning { frame, from };
             }
         }
+        let guide = match state.guide_lines.locked {
+            true => None,
+            false => state.lines.hit(from, REACH / screen.zoom),
+        };
         Doing::Pressed {
             from,
             // (Guides are over everything.)
-            hit: Some(&state.lines)
-                .filter(|_| !state.guide_lines.locked)
-                .and_then(|lines| lines.hit(from, REACH / screen.zoom))
-                .or_else(|| pick::at(units, stage, from, REACH / screen.zoom)),
+            hit: guide.or_else(|| pick::at(units, stage, from, REACH / screen.zoom)),
             more,
             inside: false,
         }
