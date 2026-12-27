@@ -1252,7 +1252,9 @@ impl TimelinePanel {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(sw).id_salt(id.with("sw")));
         // Another Project item in this pre-comp layer only.
         let media = bae_model::essential::media_property(stage, path, attr);
+        // (Nor has an effect's layer one in AE.)
         let animatable = media.is_none()
+            && (animated || crate::effects::layer_stage(stage, path, attr).is_none())
             && stage
                 .prim(path)
                 .is_some_and(|v| bae_model::schema::is_animatable(v.prim_type(), attr));
