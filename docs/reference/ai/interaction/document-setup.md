@@ -2,7 +2,7 @@
 
 Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中文 · 3840 × 2160，150% · 2026-12-27
 
-3 条记录。已测可见控件与页面切换。窗口无调整大小样式，无折叠按钮。未确认改动，输入边界和撤销待测。 取可见边界，精度约 1 px。自绘文字精确字号没看清。
+21 条实测。已测初值、输入失焦和 Esc 取消。常规页出血测了链条闭合状态。未测断开链条、确认与撤销。
 
 坐标和尺寸均为系统缩放 100% 的 px，由实测物理像素除以 1.5，保留至多两位小数。矩形为左、上、宽、高。以各截图左上角为原点。画布缩放不影响界面读数。 [结构化数据](document-setup.json) 逐状态列出原生文本框和可见内容分组。可见内容为像素边界，点击热区另测。
 
@@ -72,3 +72,47 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | 下标位置 | Subscript position | 223.33, 217.33, 64.67, 20.67 | 33.3% |
 | 小型大写字母 | Small Caps | 143.33, 248, 64.67, 20.67 | 70% |
 | 导出 | Export | 143.33, 279.33, 142, 20.67 | 保留文本可编辑性 |
+
+## 常规页出血的输入和失焦
+
+使用 1200 × 720 pt 的 RGB 画板。仅选中红色矩形 A，左上角 (180, 140) pt，160 × 100 pt，无描边。画布显示 47.06%（脚本 View.zoom = 1）。每次点框内原生编辑区中心，确认焦点后按 Ctrl+A，键入数字，再按 Tab。先读取 Tab 前的文本，再读取焦点移出后的值。最后按 Esc，仍选中 A，四个测试对象的位置和尺寸未变。
+
+打开时 document-setup-input.png，最后一次 Tab 后 document-setup-input-after.png。坐标相对对话框左上角，按系统 100% 的 px 表示。
+
+四个框均以 0 pt 开始，链条保持闭合。无论在哪一个方向输入，按 Tab 后四个框都显示相同的值。正向越界回到 1728 pt，负向越界回到 0 pt。
+
+本组输入失焦时均未弹出警告。
+
+| 编号 | 起始状态 | 操作 | 结果 | 本机截图 | 清单 ID |
+|---|---|---|---|---|---|
+| AI-DOCSET-004 | 上出血 原值 0 pt | 点 (141.33, 140)，Ctrl+A，键入 99999，按 Tab | Tab 前 99999，Tab 后 1728 pt。下出血从 0 pt 变为 1728 pt，左出血从 0 pt 变为 1728 pt，右出血从 0 pt 变为 1728 pt。 | document-setup-input-tab-0-99999.png | `ai:menu/document` |
+| AI-DOCSET-005 | 上出血 原值 1728 pt | 点 (141.33, 140)，Ctrl+A，键入 -99999，按 Tab | Tab 前 -99999，Tab 后 0 pt。下出血从 1728 pt 变为 0 pt，左出血从 1728 pt 变为 0 pt，右出血从 1728 pt 变为 0 pt。 | document-setup-input-tab-0-minus99999.png | `ai:menu/document` |
+| AI-DOCSET-006 | 下出血 原值 0 pt | 点 (229.33, 140)，Ctrl+A，键入 99999，按 Tab | Tab 前 99999，Tab 后 1728 pt。上出血从 0 pt 变为 1728 pt，左出血从 0 pt 变为 1728 pt，右出血从 0 pt 变为 1728 pt。 | document-setup-input-tab-1-99999.png | `ai:menu/document` |
+| AI-DOCSET-007 | 下出血 原值 1728 pt | 点 (229.33, 140)，Ctrl+A，键入 -99999，按 Tab | Tab 前 -99999，Tab 后 0 pt。上出血从 1728 pt 变为 0 pt，左出血从 1728 pt 变为 0 pt，右出血从 1728 pt 变为 0 pt。 | document-setup-input-tab-1-minus99999.png | `ai:menu/document` |
+| AI-DOCSET-008 | 左出血 原值 0 pt | 点 (317.33, 140)，Ctrl+A，键入 99999，按 Tab | Tab 前 99999，Tab 后 1728 pt。上出血从 0 pt 变为 1728 pt，下出血从 0 pt 变为 1728 pt，右出血从 0 pt 变为 1728 pt。 | document-setup-input-tab-2-99999.png | `ai:menu/document` |
+| AI-DOCSET-009 | 左出血 原值 1728 pt | 点 (317.33, 140)，Ctrl+A，键入 -99999，按 Tab | Tab 前 -99999，Tab 后 0 pt。上出血从 1728 pt 变为 0 pt，下出血从 1728 pt 变为 0 pt，右出血从 1728 pt 变为 0 pt。 | document-setup-input-tab-2-minus99999.png | `ai:menu/document` |
+| AI-DOCSET-010 | 右出血 原值 0 pt | 点 (405.33, 140)，Ctrl+A，键入 99999，按 Tab | Tab 前 99999，Tab 后 1728 pt。上出血从 0 pt 变为 1728 pt，下出血从 0 pt 变为 1728 pt，左出血从 0 pt 变为 1728 pt。 | document-setup-input-tab-3-99999.png | `ai:menu/document` |
+| AI-DOCSET-011 | 右出血 原值 1728 pt | 点 (405.33, 140)，Ctrl+A，键入 -99999，按 Tab | Tab 前 -99999，Tab 后 0 pt。上出血从 1728 pt 变为 0 pt，下出血从 1728 pt 变为 0 pt，左出血从 1728 pt 变为 0 pt。 | document-setup-input-tab-3-minus99999.png | `ai:menu/document` |
+
+## 文字页的输入和失焦
+
+重新打开对话框，点 (276, 62.67) 切换至文字页。使用 1200 × 720 pt 的 RGB 画板。仅选中红色矩形 A，左上角 (180, 140) pt，160 × 100 pt，无描边。画布显示 47.06%（脚本 View.zoom = 1）。每次点框内原生编辑区中心，确认焦点后按 Ctrl+A，键入数字，再按 Tab。先读取 Tab 前的文本，再读取焦点移出后的值。最后按 Esc，仍选中 A，四个测试对象的位置和尺寸未变。
+
+打开时 document-setup-type-input.png，最后一次 Tab 后 document-setup-type-input-after.png。坐标相对对话框左上角，按系统 100% 的 px 表示。
+
+上标与下标的大小从 58.3、位置从 33.3 开始，小型大写字母从 70 开始。百分号在框外。五项输入后分别回到 100 或 0，其余四项没有跟随变化。
+
+本组输入失焦时均未弹出警告。
+
+| 编号 | 起始状态 | 操作 | 结果 | 本机截图 | 清单 ID |
+|---|---|---|---|---|---|
+| AI-DOCSET-012 | 上标大小 原值 58.3 | 点 (176, 196)，Ctrl+A，键入 99999，按 Tab | Tab 前 99999，Tab 后 100。 | document-setup-type-input-tab-0-99999.png | `ai:menu/document` |
+| AI-DOCSET-013 | 上标大小 原值 100 | 点 (176, 196)，Ctrl+A，键入 -99999，按 Tab | Tab 前 -99999，Tab 后 0。 | document-setup-type-input-tab-0-minus99999.png | `ai:menu/document` |
+| AI-DOCSET-014 | 上标位置 原值 33.3 | 点 (256, 196)，Ctrl+A，键入 99999，按 Tab | Tab 前 99999，Tab 后 100。 | document-setup-type-input-tab-1-99999.png | `ai:menu/document` |
+| AI-DOCSET-015 | 上标位置 原值 100 | 点 (256, 196)，Ctrl+A，键入 -99999，按 Tab | Tab 前 -99999，Tab 后 0。 | document-setup-type-input-tab-1-minus99999.png | `ai:menu/document` |
+| AI-DOCSET-016 | 下标大小 原值 58.3 | 点 (176, 226.67)，Ctrl+A，键入 99999，按 Tab | Tab 前 99999，Tab 后 100。 | document-setup-type-input-tab-2-99999.png | `ai:menu/document` |
+| AI-DOCSET-017 | 下标大小 原值 100 | 点 (176, 226.67)，Ctrl+A，键入 -99999，按 Tab | Tab 前 -99999，Tab 后 0。 | document-setup-type-input-tab-2-minus99999.png | `ai:menu/document` |
+| AI-DOCSET-018 | 下标位置 原值 33.3 | 点 (256, 226.67)，Ctrl+A，键入 99999，按 Tab | Tab 前 99999，Tab 后 100。 | document-setup-type-input-tab-3-99999.png | `ai:menu/document` |
+| AI-DOCSET-019 | 下标位置 原值 100 | 点 (256, 226.67)，Ctrl+A，键入 -99999，按 Tab | Tab 前 -99999，Tab 后 0。 | document-setup-type-input-tab-3-minus99999.png | `ai:menu/document` |
+| AI-DOCSET-020 | 小型大写字母 原值 70 | 点 (176, 258)，Ctrl+A，键入 99999，按 Tab | Tab 前 99999，Tab 后 100。 | document-setup-type-input-tab-4-99999.png | `ai:menu/document` |
+| AI-DOCSET-021 | 小型大写字母 原值 100 | 点 (176, 258)，Ctrl+A，键入 -99999，按 Tab | Tab 前 -99999，Tab 后 0。 | document-setup-type-input-tab-4-minus99999.png | `ai:menu/document` |
