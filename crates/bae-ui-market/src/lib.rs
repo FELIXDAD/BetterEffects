@@ -47,6 +47,11 @@ impl AppModule for MarketUiModule {
     }
 }
 
+fn is_package(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("baeplugin"))
+}
+
 struct Host;
 
 impl DialogHost for Host {
@@ -55,8 +60,22 @@ impl DialogHost for Host {
     }
 
     fn ui(&self, ctx: &egui::Context, cx: &mut PanelContext<'_>) {
-        if let Some(service) = cx.resources.get::<Arc<Service>>() {
-            ask::ui(ctx, service);
+        let Some(service) = cx.resources.get::<Arc<Service>>().cloned() else {
+            return;
+        };
+        ask::ui(ctx, &service);
+        // A `.baeplugin` dropped anywhere onto the window is installed.
+        let dropped = ctx.input(|i| {
+            let paths = i.raw.dropped_files.iter().map(|f| f.path().to_owned());
+            paths.filter(|p| is_package(p)).collect::<Vec<_>>()
+        });
+        if !dropped.is_empty() {
+            service.state().show_installed = true;
+            let bae_ui::Invocation { id, params } = bae_ui::Invocation::plugin_market();
+            cx.invoke_with(&id, params);
+        }
+        for path in dropped {
+            service.install_file(path);
         }
     }
 }

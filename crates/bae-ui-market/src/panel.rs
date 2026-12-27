@@ -142,7 +142,9 @@ impl Panel for MarketPanel {
             return;
         };
         service.shown();
-        self.dropped(ui, &service);
+        if std::mem::take(&mut service.state().show_installed) {
+            self.page = Page::Installed;
+        }
         let whole = ui.available_rect_before_wrap();
         let side = Rect::from_min_size(whole.min, vec2(SIDE_W, whole.height()));
         let right = Rect::from_min_max(pos2(side.right() + 1.0, whole.top()), whole.max);
@@ -186,18 +188,6 @@ impl Panel for MarketPanel {
 }
 
 impl MarketPanel {
-    /// A `.baeplugin` dropped onto the panel is installed.
-    fn dropped(&mut self, ui: &Ui, service: &Arc<Service>) {
-        let over = ui.rect_contains_pointer(ui.max_rect());
-        let files = ui.input(|i| i.raw.dropped_files.clone());
-        for path in files.into_iter().filter_map(|f| f.path).filter(|_| over) {
-            if path.extension().is_some_and(|e| e == "baeplugin") {
-                self.page = Page::Installed;
-                service.install_file(path);
-            }
-        }
-    }
-
     fn side_ui(&mut self, ui: &mut Ui, service: &Arc<Service>) {
         let (updates, there) = {
             let state = service.state();

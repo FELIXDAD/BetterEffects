@@ -63,6 +63,8 @@ pub struct State {
     /// Something was said that concerns no single plug-in.
     pub notice: Option<String>,
     pub asked: Option<Asked>,
+    /// A file was given: the panel is to show what comes of it.
+    pub show_installed: bool,
 }
 
 impl State {
