@@ -28,8 +28,8 @@ use crate::still;
 // Covers in part: `pr:panel/lumetri-color`, `pr:panel/events`, `pr:panel/graphics-templates`: only to be seen
 // Covers in part: `pr:panel/essential-sound`, `pr:panel/media-browser`, `pr:panel/text`: only to be seen
 // Covers in part: `pr:panel/progress`: only to be seen
-// Covers in part: `pr:panel/audio-track-mixer`: no inputs and outputs, no effects and sends, no automation, no meters
-// Covers in part: `pr:panel/audio-clip-mixer`: no keyframes written while it plays, no meters
+// Covers in part: `pr:panel/audio-track-mixer`, `pr:PR-AUD-007`: no inputs and outputs, no effects and sends, no automation
+// Covers in part: `pr:panel/audio-clip-mixer`, `pr:PR-AUD-006`: no keyframes written while it plays
 bae_ui_panels::tables!(tables);
 
 /// Before the names of the menus a right click opens.
@@ -274,6 +274,8 @@ mod tests {
         let Some(folder) = table::pictures::wanted() else {
             return;
         };
+        i18n::register(PREMIERE.zh);
+        i18n::register(crate::zh::ZH);
         let sides = || {
             let (program, _) = SharedEdit::both();
             let dialogs = TableDialogs::new(tables(), Dialogs::new(program));
