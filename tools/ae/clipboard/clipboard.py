@@ -1,13 +1,15 @@
 """What After Effects leaves on the clipboard for other programs, and what it takes from it (Windows).
 
-    python clipboard.py measure --out D:\\AITEMP\\bae-clip [--ae "C:\\...\\AfterFX.exe"]
+    python clipboard.py copy --out D:\\AITEMP\\bae-clip [--ae "C:\\...\\AfterFX.exe"] [--front]
+    python clipboard.py paste --out ...         the other half: an AE that did not copy pastes it
     python clipboard.py look NAME --out ...     what is there now (copied by hand in Premiere, say)
     python clipboard.py put-back --out ...      the user's clipboard, after a run that was cut off
 
-`measure` takes about 3 minutes and needs AE closed. It keeps the user's clipboard and puts it back,
-starts AE, copies each kind of layer in a project of its own, closes AE, starts it again and has it
-paste what the first one left for others. `report.json` has the names of the formats, their sizes and
-how they are built, none of what is in them; that is in `raw\\`, which stays on that computer.
+`copy` and `paste` take about a minute each and need AE closed. They keep the user's clipboard and put
+it back. `copy` starts AE and copies each kind of layer in a project of its own; `paste` starts another
+AE and has it paste what the first one left for others. They wait until nobody has used the computer for
+3 minutes and stop as soon as somebody does. `report-*.json` has the names of the formats, their sizes
+and how they are built, none of what is in them; that is in `raw\\`, which stays on that computer.
 """
 
 import argparse
@@ -49,8 +51,20 @@ if os.name == "nt":
         (K.GlobalLock, C.c_void_p, [C.c_void_p]),
         (K.GlobalUnlock, W.BOOL, [C.c_void_p]),
         (K.GlobalSize, C.c_size_t, [C.c_void_p]),
+        (K.GetTickCount, W.DWORD, []),
     ):
         f.restype, f.argtypes = result, args
+
+
+class LastInput(C.Structure):
+    _fields_ = [("size", W.UINT), ("tick", W.DWORD)]
+
+
+def last_input():
+    """When somebody last used the mouse or the keyboard, and how many seconds ago that was."""
+    last = LastInput(C.sizeof(LastInput))
+    U.GetLastInputInfo(C.byref(last))
+    return last.tick, ((K.GetTickCount() - last.tick) & 0xFFFFFFFF) / 1000
 
 
 class Desk:
@@ -59,9 +73,22 @@ class Desk:
     def __init__(self):
         self.window = U.CreateWindowExW(0, "Static", "BAE clipboard", 0x10CF0000, 40, 40, 360, 90,
                                         None, None, None, None)
+        self.moves, self.since = False, None
+
+    def alone(self, seconds=180, longest=1800):
+        """Waits until nobody has used the computer for a while; from then on `turn` stops when somebody does."""
+        end = time.time() + longest
+        while last_input()[1] < seconds:
+            if time.time() > end:
+                raise SystemExit("somebody is using this computer")
+            time.sleep(5)
+        self.since = last_input()[0]
 
     def turn(self, seconds):
         """Lets the window answer the system while this waits."""
+        if self.since is not None and last_input()[0] != self.since:
+            self.since = None
+            raise RuntimeError("somebody uses the computer: stopped")
         end, message = time.time() + seconds, W.MSG()
         while time.time() < end:
             while U.PeekMessageW(C.byref(message), None, 0, 0, 1):
@@ -70,8 +97,9 @@ class Desk:
             time.sleep(0.02)
 
     def front(self, window=None):
-        U.SwitchToThisWindow(window or self.window, True)
-        self.turn(0.6)
+        if self.moves:
+            U.SwitchToThisWindow(window or self.window, True)
+            self.turn(0.6)
 
     def open(self):
         for _ in range(300):
@@ -238,9 +266,10 @@ class Ae:
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir(parents=True)
         material(folder)
-        script = f"var BAE_CLIP={{dir:'{folder.as_posix()}',does:'{does}'}};$.evalFile('{(HERE / 'in_ae.jsx').as_posix()}');"
-        self.process = subprocess.Popen([exe, "-s", script])
-        self.about = self.wait("ready.json", 240)
+        script = f"app.exitAfterLaunchAndEval=false;var BAE_CLIP={{dir:'{folder.as_posix()}',does:'{does}'}};$.evalFile('{(HERE / 'in_ae.jsx').as_posix()}');"
+        # `-so`: also while a script of the user's Startup folder runs.
+        self.process = subprocess.Popen([exe, "-so", script])
+        self.about = self.wait("ready.json", 120)
 
     def wait(self, name, seconds):
         file, end = self.folder / name, time.time() + seconds
@@ -277,6 +306,7 @@ class Ae:
         return max(found)[1] if found else None
 
     def end(self):
+        self.desk.since = None
         self.do("end")
         for _ in range(600):
             if not running():
@@ -291,24 +321,24 @@ def running():
     return "afterfx.exe" in out.lower()
 
 
-def measure(exe, out, desk):
-    report, raw = {"copied": {}, "pasted": {}}, out / "raw"
+def copy(exe, out, desk, report):
+    raw = out / "raw"
     shutil.rmtree(raw, ignore_errors=True)
     ae = Ae(exe, desk, out / "copy", "copy")
     report["ae"] = {k: ae.about[k] for k in ("version", "language")}
-    kinds = ae.about["kinds"]
+    kinds, report["copied"] = ae.about["kinds"], {}
     try:
         for i, kind in enumerate(kinds):
             desk.put([("BAE nothing", b"0")])
             desk.front(ae.window())
             before = U.GetClipboardSequenceNumber()
             ae.do(f"copy {i}")
-            desk.turn(0.3)
+            desk.turn(0.2)
             at_once, owner = desk.read()
             changed = U.GetClipboardSequenceNumber() != before
             # Some programs give what they have to others only when one of these comes in front.
             desk.front()
-            found, owner_then = desk.read()
+            found, owner_then = desk.read() if desk.moves else (at_once, owner)
             said = {"changed": changed, **summed(found, owner_then)}
             if [n for n, _ in at_once] != [n for n, _ in found]:
                 said["before another window was in front"] = summed(at_once, owner)
@@ -319,9 +349,13 @@ def measure(exe, out, desk):
             print(kind, [(f["name"], f["bytes"], f["is"]) for f in said["formats"]], said["pasted inside AE"], flush=True)
     finally:
         ae.end()
+
+
+def paste(exe, out, desk, report):
     ae = Ae(exe, desk, out / "paste", "paste")
+    report["pasted"] = {}
     try:
-        sets = [(kind, raw / f"{i:02}") for i, kind in enumerate(kinds)]
+        sets = [(kind, out / "raw" / f"{i:02}") for i, kind in enumerate(ae.about["kinds"])]
         sets += [(p.name, p) for p in sorted((out / "looked").glob("*")) if (p / "names.json").exists()]
         for kind, folder in sets:
             desk.front()
@@ -332,15 +366,15 @@ def measure(exe, out, desk):
             print("pasted", kind, report["pasted"][kind], flush=True)
     finally:
         ae.end()
-    return report
 
 
 def main():
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ask.add_argument("does", choices=["measure", "look", "put-back"])
+    ask.add_argument("does", choices=["copy", "paste", "look", "put-back"])
     ask.add_argument("name", nargs="?", default="now")
     ask.add_argument("--out", type=Path, required=True)
     ask.add_argument("--ae", default=AE)
+    ask.add_argument("--front", action="store_true", help="bring AE and another window to the front in turn")
     a = ask.parse_args()
     out = a.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -356,6 +390,8 @@ def main():
         (out / f"look-{a.name}.json").write_text(text, encoding="utf-8")
         print(text)
         return
+    desk.alone()
+    desk.moves = a.front
     if running():
         sys.exit("After Effects is open: close it first (this starts its own, and quits it)")
     if users.exists():
@@ -367,12 +403,15 @@ def main():
         keep(users, mine)
     report = {}
     try:
-        report = measure(a.ae, out, desk)
+        (copy if a.does == "copy" else paste)(a.ae, out, desk, report)
     finally:
-        desk.put(mine)
+        desk.since = None
+        # (Somebody who stopped this may have copied something since.)
+        if program(U.GetClipboardOwner()).lower() in ("", "afterfx.exe", os.path.basename(sys.executable).lower()):
+            desk.put(mine)
         shutil.rmtree(users, ignore_errors=True)
         print("the user's clipboard is back:", [name for name, _ in mine])
-        (out / "report.json").write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
+        (out / f"report-{a.does}.json").write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
 
 
 if __name__ == "__main__":
