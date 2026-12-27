@@ -1,0 +1,17 @@
+name: tmp update tests windows
+on: { push: { branches: ['tmp/hl-upsmall'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 'false', PYTHONIOENCODING: utf-8 }
+jobs:
+  small:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - name: The updater
+        run: cargo test --locked --no-fail-fast -p bae-update -p bae-prefs -p xtask
+      - name: The platform
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --no-fail-fast -p bae-platform
