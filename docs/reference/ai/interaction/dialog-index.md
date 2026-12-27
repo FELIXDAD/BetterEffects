@@ -11,6 +11,8 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 - 位置和尺寸按系统缩放 100% 的 px 表示。缩放、截图名和坐标原点见各记录。
 - 英文列为命令对照译名。JSON 中 menuView 给出菜单记录、状态、截图名、含分隔线的行号和行矩形。左、上、宽、高以菜单左上角为原点。124 条主菜单和 74 条面板菜单有逐行定位。第 66 项生成矢量只按清单列名，未展开该子菜单。
 
+- [数值框的越界输入对照](#数值框的越界输入对照)汇总下表分散在各窗口中的失焦读数。
+
 ## 主菜单
 
 按[菜单清单](../menus.md)的次序取末尾有三个英文句点的命令，排除效果分支。表内的起止编号共用同一前缀。首选项按同一个窗口内的分类切换验证，未逐个重开所有顶层入口。系统文件窗口只检查界面和取消。
@@ -35,7 +37,7 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | 16 | 文件 ▸ 导出所选项目... | Export Selection... | 导出窗口，定位至资源 | [导出所选项目](export-selection.md) AI-EXPORTSEL-001 至 003 | `ai:menu/exportSelection` |
 | 17 | 文件 ▸ 打包... | Package... | 未存时灰显，本地 SVG 可打开 | [打包](package.md) AI-PACKAGE-001 至 003 | `ai:menu/Package Menu Item` |
 | 18 | 文件 ▸ 脚本 ▸ 其它脚本... | Other Script... | 系统文件窗口 | [其它脚本](other-script.md) AI-OTHERSCRIPT-001 至 006 | `ai:menu/ai_browse_for_script` |
-| 19 | 文件 ▸ 文档设置... | Document Setup... | 窗口 | [文档设置](document-setup.md) AI-DOCSET-001 至 003 | `ai:menu/document` |
+| 19 | 文件 ▸ 文档设置... | Document Setup... | 窗口 | [文档设置](document-setup.md) AI-DOCSET-001 至 021 | `ai:menu/document` |
 | 20 | 文件 ▸ 文件信息... | File Info... | 文件信息，已看 12 页中的 10 页 | [文件信息](file-info.md) AI-FILEINFO-001 至 014 | `ai:menu/File Info` |
 | 21 | 文件 ▸ 打印... | Print... | 打印窗口，未打印 | [打印](print.md) AI-PRINT-001 至 008 | `ai:menu/Print` |
 | 22 | 编辑 ▸ 查找和替换... | Find and Replace... | 窗口 | [查找和替换](find-and-replace.md) AI-FINDTEXT-001 至 002 | `ai:menu/Find and Replace` |
@@ -76,31 +78,31 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | 57 | 对象 ▸ 变换 ▸ 镜像... | Reflect... | 窗口 | [镜像](reflect.md) AI-REFLECT-001 至 002 | `ai:menu/transformreflect` |
 | 58 | 对象 ▸ 变换 ▸ 缩放... | Scale... | 窗口 | [比例缩放](scale.md) AI-SCALE-001 至 002 | `ai:menu/transformscale` |
 | 59 | 对象 ▸ 变换 ▸ 倾斜... | Shear... | 窗口 | [倾斜](shear.md) AI-SHEAR-001 至 002 | `ai:menu/transformshear` |
-| 60 | 对象 ▸ 变换 ▸ 分别变换... | Transform Each... | 窗口 | [分别变换](transform-each.md) AI-EACH-001 至 002 | `ai:menu/Transform3` |
+| 60 | 对象 ▸ 变换 ▸ 分别变换... | Transform Each... | 窗口 | [分别变换](transform-each.md) AI-EACH-001 至 013 | `ai:menu/Transform3` |
 | 61 | 对象 ▸ 扩展... | Expand... | 窗口 | [扩展](expand.md) AI-EXPAND-001 至 003 | `ai:menu/Expand3` |
-| 62 | 对象 ▸ 栅格化... | Rasterize... | 窗口 | [栅格化](rasterize-object.md) AI-OBJRASTER-001 至 002 | `ai:menu/Rasterize 8 menu item` |
-| 63 | 对象 ▸ 创建渐变网格... | Create Gradient Mesh... | 窗口 | [创建渐变网格](create-gradient-mesh.md) AI-CREATEMESH-001 至 002 | `ai:menu/make mesh` |
+| 62 | 对象 ▸ 栅格化... | Rasterize... | 窗口 | [栅格化](rasterize-object.md) AI-OBJRASTER-001 至 004 | `ai:menu/Rasterize 8 menu item` |
+| 63 | 对象 ▸ 创建渐变网格... | Create Gradient Mesh... | 窗口 | [创建渐变网格](create-gradient-mesh.md) AI-CREATEMESH-001 至 009 | `ai:menu/make mesh` |
 | 64 | 对象 ▸ 创建对象马赛克... | Create Object Mosaic... | 窗口 | [创建对象马赛克](create-object-mosaic.md) AI-MOSAIC-001 至 003 | `ai:menu/AI Object Mosaic Plug-in4` |
-| 65 | 对象 ▸ 拼合透明度... | Flatten Transparency... | 窗口 | [拼合透明度](flatten-transparency.md) AI-OBJFLAT-001 至 002 | `ai:menu/Flatten Transparency` |
+| 65 | 对象 ▸ 拼合透明度... | Flatten Transparency... | 窗口 | [拼合透明度](flatten-transparency.md) AI-OBJFLAT-001 至 008 | `ai:menu/Flatten Transparency` |
 | 66 | 对象 ▸ 生成式 ▸ 生成矢量... | Generate Vectors... | 未执行。生成式功能 | — | `ai:menu/GenAIConsolidatedGenerateVectors` |
 | 67 | 对象 ▸ 切片 ▸ 划分切片... | Divide Slices... | 窗口 | [划分切片](divide-slice.md) AI-DIVIDESLICE-001 至 003、AI-DIVIDESLICE-005 | `ai:menu/AISlice Divide` |
 | 68 | 对象 ▸ 切片 ▸ 切片选项... | Slice Options... | 窗口 | [切片选项](slice-options.md) AI-SLICEOPTS-003 至 005 | `ai:menu/AISlice Slice Options` |
 | 69 | 对象 ▸ 路径 ▸ 平均... | Average... | 窗口 | [平均](average.md) AI-AVERAGE-001 至 002 | `ai:menu/average` |
-| 70 | 对象 ▸ 路径 ▸ 偏移路径... | Offset Path... | 窗口 | [偏移路径](offset-path.md) AI-OBJOFFSET-001 至 002 | `ai:menu/OffsetPath v23` |
+| 70 | 对象 ▸ 路径 ▸ 偏移路径... | Offset Path... | 窗口 | [偏移路径](offset-path.md) AI-OBJOFFSET-001 至 007 | `ai:menu/OffsetPath v23` |
 | 71 | 对象 ▸ 路径 ▸ 简化... | Simplify... | 浮动条，齿轮开进一步选项 | [简化浮动条](simplify.md) AI-SIMPLIFY-001 至 004、[简化](simplify-options.md) AI-SIMPLIFYOPT-001 至 004 | `ai:menu/simplify menu item` |
 | 72 | 对象 ▸ 路径 ▸ 平滑... | Smooth... | 画布浮动条 | [平滑浮动条](smooth.md) AI-SMOOTHBAR-001 至 004 | `ai:menu/smooth menu item` |
-| 73 | 对象 ▸ 路径 ▸ 分割为网格... | Split Into Grid... | 窗口 | [分割为网格](split-into-grid.md) AI-SPLITGRID-001 至 002 | `ai:menu/Rows and Columns....` |
+| 73 | 对象 ▸ 路径 ▸ 分割为网格... | Split Into Grid... | 窗口 | [分割为网格](split-into-grid.md) AI-SPLITGRID-001 至 014 | `ai:menu/Rows and Columns....` |
 | 74 | 对象 ▸ 路径 ▸ 清理... | Clean Up... | 窗口 | [清理](clean-up.md) AI-CLEANUP-001 至 002 | `ai:menu/cleanup menu item` |
 | 75 | 对象 ▸ 图案 ▸ 拼贴边缘颜色... | Tile Edge Color... | 窗口 | [图案拼贴边缘颜色](tile-edge-color.md) AI-TILEEDGE-001 至 002 | `ai:menu/Adobe Pattern Tile Color` |
-| 76 | 对象 ▸ 重复 ▸ 选项... | Options... | 窗口 | [重复图选项](repeat-options.md) AI-REPEAT-001 至 004 | `ai:menu/Repeat Art Options` |
+| 76 | 对象 ▸ 重复 ▸ 选项... | Options... | 窗口 | [重复图选项](repeat-options.md) AI-REPEAT-001 至 012 | `ai:menu/Repeat Art Options` |
 | 77 | 对象 ▸ 路径上的对象 ▸ 附加... | Attach... | 画布等待选路径。另一个浮层内容没看清 | [路径上的对象 · 附加](objects-on-path-attach.md) AI-ATTACHPATH-001 至 004 | `ai:menu/Attach Objects on Path` |
-| 78 | 对象 ▸ 路径上的对象 ▸ 选项... | Options... | 窗口 | [路径上的对象工具选项](objects-on-path.md) AI-OBJPATH-001 至 002 | `ai:menu/Options Objects on Path` |
+| 78 | 对象 ▸ 路径上的对象 ▸ 选项... | Options... | 窗口 | [路径上的对象工具选项](objects-on-path.md) AI-OBJPATH-001 至 004 | `ai:menu/Options Objects on Path` |
 | 79 | 对象 ▸ 混合 ▸ 混合选项... | Blend Options... | 窗口 | [混合选项](blend-options-menu.md) AI-MENUBLEND-001 至 002 | `ai:menu/Path Blend Options` |
-| 80 | 对象 ▸ 封套扭曲 ▸ 用变形建立... | Make with Warp... | 窗口 | [变形选项](make-with-warp.md) AI-ENVWARP-001 至 002 | `ai:menu/Make Warp` |
-| 81 | 对象 ▸ 封套扭曲 ▸ 用网格建立... | Make with Mesh... | 窗口 | [封套网格](make-with-mesh.md) AI-ENVMESH-001 至 002 | `ai:menu/Create Envelope Grid` |
-| 82 | 对象 ▸ 封套扭曲 ▸ 封套选项... | Envelope Options... | 窗口 | [封套选项](envelope-options.md) AI-ENVOPT-001 至 002 | `ai:menu/Envelope Options` |
+| 80 | 对象 ▸ 封套扭曲 ▸ 用变形建立... | Make with Warp... | 窗口 | [变形选项](make-with-warp.md) AI-ENVWARP-001 至 009 | `ai:menu/Make Warp` |
+| 81 | 对象 ▸ 封套扭曲 ▸ 用网格建立... | Make with Mesh... | 窗口 | [封套网格](make-with-mesh.md) AI-ENVMESH-001 至 007 | `ai:menu/Create Envelope Grid` |
+| 82 | 对象 ▸ 封套扭曲 ▸ 封套选项... | Envelope Options... | 窗口 | [封套选项](envelope-options.md) AI-ENVOPT-001 至 004 | `ai:menu/Envelope Options` |
 | 83 | 对象 ▸ 实时上色 ▸ 间隙选项... | Gap Options... | 窗口 | [间隙选项](gap-options.md) AI-PAINTGAP-001 至 002 | `ai:menu/Planet X Options` |
-| 84 | 对象 ▸ 文本绕排 ▸ 文本绕排选项... | Text Wrap Options... | 窗口 | [文本绕排选项](text-wrap-options.md) AI-WRAPTEXT-001 至 002 | `ai:menu/Text Wrap Options...` |
+| 84 | 对象 ▸ 文本绕排 ▸ 文本绕排选项... | Text Wrap Options... | 窗口 | [文本绕排选项](text-wrap-options.md) AI-WRAPTEXT-001 至 004 | `ai:menu/Text Wrap Options...` |
 | 85 | 对象 ▸ 图表 ▸ 类型... | Type... | 窗口 | [图表类型](graph-type-menu.md) AI-MENUGRAPH-001 至 002 | `ai:menu/setGraphStyle` |
 | 86 | 对象 ▸ 图表 ▸ 数据... | Data... | 非模态数据表，见第 7 条 | [图表数据](graph-data.md) AI-GRAPHDATA-002 至 008 | `ai:menu/editGraphData` |
 | 87 | 对象 ▸ 图表 ▸ 设计... | Design... | 设计及重命名 | [图表设计](graph-design.md) AI-GRAPHDESIGN-001 至 007、[图表设计 · 重命名](graph-rename-design.md) AI-GRAPHRENAME-001 至 002 | `ai:menu/graphDesigns` |
@@ -119,7 +121,7 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | 100 | 选择 ▸ 存储所选对象... | Save Selection... | 窗口 | [存储所选对象](save-selection.md) AI-SAVESELECT-001 至 002 | `ai:menu/Selection Hat 10` |
 | 101 | 选择 ▸ 编辑所选对象... | Edit Selection... | 窗口 | [编辑所选对象](edit-selection.md) AI-EDITSELECT-001 至 003 | `ai:menu/Selection Hat 11` |
 | 102 | 视图 ▸ 校样设置 ▸ 自定... | Customize... | 窗口 | [校样设置](custom-proof.md) AI-PROOF-001 至 002 | `ai:menu/proof-custom` |
-| 103 | 视图 ▸ 透视网格 ▸ 定义网格... | Define Grid... | 窗口 | [定义透视网格](define-grid.md) AI-DEFINEGRID-001 至 002 | `ai:menu/Define Perspective Grid` |
+| 103 | 视图 ▸ 透视网格 ▸ 定义网格... | Define Grid... | 窗口 | [定义透视网格](define-grid.md) AI-DEFINEGRID-001 至 013 | `ai:menu/Define Perspective Grid` |
 | 104 | 视图 ▸ 透视网格 ▸ 将网格存储为预设... | Save Grid as Preset... | 窗口 | [将网格存储为预设](save-grid-as-preset.md) AI-SAVEGRID-001 至 002 | `ai:menu/Save Perspective Grid as Preset` |
 | 105 | 视图 ▸ 新建视图... | New View... | 窗口 | [新建视图](new-view.md) AI-NEWVIEW-001 至 002 | `ai:menu/newview` |
 | 106 | 视图 ▸ 编辑视图... | Edit Views... | 窗口 | [编辑视图](edit-views.md) AI-EDITVIEWS-001 至 002 | `ai:menu/editview` |
@@ -250,3 +252,67 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 - [极坐标网格工具选项](polar-grid-size.md) AI-POLARGRIDDRAW-001 至 002。在画板空白处单击。相对应用左上 (1212.67,686)。
 - [图表](graph-size.md) AI-GRAPHDRAW-001 至 014。在画板空白处单击。相对应用左上 (1212.67,686)。
 - [动作集选项](action-set-options.md) AI-ACTIONSETOPTIONS-001 至 002。选中动作集后替代动作选项。
+
+## 数值框的越界输入对照
+
+以下 19 个窗口、51 个字段共用同一对输入。单击编辑区后按 Ctrl+A，键入 99999，按 Tab。再点回同一框，按 Ctrl+A，键入 -99999，按 Tab。初值按该行第一次输入前的文本记录。单位印在框外时，表内只列数字。
+
+下表是失焦后的实机读数。各窗口都以 Esc 取消。输入时是否关闭预览、哪些字段会连动，以及每步截图见分表。范围只对应当时的选区和选项。点击确定后的结果尚未验证。
+
+- 镜像页的角度遇到极大负数会回到 0°，分别变换和路径上的对象则显示 -360°。
+- 文档设置中出血链条闭合。四个方向改一项，另外三项同步变化。
+- 偏移路径里两个框的读数都能到负 16000。只有位移框带 pt。
+
+| 窗口 | 字段 | 英文对照 | 初值 | 99999 后 | -99999 后 | 两次输入编号 | 清单 ID |
+|---|---|---|---|---|---|---|---|
+| [文档设置](document-setup.md) | 上出血 | Top bleed | 0 pt | 1728 pt | 0 pt | AI-DOCSET-004、005 | `ai:menu/document` |
+| [文档设置](document-setup.md) | 下出血 | Bottom bleed | 0 pt | 1728 pt | 0 pt | AI-DOCSET-006、007 | `ai:menu/document` |
+| [文档设置](document-setup.md) | 左出血 | Left bleed | 0 pt | 1728 pt | 0 pt | AI-DOCSET-008、009 | `ai:menu/document` |
+| [文档设置](document-setup.md) | 右出血 | Right bleed | 0 pt | 1728 pt | 0 pt | AI-DOCSET-010、011 | `ai:menu/document` |
+| [文档设置](document-setup.md) | 上标大小 | Superscript size | 58.3 | 100 | 0 | AI-DOCSET-012、013 | `ai:menu/document` |
+| [文档设置](document-setup.md) | 上标位置 | Superscript position | 33.3 | 100 | 0 | AI-DOCSET-014、015 | `ai:menu/document` |
+| [文档设置](document-setup.md) | 下标大小 | Subscript size | 58.3 | 100 | 0 | AI-DOCSET-016、017 | `ai:menu/document` |
+| [文档设置](document-setup.md) | 下标位置 | Subscript position | 33.3 | 100 | 0 | AI-DOCSET-018、019 | `ai:menu/document` |
+| [文档设置](document-setup.md) | 小型大写字母 | Small Caps | 70 | 100 | 0 | AI-DOCSET-020、021 | `ai:menu/document` |
+| [叠印黑色](overprint-black.md) | 百分比 | Percentage | 100% | 100% | 0% | AI-OVERBLACK-003、004 | `ai:menu/Overprint2` |
+| [调整颜色](adjust-color-balance.md) | 红色 | Red | 0 | 100 | -100 | AI-ADJUSTCOLOR-003、004 | `ai:menu/Adjust3` |
+| [调整颜色](adjust-color-balance.md) | 绿色 | Green | 0 | 100 | -100 | AI-ADJUSTCOLOR-005、006 | `ai:menu/Adjust3` |
+| [调整颜色](adjust-color-balance.md) | 蓝色 | Blue | 0 | 100 | -100 | AI-ADJUSTCOLOR-007、008 | `ai:menu/Adjust3` |
+| [饱和度](saturate.md) | 强度 | Intensity | 10 | 100 | -100 | AI-SATURATE-003、004 | `ai:menu/Saturate3` |
+| [分别变换](transform-each.md) | 水平缩放 | Horizontal scale | 100% | 4000% | -4000% | AI-EACH-004、005 | `ai:menu/Transform3` |
+| [分别变换](transform-each.md) | 垂直缩放 | Vertical scale | 100% | 4000% | -4000% | AI-EACH-006、007 | `ai:menu/Transform3` |
+| [分别变换](transform-each.md) | 水平移动 | Horizontal move | 0 pt | 4000 pt | -4000 pt | AI-EACH-008、009 | `ai:menu/Transform3` |
+| [分别变换](transform-each.md) | 垂直移动 | Vertical move | 0 pt | 4000 pt | -4000 pt | AI-EACH-010、011 | `ai:menu/Transform3` |
+| [分别变换](transform-each.md) | 角度 | Angle | 0° | 360° | -360° | AI-EACH-012、013 | `ai:menu/Transform3` |
+| [栅格化](rasterize-object.md) | 添加 | Add | 0 pt | 720 pt | 0 pt | AI-OBJRASTER-003、004 | `ai:menu/Rasterize 8 menu item` |
+| [创建渐变网格](create-gradient-mesh.md) | 行数 | Rows | 4 | 50 | 1 | AI-CREATEMESH-004、005 | `ai:menu/make mesh` |
+| [创建渐变网格](create-gradient-mesh.md) | 列数 | Columns | 4 | 50 | 1 | AI-CREATEMESH-006、007 | `ai:menu/make mesh` |
+| [创建渐变网格](create-gradient-mesh.md) | 高光 | Highlight | 100% | 100% | 0% | AI-CREATEMESH-008、009 | `ai:menu/make mesh` |
+| [拼合透明度](flatten-transparency.md) | 平衡值 | Balance value | 75 | 100 | 0 | AI-OBJFLAT-003、004 | `ai:menu/Flatten Transparency` |
+| [拼合透明度](flatten-transparency.md) | 线稿图和文本分辨率 | Line Art and Text Resolution | 300 | 9600 | 1 | AI-OBJFLAT-005、006 | `ai:menu/Flatten Transparency` |
+| [拼合透明度](flatten-transparency.md) | 渐变和网格分辨率 | Gradient and Mesh Resolution | 150 | 9600 | 1 | AI-OBJFLAT-007、008 | `ai:menu/Flatten Transparency` |
+| [偏移路径](offset-path.md) | 位移 | Offset | 10 pt | 16000 pt | -16000 pt | AI-OBJOFFSET-004、005 | `ai:menu/OffsetPath v23` |
+| [偏移路径](offset-path.md) | 斜接限制 | Miter Limit | 4 | 16000 | -16000 | AI-OBJOFFSET-006、007 | `ai:menu/OffsetPath v23` |
+| [分割为网格](split-into-grid.md) | 行数量 | Number of rows | 1 | 1000 | 1 | AI-SPLITGRID-003、004 | `ai:menu/Rows and Columns....` |
+| [分割为网格](split-into-grid.md) | 列数量 | Number of columns | 1 | 1000 | 1 | AI-SPLITGRID-005、006 | `ai:menu/Rows and Columns....` |
+| [重复图选项](repeat-options.md) | 数量 | Amount | 8 | 100 | 1 | AI-REPEAT-005、006 | `ai:menu/Repeat Art Options` |
+| [重复图选项](repeat-options.md) | 横向间距 | Horizontal spacing | 10 pt | 16383 pt | -16383 pt | AI-REPEAT-007、008 | `ai:menu/Repeat Art Options` |
+| [重复图选项](repeat-options.md) | 纵向间距 | Vertical spacing | 10 pt | 16383 pt | -16383 pt | AI-REPEAT-009、010 | `ai:menu/Repeat Art Options` |
+| [重复图选项](repeat-options.md) | 镜像角度 | Mirror Angle | 90° | 360° | 0° | AI-REPEAT-011、012 | `ai:menu/Repeat Art Options` |
+| [路径上的对象工具选项](objects-on-path.md) | 角度 | Angle | 0° | 360° | -360° | AI-OBJPATH-003、004 | `ai:menu/Options Objects on Path` |
+| [变形选项](make-with-warp.md) | 弯曲 | Bend | 50% | 100% | -100% | AI-ENVWARP-004、005 | `ai:menu/Make Warp` |
+| [变形选项](make-with-warp.md) | 水平扭曲 | Horizontal distortion | 0% | 100% | -100% | AI-ENVWARP-006、007 | `ai:menu/Make Warp` |
+| [变形选项](make-with-warp.md) | 垂直扭曲 | Vertical distortion | 0% | 100% | -100% | AI-ENVWARP-008、009 | `ai:menu/Make Warp` |
+| [封套网格](make-with-mesh.md) | 行数 | Rows | 4 | 50 | 1 | AI-ENVMESH-004、005 | `ai:menu/Create Envelope Grid` |
+| [封套网格](make-with-mesh.md) | 列数 | Columns | 4 | 50 | 1 | AI-ENVMESH-006、007 | `ai:menu/Create Envelope Grid` |
+| [封套选项](envelope-options.md) | 保真度 | Fidelity | 50 | 100 | 0 | AI-ENVOPT-003、004 | `ai:menu/Envelope Options` |
+| [文本绕排选项](text-wrap-options.md) | 位移 | Offset | 6 pt | 100 pt | -100 pt | AI-WRAPTEXT-003、004 | `ai:menu/Text Wrap Options...` |
+| [定义透视网格](define-grid.md) | 网格线间隔 | Gridline Every | 30 pt | 16383 pt | 5 pt | AI-DEFINEGRID-004、005 | `ai:menu/Define Perspective Grid` |
+| [定义透视网格](define-grid.md) | 视角 | Viewing Angle | 45° | 89° | 1° | AI-DEFINEGRID-006、007 | `ai:menu/Define Perspective Grid` |
+| [定义透视网格](define-grid.md) | 视距 | Viewing Distance | 480 pt | 16383 pt | 1 pt | AI-DEFINEGRID-008、009 | `ai:menu/Define Perspective Grid` |
+| [定义透视网格](define-grid.md) | 水平高度 | Horizon Height | 250 pt | 16383 pt | -16383 pt | AI-DEFINEGRID-010、011 | `ai:menu/Define Perspective Grid` |
+| [定义透视网格](define-grid.md) | 不透明度 | Opacity | 50% | 100% | 0% | AI-DEFINEGRID-012、013 | `ai:menu/Define Perspective Grid` |
+| [路径查找器陷印](trap.md) | 粗细 | Thickness | 0.25 | 5000 | 0.01 | AI-PATHTRAP-003、004 | `ai:panel/AdobePathfinderPalette1`、`ai:menu/AdobePathfinderPalette1` |
+| [路径查找器陷印](trap.md) | 高度 / 宽度 | Height / Width | 100% | 400% | 25% | AI-PATHTRAP-005、006 | `ai:panel/AdobePathfinderPalette1`、`ai:menu/AdobePathfinderPalette1` |
+| [路径查找器陷印](trap.md) | 色调减淡 | Tint Reduction | 40% | 100% | 0% | AI-PATHTRAP-007、008 | `ai:panel/AdobePathfinderPalette1`、`ai:menu/AdobePathfinderPalette1` |
+| [路径查找器选项](pathfinder-options.md) | 精度 | Precision | 0.0283 pt | 100 pt | 0.001 pt | AI-PATHFINDEROPT-003、004 | `ai:panel/AdobePathfinderPalette1`、`ai:menu/AdobePathfinderPalette1` |
