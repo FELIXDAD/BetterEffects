@@ -543,60 +543,19 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 name = "bae"
 version = "0.2.5"
 dependencies = [
- "anyhow",
- "bae-aex",
- "bae-agent",
- "bae-anim",
  "bae-app",
- "bae-cep",
- "bae-effects",
- "bae-gpu",
- "bae-host",
- "bae-hub",
- "bae-interop-ae",
- "bae-interop-ai",
- "bae-media",
  "bae-model",
  "bae-motion",
  "bae-package",
  "bae-platform",
- "bae-plugin",
- "bae-prefs",
- "bae-render",
- "bae-script",
+ "bae-shell",
  "bae-sync",
- "bae-text",
- "bae-track",
  "bae-ui",
- "bae-ui-collab",
- "bae-ui-motion",
- "bae-update",
- "bae-vector",
- "cc",
- "chrono",
- "clap",
- "egui",
- "egui-wgpu",
- "egui-winit",
- "egui_kittest",
  "flate2",
- "half",
- "libc",
- "muda",
- "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "png",
- "rfd",
- "serde",
  "serde_json",
- "skrifa 0.49.0",
  "tempfile",
- "tracing",
- "windows",
- "windows-core 0.62.2",
- "winit",
- "wry",
- "zip",
 ]
 
 [[package]]
@@ -693,6 +652,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "bae-android"
+version = "0.2.5"
+dependencies = [
+ "bae-shell",
+ "jni 0.21.1",
+ "winit",
+]
+
+[[package]]
+name = "bae-android-host"
+version = "0.2.5"
+dependencies = [
+ "jni 0.21.1",
+ "ndk-context",
+]
+
+[[package]]
 name = "bae-anim"
 version = "0.2.5"
 dependencies = [
@@ -700,6 +676,7 @@ dependencies = [
  "flate2",
  "glam",
  "rquickjs",
+ "rquickjs-sys",
  "rustc-hash 2.1.3",
  "serde",
  "serde_json",
@@ -1007,6 +984,7 @@ dependencies = [
  "flate2",
  "half",
  "image",
+ "libc",
  "libloading",
  "objc2 0.6.5",
  "objc2-av-foundation",
@@ -1094,6 +1072,7 @@ name = "bae-platform"
 version = "0.2.5"
 dependencies = [
  "anyhow",
+ "bae-android-host",
  "bae-app",
  "clap",
  "directories",
@@ -1211,6 +1190,67 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
+]
+
+[[package]]
+name = "bae-shell"
+version = "0.2.5"
+dependencies = [
+ "anyhow",
+ "bae-aex",
+ "bae-agent",
+ "bae-android-host",
+ "bae-anim",
+ "bae-app",
+ "bae-cep",
+ "bae-effects",
+ "bae-gpu",
+ "bae-host",
+ "bae-hub",
+ "bae-interop-ae",
+ "bae-interop-ai",
+ "bae-media",
+ "bae-model",
+ "bae-motion",
+ "bae-package",
+ "bae-platform",
+ "bae-plugin",
+ "bae-prefs",
+ "bae-render",
+ "bae-script",
+ "bae-sync",
+ "bae-text",
+ "bae-track",
+ "bae-ui",
+ "bae-ui-collab",
+ "bae-ui-motion",
+ "bae-update",
+ "bae-vector",
+ "cc",
+ "chrono",
+ "clap",
+ "egui",
+ "egui-wgpu",
+ "egui-winit",
+ "egui_kittest",
+ "flate2",
+ "half",
+ "libc",
+ "muda",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "png",
+ "rfd",
+ "serde",
+ "serde_json",
+ "skrifa 0.49.0",
+ "tempfile",
+ "tracing",
+ "windows",
+ "windows-core 0.62.2",
+ "winit",
+ "wry",
+ "zip",
 ]
 
 [[package]]
@@ -5512,9 +5552,13 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-uniform-type-identifiers 0.3.2",
  "percent-encoding",
+ "pollster 1.0.3",
  "raw-window-handle",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
  "web-sys",
  "windows-sys 0.61.2",
 ]
@@ -5578,6 +5622,7 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cee271d0eeba64f0915b846cb7ae02e16faf3dfdffdca91731101d9d30fe3423"
 dependencies = [
+ "bindgen",
  "cc",
 ]
 

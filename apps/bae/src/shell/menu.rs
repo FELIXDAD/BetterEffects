@@ -1,4 +1,5 @@
-//! Native menu bar (muda).
+//! The menu bar: the system's (muda) on macOS and Windows, drawn in the window
+//! elsewhere (`bae_ui::menu_bar`, from [`super::plain_menu`]).
 //!
 //! The menu bar is the registered `Registry<MenuItemSpec>` tree: After Effects
 //! 26's menus, which the motion workspace builds from its AE command catalog
@@ -21,8 +22,14 @@ use std::sync::Arc;
 use bae_ui::action::ids;
 use bae_ui::menu::{APP_MENU, MenuContext, MenuEntry, MenuItemSpec, MenuPos, MenuTree};
 use bae_ui::{Chord, Invocation, Keymap};
+#[cfg(target_os = "macos")]
+use muda::AboutMetadata;
+#[cfg(any(target_os = "macos", windows))]
 use muda::accelerator::{Accelerator, Code, Modifiers};
-use muda::{AboutMetadata, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use muda::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+
+#[cfg(not(any(target_os = "macos", windows)))]
+use super::plain_menu as muda;
 
 use crate::i18n::tr;
 
@@ -126,7 +133,7 @@ pub fn key_equivalent_modifiers() -> Option<egui::Modifiers> {
 }
 
 /// Windows menus match accelerators exactly.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 pub fn key_equivalent_modifiers() -> Option<egui::Modifiers> {
     None
 }
@@ -324,6 +331,7 @@ impl Native {
         }
     }
 
+    #[cfg(any(target_os = "macos", windows))]
     fn set_accelerator(&self, accelerator: Option<Accelerator>) {
         let _ = match self {
             Native::Plain(i) => i.set_accelerator(accelerator),
@@ -354,6 +362,7 @@ struct Contributed {
 /// `bae_ui::theme::is_light`, a light skin or the Light color theme): the
 /// title bar (macOS also shows it at the top of a full-screen window), and
 /// the native menus and dialogs drawn in the window.
+#[cfg(not(target_os = "android"))]
 pub(super) fn title_theme(light: bool) -> winit::window::Theme {
     use winit::window::Theme;
     if light { Theme::Light } else { Theme::Dark }
@@ -372,9 +381,9 @@ pub(super) fn native_themes(light: bool) -> (winit::window::Theme, muda::MenuThe
     (title, menu)
 }
 
-/// Keeps a macOS window's appearance on the workbench's, including the
-/// Appearance dialog's live preview (checked every frame: one AppKit call).
-#[cfg(target_os = "macos")]
+/// Keeps a macOS/Linux window's appearance on the workbench's, including the
+/// Appearance dialog's live preview.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn sync_title_theme(window: &winit::window::Window) {
     let theme = title_theme(bae_ui::theme::is_light());
     if window.theme() != Some(theme) {
@@ -756,6 +765,7 @@ impl AppMenu {
             if keys_changed {
                 let chord = shell_chord(keymap, &c.spec.invocation());
                 if chord != c.chord {
+                    #[cfg(any(target_os = "macos", windows))]
                     c.item.set_accelerator(chord.as_ref().and_then(accelerator));
                     c.chord = chord;
                 }
@@ -878,11 +888,65 @@ impl AppMenu {
                 }
             }
         }
+        // (Elsewhere it is drawn in the window.)
         #[cfg(not(any(target_os = "macos", windows)))]
-        {
-            let _ = window;
-            tracing::debug!("native menu bar not implemented on this platform");
-        }
+        let _ = window;
+    }
+}
+
+/// The menus for the bar drawn in the window ([`bae_ui::menu_bar`]).
+#[cfg(not(any(target_os = "macos", windows)))]
+impl bae_ui::menu_bar::Menus for AppMenu {
+    fn titles(&self) -> Vec<bae_ui::menu_bar::Title> {
+        let title = |menu: Submenu| bae_ui::menu_bar::Title {
+            text: menu.text(),
+            enabled: menu.is_enabled(),
+        };
+        self.submenus().map(title).collect()
+    }
+
+    fn lines(&self, menu: usize) -> Vec<bae_ui::menu_bar::Line> {
+        let menu = self.submenus().nth(menu);
+        menu.map_or_else(Vec::new, |menu| self.lines_of(&menu.items()))
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+impl AppMenu {
+    fn submenus(&self) -> impl Iterator<Item = Submenu> + use<> {
+        self.menu.items().into_iter().filter_map(|item| match item {
+            muda::MenuItemKind::Submenu(menu) => Some(menu),
+            _ => None,
+        })
+    }
+
+    fn lines_of(&self, items: &[muda::MenuItemKind]) -> Vec<bae_ui::menu_bar::Line> {
+        use bae_ui::menu_bar::Line;
+        use muda::MenuItemKind as Kind;
+        let line = |id: &muda::MenuId, text: String, enabled: bool, checked: Option<bool>| {
+            let id = id.as_ref();
+            Line::Item {
+                id: id.to_owned(),
+                text,
+                enabled,
+                checked,
+                keys: self.contributed_chord(id).map(|chord| chord.display()),
+            }
+        };
+        items
+            .iter()
+            .map(|item| match item {
+                // (The others are the Mac's.)
+                Kind::Separator => Line::Separator,
+                Kind::Submenu(menu) => Line::Submenu {
+                    text: menu.text(),
+                    enabled: menu.is_enabled(),
+                    lines: self.lines_of(&menu.items()),
+                },
+                Kind::MenuItem(i) => line(i.id(), i.text(), i.is_enabled(), None),
+                Kind::Check(i) => line(i.id(), i.text(), i.is_enabled(), Some(i.is_checked())),
+            })
+            .collect()
     }
 }
 
@@ -975,13 +1039,15 @@ pub(crate) fn native_text(text: &str) -> String {
 
 /// The keyboard shortcut a popup's system menu shows next to a line running
 /// `invocation` ([`super::native_menus`]): the menu bar's.
+#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn popup_accelerator(keymap: &Keymap, invocation: &Invocation) -> Option<Accelerator> {
     accelerator(&shell_chord(keymap, invocation)?)
 }
 
 /// The system's own item for a macOS application-menu action, if it has one.
+#[cfg(target_os = "macos")]
 fn predefined(spec: &MenuItemSpec) -> Option<PredefinedMenuItem> {
-    if !cfg!(target_os = "macos") || spec.path.first().map(String::as_str) != Some(APP_MENU) {
+    if spec.path.first().map(String::as_str) != Some(APP_MENU) {
         return None;
     }
     let owned = native_text(spec.display_title());
@@ -1055,6 +1121,7 @@ fn append_entries(
         match e {
             MenuEntry::Separator => menu.append(&PredefinedMenuItem::separator())?,
             MenuEntry::Item { id, spec } => {
+                #[cfg(target_os = "macos")]
                 if let Some(item) = predefined(spec) {
                     menu.append(&item)?;
                     continue;
@@ -1149,6 +1216,7 @@ fn shell_chord(keymap: &Keymap, invocation: &Invocation) -> Option<Chord> {
 }
 
 /// The native accelerator for a chord (`None` for keys the menu cannot show).
+#[cfg(any(target_os = "macos", windows))]
 fn accelerator(chord: &Chord) -> Option<Accelerator> {
     use egui::Key as K;
     let code = match chord.key {
@@ -1295,12 +1363,6 @@ fn about_metadata() -> AboutMetadata {
         comments: Some(tr("GPU-first motion graphics and compositing.").to_owned()),
         ..Default::default()
     }
-}
-
-#[cfg(not(target_os = "macos"))]
-#[allow(dead_code)]
-fn about_metadata() -> AboutMetadata {
-    AboutMetadata::default()
 }
 
 /// "Undo New Layer" / "撤消 新建图层": the Edit menu's undo and redo items. `label` is
@@ -1751,6 +1813,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(target_os = "macos", windows))]
     fn chords_become_native_accelerators() {
         let cmd = if cfg!(target_os = "macos") {
             Modifiers::META

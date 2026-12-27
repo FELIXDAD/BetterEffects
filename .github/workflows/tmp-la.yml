@@ -1,0 +1,62 @@
+name: tmp la export
+on: { push: { branches: ['tmp/la-export'] } }
+permissions: { contents: write, actions: read }
+jobs:
+  render:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-22.04, macos-latest] } }
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        uses: actions/download-artifact@v4
+        with: { name: package, path: p, run-id: 52169200037, github-token: '${{ github.token }}' }
+      - name: render
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          mkdir -p r; gzip -dc crates/bae-interop-ae/tests/aep/t2.aep.gz > keys.aep; gzip -dc crates/bae-interop-ae/tests/aep/t1.aep.gz > main.aep
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -q; sudo apt-get install -y -q ffmpeg mesa-vulkan-drivers libvulkan1 libasound2 libfontconfig1 libxkbcommon-x11-0 fonts-noto-cjk >/dev/null
+            mkdir x; tar -xzf p/*.tar.gz -C x --strip-components=1; bae=$(find x -name bae -type f -perm -u+x | head -1)
+          else
+            gh release download v0.2.5 -p '*macos.dmg' -D d; hdiutil attach -nobrowse -mountpoint v d/*.dmg >/dev/null; cp -R v/BAE.app .; bae=BAE.app/Contents/MacOS/bae; ls BAE.app/Contents/MacOS
+          fi
+          "$bae" --version; "$bae" render --help > r/help.txt || true
+          one() { out=$1; shift; "$bae" render "$@" --out "r/$out" > "r/$out.txt" 2>&1 || { echo "$out failed"; tail -5 "r/$out.txt"; }; }
+          one keys.mp4 keys.aep --comp Keys --frames 0-47 --format h264
+          one keys-hevc.mp4 keys.aep --comp Keys --frames 0-47 --format hevc
+          one keys.mov keys.aep --comp Keys --frames 0-47 --format prores
+          one main.mp4 main.aep --comp "Main Comp" --frames 0-29 --format h264
+          one keys.png keys.aep --comp Keys --frame 40
+          one main.png main.aep --comp "Main Comp" --frame 20
+          ls -la r
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: 'export-${{ runner.os }}', path: r, retention-days: 3 }
+  compare:
+    needs: render
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: all }
+      - run: |
+          sudo apt-get update -q >/dev/null; sudo apt-get install -yq ffmpeg python3-numpy >/dev/null 2>&1; mkdir out
+          for f in keys.mp4 keys-hevc.mp4 keys.mov main.mp4; do for s in Linux macOS; do
+            echo "$f $s $(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,profile,width,height,pix_fmt,color_range,color_space,color_transfer,color_primaries,nb_frames,avg_frame_rate,bit_rate -of csv=p=0 all/export-$s/$f 2>&1)" >> out/files.txt
+            ffmpeg -v error -y -i all/export-$s/$f -pix_fmt yuv444p10le -sws_flags neighbor -f rawvideo $s-$f.yuv || true
+          done
+          python3 - "$f" >> out/compare.txt 2>&1 <<'P' || true
+          import sys,numpy as np
+          f=sys.argv[1]; a,b=[np.fromfile(f'{s}-{f}.yuv',dtype='<u2').astype(float)/4 for s in ('Linux','macOS')]
+          w,h=(1920,1080) if f.startswith('main') else (640,360); n=min(a.size,b.size)//(w*h*3); print(f,'frames',a.size/(w*h*3),b.size/(w*h*3))
+          a,b=[v[:n*w*h*3].reshape(n,3,h,w) for v in (a,b)]; d=abs(a-b)
+          print('  mean difference of Y Cb Cr in 255ths:',d.mean(axis=(0,2,3)).round(3),' of the means:',(a.mean(axis=(0,2,3))-b.mean(axis=(0,2,3))).round(3),' 99.9%:',np.percentile(d,99.9).round(2))
+          P
+          done
+          for f in keys.png main.png; do cp all/export-Linux/$f out/linux-$f; cp all/export-macOS/$f out/mac-$f; done || true
+          cp all/export-Linux/help.txt out/; cat all/export-*/*.txt | grep -v "^$" | tail -60 > out/said.txt; cat out/files.txt out/compare.txt; echo done > out/status.txt
+          cd out; git init -q; git config user.name bae; git config user.email bae@users.noreply.github.com; git add .; git commit -qm out
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/tmp/la-export-out
