@@ -11,9 +11,9 @@
   },
   "title": "直线段、弧形和两种网格的双击选项",
   "coverage": {
-    "total": 39,
-    "observed": 39,
-    "remaining": "下拉菜单内容、画布单击和拖动另测。"
+    "total": 41,
+    "observed": 41,
+    "remaining": "已展开弧线段两个下拉框。画布单击和拖动另测。"
   },
   "setup": [
     "- 实机在单画板 RGB 文档中双击。高级工具栏双列停靠在左边。先切到目标工具，确认高亮，再在同一按钮连续单击两次，间隔约 70 ms。模态选项用 Esc 退出。",
@@ -649,6 +649,32 @@
       "status": "实测",
       "input": "-99999",
       "initial": "0%"
+    },
+    {
+      "id": "AI-ARCMENU-001",
+      "tool": "弧形",
+      "covers": [
+        "ai:tool/Adobe Arc Tool",
+        "ai:menu/Adobe Advanced Toolbar Menu"
+      ],
+      "before": "打开弧线段工具选项",
+      "action": "点类型下拉 (195.33, 124.67)",
+      "result": "2 项。开放 打勾。",
+      "status": "实测",
+      "screenshot": "tool-arc-menus-type.png"
+    },
+    {
+      "id": "AI-ARCMENU-002",
+      "tool": "弧形",
+      "covers": [
+        "ai:tool/Adobe Arc Tool",
+        "ai:menu/Adobe Advanced Toolbar Menu"
+      ],
+      "before": "打开弧线段工具选项",
+      "action": "点基线轴下拉 (194, 155.33)",
+      "result": "2 项。X 轴 打勾。",
+      "status": "实测",
+      "screenshot": "tool-arc-menus-base.png"
     }
   ],
   "layouts": [
@@ -884,5 +910,138 @@
         "极坐标网格先同心圆再径向分隔线。第一条左内右外，第二条左下右上。从椭圆形创建复合路径、填色网格都未勾。两窗的勾选框均在 x≈23.33、y≈399.33 和 424。底部按钮从 (133.33,460) 开始。"
       ]
     }
-  ]
+  ],
+  "popupMeasurements": {
+    "tool-arc-menus": {
+      "tool": "弧形",
+      "toolId": "ai:tool/Adobe Arc Tool",
+      "button": [24.0, 280.0],
+      "dialog": {
+        "screenshot": "tool-arc-menus.png",
+        "contentAreas": [],
+        "editorFaces": [
+          "宋体"
+        ],
+        "size": [364.0, 316.67],
+        "colors": [
+          "#323232",
+          "#F3F3F3",
+          "#FFFFFF",
+          "#2A2A2A",
+          "#262626",
+          "#FCFCFC"
+        ],
+        "edges": [],
+        "textHeights": [
+          13.33
+        ],
+        "editBoxes": [
+          [110.67, 54.0, 90.67, 16.0],
+          [110.67, 85.33, 90.67, 15.33],
+          [293.33, 178.0, 44.67, 16.0]
+        ],
+        "visibleGroups": [
+          [22.67, 58.67, 7.33, 40.0],
+          [36.0, 57.33, 39.33, 105.33],
+          [80.67, 57.33, 15.33, 105.33],
+          [100.0, 61.33, 2.0, 100.0],
+          [107.33, 52.0, 97.33, 110.67],
+          [214.0, 52.0, 19.33, 19.33],
+          [244.67, 61.33, 95.33, 95.33],
+          [49.33, 181.33, 26.0, 12.0],
+          [80.67, 181.33, 15.33, 12.0],
+          [100.0, 185.33, 2.0, 6.67],
+          [108.67, 180.0, 175.33, 12.0],
+          [294.67, 180.0, 13.33, 9.33],
+          [108.0, 198.0, 8.67, 8.0],
+          [276.0, 197.33, 8.67, 8.67],
+          [108.0, 216.67, 12.67, 12.67],
+          [125.33, 216.67, 52.67, 12.67],
+          [182.67, 217.33, 15.33, 12.0],
+          [153.33, 252.67, 92.0, 26.67],
+          [250.0, 252.67, 92.67, 26.67]
+        ]
+      },
+      "menus": {
+        "type": {
+          "screenshot": "tool-arc-menus-type.png",
+          "contentAreas": [],
+          "editorFaces": [],
+          "size": [97.33, 44.0],
+          "colors": [
+            "#323232",
+            "#3E3E3E"
+          ],
+          "edges": [],
+          "textHeights": [],
+          "editBoxes": [],
+          "visibleGroups": [
+            [5.33, 8.0, 10.67, 8.0],
+            [22.0, 6.0, 23.33, 11.33],
+            [22.67, 28.0, 23.33, 10.67]
+          ],
+          "click": [195.33, 124.67],
+          "offset": [107.33, 135.33],
+          "label": "类型 / Type",
+          "options": [
+            {
+              "label": "开放",
+              "english": "Open",
+              "checked": true,
+              "dimmed": false,
+              "text": [22.0, 6.0, 24.0, 11.33]
+            },
+            {
+              "label": "闭合",
+              "english": "Closed",
+              "checked": false,
+              "dimmed": false,
+              "text": [23.33, 28.0, 22.67, 10.67]
+            }
+          ],
+          "separatorY": []
+        },
+        "base": {
+          "screenshot": "tool-arc-menus-base.png",
+          "contentAreas": [],
+          "editorFaces": [],
+          "size": [97.33, 44.67],
+          "colors": [
+            "#323232",
+            "#3E3E3E"
+          ],
+          "edges": [],
+          "textHeights": [],
+          "editBoxes": [],
+          "visibleGroups": [
+            [5.33, 8.0, 10.67, 8.0],
+            [22.0, 7.33, 6.0, 8.67],
+            [34.0, 6.0, 11.33, 11.33],
+            [21.33, 29.33, 6.67, 8.67],
+            [34.0, 28.0, 12.0, 11.33]
+          ],
+          "click": [194.0, 155.33],
+          "offset": [107.33, 166.0],
+          "label": "基线轴 / Base Along",
+          "options": [
+            {
+              "label": "X 轴",
+              "english": "X Axis",
+              "checked": true,
+              "dimmed": false,
+              "text": [22.0, 6.0, 23.33, 11.33]
+            },
+            {
+              "label": "Y 轴",
+              "english": "Y Axis",
+              "checked": false,
+              "dimmed": false,
+              "text": [22.0, 28.0, 23.33, 11.33]
+            }
+          ],
+          "separatorY": []
+        }
+      }
+    }
+  }
 }
