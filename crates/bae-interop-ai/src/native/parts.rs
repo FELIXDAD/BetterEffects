@@ -67,7 +67,6 @@ pub(crate) struct Parts {
     pub head: Range<usize>,
     /// The lowest first.
     pub layers: Vec<Part>,
-    #[cfg_attr(not(test), expect(dead_code, reason = "for writing them back"))]
     pub tail: Range<usize>,
 }
 
@@ -464,7 +463,7 @@ fn operator(line: &[u8]) -> &[u8] {
 }
 
 /// How many dictionaries and lists begin in this line of one, less those that end.
-fn entered(line: &[u8]) -> i32 {
+pub(super) fn entered(line: &[u8]) -> i32 {
     let has = |what: &[u8]| line.windows(what.len()).any(|w| w == what);
     // (`/Dictionary : /NotRecorded ,` begins one, `/XMLUID : (a) ; (AI10_ArtUID) ,` is whole.)
     let begins = line.starts_with(b"/") && (line.ends_with(b" :") || has(b" : ") && !has(b" ; "));
@@ -476,7 +475,7 @@ fn is_hexadecimal(line: &[u8]) -> bool {
     digits.is_some_and(|d| !d.is_empty() && d.iter().all(u8::is_ascii_hexdigit))
 }
 
-fn find(data: &[u8], from: usize, what: &[u8]) -> Option<usize> {
+pub(super) fn find(data: &[u8], from: usize, what: &[u8]) -> Option<usize> {
     let rest = data.get(from..)?;
     let mut at = 0;
     loop {
