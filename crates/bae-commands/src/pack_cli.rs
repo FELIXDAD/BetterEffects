@@ -146,10 +146,10 @@ impl AppModule for PackCliModule {
                 };
                 let report = pack(project, &out, &options, write)?;
                 if m.get_flag("json") {
-                    println!("{}", serde_json::to_string_pretty(&report)?);
+                    bae_platform::outln!("{}", serde_json::to_string_pretty(&report)?);
                 } else {
                     let s = &report.stats;
-                    println!(
+                    bae_platform::outln!(
                         "{} {}: {} {}, {:.1} MiB",
                         tr("packed"),
                         out.display(),
@@ -158,7 +158,7 @@ impl AppModule for PackCliModule {
                         s.output_bytes.unwrap_or(0) as f64 / (1024.0 * 1024.0)
                     );
                     if s.trimmed > 0 {
-                        println!(
+                        bae_platform::outln!(
                             "{}: {}, {:.1} → {:.1} MiB",
                             tr("trimmed"),
                             s.trimmed,
@@ -167,7 +167,7 @@ impl AppModule for PackCliModule {
                         );
                     }
                     for w in &report.warnings {
-                        eprintln!("{}: {}", tr("warning"), w.message);
+                        bae_platform::errln!("{}: {}", tr("warning"), w.message);
                     }
                 }
                 Ok(ExitCode::SUCCESS)

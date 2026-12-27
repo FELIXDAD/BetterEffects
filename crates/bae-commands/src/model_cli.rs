@@ -73,7 +73,7 @@ impl AppModule for ModelCliModule {
                 };
                 match m.get_one::<PathBuf>("out") {
                     Some(out) => std::fs::write(out, text + "\n")?,
-                    None => println!("{text}"),
+                    None => bae_platform::outln!("{text}"),
                 }
                 Ok(ExitCode::SUCCESS)
             });

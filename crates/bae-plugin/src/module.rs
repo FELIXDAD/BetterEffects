@@ -249,14 +249,14 @@ fn check(m: &ArgMatches) -> anyhow::Result<ExitCode> {
         match Package::load(&DirSource::new(dir)) {
             Ok(p) => {
                 for w in &p.warnings {
-                    println!("{shown}/{w}");
+                    bae_platform::outln!("{shown}/{w}");
                 }
                 let effects: Vec<&str> = p
                     .effects
                     .iter()
                     .map(|e| e.def.match_name.as_str())
                     .collect();
-                println!(
+                bae_platform::outln!(
                     "{shown}: ok — {} {} (API {}), effects: {}",
                     p.id(),
                     p.version(),
@@ -271,9 +271,9 @@ fn check(m: &ArgMatches) -> anyhow::Result<ExitCode> {
             Err(diags) => {
                 ok = false;
                 for d in &diags {
-                    println!("{shown}/{d}");
+                    bae_platform::outln!("{shown}/{d}");
                 }
-                println!("{shown}: failed ({} problem(s))", diags.len());
+                bae_platform::outln!("{shown}: failed ({} problem(s))", diags.len());
             }
         }
     }
@@ -399,24 +399,24 @@ fn list(
             })).collect::<Vec<_>>(),
             "plugins": rows,
         });
-        println!("{}", serde_json::to_string_pretty(&json)?);
+        bae_platform::outln!("{}", serde_json::to_string_pretty(&json)?);
         return Ok(ExitCode::SUCCESS);
     }
-    println!("Plugin directories:");
+    bae_platform::outln!("Plugin directories:");
     for d in dirs {
         let exists = if d.path.is_dir() { "" } else { " (missing)" };
-        println!("  {:<8} {}{exists}", scope_name(d.scope), d.path.display());
+        bae_platform::outln!("  {:<8} {}{exists}", scope_name(d.scope), d.path.display());
     }
     if rows.is_empty() {
-        println!("No plugins installed.");
+        bae_platform::outln!("No plugins installed.");
         return Ok(ExitCode::SUCCESS);
     }
-    println!();
+    bae_platform::outln!();
     for r in &rows {
         if r.id.is_empty() {
-            println!("{:<9} {}", r.status, r.path.display());
+            bae_platform::outln!("{:<9} {}", r.status, r.path.display());
         } else {
-            println!(
+            bae_platform::outln!(
                 "{:<9} {} {} [{}] {}",
                 r.status,
                 r.id,
@@ -426,13 +426,13 @@ fn list(
             );
         }
         if let Some(isolation) = r.isolation {
-            println!("            native, {isolation}");
+            bae_platform::outln!("            native, {isolation}");
         }
         for e in &r.effects {
-            println!("            effect {e}");
+            bae_platform::outln!("            effect {e}");
         }
         for p in &r.problems {
-            println!("            {p}");
+            bae_platform::outln!("            {p}");
         }
     }
     Ok(ExitCode::SUCCESS)

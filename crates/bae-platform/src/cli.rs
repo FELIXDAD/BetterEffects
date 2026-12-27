@@ -460,11 +460,11 @@ pub fn dispatch(
 ) -> ExitCode {
     let registry = app.registry::<CliSubcommand>();
     let Some(subcommand) = registry.get(name) else {
-        eprintln!("{}: unknown subcommand `{name}`", crate::BINARY_NAME);
+        crate::errln!("{}: unknown subcommand `{name}`", crate::BINARY_NAME);
         return ExitCode::from(2);
     };
     let Some(run) = subcommand.run.clone() else {
-        eprintln!("{} {name}: not implemented yet", crate::BINARY_NAME);
+        crate::errln!("{} {name}: not implemented yet", crate::BINARY_NAME);
         return ExitCode::from(EXIT_NOT_IMPLEMENTED);
     };
     let mut ctx = SubcommandContext {
@@ -478,7 +478,7 @@ pub fn dispatch(
             // Printed once for the user; the log line only with --log / BAE_LOG /
             // RUST_LOG turned up (stderr already shows warnings by default).
             tracing::debug!(subcommand = name, "{error:#}");
-            eprintln!("{} {name}: error: {error:#}", crate::BINARY_NAME);
+            crate::errln!("{} {name}: error: {error:#}", crate::BINARY_NAME);
             ExitCode::FAILURE
         }
     }

@@ -179,6 +179,8 @@ pub fn init(options: &LogOptions) -> Result<LogGuard, LogError> {
             .unwrap_or_else(|| io::stderr().is_terminal());
         tracing_subscriber::fmt::layer()
             .with_writer(io::stderr)
+            // (It would say so on stderr, and end the program when that is what is closed.)
+            .log_internal_errors(false)
             .with_ansi(ansi)
             .with_target(true)
     });
