@@ -115,6 +115,8 @@ BAE 建设备时开了 `memory_budget_thresholds.for_resource_creation = 95`（`
 
 改在 `src/dx12/suballocation.rs`：`Allocator` 多了一个每块 32 MB 的分配器（更大的贴图单独一块），`small_memory_blocks(true)` 以后新要的都从它那里来，用完马上还。每块记着自己是谁的，来回切换也还得对。平时仍用大块，因为小块每次重新要更慢。什么时候切换见 `crates/bae-media/src/memory.rs` 的 `small_blocks`。
 
+64 MB 以上的贴图和缓冲，不管显卡满不满，都走这个分配器：各占一块，大小正好，用完就还（`OWN_BLOCK`）。以前它们也放进 256 MB 的块里，一张 107 到 207 MB 的贴图旁边剩下的放不进第二张，一个这种素材多的工程实际用 6.6 GB，占着 12.9 GB。
+
 ## DX12：小显卡放不下的，放到电脑内存里
 
 显存不到 3.5 GB 的显卡上，再要就超过额度的 95% 时，不报“显存不够”，而是把这张贴图或缓冲建在电脑内存里（`D3D12_MEMORY_POOL_L0`），显卡隔着总线读写。慢，但画得出来；以前一个 8K 的 32 位工程在 2 GB 的卡上一帧都导不出。
