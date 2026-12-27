@@ -12,7 +12,7 @@ use after_effects_sys as ae;
 use bae_aex_host::ipc::{CompInfo, SourceItem};
 
 use super::script::{idle_comp, item_handle, item_of, utf16_handle};
-use super::{STUB_SLOTS, Stub, bad, by_name, idle, ok};
+use super::{STUB_SLOTS, Stub, bad, by_name, fresh, idle, ok};
 use crate::host::running;
 
 /// What an item is, as the suite reports it.
@@ -119,7 +119,7 @@ fn facts(item: ae::AEGP_ItemH) -> Option<Facts> {
 /// `out` is null or the plug-in's out value.
 unsafe fn answer<T>(item: ae::AEGP_ItemH, out: *mut T, get: impl FnOnce(&Facts) -> T) -> ae::A_Err {
     // SAFETY: as the caller accepts.
-    match (facts(item), unsafe { out.as_mut() }) {
+    match (facts(item), unsafe { fresh(out) }) {
         (Some(f), Some(out)) => {
             *out = get(&f);
             ok()
@@ -131,7 +131,7 @@ unsafe fn answer<T>(item: ae::AEGP_ItemH, out: *mut T, get: impl FnOnce(&Facts) 
 /// AEGP_GetActiveItem: the active comp BAE said, in idle time.
 unsafe extern "C" fn active_item(item: *mut ae::AEGP_ItemH) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
-    let Some(out) = (unsafe { item.as_mut() }) else {
+    let Some(out) = (unsafe { fresh(item) }) else {
         return bad();
     };
     *out = idle_comp().map_or(std::ptr::null_mut(), |c| item_handle(c.id));
@@ -238,7 +238,7 @@ unsafe extern "C" fn item_dimensions(
     height: *mut ae::A_long,
 ) -> ae::A_Err {
     // SAFETY: the plug-in's out values.
-    match (facts(item), unsafe { (width.as_mut(), height.as_mut()) }) {
+    match (facts(item), unsafe { (fresh(width), fresh(height)) }) {
         (Some(f), (Some(w), Some(h))) => {
             (*w, *h) = (f.size[0] as ae::A_long, f.size[1] as ae::A_long);
             ok()

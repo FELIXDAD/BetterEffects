@@ -6,7 +6,7 @@
 use after_effects_sys as ae;
 use bae_aex_host::ipc::{IDENTITY, LayerDetail, LayerKind, MaskPath};
 
-use super::{bad, is_now, ok};
+use super::{bad, fresh, is_now, ok};
 use crate::host::{When, running, unsupported};
 
 /// A text document value's handle: its text.
@@ -30,7 +30,7 @@ unsafe extern "C" fn new_text(
     out: *mut ae::AEGP_MemHandle,
 ) -> ae::A_Err {
     // SAFETY: a handle from `new_document`; the plug-in's out value.
-    match unsafe { (doc.cast::<String>().as_ref(), out.as_mut()) } {
+    match unsafe { (doc.cast::<String>().as_ref(), fresh(out)) } {
         (Some(text), Some(out)) => {
             *out = super::script::utf16_handle(text);
             ok()
@@ -80,7 +80,7 @@ unsafe extern "C" fn new_outlines(
             running(),
             layer.cast::<When>().as_ref(),
             time.as_ref(),
-            out.as_mut(),
+            fresh(out),
         )
     }) else {
         return bad();
@@ -156,7 +156,7 @@ unsafe extern "C" fn dispose_outlines(h: ae::AEGP_TextOutlinesH) -> ae::A_Err {
 /// AEGP_GetNumTextOutlines.
 unsafe extern "C" fn num_outlines(h: ae::AEGP_TextOutlinesH, out: *mut ae::A_long) -> ae::A_Err {
     // SAFETY: the plug-in's handle and out value.
-    match unsafe { (outlines(h), out.as_mut()) } {
+    match unsafe { (outlines(h), fresh(out)) } {
         (Some(paths), Some(out)) => {
             *out = paths.len() as ae::A_long;
             ok()
@@ -173,7 +173,7 @@ unsafe extern "C" fn indexed_outline(
     out: *mut ae::PF_PathOutlinePtr,
 ) -> ae::A_Err {
     // SAFETY: the plug-in's handle and out value.
-    match unsafe { (outlines(h), out.as_mut()) } {
+    match unsafe { (outlines(h), fresh(out)) } {
         (Some(paths), Some(out)) => match usize::try_from(index).ok().and_then(|i| paths.get(i)) {
             Some(path) => {
                 *out = (&raw const *path).cast_mut().cast();
@@ -323,8 +323,13 @@ mod tests {
                 let mut none = std::ptr::null_mut();
                 assert_ne!(indexed_outline(h, 1, &mut none), ok());
                 assert_eq!(dispose_outlines(h), ok());
-                let mut missing = std::ptr::null_mut();
+                // Nothing is left there for a plug-in that does not look at the error.
+                let mut missing = std::ptr::dangling_mut();
                 assert_ne!(new_outlines(two, &now, &mut missing), ok());
+                assert!(missing.is_null());
+                let mut none = 5;
+                assert_ne!(num_outlines(missing, &mut none), ok());
+                assert_eq!(none, 0);
             }
             let frame = call.frame.as_mut().unwrap();
             assert_eq!(frame.layers_wanted, Some(LayerDetail::Trees));
