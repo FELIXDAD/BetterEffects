@@ -68,7 +68,10 @@ pub fn start(exe: &Path, arguments: Vec<OsString>) -> io::Result<()> {
         }
         None => std::process::Command::new(exe),
     };
-    command.args(arguments).spawn().map(drop)
+    command.args(arguments);
+    crate::process::without_console(&mut command)
+        .spawn()
+        .map(drop)
 }
 
 #[cfg(test)]
