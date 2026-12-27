@@ -53,8 +53,8 @@ pub(crate) struct EditSide {
     pub source: SharedEdit,
 }
 
-/// Files that are projects themselves: opened, not imported.
-const PROJECTS: [&str; 4] = ["bae", "baez", "prproj", "aep"];
+/// Adobe's files that are projects themselves: opened, as our own are, not imported.
+const PROJECTS: [&str; 2] = ["prproj", "aep"];
 
 impl EditSide {
     /// A sequence with `items` in it, one behind the other.
@@ -212,7 +212,8 @@ impl ProjectSide for EditSide {
     ) {
         let is = |f: &&PathBuf| {
             let of = f.extension().and_then(|e| e.to_str());
-            of.is_some_and(|e| PROJECTS.iter().any(|p| e.eq_ignore_ascii_case(p)))
+            bae_model::project::is_named_project_or_package(f)
+                || of.is_some_and(|e| PROJECTS.iter().any(|p| e.eq_ignore_ascii_case(p)))
         };
         match files.iter().find(is) {
             Some(project) => {
