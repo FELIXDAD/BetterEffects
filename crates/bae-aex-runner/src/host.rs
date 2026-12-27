@@ -2623,11 +2623,15 @@ unsafe extern "C" fn checkout_layer(
     }
     let checkout = if !frame.own_layer(index as usize) {
         match frame.param_layer(index as usize) {
-            _ if frame.layer_id(index as usize).is_none() => Checkout::Nothing,
+            // (0: set to none.)
+            _ if frame.layer_id(index as usize).unwrap_or(0) == 0 => Checkout::Nothing,
             _ if !frame.is_now(what_time, time_scale) => {
                 frame.at_another_time(index as u32, asked_time)
             }
             Some(i) => Checkout::Other(i),
+            // Its picture comes when the frame renders: what the plug-in is told now is
+            // not what it renders with.
+            None if !frame.rendering => Checkout::Missing,
             None => Checkout::Nothing,
         }
     } else if frame.is_now(what_time, time_scale) {
@@ -8516,6 +8520,111 @@ pub(crate) mod tests {
         let again = (0..9).filter(|_| render(&mut instance, 11, false).is_err());
         assert_eq!(again.count(), 4);
         assert_eq!(render(&mut instance, 11, false).unwrap(), 11);
+        module.forget(instance);
+    }
+
+    /// An 8-bit SmartFX effect that asks for as much of parameter 1's layer as the
+    /// parameter's definition says there is (Saber does), and draws its red.
+    unsafe extern "C" fn as_large_as_it_is(
+        cmd: ae::PF_Cmd,
+        in_data: *mut ae::PF_InData,
+        out_data: *mut ae::PF_OutData,
+        _: ae::PF_ParamList,
+        _: *mut ae::PF_LayerDef,
+        extra: *mut c_void,
+    ) -> ae::PF_Err {
+        // SAFETY: the host's structs of each command.
+        unsafe {
+            let (i, o) = (&mut *in_data, &mut *out_data);
+            let (now, step, scale) = (i.current_time, i.time_step, i.time_scale);
+            match cmd as u32 {
+                c if c == ae::PF_Cmd_GLOBAL_SETUP as u32 => {
+                    o.out_flags2 = ae::PF_OutFlag2_SUPPORTS_SMART_RENDER as _;
+                }
+                c if c == ae::PF_Cmd_PARAMS_SETUP as u32 => {
+                    let mut def: ae::PF_ParamDef = std::mem::zeroed();
+                    def.param_type = ae::PF_Param_LAYER;
+                    i.inter.add_param.unwrap()(i.effect_ref, -1, &mut def);
+                    o.num_params = 2;
+                }
+                c if c == ae::PF_Cmd_SMART_PRE_RENDER as u32 => {
+                    let x = &mut *extra.cast::<ae::PF_PreRenderExtra>();
+                    let mut def: ae::PF_ParamDef = std::mem::zeroed();
+                    let checkout = i.inter.checkout_param.unwrap();
+                    checkout(i.effect_ref, 1, now, step, scale, &mut def);
+                    let mut request = (*x.input).output_request;
+                    (*x.output).result_rect = request.rect;
+                    (*x.output).max_result_rect = request.rect;
+                    request.rect = lrect(def.u.ld.width, def.u.ld.height);
+                    let mut result: ae::PF_CheckoutResult = std::mem::zeroed();
+                    let checkout = (*x.cb).checkout_layer.unwrap();
+                    return checkout(i.effect_ref, 1, 1, &request, now, step, scale, &mut result);
+                }
+                c if c == ae::PF_Cmd_SMART_RENDER as u32 => {
+                    let cb = &*(*extra.cast::<ae::PF_SmartRenderExtra>()).cb;
+                    let (mut layer, mut output) = (std::ptr::null_mut(), std::ptr::null_mut());
+                    cb.checkout_layer_pixels.unwrap()(i.effect_ref, 1, &mut layer);
+                    cb.checkout_output.unwrap()(i.effect_ref, &mut output);
+                    (*(*output).data).red = layer.as_ref().map_or(0, |l| (*l.data).red);
+                }
+                _ => {}
+            }
+        }
+        0
+    }
+
+    /// The layer a parameter is set to has no picture when BAE asks for the bounds. What
+    /// the plug-in asked for then is not what it renders with.
+    #[test]
+    fn a_parameters_layer_is_asked_for_again_when_it_is_there() {
+        let module = super::dialog::tests::set_up("AsLarge", as_large_as_it_is);
+        let when = still_frame();
+        let mut instance = (module.instance(1, &when, [4, 2], &Default::default())).unwrap();
+        let (values, context) = ([ParamValue::Layer(7)], FrameContext::default());
+        let input = Rect::sized(4, 2);
+        let depth = Depth::Eight;
+        let asked = Some(Rect::sized(4, 2));
+        module
+            .bounds(
+                &mut instance,
+                &when,
+                &values,
+                input,
+                asked,
+                depth,
+                &[],
+                &context,
+            )
+            .unwrap();
+        fn world(pixels: &mut [u8]) -> World<'_> {
+            World {
+                width: 4,
+                height: 2,
+                depth: Depth::Eight,
+                origin: [0, 0],
+                pixels,
+            }
+        }
+        let layer = |red: u8| [255, red, 0, 0].repeat(8);
+        let (mut own, mut other, mut out) = (layer(1), layer(9), layer(0));
+        let now = LayerTime {
+            time: when.at.time,
+            scale: when.at.scale,
+        };
+        module
+            .render(
+                &mut instance,
+                &when,
+                &values,
+                &mut world(&mut own),
+                &mut [(1, now, world(&mut other))],
+                &mut [],
+                &[],
+                &context,
+                &mut world(&mut out),
+            )
+            .unwrap();
+        assert_eq!(out[1], 9);
         module.forget(instance);
     }
 

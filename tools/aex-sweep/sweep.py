@@ -13,7 +13,8 @@ anew) and saves the project; BAE opens that project and draws the same frames. T
 --start      parameters set in every composition: `{"Core Type": 2, "Glow Intensity": 20}` (names or match names)
 --only       a part of a parameter's name
 --time       the second that is drawn (1)
---depth      8, 16 or 32 bits per channel (8)
+--depth      8 or 16 bits per channel (8). Not 32: `saveFrameToPng` of AE 26.2.1 writes a tenth of the light then; compare
+             numbers of `sampleImage` instead
 --adjust     the effect is on an adjustment layer over a picture instead of a layer of its own
 
 Needs numpy and Pillow. Nothing of a plug-in is changed, copied elsewhere or sent anywhere.
@@ -186,7 +187,7 @@ def main():
     o.add_argument("--start", default="{}")
     o.add_argument("--only")
     o.add_argument("--time", default="1")
-    o.add_argument("--depth", type=int, choices=(8, 16, 32), default=8)
+    o.add_argument("--depth", type=int, choices=(8, 16), default=8)
     o.add_argument("--adjust", action="store_true")
     o.add_argument("--again", action="store_true")
     o.add_argument("--part", type=int, default=40, help="compositions of one project")
@@ -209,22 +210,26 @@ def main():
             json.dump(parameters, f, ensure_ascii=False, indent=1)
     parameters = json.load(open(known))
     todo = list(variants(parameters, asked.only))
-    parts = [todo[i:i + asked.part] for i in range(0, len(todo), asked.part)]
     folder = os.path.join(out, "ae") + "/"
     os.makedirs(folder, exist_ok=True)
+    # Which project each composition is in, of all runs with this folder.
+    index = os.path.join(out, "projects.json")
+    where = {} if asked.again or not os.path.exists(index) else json.load(open(index))
+    new = [v for v in todo if v["id"] not in where]
+    first = len(set(where.values()))
+    parts = {first + i // asked.part: new[i:i + asked.part] for i in range(0, len(new), asked.part)}
 
     def draw(k):
         project = os.path.join(out, f"part{k}.aep")
-        if not asked.again and os.path.exists(project):
-            return []
         source = head + DRAW % {"all": json.dumps(parts[k]), "project": json.dumps(project), "folder": json.dumps(folder), "time": asked.time}
         return ae(source, out, f"part{k}.jsx", asked.plug_ins, 170)
 
     with ThreadPoolExecutor(3) as pool:
-        for lines in pool.map(draw, range(len(parts))):
-            for line in lines:
-                if line.startswith("refused"):
-                    print(line)
+        for k, lines in zip(parts, pool.map(draw, parts)):
+            where.update({v["id"]: k for v in parts[k]})
+            print("\n".join(line for line in lines if line.startswith("refused")), end="")
+    with open(index, "w") as f:
+        json.dump(where, f)
     if not asked.bae:
         return
 
@@ -236,8 +241,8 @@ def main():
         env.update(BAE_AEX_PLUGIN_PATH=asked.plug_ins, BAE_AEX_ONLY_PLUGIN_PATH="1")
     os.makedirs(os.path.join(out, "bae"), exist_ok=True)
 
-    def compare(item):
-        k, v = item
+    def compare(v):
+        k = where[v["id"]]
         mine, theirs = os.path.join(out, "bae", v["id"] + ".png"), folder + v["id"] + ".png"
         if not os.path.exists(theirs):
             return None
@@ -253,7 +258,7 @@ def main():
         return d.mean(), d.max(), (d.max(2) > 2).mean() * 100, v, said
 
     with ThreadPoolExecutor(3) as pool:
-        rows = [r for r in pool.map(compare, [(k, v) for k, part in enumerate(parts) for v in part]) if r]
+        rows = [r for r in pool.map(compare, todo) if r]
     rows.sort(key=lambda r: -r[2])
     lines = [f"{mean:7.3f} {most:4.0f} {share:6.2f}%  {v.get('name', 'default')} = {v.get('shown', '')} {said}" for mean, most, share, v, said in rows]
     with open(os.path.join(out, "table.txt"), "w") as f:
