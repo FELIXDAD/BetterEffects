@@ -2,7 +2,7 @@
 
 Photoshop 27.3.1，Windows 11，简体中文，144 DPI。所有坐标以原图像素除以 1.5 换算到 100%。
 
-共 319 对记录、1912 条用例。311 对包含 layout 数组，共 1174 张已量布局。面板清单 49 项，其中 8 项属服务或联网入口。其余 41 项中，37 项已有实测关联。关联数不表示操作已全部覆盖。
+共 321 对记录、1936 条用例。312 对包含 layout 数组，共 1194 张已量布局。面板清单 49 项，其中 8 项属服务或联网入口。其余 41 项中，37 项已有实测关联。关联数不表示操作已全部覆盖。
 
 顶层位置和取色见 [工作区](interaction/workspace.md)，此记录用 areas 存放矩形。
 
@@ -279,6 +279,7 @@ Photoshop 27.3.1，Windows 11，简体中文，144 DPI。所有坐标以原图�
 | [照片滤镜](interaction/photo-filter.md) | 2 | 1 | 0 | 0 | — |
 | [Photomerge](interaction/photomerge.md) | 2 | 1 | 0 | 0 | — |
 | [挤压](interaction/pinch.md) | 2 | 1 | 0 | 0 | — |
+| [像素化、波浪和油画输入边界](interaction/pixel-ranges.md) | 20 | 20 | 0 | 0 | — |
 | [置入嵌入对象](interaction/place-embedded.md) | 4 | 3 | 1 | 1 | — |
 | [置入链接的智能对象](interaction/place-linked.md) | 4 | 3 | 1 | 1 | — |
 | [PNG 格式选项](interaction/png-options.md) | 2 | 1 | 0 | 0 | — |

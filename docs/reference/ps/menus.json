@@ -14613,7 +14613,8 @@
         "off"
       ],
       "observations": [
-        "oil-paint"
+        "oil-paint",
+        "pixel-ranges"
       ]
     },
     {
@@ -15332,7 +15333,9 @@
         "off"
       ],
       "observations": [
-        "wave"
+        "pixel-ranges",
+        "wave",
+        "wave-pair"
       ]
     },
     {
@@ -16451,7 +16454,8 @@
         "off"
       ],
       "observations": [
-        "color-halftone"
+        "color-halftone",
+        "pixel-ranges"
       ]
     },
     {
@@ -16478,6 +16482,7 @@
         "off"
       ],
       "observations": [
+        "pixel-ranges",
         "pointillize"
       ]
     },
@@ -16505,7 +16510,8 @@
         "off"
       ],
       "observations": [
-        "crystallize"
+        "crystallize",
+        "pixel-ranges"
       ]
     },
     {
