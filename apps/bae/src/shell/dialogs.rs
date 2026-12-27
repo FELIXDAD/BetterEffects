@@ -1,10 +1,9 @@
 //! Native file dialogs for the file commands (rfd): NSOpenPanel / NSSavePanel
 //! sheets on macOS, IFileOpenDialog / IFileSaveDialog on Windows, owned by the
-//! main window; the desktop's own dialogs on Linux ([`super::android_dialogs`]
-//! has Android's). Save As on Windows is our own IFileSaveDialog
-//! ([`super::win_save`]), which treats a `.bae` folder as the project it is
-//! instead of walking into it. Questions and errors are AE-style alerts, not
-//! native message boxes ([`crate::files::Asking`]).
+//! main window (Android's are in `android_dialogs.rs`). Save As on Windows
+//! is our own IFileSaveDialog ([`super::win_save`]), which treats a `.bae`
+//! folder as the project it is instead of walking into it. Questions and errors
+//! are AE-style alerts, not native message boxes ([`crate::files::Asking`]).
 //!
 //! A project is one file; an earlier version saved a `.bae` as a folder. macOS
 //! panels can pick a file or a folder, so the open panel accepts both; Windows
@@ -17,12 +16,10 @@ use std::sync::Arc;
 use winit::window::Window;
 
 use crate::files::{FileDialogs, NoDialogs, UnsavedChoice};
-#[cfg(not(target_os = "android"))]
 use crate::i18n::tr;
 
 /// The native dialogs, as sheets / owned windows of `parent`.
 pub struct Native {
-    #[cfg_attr(target_os = "android", allow(dead_code))]
     parent: Option<Arc<Window>>,
 }
 
@@ -32,7 +29,6 @@ impl Native {
     }
 }
 
-#[cfg(not(target_os = "android"))]
 impl Native {
     fn files(&self) -> rfd::FileDialog {
         let dialog = rfd::FileDialog::new();
@@ -69,7 +65,6 @@ impl Native {
 }
 
 /// The system's message box, for a failure after the main window is gone.
-#[cfg(not(target_os = "android"))]
 pub(super) fn show_message(title: &str, description: &str) {
     rfd::MessageDialog::new()
         .set_title(title)
@@ -77,7 +72,6 @@ pub(super) fn show_message(title: &str, description: &str) {
         .show();
 }
 
-#[cfg(not(target_os = "android"))]
 impl FileDialogs for Native {
     fn pick_project(&mut self) -> Option<PathBuf> {
         // After Effects projects open too (#866).
@@ -187,7 +181,6 @@ pub(super) fn hwnd(window: &Window) -> Option<windows::Win32::Foundation::HWND> 
 /// The native open panel for modules ([`bae_ui::files::FilePicker`]): File >
 /// Import and other choosers, owned by the main window.
 pub struct NativePicker {
-    #[cfg_attr(target_os = "android", allow(dead_code))]
     parent: Option<Arc<Window>>,
 }
 
@@ -197,7 +190,6 @@ impl NativePicker {
     }
 }
 
-#[cfg(not(target_os = "android"))]
 impl bae_ui::files::FilePicker for NativePicker {
     #[cfg(target_os = "macos")]
     fn import(&self, request: &bae_ui::files::OpenRequest) -> bae_ui::files::ImportSelection {

@@ -17,8 +17,6 @@
 //! See `docs/spec/app-shell.md`.
 
 mod aex_dialog;
-#[cfg(target_os = "android")]
-mod android_dialogs;
 pub(crate) mod builtin_scripts;
 mod caps_lock;
 #[cfg(any(target_os = "macos", windows))]
@@ -26,6 +24,7 @@ mod cep_views;
 #[cfg(not(any(target_os = "macos", windows)))]
 #[path = "cep_views_stub.rs"]
 mod cep_views;
+#[cfg_attr(target_os = "android", path = "android_dialogs.rs")]
 mod dialogs;
 mod floating;
 #[cfg(any(target_os = "macos", windows))]

@@ -1,16 +1,37 @@
 //! The file and message dialogs on Android, drawn by the activity (`BaeActivity`).
 //!
-//! Android has no open or save panel that gives file-system paths. The activity's browser lists
-//! shared storage and gives real paths, which projects and their footage references need.
+//! The desktop's are in `dialogs.rs`, with the same names. Android has no open or save panel that
+//! gives file-system paths. The activity's browser lists shared storage and gives real paths,
+//! which projects and their footage references need.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use bae_android_host::Pick;
 use bae_ui::files::{FilePicker, OpenRequest, SaveRequest};
+use winit::window::Window;
 
-use super::dialogs::{Native, NativePicker, offered, with_extension};
 use crate::files::{FileDialogs, NoDialogs, UnsavedChoice};
 use crate::i18n::tr;
+
+/// The dialogs of the file commands and the preferences.
+pub struct Native;
+
+/// The dialogs of the modules (File > Import and others).
+pub struct NativePicker;
+
+// (The activity owns them, not a window.)
+impl Native {
+    pub fn new(_: Option<Arc<Window>>) -> Self {
+        Self
+    }
+}
+
+impl NativePicker {
+    pub fn new(_: Option<Arc<Window>>) -> Self {
+        Self
+    }
+}
 
 impl FileDialogs for Native {
     fn pick_project(&mut self) -> Option<PathBuf> {
@@ -23,7 +44,8 @@ impl FileDialogs for Native {
     }
 
     fn pick_save_path(&mut self, name: &str, dir: Option<&Path>) -> Option<PathBuf> {
-        save(tr("Save As"), &["bae", "baez", "aep"], dir, name)
+        let kinds = ["bae", "baez", "aep"];
+        pick(Pick::Save, tr("Save As"), &kinds, dir, name).pop()
     }
 
     fn ask_unsaved(&mut self, name: &str) -> UnsavedChoice {
@@ -49,7 +71,12 @@ impl Native {
     }
 
     pub(super) fn save_skin(&self, name: &str) -> Option<PathBuf> {
-        save(tr("BAE Skin"), &["toml"], None, &format!("{name}.toml"))
+        NativePicker.save(&SaveRequest {
+            title: tr("BAE Skin").to_owned(),
+            filters: vec![(String::new(), vec!["toml".to_owned()])],
+            directory: None,
+            file_name: format!("{name}.toml"),
+        })
     }
 }
 
@@ -67,12 +94,15 @@ impl FilePicker for NativePicker {
     }
 
     fn save(&self, request: &SaveRequest) -> Option<PathBuf> {
-        save(
+        let path = pick(
+            Pick::Save,
             &request.title,
             &offered(&request.filters),
             request.directory.as_deref(),
             &request.file_name,
         )
+        .pop()?;
+        Some(request.with_extension(path))
     }
 }
 
@@ -84,10 +114,14 @@ fn one(mode: Pick, title: &str, extensions: &[&str], dir: Option<&Path>) -> Opti
     pick(mode, title, extensions, dir, "").pop()
 }
 
-/// A path to save at.
-fn save(title: &str, extensions: &[&str], dir: Option<&Path>, name: &str) -> Option<PathBuf> {
-    let path = pick(Pick::Save, title, extensions, dir, name).pop()?;
-    Some(with_extension(path, extensions))
+/// The extensions of all `filters`; none if any file will do.
+fn offered(filters: &[(String, Vec<String>)]) -> Vec<&str> {
+    let all = filters.iter().flat_map(|(_, extensions)| extensions);
+    let all: Vec<&str> = all.map(String::as_str).collect();
+    match all.contains(&"*") {
+        true => Vec::new(),
+        false => all,
+    }
 }
 
 fn pick(
