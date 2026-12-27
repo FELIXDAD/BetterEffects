@@ -1,5 +1,6 @@
 // What clipboard.py has After Effects do: copies each kind of layer, or pastes and says what came.
-// Needs BAE_CLIP = {dir: "<folder>", does: "copy" | "paste"}. clipboard.py asks with `go-<n>.txt` and
+// Needs BAE_CLIP = {dir: "<folder>", does: "copy" | "paste"}, or `"build"` for the comp of layers alone,
+// which is `BAE_SCENE` then (round_trip.py). clipboard.py asks with `go-<n>.txt` and
 // waits for `did-<n>.json`; between two steps this script is not running, as a clipboard is filled
 // when a program asks for its data. Works in a new project of its own and closes it unsaved.
 (function () {
@@ -189,13 +190,14 @@
     try {
         if (app.project && (app.project.file || app.project.numItems > 0)) throw new Error("a project is open");
         if (!app.project) app.newProject();
-        if (BAE_CLIP.does === "copy") build();
+        if (BAE_CLIP.does !== "paste") build();
         else comp = app.project.items.addComp("Paste", 320, 180, 1, 4, 25);
         comp.openInViewer();
         var names = [];
         for (var i = 0; i < kinds.length; i++) names.push(kinds[i].name);
         ready = {version: app.version, language: app.isoLanguage, kinds: names};
-        app.scheduleTask("BAE_CLIP_TURN()", 100, true);
+        $.global.BAE_SCENE = comp;
+        if (BAE_CLIP.does !== "build") app.scheduleTask("BAE_CLIP_TURN()", 100, true);
     } catch (e) { ready = {error: e.message + " (line " + e.line + ")"}; }
     write("ready.json.part", ready);
 })();

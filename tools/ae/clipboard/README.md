@@ -21,3 +21,13 @@ python tools\ae\clipboard\clipboard.py look premiere-clip --out D:\AITEMP\bae-cl
 ```
 
 在 `paste` 之前看过的，`paste` 也会拿给 AE 粘贴一次。
+
+## 来回一趟（`round_trip.py`）
+
+在 AE 里复制十种图层，到 BAE 的窗口里真的按 Ctrl+V，再用 Ctrl+Alt+Shift+A 送回 AE。比三样：几个时刻的画面（AE 的、BAE 的、回到 AE 的），脚本读得到的每个属性，在 AE 里撤销后还剩什么。然后把做不了的情况各试一次（选择变了、没选、开着对话框、正在渲染、没有合成、AE 没开），看 BAE 说的话对不对。
+
+```
+python tools\ae\clipboard\round_trip.py 路径\bae.exe 输出文件夹
+```
+
+要 `pip install pillow`。会占用键盘、鼠标和剪贴板；跑之前关掉 AE。
