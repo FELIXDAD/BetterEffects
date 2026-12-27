@@ -108,7 +108,9 @@ fn equalizer(p: &Painter, at: Rect) {
     let names = [
         "31", "63", "125", "250", "500", "1k", "2k", "4k", "8k", "16k",
     ];
-    for (i, name) in names.iter().enumerate() {
+    // (In a narrow panel only every second one has room.)
+    let every = if inside.width() < 240.0 { 2 } else { 1 };
+    for (i, name) in names.iter().enumerate().step_by(every) {
         let x = egui::lerp(inside.x_range(), (i as f32 + 0.5) / 10.0);
         label(p, pos2(x, at.bottom() - 7.0), Align2::CENTER_CENTER, name);
     }

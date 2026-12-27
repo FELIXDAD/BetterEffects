@@ -2,10 +2,9 @@
 //! They are among the steps that do ([`bae_model::OwnStep`]), and nobody else has them.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use bae_model::OwnStep;
-use parking_lot::Mutex;
 
 use crate::Invocation;
 
@@ -27,10 +26,14 @@ struct Waiting {
 }
 
 impl OwnSteps {
+    fn lock(&self) -> MutexGuard<'_, Waiting> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// To be invoked after the change was made: it is a step from then on, in its order among the
     /// commands. `label`: what the undo calls it.
     pub fn step(&self, label: &str, change: Arc<dyn OwnChange>) -> Invocation {
-        let mut waiting = self.0.lock();
+        let mut waiting = self.lock();
         waiting.count += 1;
         let count = waiting.count;
         waiting.steps.insert(count, change);
@@ -41,7 +44,7 @@ impl OwnSteps {
     /// The step that `params` of such an invocation mean, with its label.
     pub fn take(&self, params: &serde_json::Value) -> Option<(String, OwnStep)> {
         let label = params.get("label")?.as_str()?.to_owned();
-        let step = self.0.lock().steps.remove(&params.get("step")?.as_u64()?)?;
+        let step = self.lock().steps.remove(&params.get("step")?.as_u64()?)?;
         Some((label, OwnStep(Arc::new(step))))
     }
 }
@@ -62,7 +65,7 @@ mod tests {
     impl OwnChange for Set {
         fn swap(&self, back: bool) -> bool {
             let to = self.1[usize::from(!back)];
-            std::mem::replace(&mut *self.0.lock(), to) != to
+            std::mem::replace(&mut *self.0.lock().unwrap(), to) != to
         }
     }
 
@@ -76,8 +79,8 @@ mod tests {
         stage.push_own_step(&me, &label, step);
         assert_eq!(stage.undo_label(&me), Some("Select"));
         assert!(stage.undo_with(&me, &mut |s| swap(s, true)).is_some());
-        assert_eq!(*value.lock(), 1);
+        assert_eq!(*value.lock().unwrap(), 1);
         assert!(stage.redo_with(&me, &mut |s| swap(s, false)).is_some());
-        assert_eq!(*value.lock(), 5);
+        assert_eq!(*value.lock().unwrap(), 5);
     }
 }

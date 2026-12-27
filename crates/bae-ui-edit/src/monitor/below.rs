@@ -29,7 +29,7 @@ const LEFT: f32 = 22.0;
 const RIGHT: f32 = 14.0;
 
 /// Of the picture, in percent; 0: as large as fits.
-const ZOOMS: [u32; 9] = [0, 10, 25, 50, 75, 100, 150, 200, 400];
+const ZOOMS: [u32; 11] = [0, 10, 25, 50, 75, 100, 150, 200, 400, 800, 1600];
 /// Every how many pixels one is drawn, and what that is called.
 const STEPS: [(u32, &str); 5] = [
     (1, "Full"),
@@ -39,9 +39,15 @@ const STEPS: [(u32, &str); 5] = [
     (16, "1/16"),
 ];
 
+/// What `monitor.show` turns on and off: the safe areas, and what is written over the picture.
+pub(super) const SAFE: u32 = 1;
+pub(super) const OVERLAYS: u32 = 2;
+
 pub(super) struct Below {
     zoom: usize,
     step: usize,
+    /// [`SAFE`] and [`OVERLAYS`].
+    shows: u32,
     /// The part of the time that the ruler shows.
     seen: Seen,
     marks: Option<markers::Dragged>,
@@ -55,6 +61,9 @@ impl Below {
         Below {
             zoom: 0,
             step: 0,
+            shows: saved
+                .and_then(|s| s.get("shows")?.as_u64())
+                .unwrap_or_default() as u32,
             seen: (0.0, 1.0),
             marks: None,
             buttons: Buttons::new(session, buttons),
@@ -62,7 +71,7 @@ impl Below {
     }
 
     pub fn save(&self) -> Value {
-        json!({ "buttons": self.buttons.save() })
+        json!({ "buttons": self.buttons.save(), "shows": self.shows })
     }
 
     pub fn zoom(&self) -> u32 {
@@ -78,6 +87,7 @@ impl Below {
     pub fn is(&self, what: &str, to: u32) -> bool {
         match what {
             "monitor.zoom" => self.zoom() == to,
+            "monitor.show" => self.shows & to != 0,
             _ => self.step() == to,
         }
     }
@@ -85,6 +95,7 @@ impl Below {
     pub fn set(&mut self, what: &str, to: u32) {
         match what {
             "monitor.zoom" => self.zoom = ZOOMS.iter().position(|z| *z == to).unwrap_or(0),
+            "monitor.show" => self.shows ^= to,
             _ => self.step = STEPS.iter().position(|(s, _)| *s == to).unwrap_or(0),
         }
     }
@@ -156,6 +167,8 @@ impl Below {
             let shown = items[at].clone().unwrap_or_default();
             ui.scope_builder(at_place, |ui| {
                 ui.set_clip_rect(ui.clip_rect().intersect(row));
+                // (As high as the row, so that it is on one line with the times.)
+                ui.spacing_mut().interact_size.y = place.height();
                 let id = ui.id().with(name);
                 list_dropdown(ui, id, &shown, Some(at), items, place.width(), tr(label))
             })
