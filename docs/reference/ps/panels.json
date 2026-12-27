@@ -15,6 +15,8 @@
       "shortcuts": [],
       "visible": true,
       "observations": [
+        "background-color",
+        "foreground-color",
         "tool-groups",
         "toolbar",
         "workspace"
@@ -328,7 +330,9 @@
       ],
       "visible": true,
       "observations": [
+        "background-color",
         "color",
+        "foreground-color",
         "workspace"
       ]
     },
