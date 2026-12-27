@@ -19,7 +19,6 @@
 
 1. 把 ZIP 完整解压到一个文件夹（不要在压缩包里直接运行），双击 `bae.exe`。
 2. 程序没有用发布者证书签名。如果出现“Windows 已保护你的电脑”（SmartScreen），点“更多信息”，再点“仍要运行”。
-3. 如果提示“找不到 VCRUNTIME140.dll”，先装微软的 [Visual C++ 运行库（x64）](https://aka.ms/vs/17/release/vc_redist.x64.exe)，再打开 BAE。全新的 Windows 才会这样，装过 AE 或别的大软件的电脑一般已经有了。
 
 ## 更新
 
