@@ -308,6 +308,7 @@ mod tests {
     #[test]
     fn the_keys_of_the_menus_are_there() {
         let (menus, keys) = (menu_bar(), PREMIERE.keymap());
+        let mut wrong = Vec::new();
         for shown in menus.bindings() {
             let id = shown.action.strip_prefix(menus.prefix);
             let id = id.unwrap_or(&shown.action);
@@ -316,8 +317,11 @@ mod tests {
             };
             let mut own = keys.bindings.iter().filter(|k| k.chord == shown.chord);
             let does = own.any(|k| k.action == action && k.params == params(json));
-            assert!(does, "{id}: {:?}", shown.chord);
+            if !does {
+                wrong.push(format!("{id}: {:?}", shown.chord));
+            }
         }
+        assert_eq!(wrong, Vec::<String>::new());
     }
 
     /// Every menu a right click opens has its lines. (For a morning all of them were empty.)
