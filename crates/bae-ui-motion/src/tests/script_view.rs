@@ -45,7 +45,7 @@ fn scripts_see_the_same_without_a_window() {
         crate::SharedSession::default(),
         bae_host::view::View::default(),
     );
-    let steps: [(&str, Step); 9] = [
+    let steps: [(&str, Step<'_>); 9] = [
         ("start", &|_| {}),
         ("no comp is open", &|v| v.set_selection(selected(a))),
         ("open", &|v| v.open_comp(&a.path)),

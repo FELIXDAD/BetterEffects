@@ -17,7 +17,7 @@ use crate::document::{AeRefused, Document};
 use crate::i18n::tr;
 pub use bae_host::files::{
     SHARED_TARGET, is_ae_project, is_bae_project_dir, is_foreign_folder, left_out_text, open_error,
-    opens_as_ae, place_for_script, save_error, save_target, with_project_extension,
+    opens_as_ae, save_error, save_target, with_project_extension,
 };
 
 /// The answer to "Save changes before closing?".
