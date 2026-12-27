@@ -175,37 +175,20 @@ def quits(route, bae, text, answer=None):
     route.results.add(bool(ended), f"{text}: BPS ends")
 
 
-def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("exe")
-    p.add_argument("out")
-    p.add_argument("picture")
-    p.add_argument("--lang", default="en")
-    a = p.parse_args()
-    os.environ["BAE_LANG"] = a.lang
-    out, picture = os.path.abspath(a.out), os.path.abspath(a.picture)
-    results = Results()
-    bae = start(a.exe, os.path.join(out, "1"))
-    d = Route(bae, results)
+def tries(d, text, does):
+    """A part of the walk: where it cannot go on it says so, and the next part begins."""
+    try:
+        return does(d)
+    except Exception as e:  # noqa: BLE001 (whatever it is, the rest is to be seen, too)
+        d.step(f"{text}: {e!r}"[:300], False)
+        print("the window names:", [n[0] for n in d.panels.read()], flush=True)
+        return None
 
-    # ---- open
-    opened = d.file(d.home_open, picture)
-    d.step("Home: Open shows the system's window", opened)
-    there = until(d.photo_layers, 60, None)
-    d.settle(12)
-    d.step(f"the .psd is a document with {len(there or [])} layers", there)
-    if not there:
-        print("the window names:", [n[0] for n in d.panels.read()])
-        results.end(bae)
-    print("the right side names:", [n for n in d.panels.read() if n[1] > 1400 * bae.scale()][:80], flush=True)
-    print("the document:", d.said(d.photos()[0])[:3000], flush=True)
-    first = d.seen()
-    first.save(os.path.join(out, "as_opened.png"))
 
-    # ---- layers
-    rows = [r for r in d.rects("· (Visibility|可见性)$", RIGHT)]
-    d.step(f"{len(rows)} layers are in the panel", rows)
-    d.changes("an eye clicked", lambda: d.hand.click(d.middle("^base · (Visibility|可见性)$", RIGHT)))
+def layers(d):
+    base = "^base · (Visibility|可见性)$"
+    d.step("the layers are in the panel", d.rects("· (Visibility|可见性)$", RIGHT))
+    d.changes("an eye clicked", lambda: d.hand.click(d.middle(base, RIGHT)))
     d.hand.click(d.middle("^base$", RIGHT))
     d.settle()
 
@@ -231,25 +214,28 @@ def main():
 
     d.changes("a layer dragged to the top", order)
 
-    # ---- select, paint, erase
-    d.changes("a new layer", lambda: d.hand.click(d.middle("^(Create a new layer|创建新图层)$", RIGHT)), undo=False)
+
+def paints(d):
+    new = "^(Create a new layer|创建新图层)$"
+    d.changes("a new layer", lambda: d.hand.click(d.middle(new, RIGHT)), undo=False)
     press("M")
     d.settle()
-    a1, b1, c1, d1 = d.on(0.40, 0.40), d.on(0.60, 0.60), d.on(0.50, 0.50), d.on(0.70, 0.50)
-    d.hand.drag(a1, b1)
+    d.hand.drag(d.on(0.40, 0.40), d.on(0.60, 0.60))
     d.settle()
-    left, top, right, bottom = d.rect("^(Color Field|颜色场)", RIGHT)
+    d.bae.shot("selected")
+    left, top, right, bottom = d.rect("^(Color Field|颜色场)$", RIGHT)
     d.hand.click((right - 4, top + 4))
     d.settle()
     press("B")
     for _ in range(6):
         press("]")
     d.settle()
-    inside, outside = d.color(c1), d.color(d1)
+    places = d.on(0.50, 0.50), d.on(0.70, 0.50)
+    inside, outside = map(d.color, places)
     d.changes("a stroke of the brush", lambda: d.hand.drag(d.on(0.30, 0.50), d.on(0.75, 0.50)))
     d.hand.put(5, 5)
     d.settle()
-    now = d.color(c1), d.color(d1)
+    now = [d.color(place) for place in places]
     print("inside", inside, "->", now[0], "outside", outside, "->", now[1], flush=True)
     d.step("the brush paints inside the selection", not near(now[0], inside))
     d.step("and not outside of it", near(now[1], outside))
@@ -258,52 +244,99 @@ def main():
     d.settle()
     d.changes("a stroke of the eraser", lambda: d.hand.drag(d.on(0.50, 0.42), d.on(0.50, 0.58)))
 
-    # ---- history
-    painted = d.said(d.photos()[0])
-    steps = d.rects("^(Brush Stroke|画笔描边|Paint|绘画|Brush Tool|画笔工具)", RIGHT)
-    d.step("the strokes are in the history", steps)
-    if steps:
-        d.hand.click(((steps[0][0] + steps[0][2]) / 2, (steps[0][1] + steps[0][3]) / 2))
-        back = until(lambda: d.said(d.photos()[0]) != painted, 15, None)
-        d.step("a click in the history goes back", back)
-        for _ in range(12):
-            press("Ctrl+Shift+Z")
-        d.step("and forward again", until(lambda: d.said(d.photos()[0]) == painted, 20, None))
 
-    # ---- what is not made
+def history(d):
+    photo = d.photos()[0]
+    painted = d.said(photo)
+    steps = d.rects("^(Brush Stroke|画笔描边|Paint|绘画|Brush Tool|画笔工具)$", RIGHT)
+    if not d.step("the strokes are in the history", steps):
+        print("the right side names:", [n[0] for n in d.panels.read() if n[1] > 1400 * d.bae.scale()], flush=True)
+        return
+    left, top, right, bottom = steps[0]
+    d.hand.click(((left + right) / 2, (top + bottom) / 2))
+    d.step("a click in the history goes back", until(lambda: d.said(photo) != painted, 15, None))
+    for _ in range(12):
+        press("Ctrl+Shift+Z")
+    d.step("and forward again", until(lambda: d.said(photo) == painted, 20, None))
+
+
+def not_made(d):
     press("G")
     d.step("a tool that is not made says so", d.notice("not done yet|还没做"))
     press("Ctrl+T")
     d.step("a command that is not made says so", d.notice("cannot do|not done yet|还没做|还不能"))
+    d.settle()
+    d.bae.shot("before_the_menus")
 
-    # ---- save
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("exe")
+    p.add_argument("out")
+    p.add_argument("picture")
+    p.add_argument("--lang", default="en")
+    a = p.parse_args()
+    os.environ["BAE_LANG"] = a.lang
+    out, picture = os.path.abspath(a.out), os.path.abspath(a.picture)
+    results = Results()
+    bae = start(a.exe, os.path.join(out, "1"))
+    d = Route(bae, results)
+
+    opened = tries(d, "Home: Open", lambda d: d.file(d.home_open, picture))
+    d.step("Home: Open shows the system's window", opened)
+    if not opened:
+        # (To see the rest.)
+        d.file(lambda: press("Ctrl+O"), picture)
+    there = until(d.photo_layers, 60, None)
+    d.settle(12)
+    d.step(f"the .psd is a document with {len(there or [])} layers", there)
+    if not there:
+        print("the window names:", [n[0] for n in d.panels.read()])
+        results.end(bae)
+    print("the document:", d.said(d.photos()[0])[:3000], flush=True)
+    d.seen().save(os.path.join(out, "as_opened.png"))
+    for text, part in (("layers", layers), ("painting", paints), ("history", history), ("what is not made", not_made)):
+        tries(d, text, part)
+
     last = d.seen()
     last.save(os.path.join(out, "as_saved.png"))
     psd, project = os.path.join(out, "saved.psd"), os.path.join(out, "route.bps")
-    d.file(lambda: press("Ctrl+Alt+S"), psd)
-    d.step("Save a Copy writes a .psd", until(lambda: os.path.exists(psd) and os.path.getsize(psd) > 1000, 60, None))
-    d.step("and says so", d.notice("saved|存好"))
-    d.file(lambda: press("Ctrl+S"), project)
-    d.step("Save writes the project", until(lambda: os.path.exists(project) and os.path.getsize(project) > 1000, 60, None))
-    time.sleep(3)
-    quits(d, bae, "nothing unsaved")
+    written = lambda path: until(lambda: os.path.exists(path) and os.path.getsize(path) > 1000, 60, None)  # noqa: E731
 
-    # ---- again
-    for name, file in (("the project", project), ("the .psd", psd)):
-        bae = start(a.exe, os.path.join(out, "2" if file == project else "3"))
+    def saves(d):
+        d.file(lambda: press("Ctrl+Alt+S"), psd)
+        d.step("Save a Copy writes a .psd", written(psd))
+        d.step("and says so", d.notice("saved|存好"))
+        d.file(lambda: press("Ctrl+S"), project)
+        d.step("Save writes the project", written(project))
+        time.sleep(3)
+        quits(d, bae, "nothing unsaved")
+
+    tries(d, "saving", saves)
+    bae.process.kill()
+
+    for n, (name, file) in enumerate((("the project", project), ("the .psd", psd)), 2):
+        if not os.path.exists(file):
+            continue
+        bae = start(a.exe, os.path.join(out, str(n)))
         d = Route(bae, results)
-        d.file(d.home_open, file)
-        until(d.photo_layers, 60, None)
-        d.settle(12)
-        now = d.seen()
-        now.save(os.path.join(out, f"again_{name[-4:].strip('. ')}.png"))
-        off = same(last, now)
-        d.step(f"{name} opened again looks the same ({off} pixels do not)", off < last.size[0] * last.size[1] * 0.001)
-        if file == psd:
-            press("Ctrl+A")
-            press("Alt+Backspace")
-            time.sleep(4)
-            quits(d, bae, "something unsaved", "^(Don.t Save|不保存)$")
+
+        def again(d, name=name, file=file):
+            d.file(d.home_open, file)
+            until(d.photo_layers, 60, None)
+            d.settle(12)
+            now = d.seen()
+            now.save(os.path.join(out, f"again_{n}.png"))
+            off = same(last, now)
+            few = last.size[0] * last.size[1] * 0.001
+            d.step(f"{name} opened again looks the same ({off} pixels do not)", off < few)
+            if file == psd:
+                press("Ctrl+A")
+                press("Alt+Backspace")
+                time.sleep(4)
+                quits(d, bae, "something unsaved", "^(Don.t Save|不保存)$")
+
+        tries(d, f"{name} again", again)
         bae.process.kill()
     print("RESULT failed:", results.failed, flush=True)
     sys.exit(1 if results.failed else 0)
