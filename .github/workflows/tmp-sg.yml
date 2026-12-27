@@ -1,0 +1,21 @@
+name: tmp platform-mac2
+on: { push: { branches: ['tmp/sg-platform-mac2'] } }
+permissions: { contents: read }
+concurrency: { group: sg-platform-mac2, cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: line-tables-only, CARGO_PROFILE_TEST_DEBUG: line-tables-only, RUST_BACKTRACE: 1 }
+jobs:
+  t:
+    strategy: { fail-fast: false, matrix: { os: [macos-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: 'tmp-sg-platform-mac', save-if: true, cache-on-failure: true }
+      - run: |
+          set +e +o pipefail; R=0
+          cargo clippy --locked -p bae-platform --all-targets --no-deps -- -D warnings 2>&1 | grep -v "Compiling\|Checking\|Download" | tail -40; [ ${PIPESTATUS[0]} = 0 ] || R=1
+          cargo test --locked -p bae-platform --lib 2>&1 | grep -v "Compiling\|Download\|\.\.\. ok" | tail -30; [ ${PIPESTATUS[0]} = 0 ] || R=1
+          exit $R
