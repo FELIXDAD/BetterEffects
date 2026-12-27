@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use bae_vector::content::MergeMode;
-use bae_vector::kurbo::{self, Affine, BezPath, Shape as _};
+use bae_vector::kurbo::{self, BezPath, Shape as _};
 use bae_vector::{LineCap, LineJoin, StrokeStyle, operators};
 use serde::Deserialize;
 
@@ -204,9 +204,7 @@ impl Command for OutlineStroke {
                         && !not.iter().any(|n| what.starts_with(n))
                     {
                         set.insert(format!("fill:{what}"), value.clone());
-                    } else if count == 1 && !attr.contains(':')
-                        || attr == "transform:opacity" && count == 1
-                    {
+                    } else if count == 1 && (!attr.contains(':') || attr == "transform:opacity") {
                         set.insert(attr.clone(), value.clone());
                     }
                 }

@@ -87,6 +87,26 @@ pub const ITEMS: &[Item] = &[
     item("draw.same_blend", true),
     // Covers in part: `ai:menu/Find Appearance menu item`: not compared in a window yet
     item("draw.same_look", true),
+    // Covers in part: `ai:menu/Selection Hat 8`: not compared in a window yet
+    item("draw.next_above", true),
+    // Covers in part: `ai:menu/Selection Hat 9`: not compared in a window yet
+    item("draw.next_below", true),
+    // Covers in part: `ai:menu/selectallinartboard`: not compared in a window yet
+    item("draw.select_artboard", false),
+    // Covers in part: `ai:menu/Selection Hat 3`: not compared in a window yet
+    item("draw.select_layer", true),
+    // Covers in part: `ai:menu/Clipping Masks menu item`: not compared in a window yet
+    item("draw.select_masks", false),
+    // Covers in part: `ai:menu/Stray Points menu item`: not compared in a window yet
+    item("draw.select_stray", false),
+    // Covers in part: `ai:menu/Text Objects menu item`: not compared in a window yet
+    item("draw.select_text", false),
+    // Covers in part: `ai:menu/Point Text Objects menu item`: not compared in a window yet
+    item("draw.select_point_text", false),
+    // Covers in part: `ai:menu/Area Text Objects menu item`: not compared in a window yet
+    item("draw.select_area_text", false),
+    // Covers in part: `ai:menu/Find Reselect menu item`: not compared in a window yet
+    item("draw.reselect", false),
 ];
 
 /// `art.average`'s `points`: some anchors, by the paths they are of.
@@ -130,11 +150,32 @@ pub fn act(id: &str, cx: &mut PanelContext<'_>) -> bool {
     };
     let selection = state.selection(cx.stage);
     let stage = cx.stage;
+    // (Reselect: the last of these again.)
+    let id = match (id, state.last_choice) {
+        ("draw.reselect", Some(last)) => last,
+        _ => id,
+    };
+    let of_kind = id.starts_with("draw.select_") && id != "draw.select_all";
+    if of_kind || id.starts_with("draw.same_") {
+        state.last_choice = ITEMS.iter().map(|i| i.id).find(|i| *i == id);
+    }
     let mut run = |command: &str, params| cx.invoke_with(command, params);
     let to = |to: &str| json!({"objects": selection, "to": to});
     match id {
         "draw.select_all" => state.select(all(stage, &drawing)),
         "draw.deselect" => state.select(Vec::new()),
+        "draw.reselect" => {}
+        "draw.next_above" | "draw.next_below" => {
+            let next = same::next(&all(stage, &drawing), &selection, id == "draw.next_above");
+            if let Some(next) = next {
+                state.select(vec![next]);
+            }
+        }
+        _ if of_kind => {
+            let board = state.board(stage);
+            let found = same::of_kind(stage, &drawing, &selection, board.as_ref(), id);
+            state.select(found);
+        }
         "draw.inverse" => {
             let mut rest = all(stage, &drawing);
             rest.retain(|o| !selection.contains(o));

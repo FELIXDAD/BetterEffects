@@ -76,6 +76,8 @@ pub struct DrawState {
     pub restyle: Vec<(serde_json::Value, bool)>,
     /// The families of fonts that were used last.
     pub recent_fonts: Vec<String>,
+    /// The last item of Select ▸ Same and Object, for Reselect.
+    pub last_choice: Option<&'static str>,
     /// Where a tool was clicked that asks for a size.
     pub clicked: Point,
     /// The point a dialog is about that a tool opened with a click there.
@@ -135,6 +137,7 @@ impl Default for DrawState {
             typed: None,
             restyle: Vec::new(),
             recent_fonts: Vec::new(),
+            last_choice: None,
             clicked: Point::ZERO,
             about: None,
             drawing: None,

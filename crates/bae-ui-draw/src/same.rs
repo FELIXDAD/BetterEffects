@@ -1,10 +1,12 @@
 //! Select ▸ Same: everything that is painted as what is selected, as measured in Illustrator 30.4:
 //! no fill is like no fill, texts count as paths do, and a group is selected when all of it is.
+//! Select ▸ Object, and the next object above and below.
 
 use std::collections::HashSet;
 
-use bae_draw::{look, query};
+use bae_draw::{look, place, query};
 use bae_model::{PrimPath, PrimType, PrimView, Stage, Value};
+use bae_vector::kurbo::Rect;
 
 /// What of an object is looked at.
 #[derive(Clone, Copy, PartialEq)]
@@ -191,6 +193,81 @@ pub fn like(
     out
 }
 
+/// The object above or below in `all`, topmost first; at the end the same again.
+pub fn next(all: &[PrimPath], selection: &[PrimPath], above: bool) -> Option<PrimPath> {
+    // (What is in a group goes on from that.)
+    let is = |object: &PrimPath| selection.iter().any(|s| object.is_prefix_of(s));
+    let at = match above {
+        true => all.iter().position(is)?.saturating_sub(1),
+        false => (all.iter().rposition(is)? + 1).min(all.len() - 1),
+    };
+    Some(all[at].clone())
+}
+
+/// Select ▸ Object ▸ …; `board`: the active artboard.
+pub fn of_kind(
+    stage: &Stage,
+    drawing: &PrimPath,
+    selection: &[PrimPath],
+    board: Option<&PrimPath>,
+    action: &str,
+) -> Vec<PrimPath> {
+    let layers = query::layers(stage, drawing);
+    let mut all = Vec::new();
+    layers.iter().for_each(|l| leaves(stage, l, &mut all));
+    let text = |path: &PrimPath, kinds: &[&str]| {
+        let view = stage.prim(path);
+        view.is_some_and(|v| {
+            let kind = v.value("text:kind").and_then(Value::as_str);
+            // (One in a box says so by that.)
+            let boxed = matches!(v.value("text:source"), Some(Value::TextDocument(t)) if t.box_size.is_some());
+            let kind = kind.filter(|k| *k != "point").unwrap_or(if boxed { "area" } else { "point" });
+            v.is_a(&PrimType::ART_TEXT) && (kinds.is_empty() || kinds.contains(&kind))
+        })
+    };
+    match action {
+        "draw.select_text" => all.retain(|p| text(p, &[])),
+        "draw.select_point_text" => all.retain(|p| text(p, &["point"])),
+        "draw.select_area_text" => all.retain(|p| text(p, &["area"])),
+        "draw.select_masks" => all.retain(|p| {
+            let view = stage.prim(p);
+            view.is_some_and(|v| v.value("clips") == Some(&Value::Bool(true)))
+        }),
+        "draw.select_stray" => all.retain(|p| {
+            let outline = stage.prim(p).and_then(|v| bae_draw::shape::outline(&v));
+            outline.is_some_and(|o| o.anchors().count() == 1)
+        }),
+        _ => {
+            let found: HashSet<PrimPath> = match action {
+                "draw.select_layer" => {
+                    let on = |l: &&PrimPath| selection.iter().any(|s| l.is_prefix_of(s));
+                    let on: Vec<&PrimPath> = layers.iter().filter(on).collect();
+                    all.retain(|p| on.iter().any(|l| l.is_prefix_of(p)));
+                    all.into_iter().collect()
+                }
+                _ => {
+                    let area = board.and_then(|b| query::artboard_info(stage, b)).map(|b| {
+                        let ([x, y], [w, h]) = (b.origin, b.size);
+                        Rect::new(x, y, x + w, y + h)
+                    });
+                    all.retain(|p| {
+                        let within = p.parent().map(|p| place::in_drawing(stage, &p));
+                        let is = place::bounds(stage, p, within.unwrap_or_default());
+                        is.zip(area).is_some_and(|(is, area)| is.overlaps(area))
+                    });
+                    all.into_iter().collect()
+                }
+            };
+            let mut out = Vec::new();
+            for layer in &layers {
+                chosen(stage, layer, &found, &mut out);
+            }
+            return out;
+        }
+    }
+    all
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,5 +356,51 @@ mod tests {
         let two = [named("wide"), named("no fill")];
         let all = like(&desk.stage, &desk.drawing, &two, "draw.same_fill");
         assert_eq!(all.len(), 7);
+        // The next one above and below, past what is in a group; at the end it stays.
+        let step = |from: &str, above: bool| next(&desk.objects, &[named(from)], above).unwrap();
+        assert_eq!(step("red", true), named("wide"));
+        assert_eq!(step("red", false), named("red"));
+        assert_eq!(step("in h", true), named("g"));
+        assert_eq!(step("blue in h", false), named("half"));
+        assert_eq!(step("g", true), named("g"));
+    }
+
+    #[test]
+    fn what_is_of_a_kind_is_found() {
+        let text = |name: &str, at: [f64; 2], size: Option<[f64; 2]>| {
+            let mut source = bae_model::TextDocument::new("Text", "Helvetica", 12.0);
+            source.box_size = size;
+            NewArt {
+                kind: NewKind::Text {
+                    at,
+                    source: Box::new(source),
+                    along: None,
+                },
+                name: Some(name.into()),
+                ..rectangle([0.0; 4], &[])
+            }
+        };
+        let far = [5000.0, 0.0, 9.0, 9.0];
+        let desk = Desk::new(vec![
+            text("point", [10.0, 10.0], None),
+            text("area", [10.0, 50.0], Some([40.0, 20.0])),
+            rectangle([0.0, 0.0, 9.0, 9.0], &[("clips", Value::Bool(true))]),
+            rectangle(far, &[]),
+        ]);
+        let found = |action: &str| {
+            let (stage, drawing) = (&desk.stage, &desk.drawing);
+            let board = query::artboards(stage, drawing).remove(0);
+            let one = [desk.objects[3].clone()];
+            let all = of_kind(stage, drawing, &one, Some(&board), action);
+            let at = |p: &PrimPath| desk.objects.iter().position(|o| o == p).unwrap();
+            all.iter().map(at).collect::<Vec<_>>()
+        };
+        assert_eq!(found("draw.select_text"), [0, 1]);
+        assert_eq!(found("draw.select_point_text"), [0]);
+        assert_eq!(found("draw.select_area_text"), [1]);
+        assert_eq!(found("draw.select_masks"), [2]);
+        assert_eq!(found("draw.select_stray"), [] as [usize; 0]);
+        assert_eq!(found("draw.select_layer"), [0, 1, 2, 3]);
+        assert!(!found("draw.select_artboard").contains(&3));
     }
 }
