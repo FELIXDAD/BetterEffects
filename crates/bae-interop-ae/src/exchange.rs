@@ -13,7 +13,6 @@ impl Interchange {
     /// Whether the layers can be those the copy `exchange` was made of.
     pub fn can_be_the_copy(&self, exchange: &str) -> bool {
         let (copied, there) = (self.shown(), clips(exchange));
-        // (What is hidden or missing Premiere may not get.)
         copied.sure.is_subset(&there) && there.is_subset(&copied.all)
     }
 
@@ -49,10 +48,10 @@ impl Interchange {
             };
             let name = text(item, "name").unwrap_or(&item.name).trim();
             shown.all.insert(name.to_owned());
-            let is = |tree, attr| matches!(value(tree, attr), Some(Value::Bool(true)));
-            let missing =
-                is(item, "ae:footageMissing") || text(item, "kind") == Some("placeholder");
-            if copied && is(layer, "enabled") && !missing {
+            // (AE 26.0 leaves out what plays backwards. Missing footage may be, too.)
+            let backwards = matches!(value(layer, "stretch"), Some(Value::Float(s)) if *s < 0.0);
+            let missing = value(item, "ae:footageMissing") == Some(&Value::Bool(true));
+            if copied && !backwards && !missing {
                 shown.sure.insert(name.to_owned());
             }
             if seen.insert(source) {
@@ -160,7 +159,7 @@ mod tests {
         )
     }
 
-    /// A comp of a solid, a second one of it that is hidden, a text and a comp with a picture;
+    /// A comp of a solid, a picture that plays backwards, a text and a comp with a picture;
     /// `copied` of these.
     fn gave(copied: &[&str]) -> Interchange {
         let attrs = |pairs: &[(&str, serde_json::Value)]| {
@@ -170,9 +169,9 @@ mod tests {
         };
         let string = |s: &str| json!({"type": "string", "value": s});
         let of = |s: &str| json!({"type": "prim_ref", "value": s});
-        let on = |b: bool| json!({"type": "bool", "value": b});
-        let layer = |name: &str, source: Option<&str>, shown: bool| {
-            let mut pairs = vec![("name", string(name)), ("enabled", on(shown))];
+        let layer = |name: &str, source: Option<&str>, forwards: bool| {
+            let stretch = json!({"type": "float", "value": if forwards { 100 } else { -100 }});
+            let mut pairs = vec![("name", string(name)), ("stretch", stretch)];
             pairs.extend(source.map(|s| ("source", of(s))));
             json!({"name": name, "attrs": attrs(&pairs)})
         };
@@ -184,7 +183,7 @@ mod tests {
             |name: &str, items: Vec<serde_json::Value>| json!({"name": name, "children": items});
         let layers = vec![
             layer("red", Some("/assets/solid"), true),
-            layer("hidden", Some("/assets/logo"), false),
+            layer("backwards", Some("/assets/logo"), false),
             layer("words", None, true),
             layer("inner", Some("/comps/inner"), true),
         ];
@@ -217,7 +216,7 @@ mod tests {
             "a text is not in it"
         );
         assert!(
-            gave(&["red", "hidden"]).can_be_the_copy(&red),
+            gave(&["red", "backwards"]).can_be_the_copy(&red),
             "it may be left out"
         );
         for other in [&["words"][..], &["inner"], &["red", "inner"]] {
