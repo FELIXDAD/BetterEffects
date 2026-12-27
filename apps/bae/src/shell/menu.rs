@@ -362,6 +362,7 @@ struct Contributed {
 /// `bae_ui::theme::is_light`, a light skin or the Light color theme): the
 /// title bar (macOS also shows it at the top of a full-screen window), and
 /// the native menus and dialogs drawn in the window.
+#[cfg(not(target_os = "android"))]
 pub(super) fn title_theme(light: bool) -> winit::window::Theme {
     use winit::window::Theme;
     if light { Theme::Light } else { Theme::Dark }

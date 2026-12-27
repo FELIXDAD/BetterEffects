@@ -8,7 +8,7 @@ mod ffi;
 pub(crate) mod sound;
 
 use std::ffi::CString;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -40,7 +40,6 @@ fn platform(code: i32) -> MediaError {
 
 /// One track of a file and the decoder it goes through.
 struct Track {
-    path: PathBuf,
     extractor: Extractor,
     /// The file's description of the track, what the decoder is started with.
     format: Format,
@@ -74,7 +73,6 @@ impl Track {
         extractor.select(at).map_err(platform)?;
         let format = tracks.remove(at);
         let track = Self {
-            path: path.to_owned(),
             extractor,
             mime: mime_of(&format),
             format,
