@@ -20,6 +20,8 @@ mod aex_dialog;
 pub(crate) mod builtin_scripts;
 #[cfg(any(target_os = "macos", windows))]
 mod caps_lock;
+mod cep_cut;
+#[cfg(any(target_os = "macos", windows))]
 mod cep_views;
 mod dialogs;
 mod floating;
@@ -2768,6 +2770,13 @@ impl Shell {
                     ),
                     then: vec![Some(restart_in_safe_mode()), None],
                 });
+            } else if request == crate::ui::about::REPORT {
+                let report = bae_ui_motion::actions::problem_report(self.app.resources());
+                bae_platform::open(std::path::Path::new(&report));
+            } else if request == crate::ui::about::LOGS {
+                if let Some(dirs) = self.app.resource::<AppDirs>() {
+                    bae_platform::open(&dirs.logs);
+                }
             } else if request == crate::ui::REVEAL_PREFERENCES {
                 if let Some(dirs) = self.app.resource::<AppDirs>() {
                     reveal(&dirs.config_file(bae_prefs::FILE_NAME));
