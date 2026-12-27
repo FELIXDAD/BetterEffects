@@ -68,6 +68,7 @@ effectcraft-psd = "0.9.2" # Photoshop Type Tool EngineData reader
 rust-motion-psd = { version = "1.1.0", default-features = false }
 # ---- internal crates (path deps; add one line per crate as it lands) ----
 bae-actions = { path = "crates/bae-actions" }
+bae-android-host = { path = "crates/bae-android-host" }
 bae-app = { path = "crates/bae-app" }
 bae-catalog = { path = "crates/bae-catalog" }
 bae-delta = { path = "crates/bae-delta" }
@@ -84,6 +85,7 @@ bae-agent = { path = "crates/bae-agent" }
 bae-media = { path = "crates/bae-media" }
 bae-sync = { path = "crates/bae-sync" }
 bae-ui-collab = { path = "crates/bae-ui-collab" }
+bae-shell = { path = "crates/bae-shell" }
 bae-render = { path = "crates/bae-render", default-features = false }
 bae-update = { path = "crates/bae-update" }
 bae-ui = { path = "crates/bae-ui" }
@@ -106,8 +108,8 @@ bae-effects = { path = "crates/bae-effects" }
 bae-text = { path = "crates/bae-text" }
 
 # ---- GPU, rendering, text (one coherent Linebender/wgpu set) ----
-# Backends: Metal (macOS) + D3D12 (Windows). Vulkan/GLES are opt-in through the
-# `bae-gpu/vulkan` feature (Linux/Android later), not compiled by default.
+# Backends: Metal (macOS) + D3D12 (Windows); `bae-gpu` adds Vulkan on Linux and Android
+# (elsewhere with its `vulkan` feature). GLES is not compiled.
 wgpu = { version = "30.0.2", default-features = false, features = ["std", "parking_lot", "wgsl", "metal", "dx12"] }
 # Native Metal / D3D12 handle interop for plugins (ARCHITECTURE §14/§15). Must stay
 # on the exact major wgpu uses. Backend features are enabled per target by bae-gpu.
@@ -352,6 +354,14 @@ incremental = false
 [profile.release.package.bae]
 opt-level = 2
 strip = true
+# BAE's windows, files, documents and command line (apps/bae/src). `bae` itself is only its
+# `main`: its level is that of the last optimization, of the whole program.
+[profile.release.package.bae-shell]
+opt-level = "s"
+# What `bae` is on the desktop.
+[profile.release.package.bae-android]
+opt-level = 2
+strip = true
 [profile.release.package.bae-ui]
 opt-level = "s"
 [profile.release.package.bae-agent]
@@ -382,6 +392,12 @@ opt-level = "s"
 [profile.release.package.bae-actions]
 opt-level = "s"
 [profile.release.package.bae-import]
+opt-level = "s"
+# What was in bae-ui-motion and in apps/bae: reading and saving projects, the tables of menus
+# and effects.
+[profile.release.package.bae-host]
+opt-level = "s"
+[profile.release.package.bae-catalog]
 opt-level = "s"
 # AE plug-ins: which there are, their dialogs, what each frame hands them. The pixels are
 # moved by the GPU and drawn by the plug-in, in a process of its own.

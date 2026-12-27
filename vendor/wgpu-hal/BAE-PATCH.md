@@ -112,3 +112,7 @@ BAE 建设备时开了 `memory_budget_thresholds.for_resource_creation = 95`（`
 上游一次向系统要 128 到 256 MB 的一大块，再从里面切给各张贴图。一大块里只要还有一张在用，整块都不还：4K60 的导出实际用 1.5 GB，占着 2.9 GB。别的程序占满显卡时，Windows 会把这种大块整个挪到电脑内存里，BAE 之后新要的贴图又落进这些块里，一帧从 0.06 秒变成 10 秒。
 
 改在 `src/dx12/suballocation.rs`：`Allocator` 多了一个每块 32 MB 的分配器（更大的贴图单独一块），`small_memory_blocks(true)` 以后新要的都从它那里来，用完马上还。每块记着自己是谁的，来回切换也还得对。平时仍用大块，因为小块每次重新要更慢。什么时候切换见 `crates/bae-media/src/memory.rs` 的 `small_blocks`。
+
+## Vulkan：建管线之前先记下名字
+
+`src/vulkan/device.rs` 的 `create_render_pipeline` 和 `create_compute_pipeline` 开头各加一行 `log::debug!`，写管线的名字。有的手机驱动会在编译某一条管线时直接崩掉（#2703，Pixel 10 的 PowerVR），日志里最后一行就是那一条。只有安卓版默认打开这一级日志；别的系统上 Vulkan 才用得到，不编译。
