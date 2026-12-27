@@ -21,7 +21,7 @@ use crate::export::{
     check_frame_size, convert_frame_cow,
 };
 use crate::frame::{CpuFrame, FrameRequest, PixelFormat};
-use crate::meta::{AlphaMode, ColorPrimaries, MatrixCoefficients, MediaInfo, MediaKind};
+use crate::meta::{AlphaMode, MatrixCoefficients, MediaInfo, MediaKind};
 use crate::source::{MediaError, MediaFormats, MediaSource, OpenOptions};
 use crate::time::FrameRate;
 use crate::trim::{PartSound, TrimMode, TrimPlan, TrimRequest, TrimResult, Trimmer, plan_trim};
@@ -268,12 +268,11 @@ impl FfmpegEncoder {
     }
 
     /// Sends a frame's rows.
-    fn send<'a>(&mut self, rows: impl Iterator<Item = &'a [u8]>) -> Result<(), MediaError> {
+    fn send<'a>(&mut self, mut rows: impl Iterator<Item = &'a [u8]>) -> Result<(), MediaError> {
         let start = Instant::now();
         let path = &self.settings.path;
         let sent = match &mut self.pictures {
             Some(pictures) => rows
-                .into_iter()
                 .try_for_each(|row| pictures.write_all(row))
                 .and_then(|()| pictures.flush()),
             None => Err(io::ErrorKind::BrokenPipe.into()),
@@ -370,13 +369,12 @@ fn arguments(command: &mut Command, settings: &EncodeSettings, input: PixelForma
     }
     // Code points (H.273); BT.709 where the output names none, as on the Mac.
     let or_709 = |code: u8| if code == 2 { 1 } else { code }.to_string();
-    let primaries = match settings.color.primaries {
-        ColorPrimaries::AcesAp0 | ColorPrimaries::AcesAp1 | ColorPrimaries::Custom(_) => 2,
-        named => named.to_cicp(),
-    };
     command
         .args(["-vf", &filter, "-c:v", encoder])
-        .args(["-color_primaries", &or_709(primaries)])
+        .args([
+            "-color_primaries",
+            &or_709(settings.color.primaries.to_cicp()),
+        ])
         .args(["-color_trc", &or_709(settings.color.transfer.to_cicp())])
         .args(["-colorspace", &matrix.to_cicp().to_string()])
         .args(["-color_range", "tv"]);
@@ -711,6 +709,7 @@ fn encode_again(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ColorPrimaries;
 
     #[test]
     fn encoders_are_found_in_the_list() {
