@@ -1477,6 +1477,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "bae-ui-photo"
+version = "0.2.5"
+dependencies = [
+ "bae-app",
+ "bae-blocks",
+ "bae-model",
+ "bae-photo",
+ "bae-ui",
+ "bae-ui-panels",
+ "bae-vector",
+ "egui",
+ "flate2",
+ "parking_lot",
+ "serde_json",
+]
+
+[[package]]
 name = "bae-vector"
 version = "0.2.5"
 dependencies = [
@@ -1662,6 +1679,16 @@ dependencies = [
  "bae-platform",
  "bae-shell",
  "bae-ui-edit",
+ "tempfile",
+]
+
+[[package]]
+name = "bps"
+version = "0.2.5"
+dependencies = [
+ "bae-platform",
+ "bae-shell",
+ "bae-ui-photo",
  "tempfile",
 ]
 
