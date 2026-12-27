@@ -29,6 +29,7 @@
       "shortcuts": [],
       "visible": true,
       "observations": [
+        "option-limits-select",
         "options",
         "workspace"
       ]

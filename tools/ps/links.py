@@ -95,6 +95,7 @@ def main():
 
     cases = set()
     references = defaultdict(set)
+    tool_ranges = {}
     folder = root / "interaction"
     for file in sorted(folder.glob("*.json")):
         data = load(file)
@@ -110,6 +111,15 @@ def main():
                 if ident not in items:
                     raise ValueError(f"{code} refers to unknown {ident}")
                 references[ident].add(file.stem)
+            if "optionRange" in case:
+                bounds = case["optionRange"]
+                ident = bounds["toolId"]
+                key = (ident, bounds["label"])
+                if (ident not in case["covers"] or key in tool_ranges
+                        or bounds["minimum"] > bounds["maximum"]):
+                    raise ValueError(f"Invalid option range in {code}")
+                tool_ranges[key] = dict(minimum=bounds["minimum"], maximum=bounds["maximum"],
+                                        unit=bounds["unit"], rangeCase=code)
 
     layouts = load(folder / "options.json")["layout"]
     if len({d["toolId"] for d in layouts}) != len(layouts):
@@ -118,10 +128,15 @@ def main():
         tool = bar["toolId"]
         if not tool.startswith("ps:tool/") or "options" not in references[tool]:
             raise ValueError(f"Missing tool observation: {tool}")
-        items[tool]["options"] = [
-            dict(label=opt["label"], initialText=opt.get("initialText"),
-                 minimum=None, maximum=None) for opt in bar["options"]
-        ]
+        options = []
+        for opt in bar["options"]:
+            entry = dict(label=opt["label"], initialText=opt.get("initialText"),
+                         minimum=None, maximum=None)
+            entry.update(tool_ranges.pop((tool, opt["label"]), {}))
+            options.append(entry)
+        items[tool]["options"] = options
+    if tool_ranges:
+        raise ValueError(f"Ranges without a matching tool field: {list(tool_ranges)}")
 
     for ident, row in items.items():
         refs = sorted(references.get(ident, ()))
