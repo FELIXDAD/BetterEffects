@@ -10,6 +10,7 @@
 //!
 //! This crate has no GPU, window or platform dependencies.
 
+pub mod art_layer;
 pub mod asset;
 mod attr;
 mod attr_map;
