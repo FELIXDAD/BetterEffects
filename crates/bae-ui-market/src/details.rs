@@ -68,9 +68,10 @@ impl MarketPanel {
                 if offer_button(ui, offer, name) {
                     Self::take(service, offer, &listing.id);
                 }
-                let there = service.state().installed(&listing.id).map(|i| i.enabled);
-                if let (Some(enabled), false) = (there, matches!(offer, Offer::Working(_))) {
-                    self.manage_ui(ui, service, &listing.id, name, enabled);
+                let there = service.state().installed(&listing.id).cloned();
+                if let (Some(there), false) = (there, matches!(offer, Offer::Working(_))) {
+                    self.manage_ui(ui, service, &listing.id, name, there.enabled);
+                    self.begin_ui(ui, &there);
                 }
             });
         });
@@ -120,6 +121,17 @@ impl MarketPanel {
         let toggle = toggle.labeled(egui::WidgetType::Button, &format!("{} {name}", tr(text)));
         if toggle.clicked() {
             service.enable(id, !enabled);
+        }
+    }
+
+    /// The button of a plug-in with a template: a new project begins from it.
+    pub(crate) fn begin_ui(&mut self, ui: &mut Ui, plugin: &bae_market::Installed) {
+        let Some(template) = plugin.manifest.templates.first() else {
+            return;
+        };
+        if plugin.enabled && dialog::pill(ui, tr("New Project from It"), true, true).clicked() {
+            let path = plugin.path.clone();
+            self.begin = Some(template.file.split('/').fold(path, |p, s| p.join(s)));
         }
     }
 

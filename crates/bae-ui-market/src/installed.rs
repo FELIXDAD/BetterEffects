@@ -100,6 +100,7 @@ impl MarketPanel {
             service.enable(id, on);
         }
         self.remove_ui(&mut row, service, id, name);
+        self.begin_ui(&mut row, plugin);
         let offer = offer(service, id);
         if matches!(offer, Offer::Update | Offer::Working(_)) && offer_button(&mut row, offer, name)
         {

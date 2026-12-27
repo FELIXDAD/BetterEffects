@@ -199,9 +199,7 @@ pub fn extra_items() -> Vec<(&'static str, MenuItemSpec)> {
         (
             "shell.window.plugin_market",
             MenuItemSpec::new(&["Window"], "Plug-in Market...", ids::OPEN_PANEL)
-                .params(serde_json::json!({
-                    "id": bae_ui_market::PANEL, "float": bae_ui_market::SIZE,
-                }))
+                .params(Invocation::plugin_market().params)
                 .group(10)
                 .order(7),
         ),

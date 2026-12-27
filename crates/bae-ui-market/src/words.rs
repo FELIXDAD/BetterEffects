@@ -19,6 +19,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Remove", "卸载"),
     ("Remove...", "卸载..."),
     ("Keep", "保留"),
+    ("New Project from It", "用它新建工程"),
     ("Install from File...", "从文件安装..."),
     ("Install Plug-in", "安装插件"),
     ("BAE plug-in", "BAE 插件"),

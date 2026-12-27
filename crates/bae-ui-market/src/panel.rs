@@ -38,6 +38,8 @@ pub(crate) struct MarketPanel {
     pub(crate) search: String,
     /// The plug-in whose removal is being asked about.
     pub(crate) removing: Option<String>,
+    /// The template a new project is to begin from.
+    pub(crate) begin: Option<std::path::PathBuf>,
     textures: HashMap<String, egui::TextureHandle>,
 }
 
@@ -53,6 +55,7 @@ impl MarketPanel {
             page,
             search: String::new(),
             removing: None,
+            begin: None,
             textures: HashMap::new(),
         }
     }
@@ -171,6 +174,10 @@ impl Panel for MarketPanel {
             Page::One(id) => self.details_ui(&mut page, &service, &id),
         }
         ui.allocate_rect(whole, Sense::hover());
+        if let Some(template) = self.begin.take() {
+            let params = serde_json::json!({ "template": template });
+            cx.invoke_with(bae_ui::action::ids::NEW_PROJECT, params);
+        }
     }
 
     fn save_state(&self) -> Option<serde_json::Value> {

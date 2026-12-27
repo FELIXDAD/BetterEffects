@@ -995,6 +995,7 @@ impl Workspace {
                         bae_ui::action::ids::OPEN_PROJECT,
                         serde_json::json!({ "path": path }),
                     )),
+                    Choice::PluginMarket => out.push(Invocation::plugin_market()),
                     Choice::Close => {}
                 }
                 self.dismiss_home();

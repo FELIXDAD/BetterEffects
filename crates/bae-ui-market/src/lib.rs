@@ -20,9 +20,8 @@ use bae_ui::{PanelContext, PanelKind};
 
 pub use service::{Changed, Service, State};
 
-/// The panel's id, and its size when it opens the first time.
-pub const PANEL: &str = "plugin_market";
-pub const SIZE: [f32; 2] = [1060.0, 720.0];
+/// The panel's id.
+pub const PANEL: &str = bae_ui::PLUGIN_MARKET;
 
 /// Registers the panel and the question before code is installed. The app makes the
 /// [`Service`] with [`Service::start`] once it has its folders.
