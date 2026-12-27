@@ -2,12 +2,31 @@
 
 Photoshop 27.3.1，Windows 11 专业版 26200，简体中文，3840 × 2160，144 DPI。2026-12-27。用基本功能工作区建立 BAE-check 副本。测试文档为 1280 × 900 px、72 ppi、RGB 8 位、白色背景。数据描述这次实测，未验证的地方留空。
 
+## 从外观开始核对
+
+[外观索引](appearance.md) 按面板 ID 和窗口名列出用例、截图尺寸状态和菜单条数。工作区的顶层矩形与色值另见 [基本功能工作区](interaction/workspace.md)。各记录的版本、语言和样本状态以本页及对应文件为准。第一轮先核对能直接看到的控件，后续还要逐项验证焦点、拖动、按键、撤销和输入边界。
+
+| 要对照的部分 | 实测入口 |
+| --- | --- |
+| 窗口与工具栏 | [无文档主屏幕](interaction/home.md)、[文档标签与排列](interaction/document-tabs.md)、[右击工具组](interaction/tool-groups.md)、[选项栏](interaction/options.md)、[变换选项栏](interaction/transform-options.md) |
+| 图层与属性 | [图层面板](interaction/layers.md)、[行内重命名](interaction/rename-layer.md)、[图层样式](interaction/layer-style.md)、[像素](interaction/properties-pixel.md)、[形状](interaction/properties-shape.md)、[画板](interaction/properties-artboard.md)、[蒙版](interaction/properties-mask.md)、[18 种调整](interaction/properties-adjustments.md) |
+| 图像处理 | [滤镜库 47 项](interaction/gallery-effects.md)、[直接生成历史项的 16 个命令](interaction/direct-filters.md)、[渐变编辑器](interaction/gradient-editor.md)、[颜色净化](interaction/decontaminate.md)、[色调均化](interaction/equalize.md) |
+| 文件与输出 | [存储副本](interaction/save-copy.md)、[PNG](interaction/png-options.md)、[TIFF](interaction/tiff-options.md)、[GIF](interaction/gif-options.md)、[WebP](interaction/webp-options.md)、[JPEG 2000](interaction/jpeg2000-options.md)、[渲染视频](interaction/render-video.md)、[数据组](interaction/data-sets.md) |
+
+### 已知缺口
+
+- 在七个初始状态中，OpenColorIO 面板与变换、参数滤镜的菜单入口隐藏。画布 HUD 灰显。Transmute Sandbox 仅在面板接口中出现，没找到对应窗口菜单。未变更首选项去开启这些入口。
+- 火焰、图片框、树在七个初始状态均灰显。另在普通层副本上建立矩形工作路径，三个入口仍不可用。不能从这些结果推断是否与硬件或首选项有关。Neural Filters、AI 降噪、AI 锐化、天空替换、匹配字体均未启动。后几项的联网或模型依赖没验证。
+- 打包与增强型控件在初始状态均灰显。未采远程连接、系统信息、关于页面、联机帮助、外部应用、扫描仪和清除用户设置类确认窗口。Adobe 服务及云文档只记入口。
+- 存储副本的普通 JPEG 格式选项没看清。三次尝试中未获得可信的 JPEG 选项窗口，有一次仍然进入 [Photoshop 格式选项](interaction/psd-options.md)。JPEG 2000、JPEG XL 各有独立窗口，不能代用。文件格式的后续确认、部分二级面板及错误提示仍需补测。
+- 各布局的最窄宽度可能受同列面板限制。没有标明测得上限、下限的数值只表示当前样本。未取得系统字体信息的自绘文字只量可见边界。图标区只给位置、大小和状态，不提供原图。
+
 ## 清单
 
 | 文件 | 本轮读到的内容 | 还要核对 |
 | --- | --- | --- |
 | [menus.json](menus.json) | 11 个顶层菜单，按父路径和命令号区分出 782 项。包括条件出现、隐藏和动态项 | 其他文档类型、位深和工作模式，部分英文名 |
-| [tools.json](tools.json) | 110 个工具标识。23 个位置上有 72 项，含编辑工具栏入口。其余含专用工作区工具。[选项栏](interaction/options.md) 已量 70 种工具的可见项 | 同组弹出顺序、出厂默认值与上下限 |
+| [tools.json](tools.json) | 110 个工具标识。23 个位置上有 72 项，含编辑工具栏入口。其余含专用工作区工具。[选项栏](interaction/options.md) 已量 70 种工具的可见项 | 右击组内顺序已核。长按、出厂默认值与上下限待测 |
 | [panels.json](panels.json) | 去掉第三方扩展后，47 个面板标识，另列画布 HUD 和上下文任务栏 | 面板菜单实测见各面板记录 |
 | [shortcuts.json](shortcuts.json) | 快捷键窗口的摘要。应用程序菜单 701 行，面板菜单 421 行，工具 103 行，任务空间 39 行。保留无绑定行 | contextual 收录画笔输入。其他焦点差别待核 |
 | [filters.json](filters.json) | 123 个滤镜入口、23 个图像调整。隐藏项和工作区入口也在内。上次滤镜和转换为智能滤镜单列在菜单 | 参数、单位、范围和初始值 |
@@ -16,7 +35,7 @@ Photoshop 27.3.1，Windows 11 专业版 26200，简体中文，3840 × 2160，14
 - `scope: excluded` 表示网络生成、云文档或 Adobe 服务。只记录入口，未启动这些功能。清单不收录第三方插件、用户预设内容、最近文件和用户工作区名。
 - `label` 是中文短名称，`en` 是动作管理器的英文名。六个校样选项用 `plateEn` 记录色版。缺英文名的动态项留空。负命令号是本次会话的动态编号，跨版本先按路径和名称复核。
 - 菜单的 `keys` 是文档打开后的菜单提示。快捷键表来自“编辑 → 键盘快捷键 → Photoshop 默认值 → 摘要”。旧版还原、旧版通道均未勾选。多组绑定按显示次序保留，修饰键统一写成 Ctrl、Alt、Shift。表中有键位不代表已经按过。`occupied` 中的组合被别的程序占用，没有真按过。Camera Raw 滤镜的 Ctrl+Shift+A 属于这一类。
-- 工具的 `group` 按单列工具栏的实测纵坐标排列。组内先按快捷键窗口的工具次序列出。工具的 `options` 依界面从左到右排列，`initialText` 只表示本次切换工具时所见的值。`null` 表示未测或不适用。`activeInGroup` 表示该次会话的组内代表工具。面板的 `visible` 是首次创建文档后的读取值，`shortcuts` 只索引键表中对应的命令。它不能代表完整的面板菜单。
+- 工具的 `group` 按单列工具栏的实测纵坐标排列。组内先按快捷键窗口的工具次序列出，再逐组与右击弹层核对。工具的 `options` 依界面从左到右排列，`initialText` 只表示本次切换工具时所见的值。`null` 表示未测或不适用。`activeInGroup` 表示该次会话的组内代表工具。面板的 `visible` 是首次创建文档后的读取值，`shortcuts` 只索引键表中对应的命令。它不能代表完整的面板菜单。
 - 实测数据不含截图。中文界面的截图只在实测机保留，文件名见各记录。颜色取屏幕 sRGB 字节值。尺寸在 100% 下用实测物理像素除以 1.5，保留两位小数。矩形均写作左、上、宽、高，右下边界不计入。字号仅在系统返回字体度量时标出。
 
 ## 怎样从清单找到操作
@@ -50,7 +69,7 @@ Photoshop 27.3.1，Windows 11 专业版 26200，简体中文，3840 × 2160，14
 - `size` 和 `rect` 都已按 144 DPI 折算为 100% 像素。矩形次序为左、上、宽、高。原点取截图左上角。不同尺寸分别量取，不能只按比例拉伸。
 - `controls` 为系统控件，`ink` 为可见图文边界。工具选项栏按工具另存 `native` 和 `options`。可见边界、命中范围、勾选状态和系统的启用状态是不同数据。
 
-运行 `python tools/ps/check_layouts.py docs/reference/ps` 核对外观记录的尺寸和编号。加上 `--shots <截图目录>` 会在本机逐张核对原图像素尺寸。
+运行 `python tools/ps/check_layouts.py docs/reference/ps` 核对同名文档、用例编号和外观尺寸。加上 `--shots <截图目录>` 会查找所有截图引用，并逐张核对 layout 中原图的像素尺寸。更新双向索引后运行 `python tools/ps/appearance.py docs/reference/ps` 生成外观索引。加上 `--check` 只检查有无遗漏。
 
 ## 复采
 
