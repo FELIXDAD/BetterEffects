@@ -222,6 +222,8 @@ pub struct Output {
     pub straight: bool,
     #[serde(default)]
     pub compression: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub color_space: String,
     /// Resize and Crop.
     #[serde(default)]
     pub geometry: OutputGeometry,
@@ -245,6 +247,7 @@ impl Output {
             bits: Some(module.bits),
             straight: module.straight,
             compression: module.compression.clone(),
+            color_space: module.color_space.clone(),
             geometry: module.geometry.clone(),
             audio: Some(module.audio),
         }
@@ -275,6 +278,7 @@ impl Output {
             .unwrap_or_else(|| default_bits(format));
         module.straight = self.straight;
         module.compression = self.compression.clone();
+        module.color_space.clone_from(&self.color_space);
         module.geometry = self.geometry.clone();
         module.audio = self
             .audio
@@ -294,6 +298,7 @@ impl Output {
             && copy.bits == module.bits
             && copy.straight == module.straight
             && copy.compression == module.compression
+            && copy.color_space == module.color_space
             && copy.geometry == module.geometry
             && (module.format.is_image() || copy.audio == module.audio)
     }
@@ -669,6 +674,7 @@ pub fn apply_output(module: &mut QueueOutput, library: Option<&Library>, name: &
     module.pcm_audio = true;
     module.straight = false;
     module.start_number = None;
+    module.color_space.clear();
     module.geometry = OutputGeometry::default();
     module.audio = QueueAudio::for_format(format);
     module.template = None;

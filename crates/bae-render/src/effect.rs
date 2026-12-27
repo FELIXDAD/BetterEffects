@@ -779,6 +779,8 @@ pub struct EffectParams<'a> {
     /// older projects) in place of 2.4 (a new one's): the power effects take
     /// their colours to light with ([`Self::light_gamma`]).
     pub gamma_22: bool,
+    /// The configuration of a project OCIO manages the colours of.
+    pub ocio: Option<&'a bae_color::OcioProject>,
     /// Preview or final render.
     pub purpose: RenderPurpose,
     /// 32-bpc float project: values outside `[0, 1]` survive between effects.
@@ -893,6 +895,7 @@ impl<'a> EffectParams<'a> {
             time_step: FrameRate::FPS_30.frame_duration(),
             linear: false,
             gamma_22: false,
+            ocio: None,
             purpose: RenderPurpose::Preview,
             float: false,
             input: Store::Cut,

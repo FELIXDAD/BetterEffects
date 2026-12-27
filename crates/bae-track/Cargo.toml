@@ -14,6 +14,7 @@ bae-app.workspace = true
 bae-gpu.workspace = true
 bae-model.workspace = true
 bae-motion.workspace = true
+bae-platform.workspace = true
 bae-render.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
