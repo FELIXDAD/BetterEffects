@@ -535,6 +535,10 @@ fn chained(pieces: Vec<Side>) -> Vec<Vec<[i32; 2]>> {
             }
             way = (way + turn) % 4;
             at = to;
+            // (Round. Another one may touch it here.)
+            if at == from && (way + 1) % 4 == first {
+                break;
+            }
         }
         // (It began on the way from one corner to the next.)
         if way == first && line.len() > 4 {
@@ -1038,6 +1042,10 @@ mod tests {
             two.outline().iter().map(Vec::len).collect::<Vec<_>>(),
             [4, 4]
         );
+        // (The way round the first begins to the right of the second.)
+        let two = of(serde_json::json!([{"rectangle": [250, 100, 260, 200]},
+            {"rectangle": [257, 50, 300, 100]}, {"rectangle": [260, 200, 280, 220]}]));
+        assert_eq!(two.outline().iter().map(Vec::len).max(), Some(8));
         // To the edge of the canvas and beyond; and one that was moved.
         let moved = some.moved([-150, 0], CANVAS);
         let bounds = moved.bounds().unwrap();
