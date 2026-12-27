@@ -350,47 +350,49 @@ impl Invocation {
 
 /// Builds the full clap command from the registered subcommands.
 pub fn command<'a>(subcommands: impl IntoIterator<Item = &'a CliSubcommand>) -> Command {
-    let mut cmd =
-        Command::new(crate::product().binary)
-            .about(crate::product().about)
-            .version(crate::VERSION)
-            .long_version(crate::version_details())
-            .arg(
-                Arg::new("headless")
-                    .long("headless")
-                    .action(ArgAction::SetTrue)
-                    .help("Run without opening a window"),
-            )
-            .arg(
-                Arg::new("safe-mode")
-                    .long("safe-mode")
-                    .action(ArgAction::SetTrue)
-                    .help("Start without installed plugins"),
-            )
-            .arg(
-                Arg::new("smoke-test")
-                    .long("smoke-test")
-                    .value_name("FRAMES")
-                    .value_parser(value_parser!(u32).range(1..))
-                    .help("Render FRAMES frames and exit (0 on success)"),
-            )
-            .arg(
-                Arg::new("log")
-                    .long("log")
-                    .value_name("FILTER")
-                    .global(true)
-                    .help("Log filter, e.g. \"info,bae_gpu=debug\" (overrides BAE_LOG)"),
-            )
-            .arg(Arg::new("show").long("show").value_name("OBJECT").help(
-                "What to show in the project: the path of a composition, a drawing, a sequence",
-            ))
-            .arg(
-                Arg::new("paths")
-                    .value_name("PROJECT")
-                    .num_args(0..)
-                    .value_parser(value_parser!(PathBuf))
-                    .help("Projects to open"),
-            );
+    let mut cmd = Command::new(crate::product().binary)
+        .about(crate::product().about)
+        .version(crate::VERSION)
+        .long_version(crate::version_details())
+        .arg(
+            Arg::new("headless")
+                .long("headless")
+                .action(ArgAction::SetTrue)
+                .help("Run without opening a window"),
+        )
+        .arg(
+            Arg::new("safe-mode")
+                .long("safe-mode")
+                .action(ArgAction::SetTrue)
+                .help("Start without installed plugins"),
+        )
+        .arg(
+            Arg::new("smoke-test")
+                .long("smoke-test")
+                .value_name("FRAMES")
+                .value_parser(value_parser!(u32).range(1..))
+                .help("Render FRAMES frames and exit (0 on success)"),
+        )
+        .arg(
+            Arg::new("log")
+                .long("log")
+                .value_name("FILTER")
+                .global(true)
+                .help("Log filter, e.g. \"info,bae_gpu=debug\" (overrides BAE_LOG)"),
+        )
+        .arg(
+            Arg::new("show")
+                .long("show")
+                .value_name("OBJECT")
+                .help("What to show in it: the path of a composition, a drawing…"),
+        )
+        .arg(
+            Arg::new("paths")
+                .value_name("PROJECT")
+                .num_args(0..)
+                .value_parser(value_parser!(PathBuf))
+                .help("Projects to open"),
+        );
     for sub in subcommands {
         let mut sub = sub.to_command();
         if sub.get_after_help().is_none() {
