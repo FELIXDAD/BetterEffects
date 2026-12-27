@@ -21,15 +21,30 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bae_window import CTRL, ENTER, ESC, HOME_NEW_PROJECT, U, Bae, Results, click, press, until, write  # noqa: E402
 from press_keys import Panels  # noqa: E402
 
+OPEN = r"Open Copy|打开副本"
+RING = (0x37, 0x8E, 0xF0)  # `ALERT_RING` in bae-ui's dialog.rs
 ASKED = re.compile("did not quit normally|没有正常退出")
 MADE = re.compile(r"auto-saved (.*?)\s*$", re.M)
 COMP = 'var c = app.project.items.addComp("%s", 640, 360, 1, 5, 25); c.layers.addSolid([1, 0, 0], "red", 90, 90, 1); c.name;'
 
 
+def is_seen(button):
+    """Whether the default button's blue ring is on the screen around `button`; None without Pillow."""
+    try:
+        from PIL import ImageGrab
+    except ImportError:
+        return None
+    _, left, top, right, bottom = button
+    place = ImageGrab.grab((int(left) - 6, int(top) - 6, int(right) + 6, int(bottom) + 6)).convert("RGB")
+    ring = sum(all(abs(c - want) < 24 for c, want in zip(color, RING)) for color in place.getdata())
+    print("the ring around the button:", ring, "pixels", flush=True)
+    return ring > 20
+
+
 class Session:
     """BAE from its start until it is ended by force; all of them have the same settings and data."""
 
-    home, count = None, 0
+    home, count, seen = None, 0, False
 
     def __init__(self, exe, out):
         Session.count += 1
@@ -47,9 +62,14 @@ class Session:
             return MADE.findall(re.sub(r"\x1b\[[0-9;]*m", "", log.read()))
 
     def question(self, seconds=12):
-        found = until(lambda: [n[0] for n in self.panels.read() if ASKED.search(n[0])], seconds, None)
+        found = until(lambda: [n for n in self.panels.read() if ASKED.search(n[0])], seconds, None)
         self.bae.shot("question")
-        return found[0] if found else None
+        if not found:
+            return None
+        # A screen reader hears what is covered as well: a person has to see it.
+        buttons = [n for n in self.panels.read() if re.fullmatch(OPEN, n[0])]
+        self.seen = bool(buttons) and is_seen(buttons[-1])
+        return found[0][0]
 
     def button(self, name):
         found = [n for n in self.panels.read() if re.fullmatch(name, n[0])]
@@ -105,6 +125,7 @@ def main():
     second = Session(exe, out)
     asked = second.question()
     r.add(bool(asked), f"the start after BAE was ended by force says so: {asked}")
+    r.add(second.seen is not False, "where it can be seen, over the welcome page")
     r.add(bool(asked) and os.path.basename(lost) in asked and bool(re.search(r"\d\d:\d\d", asked)),
           "and names the copy and when it was made")
     press(ESC)  # Not now.
@@ -157,8 +178,10 @@ def main():
     else:
         mine = lost
     r.add(bool(until(lambda: holds(exe, mine, "WORK"), 30, None)), f"it is saved: {mine}")
-    print(fourth.bae.tool("script_run", source="app.newProject(); 1")[:160], flush=True)
-    time.sleep(3)
+    fourth.bae.front()
+    press(CTRL, 0x12, ord("N"))
+    new = until(lambda: not fourth.bae.comps(), 20, None)
+    r.add(bool(new) or fourth.bae.comps() == [], f"Ctrl+Alt+N, a new project: {fourth.title()}")
     fourth.works("LATER", 4)
     r.add(holds(exe, mine, "WORK"), "what the user saved is there after four copies of the next new project")
     r.end(fourth.bae)

@@ -1066,3 +1066,30 @@ fn crash_repair_options_come_before_home() {
     assert!(!crash_repair_open(&h));
     assert!(welcome_open(&h), "Home after Continue");
 }
+
+/// What the last session left is asked about as BAE starts, in the frame Home first comes in: the
+/// question is over Home, and its buttons work (a person saw only Home, while a screen reader
+/// heard the question).
+#[test]
+fn a_question_at_the_start_is_over_home() {
+    let copy = std::path::Path::new("/films/BAE Auto-Save/Film.aep auto-save 1.bae");
+    let mut g = Gui::new();
+    g.workspace.start_without_project();
+    let offer = crate::autosave::Offer::Copy(copy.to_owned());
+    g.workspace.alert(offer.alert());
+    let mut h = gui_with(g);
+    settle(&mut h);
+    assert!(welcome_open(&h));
+    let button = find_text(&h, crate::autosave::NOT_NEEDED).expect("the button");
+    let above = h.ctx.layer_id_at(button.center()).expect("a layer");
+    assert_eq!(above.id, egui::Id::new("bae.alert"));
+    click_at(&mut h, button.center());
+    settle(&mut h);
+    let forget = (h.state().dispatched.iter()).find(|i| i.id == crate::autosave::FORGET);
+    assert_eq!(
+        forget.map(|i| i.params["path"].clone()),
+        Some(serde_json::json!(copy))
+    );
+    assert!(h.state().workspace.current_alert().is_none());
+    assert!(welcome_open(&h));
+}
