@@ -418,10 +418,30 @@ impl Canvas {
     fn empty(&self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let area = ui.available_rect_before_wrap();
         ui.painter().rect_filled(area, 0.0, color::PANEL);
-        let button = Rect::from_center_size(area.center(), vec2(180.0, 28.0));
-        let new = egui::Button::new(tr("New Document"));
-        if ui.put(button, new).clicked() {
-            cx.invoke_with("photo.create", crate::names::new_photo(cx.stage));
+        let mut state = self.state.lock();
+        let closed = state.closed(cx.stage);
+        let names = closed.iter().filter_map(|photo| {
+            let info = query::photo_info(cx.stage, photo)?;
+            Some((info.name, Some(photo)))
+        });
+        // What can be done here, and the documents of the project that have no tab.
+        let mut lines = vec![
+            (tr("New...").to_owned(), None),
+            (tr("Open...").to_owned(), None),
+        ];
+        lines.extend(names);
+        let first = area.center().y - lines.len() as f32 * 17.0;
+        for (i, (name, photo)) in lines.iter().enumerate() {
+            let gap = if i > 1 { 14.0 } else { 0.0 };
+            let middle = pos2(area.center().x, first + i as f32 * 34.0 + gap);
+            let button = Rect::from_center_size(middle, vec2(220.0, 28.0));
+            if ui.put(button, egui::Button::new(name).truncate()).clicked() {
+                match photo {
+                    Some(photo) => state.show((*photo).clone()),
+                    None if i == 0 => cx.invoke(crate::shell_part::NEW_DOCUMENT),
+                    None => cx.invoke(crate::open::OPEN),
+                }
+            }
         }
     }
 }
@@ -451,11 +471,19 @@ fn pen(at: [f64; 2]) -> bae_photo::brush::Point {
 const NOT_HERE: &str = "Pixels somebody else painted are on their way: try again in a moment";
 const NO_LAYER: &str = "There is no layer to paint on";
 const NO_PIXELS: &str = "This layer has no pixels of its own to paint on";
+const CLOSED: &str =
+    "“{name}” is still in the project: Window > Reopen Closed Document brings it back";
 const HIDDEN: &str = "The layer is hidden: nothing can be painted on it";
 
 pub const ZH: &[(&str, &str)] = &[
     (NOT_HERE, "别人刚画的像素还没传到，稍等再画"),
     (NO_LAYER, "没有可以画的图层"),
+    (
+        CLOSED,
+        "“{name}”还在工程里：用“窗口 > 重新打开关掉的文档”找回来",
+    ),
+    ("New...", "新建..."),
+    ("Open...", "打开..."),
     (NO_PIXELS, "这个图层没有自己的像素，画不上去"),
     (HIDDEN, "图层是隐藏的，画不上去"),
 ];
@@ -539,7 +567,7 @@ impl Panel for Canvas {
         &mut self,
         key: &str,
         action: DocumentTabAction,
-        _cx: &mut PanelContext<'_>,
+        cx: &mut PanelContext<'_>,
     ) {
         let Ok(photo) = PrimPath::new(key) else {
             return;
@@ -547,11 +575,17 @@ impl Panel for Canvas {
         let mut state = self.state.lock();
         match action {
             DocumentTabAction::Select => state.show(photo),
-            DocumentTabAction::Close => state.close(photo),
+            DocumentTabAction::Close => {
+                let info = query::photo_info(cx.stage, &photo);
+                state.close(photo);
+                let name = info.map(|i| i.name).unwrap_or_default();
+                cx.notice(tr(CLOSED).replace("{name}", &name));
+            }
         }
     }
 
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
+        crate::open::dropped(ui, cx);
         let photo = self.state.lock().photo(cx.stage);
         let info = photo.and_then(|p| query::photo_info(cx.stage, &p));
         let Some(info) = info else {

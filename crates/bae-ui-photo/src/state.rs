@@ -146,6 +146,19 @@ impl PhotoState {
         self.closed.push(photo);
     }
 
+    /// The one whose tab was closed last has one again. `false`: there is none.
+    pub fn reopen(&mut self, stage: &Stage) -> bool {
+        self.tabs(stage);
+        let last = self.closed.last().cloned();
+        last.map(|photo| self.show(photo)).is_some()
+    }
+
+    /// Those without a tab.
+    pub fn closed(&mut self, stage: &Stage) -> Vec<PrimPath> {
+        self.tabs(stage);
+        self.closed.clone()
+    }
+
     /// The selected layers of the document in front that are there; if there are none, the
     /// topmost (a document has one that is active).
     pub fn layers(&mut self, stage: &Stage) -> Vec<PrimPath> {

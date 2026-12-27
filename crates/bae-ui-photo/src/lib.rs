@@ -22,6 +22,7 @@ mod screen;
 #[cfg(test)]
 mod screen_tests;
 mod selecting;
+mod shell_part;
 mod state;
 mod status;
 mod thumbs;
@@ -34,6 +35,7 @@ use bae_app::{AppBuilder, AppModule};
 use bae_ui::action::{ActionHandler, ActionInfo};
 use bae_ui::craft::Craft;
 use bae_ui::dock::Node;
+use bae_ui::i18n::tr;
 use bae_ui::menu::MenuItemSpec;
 use bae_ui::{Invocation, Keymap, PanelContext, PanelKind, WorkspacePreset};
 
@@ -73,6 +75,11 @@ impl AppModule for PhotoUiModule {
             }
         }
         windows::register(app);
+        let part = app.register_arc::<dyn bae_ui::shell_part::ShellPart>(
+            WORKSPACE,
+            Arc::new(shell_part::PhotoPart),
+        );
+        debug_assert!(part.is_ok(), "{part:?}");
         // What the program itself has: its menu on macOS, the workspaces.
         let owner = app.current_owner();
         app.registry::<MenuItemSpec>().batch(|tx| {
@@ -139,6 +146,7 @@ const ACTIONS: &[&str] = &[
     tools::SWAP_COLORS,
     open::OPEN,
     open::SAVE_A_COPY,
+    REOPEN,
     brushes::SIZE,
     brushes::HARDNESS,
     brushes::DIGIT,
@@ -150,6 +158,9 @@ const ACTIONS: &[&str] = &[
     selecting::ids::FILL,
     selecting::ids::NUDGE,
 ];
+
+/// The document whose tab was closed last gets one again.
+const REOPEN: &str = "photo.reopen";
 
 fn blocks(cx: &PanelContext<'_>) -> Option<bae_blocks::Blocks> {
     cx.resources.get::<bae_blocks::OpenBlocks>()?.get()
@@ -183,7 +194,12 @@ impl ActionHandler for Views {
                 let mut state = state.lock();
                 (state.foreground, state.background) = (state.background, state.foreground);
             }
-            open::OPEN => open::ask(cx.resources),
+            open::OPEN => open::act(cx.resources, &action.params),
+            REOPEN => {
+                if !state.lock().reopen(cx.stage) {
+                    cx.notice(tr("No document is closed"));
+                }
+            }
             open::SAVE_A_COPY => open::save_a_copy(cx),
             _ if brushes::key(&state, action, cx) => {}
             _ if selecting::act(&state, action, blocks(cx).as_ref(), cx) => {}
@@ -288,6 +304,7 @@ const ZH: &[(&str, &str)] = &[
         "切换前景色和背景色",
     ),
     ("{name}: not done yet", "{name}：还没做"),
+    ("No document is closed", "没有关掉的文档"),
     ("Set foreground color", "设置前景色"),
     ("Set background color", "设置背景色"),
     (TITLE, "基本功能"),
