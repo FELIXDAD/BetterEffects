@@ -1,0 +1,86 @@
+name: tmp windows runtime
+on: { push: { branches: ['tmp/hl-runtime'] } }
+permissions: { contents: read }
+concurrency: { group: hl-windows, cancel-in-progress: false }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, PYTHONIOENCODING: utf-8 }
+jobs:
+  runtime:
+    runs-on: windows-latest
+    timeout-minutes: 170
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - name: The released package
+        run: |
+          curl -sSfL -o before.zip https://github.com/${{ github.repository }}/releases/download/v0.2.6/BAE-0.2.6-x86_64-windows.zip
+          python -c "import zipfile; zipfile.ZipFile('before.zip').extractall('before')"
+          cp -R before after && rm after/*.exe && ls before after | head -30
+          python tools/ci/system_libraries.py before/*.exe || true
+      - name: Containers can be had here
+        shell: pwsh
+        run: |
+          docker version --format '{{.Server.Version}}'
+          $v = [System.Environment]::OSVersion.Version.Build
+          $tag = if ($v -ge 26000) { 'ltsc2025' } else { 'ltsc2022' }
+          "TAG=$tag" >> $env:GITHUB_ENV
+          docker pull -q "mcr.microsoft.com/windows/servercore:$tag"
+      - name: Build as every release is
+        run: |
+          cargo build --release --locked -p bae -p bae-aex-runner
+          cp target/release/bae.exe target/release/bae-aex-runner.exe after/
+      - uses: actions/upload-artifact@v4
+        with: { name: built-with-runtime, path: 'after/*.exe', retention-days: 7 }
+      - name: What they load
+        run: python tools/ci/system_libraries.py after/*.exe
+      - name: Sizes
+        run: |
+          for p in bae bae-aex-runner; do echo "$p $(stat -c %s before/$p.exe) $(stat -c %s after/$p.exe)"; done
+      - name: How long they take to start
+        run: |
+          cat > start.py <<'P'
+          import json, os, subprocess, tempfile, time
+          FIRST = b'{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"x","version":"1"}}}\n'
+          def version(d, home): subprocess.run([f"{d}/bae.exe", "--version"], env=home, capture_output=True, check=True)
+          def answer(d, home):
+              p = subprocess.Popen([f"{d}/bae.exe", "--safe-mode", "mcp"], env=home, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+              p.stdin.write(FIRST); p.stdin.flush(); json.loads(p.stdout.readline()); p.stdin.close(); p.wait()
+          def helper(d, home): subprocess.run([f"{d}/bae-aex-runner.exe"], env=home, stdin=subprocess.DEVNULL, capture_output=True)
+          with tempfile.TemporaryDirectory() as t:
+              home = dict(os.environ, BAE_HOME=t)
+              for name, job in (("bae --version", version), ("bae mcp, first answer", answer), ("bae-aex-runner, start and end", helper)):
+                  times = {"before": [], "after": []}
+                  for d in times: job(d, home)
+                  for n in range(15):
+                      for d in (times if n % 2 else reversed(times)):
+                          t0 = time.perf_counter(); job(d, home); times[d].append((time.perf_counter() - t0) * 1e3)
+                  print(name, {d: f"best {min(v):.1f} ms, median {sorted(v)[7]:.1f}" for d, v in times.items()})
+          P
+          python start.py
+      - name: On a Windows without the runtime
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          @'
+          $ErrorActionPreference = 'Continue'
+          "VCRUNTIME140.dll in this Windows: " + (Test-Path C:\Windows\System32\vcruntime140.dll)
+          foreach ($d in 'before', 'after') { foreach ($p in @('bae', '--version'), @('bae-aex-runner', 'scan')) {
+            $out = "C:\out-$d-$($p[0]).txt"
+            $r = Start-Process "C:\w\$d\$($p[0]).exe" $p[1] -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError "$out.err"
+            $null = $r.Handle
+            if (-not $r.WaitForExit(60000)) { $r.Kill(); $code = 'still running after a minute' } else { $code = '0x{0:X8}' -f $r.ExitCode }
+            "$d $($p -join ' '): $code " + ((Get-Content $out, "$out.err" -ErrorAction SilentlyContinue) -join ' | ')
+          } }
+          $lacks = Get-Content C:\w\names.txt | Where-Object { -not (Test-Path "C:\Windows\System32\$_") -and $_ -notlike 'api-ms-*' }
+          "not in this Windows: $($lacks -join ', ')"
+          '@ | Set-Content try.ps1
+          python -c "import sys; sys.path.insert(0, 'tools/ci'); import system_libraries as s; print(*sorted(set(s.needs('before/bae.exe') + s.needs('before/bae-aex-runner.exe'))), sep='\n')" | Set-Content names.txt
+          foreach ($image in ,'servercore') {
+            "=== $image"
+            docker run --rm -v "${PWD}:C:\w" "mcr.microsoft.com/windows/${image}:$env:TAG" powershell -ExecutionPolicy Bypass -File C:\w\try.ps1 | Tee-Object -Variable said
+            if ($said -match 'after bae --version: 0x00000000') { break }
+          }
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: bae-without-runtime, path: 'after/*.exe', retention-days: 7 }
