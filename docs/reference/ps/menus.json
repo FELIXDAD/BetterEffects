@@ -5050,6 +5050,7 @@
         "off"
       ],
       "observations": [
+        "gradient-editor",
         "gradient-map"
       ]
     },
