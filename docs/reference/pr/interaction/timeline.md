@@ -1,6 +1,6 @@
 # 时间轴 / Timelines
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 194 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记、时码、过渡、音量、目标轨、锁定、输出、启用、链接、编组、间隙、轻移和框选。片段拖动中换键、焦点与其他边界待补。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 210 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记、时码、过渡、音量、目标轨、锁定、输出、启用、链接、编组、间隙、轻移和框选。片段拖动中换键、焦点与其他边界待补。
 
 101 至 105 覆盖 「pr:panel/timeline」、「pr:menu/window.timelines」。详见 [timeline.json](timeline.json)。
 
@@ -2686,3 +2686,199 @@ V1 同 181。A1 的所有片段都原地不动。第三对仍链接，视频左�
 本机图名为 timeline-b-mesc.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
 
 另见本机图 timeline-b-mescbefore.png、timeline-b-mescmid.png、timeline-b-mescdrag.png。
+
+## 框选边界、反向拖动、链接选择与轨道锁
+
+沿用 186，面板左上角为原点。选择工具 V，播放头在 967。每次先点空白清空片段白框。除另注明外，链接选择开，两条轨道都解锁。每行结束后读取播放头位置、片段边框、保存的起止与链接。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。
+
+### PR-TIMELINE-195 框下沿 y=412〔274.67〕
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+V1 上缘约 y=414〔276〕。从 (764,361)〔509.33,240.67〕 右下拖到 (1160,412)〔773.33,274.67〕。
+
+片段均无白框。播放头在 967 帧。
+
+本机图名为 timeline-b-my412.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-my412mid.png、timeline-b-my412drag.png。
+
+### PR-TIMELINE-196 框下沿 y=413〔275.33〕
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+V1 上缘约 y=414〔276〕。从 (764,361)〔509.33,240.67〕 右下拖到 (1160,413)〔773.33,275.33〕。
+
+片段均无白框。播放头在 967 帧。
+
+本机图名为 timeline-b-my413.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-my413mid.png、timeline-b-my413drag.png。
+
+### PR-TIMELINE-197 框下沿 y=414〔276〕
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+V1 上缘约 y=414〔276〕。从 (764,361)〔509.33,240.67〕 右下拖到 (1160,414)〔773.33,276〕。
+
+第二、三段的 V1 和 A1 都出现白框。播放头在 967 帧。
+
+本机图名为 timeline-b-my414.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-my414mid.png、timeline-b-my414drag.png。
+
+### PR-TIMELINE-198 框下沿 y=415〔276.67〕
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+V1 上缘约 y=414〔276〕。从 (764,361)〔509.33,240.67〕 右下拖到 (1160,415)〔773.33,276.67〕。
+
+第二、三段的 V1 和 A1 都出现白框。播放头在 967 帧。
+
+本机图名为 timeline-b-my415.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-my415mid.png、timeline-b-my415drag.png。
+
+### PR-TIMELINE-199 框下沿 y=416〔277.33〕
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+V1 上缘约 y=414〔276〕。从 (764,361)〔509.33,240.67〕 右下拖到 (1160,416)〔773.33,277.33〕。
+
+第二、三段的 V1 和 A1 都出现白框。播放头在 967 帧。
+
+本机图名为 timeline-b-my416.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-my416mid.png、timeline-b-my416drag.png。
+
+### PR-TIMELINE-200 从 V2 反向框选 V1
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+从空白开始。从 (1160,361)〔773.33,240.67〕 拖到 (764,474)〔509.33,316〕。
+
+碰到第二和第三段视频，两个链接对都有白框。播放头在 967 帧。
+
+本机图名为 timeline-b-mrev.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-mrevmid.png、timeline-b-mrevdrag.png。
+
+### PR-TIMELINE-201 从 A2 左上框选 A1
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+从空白开始。从 (1160,657)〔773.33,438〕 拖到 (764,589)〔509.33,392.67〕。
+
+只接触音频，第二、三对视频和音频都出现白框。播放头在 967 帧。
+
+本机图名为 timeline-b-maudiorev.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-maudiorevmid.png、timeline-b-maudiorevdrag.png。
+
+### PR-TIMELINE-202 从 A2 框到 V1
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+从空白开始。从 (1160,657)〔773.33,438〕 拖到 (764,440)〔509.33,293.33〕。
+
+两条轨道的第二、三段同时出现白框。播放头在 967 帧。
+
+本机图名为 timeline-b-mboth.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-mbothmid.png、timeline-b-mbothdrag.png。
+
+### PR-TIMELINE-203 右侧空白水平拖入尾段
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+从空白开始。从 (1840,467)〔1226.67,311.33〕 拖到 (1700,467)〔1133.33,311.33〕。
+
+在同一 y 水平拖动，片段都没有白框。播放头在 967 帧。
+
+本机图名为 timeline-b-mtail.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-mtailmid.png、timeline-b-mtaildrag.png。
+
+### PR-TIMELINE-204 只框到视频
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+点时间轴顶栏 (135,98)〔90,65.33〕 关闭链接选择。从 (764,361)〔509.33,240.67〕 拖到 (1160,474)〔773.33,316〕。
+
+松手后只有第二、三段视频出现白框。播放头在 967 帧。
+
+本机图名为 timeline-b-moff.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-moffmid.png、timeline-b-moffdrag.png。
+
+### PR-TIMELINE-205 先按 Alt 只框视频
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+点时间轴顶栏 (135,98)〔90,65.33〕 关闭链接选择。按住 Alt，从 (764,361)〔509.33,240.67〕 拖到 (1160,474)〔773.33,316〕。放开鼠标后松开 Alt。
+
+第二、三段视频与声音都有白框。和 189 合看，先按 Alt 暂时反转链接选择。播放头在 967 帧。
+
+本机图名为 timeline-b-moffalt.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-moffaltmid.png、timeline-b-moffaltdrag.png。
+
+### PR-TIMELINE-206 只框到音频
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+点时间轴顶栏 (135,98)〔90,65.33〕 关闭链接选择。从 (1160,657)〔773.33,438〕 拖到 (764,589)〔509.33,392.67〕。
+
+松手后只有第二、三段声音出现白框。播放头在 967 帧。
+
+本机图名为 timeline-b-moffaudio.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-moffaudiomid.png、timeline-b-moffaudiodrag.png。
+
+### PR-TIMELINE-207 从 A2 同时框到音视频
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+点时间轴顶栏 (135,98)〔90,65.33〕 关闭链接选择。从 (1160,657)〔773.33,438〕 拖到 (764,440)〔509.33,293.33〕。
+
+先碰到声音时只有声音出现白框。框到画面后，画面也出现白框。松手后选中两对。播放头在 967 帧。
+
+本机图名为 timeline-b-moffboth.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-moffbothmid.png、timeline-b-moffbothdrag.png。
+
+### PR-TIMELINE-208 A1 锁定，只框到视频
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+链接选择开。点 A1 轨头 (77,564)〔51.33,376〕 锁住 A1，音频片段出现斜纹。从 (764,361)〔509.33,240.67〕 拖到 (1160,474)〔773.33,316〕。
+
+第二、三段视频仍可以选中，锁定的声音不跟选。播放头在 967 帧。
+
+本机图名为 timeline-b-malock.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-malockmid.png、timeline-b-malockdrag.png。
+
+### PR-TIMELINE-209 只框到锁定的声音
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+链接选择开。点 A1 轨头 (77,564)〔51.33,376〕 锁住 A1，音频片段出现斜纹。从 (1160,657)〔773.33,438〕 拖到 (764,589)〔509.33,392.67〕。
+
+音视频都没有白框，播放头也没有跳到所碰片段的边界。播放头在 967 帧。
+
+本机图名为 timeline-b-malockaudio.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-malockaudiomid.png、timeline-b-malockaudiodrag.png。
+
+### PR-TIMELINE-210 框穿锁定的声音和解锁的画面
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+链接选择开。点 A1 轨头 (77,564)〔51.33,376〕 锁住 A1，音频片段出现斜纹。从 (1160,657)〔773.33,438〕 拖到 (764,440)〔509.33,293.33〕。
+
+移过 A1 时没有片段白框，移到 V1 后只选中第二、三段视频。播放头在 967 帧。
+
+本机图名为 timeline-b-malockboth.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-malockbothmid.png、timeline-b-malockbothdrag.png。
