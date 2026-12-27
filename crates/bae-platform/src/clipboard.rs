@@ -805,64 +805,7 @@ mod imp {
     }
 }
 
-#[cfg(target_os = "android")]
-mod imp {
-    use super::{Access, Kind};
-
-    pub fn access() -> Access {
-        Access::Free
-    }
-
-    pub fn interrupted() -> bool {
-        false
-    }
-    pub fn holder() -> Option<String> {
-        None
-    }
-
-    pub fn copied_in_illustrator() -> bool {
-        false
-    }
-
-    pub fn is_in_front() -> bool {
-        false
-    }
-
-    pub fn illustrator_ahead() -> Option<(u64, Vec<u8>)> {
-        None
-    }
-    pub fn sequence() -> Option<u64> {
-        None
-    }
-    pub fn has_artwork() -> bool {
-        false
-    }
-    pub fn read(kind: Kind) -> Option<Vec<u8>> {
-        match kind {
-            Kind::Text => bae_android_host::clipboard_text().map(String::into_bytes),
-            Kind::Pdf | Kind::Illustrator => None,
-        }
-    }
-    pub fn all() -> Vec<Vec<(String, Vec<u8>)>> {
-        read(Kind::Text)
-            .map(|text| vec![vec![("text/plain".to_owned(), text)]])
-            .unwrap_or_default()
-    }
-    pub fn replace(items: &[Vec<(String, Vec<u8>)>]) -> bool {
-        let [item] = items else {
-            return false;
-        };
-        let [(kind, data)] = item.as_slice() else {
-            return false;
-        };
-        kind == "text/plain"
-            && std::str::from_utf8(data)
-                .ok()
-                .is_some_and(bae_android_host::set_clipboard_text)
-    }
-}
-
-#[cfg(not(any(target_os = "macos", windows, target_os = "android")))]
+#[cfg(not(any(target_os = "macos", windows)))]
 mod imp {
     pub fn access() -> super::Access {
         super::Access::Free
@@ -892,8 +835,14 @@ mod imp {
     pub fn has_artwork() -> bool {
         false
     }
+    #[cfg(not(target_os = "android"))]
     pub fn read(_: super::Kind) -> Option<Vec<u8>> {
         None
+    }
+    #[cfg(target_os = "android")]
+    pub fn read(kind: super::Kind) -> Option<Vec<u8>> {
+        let text = matches!(kind, super::Kind::Text).then(bae_android_host::clipboard_text)?;
+        text.map(String::into_bytes)
     }
     pub fn all() -> Vec<Vec<(String, Vec<u8>)>> {
         Vec::new()

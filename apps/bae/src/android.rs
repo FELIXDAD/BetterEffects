@@ -82,6 +82,17 @@ pub(crate) fn set_ime(editing: bool) {
     }
 }
 
+/// Puts text copied in a frame on the system's clipboard. egui has one of its own here: the
+/// shell gives it the system's text when the window comes to the front, the only time Android
+/// lets it be read.
+pub(crate) fn copied(output: &egui::PlatformOutput) {
+    for command in &output.commands {
+        if let egui::OutputCommand::CopyText(text) = command {
+            bae_android_host::set_clipboard_text(text);
+        }
+    }
+}
+
 /// Takes what the on-screen keyboard typed. `kind`: 0 text, 1 Backspace, 2 Enter, 3 Delete.
 /// Called through `BaeActivity.nativeInput` from Android's UI thread.
 pub fn input(kind: i32, text: Option<&str>) {

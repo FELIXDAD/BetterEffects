@@ -4078,6 +4078,8 @@ impl Shell {
             menu.sync_preview_visibility(&view.window, resources);
         }
         let alone = copies(&output.platform_output).then(clipboard::alone);
+        #[cfg(target_os = "android")]
+        crate::android::copied(&output.platform_output);
         view.egui_state.handle_platform_output_with_event_loop(
             &view.window,
             event_loop,
@@ -5127,6 +5129,10 @@ impl ApplicationHandler<UserEvent> for Shell {
                 view.window.request_redraw();
             }
             WindowEvent::Focused(true) => {
+                #[cfg(target_os = "android")]
+                if let Some(text) = clipboard::text() {
+                    view.egui_state.set_clipboard_text(text);
+                }
                 self.workspace.window_focused();
                 view.window.request_redraw();
             }
