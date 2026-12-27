@@ -1,0 +1,2 @@
+== cargo test -q --no-fail-fast -p bae-interop-ai -p bae-draw 2>&1 | grep -A8 'FAILED|panicke
+-- ended with 0
