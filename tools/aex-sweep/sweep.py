@@ -55,7 +55,8 @@ function camera(c) {
     p.setValueAtTime(0, [W * 0.2, H * 0.2, -500]); p.setValueAtTime(3, [W * 0.9, H * 0.7, -350]); return l;
 }
 function light(c, name, type, x, y, z) {
-    var l = c.layers.addLight(name, [W / 2, H / 2]); l.lightType = type; return put(l, "Position", [x, y, z]);
+    var l = c.layers.addLight(name, [W / 2, H / 2]); l.lightType = type;
+    return type === LightType.AMBIENT ? l : put(l, "Position", [x, y, z]);
 }
 function find(e, name) {
     for (var i = 1; i <= e.numProperties; i++) { var p = e.property(i); if (p.matchName === name || p.name === name) return p; }
