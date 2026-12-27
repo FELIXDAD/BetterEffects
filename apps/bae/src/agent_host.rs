@@ -142,7 +142,8 @@ impl AgentService {
         let renderer = lock(&self.renderer).clone();
         let started = Endpoint::start(0, http::new_token(), move || {
             let server = BaeMcpServer::with_host(mailbox.clone(), app_options())
-                .with_audit_log(audit.clone());
+                .with_audit_log(audit.clone())
+                .with_footage_reader(Arc::new(bae_ui_motion::import::read_footage));
             match &renderer {
                 Some(renderer) => server.with_renderer(renderer.clone()),
                 None => server,
