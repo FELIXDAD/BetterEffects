@@ -366,7 +366,7 @@ mod tests {
         assert_eq!(state.layers(&stage), ground);
         let group = json!({"within": photo, "name": "g", "kind": "group"});
         let group = run(&mut stage, "photo.create_layer", group);
-        assert_eq!(state.layers(&stage), [group.clone()]);
+        assert_eq!(state.layers(&stage), std::slice::from_ref(&group));
         state.select_new_after(&stage);
         let inner = run(&mut stage, "photo.create_layer", json!({"within": group}));
         assert_eq!(state.active(&stage), Some(inner.clone()));
