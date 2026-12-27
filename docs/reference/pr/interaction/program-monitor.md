@@ -1,6 +1,6 @@
 # 节目监视器 / Program Monitor
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已量三种尺寸、菜单、按钮与编辑器、新建文本和 7 个菜单落点，补测双侧修剪的尺寸、按钮、撤销与退出。其他修剪类型和拖动待测。共 87 项。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已测三种尺寸、菜单、按钮、编辑器、新建文本、7 个菜单落点、双侧修剪、比较视图和普通序列的多机位显示。真正多机位切换与其他细节待测。共 105 项。
 
 原有 60 项覆盖 「pr:panel/program-monitor」、「pr:menu/window.program-monitor」。详见 [program-monitor.json](program-monitor.json)。
 
@@ -777,3 +777,239 @@ V1 和 A1 切点同时到 801。左段为 [0,801)，右段为 [801,1600)，右�
 撤消和重做均亮。切点由 801 回到 800。播放头仍是 796。两次按钮单击各占一步。
 
 本机图名为 timeline-b-undo1.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+## 比较视图和多机位视图
+
+新项目，25 fps，V1、A1 各为 [0,800)、[800,1600) 两段，使用同一份自制素材。播放头在 824。还未创建多机位源序列。坐标以节目监视器为原点，通常左上为屏幕 (1448,118)〔965.33,78.67〕。各按钮没有单列菜单编号，按所属视图记。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+### PR-PROGRAM-MONITOR-701 打开比较视图
+
+「pr:panel/program-monitor」、「pr:menu/view.display-mode.comparison-view」
+
+正常宽度 1516〔1010.67〕，播放头停在第 824 帧。点底排比较视图 (1076,963)〔717.33,642〕。
+
+左侧为参考帧 0，右侧当前帧 824，图像上方分别标参考、当前。参考位置显示 00:00:00:00，左下当前时间为 00:00:32:24。参考滑杆在左画面下，蓝色圆柄 #4096F3。默认并排，按钮底变亮。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 参考标签 | 23.33 | 120 | 22.67 | 11.33 |
+| 当前标签 | 973.33 | 120 | 21.33 | 11.33 |
+| 参考画面 | 22.67 | 147.33 | 486.67 | 274 |
+| 当前画面 | 509.33 | 147.33 | 486.67 | 274 |
+| 参考圆柄 | 24.67 | 426.67 | 12 | 12.67 |
+| 转到上一个编辑点 | 191.33 | 446.67 | 14.67 | 13.33 |
+| 参考位置 | 226 | 450.67 | 56.67 | 8 |
+| 转到下一个编辑点 | 309.33 | 446.67 | 14.67 | 13.33 |
+| 镜头或帧比较 | 134.67 | 538 | 13.33 | 14.67 |
+| 并排底板 | 449.33 | 534 | 24 | 24 |
+| 垂直拆分 | 486.67 | 540 | 14 | 11.33 |
+| 水平拆分 | 518.67 | 540 | 14 | 11.33 |
+| 换边 | 840.67 | 541.33 | 12 | 8.67 |
+
+本机图名为 program-monitor-b-compare.png。尺寸 1516 × 1002〔1010.67 × 668〕。
+
+另见本机图 program-monitor-b-compareoff.png、program-monitor-b-compareback.png。
+
+### PR-PROGRAM-MONITOR-702 加宽后的参考滑杆
+
+「pr:panel/program-monitor」、「pr:menu/view.display-mode.comparison-view」
+
+并排。屏幕 y 705〔470〕，将左分隔线从 x 1448〔965.33〕拖到 714〔476〕。
+
+宽 2250〔1500〕。左、右各宽 1032〔688〕，高 580〔386.67〕。参考标签和圆柄向左对齐到画面边缘，参考位置在左图下方。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 双图可见区 | 66 | 91.33 | 1376 | 386.67 |
+| 参考标签 | 66 | 64 | 23.33 | 11.33 |
+| 当前标签 | 1419.33 | 64 | 22 | 11.33 |
+| 参考位置 | 370 | 508 | 56.67 | 8 |
+
+本机图名为 program-monitor-b-compare-wide.png。尺寸 2250 × 1002〔1500 × 668〕。
+
+### PR-PROGRAM-MONITOR-703 窄至只显示参考
+
+「pr:panel/program-monitor」、「pr:menu/view.display-mode.comparison-view」
+
+承接上一项。把分隔线拖到屏幕 x 2800〔1866.67〕。
+
+宽 164〔109.33〕。图像仅见 0，参考、当前两个标签都留着。参考位置从左边截断。底排只见双箭头与加号。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 参考图 | 22.67 | 265.33 | 72 | 38.67 |
+
+本机图名为 program-monitor-b-compare-min.png。尺寸 164 × 1002〔109.33 × 668〕。
+
+### PR-PROGRAM-MONITOR-704 最窄时的标签
+
+「pr:panel/program-monitor」、「pr:menu/view.display-mode.comparison-view」
+
+恢复原宽，关掉比较再打开。拖分隔线到屏幕 x 2947〔1964.67〕。
+
+宽度下限为 81〔54〕。参考与当前标签重叠。参考位置、下方时码和双箭头均被截。拉回正常宽度后两帧又并排可见。
+
+本机图名为 program-monitor-b-compare-edge.png。尺寸 81 × 1002〔54 × 668〕。
+
+另见本机图 program-monitor-b-compareend.png。
+
+### PR-PROGRAM-MONITOR-705 参考帧跳到下一切点
+
+「pr:panel/program-monitor」、「pr:menu/view.display-mode.comparison-view」
+
+参考 0，当前 824。点参考位置右侧 (475,681)〔316.67,454〕。
+
+左侧显示第 800 帧，参考位置为 00:00:32:00。当前帧仍是 824。
+
+本机图名为 program-monitor-b-comparenext.png。尺寸 1516 × 1002〔1010.67 × 668〕。
+
+### PR-PROGRAM-MONITOR-706 参考帧跳到上一切点
+
+「pr:panel/program-monitor」、「pr:menu/view.display-mode.comparison-view」
+
+参考 800。点参考位置左侧 (297,681)〔198,454〕。
+
+左侧回到 0，当前帧仍为 824。
+
+本机图名为 program-monitor-b-compareprev.png。尺寸 1516 × 1002〔1010.67 × 668〕。
+
+### PR-PROGRAM-MONITOR-707 拖参考滑杆
+
+「pr:panel/program-monitor」、「pr:menu/view.display-mode.comparison-view」
+
+参考 0。将圆柄从 (46,649)〔30.67,432.67〕 水平右拖到 (223,649)〔148.67,432.67〕，松开后约 0.6 秒读图。
+
+圆柄已向右移。左图和参考位置仍显示 0，未看到它们跟随圆柄更新。
+
+本机图名为 program-monitor-b-comparedrag.png。尺寸 1516 × 1002〔1010.67 × 668〕。
+
+### PR-PROGRAM-MONITOR-708 垂直拆分
+
+「pr:panel/program-monitor」、「pr:menu/view.display-mode.comparison-view」
+
+当前并排。点 (741,819)〔494,546〕。
+
+单画框左半显示参考，右半显示当前。两个帧号沿中间竖线被切开。参考控制移到画框左下。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 拆分画框 | 164.67 | 91.33 | 688 | 386.67 |
+| 参考位置 | 296.67 | 508 | 57.33 | 8 |
+
+本机图名为 program-monitor-b-comparevertical.png。尺寸 1516 × 1002〔1010.67 × 668〕。
+
+### PR-PROGRAM-MONITOR-709 换边
+
+「pr:panel/program-monitor」、「pr:menu/view.display-mode.comparison-view」
+
+垂直拆分。点 (1270,819)〔846.67,546〕。
+
+当前在左，参考在右。参考时间读数水平右移 516〔344〕。
+
+本机图名为 program-monitor-b-comparereverse.png。尺寸 1516 × 1002〔1010.67 × 668〕。
+
+### PR-PROGRAM-MONITOR-710 水平拆分
+
+「pr:panel/program-monitor」、「pr:menu/view.display-mode.comparison-view」
+
+已换边。点 (788,819)〔525.33,546〕。
+
+上侧为当前，下侧为参考。参考滑杆在画面右下，标签在左下。
+
+本机图名为 program-monitor-b-comparehorizontal.png。尺寸 1516 × 1002〔1010.67 × 668〕。
+
+### PR-PROGRAM-MONITOR-711 上下交换
+
+「pr:panel/program-monitor」、「pr:menu/view.display-mode.comparison-view」
+
+水平拆分。再点换边 (1270,819)〔846.67,546〕。
+
+参考变到上侧，滑杆与参考位置移到画面右上。下方变为当前。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 参考位置 | 640.67 | 52 | 57.33 | 8 |
+
+本机图名为 program-monitor-b-compareunreverse.png。尺寸 1516 × 1002〔1010.67 × 668〕。
+
+### PR-PROGRAM-MONITOR-712 回到并排
+
+「pr:panel/program-monitor」、「pr:menu/view.display-mode.comparison-view」
+
+参考在上。点 (692,819)〔461.33,546〕。
+
+参考回左，当前回右，恢复两个完整的画面。
+
+本机图名为 program-monitor-b-compareside.png。尺寸 1516 × 1002〔1010.67 × 668〕。
+
+### PR-PROGRAM-MONITOR-713 镜头或帧比较
+
+「pr:panel/program-monitor」、「pr:menu/view.display-mode.comparison-view」
+
+并排。点 (212,819)〔141.33,546〕，约 0.56 秒后读图。
+
+标题切成之前、之后。左侧为黑，右侧显示 824。参考滑杆、时码及两侧跳转按钮都不见了。未核实左侧在延时后是否出现画面。
+
+本机图名为 program-monitor-b-compareframe.png。尺寸 1516 × 1002〔1010.67 × 668〕。
+
+### PR-PROGRAM-MONITOR-714 回到镜头比较
+
+「pr:panel/program-monitor」、「pr:menu/view.display-mode.comparison-view」
+
+标题为之前和之后。再点 (212,819)〔141.33,546〕。
+
+标题恢复参考和当前，左图 0，右图 824。滑杆回最左。按底排比较视图退出，保存后播放头仍为 824。
+
+本机图名为 program-monitor-b-comparereturn.png。尺寸 1516 × 1002〔1010.67 × 668〕。
+
+另见本机图 program-monitor-b-compareclosed.png。
+
+### PR-PROGRAM-MONITOR-721 普通序列打开多机位
+
+「pr:panel/program-monitor」、「pr:menu/view.display-mode.multi-camera」
+
+比较视图已关。节目监视器有焦点。英文输入，按 Shift+0。
+
+左右两个画面都显示第 824 帧。左侧适合下拉位置变成第 1 页，左右翻页箭头为灰色。下方完整、扳手、持续时间、传送控件都还在。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 并排画面 | 22.67 | 147.33 | 973.33 | 274 |
+
+本机图名为 program-monitor-b-multicam.png。尺寸 1516 × 1002〔1010.67 × 668〕。
+
+### PR-PROGRAM-MONITOR-722 拉宽多机位
+
+「pr:panel/program-monitor」、「pr:menu/view.display-mode.multi-camera」
+
+双图均为 824。同 702，分隔线移到屏幕 x 714〔476〕。
+
+画面放大，左右仍显示 824。第 1 页和下方时码留在原处。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 并排画面 | 22.67 | 79.33 | 1463.33 | 410.67 |
+
+本机图名为 program-monitor-b-multicam-wide.png。尺寸 2250 × 1002〔1500 × 668〕。
+
+### PR-PROGRAM-MONITOR-723 窄窗多机位
+
+「pr:panel/program-monitor」、「pr:menu/view.display-mode.multi-camera」
+
+维持多机位。同 703，把分隔线移到屏幕 x 2800〔1866.67〕。
+
+宽 164〔109.33〕，只见一幅编号 824 的图像，翻页控制消失，底排只见双箭头和加号。
+
+本机图名为 program-monitor-b-multicam-min.png。尺寸 164 × 1002〔109.33 × 668〕。
+
+### PR-PROGRAM-MONITOR-724 最窄及退出
+
+「pr:panel/program-monitor」、「pr:menu/view.display-mode.multi-camera」
+
+从窄窗回到原宽。同 704 拖至下限。再恢复原宽并让节目监视器获得焦点，按 Shift+0。
+
+最窄为 81〔54〕，画面只剩一截，编号看不清。恢复后再按键，回到普通单画面，标尺与适合控件重新出现。
+
+本机图名为 program-monitor-b-multicam-edge.png。尺寸 81 × 1002〔54 × 668〕。
+
+另见本机图 program-monitor-b-multicam-off.png。
