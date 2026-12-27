@@ -266,7 +266,10 @@ impl TimelinePanel {
                     vec2(12.0, 12.0),
                 );
                 let folded = self.is_folded(layer, &session.lock());
+                // U on a layer without keyframes: closed (AE).
+                let empty = self.shows_nothing(layer);
                 let open = !folded
+                    && !empty
                     && (self.expanded.contains(layer.as_str())
                         || session.lock().reveal.contains_key(layer));
                 icons::paint(
@@ -293,7 +296,7 @@ impl TimelinePanel {
                 {
                     session.lock().hidden_rows.remove(layer);
                     // A folded layer opens showing all its properties.
-                    if folded {
+                    if folded || empty {
                         session.lock().reveal.remove(layer);
                         self.folded.remove(layer);
                         self.expanded.insert(layer.to_string());
@@ -301,7 +304,9 @@ impl TimelinePanel {
                         // AE: Cmd/Ctrl-click twirls the layer and all of it.
                         session.lock().reveal.remove(layer);
                         self.toggle_all(stage, layer, layer.as_str());
-                    } else if session.lock().reveal.remove(layer).is_none() {
+                    } else if session.lock().reveal.remove(layer).is_some() {
+                        self.expanded.remove(layer.as_str());
+                    } else {
                         self.toggle(layer.as_str());
                     }
                 }
@@ -831,8 +836,15 @@ impl TimelinePanel {
                         *open,
                     );
                 if twirl.clicked() {
+                    let reveal = self.opened_by(layer, id, &session.lock());
+                    if let Some(reveal) = reveal {
+                        if *open {
+                            self.closed.insert(id.clone(), reveal);
+                        } else {
+                            self.closed.remove(id);
+                        }
                     // AE: Cmd/Ctrl-click twirls the group and all inside it.
-                    if ui.input(|i| i.modifiers.command) {
+                    } else if ui.input(|i| i.modifiers.command) {
                         self.toggle_all(stage, layer, id);
                     } else {
                         self.toggle(id);
@@ -1245,8 +1257,13 @@ impl TimelinePanel {
                 None => {}
             }
         }
-        // Stopwatch + name.
-        let x = l + indent(cols, row.depth);
+        // Stopwatch + name; with keyframes the Graph Editor Set switch between
+        // them needs its room as well.
+        let mut x = indent(cols, row.depth);
+        if animated {
+            x = x.min((values_x(cols) - 46.0).max(cols.x(Column::Name)));
+        }
+        let x = l + x;
         let sw = Rect::from_center_size(pos2(x + 6.0, cy), vec2(16.0, 16.0));
         let mut on = animated;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(sw).id_salt(id.with("sw")));
@@ -1265,8 +1282,7 @@ impl TimelinePanel {
                     Some(crate::expr::default_expression(stage, path, attr))
                 };
                 if source.is_some() {
-                    session.lock().focus_expression =
-                        Some((path.clone(), attr.to_owned(), std::time::Instant::now()));
+                    session.lock().edit_expression(path, attr);
                 }
                 cx.invoke_with(
                     "attr.set_expression",
@@ -1284,11 +1300,44 @@ impl TimelinePanel {
         } else {
             color::TEXT
         };
-        // Graph Editor Set switch (animated properties), left of the stopwatch so the
-        // stopwatch stays next to the name as in AE.
+        // The arrow of an expression, left of the stopwatch: its text (AE).
         let id_pair = (path.clone(), attr.to_owned());
+        if spec.expression.is_some() {
+            let open = session.lock().open_expressions.contains(&id_pair);
+            let tw = Rect::from_center_size(pos2(x - 8.0, cy), vec2(12.0, 12.0));
+            icons::paint(
+                ui.painter(),
+                tw,
+                if open {
+                    Icon::ChevronDown
+                } else {
+                    Icon::ChevronRight
+                },
+                color::ICON,
+            );
+            let twirl = ui
+                .interact(tw.expand(1.0), id.with("expression"), Sense::click())
+                .labeled_toggle(
+                    egui::WidgetType::CollapsingHeader,
+                    &bae_ui::a11y::context(&[&prop_name, tr("Expression Text")]),
+                    open,
+                );
+            #[cfg(test)]
+            self.last_arrows
+                .push((path.clone(), attr.to_owned(), tw.center()));
+            if twirl.clicked() {
+                let mut s = session.lock();
+                if !s.open_expressions.remove(&id_pair) {
+                    s.open_expressions.insert(id_pair.clone());
+                }
+            }
+        }
+        // Graph Editor Set switch (animated properties), between the stopwatch
+        // and the name.
+        let mut name_x = x + 18.0;
         if animated {
-            let gs = Rect::from_center_size(pos2(x - 8.0, cy), vec2(14.0, 14.0));
+            let gs = Rect::from_center_size(pos2(x + 22.0, cy), vec2(14.0, 14.0));
+            name_x += 14.0;
             let on = session.lock().graph_set.contains(&id_pair);
             let resp = ui
                 .interact(gs, id.with("graph_set"), Sense::click())
@@ -1322,18 +1371,18 @@ impl TimelinePanel {
         let marks = crate::origin::Marks::of(cx, path, attr);
         let name_text = widgets::clipped_name(
             &before_values(ui.painter(), cols, rect),
-            pos2(x + 18.0, cy),
+            pos2(name_x, cy),
             label,
             theme::body(),
             name_color,
-            l + values_x(cols) - x - 18.0 - marks.width(),
+            l + values_x(cols) - name_x - marks.width(),
         );
         // Clicking the name selects the property and its keyframes (AE); Shift or
         // Cmd/Ctrl adds it.
         let name_rect = Rect::from_min_max(
-            pos2(x + 16.0, rect.top()),
+            pos2(name_x - 2.0, rect.top()),
             pos2(
-                (l + cols.x(Column::Switches) - 2.0).max(x + 22.0),
+                (l + cols.x(Column::Switches) - 2.0).max(name_x + 4.0),
                 rect.bottom(),
             ),
         );
