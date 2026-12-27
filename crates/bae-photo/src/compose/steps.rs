@@ -369,6 +369,13 @@ pub fn load_selected(
     let small = SIDE_ / every;
     let mut out = vec![[0.0, 0.0, 0.0, 1.0]; PIXELS];
     for (tile, [i, j]) in inside(tile, level) {
+        if selection.is_whole(tile, at) {
+            for y in 0..small {
+                let to = (j * small + y) * SIDE_ + i * small;
+                out[to..to + small].iter_mut().for_each(|p| p[0] = 1.0);
+            }
+            continue;
+        }
         let Some(ink) = selection.ink(tile, at) else {
             continue;
         };
