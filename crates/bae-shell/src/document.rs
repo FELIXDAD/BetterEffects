@@ -26,6 +26,7 @@
 //! ([`Document::is_private`]).
 
 mod aep;
+mod blocks;
 pub(crate) use aep::AeRefused;
 mod links;
 use bae_model::ColdSort as _;
@@ -165,6 +166,8 @@ pub struct Document {
     save_notes: Vec<String>,
     /// The connection to the project's shared folder.
     sharing: Option<Sharing>,
+    /// The pixels of its photo documents ([`blocks`]).
+    pixels: blocks::Pixels,
     /// The property the local user changed last, and when (what a shared
     /// project tells the others they are editing).
     edited: Arc<std::sync::Mutex<Option<(bae_model::PrimPath, String, std::time::Instant)>>>,
@@ -260,6 +263,15 @@ pub enum SharingNotice {
     /// that differ only in case or Unicode form stand side by side;
     /// [`bae_model::Project::skipped_sublayers`]).
     NotLoaded { layers: Vec<SublayerId> },
+    /// Pixels of photo documents are nowhere to be found, or damaged: `places` tiles in `layers`.
+    /// `saved`: the project was just saved without them; else it was opened.
+    MissingPixels {
+        places: usize,
+        layers: Vec<String>,
+        saved: bool,
+    },
+    /// What is painted cannot be written on this computer: it is only in memory.
+    PixelsNotWritten { why: String },
 }
 
 /// The named versions and branches of a history, to tell whether somebody
@@ -268,6 +280,10 @@ pub enum SharingNotice {
 struct Named(Vec<[String; 3]>);
 
 impl Named {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     fn of(history: &bae_sync::History) -> Self {
         let branches = history.branches();
         let lines =
@@ -710,6 +726,7 @@ impl Document {
             ae_without: false,
             save_notes: Vec::new(),
             sharing: None,
+            pixels: blocks::Pixels::default(),
             edited: Arc::default(),
             agent_change: Arc::default(),
             agent_busy: Arc::default(),
@@ -736,6 +753,9 @@ impl Document {
     pub fn add_module_commands(&mut self, app: &bae_app::App) {
         self.variants = app.get_registry::<bae_ui::CommandVariant>();
         self.module_commands = app.get_registry::<dyn bae_model::DynCommand>();
+        if let Some(open) = app.resource::<bae_blocks::OpenBlocks>() {
+            self.blocks_go_to(open.clone());
+        }
     }
 
     /// `(id, English title)` of every model command (for the shortcut editor).
@@ -1182,6 +1202,7 @@ impl Document {
             }
         };
         let outcome = if changed {
+            self.say_blocks();
             Outcome::Changed
         } else {
             Outcome::Unchanged
@@ -1213,6 +1234,7 @@ impl Document {
         versions
             .history
             .create_checkpoint(&line, &self.project.stage, &self.author, name, note)?;
+        self.pin_blocks();
         Ok(())
     }
 
@@ -1550,6 +1572,7 @@ impl Document {
         }
         self.return_to_current();
         self.unwatch();
+        self.pin_blocks();
         let switched = {
             let mut guard = self.versions.lock();
             let versions = &mut *guard;
@@ -1672,6 +1695,7 @@ impl Document {
         };
         match made {
             Ok(Some(_)) => {
+                self.pin_blocks();
                 if let Err(error) = self.save_versions(false) {
                     tracing::warn!("automatic snapshot not saved: {error:#}");
                 }
@@ -1939,6 +1963,7 @@ impl Document {
             place,
         } = opened.into();
         self.leave_saves();
+        let unsaved = self.is_dirty() && !self.give_up;
         self.stop_sharing();
         // A package's own fonts win over installed ones (workstream 21).
         bae_text::add_project_fonts(fonts);
@@ -1991,6 +2016,7 @@ impl Document {
         if let Some(log) = &self.history {
             log.clear();
         }
+        self.renew_blocks(unsaved);
         self.watch_history();
         self.note_footage(true, place);
     }
@@ -2164,9 +2190,11 @@ impl Document {
     /// ([`crate::emergency`]): no export now, only the document handles and
     /// versions, so it can be taken after every change.
     pub fn crash_snapshot(&self) -> CrashSnapshot {
+        let mut manifest = self.project.manifest.clone();
+        self.note_copy_of(&mut manifest);
         CrashSnapshot {
             read: self.main_stage().crash_reader(),
-            manifest: self.project.manifest.clone(),
+            manifest,
         }
     }
 
@@ -2175,7 +2203,9 @@ impl Document {
     /// never copies footage): copying them into every version multiplied the
     /// disk use.
     pub fn copy_job(&self) -> CopyJob {
-        CopyJob(self.contents().with_files_of(None))
+        let mut contents = self.contents().with_files_of(None);
+        let blocks = self.blocks_for_copy(&mut contents);
+        CopyJob(contents, blocks)
     }
 
     /// [`Document::copy_job`], written here.
@@ -2519,7 +2549,9 @@ impl Document {
     fn leave_place(&mut self) {
         self.share_later = None;
         let give_up = std::mem::take(&mut self.give_up);
+        self.blocks_given_up(give_up);
         let (private, dirty) = (self.is_private(), self.is_dirty());
+        let blocks = self.blocks_to_leave();
         if let Some(sharing) = self.sharing.take()
             && let SharedPlace::Folder(place) = sharing.place
         {
@@ -2535,7 +2567,8 @@ impl Document {
                 // file, which may be gigabytes to write again.
                 HowToLeave::GiveUp(sharing.client)
             };
-            self.closing.put_away(place, how);
+            let blocks = blocks.filter(|_| how == HowToLeave::Keep);
+            self.closing.put_away(place, how, blocks);
         }
     }
 
@@ -2623,7 +2656,7 @@ impl Document {
         if alone && let Some(sharing) = self.sharing.take() {
             self.share_later = None;
             self.closing
-                .put_away(folder, HowToLeave::GiveUp(sharing.client));
+                .put_away(folder, HowToLeave::GiveUp(sharing.client), None);
         }
         self.leave_place();
         *self.local_events.lock().unwrap() = None;
@@ -2651,7 +2684,8 @@ impl Document {
     /// to wait for before the process ends. What is not done by then stays
     /// in the team folder, for the next one to open the project.
     pub fn take_put_away(&mut self) -> PuttingAway {
-        self.closing.take_put_away()
+        let blocks = self.blocks_to_close();
+        self.closing.take_put_away(blocks)
     }
 
     /// [`Document::take_put_away`], waited for.
@@ -3258,6 +3292,7 @@ impl Document {
     /// Subscribe the History panel, the conflict tracker's queue and the
     /// last edited property to the stage being edited.
     fn watch_history(&mut self) {
+        self.watch_blocks();
         let stage = &mut self.project.stage;
         if let Some(log) = self.history.clone() {
             self.watching
@@ -3545,18 +3580,19 @@ fn is_undo(id: &str) -> bool {
 
 /// A copy of the project's data ([`Document::copy_job`]), to be written on
 /// any thread.
-pub struct CopyJob(bae_model::ProjectContents);
+pub struct CopyJob(bae_model::ProjectContents, blocks::ForCopy);
 
 impl CopyJob {
     /// The same copy, for a place that has nothing to do with the project's:
     /// writing it does not wait for that one.
     pub fn in_memory(&self) -> CopyJob {
-        CopyJob(self.0.clone().in_memory())
+        CopyJob(self.0.clone().in_memory(), self.1.clone())
     }
 
     /// Writes the copy to `target`, replacing a copy already there.
     pub fn write(&self, target: &Path) -> anyhow::Result<()> {
-        saving::write_whole(&self.0, target, bae_model::WriteJob::default())
+        let (contents, _files) = self.1.take_in(self.0.clone())?;
+        saving::write_whole(&contents, target, bae_model::WriteJob::default())
             .map(drop)
             .with_context(|| target.display().to_string())
     }
@@ -3574,7 +3610,7 @@ impl CrashSnapshot {
     pub fn job(self) -> anyhow::Result<CopyJob> {
         let mut project = Project::from_stage((self.read)()?);
         project.manifest = self.manifest;
-        Ok(CopyJob(project.contents()))
+        Ok(CopyJob(project.contents(), blocks::ForCopy::default()))
     }
 
     /// Writes the project to `target`; the copy already there is replaced

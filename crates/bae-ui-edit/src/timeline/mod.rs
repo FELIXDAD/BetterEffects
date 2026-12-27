@@ -32,6 +32,7 @@ use crate::session::{EditSession, Points, SharedEdit, Tool, View};
 use crate::windows::{self, State};
 use drag::{Drag, Grip, Held};
 use heads::HEADS;
+pub(crate) use scale::{HIGH, LARGE, LOW, ROW};
 use scale::{Row, Rows, Scale};
 
 /// From the upper edge: the middle of the timecode and of the switches, where the ruler
@@ -700,6 +701,11 @@ impl TimelinePanel {
                         Some(true) => linked || own.len() < 2,
                         _ => !linked,
                     }
+                }
+                "edit.clip_set" if what["to"].is_number() => {
+                    let to = what["to"].as_u64();
+                    let is = |c: &&Clip| Some(bae_edit::query::label(stage, c) as u64) == to;
+                    state.on = own.iter().all(is);
                 }
                 "edit.clip_set" => {
                     let is = |c: &&Clip| {

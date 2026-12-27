@@ -11,19 +11,24 @@ use bae_ui::dialog::DialogHost;
 use bae_ui::menu::MenuItemSpec;
 use bae_ui::{Invocation, Panel, PanelContext, PanelKind, i18n};
 use bae_ui_panels::table::{
-    self, DialogSide, Is, Menus, Part, Place, Side, Step, TableDialogs, TablePanel, Value,
+    self, Is, Menus, Part, Place, Side, Step, TableDialogs, TablePanel, Value,
 };
 use egui::Ui;
 use serde_json::Value as Json;
 
 use crate::WORKSPACE;
+use crate::dialogs::Dialogs;
 use crate::habits::{Habits, params};
+use crate::mixer;
+use crate::session::SharedEdit;
 
 // Covers in part: `pr:panel/audio-clip-effect-editor`, `pr:panel/audio-track-effect-editor`, `pr:panel/search`: only to be seen
 // Covers in part: `pr:panel/properties`, `pr:panel/metadata`, `pr:panel/lumetri-scopes`: only to be seen
 // Covers in part: `pr:panel/lumetri-color`, `pr:panel/events`, `pr:panel/graphics-templates`: only to be seen
 // Covers in part: `pr:panel/essential-sound`, `pr:panel/media-browser`, `pr:panel/text`: only to be seen
-// Covers in part: `pr:panel/progress`, `pr:panel/audio-track-mixer`, `pr:panel/audio-clip-mixer`: only to be seen
+// Covers in part: `pr:panel/progress`: only to be seen
+// Covers in part: `pr:panel/audio-track-mixer`: no inputs and outputs, no effects and sends, no automation, no meters
+// Covers in part: `pr:panel/audio-clip-mixer`: no keyframes written while it plays, no meters
 bae_ui_panels::tables!(tables);
 
 /// Before the names of the menus a right click opens.
@@ -65,10 +70,21 @@ struct Lines<'a> {
     chosen: Option<Invocation>,
 }
 
+/// The dialog a line opens: what the menu bar's line of the same name does.
+fn opens(line: &str) -> Option<&'static str> {
+    let menus = tables().get(menu_bar().id)?;
+    let window = menus.part(line)?.runs.opens?;
+    let is = |w: &table::Window| w.place == Place::Dialog;
+    tables().get(window).filter(|w| is(w)).map(|w| w.id)
+}
+
 impl Side for Lines<'_> {
     fn is(&self, _: &PanelContext<'_>, line: &Part) -> Is {
         let Some((id, json)) = self.habits.line(line.id) else {
-            return Is::NotDone;
+            return match opens(line.id) {
+                Some(_) => Is::Now(Value::On(false)),
+                None => Is::NotDone,
+            };
         };
         let now = (self.state)(id, &params(json));
         match now.off {
@@ -79,7 +95,8 @@ impl Side for Lines<'_> {
 
     fn set(&mut self, _: &mut PanelContext<'_>, line: &Part, _: Value, _: Step) {
         let doing = self.habits.line(line.id);
-        self.chosen = doing.map(|(id, json)| Invocation::with_params(id, params(json)));
+        let doing = doing.map(|(id, json)| Invocation::with_params(id, params(json)));
+        self.chosen = doing.or_else(|| opens(line.id).map(Invocation::new));
     }
 }
 
@@ -114,15 +131,6 @@ impl Side for NotYet {
     fn set(&mut self, _: &mut PanelContext<'_>, _: &Part, _: Value, _: Step) {}
 }
 
-/// None of the dialogs does anything yet.
-struct Dialogs;
-
-impl DialogSide for Dialogs {
-    fn knows(&self, _: &str) -> bool {
-        false
-    }
-}
-
 /// The dialogs, which open with an action of their own name.
 struct Opens(Arc<TableDialogs>);
 
@@ -144,8 +152,14 @@ impl bae_ui::ActionHandler for Opens {
 }
 
 /// `own`: panels that have code.
-pub(crate) fn register(app: &mut AppBuilder, habits: &'static Habits, own: &HashSet<&str>) {
-    let dialogs = Arc::new(TableDialogs::new(tables(), Dialogs));
+pub(crate) fn register(
+    app: &mut AppBuilder,
+    habits: &'static Habits,
+    own: &HashSet<&str>,
+    program: &SharedEdit,
+) {
+    let side = Dialogs::new(program.clone());
+    let dialogs = Arc::new(TableDialogs::new(tables(), side));
     let registered = app
         .register_arc::<dyn DialogHost>(WORKSPACE, dialogs.clone())
         .and_then(|()| {
@@ -160,8 +174,16 @@ pub(crate) fn register(app: &mut AppBuilder, habits: &'static Habits, own: &Hash
         if !i18n::has_translation(window.title.en) {
             i18n::register(&[(window.title.en, window.title.zh)]);
         }
+        let session = program.clone();
         let kind = PanelKind::new(window.title.en, move |_| {
-            Box::new(TablePanel::new(window, NotYet)) as Box<dyn Panel>
+            let mixer = |kind| mixer::Mixer::new(session.clone(), kind);
+            match window.id {
+                "pr.track_mixer" => {
+                    Box::new(TablePanel::new(window, mixer(mixer::Kind::Tracks))) as Box<dyn Panel>
+                }
+                "pr.clip_mixer" => Box::new(TablePanel::new(window, mixer(mixer::Kind::Clips))),
+                _ => Box::new(TablePanel::new(window, NotYet)),
+            }
         });
         // (The menu bar says where it is in the Window menu.)
         if let Err(error) = app.register(window.id, kind.hidden_from_window_menu()) {
