@@ -1388,13 +1388,16 @@ dependencies = [
  "bae-draw",
  "bae-gpu",
  "bae-interop-ai",
+ "bae-media",
  "bae-model",
  "bae-platform",
  "bae-render",
  "bae-text",
  "bae-ui",
+ "bae-ui-panels",
  "bae-vector",
  "egui",
+ "flate2",
  "parking_lot",
  "png",
  "serde_json",
@@ -1478,6 +1481,8 @@ dependencies = [
 name = "bae-ui-panels"
 version = "0.2.5"
 dependencies = [
+ "bae-aex",
+ "bae-anim",
  "bae-app",
  "bae-effects",
  "bae-gpu",
@@ -1487,14 +1492,20 @@ dependencies = [
  "bae-motion",
  "bae-platform",
  "bae-render",
+ "bae-text",
  "bae-ui",
+ "bae-vector",
+ "bae-vision",
  "chrono",
  "egui",
+ "kurbo",
  "parking_lot",
+ "png",
  "serde",
  "serde_json",
  "tempfile",
  "tracing",
+ "vello_cpu",
 ]
 
 [[package]]
