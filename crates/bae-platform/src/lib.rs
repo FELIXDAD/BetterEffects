@@ -25,6 +25,7 @@ pub mod crash;
 pub mod dirs;
 pub mod disk;
 pub mod links;
+pub mod locale;
 pub mod logging;
 pub mod memory;
 pub mod process;

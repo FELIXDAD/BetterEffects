@@ -1,14 +1,12 @@
 //! UI language for the shell's own strings (menus, About, status bar).
 //!
 //! Translation lives in `bae_ui::i18n`; this module adds the shell's strings to its
-//! table and picks the language from the environment. Keys are the English text;
+//! table. Keys are the English text;
 //! Chinese follows the AE 2026 Simplified Chinese UI (`docs/glossary.md`).
 
+pub use bae_host::language::apply_setting;
+use bae_ui::i18n;
 pub use bae_ui::i18n::tr;
-use bae_ui::i18n::{self, Lang};
-
-/// Environment variable forcing the UI language: `zh` or `en`.
-pub const LANG_ENV: &str = "BAE_LANG";
 
 const ZH: &[(&str, &str)] = &[
     (
@@ -18,10 +16,6 @@ const ZH: &[(&str, &str)] = &[
     (
         "Someone else also changed “{parameter}”. The plug-in value was applied.",
         "“{parameter}”同时被别人改过，已用插件窗口里的值。",
-    ),
-    (
-        crate::mcp_cli::LOST,
-        "工程里还有没存的改动，随这次运行一起丢掉了。脚本可以存盘：app.project.save(new File(路径))。",
     ),
     ("Plug-in dialog failed.", "插件对话框调用失败。"),
     ("Opening plug-in dialog…", "正在打开插件窗口…"),
@@ -292,23 +286,6 @@ const ZH: &[(&str, &str)] = &[
         "Revert the project to the last saved version? All changes will be lost.",
         "是否将项目恢复到上次保存的版本？所有更改都将丢失。",
     ),
-    // bae pack
-    ("packed", "已打包"),
-    ("asset file(s)", "个素材文件"),
-    ("trimmed", "已裁片"),
-    ("warning", "警告"),
-    (
-        "“{file}” already exists; use --overwrite to replace it.",
-        "“{file}”已存在；要替换请加 --overwrite。",
-    ),
-    (
-        "“{file}” would overwrite the project or one of its assets.",
-        "“{file}”会覆盖项目本身或它的素材。",
-    ),
-    (
-        "{n} asset file(s) are missing; nothing was written.",
-        "缺少 {n} 个素材文件，没有写出任何文件。",
-    ),
     // A shared project (`files`): before it goes away, and Save As onto one.
     (
         crate::files::UNSENT_QUESTION,
@@ -522,6 +499,7 @@ pub fn register_tables() {
     // `bae render`'s messages (bae-render cannot reach the UI's table).
     i18n::register(bae_render::ZH);
     bae_host::register_words();
+    bae_commands::register_words();
     i18n::register(crate::collab::ZH);
     i18n::register(crate::updates::ZH);
     i18n::register(crate::ui::downloads::ZH);
@@ -529,53 +507,11 @@ pub fn register_tables() {
     i18n::register(bae_ui_collab::ZH);
 }
 
-/// Registers the shell strings and picks the system language: `BAE_LANG`, then
-/// `LC_ALL` / `LC_MESSAGES` / `LANG`, then the system's preferred language (an
-/// app opened from Finder or the Start menu has no locale variables).
+/// Registers the shell strings and picks the system language
+/// ([`bae_host::language::init_from_env`]).
 pub fn init_from_env() {
     register_tables();
-    let locale = [LANG_ENV, "LC_ALL", "LC_MESSAGES", "LANG"]
-        .iter()
-        .find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))
-        .or_else(system_locale)
-        .unwrap_or_default();
-    let lang = Lang::from_locale(&locale);
-    i18n::set_system_lang(lang);
-    set(lang);
-}
-
-/// Switches to the language Preferences > Appearance > Language picks
-/// (`system`, `zh-CN`, `en`); the UI follows on the next frame.
-pub fn apply_setting(value: &str) {
-    set(i18n::lang_for_setting(value));
-}
-
-fn set(lang: Lang) {
-    i18n::set_lang(lang);
-    // New folders, comps, layers and shape contents are named in it (AE).
-    bae_motion::names::set_chinese(lang == Lang::Zh);
-}
-
-/// The first of the user's preferred languages (macOS: System Settings >
-/// Language & Region), e.g. `zh-Hans-CN`.
-#[cfg(target_os = "macos")]
-fn system_locale() -> Option<String> {
-    let languages = objc2_foundation::NSLocale::preferredLanguages();
-    languages.firstObject().map(|l| l.to_string())
-}
-
-/// The user's locale name (Windows: Settings > Time & language), e.g. `zh-CN`.
-#[cfg(windows)]
-fn system_locale() -> Option<String> {
-    let mut name = [0u16; 85];
-    // SAFETY: the buffer is LOCALE_NAME_MAX_LENGTH (85) UTF-16 units.
-    let n = unsafe { windows::Win32::Globalization::GetUserDefaultLocaleName(&mut name) };
-    (n > 1).then(|| String::from_utf16_lossy(&name[..n as usize - 1]))
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-fn system_locale() -> Option<String> {
-    None
+    bae_host::language::init_from_env();
 }
 
 #[cfg(test)]

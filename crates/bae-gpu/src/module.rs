@@ -56,15 +56,18 @@ impl AppModule for GpuModule {
                 Ok(gpu) => {
                     let report = GpuReport::new(&gpu);
                     if json {
-                        println!("{}", report.to_json());
+                        bae_platform::outln!("{}", report.to_json());
                     } else {
-                        println!("{report}");
+                        bae_platform::outln!("{report}");
                     }
                     Ok(ExitCode::SUCCESS)
                 }
                 Err(error) => {
                     if json {
-                        println!("{}", serde_json::json!({ "error": error.to_string() }));
+                        bae_platform::outln!(
+                            "{}",
+                            serde_json::json!({ "error": error.to_string() })
+                        );
                     }
                     Err(error.into())
                 }

@@ -494,7 +494,7 @@ pub(crate) fn paste(cx: &PanelContext<'_>, session: &SharedSession) -> bool {
     let work = move || {
         let draw = |stage: &Stage, comp: &PrimPath| {
             let desktop = desktop.as_ref().ok_or("nothing to draw with")?;
-            desktop.draw(stage, comp)
+            Drawn::first_frame(desktop, stage, comp)
         };
         let copied = job.read_after(&*source, Some(&ahead));
         let read = copied.is_ok();

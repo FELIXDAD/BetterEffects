@@ -672,10 +672,10 @@ fn run(
     let mut print_frame = |f: &ExportedFrame| {
         #[cfg(feature = "media")]
         if let Some(crowded) = bae_media::memory::take_crowded() {
-            eprintln!("warning: {crowded}");
+            bae_platform::errln!("warning: {crowded}");
         }
         if !json {
-            println!(
+            bae_platform::outln!(
                 "{}  t={:.3}s  {}×{}  eval {:.2} ms  render {:.2} ms",
                 f.file.display(),
                 f.time.as_seconds(),
@@ -727,7 +727,7 @@ fn run(
                 })
             })
             .collect();
-        println!(
+        bae_platform::outln!(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
                 "comp": comp.as_str(),
@@ -793,10 +793,10 @@ fn run(
         );
     } else {
         for w in &report.warnings {
-            eprintln!("warning: {w}");
+            bae_platform::errln!("warning: {w}");
         }
         if sequence {
-            println!(
+            bae_platform::outln!(
                 "{} frames in {:.1} ms ({:.1} fps) on {} — {} ({}), {} encoder thread(s), {:.1} MB",
                 s.frames,
                 ms(s.wall),
@@ -807,7 +807,7 @@ fn run(
                 s.encoder_threads,
                 s.bytes as f64 / 1e6
             );
-            println!(
+            bae_platform::outln!(
                 "  setup {:.1} ms · eval {:.1} · render {:.1} · readback wait {:.1} · copy {:.1} · \
                  encoder stall {:.1} · drain {:.1} ms; encode {:.1} · write {:.1} ms (summed over \
                  threads)",

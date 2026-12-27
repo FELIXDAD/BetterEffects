@@ -76,6 +76,16 @@ pub fn others_edit(location: &Path) -> bool {
     was_shared(location) || bae_sync::is_open(location)
 }
 
+/// [`load`] with the edits of everyone sharing a project folder since its last
+/// save ([`read_shared`]), for reading it without joining the sharing: `bae pack`,
+/// `bae --headless`. Opening a project to edit it joins the sharing instead, which
+/// reads those edits as it goes.
+pub fn load_with_logs(path: &Path) -> anyhow::Result<OpenedProject> {
+    let mut opened = load(path)?;
+    read_shared(path, &mut opened.project.stage, None)?;
+    Ok(opened)
+}
+
 /// Merge into `stage` (and `history`) the edits of everyone sharing the
 /// project at `path` since its last save: they are in the logs next to it
 /// (`bae_sync::read_logs`, sync spec 4.9). For reading a
@@ -301,4 +311,16 @@ pub fn left_out_text(target: &Path, left_out: &bae_package::LeftOut) -> String {
     );
     list("Other projects it refers to:", left_out.projects.clone());
     text
+}
+
+/// Why a script's save without a file does not save a project that has none.
+/// `converted`: it is of that older After Effects.
+pub fn no_file(converted: Option<&str>) -> String {
+    let name_one = "name one, as in app.project.save(new File(path))";
+    match converted {
+        Some(version) => format!(
+            "the project was opened from a file of After Effects {version} and is converted now; as in After Effects, it has no file of its own yet: {name_one}"
+        ),
+        None => format!("the project has no file yet: {name_one}"),
+    }
 }
