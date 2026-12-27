@@ -2600,10 +2600,14 @@
         "pathfinder-selection-alt3.png",
         "pathfinder-selection-alt4.png",
         "pathfinder-selection-expand.png",
-        "pathfinder-selection-release.png"
+        "pathfinder-selection-release.png",
+        "pathfinder-selection-make-one-menu.png",
+        "pathfinder-selection-make-one.png",
+        "pathfinder-selection-both-2.png",
+        "pathfinder-selection-menu-expand.png"
       ],
       "first": "AI-PATHFINDER-001",
-      "last": "AI-PATHFINDER-047",
+      "last": "AI-PATHFINDER-051",
       "sizeViews": {
         "scope": "floating panel",
         "normal": {
@@ -2951,10 +2955,10 @@
       }
     }
   ],
-  "menuSummary": "本轮补量 44 个面板或栏的 146 个弹出菜单。面板菜单 68 个，子菜单 33 个，标签右键菜单 45 个，共 1144 个非分隔行。按出现位置计数，相同命令可以出现在多个面板。属性和上下文任务栏内部的更多选项另见各页。",
+  "menuSummary": "本轮补量 44 个面板或栏的 147 个弹出菜单。面板菜单 69 个，子菜单 33 个，标签右键菜单 45 个，共 1150 个非分隔行。按出现位置计数，相同命令可以出现在多个面板。属性和上下文任务栏内部的更多选项另见各页。",
   "menuCount": {
-    "面板菜单": 68,
-    "条目": 1144,
+    "面板菜单": 69,
+    "条目": 1150,
     "标签右键": 45,
     "子菜单": 33
   },

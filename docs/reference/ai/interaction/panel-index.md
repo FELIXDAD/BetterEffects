@@ -8,7 +8,7 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 
 另见[工具双击去向](tool-double-click.md)、[所有工具](advanced-drawer.md)、[分组菜单](tool-flyouts.md)、[各工具的控制栏](tool-control-bar.md)、[窗口菜单](menu-window.md)和[首选项 16 个分类](preferences.md)。
 
-本轮补量 44 个面板或栏的 146 个弹出菜单。面板菜单 68 个，子菜单 33 个，标签右键菜单 45 个，共 1144 个非分隔行。按出现位置计数，相同命令可以出现在多个面板。属性和上下文任务栏内部的更多选项另见各页。
+本轮补量 44 个面板或栏的 147 个弹出菜单。面板菜单 69 个，子菜单 33 个，标签右键菜单 45 个，共 1150 个非分隔行。按出现位置计数，相同命令可以出现在多个面板。属性和上下文任务栏内部的更多选项另见各页。
 
 | 面板 | 证据 | 编号或原因 | 本机截图数 | 清单 ID |
 |---|---|---|---|---|
@@ -58,7 +58,7 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | [符号](symbols.md) | 外观、面板菜单、标签右键 | AI-SYMBOLS-001 至 AI-SYMBOLS-009 | 7 | `ai:panel/Adobe Symbol Palette`、`ai:menu/Adobe Symbol Palette` |
 | [色板](swatches.md) | 外观、面板菜单、标签右键 | AI-SWATCHES-001 至 AI-SWATCHES-021 | 19 | `ai:panel/Adobe Swatches Menu Item`、`ai:menu/Adobe Swatches Menu Item` |
 | [资源导出](asset-export.md) | 外观、面板菜单、标签右键 | AI-ASSETEXPORT-001 至 AI-ASSETEXPORT-008 | 6 | `ai:panel/Adobe SmartExport Panel Menu Item`、`ai:menu/Adobe SmartExport Panel Menu Item` |
-| [路径查找器](pathfinder.md) | 外观、菜单、十个按钮与复合形状 | AI-PATHFINDER-001 至 AI-PATHFINDER-047 | 44 | `ai:panel/AdobePathfinderPalette1`、`ai:menu/AdobePathfinderPalette1` |
+| [路径查找器](pathfinder.md) | 外观、菜单、十个按钮与复合形状 | AI-PATHFINDER-001 至 AI-PATHFINDER-051 | 48 | `ai:panel/AdobePathfinderPalette1`、`ai:menu/AdobePathfinderPalette1` |
 | [透明度](transparency.md) | 外观、面板菜单、标签右键 | AI-TRANSPARENCY-001 至 AI-TRANSPARENCY-008 | 6 | `ai:panel/Adobe Transparency Palette Menu Item`、`ai:menu/Adobe Transparency Palette Menu Item` |
 | [链接](links.md) | 外观、面板菜单、标签右键 | AI-LINKS-001 至 AI-LINKS-019 | 16 | `ai:panel/Adobe LinkPalette Menu Item`、`ai:menu/Adobe LinkPalette Menu Item` |
 | [颜色](color.md) | 外观、面板菜单、标签右键 | AI-COLOR-001 至 AI-COLOR-008 | 6 | `ai:panel/Adobe Color Palette`、`ai:menu/Adobe Color Palette` |
