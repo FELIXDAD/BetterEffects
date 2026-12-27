@@ -81,8 +81,8 @@ panel context.program "Program Monitor" "节目监视器"
       item zoom_800 "800%"
       item zoom_1600 "1600%"
     line
-    item view_guide_templates_safe_margins "Safe Margins" "安全边距"
-    item overlays "Overlays" "叠加"
+    item monitor_safe "Safe Margins" "安全边距"
+    item monitor_overlays "Overlays" "叠加"
     line
     item multicam_audio "Multi-Camera Audio Follows Video" "多机位音频跟随视频"
     item multicam_top "Multi-Camera Selection Top Down" "从上至下的多机位选择"
@@ -223,8 +223,8 @@ panel context.source "Source Monitor" "源监视器"
       item zoom_800 "800%"
       item zoom_1600 "1600%"
     line
-    item view_guide_templates_safe_margins "Safe Margins" "安全边距"
-    item overlays "Overlays" "叠加"
+    item monitor_safe "Safe Margins" "安全边距"
+    item monitor_overlays "Overlays" "叠加"
     menu overlay_settings "Overlay Settings" "叠加设置"
       item overlay_settings_settings "Settings..." "设置..."
 
