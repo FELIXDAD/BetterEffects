@@ -753,6 +753,7 @@ dependencies = [
  "anyhow",
  "bae-agent",
  "bae-app",
+ "bae-catalog",
  "bae-effects",
  "bae-gpu",
  "bae-host",

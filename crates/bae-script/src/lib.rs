@@ -137,7 +137,7 @@ pub enum ProjectAccess {
 }
 
 /// The active composition, layer selection and playhead at invocation time.
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ScriptSelection {
     pub comp: Option<PrimPath>,
     pub layers: Vec<PrimPath>,

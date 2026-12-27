@@ -12,6 +12,7 @@ publish.workspace = true
 anyhow.workspace = true
 bae-agent.workspace = true
 bae-app.workspace = true
+bae-catalog.workspace = true
 bae-effects.workspace = true
 bae-gpu.workspace = true
 bae-host.workspace = true

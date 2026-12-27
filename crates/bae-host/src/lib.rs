@@ -9,9 +9,11 @@ pub mod effect_names;
 pub mod file_error;
 pub mod files;
 pub mod import;
+pub mod installed_effects;
 pub mod render_queue;
 pub mod script_services;
 pub mod snapshot;
+pub mod view;
 pub mod xmp;
 mod zh;
 
