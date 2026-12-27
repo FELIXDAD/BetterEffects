@@ -1,0 +1,36 @@
+name: shell mac
+on:
+  push:
+    branches: ['tmp/macs-*']
+concurrency:
+  group: macs-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  try:
+    name: mac
+    runs-on: macos-latest
+    timeout-minutes: 200
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - if: ${{ !cancelled() && steps.compiles.outcome != 'failure' }}
+        run: |
+          cargo test -p bae --locked -- english_ui_names_new_items a_press_or_focus_on a_project_nothing_was_changed
+      - if: ${{ !cancelled() && steps.compiles.outcome != 'failure' }}
+        run: |
+          cargo test -p bae-ui --locked previous_next_wrap
