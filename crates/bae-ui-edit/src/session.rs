@@ -324,6 +324,10 @@ pub struct EditSession {
     moved: Option<HashSet<PrimPath>>,
     /// The sequences there were before the user asked for a new one: that is shown.
     pub(crate) before: Option<HashSet<PrimPath>>,
+    /// The comps there were before clips were asked to be one; and that, once it is there: it is
+    /// opened where comps are made.
+    comps: Option<HashSet<PrimPath>>,
+    pub(crate) made: Option<PrimPath>,
     /// How the source goes into the sequence once the user has said how it fits (Fit Clip).
     pub(crate) fits: Option<&'static str>,
     pub tool: Tool,
@@ -383,6 +387,8 @@ impl Default for EditSession {
             pasted: None,
             moved: None,
             before: None,
+            comps: None,
+            made: None,
             fits: None,
             tool: Tool::default(),
             snap: true,
@@ -423,6 +429,10 @@ impl EditSession {
                 self.show(new);
             }
         }
+        if let Some(before) = self.comps.take() {
+            let all = stage.prims_of(&PrimType::COMP);
+            self.made = all.iter().find(|p| !before.contains(*p)).cloned();
+        }
         let deck = self.deck;
         let is = |p: &PrimPath| match deck {
             Deck::Program => query::is_sequence(stage, p),
@@ -457,6 +467,14 @@ impl EditSession {
                     let new: HashSet<_> = new.collect();
                     if !new.is_empty() {
                         self.selected = new;
+                    }
+                }
+                // (What the clips became is selected: it can be opened again at once.)
+                if let Some(comp) = &self.made {
+                    let own = t.clips().filter(|(_, c)| c.source.as_ref() == Some(comp));
+                    let own: HashSet<_> = own.map(|(_, c)| c.path.clone()).collect();
+                    if !own.is_empty() {
+                        self.selected = own;
                     }
                 }
                 // (On another track a clip has the same name and another path.)
@@ -516,6 +534,12 @@ impl EditSession {
                 .cloned()
                 .collect(),
         );
+    }
+
+    /// Clips are asked to be a comp: that is opened when it is there.
+    pub(crate) fn awaits_comp(&mut self, stage: &Stage) {
+        let all = stage.prims_of(&PrimType::COMP);
+        self.comps = Some(all.iter().cloned().collect());
     }
 
     /// Brings a sequence to the front.
