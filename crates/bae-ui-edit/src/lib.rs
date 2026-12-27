@@ -6,10 +6,12 @@
 //! layout below.
 
 mod actions;
+mod face;
 pub mod habits;
 mod meters;
 mod monitor;
 mod play;
+mod rail;
 mod session;
 #[cfg(test)]
 mod tests;
@@ -23,8 +25,8 @@ pub use session::{Deck, EditSession, Marks, Points, SharedEdit, Tool, View};
 use bae_app::{AppBuilder, AppModule};
 use bae_ui::PanelKind;
 
-/// Id of the workspace.
-pub const WORKSPACE: &str = "edit";
+/// Id of the workspace and of the craft ([`bae_ui::Craft`]) it belongs to.
+pub const WORKSPACE: &str = bae_ui::workspace::EDIT;
 
 /// Registers the workspace, its panels, menus and shortcuts.
 #[derive(Debug, Default)]
@@ -56,24 +58,33 @@ impl AppModule for EditUiModule {
         for (id, title) in habits.panels {
             let (session, source, kit) = (session.clone(), source.clone(), kit.clone());
             let kind = match *id {
-                // Covers in part: `pr:PR-TL-001`: no meters, no heights of tracks, no thumbnails
-                // Covers in part: `pr:PR-TL-003`: no sync lock, no renaming, one track at a time
-                // Covers in part: `pr:PR-TL-005`: no bar to zoom with, does not follow while it plays
+                // Covers in part: `pr:PR-TL-001`: no meters, no thumbnails, the mix only to be seen
+                // Covers in part: `pr:PR-TL-002`: one at a time from the menu of a head, no window, no submix
+                // Covers in part: `pr:PR-TL-003`: one track at a time, no recording
+                // Covers in part: `pr:PR-TL-004`: names and waveforms only
+                // Covers in part: `pr:PR-TL-005`: does not follow while it plays
                 // Covers in part: `pr:PR-TL-006`: no edit points, no next and previous clip
+                // Covers in part: `pr:PR-TL-013`: all of them with one key not
+                // Covers in part: `pr:PR-TL-014`: not for pasting, lifting and trimming, which are to be made
+                // Covers in part: `pr:PR-TL-015`: one picture and one sound of a source
+                // Covers in part: `pr:PR-TL-016`: one track at a time
                 // Covers in part: `pr:PR-TL-007`: not to markers and in and out points, not measured
+                // Covers in part: `pr:panel/timeline`: no menu of its own
                 "edit_timeline" => PanelKind::new(*title, move |_| {
                     Box::new(timeline::TimelinePanel::new(session.clone()))
                 })
                 .edits_project(),
+                // Covers in part: `pr:panel/tools`: ten tools, not in groups
                 "edit_tools" => PanelKind::new(*title, move |_| {
                     Box::new(tools::ToolsPanel::new(session.clone()))
                 }),
                 // Covers in part: `pr:PR-MON-002`: clips are not dragged in the picture
                 // Covers in part: `pr:PR-MON-004`: to the end, in to out and in a loop only
-                // Covers in part: `pr:PR-MON-005`: no sound but at once, no slow ones
-                // Covers in part: `pr:PR-MON-006`: all tracks count, no ends of clips, no markers
+                // Covers in part: `pr:PR-MON-005`: no sound but at once
+                // Covers in part: `pr:PR-MON-006`: no ends of clips, no markers
                 // Covers in part: `pr:PR-MON-014`: one resolution, playing or not
                 // Covers in part: `pr:PR-MON-015`: no keys, a larger picture is not moved
+                // Covers in part: `pr:panel/program-monitor`: no menu of its own, no settings, no rulers and guides
                 "edit_program" => PanelKind::new(*title, move |_| {
                     let program = session.clone();
                     Box::new(monitor::MonitorPanel::new(
@@ -83,14 +94,17 @@ impl AppModule for EditUiModule {
                     ))
                 }),
                 // Covers in part: `pr:PR-MON-001`: no list of what was open lately, no waveform of a sound
-                // Covers in part: `pr:PR-MON-009`: of four points the source's out point does not count
-                // Covers in part: `pr:PR-MON-011`: not dropped on the program monitor, no patching of tracks
+                // Covers: `pr:PR-MON-009`
+                // Covers in part: `pr:PR-MON-010`: no window that asks what gives way
+                // Covers in part: `pr:PR-MON-011`: not dropped on the program monitor
                 // Covers in part: `pr:PR-MON-022`: its clips do not show
+                // Covers in part: `pr:panel/source-monitor`: no menu of its own, no settings, no waveform of a sound
                 "edit_source" => PanelKind::new(*title, move |_| {
                     let (source, program) = (source.clone(), session.clone());
                     Box::new(monitor::MonitorPanel::new(source, program, kit.clone()))
                 }),
                 // Covers in part: `pr:PR-AUD-010`: only stereo, no solo, no choices
+                // Covers in part: `pr:panel/audio-meters`: not laid out as measured, no menu
                 "edit_meters" => PanelKind::new(*title, move |_| {
                     Box::new(meters::MetersPanel::new(session.clone()))
                 }),

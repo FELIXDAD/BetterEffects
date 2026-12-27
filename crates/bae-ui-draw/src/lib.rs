@@ -17,8 +17,8 @@ use bae_ui::dock::Node;
 use bae_ui::menu::{MenuItemSpec, MenuPos};
 use bae_ui::{Binding, Invocation, Keymap, PanelContext, PanelKind, WorkspacePreset};
 
-/// Id of the workspace.
-pub const WORKSPACE: &str = "draw";
+/// Id of the workspace and of the craft ([`bae_ui::Craft`]) it belongs to.
+pub const WORKSPACE: &str = bae_ui::workspace::DRAW;
 /// Id of the keymap with Illustrator's shortcuts.
 pub const KEYMAP: &str = "ai";
 
@@ -135,6 +135,7 @@ fn workspace() -> WorkspacePreset {
         ]),
     )
     .order(0)
+    .craft(WORKSPACE)
 }
 
 fn keymap() -> Keymap {
