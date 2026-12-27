@@ -8,7 +8,7 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 
 另见[工具双击去向](tool-double-click.md)、[各工具的控制栏](tool-control-bar.md)、[窗口菜单](menu-window.md)和[首选项 16 个分类](preferences.md)。
 
-本轮补量 44 个面板或栏的 112 个弹出菜单。面板菜单 38 个，子菜单 31 个，标签右键菜单 43 个，共 901 个非分隔行。按出现位置计数，相同命令可以出现在多个面板。上下文任务栏的更多选项另见该页。
+本轮补量 44 个面板或栏的 114 个弹出菜单。面板菜单 38 个，子菜单 31 个，标签右键菜单 45 个，共 915 个非分隔行。按出现位置计数，相同命令可以出现在多个面板。上下文任务栏的更多选项另见该页。
 
 | 面板 | 证据 | 编号或原因 | 本机截图数 | 清单 ID |
 |---|---|---|---|---|
@@ -22,12 +22,12 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | [CSS 属性（已弃用）](css-properties.md) | 外观、面板菜单、标签右键 | AI-CSS-001 至 AI-CSS-008 | 6 | `ai:panel/CSS Menu Item`、`ai:menu/CSS Menu Item` |
 | [Retype](retype.md) | 外观、面板菜单、标签右键 | AI-RETYPE-001 至 AI-RETYPE-008 | 6 | `ai:panel/ReTypeWindowMenu`、`ai:menu/ReTypeWindowMenu` |
 | [SVG 交互](svg-interactivity.md) | 外观、面板菜单、标签右键 | AI-SVG-001 至 AI-SVG-008 | 6 | `ai:panel/Adobe SVG Interactivity Palette`、`ai:menu/Adobe SVG Interactivity Palette` |
-| [信息](info.md) | 外观、面板菜单、标签右键 | AI-INFO-001 至 AI-INFO-008 | 6 | `ai:panel/internal palettes posing as plug-in menus-info`、`ai:menu/internal palettes posing as plug-in menus-info` |
+| [信息](info.md) | 外观、面板菜单、标签右键 | AI-INFO-001 至 AI-INFO-009 | 7 | `ai:panel/internal palettes posing as plug-in menus-info`、`ai:menu/internal palettes posing as plug-in menus-info` |
 | [分色预览](separations-preview.md) | 外观、标签右键 | AI-SEPARATIONS-001 至 AI-SEPARATIONS-006 | 5 | `ai:panel/Adobe Separation Preview Panel`、`ai:menu/Adobe Separation Preview Panel` |
 | [动作](actions.md) | 外观、面板菜单、标签右键 | AI-ACTIONS-001 至 AI-ACTIONS-008 | 6 | `ai:panel/Adobe Action Palette`、`ai:menu/Adobe Action Palette` |
 | [历史记录](history.md) | 外观、面板菜单、标签右键 | AI-HISTORY-001 至 AI-HISTORY-008 | 6 | `ai:panel/Adobe History Panel Menu Item`、`ai:menu/Adobe History Panel Menu Item` |
 | [变换](transform.md) | 外观、面板菜单、标签右键 | AI-TRANSFORM-001 至 AI-TRANSFORM-008 | 6 | `ai:panel/AdobeTransformObjects1`、`ai:menu/AdobeTransformObjects1` |
-| [变量](variables.md) | 外观、面板菜单、标签右键 | AI-VARIABLES-001 至 AI-VARIABLES-008 | 6 | `ai:panel/Adobe Variables Palette Menu Item`、`ai:menu/Adobe Variables Palette Menu Item` |
+| [变量](variables.md) | 外观、面板菜单、标签右键 | AI-VARIABLES-001 至 AI-VARIABLES-009 | 7 | `ai:panel/Adobe Variables Palette Menu Item`、`ai:menu/Adobe Variables Palette Menu Item` |
 | [图像描摹](image-trace.md) | 外观、标签右键 | AI-IMAGETRACE-001 至 AI-IMAGETRACE-006 | 5 | `ai:panel/Adobe Vectorize Panel`、`ai:menu/Adobe Vectorize Panel` |
 | [图层](layers.md) | 外观、面板菜单、标签右键 | AI-LAYERS-001 至 AI-LAYERS-008 | 6 | `ai:panel/AdobeLayerPalette1`、`ai:menu/AdobeLayerPalette1` |
 | [图形样式](graphic-styles.md) | 外观、面板菜单、标签右键 | AI-GRAPHICSTYLES-001 至 AI-GRAPHICSTYLES-009 | 7 | `ai:panel/Adobe Style Palette`、`ai:menu/Adobe Style Palette` |
