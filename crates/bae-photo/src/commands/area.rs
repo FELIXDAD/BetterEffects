@@ -13,6 +13,7 @@ use bae_blocks::{Blocks, Record};
 use bae_model::tiles::Content;
 use bae_model::{TileFormat, Tiles};
 use rayon::prelude::*;
+use std::sync::Arc;
 
 /// The canvas of a document, as its layers count.
 pub(super) fn canvas_of(info: &PhotoInfo) -> Area {
@@ -33,7 +34,7 @@ fn selected(
     parts: Option<Vec<Part>>,
     info: &PhotoInfo,
     blocks: &Blocks,
-) -> Result<Selection, CommandError> {
+) -> Result<Arc<Selection>, CommandError> {
     let parts = parts.unwrap_or_else(|| {
         vec![Part {
             shape: Shape::All,

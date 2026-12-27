@@ -261,7 +261,7 @@ impl Painter {
             Some(parts) => {
                 let info = super::area::photo_of(stage, &p.to)?;
                 let whole = super::area::canvas_of(&info);
-                Some(Arc::new(Selection::of(parts, whole, &blocks)?))
+                Some(Selection::of(parts, whole, &blocks)?)
             }
             None => None,
         };
