@@ -996,19 +996,21 @@ pub(crate) fn dropdown_with_source(
                         return;
                     }
                 }
-                for (i, item) in items.iter().enumerate() {
-                    if item.starts_with("(-") {
-                        ui.separator();
-                        continue;
+                crate::native_menu::scroll_within_window(ui, |ui| {
+                    for (i, item) in items.iter().enumerate() {
+                        if item.starts_with("(-") {
+                            ui.separator();
+                            continue;
+                        }
+                        let response = ui.selectable_label(i == *selected, *item);
+                        if let Some(class) = source(i) {
+                            crate::a11y::value_source(&response, class);
+                        }
+                        if response.clicked() {
+                            picked = Some(i);
+                        }
                     }
-                    let response = ui.selectable_label(i == *selected, *item);
-                    if let Some(class) = source(i) {
-                        crate::a11y::value_source(&response, class);
-                    }
-                    if response.clicked() {
-                        picked = Some(i);
-                    }
-                }
+                });
             });
         if let Some(i) = picked
             && i != *selected
@@ -1214,7 +1216,7 @@ pub fn list_menu<S: AsRef<str>>(
             let area = egui::ScrollArea::vertical().max_height(room);
             area.show(ui, lines);
         }
-        false => lines(ui),
+        false => crate::native_menu::scroll_within_window(ui, lines),
     }
     picked
 }
