@@ -449,7 +449,7 @@ impl Placement {
     }
 
     /// One of the commands around the layers. (What it says can be so already.)
-    fn command(&mut self, id: &str, params: Json, run: Run<'_>) -> Result<(), String> {
+    fn command(&self, id: &str, params: Json, run: Run<'_>) -> Result<(), String> {
         match self.run(id, params, run) {
             Err(why) if why != NOTHING_CHANGED => Err(why),
             _ => Ok(()),
