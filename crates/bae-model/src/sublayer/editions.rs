@@ -138,6 +138,10 @@ pub(super) fn change(from: Option<&Value>, to: Option<&Value>) -> Option<PiecesC
         (Some(Value::Tiles(from)), Some(Value::Tiles(to))) => {
             TilesChange::between(from, to).map(PiecesChange::Tiles)
         }
+        // (The first stroke: only that is taken back, not what others painted since.)
+        (Some(Value::Tiles(from)), None) => {
+            TilesChange::between(from, &from.emptied()).map(PiecesChange::Tiles)
+        }
         _ => None,
     }
 }

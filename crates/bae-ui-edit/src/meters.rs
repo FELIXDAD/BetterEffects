@@ -3,7 +3,7 @@
 //! the edges.
 
 use bae_ui::theme::{self, color as colors};
-use bae_ui::{Invocation, Panel, PanelContext, tr};
+use bae_ui::{Invocation, Panel, PanelContext, TabInfo, tr};
 use egui::{Align2, Color32, Mesh, Painter, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::actions;
@@ -204,6 +204,10 @@ fn alone(ui: &Ui, i: usize, at: Pos2) {
 }
 
 impl Panel for MetersPanel {
+    fn tab(&self, cx: &PanelContext<'_>) -> TabInfo {
+        TabInfo::new(tr(cx.kind_title)).bare()
+    }
+
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let whole = ui.available_rect_before_wrap();
         let mut session = self.session.lock();

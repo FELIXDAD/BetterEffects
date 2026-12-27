@@ -214,14 +214,17 @@ impl Command for AddTransition {
         for end in &p.ends {
             let t = sequence_with(tx.stage(), &end.clip)?;
             let laid = lay(tx.stage(), &t, &end.clip, end.edge.into(), &wish)?;
-            let path = write(tx, &t, &laid)?;
-            if !out.contains(&path) {
-                set(tx, &path, "match_name", Value::String(p.match_name.clone()))?;
-                for (attr, value) in &p.values {
-                    set(tx, &path, attr, value.clone())?;
-                }
-                out.push(path);
+            // (Asked for on both sides of a cut it is one.)
+            if out.contains(&home(&laid)?) {
+                continue;
             }
+            let path = write(tx, &t, &laid)?;
+            let name = Value::String(p.match_name.clone());
+            set(tx, &path, "match_name", name)?;
+            for (attr, value) in &p.values {
+                set(tx, &path, attr, value.clone())?;
+            }
+            out.push(path);
         }
         if out.is_empty() {
             return Err(CommandError::Failed("no end of a clip was given".into()));
@@ -230,18 +233,23 @@ impl Command for AddTransition {
     }
 }
 
+/// Where the prim of it is.
+fn home(laid: &Laid) -> Result<PrimPath, CommandError> {
+    let name = if laid.comes {
+        TRANSITION_IN
+    } else {
+        TRANSITION_OUT
+    };
+    child(&laid.clip, name)
+}
+
 /// Makes the prim, instead of what was there.
 fn write(tx: &mut Transaction<'_>, t: &Timeline, laid: &Laid) -> Result<PrimPath, CommandError> {
     let (track, clip) = t.clip(&laid.clip).expect("it was laid on a clip");
     if t.tracks[track].info.locked {
         return Err(CommandError::Failed("the track is locked".into()));
     }
-    let name = if laid.comes {
-        TRANSITION_IN
-    } else {
-        TRANSITION_OUT
-    };
-    let path = child(&laid.clip, name)?;
+    let path = home(laid)?;
     let mut old = vec![path.clone()];
     if laid.both {
         // (The clip before it has none of its own there any more.)
