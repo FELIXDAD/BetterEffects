@@ -17,12 +17,13 @@ use bae_ui_panels::project::{
     ProjectSide, View,
 };
 use egui::{Color32, Rect, Ui, pos2, vec2};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::actions;
 use crate::dialogs;
 use crate::habits::Habits;
 use crate::session::SharedEdit;
+use crate::windows::{self, State};
 
 /// A sequence, for the Project panel of any workspace.
 pub(crate) struct Sequences;
@@ -112,6 +113,90 @@ fn folder(program: &SharedEdit, cx: &PanelContext<'_>) -> Option<PrimPath> {
 }
 
 impl EditSide {
+    /// A menu, of an item or not: what its lines do that are of the project.
+    fn lines(
+        &self,
+        ui: &mut Ui,
+        cx: &mut PanelContext<'_>,
+        name: &str,
+        item: Option<Item<'_>>,
+    ) -> Option<Chosen> {
+        let habits = self.program.lock().habits;
+        let item_is =
+            |of: &PrimType| item.is_some_and(|i| matches!(i.kind, Kind::Of(k) if *k == *of));
+        let sequence = item_is(&PrimType::SEQUENCE);
+        let folder_is = item.is_some_and(|i| *i.kind == Kind::Folder);
+        let label = item.map(|i| {
+            let view = cx.stage.prim(i.path);
+            let label = view.and_then(|v| v.static_value("label")?.as_f64());
+            label.unwrap_or(0.0) as i64
+        });
+        let state = |id: &str, params: &Value| State {
+            on: id == actions::CLIP_SET && params["to"].as_i64() == label,
+            // (The others are of what is on the timeline.)
+            off: id != actions::CLIP_SET && id != actions::IMPORT,
+        };
+        let own = |line: &str| {
+            let there = match line {
+                "file_new_bin" | "file_new_sequence" | "file_import" => true,
+                "edit_clear" | "clip_rename" => item.is_some(),
+                "open_timeline" => sequence,
+                "open_source" => item.is_some() && !folder_is,
+                "file_new_sequence_from_clip" => item.is_some() && !folder_is,
+                _ => return None,
+            };
+            Some(State {
+                off: !there,
+                on: false,
+            })
+        };
+        let done = windows::menu_with(ui, cx, (habits, name), &state, &own)?;
+        match (done.line, item) {
+            ("file_new_bin", _) => {
+                let into = folder(&self.program, cx);
+                self.new_folder(cx, into.as_ref());
+            }
+            ("file_new_sequence", _) => cx.invoke(dialogs::NEW_SEQUENCE),
+            ("file_import", _) => cx.invoke(actions::IMPORT),
+            ("edit_clear", _) => {
+                let items = self.selected(cx);
+                self.delete(cx, items, true);
+            }
+            ("clip_rename", _) => return Some(Chosen::Rename),
+            ("open_timeline", Some(item)) => _ = self.open(cx, item),
+            ("open_source", Some(item)) => self.look_at(cx, item.path),
+            ("file_new_sequence_from_clip", _) => {
+                let items = self.selected(cx);
+                self.sequence_of(cx, &items);
+            }
+            _ => {
+                if let Some(does) = done.does {
+                    match does.id == actions::CLIP_SET {
+                        true => self.set_label(cx, &does.params),
+                        false => cx.invoke_with(&does.id, does.params),
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Shows an item in the source monitor.
+    fn look_at(&self, cx: &mut PanelContext<'_>, item: &PrimPath) {
+        self.source.lock().show(item);
+        cx.open_panel("edit_source");
+    }
+
+    /// Gives what is selected here a label ([`actions::CLIP_SET`]).
+    fn set_label(&self, cx: &mut PanelContext<'_>, params: &Value) {
+        let value = json!(actions::set_to(params));
+        let one = |i| json!({"path": i, "attr": "label", "time": Time::ZERO, "value": value});
+        let edits: Vec<_> = self.program.lock().items.iter().map(one).collect();
+        if !edits.is_empty() {
+            cx.invoke_with("attr.set_many", json!({ "edits": edits }));
+        }
+    }
+
     /// A sequence with `items` in it, one behind the other.
     fn sequence_of(&self, cx: &mut PanelContext<'_>, items: &[PrimPath]) {
         self.program.lock().awaits(cx.stage);
@@ -261,44 +346,19 @@ impl ProjectSide for EditSide {
         footer
     }
 
+    /// The lines are the tables' (`windows/context-more.txt`), which of them do something is said
+    /// here; the rest the habits do, or a dialog.
     fn menu(&self, ui: &mut Ui, cx: &mut PanelContext<'_>, on: On<'_>) -> Option<Chosen> {
-        let mut chosen = None;
-        let line = |ui: &mut Ui, title: &str, done: &mut dyn FnMut()| {
-            if ui.button(tr(title)).clicked() {
-                done();
-                ui.close();
-            }
-        };
-        if let On::Item(item) = on {
-            let open = match item.kind {
-                Kind::Of(of) if *of == PrimType::SEQUENCE => "Open in Timeline",
-                _ => "Open in Source Monitor",
-            };
-            if *item.kind != Kind::Folder {
-                line(ui, open, &mut || {
-                    self.open(cx, item);
-                });
-                line(ui, "New Sequence From Clip", &mut || {
-                    let items = self.selected(cx);
-                    self.sequence_of(cx, &items);
-                });
-                ui.separator();
-            }
-            line(ui, "Rename", &mut || chosen = Some(Chosen::Rename));
-            line(ui, "Clear", &mut || {
-                let items = self.selected(cx);
-                self.delete(cx, items, true);
-            });
-            ui.separator();
+        match on {
+            On::Item(item) => self.lines(ui, cx, "item", Some(item)),
+            On::Blank => self.lines(ui, cx, "blank", None),
         }
-        line(ui, "New Bin", &mut || {
-            let into = folder(&self.program, cx);
-            self.new_folder(cx, into.as_ref());
-        });
-        line(ui, "New Sequence", &mut || cx.invoke(dialogs::NEW_SEQUENCE));
+    }
+
+    fn panel_menu(&self, ui: &mut Ui, cx: &mut PanelContext<'_>, _: &mut Map<String, Value>) {
         ui.separator();
-        line(ui, "Import...", &mut || cx.invoke(actions::IMPORT));
-        chosen
+        // (Which one is renamed only its row can say.)
+        _ = self.lines(ui, cx, "panel_project", None);
     }
 
     fn open(&self, cx: &mut PanelContext<'_>, item: Item<'_>) -> bool {
@@ -312,8 +372,7 @@ impl ProjectSide for EditSide {
             // (What cannot be a clip opens where it is from.)
             _ if query::source(cx.stage, item.path).is_none() => false,
             _ => {
-                self.source.lock().show(item.path);
-                cx.open_panel("edit_source");
+                self.look_at(cx, item.path);
                 true
             }
         }
@@ -366,13 +425,7 @@ impl ProjectSide for EditSide {
             actions::DESELECT => self.select(cx, Vec::new()),
             // (A label is the item's here.)
             actions::CLIP_SET if word(action, "attr") == Some("label") => {
-                let value = json!(actions::set_to(&action.params));
-                let one =
-                    |i| json!({"path": i, "attr": "label", "time": Time::ZERO, "value": value});
-                let edits: Vec<_> = self.selected(cx).iter().map(one).collect();
-                if !edits.is_empty() {
-                    cx.invoke_with("attr.set_many", json!({ "edits": edits }));
-                }
+                self.set_label(cx, &action.params);
             }
             // (Clips are not what is copied here.)
             actions::CUT | actions::COPY | actions::PASTE => {
