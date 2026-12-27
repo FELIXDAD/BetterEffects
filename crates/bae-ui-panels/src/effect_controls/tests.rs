@@ -9,6 +9,40 @@ use super::*;
 /// A side of nothing: what a row is without one.
 struct Nothing;
 
+fn controls(prim: &str, def: Option<EffectDef>, match_name: &str) -> Controls {
+    Controls {
+        prim: PrimPath::new(prim).unwrap(),
+        match_name: match_name.to_owned(),
+        def: def.map(Arc::new),
+        enabled: true,
+        inside: Vec::new(),
+    }
+}
+
+/// What is fixed on a clip is one prim: each part opens and closes for itself, and its
+/// parameters are the clip's attributes.
+#[test]
+fn what_is_fixed_on_a_clip_is_kept_apart() {
+    let mut motion = bae_effects::get("ADBE Grid").unwrap().def().clone();
+    motion.category = FIXED.into();
+    motion.params.truncate(1);
+    motion.params[0].match_name = Some("transform:position".into());
+    let id = motion.params[0].id;
+    assert_eq!(attr_of(&motion, id), "transform:position");
+    let clip = "/sequence/tracks/v1/clip";
+    let motion = controls(clip, Some(motion), "motion");
+    let mut opacity = motion.clone();
+    opacity.match_name = "opacity".into();
+    let mut state = ControlsState::default();
+    state.set_key_open(motion.key(), false);
+    assert!(state.collapsed.contains(&motion.key()));
+    assert!(!state.collapsed.contains(&opacity.key()));
+    // An effect is what its path says, for the keys of BAE's timeline too.
+    let effect = controls("/comp/layers/a/effects/fx", None, "ADBE Grid");
+    state.set_open(&effect.prim, false);
+    assert!(state.collapsed.contains(&effect.key()));
+}
+
 impl ControlsSide for Nothing {
     fn value(&mut self, _: &Stage, _: &PrimPath, _: &str, _: Time) -> Option<Value> {
         None
@@ -18,10 +52,10 @@ impl ControlsSide for Nothing {
     }
     fn edit(&mut self, _: &mut PanelContext<'_>, _: &PrimPath, _: &str, _: Time, _: Edit) {}
     fn let_go(&mut self) {}
-    fn is_selected(&self, _: &PrimPath) -> bool {
+    fn is_selected(&self, _: &Controls) -> bool {
         false
     }
-    fn click(&mut self, _: &mut PanelContext<'_>, _: &PrimPath, _: Modifiers) {}
+    fn click(&mut self, _: &mut PanelContext<'_>, _: &Controls, _: Modifiers) {}
 }
 
 #[test]
@@ -80,8 +114,9 @@ fn supervised_button_click_dispatches_once_with_disk_id_and_time() {
                         &resources,
                         &mut requests,
                     );
+                    let of = controls(effect.as_str(), None, "ADBE Grid");
                     let row = OwnRow {
-                        of: &effect,
+                        of: &of,
                         def: &def,
                         param: &param,
                         depth: 1,
@@ -125,15 +160,8 @@ fn effect_menu_system_lines_are_the_drawn_ones() {
         let def = bae_effects::get(match_name).map(|e| e.def().clone());
         let ctx = bae_ui::testing::ctx_with_fonts();
         let drawn = bae_ui::testing::drawn_menu_lines(&ctx, |ui| {
-            effect_menu(
-                ui,
-                &mut cx,
-                &mut Nothing,
-                &effect,
-                def.as_ref(),
-                match_name,
-                Time::ZERO,
-            );
+            let of = controls(effect.as_str(), def.clone(), match_name);
+            effect_menu(ui, &mut cx, &mut Nothing, &of, Time::ZERO);
         });
         let lines = bae_ui::native_menu::top_lines(&effect_menu_lines(match_name, def.as_ref()));
         assert_eq!(lines.len(), 4);

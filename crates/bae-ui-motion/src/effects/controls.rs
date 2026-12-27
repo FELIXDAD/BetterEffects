@@ -78,13 +78,13 @@ impl ControlsSide for LayerControls<'_> {
         self.session.lock().scrub = None;
     }
 
-    fn is_selected(&self, effect: &PrimPath) -> bool {
-        self.session.lock().selected_effects.contains(effect)
+    fn is_selected(&self, of: &Controls) -> bool {
+        self.session.lock().selected_effects.contains(&of.prim)
     }
 
-    fn click(&mut self, cx: &mut PanelContext<'_>, effect: &PrimPath, modifiers: Modifiers) {
+    fn click(&mut self, cx: &mut PanelContext<'_>, of: &Controls, modifiers: Modifiers) {
         let mut session = self.session.lock();
-        session.click_effect(cx.stage, effect, modifiers);
+        session.click_effect(cx.stage, &of.prim, modifiers);
     }
 
     fn dragged(&self, stage: &Stage, effect: &PrimPath) -> EffectDrag {
@@ -143,9 +143,9 @@ impl ControlsSide for LayerControls<'_> {
         }
     }
 
-    fn above(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, of: &PrimPath, def: &EffectDef) {
-        if def.match_name == bae_model::effect::stabilizer::MATCH_NAME {
-            crate::tracker::stabilizer::controls(ui, cx, of);
+    fn above(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, of: &Controls) {
+        if of.match_name == bae_model::effect::stabilizer::MATCH_NAME {
+            crate::tracker::stabilizer::controls(ui, cx, &of.prim);
         }
     }
 
@@ -160,7 +160,7 @@ impl ControlsSide for LayerControls<'_> {
         match row.def.match_name.as_str() {
             bae_motion::camera_track::MATCH_NAME => camera_rows(ui, cx, row, look),
             liquify::MATCH_NAME if row.param.id == liquify::TOOL => {
-                self.liquify_tools(ui, cx, row.of);
+                self.liquify_tools(ui, cx, &row.of.prim);
                 true
             }
             _ => false,
@@ -175,7 +175,7 @@ impl ControlsSide for LayerControls<'_> {
         value: Option<&Value>,
     ) -> Option<Edit> {
         let (name, id) = (&row.def.match_name, row.param.id);
-        super::exr::control(ui, self.session, row.of, name, id, value, row.now)
+        super::exr::control(ui, self.session, &row.of.prim, name, id, value, row.now)
     }
 
     fn is_off(&self, stage: &Stage, of: &PrimPath, def: &EffectDef, param: u32) -> bool {
@@ -305,7 +305,7 @@ impl LayerControls<'_> {
 /// Analyze, Cancel and Create Camera buttons.
 fn camera_rows(ui: &mut Ui, cx: &mut PanelContext<'_>, of: OwnRow<'_>, look: &Look) -> bool {
     use crate::tracker::camera::{ANALYZE, CANCEL, CREATE_CAMERA, RESULT, press, rows};
-    let (effect, param) = (of.of, of.param.id);
+    let (effect, param) = (&of.of.prim, of.param.id);
     if !matches!(param, ANALYZE | CANCEL | CREATE_CAMERA | RESULT) {
         return false;
     }
