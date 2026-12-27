@@ -651,6 +651,13 @@ pub(crate) fn show(
     if effects.is_empty() {
         return false;
     }
+    // Left of what is in the rows is empty (under them: the effects' arrows are
+    // there), as is all below them.
+    let margin = ui.available_rect_before_wrap();
+    let margin = margin.with_max_x(margin.left() + 18.0);
+    let margin = ui.interact(margin, ui.id().with("margin"), Sense::click());
+    let margin = margin.labeled(egui::WidgetType::Other, tr("Effect Controls"));
+    empty_place(ui, session, &margin);
     let registries = super::registries(cx.resources);
     if cx.focused && state.rename.is_none() && bae_ui::panel_key_pressed(ui, egui::Key::Enter) {
         let s = session.lock();
@@ -741,8 +748,10 @@ pub(crate) fn show(
     let rest = ui.available_rect_before_wrap();
     let end = ui.allocate_rect(
         Rect::from_min_size(rest.min, vec2(rest.width(), rest.height().max(ROW_H))),
-        Sense::hover(),
+        Sense::click(),
     );
+    let end = end.labeled(egui::WidgetType::Other, tr("Effect Controls"));
+    empty_place(ui, session, &end);
     if let Some(dragged) = end.dnd_hover_payload::<super::EffectDrag>()
         && let Some(moved) = dragged.moved_within(layer)
     {
@@ -758,6 +767,14 @@ pub(crate) fn show(
         }
     }
     true
+}
+
+/// A click on an empty place deselects the effects, and the layer stays selected
+/// (AE 26; with Shift or Cmd/Ctrl nothing changes).
+fn empty_place(ui: &Ui, session: &SharedSession, place: &egui::Response) {
+    if place.clicked() && !ui.input(|i| i.modifiers.shift || i.modifiers.command) {
+        session.lock().select_effects(Vec::new());
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -631,6 +631,77 @@ def _(d):
     closes(d, lambda: d.hand.click(d.middle("^Preview$", (1600, 80, 1920, 120))))
 
 
+# ---- Empty places (docs/reference/ae/interaction/empty-places.md)
+
+
+def clicked_empty(d, select, places):
+    """A click on each of these places, from the same selection: nothing in the comp may be selected after it."""
+    for what, at in places:
+        d.script(FIND + select + "; 'set';")
+        d.settle(2)
+        before = json.loads(d.selection())
+        assert before["layers"], f"nothing was selected before {what}"
+        d.hand.click(at)
+        left = until(lambda: not any(json.loads(d.selection())[k] for k in ("layers", "properties", "keyframes")), 4, None)
+        assert left, f"still selected after a click on {what} {at}: {json.loads(d.selection())}"
+
+
+def middle(box):
+    left, top, right, bottom = box
+    return (left + right) / 2, (top + bottom) / 2
+
+
+POSITION = 'var l = c.layer("Red"), p = l.property("Transform").property("Position"); l.selected = true; p.setSelectedAtKey(1, true)'
+
+
+@case("empty", "the empty parts of a property's row clicked", "nothing is selected", "selection", select=picked("Red"))
+def _(d):
+    left, top, right, bottom = d.show("Red", "P", "Position$")[0]
+    y, unit = (top + bottom) / 2, d.bae.scale()
+    parent, graph = d.rect("“Red” · Parent & Link$"), d.bar("Red")
+    clicked_empty(d, POSITION, [
+        # (The arrows of its keyframes are in the columns of the eye, the speaker and the solo switch.)
+        ("the lock's column", (middle(d.rect("“Red” · Lock$"))[0], y)), ("the number's column", (left - 45 * unit, y)),
+        ("the parent's column", (middle(parent)[0], y)), ("the top of the row there", (middle(parent)[0], top + 2 * unit)),
+        ("the end of the outline", (parent[2] + 8 * unit, y)), ("the time graph", (graph[2] - 30 * unit, y))])
+
+
+@case("empty", "a frame drawn from the empty part of a property's row", "the property and its keyframes are selected", "selection:keyframes", select=picked("Blue"))
+def _(d):
+    left, top, right, bottom = d.show("Red", "P", "Position$")[0]
+    d.script(FIND + picked("Blue") + "; 'set';")
+    d.settle(2)
+    x, y = middle(d.rect("“Red” · Parent & Link$"))[0], (top + bottom) / 2
+    d.hand.drag((x, y), (x - 60 * d.bae.scale(), y + 3))
+    now = json.loads(d.selection())
+    assert len(now["layers"]) == 1 and len(now["properties"]) == 1 and len(now["keyframes"]) == 2, now
+    print("selected by the frame:", now, flush=True)
+
+
+@case("empty", "the empty parts of a layer's row clicked", "nothing is selected", "selection", select=picked("Red"))
+def _(d):
+    unit, box = d.bae.scale(), d.bar("Blue")
+    y, eye, solo, parent = middle(box)[1], d.rect("“Blue” · Video$"), d.rect("“Blue” · Solo$"), d.rect("“Blue” · Parent & Link$")
+    clicked_empty(d, picked("Red"), [
+        ("no speaker there", ((eye[2] + solo[0]) / 2, y)), ("the end of the outline", (parent[2] + 8 * unit, y)),
+        ("the time graph behind the bar", (box[2] + 40 * unit, y))])
+
+
+@case("empty", "below the layers clicked", "nothing is selected", "selection", select=picked("Red"))
+def _(d):
+    lowest = max(r[3] for r in d.rects(" · Duration Bar$"))
+    unit, parent = d.bae.scale(), d.rect("“Red” · Parent & Link$")
+    clicked_empty(d, picked("Red"), [
+        ("the names", (d.layer("Red")[0], lowest + 25 * unit)), ("the parent's column", (middle(parent)[0], lowest + 25 * unit)),
+        ("the time graph", (middle(d.bar("Red"))[0], lowest + 25 * unit))])
+
+
+@case("empty", "beside the composition clicked", "nothing is selected", "selection", select=picked("Red"))
+def _(d):
+    left, top, right, bottom = d.rect("^Composition$", VIEWER)
+    clicked_empty(d, POSITION, [("the grey on the left", ((left + d.comp(0, 0)[0]) / 2, (top + bottom) / 2)), ("in the comp", d.comp(200, 160))])
+
+
 # ---- Effects
 
 

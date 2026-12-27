@@ -4704,13 +4704,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .filter(|l| !query::is_locked(stage, l) && !(hide_shy && on(l, "shy")))
                 .collect();
         }
-        ids::DESELECT_ALL => {
-            s.selected_layers.clear();
-            s.selected_keys.clear();
-            s.selected_props.clear();
-            s.selected_groups.clear();
-            s.selected_effects.clear();
-        }
+        ids::DESELECT_ALL => s.deselect_all(),
         ids::REVEAL => {
             let what = inv
                 .params

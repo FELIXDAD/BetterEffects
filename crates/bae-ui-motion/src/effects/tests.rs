@@ -7,7 +7,7 @@ use bae_effects::registries::ParamNames;
 use bae_model::{AuthorId, CommandRegistry, PrimPath, Stage, Value};
 use bae_ui::menu::MenuContext;
 use bae_ui::{ActionHandler, Invocation, Panel, PanelContext, PanelId, PanelRequests};
-use egui::{Pos2, RawInput, Rect, vec2};
+use egui::{Pos2, RawInput, Rect, pos2, vec2};
 use serde_json::json;
 
 use super::*;
@@ -2183,6 +2183,77 @@ fn effects_select_with_click_cmd_and_shift_like_ae() {
     fx.edit(crate::actions::ids::DELETE);
     assert!(fx.stage.has_prim(&layer));
     assert_eq!(fx.stack(&layer), ["Tint", "Fill"]);
+}
+
+/// AE 26 (docs/reference/ae/interaction/empty-places.md): a click below the
+/// effects or left of what is in their rows deselects them, and the layer stays;
+/// with Shift or Cmd/Ctrl nothing changes, and beside a value nothing either.
+#[test]
+fn an_empty_place_of_effect_controls_deselects_the_effects_alone() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let fill = fx.apply(&layer, "ADBE Fill");
+    let session = fx.resources.get::<SharedSession>().unwrap().clone();
+    let mut panel = crate::EffectControlsPanel::default();
+    let id = PanelId::new("effect_controls");
+    let mut time = 0.0;
+    let mut frame = |fx: &Fx, events: Vec<egui::Event>, modifiers: egui::Modifiers| {
+        let mut requests = PanelRequests::default();
+        let mut all = vec![egui::Event::ModifiersChanged(modifiers)];
+        all.extend(events);
+        time += 1.0 / 60.0;
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(320.0, 700.0))),
+            events: all,
+            time: Some(time),
+            ..Default::default()
+        };
+        let mut out = fx.ctx.run_ui(raw, |ui| {
+            let mut cx = PanelContext::new(
+                &id,
+                "effect_controls",
+                &fx.stage,
+                &fx.author,
+                &fx.resources,
+                &mut requests,
+            );
+            panel.ui(ui, &mut cx);
+        });
+        out.textures_delta.clear();
+        assert!(
+            requests.invocations.is_empty(),
+            "{:?}",
+            requests.invocations
+        );
+    };
+    let none = egui::Modifiers::NONE;
+    let row = pos2(5.0, 60.0);
+    let below = pos2(150.0, 600.0);
+    for (at, mods, left) in [
+        (row, none, 0),
+        (below, none, 0),
+        (below, egui::Modifiers::SHIFT, 1),
+        (below, egui::Modifiers::COMMAND, 1),
+        (pos2(295.0, 60.0), none, 1),
+    ] {
+        session.lock().select_effects(vec![fill.clone()]);
+        frame(&fx, Vec::new(), none);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: mods,
+        };
+        frame(&fx, vec![egui::Event::PointerMoved(at)], mods);
+        frame(&fx, vec![button(true)], mods);
+        frame(&fx, vec![button(false)], mods);
+        let (effects, layers) = {
+            let s = session.lock();
+            (s.selected_effects.len(), s.selected_layers.clone())
+        };
+        assert_eq!(effects, left, "{at:?} {mods:?}");
+        assert_eq!(layers, vec![layer.clone()], "{at:?}");
+    }
 }
 
 #[test]
