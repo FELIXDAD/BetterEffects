@@ -160,13 +160,14 @@ menubar ps.menus "Menu Bar" "菜单栏"
     item assign_profile "Assign Profile..." "指定配置文件..." opens=ps.assign_profile
     item convert_to_profile "Convert to Profile..." "转换为配置文件..." opens=ps.convert_profile
     line
-    item keyboard_shortcuts "Keyboard Shortcuts..." "键盘快捷键..." key=Cmd+Alt+Shift+K opens=ps.keyboard_shortcuts
+    item keyboard_shortcuts "Keyboard Shortcuts..." "键盘快捷键..." key=Cmd+Alt+Shift+K runs=app.keyboard_shortcuts
     item menus "Menus..." "菜单..." key=Cmd+Alt+Shift+M opens=ps.keyboard_shortcuts
     item toolbar "Toolbar..." "工具栏..." opens=ps.customize_toolbar
+    # (General and Interface open the program's own settings; Photoshop's pages are not made.)
     menu preferences_menu "Preferences" "首选项"
-      item general "General..." "常规..." key=Cmd+K opens=ps.preferences
+      item general "General..." "常规..." key=Cmd+K runs=app.settings
       line
-      item interface "Interface..." "界面..." opens=ps.preferences
+      item interface "Interface..." "界面..." runs=app.settings
       item workspace "Workspace..." "工作区..." opens=ps.preferences
       item notifications "Notifications..." "通知..." opens=ps.preferences
       item tools "Tools..." "工具..." opens=ps.preferences
