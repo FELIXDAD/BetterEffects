@@ -1,6 +1,6 @@
 # 源监视器 / Source Monitor
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已实测三种尺寸、菜单、底排及按钮编辑器、三组三点插入与覆盖、四点长度不同时的五项插入与覆盖、6 个菜单落点。其余交互待测。共 71 项。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已实测三种尺寸、菜单、底排及按钮编辑器、三组三点插入与覆盖、四点长度不同时的五项插入与覆盖、6 个菜单落点、匹配帧和反转匹配帧。其余交互待测。共 82 项。
 
 下列外观与按钮项覆盖 「pr:panel/source-monitor」、「pr:menu/window.source-monitor」。详见 [source-monitor.json](source-monitor.json)。
 
@@ -606,3 +606,139 @@ PR-SOURCE-MONITOR-313　先选中 [0,395) 的 V1/A1。再将焦点交给源监�
 本机图名为 source-monitor-b-i4.png。尺寸 2964 × 839〔1976 × 559.33〕。
 
 另见本机图 source-monitor-b-i4pre.png、fit-clip-b-i4open.png、fit-clip-b-i4.png。
+
+## 匹配帧与反转匹配帧 / Match Frame and Reverse Match Frame
+
+自制 25 fps 逐帧编号素材，共 1600 帧。时间轴放两遍，每遍在源第 800 帧切开。V1、A1 从左到右为四对互链片段，每段 800 帧，源入点依次为 0、800、0、800。帧从 0 数，区间右端不含。链接选择开启。默认 V1 和 A1 均为目标轨，无选中项。按 F 前时间轴有焦点。源范围由源标尺灰带、时长和切点核对，序列帧另由保存值核对。只测了同一素材重复使用，未测多层遮挡。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。
+
+### PR-SOURCE-MONITOR-319 匹配第二段中的帧
+
+「pr:panel/source-monitor」、「pr:menu/sequence.match-frame」、「pr:panel/timeline」、「pr:panel/program-monitor」
+
+播放头在第二段内第 967 帧。按一次 F。
+
+焦点移到源监视器，显示源第 967 帧（00:00:38:17）。源标尺高亮 [800,1600)，时长 00:00:32:00。序列仍在 967。源高亮从中间切点开始，持续至素材尾。
+
+本机图名为 source-monitor-c-match2.png。尺寸 1448 × 1002〔965.33 × 668〕。
+
+另见本机图 timeline-b-match2.png、program-monitor-c-match2.png。
+
+### PR-SOURCE-MONITOR-320 匹配相邻两次使用的分界帧
+
+「pr:panel/source-monitor」、「pr:menu/sequence.match-frame」、「pr:panel/timeline」、「pr:panel/program-monitor」
+
+源中原来显示第 967 帧。序列到第二、三段的切点 1600。按一次 F。
+
+焦点移到源监视器，显示源第 0 帧（00:00:00:00）。源标尺高亮 [0,800)，时长 00:00:32:00。序列仍在 1600。命中右侧的第三段，源高亮移至前半段。
+
+本机图名为 source-monitor-c-matchboundary.png。尺寸 1448 × 1002〔965.33 × 668〕。
+
+另见本机图 timeline-b-matchboundary.png、program-monitor-c-matchboundary.png。
+
+### PR-SOURCE-MONITOR-321 匹配第三段中的帧
+
+「pr:panel/source-monitor」、「pr:menu/sequence.match-frame」、「pr:panel/timeline」、「pr:panel/program-monitor」
+
+序列第 1867 帧，距第三段起点 267 帧。按一次 F。
+
+焦点移到源监视器，显示源第 267 帧（00:00:10:17）。源标尺高亮 [0,800)，时长 00:00:32:00。序列仍在 1867。
+
+本机图名为 source-monitor-c-match3.png。尺寸 1448 × 1002〔965.33 × 668〕。
+
+另见本机图 timeline-b-match3.png、program-monitor-c-match3.png。
+
+### PR-SOURCE-MONITOR-322 匹配序列的最后一帧
+
+「pr:panel/source-monitor」、「pr:menu/sequence.match-frame」、「pr:panel/timeline」、「pr:panel/program-monitor」
+
+序列第 3199 帧。按一次 F。
+
+焦点移到源监视器，显示源第 1599 帧（00:01:03:24）。源标尺高亮 [800,1600)，时长 00:00:32:00。序列仍在 3199。
+
+本机图名为 source-monitor-c-match4.png。尺寸 1448 × 1002〔965.33 × 668〕。
+
+另见本机图 timeline-b-match4.png、program-monitor-c-match4.png。
+
+### PR-SOURCE-MONITOR-323 序列片尾之后
+
+「pr:panel/source-monitor」、「pr:menu/sequence.match-frame」、「pr:panel/timeline」、「pr:panel/program-monitor」
+
+接上条，移到尾界 3200，播放头下没有片段。按一次 F。
+
+焦点留在时间轴。源监视器仍显示源第 1599 帧（00:01:03:24）。源标尺高亮 [800,1600)，时长 00:00:32:00。序列仍在 3200。画面、范围与上条相同。
+
+本机图名为 source-monitor-c-matchend.png。尺寸 1448 × 1002〔965.33 × 668〕。
+
+另见本机图 timeline-b-matchend.png、program-monitor-c-matchend.png。
+
+### PR-SOURCE-MONITOR-324 选中另一段再匹配
+
+「pr:panel/source-monitor」、「pr:menu/sequence.match-frame」、「pr:panel/timeline」、「pr:panel/program-monitor」
+
+播放头在第三段的 1800。点时间轴 V1 的 (886,474)〔590.67,316〕 选中第二对。按一次 F。
+
+焦点移到源监视器，显示源第 200 帧（00:00:08:00）。源标尺高亮 [0,800)，时长 00:00:32:00。序列仍在 1800。白框保留在第二对。匹配使用第三段。
+
+本机图名为 source-monitor-c-matchselect.png。尺寸 1448 × 1002〔965.33 × 668〕。
+
+另见本机图 timeline-b-matchselect.png、program-monitor-c-matchselect.png。
+
+### PR-SOURCE-MONITOR-325 仅音频轨为目标
+
+「pr:panel/source-monitor」、「pr:menu/sequence.match-frame」、「pr:panel/timeline」、「pr:panel/program-monitor」
+
+清空选择。仅 A1 目标按钮亮，序列第 1900 帧。按一次 F。
+
+焦点移到源监视器，显示源第 300 帧（00:00:12:00）。源标尺高亮 [0,800)，时长 00:00:32:00。序列仍在 1900。源仍显示编号视频。
+
+本机图名为 source-monitor-c-matchonlya.png。尺寸 1448 × 1002〔965.33 × 668〕。
+
+另见本机图 timeline-b-matchonlya.png、program-monitor-c-matchonlya.png。
+
+### PR-SOURCE-MONITOR-326 仅视频轨为目标
+
+「pr:panel/source-monitor」、「pr:menu/sequence.match-frame」、「pr:panel/timeline」、「pr:panel/program-monitor」
+
+仅 V1 目标按钮亮，序列第 2000 帧。按一次 F。
+
+焦点移到源监视器，显示源第 400 帧（00:00:16:00）。源标尺高亮 [0,800)，时长 00:00:32:00。序列仍在 2000。
+
+本机图名为 source-monitor-c-matchonlyv.png。尺寸 1448 × 1002〔965.33 × 668〕。
+
+另见本机图 timeline-b-matchonlyv.png、program-monitor-c-matchonlyv.png。
+
+### PR-SOURCE-MONITOR-327 全部目标按钮关闭
+
+「pr:panel/source-monitor」、「pr:menu/sequence.match-frame」、「pr:panel/timeline」、「pr:panel/program-monitor」
+
+V1、A1 目标按钮都灰，序列第 2100 帧。按一次 F。
+
+焦点移到源监视器，显示源第 500 帧（00:00:20:00）。源标尺高亮 [0,800)，时长 00:00:32:00。序列仍在 2100。两个按钮仍灰。
+
+本机图名为 source-monitor-c-matchnone.png。尺寸 1448 × 1002〔965.33 × 668〕。
+
+另见本机图 timeline-b-matchnone.png、program-monitor-c-matchnone.png。
+
+### PR-SOURCE-MONITOR-328 反转匹配到后一次使用
+
+「pr:panel/source-monitor」、「pr:menu/sequence.reverse-match-frame」、「pr:panel/timeline」、「pr:panel/program-monitor」
+
+重新点亮 V1、A1。在序列第 1800 帧按 F，源显示第 200 帧。点源监视器时码 (92,820)〔61.33,546.67〕，全选后输入 00001017 并回车。核对源第 267 帧、序列仍为 1800。按一次 Shift+R。
+
+序列播放头跳到第 1867 帧（00:01:14:17）。源仍为第 267 帧，源范围仍是 [0,800)，焦点留在源监视器。这次到第三段。
+
+本机图名为 source-monitor-c-mfirst267.png。尺寸 1448 × 1002〔965.33 × 668〕。
+
+另见本机图 timeline-b-mfirst267.png、program-monitor-c-mfirst267.png、source-monitor-c-mbefore267.png、program-monitor-c-mbefore267.png。
+
+### PR-SOURCE-MONITOR-329 再按一次反转匹配
+
+「pr:panel/source-monitor」、「pr:menu/sequence.reverse-match-frame」、「pr:panel/timeline」、「pr:panel/program-monitor」
+
+接上条，序列第 1867 帧。源第 267 帧，未点其他面板。按一次 Shift+R。
+
+序列播放头跳到第 267 帧（00:00:10:17）。源仍为第 267 帧，源范围仍是 [0,800)，焦点留在源监视器。这次到第一段，两次命中相距 1600 帧。
+
+本机图名为 source-monitor-c-msecond267.png。尺寸 1448 × 1002〔965.33 × 668〕。
+
+另见本机图 timeline-b-msecond267.png、program-monitor-c-msecond267.png。
