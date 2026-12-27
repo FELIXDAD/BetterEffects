@@ -55,6 +55,8 @@ pub fn register_commands(r: &mut CommandRegistry) -> Result<(), CommandError> {
     // Covers in part: `pr:PR-TL-011`, `pr:PR-TL-016`: the command only
     r.register(DeleteClips)?;
     r.register(CloseGap)?;
+    // Covers in part: `pr:PR-MON-012`: not compared with Premiere yet
+    r.register(RemoveRange)?;
     // Covers in part: `pr:PR-TL-034`: the command only, no Linked Selection switch
     r.register(LinkClips)?;
     // Covers in part: `pr:menu/clip.group`, `pr:menu/clip.ungroup`: a group in a group is not one of its own
@@ -921,6 +923,43 @@ impl Command for CloseGap {
                 None => refuse(format!("{track} is not a track of it")),
             }
         })
+    }
+}
+
+pub struct RemoveRange;
+
+#[derive(Deserialize, JsonSchema)]
+pub struct RemoveRangeParams {
+    pub sequence: PrimPath,
+    pub from: Time,
+    pub to: Time,
+    pub tracks: Vec<PrimPath>,
+    /// What follows moves up.
+    #[serde(default)]
+    pub close: bool,
+    #[serde(default = "yes")]
+    pub sync_lock: bool,
+    /// The sequence's in and out points have been used: they go.
+    #[serde(default)]
+    pub clear_marks: bool,
+}
+
+impl Command for RemoveRange {
+    type Params = RemoveRangeParams;
+    type Output = ();
+    const ID: &'static str = "sequence.remove_range";
+    const TITLE: &'static str = "Lift / Extract";
+    const DESCRIPTION: &'static str = "Take away what is on tracks between two times, clips that go beyond are cut there; what follows stays (lift) or moves up (extract).";
+
+    fn run(&self, tx: &mut Transaction<'_>, p: RemoveRangeParams) -> Result<(), CommandError> {
+        edit(tx, &p.sequence, |draft| {
+            draft.remove_range(&p.tracks, (p.from, p.to), p.close, p.sync_lock)
+        })?;
+        if p.clear_marks {
+            clear(tx, &p.sequence, "mark_in")?;
+            clear(tx, &p.sequence, "mark_out")?;
+        }
+        Ok(())
     }
 }
 

@@ -614,3 +614,49 @@ fn a_cut_is_trimmed_by_frames() {
     assert_eq!(b.picture(), four().picture());
     assert_eq!(b.now(), 3.84);
 }
+
+/// Not measured yet, but what everybody knows of it: Q and W take away what is before and behind
+/// the playhead, E and its like bring a cut to it, `;` and `'` take away what is marked.
+#[test]
+fn to_the_playhead() {
+    let done = |at: f64, id: &str, params: Value| {
+        let mut b = four();
+        b.look_at(at);
+        b.action(id, params);
+        b.frame(Vec::new());
+        let there = b.picture();
+        assert_eq!(there[1], there[0].replace('V', "A"));
+        (there[0].clone(), b.now())
+    };
+    let trim = "edit.trim_to_playhead";
+    let head = done(3.0, trim, json!({"side": "head", "close": true}));
+    assert_eq!(head, ("V1 0-2@4 2-3@5 3-5@4 5-7@4".into(), 2.0));
+    let tail = done(3.0, trim, json!({"side": "tail", "close": true}));
+    assert_eq!(tail, ("V1 0-2@4 2-3@4 3-5@4 5-7@4".into(), 3.0));
+    let gap = done(3.0, trim, json!({"side": "head"}));
+    assert_eq!(gap, ("V1 0-2@4 3-4@5 4-6@4 6-8@4".into(), 3.0));
+    let next = done(3.0, "edit.extend_edit", json!({"to": "next"}));
+    assert_eq!(next, ("V1 0-2@4 2-3@4 3-6@3 6-8@4".into(), 3.0));
+    let previous = done(3.0, "edit.extend_edit", json!({"to": "previous"}));
+    assert_eq!(previous, ("V1 0-3@4 3-4@5 4-6@4 6-8@4".into(), 3.0));
+
+    for (close, there) in [
+        (false, "V1 0-1@4 3-4@5 4-6@4 6-8@4"),
+        (true, "V1 0-1@4 1-2@5 2-4@4 4-6@4"),
+    ] {
+        let mut b = four();
+        b.action("edit.lift", json!({ "close": close }));
+        assert_eq!(b.picture(), four().picture());
+        b.look_at(1.0);
+        b.action("edit.mark", json!({"what": "in"}));
+        b.look_at(2.96);
+        b.action("edit.mark", json!({"what": "out"}));
+        b.action("edit.lift", json!({ "close": close }));
+        assert_eq!(b.picture(), [there.to_owned(), there.replace('V', "A")]);
+        b.frame(Vec::new());
+        assert_eq!(b.session.lock().marks(), (None, None));
+        // One step back.
+        b.undo();
+        assert_eq!(b.picture(), four().picture());
+    }
+}

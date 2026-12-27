@@ -110,8 +110,12 @@ impl Panel for MonitorPanel {
             .below
             .ui(ui, cx, &mut session, shown.as_deref(), (below, late));
         drop(session);
-        if let Some(action) = pressed.or(trimmed) {
-            self.run(&action, cx);
+        match pressed.or(trimmed) {
+            Some(own) if own.id.starts_with("monitor.") => {
+                self.below.set(&own.id, to(&own.params));
+            }
+            Some(action) => _ = self.run(&action, cx),
+            None => {}
         }
     }
 
@@ -194,6 +198,11 @@ fn overlays(
     }
 }
 
+/// What a line of a menu or a button of the monitor's own turns to.
+fn to(params: &Value) -> u32 {
+    params["to"].as_u64().unwrap_or(0) as u32
+}
+
 fn open(resources: &Resources, kit: &Kit) -> Option<Screen> {
     let gpu = resources.get::<Arc<GpuContext>>()?.clone();
     let registry = resources.get::<Arc<ViewportTextureRegistry>>()?.clone();
@@ -208,7 +217,6 @@ impl MonitorPanel {
             Deck::Source => "source",
         };
         let empty = session.timeline().is_none();
-        let to = |params: &Value| params["to"].as_u64().unwrap_or(0) as u32;
         let below = &self.below;
         let state = |id: &str, params: &Value| State {
             off: empty,
