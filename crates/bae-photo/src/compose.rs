@@ -162,8 +162,7 @@ impl Plan {
         let mut draw = Draw {
             at: at.map(|v| v * i32::from(SIDE)),
             blocks,
-            missing: Vec::new(),
-            unfit: Vec::new(),
+            lacks: Lacks::default(),
             info: &self.info,
             levels: match self.info.depth {
                 32 => 0.0,
@@ -181,8 +180,8 @@ impl Plan {
         }
         Picture {
             rgba,
-            missing: draw.missing,
-            unfit: draw.unfit,
+            missing: draw.lacks.missing,
+            unfit: draw.lacks.unfit,
         }
     }
 }
@@ -427,8 +426,7 @@ struct Draw<'d> {
     /// Its first pixel.
     at: [i32; 2],
     blocks: &'d mut dyn Source,
-    missing: Vec<BlockName>,
-    unfit: Vec<BlockName>,
+    lacks: Lacks,
     info: &'d PhotoInfo,
     levels: f32,
 }
@@ -530,7 +528,7 @@ impl Draw<'_> {
     fn pixels(&mut self, placed: &Placed) -> Vec<Pixel> {
         let mut out = vec![[0.0; 4]; PIXELS];
         for (tile, corner) in placed.parts(self.at) {
-            let Some(bytes) = self.laid(&placed.tiles, tile, true) else {
+            let Some(bytes) = laid(&placed.tiles, tile, true, self.blocks, &mut self.lacks) else {
                 continue;
             };
             let format = placed.tiles.format();
@@ -548,7 +546,8 @@ impl Draw<'_> {
         let mut out = vec![mask.outside; PIXELS];
         if let Some(placed) = &mask.pixels {
             for (tile, corner) in placed.parts(self.at) {
-                let Some(bytes) = self.laid(&placed.tiles, tile, false) else {
+                let Some(bytes) = laid(&placed.tiles, tile, false, self.blocks, &mut self.lacks)
+                else {
                     continue;
                 };
                 let size = usize::from(placed.tiles.format().bytes);
@@ -564,56 +563,71 @@ impl Draw<'_> {
         }
         out
     }
+}
 
-    /// What is in a place, all strokes on each other. `None`: nothing.
-    fn laid(&mut self, tiles: &Tiles, at: [i32; 2], alpha: bool) -> Option<Vec<u8>> {
-        let mut records: Vec<(BlockName, Arc<Record>)> = Vec::new();
-        for tile in tiles.stack(at) {
-            match tile.content {
-                Content::Block(name) => match self.blocks.block(name) {
-                    Some(record) if record.format == tiles.format() => records.push((name, record)),
-                    Some(_) => self.unfit.push(name),
-                    None => self.missing.push(name),
-                },
-                Content::Nothing => records.clear(),
-                Content::Beneath => {}
-            }
+/// What of a picture could not be had.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Lacks {
+    /// [`Picture::missing`].
+    pub missing: Vec<BlockName>,
+    /// [`Picture::unfit`].
+    pub unfit: Vec<BlockName>,
+}
+
+/// What is in a place, all strokes on each other. `None`: nothing.
+pub(crate) fn laid(
+    tiles: &Tiles,
+    at: [i32; 2],
+    alpha: bool,
+    blocks: &mut dyn Source,
+    lacks: &mut Lacks,
+) -> Option<Vec<u8>> {
+    let mut records: Vec<(BlockName, Arc<Record>)> = Vec::new();
+    for tile in tiles.stack(at) {
+        match tile.content {
+            Content::Block(name) => match blocks.block(name) {
+                Some(record) if record.format == tiles.format() => records.push((name, record)),
+                Some(_) => lacks.unfit.push(name),
+                None => lacks.missing.push(name),
+            },
+            Content::Nothing => records.clear(),
+            Content::Beneath => {}
         }
-        if let [(_, one)] = &records[..] {
-            return Some(one.pixels.clone());
-        }
-        // What each was painted on, where that is not what is there: without it a stroke lies as
-        // if there had been nothing.
-        let mut under: Vec<Option<Arc<Record>>> = Vec::with_capacity(records.len());
-        let (mut there, mut as_it_is) = (None, true);
-        for (name, record) in &records {
-            let on_this = as_it_is && record.was.is_some() && record.was == there;
-            as_it_is = there.is_none() || on_this || record.cover.is_none();
-            there = Some(*name);
-            under.push(match record.was {
-                Some(was) if !as_it_is => match self.blocks.block(was) {
-                    Some(on) if on.format == record.format => Some(on),
-                    Some(_) => {
-                        self.unfit.push(was);
-                        None
-                    }
-                    None => {
-                        self.missing.push(was);
-                        None
-                    }
-                },
-                _ => None,
-            });
-        }
-        let strokes = records.iter().zip(&under);
-        let strokes: Vec<Stroke<'_>> = strokes
-            .map(|((_, left), on)| Stroke {
-                left,
-                on: on.as_deref(),
-            })
-            .collect();
-        stack::lay(&strokes, alpha)
     }
+    if let [(_, one)] = &records[..] {
+        return Some(one.pixels.clone());
+    }
+    // What each was painted on, where that is not what is there: without it a stroke lies as
+    // if there had been nothing.
+    let mut under: Vec<Option<Arc<Record>>> = Vec::with_capacity(records.len());
+    let (mut there, mut as_it_is) = (None, true);
+    for (name, record) in &records {
+        let on_this = as_it_is && record.was.is_some() && record.was == there;
+        as_it_is = there.is_none() || on_this || record.cover.is_none();
+        there = Some(*name);
+        under.push(match record.was {
+            Some(was) if !as_it_is => match blocks.block(was) {
+                Some(on) if on.format == record.format => Some(on),
+                Some(_) => {
+                    lacks.unfit.push(was);
+                    None
+                }
+                None => {
+                    lacks.missing.push(was);
+                    None
+                }
+            },
+            _ => None,
+        });
+    }
+    let strokes = records.iter().zip(&under);
+    let strokes: Vec<Stroke<'_>> = strokes
+        .map(|((_, left), on)| Stroke {
+            left,
+            on: on.as_deref(),
+        })
+        .collect();
+    stack::lay(&strokes, alpha)
 }
 
 /// Which pixel of a tile whose corner is there goes where in the picture's.
