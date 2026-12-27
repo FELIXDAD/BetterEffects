@@ -39,12 +39,75 @@ fn repaint(ctx: egui::Context) -> Repaint {
     }))
 }
 
+/// What `item`'s Render Settings are, line by line: a label and its value.
+pub(crate) fn render_summary(item: &QueueItem) -> Vec<(&'static str, String)> {
+    let layers = item.layers;
+    let of = |set: SwitchUse| label_of(&SWITCH_USES, &set);
+    let span = match item.time_span() {
+        Span::WorkArea => tr("Work Area Only").to_owned(),
+        Span::Composition => tr("Length of Comp").to_owned(),
+        Span::Custom(..) => format!("{} – {}", item.start, item.end),
+    };
+    let mut lines = vec![
+        (
+            "Quality:",
+            tr(label_of(&QUALITIES, &layers.quality)).to_owned(),
+        ),
+        ("Resolution:", tr(item.resolution.label()).to_owned()),
+        (
+            "Proxy Use:",
+            tr(label_of(&PROXY_USES, &item.proxy_use)).to_owned(),
+        ),
+        (
+            "Effects:",
+            tr(label_of(&EFFECT_USES, &layers.effects)).to_owned(),
+        ),
+        (
+            "Solo Switches:",
+            tr(label_of(&LAYER_USES, &layers.solo)).to_owned(),
+        ),
+        (
+            "Guide Layers:",
+            tr(label_of(&LAYER_USES, &layers.guides)).to_owned(),
+        ),
+        ("Frame Blending:", tr(of(item.frame_blending)).to_owned()),
+        ("Motion Blur:", tr(of(item.motion_blur)).to_owned()),
+        ("Time Span:", span),
+    ];
+    if let Some(rate) = item.frame_rate {
+        let rate = crate::dialogs::fields::trimmed(rate.as_f64(), 2);
+        lines.push(("Frame Rate:", rate));
+    }
+    lines
+}
+
+/// The same of an output module.
+pub(crate) fn output_summary(module: &QueueOutput) -> Vec<(&'static str, String)> {
+    let mut lines = vec![
+        ("Format:", tr(format_label(module.format)).to_owned()),
+        ("Channels:", channels_label(module.channels).to_owned()),
+    ];
+    if has_bit_rate(module.format) {
+        lines.push(("Target Bitrate:", format!("{} Mbps", module.bit_rate_mbps)));
+    }
+    if module.geometry.resize
+        && let Some([w, h]) = module.geometry.size
+    {
+        lines.push(("Size:", format!("{w} x {h}")));
+    }
+    if !module.format.is_image() {
+        let audio = module.audio;
+        lines.push(("Audio:", format!("{} kHz", f64::from(audio.rate) / 1000.0)));
+    }
+    lines
+}
+
 /// Composition ▸ Pre-render…: asks where, in AE's Output Movie To dialog
 /// (the comp's name, a QuickTime movie), then queues `comp` with
 /// [`RenderQueue::add_pre_render`]. Cancel queues nothing (AE 26.2.1).
 /// Returns whether it queued.
 pub(crate) fn pre_render(cx: &PanelContext<'_>, comp: &CompInfo) -> bool {
-    let (format, ..) = pre_render_settings();
+    let format = shared(cx.resources).lock().format_for(Purpose::PreRender);
     let request = bae_ui::files::SaveRequest {
         title: tr("Output Movie To").to_owned(),
         filters: vec![(
@@ -1452,10 +1515,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("ProRes export requires macOS.", "ProRes 导出需要 macOS。"),
     (
-        "BAE cannot yet decode H.264 4:2:2 10-bit on Windows. Convert the footage to ProRes or H.264 4:2:0 first.",
-        "Windows 版 BAE 暂时无法解码 H.264 4:2:2 10 位素材。可以先转成 ProRes 或 H.264 4:2:0。",
-    ),
-    (
         "HEVC decoding is unsupported. Check that Windows HEVC Video Extensions are installed.",
         "系统不支持此 HEVC 视频。请检查是否已安装 Windows「HEVC 视频扩展」。",
     ),
@@ -1515,7 +1574,7 @@ mod tests {
 
     use bae_model::{PrimPath, Time};
     use bae_model::{Project, TimeRange, Value};
-    use bae_render::{ExportAlpha, ProxyUse, RenderError, Renderer};
+    use bae_render::{ExportAlpha, LayerSwitchUse, ProxyUse, RenderError, Renderer};
 
     use super::*;
 
@@ -1532,6 +1591,27 @@ mod tests {
         let outputs =
             |q: &RenderQueue, id| q.items.iter().find(|i| i.id == id).unwrap().outputs.len();
         assert_eq!((outputs(&q, a), outputs(&q, b)), (1, 2));
+    }
+
+    /// A layer that could not be drawn is named as the Timeline names it, with its frames; an
+    /// effect that failed as before.
+    #[test]
+    fn a_layer_with_too_many_shapes_is_named() {
+        let project = Project::new();
+        let missing = |effect: &str, message: &str| bae_render::FailedEffect {
+            effect: effect.into(),
+            message: message.into(),
+            frames: vec![0, 1, 2, 7],
+        };
+        let layer = missing("/comps/main/layers/Map", bae_render::TOO_MANY_SHAPES);
+        assert_eq!(
+            failed_effect(&project.stage, &layer),
+            tr("Layer “{layer}” has too many shapes to be drawn. It is missing in frames {frames}")
+                .replace("{layer}", "Map")
+                .replace("{frames}", "0–2, 7")
+        );
+        let effect = missing("Swarm", "SMART_RENDER failed (515)");
+        assert_eq!(failed_effect(&project.stage, &effect), effect.warning());
     }
 
     fn comp_info(path: &str, name: &str) -> CompInfo {
@@ -1740,6 +1820,9 @@ mod tests {
         let id = q.add_frame(&comp_info("/comps/a", "Main"), Path::new("/renders"), 45);
         let item = q.item_mut(id).unwrap();
         assert_eq!((item.start, item.end), (45, 45));
+        assert_eq!(item.resolution, QueueResolution::Current);
+        assert_eq!(item.motion_blur, SwitchUse::Current);
+        assert_eq!(item.layers, LayerSwitchUse::CURRENT);
         assert!(
             item.outputs[0].output.ends_with("Main (0;00;01;15).png"),
             "{}",
@@ -1898,7 +1981,9 @@ mod tests {
     /// This module's Chinese, without switching the UI language under other
     /// tests.
     fn zh(en: &'static str) -> &'static str {
-        ZH.iter()
+        bae_host::render_queue::zh::ZH
+            .iter()
+            .chain(ZH)
             .chain(crate::dialogs::replace_files::ZH)
             .find(|(key, _)| *key == en)
             .map_or(en, |(_, zh)| zh)

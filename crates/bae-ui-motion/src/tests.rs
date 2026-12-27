@@ -20,6 +20,7 @@ mod footage_loops;
 mod frame_rates;
 mod layer_cache;
 mod layer_panel;
+mod menu_dialogs;
 mod model_layers;
 mod model_placement;
 mod playback_4k;
@@ -1918,6 +1919,16 @@ fn create_proxy_queues_a_draft_png_and_sets_it_when_rendered() {
             crate::render_queue::Channels::RgbAlpha
         );
         assert_eq!((item.start, item.end), (0, info.frame_count() - 1));
+    }
+    // A still is at Best Settings.
+    {
+        let mut q = queue.lock();
+        let id = q.add_proxy(&info, &dir.path().join("still.png"), Some(4));
+        let item = q.item_mut(id).unwrap();
+        assert_eq!(item.resolution, crate::render_queue::QueueResolution::Full);
+        assert_eq!(item.proxy_use, bae_render::ProxyUse::None);
+        assert_eq!((item.start, item.end), (4, 4));
+        item.render = false;
     }
     let file = dir.path().join("p_0000.png");
     // A 1×1 PNG.
@@ -5105,7 +5116,7 @@ fn transform_value_dialogs_set_every_selected_layer() {
 }
 
 /// Layer ▸ Mask: New Mask fills the layer, Mask Feather… and Inverted change
-/// the masks of the selected layer, Remove All Masks deletes them.
+/// that mask, which is selected then, Remove All Masks deletes the layer's.
 #[test]
 fn layer_mask_menu() {
     use crate::masks::ids;
@@ -5119,6 +5130,8 @@ fn layer_mask_menu() {
     h.apply(r);
     let masks = crate::masks::masks_of(&h.stage, &solid);
     assert_eq!(masks.len(), 1);
+    // (The new mask is selected once it is drawn.)
+    h.frame("composition", &mut viewer, Vec::new());
     h.action(&mut viewer, Invocation::new(ids::MASK_FEATHER));
     assert!(h.dialogs().is_open(), "Mask Feather… opened no dialog");
     let r = h.answer_dialog(egui::Key::Enter);

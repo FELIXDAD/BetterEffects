@@ -18,22 +18,20 @@ bae-catalog.workspace = true
 bae-effects.workspace = true
 bae-gpu.workspace = true
 bae-i18n.workspace = true
+bae-import.workspace = true
 bae-interop-ae.workspace = true
-bae-interop-ai.workspace = true
-bae-interop-psd.workspace = true
 bae-media.workspace = true
 bae-model.workspace = true
 bae-motion.workspace = true
 bae-package.workspace = true
 bae-platform.workspace = true
-bae-prefs = { workspace = true, features = ["file"] }
 bae-render = { workspace = true, features = ["media"] }
 bae-script.workspace = true
+bae-prefs = { workspace = true, features = ["file"] }
 bae-sync.workspace = true
 bae-text.workspace = true
 serde_json.workspace = true
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
-roxmltree = "0.21.2"
 serde.workspace = true
 tracing.workspace = true
 

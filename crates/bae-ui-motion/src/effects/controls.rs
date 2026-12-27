@@ -597,22 +597,31 @@ fn camera_rows(
     true
 }
 
+/// A line across the panel, `height` tall, laid out left to right. What does not fit in it goes
+/// past the edge; the lines below stay as wide as the panel is, and so their columns where they
+/// are (AE: the same for every effect).
+fn line<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
+    let size = vec2(ui.available_width(), height);
+    let room = Rect::from_min_size(ui.cursor().min, size);
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    let mut own = ui.new_child(egui::UiBuilder::new().max_rect(room));
+    let inner = own.allocate_ui_with_layout(size, layout, add);
+    let bottom = room.bottom().max(own.min_rect().bottom());
+    ui.advance_cursor_after_rect(room.with_max_y(bottom));
+    inner
+}
+
 /// One AE row: [`ROW_H`] tall, laid out left to right with no spacing from
 /// the panel's left edge (`left`), then the dark rule under it.
 fn ae_row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui, f32) -> R) -> egui::InnerResponse<R> {
     let left = ui.max_rect().left();
     let right = ui.max_rect().right() - GUTTER;
-    let size = vec2(ui.available_width(), ROW_H);
-    let inner = ui.allocate_ui_with_layout(
-        size,
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            ui.spacing_mut().interact_size.y = ROW_H;
-            ui.set_min_height(ROW_H);
-            add(ui, left)
-        },
-    );
+    let inner = line(ui, ROW_H, |ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.spacing_mut().interact_size.y = ROW_H;
+        ui.set_min_height(ROW_H);
+        add(ui, left)
+    });
     let top = ui.cursor().top();
     ui.painter().rect_filled(
         Rect::from_min_max(pos2(left, top), pos2(right, top + 1.0)),
@@ -775,195 +784,189 @@ fn header(
             color::ROW
         },
     );
-    let size = vec2(ui.available_width(), ROW_H + 1.0);
-    ui.allocate_ui_with_layout(
-        size,
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            ui.spacing_mut().interact_size.y = ROW_H + 1.0;
-            ui.set_min_height(ROW_H + 1.0);
-            goto(ui, left + 3.0);
-            let mut open = !state.collapsed.contains(effect.as_str());
-            if widgets::disclosure(ui, &mut open).clicked() {
-                match def {
-                    Some(def) if recursive_click(ui) => state.twirl_all(effect, def, open),
-                    _ => state.set_open(effect, open),
-                }
+    line(ui, ROW_H + 1.0, |ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.spacing_mut().interact_size.y = ROW_H + 1.0;
+        ui.set_min_height(ROW_H + 1.0);
+        goto(ui, left + 3.0);
+        let mut open = !state.collapsed.contains(effect.as_str());
+        if widgets::disclosure(ui, &mut open).clicked() {
+            match def {
+                Some(def) if recursive_click(ui) => state.twirl_all(effect, def, open),
+                _ => state.set_open(effect, open),
             }
-            // The fx box is the effect's on/off switch (AE: 14 pt, one point
-            // below the band's top, with a dark ring).
-            let fx = Rect::from_min_size(pos2(left + 18.0, top + 1.0), vec2(14.0, 14.0));
-            let resp = ui.interact(fx, ui.id().with(("fx", effect.as_str())), Sense::click());
-            ui.advance_cursor_after_rect(fx);
-            let resp = resp.labeled_toggle(
-                egui::WidgetType::Checkbox,
-                &bae_ui::a11y::context(&[&name, tr("Effect")]),
-                enabled,
-            );
-            ui.painter().rect(
-                fx,
-                2.0,
-                color::FIELD,
-                egui::Stroke::new(1.0, color::PANEL),
-                egui::StrokeKind::Inside,
-            );
-            if enabled {
-                let ink = if resp.hovered() {
-                    color::TEXT_STRONG
-                } else {
-                    color::ICON
-                };
-                bae_ui::icons::paint(ui.painter(), fx.shrink(1.0), bae_ui::icons::Icon::Fx, ink);
-            }
-            if resp.clicked() {
-                cx.invoke_with(
-                    "effect.set_enabled",
-                    json!({"effects": [effect], "enabled": !enabled}),
-                );
-            }
-            // AE's GPU badge: 12 x 11 pt, two points below the fx box's top;
-            // the name moves past it. In its place, AE's yellow warning
-            // triangle when the effect works in fewer bits than the project
-            // (BAE: also when GPU memory has no room for what it needs).
-            if let Some(warning) = warning {
-                let badge = Rect::from_min_size(pos2(left + 37.0, top + 2.0), vec2(13.0, 12.0));
-                let p = ui.painter();
-                p.add(egui::Shape::convex_polygon(
-                    vec![
-                        pos2(badge.center().x, badge.top()),
-                        badge.right_bottom(),
-                        badge.left_bottom(),
-                    ],
-                    DEPTH_WARNING,
-                    egui::Stroke::NONE,
-                ));
-                let x = badge.center().x;
-                p.line_segment(
-                    [pos2(x, badge.top() + 4.0), pos2(x, badge.bottom() - 4.5)],
-                    egui::Stroke::new(1.5, Color32::BLACK),
-                );
-                p.circle_filled(pos2(x, badge.bottom() - 2.3), 0.9, Color32::BLACK);
-                ui.interact(
-                    badge,
-                    ui.id().with(("depth", effect.as_str())),
-                    Sense::hover(),
-                )
-                .labeled(egui::WidgetType::Label, &warning)
-                .on_hover_text(warning);
-                goto(ui, left + 56.0);
-            } else if super::gpu_accelerated(match_name, def) {
-                let badge = Rect::from_min_size(pos2(left + 37.0, top + 3.0), vec2(12.0, 11.0));
-                ui.painter().rect_filled(badge, 2.0, color::ICON);
-                let band = if selected {
-                    color::ROW_SELECTED
-                } else {
-                    color::ROW
-                };
-                bae_ui::icons::paint(
-                    ui.painter(),
-                    badge.shrink(1.0),
-                    bae_ui::icons::Icon::GpuAccelerated,
-                    band,
-                );
-                goto(ui, left + 56.0);
+        }
+        // The fx box is the effect's on/off switch (AE: 14 pt, one point
+        // below the band's top, with a dark ring).
+        let fx = Rect::from_min_size(pos2(left + 18.0, top + 1.0), vec2(14.0, 14.0));
+        let resp = ui.interact(fx, ui.id().with(("fx", effect.as_str())), Sense::click());
+        ui.advance_cursor_after_rect(fx);
+        let resp = resp.labeled_toggle(
+            egui::WidgetType::Checkbox,
+            &bae_ui::a11y::context(&[&name, tr("Effect")]),
+            enabled,
+        );
+        ui.painter().rect(
+            fx,
+            2.0,
+            color::FIELD,
+            egui::Stroke::new(1.0, color::PANEL),
+            egui::StrokeKind::Inside,
+        );
+        if enabled {
+            let ink = if resp.hovered() {
+                color::TEXT_STRONG
             } else {
-                goto(ui, left + 36.0);
-            }
-            let name_w = (left + value_x(ui) - 6.0 - ui.cursor().left()).max(40.0);
-            if let Some((_, buffer)) = state.rename.as_mut().filter(|(path, _)| path == effect) {
-                let (rect, _) =
-                    ui.allocate_exact_size(vec2(name_w.min(140.0), ROW_H), Sense::hover());
-                if let Some(result) =
-                    common::rename_field(ui, rect, buffer, ui.id().with(("effect-name", effect)))
-                {
-                    if let Some(new_name) = result.filter(|s| !s.trim().is_empty() && s != &name) {
-                        cx.invoke_with(
-                            "attr.set",
-                            json!({"path":effect,"attr":"name","value":Value::String(new_name)}),
-                        );
-                    }
-                    state.rename = None;
-                }
+                color::ICON
+            };
+            bae_ui::icons::paint(ui.painter(), fx.shrink(1.0), bae_ui::icons::Icon::Fx, ink);
+        }
+        if resp.clicked() {
+            cx.invoke_with(
+                "effect.set_enabled",
+                json!({"effects": [effect], "enabled": !enabled}),
+            );
+        }
+        // AE's GPU badge: 12 x 11 pt, two points below the fx box's top;
+        // the name moves past it. In its place, AE's yellow warning
+        // triangle when the effect works in fewer bits than the project
+        // (BAE: also when GPU memory has no room for what it needs).
+        if let Some(warning) = warning {
+            let badge = Rect::from_min_size(pos2(left + 37.0, top + 2.0), vec2(13.0, 12.0));
+            let p = ui.painter();
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    pos2(badge.center().x, badge.top()),
+                    badge.right_bottom(),
+                    badge.left_bottom(),
+                ],
+                DEPTH_WARNING,
+                egui::Stroke::NONE,
+            ));
+            let x = badge.center().x;
+            p.line_segment(
+                [pos2(x, badge.top() + 4.0), pos2(x, badge.bottom() - 4.5)],
+                egui::Stroke::new(1.5, Color32::BLACK),
+            );
+            p.circle_filled(pos2(x, badge.bottom() - 2.3), 0.9, Color32::BLACK);
+            ui.interact(
+                badge,
+                ui.id().with(("depth", effect.as_str())),
+                Sense::hover(),
+            )
+            .labeled(egui::WidgetType::Label, &warning)
+            .on_hover_text(warning);
+            goto(ui, left + 56.0);
+        } else if super::gpu_accelerated(match_name, def) {
+            let badge = Rect::from_min_size(pos2(left + 37.0, top + 3.0), vec2(12.0, 11.0));
+            ui.painter().rect_filled(badge, 2.0, color::ICON);
+            let band = if selected {
+                color::ROW_SELECTED
             } else {
-                let title = ui
-                    .allocate_ui_with_layout(
-                        vec2(name_w, ROW_H + 1.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(super::shown_name(stage, effect))
-                                        .color(color::TEXT),
-                                )
-                                .truncate()
-                                .selectable(false)
-                                .sense(Sense::click_and_drag()),
+                color::ROW
+            };
+            bae_ui::icons::paint(
+                ui.painter(),
+                badge.shrink(1.0),
+                bae_ui::icons::Icon::GpuAccelerated,
+                band,
+            );
+            goto(ui, left + 56.0);
+        } else {
+            goto(ui, left + 36.0);
+        }
+        let name_w = (left + value_x(ui) - 6.0 - ui.cursor().left()).max(40.0);
+        if let Some((_, buffer)) = state.rename.as_mut().filter(|(path, _)| path == effect) {
+            let (rect, _) = ui.allocate_exact_size(vec2(name_w.min(140.0), ROW_H), Sense::hover());
+            if let Some(result) =
+                common::rename_field(ui, rect, buffer, ui.id().with(("effect-name", effect)))
+            {
+                if let Some(new_name) = result.filter(|s| !s.trim().is_empty() && s != &name) {
+                    cx.invoke_with(
+                        "attr.set",
+                        json!({"path":effect,"attr":"name","value":Value::String(new_name)}),
+                    );
+                }
+                state.rename = None;
+            }
+        } else {
+            let title = ui
+                .allocate_ui_with_layout(
+                    vec2(name_w, ROW_H + 1.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(super::shown_name(stage, effect))
+                                    .color(color::TEXT),
                             )
-                        },
-                    )
-                    .inner;
-                if title.clicked() {
-                    // AE: the effects are now the selection (Delete removes
-                    // them, not their layer).
-                    let mods = ui.input(|i| i.modifiers);
-                    session.lock().click_effect(cx.stage, effect, mods);
-                }
-                // Drag effect headers (the selected ones when this is one of
-                // them) onto another header to put them before it (AE: a line
-                // above it); onto another layer to copy them there.
-                let drag = super::EffectDrag::existing(stage, &session, effect);
-                let count = match &drag {
-                    super::EffectDrag::Existing(e) => e.len(),
-                    _ => 1,
-                };
-                crate::drag_feedback::source(
-                    &title,
-                    || crate::drag_feedback::Ghost::of(&title, count),
-                    || drag,
-                );
-                if let Some(layer) = bae_motion::effect::layer_of_effect(effect)
-                    && let Some(dragged) = title.dnd_hover_payload::<super::EffectDrag>()
-                    && let Some(moved) = dragged.moved_within(&layer)
-                    && !moved.contains(effect)
-                {
-                    crate::drag_feedback::accept(ui.ctx());
-                    ui.painter()
-                        .hline(left..=right, top, egui::Stroke::new(2.0, color::ACCENT));
-                    if title.dnd_release_payload::<super::EffectDrag>().is_some() {
-                        let index = super::reorder_index(stage, &layer, moved, Some(effect));
-                        cx.invoke_with("effect.reorder", json!({"effects": moved, "index": index}));
-                    }
-                }
-                title.context_menu(|ui| effect_menu(ui, cx, effect, def, match_name, now));
+                            .truncate()
+                            .selectable(false)
+                            .sense(Sense::click_and_drag()),
+                        )
+                    },
+                )
+                .inner;
+            if title.clicked() {
+                // AE: the effects are now the selection (Delete removes
+                // them, not their layer).
+                let mods = ui.input(|i| i.modifiers);
+                session.lock().click_effect(cx.stage, effect, mods);
             }
-            // About... is in the effect's context menu.
-            if def.is_some() {
-                let vx = left + value_x(ui);
-                goto(ui, vx);
-                if widgets::link(ui, tr("Reset")).clicked() {
-                    reset(cx, effect, now);
-                }
-                if let Some(plugin) = def.and_then(dialog::registered)
-                    && let Some(label) = plugin.options()
-                {
-                    ui.add_space(10.0);
-                    if widgets::link(
-                        ui,
-                        if label.is_empty() {
-                            tr("Options...")
-                        } else {
-                            label
-                        },
-                    )
-                    .clicked()
-                    {
-                        invoke_dialog(cx, effect, now, DialogAction::Options);
-                    }
+            // Drag effect headers (the selected ones when this is one of
+            // them) onto another header to put them before it (AE: a line
+            // above it); onto another layer to copy them there.
+            let drag = super::EffectDrag::existing(stage, &session, effect);
+            let count = match &drag {
+                super::EffectDrag::Existing(e) => e.len(),
+                _ => 1,
+            };
+            crate::drag_feedback::source(
+                &title,
+                || crate::drag_feedback::Ghost::of(&title, count),
+                || drag,
+            );
+            if let Some(layer) = bae_motion::effect::layer_of_effect(effect)
+                && let Some(dragged) = title.dnd_hover_payload::<super::EffectDrag>()
+                && let Some(moved) = dragged.moved_within(&layer)
+                && !moved.contains(effect)
+            {
+                crate::drag_feedback::accept(ui.ctx());
+                ui.painter()
+                    .hline(left..=right, top, egui::Stroke::new(2.0, color::ACCENT));
+                if title.dnd_release_payload::<super::EffectDrag>().is_some() {
+                    let index = super::reorder_index(stage, &layer, moved, Some(effect));
+                    cx.invoke_with("effect.reorder", json!({"effects": moved, "index": index}));
                 }
             }
-        },
-    );
+            title.context_menu(|ui| effect_menu(ui, cx, effect, def, match_name, now));
+        }
+        // About... is in the effect's context menu.
+        if def.is_some() {
+            let vx = left + value_x(ui);
+            goto(ui, vx);
+            if widgets::link(ui, tr("Reset")).clicked() {
+                reset(cx, effect, now);
+            }
+            if let Some(plugin) = def.and_then(dialog::registered)
+                && let Some(label) = plugin.options()
+            {
+                ui.add_space(10.0);
+                if widgets::link(
+                    ui,
+                    if label.is_empty() {
+                        tr("Options...")
+                    } else {
+                        label
+                    },
+                )
+                .clicked()
+                {
+                    invoke_dialog(cx, effect, now, DialogAction::Options);
+                }
+            }
+        }
+    });
 }
 
 fn invoke_dialog(cx: &mut PanelContext<'_>, effect: &PrimPath, time: Time, action: DialogAction) {
@@ -1984,7 +1987,7 @@ fn popup_well(
                 .map(|o| (!o.starts_with("(-")).then_some(o.as_str()))
                 .collect();
             let selected = usize::try_from(current - 1).ok();
-            bae_ui::native_menu::list(&lines, selected)
+            bae_ui::native_menu::list(&lines, selected, |_| true)
         };
         match bae_ui::native_menu::instead_of_popup(ui, popup, below, lines) {
             bae_ui::native_menu::Outcome::Draw => {}

@@ -93,7 +93,6 @@ const FROM_INK: &[&str] = &[
     "ADBE Emboss",
     "ADBE Find Edges",
     "ADBE Posterize",
-    "ADBE Roughen Edges",
     "ADBE Threshold2",
     "CC Burn Film",
     "CC Threshold",
@@ -749,6 +748,10 @@ impl Effect for Told {
 
     fn draws_beyond_masks(&self) -> bool {
         self.beyond
+    }
+
+    fn takes_hidden_colors(&self) -> bool {
+        self.effect.takes_hidden_colors()
     }
 
     fn sees_colors_under(&self) -> Option<Arc<dyn Effect>> {

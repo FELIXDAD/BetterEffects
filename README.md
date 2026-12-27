@@ -1,8 +1,3 @@
-<p align="center">
-  <b>BAE 交流 1 群（QQ）：<a href="https://qm.qq.com/q/wgpptdayJM">1141870662</a></b><br><br>
-  <a href="https://qm.qq.com/q/wgpptdayJM"><img src="docs/images/qq-group-1.png" alt="扫码加入 BAE 交流 1 群，群号 1141870662" width="160"></a>
-</p>
-
 <h1 align="center">
   <img src="assets/icons/app/bae.svg" alt="" width="56" valign="middle"> BAE
 </h1>
@@ -13,6 +8,7 @@
   <img src="https://img.shields.io/badge/macOS%20%7C%20Windows-3B6BFF?style=flat" alt="支持 macOS 和 Windows">
   <a href="https://www.bilibili.com/video/BV1cbSGz1EgS"><img src="https://img.shields.io/badge/B%20%E7%AB%99-%E8%A7%86%E9%A2%91%E4%BB%8B%E7%BB%8D-3B6BFF?style=flat&labelColor=24292f&logo=bilibili&logoColor=white" alt="B 站上的视频介绍"></a>
   <a href="https://rimlight.studio/"><img src="https://img.shields.io/badge/%E4%B8%AA%E4%BA%BA%E4%B8%BB%E9%A1%B5-rimlight.studio-3B6BFF?style=flat&labelColor=24292f&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyIj48Y2lyY2xlIGN4PSIxMiIgY3k9IjEyIiByPSIxMCIvPjxwYXRoIGQ9Ik0yIDEyaDIwTTEyIDJjMyAzIDQgNi41IDQgMTBzLTEgNy00IDEwYy0zLTMtNC02LjUtNC0xMHMxLTcgNC0xMHoiLz48L3N2Zz4%3D&logoColor=white" alt="作者的个人主页 rimlight.studio"></a>
+  <a href="https://qm.qq.com/q/wgpptdayJM"><img src="https://img.shields.io/badge/QQ%20%E7%BE%A4-1141870662-3B6BFF?style=flat&labelColor=24292f&logo=qq&logoColor=white" alt="BAE 交流 1 群，QQ 群号 1141870662，点开加入"></a>
 </p>
 
 <p align="center"><sub>中文 · <a href="README.en.md">English</a></sub></p>
@@ -236,7 +232,7 @@ Windows 上如果出现“Windows 已保护你的电脑”，点“更多信息�
 
 ## 还不行的
 
-- 存回 `.aep` 只在 AE 2026 上验证过：159 个真实工程由 BAE 重新写出，全部能打开。还写不进去的不多：在 BAE 里新加的编号、应用颜色 LUT、旧版对象遮罩这三个效果，OCIO 的颜色空间，胶片和对数的颜色配置文件，`.spi1d`、`.spi3d` 格式的 LUT。保存之前会列出来。
+- 存回 `.aep` 只在 AE 2026 上验证过：159 个真实工程由 BAE 重新写出，全部能打开。还写不进去的不多：在 BAE 里新加的编号、应用颜色 LUT、旧版对象遮罩这三个效果，胶片和对数的颜色配置文件，`.spi1d`、`.spi3d` 格式的 LUT。保存之前会列出来。
 - 不支持 Cineware 和 mocha shape，其他第三方插件还在一款一款地试。
 - `wiggle()` 和 `random()` 晃动的幅度、快慢和 AE 一样，但同一帧的具体数值不同。
 - 浮动面板在 Windows 上还画在主窗口里，独立窗口目前只有 Mac 版。

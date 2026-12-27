@@ -1,5 +1,11 @@
-//! What a file on disk becomes in a project: its kind, size, length, alpha, markers and
-//! descriptive fields, for File > Import, a script's `importFile` and the command line.
+//! What files are, before they are in a project: movies, stills and image sequences, sound, 3D
+//! models, data, drawings and Photoshop files. [`probe`] reads as much of each as the project
+//! notes and gives what the command `item.import` takes. No window is needed, and nothing is
+//! asked: what the user could be asked about is left in [`Probed`].
+
+mod drawings;
+pub mod photoshop;
+pub mod xmp;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -8,13 +14,11 @@ use std::sync::{Arc, OnceLock};
 use bae_i18n::tr;
 use bae_media::sequence::{ScannedItem, scan_directory};
 use bae_media::{MediaFormats, MediaLibrary, OpenOptions, SequenceInfo, SequenceMode};
-use bae_model::ColdSort as _;
-use bae_model::Time;
+use bae_model::{ColdSort as _, Time};
 use bae_motion::ImportFile;
-use bae_motion::photoshop::ImportKind;
 use bae_prefs::Preferences;
 
-use crate::{drawings, xmp};
+pub use drawings::ZH;
 
 pub fn formats() -> &'static MediaFormats {
     static FORMATS: OnceLock<MediaFormats> = OnceLock::new();
@@ -28,10 +32,13 @@ pub struct Probed {
     pub files: Vec<ImportFile>,
     pub photoshop: Vec<(PathBuf, Option<String>)>,
     pub failed: Vec<String>,
+    /// Some of `failed` can be read once the decoder of the system is installed.
     pub needs_decoder: bool,
+    /// What is to be said of the others.
     pub notices: Vec<String>,
+    /// Sequences whose frames are to be looked at one by one.
     pub sequences_to_verify: Vec<(PathBuf, String, SequenceMode)>,
-    /// Indexes of `files` whose alpha the file does not label.
+    /// Indexes of `files` whose alpha the file does not label ([`settle_unlabeled`]).
     pub unlabeled: Vec<usize>,
 }
 
@@ -198,7 +205,7 @@ pub fn probe_file(
             attrs.insert(bae_model::asset::MODEL_CLIPS.to_owned(), clips);
         }
         out.notices
-            .extend(left_out(&file_name(path), &found.left_out));
+            .extend(model_notice(&file_name(path), &found.left_out));
         if let Some(d) = defaults.still_duration {
             attrs.insert("duration".into(), bae_model::Value::Time(d));
         }
@@ -420,7 +427,7 @@ pub fn probe_file(
 
 /// Probe a dropped folder: its sequences and files, then its subfolders, in
 /// a project folder of the same name (`rel`).
-pub fn probe_dir(
+fn probe_dir(
     dir: &Path,
     rel: &str,
     defaults: &ImportDefaults,
@@ -499,14 +506,14 @@ pub fn guess_alpha(library: &bae_media::MediaLibrary, path: &Path) -> Option<bae
 
 /// Probe a file that the script host has resolved within the user's chosen directory.
 /// `alphabetical`: every picture of its folder, by name.
-pub fn script_footage(
+pub fn footage(
     path: &Path,
     sequence: bool,
     alphabetical: bool,
     range: Option<(i64, i64)>,
 ) -> Result<ImportFile, String> {
     if is_photoshop(path) && !sequence {
-        return merged_footage(path);
+        return photoshop::merged_footage(path);
     }
     let mut out = Probed::default();
     probe_file(
@@ -535,6 +542,7 @@ pub fn probe(paths: &[PathBuf], defaults: &ImportDefaults) -> Probed {
     probe_selected(paths, defaults, SequenceMode::Sequence)
 }
 
+/// [`probe`], with the way a single file of a sequence is taken.
 pub fn probe_selected(
     paths: &[PathBuf],
     defaults: &ImportDefaults,
@@ -550,6 +558,110 @@ pub fn probe_selected(
         }
     }
     out
+}
+
+/// Interprets the files with unlabeled alpha as Preferences ▸ Import says;
+/// returns those to ask about (taken out of `probed`), in order.
+pub fn settle_unlabeled(
+    library: Option<&bae_media::MediaLibrary>,
+    pref: UnlabeledAlpha,
+    probed: &mut Probed,
+) -> Vec<ImportFile> {
+    let mut asks = Vec::new();
+    for i in std::mem::take(&mut probed.unlabeled).into_iter().rev() {
+        let (alpha, matte) = match pref {
+            UnlabeledAlpha::AskUser => {
+                asks.push(probed.files.remove(i));
+                continue;
+            }
+            UnlabeledAlpha::Guess => {
+                let guessed =
+                    library.and_then(|l| guess_alpha(l, Path::new(&probed.files[i].path)));
+                match guessed {
+                    Some(bae_media::AlphaMode::Premultiplied) => ("premultiplied", None),
+                    _ => ("straight", None),
+                }
+            }
+            UnlabeledAlpha::Ignore => ("ignore", None),
+            UnlabeledAlpha::Straight => ("straight", None),
+            UnlabeledAlpha::Premultiplied(matte) => ("premultiplied", Some(matte)),
+        };
+        let file = &mut probed.files[i];
+        interpret(file, alpha, false);
+        if let Some([r, g, b]) = matte {
+            file.attrs.insert(
+                "premultiply_color".into(),
+                bae_model::Value::Color([r, g, b, 1.0]),
+            );
+        }
+    }
+    asks.reverse();
+    asks
+}
+
+/// Sets `file`'s alpha interpretation (`alpha_mode` ignore, straight or
+/// premultiplied, with a black matte).
+pub fn interpret(file: &mut ImportFile, alpha: &str, invert: bool) {
+    file.attrs.insert(
+        "alpha_mode".into(),
+        bae_model::Value::Enum(alpha.to_owned()),
+    );
+    if invert && alpha != "ignore" {
+        file.attrs
+            .insert("invert_alpha".into(), bae_model::Value::Bool(true));
+    }
+}
+
+/// Compact contiguous frame numbers so a long missing range fits in the alert.
+pub fn ranges(numbers: &[i64]) -> String {
+    let mut parts = Vec::new();
+    let mut numbers = numbers.iter().copied().peekable();
+    while let Some(start) = numbers.next() {
+        let mut end = start;
+        while let Some(n) = numbers.next_if(|n| n.checked_sub(1) == Some(end)) {
+            end = n;
+        }
+        parts.push(if end == start {
+            start.to_string()
+        } else {
+            format!("{start}–{end}")
+        });
+    }
+    parts.join(", ")
+}
+
+/// What of a 3D model file is not in the project, in a sentence.
+pub fn model_notice(name: &str, left: &bae_render::model::LeftOut) -> Option<String> {
+    let mut parts = Vec::new();
+    for (count, what) in [
+        (left.cameras, "{n} camera(s)"),
+        (left.lights, "{n} light(s)"),
+        (left.curves, "{n} curve(s) or NURBS surface(s)"),
+    ] {
+        if count > 0 {
+            parts.push(tr(what).replace("{n}", &count.to_string()));
+        }
+    }
+    let mut out = String::new();
+    if !parts.is_empty() {
+        out = tr("Not imported: {parts}.").replace("{parts}", &parts.join(", "));
+    }
+    if !left.pictures.is_empty() {
+        let missing = tr("Pictures not found: {names}.");
+        out += &missing.replace("{names}", &left.pictures.join(", "));
+    }
+    (!out.is_empty()).then(|| format!("{name} — {out}"))
+}
+
+/// Frames a library of its own keeps: it reads one frame at a time.
+const OWN_CACHE_BYTES: u64 = 16 << 20;
+
+/// One of its own, for a few reads.
+pub fn own_library() -> Arc<MediaLibrary> {
+    Arc::new(MediaLibrary::new(
+        MediaFormats::builtin(),
+        Arc::new(bae_media::FrameCache::new(OWN_CACHE_BYTES)),
+    ))
 }
 
 /// Import page: frames per second of image sequences.
@@ -578,129 +690,9 @@ pub fn footage_label(p: &Preferences, kind: bae_media::MediaKind) -> i64 {
     })
 }
 
-/// What of a 3D model file is not in the project, in a sentence.
-pub fn left_out(name: &str, left: &bae_render::model::LeftOut) -> Option<String> {
-    let mut parts = Vec::new();
-    for (count, what) in [
-        (left.cameras, "{n} camera(s)"),
-        (left.lights, "{n} light(s)"),
-        (left.curves, "{n} curve(s) or NURBS surface(s)"),
-    ] {
-        if count > 0 {
-            parts.push(tr(what).replace("{n}", &count.to_string()));
-        }
-    }
-    let mut out = String::new();
-    if !parts.is_empty() {
-        out = tr("Not imported: {parts}.").replace("{parts}", &parts.join(", "));
-    }
-    if !left.pictures.is_empty() {
-        let missing = tr("Pictures not found: {names}.");
-        out += &missing.replace("{names}", &left.pictures.join(", "));
-    }
-    (!out.is_empty()).then(|| format!("{name} — {out}"))
-}
-
-/// Frames a library of its own keeps: it reads one frame at a time.
-const OWN_CACHE_BYTES: u64 = 16 << 20;
-
-/// One of its own, for a few reads.
-pub fn own_library() -> Arc<MediaLibrary> {
-    Arc::new(MediaLibrary::new(
-        bae_media::MediaFormats::builtin(),
-        Arc::new(bae_media::FrameCache::new(OWN_CACHE_BYTES)),
-    ))
-}
-
-/// The layered file at `path`, read here and now.
-fn read(path: &std::path::Path) -> Result<bae_interop_psd::import::Document, String> {
-    let file = bae_media::psd::prepare(path, false).map_err(|e| e.to_string())?;
-    let document = bae_interop_psd::import::describe(&file).map_err(|e| e.to_string())?;
-    bae_media::psd::keep_for_open(file);
-    Ok(document)
-}
-
-/// A script's import of the file at `path` as one picture, its layers merged.
-pub fn merged_footage(path: &std::path::Path) -> Result<bae_motion::ImportFile, String> {
-    use bae_model::Value;
-    let document = read(path)?;
-    if !document.merged {
-        return Err(format!("{} has no saved composite", path.display()));
-    }
-    let [width, height] = document.size;
-    Ok(bae_motion::ImportFile {
-        path: path.to_string_lossy().into_owned(),
-        name: None,
-        attrs: std::collections::BTreeMap::from([
-            ("width".into(), Value::Int(width.into())),
-            ("height".into(), Value::Int(height.into())),
-            ("has_video".into(), Value::Bool(true)),
-            ("has_audio".into(), Value::Bool(false)),
-            ("alpha_mode".into(), Value::Enum("straight".into())),
-        ]),
-        folder: None,
-        markers: Vec::new(),
-    })
-}
-
-/// A script's import of the layered file at `path` as a composition: what
-/// `item.import_photoshop` takes, its layer styles editable.
-pub fn script_photoshop(
-    path: &std::path::Path,
-    kind: ImportKind,
-) -> Result<serde_json::Value, String> {
-    let document = read(path)?;
-    let defaults = ImportDefaults::default();
-    Ok(serde_json::json!({
-        "file": path, "document": document, "kind": kind, "editable": true, "ignore_styles": false,
-        "fps": defaults.sequence_fps, "duration": defaults.still_duration, "parent": "/",
-    }))
-}
-
-/// Compact contiguous frame numbers so a long missing range fits in the alert.
-pub fn ranges(numbers: &[i64]) -> String {
-    let mut parts = Vec::new();
-    let mut numbers = numbers.iter().copied().peekable();
-    while let Some(start) = numbers.next() {
-        let mut end = start;
-        while let Some(n) = numbers.next_if(|n| n.checked_sub(1) == Some(end)) {
-            end = n;
-        }
-        parts.push(if end == start {
-            start.to_string()
-        } else {
-            format!("{start}–{end}")
-        });
-    }
-    parts.join(", ")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(windows)]
-    #[test]
-    fn h264_422_10_import_explains_how_to_convert_the_clip() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../bae-media/tests/fixtures/h264-422-10.mp4");
-        let result = probe(&[path], &ImportDefaults::default());
-        if bae_media::component::installed() {
-            assert_eq!(result.files.len(), 1);
-            assert!(!result.needs_decoder);
-            return;
-        }
-        assert!(result.needs_decoder);
-        let message = bae_media::MediaError::UnsupportedH264422TenBit.to_string();
-        assert!(result.files.is_empty());
-        assert_eq!(
-            result.failed,
-            [format!("h264-422-10.mp4 — {}", tr(&message))]
-        );
-        assert!(crate::render_queue::ZH.iter().any(|(en, zh)| *en == message
-            && zh.contains("H.264 4:2:2 10 位")
-            && zh.contains("ProRes")));
-    }
 
     #[cfg(windows)]
     #[test]
@@ -806,6 +798,76 @@ mod tests {
             Some(&bae_model::Value::Int(
                 prefs.int("labels.label_default_still")
             ))
+        );
+    }
+
+    /// An 8×1 RGBA TIFF without `ExtraSamples`: its alpha is unlabeled.
+    fn unlabeled_tiff(path: &Path) {
+        let (w, pixels) = (8_u32, [[255_u8, 0, 0, 128]; 8].concat());
+        let entries: [(u16, u16, u32); 9] = [
+            (256, 4, w),
+            (257, 4, 1),
+            (258, 3, 8),
+            (259, 3, 1),
+            (262, 3, 2),
+            (273, 4, 8 + 2 + 9 * 12 + 4),
+            (277, 3, 4),
+            (278, 4, 1),
+            (279, 4, pixels.len() as u32),
+        ];
+        let mut out = b"II*\0".to_vec();
+        out.extend(8_u32.to_le_bytes());
+        out.extend(9_u16.to_le_bytes());
+        for (tag, kind, value) in entries {
+            out.extend(tag.to_le_bytes());
+            out.extend(kind.to_le_bytes());
+            out.extend(1_u32.to_le_bytes());
+            out.extend(value.to_le_bytes());
+        }
+        out.extend(0_u32.to_le_bytes());
+        out.extend(pixels);
+        std::fs::write(path, out).unwrap();
+    }
+
+    /// Preferences ▸ Import ▸ Interpret Unlabeled Alpha As (AE 26): Ask User
+    /// keeps the file for the dialog; the others interpret it at once.
+    #[test]
+    fn unlabeled_alpha_follows_the_preference() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("matte.tif");
+        unlabeled_tiff(&path);
+        let probed = || probe(std::slice::from_ref(&path), &ImportDefaults::default());
+        let mut ask = probed();
+        assert_eq!(ask.unlabeled, [0]);
+        let asks = settle_unlabeled(None, UnlabeledAlpha::AskUser, &mut ask);
+        assert_eq!((asks.len(), ask.files.len()), (1, 0));
+        let attr = |p: &Probed, key: &str| p.files[0].attrs.get(key).cloned();
+        let mut white = probed();
+        settle_unlabeled(None, UnlabeledAlpha::Premultiplied([1.0; 3]), &mut white);
+        assert_eq!(
+            attr(&white, "alpha_mode"),
+            Some(bae_model::Value::Enum("premultiplied".into()))
+        );
+        assert_eq!(
+            attr(&white, "premultiply_color"),
+            Some(bae_model::Value::Color([1.0; 4]))
+        );
+        let mut ignore = probed();
+        settle_unlabeled(None, UnlabeledAlpha::Ignore, &mut ignore);
+        assert_eq!(
+            attr(&ignore, "alpha_mode"),
+            Some(bae_model::Value::Enum("ignore".into()))
+        );
+        // Guess: red brighter than its alpha can only be straight.
+        let library = bae_media::MediaLibrary::new(
+            bae_media::MediaFormats::builtin(),
+            Arc::new(bae_media::FrameCache::new(1 << 20)),
+        );
+        let mut guess = probed();
+        settle_unlabeled(Some(&library), UnlabeledAlpha::Guess, &mut guess);
+        assert_eq!(
+            attr(&guess, "alpha_mode"),
+            Some(bae_model::Value::Enum("straight".into()))
         );
     }
 }

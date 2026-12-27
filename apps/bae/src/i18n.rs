@@ -28,6 +28,16 @@ const ZH: &[(&str, &str)] = &[
         "无法获取插件对话框的父窗口。",
     ),
     ("The plug-in returned no changes.", "插件未返回修改。"),
+    (
+        "“{layer}” has too many shapes to be drawn: it is missing in the picture.",
+        "“{layer}”的图形太多，画不出来，画面里没有这一层。",
+    ),
+    ("Plug-ins", "插件"),
+    ("Added by You", "自己添加"),
+    (
+        "Effects: {found} new, {gone} gone. Scripts in the menus: {scripts}.",
+        "效果：新增 {found} 个，去掉 {gone} 个。菜单里的脚本：{scripts} 个。",
+    ),
     // A user's edit of what an agent proposed (`EditNote`, status bar).
     (
         "Took over {agent}’s proposal for “{property}”",
@@ -292,6 +302,7 @@ const ZH: &[(&str, &str)] = &[
     ),
     (crate::files::STOP_RENDERING, "停止渲染"),
     ("copy", "副本"),
+    ("{name} (converted)", "{name}（已转换）"),
     // Status bar: the kind of GPU
     ("Discrete GPU", "独立显卡"),
     ("Integrated GPU", "集成显卡"),
@@ -303,6 +314,24 @@ const ZH: &[(&str, &str)] = &[
         "The last action failed: {reason}",
         "上一个操作失败：{reason}",
     ),
+    // Plug-ins and scripts where BAE does not look for them
+    (
+        crate::misplaced::BESIDE_PLUG_INS,
+        "找到 {n} 个插件放在 BAE 程序旁边，请移到旁边的 Plug-ins 文件夹。",
+    ),
+    (
+        crate::misplaced::BESIDE_SCRIPTS,
+        "找到 {n} 个脚本放在 BAE 程序旁边，请移到旁边的 Scripts 文件夹。",
+    ),
+    (
+        crate::misplaced::PLUG_INS_WITH_SCRIPTS,
+        "找到 {n} 个插件放在 Scripts 文件夹里，请移到 Plug-ins 文件夹。",
+    ),
+    (
+        crate::misplaced::SCRIPTS_WITH_PLUG_INS,
+        "找到 {n} 个脚本放在 Plug-ins 文件夹里，请移到 Scripts 文件夹。",
+    ),
+    (crate::misplaced::OPEN, "打开文件夹"),
     // Plug-ins that could not be loaded: the line and the box behind it
     (crate::plugin_failures::ONE, "1 个插件没能载入"),
     (crate::plugin_failures::MANY, "{n} 个插件没能载入"),

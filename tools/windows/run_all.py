@@ -19,8 +19,10 @@ TESTS = [
     ("paste_keys", "eyes", 15, []),
     ("press_keys", "eyes", 15, ["--often"]),
     ("use_mouse", "eyes", 15, ["--often"]),
+    ("change_scale", "eyes", 5, []),
     ("fetch_ahead", "eyes", 5, []),
     ("quiet_scripts", "eyes", 10, []),
+    ("own_folders", "eyes", 15, []),
 ]
 
 

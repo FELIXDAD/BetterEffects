@@ -312,3 +312,15 @@ pub fn left_out_text(target: &Path, left_out: &bae_package::LeftOut) -> String {
     list("Other projects it refers to:", left_out.projects.clone());
     text
 }
+
+/// Why a script's save without a file does not save a project that has none.
+/// `converted`: it is of that older After Effects.
+pub fn no_file(converted: Option<&str>) -> String {
+    let name_one = "name one, as in app.project.save(new File(path))";
+    match converted {
+        Some(version) => format!(
+            "the project was opened from a file of After Effects {version} and is converted now; as in After Effects, it has no file of its own yet: {name_one}"
+        ),
+        None => format!("the project has no file yet: {name_one}"),
+    }
+}

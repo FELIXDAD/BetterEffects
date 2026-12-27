@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(crate) const ZH: &[(&str, &str)] = &[
+pub const ZH: &[(&str, &str)] = &[
     (
         BARS_MISSING,
         "“{file}”的文件丢失，渲染成了彩条（图层 {layers}，第 {frames} 帧）",
@@ -59,6 +59,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "Effect “{effect}” used {used} of the {asked} pictures its settings ask for (frames {frames}): GPU memory has no room for more",
         "效果“{effect}”需要 {asked} 幅画面，显存放不下，只用了 {used} 幅（第 {frames} 帧）",
+    ),
+    (
+        "Layer “{layer}” has too many shapes to be drawn. It is missing in frames {frames}",
+        "图层“{layer}”的图形太多，画不出来，第 {frames} 帧里没有它",
     ),
     (
         "Effect “{effect}” took {memory} of memory and was stopped before the computer ran out. Frames {frames} were rendered without it: try smaller settings",
@@ -145,4 +149,5 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     (NO_LOG, "渲染日志没能写入：{error}"),
     ("Untitled Project", "未命名项目"),
+    ("{file} has no templates.", "{file} 里没有模板。"),
 ];
