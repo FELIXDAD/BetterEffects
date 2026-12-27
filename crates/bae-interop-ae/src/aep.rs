@@ -216,10 +216,16 @@ fn format_error(what: impl Into<String>) -> Error {
     Error::Format(format!(".aep: {}", what.into()))
 }
 
+/// So many lists are read inside each other: folders in the Project panel are two each. (A file that
+/// is broken could say more than there is stack for.)
+const DEEPEST: usize = 512;
+/// So many folders, and what is in the last one, are fewer lists than that.
+const DEEPEST_FOLDER: u32 = 240;
+
 /// Chunks in `data`; LIST bodies are read recursively (but `btdk`, which is
 /// raw data).
 fn parse_chunks(data: &[u8], depth: usize) -> Result<Vec<Chunk<'_>>, Error> {
-    if depth > 64 {
+    if depth > DEEPEST {
         return Err(format_error("chunks nested too deep"));
     }
     let mut out = Vec::new();
