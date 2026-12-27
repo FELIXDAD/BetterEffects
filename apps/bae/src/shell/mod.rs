@@ -642,9 +642,11 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     );
     workspace.set_extra_commands(document.command_titles());
     // The last session crashed: Crash Repair Options come first (Home after).
+    let mut crash_copy = None;
     if global.smoke_test.is_none()
         && let Some(crash) = app.remove_resource::<crate::emergency::PreviousCrash>()
     {
+        crash_copy.clone_from(&crash.copy);
         workspace.offer_crash_repair(crash.copy);
     }
     if startup.is_none() && global.smoke_test.is_none() && !global.safe_mode {
@@ -709,6 +711,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         menu_lang: bae_ui::i18n::lang(),
         menu_registry_generation: 0,
         autosave: crate::autosave::AutoSave::default(),
+        ask_about_left: false,
         saving: None,
         after_save: None,
         emergency: None,
@@ -762,6 +765,17 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         .on_worker(Arc::new(move || {
             let _ = proxy.lock().unwrap().send_event(UserEvent::Sync);
         }));
+        if let Some(dirs) = shell.app.resource::<AppDirs>() {
+            let note = dirs.state_file(crate::autosave::left::FILE_NAME);
+            shell.ask_about_left = crash_copy.is_none();
+            crate::autosave::own::noted_in(dirs.state_file(crate::autosave::own::FILE_NAME));
+            let ended_badly = crate::session::ended_badly();
+            let autosave = std::mem::take(&mut shell.autosave);
+            shell.autosave = autosave.noted_in(note, crash_copy, ended_badly);
+        }
+        if let Some(path) = global.open.first() {
+            shell.opened(path);
+        }
         crate::file_association::register_open_with();
         if let Some(dirs) = shell.app.resource::<AppDirs>() {
             look_for_misplaced(shell.proxy.clone(), dirs.clone());
@@ -937,6 +951,10 @@ struct Shell {
     prefs: Arc<bae_prefs::PrefsStore>,
     prefs_generation: u64,
     autosave: crate::autosave::AutoSave,
+    /// The user is still to be asked about the copy a session left that did not
+    /// end normally ([`crate::autosave::left`]); after a crash that left a copy,
+    /// Crash Repair Options ask.
+    ask_about_left: bool,
     /// Since when a save is being written, and whether the status bar says so.
     saving: Option<(Instant, bool)>,
     /// What asked to save first (Close, Open, Quit): runs again once saved.
@@ -1395,6 +1413,11 @@ impl Shell {
             crate::plugin_waits::SHOW => {
                 if let Some(plugin) = inv.params.get("plugin").and_then(|p| p.as_str()) {
                     bae_aex::windows::show(std::path::Path::new(plugin));
+                }
+            }
+            crate::autosave::FORGET => {
+                if let Some(path) = inv.params.get("path").and_then(|p| p.as_str()) {
+                    self.autosave.forget(std::path::Path::new(path));
                 }
             }
             crate::misplaced::SHOW => {
@@ -2844,15 +2867,23 @@ impl Shell {
             None => {}
         }
         let told = match &result {
-            Some(Ok(path)) if self.autosave.is_away() => {
+            Some(Ok(path)) if self.autosave.why_away().is_some() => {
                 let text = tr(crate::autosave::ON_THIS_COMPUTER);
-                let text = text.replace("{path}", &path.display().to_string());
+                let text = text
+                    .replace("{error}", self.autosave.why_away().unwrap_or_default())
+                    .replace("{path}", &path.display().to_string());
                 Some(crate::autosave::Told::Status(text))
             }
             Some(r) => crate::autosave::tell(r, failed_before, self.autosave.failures()),
             None => None,
         };
         self.autosave.settle(&self.document);
+        if self.autosave.looked_at_left()
+            && std::mem::take(&mut self.ask_about_left)
+            && let Some(offer) = self.autosave.newest_left()
+        {
+            self.offer(offer);
+        }
         if told.is_some() {
             self.request_redraw();
         }
@@ -2866,24 +2897,24 @@ impl Shell {
         self.autosave.deadline(&prefs)
     }
 
-    /// The project at `location` was opened, or could not be: asks about a
-    /// copy on this computer with changes it never got
-    /// ([`crate::autosave::AutoSave::left_copy`]).
-    fn offer_left_copy(&mut self, location: Option<&std::path::Path>) {
-        let Some(copy) = location.and_then(|at| self.autosave.left_copy(at)) else {
-            return;
-        };
-        let text = tr(crate::autosave::LEFT_COPY).replace("{path}", &copy.display().to_string());
-        let buttons = vec![
-            AlertButton::new(tr("Open Copy")).default(),
-            AlertButton::new(tr("Not Now")).cancel(),
-        ];
-        let mut alert = PendingAlert::new(Alert::new(AlertKind::Warning, text, buttons));
-        alert.then[0] = Some(Invocation::with_params(
-            ids::OPEN_PROJECT,
-            serde_json::json!({ "path": copy }),
-        ));
-        self.workspace.alert(alert);
+    /// The project at `location` was opened (`opened`), or could not be: asks about
+    /// a copy with changes it never got ([`crate::autosave::AutoSave::left_copy`]).
+    fn offer_left_copy(&mut self, location: Option<&std::path::Path>, opened: bool) {
+        if let Some(offer) = location.and_then(|at| self.autosave.left_copy(at, opened)) {
+            self.offer(offer);
+        }
+    }
+
+    /// The file at `path` is the open project now ([`crate::autosave::AutoSave::opened`]).
+    fn opened(&mut self, path: &std::path::Path) {
+        if let Some(project) = self.autosave.opened(path, &self.document) {
+            self.document.recovered_of(&project);
+        }
+    }
+
+    fn offer(&mut self, offer: crate::autosave::Offer) {
+        self.workspace.alert(offer.alert());
+        self.request_redraw();
     }
 
     /// Plugin problems (a plugin failed to load, crashed or was disabled) in
@@ -3600,15 +3631,16 @@ impl Shell {
                 self.report_sharing();
                 self.publish_collaborators();
                 self.publish_sync();
-                if self.smoke.is_none() {
+                // (Not a copy: it goes when newer ones come.)
+                if self.smoke.is_none() && self.document.recovered().is_none() {
                     // A BAE project by its folder or package, an AE one by its file.
                     let recent = self.document.location().unwrap_or(&job.path).to_owned();
                     self.list_recent(Some(&recent));
                 }
                 self.autosave.reset();
-                self.autosave.opened(&job.path);
+                self.opened(&job.path);
                 let kept = self.document.kept_at().map(std::path::Path::to_owned);
-                self.offer_left_copy(kept.as_deref());
+                self.offer_left_copy(kept.as_deref(), true);
                 if let Some(report) = report
                     && let Some(shared) = self.app.resource::<bae_ui_motion::SharedDialogs>()
                 {
@@ -3626,7 +3658,7 @@ impl Shell {
                             error,
                         )));
                 }
-                self.offer_left_copy(Some(&job.path));
+                self.offer_left_copy(Some(&job.path), false);
             }
         }
         self.request_redraw();
@@ -4911,13 +4943,13 @@ impl ApplicationHandler<UserEvent> for Shell {
                     tracing::error!("{message}");
                     self.workspace
                         .alert(PendingAlert::new(Alert::ok(AlertKind::Error, message)));
-                    self.offer_left_copy(Some(&path));
+                    self.offer_left_copy(Some(&path), false);
                 }
                 // `bae <project>` on a folder that was shared joins it again.
                 if self.smoke.is_none() && self.document.sharing().is_none() {
                     self.join_team();
                     let kept = self.document.kept_at().map(std::path::Path::to_owned);
-                    self.offer_left_copy(kept.as_deref());
+                    self.offer_left_copy(kept.as_deref(), true);
                 }
             }
             Err(error) => self.fail(event_loop, &error),
