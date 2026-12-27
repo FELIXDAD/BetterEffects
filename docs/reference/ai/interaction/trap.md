@@ -2,7 +2,7 @@
 
 Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中文 · 3840 × 2160，150% · 2026-12-27
 
-2 条记录。已测打开、初始界面和 Esc 退出。尚未测试输入边界、快捷键焦点、确认后的结果和撤销。
+8 条实测。已测打开、初值、输入失焦与 Esc 取消。未验证提交结果、撤销及复选框联动。
 
 坐标和尺寸均为系统缩放 100% 的 px，由实测物理像素除以 1.5，保留至多两位小数。矩形为左、上、宽、高。以各截图左上角为原点。画布缩放不影响界面读数。 [结构化数据](trap.json) 逐状态列出原生文本框和可见内容分组。可见内容为像素边界，点击热区另测。
 
@@ -47,3 +47,20 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | 默认值 | Defaults | 22, 292, 92.67, 26 | 左下角 |
 | 确定 | OK | 135.33, 292, 92.67, 26 | 粗框 |
 | 取消 | Cancel | 232, 292, 92.67, 26 | 可用 |
+
+## 键入和失焦
+
+用 1200 × 720 pt 的 RGB 测试图稿，画布 47.06%。选 A 和 B 两个无描边矩形，从路径查找器打开面板菜单。面板菜单中点 (98, 13.33) 打开。点各编辑区中心，确认焦点后按 Ctrl+A，输入不带单位的数字。按 Tab 前后均读原生字段。先试正数，再试负数。每次失焦都没有警告。最后按 Esc 退出。坐标均由系统 150% 除以 1.5，原点分别为菜单、对话框左上角。
+
+打开时 trap-input.png，最后一次 Tab 后 trap-input-after.png。下表限于本次输入和失焦。
+
+失焦后，粗细落在 0.01 与 5000 两端，pt 标在框外。高度 / 宽度落在 25% 与 400% 两端。色调减淡落在 0% 与 100% 两端。两个百分比框会补回百分号。
+
+| 编号 | 起始状态 | 操作 | 结果 | 清单 ID |
+|---|---|---|---|---|
+| AI-PATHTRAP-003 | 粗细 原值 0.25 | 点 (159.33, 86.67)，Ctrl+A，输入 99999，按 Tab | Tab 前 99999，Tab 后 5000。 | `ai:panel/AdobePathfinderPalette1`、`ai:menu/AdobePathfinderPalette1` |
+| AI-PATHTRAP-004 | 粗细 原值 5000 | 点 (159.33, 86.67)，Ctrl+A，输入 -99999，按 Tab | Tab 前 -99999，Tab 后 0.01。 | `ai:panel/AdobePathfinderPalette1`、`ai:menu/AdobePathfinderPalette1` |
+| AI-PATHTRAP-005 | 高度 / 宽度 原值 100% | 点 (159.33, 118)，Ctrl+A，输入 99999，按 Tab | Tab 前 99999，Tab 后 400%。 | `ai:panel/AdobePathfinderPalette1`、`ai:menu/AdobePathfinderPalette1` |
+| AI-PATHTRAP-006 | 高度 / 宽度 原值 400% | 点 (159.33, 118)，Ctrl+A，输入 -99999，按 Tab | Tab 前 -99999，Tab 后 25%。 | `ai:panel/AdobePathfinderPalette1`、`ai:menu/AdobePathfinderPalette1` |
+| AI-PATHTRAP-007 | 色调减淡 原值 40% | 点 (159.33, 148.67)，Ctrl+A，输入 99999，按 Tab | Tab 前 99999，Tab 后 100%。 | `ai:panel/AdobePathfinderPalette1`、`ai:menu/AdobePathfinderPalette1` |
+| AI-PATHTRAP-008 | 色调减淡 原值 100% | 点 (159.33, 148.67)，Ctrl+A，输入 -99999，按 Tab | Tab 前 -99999，Tab 后 0%。 | `ai:panel/AdobePathfinderPalette1`、`ai:menu/AdobePathfinderPalette1` |
