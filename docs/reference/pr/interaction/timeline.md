@@ -1,6 +1,6 @@
 # 时间轴 / Timelines
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 185 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记、时码、过渡、音量、目标轨、锁定、输出、启用、链接、编组、间隙和轻移。拖动期间修饰键和焦点组合待测。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 194 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记、时码、过渡、音量、目标轨、锁定、输出、启用、链接、编组、间隙、轻移和框选。片段拖动中换键、焦点与其他边界待补。
 
 101 至 105 覆盖 「pr:panel/timeline」、「pr:menu/window.timelines」。详见 [timeline.json](timeline.json)。
 
@@ -2574,3 +2574,115 @@ V1 同 181。A1 的所有片段都原地不动。第三对仍链接，视频左�
 本机图名为 timeline-b-nonly.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
 
 另见本机图 timeline-b-nonlyundo.png。
+
+## 从 V2 空白框选片段和切点
+
+选择工具 V。25 fps，V1、A1 上四对链接的片段首尾连续，区间依次是 [0,800)、[800,1600)、[1600,2400)、[2400,3200)。V1 和 A1 为目标。链接选择与吸附开。先点 V2 空白去掉原选择。以下提到的预选是点第一段视频，再按住 Shift 点第三段视频。每次拖框从时间轴面板内 (764,361)〔509.33,240.67〕 开始，经过 (896,398)〔597.33,265.33〕、(1028,436)〔685.33,290.67〕，在 (1160,474)〔773.33,316〕 放开。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。
+
+### PR-TIMELINE-186 直接框选
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+没有片段白框。初始播放头在 967 帧。直接拖动。
+
+空轨框内颜色 #2D4054。拖到第二个停点，第二对已有白框。继续拖入第三段，松手时第二、三对都有白框。播放头在 967 帧。
+
+本机图名为 timeline-b-mplain.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-mplainmid.png、timeline-b-mplaindrag.png。
+
+### PR-TIMELINE-187 已有选择时框选
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+预选第一、三对。初始播放头在 967 帧。直接拖动。
+
+原来第一对的白框消失。只有第二、三对有白框。播放头在 967 帧。
+
+本机图名为 timeline-b-mold.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-moldbefore.png、timeline-b-moldmid.png、timeline-b-molddrag.png。
+
+### PR-TIMELINE-188 先按 Shift 再框选
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+预选第一、三对。初始播放头在 967 帧。按住 Shift 拖动，松鼠标后松键。
+
+第一、二、三对都出现白框。已选第三对与框相交，仍保留。播放头在 967 帧。
+
+本机图名为 timeline-b-mpreshift.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-mpreshiftbefore.png、timeline-b-mpreshiftmid.png、timeline-b-mpreshiftdrag.png。
+
+### PR-TIMELINE-189 先按 Alt 再框选
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+预选第一、三对。初始播放头在 967 帧。按住 Alt 拖动，松鼠标后松键。
+
+只有 V1 第二、三段出现白框。A1 没有白框，保存的链接没变。播放头在 967 帧。
+
+本机图名为 timeline-b-mprealt.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-mprealtbefore.png、timeline-b-mprealtmid.png、timeline-b-mprealtdrag.png。
+
+### PR-TIMELINE-190 先按 Ctrl 框切点
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+预选第一、三对。初始播放头在 967 帧。按住 Ctrl 拖动，松鼠标后松键。
+
+片段白框清空。V1、A1 在序列 1600 帧的接缝两侧亮红。#FF0000 实色列为 x=1026–1027〔684–684.67〕和 1030–1032〔686.67–688〕。播放头由 967 移到该切点。播放头在 1600 帧。
+
+本机图名为 timeline-b-mprectrl.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-mprectrlbefore.png、timeline-b-mprectrlmid.png、timeline-b-mprectrldrag.png。
+
+### PR-TIMELINE-191 拖动中按下再放开 Shift
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+预选第一、三对。初始播放头在 1600 帧。拖到第一个停点才按 Shift，到第二个停点松键，再拖到终点。
+
+第二个停点只有第二对有白框，第一对没有恢复。松手后选中第二、三对。播放头在 1600 帧。
+
+本机图名为 timeline-b-mmidshift.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-mmidshiftbefore.png、timeline-b-mmidshiftmid.png、timeline-b-mmidshiftdrag.png。
+
+### PR-TIMELINE-192 拖动中按下再放开 Alt
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+预选第一、三对。初始播放头在 1600 帧。拖到第一个停点才按 Alt，到第二个停点松键，再拖到终点。
+
+按住 Alt 时已看到第二对视频和音频都有白框。松手后选中完整的第二、三对。播放头在 1600 帧。
+
+本机图名为 timeline-b-mmidalt.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-mmidaltbefore.png、timeline-b-mmidaltmid.png、timeline-b-mmidaltdrag.png。
+
+### PR-TIMELINE-193 拖动中按下再放开 Ctrl
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+预选第一、三对。初始播放头在 1600 帧。拖到第一个停点才按 Ctrl，到第二个停点松键，再拖到终点。
+
+第二个停点选中第二对。松手后选中完整的第二、三对，没有红色切点。播放头在 1600 帧。
+
+本机图名为 timeline-b-mmidctrl.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-mmidctrlbefore.png、timeline-b-mmidctrlmid.png、timeline-b-mmidctrldrag.png。
+
+### PR-TIMELINE-194 框选中按 Esc
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.linked-selection」
+
+预选第一、三对。初始播放头在 1600 帧。拖到终点按 Esc，再放开鼠标。
+
+原选择没有恢复。松手后第二、三对保留白框。播放头在 1600 帧。
+
+本机图名为 timeline-b-mesc.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-mescbefore.png、timeline-b-mescmid.png、timeline-b-mescdrag.png。
