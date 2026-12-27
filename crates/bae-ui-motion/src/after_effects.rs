@@ -198,7 +198,8 @@ pub(crate) fn copy_to(cx: &PanelContext<'_>, session: &SharedSession, layers: &[
     };
     let now = session.lock().time(&comp);
     let copied = bae_motion::copy_layers(cx.stage, layers, now);
-    let (read, folder) = (cx.stage.snapshot_reader(), base(cx));
+    let alone = from_ae::Alone::of(cx.stage, &comp, copied);
+    let folder = base(cx);
     let (link, dialogs) = (link(cx), dialogs::shared(resources));
     let (writer, actions) = (writer.clone(), actions.clone());
     aside("copy to After Effects", move || {
@@ -210,8 +211,7 @@ pub(crate) fn copy_to(cx: &PanelContext<'_>, session: &SharedSession, layers: &[
             if version < OLDEST {
                 return Err(tr(TOO_OLD).to_owned());
             }
-            let mut stage = read().map_err(|e| failed(&e))?;
-            from_ae::alone(&mut stage, &comp, copied).map_err(|e| failed(&e))?;
+            let stage = alone.project().map_err(|e| failed(&e))?;
             let file = file("from-bae", ".aep")?;
             let lacks = (writer.0)(&stage, folder.as_deref(), &file, version)?;
             let written = began.elapsed().as_millis();

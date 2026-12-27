@@ -7,6 +7,7 @@
 | 文件 | 作用 |
 |---|---|
 | `bae-export.jsx` | 把当前 AE 工程导出成 BAE 交换文件（格式：`docs/interop/bae-interchange.md`） |
+| `bae-layers.jsx` | BAE 和 AE 互相复制图层时，BAE 让 AE 运行的脚本（前面接上 `bae-export.jsx`）：导出选中的图层，或者把 BAE 的图层放进打开的合成。用户不用自己运行，AE 里也不装。命令行是 `AfterFX.exe -so`，Mac 上是 Apple 事件（`crates/bae-platform/src/after_effects.rs`） |
 | `bae-anim-samples.jsx` | 在 AE 里搭建关键帧/表达式用例并记录 AE 的求值结果，给 03 做对照（格式：`docs/interop/ae-anim-samples.md`） |
 | `samples/gen_anim_cases.py`、`samples/anim-cases.json` | 对照用例的生成器和生成结果 |
 | `examples/mock-project.bae-interchange.json` | 模拟工程的导出结果（不是 AE 的真实输出），也是测试的金样 |

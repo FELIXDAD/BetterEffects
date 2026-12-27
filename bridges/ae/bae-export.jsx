@@ -10,7 +10,7 @@
 //     var BAE_EXPORT_OPTIONS = {outputPath: "C:/out/project.bae-interchange.json"};
 //     $.evalFile("C:/bae/bridges/ae/bae-export.jsx");
 // With `layersOf: <CompItem>, layers: [<Layer>, ...]` the file has only these layers and what they need
-// (docs/interop/bae-interchange.md 3.1), which is what a copy is; bae-panel.jsx does that.
+// (docs/interop/bae-interchange.md 3.1), which is what a copy is; bae-layers.jsx does that.
 // Tests define BAE_EXPORT_NO_AUTORUN = true and call BAE_EXPORT.buildDocument directly.
 
 (function (global) {

@@ -180,16 +180,23 @@ fn copied_layers_alone() {
     let pasted = paths(&out["paths"]);
     let chosen = [pasted[6].clone(), pasted[0].clone()];
     let copied = bae_motion::copy_layers(&fx.stage, &chosen, Time::ZERO);
-    let alone = from_ae::alone(&mut fx.stage, &comp, copied).unwrap();
+    let before = fx.stage.flatten();
+    let alone = from_ae::Alone::of(&fx.stage, &comp, copied);
+    assert_eq!(fx.stage.flatten(), before);
+    fx.stage = alone.project().unwrap();
     let stage = &fx.stage;
-    assert_eq!(query::display_name_of(stage, &alone), from_ae::ALONE);
-    assert_eq!(
-        fx.names(&query::comp_layers(stage, &alone)),
-        ["Precomp", "Solid"]
-    );
-    let mut comps: Vec<String> = fx.names(&query::comps(stage));
-    comps.sort();
-    assert_eq!(comps, [from_ae::ALONE, "Deep", "Inner"]);
+    let sorted = |paths: &[PrimPath]| {
+        let mut names = fx.names(paths);
+        names.sort();
+        names
+    };
+    let comps = query::comps(stage);
+    assert_eq!(sorted(&comps), [from_ae::ALONE, "Deep", "Inner"]);
+    let alone = comps
+        .iter()
+        .find(|c| query::display_name_of(stage, c) == from_ae::ALONE);
+    let layers = query::comp_layers(stage, alone.unwrap());
+    assert_eq!(fx.names(&layers), ["Precomp", "Solid"]);
     let solids = stage.children(&PrimPath::new(query::SOLIDS_FOLDER).unwrap());
-    assert_eq!(fx.names(&solids), ["Leaf", "Solid"]);
+    assert_eq!(sorted(&solids), ["Leaf", "Solid"]);
 }
