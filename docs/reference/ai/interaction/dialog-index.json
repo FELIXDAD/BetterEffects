@@ -9,7 +9,7 @@
     "display": "3840 × 2160，150%",
     "capturedDate": "2026-12-27"
   },
-  "status": "主菜单 125 个非效果省略号入口，107 个已找到实机记录，18 个未执行。面板菜单基准状态中另有 74 个省略号入口，已从面板执行 62 个，余 12 个。",
+  "status": "主菜单 125 个非效果省略号入口，107 个已找到实机记录，18 个未执行。面板菜单基准状态中另有 74 个省略号入口，已从面板执行 67 个，余 7 个。",
   "method": "按清单中的非效果省略号入口和各面板首次采样的省略号命令分别计数。复用既有操作编号。基准灰显仅指原面板记录对应的选择状态。",
   "menus": [
     {
@@ -2086,36 +2086,68 @@
       "id": "ai:panel/Adobe Action Palette",
       "label": "插入菜单项...",
       "disabledInBaseline": true,
-      "observed": false,
-      "result": "未执行。未改动作集或启动录制",
-      "records": []
+      "observed": true,
+      "result": "实测，选内置动作后打开并取消",
+      "records": [
+        {
+          "record": "insert-menu-item.md",
+          "cases": [
+            "AI-INSERTMENUITEM-001",
+            "AI-INSERTMENUITEM-002"
+          ]
+        }
+      ]
     },
     {
       "parent": "actions.md",
       "id": "ai:panel/Adobe Action Palette",
       "label": "插入停止...",
       "disabledInBaseline": true,
-      "observed": false,
-      "result": "未执行。未改动作集或启动录制",
-      "records": []
+      "observed": true,
+      "result": "实测，选内置动作后打开并取消",
+      "records": [
+        {
+          "record": "insert-stop.md",
+          "cases": [
+            "AI-INSERTSTOP-001",
+            "AI-INSERTSTOP-002"
+          ]
+        }
+      ]
     },
     {
       "parent": "actions.md",
       "id": "ai:panel/Adobe Action Palette",
       "label": "选择对象...",
       "disabledInBaseline": true,
-      "observed": false,
-      "result": "未执行。未改动作集或启动录制",
-      "records": []
+      "observed": true,
+      "result": "实测，选内置动作后打开并取消",
+      "records": [
+        {
+          "record": "action-select-object.md",
+          "cases": [
+            "AI-ACTIONSELECT-001",
+            "AI-ACTIONSELECT-002"
+          ]
+        }
+      ]
     },
     {
       "parent": "actions.md",
       "id": "ai:panel/Adobe Action Palette",
       "label": "动作选项...",
       "disabledInBaseline": true,
-      "observed": false,
-      "result": "未执行。未改动作集或启动录制",
-      "records": []
+      "observed": true,
+      "result": "实测，选内置动作后打开并取消",
+      "records": [
+        {
+          "record": "action-options.md",
+          "cases": [
+            "AI-ACTIONOPTIONS-001",
+            "AI-ACTIONOPTIONS-002"
+          ]
+        }
+      ]
     },
     {
       "parent": "actions.md",
@@ -2168,9 +2200,20 @@
       "id": "ai:panel/Adobe Action Palette",
       "label": "存储动作...",
       "disabledInBaseline": true,
-      "observed": false,
-      "result": "未执行。未改动作集或启动录制",
-      "records": []
+      "observed": true,
+      "result": "实测，选内置动作集后打开并取消",
+      "records": [
+        {
+          "record": "save-actions.md",
+          "cases": [
+            "AI-SAVEACTIONS-001",
+            "AI-SAVEACTIONS-002",
+            "AI-SAVEACTIONS-003",
+            "AI-SAVEACTIONS-004",
+            "AI-SAVEACTIONS-005"
+          ]
+        }
+      ]
     },
     {
       "parent": "actions.md",
@@ -3501,6 +3544,13 @@
         "AI-GRAPHDRAW-012",
         "AI-GRAPHDRAW-013",
         "AI-GRAPHDRAW-014"
+      ]
+    },
+    {
+      "record": "action-set-options.md",
+      "cases": [
+        "AI-ACTIONSETOPTIONS-001",
+        "AI-ACTIONSETOPTIONS-002"
       ]
     }
   ],

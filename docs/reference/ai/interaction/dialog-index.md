@@ -2,7 +2,7 @@
 
 Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中文 · 3840 × 2160，150% · 2026-12-27
 
-主菜单 125 个非效果省略号入口，107 个已找到实机记录，18 个未执行。面板菜单基准状态中另有 74 个省略号入口，已从面板执行 62 个，余 12 个。
+主菜单 125 个非效果省略号入口，107 个已找到实机记录，18 个未执行。面板菜单基准状态中另有 74 个省略号入口，已从面板执行 67 个，余 7 个。
 
 按入口计数。一个入口可能出现多个窗口，也可能只激活面板或切换到画布操作。每一行链接到对应实测步骤，沿用原编号。每份记录开头列出已测和未测范围。首次显示、确认、取消、撤销和输入边界分别记录。仅测首次显示的窗口仍需补齐后续操作。
 
@@ -151,14 +151,14 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | [动作](actions.md) | 新建动作... | 否 | 实测 | [新建动作](new-action.md) AI-NEWACTION-001 至 002 | `ai:panel/Adobe Action Palette` |
 | [动作](actions.md) | 新建动作集... | 否 | 实测 | [新建动作集](new-action-set.md) AI-NEWACTIONSET-001 至 002 | `ai:panel/Adobe Action Palette` |
 | [动作](actions.md) | 再次记录... | 是 | 未执行。未改动作集或启动录制 | — | `ai:panel/Adobe Action Palette` |
-| [动作](actions.md) | 插入菜单项... | 是 | 未执行。未改动作集或启动录制 | — | `ai:panel/Adobe Action Palette` |
-| [动作](actions.md) | 插入停止... | 是 | 未执行。未改动作集或启动录制 | — | `ai:panel/Adobe Action Palette` |
-| [动作](actions.md) | 选择对象... | 是 | 未执行。未改动作集或启动录制 | — | `ai:panel/Adobe Action Palette` |
-| [动作](actions.md) | 动作选项... | 是 | 未执行。未改动作集或启动录制 | — | `ai:panel/Adobe Action Palette` |
+| [动作](actions.md) | 插入菜单项... | 是 | 实测，选内置动作后打开并取消 | [插入菜单项](insert-menu-item.md) AI-INSERTMENUITEM-001 至 002 | `ai:panel/Adobe Action Palette` |
+| [动作](actions.md) | 插入停止... | 是 | 实测，选内置动作后打开并取消 | [记录停止](insert-stop.md) AI-INSERTSTOP-001 至 002 | `ai:panel/Adobe Action Palette` |
+| [动作](actions.md) | 选择对象... | 是 | 实测，选内置动作后打开并取消 | [设置选择对象](action-select-object.md) AI-ACTIONSELECT-001 至 002 | `ai:panel/Adobe Action Palette` |
+| [动作](actions.md) | 动作选项... | 是 | 实测，选内置动作后打开并取消 | [动作选项](action-options.md) AI-ACTIONOPTIONS-001 至 002 | `ai:panel/Adobe Action Palette` |
 | [动作](actions.md) | 回放选项... | 否 | 实测 | [回放选项](playback-options.md) AI-PLAYBACKOPT-001 至 002 | `ai:panel/Adobe Action Palette` |
 | [动作](actions.md) | 载入动作... | 否 | 实测 | [载入动作](load-actions.md) AI-LOADACTIONS-001 至 005 | `ai:panel/Adobe Action Palette` |
 | [动作](actions.md) | 替换动作... | 否 | 未执行。未改动作集或启动录制 | — | `ai:panel/Adobe Action Palette` |
-| [动作](actions.md) | 存储动作... | 是 | 未执行。未改动作集或启动录制 | — | `ai:panel/Adobe Action Palette` |
+| [动作](actions.md) | 存储动作... | 是 | 实测，选内置动作集后打开并取消 | [存储动作](save-actions.md) AI-SAVEACTIONS-001 至 005 | `ai:panel/Adobe Action Palette` |
 | [动作](actions.md) | 批处理... | 否 | 实测 | [批处理](batch.md) AI-BATCH-001 至 002 | `ai:panel/Adobe Action Palette` |
 | [画板](artboards.md) | 画板选项... | 是 | 实测 | [画板选项](artboard-panel-options.md) AI-ABPANELOPT-001 至 002 | `ai:panel/Adobe Artboard Palette` |
 | [画板](artboards.md) | 重新排列... | 是 | 实测 | [重新排列](artboards-rearrange.md) AI-ABREARRANGE-001 至 002 | `ai:panel/Adobe Artboard Palette` |
@@ -243,3 +243,4 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 - [矩形网格工具选项](rectangular-grid-size.md) AI-RECTGRIDDRAW-001 至 002。在画板空白处单击。相对应用左上 (1212.67,686)。
 - [极坐标网格工具选项](polar-grid-size.md) AI-POLARGRIDDRAW-001 至 002。在画板空白处单击。相对应用左上 (1212.67,686)。
 - [图表](graph-size.md) AI-GRAPHDRAW-001 至 014。在画板空白处单击。相对应用左上 (1212.67,686)。
+- [动作集选项](action-set-options.md) AI-ACTIONSETOPTIONS-001 至 002。选中动作集后替代动作选项。
