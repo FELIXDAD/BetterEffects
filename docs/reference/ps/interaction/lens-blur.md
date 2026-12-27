@@ -2,7 +2,7 @@
 
 Photoshop 27.3.1 · Windows 11 专业版 26200 · 简体中文 · 2026-12-27。实测 4 条。
 
-初次打开即接近满屏。加测最小尺寸和中间宽度，三档均为 100% 预览。首次量尺寸时未调整滤镜参数。[数值输入实测](workspace-filter-ranges.md) 另列越界后的显示和范围。
+初次打开即接近满屏。加测最小尺寸和中间宽度，三档均为 100% 预览。首次量尺寸时未调整滤镜参数。[数值输入实测](workspace-filter-ranges.md) 另列越界后的显示和范围。[下拉选项](lens-filter-lists.md) 另列行序、当前项和位置。
 
 [lens-blur.json](lens-blur.json) 与下表同序。
 

@@ -6,7 +6,7 @@
     "locale": "zh_CN",
     "date": "2026-12-27"
   },
-  "summary": "初次打开即接近满屏。加测最小尺寸和中间宽度，三档均为 100% 预览。首次量尺寸时未调整滤镜参数。[数值输入实测](workspace-filter-ranges.md) 另列越界后的显示和范围。",
+  "summary": "初次打开即接近满屏。加测最小尺寸和中间宽度，三档均为 100% 预览。首次量尺寸时未调整滤镜参数。[数值输入实测](workspace-filter-ranges.md) 另列越界后的显示和范围。[下拉选项](lens-filter-lists.md) 另列行序、当前项和位置。",
   "cases": [
     {
       "id": "PS-ADAPTIVEWIDEANGLE-001",
@@ -264,6 +264,11 @@
         {
           "label": "裁剪因子",
           "display": "1.00"
+        },
+        {
+          "label": "校正",
+          "kind": "dropdown",
+          "display": "鱼眼"
         }
       ],
       "styleResizable": true,

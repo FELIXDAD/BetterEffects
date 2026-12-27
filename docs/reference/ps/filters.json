@@ -793,10 +793,19 @@
             900
           ],
           "when": "鱼眼，初始焦距 15.00 mm，裁剪因子 1.00"
+        },
+        {
+          "label": "校正",
+          "initialText": "鱼眼",
+          "unit": null,
+          "minimum": null,
+          "maximum": null,
+          "listCase": "PS-LENSFILTERLIST-003"
         }
       ],
       "observations": [
         "adaptive-wide-angle",
+        "lens-filter-lists",
         "workspace-filter-ranges"
       ]
     },
@@ -838,6 +847,14 @@
           "maximum": 256,
           "rangeCase": "PS-WORKSPACEFILTERRANGE-011",
           "when": "勾选显示网格"
+        },
+        {
+          "label": "边缘",
+          "initialText": "透明度",
+          "unit": null,
+          "minimum": null,
+          "maximum": null,
+          "listCase": "PS-LENSFILTERLIST-004"
         },
         {
           "label": "移去扭曲",
@@ -933,6 +950,7 @@
       "observations": [
         "filter-states",
         "lens-correction",
+        "lens-filter-lists",
         "workspace-filter-ranges"
       ]
     },
@@ -983,10 +1001,19 @@
           "maximum": 100,
           "rangeCase": "PS-WORKSPACEFILTERRANGE-026",
           "when": "勾选显示网格及显示背景"
+        },
+        {
+          "label": "蒙版颜色",
+          "initialText": "红色",
+          "unit": null,
+          "minimum": null,
+          "maximum": null,
+          "listCase": "PS-LENSFILTERLIST-005"
         }
       ],
       "observations": [
         "filter-states",
+        "lens-filter-lists",
         "liquify",
         "workspace-filter-ranges"
       ]
@@ -1736,11 +1763,28 @@
           "minimum": 0,
           "maximum": 100,
           "rangeCase": "PS-WORKSPACEFILTERRANGE-010"
+        },
+        {
+          "label": "源",
+          "initialText": "无",
+          "unit": null,
+          "minimum": null,
+          "maximum": null,
+          "listCase": "PS-LENSFILTERLIST-001"
+        },
+        {
+          "label": "形状",
+          "initialText": "六边形（6）",
+          "unit": null,
+          "minimum": null,
+          "maximum": null,
+          "listCase": "PS-LENSFILTERLIST-002"
         }
       ],
       "observations": [
         "filter-states",
         "lens-blur",
+        "lens-filter-lists",
         "workspace-filter-ranges"
       ]
     },
