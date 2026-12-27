@@ -2,7 +2,7 @@
 
 Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中文 · 3840 × 2160，150% · 2026-12-27
 
-双击入口 8 条。新增 42 条输入记录和 4 条跨窗口复测。已逐页测三项输入边界。方法、压感和切换文档后的保留行为未测。
+双击入口 8 条。新增 42 条输入记录和 4 条跨窗口复测。本轮补 6 条。已逐页测三项输入边界及喷枪页下方六个菜单。未测其他工具的方法、压感和切换文档后的保留行为。
 
 - 实机在单画板 RGB 文档中双击。高级工具栏双列停靠在左边。先切到目标工具，确认高亮，再在同一按钮连续单击两次，间隔约 70 ms。模态选项用 Esc 退出。
 - 以下位置和大小都是系统显示缩放 100% 的 px，用 150% 实测值除以 1.5。双击点相对应用窗口左上角。对话框内部坐标相对系统窗口外接框，含透明边缘。画布显示 47.06%，只影响画布。
@@ -158,3 +158,49 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | AI-SYMCANCEL-002 | 样式器三个数值都已移到下限后按 Esc，暂时切回选择工具 | 切到喷枪，双击 (24, 664) | 直径 200 pt、强度 8，密度仍为 1。 | tool-symbol-sprayer-recheck.png | `ai:tool/Adobe Symbol Styler Tool`、`ai:tool/Adobe Symbol Sprayer Tool` |
 | AI-SYMCANCEL-003 | 喷枪的密度框为 1 | 点框心 (155.33, 154.67)，Ctrl+A 后键入 5，按 Tab | 密度显示 5。 | tool-symbol-sprayer-recheck-five.png | `ai:tool/Adobe Symbol Sprayer Tool` |
 | AI-SYMCANCEL-004 | 喷枪密度框为 5 | 按 Esc，切到移位器，双击 (24, 664) | 密度恢复为 5，直径 200 pt，强度 8。最后按 Esc 退出。 | tool-symbol-shifter-recheck.png | `ai:tool/Adobe Symbol Sprayer Tool`、`ai:tool/Adobe Symbol Shifter Tool` |
+
+## 下拉菜单实测
+
+单画板 RGB，未选图稿，画布显示 47.06%。切到目标工具，再双击当前按钮。工具栏点击点从应用窗口左上量。弹出位置及打开下拉的点从对话框左上量，分隔线相对下拉菜单。系统 150% 除以 1.5 后均为 100% 的 px。每次看完一项按 Esc 收起，退出对话框也用 Esc。
+
+| 编号 | 工具 | 起始状态 | 操作 | 结果 | 清单 ID |
+|---|---|---|---|---|---|
+| AI-SPRAYERMENU-001 | 符号喷枪 | 打开符号喷枪工具选项 | 点紧缩下拉 (172, 221.33) | 2 项。平均 打勾。 | `ai:tool/Adobe Symbol Sprayer Tool`、`ai:menu/Adobe Advanced Toolbar Menu` |
+| AI-SPRAYERMENU-002 | 符号喷枪 | 打开符号喷枪工具选项 | 点大小下拉 (172, 252) | 2 项。平均 打勾。 | `ai:tool/Adobe Symbol Sprayer Tool`、`ai:menu/Adobe Advanced Toolbar Menu` |
+| AI-SPRAYERMENU-003 | 符号喷枪 | 打开符号喷枪工具选项 | 点旋转下拉 (172, 282.67) | 2 项。平均 打勾。 | `ai:tool/Adobe Symbol Sprayer Tool`、`ai:menu/Adobe Advanced Toolbar Menu` |
+| AI-SPRAYERMENU-004 | 符号喷枪 | 打开符号喷枪工具选项 | 点滤色下拉 (410, 221.33) | 2 项。平均 打勾。 | `ai:tool/Adobe Symbol Sprayer Tool`、`ai:menu/Adobe Advanced Toolbar Menu` |
+| AI-SPRAYERMENU-005 | 符号喷枪 | 打开符号喷枪工具选项 | 点染色下拉 (410, 252) | 2 项。平均 打勾。 | `ai:tool/Adobe Symbol Sprayer Tool`、`ai:menu/Adobe Advanced Toolbar Menu` |
+| AI-SPRAYERMENU-006 | 符号喷枪 | 打开符号喷枪工具选项 | 点样式下拉 (410, 282.67) | 2 项。平均 打勾。 | `ai:tool/Adobe Symbol Sprayer Tool`、`ai:menu/Adobe Advanced Toolbar Menu` |
+
+菜单项按画面顺序列出。英文为对照译名。JSON 另列各项文字相对菜单左上角的可见范围。
+
+### 符号喷枪工具
+
+单列高级工具栏双击点 (24, 664)。窗口见 tool-symbol-sprayer-menus.png。
+
+**紧缩 / Scrunch**
+
+tool-symbol-sprayer-menus-scrunch.png。起点 (91.33, 232)，宽高 90 × 44.67。平均 / Average（勾选）、用户定义 / User Defined。
+
+**大小 / Size**
+
+tool-symbol-sprayer-menus-size.png。起点 (91.33, 263.33)，宽高 90 × 44。平均 / Average（勾选）、用户定义 / User Defined。
+
+**旋转 / Spin**
+
+tool-symbol-sprayer-menus-spin.png。起点 (91.33, 294)，宽高 90 × 44.67。平均 / Average（勾选）、用户定义 / User Defined。
+
+**滤色 / Screen**
+
+tool-symbol-sprayer-menus-screen.png。起点 (330.67, 232)，宽高 90.67 × 44.67。平均 / Average（勾选）、用户定义 / User Defined。
+
+**染色 / Stain**
+
+tool-symbol-sprayer-menus-stain.png。起点 (330.67, 263.33)，宽高 90.67 × 44。平均 / Average（勾选）、用户定义 / User Defined。
+
+**样式 / Style**
+
+tool-symbol-sprayer-menus-style.png。起点 (330.67, 294)，宽高 90.67 × 44.67。平均 / Average（勾选）、用户定义 / User Defined。
+
+- 直径 200 pt，强度 8，符号组密度 5。上方方法显示用户定义，字段灰显。强度右侧固定也灰显。下半部六个菜单都可以打开，均勾选平均。
+- 两列下拉底色 #323232，边线 #3E3E3E。每行步距 22，第一行蓝字。只展开和收起，未切换到用户定义。
