@@ -81,9 +81,18 @@
           "minimum": 0,
           "maximum": 255,
           "rangeCase": "PS-TONALRANGE-009"
+        },
+        {
+          "label": "通道",
+          "initialText": "RGB",
+          "unit": null,
+          "minimum": null,
+          "maximum": null,
+          "listCase": "PS-FILTERLIST-010"
         }
       ],
       "observations": [
+        "filter-lists",
         "levels",
         "tonal-ranges"
       ]
@@ -93,9 +102,19 @@
       "kind": "adjustment",
       "label": "曲线...",
       "en": "Curves",
-      "parameters": null,
+      "parameters": [
+        {
+          "label": "通道",
+          "initialText": "RGB",
+          "unit": null,
+          "minimum": null,
+          "maximum": null,
+          "listCase": "PS-FILTERLIST-011"
+        }
+      ],
       "observations": [
-        "curves"
+        "curves",
+        "filter-lists"
       ]
     },
     {
@@ -444,8 +463,18 @@
       "kind": "adjustment",
       "label": "渐变映射...",
       "en": "Gradient Map",
-      "parameters": null,
+      "parameters": [
+        {
+          "label": "方法",
+          "initialText": "平滑",
+          "unit": null,
+          "minimum": null,
+          "maximum": null,
+          "listCase": "PS-FILTERLIST-012"
+        }
+      ],
       "observations": [
+        "filter-lists",
         "gradient-map"
       ]
     },
@@ -1621,10 +1650,27 @@
           "minimum": 0.1,
           "maximum": 100.0,
           "rangeCase": "PS-DISTORTRANGE-007"
+        },
+        {
+          "label": "品质",
+          "initialText": "低",
+          "unit": null,
+          "minimum": null,
+          "maximum": null,
+          "listCase": "PS-FILTERLIST-001"
+        },
+        {
+          "label": "模式",
+          "initialText": "正常",
+          "unit": null,
+          "minimum": null,
+          "maximum": null,
+          "listCase": "PS-FILTERLIST-002"
         }
       ],
       "observations": [
         "distort-ranges",
+        "filter-lists",
         "smart-blur"
       ]
     },
@@ -1995,10 +2041,19 @@
           "minimum": -999,
           "maximum": 999,
           "rangeCase": "PS-DISTORTRANGE-008"
+        },
+        {
+          "label": "大小",
+          "initialText": "中",
+          "unit": null,
+          "minimum": null,
+          "maximum": null,
+          "listCase": "PS-FILTERLIST-003"
         }
       ],
       "observations": [
         "distort-ranges",
+        "filter-lists",
         "ripple"
       ]
     },
@@ -2171,10 +2226,19 @@
           "minimum": -100,
           "maximum": 100,
           "rangeCase": "PS-DISTORTRANGE-010"
+        },
+        {
+          "label": "模式",
+          "initialText": "正常",
+          "unit": null,
+          "minimum": null,
+          "maximum": null,
+          "listCase": "PS-FILTERLIST-004"
         }
       ],
       "observations": [
         "distort-ranges",
+        "filter-lists",
         "spherize"
       ]
     },
@@ -2199,10 +2263,19 @@
           "minimum": 0,
           "maximum": 20,
           "rangeCase": "PS-DISTORTRANGE-012"
+        },
+        {
+          "label": "样式",
+          "initialText": "水池波纹",
+          "unit": null,
+          "minimum": null,
+          "maximum": null,
+          "listCase": "PS-FILTERLIST-005"
         }
       ],
       "observations": [
         "distort-ranges",
+        "filter-lists",
         "zigzag"
       ]
     },
@@ -2360,6 +2433,14 @@
           "when": "移去选择动感模糊"
         },
         {
+          "label": "移去",
+          "initialText": "镜头模糊",
+          "unit": null,
+          "minimum": null,
+          "maximum": null,
+          "listCase": "PS-FILTERLIST-009"
+        },
+        {
           "label": "阴影渐隐量",
           "initialText": "0",
           "unit": "%",
@@ -2415,6 +2496,7 @@
         }
       ],
       "observations": [
+        "filter-lists",
         "noise-ranges",
         "smart-sharpen"
       ]
@@ -3317,8 +3399,18 @@
       "kind": "filter",
       "label": "铜版雕刻...",
       "en": "Mezzotint",
-      "parameters": null,
+      "parameters": [
+        {
+          "label": "类型",
+          "initialText": "精细点",
+          "unit": null,
+          "minimum": null,
+          "maximum": null,
+          "listCase": "PS-FILTERLIST-006"
+        }
+      ],
       "observations": [
+        "filter-lists",
         "mezzotint"
       ]
     },
@@ -4411,9 +4503,18 @@
           "minimum": 1,
           "maximum": 500,
           "rangeCase": "PS-NOISERANGE-017"
+        },
+        {
+          "label": "保留",
+          "initialText": "方形",
+          "unit": null,
+          "minimum": null,
+          "maximum": null,
+          "listCase": "PS-FILTERLIST-007"
         }
       ],
       "observations": [
+        "filter-lists",
         "maximum",
         "noise-ranges"
       ]
@@ -4431,9 +4532,18 @@
           "minimum": 1,
           "maximum": 500,
           "rangeCase": "PS-NOISERANGE-018"
+        },
+        {
+          "label": "保留",
+          "initialText": "方形",
+          "unit": null,
+          "minimum": null,
+          "maximum": null,
+          "listCase": "PS-FILTERLIST-008"
         }
       ],
       "observations": [
+        "filter-lists",
         "minimum",
         "noise-ranges"
       ]

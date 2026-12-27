@@ -6,7 +6,7 @@
     "locale": "zh_CN",
     "date": "2026-12-27"
   },
-  "summary": "系统窗口无可调大小边框。折叠状态未测。初值来自本次打开窗口时的状态。[数值输入实测](distort-ranges.md) 另列越界后的显示和范围。",
+  "summary": "系统窗口无可调大小边框。折叠状态未测。初值来自本次打开窗口时的状态。[数值输入实测](distort-ranges.md) 另列越界后的显示和范围。[下拉选项](filter-lists.md) 另列行序、当前项和位置。",
   "cases": [
     {
       "id": "PS-SPHERIZE-001",
@@ -184,6 +184,11 @@
         {
           "label": "数量",
           "display": "100"
+        },
+        {
+          "label": "模式",
+          "kind": "dropdown",
+          "display": "正常"
         }
       ],
       "styleResizable": false,

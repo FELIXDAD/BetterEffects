@@ -6109,6 +6109,7 @@
         "off"
       ],
       "observations": [
+        "filter-lists",
         "levels",
         "tonal-ranges"
       ]
@@ -6139,7 +6140,8 @@
         "off"
       ],
       "observations": [
-        "curves"
+        "curves",
+        "filter-lists"
       ]
     },
     {
@@ -6504,6 +6506,7 @@
         "off"
       ],
       "observations": [
+        "filter-lists",
         "gradient-editor",
         "gradient-map"
       ]
@@ -15143,6 +15146,7 @@
       ],
       "observations": [
         "distort-ranges",
+        "filter-lists",
         "smart-blur"
       ]
     },
@@ -15363,6 +15367,7 @@
       ],
       "observations": [
         "distort-ranges",
+        "filter-lists",
         "ripple"
       ]
     },
@@ -15558,6 +15563,7 @@
       ],
       "observations": [
         "distort-ranges",
+        "filter-lists",
         "spherize"
       ]
     },
@@ -15586,6 +15592,7 @@
       ],
       "observations": [
         "distort-ranges",
+        "filter-lists",
         "zigzag"
       ]
     },
@@ -15778,6 +15785,7 @@
         "off"
       ],
       "observations": [
+        "filter-lists",
         "noise-ranges",
         "smart-sharpen"
       ]
@@ -16593,6 +16601,7 @@
         "off"
       ],
       "observations": [
+        "filter-lists",
         "mezzotint"
       ]
     },
@@ -17472,6 +17481,7 @@
         "off"
       ],
       "observations": [
+        "filter-lists",
         "maximum",
         "noise-ranges"
       ]
@@ -17500,6 +17510,7 @@
         "off"
       ],
       "observations": [
+        "filter-lists",
         "minimum",
         "noise-ranges"
       ]

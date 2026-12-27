@@ -62,7 +62,11 @@ def initial_fields(file, ident):
     if not fields:
         return None
     result = []
-    units = UNITS.get(file.stem, [None] * len(fields))
+    units = [None] * len(fields)
+    if file.stem in UNITS:
+        inputs = [i for i, field in enumerate(fields) if field.get("kind") != "dropdown"]
+        for i, unit in zip(inputs, UNITS[file.stem], strict=True):
+            units[i] = unit
     for field, unit in zip(fields, units, strict=True):
         text = field["display"]
         unit = field.get("unit", unit)

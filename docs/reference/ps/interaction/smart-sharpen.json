@@ -6,7 +6,7 @@
     "locale": "zh_CN",
     "date": "2026-12-27"
   },
-  "summary": "已量打开、拉宽和最小状态。另测移去、展开与再次打开，新增字段的范围见末表。初值来自本次打开窗口时的状态。[数值输入实测](noise-ranges.md) 另列越界后的显示和范围。",
+  "summary": "已量打开、拉宽和最小状态。另测移去、展开与再次打开，新增字段的范围见末表。初值来自本次打开窗口时的状态。[数值输入实测](noise-ranges.md) 另列越界后的显示和范围。[下拉选项](filter-lists.md) 另列行序、当前项和位置。",
   "cases": [
     {
       "id": "PS-SMARTSHARPEN-001",
@@ -601,6 +601,11 @@
         {
           "label": "角度",
           "display": "0"
+        },
+        {
+          "label": "移去",
+          "kind": "dropdown",
+          "display": "镜头模糊"
         }
       ],
       "styleResizable": true,
