@@ -1,6 +1,6 @@
 # 时间轴 / Timelines
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 301 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记、时码、音视频过渡、音量、目标轨、锁定、输出、启用、链接、编组、间隙、轻移、框选、同轨和跨轨拖放、吸附、扩展编辑点、跟随选择、连接的编辑点、键盘缩放和帧定格。其他焦点和编辑边界待补。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 307 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记及波纹移动、时码、音视频过渡、音量、目标轨、锁定、输出、启用、链接、编组、间隙、轻移、框选、同轨和跨轨拖放、吸附、扩展编辑点、跟随选择、连接的编辑点、键盘缩放和帧定格。其他焦点和编辑边界待补。
 
 101 至 105 覆盖 「pr:panel/timeline」、「pr:menu/window.timelines」。详见 [timeline.json](timeline.json)。
 
@@ -3992,3 +3992,75 @@ V1、A1 都灰，无选择，在 800。按 Ctrl+Shift+D。
 本机图名为 timeline-b-axsmall900.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
 
 另见本机图 timeline-b-axsmall800.png、timeline-b-axsmall900menu.png、timeline-b-axsmall901menu.png、timeline-b-axsmall901.png。
+
+## 波纹序列标记 / Ripple Sequence Markers
+
+25 fps。沿用 067 的四对 800 帧链接片段。V1、A1 均为目标，链接选择开。序列已有第 750 帧的标记。源素材另有第 500 帧的标记，按保存记录中的归属区分，不能把它计入序列标记数。先加一个序列标记到 2135。每次删完查看编辑菜单，再按一次 Ctrl+Z 回到四对片段。点位相对时间轴左上角。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。
+
+### PR-TIMELINE-302 添加用于对照的第二个序列标记
+
+「pr:panel/timeline」、「pr:menu/markers.add-marker」
+
+「标记 › 波纹序列标记」原先有勾，点空白，定位到 2135。按 M。
+
+时间轴未选片段，序列标记在 750、2135。播放头仍在 2135，片段位置、源标记都没变。
+
+本机图名为 timeline-b-mradd.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-303 关，删除第二对，区间后有标记
+
+「pr:panel/timeline」、「pr:menu/markers.ripple-sequence-markers」、「pr:menu/edit.ripple-delete」、「pr:menu/edit.undo」
+
+取消勾选「标记 › 波纹序列标记」。定位到 2135，点 V1 (886,474)〔590.67,316〕 选中第二对。按 Shift+Delete。
+
+两轨都收短 800 帧，片尾到 2400。播放头到 800，白框消失。删除前方的序列标记仍在 750。后方的序列标记仍在 2135。源标记仍存于素材第 500 帧。「撤消」一步恢复四对和序列标记 750、2135，播放头仍在 800，白框没有恢复。
+
+本机图名为 timeline-b-mroff.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-mroffbefore.png、timeline-b-mroffundo.png。
+
+### PR-TIMELINE-304 开，删除第二对，区间后有标记
+
+「pr:panel/timeline」、「pr:menu/markers.ripple-sequence-markers」、「pr:menu/edit.ripple-delete」、「pr:menu/edit.undo」
+
+勾选「标记 › 波纹序列标记」。定位到 2135，点 V1 (886,474)〔590.67,316〕 选中第二对。按 Shift+Delete。
+
+两轨都收短 800 帧，片尾到 2400。播放头到 800，白框消失。删除前方的序列标记仍在 750。后方的序列标记从 2135 移到 1335。源标记仍存于素材第 500 帧。「撤消」一步恢复四对和序列标记 750、2135，播放头仍在 800，白框没有恢复。
+
+本机图名为 timeline-b-mron.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-mronbefore.png、timeline-b-mronundo.png。
+
+### PR-TIMELINE-305 关，删除首对，区间内有标记
+
+「pr:panel/timeline」、「pr:menu/markers.ripple-sequence-markers」、「pr:menu/edit.ripple-delete」、「pr:menu/edit.undo」
+
+取消勾选「标记 › 波纹序列标记」。定位到 2135，点 V1 (496,474)〔330.67,316〕 选中首对。按 Shift+Delete。
+
+两轨都收短 800 帧，片尾到 2400。播放头到 0，白框消失。被删区间 [0,800) 内的序列标记仍在 750。后方的序列标记仍在 2135。源标记仍存于素材第 500 帧。「撤消」一步恢复四对和序列标记 750、2135，播放头仍在 0，白框没有恢复。
+
+本机图名为 timeline-b-mrheadoff.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-mrheadoffbefore.png、timeline-b-mrheadoffundo.png。
+
+### PR-TIMELINE-306 开，删除首对，区间内有标记
+
+「pr:panel/timeline」、「pr:menu/markers.ripple-sequence-markers」、「pr:menu/edit.ripple-delete」、「pr:menu/edit.undo」
+
+勾选「标记 › 波纹序列标记」。定位到 2135，点 V1 (496,474)〔330.67,316〕 选中首对。按 Shift+Delete。
+
+两轨都收短 800 帧，片尾到 2400。播放头到 0，白框消失。被删区间 [0,800) 内的序列标记仍在 750。后方的序列标记从 2135 移到 1335。源标记仍存于素材第 500 帧。「撤消」一步恢复四对和序列标记 750、2135，播放头仍在 0，白框没有恢复。
+
+本机图名为 timeline-b-mrheadon.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-mrheadonbefore.png、timeline-b-mrheadonundo.png。
+
+### PR-TIMELINE-307 再撤消一步
+
+「pr:panel/timeline」、「pr:menu/markers.ripple-sequence-markers」、「pr:menu/edit.undo」
+
+已撤消 306 的波纹删除，播放头在 0，波纹序列标记开。再按一次 Ctrl+Z。
+
+只移除 302 新增的 2135 标记。序列仍有第 750 帧标记，源素材仍有第 500 帧标记。四对片段和播放头均未动。开关仍有勾。
+
+本机图名为 timeline-b-mrremove.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
