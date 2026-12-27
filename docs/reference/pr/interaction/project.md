@@ -1,6 +1,6 @@
 # 项目 / Projects
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已实测外观、右键菜单、导入、新建项目项、16 种标签及项目项和时间轴实例的颜色关联。键盘焦点、拖动和异常输入待补。共 42 项。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已实测外观、右键菜单、导入、新建项目项、16 种标签、标签组与匹配项选择、列表与图标中的键盘导航。其他焦点、拖动和异常输入待补。共 77 项。
 
 101 至 105 覆盖 「pr:panel/project」、「pr:menu/window.projects」。详见 [project.json](project.json)。
 
@@ -767,3 +767,381 @@ JSON 的 sample 按行列出文字和控件的可见范围。相邻笔画可能�
 本机图名为 project-c-lptroseundo.png。尺寸 742 × 938〔494.67 × 625.33〕。
 
 另见本机图 timeline-b-lptroseundo.png。
+
+## 列表中的键盘与鼠标选择 / List View
+
+项目面板宽 742〔494.67〕，高 938〔625.33〕。同 123，自制声音、带音频的视频、序列自上而下排在第 1、2、3 行。面板有焦点，没有文本框在编辑。选中行在空白列取色 #2F2F2F，未选中为 #1D1D1D。第二行在 x=338〔225.33〕列的选中色带为 y=215 至 248，共 34〔22.67〕高。坐标从面板左上角算。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。
+
+### PR-PROJECT-143 点行下空白
+
+「pr:panel/project」
+
+显示三行。点空白 (374,482)〔249.33,321.33〕。
+
+三行均未选中。
+
+本机图名为 project-c-pkempty.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-144 Down 移动或扩展选择
+
+「pr:panel/project」
+
+列表没有选中项。按 Down。
+
+第 1 行声音选中。
+
+本机图名为 project-c-pknext.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-145 Down 移动或扩展选择
+
+「pr:panel/project」
+
+选中第 1 行。按 Down。
+
+第 2 行视频选中。
+
+本机图名为 project-c-pknext2.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-146 Shift+Down 移动或扩展选择
+
+「pr:panel/project」
+
+只选第 2 行。按 Shift+Down。
+
+第 2 行视频、第 3 行序列选中。向下增加一行。
+
+本机图名为 project-c-pkextend.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-147 Shift+Up 移动或扩展选择
+
+「pr:panel/project」
+
+接上条。第 2 行是起始项。按 Shift+Up。
+
+第 2 行视频选中。收回第 3 行。
+
+本机图名为 project-c-pkback.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-148 Home 移动或扩展选择
+
+「pr:panel/project」
+
+当前在第 2 行。按 Home。
+
+第 1 行声音选中。
+
+本机图名为 project-c-pktostart.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-149 Up 移动或扩展选择
+
+「pr:panel/project」
+
+已在第 1 行。按 Up。
+
+第 1 行声音选中。没有从末行循环。
+
+本机图名为 project-c-pkup.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-150 End 移动或扩展选择
+
+「pr:panel/project」
+
+已在第 1 行。按 End。
+
+第 3 行序列选中。
+
+本机图名为 project-c-pkend.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-151 Down 移动或扩展选择
+
+「pr:panel/project」
+
+已在第 3 行。按 Down。
+
+第 3 行序列选中。没有回到首行。
+
+本机图名为 project-c-pkpast.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-152 Page Up 移动或扩展选择
+
+「pr:panel/project」
+
+三行在同一屏，当前位于末行。按 Page Up。
+
+第 1 行声音选中。
+
+本机图名为 project-c-pkpup.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-153 Page Down 移动或扩展选择
+
+「pr:panel/project」
+
+三行在同一屏，当前位于首行。按 Page Down。
+
+第 3 行序列选中。列表未滚动，长列表一次滚几行没测。
+
+本机图名为 project-c-pkpdn.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-154 全选
+
+「pr:panel/project」、「pr:menu/edit.select-all」
+
+第 3 行选中，搜索框无焦点。按 Ctrl+A。
+
+第 1 行声音、第 2 行视频、第 3 行序列选中。
+
+本机图名为 project-c-pkall.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-155 从菜单取消全选
+
+「pr:panel/project」、「pr:menu/edit.deselect-all」
+
+三行都选中。点「编辑 › 取消全选」。
+
+三行均未选中。Ctrl+Shift+A 这台电脑上被别的程序占用，没有真按过。
+
+本机图名为 project-c-pknone.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-156 选一行
+
+「pr:panel/project」
+
+三行均未选中。点 (290,232)〔193.33,154.67〕。
+
+第 2 行视频选中。
+
+本机图名为 project-c-pkvideo.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-157 Left 移动或扩展选择
+
+「pr:panel/project」
+
+第 2 行是视频，无素材箱层级。按 Left。
+
+第 1 行声音选中。向左方向键移到上一行。
+
+本机图名为 project-c-pkleft.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-158 Right 移动或扩展选择
+
+「pr:panel/project」
+
+第 1 行是音频。按 Right。
+
+第 2 行视频选中。向右方向键移到下一行。
+
+本机图名为 project-c-pkright.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-159 跨行追加
+
+「pr:panel/project」
+
+清空选择，点 (290,196)〔193.33,130.67〕 选第一行。按住 Ctrl 点 (290,267)〔193.33,178〕 再松开。
+
+第 1 行声音、第 3 行序列选中。中间一行不变。
+
+本机图名为 project-c-pknonadj.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-160 取消其中一行
+
+「pr:panel/project」
+
+第 1、3 行有选中色。按住 Ctrl 再点 (290,196)〔193.33,130.67〕。
+
+第 3 行序列选中。
+
+本机图名为 project-c-pkdropfirst.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-161 按范围选三行
+
+「pr:panel/project」
+
+单击第 1 行 (290,196)〔193.33,130.67〕。按住 Shift 点第 3 行 (290,267)〔193.33,178〕 再松开。
+
+第 1 行声音、第 2 行视频、第 3 行序列选中。
+
+本机图名为 project-c-pkrange.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-162 从多选变为单选
+
+「pr:panel/project」
+
+三行均选中。无修饰键点第 2 行 (290,232)〔193.33,154.67〕。
+
+第 2 行视频选中。
+
+本机图名为 project-c-pkmiddle.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-163 Shift+Up 移动或扩展选择
+
+「pr:panel/project」
+
+第 2 行已选中。按 Shift+Up。
+
+第 1 行声音、第 2 行视频选中。向上追加一行。
+
+本机图名为 project-c-pkupshift.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-164 Shift+Down 移动或扩展选择
+
+「pr:panel/project」
+
+接上条，第 2 行为起始项。按 Shift+Down。
+
+第 2 行视频选中。向下收回第一行。
+
+本机图名为 project-c-pkless.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+## 转到图标视图再返回列表 / Icon View
+
+继续使用同一面板大小和三项。图标视图的顺序为视频、序列、声音。下述蓝框测量包含抗锯齿像素。
+
+### PR-PROJECT-165 列表转到图标
+
+「pr:panel/project」
+
+列表第 2 行视频被选中。按 Ctrl+Page Down。
+
+同一视频仍选中，现在排第一列。蓝框直边主色 #4096F3，左上约 (33,145)〔22,96.67〕，宽高约 215 × 160〔143.33 × 106.67〕。
+
+本机图名为 project-c-pkicon.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-166 向右移一个图标
+
+「pr:panel/project」
+
+图标视图第一列视频有蓝框。按 Right。
+
+蓝框移到第二列序列，左边缘从 x=33〔22〕到 x=257〔171.33〕，向右移 224〔149.33〕。
+
+本机图名为 project-c-pkiconr.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-167 向左移一个图标
+
+「pr:panel/project」
+
+第二列序列有蓝框。按 Left。
+
+蓝框回到第一列视频。
+
+本机图名为 project-c-pkiconl.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-168 图标返回列表
+
+「pr:panel/project」
+
+图标视图第一列视频有蓝框。按 Ctrl+Page Up。
+
+第 2 行视频选中。仍是视频，在列表里显示为第二行。
+
+本机图名为 project-c-pklist.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+## 选择标签组和选择所有匹配项 / Select Label Group and Select All Matching
+
+沿用 123 的三个项目项。序列从左到右放四对链接片段，四对均来自同一个源，源入点依次为 0、800、0、800。时间轴在 967，选择工具、链接选择开启。除 169 外，命令均在时间轴有焦点时执行。项目行的选中色及 V1、A1 上下白边分别核对。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。
+
+### PR-PROJECT-169 项目面板按标签组选择
+
+「pr:panel/project」、「pr:menu/edit.label.select-label-group」
+
+项目面板中三行颜色不同。点第二行视频 (290,232)〔193.33,154.67〕。点「编辑 › 标签 › 选择标签组」。
+
+第 2 行视频选中。第一行音频和第三行序列保持未选中。
+
+本机图名为 project-c-pksamegroup.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-170 同色的四次使用
+
+「pr:panel/project」、「pr:panel/timeline」、「pr:menu/edit.label.select-label-group」
+
+时间轴四对都为 Iris。点第二对视频 (886,474)〔590.67,316〕。点「编辑 › 标签 › 选择标签组」。
+
+四对视频和声音均出现白框。项目面板仍只有第二行选中。
+
+本机图名为 project-c-lpsamegroup.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpsamegroup.png。
+
+### PR-PROJECT-171 同源且同色
+
+「pr:panel/project」、「pr:panel/timeline」、「pr:menu/edit.select-all-matching」
+
+清空时间轴白框，只点第二对视频。点「编辑 › 选择所有匹配项」。
+
+四对视频和声音均有白框。不同的源入点没有分开。
+
+本机图名为 project-c-lpallmatching.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpallmatching.png。
+
+### PR-PROJECT-172 在时间轴取消全选
+
+「pr:panel/project」、「pr:panel/timeline」、「pr:menu/edit.deselect-all」
+
+四对音视频均有白框。点「编辑 › 取消全选」。
+
+时间轴白框全部消失。项目面板第二行的选中色保留。Ctrl+Shift+A 这台电脑上被别的程序占用，没有真按过。
+
+本机图名为 project-c-lpdeselect.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpdeselect.png。
+
+### PR-PROJECT-173 只选 Rose 组
+
+「pr:panel/project」、「pr:panel/timeline」、「pr:menu/edit.label.select-label-group」
+
+只给时间轴第二对改 Rose，另外三对仍为 Iris。点空白后单击第二对视频 (886,474)〔590.67,316〕。点「编辑 › 标签 › 选择标签组」。
+
+仍只有第二对有白框。
+
+本机图名为 project-c-lpmixrosegroup.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpmixrosegroup.png、timeline-b-lpcontrast.png、project-c-lpcontrast.png。
+
+### PR-PROJECT-174 从 Rose 选匹配项
+
+「pr:panel/project」、「pr:panel/timeline」、「pr:menu/edit.select-all-matching」
+
+只给时间轴第二对改 Rose，另外三对仍为 Iris。点空白后单击第二对视频 (886,474)〔590.67,316〕。点「编辑 › 选择所有匹配项」。
+
+四对全部有白框，三个 Iris 实例一起选中。
+
+本机图名为 project-c-lpmixrosematches.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpmixrosematches.png。
+
+### PR-PROJECT-175 从第一对选 Iris 组
+
+「pr:panel/project」、「pr:panel/timeline」、「pr:menu/edit.label.select-label-group」
+
+只给时间轴第二对改 Rose，另外三对仍为 Iris。点空白后单击第一对视频 (555,474)〔370,316〕。点「编辑 › 标签 › 选择标签组」。
+
+第一、三、四对有白框，第二对 Rose 未选中。
+
+本机图名为 project-c-lpmixirisgroup.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpmixirisgroup.png。
+
+### PR-PROJECT-176 从第一对选匹配项
+
+「pr:panel/project」、「pr:panel/timeline」、「pr:menu/edit.select-all-matching」
+
+只给时间轴第二对改 Rose，另外三对仍为 Iris。点空白后单击第一对视频 (555,474)〔370,316〕。点「编辑 › 选择所有匹配项」。
+
+四对全部有白框，第二对 Rose 也选中。本组只能判断同一素材的不同区间及不同标签均可匹配。
+
+本机图名为 project-c-lpmixirismatches.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpmixirismatches.png。
+
+### PR-PROJECT-177 选择变化之后撤消
+
+「pr:panel/project」、「pr:panel/timeline」、「pr:menu/edit.undo」
+
+接 176。第二对仍为 Rose，四对都选中。点空白 (588,325)〔392,216.67〕 后查看「编辑 › 撤消」，按一次 Ctrl+Z。
+
+第二对回到 Iris，四对均无白框。中间几次选择操作没有占用独立撤消步骤。
+
+本机图名为 project-c-lpmixundo.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 timeline-b-lpmixundo.png。
