@@ -1,0 +1,104 @@
+== cargo test --no-fail-fast -p bae-ui-photo -p bae-photo
+--
+    |    ^^^^^
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+--
+  --> crates/bae-platform/src/dirs.rs:98:5
+96 | struct Names {
+   |        ----- field in this struct
+97 |     /// Among those of other applications: `BPR`.
+98 |     name: String,
+   |     ^^^^
+--
+test result: ok. 23 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 21.73s
+
+     Running tests/area.rs (target/debug/build/bae-photo/887227cdfb2c49a9/out/area-887227cdfb2c49a9)
+
+running 5 tests
+test a_whole_canvas_of_one_color_is_kept_once ... ok
+test a_selection_is_kept_and_comes_back ... ok
+--
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+
+     Running tests/commands.rs (target/debug/build/bae-photo/35a453e40d12ce07/out/commands-35a453e40d12ce07)
+
+running 7 tests
+test masks_are_made_changed_and_taken_away ... ok
+test a_new_document_has_a_background_of_one_color ... ok
+--
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/compose.rs (target/debug/build/bae-photo/3427cc212fcaeffb/out/compose-3427cc212fcaeffb)
+
+running 10 tests
+test a_tile_knows_what_it_is_made_of ... ok
+test a_small_layer_changes_only_its_own_tiles ... ok
+--
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+
+     Running tests/paint.rs (target/debug/build/bae-photo/25c7a0b75e8f735c/out/paint-25c7a0b75e8f735c)
+
+running 8 tests
+test a_stroke_covers_as_a_whole ... ok
+test nothing_is_painted_where_it_is_locked_or_cannot_be ... ok
+--
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.71s
+
+     Running tests/query.rs (target/debug/build/bae-photo/54cfa4fb05451026/out/query-54cfa4fb05451026)
+
+running 5 tests
+test a_layer_of_a_comp_shows_a_document_an_artboard_or_a_layer ... ok
+test what_is_clipped_to_a_clipped_layer_is_clipped_to_its_base ... ok
+--
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/bae-ui-photo/ae516e88eab65973/out/bae_ui_photo-ae516e88eab65973)
+
+running 32 tests
+test brushes::tests::keys_do_what_photoshop_does ... ok
+test canvas::tests::only_what_is_seen_is_made_and_far_away_less_of_it ... ok
+--
+test result: ok. 29 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 12.72s
+
+   Doc-tests bae_photo
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests bae_ui_photo
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+== cargo clippy --keep-going -p bae-photo -p bae-ui-photo --no-deps --all-targets -- -D warnings
+--
+    |    ^^^^^
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+--
+  --> crates/bae-platform/src/dirs.rs:98:5
+96 | struct Names {
+   |        ----- field in this struct
+97 |     /// Among those of other applications: `BPR`.
+98 |     name: String,
+   |     ^^^^
+--
+== echo IyEvYmluL2Jhc2gKIyBUaGUgbWVhc3VyZW1lbnRzIG9mIHRoZSB0cmlhbCBicmFuY2g6IHRoZSBpbnRlcmZhY2UsIHRoZW4gc2VsZWN0LnJzIG5ldyBhbmQgb2xkLgpjYXJnbyB0ZXN0IC0tcmVsZWFzZSAtcCBiYWUtdWktcGhvdG8gLS1saWIgaG93X2xvbmdfYSAtLSAtLWlnbm9y
+== UI TIME feather 0: the frame of the release 479 us, known after 26 ms, a frame with it 587 us, the slowest 1454 us
+== UI TIME feather 100: the frame of the release 485 us, known after 133 ms, a frame with it 472 us, the slowest 1465 us
+== UI TIME the first: 4190 ms, 3650.1 MB read
+== UI TIME after a stroke: 7 ms, 7.9 MB read
+== UI TIME after a stroke: 7 ms, 7.9 MB read
+== UI TIME after a stroke: 6 ms, 7.9 MB read
+== UI test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 30 filtered out; finished in 6.75s
+== NEW    Compiling thiserror-impl v2.0.21
+== NEW    Compiling thiserror v2.0.21
+== NEW TIME an ellipse: selected, with its line (ms), pieces of it: [(5, 27, 1), (4, 26, 1), (4, 26, 1)]
+== NEW TIME feather 5: selected, with its line (ms), pieces of it: [(80, 103, 1), (80, 103, 1), (80, 103, 1)]
+== NEW TIME feather 100: selected, with its line (ms), pieces of it: [(20, 59, 1), (20, 59, 1), (20, 59, 1)]
+== NEW TIME a ragged lasso: selected, with its line (ms), pieces of it: [(16, 42, 1048), (17, 46, 1048), (18, 41, 1048)]
+== NEW test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.72s
+run 52125702888 bad=0
