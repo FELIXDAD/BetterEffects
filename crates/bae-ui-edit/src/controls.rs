@@ -276,7 +276,12 @@ impl Side<'_> {
                 let at = all.clone().position(|b| is(&b)).unwrap_or(0);
                 Some(Value::Int(at as i64 + 1))
             }
-            (LEVEL, Some(Value::Float(db))) => Some(Value::Float(db.max(SILENT))),
+            (LEVEL, Some(Value::Float(db))) => {
+                // (Between keyframes it goes as it is heard.)
+                let view = stage.prim(prim);
+                let heard = view.and_then(|v| bae_media::mix::level_at(&v, attr, own));
+                Some(Value::Float(heard.unwrap_or(db).max(SILENT)))
+            }
             (_, value) => value,
         }
     }
@@ -704,8 +709,12 @@ impl Panel for ControlsPanel {
                     let delta = own(start + by) - own(start);
                     moved.entry(delta).or_default().push(key);
                 }
+                // (However many commands that is, it is one thing to undo.)
+                let group = bae_model::UndoGroup::new();
                 for (delta, keys) in moved {
-                    cx.invoke_with("key.move", json!({"keys": keys, "delta": delta}));
+                    let mut params = json!({"keys": keys, "delta": delta});
+                    params[bae_model::UNDO_GROUP] = json!(group);
+                    cx.invoke_with("key.move", params);
                 }
             }
             None => {}
