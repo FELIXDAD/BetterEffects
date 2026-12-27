@@ -258,6 +258,16 @@ fn args(cmd: clap::Command) -> clap::Command {
             .help("Encoder threads for image sequences (default: one per core)"),
     )
     .arg(
+        Arg::new("memory")
+            .long("memory")
+            .value_name("SIZE")
+            .value_parser(parse_memory)
+            .help(
+                "The most memory to take, such as 3G or 800M (default: what Preferences leave \
+                 BAE). A frame that needs more is rendered all the same",
+            ),
+    )
+    .arg(
         Arg::new("resolution")
             .long("resolution")
             .value_name("RES")
@@ -472,6 +482,21 @@ fn parse_bitrate(s: &str) -> Result<u64, String> {
     }
 }
 
+/// `--memory`: `3G`, `2.5GB`, `800M` in bytes.
+fn parse_memory(s: &str) -> Result<u64, String> {
+    let wrong = || format!("`{s}`: a size such as 3G or 800M, from 512M on");
+    let size = s.trim().to_ascii_uppercase();
+    let size = size.strip_suffix('B').unwrap_or(&size);
+    let (number, unit) = match (size.strip_suffix('G'), size.strip_suffix('M')) {
+        (Some(number), _) => (number, 30),
+        (_, Some(number)) => (number, 20),
+        _ => return Err(wrong()),
+    };
+    let number: f64 = number.trim().parse().map_err(|_| wrong())?;
+    let bytes = (number * f64::from(1 << unit)) as u64;
+    (bytes >= 512 << 20).then_some(bytes).ok_or_else(wrong)
+}
+
 fn parse_roi(s: &str) -> anyhow::Result<IRect> {
     let v: Vec<i32> = s
         .split(',')
@@ -643,6 +668,11 @@ fn run(
     );
     settings.validate(rate, &request)?;
 
+    #[cfg(feature = "media")]
+    if let Some(bytes) = m.get_one::<u64>("memory") {
+        bae_media::memory::set_most(*bytes);
+        bae_media::memory::watch();
+    }
     let gpu = gpu()?;
     let mut renderer = Renderer::with_config(
         gpu.clone(),
@@ -892,6 +922,16 @@ mod tests {
             lookup_error(&stage, "{list} {name}", &chinese()),
             "找不到合成“{list} {name}”。项目中的合成：“v”（/comps/v）、“片头 ✨”（/comps/Opening）"
         );
+    }
+
+    #[test]
+    fn memory_is_a_size() {
+        assert_eq!(parse_memory("3G"), Ok(3 << 30));
+        assert_eq!(parse_memory(" 2.5 gb"), Ok(5 << 29));
+        assert_eq!(parse_memory("800M"), Ok(800 << 20));
+        for wrong in ["3", "G", "100M", "-3G", "3T", "nanG"] {
+            assert!(parse_memory(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]
