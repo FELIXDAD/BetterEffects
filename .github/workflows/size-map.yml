@@ -1,0 +1,99 @@
+name: size map
+on:
+  push:
+    branches: ['tmp/size-*']
+concurrency:
+  group: size-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  map:
+    name: windows
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - run: cargo install rustfilt --root "$RUNNER_TEMP/tools" 2>&1 | tail -2
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "f9d344da7469b84374ab8af8e28c6937d8130805"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/g1.map")" 
+          echo "g1 built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/g1.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/g1.map" -o "out/g1.map.txt"
+          rm "out/g1.map"
+          echo "SIZE g1 $(stat -c %s out/g1.exe)"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "g1", path: out, retention-days: 7 }
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "551ece67b406eb4c370f301ad37599b2ab84e229"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/g2.map")" 
+          echo "g2 built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/g2.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/g2.map" -o "out/g2.map.txt"
+          rm "out/g2.map"
+          echo "SIZE g2 $(stat -c %s out/g2.exe)"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "g2", path: out, retention-days: 7 }
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "8031048abf596f52f88588c1e9b516894b00ac70"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/g3.map")" 
+          echo "g3 built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/g3.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/g3.map" -o "out/g3.map.txt"
+          rm "out/g3.map"
+          echo "SIZE g3 $(stat -c %s out/g3.exe)"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "g3", path: out, retention-days: 7 }
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "edbd3ed8e34f2c825706228a87dc7d97b39f8843"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/g4.map")" 
+          echo "g4 built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/g4.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/g4.map" -o "out/g4.map.txt"
+          rm "out/g4.map"
+          echo "SIZE g4 $(stat -c %s out/g4.exe)"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "g4", path: out, retention-days: 7 }
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "2d4c7b0955726a7bdcb8d6bee4e4e05c866236cb"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/g5.map")" 
+          echo "g5 built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/g5.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/g5.map" -o "out/g5.map.txt"
+          rm "out/g5.map"
+          echo "SIZE g5 $(stat -c %s out/g5.exe)"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "g5", path: out, retention-days: 7 }
