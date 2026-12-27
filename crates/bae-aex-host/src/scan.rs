@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::binary::{read_plugin, registers_itself};
+use crate::binary::{made_by_adobe, read_plugin, registers_itself};
 use crate::pipl::{CodeArch, PluginDescriptor, PluginKind};
 
 /// The architecture BAE runs on.
@@ -373,16 +373,22 @@ impl From<Vec<Installed>> for Found {
     }
 }
 
-/// Whether a plug-in lies where After Effects has those it comes with. Two hundred effects of
-/// them have no PiPL either: BAE has these itself and need not ask them. (What others put into
-/// `Plug-ins`, or into a folder of theirs in there, does not lie in one of these.)
-fn adobes_own(path: &Path) -> bool {
+/// Whether a plug-in lies where After Effects has those it comes with: Adobe's, which BAE has
+/// itself, and some of others'. (People put more in there; the file says who made it.)
+fn with_adobes_own(path: &Path) -> bool {
     let own = ["Effects", "Extensions", "Format", "Keyframe"];
     let mut folders = path.ancestors().skip(1);
     folders.any(|f| {
         own.iter()
             .any(|name| f.ends_with(Path::new("Plug-ins").join(name)))
     })
+}
+
+/// Whether plug-in `path` is one that After Effects comes with and Adobe made. The name of an
+/// effect does not say it, and on macOS neither does the file's maker alone: both may be left
+/// from the sample of the SDK that somebody began with.
+pub fn is_adobes(path: &Path) -> bool {
+    with_adobes_own(path) && made_by_adobe(path)
 }
 
 /// The effects in `folders`, without running any.
@@ -410,12 +416,14 @@ pub fn scan(folders: &[PathBuf]) -> Found {
             continue;
         }
         let file = match read_plugin(&path) {
-            Ok(f) if f.effects.is_empty() && !adobes_own(&path) => {
+            // (Two hundred of Adobe's have no PiPL: they need not be asked.)
+            Ok(f) if f.effects.is_empty() && !(f.by_adobe && with_adobes_own(&path)) => {
                 match registers_itself(&path) {
                     Some(_) => {
                         let in_ae = adobe(&path);
                         unread.push((path, in_ae));
                     }
+                    None if with_adobes_own(&path) => {}
                     None => skipped.push(format!("{}: no PiPL", path.display())),
                 }
                 continue;
@@ -431,6 +439,7 @@ pub fn scan(folders: &[PathBuf]) -> Found {
                 continue;
             }
         };
+        let adobes = file.by_adobe && with_adobes_own(&path);
         for (i, d) in file.effects.into_iter().enumerate() {
             let name = d.match_name.as_str().to_owned();
             if d.kind == PluginKind::Aegp
@@ -440,7 +449,7 @@ pub fn scan(folders: &[PathBuf]) -> Found {
                 general.push(path.clone());
             }
             if d.kind != PluginKind::Effect
-                || (name.starts_with("ADBE ") && adobe(&path))
+                || (adobes && name.starts_with("ADBE "))
                 || bae_model::effect::left_out(&name).is_some()
             {
                 continue;
@@ -603,7 +612,7 @@ mod folder_tests {
             ("Effects/deeper/Levels.aex", true),
             ("Format/MP4.aex", true),
         ] {
-            assert_eq!(adobes_own(&plug_ins.join(file)), own, "{file}");
+            assert_eq!(with_adobes_own(&plug_ins.join(file)), own, "{file}");
         }
     }
 
@@ -650,6 +659,71 @@ mod cineware_tests {
         ] {
             assert_eq!(is_cineware(Path::new(file)), is, "{file}");
         }
+    }
+}
+
+#[cfg(all(test, any(windows, target_os = "macos")))]
+mod adobe_tests {
+    use super::*;
+    use crate::testing;
+
+    /// Puts an effect named `match_name` at `path` (without what the file's name ends with),
+    /// which Adobe made or somebody else.
+    fn put(path: &Path, match_name: &str, by_adobe: bool) {
+        let name = testing::pascal_bytes(match_name);
+        #[cfg(windows)]
+        {
+            let pipl = testing::pipl_props_windows(&[
+                (b"kind", b"TKFe".to_vec()),
+                (b"8664", b"EffectMain\0".to_vec()),
+                (b"eMNA", name),
+            ]);
+            let company = if by_adobe { "Adobe" } else { "Somebody" };
+            let resources = [("PIPL", pipl), ("#16", testing::version_resource(company))];
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path.with_extension("aex"), testing::dll(&resources)).unwrap();
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let path = path.with_extension("plugin");
+            let main = testing::pascal_bytes("EffectMain");
+            let pipl = testing::pipl_props(&[
+                (b"kind", b"eFKT".to_vec()),
+                (b"mi64", main.clone()),
+                (b"ma64", main),
+                (b"eMNA", name),
+            ]);
+            testing::bundle(&path, &pipl);
+            let company = if by_adobe { "adobe" } else { "somebody" };
+            let plist = format!("<string>com.{company}.AfterEffects.Effect</string>");
+            std::fs::write(path.join("Contents/Info.plist"), plist).unwrap();
+        }
+    }
+
+    /// An effect that began as one of the SDK's samples has a name like Adobe's own. It is in
+    /// BAE wherever it was put, Adobe's own are not: BAE has these itself.
+    #[test]
+    fn a_name_like_adobes_does_not_hide_an_effect() {
+        let root = tempfile::tempdir().unwrap();
+        let ae = root.path().join("Adobe After Effects 2026");
+        let plug_ins = match cfg!(windows) {
+            true => ae.join("Support Files").join("Plug-ins"),
+            false => ae.join("Plug-ins"),
+        };
+        put(&plug_ins.join("Checkout"), "ADBE Checkout", false);
+        put(&plug_ins.join("Somebody/Shadow"), "ADBE Shadow", false);
+        put(&plug_ins.join("Effects/Skeleton"), "ADBE Skeleton", false);
+        put(&plug_ins.join("Effects/Curves"), "ADBE CurvesCustom", true);
+        let found = scan(std::slice::from_ref(&plug_ins));
+        let names = |found: &Found| -> Vec<String> {
+            let name = |e: &Installed| e.descriptor.match_name.as_str().to_owned();
+            found.effects.iter().map(name).collect()
+        };
+        assert_eq!(
+            names(&found),
+            ["ADBE Checkout", "ADBE Shadow", "ADBE Skeleton"]
+        );
+        assert!(found.skipped.is_empty(), "{:?}", found.skipped);
     }
 }
 

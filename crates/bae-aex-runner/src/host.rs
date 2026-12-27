@@ -186,7 +186,11 @@ fn registered(library: PathBuf) -> Result<PluginFile, Error> {
         }
     };
     match err {
-        0 => Ok(PluginFile { library, effects }),
+        0 => Ok(PluginFile {
+            library,
+            effects,
+            by_adobe: false,
+        }),
         e => Err(load_error(format!(
             "{}: {first} failed ({e})",
             library.display()
