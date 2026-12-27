@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use bae_app::{AppBuilder, AppModule};
 use bae_model::{
     Command, CommandError, CommandRegistry, DynCommand, FrameRate, ModelError, PrimPath, PrimType,
-    Time, Transaction, Value,
+    Stage, Time, Transaction, Value,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,7 @@ use crate::edits::{Fit, Guest, Move, Put, STILL, Trim, Way, part_of, three_point
 use crate::place::nearest_frame;
 use crate::query::{self, TrackKind};
 use crate::timeline::Timeline;
+use crate::transitions::{AddTransition, RemoveTransitions, SetTransition};
 use crate::write::{clear, create, delete, move_to, set};
 
 pub fn register_commands(r: &mut CommandRegistry) -> Result<(), CommandError> {
@@ -52,6 +53,11 @@ pub fn register_commands(r: &mut CommandRegistry) -> Result<(), CommandError> {
     // Covers in part: `pr:PR-TL-034`: the command only, no Linked Selection switch
     r.register(LinkClips)?;
     r.register(ResolveOverlaps)?;
+    // Covers in part: `pr:PR-FX-016`, `pr:PR-FX-019`: the command only, nobody is asked
+    r.register(AddTransition)?;
+    // Covers in part: `pr:PR-FX-018`, `pr:PR-FX-020`: the command only
+    r.register(SetTransition)?;
+    r.register(RemoveTransitions)?;
     Ok(())
 }
 
@@ -98,16 +104,19 @@ fn edit<T>(
     f: impl FnOnce(&mut Draft<'_>) -> Result<T, Refused>,
 ) -> Result<T, CommandError> {
     let stage = tx.stage();
-    let sequence = query::sequence_of(stage, of);
-    let timeline = sequence.and_then(|s| Timeline::read(stage, &s));
-    let Some(timeline) = timeline else {
-        return Err(CommandError::Failed(format!("{of} is not in a sequence")));
-    };
+    let timeline = sequence_with(stage, of)?;
     let mut draft = Draft::new(stage, &timeline);
     let out = f(&mut draft)?;
     let plan = draft.plan();
     plan.write(tx)?;
     Ok(out)
+}
+
+/// The sequence `of` is in, laid out.
+pub(crate) fn sequence_with(stage: &Stage, of: &PrimPath) -> Result<Timeline, CommandError> {
+    let sequence = query::sequence_of(stage, of);
+    let timeline = sequence.and_then(|s| Timeline::read(stage, &s));
+    timeline.ok_or_else(|| CommandError::Failed(format!("{of} is not in a sequence")))
 }
 
 fn first(clips: &[PrimPath]) -> Result<&PrimPath, CommandError> {
@@ -116,7 +125,7 @@ fn first(clips: &[PrimPath]) -> Result<&PrimPath, CommandError> {
         .ok_or_else(|| CommandError::Failed("no clip".into()))
 }
 
-fn child(parent: &PrimPath, name: &str) -> Result<PrimPath, CommandError> {
+pub(crate) fn child(parent: &PrimPath, name: &str) -> Result<PrimPath, CommandError> {
     Ok(parent.child(name).map_err(ModelError::from)?)
 }
 
@@ -612,6 +621,15 @@ pub enum End {
     Out,
 }
 
+impl From<End> for Edge {
+    fn from(end: End) -> Self {
+        match end {
+            End::In => Edge::In,
+            End::Out => Edge::Out,
+        }
+    }
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub struct TrimEnd {
     pub clip: PrimPath,
@@ -643,11 +661,8 @@ impl Command for TrimClips {
         "Move where clips begin or end: a regular trim, a ripple edit or a rolling edit.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: TrimParams) -> Result<Edited, CommandError> {
-        let edge = |e: &TrimEnd| match e.edge {
-            End::In => Edge::In,
-            End::Out => Edge::Out,
-        };
-        let ends: Vec<_> = p.ends.iter().map(|e| (e.clip.clone(), edge(e))).collect();
+        let ends = p.ends.iter().map(|e| (e.clip.clone(), e.edge.into()));
+        let ends: Vec<(PrimPath, Edge)> = ends.collect();
         let clips: Vec<PrimPath> = ends.iter().map(|(c, _)| c.clone()).collect();
         let by = edit(tx, &first(&clips)?.clone(), |draft| {
             draft.trim(&ends, p.linked, p.by, p.mode, p.sync_lock)
