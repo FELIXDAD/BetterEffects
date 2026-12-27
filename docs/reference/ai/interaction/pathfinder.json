@@ -12,7 +12,7 @@
   "panel": "路径查找器",
   "english": "Pathfinder",
   "method": "实机截图量可见边界，原生编辑区按窗口矩形读数。坐标原点在浮窗左上，排除阴影。系统缩放从 150% 换算到 100%，所有尺寸、位置和拖量均为 px，按实测除以 1.5。画布缩放不参与换算。",
-  "status": "已测选区、菜单状态、十个普通按钮、四个 Alt 组合、复合形状的建立与释放、扩展按钮及撤销。重复命令仅看名称和可用性。未测同色合并、菜单扩展、单选建立和无效选区提示。",
+  "status": "已测选区、菜单状态、十个普通按钮、四个 Alt 组合、单选和多选建立复合形状、释放、两种扩展入口及撤销。重复命令仅看名称和可用性。未测同色合并和无效选区提示。",
   "setup": "单画板 RGB，1200 × 720 pt。画布 47.06%，未选图稿。",
   "states": {
     "normal": {
@@ -1336,6 +1336,156 @@
         [202.0, 123.33, 14.0, 14.0]
       ],
       "fields": []
+    },
+    "pathfinder-selection-make-one": {
+      "screenshot": "pathfinder-selection-make-one.png",
+      "contentAreas": [
+        [0.67, 41.33, 230.0, 107.33]
+      ],
+      "editorFaces": [],
+      "size": [232.0, 150.67],
+      "colors": [
+        "#323232",
+        "#262626",
+        "#B6B6B6",
+        "#191919",
+        "#232323",
+        "#242424"
+      ],
+      "edges": [
+        [0.67, "#242424"],
+        [1.33, "#272727"],
+        [12.67, "#191919"],
+        [40.67, "#333333"],
+        [148.67, "#1B1B1B"],
+        [149.33, "#191919"]
+      ],
+      "textHeights": [],
+      "editBoxes": [],
+      "visibleGroups": [
+        [202.0, 5.33, 6.67, 4.67],
+        [219.33, 4.67, 6.0, 6.0],
+        [10.67, 20.0, 24.67, 11.33],
+        [54.67, 20.0, 24.0, 11.33],
+        [98.67, 19.33, 60.0, 12.0],
+        [214.67, 23.33, 10.67, 7.33],
+        [6.0, 48.0, 48.0, 11.33],
+        [58.67, 52.0, 2.0, 6.0],
+        [12.0, 72.67, 14.0, 14.0],
+        [48.0, 72.67, 14.0, 14.0],
+        [84.0, 72.67, 14.0, 14.0],
+        [120.67, 72.67, 14.0, 14.0],
+        [152.0, 69.33, 73.33, 20.0],
+        [6.0, 99.33, 60.0, 11.33],
+        [70.67, 103.33, 2.0, 6.0],
+        [14.67, 123.33, 14.0, 14.0],
+        [52.0, 123.33, 14.0, 14.0],
+        [88.67, 123.33, 14.0, 14.0],
+        [126.0, 123.33, 14.0, 14.0],
+        [164.0, 123.33, 14.0, 14.0],
+        [202.0, 123.33, 14.0, 14.0]
+      ],
+      "fields": []
+    },
+    "pathfinder-selection-both-2": {
+      "screenshot": "pathfinder-selection-both-2.png",
+      "contentAreas": [
+        [0.67, 41.33, 230.0, 107.33]
+      ],
+      "editorFaces": [],
+      "size": [232.0, 150.67],
+      "colors": [
+        "#323232",
+        "#262626",
+        "#B6B6B6",
+        "#191919",
+        "#232323",
+        "#242424"
+      ],
+      "edges": [
+        [0.67, "#242424"],
+        [1.33, "#272727"],
+        [12.67, "#191919"],
+        [40.67, "#333333"],
+        [148.67, "#1B1B1B"],
+        [149.33, "#191919"]
+      ],
+      "textHeights": [],
+      "editBoxes": [],
+      "visibleGroups": [
+        [202.0, 5.33, 6.67, 4.67],
+        [219.33, 4.67, 6.0, 6.0],
+        [10.67, 20.0, 24.67, 11.33],
+        [54.67, 20.0, 24.0, 11.33],
+        [98.67, 19.33, 60.0, 12.0],
+        [214.67, 23.33, 10.67, 7.33],
+        [6.0, 48.0, 48.0, 11.33],
+        [58.67, 52.0, 2.0, 6.0],
+        [12.0, 72.67, 14.0, 14.0],
+        [48.0, 72.67, 14.0, 14.0],
+        [84.0, 72.67, 14.0, 14.0],
+        [120.67, 72.67, 14.0, 14.0],
+        [152.0, 69.33, 73.33, 20.0],
+        [6.0, 99.33, 60.0, 11.33],
+        [70.67, 103.33, 2.0, 6.0],
+        [14.67, 123.33, 14.0, 14.0],
+        [52.0, 123.33, 14.0, 14.0],
+        [88.67, 123.33, 14.0, 14.0],
+        [126.0, 123.33, 14.0, 14.0],
+        [164.0, 123.33, 14.0, 14.0],
+        [202.0, 123.33, 14.0, 14.0]
+      ],
+      "fields": []
+    },
+    "pathfinder-selection-menu-expand": {
+      "screenshot": "pathfinder-selection-menu-expand.png",
+      "contentAreas": [
+        [0.67, 41.33, 230.0, 107.33]
+      ],
+      "editorFaces": [],
+      "size": [232.0, 150.67],
+      "colors": [
+        "#323232",
+        "#262626",
+        "#393939",
+        "#B6B6B6",
+        "#191919",
+        "#232323"
+      ],
+      "edges": [
+        [0.67, "#242424"],
+        [1.33, "#272727"],
+        [12.67, "#191919"],
+        [40.67, "#333333"],
+        [148.67, "#1B1B1B"],
+        [149.33, "#191919"]
+      ],
+      "textHeights": [],
+      "editBoxes": [],
+      "visibleGroups": [
+        [202.0, 5.33, 6.67, 4.67],
+        [219.33, 4.67, 6.0, 6.0],
+        [10.67, 20.0, 24.67, 11.33],
+        [54.67, 20.0, 24.0, 11.33],
+        [98.67, 19.33, 60.0, 12.0],
+        [214.67, 23.33, 10.67, 7.33],
+        [6.0, 48.0, 48.0, 11.33],
+        [58.67, 52.0, 2.0, 6.0],
+        [12.0, 72.67, 14.0, 14.0],
+        [48.0, 72.67, 14.0, 14.0],
+        [84.0, 72.67, 14.0, 14.0],
+        [120.67, 72.67, 14.0, 14.0],
+        [178.0, 74.67, 21.33, 10.0],
+        [6.0, 99.33, 60.0, 11.33],
+        [70.67, 103.33, 2.0, 6.0],
+        [14.67, 123.33, 14.0, 14.0],
+        [52.0, 123.33, 14.0, 14.0],
+        [88.67, 123.33, 14.0, 14.0],
+        [126.0, 123.33, 14.0, 14.0],
+        [164.0, 123.33, 14.0, 14.0],
+        [202.0, 123.33, 14.0, 14.0]
+      ],
+      "fields": []
     }
   },
   "layout": [
@@ -2401,7 +2551,9 @@
       ],
       "undoLabel": "还原建立复合形状",
       "click": [98.0, 98.0],
-      "clickOrigin": "menu"
+      "clickOrigin": "menu",
+      "undoCount": 1,
+      "redoLabel": "重做建立复合形状"
     },
     {
       "id": "AI-PATHFINDER-045",
@@ -2514,6 +2666,121 @@
       "expandBright": false,
       "undoLabel": "还原释放复合形状",
       "redoLabel": "重做释放复合形状",
+      "undoCount": 1,
+      "returnedSelection": [
+        {
+          "kind": "PluginItem",
+          "depth": 0,
+          "bounds": [180.0, 140.0, 180.0, 180.0]
+        }
+      ]
+    },
+    {
+      "id": "AI-PATHFINDER-048",
+      "covers": [
+        "ai:panel/AdobePathfinderPalette1",
+        "ai:menu/AdobePathfinderPalette1",
+        "ai:menu/undo"
+      ],
+      "before": "撤销扩展和建立后，只选 A",
+      "action": "点面板菜单 (220, 27.33)，再点建立复合形状 (98, 98)",
+      "result": "复合形状(180, 140, 160, 100)。扩展亮起。还原建立复合形状。",
+      "status": "实测",
+      "screenshot": "pathfinder-selection-make-one.png",
+      "items": [
+        {
+          "kind": "PluginItem",
+          "depth": 0,
+          "bounds": [180.0, 140.0, 160.0, 100.0]
+        }
+      ],
+      "click": [98.0, 98.0],
+      "clickOrigin": "menu",
+      "modifier": "",
+      "expandBright": true,
+      "undoLabel": "还原建立复合形状",
+      "redoLabel": "重做建立复合形状",
+      "undoCount": 1
+    },
+    {
+      "id": "AI-PATHFINDER-049",
+      "covers": [
+        "ai:panel/AdobePathfinderPalette1",
+        "ai:menu/AdobePathfinderPalette1"
+      ],
+      "before": "只用 A 建立复合形状后",
+      "action": "点面板菜单 (220, 27.33)",
+      "result": "196.67 × 158.67。重复差集可用。建立、释放、扩展复合形状都可用。",
+      "status": "实测",
+      "menuState": "pathfinder-selection-make-one-menu",
+      "screenshot": "pathfinder-selection-make-one-menu.png"
+    },
+    {
+      "id": "AI-PATHFINDER-050",
+      "covers": [
+        "ai:panel/AdobePathfinderPalette1",
+        "ai:menu/AdobePathfinderPalette1",
+        "ai:menu/undo"
+      ],
+      "before": "恢复 044 的相交矩形，重选 A+B",
+      "action": "点面板菜单 (220, 27.33)，再点建立复合形状 (98, 98)",
+      "result": "复合形状(180, 140, 180, 180)。扩展亮起。还原建立复合形状。",
+      "status": "实测",
+      "screenshot": "pathfinder-selection-both-2.png",
+      "items": [
+        {
+          "kind": "PluginItem",
+          "depth": 0,
+          "bounds": [180.0, 140.0, 180.0, 180.0]
+        }
+      ],
+      "click": [98.0, 98.0],
+      "clickOrigin": "menu",
+      "modifier": "",
+      "expandBright": true,
+      "undoLabel": "还原建立复合形状",
+      "redoLabel": "重做建立复合形状",
+      "undoCount": 1
+    },
+    {
+      "id": "AI-PATHFINDER-051",
+      "covers": [
+        "ai:panel/AdobePathfinderPalette1",
+        "ai:menu/AdobePathfinderPalette1",
+        "ai:menu/undo"
+      ],
+      "before": "050 的复合形状",
+      "action": "点面板菜单 (220, 27.33)，再点扩展复合形状 (98, 144.67)",
+      "result": "蓝色填充，闭合 8 点 (180, 140, 180, 180)。扩展灰显。还原扩展复合形状。",
+      "status": "实测",
+      "screenshot": "pathfinder-selection-menu-expand.png",
+      "items": [
+        {
+          "kind": "PathItem",
+          "depth": 0,
+          "bounds": [180.0, 140.0, 180.0, 180.0],
+          "closed": true,
+          "fill": "25,95,210",
+          "stroke": "-",
+          "strokeWidth": null,
+          "anchors": [
+            [340.0, 180.0],
+            [340.0, 140.0],
+            [180.0, 140.0],
+            [180.0, 240.0],
+            [260.0, 240.0],
+            [260.0, 320.0],
+            [360.0, 320.0],
+            [360.0, 180.0]
+          ]
+        }
+      ],
+      "click": [98.0, 144.67],
+      "clickOrigin": "menu",
+      "modifier": "",
+      "expandBright": false,
+      "undoLabel": "还原扩展复合形状",
+      "redoLabel": "重做扩展复合形状",
       "undoCount": 1,
       "returnedSelection": [
         {
@@ -4453,6 +4720,107 @@
         ],
         "click": [220.0, 27.33],
         "title": "菜单建立复合形状后 / Panel Menu"
+      },
+      "pathfinder-selection-make-one-menu": {
+        "screenshot": "pathfinder-selection-make-one-menu.png",
+        "offset": [229.33, 20.0],
+        "size": [196.67, 158.67],
+        "rows": [
+          {
+            "role": "item",
+            "label": "陷印...",
+            "english": "Trap...",
+            "rect": [2.0, 2.0, 192.67, 23.33],
+            "visible": [
+              [38.0, 8.0, 46.0, 12.0]
+            ],
+            "checked": false,
+            "disabled": false,
+            "mnemonic": "T",
+            "shortcut": ""
+          },
+          {
+            "role": "separator",
+            "rect": [2.0, 25.33, 192.67, 7.33],
+            "visible": [
+              [8.67, 28.67, 179.33, 0.67]
+            ]
+          },
+          {
+            "role": "item",
+            "label": "重复差集",
+            "english": "Repeat Exclude",
+            "rect": [2.0, 32.67, 192.67, 23.33],
+            "visible": [
+              [37.33, 38.67, 48.0, 11.33]
+            ],
+            "checked": false,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "路径查找器选项...",
+            "english": "Pathfinder Options...",
+            "rect": [2.0, 56.0, 192.67, 23.33],
+            "visible": [
+              [37.33, 61.33, 107.33, 12.67]
+            ],
+            "checked": false,
+            "disabled": false,
+            "mnemonic": "P",
+            "shortcut": ""
+          },
+          {
+            "role": "separator",
+            "rect": [2.0, 79.33, 192.67, 7.33],
+            "visible": [
+              [8.67, 82.67, 179.33, 0.67]
+            ]
+          },
+          {
+            "role": "item",
+            "label": "建立复合形状",
+            "english": "Make Compound Shape",
+            "rect": [2.0, 86.67, 192.67, 23.33],
+            "visible": [
+              [37.33, 92.0, 91.33, 12.67]
+            ],
+            "checked": false,
+            "disabled": false,
+            "mnemonic": "M",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "释放复合形状",
+            "english": "Release Compound Shape",
+            "rect": [2.0, 110.0, 192.67, 23.33],
+            "visible": [
+              [37.33, 116.0, 87.33, 12.0]
+            ],
+            "checked": false,
+            "disabled": false,
+            "mnemonic": "C",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "扩展复合形状",
+            "english": "Expand Compound Shape",
+            "rect": [2.0, 133.33, 192.67, 23.33],
+            "visible": [
+              [37.33, 139.33, 86.0, 12.0]
+            ],
+            "checked": false,
+            "disabled": false,
+            "mnemonic": "E",
+            "shortcut": ""
+          }
+        ],
+        "click": [220.0, 27.33],
+        "title": "只用 A 建立复合形状后 / Panel Menu"
       }
     }
   },
