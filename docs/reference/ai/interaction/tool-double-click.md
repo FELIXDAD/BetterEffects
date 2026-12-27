@@ -114,6 +114,37 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | AI-DBL-090 | 28 | 路径上的对象 / Objects on Path Tool | — | 未选对象 | 25.33, 414.67 | 路径上的对象工具选项，九点框居中、角度 0°。 [分表](objects-on-path-options.md) | `ai:tool/Adobe Constraints Tool`、`ai:menu/Adobe Advanced Toolbar Menu` |
 | AI-DBL-091 | 29 | 缩放 / Zoom Tool | Z | 抓手双击后，画布 123.76% | 55.33, 414.67 | 回到实际大小。123.76% → 100%，脚本缩放值 2.63 → 2.125。 | `ai:tool/Adobe Zoom Tool`、`ai:menu/Adobe Advanced Toolbar Menu` |
 
+## 20 个工具的双击与画板单击对照
+
+画布 47.06%，未选对象。在画板白色区域单击，与双击工具栏按钮分别实测。按画板左上角起算，落点 (400, 330) 物理 px。系统 150% 折算到 100% 为 (266.67, 220) px。只把画布换到 100% 而保留系统缩放时，折算为 (850, 701.25) 物理 px。两列沿用原有编号，未增加双击次数。
+
+- 螺旋线、矩形、圆角矩形、椭圆、多边形和星形双击没有新窗口，单击画板会打开尺寸窗口。
+- 直线段、弧形、两种网格和光晕有同名选项窗口。弧形两张图右上方的方块不同。光晕预览在双击时灰显未选，画板单击时已选。
+- 九个图表工具双击进入图表类型，画板单击进入宽高窗口。
+
+| 工具 | 工具栏双击 | 画板单击 | 画板窗口 | 工具 ID |
+|---|---|---|---|---|
+| 直线段 / Line Segment Tool | AI-DBL-019 直线段工具选项。 | [AI-LINEDRAW-001](line-segment-size.md) | 直线段工具选项 / Line Segment Tool Options | `ai:tool/Adobe Line Tool` |
+| 弧形 / Arc Tool | AI-DBL-020 弧线段工具选项。 | [AI-ARCDRAW-001](arc-size.md) | 弧线段工具选项 / Arc Segment Tool Options | `ai:tool/Adobe Arc Tool` |
+| 螺旋线 / Spiral Tool | AI-DBL-021 没看到新窗口。 | [AI-SPIRALDRAW-001](spiral-size.md) | 螺旋线 / Spiral | `ai:tool/Adobe Shape Construction Spiral Tool` |
+| 矩形网格 / Rectangular Grid Tool | AI-DBL-022 矩形网格工具选项。 | [AI-RECTGRIDDRAW-001](rectangular-grid-size.md) | 矩形网格工具选项 / Rectangular Grid Tool Options | `ai:tool/Adobe Rectangular Grid Tool` |
+| 极坐标网格 / Polar Grid Tool | AI-DBL-023 极坐标网格工具选项。 | [AI-POLARGRIDDRAW-001](polar-grid-size.md) | 极坐标网格工具选项 / Polar Grid Tool Options | `ai:tool/Adobe Polar Grid Tool` |
+| 矩形 / Rectangle Tool | AI-DBL-024 没看到新窗口。 | [AI-RECTDRAW-001](rectangle-size.md) | 矩形 / Rectangle | `ai:tool/Adobe Rectangle Shape Tool` |
+| 圆角矩形 / Rounded Rectangle Tool | AI-DBL-025 没看到新窗口。 | [AI-ROUNDDRAW-001](rounded-rectangle-size.md) | 圆角矩形 / Rounded Rectangle | `ai:tool/Adobe Rounded Rectangle Tool` |
+| 椭圆 / Ellipse Tool | AI-DBL-026 没看到新窗口。 | [AI-ELLIPSEDRAW-001](ellipse-size.md) | 椭圆 / Ellipse | `ai:tool/Adobe Ellipse Shape Tool` |
+| 多边形 / Polygon Tool | AI-DBL-027 没看到新窗口。 | [AI-POLYDRAW-001](polygon-size.md) | 多边形 / Polygon | `ai:tool/Adobe Shape Construction Regular Polygon Tool` |
+| 星形 / Star Tool | AI-DBL-028 没看到新窗口。 | [AI-STARDRAW-001](star-size.md) | 星形 / Star | `ai:tool/Adobe Shape Construction Star Tool` |
+| 光晕 / Flare Tool | AI-DBL-029 光晕工具选项。 | [AI-FLAREDRAW-001](flare-size.md) | 光晕工具选项 / Flare Tool Options | `ai:tool/Adobe Flare Tool` |
+| 柱形图 / Column Graph Tool | AI-DBL-075 图表类型。 | [AI-GRAPHDRAW-001](graph-size.md) | 图表 / Graph | `ai:tool/Adobe Column Graph Tool` |
+| 堆积柱形图 / Stacked Column Graph Tool | AI-DBL-076 图表类型。 | [AI-GRAPHDRAW-007](graph-size.md) | 图表 / Graph | `ai:tool/Adobe Stacked Column Graph Tool` |
+| 条形图 / Bar Graph Tool | AI-DBL-077 图表类型。 | [AI-GRAPHDRAW-008](graph-size.md) | 图表 / Graph | `ai:tool/Adobe Bar Graph Tool` |
+| 堆积条形图 / Stacked Bar Graph Tool | AI-DBL-078 图表类型。 | [AI-GRAPHDRAW-009](graph-size.md) | 图表 / Graph | `ai:tool/Adobe Stacked Bar Graph Tool` |
+| 折线图 / Line Graph Tool | AI-DBL-079 图表类型。 | [AI-GRAPHDRAW-010](graph-size.md) | 图表 / Graph | `ai:tool/Adobe Line Graph Tool` |
+| 面积图 / Area Graph Tool | AI-DBL-080 图表类型。 | [AI-GRAPHDRAW-011](graph-size.md) | 图表 / Graph | `ai:tool/Adobe Area Graph Tool` |
+| 散点图 / Scatter Graph Tool | AI-DBL-081 图表类型。 | [AI-GRAPHDRAW-012](graph-size.md) | 图表 / Graph | `ai:tool/Adobe Scatter Graph Tool` |
+| 饼图 / Pie Graph Tool | AI-DBL-082 图表类型。 | [AI-GRAPHDRAW-013](graph-size.md) | 图表 / Graph | `ai:tool/Adobe Pie Graph Tool` |
+| 雷达图 / Radar Graph Tool | AI-DBL-083 图表类型。 | [AI-GRAPHDRAW-014](graph-size.md) | 图表 / Graph | `ai:tool/Adobe Radar Graph Tool` |
+
 ## 选择工具的空选区对照
 
 | 编号 | 槽 | 工具及英文对照 | 清单键位 | 开始 | 双击点 | 结果 | 清单 ID |
