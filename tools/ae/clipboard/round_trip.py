@@ -186,6 +186,7 @@ def main():
         while len(bae.layers()) < len(there) + len(TEN) and time.time() < began + 30:
             time.sleep(0.02)
         took = time.time() - began
+        results.add(U.GetForegroundWindow() == bae.window, "BAE stays in front")
         now = [p for p in bae.layers() if p not in there and "/here/layers/" in p.lower()]
         results.add(len(now) == len(TEN), f"{len(now)} of {len(TEN)} layers are in BAE, {took * 1000:.0f} ms after the keys")
         results.add(ae.run(state) == before, f"the AE project is as it was: {before}")

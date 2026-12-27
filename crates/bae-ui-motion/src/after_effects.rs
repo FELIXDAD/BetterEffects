@@ -331,7 +331,8 @@ impl Ae for System {
             uri(file),
             uri(&talk.0)
         );
-        let mut asked = ae.run(&line).map_err(|e| failed(&e))?;
+        let behind = what == What::Copy;
+        let mut asked = ae.run(&line, behind).map_err(|e| failed(&e))?;
         let (since, mut empty) = (Instant::now(), None);
         loop {
             if let Ok(said) = std::fs::read_to_string(&talk.0) {

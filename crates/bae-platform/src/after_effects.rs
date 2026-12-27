@@ -41,10 +41,17 @@ impl AfterEffects {
         self.0.is_ready()
     }
 
-    /// Has it run `script`, one line without `"` and `\`. Does not wait for it.
-    pub fn run(&self, script: &str) -> std::io::Result<Asked> {
+    /// Has it run `script`, one line without `"` and `\`. Does not wait for it. `behind`: it stays
+    /// behind BAE's window, while the answer to this is there; Windows' comes to the front with
+    /// each script otherwise.
+    pub fn run(&self, script: &str, behind: bool) -> std::io::Result<Asked> {
         debug_assert!(!script.contains(['"', '\\', '\n']), "{script}");
-        self.0.command(script).spawn().map(Asked)
+        let front = behind.then(imp::Front::keep);
+        let child = self.0.command(script).spawn()?;
+        Ok(Asked {
+            child,
+            _front: front,
+        })
     }
 
     /// Brings its window to the front.
@@ -54,17 +61,20 @@ impl AfterEffects {
 }
 
 /// A script on its way to After Effects.
-pub struct Asked(Child);
+pub struct Asked {
+    child: Child,
+    _front: Option<imp::Front>,
+}
 
 impl Asked {
     /// Why it did not get there, where that is known. (On Windows it is not.)
     pub fn refused(&mut self) -> Option<Refused> {
-        let ended = self.0.try_wait().ok().flatten()?;
+        let ended = self.child.try_wait().ok().flatten()?;
         if cfg!(windows) || ended.success() {
             return None;
         }
         let mut said = String::new();
-        if let Some(errors) = &mut self.0.stderr {
+        if let Some(errors) = &mut self.child.stderr {
             use std::io::Read as _;
             let _ = errors.read_to_string(&mut said);
         }
@@ -89,11 +99,31 @@ mod imp {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GWL_STYLE, GetClassNameW, GetWindowLongW, GetWindowThreadProcessId,
-        IsHungAppWindow, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow, WS_DISABLED,
+        IsHungAppWindow, IsIconic, LSFW_LOCK, LSFW_UNLOCK, LockSetForegroundWindow, SW_RESTORE,
+        SetForegroundWindow, ShowWindow, WS_DISABLED,
     };
     use windows_sys::core::BOOL;
 
     use super::Refused;
+
+    /// While this is there no program brings its window in front of BAE's, if that is in front now.
+    /// (The user still can.)
+    pub struct Front;
+
+    impl Front {
+        pub fn keep() -> Self {
+            // SAFETY: takes a number only; does nothing where another program is in front.
+            unsafe { LockSetForegroundWindow(LSFW_LOCK) };
+            Front
+        }
+    }
+
+    impl Drop for Front {
+        fn drop(&mut self) {
+            // SAFETY: as above.
+            unsafe { LockSetForegroundWindow(LSFW_UNLOCK) };
+        }
+    }
 
     /// What the class of its main window begins with; the version follows: `26.0`.
     const CLASS: &str = "AE_CApplication_";
@@ -221,6 +251,15 @@ mod imp {
         app: String,
     }
 
+    /// (An Apple event brings nothing to the front.)
+    pub struct Front;
+
+    impl Front {
+        pub fn keep() -> Self {
+            Front
+        }
+    }
+
     /// Those that are open, the one in front first.
     pub fn open() -> Vec<Open> {
         autoreleasepool(|_| {
@@ -295,6 +334,13 @@ mod imp {
 #[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
     pub enum Open {}
+    pub struct Front;
+
+    impl Front {
+        pub fn keep() -> Self {
+            Front
+        }
+    }
 
     pub fn open() -> Vec<Open> {
         Vec::new()
