@@ -68,6 +68,7 @@ mod menus;
 mod menus_over_panels;
 mod modal_text_edit;
 mod monkey;
+mod narrow_window;
 mod one_undo;
 mod panel_parity;
 mod plugin_waits;
