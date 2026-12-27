@@ -43,9 +43,9 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | 24 | 编辑 ▸ 编辑自定词典... | Edit Custom Dictionary... | 窗口 | [编辑自定词典](custom-dictionary.md) AI-DICT-001 至 002 | `ai:menu/Edit Custom Dictionary...` |
 | 25 | 编辑 ▸ 编辑颜色 ▸ 重新着色图稿... | Recolor Artwork... | 重新着色及高级选项 | [重新着色图稿浮动区](recolor-artwork.md) AI-RECOLOR-001 至 003、[重新着色图稿 · 高级选项](recolor-artwork-advanced.md) AI-RECOLORADV-001 至 005 | `ai:menu/Recolor Art Dialog` |
 | 26 | 编辑 ▸ 编辑颜色 ▸ 使用预设值重新着色 ▸ 颜色库... | Color Library... | 窗口 | [颜色库与重新着色图稿](color-library.md) AI-COLORLIB-001 至 003 | `ai:menu/#-2147483229` |
-| 27 | 编辑 ▸ 编辑颜色 ▸ 叠印黑色... | Overprint Black... | 窗口 | [叠印黑色](overprint-black.md) AI-OVERBLACK-001 至 002 | `ai:menu/Overprint2` |
-| 28 | 编辑 ▸ 编辑颜色 ▸ 调整色彩平衡... | Adjust Color Balance... | 窗口 | [调整颜色](adjust-color-balance.md) AI-ADJUSTCOLOR-001 至 002 | `ai:menu/Adjust3` |
-| 29 | 编辑 ▸ 编辑颜色 ▸ 调整饱和度... | Saturate... | 窗口 | [饱和度](saturate.md) AI-SATURATE-001 至 002 | `ai:menu/Saturate3` |
+| 27 | 编辑 ▸ 编辑颜色 ▸ 叠印黑色... | Overprint Black... | 窗口 | [叠印黑色](overprint-black.md) AI-OVERBLACK-001 至 004 | `ai:menu/Overprint2` |
+| 28 | 编辑 ▸ 编辑颜色 ▸ 调整色彩平衡... | Adjust Color Balance... | 窗口 | [调整颜色](adjust-color-balance.md) AI-ADJUSTCOLOR-001 至 008 | `ai:menu/Adjust3` |
+| 29 | 编辑 ▸ 编辑颜色 ▸ 调整饱和度... | Saturate... | 窗口 | [饱和度](saturate.md) AI-SATURATE-001 至 004 | `ai:menu/Saturate3` |
 | 30 | 编辑 ▸ 透明度拼合器预设... | Transparency Flattener Presets... | 窗口 | [透明度拼合器预设](flattener-presets.md) AI-FLATPRESETS-001 至 002 | `ai:menu/Transparency Presets` |
 | 31 | 编辑 ▸ 打印预设... | Print Presets... | 窗口 | [打印预设](print-presets.md) AI-PRINTPRESETS-001 至 002 | `ai:menu/Print Presets` |
 | 32 | 编辑 ▸ Adobe PDF 预设... | Adobe PDF Presets... | 窗口 | [Adobe PDF 预设](pdf-presets.md) AI-PDFPRESETS-001 至 002 | `ai:menu/PDF Presets` |
@@ -206,8 +206,8 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | [段落样式](paragraph-styles.md) | 载入所有样式... | Load All Styles... | 否 | 实测 | [段落样式 · 载入所有样式](load-all-paragraph-styles.md) AI-PARALOADALL-001 至 005 | `ai:panel/Adobe Paragraph Styles Palette` |
 | [段落](paragraph.md) | 字距调整... | Justification... | 否 | 实测 | [字距调整](justification.md) AI-JUSTIFY-001 至 002 | `ai:panel/internal palettes posing as plug-in menus-paragraph` |
 | [段落](paragraph.md) | 连字... | Hyphenation... | 否 | 实测 | [连字](hyphenation.md) AI-HYPHEN-001 至 002 | `ai:panel/internal palettes posing as plug-in menus-paragraph` |
-| [路径查找器](pathfinder.md) | 陷印... | Trap... | 否 | 实测 | [路径查找器陷印](trap.md) AI-PATHTRAP-001 至 002 | `ai:panel/AdobePathfinderPalette1` |
-| [路径查找器](pathfinder.md) | 路径查找器选项... | Pathfinder Options... | 否 | 实测 | [路径查找器选项](pathfinder-options.md) AI-PATHFINDEROPT-001 至 002 | `ai:panel/AdobePathfinderPalette1` |
+| [路径查找器](pathfinder.md) | 陷印... | Trap... | 否 | 实测 | [路径查找器陷印](trap.md) AI-PATHTRAP-001 至 008 | `ai:panel/AdobePathfinderPalette1` |
+| [路径查找器](pathfinder.md) | 路径查找器选项... | Pathfinder Options... | 否 | 实测 | [路径查找器选项](pathfinder-options.md) AI-PATHFINDEROPT-001 至 004 | `ai:panel/AdobePathfinderPalette1` |
 | [图案选项](pattern-options.md) | 拼贴边缘颜色... | Tile Edge Color... | 否 | 实测 | [图案拼贴边缘颜色](pattern-edge-color.md) AI-PATTERNEDGE-001 至 002 | `ai:panel/Adobe Pattern Panel Toggle` |
 | [SVG 交互](svg-interactivity.md) | JavaScript 文件... | JavaScript Files... | 否 | 实测 | [JavaScript 文件](javascript-files.md) AI-SVGJS-001 至 002 | `ai:panel/Adobe SVG Interactivity Palette` |
 | [色板](swatches.md) | 新建色板... | New Swatch... | 否 | 实测 | [新建色板](new-swatch.md) AI-NEWSWATCH-001 至 002 | `ai:panel/Adobe Swatches Menu Item` |

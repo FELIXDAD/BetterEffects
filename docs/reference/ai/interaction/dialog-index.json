@@ -869,7 +869,9 @@
           "record": "overprint-black.md",
           "cases": [
             "AI-OVERBLACK-001",
-            "AI-OVERBLACK-002"
+            "AI-OVERBLACK-002",
+            "AI-OVERBLACK-003",
+            "AI-OVERBLACK-004"
           ]
         }
       ],
@@ -899,7 +901,13 @@
           "record": "adjust-color-balance.md",
           "cases": [
             "AI-ADJUSTCOLOR-001",
-            "AI-ADJUSTCOLOR-002"
+            "AI-ADJUSTCOLOR-002",
+            "AI-ADJUSTCOLOR-003",
+            "AI-ADJUSTCOLOR-004",
+            "AI-ADJUSTCOLOR-005",
+            "AI-ADJUSTCOLOR-006",
+            "AI-ADJUSTCOLOR-007",
+            "AI-ADJUSTCOLOR-008"
           ]
         }
       ],
@@ -929,7 +937,9 @@
           "record": "saturate.md",
           "cases": [
             "AI-SATURATE-001",
-            "AI-SATURATE-002"
+            "AI-SATURATE-002",
+            "AI-SATURATE-003",
+            "AI-SATURATE-004"
           ]
         }
       ],
@@ -5625,7 +5635,13 @@
           "record": "trap.md",
           "cases": [
             "AI-PATHTRAP-001",
-            "AI-PATHTRAP-002"
+            "AI-PATHTRAP-002",
+            "AI-PATHTRAP-003",
+            "AI-PATHTRAP-004",
+            "AI-PATHTRAP-005",
+            "AI-PATHTRAP-006",
+            "AI-PATHTRAP-007",
+            "AI-PATHTRAP-008"
           ]
         }
       ],
@@ -5657,7 +5673,9 @@
           "record": "pathfinder-options.md",
           "cases": [
             "AI-PATHFINDEROPT-001",
-            "AI-PATHFINDEROPT-002"
+            "AI-PATHFINDEROPT-002",
+            "AI-PATHFINDEROPT-003",
+            "AI-PATHFINDEROPT-004"
           ]
         }
       ],
