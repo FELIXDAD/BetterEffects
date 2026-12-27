@@ -54,6 +54,11 @@ const THIRD_PARTY_NOTICES: &[(&str, &str)] = &[
     ("assets/skins/NOTICE", "UI-Skins/NOTICE"),
     // The FBX reader (its choice of the MIT license or the public domain).
     ("assets/licenses/ufbx.txt", "ufbx.txt"),
+    // The configurations of OCIO color management (crates/bae-color/configs).
+    (
+        "assets/licenses/OpenColorIO-Configs.txt",
+        "OpenColorIO-Configs.txt",
+    ),
 ];
 
 fn copy_third_party_notices(ws: &Workspace, dest: &Path) -> Result<()> {
@@ -1232,6 +1237,7 @@ mod tests {
                 "Scripts/ScriptUI Panels/",
                 "ThirdPartyNotices/",
                 "ThirdPartyNotices/FFmpeg.txt",
+                "ThirdPartyNotices/OpenColorIO-Configs.txt",
                 "ThirdPartyNotices/Spectrum-Icons/",
                 "ThirdPartyNotices/Spectrum-Icons/COPYRIGHT",
                 "ThirdPartyNotices/Spectrum-Icons/LICENSE",
