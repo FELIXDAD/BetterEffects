@@ -1,6 +1,6 @@
 # 音频仪表 / Audio Meters
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。外观 5 项，输出检查、六档电平和停播 8 项。高于 −30 dBFS 未量，等能静音。其他仪表模式与交互待测。共 13 项。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。外观 5 项，输出、低电平渐变与停播 8 项，无标签上沿 3 项。高于 −30 dBFS 未量，等能静音。其他仪表模式与交互待测。共 16 项。
 
 101 至 105 覆盖 「pr:panel/audio-meters」、「pr:menu/window.audio-meters」。详见 [audio-meters.json](audio-meters.json)。
 
@@ -170,3 +170,52 @@ JSON 的 sample 按行列出文字和控件的可见范围。相邻笔画可能�
 本机图名为 audio-meters-b-stepstop0.png。尺寸 196 × 938〔130.67 × 625.33〕。
 
 另见本机图 audio-meters-b-steppre.png、source-monitor-b-stepend.png、audio-meters-b-stepstop1.png、audio-meters-b-stepstop2.png、audio-meters-b-stepstop3.png、audio-meters-b-stepstop4.png、audio-meters-b-stepstop5.png、audio-meters-b-stepstop6.png、audio-meters-b-stepstop7.png、audio-meters-b-stepstop8.png、audio-meters-b-stepstop9.png、audio-meters-b-stepstop10.png、audio-meters-b-stepstop11.png、audio-meters-b-stepstop12.png、audio-meters-b-stepstop13.png、audio-meters-b-stepstop14.png、audio-meters-b-stepstop16.png、audio-meters-b-stepstop20.png、audio-meters-b-stepstop24.png、audio-meters-b-stepstop28.png、audio-meters-b-stepstop32.png、audio-meters-b-stepstop36.png、audio-meters-b-stepstop40.png、audio-meters-b-stepstop44.png、audio-meters-b-stepstop48.png、audio-meters-b-stepstop52.png、audio-meters-b-stepstop56.png、audio-meters-b-stepstop60.png、audio-meters-b-stepstop64.png、audio-meters-b-stepstop68.png。
+
+## 无标签时的上沿
+
+视频序列已打开。音频仪表独立停靠在下半部，没有标签。面板外沿左上在屏幕 (2768,1120)〔1845.33,746.67〕。以该点为原点。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+### PR-AUDIO-METERS-114 顶部静止和悬停
+
+「pr:panel/audio-meters」
+
+宽 196〔130.67〕。焦点在别处。先移走指针。沿中线 x 98〔65.33〕从 y 2〔1.33〕往下移。在 7、15、22〔4.67、10、14.67〕各停约 0.8 秒。
+
+顶端有 3〔2〕厚黑边 #000000。内部先是 39〔26〕高的整块 #1D1D1D，直到黑色声道框。没有看到单独的横条、圆点或凸起把手。三张悬停图和初始图逐像素一致。y 2〔1.33〕为上下调尺寸指针，y 4〔2.67〕已恢复普通箭头。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 黑色上沿 | 0 | 0 | 130.67 | 2 |
+| 顶部空白 | 2 | 2 | 126.67 | 26 |
+
+本机图名为 audio-meters-b-top-idle.png。尺寸 196 × 110〔130.67 × 73.33〕。
+
+另见本机图 audio-meters-b-top-y7.png、audio-meters-b-top-y15.png、audio-meters-b-top-y22.png、audio-meters-b-top-y32.png、audio-meters-b-hover-strip.png。
+
+### PR-AUDIO-METERS-115 有焦点时的上沿
+
+「pr:panel/audio-meters」
+
+独立停靠，无标签。点顶部空白 (98,15)〔65.33,10〕 后移走指针，再停回原处约半秒。
+
+焦点框顶部是 #4096F3，厚 1〔0.67〕。该蓝线沿两边继续向下，没有额外的把手。悬停前后截图一致。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 焦点蓝线 | 2 | 2 | 126.67 | 0.67 |
+
+本机图名为 audio-meters-b-focus.png。尺寸 196 × 134〔130.67 × 89.33〕。
+
+另见本机图 audio-meters-b-focusover.png。
+
+### PR-AUDIO-METERS-116 按住顶部空白下拖
+
+「pr:panel/audio-meters」
+
+面板已经有焦点。在 (98,15)〔65.33,10〕 按住左键约 0.37 秒，下拖至 (98,50)〔65.33,33.33〕。先按 Esc 再松鼠标。
+
+按住时截图与仅有焦点时一致。拖动途中没有看到独立把手、浮窗或者停靠预览。松手后面板仍在原位。此处未试拖出面板。
+
+本机图名为 audio-meters-b-topdown.png。尺寸 196 × 134〔130.67 × 89.33〕。
+
+另见本机图 audio-meters-b-grab.png、audio-meters-b-release.png。

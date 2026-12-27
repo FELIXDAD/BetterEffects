@@ -12,7 +12,7 @@
     "method": "自制 960 × 540、25 fps 编号视频。实机 Win32 键鼠、原生菜单和屏幕像素。未改界面语言。"
   },
   "panel": "pr:panel/audio-meters",
-  "completion": "外观 5 项，输出检查、六档电平和停播 8 项。高于 −30 dBFS 未量，等能静音。其他仪表模式与交互待测。",
+  "completion": "外观 5 项，输出、低电平渐变与停播 8 项，无标签上沿 3 项。高于 −30 dBFS 未量，等能静音。其他仪表模式与交互待测。",
   "layout": "无标签和面板菜单按钮。右键菜单勾选颜色渐变、单独位置、60 dB 范围和动态峰值。面板 #1D1D1D，声道底 #000000，静止时下沿有 #FFFF00 细线。刻度数字墨高 8，每 3 dB 间距约 27.33。",
   "narrowControls": [
     {
@@ -970,6 +970,165 @@
         "audio-meters-b-stepstop60.png",
         "audio-meters-b-stepstop64.png",
         "audio-meters-b-stepstop68.png"
+      ]
+    },
+    {
+      "id": "PR-AUDIO-METERS-114",
+      "covers": [
+        "pr:panel/audio-meters"
+      ],
+      "start": "宽 196〔130.67〕。焦点在别处。",
+      "action": "先移走指针。沿中线 x 98〔65.33〕从 y 2〔1.33〕往下移。在 7、15、22〔4.67、10、14.67〕各停约 0.8 秒。",
+      "result": "顶端有 3〔2〕厚黑边 #000000。内部先是 39〔26〕高的整块 #1D1D1D，直到黑色声道框。没有看到单独的横条、圆点或凸起把手。三张悬停图和初始图逐像素一致。y 2〔1.33〕为上下调尺寸指针，y 4〔2.67〕已恢复普通箭头。",
+      "sample": {
+        "file": "audio-meters-b-top-idle.png",
+        "size100": [
+          130.67,
+          73.33
+        ],
+        "physical": [
+          196,
+          110
+        ],
+        "ink100": [
+          [91.33, 36, 14, 8],
+          [91.33, 62.67, 18.67, 8]
+        ],
+        "horizontal100": [
+          [
+            28,
+            0.67,
+            "#0E0E0E"
+          ]
+        ],
+        "vertical100": [],
+        "palette": [
+          "#1D1D1D",
+          "#000000",
+          "#0E0E0E",
+          "#B0B0B0",
+          "#1D1D44",
+          "#759AB0",
+          "#9A7544",
+          "#1D5F87"
+        ]
+      },
+      "controls": [
+        {
+          "label": "黑色上沿",
+          "physical": [0, 0, 196, 3],
+          "rect100": [0, 0, 130.67, 2]
+        },
+        {
+          "label": "顶部空白",
+          "physical": [3, 3, 190, 39],
+          "rect100": [2, 2, 126.67, 26]
+        }
+      ],
+      "files": [
+        "audio-meters-b-top-y7.png",
+        "audio-meters-b-top-y15.png",
+        "audio-meters-b-top-y22.png",
+        "audio-meters-b-top-y32.png",
+        "audio-meters-b-hover-strip.png"
+      ]
+    },
+    {
+      "id": "PR-AUDIO-METERS-115",
+      "covers": [
+        "pr:panel/audio-meters"
+      ],
+      "start": "独立停靠，无标签。",
+      "action": "点顶部空白 (98,15)〔65.33,10〕 后移走指针，再停回原处约半秒。",
+      "result": "焦点框顶部是 #4096F3，厚 1〔0.67〕。该蓝线沿两边继续向下，没有额外的把手。悬停前后截图一致。",
+      "sample": {
+        "file": "audio-meters-b-focus.png",
+        "size100": [
+          130.67,
+          89.33
+        ],
+        "physical": [
+          196,
+          134
+        ],
+        "ink100": [
+          [91.33, 36, 14, 8],
+          [91.33, 62.67, 18.67, 8]
+        ],
+        "horizontal100": [
+          [
+            28,
+            0.67,
+            "#0E0E0E"
+          ]
+        ],
+        "vertical100": [],
+        "palette": [
+          "#1D1D1D",
+          "#000000",
+          "#4096F3",
+          "#0E0E0E",
+          "#B0B0B0",
+          "#1D1D44",
+          "#759AB0",
+          "#9A7544"
+        ]
+      },
+      "controls": [
+        {
+          "label": "焦点蓝线",
+          "physical": [3, 3, 190, 1],
+          "rect100": [2, 2, 126.67, 0.67]
+        }
+      ],
+      "files": [
+        "audio-meters-b-focusover.png"
+      ]
+    },
+    {
+      "id": "PR-AUDIO-METERS-116",
+      "covers": [
+        "pr:panel/audio-meters"
+      ],
+      "start": "面板已经有焦点。",
+      "action": "在 (98,15)〔65.33,10〕 按住左键约 0.37 秒，下拖至 (98,50)〔65.33,33.33〕。先按 Esc 再松鼠标。",
+      "result": "按住时截图与仅有焦点时一致。拖动途中没有看到独立把手、浮窗或者停靠预览。松手后面板仍在原位。此处未试拖出面板。",
+      "sample": {
+        "file": "audio-meters-b-topdown.png",
+        "size100": [
+          130.67,
+          89.33
+        ],
+        "physical": [
+          196,
+          134
+        ],
+        "ink100": [
+          [91.33, 36, 14, 8],
+          [91.33, 62.67, 18.67, 8]
+        ],
+        "horizontal100": [
+          [
+            28,
+            0.67,
+            "#0E0E0E"
+          ]
+        ],
+        "vertical100": [],
+        "palette": [
+          "#1D1D1D",
+          "#000000",
+          "#4096F3",
+          "#0E0E0E",
+          "#B0B0B0",
+          "#1D1D44",
+          "#759AB0",
+          "#9A7544"
+        ]
+      },
+      "files": [
+        "audio-meters-b-grab.png",
+        "audio-meters-b-release.png"
       ]
     }
   ]
