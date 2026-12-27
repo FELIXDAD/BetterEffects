@@ -25,6 +25,22 @@ use super::guides::{Guides, told};
 use super::select::{along, carries, seen};
 use crate::state::DrawState;
 
+/// What the tool does to anchors: the pen's three beside it use what is selected as this one does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Select,
+    // Covers in part: `ai:tool/Adobe Add Anchor Point Tool`: not compared with Illustrator in a window yet
+    Add,
+    // Covers in part: `ai:tool/Adobe Delete Anchor Point Tool`: not compared with Illustrator in a window yet
+    Delete,
+    /// A click makes a corner, a drag pulls handles out, a handle goes alone.
+    // Covers in part: `ai:tool/Adobe Anchor Point Tool`: not compared with Illustrator in a window yet
+    Convert,
+    // Covers in part: `ai:tool/Adobe Scissors Tool`: not compared with Illustrator in a window yet, which of the two parts is above is not known
+    Cut,
+}
+
 /// How near something is hit (3 and 4 pixels of a screen at 150 % are, 5 are not: AI-DIRECT-017).
 const REACH: f64 = 3.0;
 /// Points the pointer goes before it drags.
@@ -97,6 +113,11 @@ enum Doing {
         at: At,
         out: bool,
     },
+    /// Both handles come out of an anchor.
+    Pulling {
+        path: PrimPath,
+        at: At,
+    },
     Framing {
         from: Point,
         more: bool,
@@ -106,6 +127,7 @@ enum Doing {
 #[derive(Debug, Default)]
 pub struct Direct {
     picked: Vec<Picked>,
+    pub mode: Mode,
     doing: Doing,
     guides: Guides,
     /// What is dragged, as it was before: while something is shown the project has it where it
@@ -587,13 +609,16 @@ impl Direct {
                 more,
                 group,
             } => {
-                if !down {
+                if !down && self.mode != Mode::Select {
+                    self.act(cx, state, &hit);
+                    self.doing = Doing::Nothing;
+                } else if !down {
                     match hit.path().filter(|_| group) {
                         Some(path) => self.click_group(cx.stage, state, path, more),
                         None => self.click(cx.stage, state, hit, more),
                     }
                     self.doing = Doing::Nothing;
-                } else if (screen.place_of(from) - at).length() > FAR {
+                } else if (screen.place_of(from) - at).length() > FAR && self.can_drag(&hit) {
                     let area = (seen(response.rect, screen), REACH / screen.zoom);
                     self.begin(cx.stage, units, state, from, hit, more, area);
                 }
@@ -625,6 +650,8 @@ impl Direct {
                     }
                     _ => Vec2::ZERO,
                 };
+                let mut keys = keys;
+                keys.alt |= self.mode == Mode::Convert;
                 let commands = self.dragged(&doing, by, to, keys, down);
                 self.run(cx, commands, !down);
                 if let (Doing::Moving { .. }, Some(objects)) = (&doing, &self.goes.carries) {
@@ -691,6 +718,7 @@ impl Direct {
         let held = hit.path().cloned();
         self.doing = match hit {
             Hit::Handle { path, at, out } => Doing::Turning { path, at, out },
+            Hit::Anchor { path, at } if self.mode == Mode::Convert => Doing::Pulling { path, at },
             Hit::Piece { path, at, t } if curved(at) => Doing::Bending { from, path, at, t },
             _ => {
                 self.goes = self.goes(stage);
@@ -731,7 +759,127 @@ impl Direct {
                 let changes = turned.map(|change| json!({"path": path, "changes": [change]}));
                 changes.into_iter().collect()
             }
+            Doing::Pulling { path, at } => {
+                let pulled = self.before.as_ref().and_then(|l| {
+                    let own = l.own(straight(to - l.place(l.anchor(*at)?)));
+                    let into = own.map(|v| 0.0 - v);
+                    Some(json!({"do": "set", "contour": at.0, "anchor": at.1,
+                        "in": into, "out": own, "smooth": true}))
+                });
+                let changes = pulled.map(|change| json!({"path": path, "changes": [change]}));
+                changes.into_iter().collect()
+            }
             _ => Vec::new(),
+        }
+    }
+
+    /// Whether a drag from there does something: with the scissors, for example, nothing does.
+    fn can_drag(&self, hit: &Hit) -> bool {
+        match self.mode {
+            Mode::Select => true,
+            Mode::Convert => matches!(
+                hit,
+                Hit::Handle { .. } | Hit::Anchor { .. } | Hit::Piece { .. }
+            ),
+            _ => false,
+        }
+    }
+
+    /// What a click does there but selecting.
+    fn act(&self, cx: &mut PanelContext<'_>, state: &mut DrawState, hit: &Hit) {
+        let Some(path) = hit.path().cloned() else {
+            return;
+        };
+        let lies = self.now(cx.stage, &path);
+        let contour = |at: At| lies.as_ref()?.outline.contours.get(at.0);
+        let set = |path: &PrimPath, changes: Vec<Json>| {
+            ("art.set_path", json!({"path": path, "changes": changes}))
+        };
+        let does = match (self.mode, hit) {
+            (Mode::Add, Hit::Piece { at, t, .. }) => contour(*at).and_then(|was| {
+                let now = bae_draw::commands::split(was, at.1, *t)?;
+                let next = (at.1 + 2) % now.anchors.len();
+                let (before, new, after) =
+                    (now.anchors[at.1], now.anchors[at.1 + 1], now.anchors[next]);
+                let end = (at.1 + 1) % was.anchors.len();
+                Some(set(
+                    &path,
+                    vec![
+                        json!({"do": "set", "contour": at.0, "anchor": at.1, "out": before.out}),
+                        json!({"do": "set", "contour": at.0, "anchor": end, "in": after.into}),
+                        json!({"do": "insert", "contour": at.0, "anchor": at.1 + 1, "at": new.at,
+                            "in": new.into, "out": new.out, "smooth": new.smooth}),
+                    ],
+                ))
+            }),
+            (Mode::Delete, Hit::Anchor { at, .. }) => {
+                let count = lies.as_ref().map_or(0, |l| l.outline.anchors().count());
+                match count {
+                    0 | 1 => Some(("art.delete", json!({"objects": [path]}))),
+                    _ => Some(set(
+                        &path,
+                        vec![json!({"do": "delete", "contour": at.0, "anchor": at.1})],
+                    )),
+                }
+            }
+            (Mode::Convert, Hit::Anchor { at, .. }) => Some(set(
+                &path,
+                vec![json!({"do": "set", "contour": at.0, "anchor": at.1,
+                    "in": [0.0, 0.0], "out": [0.0, 0.0], "smooth": false})],
+            )),
+            (Mode::Cut, Hit::Anchor { at, .. } | Hit::Piece { at, .. }) => {
+                let t = match hit {
+                    Hit::Piece { t, .. } => Some(*t),
+                    _ => None,
+                };
+                // (An end cannot be cut.)
+                let is_end = t.is_none()
+                    && contour(*at)
+                        .is_some_and(|c| !c.closed && (at.1 == 0 || at.1 + 1 == c.anchors.len()));
+                (!is_end).then(|| {
+                    let name = new_name("path");
+                    let names = [path.name().to_owned(), name.clone()];
+                    state.select_after(cx.stage, names.to_vec());
+                    let params = json!({"path": path, "contour": at.0, "anchor": at.1, "t": t, "prim": name});
+                    ("art.cut_path", params)
+                })
+            }
+            _ => None,
+        };
+        if let Some((command, params)) = does {
+            // (It is what is worked on from now on.)
+            if self.mode != Mode::Cut && !state.selection(cx.stage).contains(&path) {
+                state.select(vec![path]);
+            }
+            cx.invoke_with(command, params);
+        }
+    }
+
+    /// What the pen does over what is selected: on a piece it adds an anchor, on one it deletes it.
+    /// (Not the end of an open path: that goes on.)
+    pub fn pen(
+        &mut self,
+        stage: &Stage,
+        units: &Units,
+        state: &mut DrawState,
+        at: Point,
+        zoom: f64,
+    ) -> Option<Mode> {
+        self.follow(stage, state);
+        let hit = self.hit(stage, units, at, REACH / zoom);
+        let path = hit.path()?;
+        if !self.picked.iter().any(|p| p.path == *path) {
+            return None;
+        }
+        match &hit {
+            Hit::Piece { .. } => Some(Mode::Add),
+            Hit::Anchor { at, .. } => {
+                let lies = self.now(stage, path)?;
+                let contour = lies.outline.contours.get(at.0)?;
+                let is_end = !contour.closed && (at.1 == 0 || at.1 + 1 == contour.anchors.len());
+                (!is_end).then_some(Mode::Delete)
+            }
+            _ => None,
         }
     }
 

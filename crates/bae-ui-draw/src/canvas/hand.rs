@@ -8,6 +8,7 @@ use bae_draw::{NewArt, NewKind, place, query, shape};
 use bae_model::{PrimPath, Value};
 use bae_ui_panels::view::Screen;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Sense, pos2};
+use serde_json::json;
 
 use super::{Canvas, Rect};
 use crate::testing::{Desk, rectangle};
@@ -1109,4 +1110,134 @@ fn what_is_typed_is_a_text_and_one_step() {
     assert_eq!(doc.box_size, Some([120.0, 80.0]));
     assert_eq!(doc.text, "In a box");
     assert_eq!(hand.count(), count);
+}
+
+/// Anchors are added, deleted and turned into others by the tools beside the pen, and by the pen on
+/// what is selected; the scissors cut.
+#[test]
+fn anchors_come_and_go() {
+    let mut hand = hand(Tool::AddAnchor);
+    let four = box_of([180.0, 140.0, 160.0, 100.0]);
+    let handles = |hand: &Hand, at: [f64; 2]| {
+        let path = hand.named("A");
+        let view = hand.desk.stage.prim(&path).unwrap();
+        let outline = shape::outline(&view).unwrap();
+        let to = place::in_drawing(&hand.desk.stage, &path).inverse();
+        let at = to * bae_vector::kurbo::Point::new(at[0], at[1]);
+        let is = |a: &&bae_model::outline::Anchor| (a.at[0] - at.x).hypot(a.at[1] - at.y) < 1e-6;
+        let anchor = outline.anchors().find(is).unwrap();
+        (anchor.into, anchor.out, anchor.smooth)
+    };
+    hand.click([260.0, 141.0], NONE);
+    let mut five = four.clone();
+    five.insert(2, [260.0, 140.0]);
+    assert_eq!(hand.of("A"), five);
+    // (Beside it nothing comes of it.)
+    hand.click([90.0, 90.0], NONE);
+    hand.desk.state.lock().tool = Tool::DeleteAnchor;
+    hand.click([260.0, 140.0], NONE);
+    assert_eq!(hand.of("A"), four);
+    // Handles are pulled out of a corner, and go again with a click.
+    hand.desk.state.lock().tool = Tool::AnchorPoint;
+    hand.drag([180.0, 140.0], [210.0, 120.0], NONE);
+    assert_eq!(
+        handles(&hand, [180.0, 140.0]),
+        ([-30.0, 20.0], [30.0, -20.0], true)
+    );
+    assert_eq!(hand.of("A"), four);
+    hand.click([180.0, 140.0], NONE);
+    assert_eq!(handles(&hand, [180.0, 140.0]), ([0.0; 2], [0.0; 2], false));
+    // The pen on what is selected.
+    hand.desk.state.lock().tool = Tool::Pen;
+    hand.click([260.0, 240.0], NONE);
+    assert_eq!((hand.of("A").len(), hand.count()), (5, 9));
+    hand.click([260.0, 240.0], NONE);
+    assert_eq!((hand.of("A"), hand.count()), (four, 9));
+    // Beside it it draws.
+    hand.click([90.0, 90.0], NONE);
+    assert_eq!(hand.count(), 10);
+    hand.key(Key::Escape, NONE);
+    // Cut open, and then in two.
+    hand.desk.state.lock().tool = Tool::Scissors;
+    hand.click([340.0, 190.0], NONE);
+    let outline = |hand: &Hand, path: &PrimPath| {
+        let view = hand.desk.stage.prim(path).unwrap();
+        shape::outline(&view).unwrap().contours[0].clone()
+    };
+    let is = outline(&hand, &hand.named("A"));
+    assert_eq!((is.closed, is.anchors.len()), (false, 6));
+    hand.click([180.0, 190.0], NONE);
+    assert_eq!(hand.count(), 11);
+    let both = hand.desk.state.lock().selection(&hand.desk.stage);
+    let each: Vec<usize> = both
+        .iter()
+        .map(|p| outline(&hand, p).anchors.len())
+        .collect();
+    assert_eq!(each, [4, 4]);
+    hand.desk.undo();
+    hand.desk.undo();
+    assert!(outline(&hand, &hand.named("A")).closed);
+}
+
+/// A line by hand is a few smooth curves; back to where it began it is closed.
+#[test]
+fn a_line_by_hand_is_a_path() {
+    let mut hand = hand(Tool::Pencil);
+    let new = |hand: &Hand| {
+        let path = hand.desk.state.lock().selection(&hand.desk.stage).remove(0);
+        let view = hand.desk.stage.prim(&path).unwrap();
+        let kinds = ["fill:kind", "stroke:kind"].map(|a| view.value(a).cloned());
+        (shape::outline(&view).unwrap().contours[0].clone(), kinds)
+    };
+    let draw = |hand: &mut Hand, points: Vec<[f64; 2]>| {
+        hand.time += 1.0;
+        hand.to(points[0]);
+        hand.button(true);
+        points[1..].iter().for_each(|p| hand.to(*p));
+        hand.button(false);
+        hand.frame(Vec::new());
+    };
+    let wave = (0..=40).map(|i| f64::from(i) * 5.0);
+    let wave = wave.map(|x| [50.0 + x, 600.0 + (x / 25.0).sin() * 30.0]);
+    draw(&mut hand, wave.collect());
+    assert_eq!(hand.count(), 10);
+    let (line, [fill, stroke]) = new(&hand);
+    assert!(
+        !line.closed && line.anchors.len() < 12,
+        "{}",
+        line.anchors.len()
+    );
+    assert_eq!(stroke, Some(Value::Enum("color".into())));
+    assert_eq!(fill, None);
+    let circle = (0..=60).map(|i| f64::from(i) / 60.0 * std::f64::consts::TAU);
+    let circle = circle.map(|a| [90.0 + a.cos() * 40.0, 60.0 + a.sin() * 40.0]);
+    draw(&mut hand, circle.collect());
+    let (round, _) = new(&hand);
+    assert!(round.closed && round.anchors.len() < 10);
+    // A click is nothing.
+    hand.click([90.0, 60.0], NONE);
+    assert_eq!(hand.count(), 11);
+}
+
+/// Over what is selected: the pieces it goes over are one.
+#[test]
+fn the_shape_builder_joins_what_it_goes_over() {
+    let mut hand = hand(Tool::Selection);
+    // A over B.
+    hand.click([250.0, 190.0], NONE);
+    let a = hand.desk.state.lock().selection(&hand.desk.stage);
+    let by = json!({"objects": a, "move": [200.0, 0.0]});
+    hand.desk.go(|cx| cx.invoke_with("art.transform", by));
+    hand.click([540.0, 270.0], SHIFT);
+    assert_eq!(hand.selected(), "A B");
+    hand.desk.state.lock().tool = Tool::ShapeBuilder;
+    hand.drag([400.0, 190.0], [510.0, 200.0], NONE);
+    hand.frame(Vec::new());
+    // A and its part of B are one; of B the rest is left.
+    let selection = hand.desk.state.lock().selection(&hand.desk.stage);
+    assert_eq!((selection.len(), hand.count()), (2, 9));
+    assert_eq!(hand.of("B").len(), 6);
+    hand.desk.undo();
+    hand.drag([400.0, 190.0], [401.0, 191.0], ALT);
+    assert_eq!((hand.count(), hand.of("A").len()), (9, 4));
 }
