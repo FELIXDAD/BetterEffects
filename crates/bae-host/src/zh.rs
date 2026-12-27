@@ -241,17 +241,4 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("{n} more places", "还有 {n} 处"),
     // (The panel's name in AE.)
     ("Essential Graphics", "基本图形"),
-    ("Unsupported camera codec", "暂不支持这种相机编码"),
-    ("Missing frames", "缺少帧"),
-    ("{n} camera(s)", "{n} 台摄像机"),
-    ("{n} light(s)", "{n} 盏灯"),
-    (
-        "{n} curve(s) or NURBS surface(s)",
-        "{n} 条曲线或 NURBS 曲面",
-    ),
-    ("Not imported: {parts}.", "没有导入：{parts}。"),
-    (
-        "Pictures not found: {names}.",
-        "找不到贴图：{names}（在项目面板右键这个素材，选“查找缺失的贴图”）。",
-    ),
 ];

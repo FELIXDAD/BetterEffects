@@ -71,6 +71,7 @@ bae-actions = { path = "crates/bae-actions" }
 bae-app = { path = "crates/bae-app" }
 bae-catalog = { path = "crates/bae-catalog" }
 bae-host = { path = "crates/bae-host" }
+bae-import = { path = "crates/bae-import" }
 bae-i18n = { path = "crates/bae-i18n" }
 bae-platform = { path = "crates/bae-platform" }
 bae-prefs = { path = "crates/bae-prefs" }
@@ -365,6 +366,8 @@ opt-level = "s"
 [profile.release.package.bae-i18n]
 opt-level = "s"
 [profile.release.package.bae-actions]
+opt-level = "s"
+[profile.release.package.bae-import]
 opt-level = "s"
 # AE plug-ins: which there are, their dialogs, what each frame hands them. The pixels are
 # moved by the GPU and drawn by the plug-in, in a process of its own.

@@ -19,17 +19,17 @@ pub use decoder::DecoderDialog;
 pub(crate) use verify::FrameChecks;
 
 use crate::actions::ids;
+pub use bae_import::{ImportDefaults, Probed, UnlabeledAlpha, probe, sequence_name};
+use bae_import::{
+    file_name, is_photoshop, is_vector, probe_file, probe_selected, settle_unlabeled,
+};
+pub(crate) use bae_import::{footage as script_footage, formats, guess_alpha};
 use bae_media::SequenceMode;
 use bae_model::PrimPath;
-use bae_motion::{ImportFile, query};
+use bae_motion::query;
 use bae_ui::files::{OpenRequest, SharedFilePicker};
 use bae_ui::{PanelContext, tr};
 use serde_json::json;
-
-pub use bae_host::import::{ImportDefaults, Probed, UnlabeledAlpha, probe, sequence_name};
-pub(crate) use bae_host::import::{
-    file_name, formats, guess_alpha, is_photoshop, is_vector, probe_selected, script_footage,
-};
 
 use crate::session::SharedSession;
 use crate::why;
@@ -258,45 +258,6 @@ fn finish_import(cx: &mut PanelContext<'_>, job: &decoder::ImportJob, mut probed
         cx.invoke_with("item.import", params);
     }
     verify::report(cx, tr("Import File"), probed);
-}
-
-/// Interprets the files with unlabeled alpha as Preferences ▸ Import says;
-/// returns those to ask about (taken out of `probed`), in order.
-fn settle_unlabeled(
-    library: Option<&bae_media::MediaLibrary>,
-    pref: UnlabeledAlpha,
-    probed: &mut Probed,
-) -> Vec<ImportFile> {
-    use crate::dialogs::unlabeled_alpha::{guess_file, interpret};
-    let mut asks = Vec::new();
-    for i in std::mem::take(&mut probed.unlabeled).into_iter().rev() {
-        let (alpha, matte) = match pref {
-            UnlabeledAlpha::AskUser => {
-                asks.push(probed.files.remove(i));
-                continue;
-            }
-            UnlabeledAlpha::Guess => {
-                let guessed = library.and_then(|l| guess_file(l, Path::new(&probed.files[i].path)));
-                match guessed {
-                    Some(bae_media::AlphaMode::Premultiplied) => ("premultiplied", None),
-                    _ => ("straight", None),
-                }
-            }
-            UnlabeledAlpha::Ignore => ("ignore", None),
-            UnlabeledAlpha::Straight => ("straight", None),
-            UnlabeledAlpha::Premultiplied(matte) => ("premultiplied", Some(matte)),
-        };
-        let file = &mut probed.files[i];
-        interpret(file, alpha, false);
-        if let Some([r, g, b]) = matte {
-            file.attrs.insert(
-                "premultiply_color".into(),
-                bae_model::Value::Color([r, g, b, 1.0]),
-            );
-        }
-    }
-    asks.reverse();
-    asks
 }
 
 /// Where File > Import puts the items: the folder selected in the Project
@@ -645,7 +606,7 @@ pub(crate) fn import_rendered(
         "premultiplied"
     };
     for i in std::mem::take(&mut probed.unlabeled) {
-        crate::dialogs::unlabeled_alpha::interpret(&mut probed.files[i], alpha, false);
+        bae_import::interpret(&mut probed.files[i], alpha, false);
     }
     if let Some(file) = probed.files.pop() {
         // The item goes to the Project panel's root (no `parent`), even when
@@ -834,7 +795,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 /// Registers this module's Chinese strings (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
     bae_ui::i18n::register(ZH);
-    bae_host::register_words();
+    bae_ui::i18n::register(bae_import::ZH);
     let watcher = Arc::new(auto_reload::FocusReload::default());
     app.insert_resource(watcher.clone());
     let _ = app.register_arc::<dyn bae_gpu::WarmUp>("bae.media/focus-reload", watcher);
@@ -844,77 +805,29 @@ pub(crate) fn register(app: &mut bae_app::AppBuilder) {
     );
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 
-    /// An 8×1 RGBA TIFF without `ExtraSamples`: its alpha is unlabeled.
-    fn unlabeled_tiff(path: &Path) {
-        let (w, pixels) = (8_u32, [[255_u8, 0, 0, 128]; 8].concat());
-        let entries: [(u16, u16, u32); 9] = [
-            (256, 4, w),
-            (257, 4, 1),
-            (258, 3, 8),
-            (259, 3, 1),
-            (262, 3, 2),
-            (273, 4, 8 + 2 + 9 * 12 + 4),
-            (277, 3, 4),
-            (278, 4, 1),
-            (279, 4, pixels.len() as u32),
-        ];
-        let mut out = b"II*\0".to_vec();
-        out.extend(8_u32.to_le_bytes());
-        out.extend(9_u16.to_le_bytes());
-        for (tag, kind, value) in entries {
-            out.extend(tag.to_le_bytes());
-            out.extend(kind.to_le_bytes());
-            out.extend(1_u32.to_le_bytes());
-            out.extend(value.to_le_bytes());
-        }
-        out.extend(0_u32.to_le_bytes());
-        out.extend(pixels);
-        std::fs::write(path, out).unwrap();
-    }
-
-    /// Preferences ▸ Import ▸ Interpret Unlabeled Alpha As (AE 26): Ask User
-    /// keeps the file for the dialog; the others interpret it at once.
     #[test]
-    fn unlabeled_alpha_follows_the_preference() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("matte.tif");
-        unlabeled_tiff(&path);
-        let probed = || probe(std::slice::from_ref(&path), &ImportDefaults::default());
-        let mut ask = probed();
-        assert_eq!(ask.unlabeled, [0]);
-        let asks = settle_unlabeled(None, UnlabeledAlpha::AskUser, &mut ask);
-        assert_eq!((asks.len(), ask.files.len()), (1, 0));
-        let attr = |p: &Probed, key: &str| p.files[0].attrs.get(key).cloned();
-        let mut white = probed();
-        settle_unlabeled(None, UnlabeledAlpha::Premultiplied([1.0; 3]), &mut white);
+    fn h264_422_10_import_explains_how_to_convert_the_clip() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../bae-media/tests/fixtures/h264-422-10.mp4");
+        let result = probe(&[path], &ImportDefaults::default());
+        if bae_media::component::installed() {
+            assert_eq!(result.files.len(), 1);
+            assert!(!result.needs_decoder);
+            return;
+        }
+        assert!(result.needs_decoder);
+        let message = bae_media::MediaError::UnsupportedH264422TenBit.to_string();
+        assert!(result.files.is_empty());
         assert_eq!(
-            attr(&white, "alpha_mode"),
-            Some(bae_model::Value::Enum("premultiplied".into()))
+            result.failed,
+            [format!("h264-422-10.mp4 — {}", tr(&message))]
         );
-        assert_eq!(
-            attr(&white, "premultiply_color"),
-            Some(bae_model::Value::Color([1.0; 4]))
-        );
-        let mut ignore = probed();
-        settle_unlabeled(None, UnlabeledAlpha::Ignore, &mut ignore);
-        assert_eq!(
-            attr(&ignore, "alpha_mode"),
-            Some(bae_model::Value::Enum("ignore".into()))
-        );
-        // Guess: red brighter than its alpha can only be straight.
-        let library = bae_media::MediaLibrary::new(
-            bae_media::MediaFormats::builtin(),
-            Arc::new(bae_media::FrameCache::new(1 << 20)),
-        );
-        let mut guess = probed();
-        settle_unlabeled(Some(&library), UnlabeledAlpha::Guess, &mut guess);
-        assert_eq!(
-            attr(&guess, "alpha_mode"),
-            Some(bae_model::Value::Enum("straight".into()))
-        );
+        assert!(crate::render_queue::ZH.iter().any(|(en, zh)| *en == message
+            && zh.contains("H.264 4:2:2 10 位")
+            && zh.contains("ProRes")));
     }
 }

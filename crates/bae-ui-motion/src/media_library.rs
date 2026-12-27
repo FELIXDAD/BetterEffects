@@ -25,5 +25,5 @@ pub(crate) fn shared(resources: &Resources) -> Option<Arc<MediaLibrary>> {
 /// gave up: Interpret Unlabeled Alpha As: Guess made every file straight and
 /// the dialogs' Guess button did nothing.
 pub(crate) fn for_reading(resources: &Resources) -> Arc<MediaLibrary> {
-    shared(resources).unwrap_or_else(bae_host::import::own_library)
+    shared(resources).unwrap_or_else(bae_import::own_library)
 }

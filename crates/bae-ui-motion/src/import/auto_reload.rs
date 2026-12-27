@@ -217,7 +217,7 @@ fn run(scans: mpsc::Receiver<Scan>, complete: mpsc::Sender<Batch>) {
                 continue;
             }
             let mut probed = Probed::default();
-            bae_host::import::probe_file(
+            super::probe_file(
                 path,
                 None,
                 source.mode,

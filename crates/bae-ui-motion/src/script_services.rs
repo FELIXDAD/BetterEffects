@@ -1144,7 +1144,7 @@ impl bae_script::ScriptApplication for Desktop {
             }
             "guessAlpha" => {
                 let (_, found) = self.asset_file(stage, args)?;
-                let library = bae_host::import::own_library();
+                let library = bae_import::own_library();
                 let alpha = found.and_then(|path| crate::import::guess_alpha(&library, &path));
                 Ok(match alpha {
                     Some(bae_media::AlphaMode::Premultiplied) => json!("premultiplied"),
@@ -1155,7 +1155,7 @@ impl bae_script::ScriptApplication for Desktop {
             "photoshop" => {
                 let kind =
                     serde_json::from_value(args["kind"].clone()).map_err(|e| e.to_string())?;
-                bae_host::import::script_photoshop(&self.path(args)?, kind)
+                bae_import::photoshop::script_photoshop(&self.path(args)?, kind)
             }
             "import" => {
                 let layer = bae_model::psd::LayerImage::KEY;

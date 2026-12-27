@@ -33,9 +33,11 @@ fn strobe(c: vec4<f32>, px: BaePixel) -> vec4<f32> {
     let period = params.period;
     if period == 0.0 { return c; }
 
-    let jitter = (2.0 * strobe_random(frame.frame_index) - 1.0) * (params.probability * 0.01);
-    let phase = fract(frame.time / period + jitter) * period;
-    if phase > 0.0 && phase >= params.duration { return c; }
+    // The strobe comes first; it is what is left of the period that lasts Strobe
+    // Duration (AE 26.2.1). By chance a frame has the one instead of the other.
+    let strobes = fract(frame.time / period) * period < period - params.duration;
+    let turned = strobe_random(frame.frame_index) < params.probability * 0.01;
+    if strobes == turned { return c; }
 
     let blend = params.blend * 0.01;
     if params.mode == 2 { return c * blend; }

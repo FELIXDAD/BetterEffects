@@ -842,9 +842,8 @@ dependencies = [
  "bae-effects",
  "bae-gpu",
  "bae-i18n",
+ "bae-import",
  "bae-interop-ae",
- "bae-interop-ai",
- "bae-interop-psd",
  "bae-media",
  "bae-model",
  "bae-motion",
@@ -857,7 +856,6 @@ dependencies = [
  "chrono",
  "flate2",
  "libc",
- "roxmltree",
  "serde",
  "serde_json",
  "tempfile",
@@ -888,6 +886,23 @@ dependencies = [
 [[package]]
 name = "bae-i18n"
 version = "0.2.5"
+
+[[package]]
+name = "bae-import"
+version = "0.2.5"
+dependencies = [
+ "bae-i18n",
+ "bae-interop-ai",
+ "bae-interop-psd",
+ "bae-media",
+ "bae-model",
+ "bae-motion",
+ "bae-prefs",
+ "bae-render",
+ "roxmltree",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "bae-interop-ae"
@@ -1275,6 +1290,7 @@ dependencies = [
  "bae-effects",
  "bae-gpu",
  "bae-host",
+ "bae-import",
  "bae-interop-ae",
  "bae-interop-ai",
  "bae-interop-psd",
