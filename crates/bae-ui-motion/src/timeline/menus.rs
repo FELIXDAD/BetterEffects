@@ -334,8 +334,7 @@ fn run_property_entry(
             }
         }
         "Edit Expression" => {
-            session.lock().focus_expression =
-                Some((path.clone(), attr.to_owned(), std::time::Instant::now()));
+            session.lock().edit_expression(path, attr);
             if spec.expression.is_none() {
                 cx.invoke_with(
                     "attr.set_expression",
