@@ -1,0 +1,15 @@
+name: tmp aex names
+on: { push: { branches: ["tmp/aex-names"] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: "0" }
+jobs:
+  run:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, cache-all-crates: true, save-if: false }
+      - run: cargo test --locked -p bae-aex-host --lib binary
+      - run: cargo clippy --locked -p bae-aex-host --all-targets -- -D warnings
