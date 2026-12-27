@@ -282,6 +282,8 @@ pub fn register(app: &mut AppBuilder) {
             ids::RULERS => Some(|s| s.rulers),
             ids::SMART_GUIDES => Some(|s| s.guides.lines),
             ids::SNAP_TO_POINT => Some(|s| s.guides.points),
+            ids::GUIDES_LOCK => Some(|s| s.guide_lines.locked),
+            ids::GUIDES_SHOW => Some(|s| s.guide_lines.hidden),
             _ => None,
         };
         let item = match on {

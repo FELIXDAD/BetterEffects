@@ -83,6 +83,11 @@ impl Guides {
             let mut above = path.self_and_ancestors();
             !above.any(|p| goes.contains(p))
         };
+        for line in state.lines.all.iter().filter(|l| stays(&l.path)) {
+            if let Some((across, at)) = line.straight() {
+                targets.add_line(across, at);
+            }
+        }
         let seen = units.within(area);
         let few = seen.len() <= MOST;
         for unit in seen {

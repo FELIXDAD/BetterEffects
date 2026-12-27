@@ -1241,3 +1241,61 @@ fn the_shape_builder_joins_what_it_goes_over() {
     hand.drag([400.0, 190.0], [401.0, 191.0], ALT);
     assert_eq!((hand.count(), hand.of("A").len()), (9, 4));
 }
+
+/// Guides are over the artwork: they hold what is dragged, are dragged themselves, are locked and
+/// cleared.
+#[test]
+fn guides_hold_and_go() {
+    let mut hand = hand(Tool::Selection);
+    let layer = query::layers(&hand.desk.stage, &hand.desk.drawing)[0].clone();
+    let line = json!({"within": layer, "prims": ["line"], "objects": [{"kind": "path",
+        "outline": [{"anchors": [[-9000.0, 330.0], [9000.0, 330.0]]}],
+        "set": {"guide": Value::Bool(true)}}]});
+    hand.desk.go(|cx| cx.invoke_with("art.create", line));
+    let line = layer.child("line").unwrap();
+    let look = |hand: &mut Hand| {
+        let mut state = hand.desk.state.lock();
+        let (stage, drawing) = (&hand.desk.stage, &hand.desk.drawing);
+        state.lines.look(stage, drawing);
+        state
+            .lines
+            .all
+            .iter()
+            .map(|l| l.straight())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(look(&mut hand), [Some((true, 330.0))]);
+    // (C begins at 140: 187 down is 3 off.)
+    hand.drag([790.0, 190.0], [790.0, 377.0], SHIFT);
+    assert_eq!(hand.corner("C"), [710.0, 330.0]);
+    hand.desk.undo();
+    let undone = look(&mut hand);
+    assert_eq!(undone.len(), 1);
+    // It is taken hold of itself.
+    hand.drag([60.0, 331.0], [60.0, 351.0], NONE);
+    assert_eq!(look(&mut hand), [Some((true, 350.0))]);
+    assert_eq!(
+        hand.desk.state.lock().selection(&hand.desk.stage),
+        [line.clone()]
+    );
+    hand.desk.undo();
+    look(&mut hand);
+    let act = |hand: &mut Hand, what: &str| {
+        let state = hand.desk.state.clone();
+        hand.desk
+            .go(|cx| super::ruled::act(cx, &mut state.lock(), what));
+    };
+    hand.click([90.0, 90.0], NONE);
+    act(&mut hand, super::ids::GUIDES_LOCK);
+    hand.click([60.0, 330.0], NONE);
+    assert_eq!(hand.selected(), "");
+    // Of a path, and back.
+    hand.click([250.0, 190.0], NONE);
+    act(&mut hand, super::ids::GUIDES_MAKE);
+    assert_eq!(look(&mut hand).len(), 2);
+    act(&mut hand, super::ids::GUIDES_RELEASE);
+    assert_eq!(look(&mut hand).len(), 1);
+    act(&mut hand, super::ids::GUIDES_CLEAR);
+    assert_eq!(look(&mut hand).len(), 0);
+    assert!(!hand.desk.stage.has_prim(&line));
+}

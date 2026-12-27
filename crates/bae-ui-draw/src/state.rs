@@ -14,6 +14,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::canvas::guides::On;
+use crate::canvas::ruled::{Lines, Shown};
 use crate::canvas::select::Frame;
 use crate::selected::Seen;
 use crate::tools::Tool;
@@ -60,6 +61,9 @@ pub struct DrawState {
     pub rulers: bool,
     /// What a drag lines up with.
     pub guides: On,
+    /// The guides of the drawing, if they are seen, and how the menu has them.
+    pub lines: Lines,
+    pub guide_lines: Shown,
     /// The point of what is selected that its place is about: 0 to 1 across and down.
     pub reference: [f64; 2],
     /// Of something that is selected only anchors or pieces are.
@@ -135,6 +139,8 @@ impl Default for DrawState {
                 lines: true,
                 points: true,
             },
+            lines: Lines::default(),
+            guide_lines: Shown::default(),
             reference: [0.5; 2],
             partly: false,
             anchors: Vec::new(),
@@ -310,6 +316,7 @@ impl DrawState {
             tool: self.tool,
             rulers: self.rulers,
             guides: self.guides,
+            guide_lines: self.guide_lines,
             reference: self.reference,
             paint: std::mem::take(&mut self.paint),
             text_style: self.text_style.clone(),

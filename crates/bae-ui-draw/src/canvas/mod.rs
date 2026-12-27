@@ -10,6 +10,7 @@ pub mod guides;
 mod hand;
 pub mod letters;
 mod pen;
+pub mod ruled;
 pub mod select;
 pub mod shapes;
 pub mod sources;
@@ -56,6 +57,11 @@ pub mod ids {
     pub const RULERS: &str = "draw.rulers";
     pub const SMART_GUIDES: &str = "draw.smart_guides";
     pub const SNAP_TO_POINT: &str = "draw.point_snap";
+    pub const GUIDES_SHOW: &str = "draw.guides_show";
+    pub const GUIDES_LOCK: &str = "draw.guides_lock";
+    pub const GUIDES_MAKE: &str = "draw.guides_make";
+    pub const GUIDES_RELEASE: &str = "draw.guides_release";
+    pub const GUIDES_CLEAR: &str = "draw.guides_clear";
     pub const CLEAR: &str = "draw.clear";
 }
 
@@ -75,6 +81,7 @@ pub struct Canvas {
     boards: Boards,
     builder: builder::Builder,
     freehand: freehand::Freehand,
+    pulled: ruled::Pulled,
     letters: Letters,
     /// The tool of the last frame.
     used: Tool,
@@ -105,6 +112,7 @@ impl Canvas {
             boards: Boards::default(),
             builder: builder::Builder::default(),
             freehand: freehand::Freehand::default(),
+            pulled: ruled::Pulled::default(),
             letters: Letters::default(),
             used: Tool::default(),
             edits: false,
@@ -532,6 +540,11 @@ impl Panel for Canvas {
         for action in asked {
             match action.as_str() {
                 ids::CLEAR => self.direct.delete(cx, &mut self.state.lock()),
+                ids::GUIDES_SHOW
+                | ids::GUIDES_LOCK
+                | ids::GUIDES_MAKE
+                | ids::GUIDES_RELEASE
+                | ids::GUIDES_CLEAR => ruled::act(cx, &mut self.state.lock(), &action),
                 action => self.act(action, cx.stage, &drawing),
             }
         }
@@ -551,6 +564,20 @@ impl Panel for Canvas {
             state.looks.clone_from(&self.looks);
             let pointer = response.hover_pos();
             state.pointer = pointer.zip(screen).map(|(p, screen)| screen.point_at(p));
+            match state.guide_lines.hidden {
+                true => state.lines = ruled::Lines::default(),
+                false => {
+                    let mut lines = std::mem::take(&mut state.lines);
+                    lines.look(cx.stage, &drawing);
+                    state.lines = lines;
+                }
+            }
+            if let Some(screen) = screen {
+                let selection = state.selection(cx.stage);
+                let p = ui.painter().with_clip_rect(self.area);
+                state.lines.paint(&p, screen, &selection);
+                (self.pulled).frame(ui, cx, self.area, screen, &mut state);
+            }
         }
         let (Some(screen), Some(tiles)) = (screen, &self.tiles) else {
             return;
