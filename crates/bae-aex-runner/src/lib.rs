@@ -69,6 +69,7 @@ mod param_utils;
 mod paths;
 mod sample;
 mod spy;
+pub mod stay;
 #[rustfmt::skip]
 mod suite_table;
 mod trace;
@@ -76,7 +77,7 @@ mod trace;
 pub mod using;
 
 pub use aegp::{
-    Script, discover, discovered, has_idle_hooks, idle, over, set_idle_stamp, with_scripts,
+    Script, discover, discovered, has_idle_hooks, idle, over, script, set_idle_stamp, with_scripts,
 };
 pub use crash::{ending, report_crashes};
 pub use trace::timing_on;

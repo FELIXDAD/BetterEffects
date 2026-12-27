@@ -973,7 +973,10 @@ impl State {
                     Err(e) => failure(e),
                 }
             }
-            Request::Idle { .. } | Request::ScriptDone { .. } => {
+            Request::Idle { .. }
+            | Request::Stay { .. }
+            | Request::Now(_)
+            | Request::ScriptDone { .. } => {
                 Reply::Failed("idle time is served by the runner's loop".into())
             }
             Request::Forget { instance } => {
@@ -1062,8 +1065,10 @@ fn serve() -> u8 {
     let mut kept = AllKept::default();
     let _last = SetDown;
     let mut turn = general::turn();
-    if let (Ok(output), Ok(input)) = (output.try_clone(), input.try_clone()) {
-        turn.through(output, input);
+    if let (Ok(output), Ok(mut input)) = (output.try_clone(), input.try_clone()) {
+        turn.through(output, move || {
+            serde_json::from_slice(&read_message(&mut input).ok()?).ok()
+        });
     }
     drop(turn);
     loop {
@@ -1197,6 +1202,9 @@ fn serve() -> u8 {
                 bae_aex_runner::ending();
                 return u8::from(written.is_err());
             }
+            Request::Stay { plugin, owner } => {
+                bae_aex_runner::stay::stay(&plugin, owner, input, end);
+            }
             // Scripts the idle hooks run go to BAE and back meanwhile.
             Request::Idle { active_comp, stamp } => {
                 let mut script = |source: &str| run_in_bae(&mut output, &mut input, source);
@@ -1225,9 +1233,7 @@ fn run_in_bae(
     input: &mut impl io::Read,
     source: &str,
 ) -> Result<String, String> {
-    let ask = Reply::Script {
-        source: source.to_owned(),
-    };
+    let ask = bae_aex_runner::script(source);
     let _turn = general::turn();
     write_message(output, &ask).map_err(|e| e.to_string())?;
     let bytes = read_message(input).map_err(|e| e.to_string())?;

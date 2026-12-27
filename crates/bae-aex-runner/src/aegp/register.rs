@@ -39,6 +39,15 @@ fn shown_nowhere(what: &'static str) {
     });
 }
 
+/// The names of the commands the plug-ins here put into the menus.
+static COMMANDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The commands the plug-ins here have in AE's menus, by name.
+pub(crate) fn commands() -> Vec<String> {
+    let commands = COMMANDS.lock().unwrap_or_else(PoisonError::into_inner);
+    commands.clone()
+}
+
 unsafe extern "C" fn command_hook(
     _: ae::AEGP_PluginID,
     _: ae::AEGP_HookPriority,
@@ -222,11 +231,16 @@ unsafe extern "C" fn unique_command(command: *mut ae::AEGP_Command) -> ae::A_Err
 
 unsafe extern "C" fn insert_command(
     _: ae::AEGP_Command,
-    _: *const c_char,
+    name: *const c_char,
     _: ae::AEGP_MenuID,
     _: ae::A_long,
 ) -> ae::A_Err {
     shown_nowhere("menu commands");
+    // SAFETY: the plug-in's name in the system's text, ending in NUL.
+    if let Some(name) = unsafe { super::idle::name(name.cast(), false) } {
+        let mut commands = COMMANDS.lock().unwrap_or_else(PoisonError::into_inner);
+        commands.push(name);
+    }
     ok()
 }
 
