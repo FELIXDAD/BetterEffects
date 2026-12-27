@@ -1,6 +1,6 @@
 # 源监视器 / Source Monitor
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已实测三种尺寸、菜单、底排及按钮编辑器、三组三点插入与覆盖、四点长度不同时的五项覆盖。其他功能待测。共 60 项。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已实测三种尺寸、菜单、底排及按钮编辑器、三组三点插入与覆盖、四点长度不同时的五项覆盖、6 个菜单落点。其余交互待测。共 66 项。
 
 下列外观与按钮项覆盖 「pr:panel/source-monitor」、「pr:menu/window.source-monitor」。详见 [source-monitor.json](source-monitor.json)。
 
@@ -184,3 +184,300 @@ PR-SOURCE-MONITOR-200　单击最右边的加号。弹出按钮编辑器，宽�
 PR-SOURCE-MONITOR-312　先选中 [0,395) 的 V1/A1。再将焦点交给源监视器，按逗号插入。取源 [250,300)。写入 [1250,1300) 共 50 帧，序列长 1650 帧。序列播放头到 1300（00:00:52:00）。序列入出点清空。源标记不变，源播放头仍在 275。旧片段及链接音频保留选框，新写的片段没有选框。本机图名为 source-monitor-312-before.png、source-monitor-312.png。
 
 PR-SOURCE-MONITOR-313　先选中 [0,395) 的 V1/A1。再将焦点交给源监视器，按句号覆盖。取源 [250,300)。写入 [1250,1300) 共 50 帧，序列长 1600 帧。序列播放头到 1300（00:00:52:00）。序列入出点清空。源标记不变，源播放头仍在 275。旧片段及链接音频保留选框，新写的片段没有选框。本机图名为 source-monitor-313-before.png、source-monitor-313.png。
+
+## 画面、标尺、底排和扳手的菜单
+
+自制 960 × 540 视频带音频，25 fps，1600 帧。无入出点，右侧时长 00:01:04:00。源停在第 0 帧，时间码 00:00:00:00，无源标记。面板 1159 × 1002〔772.67 × 668〕。取面板左上为点击原点。菜单以各自窗口左上为原点。只展开查看，Esc 收起。勾表示选中，灰表示不可用，〔〕内列出子菜单。清单中没有单列的命令关联面板 ID。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+画面、标尺和扳手弹出浅色菜单。底色 #F9F9F9，字色 #000000，灰项 #9F9F9F。第一行文字从 x 56〔37.33〕附近开始，常见汉字墨高 17 至 18〔11.33 至 12〕。同组相邻行起点通常差 35〔23.33〕。组间横线 #D7D7D7，高 1〔0.67〕。放大率和回放分辨率弹出深色列表，底色 #1D1D1D，边框 #4B4B4B。这几项菜单在 JSON 的 ink100 按顺序列出各行文字范围，不含左侧勾、圆点和右侧箭头。
+
+### PR-SOURCE-MONITOR-501 画面内部
+
+<details>
+<summary>关联清单中的 62 个 ID</summary>
+
+- 「pr:panel/source-monitor」
+- 「pr:menu/clip.multi-camera.enable」
+- 「pr:menu/clip.rename」
+- 「pr:menu/clip.insert」
+- 「pr:menu/clip.overwrite」
+- 「pr:menu/clip.speed-duration」
+- 「pr:menu/clip.audio-options.audio-gain」
+- 「pr:menu/clip.make-subclip」
+- 「pr:menu/clip.edit-subclip」
+- 「pr:menu/sequence.make-subsequence」
+- 「pr:menu/markers.mark-in」
+- 「pr:menu/markers.mark-out」
+- 「pr:menu/markers.mark-split.video-in」
+- 「pr:menu/markers.mark-split.video-out」
+- 「pr:menu/markers.mark-split.audio-in」
+- 「pr:menu/markers.mark-split.audio-out」
+- 「pr:menu/markers.go-to-in」
+- 「pr:menu/markers.go-to-out」
+- 「pr:menu/markers.go-to-split.video-in」
+- 「pr:menu/markers.go-to-split.video-out」
+- 「pr:menu/markers.go-to-split.audio-in」
+- 「pr:menu/markers.go-to-split.audio-out」
+- 「pr:menu/markers.clear-in」
+- 「pr:menu/markers.clear-out」
+- 「pr:menu/markers.clear-in-and-out」
+- 「pr:menu/markers.add-marker」
+- 「pr:menu/markers.go-to-next-marker」
+- 「pr:menu/markers.go-to-previous-marker」
+- 「pr:menu/markers.clear-selected-marker」
+- 「pr:menu/markers.clear-markers」
+- 「pr:menu/markers.edit-marker」
+- 「pr:menu/markers.add-chapter-marker」
+- 「pr:menu/markers.add-flash-cue-marker」
+- 「pr:menu/view.playback-resolution.full」
+- 「pr:menu/view.playback-resolution.half」
+- 「pr:menu/view.playback-resolution.quarter」
+- 「pr:menu/view.playback-resolution.eighth」
+- 「pr:menu/view.playback-resolution.sixteenth」
+- 「pr:menu/view.paused-resolution.full」
+- 「pr:menu/view.paused-resolution.half」
+- 「pr:menu/view.paused-resolution.quarter」
+- 「pr:menu/view.paused-resolution.eighth」
+- 「pr:menu/view.paused-resolution.sixteenth」
+- 「pr:menu/view.high-quality-playback」
+- 「pr:menu/view.display-mode.composite-video」
+- 「pr:menu/view.display-mode.alpha」
+- 「pr:menu/view.display-mode.red」
+- 「pr:menu/view.display-mode.green」
+- 「pr:menu/view.display-mode.blue」
+- 「pr:menu/view.display-mode.multi-camera」
+- 「pr:menu/view.display-mode.audio-waveform」
+- 「pr:menu/view.magnification.fit」
+- 「pr:menu/view.magnification.10」
+- 「pr:menu/view.magnification.25」
+- 「pr:menu/view.magnification.50」
+- 「pr:menu/view.magnification.75」
+- 「pr:menu/view.magnification.100」
+- 「pr:menu/view.magnification.150」
+- 「pr:menu/view.magnification.200」
+- 「pr:menu/view.magnification.400」
+- 「pr:menu/view.magnification.800」
+- 「pr:menu/view.magnification.1600」
+
+</details>
+
+适合，合成视频。右击 (504,435)〔336,290〕。
+
+顶层 41 项。插入、覆盖、速度/持续时间、音频增益、制作和编辑子剪辑可用，制作子序列灰。显示模式中有音频波形，多机位灰。底部叠加设置只列设置一项。
+
+1. 多机位（灰）〔启用（灰）、切换相机音频（灰）〕
+2. 媒体文件属性
+3. 重命名
+4. 在项目中显示
+5. 插入
+6. 覆盖
+7. 速度/持续时间...
+8. 音频增益...
+9. 制作子剪辑...
+10. 编辑子剪辑...
+11. 制作子序列（灰）
+12. 搜索类似帧
+13. 标记入点
+14. 标记出点
+15. 标记拆分〔视频入点、视频出点、音频入点、音频出点〕
+16. 转到入点
+17. 转到出点
+18. 转到拆分（灰）〔视频入点（灰）、视频出点（灰）、音频入点（灰）、音频出点（灰）〕
+19. 清除入点（灰）
+20. 清除出点（灰）
+21. 清除入点和出点(N)（灰）
+22. 添加标记
+23. 转到下一个标记（灰）
+24. 转到上一个标记（灰）
+25. 清除所选的标记（灰）
+26. 清除标记（灰）
+27. 编辑标记...（灰）
+28. 添加章节标记...
+29. 添加 Flash 提示标记...
+30. 场（灰）〔显示第一个场（灰）、显示第二个场（灰）、显示双场（灰）〕
+31. 回放分辨率〔完整（勾）、1/2、1/4（灰）、1/8（灰）、1/16（灰）〕
+32. 暂停分辨率〔完整（勾）、1/2、1/4（灰）、1/8（灰）、1/16（灰）〕
+33. 高品质回放
+34. 显示模式〔合成视频（勾）、音频波形、Alpha、红色、绿色、蓝色、多机位（灰）〕
+35. VR 视频（灰）〔启用（灰）、显示控件（灰）（勾）、轨道头戴式显示器（灰）、设置...（灰）〕
+36. Adobe 沉浸式环境（灰）
+37. 监视器多声道模拟立体声
+38. 放大率〔适合（勾）、10%、25%、50%、75%、100%、150%、200%、400%、800%、1600%〕
+39. 安全边距
+40. 叠加
+41. 叠加设置〔设置...〕
+
+本机图名为 source-monitor-context-video.png。尺寸 332 × 1661〔221.33 × 1107.33〕。
+
+另见本机图 source-monitor-context-reference.png。
+
+顶层第 1、4、6、7、8、10、11、12、15、18、21、24、26、27、29、30、33、34、37、38 项后有分隔线。
+
+### PR-SOURCE-MONITOR-502 放大率
+
+<details>
+<summary>关联清单中的 12 个 ID</summary>
+
+- 「pr:panel/source-monitor」
+- 「pr:menu/view.magnification.fit」
+- 「pr:menu/view.magnification.10」
+- 「pr:menu/view.magnification.25」
+- 「pr:menu/view.magnification.50」
+- 「pr:menu/view.magnification.75」
+- 「pr:menu/view.magnification.100」
+- 「pr:menu/view.magnification.150」
+- 「pr:menu/view.magnification.200」
+- 「pr:menu/view.magnification.400」
+- 「pr:menu/view.magnification.800」
+- 「pr:menu/view.magnification.1600」
+
+</details>
+
+当前为适合。单击 (317,840)〔211.33,560〕。
+
+适合带勾，下有分隔线。依次为 10%、25%、50%、75%、100%、150%、200%、400%、800%、1600%，均可选。百分比行距 36〔24〕。列表右上角有一小块停留提示，未遮住项目文字。
+
+本机图名为 source-monitor-context-scale.png。尺寸 145 × 420〔96.67 × 280〕。
+
+### PR-SOURCE-MONITOR-503 回放分辨率
+
+<details>
+<summary>关联清单中的 6 个 ID</summary>
+
+- 「pr:panel/source-monitor」
+- 「pr:menu/view.playback-resolution.full」
+- 「pr:menu/view.playback-resolution.half」
+- 「pr:menu/view.playback-resolution.quarter」
+- 「pr:menu/view.playback-resolution.eighth」
+- 「pr:menu/view.playback-resolution.sixteenth」
+
+</details>
+
+当前为完整。单击 (911,840)〔607.33,560〕。
+
+五项依次为完整、1/2、1/4、1/8、1/16。完整带勾，1/2 可用，后三项灰。画面右键和扳手菜单中的回放及暂停分辨率也显示同样的勾和灰。
+
+本机图名为 source-monitor-context-resolution.png。尺寸 131 × 192〔87.33 × 128〕。
+
+### PR-SOURCE-MONITOR-504 扳手
+
+<details>
+<summary>关联清单中的 6 个 ID</summary>
+
+- 「pr:panel/source-monitor」
+- 「pr:menu/view.playback-resolution.full」
+- 「pr:menu/view.playback-resolution.half」
+- 「pr:menu/view.playback-resolution.quarter」
+- 「pr:menu/view.playback-resolution.eighth」
+- 「pr:menu/view.playback-resolution.sixteenth」
+
+</details>、「pr:menu/view.paused-resolution.full」、「pr:menu/view.paused-resolution.half」、「pr:menu/view.paused-resolution.quarter」、「pr:menu/view.paused-resolution.eighth」、「pr:menu/view.paused-resolution.sixteenth」、「pr:menu/view.high-quality-playback」、「pr:menu/view.display-mode.composite-video」、「pr:menu/view.display-mode.alpha」、「pr:menu/view.display-mode.red」、「pr:menu/view.display-mode.green」、「pr:menu/view.display-mode.blue」、「pr:menu/view.display-mode.multi-camera」、「pr:menu/view.display-mode.audio-waveform」
+
+监视器暂停。单击 (961,840)〔640.67,560〕。
+
+顶层 27 项。在时间轴中打开序列、多机位、编辑摄像机灰。可选音频波形。监视器色彩管理下选中绑定到活动序列色彩管理。叠加设置下有设置和三个预设，自定义叠加带勾。
+
+1. 绑定源与节目
+2. 在时间轴中打开序列（灰）
+3. 合成视频（勾）
+4. 音频波形
+5. RGBA 通道〔Alpha、红色、绿色、蓝色〕
+6. 多机位（灰）
+7. VR 视频（灰）〔启用（灰）、显示控件（灰）（勾）、设置...（灰）〕
+8. 监视器多声道模拟立体声
+9. 显示第一个场（灰）
+10. 显示第二个场（灰）
+11. 显示双场（灰）
+12. 回放分辨率〔完整（勾）、1/2、1/4（灰）、1/8（灰）、1/16（灰）〕
+13. 暂停分辨率〔完整（勾）、1/2、1/4（灰）、1/8（灰）、1/16（灰）〕
+14. 高品质回放
+15. 监视器色彩管理〔绑定到活动序列色彩管理（勾）、将宽色域源媒体显示为 Log 媒体、在扩展动态范围内显示源〕
+16. 循环
+17. 显示传送控件（勾）
+18. 显示滚动条
+19. 显示音频时间单位
+20. 显示标记（勾）
+21. 显示丢帧指示器
+22. 时间标尺数字
+23. 安全边距
+24. 透明网格
+25. 编辑摄像机...（灰）
+26. 叠加
+27. 叠加设置〔设置...、编辑叠加、V1 仅叠加、自定义叠加（勾）〕
+
+本机图名为 source-monitor-context-wrench.png。尺寸 332 × 1050〔221.33 × 700〕。
+
+另见本机图 source-monitor-context-overlays.png、source-monitor-overlays.png。
+
+顶层第 2、6、8、11、14、15、16、24、25 项后有分隔线。
+
+### PR-SOURCE-MONITOR-505 时间标尺空白处
+
+<details>
+<summary>关联清单中的 24 个 ID</summary>
+
+- 「pr:panel/source-monitor」
+- 「pr:menu/markers.mark-in」
+- 「pr:menu/markers.mark-out」
+- 「pr:menu/markers.mark-split.video-in」
+- 「pr:menu/markers.mark-split.video-out」
+- 「pr:menu/markers.mark-split.audio-in」
+- 「pr:menu/markers.mark-split.audio-out」
+- 「pr:menu/markers.go-to-in」
+- 「pr:menu/markers.go-to-out」
+- 「pr:menu/markers.go-to-split.video-in」
+- 「pr:menu/markers.go-to-split.video-out」
+- 「pr:menu/markers.go-to-split.audio-in」
+- 「pr:menu/markers.go-to-split.audio-out」
+- 「pr:menu/markers.clear-in」
+- 「pr:menu/markers.clear-out」
+- 「pr:menu/markers.clear-in-and-out」
+- 「pr:menu/markers.add-marker」
+- 「pr:menu/markers.go-to-next-marker」
+- 「pr:menu/markers.go-to-previous-marker」
+- 「pr:menu/markers.clear-selected-marker」
+- 「pr:menu/markers.clear-markers」
+- 「pr:menu/markers.edit-marker」
+- 「pr:menu/markers.add-chapter-marker」
+- 「pr:menu/markers.add-flash-cue-marker」
+
+</details>
+
+播放头未覆盖点击位置。右击 (394,884)〔262.67,589.33〕。
+
+顶层 20 项。标记拆分可选视频入点、视频出点、音频入点、音频出点。转到拆分和四个子项都灰，转到上一或下一标记、清除标记均灰。显示标记勾选，显示音频时间单位和时间标尺数字未勾。
+
+1. 标记入点
+2. 标记出点
+3. 标记拆分〔视频入点、视频出点、音频入点、音频出点〕
+4. 转到入点
+5. 转到出点
+6. 转到拆分（灰）〔视频入点（灰）、视频出点（灰）、音频入点（灰）、音频出点（灰）〕
+7. 清除入点（灰）
+8. 清除出点（灰）
+9. 清除入点和出点(N)（灰）
+10. 添加标记
+11. 转到下一个标记（灰）
+12. 转到上一个标记（灰）
+13. 清除所选的标记（灰）
+14. 清除标记（灰）
+15. 编辑标记...（灰）
+16. 添加章节标记...
+17. 添加 Flash 提示标记...
+18. 显示音频时间单位
+19. 显示标记（勾）
+20. 时间标尺数字
+
+本机图名为 source-monitor-context-ruler.png。尺寸 308 × 783〔205.33 × 522〕。
+
+顶层第 3、6、9、12、14、15、17 项后有分隔线。
+
+### PR-SOURCE-MONITOR-506 传送按钮左侧空白
+
+「pr:panel/source-monitor」
+
+传送控件已显示。右击 (164,965)〔109.33,643.33〕。
+
+约 0.51 秒后未看到菜单。面板内截图与 501 的起始图逐像素一致，播放头仍在原处。
+
+本机图名为 source-monitor-context-transport.png。尺寸 1159 × 1002〔772.67 × 668〕。
