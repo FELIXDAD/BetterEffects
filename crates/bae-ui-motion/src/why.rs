@@ -82,7 +82,6 @@ pub(crate) const NOT_WRITTEN: &str = "The file could not be written: {error}";
 pub(crate) const NO_GUIDES: &str = "This is not a guide file.";
 pub(crate) const STROKE_LOST: &str = "The stroke was not saved: {error}";
 pub(crate) const NO_SOUND_DEVICE: &str = "There is no sound output device: {error}";
-pub(crate) use bae_host::render_queue::NO_LOG;
 pub(crate) const NO_ITEM_FILE: &str = "The selected item has no file.";
 
 /// What a command cannot do without.
