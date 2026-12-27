@@ -4,18 +4,15 @@
 //! the selected layers and sets its properties and styles in one undo step
 //! (`effect.apply_preset`).
 
-use bae_model::ColdSort as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use bae_model::{Keyframe, PrimPath, Stage, Time};
-use bae_motion::effect::{PresetEffect, PresetLayerContent, PresetProperty, PresetStyle};
+use bae_motion::effect::PresetEffect;
 use bae_motion::query;
 use bae_ui::files::{OpenRequest, SaveRequest, SharedFilePicker};
 use bae_ui::{PanelContext, tr};
-use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::session::SharedSession;

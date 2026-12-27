@@ -2,6 +2,7 @@
 //! the apply actions, the Effect Controls panel and drag payloads.
 
 use bae_app::{AppBuilder, Resources};
+use bae_effects::EffectInfo;
 use bae_model::{AuthorId, CommandRegistry, PrimPath, Stage, Value};
 use bae_ui::menu::MenuContext;
 use bae_ui::{ActionHandler, Invocation, Panel, PanelContext, PanelId, PanelRequests};

@@ -34,10 +34,8 @@ pub(crate) use bae_ui_panels::effects::{
 };
 pub(crate) use plugin_ui::color_picker as plugin_color_picker;
 
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
-use bae_app::{Registry, Resources};
-use bae_effects::EffectInfo;
 use bae_model::{EffectDef, EffectParamDef, ParamKind, PrimPath, PrimType, Stage};
 use bae_render::effect::registry_id;
 use bae_ui::i18n::{self, Lang};
@@ -667,8 +665,8 @@ mod directory_tests {
     #[test]
     fn plugin_effects_join_the_effect_menu_under_their_category() {
         let _ = crate::menus::items();
-        let defs = Registry::<EffectDef>::default();
-        let menu = Registry::<MenuItemSpec>::default();
+        let defs = bae_app::Registry::<EffectDef>::default();
+        let menu = bae_app::Registry::<MenuItemSpec>::default();
         let owner = bae_app::Owner::plugin("vendor");
         let def = |match_name: &str, category: &str, plugin: bool| EffectDef {
             match_name: match_name.into(),
