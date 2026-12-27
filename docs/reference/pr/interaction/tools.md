@@ -1,6 +1,6 @@
 # 工具 / Tools
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已测外观、13 个工具键的三种焦点、无标签上沿、两种选择轨道工具的选区与拖动。其他工具拖动待补。共 47 项。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已测外观、工具键焦点、无标签上沿、选轨、波纹、滚动、比率拉伸、外滑、内滑与 Esc。拖动时的修饰键待补。共 63 项。
 
 101 至 105 覆盖 「pr:panel/tools」、「pr:menu/window.tools」。详见 [tools.json](tools.json)。
 
@@ -331,7 +331,7 @@ JSON 的每个 sample 按行列出亮字和控件的可见范围。相邻笔画�
 
 ## 向前、向后选择轨道工具
 
-时间轴有焦点。25 fps，四对链接音视频在 V1、A1 无缝排列。第 1 至 4 对的起点分别是 0、800、1600、2400，尾部边界为 3200。V1、A1 为目标，未锁定。V2 空。每次单击后播放头仍在 967，未写入序列入出点。位置以时间轴面板左上角为原点。两次切换工具前后均检查了工具栏选中行。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+时间轴有焦点。25 fps，四对链接音视频在 V1、A1 无缝排列。第 1 至 4 对的起点分别是 0、800、1600、2400，尾部边界为 3200。V1、A1 为目标，未锁定。V2 空。每次单击后播放头仍在 967，未写入序列入出点。位置以时间轴面板左上角为原点。两次切换工具前后均检查了工具栏选中行。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。
 
 123 至 130 开着链接选择。131 至 138 点时间轴 (135,98)〔90,65.33〕 关掉链接选择，打开序列菜单核对勾已消失。测完点回，核对菜单恢复勾选。用 Shift+A 激活向后选择工具后先把组合键全部松开。文中 Shift 单击是之后另外按住的 Shift。
 
@@ -503,7 +503,7 @@ V2 为空，各轨没有白框。单击 (789,368)〔526,245.33〕。
 
 ## 选择轨道时拖动鼠标
 
-时间轴面板为坐标原点。沿用 123 的四对链接片段，吸附、同步锁定、链接选择开，标尺每 800 帧约 360〔240〕像素。播放头固定在第 967 帧。每次都从原来的四对开始，向前工具在 V1 第二段 (789,474)〔526,316〕 按下，向后工具在 V1 第三段 (1161,474)〔774,316〕 按下。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+时间轴面板为坐标原点。沿用 123 的四对链接片段，吸附、同步锁定、链接选择开，标尺每 800 帧约 360〔240〕像素。播放头固定在第 967 帧。每次都从原来的四对开始，向前工具在 V1 第二段 (789,474)〔526,316〕 按下，向后工具在 V1 第三段 (1161,474)〔774,316〕 按下。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。
 
 ### PR-TOOLS-139 把第二对及后面所有片段向右拖
 
@@ -612,3 +612,207 @@ V2 为空，各轨没有白框。单击 (789,368)〔526,245.33〕。
 本机图名为 timeline-b-bwctrl.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
 
 另见本机图 timeline-b-bwctrldrag.png、timeline-b-bwctrlheld.png、timeline-b-bwctrlreleased.png、timeline-b-bwctrlundo.png。
+
+## 波纹编辑、滚动编辑和比率拉伸
+
+25 fps，链接选择、吸附、同步锁定开。V1、A1 为目标，四对片段在序列上依次为 [0,800)、[800,1600)、[1600,2400)、[2400,3200)。源入点依次为 0、800、0、800，源共 1600 帧。播放头保持在 967。拖动前均恢复原来的四对。坐标原点为时间轴面板左上角。监视器里的大数字是自制源帧号，左、右画面分别读出点前一帧和入点那帧。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。
+
+### PR-TOOLS-148 波纹编辑，缩短左段尾部
+
+「pr:panel/tools」、「pr:tool/ripple-edit」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+工具键为 B，播放头在 967。从 (1022,474)〔681.33,316〕 向左拖 45〔30〕像素到 (977,474)〔651.33,316〕。按住约半秒读画面，再松开。
+
+切点左侧亮黄 #FFBA00。提示 −00:00:04:00，时长 00:00:28:00。节目监视器左 1499、右 0。第二对缩为 [800,1500)。第三对仍从源 0 开始，在序列上移到 [1500,2300)，第四对也提前 100 帧。尾部到 3100。编辑菜单写撤消。Ctrl+Z 一次恢复。
+
+本机图名为 timeline-b-ripout.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-ripoutdrag.png、program-monitor-c-ripoutdrag.png、tools-c-ripple.png、timeline-b-ripoutundo.png。
+
+### PR-TOOLS-149 波纹编辑，去掉右段开头
+
+「pr:panel/tools」、「pr:tool/ripple-edit」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+工具键为 B，播放头在 967。从 (1037,474)〔691.33,316〕 向右拖 45〔30〕像素到 (1082,474)〔721.33,316〕。按住约半秒读画面，再松开。
+
+切点右侧亮黄。提示 +00:00:04:00，时长 00:00:28:00。监视器左 1599、右 100。第二对不动，第三对的序列起点仍为 1600，源入点改成 100，结束边界变成 2300。第四对提前 100 帧。尾部到 3100。编辑菜单写撤消。Ctrl+Z 一次恢复。
+
+本机图名为 timeline-b-ripin.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-ripindrag.png、program-monitor-c-ripindrag.png、timeline-b-ripinundo.png。
+
+### PR-TOOLS-150 滚动编辑，共用切点右移
+
+「pr:panel/tools」、「pr:tool/rolling-edit」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+工具键为 N，播放头在 967。从 (669,474)〔446,316〕 向右拖 45〔30〕像素到 (714,474)〔476,316〕。按住约半秒读画面，再松开。
+
+切点两侧都亮红 #FF0000。提示 +00:00:04:00，左右时长分别为 00:00:36:00、00:00:28:00。监视器左 899、右 900。第一对延到 900。第二对的序列起点和源入点同时从 800 变成 900，结束边界仍为 1600。后两对不动。编辑菜单写撤消。Ctrl+Z 一次恢复。
+
+本机图名为 timeline-b-rollok.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-rollokdrag.png、program-monitor-c-rollokdrag.png、tools-c-rolling.png、timeline-b-rollokundo.png。
+
+### PR-TOOLS-151 滚动编辑，左段已用到源尾
+
+「pr:panel/tools」、「pr:tool/rolling-edit」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:menu/sequence.linked-selection」
+
+工具键为 N，播放头在 967。从 (1029,474)〔686,316〕 向右拖 45〔30〕像素到 (1074,474)〔716,316〕。按住约半秒读画面，再松开。
+
+两侧红边停在 1600。时间差为零，两个时长都是 00:00:32:00，旁边提示视频已达素材限制。监视器左 1599、右 0。松手后 V1 和 A1 的四个区间和源入点都没变。未按撤销。
+
+本机图名为 timeline-b-rollstop.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-rollstopdrag.png、program-monitor-c-rollstopdrag.png。
+
+### PR-TOOLS-152 缩短第二段并保留素材范围
+
+「pr:panel/tools」、「pr:tool/rate-stretch」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+工具键为 R，播放头在 967。从 (1022,474)〔681.33,316〕 向左拖 45〔30〕像素到 (977,474)〔651.33,316〕。按住约半秒读画面，再松开。
+
+提示 −00:00:04:00，时长 00:00:28:00。节目监视器保留单画面 967。第二对缩到 [800,1500)，仍有白框。视频名称旁出现 114.29%。保存后视频和声音速度均为 1.1428571428571428 倍。第三对不动，留下 [1500,1600) 的空白，序列仍长 3200 帧。编辑菜单写撤消。Ctrl+Z 一次恢复。
+
+本机图名为 timeline-b-rateshort.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-rateshortdrag.png、program-monitor-c-rateshortdrag.png、tools-c-stretch.png、timeline-b-rateshortundo.png。
+
+## 外滑 / Slip 和内滑 / Slide
+
+沿用 148 的四对片段、面板原点和标尺缩放。每次从未修剪状态开始。拖动时节目监视器下方出现两个大时码，按 25 fps 换算为源帧号。画面上方还显示小图。部分大图相互遮挡，没看清的数字不从工程反推。下列 JSON 的 previewSourceFrames 按下方两列时码从左到右换算。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。
+
+### PR-TOOLS-153 外滑，第二段右拖
+
+「pr:panel/tools」、「pr:tool/slip」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+工具键为 Y，播放头在 967。从 (789,474)〔526,316〕 向右拖 45〔30〕像素到 (834,474)〔556,316〕。按住约半秒读画面，再松开。
+
+拖动提示 +00:00:04:00。节目监视器上方两侧小图分别是 799 和 0。下方时码 00:00:28:00、00:00:59:24。第二对保留 [800,1600) 和白框，源入点从 800 减到 700，使用源 [700,1500)。相邻片段不动。编辑菜单写撤消。Ctrl+Z 一次恢复。
+
+本机图名为 timeline-b-slip2r.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-slip2rdrag.png、program-monitor-c-slip2rdrag.png、tools-c-slip.png、timeline-b-slip2rundo.png。
+
+### PR-TOOLS-154 外滑，第二段已用到源尾
+
+「pr:panel/tools」、「pr:tool/slip」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:menu/sequence.linked-selection」
+
+工具键为 Y，播放头在 967。从 (789,474)〔526,316〕 向左拖 45〔30〕像素到 (744,474)〔496,316〕。按住约半秒读画面，再松开。
+
+拖动提示为零。下方时码 00:00:32:00、00:01:03:24。第二对均有白框，源入点仍是 800，所有区间未变。未按撤销。
+
+本机图名为 timeline-b-slip2l.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-slip2ldrag.png、program-monitor-c-slip2ldrag.png。
+
+### PR-TOOLS-155 外滑，第三段左拖
+
+「pr:panel/tools」、「pr:tool/slip」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+工具键为 Y，播放头在 967。从 (1161,474)〔774,316〕 向左拖 45〔30〕像素到 (1116,474)〔744,316〕。按住约半秒读画面，再松开。
+
+提示 −00:00:04:00。上方两侧小图显示 1599 和 800。下方时码 00:00:04:00、00:00:35:24。第三对保留 [1600,2400)，源入点从 0 加到 100，使用源 [100,900)。相邻片段不动。编辑菜单写撤消。Ctrl+Z 一次恢复。
+
+本机图名为 timeline-b-slip3l.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-slip3ldrag.png、program-monitor-c-slip3ldrag.png、timeline-b-slip3lundo.png。
+
+### PR-TOOLS-156 内滑，第二段右拖
+
+「pr:panel/tools」、「pr:tool/slide」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+工具键为 U，播放头在 967。从 (789,474)〔526,316〕 向右拖 45〔30〕像素到 (834,474)〔556,316〕。按住约半秒读画面，再松开。
+
+提示 +00:00:04:00。下方时码 00:00:35:24、00:00:04:00，分别对应左邻段末帧、右邻段首帧。第二对移到 [900,1700)，源入点仍是 800。第一对延长到 900，第三对从 1700 开始，源入点 100。序列总长不变。编辑菜单写撤消。Ctrl+Z 一次恢复。
+
+本机图名为 timeline-b-slide2r.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-slide2rdrag.png、program-monitor-c-slide2rdrag.png、tools-c-slide.png、timeline-b-slide2rundo.png。
+
+### PR-TOOLS-157 内滑，右邻段无可前伸的素材
+
+「pr:panel/tools」、「pr:tool/slide」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:menu/sequence.linked-selection」
+
+工具键为 U，播放头在 967。从 (789,474)〔526,316〕 向左拖 45〔30〕像素到 (744,474)〔496,316〕。按住约半秒读画面，再松开。
+
+提示为零。下方时码 00:00:31:24、00:00:00:00。第三段的源入点已经是 0。第二对仍有白框。四对区间和源入点均未变，未按撤销。
+
+本机图名为 timeline-b-slide2l.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-slide2ldrag.png、program-monitor-c-slide2ldrag.png。
+
+### PR-TOOLS-158 内滑，第三段左拖
+
+「pr:panel/tools」、「pr:tool/slide」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+工具键为 U，播放头在 967。从 (1161,474)〔774,316〕 向左拖 45〔30〕像素到 (1116,474)〔744,316〕。按住约半秒读画面，再松开。
+
+下方时码 00:00:59:24、00:00:28:00。第三对移到 [1500,2300)，源入点仍为 0。第二对缩到 [800,1500)，第四对从 2300 开始，源入点从 800 减到 700，尾端仍是 3200。编辑菜单写撤消。Ctrl+Z 一次恢复。
+
+本机图名为 timeline-b-slide3l.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-slide3ldrag.png、program-monitor-c-slide3ldrag.png、timeline-b-slide3lundo.png。
+
+## 左键按住时按 Esc
+
+四对片段和播放头同 148。从 V1 起拖，左键不放，停约半秒读预览，再按 Esc，最后松开左键。坐标从时间轴面板左上角算。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。
+
+### PR-TOOLS-159 波纹编辑中取消
+
+「pr:panel/tools」、「pr:tool/ripple-edit」、「pr:panel/timeline」、「pr:panel/program-monitor」
+
+按 B 使用波纹编辑工具，原始位置同 148。从 (1022,474)〔681.33,316〕 向左拖 45〔30〕像素，按 Esc 后松开左键。
+
+没有保留拖动预览的变化。四对的序列区间、源入点和链接关系不变。没有写入变速值。播放头仍在 967，未见片段白框。没有再按 Ctrl+Z。
+
+本机图名为 timeline-b-ripesc.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-ripescdrag.png、program-monitor-c-ripescdrag.png。
+
+### PR-TOOLS-160 滚动编辑中取消
+
+「pr:panel/tools」、「pr:tool/rolling-edit」、「pr:panel/timeline」、「pr:panel/program-monitor」
+
+按 N 使用滚动编辑工具，原始位置同 150。从 (669,474)〔446,316〕 向右拖 45〔30〕像素，按 Esc 后松开左键。
+
+没有保留拖动预览的变化。四对的序列区间、源入点和链接关系不变。没有写入变速值。播放头仍在 967，未见片段白框。没有再按 Ctrl+Z。
+
+本机图名为 timeline-b-rollesc.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-rollescdrag.png、program-monitor-c-rollescdrag.png。
+
+### PR-TOOLS-161 比率拉伸中取消
+
+「pr:panel/tools」、「pr:tool/rate-stretch」、「pr:panel/timeline」、「pr:panel/program-monitor」
+
+按 R 使用比率拉伸工具，原始位置同 152。从 (1022,474)〔681.33,316〕 向左拖 45〔30〕像素，按 Esc 后松开左键。
+
+没有保留拖动预览的变化。四对的序列区间、源入点和链接关系不变。没有写入变速值。播放头仍在 967，未见片段白框。没有再按 Ctrl+Z。
+
+本机图名为 timeline-b-rateesc.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-rateescdrag.png、program-monitor-c-rateescdrag.png。
+
+### PR-TOOLS-162 外滑中取消
+
+「pr:panel/tools」、「pr:tool/slip」、「pr:panel/timeline」、「pr:panel/program-monitor」
+
+按 Y 使用外滑工具，原始位置同 153。从 (789,474)〔526,316〕 向右拖 45〔30〕像素，按 Esc 后松开左键。
+
+没有保留拖动预览的变化。四对的序列区间、源入点和链接关系不变。没有写入变速值。播放头仍在 967，未见片段白框。没有再按 Ctrl+Z。
+
+本机图名为 timeline-b-slipesc.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-slipescdrag.png、program-monitor-c-slipescdrag.png。
+
+### PR-TOOLS-163 内滑中取消
+
+「pr:panel/tools」、「pr:tool/slide」、「pr:panel/timeline」、「pr:panel/program-monitor」
+
+按 U 使用内滑工具，原始位置同 156。从 (789,474)〔526,316〕 向右拖 45〔30〕像素，按 Esc 后松开左键。
+
+没有保留拖动预览的变化。四对的序列区间、源入点和链接关系不变。没有写入变速值。播放头仍在 967，未见片段白框。没有再按 Ctrl+Z。
+
+本机图名为 timeline-b-slideesc.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-slideescdrag.png、program-monitor-c-slideescdrag.png。
