@@ -2065,11 +2065,10 @@ impl Panel for CompositionViewer {
         }
         let layer_camera = self.camera_drag.as_ref().and_then(|d| d.layer_camera());
         let view_camera = layer_camera.or_else(|| {
-            session
-                .lock()
-                .views3d
-                .get(&info.path)
-                .and_then(|v| v.camera_of(panes[active], size, info.pixel_aspect))
+            session.lock().views3d.get(&info.path).and_then(|v| {
+                let kept = comp.default_camera.as_ref();
+                v.camera_of(panes[active], size, info.pixel_aspect, kept)
+            })
         });
         let view = View {
             camera: Some((
