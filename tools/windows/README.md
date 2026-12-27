@@ -27,6 +27,7 @@ python tools/windows/run_all.py path/to/bae.exe out paste_keys # 只跑一个
 | `auto_save.py` | 自动保存会不会丢工作：没存过的工程自动保存以后，把 BAE 强行结束；再打开时会问，不回答就一直留着那份副本，做多少新工程都顶不掉；从副本打开、按 Ctrl+S 会问存哪里，存好的文件以后不会被 BAE 删。间隔设成 1 分钟，约 10 分钟。这两种丢法用 0.2.6 的 Mac 正式包重现过；这个脚本没有在 0.2.6 上跑过 |
 | `update_itself.py` | BAE 自己更新：小框自己出来、下载有进度、重启成新版并打开原来的工程、用户放的文件还在；再来一个一启动就退出的新版，换回上一版并说明。要两份用测试公钥编的 BAE（文件开头写着怎么编），所以不在总入口里 |
 | `test_plug_in.rs` | `own_folders.py` 用的 AE 插件：把图层涂成一种颜色 |
+| `switch_hdr.py` | BAE 开着时显示器的 HDR 开了又关：窗口换画面格式，全程录屏，看不出换过（#2505、#2554）。显示器的状态由一个文件代说，只有调试版认，所以不在总入口里，要手动给它 `target\debug\bae.exe` |
 | `plugin_windows.py` | 插件自己开的窗口：读取、画帧时不露面、不抢键盘；真在等人的（注册框、消息框）从左下角点出来，填字、点确定或关掉，插件和 BAE 都接着能用。要另给 `--plugin`（`crates/bae-aex-runner/examples/opens_windows.rs` 编出来的，改名 `.aex`），所以不在总入口里 |
 | `releases_page.py` | `update_itself.py` 用的假发布页，Mac 那边（`tools/mac/update_itself.py`）也用它 |
 | `bae_window.py` | 公用部分，不是测试 |
