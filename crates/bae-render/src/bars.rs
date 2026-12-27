@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use bae_gpu::BufferInit as _;
 use bae_gpu::wgpu;
 use bae_gpu::wgpu::util::DeviceExt;
 use bae_model::Time;
@@ -219,7 +220,7 @@ impl ColorBars {
         }
         uniform.extend(bytemuck::cast_slice(&levels));
         let device = gpu.device();
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let uniform = device.buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("bae-render.color-bars"),
             contents: &uniform,
             usage: wgpu::BufferUsages::UNIFORM,

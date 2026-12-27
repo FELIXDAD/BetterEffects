@@ -500,6 +500,9 @@ impl ExportReadback {
     /// Converts `frame` to `format` with `alpha` on the GPU and starts copying
     /// it to the CPU. Returns without waiting; `frame` may be dropped (the GPU
     /// orders the copy before any later reuse of its texture).
+    ///
+    /// Where the graphics card has no memory for it, nothing is started: the buffer the
+    /// pixels go to may be that of an earlier frame, and would be written as this one.
     pub fn submit(
         &mut self,
         renderer: &mut Renderer,
@@ -507,8 +510,9 @@ impl ExportReadback {
         alpha: OutputAlpha,
         format: ReadbackFormat,
         tag: u64,
-    ) {
+    ) -> Result<(), RenderError> {
         let device = self.gpu.device();
+        let refused = bae_gpu::out_of_memory_here();
         let rendered = frame.image.texel_size();
         let resize = self
             .resize
@@ -621,6 +625,18 @@ impl ExportReadback {
                 depth_or_array_layers: 1,
             },
         );
+        crate::testing::refuse_output_memory();
+        if bae_gpu::out_of_memory_here() != refused {
+            // None of what was made for it is kept.
+            self.target = None;
+            self.params = None;
+            self.resampler = None;
+            if let Some(color) = &mut self.color {
+                color.target = None;
+            }
+            self.free.clear();
+            return Err(crate::renderer::no_memory());
+        }
         let submission = self.gpu.queue().submit([encoder.finish()]);
         let mapped: Arc<Mutex<Option<Result<(), String>>>> = Arc::default();
         let callback = mapped.clone();
@@ -640,6 +656,7 @@ impl ExportReadback {
             alpha,
             tag,
         });
+        Ok(())
     }
 
     /// The oldest frame if its copy has finished (polls the device without
@@ -2486,14 +2503,27 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// Starts reading `rendered` back, `pending`'s picture.
-    fn submit(&mut self, renderer: &mut Renderer, rendered: &RenderedFrame, pending: Pending) {
+    /// Starts reading `rendered` back, `pending`'s picture. Without memory for that all that
+    /// is only kept for later goes first; then the export stops.
+    fn submit(
+        &mut self,
+        renderer: &mut Renderer,
+        rendered: &RenderedFrame,
+        pending: Pending,
+    ) -> Result<(), RenderError> {
         let sink = self.sink.as_ref().expect("created with the first frame");
         let alpha = sink.alpha().output(pending.comp.background);
         let format = sink.readback_format();
-        self.readback
-            .submit(renderer, rendered, alpha, format, pending.index as u64);
+        let tag = pending.index as u64;
+        let first = (self.readback).submit(renderer, rendered, alpha, format, tag);
+        if let Err(RenderError::NoMemory(_)) = first {
+            renderer.make_room()?;
+            (self.readback).submit(renderer, rendered, alpha, format, tag)?;
+        } else {
+            first?;
+        }
         self.pending.push_back(pending);
+        Ok(())
     }
 }
 
@@ -2576,7 +2606,7 @@ fn redraw(
         let rendered = render_frame(renderer, evaluator, job, &pending.comp, pending.index, None)?;
         let number = pending.frame.unwrap_or(pending.index as i64);
         run.note_bars(&rendered, number, job.settings)?;
-        run.submit(renderer, &rendered, pending);
+        run.submit(renderer, &rendered, pending)?;
     }
     Ok(())
 }
@@ -2959,7 +2989,7 @@ fn export_continuous(
                 draws: rendered.stats.draws,
                 draw_calls: rendered.stats.draw_calls,
             };
-            run.submit(renderer, &rendered, pending);
+            run.submit(renderer, &rendered, pending).map_err(at)?;
             drop(rendered);
             let left = if depth == 1 { 0 } else { depth };
             collect(&mut run, renderer, evaluator, job, left)?;
