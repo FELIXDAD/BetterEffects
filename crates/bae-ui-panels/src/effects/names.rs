@@ -28,23 +28,6 @@ pub fn same_in_chinese(en: &str) -> bool {
     directory().iter().any(|e| e.name == en && e.name_zh == en)
 }
 
-/// The parameters AE lists for `def`, in its order: `effect("X")(n)` is the
-/// n-th (group ends count, AE 26.2.1). BAE's own helpers have no place:
-/// a built-in effect's hidden parameters without an AE matchName (the
-/// Input Stage menu beside each layer parameter, the values Lumetri Color's
-/// custom controls edit). A plugin's parameters all count.
-pub fn ae_params(def: &EffectDef) -> impl Iterator<Item = &EffectParamDef> {
-    def.params
-        .iter()
-        .filter(|p| def.plugin.is_some() || p.match_name.is_some() || !p.flags.hidden)
-}
-
-/// AE's 1-based position of parameter `id` of `def` (`None`: a helper AE
-/// does not list, or no such parameter).
-pub fn param_position(def: &EffectDef, id: u32) -> Option<usize> {
-    ae_params(def).position(|p| p.id == id).map(|i| i + 1)
-}
-
 /// Whether the UI shows Chinese.
 pub fn chinese() -> bool {
     i18n::lang() == Lang::Zh

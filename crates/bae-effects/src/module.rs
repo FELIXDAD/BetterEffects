@@ -16,6 +16,9 @@
 //! * `Registry<ClipEffect>`: what Premiere's Effects panel lists, with its names; what only it has
 //!   is nowhere else but among the implementations.
 //!
+//! They are the process-wide ones too ([`crate::registries`]): reading and writing AE projects
+//! and expressions find an effect's parameters there, with or without a window.
+//!
 //! Renderers sync their [`bae_render::EffectLibrary`] from the registry
 //! ([`bae_render::EffectLibrary::sync`]), so effects loaded later (plugins)
 //! reach open viewers without a restart.
@@ -31,6 +34,7 @@ use bae_render::effect::{
 
 use crate::catalog::EffectInfo;
 use crate::premiere::{self, ClipEffect};
+use crate::registries::{self, EffectRegistries};
 use crate::transitions::{self, TransitionInfo};
 
 /// App module of the built-in effects.
@@ -168,6 +172,10 @@ impl AppModule for EffectsModule {
                 }
             }
         });
+        // For who asks by name: panels, AE projects, expressions.
+        let registries = EffectRegistries { defs, infos };
+        registries::publish_first(registries.clone());
+        app.insert_resource(registries);
     }
 }
 
