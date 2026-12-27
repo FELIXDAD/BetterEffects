@@ -44,6 +44,8 @@
 //! re-encode for movies). Reduced-resolution preview asks for downscaled
 //! frames ([`FrameRequest::downscale`]); proxies are reserved.
 
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(target_vendor = "apple")]
 pub mod apple;
 pub mod audio;
@@ -132,6 +134,10 @@ pub fn builtin_formats() -> Vec<Arc<dyn MediaFormat>> {
     formats.push(Arc::new(apple::AvFoundationFormat));
     #[cfg(windows)]
     formats.push(Arc::new(media_foundation::MediaFoundationFormat));
+    // (No decoder can be added there.)
+    #[cfg(target_os = "android")]
+    formats.push(Arc::new(android::Movies));
+    #[cfg(not(target_os = "android"))]
     formats.push(Arc::new(component::Movies));
     formats
 }

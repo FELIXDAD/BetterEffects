@@ -1,16 +1,18 @@
-//! Sound the system decodes (AVFoundation, Media Foundation): what BAE's own
+//! Sound the system decodes (AVFoundation, Media Foundation, MediaCodec): what BAE's own
 //! reader cannot, or only by half. That is AAC with spectral band replication
 //! (HE-AAC, what low bit rates use: its core has half the sample rate, and is
 //! mono with parametric stereo), AAC with more than two channels or in another
 //! profile, and whatever else the system plays.
 
 #![cfg_attr(
-    not(any(target_vendor = "apple", windows)),
+    not(any(target_vendor = "apple", windows, target_os = "android")),
     allow(dead_code, clippy::needless_pass_by_ref_mut)
 )]
 
 use std::path::Path;
 
+#[cfg(target_os = "android")]
+use crate::android::sound::Decoder;
 #[cfg(target_vendor = "apple")]
 use crate::apple::sound::Decoder;
 #[cfg(windows)]
@@ -135,11 +137,11 @@ impl SystemSound {
     }
 }
 
-/// Neither system: nothing more is decoded.
-#[cfg(not(any(windows, target_vendor = "apple")))]
+/// Linux: nothing more is decoded.
+#[cfg(not(any(windows, target_vendor = "apple", target_os = "android")))]
 struct Decoder;
 
-#[cfg(not(any(windows, target_vendor = "apple")))]
+#[cfg(not(any(windows, target_vendor = "apple", target_os = "android")))]
 impl Decoder {
     fn open(_: &Path, _: Option<u32>) -> Result<(Self, AudioInfo, Block), MediaError> {
         Err(MediaError::DecoderComponentRequired)
