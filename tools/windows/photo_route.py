@@ -134,26 +134,41 @@ class Route(Mouse):
         self.settle()
         return ImageGrab.grab(tuple(int(v) for v in self.canvas())).convert("RGB")
 
+    def stroke(self, start, end, called):
+        """Draws from one place of the canvas to the other, until that is in the history."""
+        before = len(self.rects(called, RIGHT))
+        self.hand.drag(self.on(*start), self.on(*end))
+        self.hand.put(5, 5)
+        landed = until(lambda: len(self.rects(called, RIGHT)) > before, 40, None)
+        self.settle()
+        self.step(f"{called}: in the history", landed)
+
     def shows(self, text):
-        """The document is on the screen, not only open: how long that took, which is a second at most."""
-        began = time.time()
+        """The document is on the screen, not only open: how long that took."""
+        from PIL import ImageGrab
+
+        began, area = time.time(), tuple(int(v) for v in self.canvas())
+        self.hand.put(5, 5)
 
         def there():
-            seen = self.seen()
+            seen = ImageGrab.grab(area).convert("RGB")
             seen.thumbnail((200, 200))
             ground = seen.getpixel((3, 3))
             other = sum(1 for p in seen.get_flattened_data() if not near(p, ground))
             return other > seen.size[0] * seen.size[1] * 0.2
 
-        came = until(there, 120, None)
-        self.settle(12)
+        came = until(there, 60, None)
         took = time.time() - began
-        # (Looking takes a second or two by itself, and there is no graphics card here.)
-        self.step(f"{text}: on the screen after {took:.0f} s", came and took < 12)
+        self.settle(12)
+        self.step(f"{text}: on the screen after {took:.1f} s", came and took < 8)
         return came
 
     def notice(self, pattern, seconds=8):
         return until(lambda: [n for n, *_ in self.panels.read() if re.search(pattern, n)], seconds, None)
+
+
+# As the history calls them.
+BRUSHED, ERASED = "^(Brush Tool|画笔工具)$", "^(Eraser Tool|橡皮擦工具)$"
 
 
 def near(a, b, by=6):
@@ -161,8 +176,10 @@ def near(a, b, by=6):
 
 
 def same(a, b):
-    """How many pixels of two pictures are not the same."""
+    """How many pixels of two pictures of the canvas are not the same, but for the frame around it."""
     from PIL import ImageChops
+
+    a, b = [p.crop((4, 4, p.size[0] - 4, p.size[1] - 4)) for p in (a, b)]
 
     if a.size != b.size:
         return max(a.size[0] * a.size[1], b.size[0] * b.size[1])
@@ -250,34 +267,30 @@ def paints(d):
     for _ in range(6):
         press("]")
     d.settle()
-    places = d.on(0.50, 0.50), d.on(0.70, 0.50)
-    inside, outside = map(d.color, places)
-    d.changes("a stroke of the brush", lambda: d.hand.drag(d.on(0.30, 0.50), d.on(0.75, 0.50)))
-    d.hand.put(5, 5)
-    d.settle()
-    now = [d.color(place) for place in places]
-    print("inside", inside, "->", now[0], "outside", outside, "->", now[1], flush=True)
-    d.step("the brush paints inside the selection", not near(now[0], inside))
-    d.step("and not outside of it", near(now[1], outside))
+    inside, outside = d.on(0.50, 0.50), d.on(0.70, 0.50)
+    was = d.color(inside), d.color(outside)
+    is_red = lambda: d.color(inside)[0] > 200 and d.color(inside)[1] < 60  # noqa: E731
+    is_bare = lambda: near(d.color(inside), was[0])  # noqa: E731
+    d.stroke((0.30, 0.50), (0.75, 0.50), BRUSHED)
+    d.step("the brush paints inside the selection", until(is_red, 20, None))
+    d.step("and not outside of it", near(d.color(outside), was[1]))
+    press("Ctrl+Z")
+    d.step("a stroke of the brush: Ctrl+Z", until(is_bare, 20, None))
+    press("Ctrl+Shift+Z")
+    d.step("a stroke of the brush: Ctrl+Shift+Z", until(is_red, 20, None))
     press("Ctrl+D")
     press("E")
     d.settle()
-    d.changes("a stroke of the eraser", lambda: d.hand.drag(d.on(0.50, 0.42), d.on(0.50, 0.58)))
-
-
-def history(d):
-    photo = d.photos()[0]
-    painted = d.said(photo)
-    steps = d.rects("^(Brush Stroke|画笔描边|Paint|绘画|Brush Tool|画笔工具)$", RIGHT)
-    if not d.step("the strokes are in the history", steps):
-        print("the right side names:", [n[0] for n in d.panels.read() if n[1] > 1400 * d.bae.scale()], flush=True)
-        return
-    left, top, right, bottom = steps[0]
+    d.stroke((0.50, 0.42), (0.50, 0.58), ERASED)
+    d.step("the eraser takes it away", until(is_bare, 20, None))
+    # The history: before the eraser, and after it again.
+    left, top, right, bottom = d.rects(BRUSHED, RIGHT)[0]
     d.hand.click(((left + right) / 2, (top + bottom) / 2))
-    d.step("a click in the history goes back", until(lambda: d.said(photo) != painted, 15, None))
-    for _ in range(12):
+    d.hand.put(5, 5)
+    d.step("a click in the history goes back", until(is_red, 20, None))
+    for _ in range(4):
         press("Ctrl+Shift+Z")
-    d.step("and forward again", until(lambda: d.said(photo) == painted, 20, None))
+    d.step("and forward again", until(is_bare, 20, None))
 
 
 def not_made(d):
@@ -315,9 +328,12 @@ def main():
     print("the document:", d.said(d.photos()[0])[:3000], flush=True)
     d.shows("the document")
     d.seen().save(os.path.join(out, "as_opened.png"))
-    for text, part in (("layers", layers), ("painting", paints), ("history", history), ("what is not made", not_made)):
+    for text, part in (("layers", layers), ("painting", paints), ("what is not made", not_made)):
         tries(d, text, part)
 
+    # (What was said goes away again.)
+    said = "not done yet|cannot do|还没做|还不能"
+    until(lambda: not [n for n, *_ in d.panels.read() if re.search(said, n)], 30, None)
     last = d.seen()
     last.save(os.path.join(out, "as_saved.png"))
     psd, project = os.path.join(out, "saved.psd"), os.path.join(out, "route.bps")
@@ -348,7 +364,7 @@ def main():
             now = d.seen()
             now.save(os.path.join(out, f"again_{n}.png"))
             off = same(last, now)
-            few = last.size[0] * last.size[1] * 0.001
+            few = last.size[0] * last.size[1] * 0.0001
             d.step(f"{name} opened again looks the same ({off} pixels do not)", off < few)
             if file == psd:
                 press("Ctrl+A")
