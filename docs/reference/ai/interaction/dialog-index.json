@@ -9,7 +9,7 @@
     "display": "3840 × 2160，150%",
     "capturedDate": "2026-12-27"
   },
-  "status": "主菜单 125 个非效果省略号入口，107 个已找到实机记录，18 个未执行。面板菜单基准状态中另有 74 个省略号入口，已从面板执行 67 个，余 7 个。",
+  "status": "主菜单 125 个非效果省略号入口，107 个已找到实机记录，18 个未执行。面板菜单基准状态中另有 74 个省略号入口，已从面板执行 68 个，余 6 个。",
   "method": "按清单中的非效果省略号入口和各面板首次采样的省略号命令分别计数。复用既有操作编号。基准灰显仅指原面板记录对应的选择状态。",
   "menus": [
     {
@@ -2866,9 +2866,22 @@
       "id": "ai:panel/Adobe LinkPalette Menu Item",
       "label": "链接文件信息...",
       "disabledInBaseline": true,
-      "observed": false,
-      "result": "本地 PNG 置入后仍灰显，未执行",
-      "records": []
+      "observed": true,
+      "result": "带 XMP 的本地 JPEG 可打开。去掉 XMP 后灰显",
+      "records": [
+        {
+          "record": "link-file-info.md",
+          "cases": [
+            "AI-LINKFILEINFO-001",
+            "AI-LINKFILEINFO-002",
+            "AI-LINKFILEINFO-003",
+            "AI-LINKFILEINFO-004",
+            "AI-LINKFILEINFO-005",
+            "AI-LINKFILEINFO-006",
+            "AI-LINKFILEINFO-007"
+          ]
+        }
+      ]
     },
     {
       "parent": "links.md",

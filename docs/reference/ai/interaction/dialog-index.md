@@ -2,7 +2,7 @@
 
 Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中文 · 3840 × 2160，150% · 2026-12-27
 
-主菜单 125 个非效果省略号入口，107 个已找到实机记录，18 个未执行。面板菜单基准状态中另有 74 个省略号入口，已从面板执行 67 个，余 7 个。
+主菜单 125 个非效果省略号入口，107 个已找到实机记录，18 个未执行。面板菜单基准状态中另有 74 个省略号入口，已从面板执行 68 个，余 6 个。
 
 按入口计数。一个入口可能出现多个窗口，也可能只激活面板或切换到画布操作。每一行链接到对应实测步骤，沿用原编号。每份记录开头列出已测和未测范围。首次显示、确认、取消、撤销和输入边界分别记录。仅测首次显示的窗口仍需补齐后续操作。
 
@@ -194,7 +194,7 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | [链接](links.md) | 置入选项... | 是 | 实测 | [置入选项](placement-options.md) AI-PLACEMENT-001 至 002 | `ai:panel/Adobe LinkPalette Menu Item` |
 | [链接](links.md) | 在 Bridge 中显示... | 是 | 未执行。在线服务或外部应用 | — | `ai:panel/Adobe LinkPalette Menu Item` |
 | [链接](links.md) | 显示在资源管理器中... | 是 | 未执行。在线服务或外部应用 | — | `ai:panel/Adobe LinkPalette Menu Item` |
-| [链接](links.md) | 链接文件信息... | 是 | 本地 PNG 置入后仍灰显，未执行 | — | `ai:panel/Adobe LinkPalette Menu Item` |
+| [链接](links.md) | 链接文件信息... | 是 | 带 XMP 的本地 JPEG 可打开。去掉 XMP 后灰显 | [链接文件信息](link-file-info.md) AI-LINKFILEINFO-001 至 007 | `ai:panel/Adobe LinkPalette Menu Item` |
 | [链接](links.md) | 面板选项... | 否 | 实测 | [链接面板选项](links-panel-options.md) AI-LINKSOPT-001 至 002 | `ai:panel/Adobe LinkPalette Menu Item` |
 | [导航器](navigator.md) | 面板选项... | 否 | 实测 | [面板选项](navigator-panel-options.md) AI-NAVOPT-001 至 002 | `ai:panel/AdobeNavigator` |
 | [段落样式](paragraph-styles.md) | 新建段落样式... | 否 | 实测 | [新建段落样式](new-paragraph-style.md) AI-NEWPARASTYLE-001 至 015 | `ai:panel/Adobe Paragraph Styles Palette` |
