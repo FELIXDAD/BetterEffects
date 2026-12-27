@@ -11,8 +11,10 @@
 pub mod catalog;
 pub mod columns;
 pub mod dates;
+pub mod effect_controls;
 pub mod effects;
 pub mod fields;
+pub mod fonts;
 pub mod footage_status;
 pub mod import;
 pub mod key_lanes;
@@ -23,6 +25,7 @@ pub mod project;
 pub mod rail;
 pub mod table;
 pub mod typing;
+pub mod values;
 pub mod view;
 
 pub use project::{ItemKind, ProjectPanel, ProjectSide};
