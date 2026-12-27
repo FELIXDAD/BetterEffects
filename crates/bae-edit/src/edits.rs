@@ -670,6 +670,45 @@ impl Draft<'_> {
         }
     }
 
+    /// Takes away what is on some tracks between two times. `close`: what follows moves up, on
+    /// the tracks with their sync lock on too, as far as all of them have room.
+    pub fn remove_range(
+        &mut self,
+        tracks: &[PrimPath],
+        (from, to): (Time, Time),
+        close: bool,
+        sync_lock: bool,
+    ) -> Result<(), Refused> {
+        let (from, to) = (self.snap(from), self.snap(to));
+        if to <= from {
+            return refuse("there is nothing between the two times");
+        }
+        let all = self.timeline().tracks.iter().enumerate();
+        let own = all.filter(|(_, t)| tracks.contains(&t.info.path) && !t.info.locked);
+        let own: Vec<usize> = own.map(|(i, _)| i).collect();
+        let mut gone = 0;
+        for track in &own {
+            self.split(*track, from);
+            self.split(*track, to);
+            let inside = |p: &Piece| p.place.start() >= from && p.place.end() <= to;
+            let pieces = self.pieces(*track);
+            let before = pieces.len();
+            pieces.retain(|p| !inside(p));
+            gone += before - pieces.len();
+        }
+        if gone == 0 && !close {
+            return refuse("there is nothing on the tracks there");
+        }
+        if close {
+            let along = self.in_sync(&own, sync_lock).into_iter();
+            let gaps: Vec<_> = along.map(|t| (t, from, to)).collect();
+            if self.close(&gaps) == Time::ZERO && gone == 0 {
+                return refuse("there is nothing on the tracks there");
+            }
+        }
+        Ok(())
+    }
+
     /// Takes clips away. `ripple`: what follows moves up, on the tracks with
     /// their sync lock on too, as far as all of them have room.
     pub fn delete(
