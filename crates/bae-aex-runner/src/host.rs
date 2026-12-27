@@ -1007,6 +1007,9 @@ impl Call {
                 asks_whole: false,
                 wanted: Vec::new(),
                 asked_values: std::sync::Mutex::default(),
+                masks_move: false,
+                moments: Vec::new(),
+                moments_wanted: Vec::new(),
                 arbitrary: Vec::new(),
                 comp: comp.iter().map(|l| comp_slot(&when, l)).collect(),
                 default_camera: None,
@@ -1289,6 +1292,12 @@ pub(crate) struct FrameCall {
     /// The layer times (seconds) it asked for the value of a parameter with an
     /// expression at, in order, and whether BAE did not send one of them.
     asked_values: std::sync::Mutex<(Vec<f64>, bool)>,
+    /// Some of `masks` may be otherwise at other times.
+    pub(crate) masks_move: bool,
+    /// The comp at other times, as BAE sent it ([`Self::then_at`]).
+    moments: Vec<Moment>,
+    /// The comp times asked about that BAE did not send.
+    moments_wanted: Vec<f64>,
     /// Arbitrary data made for this frame: the parameter, its handle.
     arbitrary: Vec<(usize, ae::PF_ArbitraryH)>,
     /// The comp's layers, top first (none for an effect rendered on its
@@ -1335,6 +1344,37 @@ pub(crate) struct FrameCall {
     read: Vec<times::AtTime>,
     /// It asked for a layer at a time BAE did not send, too late to get it.
     late: bool,
+}
+
+/// How many times a frame is told of the comp at.
+const MOST_MOMENTS: usize = bae_aex_host::ipc::MOST_MOMENTS;
+
+/// The effect's comp at another time than the frame's.
+pub(crate) struct Moment {
+    /// Comp seconds.
+    time: f64,
+    comp: Vec<CompSlot>,
+    /// The masks of the effect's layer.
+    pub(crate) masks: Vec<MaskPath>,
+}
+
+impl Moment {
+    /// Layer `id` of the comp, or of one it shows.
+    pub(crate) fn slot(&self, id: u32) -> Option<&CompSlot> {
+        let (_, slot) = find_slot(&self.comp, id, None)?;
+        // SAFETY: a slot of `self`'s.
+        Some(unsafe { &*slot })
+    }
+
+    /// The layers of the comp layer `id` is in.
+    pub(crate) fn layers_around(&self, id: u32) -> &[CompSlot] {
+        let nested = find_slot(&self.comp, id, None).map(|(nested, _)| nested);
+        // SAFETY: null or one of `self`'s.
+        match nested.and_then(|n| unsafe { n.as_ref() }) {
+            Some(nested) => &nested.layers,
+            None => &self.comp,
+        }
+    }
 }
 
 /// A layer of the comp: AEGP layer handles point to its `when`.
@@ -1658,6 +1698,24 @@ impl FrameCall {
         let (_, slot) = find_slot(&self.comp, id, None)?;
         // SAFETY: a slot of `self`'s.
         Some(unsafe { &*slot })
+    }
+
+    /// The comp at comp second `t`, for what BAE has to work out itself: expressions, masks
+    /// and texts that move. `None`: it was not sent, and is with the frame once it is drawn
+    /// again; `what` is as in this one until then.
+    pub(crate) fn then_at(&mut self, t: f64, what: &'static str) -> Option<&Moment> {
+        // (Times go through BAE's own unit.)
+        let near = |at: f64| (at - t).abs() <= 1e-6;
+        let there = self.moments.iter().position(|m| near(m.time));
+        if there.is_none() && !self.moments_wanted.iter().any(|at| near(*at)) {
+            if self.moments_wanted.len() < MOST_MOMENTS {
+                self.moments_wanted.push(t);
+                crate::gaps::then(what);
+            } else {
+                crate::gaps::as_now(what);
+            }
+        }
+        Some(&self.moments[there?])
     }
 
     /// The plug-in asks about the comp's layers what BAE did not send.
@@ -6113,6 +6171,17 @@ impl Module {
                 asks_whole: false,
                 wanted: Vec::new(),
                 asked_values: std::sync::Mutex::default(),
+                masks_move: context.masks_move,
+                moments: (context.moments.iter())
+                    .map(|m| Moment {
+                        time: m.time,
+                        comp: (m.layers.iter())
+                            .map(|l| comp_slot_at(&when, m.time, l))
+                            .collect(),
+                        masks: m.masks.clone(),
+                    })
+                    .collect(),
+                moments_wanted: Vec::new(),
                 arbitrary,
                 comp: comp.iter().map(|l| comp_slot(&when, l)).collect(),
                 default_camera: None,
@@ -6227,6 +6296,7 @@ impl Module {
                 input: Some(input),
                 renders: Vec::new(),
                 values_at: Vec::new(),
+                moments_at: Vec::new(),
                 varies: None,
                 mixed: None,
                 whole: false,
@@ -6285,6 +6355,7 @@ impl Module {
                 input: Some(input),
                 renders: Vec::new(),
                 values_at: Vec::new(),
+                moments_at: Vec::new(),
                 varies: None,
                 mixed: None,
                 whole: false,
@@ -6313,17 +6384,19 @@ impl Module {
         // SAFETY: as above.
         let deaf = unsafe { (*call).frame.as_ref() }.is_some_and(|f| !f.sounds_wanted.is_empty());
         // SAFETY: as above.
-        let (times, asked, renders, checkouts, values_at) = unsafe { (*call).frame.as_mut() }
-            .map(|f| {
-                (
-                    std::mem::take(&mut f.wanted),
-                    f.input_asked,
-                    std::mem::take(&mut f.renders_wanted),
-                    std::mem::take(&mut f.checkouts),
-                    f.take_asked_values(),
-                )
-            })
-            .unwrap_or_default();
+        let (times, asked, renders, checkouts, values_at, moments_at) =
+            unsafe { (*call).frame.as_mut() }
+                .map(|f| {
+                    (
+                        std::mem::take(&mut f.wanted),
+                        f.input_asked,
+                        std::mem::take(&mut f.renders_wanted),
+                        std::mem::take(&mut f.checkouts),
+                        f.take_asked_values(),
+                        std::mem::take(&mut f.moments_wanted),
+                    )
+                })
+                .unwrap_or_default();
         let pre = self.end_frame(call, pre)?;
         let max = pre.max_result_rect;
         let r = if max.right > max.left && max.bottom > max.top {
@@ -6347,6 +6420,7 @@ impl Module {
             }),
             renders,
             values_at,
+            moments_at,
             varies,
             mixed,
             whole,
@@ -6354,6 +6428,7 @@ impl Module {
         // (Those it reads only when it draws are no checkouts of this.)
         let own = rendered.times.is_empty()
             && rendered.values_at.is_empty()
+            && rendered.moments_at.is_empty()
             && rendered.renders.is_empty()
             && checkouts
                 .iter()
@@ -6465,6 +6540,7 @@ impl Module {
         // SAFETY: `frame` is the live call's frame.
         let (read, late, sounds) = unsafe {
             instance.asked_values = (*frame).take_asked_values();
+            instance.asked_moments = std::mem::take(&mut (*frame).moments_wanted);
             let sounds = std::mem::take(&mut (*frame).sounds_wanted);
             let sent = (*frame).sounds.iter().zip(&(*frame).heard);
             instance.unheard = sent.filter(|s| !s.1).map(|s| s.0.ask).collect();
@@ -6507,7 +6583,7 @@ impl Module {
             // What was said of this frame before is without them.
             instance.forget_pre_renders(when.at, values);
             instance.missed += 1;
-        } else if !instance.asked_values.is_empty() {
+        } else if !(instance.asked_values.is_empty() && instance.asked_moments.is_empty()) {
             instance.missed += 1;
         }
         ended
@@ -7303,6 +7379,8 @@ pub struct Instance {
     pre_renders: Vec<LastPreRender>,
     /// [`Self::take_asked_values`].
     asked_values: Vec<f64>,
+    /// [`Self::take_moments`].
+    asked_moments: Vec<f64>,
     /// [`Self::take_unheard`].
     unheard: Vec<SoundAsk>,
     /// Sounds the last frame did not give back.
@@ -7325,6 +7403,11 @@ impl Instance {
     /// [`PreRendered::values_at`] of the last frame rendered.
     pub fn take_asked_values(&mut self) -> Vec<f64> {
         std::mem::take(&mut self.asked_values)
+    }
+
+    /// [`PreRendered::moments_at`] of the last frame rendered.
+    pub fn take_moments(&mut self) -> Vec<f64> {
+        std::mem::take(&mut self.asked_moments)
     }
 
     /// The sounds of the last frame rendered that it did not ask for.

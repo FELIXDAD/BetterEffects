@@ -156,6 +156,16 @@ impl crate::graph::CompFrames for EvaluatorFrames<'_> {
             })
     }
 
+    fn moves(&self, mask: &PrimPath) -> bool {
+        self.stage.prim(mask).is_some_and(|m| {
+            let mut attrs = m.attr_names().into_iter();
+            attrs.any(|a| {
+                m.attr(a)
+                    .is_some_and(|a| a.is_animated() || a.expression.is_some())
+            })
+        })
+    }
+
     fn parameters_at(
         &mut self,
         instance: &RenderEffect,

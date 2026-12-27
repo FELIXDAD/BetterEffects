@@ -395,6 +395,23 @@ pub struct FrameContext {
     /// OCIO manages the project's colours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ocio: Option<OcioNames>,
+    /// Some of [`Self::masks`] may be otherwise at other times.
+    #[serde(default)]
+    pub masks_move: bool,
+    /// The comp at other times the plug-in asked about before ([`PreRendered::moments_at`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moments: Vec<Moment>,
+}
+
+/// The layers of the effect's comp and the masks of its layer at another time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Moment {
+    /// Comp time, seconds.
+    pub time: f64,
+    /// The comp's layers then.
+    pub layers: Vec<CompLayer>,
+    /// The masks then ([`FrameContext::masks`]).
+    pub masks: Vec<MaskPath>,
 }
 
 /// What a plug-in is told of a project OCIO manages the colours of.
@@ -438,6 +455,8 @@ impl FrameContext {
             place: self.place,
             beside: self.beside.clone(),
             ocio: self.ocio.clone(),
+            masks_move: self.masks_move,
+            moments: self.moments.clone(),
         }
     }
 }
@@ -1050,6 +1069,10 @@ pub struct PreRendered {
     /// expression at, that BAE did not send ([`ParamKeys::samples`]).
     #[serde(default)]
     pub values_at: Vec<f64>,
+    /// The comp times (seconds) it asks what the comp is at, that BAE did not send
+    /// ([`FrameContext::moments`]).
+    #[serde(default)]
+    pub moments_at: Vec<f64>,
     /// Whether its picture goes by the time itself, as the parameters are now
     /// (`NON_PARAM_VARY`, `WIDE_TIME_INPUT` after QUERY_DYNAMIC_FLAGS); `None`: it was
     /// not asked, or does not say.
@@ -1432,8 +1455,9 @@ pub enum Reply {
     Rendered,
     /// [`Self::Rendered`], but the plug-in asked for values BAE did not send, and got the
     /// nearest ones: all times it asked at ([`PreRendered::values_at`]). Or it did not
-    /// ask for these of the sounds it was sent ([`FrameContext::sounds`]).
-    RenderedAsking(Vec<f64>, Vec<SoundAsk>),
+    /// ask for these of the sounds it was sent ([`FrameContext::sounds`]). Or it asked what
+    /// the comp is at these times ([`PreRendered::moments_at`]), and was told of the frame's.
+    RenderedAsking(Vec<f64>, Vec<SoundAsk>, Vec<f64>),
     /// [`Request::Bounds`].
     Bounds(PreRendered),
     /// Done.
@@ -1578,6 +1602,9 @@ impl std::fmt::Display for RunnerError {
 }
 
 impl std::error::Error for RunnerError {}
+
+/// How many times a frame is told of its comp at ([`FrameContext::moments`]).
+pub const MOST_MOMENTS: usize = 64;
 
 /// Before the names of the suites a plug-in that did not start asked for and
 /// BAE does not have, in what the runner says of it.
@@ -1802,6 +1829,8 @@ pub struct Runner {
     wanted: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
     /// [`Runner::take_asked`].
     asked: Vec<f64>,
+    /// [`Runner::take_moments`].
+    moments: Vec<f64>,
     /// [`Runner::take_unheard`].
     unheard: Vec<SoundAsk>,
     /// How long a plug-in may take to load.
@@ -1953,6 +1982,7 @@ impl Runner {
             answer_within: Duration::from_secs(60),
             wanted: None,
             asked: Vec::new(),
+            moments: Vec::new(),
             unheard: Vec::new(),
             load_timeout: LOAD_TIMEOUT,
             alone: None,
@@ -2541,9 +2571,9 @@ impl Runner {
                 self.mapped = true;
                 Ok(())
             }
-            Reply::RenderedAsking(times, unheard) => {
+            Reply::RenderedAsking(times, unheard, moments) => {
                 self.mapped = true;
-                (self.asked, self.unheard) = (times, unheard);
+                (self.asked, self.unheard, self.moments) = (times, unheard, moments);
                 Ok(())
             }
             Reply::NeedsLayers(what) => {
@@ -2566,6 +2596,12 @@ impl Runner {
     /// ([`Reply::RenderedAsking`]).
     pub fn take_asked(&mut self) -> Vec<f64> {
         std::mem::take(&mut self.asked)
+    }
+
+    /// The comp times the last frame asked about and was not told of
+    /// ([`Reply::RenderedAsking`]).
+    pub fn take_moments(&mut self) -> Vec<f64> {
+        std::mem::take(&mut self.moments)
     }
 
     /// The sounds the last frame was sent and did not ask for
