@@ -1,0 +1,12 @@
+name: tmp gpu
+on: {push: {branches: ['tmp/gpu-sdr']}}
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: {save-if: false}
+      - run: cargo test --locked -p bae-gpu --lib surface && cargo clippy --locked -p bae-gpu --all-targets -- -D warnings
