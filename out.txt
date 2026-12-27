@@ -1,0 +1,749 @@
+### cargo test --locked -p bae-ui-motion --lib -- quick_apply catalog effects:: presets chinese menus
+    Updating crates.io index
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.229
+   Compiling serde v1.0.229
+   Compiling cfg-if v1.0.5
+   Compiling autocfg v1.5.1
+   Compiling libm v0.2.16
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling num-traits v0.2.19
+   Compiling libc v0.2.191
+   Compiling foldhash v0.2.0
+   Compiling equivalent v1.0.3
+   Compiling stable_deref_trait v1.2.1
+   Compiling once_cell v1.21.4
+   Compiling zerocopy v0.8.63
+   Compiling allocator-api2 v0.2.21
+   Compiling bitflags v2.13.2
+   Compiling thiserror v2.0.21
+   Compiling scopeguard v1.2.0
+   Compiling lock_api v0.4.14
+   Compiling hashbrown v0.17.1
+   Compiling log v0.4.35
+   Compiling parking_lot_core v0.9.12
+   Compiling zmij v1.0.23
+   Compiling synstructure v0.14.0
+   Compiling num-complex v0.4.6
+   Compiling simd-adler32 v0.3.10
+   Compiling itoa v1.0.19
+   Compiling cfg_aliases v0.2.2
+   Compiling either v1.19.0
+   Compiling indexmap v2.14.2
+   Compiling zlib-rs v0.6.8
+   Compiling adler2 v2.0.1
+   Compiling strsim v0.11.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling byteorder v1.5.0
+   Compiling shlex v2.0.1
+   Compiling cc v1.11.2
+   Compiling flate2 v1.1.11
+   Compiling hashbrown v0.16.1
+   Compiling serde_derive v1.0.229
+   Compiling bytemuck_derive v1.12.1
+   Compiling thiserror-impl v2.0.21
+   Compiling bytemuck v1.25.2
+   Compiling zerofrom-derive v0.1.8
+   Compiling yoke-derive v0.8.4
+   Compiling zerocopy-derive v0.8.63
+   Compiling smallvec v1.16.6
+   Compiling arrayvec v0.7.8
+   Compiling parking_lot v0.12.5
+   Compiling zerofrom v0.1.8
+   Compiling crc32fast v1.5.5
+   Compiling memchr v2.8.3
+   Compiling serde_json v1.0.154
+   Compiling miniz_oxide v0.9.1
+   Compiling version_check v0.9.5
+   Compiling getrandom v0.3.4
+   Compiling semver v1.0.28
+   Compiling rustversion v1.0.23
+   Compiling rustc_version v0.4.1
+   Compiling yoke v0.8.4
+   Compiling ahash v0.8.12
+   Compiling num-integer v0.1.47
+   Compiling fnv v1.0.7
+   Compiling ident_case v1.0.1
+   Compiling rustc-hash v2.1.3
+   Compiling darling_core v0.20.11
+   Compiling heapless v0.7.17
+   Compiling tracing-core v0.1.36
+   Compiling rustc-hash v1.1.0
+   Compiling thiserror v1.0.69
+   Compiling num-bigint v0.4.8
+   Compiling thiserror-impl v1.0.69
+   Compiling hash32 v0.2.1
+   Compiling itertools v0.11.0
+   Compiling spin v0.9.9
+   Compiling lazy_static v1.5.1
+   Compiling num-rational v0.4.2
+   Compiling num-iter v0.1.46
+   Compiling tracing-attributes v0.1.31
+   Compiling cobs v0.3.0
+   Compiling hash32 v0.3.1
+   Compiling getrandom v0.2.17
+   Compiling bit-vec v0.9.1
+   Compiling heapless v0.9.4
+   Compiling unicode-width v0.2.3
+   Compiling syn v1.0.109
+   Compiling pin-project-lite v0.2.18
+   Compiling codespan-reporting v0.13.1
+   Compiling bit-set v0.10.0
+   Compiling rand_core v0.6.4
+   Compiling postcard v1.1.3
+   Compiling num v0.4.3
+   Compiling ppv-lite86 v0.2.21
+   Compiling derive_arbitrary v1.5.0
+   Compiling thread_local v1.1.10
+   Compiling libloading v0.8.9
+   Compiling heapless v0.8.0
+   Compiling heck v0.5.0
+   Compiling append-only-bytes v0.1.12
+   Compiling loro-rle v1.6.0
+   Compiling enum-as-inner v0.6.1
+   Compiling darling_macro v0.20.11
+   Compiling rand_chacha v0.3.1
+   Compiling arbitrary v1.5.0
+   Compiling darling v0.20.11
+   Compiling serde_columnar_derive v0.3.7
+   Compiling safe_arch v0.7.4
+   Compiling arref v0.1.0
+   Compiling nonmax v0.5.5
+   Compiling twox-hash v2.1.5
+   Compiling loro-thunderdome v0.6.2
+   Compiling leb128 v0.2.7
+   Compiling getrandom v0.4.3
+   Compiling tracing v0.1.44
+   Compiling rand_core v0.9.5
+   Compiling pkg-config v0.3.34
+   Compiling heck v0.4.1
+   Compiling rand_xoshiro v0.7.0
+   Compiling generic-btree v0.10.8
+   Compiling lz4_flex v0.11.7
+   Compiling wide v0.7.33
+   Compiling rand v0.8.8
+   Compiling quick_cache v0.6.24
+   Compiling half v2.7.1
+   Compiling constant_time_eq v0.6.1
+   Compiling ensure-cov v0.1.0
+   Compiling archery v1.2.3
+   Compiling yansi v1.0.1
+   Compiling bytes v1.12.2
+   Compiling diff v0.1.13
+   Compiling imbl-sized-chunks v0.2.0
+   Compiling ref-cast v1.0.27
+   Compiling xxhash-rust v0.8.21
+   Compiling imbl v7.0.2
+   Compiling pretty_assertions v1.4.1
+   Compiling loro_fractional_index v1.18.0
+   Compiling naga-types v30.0.2
+   Compiling zeroize_derive v1.5.0
+   Compiling enum_dispatch v0.3.13
+   Compiling enum-as-inner v0.5.1
+   Compiling loro-delta v1.18.0
+   Compiling blake3 v1.8.7
+   Compiling serde_columnar v0.3.14
+   Compiling loro-common v1.18.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-common)
+   Compiling ref-cast-impl v1.0.27
+   Compiling loro-kv-store v1.18.0
+   Compiling itertools v0.12.1
+   Compiling naga v30.0.2
+   Compiling serde_derive_internals v0.30.0
+   Compiling md5 v0.7.0
+   Compiling crossbeam-utils v0.8.23
+   Compiling profiling v1.0.18
+   Compiling zeroize v1.9.2
+   Compiling symphonia-core v0.6.1
+   Compiling polycool v0.4.0
+   Compiling font-types v0.12.7
+   Compiling static_assertions v1.1.0
+   Compiling tinyvec v1.13.3
+   Compiling cpufeatures v0.3.1
+   Compiling typed-path v0.13.0
+   Compiling loro-internal v1.18.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-internal)
+   Compiling raw-window-handle v0.6.2
+   Compiling constant_time_eq v0.4.2
+   Compiling crossbeam-epoch v0.9.21
+   Compiling linebender_resource_handle v0.1.1
+   Compiling dyn-clone v1.0.20
+   Compiling wgpu-types v30.0.2
+   Compiling schemars_derive v1.2.3
+   Compiling zip v9.8.0
+   Compiling unicode-normalization v0.1.26
+   Compiling read-fonts v0.46.0
+   Compiling kurbo v0.13.1
+   Compiling schemars v1.2.3
+   Compiling loro v1.18.0
+   Compiling wgpu-hal v30.0.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-hal)
+   Compiling presser v0.3.1
+   Compiling crossbeam-deque v0.8.8
+   Compiling rustix v1.1.6
+   Compiling gpu-allocator v0.28.0
+   Compiling wgpu-naga-bridge v30.0.2
+   Compiling bae-model v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-model)
+   Compiling rquickjs-sys v0.14.0
+   Compiling zerovec-derive v0.11.7
+   Compiling miniz_oxide v0.8.9
+   Compiling ordered-float v5.5.1
+   Compiling renderdoc-sys v1.1.0
+   Compiling rayon-core v1.13.0
+   Compiling utf8parse v0.2.2
+   Compiling linux-raw-sys v0.12.1
+   Compiling regex-lite v0.1.9
+   Compiling anstyle-parse v1.0.0
+   Compiling symphonia-metadata v0.6.1
+   Compiling zerovec v0.11.9
+   Compiling arc-swap v1.9.5
+   Compiling color v0.3.3
+   Compiling displaydoc v0.2.7
+   Compiling wgpu-core v30.0.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-core)
+   Compiling euclid v0.22.14
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling anstyle v1.0.14
+   Compiling anstyle-query v1.1.5
+   Compiling colorchoice v1.0.5
+   Compiling svg_fmt v0.4.5
+   Compiling litrs v1.0.1
+   Compiling document-features v0.2.12
+   Compiling guillotiere v0.7.0
+   Compiling anstream v1.0.0
+   Compiling peniko v0.6.1
+   Compiling bae-app v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-app)
+   Compiling wgpu-core-deps-windows-linux-android v30.0.2
+   Compiling skrifa v0.49.0
+   Compiling wgpu v30.0.2
+   Compiling target-features v0.1.6
+   Compiling option-ext v0.2.0
+   Compiling writeable v0.6.4
+   Compiling anyhow v1.0.104
+   Compiling clap_lex v1.1.2
+   Compiling clap_builder v4.6.7
+   Compiling dirs-sys v0.5.0
+   Compiling rayon v1.12.0
+   Compiling symphonia-common v0.6.1
+   Compiling alsa-sys v0.4.0
+   Compiling sharded-slab v0.1.7
+   Compiling tracing-log v0.2.0
+   Compiling fdeflate v0.3.7
+   Compiling quick-error v2.0.1
+   Compiling zune-core v0.5.3
+   Compiling nu-ansi-term v0.50.3
+   Compiling tracing-subscriber v0.3.23
+   Compiling zune-jpeg v0.5.15
+   Compiling png v0.18.1
+   Compiling rust-motion-cms v1.1.0
+   Compiling rquickjs-core v0.14.0
+   Compiling directories v6.0.0
+   Compiling clap v4.6.8
+   Compiling tinystr v0.8.5
+   Compiling bae-anim v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-anim)
+   Compiling byteorder-lite v0.1.0
+   Compiling litemap v0.8.3
+   Compiling pxfm v0.1.30
+   Compiling icu_locale_core v2.4.0
+   Compiling moxcms v0.8.1
+   Compiling image-webp v0.2.4
+   Compiling bae-platform v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-platform)
+   Compiling multiversion-macros v0.8.1
+   Compiling rquickjs v0.14.0
+   Compiling rust-motion-color v1.1.0
+   Compiling potential_utf v0.1.6
+   Compiling zerotrie v0.2.5
+   Compiling glam v0.34.3
+   Compiling cpal v0.18.2
+   Compiling utf_types v1.0.0
+   Compiling fearless_simd v0.4.1
+   Compiling extended v0.1.0
+   Compiling symphonia-format-riff v0.6.1
+   Compiling multiversion v0.8.1
+   Compiling vello_common v0.1.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/vello_common)
+   Compiling utf8_iter v1.1.0
+   Compiling icu_provider v2.4.0
+   Compiling alsa v0.11.0
+   Compiling rust-motion-psd v1.1.0
+   Compiling image v0.25.10
+   Compiling symphonia-bundle-flac v0.6.1
+   Compiling symphonia-format-isomp4 v0.6.1
+   Compiling symphonia-codec-aac v0.6.1
+   Compiling effectcraft-psd v0.9.2
+   Compiling symphonia-bundle-mp3 v0.6.1
+   Compiling symphonia-codec-pcm v0.6.1
+   Compiling zune-inflate v0.2.54
+   Compiling lebe v0.5.3
+   Compiling pollster v0.4.0
+   Compiling fastrand v2.5.0
+   Compiling bit_field v0.10.4
+   Compiling weezl v0.1.12
+   Compiling dasp_sample v0.11.0
+   Compiling tiff v0.11.3
+   Compiling tempfile v3.27.0
+   Compiling exr v1.74.3
+   Compiling bae-gpu v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu)
+   Compiling symphonia v0.6.1
+   Compiling bae-interop-psd v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-psd)
+   Compiling vello_cpu v0.1.0
+   Compiling icu_collections v2.3.0
+   Compiling harfrust v0.15.0
+   Compiling yeslogic-fontconfig-sys v6.0.1
+   Compiling bae-color v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-color)
+   Compiling memmap2 v0.9.12
+   Compiling icu_properties_data v2.3.0
+   Compiling rtrb v0.4.1
+   Compiling icu_locale_fallback_data v2.3.0
+   Compiling bae-media v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-media)
+   Compiling dlib v0.5.3
+   Compiling ufbx v0.11.8
+   Compiling icu_segmenter_data v2.3.0
+   Compiling icu_normalizer_data v2.3.0
+   Compiling vello_encoding v0.12.0
+   Compiling bae-render v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-render)
+   Compiling parlance v0.1.1
+   Compiling futures-core v0.3.34
+   Compiling futures-intrusive v0.5.0
+   Compiling vello_shaders v0.12.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/vello_shaders)
+   Compiling fontique v0.13.0
+   Compiling icu_locale_fallback v2.3.0
+   Compiling icu_properties v2.3.0
+   Compiling bae-package v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-package)
+   Compiling icu_normalizer v2.3.0
+   Compiling parley_data v0.13.0
+   Compiling icu_segmenter v2.3.0
+   Compiling vello v0.12.0
+   Compiling linesweeper v0.5.0
+   Compiling bae-interop-ae v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-ae)
+   Compiling parley_emoji v0.13.0
+   Compiling parley_engine v0.13.0
+   Compiling parley v0.13.0
+   Compiling ruzstd v0.9.1
+   Compiling bae-vision v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-vision)
+   Compiling bae-vector v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-vector)
+   Compiling bae-text v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-text)
+   Compiling bae-interop-ai v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-ai)
+   Compiling winnow v1.0.5
+   Compiling unicode-general-category v1.1.0
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling emath v0.36.2
+   Compiling bae-script v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-script)
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling serde_spanned v1.1.3
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling bae-motion v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-motion)
+   Compiling toml v1.2.1+spec-1.1.0
+   Compiling ecolor v0.36.2
+   Compiling bae-ipc v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ipc)
+   Compiling bae-extendscript v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-extendscript)
+   Compiling nohash-hasher v0.2.0
+   Compiling unicode-segmentation v1.13.3
+   Compiling self_cell v1.3.0
+   Compiling epaint v0.36.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/epaint)
+   Compiling uuid v1.29.3
+   Compiling bae-plugin-sdk v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-plugin-sdk)
+   Compiling bae-i18n v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-i18n)
+   Compiling accesskit v0.24.1
+   Compiling bae-effects v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-effects)
+   Compiling bae-catalog v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-catalog)
+   Compiling gethostname v1.1.0
+   Compiling bae-prefs v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-prefs)
+   Compiling roxmltree v0.21.2
+   Compiling bae-track v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-track)
+   Compiling itertools v0.15.0
+   Compiling iana-time-zone v0.1.65
+   Compiling x11rb-protocol v0.13.2
+   Compiling egui v0.36.2
+   Compiling x11rb v0.13.2
+   Compiling bae-plugin v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-plugin)
+   Compiling chrono v0.4.45
+   Compiling bae-aex-host v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-aex-host)
+   Compiling bae-actions v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-actions)
+   Compiling type-map v0.5.1
+   Compiling bae-ui-motion v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui-motion)
+   Compiling web-time v1.1.0
+   Compiling percent-encoding v2.3.2
+   Compiling egui-wgpu v0.36.2
+   Compiling arboard v3.7.0
+   Compiling bae-aex v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-aex)
+   Compiling bae-ui v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui)
+   Compiling bae-import v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-import)
+    Finished `test` profile [unoptimized] target(s) in 5m 44s
+     Running unittests src/lib.rs (target/debug/build/bae-ui-motion/cc104a144966cb19/out/bae_ui_motion-cc104a144966cb19)
+
+running 160 tests
+test ae_panels::character::font_menu::tests::chinese_names_show_in_the_chinese_ui_unless_english_is_on ... ok
+test catalog::tests::ae_notation_becomes_bae_chords ... ok
+test ae_panels::info::tests::info_modes_show_the_ae_ranges_and_default_selection_in_chinese ... ok
+test ae_panels::text_menu::tests::menus_follow_ae_and_toggle_the_selection ... ok
+test catalog::tests::every_ae_shortcut_command_is_mapped ... ok
+test catalog::tests::action_ids_follow_the_naming_rule ... ok
+test catalog::tests::mac_system_chords_get_control ... ok
+test catalog::tests::mac_chords_follow_the_mac_file ... ok
+test catalog::tests::mac_menu_bar_matches_ae_mac ... ok
+test catalog::tests::menu_items_show_the_chord_ae_shows ... ok
+test catalog::tests::menu_shortcuts_run_the_menu_action ... ok
+test catalog::tests::menu_items_use_ae_chinese_labels ... ok
+test catalog::tests::menu_tree_matches_ae ... ok
+test catalog::tests::menus_mark_what_changes_the_project ... ok
+test catalog::tests::catalog_doc_is_up_to_date ... FAILED
+test dialogs::comp_settings::tests::presets_and_labels ... ok
+test catalog::tests::sorted_entries_follow_ae_chinese_order ... ok
+test context_menu::tests::every_title_has_chinese ... ok
+test effects::browser::tests::arrow_keys_move_the_selection ... ok
+test effects::browser::tests::depth_and_gpu_filters_combine_and_persist ... ok
+test effects::colorama_ui::tests::the_wheel_runs_clockwise_from_the_top ... ok
+test context_menu::tests::menus_match_ae ... ok
+test dialogs::project_settings::tests::menus_of_aces_12_are_after_effects ... ok
+test effects::controls::tests::drag_steps_follow_the_slider_range_as_in_ae ... ok
+test effects::controls::tests::dragging_moves_by_the_slider_step ... ok
+test effects::controls::tests::colorize_greys_the_rows_it_switches_off ... ok
+test effects::controls::tests::effect_text_previews_while_typing_and_commits_once_on_enter ... ok
+test effects::controls::tests::exposure_channels_grey_the_unused_groups ... ok
+test effects::controls::tests::a_greyed_rows_open_slider_ignores_drags ... ok
+test effects::controls::tests::fixed_percent_sliders_show_their_share_of_the_range ... ok
+test effects::controls::tests::levels_levels_show_in_the_projects_units ... ok
+test effects::controls::tests::roto_brush_hides_quality_but_for_version_2 ... ok
+test effects::controls::tests::supervised_button_click_dispatches_once_with_disk_id_and_time ... ok
+test effects::controls::tests::the_value_column_is_half_the_panel_plus_15 ... ok
+test effects::directory_tests::chinese_effect_menu_sorts_by_pinyin ... ok
+test effects::directory_tests::chinese_immersive_video_keeps_aes_order ... ok
+test effects::directory_tests::directory_matches_ae_menu ... ok
+test effects::directory_tests::gpu_badge_follows_ae_effect_list ... ok
+test effects::browser::tests::uncategorized_plugin_effects_are_listed_but_not_preset_controls ... ok
+test effects::greyed::tests::defaults_grey_what_ae_greys ... ok
+test effects::greyed::tests::roto_frozen_locks_propagation_but_keeps_matte_controls ... ok
+test effects::directory_tests::plugin_effects_join_the_effect_menu_under_their_category ... ok
+test effects::greyed::tests::switches_grey_what_ae_greys ... ok
+test effects::greyed::tests::uniform_scale_renames_the_scale_rows ... ok
+test effects::hue_range_ui::tests::the_bars_start_at_cyan_with_red_in_the_middle ... ok
+test effects::lumetri_curve::tests::pointer_drag_previews_then_commits_and_command_click_removes_the_point ... ok
+test effects::lumetri_ui::tests::wheel_colors_round_trip_hue_and_amount ... ok
+test effects::manager::tests::disabling_removes_kernel_and_definition_until_reenabled ... ok
+test effects::manager::tests::third_party_filter_search_and_sort ... ok
+test effects::plugin_ui::tests::a_pass_that_is_thrown_away_is_known ... ok
+test effects::plugin_ui::tests::a_press_near_a_handle_is_for_the_plugin ... ok
+test effects::plugin_ui::tests::a_recorded_control_is_drawn ... ok
+test effects::plugin_ui::tests::drags_go_only_to_who_follows_them ... ok
+test effects::plugin_ui::tests::pictures_of_drawings ... ignored, a tool: BAE_OWN_DRAWINGS=a.json:b.json
+test effects::levels_ui::tests::dragging_triangles_sets_levels_values ... ok
+test effects::plugin_ui::tests::the_interface_is_dark_without_a_skin ... ok
+test effects::controls::tests::effect_menu_system_lines_are_the_drawn_ones ... ok
+test effects::pseudo::tests::carried_definitions_register_as_they_appear ... ok
+test effects::renumber::tests::an_old_project_is_brought_up_to_date_once_the_plug_in_is_known ... ok
+test effects::curves_ui::tests::clicks_add_points_and_drags_past_a_neighbour_remove_them ... ok
+test effects::tests::a_color_picked_for_color_neutralizer_sets_its_sliders ... ok
+test effects::tests::a_curve_file_becomes_the_maps_of_ps_arbitrary_map ... ok
+test effects::tests::a_new_effect_is_selected_so_delete_removes_it ... ok
+test effects::tests::a_locked_effect_controls_opens_another_for_a_new_layer ... ok
+test effects::tests::a_dropdown_control_shows_its_own_items ... ok
+test effects::tests::a_preset_with_no_layer_selected_goes_on_a_new_solid ... ok
+test effects::tests::an_applied_effect_is_selected_in_effect_controls ... ok
+test effects::tests::after_effects_presets_are_listed_in_their_folders ... ok
+test effects::tests::a_row_too_wide_leaves_the_columns_where_they_are ... ok
+test effects::tests::an_effect_with_no_selected_layer_does_nothing ... ok
+test effects::tests::an_effect_short_of_memory_is_marked ... ok
+test effects::tests::an_effect_that_leaves_particles_out_is_marked ... ok
+test effects::tests::animation_presets_keep_their_keyframes_from_the_current_time ... ok
+test effects::tests::apply_last_effect_and_remove_all ... ok
+test effects::tests::animation_presets_save_and_apply_effects_with_their_values ... ok
+test effects::plugin_ui::tests::text_is_cut_off_and_aligned ... ok
+test effects::tests::arrange_moves_the_selected_effects ... ok
+test effects::tests::browse_presets_opens_the_animation_presets ... ok
+test effects::tests::browse_lumetri_look_commits_both_ae_selectors_and_owned_cube_in_one_edit ... ok
+test effects::tests::cmd_grave_and_cmd_click_twirl_everything_under_them ... ok
+test effects::tests::copied_effects_paste_at_the_bottom_of_every_selected_layer ... ok
+test effects::tests::delete_removes_the_effect_selected_in_effect_controls ... ok
+test effects::tests::dragged_effects_reorder_as_a_group ... ok
+test effects::tests::dragging_an_effect_ends_typing_in_the_search_field ... ok
+test effects::tests::duplicate_and_cut_act_on_the_selected_effects ... ok
+test effects::tests::edit_value_sets_a_slider_and_its_range ... ok
+test effects::tests::colorize_disables_the_expanded_hue_dial_and_saturation_slider ... ok
+test effects::tests::built_in_parameters_sit_at_ae_positions ... ok
+test effects::tests::effect_controls_flyout_uses_only_the_measured_panel_commands ... ok
+test effects::tests::effect_controls_mark_a_checkbox_decided_above_the_edit_target ... ok
+test effects::tests::effect_controls_mark_parameters_decided_above_the_edit_target ... ok
+test effects::tests::effect_controls_mark_a_parameter_someone_else_is_changing ... ok
+test effects::tests::effect_controls_show_pointers_on_a_checkbox_row ... ok
+test effects::tests::effects_panel_lists_ae_categories ... ok
+test effects::tests::effect_controls_show_pointers_on_parameter_rows ... ok
+test effects::tests::effect_controls_show_definition_controls ... ok
+test effects::tests::eight_bpc_effects_are_marked_in_deeper_projects ... ok
+test effects::tests::effects_skip_lights_and_cameras ... ok
+test effects::tests::effects_select_with_click_cmd_and_shift_like_ae ... ok
+test effects::tests::expressions_number_effect_parameters_as_ae ... ok
+test effects::tests::effects_whose_data_is_keyframed_are_drawn ... ok
+test effects::tests::liquify_brush_in_the_layer_panel_warps_the_mesh ... FAILED
+test effects::tests::expressions_find_parameters_by_their_chinese_names ... ok
+test effects::tests::menu_follows_the_effect_registry ... ok
+test effects::tests::keyframes_stay_within_the_parameters_range ... ok
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test effects::tests::mask_params_pick_a_mask_of_the_layer ... ok
+test effects::tests::missing_effects_are_named_and_revealed_by_ff ... ok
+test effects::tests::panel_menus_match_chinese_and_selection ... ok
+test effects::tests::pasted_effects_replace_a_selected_or_only_effect_of_their_kind ... ok
+test effects::tests::preset_controls_are_known_effects ... ok
+test effects::tests::select_all_in_effect_controls_selects_the_layers_effects ... ok
+test effects::tests::selective_colors_slider_rows_are_the_selected_groups ... ok
+test effects::tests::parameters_have_the_ranges_of_after_effects ... ok
+test effects::tests::selective_colors_sliders_are_the_selected_groups ... ok
+test effects::tests::what_an_expression_gives_stays_within_the_parameters_range ... ok
+test presets::tests::presets_round_trip_through_files ... ok
+test quick_apply::tests::a_letter_and_a_colon_ask_for_one_kind ... ok
+test effects::tests::presets_out_of_sight_are_not_laid_out ... ok
+test presets::recent_tests::recent_presets_are_newest_first_once_each_twenty_at_most ... ok
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test quick_apply::tests::chinese_for_quick_apply ... FAILED
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test quick_apply::tests::effects_presets_and_the_menus_are_found ... ok
+test quick_apply::tests::a_preset_and_a_command_are_used_the_same_way ... ok
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test quick_apply::tests::enter_puts_an_effect_on_every_selected_layer_as_one_step ... ok
+test quick_apply::tests::enter_waits_for_what_was_typed_and_for_its_own_release ... ok
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test quick_apply::tests::the_keys_move_the_choice_and_escape_closes ... ok
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test quick_apply::tests::many_plug_ins_do_not_make_it_slow ... ok
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test quick_apply::tests::what_is_kept_comes_back ... ok
+test quick_apply::tests::with_modifiers_it_goes_on_a_new_layer_although_some_are_selected ... ok
+test scopes::settings::tests::presets_set_the_scopes_and_color_spaces_move_chroma_targets ... ok
+test source_view_menu::tests::source_menu_defaults_and_chinese ... ok
+test tests::accessibility_labels_have_chinese ... ok
+test tests::clone_presets_recall_their_options ... ok
+test tests::dialog_strings_have_chinese ... ok
+test tests::every_english_ui_string_has_chinese ... ok
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test tests::every_menu_title_has_chinese ... FAILED
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test quick_apply::tests::with_nothing_selected_it_goes_on_a_new_solid ... ok
+test tests::menu_bar_follows_the_ae_catalog ... ok
+test quick_apply::tests::without_a_composition_only_commands_run ... ok
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test tests::playback_survey::vector_effects::an_effect_keeps_the_intersection_with_another_3d_plane ... FAILED
+test tests::playback_survey::vector_effects::blurs_end_where_aes_do ... FAILED
+test tests::playback_survey::vector_effects::echo_samples_the_layer_and_its_parent_at_each_time ... FAILED
+test tests::playback_survey::vector_effects::effects_drawn_from_the_ink_match_a_precomp ... FAILED
+test tests::playback_survey::vector_effects::moving_shapes_and_type ... ignored, GPU throughput benchmark
+test tests::menus_and_global_handler ... ok
+test tests::playback_survey::vector_effects::filters_match_a_transformed_precomp ... FAILED
+test tests::playback_survey::vector_effects::plugin_sees_composition_bounds_and_transformed_mask ... FAILED
+test tests::playback_survey::vector_effects::static_text_twirl_4k ... ignored, GPU throughput benchmark
+test tests::playback_survey::vector_effects::projection_masks_and_shutter_precede_vector_effects ... FAILED
+test timeline::tests::layers::layer_menu_entries_come_from_the_command_catalog ... ok
+test tests::playback_survey::vector_effects::repeat_edge_preserves_an_opaque_rectangle ... FAILED
+test tests::playback_survey::vector_effects::static_twirl_reuses_the_placed_text_until_a_change ... FAILED
+test timeline::tests::system_menus::column_header_menu_system_lines_are_the_drawn_ones ... ok
+test timeline::tests::system_menus::keyframe_menu_system_lines_are_the_drawn_ones ... ok
+test timeline::tests::system_menus::parent_list_system_lines_are_the_drawn_ones ... ok
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test timeline::tests::layers::mask_and_shape_rows_have_ae_right_click_menus ... ok
+test timeline::tests::layers::value_and_parent_column_right_click_menus ... ok
+test viewer::errors::tests::ae_messages_have_chinese_with_the_same_arguments ... ok
+test viewer::start::tests::every_tip_has_english_and_chinese ... ok
+test tools::tests::every_tool_is_in_one_group_and_named_in_chinese ... ok
+test effects::tests::pick_whip_references_read_their_parameter ... ok
+
+failures:
+
+---- catalog::tests::catalog_doc_is_up_to_date stdout ----
+
+thread 'catalog::tests::catalog_doc_is_up_to_date' (11304) panicked at crates/bae-ui-motion/src/catalog/tests.rs:674:5:
+docs/ui/ae-commands.md is stale: run BAE_UPDATE_DOCS=1 cargo test -p bae-ui-motion catalog
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- effects::tests::liquify_brush_in_the_layer_panel_warps_the_mesh stdout ----
+
+thread 'effects::tests::liquify_brush_in_the_layer_panel_warps_the_mesh' (11409) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+
+---- quick_apply::tests::chinese_for_quick_apply stdout ----
+
+thread 'quick_apply::tests::chinese_for_quick_apply' (11428) panicked at crates/bae-ui-motion/src/quick_apply/tests.rs:398:9:
+Quick Apply...
+
+---- tests::every_menu_title_has_chinese stdout ----
+
+thread 'tests::every_menu_title_has_chinese' (11458) panicked at crates/bae-ui-motion/src/tests.rs:1541:5:
+missing Chinese for {"Quick Apply..."}
+
+---- tests::playback_survey::vector_effects::an_effect_keeps_the_intersection_with_another_3d_plane stdout ----
+
+thread 'tests::playback_survey::vector_effects::an_effect_keeps_the_intersection_with_another_3d_plane' (11462) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+
+---- tests::playback_survey::vector_effects::blurs_end_where_aes_do stdout ----
+
+thread 'tests::playback_survey::vector_effects::blurs_end_where_aes_do' (11464) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+
+---- tests::playback_survey::vector_effects::echo_samples_the_layer_and_its_parent_at_each_time stdout ----
+
+thread 'tests::playback_survey::vector_effects::echo_samples_the_layer_and_its_parent_at_each_time' (11465) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+
+---- tests::playback_survey::vector_effects::effects_drawn_from_the_ink_match_a_precomp stdout ----
+
+thread 'tests::playback_survey::vector_effects::effects_drawn_from_the_ink_match_a_precomp' (11466) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+
+---- tests::playback_survey::vector_effects::filters_match_a_transformed_precomp stdout ----
+
+thread 'tests::playback_survey::vector_effects::filters_match_a_transformed_precomp' (11467) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+
+---- tests::playback_survey::vector_effects::plugin_sees_composition_bounds_and_transformed_mask stdout ----
+
+thread 'tests::playback_survey::vector_effects::plugin_sees_composition_bounds_and_transformed_mask' (11468) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+
+---- tests::playback_survey::vector_effects::projection_masks_and_shutter_precede_vector_effects stdout ----
+
+thread 'tests::playback_survey::vector_effects::projection_masks_and_shutter_precede_vector_effects' (11469) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+
+---- tests::playback_survey::vector_effects::repeat_edge_preserves_an_opaque_rectangle stdout ----
+
+thread 'tests::playback_survey::vector_effects::repeat_edge_preserves_an_opaque_rectangle' (11470) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+
+---- tests::playback_survey::vector_effects::static_twirl_reuses_the_placed_text_until_a_change stdout ----
+
+thread 'tests::playback_survey::vector_effects::static_twirl_reuses_the_placed_text_until_a_change' (11471) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+
+
+failures:
+    catalog::tests::catalog_doc_is_up_to_date
+    effects::tests::liquify_brush_in_the_layer_panel_warps_the_mesh
+    quick_apply::tests::chinese_for_quick_apply
+    tests::every_menu_title_has_chinese
+    tests::playback_survey::vector_effects::an_effect_keeps_the_intersection_with_another_3d_plane
+    tests::playback_survey::vector_effects::blurs_end_where_aes_do
+    tests::playback_survey::vector_effects::echo_samples_the_layer_and_its_parent_at_each_time
+    tests::playback_survey::vector_effects::effects_drawn_from_the_ink_match_a_precomp
+    tests::playback_survey::vector_effects::filters_match_a_transformed_precomp
+    tests::playback_survey::vector_effects::plugin_sees_composition_bounds_and_transformed_mask
+    tests::playback_survey::vector_effects::projection_masks_and_shutter_precede_vector_effects
+    tests::playback_survey::vector_effects::repeat_edge_preserves_an_opaque_rectangle
+    tests::playback_survey::vector_effects::static_twirl_reuses_the_placed_text_until_a_change
+
+test result: FAILED. 144 passed; 13 failed; 3 ignored; 0 measured; 848 filtered out; finished in 10.79s
+
+error: test failed, to rerun pass `-p bae-ui-motion --lib`
