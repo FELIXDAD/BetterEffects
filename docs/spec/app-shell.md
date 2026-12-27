@@ -63,6 +63,7 @@ bae render | mcp …          其他工作流实现
 - 一个 winit 窗口；`GpuContext::new_with_surface` 选择能向这个窗口呈现的适配器（默认高性能优先），创建的 `Arc<GpuContext>` 作为资源放进 `App`，界面、渲染、插件共用它的 device / queue。
 - **事件驱动重绘**：`ControlFlow::Wait`。只有输入事件、egui 的重绘请求（通过 `set_request_repaint_callback` 投递到事件循环，支持延迟重绘）、窗口变化才会产生一帧。空闲时 CPU 占用接近 0。
 - 呈现：默认 `PresentModePreference::Vsync`（FifoRelaxed / Fifo），帧延迟 2；表面格式默认 8 位非 sRGB（egui 在 gamma 空间混合）。最小化时暂停呈现；`Outdated` 自动重配；`Lost` 从窗口重建表面。
+- **鼠标指针（`bae_ui::cursor`）：**工具的指针做成图交给系统，由系统移动，画面再慢也跟手。形状用 `bae_ui::cursor::set` 设，和 `set_cursor_icon` 一样，一帧里最后设的算数；`cursor::fits` 说太大的（画笔直径超过 256 像素）才在窗口里画。大小跟显示缩放和系统里设的指针大小走，不跟界面字号；画笔的圆圈和它画的范围一样大。macOS 上 winit 的指针图没有 Retina 版，由 `shell::mac_cursor` 直接交给系统。
 - DPI：由 egui-winit 跟随窗口缩放；表面按物理像素配置。
 - 界面字号（首选项 ▸ 外观，`Preferences::ui_scale`）：整个界面乘一个系数，只在 `bae_ui::theme::set_ui_scale` 设一次（egui 的缩放系数），外壳每帧在取输入之前设。界面里的长度都写成点，照标准字号写就行，**不要自己乘系数**。只有交给系统的坐标和按像素画的东西要换算：点乘 `ctx.pixels_per_point()`（屏幕缩放 × 字号）才是像素，不能只乘 `window.scale_factor()`。跨帧记住的位置用 `theme::place_at_scale` 换算，换字号时才留在原处。
 - 窗口位置、大小、最大化、全屏保存在 `<state>/window.json`（版本化设置文件），只有仍在某个显示器上的位置才会恢复；`--smoke-test` 不写入。
