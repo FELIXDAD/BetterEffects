@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use bae_app::{AppBuilder, AppModule};
 use bae_model::{
     Command, CommandError, CommandRegistry, DynCommand, FrameRate, ModelError, PrimPath, PrimType,
-    Time, Transaction, Value,
+    Stage, Time, Transaction, Value,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -16,11 +16,14 @@ use crate::edits::{Fit, Guest, Move, Put, STILL, Trim, Way, part_of, three_point
 use crate::place::nearest_frame;
 use crate::query::{self, TrackKind};
 use crate::timeline::Timeline;
+use crate::transitions::{AddTransition, RemoveTransitions, SetTransition};
 use crate::write::{clear, create, delete, move_to, set};
 
 pub fn register_commands(r: &mut CommandRegistry) -> Result<(), CommandError> {
     // Covers in part: `pr:PR-PRJ-022`: no presets, no dialog
     r.register(CreateSequence)?;
+    // Covers in part: `pr:PR-PRJ-024`: not in the folder the clip is in
+    r.register(SequenceFrom)?;
     // Covers in part: `pr:PR-MON-007`: not dragged in the timeline
     r.register(MarkSequence)?;
     // Covers in part: `pr:PR-TL-002`: no dialog, empty tracks are not found and removed together
@@ -52,6 +55,11 @@ pub fn register_commands(r: &mut CommandRegistry) -> Result<(), CommandError> {
     // Covers in part: `pr:PR-TL-034`: the command only, no Linked Selection switch
     r.register(LinkClips)?;
     r.register(ResolveOverlaps)?;
+    // Covers in part: `pr:PR-FX-016`, `pr:PR-FX-019`: the command only, nobody is asked
+    r.register(AddTransition)?;
+    // Covers in part: `pr:PR-FX-018`, `pr:PR-FX-020`: the command only
+    r.register(SetTransition)?;
+    r.register(RemoveTransitions)?;
     Ok(())
 }
 
@@ -98,16 +106,19 @@ fn edit<T>(
     f: impl FnOnce(&mut Draft<'_>) -> Result<T, Refused>,
 ) -> Result<T, CommandError> {
     let stage = tx.stage();
-    let sequence = query::sequence_of(stage, of);
-    let timeline = sequence.and_then(|s| Timeline::read(stage, &s));
-    let Some(timeline) = timeline else {
-        return Err(CommandError::Failed(format!("{of} is not in a sequence")));
-    };
+    let timeline = sequence_with(stage, of)?;
     let mut draft = Draft::new(stage, &timeline);
     let out = f(&mut draft)?;
     let plan = draft.plan();
     plan.write(tx)?;
     Ok(out)
+}
+
+/// The sequence `of` is in, laid out.
+pub(crate) fn sequence_with(stage: &Stage, of: &PrimPath) -> Result<Timeline, CommandError> {
+    let sequence = query::sequence_of(stage, of);
+    let timeline = sequence.and_then(|s| Timeline::read(stage, &s));
+    timeline.ok_or_else(|| CommandError::Failed(format!("{of} is not in a sequence")))
 }
 
 fn first(clips: &[PrimPath]) -> Result<&PrimPath, CommandError> {
@@ -116,7 +127,7 @@ fn first(clips: &[PrimPath]) -> Result<&PrimPath, CommandError> {
         .ok_or_else(|| CommandError::Failed("no clip".into()))
 }
 
-fn child(parent: &PrimPath, name: &str) -> Result<PrimPath, CommandError> {
+pub(crate) fn child(parent: &PrimPath, name: &str) -> Result<PrimPath, CommandError> {
     Ok(parent.child(name).map_err(ModelError::from)?)
 }
 
@@ -237,6 +248,61 @@ impl Command for CreateSequence {
             video_tracks,
             audio_tracks,
         })
+    }
+}
+
+pub struct SequenceFrom;
+
+#[derive(Deserialize, JsonSchema)]
+pub struct FromParams {
+    /// One behind the other. As large as the first picture among them and at its rate.
+    pub items: Vec<Part>,
+    /// The first one's when left out.
+    pub name: Option<String>,
+    /// The folder it goes into; `/sequences` when left out.
+    pub parent: Option<PrimPath>,
+}
+
+impl Command for SequenceFrom {
+    type Params = FromParams;
+    type Output = NewSequence;
+    const ID: &'static str = "sequence.from_items";
+    const TITLE: &'static str = "New Sequence From Clip";
+    const DESCRIPTION: &'static str = "Create a sequence with the settings of a source and that source in it; more of them one behind the other.";
+
+    fn run(&self, tx: &mut Transaction<'_>, p: FromParams) -> Result<NewSequence, CommandError> {
+        let nothing = || CommandError::Failed("nothing a sequence can be made of".into());
+        let picture = |part: &Part| Some(query::source(tx.stage(), &part.source)?.picture);
+        let first = p.items.iter().find(|part| picture(part) == Some(true));
+        let first = first.or_else(|| p.items.iter().find(|part| picture(part).is_some()));
+        let part = first.ok_or_else(nothing)?;
+        let (like, _) = query::item(tx.stage(), &part.source).ok_or_else(nothing)?;
+        let made = CreateSequence.run(
+            tx,
+            SequenceParams {
+                name: p.name.unwrap_or(like.name),
+                parent: p.parent,
+                width: like.size[0],
+                height: like.size[1],
+                frame_rate: like.frame_rate,
+                video_tracks: three(),
+                audio_tracks: three(),
+            },
+        )?;
+        if like.pixel_aspect != 1.0 {
+            let aspect = Value::Float(like.pixel_aspect);
+            set(tx, &made.sequence, "pixel_aspect", aspect)?;
+        }
+        let guest = |part: &Part| {
+            let ends = (part.source_in, part.source_out);
+            Guest::of(tx.stage(), &made.sequence, &part.source, ends)
+        };
+        let guests: Vec<Guest> = p.items.iter().filter_map(guest).collect();
+        let onto = [made.video_tracks.first(), made.audio_tracks.first()];
+        edit(tx, &made.sequence, |draft| {
+            draft.put_in_turn(&guests, Time::ZERO, onto, Way::Overwrite, false)
+        })?;
+        Ok(made)
     }
 }
 
@@ -612,6 +678,15 @@ pub enum End {
     Out,
 }
 
+impl From<End> for Edge {
+    fn from(end: End) -> Self {
+        match end {
+            End::In => Edge::In,
+            End::Out => Edge::Out,
+        }
+    }
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub struct TrimEnd {
     pub clip: PrimPath,
@@ -643,11 +718,8 @@ impl Command for TrimClips {
         "Move where clips begin or end: a regular trim, a ripple edit or a rolling edit.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: TrimParams) -> Result<Edited, CommandError> {
-        let edge = |e: &TrimEnd| match e.edge {
-            End::In => Edge::In,
-            End::Out => Edge::Out,
-        };
-        let ends: Vec<_> = p.ends.iter().map(|e| (e.clip.clone(), edge(e))).collect();
+        let ends = p.ends.iter().map(|e| (e.clip.clone(), e.edge.into()));
+        let ends: Vec<(PrimPath, Edge)> = ends.collect();
         let clips: Vec<PrimPath> = ends.iter().map(|(c, _)| c.clone()).collect();
         let by = edit(tx, &first(&clips)?.clone(), |draft| {
             draft.trim(&ends, p.linked, p.by, p.mode, p.sync_lock)

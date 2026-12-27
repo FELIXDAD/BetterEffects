@@ -3034,7 +3034,7 @@ impl Panel for CompositionViewer {
                 .dnd_release_payload::<crate::effects::EffectDrag>()
                 .is_some()
             {
-                fx.apply(cx, &[layer]);
+                crate::effects::drop_on(cx, &[layer], &fx);
             }
         }
 

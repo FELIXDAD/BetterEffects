@@ -10,10 +10,11 @@ pub use premiere::PREMIERE;
 use bae_ui::dock::Node;
 use bae_ui::icons::Icon;
 use bae_ui::{Binding, Keymap, WorkspacePreset};
+use bae_ui_panels::columns::Column;
 use egui::{Color32, Key, Modifiers};
 use serde_json::Value;
 
-use crate::session::Tool;
+use crate::session::{Deck, Tool};
 
 /// Something that is done, with parameters as JSON (empty: none).
 pub type Doing = (&'static str, &'static str);
@@ -39,7 +40,13 @@ pub struct Habits {
     /// Which of them are there, by their ids, from left to right (empty: a space); for the
     /// program's monitor and for the source's.
     pub under: (&'static [&'static str], &'static [&'static str]),
+    /// How many columns and rows the Button Editor has for each; the last is the space.
+    pub editor: ((usize, usize), (usize, usize)),
+    /// Of the Project panel.
+    pub columns: &'static [Column],
     pub colors: Colors,
+    /// The colours of markers and what they are called, by their number.
+    pub markers: [(Color32, &'static str); 8],
     pub ends: Ends,
     pub held: Held,
     /// The speeds the shuttle goes through, forwards and backwards.
@@ -69,6 +76,16 @@ pub enum Monitors {
     Both,
     Program,
     Source,
+}
+
+impl Monitors {
+    pub fn has(self, deck: Deck) -> bool {
+        match self {
+            Monitors::Both => true,
+            Monitors::Program => deck == Deck::Program,
+            Monitors::Source => deck == Deck::Source,
+        }
+    }
 }
 
 /// What a button shows.
