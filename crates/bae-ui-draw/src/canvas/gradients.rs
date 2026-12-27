@@ -33,6 +33,8 @@ pub struct Gradients {
     doing: Option<(Point, What)>,
     /// Both ends before one of them is dragged.
     ends: Option<[Point; 2]>,
+    /// What each path had before: while something is shown it has that.
+    had: Vec<(PrimPath, Option<Of>)>,
     shows: Shows,
 }
 
@@ -102,7 +104,13 @@ impl Gradients {
             {
                 state.select(vec![hit]);
             }
-            let ends = Self::there(cx.stage, &paths(cx.stage, state), item);
+            let paths = paths(cx.stage, state);
+            let ends = Self::there(cx.stage, &paths, item);
+            let had = paths.into_iter().map(|path| {
+                let of = cx.stage.prim(&path).and_then(|v| Of::read(&v, item));
+                (path, of)
+            });
+            self.had = had.collect();
             let near = |p: Point| (screen.place_of(p) - at).length() <= NEAR;
             let what = match ends {
                 Some([_, end]) if near(end) => What::End,
@@ -128,12 +136,8 @@ impl Gradients {
         // What has none gets the one of what is drawn next.
         let next = Of::next(&state.paint, item).unwrap_or_default();
         let mut all = Vec::new();
-        for path in paths(cx.stage, state) {
-            let Some(view) = cx.stage.prim(&path) else {
-                continue;
-            };
-            let was = Of::read(&view, item);
-            let own = place::in_drawing(cx.stage, &path).inverse();
+        for (path, was) in &self.had {
+            let own = place::in_drawing(cx.stage, path).inverse();
             let of = was.clone().unwrap_or_else(|| next.clone());
             let ends = ends.map(|p| own * p);
             let mut set: std::collections::BTreeMap<_, _> =
