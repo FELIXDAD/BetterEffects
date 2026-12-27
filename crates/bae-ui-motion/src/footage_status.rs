@@ -20,6 +20,9 @@ pub(crate) enum Unavailable {
     Missing,
     /// The file is there, but cannot be read (the decoder's message).
     Unreadable(String),
+    /// The same, and the decoder component would read it
+    /// ([`crate::import::DecoderDialog`] offers it).
+    NeedsDecoder(String),
 }
 
 impl Unavailable {
@@ -29,7 +32,7 @@ impl Unavailable {
             Self::Missing => {
                 bae_ui::tr("The file is missing. Colour bars are shown instead.").to_owned()
             }
-            Self::Unreadable(why) => format!(
+            Self::Unreadable(why) | Self::NeedsDecoder(why) => format!(
                 "{} {}",
                 bae_ui::tr("BAE cannot read this file. Colour bars are shown instead."),
                 bae_ui::tr(why)
@@ -38,8 +41,10 @@ impl Unavailable {
     }
 }
 
+pub(crate) mod saving;
+
 pub(crate) type Items = Arc<HashMap<PrimPath, Unavailable>>;
-type Stamp = (u64, Option<std::time::SystemTime>);
+pub(crate) type Stamp = (u64, Option<std::time::SystemTime>);
 
 /// The files of the footage for who has no [`egui::Context`] at hand (the
 /// sound of the previews): what [`FootageStatus`] found last.
@@ -92,6 +97,62 @@ impl Snapshot {
         }
     }
 
+    /// The files that only the decoder component would read.
+    pub fn needing_decoder(&self) -> Vec<PathBuf> {
+        self.files_that(|why| matches!(why, Unavailable::NeedsDecoder(_)))
+    }
+
+    /// The files that could not be read and may be whole by now: to be opened anew, and when
+    /// to look again.
+    fn being_saved(
+        &self,
+        library: &bae_media::MediaLibrary,
+        saving: &Mutex<saving::Tries>,
+    ) -> (Vec<PathBuf>, Option<Instant>) {
+        let files = self.files_that(|why| *why != Unavailable::Missing);
+        let files = files.iter().filter_map(|path| {
+            let stamp = *self.stamps.get(path)?;
+            Some((path.as_path(), stamp, library.was_held(path)))
+        });
+        let (now, clock) = (Instant::now(), std::time::SystemTime::now());
+        saving.lock().unwrap().due(files, now, clock)
+    }
+
+    fn files_that(&self, are: impl Fn(&Unavailable) -> bool) -> Vec<PathBuf> {
+        let items = self.items.iter().filter(|(_, why)| are(why));
+        let mut files: Vec<_> = items
+            .filter_map(|(item, _)| self.files.get(item))
+            .cloned()
+            .collect();
+        files.cold_sort();
+        files.dedup();
+        files
+    }
+
+    /// Opens the movies that nobody `tried` as they are now, also those of comps nobody
+    /// looked at yet: the user hears that a decoder is missing before an export does.
+    /// Whether one needs the decoder component.
+    fn try_movies(
+        &self,
+        library: &bae_media::MediaLibrary,
+        tried: &Mutex<HashMap<PathBuf, Stamp>>,
+    ) -> bool {
+        if bae_media::component::installed() {
+            return false;
+        }
+        let mut needed = false;
+        for path in self.files.values() {
+            let Some(&stamp) = self.stamps.get(path) else {
+                continue;
+            };
+            let before = tried.lock().unwrap().insert(path.clone(), stamp);
+            if before != Some(stamp) {
+                needed |= library.needs_component(path);
+            }
+        }
+        needed
+    }
+
     /// The items whose file was not found, in the project's order. (A
     /// placeholder never had one.)
     pub fn missing(&self, stage: &Stage) -> Vec<PrimPath> {
@@ -130,6 +191,16 @@ struct State {
     /// What the folder of the project has of the footage that is not where
     /// the project says. The worker's.
     look: Arc<Mutex<FolderLook>>,
+    /// The movies that were tried for whether they need the decoder component, as they
+    /// were then. The worker's.
+    tried: Arc<Mutex<HashMap<PathBuf, Stamp>>>,
+    /// What cannot be read is to be tried again ([`FootageStatus::try_again`]).
+    again: bool,
+    /// A movie turned out to need the component: the next scan is not to wait.
+    soon: bool,
+    /// What another program was saving when it was read, and when it is read again.
+    saving: Arc<Mutex<saving::Tries>>,
+    retry: Option<Instant>,
 }
 
 #[derive(Clone, Default)]
@@ -154,6 +225,14 @@ impl FootageStatus {
     /// What was found last.
     pub fn latest(&self) -> Arc<Snapshot> {
         self.state.lock().unwrap().snapshot.clone()
+    }
+
+    /// The decoder component is there now: what needed it is opened anew, and everything
+    /// that shows it is drawn again.
+    pub fn try_again(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.again = true;
+        state.tried.lock().unwrap().clear();
     }
 
     /// A new set of references needs its first scan before the viewer can
@@ -205,37 +284,72 @@ impl FootageStatus {
             }
             return Some(state.snapshot.clone());
         }
-        if !state.running && state.checked.is_none_or(|at| at.elapsed() >= RECHECK) {
+        let due = state.again
+            || state.soon
+            || state.checked.is_none_or(|at| at.elapsed() >= RECHECK)
+            || state.retry.is_some_and(|at| at <= Instant::now());
+        if !state.running && due {
             state.running = true;
+            let again = std::mem::take(&mut state.again);
+            state.soon = false;
+            let tried = state.tried.clone();
             let inputs = state.inputs.clone();
             let previous = state.snapshot.clone();
             let library = crate::media_library::shared(resources);
             let look = state.look.clone();
+            let saving = state.saving.clone();
             let shared = self.state.clone();
             let repaint = ctx.clone();
             let spawned = std::thread::Builder::new()
                 .name("bae-footage-status".into())
                 .spawn(move || {
+                    if again && let Some(library) = &library {
+                        // (Not only those that need the decoder: as soon as it is there,
+                        // they are only unreadable.)
+                        let files = previous.files_that(|why| *why != Unavailable::Missing);
+                        files.iter().for_each(|path| library.invalidate(path));
+                    }
                     let mut next = check(&inputs, library.as_deref(), &mut look.lock().unwrap());
-                    let changed = previous.files != next.files || previous.stamps != next.stamps;
+                    let (due, retry) = match &library {
+                        Some(library) => next.being_saved(library, &saving),
+                        None => Default::default(),
+                    };
+                    if let Some(library) = &library {
+                        due.iter().for_each(|path| library.invalidate(path));
+                    }
+                    let changed = again
+                        || !due.is_empty()
+                        || previous.files != next.files
+                        || previous.stamps != next.stamps;
                     next.generation = previous.generation + u64::from(changed);
-                    if changed && let Some(library) = library {
-                        previous.invalidate_changes(&next, &library);
+                    if changed && let Some(library) = &library {
+                        previous.invalidate_changes(&next, library);
                     }
                     let mut state = shared.lock().unwrap();
                     state.running = false;
+                    state.retry = retry;
                     let stale = !Arc::ptr_eq(&inputs, &state.inputs);
                     let redraw =
                         stale || changed || state.checked.is_none() || previous.items != next.items;
+                    let next = Arc::new(next);
                     if !stale {
-                        state.snapshot = Arc::new(next);
+                        state.snapshot = next.clone();
                         state.checked = Some(Instant::now());
                     }
                     drop(state);
                     if redraw {
                         repaint.request_repaint();
                     }
-                    repaint.request_repaint_after(RECHECK);
+                    let wait = retry.map(|at| at.saturating_duration_since(Instant::now()));
+                    repaint.request_repaint_after(wait.unwrap_or(RECHECK).min(RECHECK));
+                    // (Not in the scan: the viewer waits for that.)
+                    if !stale
+                        && let Some(library) = &library
+                        && next.try_movies(library, &tried)
+                    {
+                        shared.lock().unwrap().soon = true;
+                        repaint.request_repaint();
+                    }
                 });
             if let Err(e) = spawned {
                 tracing::warn!("footage status: {e}");
@@ -300,6 +414,7 @@ fn check(
     library: Option<&bae_media::MediaLibrary>,
     look: &mut FolderLook,
 ) -> Snapshot {
+    let has_decoder = bae_media::component::installed();
     let assets = match &inputs.project {
         Some(path) => match bae_render::AssetFiles::for_location(path, vec![]) {
             Ok(assets) => assets,
@@ -318,8 +433,13 @@ fn check(
             scan.items.insert(item.clone(), Unavailable::Missing);
             return;
         };
-        if let Some(why) = library.and_then(|l| l.open_error(&path)) {
-            let unreadable = Unavailable::Unreadable(why);
+        if let Some(library) = library
+            && let Some(why) = library.open_error(&path)
+        {
+            let unreadable = match !has_decoder && library.needs_component(&path) {
+                true => Unavailable::NeedsDecoder(why),
+                false => Unavailable::Unreadable(why),
+            };
             scan.items.insert(item.clone(), unreadable);
         }
         if let Some(&alphabetical) = inputs.sequences.get(item)
@@ -649,6 +769,140 @@ mod tests {
         // Relinked or reloaded: tried again.
         library.invalidate(&bad);
         assert_eq!(library.open_error(&bad), None);
+    }
+
+    /// Where `stage` has the footage called `name`.
+    fn imported(stage: &Stage, name: &str) -> PathBuf {
+        let items = stage.prims_of(&bae_model::PrimType::ASSET);
+        let mut files = (items.iter())
+            .filter_map(|p| Some(AssetFile::from_prim(&stage.prim(p)?)?.original))
+            .filter(|file| file.ends_with(name));
+        PathBuf::from(files.next().unwrap())
+    }
+
+    /// A movie only the decoder component would read is found in a project nobody looked
+    /// at yet, once; after [`FootageStatus::try_again`] it is opened anew and what shows
+    /// it is drawn again. No sound is taken for a movie that cannot be read (it had colour
+    /// bars).
+    #[test]
+    fn footage_that_needs_the_decoder_is_found_and_tried_again() {
+        if bae_media::component::installed() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.mkv");
+        std::fs::write(&path, b"\x1a\x45\xdf\xa3 a movie of another kind").unwrap();
+        let mut reg = bae_model::CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut reg);
+        let mut stage = Stage::new();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        // One that cannot be read for another reason, as the first is, too, once the
+        // component is there.
+        let broken = dir.path().join("broken.png");
+        std::fs::write(&broken, b"no picture").unwrap();
+        let music = dir.path().join("Music.wav");
+        let wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x04\0\0\0\0\0\0\0";
+        std::fs::write(&music, wav).unwrap();
+        let files =
+            serde_json::json!({"files": [{"path": path}, {"path": broken}, {"path": music}]});
+        reg.execute(&mut stage, &author, "item.import", files)
+            .unwrap();
+        let library = Arc::new(bae_media::MediaLibrary::new(
+            bae_media::MediaFormats::builtin(),
+            Arc::new(bae_media::FrameCache::new(1 << 20)),
+        ));
+        let single = bae_media::OpenOptions::default();
+        // (As the project has it: the temporary folder of Windows has a short name, too.)
+        let broken = imported(&stage, "broken.png");
+        assert!(library.source_info(&broken, &single).is_err());
+        let mut resources = Resources::new();
+        resources.insert(library.clone());
+        let ctx = egui::Context::default();
+        let status = FootageStatus::shared(&ctx);
+        let wait = |until: &dyn Fn(&Snapshot) -> bool| {
+            let started = Instant::now();
+            loop {
+                status.snapshot(&stage, &resources, &ctx);
+                let now = status.latest();
+                if until(&now) {
+                    break now;
+                }
+                assert!(
+                    started.elapsed() < Duration::from_secs(20),
+                    "{:?}",
+                    now.items
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let found = wait(&|s| s.items.len() == 2);
+        let named = |files: Vec<PathBuf>| -> Vec<String> {
+            let name = |p: &PathBuf| p.file_name().unwrap().to_string_lossy().into_owned();
+            files.iter().map(name).collect()
+        };
+        assert_eq!(named(found.needing_decoder()), ["clip.mkv"]);
+
+        // It is offered, once.
+        let mut decoder = crate::import::Decoder::default();
+        assert!(decoder.next(&ctx).is_some());
+        assert!(decoder.next(&ctx).is_none());
+
+        // (The component would be there now.)
+        let before = library.generation();
+        status.try_again();
+        let again = wait(&|s| s.generation != found.generation && !s.items.is_empty());
+        // Everyone who draws with the library hears of both.
+        assert_eq!(library.generation(), before + 2);
+        assert_eq!(library.open_error(&broken), None);
+        assert_eq!(named(again.needing_decoder()), ["clip.mkv"]);
+    }
+
+    /// A picture read while it was being saved, by the length and time it has in the end: it
+    /// is opened anew by itself (it stayed missing, #2643).
+    #[test]
+    fn footage_read_while_it_was_saved_comes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("plate.png");
+        let time = std::time::SystemTime::now();
+        let write = |bytes: &[u8]| {
+            std::fs::write(&path, bytes).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(time).unwrap();
+        };
+        let whole = crate::tests::PNG_1X1;
+        write(&vec![0; whole.len()]);
+        let mut reg = bae_model::CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut reg);
+        let mut stage = Stage::new();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let files = serde_json::json!({"files": [{"path": path}]});
+        reg.execute(&mut stage, &author, "item.import", files)
+            .unwrap();
+        let library = Arc::new(bae_media::MediaLibrary::new(
+            bae_media::MediaFormats::builtin(),
+            Arc::new(bae_media::FrameCache::new(1 << 20)),
+        ));
+        let single = bae_media::OpenOptions::default();
+        let path = imported(&stage, "plate.png");
+        assert!(library.source_info(&path, &single).is_err());
+        let mut resources = Resources::new();
+        resources.insert(library.clone());
+        let ctx = egui::Context::default();
+        let status = FootageStatus::shared(&ctx);
+        let wait = |until: &dyn Fn(&Snapshot) -> bool| {
+            let started = Instant::now();
+            while !until(&status.latest()) {
+                status.snapshot(&stage, &resources, &ctx);
+                assert!(started.elapsed() < Duration::from_secs(20));
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            status.latest().generation
+        };
+        let before = wait(&|s| !s.items.is_empty());
+        write(whole);
+        // Whoever shows it opens it again then.
+        wait(&|s| s.generation > before && s.items.is_empty());
+        assert!(library.source_info(&path, &single).is_ok());
     }
 
     /// Footage a package names only is found beside it, in one look for all of

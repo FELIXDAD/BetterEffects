@@ -250,3 +250,34 @@ fn duplicate_in_the_render_queue_copies_the_render_item() {
     assert_eq!(count(&h), 2);
     assert_eq!(layers(&h), before);
 }
+
+/// A column of the Project panel is made wider by the edge of its header, in the whole window:
+/// slowly, and all of it in one frame.
+#[test]
+fn a_column_of_the_project_panel_is_dragged_wider() {
+    let mut h = gui();
+    new_comp(&mut h);
+    let name = bae_ui::a11y::context(&[bae_ui::tr("Column Width"), bae_ui::tr("Name")]);
+    let edge = |h: &Ui| h.get_by_label(&name).rect().center();
+    let from = edge(&h);
+    drag(&mut h, from, from + egui::vec2(60.0, 0.0), Modifiers::NONE);
+    settle(&mut h);
+    let moved = edge(&h).x - from.x;
+    assert!((moved - 60.0).abs() < 1.0, "slowly: {moved}");
+
+    let from = edge(&h);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let mut events = vec![Event::PointerMoved(from), button(from, true)];
+    let way = (1..=5).map(|i| from + egui::vec2(8.0 * i as f32, 0.0));
+    events.extend(way.map(Event::PointerMoved));
+    events.push(button(from + egui::vec2(40.0, 0.0), false));
+    send_batch(&mut h, events);
+    settle(&mut h);
+    let moved = edge(&h).x - from.x;
+    assert!((moved - 40.0).abs() < 1.0, "at once: {moved}");
+}

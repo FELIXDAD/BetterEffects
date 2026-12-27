@@ -56,6 +56,7 @@ pub mod component;
 pub mod conform;
 pub mod export;
 mod frame;
+mod gif;
 mod gpu;
 mod item_sound;
 mod library;
@@ -76,6 +77,7 @@ pub mod psd;
 pub mod quicktime;
 pub mod sequence;
 mod share;
+pub mod small;
 mod source;
 mod staging;
 pub mod still;
@@ -127,6 +129,7 @@ pub fn builtin_formats() -> Vec<Arc<dyn MediaFormat>> {
     #[allow(unused_mut)]
     let mut formats = still::formats();
     formats.push(Arc::new(psd::Photoshop));
+    formats.push(Arc::new(gif::GifFormat));
     formats.push(Arc::new(mov_animation::AnimationFormat));
     #[cfg(target_vendor = "apple")]
     formats.push(Arc::new(apple::AvFoundationFormat));
