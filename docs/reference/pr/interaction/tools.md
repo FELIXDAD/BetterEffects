@@ -1,8 +1,8 @@
 # 工具 / Tools
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。外观实测。操作细节、键盘焦点、撤销、错误与其他内容状态另测。共 5 项。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已测外观、13 个默认切换工具键的时间轴、节目监视器和项目搜索框三种焦点。各工具的拖动、修饰键与撤销待补。共 19 项。
 
-以下各项覆盖 「pr:panel/tools」、「pr:menu/window.tools」。详见 [tools.json](tools.json)。
+101 至 105 覆盖 「pr:panel/tools」、「pr:menu/window.tools」。详见 [tools.json](tools.json)。
 
 ## 面板布局
 
@@ -55,3 +55,227 @@ JSON 的每个 sample 按行列出亮字和控件的可见范围。相邻笔画�
 ## 旧规格核对
 
 旧规格中的范围选择和对象选择在本机工具栏及默认命令表中都没见到。键位表也没有 Ctrl+Alt+G、Ctrl+Alt+O 两个默认绑定。对象蒙版工具在第 8 行，快捷键窗口把它列在未绑定项内。没有测其他系统和其他版本。
+
+## 按键与面板焦点
+
+同一条 25 fps 测试序列，指示器在第 50 帧。工具栏保持左侧单列。依次按下表顺序试键，每次按下后松开。第一轮点时间轴标签再开始，第二轮点节目监视器标签再开始。第二轮每次读到的焦点边框均在节目监视器。两轮得到的每张对应工具栏局部图逐像素相同。13 张局部图彼此不同，组内切换会换图案。只根据 #066CE7 实色像素量蓝底，外周抗锯齿不计入。工具栏仅截上面有按钮的部分。第三轮先切回选择工具，单击项目面板搜索框 (195,131)〔130,87.33〕，坐标相对浮窗客户区左上角。看到蓝色焦点框和插入符后再依次按键，期间不清空。最后完整输入为 vaAbnrcyuphzt，计数变为 0。按 Esc 后搜索清空，计数回到 7。下文工具位置相对停靠栏左上角。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+### PR-TOOLS-106 选择工具 / V
+
+「pr:panel/tools」、「pr:tool/selection」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:panel/project」
+
+前两轮当前工具为选择工具。按 V。
+
+两轮都仍为选择工具，第 1 行蓝底。项目搜索框内追加 v，工具栏保持选择工具。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 蓝底 | 14 | 18.67 | 23.33 | 23.33 |
+
+本机图名为 tools-key-selection.png。尺寸 91 × 556〔60.67 × 370.67〕。
+
+另见本机图 tools-program-selection.png、tools-focus-program.png、tools-search-selection.png、project-key-selection.png、tools-search-project.png。
+
+### PR-TOOLS-107 向前选择轨道工具 / A
+
+「pr:panel/tools」、「pr:tool/track-select-forward」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:panel/project」
+
+前两轮当前工具为选择工具。按 A。
+
+两轮都改为向前选择轨道工具，第 2 行蓝底。项目搜索框内追加 a，工具栏保持选择工具。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 蓝底 | 14 | 50.67 | 23.33 | 23.33 |
+
+本机图名为 tools-key-track-select-forward.png。尺寸 91 × 556〔60.67 × 370.67〕。
+
+另见本机图 tools-program-track-select-forward.png、tools-search-track-select-forward.png、project-key-track-select-forward.png。
+
+### PR-TOOLS-108 向后选择轨道工具 / Shift+A
+
+「pr:panel/tools」、「pr:tool/track-select-backward」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:panel/project」
+
+前两轮当前工具为向前选择轨道工具。按 Shift+A。
+
+两轮都改为向后选择轨道工具，第 2 行蓝底。项目搜索框内追加 A，工具栏保持选择工具。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 蓝底 | 14 | 50.67 | 23.33 | 23.33 |
+
+本机图名为 tools-key-track-select-backward.png。尺寸 91 × 556〔60.67 × 370.67〕。
+
+另见本机图 tools-program-track-select-backward.png、tools-search-track-select-backward.png、project-key-track-select-backward.png。
+
+### PR-TOOLS-109 波纹编辑工具 / B
+
+「pr:panel/tools」、「pr:tool/ripple-edit」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:panel/project」
+
+前两轮当前工具为向后选择轨道工具。按 B。
+
+两轮都改为波纹编辑工具，第 3 行蓝底。项目搜索框内追加 b，工具栏保持选择工具。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 蓝底 | 14 | 82.67 | 23.33 | 23.33 |
+
+本机图名为 tools-key-ripple-edit.png。尺寸 91 × 556〔60.67 × 370.67〕。
+
+另见本机图 tools-program-ripple-edit.png、tools-search-ripple-edit.png、project-key-ripple-edit.png。
+
+### PR-TOOLS-110 滚动编辑工具 / N
+
+「pr:panel/tools」、「pr:tool/rolling-edit」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:panel/project」
+
+前两轮当前工具为波纹编辑工具。按 N。
+
+两轮都改为滚动编辑工具，第 3 行蓝底。项目搜索框内追加 n，工具栏保持选择工具。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 蓝底 | 14 | 82.67 | 23.33 | 23.33 |
+
+本机图名为 tools-key-rolling-edit.png。尺寸 91 × 556〔60.67 × 370.67〕。
+
+另见本机图 tools-program-rolling-edit.png、tools-search-rolling-edit.png、project-key-rolling-edit.png。
+
+### PR-TOOLS-111 比率拉伸工具 / R
+
+「pr:panel/tools」、「pr:tool/rate-stretch」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:panel/project」
+
+前两轮当前工具为滚动编辑工具。按 R。
+
+两轮都改为比率拉伸工具，第 3 行蓝底。项目搜索框内追加 r，工具栏保持选择工具。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 蓝底 | 14 | 82.67 | 23.33 | 23.33 |
+
+本机图名为 tools-key-rate-stretch.png。尺寸 91 × 556〔60.67 × 370.67〕。
+
+另见本机图 tools-program-rate-stretch.png、tools-search-rate-stretch.png、project-key-rate-stretch.png。
+
+### PR-TOOLS-112 剃刀工具 / C
+
+「pr:panel/tools」、「pr:tool/razor」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:panel/project」
+
+前两轮当前工具为比率拉伸工具。按 C。
+
+两轮都改为剃刀工具，第 4 行蓝底。项目搜索框内追加 c，工具栏保持选择工具。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 蓝底 | 14 | 114.67 | 23.33 | 23.33 |
+
+本机图名为 tools-key-razor.png。尺寸 91 × 556〔60.67 × 370.67〕。
+
+另见本机图 tools-program-razor.png、tools-search-razor.png、project-key-razor.png。
+
+### PR-TOOLS-113 外滑工具 / Y
+
+「pr:panel/tools」、「pr:tool/slip」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:panel/project」
+
+前两轮当前工具为剃刀工具。按 Y。
+
+两轮都改为外滑工具，第 5 行蓝底。项目搜索框内追加 y，工具栏保持选择工具。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 蓝底 | 14 | 146.67 | 23.33 | 23.33 |
+
+本机图名为 tools-key-slip.png。尺寸 91 × 556〔60.67 × 370.67〕。
+
+另见本机图 tools-program-slip.png、tools-search-slip.png、project-key-slip.png。
+
+### PR-TOOLS-114 内滑工具 / U
+
+「pr:panel/tools」、「pr:tool/slide」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:panel/project」
+
+前两轮当前工具为外滑工具。按 U。
+
+两轮都改为内滑工具，第 5 行蓝底。项目搜索框内追加 u，工具栏保持选择工具。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 蓝底 | 14 | 146.67 | 23.33 | 23.33 |
+
+本机图名为 tools-key-slide.png。尺寸 91 × 556〔60.67 × 370.67〕。
+
+另见本机图 tools-program-slide.png、tools-search-slide.png、project-key-slide.png。
+
+### PR-TOOLS-115 钢笔工具 / P
+
+「pr:panel/tools」、「pr:tool/pen」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:panel/project」
+
+前两轮当前工具为内滑工具。按 P。
+
+两轮都改为钢笔工具，第 6 行蓝底。项目搜索框内追加 p，工具栏保持选择工具。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 蓝底 | 14 | 178.67 | 23.33 | 23.33 |
+
+本机图名为 tools-key-pen.png。尺寸 91 × 556〔60.67 × 370.67〕。
+
+另见本机图 tools-program-pen.png、tools-search-pen.png、project-key-pen.png。
+
+### PR-TOOLS-116 手形工具 / H
+
+「pr:panel/tools」、「pr:tool/hand」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:panel/project」
+
+前两轮当前工具为钢笔工具。按 H。
+
+两轮都改为手形工具，第 9 行蓝底。项目搜索框内追加 h，工具栏保持选择工具。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 蓝底 | 14 | 274.67 | 23.33 | 23.33 |
+
+本机图名为 tools-key-hand.png。尺寸 91 × 556〔60.67 × 370.67〕。
+
+另见本机图 tools-program-hand.png、tools-search-hand.png、project-key-hand.png。
+
+### PR-TOOLS-117 缩放工具 / Z
+
+「pr:panel/tools」、「pr:tool/zoom」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:panel/project」
+
+前两轮当前工具为手形工具。按 Z。
+
+两轮都改为缩放工具，第 9 行蓝底。项目搜索框内追加 z，工具栏保持选择工具。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 蓝底 | 14 | 274.67 | 23.33 | 23.33 |
+
+本机图名为 tools-key-zoom.png。尺寸 91 × 556〔60.67 × 370.67〕。
+
+另见本机图 tools-program-zoom.png、tools-search-zoom.png、project-key-zoom.png。
+
+### PR-TOOLS-118 文字工具 / T
+
+「pr:panel/tools」、「pr:tool/type」、「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:panel/project」
+
+前两轮当前工具为缩放工具。按 T。
+
+两轮都改为文字工具，第 10 行蓝底。项目搜索框内追加 t，工具栏保持选择工具。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 蓝底 | 14 | 306.67 | 23.33 | 23.33 |
+
+本机图名为 tools-key-type.png。尺寸 91 × 556〔60.67 × 370.67〕。
+
+另见本机图 tools-program-type.png、tools-search-type.png、project-key-type.png、tools-search-project-after.png。
+
+### PR-TOOLS-119 字幕页没有字幕时点击灰色搜索区
+
+「pr:panel/tools」、「pr:panel/text」、「pr:tool/selection」、「pr:tool/track-select-forward」
+
+时间轴已撤销最后一条字幕轨。文本面板仍在字幕页，搜索区灰显。单击面板内 (141,118)〔94,78.67〕。先按 V，再按 A。
+
+没有看见输入光标或搜索框的蓝色焦点环，未输入字母。V 后仍是选择工具，A 后切到向前选择轨道工具。只点搜索区不保证已进入文字输入。
+
+本机图名为 tools-input-track-select-forward.png。尺寸 91 × 556〔60.67 × 370.67〕。
+
+另见本机图 text-search-tools-start.png、tools-input-selection.png、text-key-selection.png、text-key-track-select-forward.png、text-search-tools-after.png。
