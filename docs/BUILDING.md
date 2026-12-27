@@ -14,11 +14,9 @@
 - 用 [rustup](https://rustup.rs) 安装 Rust。工具链版本固定在 `rust-toolchain.toml`（Rust 1.100，带 rustfmt、clippy 和 aarch64-apple-darwin / x86_64-pc-windows-msvc 两个目标），第一次运行 `cargo` 时会自动安装。
 - macOS 12 及以上：安装 Xcode 命令行工具（`xcode-select --install`）。
 - Windows 10 21H2 及以上 / Windows 11（x64）：安装 Visual Studio Build Tools 的「使用 C++ 的桌面开发」（MSVC 和 Windows SDK）。
-- Linux（x86_64 / aarch64，Vulkan 显卡驱动）：
-  - Debian / Ubuntu：`sudo apt install libasound2-dev libxkbcommon-dev libwayland-dev pkg-config ffmpeg`
-  - Vulkan 后端在 Linux 上默认启用；读写 MP4 / MOV / ProRes 等视频通过系统 `ffmpeg` / `ffprobe` 完成（不静态链接 FFmpeg）。
-  - 文件打开/保存对话框通过纯 Rust `xdg-desktop-portal`（无需安装 GTK3）。
-- Android（arm64，构建主机为 Linux）：Android NDK（设置 `ANDROID_NDK_HOME`）、Android SDK Build-Tools、JDK 17，以及 `clang`、`libclang-dev`、`nasm`、`ninja-build`、`meson`。详见下文「Android 构建和打包」。
+- Linux（x86_64，带 Vulkan 的显卡驱动；X11 和 Wayland 都行）：Debian、Ubuntu 上 `sudo apt install libasound2-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev pkg-config`。
+  - 文件窗口走 xdg-desktop-portal，各家桌面都自带，不用 GTK。
+  - 读视频用按需下载的解码组件，和 Windows 是同一批 FFmpeg 8.1；系统里本来就是 FFmpeg 8 的不用下。导出 H.264、HEVC、ProRes 用系统的 `ffmpeg`，没装时开始渲染就会说明怎么装（`BAE_FFMPEG` 可以指定别的）。
 
 ## 常用命令
 
@@ -35,32 +33,33 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 
 cargo xtask size                         # release 构建 + 体积报告，并对照 tools/size-budget/budget.toml 检查
-cargo xtask dist                         # 打包：macOS 生成 ad-hoc 签名的 BAE.app 和 DMG，Windows 生成 zip，Linux 生成 tar.gz
+cargo xtask dist                         # 打包：macOS 生成 ad-hoc 签名的 BAE.app 和 DMG，Windows 生成 zip，Linux 生成 tar.gz（带安装脚本）
 cargo xtask bench                        # 性能基准入口（criterion）
 ```
 
 - `cargo xtask size`：M0 阶段应用本体（strip 后的 release 可执行文件）的预算是 15 MB（按 MiB 计，见 [技术架构](ARCHITECTURE.md) 第 11 节和 `tools/size-budget/budget.toml`），超出就失败。装了 cargo-bloat（`cargo install cargo-bloat`）时会附带按 crate 的体积分解。新增依赖的 PR 要写明这个命令给出的体积变化。
 - `cargo xtask dist` 的产物在 `<target 目录>/dist/`。macOS 包组装好后用 ad-hoc 签名（`codesign --sign -`，必须在 macOS 上打包），并用 `codesign --verify --deep --strict` 校验；它没有经过公证，第一次打开要到“系统设置 ▸ 隐私与安全性”里点“仍要打开”。Windows 的 exe 没有签名。安装器、Developer ID 签名和公证以后再做。
+- 试自动更新要用自己的假发布页和密钥：编译时设 `BAE_UPDATE_RELEASES`、`BAE_UPDATE_KEY`，打包加 `--for-trying-updates`。不加这个选项时，两个变量有一个设着，或者程序是带着它们编出来的，`dist` 就停下来：那样的包会从别的地方更新，不能给别人。
+- Linux 包在最老的那台 GitHub Ubuntu（现在是 22.04）上编，换新系统编的包在老系统上打不开。`tools/linux/start_check.sh <包> <文件夹>` 照用户的做法装一遍、开窗口、开菜单、退出，不用屏幕和显卡；GitHub 上每次出 Linux 包都在三个版本的 Ubuntu 上各跑一遍（`.github/workflows/linux.yml`）。
+- Linux 上读写视频的测试平时不跑（要先装解码组件和 `ffmpeg`）：`BAE_HOME=<文件夹> cargo test -p bae-media --lib -- --ignored the_component_is_downloaded`，再用同一个 `BAE_HOME` 跑 `cargo test -p bae-media --features movie-tests`。
 - 发布前签名：`cargo xtask sign <这次的包>… --from <放着前几版包的文件夹>`。每个包旁边生成 `.sig`；前几版里的每一版再生成一个差分包（`BAE-0.2.8-from-0.2.7-….zip`，约为整包的十分之一），当场拼一遍、和整包逐个文件比过才算数。`.sig` 和差分包都要一起传到发布页，再照原名搬到 rimlight.studio 的 `bae/releases/download/v<版本>/`，最后把那里的 `bae/releases/latest`（一个只写版本号的文本）改成新版本；没传差分包也能更新，只是下载整包。DMG 要在 macOS 上做，zip 在哪里都行。带前三版就够，更旧的会自己下整包。
 - 运行 `cargo xtask help` 查看全部参数。
 
-## Android 构建和打包
+## 安卓：构建、签名、查问题
 
-需要 Android NDK、Android SDK（Build-Tools 和 platform；脚本选最新的 Build-Tools，默认用 `android-35`）、JDK 17，以及上表列出的 Android 依赖。首次构建：
+在 Linux 上编（NDK 的 macOS 版也行，没试过）。要有 Android SDK（`ANDROID_HOME`：Build-Tools、一个 platform）、NDK（`ANDROID_NDK_HOME`）、JDK 17、`libclang-dev`：
 
 ```sh
 rustup target add aarch64-linux-android
-source tools/android/env.sh aarch64
-bash tools/media/build-ffmpeg-android.sh aarch64
-cargo build --release -p bae-android --target "$RUST_TARGET"
-VERSION_CODE=1 bash tools/android/package.sh aarch64
+cargo xtask dist --target aarch64-linux-android      # → target/dist/BAE-<版本>-aarch64-android.apk
 ```
 
-- 输出是 `target/dist/BAE-<版本>-android-arm64-v8a.apk`。`apps/bae-android` 是 NativeActivity 加载的 cdylib，链接同一份 `bae` 库；`apps/bae/android` 是 Activity、清单和资源。
-- APK 里带 FFmpeg 解码组件（`tools/media/build-ffmpeg-android.sh`）：项目还没有 Android 的系统解码器。它用 LGPL 共享库，不静态链接。
-- 第一次启动会申请「所有文件访问权限」，因为工程按文件路径引用素材，Android 的文档选择器返回的 content URI 不够用。
-- 默认用生成的调试密钥签名，只用于开发和测试；正式发布前要配置自己的密钥（`ANDROID_KEYSTORE` / `ANDROID_KEYSTORE_PASSWORD`）。
-- `apps/bae-android` 只在 Android 目标上编译出 `libbae_android.so`；桌面构建和测试不会链接它。
+- **结构**：`apps/bae-android` 是 NativeActivity 加载的动态库，链接的就是桌面版那份 `bae` 库；`apps/bae/android` 是 Activity、文件浏览器、清单和文字；视频和声音走系统的解码器（`crates/bae-media/src/android`），不带 FFmpeg。
+- **权限**：第一次打开或保存文件时才问“所有文件访问权限”。项目按路径引用素材，系统的文件选择器不给路径。
+- **签名**：打出来的 APK 用当场做的钥匙签名，只供试用，换一次就要先卸载再装。发布时在保管钥匙的电脑上重签，`ANDROID_KEYSTORE=<钥匙文件> tools/android/sign.sh <APK>`；怎么做钥匙、要装什么写在脚本开头。钥匙不进仓库，也不放 GitHub。钥匙或密码丢了，已经装了 BAE 的人就不能再升级。
+- **试一遍**：`tools/android/emulator.sh` 开一台没有屏幕的虚拟平板，`tools/android/start_check.sh <APK> <文件夹>` 装上、打开、点菜单、切到后台再回来。GitHub 上每次出包都跑（`.github/workflows/android.yml`）。
+- **看日志**：`adb logcat -s BAE`；文件在手机的 `Android/data/io.github.felixdad.bae/files/logs/`。要加日志：`adb shell am start -S -n io.github.felixdad.bae/.BaeActivity -e BAE_LOG debug`。
+- **查驱动崩溃**：每条图形管线编译之前先把名字写进日志，崩的时候最后一行就是它。PowerVR 的显卡（Pixel 10）会在某一条上崩，所以那上面不预先编译；要找出是哪条，加 `-e BAE_WARM_UP all` 启动。
 
 ## 环境变量
 
@@ -69,7 +68,6 @@ VERSION_CODE=1 bash tools/android/package.sh aarch64
 | `BAE_LOG` | 日志过滤，例如 `info,bae_gpu=debug`。命令行 `--log` 优先于它；都没设置时再看 `RUST_LOG` |
 | `BAE_LOG=info,bae::pace=debug` | 查“播放卡在第几帧”：每个迟到的帧一行（第几帧、时间码、隔了多少毫秒、画了多久、等素材多久、窗口最长多久没刷新），停止播放时一行列出全部间隔 |
 | `BAE_HOME` | 把配置、数据、缓存、日志、插件目录都放到这一个目录下（便携模式、测试） |
-| `BAE_FFMPEG_DIR` | Android：FFmpeg 解码组件目录；不设置时看应用数据目录下的 `Decoders/ffmpeg` |
 | `BAE_GPU_BACKEND` | 指定图形后端：`metal`、`dx12` 或 `vulkan`（`vulkan` 需要用 `--features bae-gpu/vulkan` 构建） |
 | `BAE_GPU_ADAPTER` | 只用名字里包含这段文字的显卡（不区分大小写）；`software` 表示软件光栅器（WARP 等） |
 | `BAE_GPU_POWER` | 显卡偏好：`high`（独显，默认）或 `low`（集显） |
@@ -85,7 +83,7 @@ VERSION_CODE=1 bash tools/android/package.sh aarch64
 - macOS：`~/Library/Logs/BAE/`，崩溃报告在 `~/Library/Logs/BAE/Crashes/`
 - Windows：`%LOCALAPPDATA%\BAE\Logs\`，崩溃报告在 `%LOCALAPPDATA%\BAE\Logs\Crashes\`
 - Linux：`$XDG_STATE_HOME/bae/logs/`（默认 `~/.local/state/bae/logs/`），崩溃报告在同级 `crashes/`
-- Android：`Android/data/dev.bae.port/files/logs/`（`BAE_HOME` 设在这里），崩溃报告在 `logs/crashes/`
+- 安卓：`Android/data/io.github.felixdad.bae/files/logs/`，崩溃报告在 `logs/crashes/`
 - 设置了 `BAE_HOME` 时：`<BAE_HOME>/logs/` 和 `<BAE_HOME>/logs/crashes/`
 
 完整的目录表（配置、缓存、插件目录等）见 `crates/bae-platform/src/dirs.rs`。
@@ -94,7 +92,7 @@ VERSION_CODE=1 bash tools/android/package.sh aarch64
 
 - debug 构建里所有第三方依赖按 `opt-level = 2` 优化（根 `Cargo.toml` 的 `[profile.dev.package."*"]`），工作区自己的 crate 不优化、带行号信息。第一次构建慢一些，但 wgpu / egui / vello 在 debug 下也够流畅，日常开发用 debug 构建即可。
 - release 构建用 fat LTO、`codegen-units = 1` 并去掉符号，构建时间较长，主要给 `cargo xtask size` / `dist` 和性能测试用。
-- GitHub Actions 的 Android 构建用 thin LTO 和 16 个 codegen units（`CARGO_PROFILE_RELEASE_*` 环境变量），因为 16 GB 的托管 runner 跑不动默认的 fat LTO。本地发布构建仍用根 `Cargo.toml` 的配置。
+- 安卓用 thin LTO（`tools/android/env.sh`）：16 GB 内存的 GitHub 机器跑不动 fat LTO。
 
 ## 相关文档
 

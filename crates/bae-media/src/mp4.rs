@@ -493,6 +493,20 @@ fn video_track(moov: &[u8]) -> Option<&[u8]> {
         .map(|(_, trak)| trak)
 }
 
+/// The bytes of every sample of the first video track, in decode order
+/// (`stsz`).
+#[cfg(test)]
+pub(crate) fn video_sample_sizes(moov: &[u8]) -> Option<Vec<u32>> {
+    let stsz = find_path(video_track(moov)?, &[b"mdia", b"minf", b"stbl", b"stsz"])?;
+    // Version and flags, one size for all samples (or 0), the count, then
+    // a size each.
+    let (same, count) = (be_u32(stsz, 4)?, be_u32(stsz, 8)? as usize);
+    if same != 0 {
+        return Some(vec![same; count]);
+    }
+    (0..count).map(|i| be_u32(stsz, 12 + 4 * i)).collect()
+}
+
 /// The size of the coded pictures of a QuickTime / MPEG-4 movie, from its
 /// header alone (no decoder is opened).
 pub fn picture_size(path: &Path) -> Option<[u32; 2]> {

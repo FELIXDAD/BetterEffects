@@ -227,7 +227,10 @@ impl FfmpegEncoder {
         // SAFETY: the pipe's own descriptor; it stays as it is where that fails.
         unsafe { libc::fcntl(pictures.as_raw_fd(), libc::F_SETPIPE_SZ, 1 << 20) };
         Ok(Self {
-            settings: settings.clone(),
+            settings: EncodeSettings {
+                constant_bit_rate: holds_the_rate(settings, encoder),
+                ..settings.clone()
+            },
             input: (input, alpha),
             running,
             pictures: Some(BufWriter::with_capacity(1 << 20, pictures)),
@@ -397,11 +400,26 @@ fn arguments(command: &mut Command, settings: &EncodeSettings, input: PixelForma
         }
     };
     if matches!(settings.codec, VideoCodec::H264 | VideoCodec::Hevc) {
+        // (What Windows' encoder gets where none is asked for.)
+        let rate = settings.bit_rate.unwrap_or(16_000_000);
         match (settings.bit_rate, crf) {
-            (None, Some(crf)) => command.args(["-crf", &crf]),
-            // (What Windows' encoder gets where none is asked for.)
-            (rate, _) => command.args(["-b:v", &rate.unwrap_or(16_000_000).to_string()]),
-        };
+            (None, Some(crf)) => {
+                command.args(["-crf", &crf]);
+            }
+            _ => {
+                command.args(["-b:v", &rate.to_string()]);
+            }
+        }
+        if holds_the_rate(settings, encoder) {
+            let rate = rate.to_string();
+            command
+                .args(["-minrate", &rate, "-maxrate", &rate, "-bufsize", &rate])
+                .args(match encoder {
+                    "libx265" => ["-x265-params", "log-level=error:strict-cbr=1"],
+                    // (Filled up where a picture needs less.)
+                    _ => ["-x264-params", "nal-hrd=cbr"],
+                });
+        }
     }
     if let Some(distance) = settings.effective_keyframe_interval() {
         command.args(["-g", &distance.to_string()]);
@@ -417,6 +435,13 @@ fn arguments(command: &mut Command, settings: &EncodeSettings, input: PixelForma
         command.args(["-movflags", "+faststart"]);
     }
     command.arg(&settings.path);
+}
+
+/// Whether the movie gets the same bit rate all the time.
+fn holds_the_rate(settings: &EncodeSettings, encoder: &str) -> bool {
+    settings.constant_bit_rate
+        && settings.bit_rate.is_some()
+        && matches!(encoder, "libx264" | "libx265")
 }
 
 impl Encoder for FfmpegEncoder {
