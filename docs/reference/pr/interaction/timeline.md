@@ -1,6 +1,6 @@
 # 时间轴 / Timelines
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 238 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记、时码、过渡、音量、目标轨、锁定、输出、启用、链接、编组、间隙、轻移、框选及同轨和跨轨拖放的修饰键时序。吸附边界和更多焦点组合待补。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 241 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记、时码、过渡、音量、目标轨、锁定、输出、启用、链接、编组、间隙、轻移、框选、同轨和跨轨拖放的修饰键时序，以及片段对播放头的吸附。其他焦点与工具边界待补。
 
 101 至 105 覆盖 「pr:panel/timeline」、「pr:menu/window.timelines」。详见 [timeline.json](timeline.json)。
 
@@ -3236,3 +3236,55 @@ V2 和 A1 各新增 [967,1767)，彼此链接。原第二段视频完整，原�
 本机图名为 timeline-b-cdriseholdctrl.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
 
 另见本机图 timeline-b-cdriseholdctrlfirst.png、timeline-b-cdriseholdctrlsecond.png、timeline-b-cdriseholdctrlthird.png、timeline-b-cdriseholdctrlundo.png。
+
+## 选择工具拖动时，片段左边缘吸附到播放头
+
+25 fps，链接选择、同步锁定开启。目标为 V1 和 A1。两轨未锁，各有四段，序列范围依次为 [0,800)、[800,1600)、[1600,2400)、[2400,3200)，源入点依次为 0、800、0、800。每一对音视频独立链接。时间轴有焦点，播放头在 967 帧，未设序列入出点。每次先点空白取消选择，再用 V 工具按住第二段画面。坐标原点是时间轴左上角。V1 底图的第二段左边缘 x=669〔446〕，蓝色播放头中心 x=744〔496〕，相差约 75〔50〕。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。
+
+按在 (886,474)〔590.67,316〕。下文位移均从按下处向右算，每步 1〔0.67〕像素，各停约 136 ms。播放头在 967，距原起点 167 帧。吸住时的提示为 +00:00:06:17。量预览白框最右边的连续亮列，避免被左边缘的蓝线遮住。以 y=415 至 487〔276.67 至 324.67〕间 R 大于 130 的像素超过 55 个为准。JSON 按采集顺序列出每步位移与检测到的最右亮列。每次末端先按 Esc，后松鼠标。
+
+下表把原片段左边缘加上鼠标位移，得到未吸附时的估计位置。吸住的左右边界距蓝线约 −17、+18〔−11.33、+12〕。这是片段对播放头的结果，剃刀对播放头另见工具记录。
+
+| 位移 150%〔100%〕 | 估计左边缘 x 150%〔100%〕 | 开吸附 | 关吸附 |
+|---|---|---|---|
+| 57〔38〕 | 726〔484〕 | 未吸住 | 未吸住 |
+| 58〔38.67〕 | 727〔484.67〕 | 吸住 | 未吸住 |
+| 75〔50〕 | 744〔496〕 | 吸住 | 正好重合 |
+| 93〔62〕 | 762〔508〕 | 吸住 | 未吸住 |
+| 94〔62.67〕 | 763〔508.67〕 | 未吸住 | 未吸住 |
+
+### PR-TIMELINE-239 从左侧接近，再越过播放头
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.snap-in-timeline」
+
+序列菜单的在时间轴中对齐有勾。点空白清掉白框。先右拖 48〔32〕，逐像素增加至 102〔68〕。
+
+57〔38〕时提示 +00:00:05:02。58 至 93〔38.67 至 62〕共 36 个点的白框位置相同，94〔62.67〕离开吸附。取消后原第二对仍有白框。四对片段未移动，播放头留在 967。
+
+本机图名为 timeline-b-cdsnforward.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-cdsnforwarddx57.png、timeline-b-cdsnforwarddx58.png、timeline-b-cdsnforwarddx75.png、timeline-b-cdsnforwarddx93.png、timeline-b-cdsnforwarddx94.png。
+
+### PR-TIMELINE-240 从右侧回拖，检查吸附是否滞后
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.snap-in-timeline」
+
+对齐仍开。点空白清掉白框。先右拖 102〔68〕，逐像素减少至 48〔32〕。
+
+94〔62.67〕时提示 +00:00:08:10。回到 93〔62〕吸住，经过 58〔38.67〕仍吸住，57〔38〕退出。整个区间与 239 一致。取消后原第二对仍有白框。四对片段未移动，播放头留在 967。
+
+本机图名为 timeline-b-cdsnback.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-cdsnbackdx57.png、timeline-b-cdsnbackdx58.png、timeline-b-cdsnbackdx75.png、timeline-b-cdsnbackdx93.png、timeline-b-cdsnbackdx94.png。
+
+### PR-TIMELINE-241 取消对齐，用相同速度横拖
+
+「pr:panel/timeline」、「pr:tool/selection」、「pr:menu/sequence.snap-in-timeline」
+
+点序列菜单的在时间轴中对齐，重新展开确认勾已消失。点空白清掉白框。如 239，从 48〔32〕扫到 102〔68〕。
+
+只有 75〔50〕与吸住位置相同。60、75、90〔40、50、60〕处提示依次为 +00:00:05:08、+00:00:06:17、+00:00:08:00。测完点回对齐，核对勾恢复。取消后原第二对仍有白框。四对片段未移动，播放头留在 967。
+
+本机图名为 timeline-b-cdsnoff.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-cdsnoffdx59.png、timeline-b-cdsnoffdx60.png、timeline-b-cdsnoffdx75.png、timeline-b-cdsnoffdx90.png、timeline-b-cdsnoffdx91.png。
