@@ -923,6 +923,7 @@ dependencies = [
  "bae-gpu",
  "bae-interop-ae",
  "bae-interop-ai",
+ "bae-media",
  "bae-model",
  "bae-render",
  "bae-text",
@@ -1412,10 +1413,10 @@ name = "bae-ui-draw"
 version = "0.2.5"
 dependencies = [
  "bae-app",
+ "bae-blocks",
  "bae-draw",
  "bae-gpu",
  "bae-interop-ai",
- "bae-media",
  "bae-model",
  "bae-platform",
  "bae-render",
