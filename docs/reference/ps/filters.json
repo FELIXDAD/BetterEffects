@@ -4300,194 +4300,222 @@
           "label": "矩阵1行1列",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-001"
         },
         {
           "label": "矩阵1行2列",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-002"
         },
         {
           "label": "矩阵1行3列",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-003"
         },
         {
           "label": "矩阵1行4列",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-004"
         },
         {
           "label": "矩阵1行5列",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-005"
         },
         {
           "label": "矩阵2行1列",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-006"
         },
         {
           "label": "矩阵2行2列",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-007"
         },
         {
           "label": "矩阵2行3列",
           "initialText": "-1",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-008"
         },
         {
           "label": "矩阵2行4列",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-009"
         },
         {
           "label": "矩阵2行5列",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-010"
         },
         {
           "label": "矩阵3行1列",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-011"
         },
         {
           "label": "矩阵3行2列",
           "initialText": "-1",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-012"
         },
         {
           "label": "矩阵3行3列",
           "initialText": "5",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-013"
         },
         {
           "label": "矩阵3行4列",
           "initialText": "-1",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-014"
         },
         {
           "label": "矩阵3行5列",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-015"
         },
         {
           "label": "矩阵4行1列",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-016"
         },
         {
           "label": "矩阵4行2列",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-017"
         },
         {
           "label": "矩阵4行3列",
           "initialText": "-1",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-018"
         },
         {
           "label": "矩阵4行4列",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-019"
         },
         {
           "label": "矩阵4行5列",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-020"
         },
         {
           "label": "矩阵5行1列",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-021"
         },
         {
           "label": "矩阵5行2列",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-022"
         },
         {
           "label": "矩阵5行3列",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-023"
         },
         {
           "label": "矩阵5行4列",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-024"
         },
         {
           "label": "矩阵5行5列",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -999,
+          "maximum": 999,
+          "rangeCase": "PS-CUSTOMRANGE-025"
         },
         {
           "label": "缩放",
           "initialText": "1",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 9999,
+          "rangeCase": "PS-CUSTOMRANGE-026"
         },
         {
           "label": "位移",
           "initialText": null,
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": -9999,
+          "maximum": 9999,
+          "rangeCase": "PS-CUSTOMRANGE-027"
         }
       ],
       "observations": [
-        "custom-filter"
+        "custom-filter",
+        "custom-ranges"
       ]
     },
     {
