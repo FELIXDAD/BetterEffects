@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::cleanup::{ReduceProject, ReduceProjectParams, identity, items};
 use crate::layer::{CopiedLayer, PasteLayers, PasteLayersParams, copy_layers};
 use crate::query::{self, ASSETS_FOLDER, COMPS_FOLDER, SOLIDS_FOLDER};
-use crate::util::{composed_tree, ensure_folder, fail, insert, map_refs};
+use crate::util::{child, composed_tree, ensure_folder, fail, insert, map_refs};
 
 pub struct PasteFromAe {
     pub(crate) effects: Effects,
@@ -129,7 +129,7 @@ fn theirs(trees: &[PrimTree]) -> Result<Stage, CommandError> {
     stage.transact(&AuthorId::system(), "", |tx| -> Result<(), CommandError> {
         for tree in trees {
             tx.apply(Op::RestorePrim {
-                path: PrimPath::root().child(&tree.name)?,
+                path: child(&PrimPath::root(), &tree.name)?,
                 tree: tree.clone(),
                 index: None,
             })?;
@@ -159,7 +159,7 @@ fn destinations(
     let mut moved = Vec::with_capacity(trees.len());
     let (mut new, mut taken) = (Vec::new(), HashSet::new());
     for mut tree in trees {
-        let from = PrimPath::root().child(&tree.name)?;
+        let from = child(&PrimPath::root(), &tree.name)?;
         if from == *comp {
             continue;
         }
@@ -174,7 +174,7 @@ fn destinations(
             _ if matches!(kind, Some(Value::Enum(kind)) if kind == "solid") => SOLIDS_FOLDER,
             _ => ASSETS_FOLDER,
         };
-        let folder = PrimPath::new(folder)?;
+        let folder = PrimPath::new(folder).expect("valid");
         ensure_folder(tx, &folder)?;
         let stage = tx.stage();
         let base = query::own_name(stage, &tree.name);
@@ -182,7 +182,7 @@ fn destinations(
             let free = query::child_name_is_free(stage, &folder, name);
             free && folder.child(name).is_ok_and(|path| !taken.contains(&path))
         });
-        let to = folder.child(&name)?;
+        let to = child(&folder, &name)?;
         taken.insert(to.clone());
         moved.push((from, to.clone()));
         tree.name = name;
@@ -211,11 +211,8 @@ pub fn alone(
             let name = bae_model::AttrSpec::with_value(name);
             tree.spec.attrs.insert("name".into(), name);
             let root = PrimPath::root();
-            let path = root.child(&query::unique_child_name(
-                tx.stage(),
-                &root,
-                "bae_clipboard",
-            ))?;
+            let name = query::unique_child_name(tx.stage(), &root, "bae_clipboard");
+            let path = child(&root, &name)?;
             tree.name = path.name().to_owned();
             insert(tx, &path, tree, None, Place::Last)?;
             let paste = PasteLayersParams {
