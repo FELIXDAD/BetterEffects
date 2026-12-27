@@ -1521,14 +1521,15 @@ impl crate::Surface for Surface {
 
         // BAE: how often pictures are presented is said with each of them. The images on the
         // screen are kept when nothing else is new (BAE-PATCH.md).
-        if let Some(sc) = self.swap_chain.write().as_mut()
-            && sc.format == config.format
-            && sc.size == config.extent
-            && sc.color_space == config.color_space
-            && sc.resources.len() == swap_chain_buffer as usize
-        {
-            sc.present_mode = config.present_mode;
-            return Ok(());
+        if let Some(sc) = self.swap_chain.write().as_mut() {
+            let same = sc.format == config.format
+                && sc.size == config.extent
+                && sc.color_space == config.color_space
+                && sc.resources.len() == swap_chain_buffer as usize;
+            if same {
+                sc.present_mode = config.present_mode;
+                return Ok(());
+            }
         }
 
         let mut free = false;
