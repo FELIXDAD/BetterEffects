@@ -160,7 +160,7 @@ fn a_photoshop_picture_becomes_its_layers() {
         .join("../bae-interop-psd/tests/fixtures/art.psd");
     let mut h = Harness::new();
     let (comp, _, _) = h.comp_with_layers();
-    let merged = crate::dialogs::photoshop::merged_footage(&file).unwrap();
+    let merged = bae_import::photoshop::merged_footage(&file).unwrap();
     let out = h.run("item.import", json!({"files": [merged], "comp": comp}));
     let footage = PrimPath::new(out["items"][0].as_str().unwrap()).unwrap();
     let top = |h: &Harness| {
