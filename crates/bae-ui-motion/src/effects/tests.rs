@@ -2,6 +2,7 @@
 //! the apply actions, the Effect Controls panel and drag payloads.
 
 use bae_app::{AppBuilder, Resources};
+use bae_effects::EffectInfo;
 use bae_model::{AuthorId, CommandRegistry, PrimPath, Stage, Value};
 use bae_ui::menu::MenuContext;
 use bae_ui::{ActionHandler, Invocation, Panel, PanelContext, PanelId, PanelRequests};
@@ -1020,7 +1021,19 @@ fn selective_colors_slider_rows_are_the_selected_groups() {
         .registered_def();
     let rows = |fx: &Fx, at: Time| {
         let mut eval = crate::common::EvalCache::default();
-        [2, 3, 6, 9, 30].map(|id| row_param(&mut eval, &fx.stage, &effect, &def, id, at))
+        [2, 3, 6, 9, 30].map(|id| {
+            row_param(
+                &mut controls::LayerControls {
+                    session: &SharedSession::default(),
+                    eval: &mut eval,
+                },
+                &fx.stage,
+                &effect,
+                &def,
+                id,
+                at,
+            )
+        })
     };
     let set = |fx: &mut Fx, id: u32, v: Value| {
         let attr = param_attr(id);
@@ -2309,14 +2322,14 @@ fn dragged_effects_reorder_as_a_group() {
     session
         .lock()
         .select_effects(vec![fill.clone(), blur.clone()]);
-    let drag = EffectDrag::existing(&fx.stage, &session, &fill);
+    let drag = dragged(&fx.stage, &session, &fill);
     let moved = drag.moved_within(&layer).unwrap().to_vec();
     assert_eq!(
         moved,
         [blur.clone(), fill.clone()],
         "the selected ones, in stack order"
     );
-    let unselected = EffectDrag::existing(&fx.stage, &session, &tint);
+    let unselected = dragged(&fx.stage, &session, &tint);
     assert_eq!(
         unselected.moved_within(&layer).unwrap(),
         std::slice::from_ref(&tint)
@@ -2624,8 +2637,10 @@ fn an_effect_short_of_memory_is_marked() {
         let session = fx.resources.get::<SharedSession>().unwrap().clone();
         let mut eval = Default::default();
         controls::short_of_memory(
-            &session,
-            &mut eval,
+            &mut controls::LayerControls {
+                session: &session,
+                eval: &mut eval,
+            },
             &fx.stage,
             &effect,
             &def,
@@ -2663,7 +2678,16 @@ fn an_effect_that_leaves_particles_out_is_marked() {
         let session = fx.resources.get::<SharedSession>().unwrap().clone();
         let mut eval = Default::default();
         let now = bae_model::Time::ZERO;
-        controls::short_of_memory(&session, &mut eval, &fx.stage, &effect, &def, now)
+        controls::short_of_memory(
+            &mut controls::LayerControls {
+                session: &session,
+                eval: &mut eval,
+            },
+            &fx.stage,
+            &effect,
+            &def,
+            now,
+        )
     };
     assert_eq!(warning(30_000.0), None);
     let instance = bae_render::RenderEffect {

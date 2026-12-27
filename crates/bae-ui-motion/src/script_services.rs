@@ -231,7 +231,9 @@ fn call_system(command: &str) -> Result<Value> {
         c.arg("-c").arg(command);
         c
     };
-    let out = cmd
+    // A panel that asks something of the system every few seconds would flash a black window
+    // over whatever is in front each time.
+    let out = bae_platform::process::without_console(&mut cmd)
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(|e| e.to_string())?;
@@ -591,9 +593,9 @@ impl Desktop {
         let Some(path) = args["path"].as_str().map(|p| self.output(Path::new(p))) else {
             return Ok(None);
         };
-        let kinds = ["bae", "baez", bae_interop_ae::AEP_EXTENSION];
-        let kind = path.extension().and_then(|e| e.to_str());
-        if kind.is_some_and(|e| kinds.iter().any(|k| e.eq_ignore_ascii_case(k))) {
+        let ours = bae_model::project::is_named_project_or_package(&path);
+        let aep = |e: &std::ffi::OsStr| e.eq_ignore_ascii_case(bae_interop_ae::AEP_EXTENSION);
+        if ours || path.extension().is_some_and(aep) {
             Ok(Some(path))
         } else {
             Err("save a project with a .bae, .baez or .aep extension".into())

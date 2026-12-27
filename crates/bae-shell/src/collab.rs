@@ -166,10 +166,25 @@ pub fn read_shared(
     Ok(())
 }
 
-/// This installation's ID in shared folders, kept in the state folder so
+/// This program's ID in shared folders: the installation's
+/// ([`installation_id`]), with the program's name after it in BAI and BPR.
+/// The same project can be open in two of them, which are two at work there.
+pub fn client_id(state: Option<&Path>) -> ClientId {
+    let id = installation_id(state);
+    let product = bae_platform::product();
+    if *product == bae_platform::BAE {
+        return id;
+    }
+    ClientId::new(&format!("{id}{PROGRAM}{}", product.binary)).unwrap_or(id)
+}
+
+/// Between an installation's ID and the program's name.
+const PROGRAM: &str = "-in-";
+
+/// This installation's ID, kept in the common state folder so
 /// every launch writes the same log (`BAE_HOME` gives a second BAE on the
 /// same machine its own).
-pub fn client_id(state: Option<&Path>) -> ClientId {
+fn installation_id(state: Option<&Path>) -> ClientId {
     let file = state.map(|dir| dir.join("collab-client-id"));
     if let Some(id) = file
         .as_ref()
@@ -444,11 +459,12 @@ pub fn version_error(error: &anyhow::Error) -> String {
 }
 
 /// This installation's color for the others: one of the label colors,
-/// picked by its client ID, so it stays the same.
+/// picked by its ID, so it stays the same, in each of our programs.
 pub fn color_of(client: &ClientId) -> Color32 {
+    let id = client.as_str();
+    let installation = id.split_once(PROGRAM).map_or(id, |(id, _)| id);
     // FNV-1a: stable across runs and platforms.
-    let hash = client
-        .as_str()
+    let hash = installation
         .bytes()
         .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
             (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
@@ -463,7 +479,7 @@ pub const EDITING_NOW: std::time::Duration = std::time::Duration::from_secs(4);
 /// What this user shows the others: who, in which color, what they selected
 /// and have open, their comp and time, the property they edit (`edited`,
 /// else the one selected in the Timeline), the panel in front, and the
-/// properties they are changing right now: those the session noted within
+/// properties they are changing right now: those the workspace noted within
 /// [`EDITING_NOW`] and `just_changed` (the last property changed, by any
 /// command, within it).
 #[allow(clippy::too_many_arguments)]
@@ -471,7 +487,7 @@ pub fn local_presence(
     author: &AuthorId,
     name: &str,
     color: Color32,
-    session: Option<&bae_ui_motion::SharedSession>,
+    craft: Option<&dyn bae_ui::Craft>,
     edited: Option<(PrimPath, String)>,
     just_changed: Option<(PrimPath, String)>,
     panel: Option<String>,
@@ -486,24 +502,30 @@ pub fn local_presence(
         property: edited.map(|(path, attr)| PropertyRef { path, attr }),
         ..Default::default()
     };
-    if let Some(session) = session {
-        let s = session.lock();
-        state.selection = s.selected_layers.clone();
-        let samples = s.drag_samples();
+    if let Some(craft) = craft {
+        use bae_ui::Part;
+        let s = craft.selection();
+        let whole = s.parts.iter().filter_map(|part| match part {
+            Part::Layer(p) | Part::Object(p) | Part::Artboard(p) | Part::Clip(p) => Some(p),
+            _ => None,
+        });
+        state.selection = whole.cloned().collect();
+        let samples = craft.dragging();
         if !samples.is_empty() {
             state
                 .extra
                 .insert("preview".into(), serde_json::json!(samples));
         }
-        state.open = s.open_comps.clone();
-        state.playhead = s.active_comp.clone().map(|comp| Playhead {
-            time: s.time(&comp),
+        state.open = craft.open();
+        // (A drawing has no time; that they are in it is said the same way.)
+        state.playhead = s.open.clone().map(|comp| Playhead {
+            time: s.time.unwrap_or_default(),
             comp,
         });
         // The advisory lock: the comp being worked on, and the prims of the
         // properties being changed.
-        state.editing = s.active_comp.clone().into_iter().collect();
-        let mut props = s.editing_props(EDITING_NOW);
+        state.editing = s.open.clone().into_iter().collect();
+        let mut props = craft.changing(EDITING_NOW);
         props.extend(just_changed.clone());
         for (path, attr) in props {
             if !state.editing.contains(&path) {
@@ -515,9 +537,12 @@ pub fn local_presence(
             }
         }
         if state.property.is_none() {
-            state.property = s.selected_props.first().map(|(path, attr)| PropertyRef {
-                path: path.clone(),
-                attr: attr.clone(),
+            state.property = s.parts.iter().find_map(|part| match part {
+                Part::Property(path, attr) => Some(PropertyRef {
+                    path: path.clone(),
+                    attr: attr.clone(),
+                }),
+                _ => None,
             });
         }
     }
@@ -658,10 +683,9 @@ pub fn presence_step_with_pointer(
     }
 }
 
-/// This user's pointer for the others: over a comp in a viewer
-/// ([`bae_ui_motion::Session::my_pointer`]).
-pub fn pointer_of(session: Option<&bae_ui_motion::SharedSession>) -> Option<bae_sync::PointerPos> {
-    let at = session?.lock().my_pointer()?;
+/// This user's pointer for the others ([`bae_ui::Craft::pointer`]).
+pub fn pointer_of(craft: Option<&dyn bae_ui::Craft>) -> Option<bae_sync::PointerPos> {
+    let at = craft?.pointer()?;
     Some(wire_of(&at, None))
 }
 
@@ -1863,6 +1887,17 @@ mod tests {
     /// The name someone goes by: the history's, else their presence's
     /// while online, else none (their account name shows); agents keep
     /// theirs (#1158).
+    /// One person in two of our programs: two clients, in one color.
+    #[test]
+    fn a_person_has_one_color_in_every_program() {
+        let id = |s: &str| ClientId::new(s).unwrap();
+        let installation = id("0123456789abcdef");
+        let color = color_of(&installation);
+        assert_eq!(color_of(&id("0123456789abcdef-in-bpr")), color);
+        let others = (0..16).map(|n| color_of(&id(&format!("{n}-other"))));
+        assert!(others.into_iter().any(|c| c != color));
+    }
+
     #[test]
     fn names_come_from_the_history_then_the_presence() {
         let author = |a: &str| bae_model::AuthorId::new(a).unwrap();

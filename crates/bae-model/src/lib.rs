@@ -31,6 +31,7 @@ mod ids;
 mod json;
 mod kept;
 pub mod layer_styles;
+pub mod making;
 mod op;
 pub mod outline;
 mod parts;
@@ -46,6 +47,7 @@ mod stage;
 pub mod stroke;
 mod sublayer;
 mod text;
+pub mod tiles;
 mod time;
 mod value;
 
@@ -84,8 +86,9 @@ pub use sublayer::{Sublayer, SublayerMirror, copy_in_steps, export_in_steps};
 pub use text::{
     AnchorGrouping, AutoKern, BaselineDirection, BaselineOption, BoxAlign, DigitSet, FillAndStroke,
     FirstBaseline, LineOrientation, ParagraphStyle, StyleRun, TextBox, TextDocument, TextJoin,
-    TextStyle,
+    TextReplacement, TextStyle,
 };
+pub use tiles::{BlockName, TileFormat, Tiles};
 pub use time::{FrameRate, Time, TimeRange};
 pub use value::{BezierPath, FeatherPoint, Value, ValueType, base64_bytes, drawable};
 

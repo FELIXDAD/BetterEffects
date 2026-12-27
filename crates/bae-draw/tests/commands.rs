@@ -537,6 +537,39 @@ fn groups_and_masks_come_apart_as_they_were() {
     assert!(me.tries("art.ungroup", json!({"groups": [b]})).is_err());
 }
 
+/// Alt while something is dragged, and Copy in the dialogs of the Transform menu.
+#[test]
+fn copies_are_above_their_own_and_go_where_these_would() {
+    let mut me = Person::new("me");
+    let (drawing, layer, [a, b, c]) = abc(&mut me);
+    let within = p(&layer);
+    let group = me.run("art.group", json!({"objects": [a, b], "name": "g"}));
+    let before = me.seen(&drawing);
+    let text = me.text();
+    let one = |me: &Person, path: &PrimPath| {
+        let all = place::in_drawing(&me.stage, &path.parent().unwrap());
+        let r = place::bounds(&me.stage, path, all).unwrap();
+        [r.x0, r.y0].map(|v| v.round() as i64)
+    };
+    me.run(
+        "art.transform",
+        json!({"objects": [group["path"], c], "move": [0.0, 50.0], "copy": true, "prims": ["one"]}),
+    );
+    assert_eq!(me.names(&within), "g(a b) g(a b) c c");
+    // The originals are where they were (and the lower ones), all of it is one step.
+    let copy = within.child("one").unwrap();
+    let [was, is] = [&p(&group["path"]), &copy].map(|path| one(&me, path));
+    assert_eq!([is[0], is[1]], [was[0], was[1] + 50]);
+    let inside = query::artwork(&me.stage, &copy);
+    let own = query::artwork(&me.stage, &p(&group["path"]));
+    let names = |all: &[PrimPath]| all.iter().map(|p| p.name().to_owned()).collect::<Vec<_>>();
+    assert!(names(&inside).iter().all(|n| !names(&own).contains(n)));
+    let taken = json!({"objects": [c], "copy": true, "prims": ["one"]});
+    assert!(me.tries("art.transform", taken).is_err());
+    me.undo();
+    assert_eq!((me.text(), me.seen(&drawing)), (text, before));
+}
+
 #[test]
 fn what_is_locked_stays() {
     let mut me = Person::new("me");
@@ -915,4 +948,149 @@ fn how_long_ten_thousand_objects_take() {
         timed("art.ungroup", json!({"groups": [group["path"]]}));
         // (Back to the paths they had: ungrouped, they are in the layer again.)
     }
+}
+
+/// Measured: three squares in Illustrator 30.4 (red, blue, red, from below; another object
+/// between the lower two), and what each button of the Pathfinder panel makes of them.
+#[test]
+fn pathfinder_is_as_in_illustrator() {
+    let square = |name: &str, at: [f64; 2], size: [f64; 2], fill: [f64; 3], stroke: f64| {
+        let color = |[r, g, b]: [f64; 3]| json!({"type": "color", "value": [r, g, b, 1.0]});
+        let mut new = rectangle(name, at, size);
+        new["set"] = json!({
+            "fill:kind": kind("color"),
+            "fill:color": color(fill),
+            "stroke:kind": kind("color"),
+            "stroke:color": color([stroke; 3]),
+        });
+        new
+    };
+    let (red, blue) = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    type Seen = (&'static str, f64, [i64; 4]);
+    let one = |fill, stroke, at| vec![(fill, stroke, at)];
+    // The fill, the stroke (0: none) and the bounds of each piece.
+    let cases: Vec<(&str, Vec<Seen>)> = vec![
+        ("unite", one("red", 0.3, [10, 10, 70, 70])),
+        ("intersect", one("red", 0.3, [30, 30, 40, 50])),
+        (
+            "exclude",
+            vec![
+                ("red", 0.3, [30, 30, 40, 50]),
+                ("red", 0.3, [20, 50, 30, 60]),
+                ("red", 0.3, [30, 30, 70, 70]),
+                ("red", 0.3, [10, 10, 50, 50]),
+            ],
+        ),
+        ("minus_front", one("red", 0.1, [10, 10, 50, 50])),
+        ("minus_back", one("red", 0.3, [20, 50, 30, 60])),
+        (
+            "divide",
+            vec![
+                ("red", 0.3, [30, 30, 40, 50]),
+                ("red", 0.3, [30, 50, 40, 60]),
+                ("red", 0.3, [20, 20, 40, 50]),
+                ("red", 0.3, [20, 50, 30, 60]),
+                ("blue", 0.2, [40, 30, 50, 50]),
+                ("blue", 0.2, [30, 30, 70, 70]),
+                ("red", 0.1, [10, 10, 50, 50]),
+            ],
+        ),
+        (
+            "trim",
+            vec![
+                ("red", 0.0, [20, 20, 40, 60]),
+                ("blue", 0.0, [30, 30, 70, 70]),
+                ("red", 0.0, [10, 10, 50, 50]),
+            ],
+        ),
+        (
+            "merge",
+            vec![
+                ("red", 0.0, [10, 10, 50, 60]),
+                ("blue", 0.0, [30, 30, 70, 70]),
+            ],
+        ),
+        (
+            "crop",
+            vec![
+                ("blue", 0.0, [30, 30, 40, 60]),
+                ("red", 0.0, [20, 20, 40, 50]),
+                ("none", 0.0, [20, 50, 30, 60]),
+            ],
+        ),
+    ];
+    for (how, mut wanted) in cases {
+        let mut me = Person::new("me");
+        let made = me.run("drawing.create", json!({}));
+        let objects = json!([
+            square("t", [30.0, 40.0], [20.0, 40.0], red, 0.3),
+            square("b", [50.0, 50.0], [40.0, 40.0], blue, 0.2),
+            square("m", [155.0, 15.0], [10.0, 10.0], blue, 0.5),
+            square("a", [30.0, 30.0], [40.0, 40.0], red, 0.1),
+        ]);
+        let new = me.run(
+            "art.create",
+            json!({"within": made["layer"], "objects": objects}),
+        );
+        let paths = &new["paths"];
+        let some = json!([paths[3], paths[0], paths[1]]);
+        let before = me.text();
+        let out = me.run("art.pathfinder", json!({"objects": some, "how": how}));
+        let left = me.stage.children(&p(&made["layer"]));
+        assert_eq!(
+            left,
+            [p(&out["path"]), p(&paths[2])],
+            "{how}: in the place of the topmost"
+        );
+        let inside = query::artwork(&me.stage, &left[0]);
+        let pieces = if inside.is_empty() {
+            vec![left[0].clone()]
+        } else {
+            inside
+        };
+        let mut seen: Vec<Seen> = Vec::new();
+        for piece in pieces {
+            let view = me.stage.prim(&piece).unwrap();
+            let color = |item: &str| match view.value(&format!("{item}:color")) {
+                Some(Value::Color(c)) => Some(*c),
+                _ => None,
+            };
+            let fill = match color("fill") {
+                Some([r, ..]) if r > 0.5 => "red",
+                Some(_) => "blue",
+                None => "none",
+            };
+            let within = piece.parent().map(|p| place::in_drawing(&me.stage, &p));
+            let is = place::bounds(&me.stage, &piece, within.unwrap()).unwrap();
+            let is = [is.x0, is.y0, is.x1, is.y1].map(|v| v.round() as i64);
+            seen.push((fill, color("stroke").map_or(0.0, |c| c[0]), is));
+        }
+        let by = |a: &Seen, b: &Seen| (a.2, a.1).partial_cmp(&(b.2, b.1)).unwrap();
+        seen.sort_by(by);
+        wanted.sort_by(by);
+        assert_eq!(seen, wanted, "{how}");
+        me.undo();
+        assert_eq!(me.text(), before, "{how}");
+    }
+}
+
+#[test]
+fn an_offset_path_is_below_its_own() {
+    let mut me = Person::new("me");
+    let made = me.run("drawing.create", json!({}));
+    let objects = json!([rectangle("a", [30.0, 30.0], [40.0, 20.0])]);
+    let new = me.run(
+        "art.create",
+        json!({"within": made["layer"], "objects": objects}),
+    );
+    let params = json!({"objects": new["paths"], "offset": 5.0, "prims": ["path_new"]});
+    let out = me.run("art.offset_path", params);
+    let all = me.stage.children(&p(&made["layer"]));
+    assert_eq!(all, [p(&new["paths"][0]), p(&out["paths"][0])]);
+    assert_eq!(all[1].name(), "path_new");
+    let is = place::bounds(&me.stage, &all[1], bae_vector::kurbo::Affine::IDENTITY).unwrap();
+    let is = [is.x0, is.y0, is.x1, is.y1].map(|v| (v * 100.0).round() / 100.0);
+    assert_eq!(is, [5.0, 15.0, 55.0, 45.0]);
+    let gone = json!({"objects": new["paths"], "offset": -50.0});
+    assert!(me.tries("art.offset_path", gone).is_err());
 }

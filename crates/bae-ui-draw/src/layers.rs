@@ -6,13 +6,13 @@ use std::collections::HashSet;
 
 use bae_draw::query;
 use bae_model::{PrimPath, PrimType, Stage, Value};
-use bae_ui::i18n::tr;
 use bae_ui::icons::{self, Icon};
 use bae_ui::theme::color;
 use bae_ui::{Accessible as _, Panel, PanelContext, PanelSpawn};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use serde_json::json;
 
+use crate::i18n::tr;
 use crate::state::{self, SharedDraw};
 
 const ROW: f32 = 22.0;
@@ -148,7 +148,14 @@ impl Layers {
         }
     }
 
-    fn row(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, row: &Row, at: Rect, chosen: bool) {
+    fn row(
+        &mut self,
+        ui: &mut Ui,
+        cx: &mut PanelContext<'_>,
+        row: &Row,
+        at: Rect,
+        [chosen, selected]: [bool; 2],
+    ) {
         let p = ui.painter().clone();
         if chosen {
             p.rect_filled(at, 0.0, color::ACCENT_DIM);
@@ -190,8 +197,15 @@ impl Layers {
             }
         }
         let mut rest = Rect::from_min_max(pos2(x + 2.0, at.min.y), at.max);
+        // As in Illustrator: a square in the layer's color at the right end of what is selected.
+        let mark = Rect::from_min_max(pos2(at.max.x - 14.0, at.min.y), at.max);
+        rest.max.x = mark.min.x;
+        if selected {
+            let square = Rect::from_center_size(mark.center(), Vec2::splat(8.0));
+            p.rect_filled(square, 0.0, row.color);
+        }
         if let Some(lacks) = &row.lacks {
-            let mark = Rect::from_min_max(pos2(at.max.x - 22.0, at.min.y), at.max);
+            let mark = Rect::from_min_max(pos2(rest.max.x - 18.0, at.min.y), rest.max);
             rest.max.x = mark.min.x;
             let id = ui.id().with(("lacks", row.path.as_str()));
             let response = ui.interact(mark, id, Sense::hover()).on_hover_text(lacks);
@@ -240,8 +254,23 @@ impl Layers {
                 String::new()
             };
             self.naming = Some((row.path.clone(), name));
-        } else if response.clicked() && row.layer {
-            self.state.lock().choose_layer(row.path.clone());
+        } else if response.clicked() {
+            let mut state = self.state.lock();
+            if row.layer {
+                state.choose_layer(row.path.clone());
+            } else {
+                let more = ui.input(|i| i.modifiers.shift);
+                let mut now = if more {
+                    state.selection(cx.stage)
+                } else {
+                    Vec::new()
+                };
+                match now.iter().position(|s| *s == row.path) {
+                    Some(at) => drop(now.remove(at)),
+                    None => now.push(row.path.clone()),
+                }
+                state.select(now);
+            }
         }
     }
 
@@ -393,12 +422,10 @@ fn lacks(view: &bae_model::PrimView<'_>) -> Option<String> {
     let mut not_drawn = Vec::new();
     let is = |attr: &str, value: &str| view.value(attr).and_then(Value::as_str) == Some(value);
     let items = bae_draw::look::items(view);
-    let mut kinds = items.iter().map(|item| bae_draw::look::attr(item, "kind"));
-    if kinds.any(|kind| is(&kind, "pattern")) {
+    let of = |item: &String, what: &str| bae_draw::look::attr(item, what);
+    let mut patterns = items.iter().filter(|item| is(&of(item, "kind"), "pattern"));
+    if patterns.any(|item| view.value(&of(item, "pattern")).is_none()) {
         not_drawn.push("patterns");
-    }
-    if view.is_a(&PrimType::ART_IMAGE) {
-        not_drawn.push("placed pictures");
     }
     if is("text:kind", "path") {
         not_drawn.push("type on a path");
@@ -461,6 +488,8 @@ impl Panel for Layers {
             self.pressed &= released;
         }
         let chosen = self.state.lock().layer(cx.stage);
+        let selected: HashSet<PrimPath> =
+            self.state.lock().selection(cx.stage).into_iter().collect();
         let foot = Rect::from_min_max(pos2(whole.min.x, whole.max.y - FOOT), whole.max);
         let list = Rect::from_min_max(whole.min, pos2(whole.max.x, foot.min.y));
         ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
@@ -471,7 +500,11 @@ impl Panel for Layers {
                 for row in &rows[seen] {
                     let size = vec2(ui.available_width(), ROW);
                     let (at, _) = ui.allocate_exact_size(size, Sense::hover());
-                    self.row(ui, cx, row, at, chosen.as_ref() == Some(&row.path));
+                    let is = [
+                        chosen.as_ref() == Some(&row.path),
+                        selected.contains(&row.path),
+                    ];
+                    self.row(ui, cx, row, at, is);
                     let line = Stroke::new(1.0, color::SEPARATOR);
                     ui.painter().hline(at.x_range(), at.max.y - 0.5, line);
                 }
@@ -512,7 +545,6 @@ pub const ZH: &[(&str, &str)] = &[
     ("Not supported yet: {list}", "还不支持：{list}"),
     ("Shown, not editable yet: {list}", "能看，还不能改：{list}"),
     ("patterns", "图案"),
-    ("placed pictures", "置入的图"),
     ("type on a path", "路径文字"),
     ("blends", "混合"),
     ("envelopes", "封套"),

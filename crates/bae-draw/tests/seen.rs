@@ -6,7 +6,8 @@ use std::sync::Arc;
 use bae_draw::scene::{NoSources, Painter, Sources};
 use bae_draw::units::{Changed, Units};
 use bae_draw::{NewArt, NewArtboard, NewKind, NewMask, build, query};
-use bae_model::{AuthorId, CommandRegistry, PrimPath, Stage, TextDocument, Value};
+use bae_model::outline::{Anchor, Contour, Outline};
+use bae_model::{AuthorId, CommandRegistry, PrimPath, PrimType, Stage, TextDocument, Value};
 use bae_vector::kurbo::{Affine, BezPath, Rect, Shape as _};
 use bae_vector::scene::{DrawItem, MaskBy, VectorScene};
 use bae_vector::{BlendMode, Brush, GradientKind, Picture};
@@ -278,6 +279,59 @@ fn groups_clips_and_masks_are_seen_as_a_whole() {
     assert!(me.items("hidden").is_empty() && me.items("guide").is_empty());
 }
 
+/// Where two faces of a live paint group meet Illustrator shows nothing of what is below.
+#[test]
+fn faces_of_live_paint_are_one_picture() {
+    let corners = |points: [[f64; 2]; 4]| {
+        Outline::new(vec![Contour {
+            closed: true,
+            anchors: points.map(Anchor::corner).into(),
+        }])
+    };
+    let face = |name: &str, points: [[f64; 2]; 4], red: f64| NewArt {
+        kind: NewKind::Path {
+            outline: corners(points),
+        },
+        ..with(
+            shape(name, [0.0; 2], [1.0; 2]),
+            &[("fill:color", color(red))],
+        )
+    };
+    let [a, b, c, d] = [0.0, 10.0, 20.0, 30.0].map(|x| [[x, 0.0], [x, 10.0]]);
+    let line = with(
+        shape("line", [0.0; 2], [9.0; 2]),
+        &[
+            ("fill:kind", enumerated("none")),
+            ("stroke:kind", enumerated("color")),
+        ],
+    );
+    // (The topmost first; the second goes around the other way.)
+    let faces = vec![
+        line,
+        face("right", [c[0], d[0], d[1], c[1]], 0.5),
+        face("middle", [b[0], b[1], c[1], c[0]], 1.0),
+        face("left", [a[0], b[0], b[1], a[1]], 1.0),
+    ];
+    let live = [("live:kind", enumerated("live_paint"))];
+    let mut me = Me::new(vec![with(group("faces", faces), &live)]);
+    let items = me.items("faces");
+    let [DrawItem::Layer(faces), DrawItem::Stroke(_)] = items.as_slice() else {
+        panic!("{items:?}")
+    };
+    assert!(faces.side_by_side);
+    let [DrawItem::Fill(two), DrawItem::Fill(_)] = faces.items.as_slice() else {
+        panic!("{faces:?}")
+    };
+    // Both go around the same way: on the edge they have in common they cancel each other.
+    assert_eq!(two.path.area().abs(), 200.0);
+    // It is one piece of the canvas, and a change of a face changes it.
+    assert_eq!(me.units.list().len(), 1);
+    let blue = json!({"fill:color": {"type": "color", "value": [0.0, 0.0, 1.0, 1.0]}});
+    let middle = me.named("middle");
+    let changed = me.run("art.set_look", json!({"objects": [middle], "set": blue}));
+    assert!(within(&changed, [-10.0, -10.0, 30.0, 10.0]), "{changed:?}");
+}
+
 #[test]
 fn a_layer_of_a_comp_sees_it_from_its_artboard_on() {
     let me = Me::new(vec![shape("a", [100.0, 50.0], [20.0, 10.0])]);
@@ -287,6 +341,85 @@ fn a_layer_of_a_comp_sees_it_from_its_artboard_on() {
     assert_eq!(bounds(&all.items), [80.0, 25.0, 100.0, 35.0]);
     let layer = query::shown(&me.stage, &me.layer, None).unwrap();
     assert_eq!(painter.shown(&layer), all);
+}
+
+#[test]
+fn a_pattern_is_there_again_and_again_and_cut_to_the_outline() {
+    let mut me = Me::new(Vec::new());
+    let (drawing, layer) = (me.drawing.clone(), me.layer.clone());
+    let make = |tx: &mut bae_model::Transaction<'_>| {
+        // Its middle is at the corner of the piece: three quarters are not seen.
+        let dot = shape("dot", [0.0, 0.0], [4.0, 4.0]);
+        let dots = build::pattern(tx, &drawing, "Dots".into(), [10.0, 10.0], vec![dot])?;
+        let filled = |name: &str, size: [f64; 2]| {
+            let look = [
+                ("fill:kind", enumerated("pattern")),
+                ("fill:pattern", Value::PrimRef(dots.clone())),
+                (
+                    "fill:pattern_at",
+                    Value::FloatList(vec![1.0, 0.0, 0.0, 1.0, 5.0, 0.0]),
+                ),
+            ];
+            with(shape(name, [100.0, 100.0], size), &look)
+        };
+        let large = filled("large", [1e6, 1e6]);
+        build::artwork(tx, &layer, vec![filled("filled", [30.0, 20.0]), large])?;
+        Ok::<_, bae_model::CommandError>(())
+    };
+    me.stage.transact(&self::me(), "Fill", make).unwrap();
+    let items = me.items("filled");
+    let [DrawItem::Layer(all)] = items.as_slice() else {
+        panic!("{items:?}")
+    };
+    let clip = all.clip.as_ref().unwrap();
+    let is = (clip.transform * clip.path.clone()).bounding_box();
+    assert_eq!([is.x0, is.y0, is.x1, is.y1], [85.0, 90.0, 115.0, 110.0]);
+    // Pieces of ten points from 105 on, to both sides: three across, two down.
+    let corner = |item: &DrawItem| {
+        let [x, y, ..] = bounds(std::slice::from_ref(item));
+        [x, y]
+    };
+    let mut at: Vec<[f64; 2]> = all.items.iter().map(corner).collect();
+    at.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let across = [85.0, 95.0, 105.0];
+    let wanted: Vec<_> = across
+        .iter()
+        .flat_map(|x| [[*x, 90.0], [*x, 100.0]])
+        .collect();
+    assert_eq!(at, wanted);
+    // Too often to be drawn like this: it is grey.
+    let items = me.items("large");
+    assert!(matches!(items.as_slice(), [DrawItem::Fill(_)]), "{items:?}");
+}
+
+#[test]
+fn a_picture_that_is_missing_is_grey() {
+    let mut me = Me::new(Vec::new());
+    let layer = me.layer.clone();
+    let asset = PrimPath::new("/picture").unwrap();
+    let make = |tx: &mut bae_model::Transaction<'_>| {
+        bae_model::making::create(tx, &asset, PrimType::ASSET, None)?;
+        for (attr, value) in [("width", 40), ("height", 20)] {
+            bae_model::making::set(tx, &asset, attr, Value::Int(value))?;
+        }
+        let picture = NewArt {
+            kind: NewKind::Image {
+                source: asset.clone(),
+                at: [10.0, 10.0],
+            },
+            name: Some("picture".into()),
+            set: BTreeMap::new(),
+            mask: None,
+        };
+        build::artwork(tx, &layer, vec![picture])?;
+        Ok::<_, bae_model::CommandError>(())
+    };
+    me.stage.transact(&self::me(), "Place", make).unwrap();
+    let items = me.items("picture");
+    assert!(
+        matches!(items.as_slice(), [DrawItem::Fill(f)] if f.brush == Brush::Solid([0.5, 0.5, 0.5, 1.0])),
+        "{items:?}"
+    );
 }
 
 #[test]
@@ -310,7 +443,7 @@ fn letters_and_pictures_come_from_outside() {
             })])
         }
 
-        fn picture(&self, _: &PrimPath) -> Option<Arc<Picture>> {
+        fn picture(&self, _: &Stage, _: &PrimPath) -> Option<Arc<Picture>> {
             None
         }
 
@@ -457,4 +590,61 @@ fn how_long_ten_thousand_objects_take() {
             units.follow(&me.stage, &me.drawing, &NoSources, Some(&changes));
         });
     }
+}
+
+#[test]
+fn a_click_hits_the_topmost_object_that_is_not_locked() {
+    use bae_draw::pick;
+    use bae_vector::kurbo::Point;
+    let line = |name: &str, x: f64| {
+        let hollow = [
+            ("fill:kind", enumerated("none")),
+            ("stroke:kind", enumerated("color")),
+            ("stroke:width", Value::Float(2.0)),
+        ];
+        with(shape(name, [x, 0.0], [20.0, 20.0]), &hollow)
+    };
+    let mut me = Me::new(vec![
+        line("frame", 0.0),
+        group(
+            "g",
+            vec![
+                shape("b", [100.0, 0.0], [10.0, 10.0]),
+                group("inner", vec![shape("c", [120.0, 0.0], [10.0, 10.0])]),
+            ],
+        ),
+        shape("below", [100.0, 0.0], [40.0, 40.0]),
+    ]);
+    let hit = |me: &Me, x: f64, y: f64| {
+        let hit = pick::at(&me.units, &me.stage, Point::new(x, y), 1.0)?;
+        me.stage
+            .prim(&hit)?
+            .value("name")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    // What is only an outline is hit on that, a group by what is in it.
+    assert_eq!(hit(&me, 0.0, 0.0), None);
+    assert_eq!(hit(&me, 10.5, 0.0).as_deref(), Some("frame"));
+    assert_eq!(hit(&me, 12.5, 0.0), None);
+    assert_eq!(hit(&me, 100.0, 0.0).as_deref(), Some("g"));
+    assert_eq!(hit(&me, 120.0, 0.0).as_deref(), Some("g"));
+    assert_eq!(hit(&me, 100.0, 15.0).as_deref(), Some("below"));
+    let g = me.named("g");
+    me.run("art.update", json!({"objects": [g], "locked": true}));
+    assert_eq!(hit(&me, 100.0, 0.0).as_deref(), Some("below"));
+    me.run("art.update", json!({"objects": [g], "locked": false}));
+    // A frame takes all that it touches.
+    let within = |me: &Me, area: [f64; 4]| -> Vec<String> {
+        let [x0, y0, x1, y1] = area;
+        let all = pick::within(&me.units, &me.stage, Rect::new(x0, y0, x1, y1));
+        let name = |p: &PrimPath| me.stage.prim(p).unwrap().value("name").unwrap().clone();
+        all.iter()
+            .map(|p| name(p).as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(within(&me, [90.0, -9.0, 130.0, 9.0]), ["g", "below"]);
+    assert_eq!(within(&me, [-5.0, -5.0, 5.0, 5.0]), [""; 0]);
+    assert_eq!(within(&me, [5.0, -5.0, 15.0, 5.0]), ["frame"]);
+    assert_eq!(within(&me, [-50.0, -50.0, 50.0, 50.0]), ["frame"]);
 }
