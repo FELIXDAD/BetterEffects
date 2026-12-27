@@ -26,7 +26,7 @@ pub(crate) fn install(app: &mut AppBuilder, folders: &[(Whose, PathBuf)]) {
 const BAES_OWN: &[&str] = &["Create Nulls From Paths.jsx", "VR Comp Editor.jsx"];
 
 /// The panels in `folders`, of each name the first.
-fn panel_files(folders: &[(Whose, PathBuf)]) -> Vec<PathBuf> {
+pub(crate) fn panel_files(folders: &[(Whose, PathBuf)]) -> Vec<PathBuf> {
     let mut names = std::collections::HashSet::new();
     let all = folders.iter().flat_map(|(whose, dir)| {
         let files = super::scripts::installed_scripts(&dir.join(PANELS_FOLDER));
@@ -38,6 +38,36 @@ fn panel_files(folders: &[(Whose, PathBuf)]) -> Vec<PathBuf> {
         (!own && names.insert(name)).then_some(file)
     })
     .collect()
+}
+
+/// The panels of `files` and no others: what is there already stays, a panel that is open goes
+/// on.
+pub(crate) fn keep_panels(menus: &crate::scripts::ScriptMenus, files: &[PathBuf]) {
+    let keys: Vec<String> = files.iter().map(|f| key(f)).collect();
+    let there = menus.panels.snapshot();
+    let gone = there
+        .iter()
+        .map(|e| e.id())
+        .filter(|id| id.starts_with(KEY));
+    for id in gone.filter(|id| !keys.iter().any(|k| k[..] == ***id)) {
+        menus.panels.unregister(id);
+        menus.menu.unregister(&format!("menu.window.{id}"));
+    }
+    for (file, key) in files.iter().zip(&keys) {
+        if !menus.panels.contains(key) {
+            let (panels, menu) = (&menus.panels, &menus.menu);
+            register_panel(panels, menu, &menus.owner, &menus.windows, file);
+        }
+    }
+}
+
+/// How the ids of scripts' panels begin.
+const KEY: &str = "scriptui.";
+
+pub(crate) fn key(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let name = name.bytes().map(|v| format!("{v:02x}")).collect::<String>();
+    format!("{KEY}{name}")
 }
 
 /// AE's folder of ScriptUI panels in the Scripts folder.
@@ -58,10 +88,7 @@ pub(crate) fn register_panel(
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
-    let key = format!(
-        "scriptui.{}",
-        name.bytes().map(|v| format!("{v:02x}")).collect::<String>()
-    );
+    let key = key(path);
     let panel = key.clone();
     let program = Arc::new(bae_script::PanelProgram::new(path.to_owned()));
     windows.register_panel(key.clone(), program.clone());

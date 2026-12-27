@@ -365,6 +365,8 @@ pub struct Workspace {
     host_requests: Vec<String>,
     /// Preferences opened: the default app for `.aep` files is read again.
     aep_query: bool,
+    /// The page Preferences showed last.
+    settings_page: Option<&'static str>,
     /// AE-style alerts in turn (the first shows), over everything else.
     alerts: std::collections::VecDeque<PendingAlert>,
 }
@@ -427,6 +429,7 @@ impl Workspace {
             clear_cache: None,
             host_requests: Vec::new(),
             aep_query: false,
+            settings_page: None,
             alerts: std::collections::VecDeque::new(),
             prefs,
             settings: bae_ui::settings::SettingsDialog::default()
@@ -450,7 +453,10 @@ impl Workspace {
                     crate::file_association::RESTORE_AE,
                     bae_ui::settings::IMPORT_SKIN,
                     bae_ui::settings::EXPORT_SKIN,
-                ]),
+                    crate::folders::ADD,
+                    crate::folders::AGAIN,
+                ])
+                .with_row_buttons(crate::folders::ROW_BUTTONS),
         }
         .with_file_association_unknown()
     }
@@ -493,6 +499,22 @@ impl Workspace {
     /// default app for After Effects projects again.
     pub fn take_aep_query(&mut self) -> bool {
         std::mem::take(&mut self.aep_query)
+    }
+
+    /// The folders of Preferences ▸ Plug-in & Script Folders, as the shell listed them.
+    pub fn set_folders(&mut self, folders: &[crate::folders::Folder]) {
+        let rows = crate::folders::rows(folders);
+        self.settings.set_table(crate::folders::TABLE, rows);
+    }
+
+    /// The folder chosen there.
+    pub fn chosen_folder(&self) -> Option<std::path::PathBuf> {
+        let row = self.settings.chosen_row(crate::folders::TABLE)?;
+        row.cells.first().map(Into::into)
+    }
+
+    pub fn preferences_open(&self) -> bool {
+        self.settings.is_open()
     }
 
     pub fn settings_draft(&self) -> &bae_prefs::Preferences {
@@ -1020,6 +1042,13 @@ impl Workspace {
                 }
                 bae_ui::settings::apply(&self.prefs.current());
                 ui.ctx().request_repaint();
+            }
+        }
+        let page = self.settings.is_open().then(|| self.settings.page());
+        if page != self.settings_page {
+            self.settings_page = page;
+            if page == Some(crate::folders::PAGE) {
+                self.host_requests.push(crate::folders::LIST.to_owned());
             }
         }
         if self.show_about {

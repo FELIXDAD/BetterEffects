@@ -12,10 +12,16 @@ BAE 按这个次序找，文件夹里的文件夹也找：
 | 2 | `%LOCALAPPDATA%\BAE\Plug-ins` | `~/Library/Application Support/BAE/Plug-ins` |
 | 3 | `C:\Program Files\Common Files\BAE\Plug-ins`（这台电脑上所有人用） | `/Library/Application Support/BAE/Plug-ins`（同左） |
 | 4 | 每个版本的 AE 自己的 `Plug-ins`，新的先找；然后是 Adobe 公用的 `MediaCore` | 同左 |
-| 5 | 环境变量 `BAE_AEX_PLUGIN_PATH` 里写的 | 同左 |
+| 5 | 你在 **首选项 ▸ 插件和脚本文件夹** 里添加的 | 同左 |
+| 6 | 环境变量 `BAE_AEX_PLUGIN_PATH` 里写的 | 同左 |
+
+**首选项 ▸ 插件和脚本文件夹** 列出这些文件夹、每个里面找到几个，能打开它们：
+
+- **添加文件夹...**：里面可以放插件，也可以放脚本。选从别的电脑拷来的整个 AE 文件夹也行，会用它里面的 `Plug-ins`、`Scripts` 和 `Presets`。点“确定”后生效。文件夹在网盘上、网盘又连不上时，启动照常，找插件最多等它 10 秒；连上以后点“重新查找”。
+- **重新查找**：放进或者拿走插件、脚本以后点它，不用重新打开 BAE；左下角会说多了几个、少了几个。
 
 - 同一个效果找到两份，用版本高的；一样高，用先找到的。
-- 放好以后重新打开 BAE。
+- 放好以后，在上面那一页点“重新查找”，或者重新打开 BAE。
 - 想停用一个插件又不删：把它放进名字整个写在括号里的文件夹，比如“(停用)”，或者名字用 `~` 开头的。AE 也这样。
 - 蓝宝石、Red Giant 这类带安装程序、要登录或者注册的，要用它自己的安装程序装，只拷文件不行。
 - 插件直接放在 `bae.exe` 旁边、不放进 `Plug-ins` 时，BAE 不会去用。启动后左下角会说找到几个、该移到哪个文件夹，点一下打开。插件放进了 `Scripts`、脚本放进了 `Plug-ins` 也会说。
@@ -70,8 +76,10 @@ BAE 按这个次序找，文件夹里的文件夹也找：
 | `%LOCALAPPDATA%\BAE\Scripts` | `~/Library/Application Support/BAE/Scripts` |
 | `C:\Program Files\Common Files\BAE\Scripts`（这台电脑上所有人用） | `/Library/Application Support/BAE/Scripts`（同左） |
 
+- 在 **首选项 ▸ 插件和脚本文件夹** 里添加的文件夹也找，排在最后。
 - 面板脚本放进里面的 `ScriptUI Panels`。
-- 名字一样的，用排在前面的文件夹里的；都比 AE 的先。
+- 放好以后，在那一页点“重新查找”，或者重新打开 BAE。
+- 名字一样的，用排在前面的文件夹里的；自己这几个都比 AE 的先。
 - 升级 BAE 时会不会丢、放错地方时怎样提示，和上面的插件一样。想升级时完全不用管，放进 `%LOCALAPPDATA%\BAE\Scripts`。
 - 名字整个写在括号里的文件夹会跳过，和 AE 一样。
 - AE 的 `Startup` 和 `Shutdown` 里的脚本不列也不跑。

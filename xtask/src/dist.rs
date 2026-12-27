@@ -345,7 +345,8 @@ fn package_windows(
 /// (`bae_platform::AppDirs::own_folders`).
 const PLUG_INS_NOTE: &str = "\
 插件放在这里：AE 的 .aex 文件（连同它自带的文件夹），或者 BAE 的插件文件夹。
-直接放在 bae.exe 旁边不行，要放进这个文件夹。放好以后重新打开 BAE。
+直接放在 bae.exe 旁边不行，要放进这个文件夹。放好以后重新打开 BAE，
+或者在“首选项 > 插件和脚本文件夹”里点“重新查找”。
 
 升级 BAE：把新的安装包解压到同一个地方、覆盖旧文件，放在这里的插件都还在。
 把旧文件夹整个删掉再解压，或者解压到别的地方，这里的插件就没有了。
@@ -357,7 +358,8 @@ const PLUG_INS_NOTE: &str = "\
 蓝宝石、Red Giant 这类有安装程序的插件，要用它自己的安装程序装。
 
 Put plug-ins here: After Effects .aex files (with the folders they come with), or BAE plug-in
-folders. Not beside bae.exe, but in this folder. Then open BAE again.
+folders. Not beside bae.exe, but in this folder. Then open BAE again, or choose
+Search Again in Preferences > Plug-in & Script Folders.
 
 Updating BAE: when the new package is unpacked to the same place, over the old files, the
 plug-ins in here stay. They are gone when the old folder is deleted first, and are not there when
@@ -374,7 +376,8 @@ Plug-ins that have an installer (Sapphire, Red Giant) have to be installed with 
 const SCRIPTS_NOTE: &str = "\
 脚本放在这里（.jsx、.jsxbin）：出现在“文件 > 脚本”里。
 面板脚本放进这里的 ScriptUI Panels：出现在“窗口”菜单里。
-直接放在 bae.exe 旁边不行，要放进这个文件夹。放好以后重新打开 BAE。
+直接放在 bae.exe 旁边不行，要放进这个文件夹。放好以后重新打开 BAE，
+或者在“首选项 > 插件和脚本文件夹”里点“重新查找”。
 装给 AE 的脚本不用拷过来，BAE 会在原处找到。
 
 升级 BAE：把新的安装包解压到同一个地方、覆盖旧文件，放在这里的脚本都还在。
@@ -385,7 +388,8 @@ const SCRIPTS_NOTE: &str = "\
 
 Put scripts here (.jsx, .jsxbin): they are in File > Scripts.
 Scripts with a panel go into ScriptUI Panels in here: they are in the Window menu.
-Not beside bae.exe, but in this folder. Then open BAE again.
+Not beside bae.exe, but in this folder. Then open BAE again, or choose
+Search Again in Preferences > Plug-in & Script Folders.
 Scripts installed for After Effects are found where they are.
 
 Updating BAE: when the new package is unpacked to the same place, over the old files, the scripts

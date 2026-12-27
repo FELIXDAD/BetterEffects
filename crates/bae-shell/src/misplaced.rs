@@ -95,9 +95,12 @@ impl Misplaced {
         {
             let beside = inside(program);
             let mut found: Vec<_> = of(Kind::PlugIn, &beside).collect();
+            let looked = bae_aex::plugin_folders(dirs, &bae_aex::added_folders());
             for folder in &beside {
                 // (A plug-in of a Mac is a folder itself.)
-                let known = folder == plug_ins || folder == scripts || kind(folder).is_some();
+                let known = looked.iter().any(|(_, f)| f.starts_with(folder))
+                    || folder == scripts
+                    || kind(folder).is_some();
                 if !known && folder.is_dir() {
                     found.extend(of(Kind::PlugIn, &inside(folder)));
                 }

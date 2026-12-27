@@ -226,24 +226,53 @@ pub fn installed_scripts(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Whose a folder of scripts is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Whose {
-    /// BAE's own: beside the program, the user's, everybody's.
-    Bae,
-    /// After Effects': its scripts are run where they are.
-    AfterEffects,
+pub use bae_aex::Whose;
+
+/// How many scripts and panels are in a folder of scripts.
+pub fn count_scripts(dir: &Path) -> usize {
+    let panels = installed_scripts(&dir.join(crate::scriptui::PANELS_FOLDER));
+    scripts_below(dir).len() + panels.len()
 }
 
-/// The folders scripts are found in, the first first: of two scripts with one name the
-/// earlier one is in the menu.
-pub fn script_folders(dirs: &bae_platform::AppDirs) -> Vec<(Whose, PathBuf)> {
-    let own = dirs.own_folders(bae_platform::OwnFolder::Scripts);
-    let own = own.into_iter().map(|p| (Whose::Bae, p));
-    let ae = bae_aex::ae_script_folders();
-    own.chain(ae.into_iter().map(|p| (Whose::AfterEffects, p)))
-        .collect()
+/// The scripts and panels in the menus, to look for them again while the app runs.
+#[derive(Clone)]
+pub struct ScriptMenus {
+    pub(crate) menu: Arc<Registry<MenuItemSpec>>,
+    pub(crate) panels: Arc<Registry<bae_ui::PanelKind>>,
+    pub(crate) owner: Owner,
+    pub(crate) windows: bae_script::ScriptWindows,
+    /// One search at a time.
+    pub(crate) turn: Arc<parking_lot::Mutex<()>>,
 }
+
+impl ScriptMenus {
+    /// Those in `folders` now; how many there are. Reads the disk, off the UI thread: the menus
+    /// have what they had until all is read.
+    pub fn search(&self, folders: impl FnOnce() -> Vec<(Whose, PathBuf)>) -> usize {
+        let _turn = self.turn.lock();
+        let folders = folders();
+        let items = menu_items(&folders);
+        let panels = crate::scriptui::panel_files(&folders);
+        let old = self.menu.snapshot();
+        let old = old.iter().map(|e| e.id()).filter(|id| id.starts_with(ITEM));
+        let old: Vec<String> = old.map(|id| id.to_string()).collect();
+        self.menu.batch(|tx| {
+            for id in &old {
+                tx.unregister(id);
+            }
+            for (id, spec) in items {
+                let _ = tx.register(self.owner.clone(), id, spec);
+            }
+        });
+        crate::scriptui::keep_panels(self, &panels);
+        let menu = self.menu.snapshot();
+        let scripts = menu.iter().filter(|e| e.id().starts_with(ITEM)).count();
+        scripts + panels.len()
+    }
+}
+
+/// How the ids of the scripts' menu items begin.
+const ITEM: &str = "motion.file.script.";
 
 /// What of a folder of scripts is not for the Scripts menu: panels are in the Window menu, and
 /// what After Effects runs when it starts and ends is its own business.
@@ -281,6 +310,7 @@ fn menu_item(whose: Whose, path: &Path, order: i32) -> (String, MenuItemSpec) {
     let place = match whose {
         Whose::Bae => MenuPos::new(1, 1000 + order),
         Whose::AfterEffects => MenuPos::new(2, order),
+        Whose::Added | Whose::Environment => MenuPos::new(3, order),
     };
     let title = path
         .file_name()
@@ -297,21 +327,29 @@ fn menu_item(whose: Whose, path: &Path, order: i32) -> (String, MenuItemSpec) {
     } else {
         title
     };
-    (format!("motion.file.script.{id}"), spec)
+    (format!("{ITEM}{id}"), spec)
 }
 
 /// Registers the scripts in `folders` under File ▸ Scripts.
 pub fn register_menu(menu: &Registry<MenuItemSpec>, owner: &Owner, folders: &[(Whose, PathBuf)]) {
-    let all = (folders.iter())
-        .flat_map(|(whose, dir)| scripts_below(dir).into_iter().map(|path| (*whose, path)));
+    let items = menu_items(folders);
     menu.batch(|tx| {
-        for (i, (whose, path)) in all.enumerate() {
-            let (id, spec) = menu_item(whose, &path, i as i32);
+        for (id, spec) in items {
             if !tx.contains(&id) {
                 let _ = tx.register(owner.clone(), id, spec);
             }
         }
     });
+}
+
+/// The menu items of the scripts in `folders`, of each name the first. Reads the disk.
+fn menu_items(folders: &[(Whose, PathBuf)]) -> Vec<(String, MenuItemSpec)> {
+    let all = (folders.iter())
+        .flat_map(|(whose, dir)| scripts_below(dir).into_iter().map(|path| (*whose, path)));
+    let mut seen = std::collections::HashSet::new();
+    let items = all.enumerate();
+    let items = items.map(|(i, (whose, path))| menu_item(whose, &path, i as i32));
+    items.filter(|(id, _)| seen.insert(id.clone())).collect()
 }
 
 #[derive(Default)]
@@ -717,6 +755,53 @@ mod tests {
         );
         assert!(menu.get("motion.file.recent_script.2").is_none());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Searching again: what is new is in the menus, what is gone is not, and a panel that
+    /// stays is the one it was (it may be open).
+    #[test]
+    fn scripts_are_found_again_while_the_app_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let put = |name: &str| {
+            let file = dir.path().join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "1").unwrap();
+        };
+        let menus = ScriptMenus {
+            menu: Arc::new(Registry::new()),
+            panels: Arc::new(Registry::new()),
+            owner: Owner::Core,
+            windows: Default::default(),
+            turn: Default::default(),
+        };
+        let folders = [(Whose::Added, dir.path().to_owned())];
+        let before = std::cell::Cell::new(0);
+        let search = || {
+            let n = menus.search(|| {
+                // What is there stays until the folders are read, however long that takes.
+                let shown = menus.menu.snapshot().len();
+                assert_eq!(shown, before.replace(0));
+                folders.to_vec()
+            });
+            before.set(menus.menu.snapshot().len());
+            let items = menus.menu.snapshot();
+            let mut names: Vec<_> = items.iter().map(|e| e.item().title.clone()).collect();
+            names.sort();
+            (n, names.join(" "))
+        };
+        put("a.jsx");
+        put("ScriptUI Panels/p.jsx");
+        put("ScriptUI Panels/q.jsx");
+        assert_eq!(search(), (3, "a.jsx p.jsx q.jsx".to_owned()));
+        let kept = |name: &str| menus.panels.get(&crate::scriptui::key(Path::new(name)));
+        let before = kept("p.jsx").unwrap();
+        for gone in ["a.jsx", "ScriptUI Panels/q.jsx"] {
+            std::fs::remove_file(dir.path().join(gone)).unwrap();
+        }
+        put("b.jsx");
+        assert_eq!(search(), (2, "b.jsx p.jsx".to_owned()));
+        assert!(Arc::ptr_eq(&before, &kept("p.jsx").unwrap()) && kept("q.jsx").is_none());
+        assert_eq!(count_scripts(dir.path()), 2);
     }
 
     /// Choosing an installed script runs `script.run` with the session's comp,

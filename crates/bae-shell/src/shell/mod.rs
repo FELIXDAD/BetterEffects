@@ -282,6 +282,8 @@ enum UserEvent {
     AepDefault(crate::file_association::AepDefault),
     /// Plug-ins and scripts lie where BAE does not look for them.
     Misplaced(crate::misplaced::Misplaced),
+    /// The plug-in and script folders were read, or searched again (Preferences).
+    Folders(crate::folders::Told),
     AexDialog(Box<Result<bae_aex::effect::dialog::Changes, String>>),
     /// An AE plug-in waits for a script to be run ([`bae_aex::effect::scripts`]): that is
     /// done with the idle time after every event.
@@ -672,8 +674,24 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         workspace.start_without_project();
     }
 
+    let folders = crate::folders::Searcher::new(&app, {
+        let proxy = Proxy::new(proxy.clone());
+        move |told| {
+            let _ = proxy.send_event(UserEvent::Folders(told));
+        }
+    });
+    if let Some(folders) = folders.clone() {
+        prefs.subscribe(move |p| {
+            let now = crate::folders::added(p);
+            if now != bae_aex::added_folders() {
+                folders.search(now);
+            }
+        });
+    }
     let mut shell = Shell {
         aex_dialog: false,
+        folders,
+        folders_tried: false,
         aex_questions: None,
         app,
         proxy: Proxy::new(proxy),
@@ -877,6 +895,10 @@ impl SmokeTest {
 
 struct Shell {
     aex_dialog: bool,
+    /// Preferences ▸ Plug-in & Script Folders.
+    folders: Option<crate::folders::Searcher>,
+    /// A search there took folders that are not kept yet.
+    folders_tried: bool,
     /// The thread that asks AE plug-ins about the user's changes.
     aex_questions: Option<std::sync::mpsc::Sender<aex_dialog::Question>>,
     /// File ▸ Collaborate ▸ Join: share the project being read once it is open.
@@ -2617,7 +2639,20 @@ impl Shell {
         if self.workspace.take_aep_query() {
             requests.push(crate::file_association::QUERY.to_owned());
         }
+        // Cancelled after a search with folders that are not kept.
+        if self.folders_tried && !self.workspace.preferences_open() {
+            self.folders_tried = false;
+            let kept = crate::folders::added(&self.prefs.current());
+            if kept != bae_aex::added_folders()
+                && let Some(folders) = &self.folders
+            {
+                folders.search(kept);
+            }
+        }
         for request in requests {
+            if self.run_folders_request(&request) {
+                continue;
+            }
             #[cfg(windows)]
             let parent = self
                 .view
@@ -2711,6 +2746,49 @@ impl Shell {
                 }
             }
         }
+    }
+
+    /// Runs `request` if it is one of Preferences ▸ Plug-in & Script Folders. Folders added or
+    /// removed count from OK on, or as soon as they are searched.
+    fn run_folders_request(&mut self, request: &str) -> bool {
+        use crate::folders::{self, ADD, AGAIN, LIST, OPEN, REMOVE};
+        let Some(searcher) = self.folders.clone() else {
+            return false;
+        };
+        let draft = self.workspace.settings_draft();
+        let changed = match request {
+            LIST => None,
+            AGAIN => {
+                searcher.search(folders::added(draft));
+                self.folders_tried = true;
+                return true;
+            }
+            OPEN => {
+                if let Some(folder) = self.workspace.chosen_folder() {
+                    searcher.open(&folder);
+                }
+                None
+            }
+            REMOVE => {
+                let folder = self.workspace.chosen_folder();
+                folder.map(|f| folders::without(draft, &f))
+            }
+            ADD => {
+                let mut dialog = rfd::FileDialog::new();
+                if let Some(view) = &self.view {
+                    dialog = dialog.set_parent(&*view.window);
+                }
+                dialog.pick_folder().map(|f| folders::with(draft, &f))
+            }
+            _ => return false,
+        };
+        if let Some(text) = changed {
+            self.workspace
+                .set_setting(bae_prefs::keys::ADDED_FOLDERS, text);
+        }
+        searcher.list(folders::added(self.workspace.settings_draft()));
+        self.request_redraw();
+        true
     }
 
     /// Preferences ▸ Appearance ▸ Skin ▸ Import…: a skin file becomes a
@@ -4941,6 +5019,18 @@ impl ApplicationHandler<UserEvent> for Shell {
             UserEvent::Misplaced(found) => self.misplaced = Some(found),
             UserEvent::AepDefault(state) => {
                 self.workspace.set_aep_default(&state);
+                self.request_redraw();
+            }
+            UserEvent::Folders(crate::folders::Told::List(folders)) => {
+                self.workspace.set_folders(&folders);
+                self.request_redraw();
+            }
+            UserEvent::Folders(crate::folders::Told::Searched(text)) => {
+                self.set_notice(text);
+                // (How many there are now.)
+                if self.workspace.preferences_open() {
+                    self.run_folders_request(crate::folders::LIST);
+                }
                 self.request_redraw();
             }
             #[cfg(target_os = "macos")]

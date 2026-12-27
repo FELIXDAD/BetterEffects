@@ -55,6 +55,28 @@ pub fn ae_folders() -> Vec<PathBuf> {
     own.filter(|f| f.is_dir()).chain(common_folders()).collect()
 }
 
+/// Where the program, its plug-ins, scripts and presets are in `folder`, if that is an After
+/// Effects' (one that was copied here, which no installer wrote down): its name does not matter.
+pub fn ae_in_folder(folder: &Path) -> Option<PathBuf> {
+    let at = |inner: &str| AfterEffects {
+        year: 0,
+        app: folder.join(inner),
+    };
+    // (On Windows the user may have chosen `Support Files` itself.)
+    let itself = cfg!(windows) && folder.join("AfterFX.exe").is_file();
+    match itself {
+        true => Some(folder.to_owned()),
+        false => at("").is_there().then(|| folder.join(INNER)),
+    }
+}
+
+/// How many plug-in files are in `folder`, as [`scan`] looks for them.
+pub fn count(folder: &Path) -> usize {
+    let mut files = Vec::new();
+    walk(folder, 0, &mut files);
+    files.len()
+}
+
 /// Where After Effects finds scripts, the newest first: with the program, then the user's own
 /// (tried with AE 26.2.1 on macOS: next to its preferences, by version).
 pub fn ae_script_folders() -> Vec<PathBuf> {
@@ -351,12 +373,29 @@ impl From<Vec<Installed>> for Found {
     }
 }
 
+/// Whether a plug-in lies where After Effects has those it comes with. Two hundred effects of
+/// them have no PiPL either: BAE has these itself and need not ask them. (What others put into
+/// `Plug-ins`, or into a folder of theirs in there, does not lie in one of these.)
+fn adobes_own(path: &Path) -> bool {
+    let own = ["Effects", "Extensions", "Format", "Keyframe"];
+    let mut folders = path.ancestors().skip(1);
+    folders.any(|f| {
+        own.iter()
+            .any(|name| f.ends_with(Path::new("Plug-ins").join(name)))
+    })
+}
+
 /// The effects in `folders`, without running any.
 pub fn scan(folders: &[PathBuf]) -> Found {
     let installed = installed_ae();
     let files = files_in(folders, &installed);
+    // (One that was copied here has its plug-ins in a folder like the installed ones.)
+    let copied: Vec<PathBuf> = (folders.iter())
+        .filter_map(|f| ae_in_folder(f.parent()?))
+        .collect();
     let adobe = |path: &Path| {
         (installed.iter()).any(|ae| path.starts_with(&ae.app))
+            || copied.iter().any(|ae| path.starts_with(ae))
             || path.components().any(|c| {
                 c.as_os_str()
                     .to_string_lossy()
@@ -371,9 +410,12 @@ pub fn scan(folders: &[PathBuf]) -> Found {
             continue;
         }
         let file = match read_plugin(&path) {
-            Ok(f) if f.effects.is_empty() && !adobe(&path) => {
+            Ok(f) if f.effects.is_empty() && !adobes_own(&path) => {
                 match registers_itself(&path) {
-                    Some(_) => unread.push((path, false)),
+                    Some(_) => {
+                        let in_ae = adobe(&path);
+                        unread.push((path, in_ae));
+                    }
                     None => skipped.push(format!("{}: no PiPL", path.display())),
                 }
                 continue;
@@ -547,6 +589,21 @@ mod folder_tests {
             scripts_by_version(root.path()),
             [at("26.10"), at("26.2"), at("9.1")]
         );
+    }
+
+    #[test]
+    fn what_others_put_into_after_effects_is_told_from_its_own() {
+        let plug_ins = Path::new("Adobe After Effects 2026/Support Files/Plug-ins");
+        for (file, own) in [
+            ("Glow.aex", false),
+            ("Vendor/Glow.aex", false),
+            ("Vendor/Effects/Glow.aex", false),
+            ("Effects/Levels.aex", true),
+            ("Effects/deeper/Levels.aex", true),
+            ("Format/MP4.aex", true),
+        ] {
+            assert_eq!(adobes_own(&plug_ins.join(file)), own, "{file}");
+        }
     }
 
     /// What an uninstalled After Effects leaves behind is not taken for the newest one.
