@@ -1,0 +1,71 @@
+name: size map
+on:
+  push:
+    branches: ['tmp/size-*']
+concurrency:
+  group: size-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  map:
+    name: windows
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - run: cargo install rustfilt --root "$RUNNER_TEMP/tools" 2>&1 | tail -2
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "fbc5b9f1a2514752431c9e125b2465e0bf1f4b5e"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/c3.map")" 
+          echo "c3 built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/c3.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/c3.map" -o "out/c3.map.txt"
+          rm "out/c3.map"
+          echo "SIZE c3 $(stat -c %s out/c3.exe)"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "c3", path: out, retention-days: 7 }
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "8291247974a163e8e5b86e1a1397b54c33651c92"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/c4.map")" 
+          echo "c4 built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/c4.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/c4.map" -o "out/c4.map.txt"
+          rm "out/c4.map"
+          echo "SIZE c4 $(stat -c %s out/c4.exe)"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "c4", path: out, retention-days: 7 }
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "08b5564551032bb85abea430f56948e803a6cc51"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/c5.map")" 
+          echo "c5 built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/c5.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/c5.map" -o "out/c5.map.txt"
+          rm "out/c5.map"
+          echo "SIZE c5 $(stat -c %s out/c5.exe)"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "c5", path: out, retention-days: 7 }
