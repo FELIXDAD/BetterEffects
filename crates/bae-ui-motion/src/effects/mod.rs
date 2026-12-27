@@ -72,6 +72,7 @@ pub fn same_in_chinese(en: &str) -> bool {
 /// (`bae_ui::i18n`; categories come with the menu table). Existing UI terms
 /// are not overridden.
 pub(crate) fn register_i18n() {
+    i18n::register(bae_ui_panels::values::ZH);
     let pairs: Vec<(&'static str, &'static str)> = directory()
         .iter()
         .filter(|e| !i18n::has_translation(e.name))
