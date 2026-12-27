@@ -216,8 +216,8 @@ fn what_is_changed_is_written_and_the_rest_is_copied() {
     // Only its looks: channels, mask and the block nobody knows are the same bytes.
     let (was, now) = (rec(&original, "masked"), rec(&file, "图层"));
     assert_eq!(
-        (was.channels, was.mask, was.rect),
-        (now.channels, now.mask, now.rect)
+        (&was.channels, &was.mask, was.rect),
+        (&now.channels, &now.mask, now.rect)
     );
     assert_eq!(now.block(b"zzzz").unwrap().data, [1, 2, 3, 4]);
     assert_eq!((now.opacity, now.blend_mode), (102, BlendMode::Multiply));

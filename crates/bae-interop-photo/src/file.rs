@@ -343,7 +343,7 @@ fn board(rec: &LayerRecord) -> Option<[i32; 4]> {
         .into_iter()
         .find_map(|k| rec.block(k))?;
     let (all, _) = rust_motion_psd::VersionedDescriptor::parse_prefix(&block.data).ok()?;
-    let Some(Value::Object(rect)) = all.descriptor.get("artboardRect") else {
+    let Some(Value::Descriptor(rect)) = all.descriptor.get("artboardRect") else {
         return None;
     };
     let number = |of: &Descriptor, key: &str| match of.get(key)? {
@@ -650,7 +650,7 @@ impl Writer<'_> {
         let (mut open, mut ends) = (Vec::new(), HashMap::new());
         for (n, rec) in records.iter().enumerate() {
             match rec.section_type() {
-                SectionType::BoundingSection => open.push(n),
+                SectionType::BoundingDivider => open.push(n),
                 kind if kind.is_folder() => {
                     ends.extend(open.pop().map(|end| (n, end)));
                 }
@@ -683,7 +683,11 @@ impl Writer<'_> {
             let is_group = layer.kind.is_group();
             if is_group {
                 let end = before.as_ref().and_then(|b| b.end.clone());
-                self.out.push(end.unwrap_or_else(|| self.end_of_group()));
+                let end = match end {
+                    Some(end) => end,
+                    None => self.end_of_group(),
+                };
+                self.out.push(end);
                 self.links.push(0);
                 self.layers(&layer.layers)?;
             }
@@ -709,7 +713,7 @@ impl Writer<'_> {
         };
         rec.flags.set_pixel_data_irrelevant(true);
         let divider = SectionDivider {
-            kind: SectionType::BoundingSection,
+            kind: SectionType::BoundingDivider,
             blend_mode: None,
             sub_type: None,
         };
