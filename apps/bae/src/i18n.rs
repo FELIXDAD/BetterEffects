@@ -492,6 +492,8 @@ pub fn register_tables() {
     bae_host::register_words();
     bae_commands::register_words();
     i18n::register(crate::collab::ZH);
+    i18n::register(crate::updates::ZH);
+    bae_update::register_words();
     i18n::register(bae_ui_collab::ZH);
 }
 
