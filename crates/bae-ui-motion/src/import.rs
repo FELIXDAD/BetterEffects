@@ -826,7 +826,7 @@ mod tests {
             result.failed,
             [format!("h264-422-10.mp4 — {}", tr(&message))]
         );
-        assert!(crate::render_queue::ZH.iter().any(|(en, zh)| *en == message
+        assert!(bae_import::ZH.iter().any(|(en, zh)| *en == message
             && zh.contains("H.264 4:2:2 10 位")
             && zh.contains("ProRes")));
     }
