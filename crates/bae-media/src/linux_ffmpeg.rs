@@ -429,7 +429,8 @@ fn arguments(command: &mut Command, settings: &EncodeSettings, layout: Layout, e
             .args(["-ac", &sound.channels.to_string(), "-i", "pipe:3"])
             .args(["-map", "0:v", "-map", "1:a", "-c:a", &sound.codec]);
         if sound.codec == "aac" {
-            command.args(["-b:a", "192k"]);
+            // (The other way to choose, usual in some versions, is a hundred times less exact.)
+            command.args(["-b:a", "192k", "-aac_coder", "twoloop"]);
         }
     }
     if !settings.pixel_aspect.is_square() {
@@ -702,14 +703,19 @@ fn copy(
     rate: FrameRate,
 ) -> Result<(), MediaError> {
     let count = plan.frame_count();
+    // The picture may begin later than the sound.
+    let moov = crate::mp4::read_moov(&request.source);
+    let shown = moov.as_deref().and_then(crate::mp4::video_range);
+    let shown = shown.map_or(0.0, |(start, _)| start as f64 / 1e7);
     // A little after the keyframe: at a time rounded to before it the group
     // before would be copied.
-    let start = (plan.first_frame as f64 + 0.25) / rate.as_f64();
+    let start = shown + (plan.first_frame as f64 + 0.25) / rate.as_f64();
     let length = count as f64 / rate.as_f64();
     let mut command = ffmpeg();
     command
         .args(["-protocol_whitelist", "file"])
-        .args(["-ss", &format!("{start:.6}"), "-i"])
+        // (Else it is counted from where the first of the two begins.)
+        .args(["-seek_timestamp", "1", "-ss", &format!("{start:.6}"), "-i"])
         .arg(std::path::absolute(&request.source).unwrap_or_else(|_| request.source.clone()))
         .args(["-map", "0:V:0", "-map", "0:a?", "-c", "copy"])
         .args(["-t", &format!("{length:.6}")])
@@ -835,11 +841,11 @@ mod tests {
     #[test]
     #[cfg(feature = "movie-tests")]
     fn a_movie_has_the_colours_it_was_given() {
-        // Y'CbCr of BT.709, 8 bits, from its definition.
-        let ycbcr = |rgb: [u8; 3]| {
+        // 8-bit Y'CbCr of the matrix with these weights of red and blue, from its definition.
+        let ycbcr = |rgb: [u8; 3], [kr, kb]: [f64; 2]| {
             let [r, g, b] = rgb.map(|v| f64::from(v) / 255.0);
-            let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            let (cb, cr) = ((b - y) / 1.8556, (r - y) / 1.5748);
+            let y = kr * r + (1.0 - kr - kb) * g + kb * b;
+            let (cb, cr) = ((b - y) / 2.0 / (1.0 - kb), (r - y) / 2.0 / (1.0 - kr));
             [16.0 + 219.0 * y, 128.0 + 224.0 * cb, 128.0 + 224.0 * cr]
         };
         let prores = VideoCodec::ProRes(ProResProfile::Hq);
@@ -849,7 +855,11 @@ mod tests {
             (VideoCodec::Hevc, 10, "colour.mp4"),
             (prores, 10, "colour.mov"),
         ] {
-            for (width, height) in [(1280, 720), (640, 480)] {
+            // Below 720 lines the matrix is that of BT.601, as in After Effects.
+            for (width, height, matrix, weights) in [
+                (1280, 720, MatrixCoefficients::Bt709, [0.2126, 0.0722]),
+                (640, 480, MatrixCoefficients::Bt601, [0.299, 0.114]),
+            ] {
                 for rgb in [
                     [200, 60, 30],
                     [30, 180, 60],
@@ -864,7 +874,7 @@ mod tests {
                     settings.quality = Some(1.0);
                     write(&settings, rgb);
                     let got = numbers(&path, (width * height) as usize);
-                    let want = ycbcr(rgb);
+                    let want = ycbcr(rgb, weights);
                     let off = got.iter().zip(want).map(|(a, b)| (a - b).abs());
                     assert!(
                         off.fold(0.0, f64::max) <= 1.5,
@@ -874,7 +884,7 @@ mod tests {
                         .open(&path, &OpenOptions::default())
                         .unwrap();
                     let color = &movie.info().video.as_ref().unwrap().color;
-                    assert_eq!(color.matrix, MatrixCoefficients::Bt709, "{codec:?}");
+                    assert_eq!(color.matrix, matrix, "{codec:?}");
                 }
             }
         }
