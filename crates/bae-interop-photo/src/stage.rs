@@ -19,6 +19,9 @@ const LOCKS: [(u32, &str); 5] = [
     (1 << 31, "locked"),
 ];
 
+/// The numbers of links that no file had.
+const NEW_LINKS: u16 = 0x4000;
+
 /// A new document. `of`: the fingerprint of the file it is of; what is not changed is copied from
 /// there when it is written. Fast: all that takes long is done.
 pub fn put(
@@ -308,8 +311,10 @@ impl See<'_> {
         keeps.sort_unstable();
         let link = text(self.stage, path, "link").filter(|l| !l.is_empty());
         let link = link.map_or(0, |link| {
-            let next = self.links.len() as u16 + 1;
-            *self.links.entry(link).or_insert(next)
+            // (Those of the file keep their numbers: else all of it would be changed.)
+            let own = link.strip_prefix("psd").and_then(|n| n.parse::<u16>().ok());
+            let next = NEW_LINKS + self.links.len() as u16;
+            own.unwrap_or_else(|| *self.links.entry(link).or_insert(next))
         });
         let blend_if = match self
             .stage
