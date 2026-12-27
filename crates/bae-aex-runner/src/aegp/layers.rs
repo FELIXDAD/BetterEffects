@@ -446,7 +446,7 @@ unsafe extern "C" fn comp_to_layer_time(
         (
             layer.cast::<When>().as_ref(),
             comp_time.as_ref(),
-            fresh(layer_time),
+            layer_time.as_mut(),
         )
     } {
         (Some(when), Some(t), Some(out)) if t.scale > 0 => {

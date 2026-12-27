@@ -154,12 +154,10 @@ unsafe extern "C" fn value(
     at: Index,
     out: *mut ae::AEGP_StreamValue2,
 ) -> ae::A_Err {
-    // SAFETY: the plug-in's out value.
-    let _ = unsafe { fresh(out) };
     // SAFETY: the plug-in's stream, in a command.
     if let Some(found) = unsafe { layer_key(h, at) } {
         // SAFETY: the plug-in's out value.
-        return match (found, unsafe { fresh(out) }) {
+        return match (found, unsafe { out.as_mut() }) {
             (Ok((of, _, k)), Some(out)) => match bae_aex_host::ipc::stream_numbers(&k.value) {
                 Some(v) if of.which != ae::AEGP_LayerStream_MARKER as i32 => {
                     *out = ae::AEGP_StreamValue2 {
@@ -176,7 +174,7 @@ unsafe extern "C" fn value(
         };
     }
     // SAFETY: the plug-in's stream and out value, in a command.
-    let (Some((frame, index, _, t)), Some(out)) = (unsafe { (key(h, at), fresh(out)) }) else {
+    let (Some((frame, index, _, t)), Some(out)) = (unsafe { (key(h, at), out.as_mut()) }) else {
         return bad();
     };
     match streams::param_value_at(frame, index, t) {

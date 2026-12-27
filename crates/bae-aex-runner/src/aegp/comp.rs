@@ -247,7 +247,7 @@ unsafe extern "C" fn shutter(
         let Some(c) = info(comp) else {
             return bad();
         };
-        match (fresh(angle), fresh(phase)) {
+        match (angle.as_mut(), phase.as_mut()) {
             (Some(a), Some(p)) => {
                 *a = ratio(c.shutter[0]);
                 *p = ratio(c.shutter[1]);
@@ -271,7 +271,7 @@ unsafe extern "C" fn shutter_range(
         let (Some(c), Some(t)) = (info(comp), comp_time.as_ref()) else {
             return bad();
         };
-        let (Some(now), Some(s), Some(d)) = (seconds(t), fresh(start), fresh(duration)) else {
+        let (Some(now), Some(s), Some(d)) = (seconds(t), start.as_mut(), duration.as_mut()) else {
             return bad();
         };
         let frame = f64::from(c.frame_rate[1]) / f64::from(c.frame_rate[0].max(1));
@@ -795,6 +795,8 @@ unsafe extern "C" fn selection(
     comp: ae::AEGP_CompH,
     out: *mut ae::AEGP_Collection2H,
 ) -> ae::A_Err {
+    // SAFETY: the plug-in's out value.
+    let _ = unsafe { fresh(out) };
     let Some(id) = item_id(comp.cast()) else {
         // SAFETY: called in a command or idle hook.
         return match unsafe { running() } {

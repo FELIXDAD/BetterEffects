@@ -462,8 +462,9 @@ static STUB_TABLES: [[Stub; STUB_SLOTS]; 37 + SPARE_TABLES] = [
 ];
 
 /// The plug-in's out value `out`, emptied: a function that refuses gives no handle, nor
-/// whatever was in its place. Plug-ins there are go on without a look at the error, and
-/// AE never refuses them what BAE may have to be asked twice for.
+/// whatever was in its place. Some plug-ins go on without a look at the error, and AE
+/// never refuses them what BAE only sends when it is asked for. (Not for values: AE
+/// leaves those as they were when it fails, and one may be the function's input too.)
 ///
 /// # Safety
 /// `out` is null or the plug-in's out value, a plain C one.
@@ -581,7 +582,7 @@ unsafe extern "C" fn effect_to_comp_time(
 ) -> ae::A_Err {
     // SAFETY: `effect_ref` is this command's `Call`; `comp_time` the
     // plug-in's out time.
-    let (call, out) = unsafe { (call(effect_ref), fresh(comp_time)) };
+    let (call, out) = unsafe { (call(effect_ref), comp_time.as_mut()) };
     // (AE answers in SEQUENCE_SETUP too.)
     let when = match &call.frame {
         Some(frame) => Some(&frame.when),
@@ -1223,7 +1224,7 @@ unsafe extern "C" fn layer_to_comp_time(
         (
             layer.cast::<When>().as_ref(),
             layer_time.as_ref(),
-            fresh(comp_time),
+            comp_time.as_mut(),
         )
     } {
         (Some(when), Some(t), Some(out)) if t.scale > 0 => {
@@ -3421,13 +3422,14 @@ mod tests {
         assert_eq!(DELETED.load(Ordering::Relaxed), 1);
     }
 
-    /// Discover mode: an unprovided function's output is zeroed and the
     /// What a function refuses leaves no handle behind, whatever was there: a plug-in
     /// that does not look at the error would go on with it.
     #[test]
     fn a_refused_call_gives_no_handle() {
         const WAS: usize = 0x5555_5555_5555_5555;
-        let mut left = Vec::new();
+        // As large as a handle, and none.
+        let numbers = ["Time", "FpLong", "Shutter", "StreamProperties"];
+        let (stubs, mut left, mut asked) = (stubs(), Vec::new(), 0);
         for suite in crate::suite_table::SUITES {
             // (Its functions take the running command, never null.)
             if suite.name == ae::kAEGPPFInterfaceSuite || !is_stubbed(suite.name) {
@@ -3435,47 +3437,36 @@ mod tests {
             }
             for &f in suite.fns {
                 let f = &crate::suite_table::FUNS[usize::from(f)];
-                let given = f.name.starts_with("AEGP_Get") || f.name.starts_with("AEGP_New");
-                let new = f.name.starts_with("AEGP_GetNew");
-                let mut places = [[WAS; 16]; 8];
-                let mut args = [0usize; 8];
-                let outs: Vec<(usize, usize)> = (f.outs.iter())
-                    .filter(|o| o.size == size_of::<usize>() || new && o.size > size_of::<usize>())
-                    .map(|o| {
-                        (
-                            usize::from(if cfg!(windows) { o.win } else { o.mac }),
-                            o.size,
-                        )
-                    })
-                    .filter(|(at, size)| *at < args.len() && *size <= size_of_val(&places[0]))
-                    .collect();
-                if !given || outs.is_empty() {
+                let at = |o: &Out| usize::from(if cfg!(windows) { o.win } else { o.mac });
+                let handles = f.outs.iter().filter(|o| o.size == size_of::<usize>());
+                let outs: Vec<usize> = handles.map(at).filter(|at| *at < 8).collect();
+                let gives = f.name.starts_with("AEGP_Get") || f.name.starts_with("AEGP_New");
+                if !gives || outs.is_empty() || numbers.iter().any(|n| f.name.contains(n)) {
                     continue;
                 }
-                for (at, _) in &outs {
-                    args[*at] = places[*at].as_mut_ptr() as usize;
-                }
                 let call = function(suite.name, suite.version, f.name);
+                if stubs.contains(&(call as *const () as usize)) {
+                    continue;
+                }
+                let (mut places, mut args) = ([WAS; 8], [0usize; 8]);
+                for at in &outs {
+                    args[*at] = &raw mut places[*at] as usize;
+                }
                 let [a, b, c, d, e, g, h, i] = args;
-                eprintln!("{} v{} {}", printable(suite.name), suite.version, f.name);
                 // SAFETY: a function of the suite with null for all it takes and
                 // room for what it gives.
                 let error = unsafe { call(a, b, c, d, e, g, h, i) };
-                let kept = |(at, size): &(usize, usize)| {
-                    places[*at][..size / size_of::<usize>()].contains(&WAS)
-                };
-                if error != 0 && outs.iter().any(kept) {
+                asked += 1;
+                if error != 0 && outs.iter().any(|at| places[*at] == WAS) {
                     left.push(format!("{} v{}", f.name, suite.version));
                 }
             }
         }
-        assert!(
-            left.is_empty(),
-            "{} leave what was there: {left:#?}",
-            left.len()
-        );
+        assert!(asked > 100, "{asked}");
+        assert!(left.is_empty(), "leave what was there: {left:#?}");
     }
 
+    /// Discover mode: an unprovided function's output is zeroed and the
     /// call is named after the suite version the plug-in got.
     #[test]
     fn discover_mode_zeroes_outputs_and_names_the_call() {

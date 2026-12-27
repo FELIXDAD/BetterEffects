@@ -158,10 +158,45 @@ pub struct CharOutline {
     /// Char indices (Unicode scalar values) into `TextDocument.text`.
     pub source: Range<usize>,
     /// Every contour of the character's glyphs in layer pixels, one sub-path
-    /// per contour in font order, animator transforms applied.
+    /// per contour in font order, animator transforms applied; in AE's direction
+    /// ([`as_in_ae`]).
     pub path: BezPath,
     /// Fill and stroke as drawn at this time (animator colours included).
     pub paint: TextPaint,
+}
+
+/// Whether the run's font has TrueType outlines (`glyf`), not PostScript ones.
+fn is_true_type(run: &GlyphRun) -> bool {
+    use skrifa::MetadataProvider;
+    use skrifa::outline::OutlineGlyphFormat;
+    skrifa::FontRef::from_index(run.font.data.as_ref(), run.font.index)
+        .is_ok_and(|f| f.outline_glyphs().format() == Some(OutlineGlyphFormat::Glyf))
+}
+
+/// A glyph's contours as AE 26.2.1 gives them (Create Shapes from Text, a plug-in's
+/// text outlines): those of TrueType fonts the other way round, from their last point
+/// to their first, so that all fonts turn alike; without a contour of one point only.
+/// Where Trim Paths begins depends on it.
+fn as_in_ae(path: BezPath, true_type: bool) -> BezPath {
+    use kurbo::PathEl;
+    let path = if true_type {
+        path.reverse_subpaths()
+    } else {
+        path
+    };
+    let (mut out, mut begin) = (BezPath::new(), None);
+    for &element in path.elements() {
+        match element {
+            PathEl::MoveTo(_) => begin = Some(element),
+            // (A point alone: nothing was drawn from it.)
+            PathEl::ClosePath if begin.is_some() => {}
+            _ => {
+                out.extend(begin.take());
+                out.push(element);
+            }
+        }
+    }
+    out
 }
 
 /// The drawn characters of `layout` in text order, each with its contours;
@@ -169,6 +204,7 @@ pub struct CharOutline {
 pub fn char_outlines(layout: &TextLayout) -> Vec<CharOutline> {
     let mut out: Vec<CharOutline> = Vec::new();
     for run in &layout.runs {
+        let true_type = is_true_type(run);
         for (g, path) in run.glyphs.iter().zip(glyph_outlines(run)) {
             let Some(path) = path else {
                 continue;
@@ -177,7 +213,7 @@ pub fn char_outlines(layout: &TextLayout) -> Vec<CharOutline> {
                 continue;
             };
             let style = layout.styles.get(g.char_index);
-            let path = style.map_or(Affine::IDENTITY, |s| s.transform) * path;
+            let path = style.map_or(Affine::IDENTITY, |s| s.transform) * as_in_ae(path, true_type);
             match out.iter_mut().find(|o| o.char_index == g.char_index) {
                 Some(o) => o.path.extend(path),
                 None => out.push(CharOutline {
@@ -278,6 +314,20 @@ mod tests {
         // The second "i" sits further right than the first.
         let x = |c: &CharOutline| kurbo::Shape::bounding_box(&c.path).x0;
         assert!(x(&chars[2]) > x(&chars[1]) && x(&chars[1]) > x(&chars[0]));
+    }
+
+    /// Contours turn as in AE 26.2.1: a TrueType font's from their last point to
+    /// their first, a PostScript one's as they are; one of a point alone is none.
+    #[test]
+    fn contours_turn_as_in_ae() {
+        let square = "M0 0 L10 0 L10 10 L0 10 Z M5 5 Z M20 0 C22 0 24 2 24 4 L20 4 Z";
+        let square = BezPath::from_svg(square).unwrap();
+        let turned = as_in_ae(square.clone(), true);
+        let as_text = "M0 10 L10 10 L10 0 L0 0 Z M20 4 L24 4 C24 2 22 0 20 0 Z";
+        assert_eq!(turned, BezPath::from_svg(as_text).unwrap());
+        let kept = as_in_ae(square, false);
+        let as_text = "M0 0 L10 0 L10 10 L0 10 Z M20 0 C22 0 24 2 24 4 L20 4 Z";
+        assert_eq!(kept, BezPath::from_svg(as_text).unwrap());
     }
 
     /// Six bars on a circle with Force Alignment and an animator's Tracking of

@@ -1041,7 +1041,7 @@ unsafe extern "C" fn properties(
     // SAFETY: called in a command or idle hook; the plug-in's handle and
     // out values.
     let (frame, Some(s), Some(out)) = (unsafe { frame() }, unsafe { stream(h) }, unsafe {
-        fresh(flags)
+        flags.as_mut()
     }) else {
         return bad();
     };
@@ -1108,10 +1108,10 @@ unsafe extern "C" fn properties(
     if let Some((lo, hi)) = range {
         // SAFETY: the plug-in's optional out values.
         unsafe {
-            if let Some(m) = fresh(min) {
+            if let Some(m) = min.as_mut() {
                 *m = lo;
             }
-            if let Some(m) = fresh(max) {
+            if let Some(m) = max.as_mut() {
                 *m = hi;
             }
         }
@@ -1215,7 +1215,7 @@ unsafe extern "C" fn new_value(
         unsafe { frame() },
         unsafe { stream(h) },
         unsafe { time.as_ref() },
-        unsafe { fresh(value) },
+        unsafe { value.as_mut() },
     ) else {
         return bad();
     };
@@ -1265,7 +1265,7 @@ unsafe extern "C" fn new_value(
 /// AEGP_DisposeStreamValue: frees a mask outline the value owns.
 unsafe extern "C" fn dispose_value(value: *mut ae::AEGP_StreamValue2) -> ae::A_Err {
     // SAFETY: the plug-in's value, from `new_value`.
-    let Some(v) = (unsafe { fresh(value) }) else {
+    let Some(v) = (unsafe { value.as_mut() }) else {
         return bad();
     };
     // SAFETY: as above: its stream is still a live handle.
@@ -1325,7 +1325,7 @@ unsafe extern "C" fn layer_stream_value(
         unsafe { frame() },
         unsafe { layer_id(layer) },
         unsafe { time.as_ref() },
-        unsafe { fresh(value) },
+        unsafe { value.as_mut() },
     ) else {
         return bad();
     };
@@ -1338,7 +1338,7 @@ unsafe extern "C" fn layer_stream_value(
         && layer_has(frame, id, which as i32)
     {
         // SAFETY: the plug-in's optional out value.
-        if let Some(ty) = unsafe { fresh(ty) } {
+        if let Some(ty) = unsafe { ty.as_mut() } {
             *ty = layer_stream_type(which as i32);
         }
         return crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err);
@@ -1366,7 +1366,7 @@ unsafe extern "C" fn layer_stream_value(
         Ok(val) => {
             *out = val;
             // SAFETY: the plug-in's optional out value.
-            if let Some(ty) = unsafe { fresh(ty) } {
+            if let Some(ty) = unsafe { ty.as_mut() } {
                 *ty = layer_stream_type(which as i32);
             }
             ok()

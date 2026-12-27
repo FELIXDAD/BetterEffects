@@ -98,7 +98,11 @@ unsafe extern "C" fn new_outlines(
             if !is_now(&s.when, layer_time, t) {
                 crate::gaps::as_now("a text's outlines");
             }
-            let place = s.when.layer.to_world.unwrap_or(IDENTITY);
+            let place = match s.when.layer.three_d {
+                true => super::places::flat(frame, when.layer.id),
+                false => None,
+            };
+            let place = place.or(s.when.layer.to_world).unwrap_or(IDENTITY);
             Found::Outlines(placed(&s.text_outlines, &place))
         }
     };
@@ -116,7 +120,8 @@ unsafe extern "C" fn new_outlines(
 }
 
 /// Contours in a layer's pixels where `place` puts them in the comp: AE has
-/// a text's outlines there.
+/// a text's outlines there, those of a 3D layer where it were in 2D (its X and Y
+/// rotation, its orientation and the camera do not count, nor its parents').
 fn placed(paths: &[MaskPath], place: &[[f64; 4]; 4]) -> Vec<MaskPath> {
     let turn = |[x, y]: [f64; 2]| [0, 1].map(|k| place[0][k] * x + place[1][k] * y);
     let mut paths = paths.to_vec();
