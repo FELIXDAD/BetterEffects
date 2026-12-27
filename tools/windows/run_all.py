@@ -24,6 +24,7 @@ TESTS = [
     ("reveal_keys", "eyes", 10, []),
     ("use_mouse", "eyes", 15, ["--often"]),
     ("change_scale", "eyes", 5, []),
+    ("text_size", "eyes", 25, []),
     ("fetch_ahead", "eyes", 5, []),
     ("presets", "eyes", 20, []),
     ("quiet_scripts", "eyes", 10, []),
