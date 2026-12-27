@@ -353,9 +353,53 @@ pub fn load(
         true => [p[0] / p[3], p[1] / p[3], p[2] / p[3], p[3]],
         false => [0.0; 4],
     };
-    let out = out.into_iter().map(straight);
+    let bytes = written(out.into_iter().map(straight), channel);
+    (bytes, lacks.missing)
+}
+
+/// How much of a tile of a layer, whose pixels begin at `at`, is selected: in the first channel.
+pub fn load_selected(
+    selection: &crate::select::Selection,
+    at: [i32; 2],
+    tile: [i32; 2],
+    level: u32,
+    channel: Channel,
+) -> Vec<u8> {
+    let every = 1usize << level;
+    let small = SIDE_ / every;
+    let mut out = vec![[0.0, 0.0, 0.0, 1.0]; PIXELS];
+    for (tile, [i, j]) in inside(tile, level) {
+        if selection.is_whole(tile, at) {
+            for y in 0..small {
+                let to = (j * small + y) * SIDE_ + i * small;
+                out[to..to + small].iter_mut().for_each(|p| p[0] = 1.0);
+            }
+            continue;
+        }
+        let Some(ink) = selection.ink(tile, at) else {
+            continue;
+        };
+        for y in 0..small {
+            for x in 0..small {
+                let row = |row: usize| {
+                    let from = (y * every + row) * SIDE_ + x * every;
+                    ink[from..from + every]
+                        .iter()
+                        .map(|v| f32::from(*v))
+                        .sum::<f32>()
+                };
+                let sum: f32 = (0..every).map(row).sum();
+                let to = (j * small + y) * SIDE_ + i * small + x;
+                out[to][0] = sum / ((every * every) as f32 * 65535.0);
+            }
+        }
+    }
+    written(out.into_iter(), channel)
+}
+
+fn written(out: impl Iterator<Item = Pixel>, channel: Channel) -> Vec<u8> {
     let one = |v: f32| v.clamp(0.0, 1.0);
-    let bytes = match channel {
+    match channel {
         Channel::Byte => out
             .flat_map(|p| p.map(|v| (one(v) * 255.0 + 0.5) as u8))
             .collect(),
@@ -367,6 +411,5 @@ pub fn load(
             .flat_map(|p| p.map(|v| half::f16::from_f32(v).to_le_bytes()))
             .flatten()
             .collect(),
-    };
-    (bytes, lacks.missing)
+    }
 }
