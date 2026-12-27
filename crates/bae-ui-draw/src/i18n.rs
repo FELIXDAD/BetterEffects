@@ -13,6 +13,7 @@ const ALL: &[Words] = &[
     crate::appearance::ZH,
     crate::canvas::guides::ZH,
     crate::craft::ZH,
+    crate::info::ZH,
     crate::layers::ZH,
     crate::names::ZH,
     crate::open::ZH,
