@@ -1,0 +1,29 @@
+name: tmp outside
+on: { push: { branches: ['tmp/outside-*'] } }
+permissions: { contents: write }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: line-tables-only, CARGO_PROFILE_TEST_DEBUG: line-tables-only, RUST_BACKTRACE: 1 }
+jobs:
+  run:
+    strategy: { fail-fast: false, matrix: { include: [ {part: lin, os: ubuntu-latest}, {part: win, os: windows-latest} ] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: "tmp-outside-${{ matrix.part }}", save-if: true }
+      - if: matrix.part == 'lin'
+        run: sudo apt-get update -q && sudo apt-get install -qy mesa-vulkan-drivers libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev | tail -2
+      - run: |
+          set +e; r=0; run() { echo "## $*"; "$@"; c=$?; echo "## exit $c"; [ $c = 0 ] || r=1; }
+          { run cargo test --locked -p bae-aex --lib gpu_frame -- --nocapture
+            run cargo test --locked -p bae-media --lib cache
+            run cargo test --locked -p bae-media --test gpu
+            run cargo clippy --locked -p bae-aex -p bae-media -p bae-gpu --all-targets -- -D warnings
+            echo "all: $r"; } > run.log 2>&1
+          tail -60 run.log; exit $r
+      - if: always()
+        run: |
+          mkdir r && cp run.log r/ && cd r && git init -q && git add run.log && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm log
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" HEAD:refs/heads/tmp/outsideout-1-${{ matrix.part }}
