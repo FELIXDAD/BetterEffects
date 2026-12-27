@@ -174,7 +174,7 @@ fn a_project_without_photos_makes_nothing() {
     doc.save_as(&path).unwrap();
     doc.save_copy(&dir.path().join("copy.bae")).unwrap();
     doc.poll_blocks();
-    let copy = Project::open(&dir.path().join("copy.bae")).unwrap();
+    let copy = Project::open(dir.path().join("copy.bae")).unwrap();
     assert!(!copy.manifest.extra.contains_key(super::COPY_OF));
     close(doc);
     assert!(!cache.exists());
@@ -201,7 +201,7 @@ fn an_auto_saved_copy_has_what_was_not_saved_and_finds_the_rest() {
     // Saved, it is a project of its own.
     copy.save_as(&to("b.bae")).unwrap();
     is_whole(&to("b.bae"), 64);
-    let saved = Project::open(&to("b.bae")).unwrap();
+    let saved = Project::open(to("b.bae")).unwrap();
     assert!(!saved.manifest.extra.contains_key(super::COPY_OF));
     // The project is gone, and this computer has nothing.
     std::fs::remove_file(to("a.bae")).unwrap();
