@@ -1,0 +1,17 @@
+name: tmp measure
+on: { push: { branches: ['tmp/measure-026'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - run: cargo xtask dist
+      - uses: actions/upload-artifact@v4
+        with: { name: measure, path: target/dist/*.zip, retention-days: 3 }
