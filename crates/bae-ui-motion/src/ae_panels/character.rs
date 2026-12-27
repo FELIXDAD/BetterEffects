@@ -18,13 +18,10 @@ use egui::{Align2, Color32, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::{Value as Json, json};
 
 use crate::common;
+pub(crate) use bae_ui_panels::fonts::with_fonts;
+use bae_ui_panels::fonts::FONTS;
 use bae_ui_panels::values::trimmed;
 pub(crate) mod font_menu;
-
-/// The installed fonts, scanned once in the background ([`prewarm`]) so the
-/// panel never waits for the scan.
-static FONTS: std::sync::OnceLock<std::sync::Mutex<bae_text::FontSystem>> =
-    std::sync::OnceLock::new();
 
 /// Starts scanning the installed fonts on a background thread (at startup,
 /// before the Character panel first needs them). The font menu then indexes
@@ -50,13 +47,6 @@ pub(crate) fn prewarm() {
             tracing::warn!(%error, "could not start the font menu index");
         }
     });
-}
-
-/// Runs `f` with the installed fonts; `None`: they are still being scanned, or
-/// used right now.
-pub(crate) fn with_fonts<T>(f: impl FnOnce(&mut bae_text::FontSystem) -> T) -> Option<T> {
-    let mut fonts = FONTS.get()?.try_lock().ok()?;
-    Some(f(&mut fonts))
 }
 
 /// The installed fonts changed (the app hears it from the OS): they are
