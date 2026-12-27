@@ -13,6 +13,7 @@ mkdir -p tools/tiny apps/bae-cli/src crates/bae-aex-runner/src
 cp -R "$root/tools/headless" tools/
 mkdir tools/tiny/symdump && cp -R "$root"/tools/tiny/symdump/{Cargo.toml,Cargo.lock,src} tools/tiny/symdump/
 cp "$root/rust-toolchain.toml" .
+cp -R "$root/.cargo" .
 cat > Cargo.toml <<'T'
 [workspace]
 members = ["apps/bae-cli", "crates/bae-aex-runner"]

@@ -133,11 +133,12 @@ def whole(program, home, *args):
     """Milliseconds of a whole process, and its memory."""
     began = time.perf_counter()
     p = subprocess.Popen(["bae", "--safe-mode", *map(str, args)], executable=program, env=environment(home), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    said = p.stdout.read()
-    _, status, use = os.wait4(p.pid, 0)
-    p.returncode = status
-    if status: sys.exit(f"{args} ended with {status}")
-    return (time.perf_counter() - began) * 1e3, use.ru_maxrss / 1e6, said
+    said, memory = p.stdout.read(), 0
+    if hasattr(os, "wait4"):  # (Windows does not say how much it was.)
+        _, p.returncode, use = os.wait4(p.pid, 0)
+        memory = use.ru_maxrss / 1e6
+    if p.wait(): sys.exit(f"{args} ended with {p.returncode}")
+    return (time.perf_counter() - began) * 1e3, memory, said
 
 
 def main():

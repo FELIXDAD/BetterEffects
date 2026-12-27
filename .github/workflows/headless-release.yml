@@ -1,0 +1,146 @@
+# The version without a window for a release of BAE: tools/headless/release.sh starts it by
+# changing tools/headless/release.txt (`v0.2.6 look`, `v0.2.6 upload`).
+name: headless release
+
+on:
+  push:
+    branches: [headless]
+    paths: ['tools/headless/release.txt']
+
+permissions:
+  contents: read
+
+env:
+  PYTHONIOENCODING: utf-8
+  CARGO_INCREMENTAL: 0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: build / ${{ matrix.system }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: mac, os: macos-latest }
+          - { system: windows, os: windows-latest }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: rustup toolchain install || rustup show
+      - name: Build
+        run: tools/headless/build.sh "$(cat tools/headless/release-options.txt)" out
+      - name: Package
+        run: |
+          "$(command -v python3 || command -v python)" tools/headless/package.py out packed
+          mkdir send && mv packed/BAE-CLI-*.zip send/ && cp packed/sizes.md send/sizes-${{ matrix.system }}.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.system }}
+          path: send
+          compression-level: 0
+          retention-days: 30
+      # Crash reports are read with them (tools/crash/symbolize.py).
+      - name: Symbols
+        run: mkdir symbols && cp -RL out/*.dSYM out/*.pdb symbols/ 2>/dev/null || ls symbols/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: symbols-${{ matrix.system }}
+          path: symbols
+          retention-days: 90
+
+  # On another machine: nothing of the build is there.
+  check:
+    name: check / ${{ matrix.system }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: mac, os: macos-latest }
+          - { system: windows, os: windows-latest }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-${{ matrix.system }}
+          path: package
+      - name: The full version, as released
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r tag _ < tools/headless/release.txt
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            gh release download "$tag" -p '*.dmg' -D full && hdiutil attach -quiet -readonly -nobrowse -mountpoint full/image full/*.dmg
+            cp -R full/image/BAE.app full/ && hdiutil detach -quiet full/image
+            echo "FULL=full/BAE.app/Contents/MacOS/bae" >> "$GITHUB_ENV"
+          else
+            gh release download "$tag" -p '*windows.zip' -D full && unzip -q full/*.zip -d full/bae
+            echo "FULL=full/bae/bae.exe" >> "$GITHUB_ENV"
+          fi
+      - name: Everything the package must do
+        run: |
+          mkdir -p results
+          "$(command -v python3 || command -v python)" tools/headless/checks.py package/BAE-CLI-*.zip --full "$FULL" --fast | tee results/checks-${{ matrix.system }}.md
+          exit "${PIPESTATUS[0]}"
+      - name: How fast it is here
+        # (Hosted machines are too uneven to decide on: only to look at.)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          unzip -q package/BAE-CLI-*.zip -d timed
+          "$(command -v python3 || command -v python)" tools/headless/speed.py "$FULL" timed/BAE-CLI/bae-cli* > results/speed-${{ matrix.system }}.md 2>&1
+      - name: Results
+        if: ${{ !cancelled() }}
+        run: cp package/*.md results/ && cat results/checks-*.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: results-${{ matrix.system }}
+          path: results
+          retention-days: 30
+
+  finish:
+    needs: check
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: results-*
+          merge-multiple: true
+          path: results
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: packages
+      - name: To the release's page
+        if: ${{ needs.check.result == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r tag what < tools/headless/release.txt
+          [ "$(ls packages/BAE-CLI-*.zip | wc -l)" -eq 2 ] || { echo "not two packages"; exit 1; }
+          [ "$what" = upload ] || { echo "not uploaded: asked to $what"; exit 0; }
+          gh release upload "$tag" packages/BAE-CLI-*.zip
+      - name: Where they can be read
+        if: ${{ !cancelled() }}
+        run: |
+          read -r tag _ < tools/headless/release.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p results && { echo "${{ needs.check.result }}"; cat results/checks-*.md; } > results/checks.md
+          git checkout -q --orphan results && git rm -rfq --cached . && git add -f results
+          git commit -qm "headless: checks of $tag" -- results
+          git push -f origin "HEAD:refs/heads/tmp/headless-release-$tag"

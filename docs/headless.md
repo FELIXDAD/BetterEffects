@@ -41,6 +41,23 @@ Mac（arm64），GitHub 机器，发布编法。1 MB 是一百万字节，“下
 - **不变慢**：`python3 tools/headless/speed.py <没瘦的 bae-cli> <瘦过的 bae-cli>`，每样三遍，轮流跑，只看最好的一遍。没瘦的每轮多跑一份当对照；慢了超过 3%，又超过它自己和自己的差别，就算不过，返回 1。先确认机器空着。
 - **热函数清单没过时**：`tools/headless/hot.txt` 列出要保持最快的函数，其余按最小体积编。编的时候逐个核对名字，哪样活儿有 1% 以上的时间落在已经不存在的函数上，就停下来报错。重新生成是一条命令，在没人测量的 Mac 上约两分钟：`python3 tools/headless/sample.py <没瘦的 bae-cli> <它的 symbols.tsv.gz> --write`。`build.sh` 加上 `fresh` 会先编没瘦的、当场取样、再用新清单编瘦的。
 
+## 发一版
+
+`dev` 发布以后一条命令：
+
+```sh
+tools/headless/release.sh v0.2.6          # 编好、查好，等人看
+tools/headless/release.sh v0.2.6 upload   # 查过就传到同一个发布页
+```
+
+它把那一版并进 `headless`，剩下的由 GitHub 做（`headless-release.yml`）：两个系统各编一次，在另一台没装过 BAE 的机器上解开包，跑 `tools/headless/checks.py`。查的是：文件和许可证齐全、不缺系统库、Mac 签名、从零启动、效果参数的表达式、`.aep` 来回、中文字体、三种视频，再和发布页上的完整版比一遍。完整版改了而这里没跟上的，比较时会一条条列出来，包就不会传上去。结果在分支 `tmp/headless-release-<版本>`。
+
+真的 AE 插件和“不比完整版慢”要在自己的机器上查，GitHub 上没有插件，快慢也不准：
+
+```sh
+python3 tools/headless/checks.py BAE-CLI-….zip --full <完整版的 bae> --plugin "<插件的 match name>"
+```
+
 ## 量体积
 
 改一下 `tools/headless/measure.txt` 再推上去，GitHub 就在 Mac 和 Windows 上各编一次完整版和无头版，结果放到分支 `tmp/headless-<提交>`。改 `tools/headless/tries.txt` 则按里面写的编法各编一次无头版，结果在 `tmp/headless-try-<提交>`。脚本改过以后先在本机跑 `tools/headless/selftest.sh hot`，几秒钟就知道通不通。

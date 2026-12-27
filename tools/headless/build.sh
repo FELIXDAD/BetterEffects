@@ -22,7 +22,7 @@ exe=${windows:+.exe}
 py=$(command -v python3 || command -v python)
 root=$PWD; [ -z "$windows" ] || root=$(cygpath -m "$PWD")
 export CARGO_INCREMENTAL=0
-flags=; [ -z "$windows" ] || flags="-Cstrip=none"
+unset RUSTFLAGS # (With it cargo would leave out the flags of .cargo/config.toml.)
 args=(--release --target "$host" -p bae-cli -p bae-aex-runner)
 if has std; then
   rustup component add rust-src
@@ -33,18 +33,19 @@ args+=(--locked)
 
 build() { # <more flags> <folder>
   mkdir -p "$2"; touch "$2/began"
+  local more=(); [ -z "$1" ] || more=(--config "target.$host.rustflags=['$1']")
   local release=target/$host/release
-  RUSTFLAGS="$flags $1" cargo build "${args[@]}" --bin bae-aex-runner
+  cargo build ${more[@]+"${more[@]}"} "${args[@]}" --bin bae-aex-runner
   # (link.exe reads LINK: a map with the names of all functions beside each program. With a
   # slash, Git's shell takes it for a path.)
   if [ -n "$windows" ]; then
-    LINK=-MAP RUSTFLAGS="$flags $1" cargo build "${args[@]}" --bin bae-cli
+    LINK=-MAP cargo build ${more[@]+"${more[@]}"} "${args[@]}" --bin bae-cli
     local map; map=$(find "$release" -name 'bae?cli*.map' -newer "$2/began" | head -1)
     [ -n "$map" ] || { echo "no map of bae-cli:"; find "$release" -name '*.map' | head; exit 1; }
     grep -oE '\b_R[A-Za-z0-9_.$]+' "$map" | sort -u > "$2/names"
     cp "$release/bae_cli.pdb" "$2/"
   else
-    RUSTFLAGS="$flags $1" cargo build "${args[@]}" --bin bae-cli
+    cargo build ${more[@]+"${more[@]}"} "${args[@]}" --bin bae-cli
     local symbols; symbols=$(find "$release" -maxdepth 1 -name 'bae?cli.dSYM')
     cp -RL "$symbols" "$2/bae-cli.dSYM" # (a link to the build folder)
     "$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-nm" --defined-only -j "$2"/bae-cli.dSYM/Contents/Resources/DWARF/* | sort -u > "$2/names"
