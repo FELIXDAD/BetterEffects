@@ -18,5 +18,6 @@ pub mod media_library;
 pub mod people;
 pub mod presets;
 pub mod project;
+pub mod values;
 
 pub use project::{ItemKind, ProjectPanel, ProjectSide};

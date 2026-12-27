@@ -18,6 +18,7 @@ use egui::{Align2, Color32, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::{Value as Json, json};
 
 use crate::common;
+use bae_ui_panels::values::trimmed;
 pub(crate) mod font_menu;
 
 /// The installed fonts, scanned once in the background ([`prewarm`]) so the
@@ -1062,16 +1063,6 @@ pub(crate) fn number_shown(
         return Some(typed.clamp(*range.start(), *range.end()));
     }
     (resp.changed() && Some(v) != model).then_some(v)
-}
-
-/// `v` with up to `decimals` places and no trailing zeros (“72”, “86.4”).
-pub(crate) fn trimmed(v: f64, decimals: usize) -> String {
-    let s = format!("{v:.decimals$}");
-    if s.contains('.') {
-        s.trim_end_matches('0').trim_end_matches('.').to_owned()
-    } else {
-        s
-    }
 }
 
 /// The ▾ after a value with AE's presets; `auto` adds "Auto" first (NaN).
