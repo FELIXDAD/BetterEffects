@@ -116,8 +116,12 @@ impl TimelinePanel {
                 if whole { Sense::hover() } else { drags },
             )
             .labeled(egui::WidgetType::Slider, tr("Work Area"));
-        let from = ui.interact(part(left - HANDLE, first), id.with("start"), drags);
-        let to = ui.interact(part(last, right + HANDLE), id.with("end"), drags);
+        let end_of = |rect: Rect, id: &str, name: &'static str| {
+            ui.interact(rect, ui.id().with("work_area").with(id), drags)
+                .labeled(egui::WidgetType::Slider, tr(name))
+        };
+        let from = end_of(part(left - HANDLE, first), "start", "Work Area Start");
+        let to = end_of(part(last, right + HANDLE), "end", "Work Area End");
         if from.hovered() || to.hovered() || (middle.hovered() && !whole) {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
         }
