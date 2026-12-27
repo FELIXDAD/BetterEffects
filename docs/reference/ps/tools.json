@@ -98,6 +98,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -166,7 +167,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -247,6 +249,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -327,7 +330,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -405,7 +409,8 @@
       "shortcut": [],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -483,7 +488,8 @@
       "shortcut": [],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -528,6 +534,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -584,7 +591,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -640,7 +648,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -720,7 +729,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -825,6 +835,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -905,7 +916,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -991,7 +1003,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -1078,6 +1091,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -1140,7 +1154,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -1178,7 +1193,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -1294,7 +1310,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -1363,6 +1380,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -1396,6 +1414,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -1422,7 +1441,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -1496,7 +1516,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -1534,7 +1555,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -1602,7 +1624,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -1659,6 +1682,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -1670,7 +1694,10 @@
       "shortcut": [
         "J"
       ],
-      "activeInGroup": false
+      "activeInGroup": false,
+      "observations": [
+        "tool-groups"
+      ]
     },
     {
       "id": "magicStampTool",
@@ -1755,7 +1782,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -1829,7 +1857,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -1897,7 +1926,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -1923,7 +1953,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -2013,6 +2044,7 @@
         "brush-settings",
         "brush-tool",
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -2099,7 +2131,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -2173,7 +2206,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -2290,7 +2324,8 @@
       "activeInGroup": false,
       "observations": [
         "brush-settings",
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -2389,6 +2424,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -2481,7 +2517,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -2550,6 +2587,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -2624,7 +2662,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -2717,6 +2756,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -2785,7 +2825,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -2829,7 +2870,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -2904,6 +2946,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -2972,7 +3015,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -3027,6 +3071,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -3087,7 +3132,8 @@
       "shortcut": [],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -3147,7 +3193,8 @@
       "shortcut": [],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -3226,6 +3273,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -3289,6 +3337,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -3351,7 +3400,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -3413,7 +3463,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -3494,6 +3545,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -3574,7 +3626,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -3648,7 +3701,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -3666,7 +3720,8 @@
       "shortcut": [],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -3684,7 +3739,8 @@
       "shortcut": [],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -3702,7 +3758,8 @@
       "shortcut": [],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -3783,6 +3840,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -3863,7 +3921,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -3943,7 +4002,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -4023,7 +4083,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -4122,6 +4183,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -4220,7 +4282,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -4331,6 +4394,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -4429,7 +4493,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -4539,7 +4604,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -4655,7 +4721,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -4777,7 +4844,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -4887,7 +4955,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -4997,7 +5066,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -5036,6 +5106,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -5074,7 +5145,8 @@
       ],
       "activeInGroup": false,
       "observations": [
-        "options"
+        "options",
+        "tool-groups"
       ]
     },
     {
@@ -5137,6 +5209,7 @@
       "activeInGroup": true,
       "observations": [
         "options",
+        "tool-groups",
         "toolbar"
       ]
     },
@@ -5148,6 +5221,7 @@
       "shortcut": [],
       "activeInGroup": true,
       "observations": [
+        "tool-groups",
         "toolbar"
       ]
     },
