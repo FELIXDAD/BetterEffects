@@ -36,6 +36,8 @@ class Ae:
 
     def __init__(self, exe, folder, desk):
         self.exe, self.folder, self.desk, self.n = exe, folder, desk, 0
+        if os.environ.get("AE_IS_OPEN"):  # Whoever starts this has opened one for it.
+            return
         if clip.running():
             sys.exit("After Effects is open: not this test's")
         subprocess.Popen([exe])
