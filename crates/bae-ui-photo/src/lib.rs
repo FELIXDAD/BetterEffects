@@ -10,6 +10,7 @@ mod canvas_tests;
 mod craft;
 mod layers;
 mod names;
+mod open;
 mod pictures;
 mod properties;
 mod state;
@@ -92,7 +93,7 @@ impl AppModule for PhotoUiModule {
 }
 
 fn names_in_chinese() {
-    for table in [ZH, layers::ZH, names::ZH, craft::ZH, status::ZH] {
+    for table in [ZH, layers::ZH, names::ZH, craft::ZH, status::ZH, open::ZH] {
         bae_ui::i18n::register(table);
     }
 }
@@ -112,6 +113,8 @@ const ACTIONS: &[&str] = &[
     tools::CHOOSE,
     tools::DEFAULT_COLORS,
     tools::SWAP_COLORS,
+    open::OPEN,
+    open::SAVE_A_COPY,
 ];
 
 /// [`ACTIONS`], whatever has the focus.
@@ -142,6 +145,8 @@ impl ActionHandler for Views {
                 let mut state = state.lock();
                 (state.foreground, state.background) = (state.background, state.foreground);
             }
+            open::OPEN => open::ask(cx.resources),
+            open::SAVE_A_COPY => open::save_a_copy(cx),
             view => state.lock().ask(view),
         }
         true

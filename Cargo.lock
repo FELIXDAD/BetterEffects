@@ -970,8 +970,11 @@ dependencies = [
  "bae-photo",
  "rayon",
  "rust-motion-psd",
+ "schemars",
+ "serde",
  "serde_json",
  "tempfile",
+ "tracing",
 ]
 
 [[package]]
@@ -1547,6 +1550,7 @@ version = "0.2.5"
 dependencies = [
  "bae-app",
  "bae-blocks",
+ "bae-interop-photo",
  "bae-model",
  "bae-photo",
  "bae-ui",
@@ -1558,6 +1562,7 @@ dependencies = [
  "rayon",
  "serde_json",
  "tempfile",
+ "tracing",
 ]
 
 [[package]]
