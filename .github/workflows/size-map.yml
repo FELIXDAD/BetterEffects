@@ -1,0 +1,134 @@
+name: size map
+on:
+  push:
+    branches: ['tmp/size-*']
+concurrency:
+  group: size-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  map:
+    name: windows
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - run: cargo install rustfilt --root "$RUNNER_TEMP/tools" 2>&1 | tail -2
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "a5837f25d4157c605fd6cb7693653cd41dcf608b"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/nM.map")" 
+          echo "nM built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/nM.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/nM.map" -o "out/nM.map.txt"
+          rm "out/nM.map"
+          echo "SIZE nM $(stat -c %s out/nM.exe)"
+          case nM in *_r) cargo build --release --locked -p bae-aex-runner; echo "SIZE nM.runner $(stat -c %s target/release/bae-aex-runner.exe)";; esac
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "nM", path: out, retention-days: 7 }
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "5bc15115bfed36363a049e00ad8d311065e94c8d"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/nI.map")" 
+          echo "nI built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/nI.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/nI.map" -o "out/nI.map.txt"
+          rm "out/nI.map"
+          echo "SIZE nI $(stat -c %s out/nI.exe)"
+          case nI in *_r) cargo build --release --locked -p bae-aex-runner; echo "SIZE nI.runner $(stat -c %s target/release/bae-aex-runner.exe)";; esac
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "nI", path: out, retention-days: 7 }
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "94ca67072e4d7d857eb38af8f497d0d031eed8ac"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/nE.map")" 
+          echo "nE built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/nE.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/nE.map" -o "out/nE.map.txt"
+          rm "out/nE.map"
+          echo "SIZE nE $(stat -c %s out/nE.exe)"
+          case nE in *_r) cargo build --release --locked -p bae-aex-runner; echo "SIZE nE.runner $(stat -c %s target/release/bae-aex-runner.exe)";; esac
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "nE", path: out, retention-days: 7 }
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "be942cef7221cd6b8b90b0a6d84fafdd31882fc0"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/nL.map")" 
+          echo "nL built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/nL.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/nL.map" -o "out/nL.map.txt"
+          rm "out/nL.map"
+          echo "SIZE nL $(stat -c %s out/nL.exe)"
+          case nL in *_r) cargo build --release --locked -p bae-aex-runner; echo "SIZE nL.runner $(stat -c %s target/release/bae-aex-runner.exe)";; esac
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "nL", path: out, retention-days: 7 }
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "a6d2c0cf5d2f0d53f1fcd828752be01fbdcf5452"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/nD.map")" 
+          echo "nD built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/nD.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/nD.map" -o "out/nD.map.txt"
+          rm "out/nD.map"
+          echo "SIZE nD $(stat -c %s out/nD.exe)"
+          case nD in *_r) cargo build --release --locked -p bae-aex-runner; echo "SIZE nD.runner $(stat -c %s target/release/bae-aex-runner.exe)";; esac
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "nD", path: out, retention-days: 7 }
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "8906db817bf0cd60f1ef7725ea7a6ec63c2e85f6"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/nR_r.map")" 
+          echo "nR_r built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/nR_r.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/nR_r.map" -o "out/nR_r.map.txt"
+          rm "out/nR_r.map"
+          echo "SIZE nR_r $(stat -c %s out/nR_r.exe)"
+          case nR_r in *_r) cargo build --release --locked -p bae-aex-runner; echo "SIZE nR_r.runner $(stat -c %s target/release/bae-aex-runner.exe)";; esac
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "nR_r", path: out, retention-days: 7 }
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "f3f44e0f004b62f8bd339ad24441e418ac2f6676"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/base_r.map")" 
+          echo "base_r built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/base_r.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/base_r.map" -o "out/base_r.map.txt"
+          rm "out/base_r.map"
+          echo "SIZE base_r $(stat -c %s out/base_r.exe)"
+          case base_r in *_r) cargo build --release --locked -p bae-aex-runner; echo "SIZE base_r.runner $(stat -c %s target/release/bae-aex-runner.exe)";; esac
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "base_r", path: out, retention-days: 7 }
