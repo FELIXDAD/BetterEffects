@@ -21,6 +21,7 @@ bae-plugin.workspace = true
 bae-ui.workspace = true
 bae-update.workspace = true
 egui.workspace = true
+png.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 

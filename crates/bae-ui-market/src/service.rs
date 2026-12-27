@@ -403,11 +403,33 @@ impl Service {
         let path = self.market.picture(picture, &never);
         let path = path.inspect_err(|e| tracing::info!("{}: {}", picture.url, e.sentence()));
         let bytes = std::fs::read(path.ok()?).ok()?;
-        let (width, height, rgba) = bae_media::still::rgba8(&bytes)?.ok()?;
-        (width <= 4096 && height <= 4096).then(|| {
-            egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba)
-        })
+        let (width, height, rgba) = match bae_media::still::rgba8(&bytes) {
+            Some(decoded) => decoded.ok()?,
+            None => read_png(&bytes)?,
+        };
+        let size = [width as usize, height as usize];
+        Some(egui::ColorImage::from_rgba_unmultiplied(size, &rgba))
     }
+}
+
+/// Width, height and RGBA, 8 bits each.
+fn read_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(
+        png::Transformations::normalize_to_color8() | png::Transformations::ALPHA,
+    );
+    let mut reader = decoder.read_info().ok()?;
+    let mut data = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut data).ok()?;
+    data.truncate(info.buffer_size());
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => data,
+        png::ColorType::GrayscaleAlpha => (data.as_chunks::<2>().0.iter())
+            .flat_map(|[v, a]| [*v, *v, *v, *a])
+            .collect(),
+        _ => return None,
+    };
+    Some((info.width, info.height, rgba))
 }
 
 /// Whether something of this level is asked about first.

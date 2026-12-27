@@ -1315,6 +1315,7 @@ dependencies = [
  "bae-update",
  "egui",
  "egui_kittest",
+ "png",
  "serde_json",
  "tempfile",
  "tracing",
