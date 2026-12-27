@@ -56,6 +56,9 @@ pub static BPS: Product = Product {
     extension: "bps",
 };
 
+/// All of them.
+pub static PRODUCTS: &[&Product] = &[&BAE, &BAI, &BPR, &BPS];
+
 /// The day this program was packed for people to try, `2026-12-27`: a pack that is not released
 /// yet (`cargo xtask dist --trial`, docs/packs.md). It keeps to itself: its folders are its own,
 /// and projects of the other programs are opened as copies.
