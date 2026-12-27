@@ -254,6 +254,233 @@
       "action": "单击顶条双箭头",
       "result": "面板重新展开。",
       "status": "实测"
+    },
+    {
+      "id": "AI-FLATTENER-007",
+      "covers": [
+        "ai:panel/Adobe Flattening Preview",
+        "ai:menu/Adobe Flattening Preview"
+      ],
+      "before": "拼合器预览，未选图稿",
+      "action": "单击菜单按钮 (480, 27.33)",
+      "result": "217.33 × 135.33，5 项。1 项灰显，1 项勾选。",
+      "status": "实测",
+      "menuState": "flattener-preview-panel-menu"
+    },
+    {
+      "id": "AI-FLATTENER-008",
+      "covers": [
+        "ai:panel/Adobe Flattening Preview",
+        "ai:menu/Adobe Flattening Preview"
+      ],
+      "before": "拼合器预览为活动标签，已收起菜单",
+      "action": "右击当前标签 (43.33, 28)",
+      "result": "185.33 × 174.67，7 项。0 项灰显，1 项勾选。",
+      "status": "实测",
+      "menuState": "flattener-preview-tab-menu"
     }
-  ]
+  ],
+  "menuMeasurements": {
+    "method": "单画板 RGB，1200 × 720 pt，画布 47.06%，未选图稿。浮窗外框 492 × 246。按系统 150% 实测值除以 1.5，以下单位均为 100% 下的 px。点击位置和菜单起点相对浮窗左上角。行矩形相对各自菜单，依次为左、上、宽、高。",
+    "style": "系统菜单字体 Microsoft YaHei UI，Windows 在 144 dpi 下返回高度 18 物理 px，折合 12 px，字重 400。底色 #F9F9F9，主字 #000000，灰字 #9F9F9F，分隔线 #D7D7D7，外边 #E5E5E5。",
+    "states": {
+      "flattener-preview-panel-menu": {
+        "screenshot": "flattener-preview-panel-menu.png",
+        "offset": [489.33, 20.67],
+        "size": [217.33, 135.33],
+        "rows": [
+          {
+            "role": "item",
+            "label": "显示选项",
+            "english": "Show Options",
+            "rect": [2.0, 2.0, 213.33, 23.33],
+            "visible": [
+              [37.33, 8.0, 48.0, 11.33]
+            ],
+            "checked": false,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "separator",
+            "rect": [2.0, 25.33, 213.33, 7.33],
+            "visible": [
+              [8.67, 28.67, 200.0, 0.67]
+            ]
+          },
+          {
+            "role": "item",
+            "label": "快速预览",
+            "english": "Quick Preview",
+            "rect": [2.0, 32.67, 213.33, 23.33],
+            "visible": [
+              [12.67, 41.33, 9.33, 6.0],
+              [37.33, 38.67, 48.0, 11.33]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "详细预览",
+            "english": "Detailed Preview",
+            "rect": [2.0, 56.0, 213.33, 23.33],
+            "visible": [
+              [37.33, 61.33, 48.0, 12.0]
+            ],
+            "checked": false,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "separator",
+            "rect": [2.0, 79.33, 213.33, 7.33],
+            "visible": [
+              [8.67, 82.67, 200.0, 0.67]
+            ]
+          },
+          {
+            "role": "item",
+            "label": "存储透明度拼合器预设...",
+            "english": "Save Transparency Flattener Preset...",
+            "rect": [2.0, 86.67, 213.33, 23.33],
+            "visible": [
+              [37.33, 92.67, 128.0, 11.33]
+            ],
+            "checked": false,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "重新定义预设",
+            "english": "Redefine Preset",
+            "rect": [2.0, 110.0, 213.33, 23.33],
+            "visible": [
+              [37.33, 116.0, 72.0, 11.33]
+            ],
+            "checked": false,
+            "disabled": true,
+            "mnemonic": "",
+            "shortcut": ""
+          }
+        ],
+        "click": [480.0, 27.33],
+        "title": "面板菜单 / Panel Menu"
+      },
+      "flattener-preview-tab-menu": {
+        "screenshot": "flattener-preview-tab-menu.png",
+        "offset": [43.33, 28.0],
+        "size": [185.33, 174.67],
+        "rows": [
+          {
+            "role": "item",
+            "label": "关闭",
+            "english": "Close",
+            "rect": [2.0, 2.0, 181.33, 23.33],
+            "visible": [
+              [37.33, 8.0, 23.33, 11.33]
+            ],
+            "checked": false,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "关闭选项卡组",
+            "english": "Close Tab Group",
+            "rect": [2.0, 25.33, 181.33, 23.33],
+            "visible": [
+              [37.33, 31.33, 72.0, 11.33]
+            ],
+            "checked": false,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "最小化",
+            "english": "Minimize",
+            "rect": [2.0, 48.67, 181.33, 23.33],
+            "visible": [
+              [37.33, 54.67, 36.0, 11.33]
+            ],
+            "checked": false,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "separator",
+            "rect": [2.0, 72.0, 181.33, 7.33],
+            "visible": [
+              [8.67, 75.33, 168.0, 0.67]
+            ]
+          },
+          {
+            "role": "item",
+            "label": "折叠为图标",
+            "english": "Collapse to Icons",
+            "rect": [2.0, 79.33, 181.33, 23.33],
+            "visible": [
+              [37.33, 85.33, 60.0, 11.33]
+            ],
+            "checked": false,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "自动折叠图标面板",
+            "english": "Auto-Collapse Iconic Panels",
+            "rect": [2.0, 102.67, 181.33, 23.33],
+            "visible": [
+              [38.67, 108.67, 94.67, 11.33]
+            ],
+            "checked": false,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "自动显示隐藏面板",
+            "english": "Auto-Show Hidden Panels",
+            "rect": [2.0, 126.0, 181.33, 23.33],
+            "visible": [
+              [12.67, 134.67, 9.33, 6.0],
+              [38.67, 132.0, 94.67, 12.0]
+            ],
+            "checked": true,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          },
+          {
+            "role": "item",
+            "label": "用户界面首选项...",
+            "english": "User Interface Preferences...",
+            "rect": [2.0, 149.33, 181.33, 23.33],
+            "visible": [
+              [37.33, 155.33, 92.0, 11.33]
+            ],
+            "checked": false,
+            "disabled": false,
+            "mnemonic": "",
+            "shortcut": ""
+          }
+        ],
+        "click": [43.33, 28.0],
+        "title": "标签右键菜单 / Tab Menu"
+      }
+    }
+  }
 }
