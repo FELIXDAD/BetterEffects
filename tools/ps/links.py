@@ -101,7 +101,7 @@ def main():
     cases = set()
     references = defaultdict(set)
     ranges = {}
-    tool_lists = {}
+    dropdowns = {}
     folder = root / "interaction"
     for file in sorted(folder.glob("*.json")):
         data = load(file)
@@ -117,12 +117,12 @@ def main():
                 if ident not in items:
                     raise ValueError(f"{code} refers to unknown {ident}")
                 references[ident].add(file.stem)
-            if "optionList" in case:
-                dropdown = case["optionList"]
-                key = (dropdown["toolId"], dropdown["label"])
-                if key[0] not in case["covers"] or key in tool_lists:
+            dropdown = case.get("optionList") or case.get("filterList")
+            if dropdown:
+                key = (dropdown.get("toolId") or dropdown["filterId"], dropdown["label"])
+                if key[0] not in case["covers"] or key in dropdowns:
                     raise ValueError(f"Invalid option list in {code}")
-                tool_lists[key] = code
+                dropdowns[key] = code
             bounds = case.get("optionRange") or case.get("filterRange")
             if bounds:
                 ident = bounds.get("toolId") or bounds["filterId"]
@@ -150,12 +150,10 @@ def main():
                          minimum=None, maximum=None)
             key = (tool, opt["label"])
             entry.update(ranges.pop(key, {}))
-            if key in tool_lists:
-                entry["listCase"] = tool_lists.pop(key)
+            if key in dropdowns:
+                entry["listCase"] = dropdowns.pop(key)
             options.append(entry)
         items[tool]["options"] = options
-    if tool_lists:
-        raise ValueError(f"Lists without a matching tool field: {list(tool_lists)}")
 
     for ident, row in items.items():
         refs = sorted(references.get(ident, ()))
@@ -168,10 +166,15 @@ def main():
                     raise ValueError(f"Ambiguous parameter source for {ident}")
                 row["parameters"] = sources[0] if sources else None
                 for field in row["parameters"] or ():
-                    field.update(ranges.pop((ident, field["label"]), {}))
+                    key = (ident, field["label"])
+                    field.update(ranges.pop(key, {}))
+                    if key in dropdowns:
+                        field["listCase"] = dropdowns.pop(key)
         else:
             row.pop("observations", None)
 
+    if dropdowns:
+        raise ValueError(f"Lists without matching fields: {list(dropdowns)}")
     if ranges:
         raise ValueError(f"Ranges without matching fields: {list(ranges)}")
 

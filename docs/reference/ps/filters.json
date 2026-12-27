@@ -1227,11 +1227,13 @@
           "initialText": "右对角线",
           "unit": null,
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-GALLERYLIST-001"
         }
       ],
       "observations": [
         "gallery-effects",
+        "gallery-lists",
         "gallery-ranges"
       ]
     },
@@ -1998,7 +2000,8 @@
           "initialText": "磨砂",
           "unit": null,
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-GALLERYLIST-002"
         },
         {
           "label": "缩放",
@@ -2018,6 +2021,7 @@
       ],
       "observations": [
         "gallery-effects",
+        "gallery-lists",
         "gallery-ranges"
       ]
     },
@@ -2421,11 +2425,13 @@
           "initialText": "网点",
           "unit": null,
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-GALLERYLIST-003"
         }
       ],
       "observations": [
         "gallery-effects",
+        "gallery-lists",
         "gallery-ranges"
       ]
     },
@@ -2556,11 +2562,13 @@
           "initialText": "右对角线",
           "unit": null,
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-GALLERYLIST-004"
         }
       ],
       "observations": [
         "gallery-effects",
+        "gallery-lists",
         "gallery-ranges"
       ]
     },
@@ -2591,11 +2599,13 @@
           "initialText": "下",
           "unit": null,
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-GALLERYLIST-005"
         }
       ],
       "observations": [
         "gallery-effects",
+        "gallery-lists",
         "gallery-ranges"
       ]
     },
@@ -2626,11 +2636,13 @@
           "initialText": "上",
           "unit": null,
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-GALLERYLIST-006"
         }
       ],
       "observations": [
         "gallery-effects",
+        "gallery-lists",
         "gallery-ranges"
       ]
     },
@@ -2769,7 +2781,8 @@
           "initialText": "画布",
           "unit": null,
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-GALLERYLIST-007"
         },
         {
           "label": "缩放",
@@ -2792,7 +2805,8 @@
           "initialText": "上",
           "unit": null,
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-GALLERYLIST-008"
         },
         {
           "label": "反相",
@@ -2804,6 +2818,7 @@
       ],
       "observations": [
         "gallery-effects",
+        "gallery-lists",
         "gallery-ranges"
       ]
     },
@@ -2962,11 +2977,13 @@
           "initialText": "常规",
           "unit": null,
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-GALLERYLIST-009"
         }
       ],
       "observations": [
         "gallery-effects",
+        "gallery-lists",
         "gallery-ranges"
       ]
     },
@@ -3081,7 +3098,8 @@
           "initialText": "画布",
           "unit": null,
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-GALLERYLIST-010"
         },
         {
           "label": "缩放",
@@ -3104,7 +3122,8 @@
           "initialText": "上",
           "unit": null,
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-GALLERYLIST-011"
         },
         {
           "label": "反相",
@@ -3116,6 +3135,7 @@
       ],
       "observations": [
         "gallery-effects",
+        "gallery-lists",
         "gallery-ranges"
       ]
     },
@@ -3434,7 +3454,8 @@
           "initialText": "画布",
           "unit": null,
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-GALLERYLIST-012"
         },
         {
           "label": "缩放",
@@ -3457,7 +3478,8 @@
           "initialText": "下",
           "unit": null,
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-GALLERYLIST-013"
         },
         {
           "label": "反相",
@@ -3469,6 +3491,7 @@
       ],
       "observations": [
         "gallery-effects",
+        "gallery-lists",
         "gallery-ranges"
       ]
     },
@@ -3499,7 +3522,8 @@
           "initialText": "画布",
           "unit": null,
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-GALLERYLIST-014"
         },
         {
           "label": "缩放",
@@ -3522,7 +3546,8 @@
           "initialText": "上",
           "unit": null,
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-GALLERYLIST-015"
         },
         {
           "label": "反相",
@@ -3534,6 +3559,7 @@
       ],
       "observations": [
         "gallery-effects",
+        "gallery-lists",
         "gallery-ranges"
       ]
     },
@@ -3708,11 +3734,13 @@
           "initialText": "简单",
           "unit": null,
           "minimum": null,
-          "maximum": null
+          "maximum": null,
+          "listCase": "PS-GALLERYLIST-016"
         }
       ],
       "observations": [
         "gallery-effects",
+        "gallery-lists",
         "gallery-ranges"
       ]
     },
