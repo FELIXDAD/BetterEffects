@@ -216,6 +216,11 @@ impl Decoder {
             sample_rate: rate,
             channels: channels as u16,
             frame_count: trim.and_then(|t| t.frames(None)).or_else(|| {
+                // (Of a transport stream it is a guess, which can be too short: the sound of a
+                // movie ends where the decoder ends.)
+                if !movie && !crate::audio::is_audio_file(path) {
+                    return None;
+                }
                 // (Of all of the file: without what it has before the picture.)
                 let whole = i128::from(duration?) * i128::from(rate) / i128::from(SECOND);
                 Some((whole as u64).saturating_sub((lead - late.min(0)) as u64))
