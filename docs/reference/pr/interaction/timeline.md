@@ -1,6 +1,6 @@
 # 时间轴 / Timelines
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 55 项。外观 5 项，剪辑行为 8 项，字幕 6 项，右键和扳手 17 项，图形片段 4 项，单轨切分、片段和序列标记、轨高与时码 15 项。其余键盘焦点、数值框和异常情况待测。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 62 项。已测外观、剪辑、字幕、菜单、图形、单轨切分、标记、轨高、时码、粘贴及居中过渡的两端。其他对齐、修饰键和边界情况待测。
 
 101 至 105 覆盖 「pr:panel/timeline」、「pr:menu/window.timelines」。详见 [timeline.json](timeline.json)。
 
@@ -1117,3 +1117,91 @@ A1 的 M 亮绿 #67DEA8。再点同一处关闭，M 与 S 的有色背景都消�
 本机图名为 timeline-b-shortmarked.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
 
 另见本机图 program-monitor-b-shortmarked.png。
+
+## 粘贴的选中状态和跨切点过渡
+
+25 fps，V1、A1 有两对互链片段，区间为 [0,800)、[800,1600)，分别取同一个源的前半和后半。V1、A1 为目标，两轨同步锁定、链接选择与吸附开启。没有序列入出点。时间轴左上在屏幕 (823,1120)〔548.67,746.67〕。区间右端不含。过渡范围和片段位置由保存后的新项目核对，范围按最近帧记。处在当前缩放下截取的拖动提示单独列出。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+### PR-TIMELINE-051 复制两段后在片尾粘贴
+
+「pr:panel/timeline」、「pr:menu/edit.copy」、「pr:menu/edit.paste」、「pr:tool/selection」、「pr:menu/edit.undo」
+
+播放头在第 1600 帧。从 V2 空白 (426,367)〔284,244.67〕 拖到 V1 (837,478)〔558,318.67〕 框选两段。按 Ctrl+C。点空白 (711,353)〔474,235.33〕 取消选中，按 Ctrl+V。
+
+粘贴出两对新的链接片段 [1600,2400)、[2400,3200)。两对新片段在 V1、A1 都有白框，两对原片段都没白框。新片段各自互链，各自源入点为 0、800。播放头停在尾后边界第 3200 帧。编辑菜单中撤消、清除、波纹删除均亮，重做灰。
+
+本机图名为 timeline-b-pairpaste.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-pairsel.png、timeline-b-pairbefore.png。
+
+### PR-TIMELINE-052 媒体不足时按 Esc
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-video-transition」、「pr:menu/edit.undo」
+
+沿用 051。第 1600 帧处，左片段已用到源尾，右片段从源首帧开始。点空白 (705,346)〔470,230.67〕 清空选择，将播放头放在 1600。按 Ctrl+D，加默认视频过渡。在[媒体不足提示](transition-handles.md)上按 Esc。
+
+提示消失，但 V1 已加上 [1588,1613) 的交叉溶解，切点前 12 帧、后 13 帧。A1 没有增加过渡。播放头仍在 1600。按一次 Ctrl+Z 移除过渡。
+
+本机图名为 timeline-b-notenoughesc.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-notenough.png、transition-handles.png。
+
+### PR-TIMELINE-053 媒体不足时点确定
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-video-transition」、「pr:menu/edit.undo」
+
+撤销刚才的过渡，原四段保留。仍在 1600 按 Ctrl+D，这次点提示右下的确定。
+
+同样写入 V1 的 [1588,1613)。两次保存的起止点与对齐值完全一致。提示只有一个确定按钮。Ctrl+Z 一次也能移除。
+
+本机图名为 timeline-b-acceptWarning.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-acceptUndo.png、transition-handles-ok.png。
+
+### PR-TIMELINE-054 只复制带跨切点过渡的左段
+
+「pr:panel/timeline」、「pr:menu/edit.copy」、「pr:menu/edit.paste」、「pr:tool/selection」、「pr:menu/sequence.apply-video-transition」、「pr:menu/edit.undo」
+
+把播放头移到第 800 帧，Ctrl+D 在 V1 加入 [788,813) 的交叉溶解，没有弹窗。将播放头移到 3200。点左段 (509,461)〔339.33,307.33〕，只选中第一对互链音视频。Ctrl+C 后点空白 (872,353)〔581.33,235.33〕，再按 Ctrl+V。
+
+新片段 [3200,4000) 的音视频均有白框，播放头到 4000。整个序列仍只有原切点上的一处视频过渡。新片段没有过渡，源入点为 0。一次 Ctrl+Z 移除新片段，播放头回到 3200，原过渡保留。
+
+本机图名为 timeline-b-singlePaste.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-validCross.png、timeline-b-singleCross.png。
+
+### PR-TIMELINE-055 过渡两端的鼠标指针
+
+「pr:panel/timeline」、「pr:tool/selection」
+
+撤销 054 后，播放头移回 800。连按四次主键区加号所在键放大，约 7.35〔4.90〕像素一帧。沿 y 477〔318〕每次 1〔0.67〕物理像素横移，分别扫两端。
+
+过渡两侧画有相向三角和边框，顶部写 Cross Dissolve。x 1021〔680.67〕仍是普通箭头，1022 至 1035〔681.33 至 690〕为左边修剪指针。1189 至 1204〔792.67 至 802.67〕为右边修剪指针，1205〔803.33〕恢复箭头。这组只测外侧边界，内侧还没量完。
+
+本机图名为 timeline-b-edges.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-crossZoom.png。
+
+### PR-TIMELINE-056 向内拖左端
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-video-transition」、「pr:menu/edit.undo」、「pr:tool/selection」
+
+居中过渡 [788,813)，25 帧，切点 800。从 (1023,477)〔682,318〕 拖到 (1060,477)〔706.67,318〕，右移 37〔24.67〕，不按修饰键。
+
+拖动提示为 +00:00:00:04，持续时间 00:00:00:15。松开保存，过渡 [793,808)，左端右移 5 帧，右端左移 5 帧，长 15 帧。左右两段和音频都没有移动。播放头在 800。编辑菜单写撤消，Ctrl+Z 一次恢复。
+
+本机图名为 timeline-b-trleft.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-trleftmoving.png。
+
+### PR-TIMELINE-057 向外拖右端
+
+「pr:panel/timeline」、「pr:menu/sequence.apply-video-transition」、「pr:menu/edit.undo」、「pr:tool/selection」
+
+恢复到 [788,813)。从 (1200,477)〔800,318〕 拖到 (1237,477)〔824.67,318〕，同样右移 37〔24.67〕。
+
+提示为 +00:00:00:04，持续时间 00:00:01:09。松开保存，过渡 [783,818)，左端左移 5 帧，右端右移 5 帧，实际约 35 帧。拖动中的时长提示比按保存范围算出的时长少 1 帧。切点和播放头都仍在 800。Ctrl+Z 一次恢复。
+
+本机图名为 timeline-b-trright.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-trrightmoving.png。
