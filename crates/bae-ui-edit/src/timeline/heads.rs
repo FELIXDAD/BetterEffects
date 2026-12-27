@@ -8,7 +8,7 @@ use bae_model::{PrimPath, PrimType};
 use bae_ui::icons::Icon;
 use bae_ui::theme::{self, color as colors};
 use bae_ui::{PanelContext, tr};
-use egui::{Align2, Id, Key, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align, Align2, Id, Key, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::json;
 
 use super::TimelinePanel;
@@ -16,7 +16,7 @@ use super::scale::{ROW, Row, Rows};
 use crate::face;
 use crate::habits::Face;
 use crate::session::{EditSession, Shows, View};
-use crate::timecode::timecode;
+use crate::timecode::field;
 
 pub(super) const HEADS: f32 = 206.0;
 /// The middle of each column.
@@ -71,20 +71,27 @@ impl Switch<'_> {
 }
 
 impl TimelinePanel {
-    /// The time, and six switches below it.
-    pub(super) fn tools(&self, ui: &Ui, session: &mut EditSession, t: &Timeline, at: Rect) {
+    /// The time, and six switches below it. Whether a marker is to be added.
+    pub(super) fn tools(
+        &self,
+        ui: &mut Ui,
+        session: &mut EditSession,
+        t: &Timeline,
+        at: Rect,
+    ) -> bool {
         let rate = t.sequence.frame_rate;
-        let now = session.playhead() + t.sequence.start_timecode;
-        let place = pos2(at.left() + 19.0, at.top() + super::TIME);
-        let font = egui::FontId::proportional(14.0);
-        let p = ui.painter_at(at);
-        p.text(
-            place,
-            Align2::LEFT_CENTER,
-            timecode(rate, now),
-            font,
-            colors::ACCENT,
+        let now = (session.playhead(), t.sequence.start_timecode);
+        let middle = at.top() + super::TIME;
+        let place = Rect::from_x_y_ranges(
+            at.left() + 19.0..=at.right() - 60.0,
+            middle - 10.0..=middle + 10.0,
         );
+        let look = (egui::FontId::proportional(14.0), colors::ACCENT);
+        let id = ui.id().with("now");
+        if let Some(to) = field(ui, id, (place, Align::Min), look, rate, now) {
+            session.go_to(to);
+        }
+        let p = ui.painter_at(at);
         let cell = |x: f32| {
             let middle = pos2(at.left() + x, at.top() + super::TOOLS);
             Rect::from_center_size(middle, vec2(24.0, 24.0))
@@ -100,8 +107,9 @@ impl TimelinePanel {
                 true,
             ),
             (90.0, Icon::Link, "Linked Selection", session.linked, true),
-            (122.0, Icon::Marker, "Add Marker", false, false),
+            (122.0, Icon::Marker, "Add Marker", false, true),
         ];
+        let mut marks = false;
         for (x, icon, title, on, made) in all {
             if on {
                 let back = if made {
@@ -121,6 +129,7 @@ impl TimelinePanel {
             if switch.ui(ui, cell(x), "", None) {
                 match icon {
                     Icon::SnapEdges => session.snap = !session.snap,
+                    Icon::Marker => marks = true,
                     _ => session.linked = !session.linked,
                 }
             }
@@ -143,6 +152,7 @@ impl TimelinePanel {
             made: false,
         };
         captions.ui(ui, cell(186.0), "", None);
+        marks
     }
 
     /// The sequences that are open, the one in front and the way to the others.
@@ -520,7 +530,7 @@ fn settings(ui: &mut Ui, shows: &mut Shows) {
     line(ui, "Show Audio Keyframes", None);
     line(ui, "Show Audio Names", Some(&mut shows.audio_names));
     ui.separator();
-    line(ui, "Show Clip Markers", None);
+    line(ui, "Show Clip Markers", Some(&mut shows.clip_markers));
     line(ui, "Show Duplicate Frame Markers", None);
     line(ui, "Show Through Edits", None);
     line(ui, "Show Effect Badges", None);

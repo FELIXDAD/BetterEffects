@@ -1,8 +1,9 @@
 //! What the panels of the workspace share and no project has: which sequences are open,
 //! where the playhead is, what is selected, the tool.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use bae_app::Resources;
 use bae_edit::query::{TrackInfo, TrackKind};
@@ -27,6 +28,19 @@ impl SharedEdit {
 
     pub fn lock(&self) -> MutexGuard<'_, EditSession> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn downgrade(&self) -> WeakEdit {
+        WeakEdit(Arc::downgrade(&self.0))
+    }
+}
+
+/// A session that is kept elsewhere.
+pub(crate) struct WeakEdit(Weak<Mutex<EditSession>>);
+
+impl WeakEdit {
+    pub fn upgrade(&self) -> Option<SharedEdit> {
+        self.0.upgrade().map(SharedEdit)
     }
 }
 
@@ -183,6 +197,7 @@ pub struct Points {
 /// What of a clip is drawn in the timeline (Timeline Display Settings).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shows {
+    pub clip_markers: bool,
     pub video_names: bool,
     pub audio_names: bool,
     pub waves: bool,
@@ -191,10 +206,32 @@ pub struct Shows {
 impl Default for Shows {
     fn default() -> Self {
         Shows {
+            clip_markers: true,
             video_names: true,
             audio_names: true,
             waves: true,
         }
+    }
+}
+
+/// The markers of the sequences and sources that were asked for, as of a version of the project.
+#[derive(Debug, Default)]
+pub struct Markers(RefCell<(u64, MarkersOf)>);
+
+type MarkersOf = HashMap<PrimPath, Arc<[query::Marker]>>;
+
+impl Markers {
+    pub fn of(&self, stage: &Stage, item: &PrimPath) -> Arc<[query::Marker]> {
+        let mut own = self.0.borrow_mut();
+        if own.0 != stage.revision() {
+            *own = (stage.revision(), HashMap::new());
+        }
+        if let Some(known) = own.1.get(item) {
+            return known.clone();
+        }
+        let new: Arc<[_]> = query::markers(stage, item).into();
+        own.1.insert(item.clone(), new.clone());
+        new
     }
 }
 
@@ -224,6 +261,11 @@ pub struct EditSession {
     pub active: Option<PrimPath>,
     /// Clips of the sequence in front.
     pub selected: HashSet<PrimPath>,
+    /// Markers that are selected, and all there are.
+    pub marked: HashSet<PrimPath>,
+    pub markers: Markers,
+    /// Items that are selected in the Project panel.
+    pub items: Vec<PrimPath>,
     /// Edit points that are selected, instead of clips.
     pub points: Option<Points>,
     pub tool: Tool,
@@ -255,6 +297,9 @@ impl Default for EditSession {
             open: Vec::new(),
             active: None,
             selected: HashSet::new(),
+            marked: HashSet::new(),
+            markers: Markers::default(),
+            items: Vec::new(),
             points: None,
             tool: Tool::default(),
             snap: true,
@@ -287,6 +332,7 @@ impl EditSession {
         };
         self.open.retain(is);
         self.views.retain(|p, _| is(p));
+        self.items.retain(|p| stage.has_prim(p));
         self.timelines.retain(|p, _| is(p));
         if self.active.as_ref().is_some_and(|p| !is(p)) {
             self.active = self.open.last().cloned();
@@ -307,6 +353,7 @@ impl EditSession {
             }
             if let Some(t) = self.timelines.get(&active) {
                 self.selected.retain(|c| t.clip(c).is_some());
+                self.marked.retain(|m| stage.prim(m).is_some());
                 let there = |p: &Points| p.ends.iter().all(|(c, _)| t.clip(c).is_some());
                 self.points = self.points.take().filter(there);
             }
@@ -358,6 +405,38 @@ impl EditSession {
     pub fn playhead(&self) -> Time {
         let view = self.active.as_ref().and_then(|p| self.views.get(p));
         view.map_or(Time::ZERO, |v| v.playhead)
+    }
+
+    pub(crate) fn playhead_of(&self, sequence: &PrimPath) -> Time {
+        self.views.get(sequence).map_or(Time::ZERO, |v| v.playhead)
+    }
+
+    /// Nothing plays any more, in the source monitor neither.
+    pub(crate) fn rest(&mut self) {
+        self.stop();
+        if let Some(source) = &self.source {
+            source.lock().stop();
+        }
+    }
+
+    /// Another project is open: what was of the old one is gone. The tool and the switches
+    /// stay.
+    pub(crate) fn forget(&mut self) {
+        self.stop();
+        self.open.clear();
+        self.active = None;
+        self.selected.clear();
+        self.items.clear();
+        self.marked.clear();
+        self.markers = Markers::default();
+        self.points = None;
+        self.own_marks.clear();
+        self.views.clear();
+        self.timelines.clear();
+        self.synced = None;
+        if let Some(source) = &self.source {
+            source.lock().forget();
+        }
     }
 
     /// How fast it plays, backwards below nothing. `None`: it does not.

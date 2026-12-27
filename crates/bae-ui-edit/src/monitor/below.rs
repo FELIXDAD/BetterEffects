@@ -7,14 +7,15 @@ use bae_model::Time;
 use bae_ui::icons::{self, Icon};
 use bae_ui::theme::color as colors;
 use bae_ui::widgets::list_dropdown;
-use bae_ui::{Invocation, tr};
-use egui::{Align2, Color32, Rect, Sense, Stroke, Ui, pos2, vec2};
+use bae_ui::{Invocation, PanelContext, tr};
+use egui::{Align, Align2, Color32, Rect, Sense, Stroke, Ui, pos2, vec2};
+use serde_json::{Value, json};
 
-use crate::face;
-use crate::habits::{Button, Face};
+use super::buttons::Buttons;
+use crate::markers;
 use crate::rail::{Seen, rail};
 use crate::session::{Deck, EditSession};
-use crate::timecode::timecode;
+use crate::timecode::{field, timecode};
 
 pub(super) const HEIGHT: f32 = 134.0;
 /// The middle of each row, up from the lower edge.
@@ -42,26 +43,27 @@ pub(super) struct Below {
     step: usize,
     /// The part of the time that the ruler shows.
     seen: Seen,
+    marks: Option<markers::Dragged>,
+    buttons: Buttons,
 }
 
-impl Default for Below {
-    fn default() -> Self {
+impl Below {
+    /// `saved`: what [`Below::save`] gave.
+    pub fn new(session: &EditSession, saved: Option<&Value>) -> Self {
+        let buttons = saved.and_then(|s| s.get("buttons"));
         Below {
             zoom: 0,
             step: 0,
             seen: (0.0, 1.0),
+            marks: None,
+            buttons: Buttons::new(session, buttons),
         }
     }
-}
 
-/// How far apart the buttons are, and how much a space is.
-const PITCH: f32 = 32.0;
-const SPACE: f32 = 17.0;
+    pub fn save(&self) -> Value {
+        json!({ "buttons": self.buttons.save() })
+    }
 
-/// Those in the middle stay when there is no room for all of them.
-const MIDDLE: f32 = 70.0;
-
-impl Below {
     pub fn zoom(&self) -> u32 {
         ZOOMS[self.zoom]
     }
@@ -74,10 +76,10 @@ impl Below {
     pub fn ui(
         &mut self,
         ui: &mut Ui,
+        cx: &mut PanelContext<'_>,
         session: &mut EditSession,
         t: Option<&Timeline>,
-        area: Rect,
-        late: u32,
+        (area, late): (Rect, u32),
     ) -> Option<Invocation> {
         let row = |up: f32, high: f32| {
             let y = area.bottom() - up;
@@ -89,37 +91,41 @@ impl Below {
                 .with_max_x(area.right() - RIGHT)
         };
         if let Some(t) = t {
-            self.ruler(ui, session, t, along(row(RULER, 18.0)));
+            self.ruler(ui, cx, session, t, along(row(RULER, 18.0)));
             let id = ui.id().with("bar");
             if let Some(seen) = rail(ui, id, along(row(BAR, 13.0)), self.seen, 0.02) {
                 self.seen = seen;
             }
         }
-        row_of_buttons(ui, session, along(row(BUTTONS, 26.0)))
+        self.buttons
+            .ui(ui, session, along(row(BUTTONS, 26.0)), RIGHT)
     }
 
     /// The time, how large and how fine the picture is, how long the marked part is.
     fn info(
         &mut self,
         ui: &mut Ui,
-        session: &EditSession,
+        session: &mut EditSession,
         t: Option<&Timeline>,
         row: Rect,
         late: u32,
     ) {
         let y = row.center().y;
         let font = egui::FontId::proportional(13.0);
-        let (mut now, mut long) = (String::new(), String::new());
+        let mut long = String::new();
         if let Some(t) = t {
             let rate = t.sequence.frame_rate;
-            now = timecode(rate, session.playhead() + t.sequence.start_timecode);
+            let place =
+                Rect::from_x_y_ranges(row.left() + 30.0..=row.left() + 125.0, y - 10.0..=y + 10.0);
+            let look = (font.clone(), colors::ACCENT);
+            let now = (session.playhead(), t.sequence.start_timecode);
+            let id = ui.id().with("now");
+            if let Some(to) = field(ui, id, (place, Align::Min), look, rate, now) {
+                session.go_to(to);
+            }
             let marked = session.marked().map(|m| m.end - m.start);
             long = timecode(rate, marked.unwrap_or_default());
         }
-        let p = ui.painter().with_clip_rect(row);
-        let left = pos2(row.left() + 30.0, y);
-        p.text(left, Align2::LEFT_CENTER, now, font.clone(), colors::ACCENT);
-
         let zoom =
             Rect::from_x_y_ranges(row.left() + 129.0..=row.left() + 224.0, y - 12.0..=y + 12.0);
         let from = (row.right() - 239.0).max(zoom.right() + 10.0);
@@ -179,7 +185,14 @@ impl Below {
     }
 
     /// The time: the marked part, and the playhead, which follows the pointer.
-    fn ruler(&self, ui: &Ui, session: &mut EditSession, t: &Timeline, row: Rect) {
+    fn ruler(
+        &mut self,
+        ui: &Ui,
+        cx: &mut PanelContext<'_>,
+        session: &mut EditSession,
+        t: &Timeline,
+        row: Rect,
+    ) {
         let long = t.duration().as_seconds().max(1e-9);
         let (from, to) = self.seen;
         let wide = (to - from).max(1e-6);
@@ -235,6 +248,15 @@ impl Below {
             let head = egui::Shape::convex_polygon(head, colors::PLAYHEAD, Stroke::NONE);
             p.add(head);
         }
+        let own = markers::Ruler {
+            area: row,
+            bottom: row.bottom() - 7.0,
+            x: &x,
+            long: &|points| {
+                Time::from_seconds(f64::from(points * wide / row.width().max(1.0)) * long)
+            },
+        };
+        markers::on_ruler(ui, cx, session, &own, &mut self.marks);
     }
 }
 
@@ -275,145 +297,4 @@ fn part(ui: &Ui, session: &EditSession, at: Rect, video: bool) {
         || PartDrag { item, video },
     );
     r.on_hover_text(tr(title));
-}
-
-/// The buttons there are and how far each is from the middle, where the one that plays is.
-fn placed(session: &EditSession) -> Vec<(f32, &'static Button)> {
-    let habits = session.habits;
-    let row = match session.deck {
-        Deck::Program => habits.under.0,
-        Deck::Source => habits.under.1,
-    };
-    let (mut at, mut middle) = (0.0, None);
-    let mut out = Vec::new();
-    for id in row {
-        let Some(button) = habits.buttons.iter().find(|b| b.id == *id) else {
-            at += SPACE;
-            continue;
-        };
-        if button.face == Face::Icon(Icon::Play) {
-            middle = Some(at);
-        }
-        out.push((at, button));
-        at += PITCH;
-    }
-    let middle = middle.unwrap_or((at - PITCH) / 2.0);
-    out.into_iter().map(|(at, b)| (at - middle, b)).collect()
-}
-
-fn invocation(button: &Button) -> Option<Invocation> {
-    let (id, params) = button.does?;
-    Some(Invocation::with_params(id, crate::habits::params(params)))
-}
-
-/// What it says when the pointer rests on it.
-fn hint(button: &Button) -> String {
-    match button.does {
-        Some(_) => tr(button.title).to_owned(),
-        None => format!("{}: {}", tr(button.title), tr("Not made yet")),
-    }
-}
-
-/// The button that was pressed.
-fn row_of_buttons(ui: &mut Ui, session: &EditSession, row: Rect) -> Option<Invocation> {
-    let middle = row.center();
-    let all = placed(session);
-    let widest = all.iter().map(|(at, _)| at.abs()).fold(0.0, f32::max);
-    // (The last ones on the right are always there.)
-    let narrow = widest + 60.0 > row.width() / 2.0;
-    let mut pressed = None;
-    let (shown, hidden): (Vec<_>, Vec<_>) = all
-        .into_iter()
-        .partition(|(at, _)| !narrow || at.abs() < MIDDLE);
-    for (at, b) in shown {
-        let cell = Rect::from_center_size(pos2(middle.x + at, middle.y), vec2(30.0, 26.0));
-        let r = ui.interact(cell, ui.id().with(b.id), Sense::click());
-        let on = b.id == "loop" && session.repeat;
-        let made = b.does.is_some();
-        r.widget_info(|| {
-            egui::WidgetInfo::labeled(
-                egui::WidgetType::Button,
-                made && ui.is_enabled(),
-                tr(b.title),
-            )
-        });
-        let p = ui.painter();
-        if (r.hovered() && made) || on {
-            let back = if on { colors::BUTTON_ON } else { colors::HOVER };
-            p.rect_filled(cell, 3.0, back);
-        }
-        let color = if made {
-            colors::ICON
-        } else {
-            colors::TEXT_DISABLED
-        };
-        let face = match b.face {
-            Face::Icon(Icon::Play) if session.plays().is_some() => Face::Icon(Icon::Stop),
-            face => face,
-        };
-        face::draw(p, cell, face, color);
-        if r.on_hover_text(hint(b)).clicked() {
-            pressed = invocation(b);
-        }
-    }
-    let cell = |from_right: f32| {
-        let at = pos2(row.right() + RIGHT - from_right, middle.y);
-        Rect::from_center_size(at, vec2(18.0, 20.0))
-    };
-    if narrow {
-        let place = egui::UiBuilder::new().max_rect(cell(52.0));
-        ui.scope_builder(place, |ui| {
-            let menu = bae_ui::widgets::menu_button(ui, "»", |ui| {
-                for (_, b) in hidden {
-                    let line = ui.add_enabled(b.does.is_some(), egui::Button::new(tr(b.title)));
-                    if line.clicked() {
-                        pressed = invocation(b);
-                        ui.close();
-                    }
-                }
-            });
-            menu.response.on_hover_text(tr("More"));
-        });
-    }
-    let plus = cell(31.0);
-    face::draw(
-        ui.painter(),
-        plus,
-        Face::Icon(Icon::Add),
-        colors::TEXT_DISABLED,
-    );
-    ui.interact(plus, ui.id().with("editor"), Sense::hover())
-        .on_hover_text(format!("{}: {}", tr("Button Editor"), tr("Not made yet")));
-    pressed
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::habits::{Monitors, PREMIERE};
-
-    /// As it was measured: where each is, from the one that plays; and every one in the rows is
-    /// a button of that monitor, with a name in Chinese.
-    #[test]
-    fn where_the_buttons_are() {
-        let program = EditSession::default();
-        let measured = [
-            -208.0, -176.7, -143.4, -112.7, -63.4, -31.4, 0.0, 30.7, 63.3, 111.3, 143.3, 175.3,
-            207.3, 240.0,
-        ];
-        let at: Vec<f32> = placed(&program).iter().map(|(at, _)| *at).collect();
-        assert_eq!(at.len(), measured.len());
-        for (at, measured) in at.iter().zip(measured) {
-            assert!((at - measured).abs() < 2.0, "{at} is not {measured}");
-        }
-        let (_, source) = crate::session::SharedEdit::both();
-        let source = source.lock();
-        for (session, other) in [(&program, Monitors::Source), (&source, Monitors::Program)] {
-            assert!(placed(session).iter().all(|(_, b)| b.of != other));
-        }
-        bae_ui::i18n::register(PREMIERE.zh);
-        for b in PREMIERE.buttons {
-            assert!(bae_ui::i18n::has_translation(b.title), "{}", b.title);
-        }
-    }
 }
