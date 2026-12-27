@@ -137,6 +137,10 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     // plug-ins installed for After Effects (in the background); problems are
     // logged. Not for subcommands that do not use them (`gpu-info`): a plugin
     // that hangs when read must not hold them up.
+    let added = crate::folders::added(&prefs.current());
+    let menus = app.resource::<bae_ui_motion::scripts::ScriptMenus>();
+    let menus = menus.filter(|_| !is_subcommand).cloned();
+    crate::folders::begin(menus, dirs.clone(), added);
     if !global.safe_mode && cli::loads_plugins(&invocation, &registry) {
         bae_plugin::load_installed(&app);
         bae_aex::load_installed(&mut app, is_subcommand);

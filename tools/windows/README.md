@@ -23,6 +23,8 @@ python tools/windows/run_all.py path/to/bae.exe out paste_keys # 只跑一个
 | `change_scale.py` | BAE 开着时把系统缩放从 150% 改成 100%、125% 再改回来，菜单栏下面不留旧文字（#227）。会改这台电脑的缩放，跑完改回去；约 1 分半 |
 | `fetch_ahead.py` | Illustrator 现算数据要很久时：窗口到前面就先取好，取到一半按 Ctrl+V 接着等同一份，路过不取 |
 | `quiet_scripts.py` | 脚本向系统查东西时桌面上不冒出黑窗口（BAE 开着、最小化各一遍），浮动面板四边有线 |
+| `own_folders.py` | 没装 AE 的电脑：插件、脚本、面板放进 `bae.exe` 旁边的文件夹，菜单里有、用得上；放错地方的有提示，点一下打开文件夹；同一个包再解压覆盖一次，放的东西都在。然后装上两个假的 AE（2025、2026），两个版本的插件和脚本都找得到，2026 卸载剩下空文件夹时 2025 的照样找到。要 `rustc`（用 `test_plug_in.rs` 现编插件），会在 `C:\Program Files\Adobe` 里建文件夹，跑完删掉；那里已经有 AE 的电脑上不建，这一段跳过。安装包用环境变量 `BAE_PACKAGE` 给，不给就跳过再解压一次 |
+| `test_plug_in.rs` | `own_folders.py` 用的 AE 插件：把图层涂成一种颜色 |
 | `bae_window.py` | 公用部分，不是测试 |
 | `run_all.py` | 总入口 |
 
