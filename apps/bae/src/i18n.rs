@@ -11,6 +11,117 @@ use bae_ui::i18n::{self, Lang};
 pub const LANG_ENV: &str = "BAE_LANG";
 
 const ZH: &[(&str, &str)] = &[
+    ("Import from After Effects", "从 After Effects 导入"),
+    ("Settings of:", "从:"),
+    (
+        "The folder of an After Effects' settings, copied from another computer",
+        "从别的电脑拷来的 After Effects 设置文件夹",
+    ),
+    (
+        "After Effects is open. What was changed in it just now is written when it quits; this is what it wrote last.",
+        "After Effects 正开着：刚改的设置要等它退出才写进文件，这里读到的是上次存下来的。",
+    ),
+    ("Reading...", "正在读取..."),
+    ("To Import", "要搬的"),
+    ("In Use Already", "已经在用，不用搬"),
+    ("Workspaces", "工作区"),
+    ("Where Script Panels Are", "脚本面板的位置"),
+    ("Import: {name}", "导入：{name}"),
+    ("None were changed or made", "没有改过或新建的"),
+    ("None were open", "上次没有开着的"),
+    ("{on} of {n}", "{n} 个里选了 {on} 个"),
+    (
+        "{on} of {n}, then “{name}” in front",
+        "{n} 个里选了 {on} 个，导入后用“{name}”",
+    ),
+    ("{n} open: {panels}", "上次开着 {n} 个：{panels}"),
+    (
+        "{n}, from After Effects' folders",
+        "{n} 个，直接用 AE 文件夹里的",
+    ),
+    (
+        "{n}, in File ▸ Scripts and Window",
+        "{n} 个，在“文件 ▸ 脚本”和“窗口”里",
+    ),
+    ("What", "什么"),
+    ("Why", "为什么"),
+    (
+        "There are no settings of an After Effects on this computer. To take over those of another computer, copy this folder here and choose it:",
+        "这台电脑上没有 After Effects 的设置。要搬别的电脑上的，把那边的这个文件夹拷过来，再点“选择文件夹...”：",
+    ),
+    ("{file} could not be read: {why}", "{file} 读不了：{why}"),
+    (
+        "BAE uses the plug-ins that are in After Effects' folders where they are.",
+        "After Effects 文件夹里的插件，BAE 直接在原处使用，不用搬。",
+    ),
+    (
+        "The scripts in After Effects' folders are in File ▸ Scripts, their panels in the Window menu.",
+        "After Effects 文件夹里的脚本已经在“文件 ▸ 脚本”里，脚本面板在“窗口”菜单里。",
+    ),
+    (
+        "Preferences ▸ Plug-in & Script Folders shows the folders; others can be added there.",
+        "在“首选项 ▸ 插件和脚本文件夹”里能看到是哪些文件夹，也能添加别的。",
+    ),
+    (
+        "After Effects keeps the workspaces that were made or changed; there are none.",
+        "After Effects 只存改过的和自己新建的工作区，这里没有。",
+    ),
+    ("In use when After Effects quit", "AE 上次用的"),
+    ("Made by you", "你自己存的"),
+    ("After Effects' own, changed", "AE 自带，你改过"),
+    (
+        "They come into Window ▸ Workspace beside BAE's own, which stay as they are.",
+        "导入后在“窗口 ▸ 工作区”里，BAE 原来的工作区不变。",
+    ),
+    (
+        "BAE does not have these panels, their places go to the others: {panels}.",
+        "这些面板 BAE 里没有，位置让给旁边的：{panels}。",
+    ),
+    (
+        "No script panel was open in the workspace After Effects used last.",
+        "After Effects 上次用的工作区里没有开着的脚本面板。",
+    ),
+    ("Open When After Effects Quit", "AE 退出时开着的"),
+    ("BAE does not find this script.", "BAE 没找到这个脚本。"),
+    (
+        "They open beside the same panels as in After Effects.",
+        "导入后打开，和 After Effects 里一样，跟同样的面板放在一起。",
+    ),
+    ("Imported from {name}", "已从 {name} 导入"),
+    ("Put Back", "还原"),
+    (
+        "It can be put back later too: open this window again.",
+        "以后也能还原：再打开这个窗口，下面有“还原”。",
+    ),
+    (
+        "Goes back to how BAE was before the import from {name}.",
+        "回到从 {name} 导入之前的样子。",
+    ),
+    ("Everything was imported.", "都搬过来了。"),
+    ("Not Imported", "没搬的"),
+    ("{n}; “{name}” is in front", "{n} 个，正在用“{name}”"),
+    ("{panels}: where they were", "{panels}，在原来的位置"),
+    ("Workspaces: the panel “{panel}”", "工作区里的“{panel}”面板"),
+    (
+        "BAE does not have this panel; its place went to the others.",
+        "BAE 没有这个面板，位置让给了旁边的",
+    ),
+    ("The script panel “{panel}”", "脚本面板“{panel}”"),
+    ("The way back to before the import", "还原用的记录"),
+    ("BAE is as it was before the import.", "已还原到导入前。"),
+    (
+        "Not everything could be put back: {why}",
+        "没能全部还原：{why}",
+    ),
+    (
+        "There are no settings of After Effects in this folder. The right one has files like “Adobe After Effects 26.2 Prefs.txt” in it, or folders named for versions.",
+        "这个文件夹里没有 After Effects 的设置。要选的文件夹里有“Adobe After Effects 26.2 设置.txt”这样的文件，或者有用版本号命名的文件夹。",
+    ),
+    ("Do Not Offer This Again", "不再提示"),
+    (
+        "{name} is on this computer. Its workspaces and script panels can be taken over.",
+        "这台电脑上有 {name}。可以把它的工作区和脚本面板搬过来。",
+    ),
     (
         "The effect or its layer was deleted. Plug-in changes were not applied.",
         "效果或所在图层已删除，未写入插件窗口里的修改。",

@@ -29,7 +29,7 @@ libc.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
 objc2-app-kit = { workspace = true, features = ["NSPasteboard"] }
-objc2-foundation = { workspace = true, features = ["NSArray", "NSData", "NSEnumerator", "NSString"] }
+objc2-foundation = { workspace = true, features = ["NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSString", "NSUserDefaults"] }
 
 [dev-dependencies]
 tempfile.workspace = true

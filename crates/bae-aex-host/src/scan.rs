@@ -151,6 +151,20 @@ fn program_files() -> PathBuf {
     std::env::var_os("ProgramFiles").map_or(PathBuf::from(r"C:\Program Files"), PathBuf::from)
 }
 
+/// Whether an After Effects of this machine is open.
+pub fn ae_is_open() -> bool {
+    let program = |file: &Path| {
+        let name = file.file_stem().and_then(|n| n.to_str());
+        name.is_some_and(|n| matches!(n, "AfterFX" | "After Effects"))
+    };
+    let folders = installed_ae().into_iter().map(|ae| ae.app);
+    let mut real = folders.filter_map(|app| bae_platform::process::real_path(&app));
+    real.any(|app| {
+        let mut open = bae_platform::process::run_from(&app).into_iter();
+        open.any(|(_, file)| program(&file))
+    })
+}
+
 /// The newest After Effects' application folder.
 pub fn newest_ae() -> Option<PathBuf> {
     newest_of(installed_ae())
