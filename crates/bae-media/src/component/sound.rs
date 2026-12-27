@@ -105,14 +105,15 @@ impl Sound {
         Ok(())
     }
     /// The sample the packet just decoded begins with, which the file has at `seconds`. Matroska
-    /// has milliseconds, up to 24 samples beside it: packets of one length are where they add up.
+    /// has whole milliseconds, up to 48 samples beside it: packets of one length are where they
+    /// add up.
     fn packet_begins(&self, seconds: f64) -> i64 {
         let rate = f64::from(self.info.sample_rate);
         let at = (seconds * rate).round() as i64;
         // SAFETY: the decoder owns its frame, which stays between calls.
         let samples = i64::from(unsafe { (*self.reader.frame).samples }).max(1);
         let whole = (at + samples / 2).div_euclid(samples) * samples;
-        let unsure = (self.reader.stream().time_base.seconds() * rate / 2.0).ceil() as i64;
+        let unsure = (self.reader.stream().time_base.seconds() * rate).ceil() as i64;
         match (whole - at).abs() <= unsure {
             true => whole,
             false => at,
