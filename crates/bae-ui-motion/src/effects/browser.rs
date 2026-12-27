@@ -51,7 +51,7 @@ enum Selection {
 impl Selection {
     fn location<'a>(
         &'a self,
-        installed: Option<&'a super::manager::Installed>,
+        installed: Option<&'a bae_host::installed_effects::Installed>,
     ) -> Option<&'a std::path::Path> {
         match self {
             Self::Builtin(_) => None,
@@ -440,7 +440,7 @@ impl Panel for EffectsPanel {
         let path = self
             .selection
             .as_ref()
-            .and_then(|s| s.location(cx.resources.get::<super::manager::Installed>()));
+            .and_then(|s| s.location(cx.resources.get::<bae_host::installed_effects::Installed>()));
         if ui
             .add_enabled(path.is_some(), egui::Button::new(tr(REVEAL)))
             .clicked()
@@ -484,7 +484,7 @@ impl Panel for EffectsPanel {
         // AE's effects, plus registered effects AE does not have (plugins)
         // under their own category; availability is read from the registry
         // every frame, so effects loaded or unloaded later show at once.
-        let manager = cx.resources.get::<super::manager::Installed>();
+        let manager = cx.resources.get::<bae_host::installed_effects::Installed>();
         let mut rows: Vec<Row> = super::directory()
             .iter()
             .filter(|e| !manager.is_some_and(|m| m.disabled(e.match_name)))

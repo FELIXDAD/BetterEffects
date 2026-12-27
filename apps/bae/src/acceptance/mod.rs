@@ -136,9 +136,9 @@ pub(crate) fn build_app() -> App {
     builder
         .add_module(bae_platform::PlatformModule)
         .add_module(bae_gpu::GpuModule)
-        .add_module(crate::model_cli::ModelCliModule)
-        .add_module(crate::mcp_cli::McpCliModule)
-        .add_module(crate::pack_cli::PackCliModule)
+        .add_module(bae_commands::model_cli::ModelCliModule)
+        .add_module(bae_commands::mcp_cli::McpCliModule)
+        .add_module(bae_commands::pack_cli::PackCliModule)
         .add_module(bae_render::RenderModule)
         .add_module(bae_effects::EffectsModule)
         .add_module(bae_motion::MotionModule)

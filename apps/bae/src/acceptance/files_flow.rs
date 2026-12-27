@@ -1071,7 +1071,7 @@ fn a_packed_project_reopens_with_its_comps() {
     let (first, second, t1, t2) = two_comps_saved(&mut h, &bae);
     // Pack it with `bae pack`'s own function, then open the package.
     let baez = dir.join("打包 后.baez");
-    crate::pack_cli::pack(
+    bae_commands::pack_cli::pack(
         &bae,
         &baez,
         &bae_package::PackOptions::default(),

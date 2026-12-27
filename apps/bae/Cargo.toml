@@ -16,17 +16,12 @@ profile-sync = ["bae-sync/test-nas", "bae-ui/profile-panels"]
 name = "bae"
 path = "src/main.rs"
 
-# No window: the command line and MCP only (docs/headless.md).
-[[bin]]
-name = "bae-cli"
-path = "src/cli_main.rs"
-test = false
-
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
 bae-agent.workspace = true
 bae-app.workspace = true
+bae-commands.workspace = true
 bae-effects.workspace = true
 bae-gpu.workspace = true
 bae-host.workspace = true
@@ -88,7 +83,7 @@ windows-core = { workspace = true, features = ["std"] }
 # statfs: is a project on a network volume (already in the tree via bae-aex).
 libc.workspace = true
 objc2.workspace = true
-objc2-foundation = { workspace = true, features = ["NSArray", "NSError", "NSGeometry", "objc2-core-foundation", "NSLocale", "NSString", "NSURL", "NSUserDefaults"] }
+objc2-foundation = { workspace = true, features = ["NSArray", "NSError", "NSGeometry", "objc2-core-foundation", "NSString", "NSURL", "NSUserDefaults"] }
 
 [build-dependencies]
 cc.workspace = true

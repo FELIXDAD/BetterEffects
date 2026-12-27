@@ -20,19 +20,7 @@ use bae_agent::{
     AuditLog, BaeMcpServer, FrameRenderer, Host, HostError, InstructionsLang, Job, McpOptions,
     Permission,
 };
-use serde::{Deserialize, Serialize};
-
-/// File in the state folder that says where the endpoint is.
-pub const ENDPOINT_FILE: &str = "mcp-endpoint.json";
-
-/// The contents of [`ENDPOINT_FILE`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct EndpointFile {
-    pub url: String,
-    pub port: u16,
-    pub token: String,
-    pub pid: u32,
-}
+use bae_commands::endpoint::{ENDPOINT_FILE, EndpointFile};
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -256,12 +244,6 @@ pub(crate) fn create_private(path: &Path) -> io::Result<std::fs::File> {
     Ok(file)
 }
 
-/// Read the endpoint file of a running BAE.
-pub fn read_endpoint_file(state_dir: &Path) -> io::Result<EndpointFile> {
-    let bytes = std::fs::read(state_dir.join(ENDPOINT_FILE))?;
-    bae_model::read_json(&bytes).map_err(io::Error::other)
-}
-
 #[cfg(windows)]
 mod windows_acl {
     use std::io;
@@ -342,6 +324,7 @@ mod windows_acl {
 mod tests {
     use super::*;
     use crate::document::{Document, Outcome};
+    use bae_commands::endpoint::read_endpoint_file;
     use bae_ui::Invocation;
     use bae_ui::history::HistoryLog;
     use serde_json::{Value as Json, json};

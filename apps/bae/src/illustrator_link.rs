@@ -43,8 +43,9 @@ use bae_ui_motion::artwork::{
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
-use crate::agent_host::{EndpointFile, write_private};
+use crate::agent_host::write_private;
 use crate::document::{Document, Outcome};
+use bae_commands::endpoint::EndpointFile;
 
 const FILE: &str = "illustrator-link.json";
 /// What was on the clipboard before a transfer, while one is under way.

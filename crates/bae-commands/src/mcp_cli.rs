@@ -16,8 +16,8 @@ use bae_platform::AppDirs;
 use bae_platform::cli::{self, CliSubcommand};
 use clap::{Arg, ArgAction};
 
-use crate::i18n::tr;
 use crate::windowless::{self, Opened};
+use bae_i18n::tr;
 
 /// Said when `bae mcp` ends with edits that are in no file.
 pub const LOST: &str = "The project had changes that were not saved: they are gone. A script saves it: app.project.save(new File(path)).";
@@ -27,15 +27,16 @@ pub struct McpCliModule;
 /// A new BAE project at `path`, as it is in `opened`.
 fn create(path: &Path, mut opened: Opened) -> anyhow::Result<Opened> {
     anyhow::ensure!(
-        !crate::files::is_ae_project(path),
+        !bae_host::files::is_ae_project(path),
         "--create makes a .bae or .baez project, not {}",
         path.display()
     );
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    bae_package::embed::save_as(&mut opened.project, path)
-        .map_err(|error| anyhow::anyhow!(crate::file_error::describe_save_error(path, &error)))?;
+    bae_package::embed::save_as(&mut opened.project, path).map_err(|error| {
+        anyhow::anyhow!(bae_host::file_error::describe_save_error(path, &error))
+    })?;
     opened.ae = None;
     Ok(opened)
 }
@@ -139,7 +140,7 @@ impl AppModule for McpCliModule {
                         path.display()
                     );
                     anyhow::ensure!(
-                        crate::files::opens_as_ae(from),
+                        bae_host::files::opens_as_ae(from),
                         "--from takes an After Effects project, not {}",
                         from.display()
                     );
@@ -212,7 +213,7 @@ impl AppModule for McpCliModule {
             // Scripts draw with it too (`sampleImage`, `saveFrameToPng`).
             let desktop = ctx
                 .app
-                .resource::<bae_ui_motion::script_services::Desktop>();
+                .resource::<bae_host::script_services::Desktop>();
             if let Some(desktop) = desktop {
                 let frames = frames.clone();
                 desktop.use_gpu_source(move || frames.gpu().map_err(|e| e.to_string()));
@@ -239,7 +240,7 @@ impl AppModule for McpCliModule {
                 .with_audit_log(Arc::new(audit))
                 // Autosave failures in the app's words (issue #111).
                 .with_save_error_text(Arc::new(|path, error| {
-                    crate::file_error::describe_save_error(path, error)
+                    bae_host::file_error::describe_save_error(path, error)
                 }));
             if let Some(projects) = &projects {
                 server = server.with_script_host(projects.clone());
@@ -264,7 +265,7 @@ fn attach(state_dir: &std::path::Path) -> anyhow::Result<()> {
     let not_running = || {
         anyhow::anyhow!("BAE is not running, or Preferences do not allow agents to connect (MCP)")
     };
-    let info = crate::agent_host::read_endpoint_file(state_dir).map_err(|error| {
+    let info = crate::endpoint::read_endpoint_file(state_dir).map_err(|error| {
         tracing::debug!("endpoint file: {error}");
         not_running()
     })?;

@@ -17,7 +17,6 @@ mod acceptance;
 mod ae_prefs;
 mod agent_feed;
 mod agent_host;
-mod agent_render;
 mod autosave;
 mod cep;
 mod collab;
@@ -30,9 +29,6 @@ mod headless;
 mod i18n;
 mod illustrator_link;
 mod last_line;
-mod mcp_cli;
-mod model_cli;
-mod pack_cli;
 mod plugin_failures;
 mod recent;
 #[cfg(test)]
@@ -51,7 +47,6 @@ mod ui;
 mod ui_text;
 mod unlike_illustrator;
 mod view_state;
-mod windowless;
 
 use std::process::ExitCode;
 
@@ -179,55 +174,13 @@ fn app_builder() -> AppBuilder {
 }
 
 fn assemble_modules(mut builder: AppBuilder) -> AppBuilder {
+    let text = bae_commands::add_engine(&mut builder);
     builder
-        .add_module(bae_platform::PlatformModule)
-        .add_module(bae_gpu::GpuModule)
-        .add_module(model_cli::ModelCliModule)
-        .add_module(mcp_cli::McpCliModule)
-        // `bae pack`: one self-contained .baez (bae-package).
-        .add_module(pack_cli::PackCliModule)
-        .add_module(bae_render::RenderModule)
-        // Built-in effects (07) in the effect registries renderers and the UI read.
-        .add_module(bae_effects::EffectsModule)
-        // Motion commands (comp.create, layer.create, key.ease …) for menus and agents.
-        .add_module(bae_motion::MotionModule)
-        // `script.run`: AE-style scripts (File > Scripts, `bae --headless`, MCP).
-        // Plugin host: `bae plugin check|list`; plugin effects in the app registries.
-        .add_module(bae_plugin::PluginModule)
         .add_module(shell::ShellModule)
         // Motion workspace panels (project, composition, timeline …).
         .add_module(bae_ui_motion::MotionUiModule)
         // Window ▸ Version History, File ▸ Save Version….
         .add_module(bae_ui_collab::CollabUiModule);
-    // Layer sources drawn by other workstreams (05: shape and text layers), used by the
-    // renderer and `bae render`.
-    if let Err(error) = builder.register_arc::<dyn bae_render::SourceProvider>(
-        bae_vector::SHAPE_PROVIDER,
-        std::sync::Arc::new(bae_vector::render::ShapeProvider::new()),
-    ) {
-        tracing::warn!("shape layer source not registered: {error}");
-    }
-    if let Err(error) = builder.register_arc::<dyn bae_render::SourceProvider>(
-        bae_render::VECTOR_FOOTAGE_PROVIDER,
-        std::sync::Arc::new(bae_interop_ai::render::VectorFootageProvider::new()),
-    ) {
-        tracing::warn!("vector footage source not registered: {error}");
-    }
-    let text = bae_text::render::TextProvider::shared();
-    // Expressions' `sourceRectAtTime` measures text and shapes with it.
-    text.measure_expressions();
-    if let Err(error) = builder
-        .register_arc::<dyn bae_render::SourceProvider>(bae_text::TEXT_PROVIDER, text.clone())
-    {
-        tracing::warn!("text layer source not registered: {error}");
-    }
-    // AE's colour bars, with the item's name, for footage that cannot be shown.
-    if let Err(error) = builder.register_arc::<dyn bae_render::SourceProvider>(
-        bae_render::PLACEHOLDER_PROVIDER,
-        bae_text::render::PlaceholderProvider::shared(),
-    ) {
-        tracing::warn!("missing footage source not registered: {error}");
-    }
     // First-use work done in the background at startup (shell `warm_up`).
     for (id, task) in [
         (
