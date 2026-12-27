@@ -647,7 +647,7 @@ impl AppMenu {
     /// (newest first, greyed when none), refilled when the list changed.
     pub fn sync_recent_presets(&mut self, resources: &bae_app::Resources) {
         let (Some(recent), Some((sub, shown))) = (
-            resources.get::<Arc<bae_ui_motion::RecentPresets>>(),
+            resources.get::<Arc<bae_ui_panels::presets::RecentPresets>>(),
             &mut self.recent_presets,
         ) else {
             return;

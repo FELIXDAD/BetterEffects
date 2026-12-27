@@ -2036,7 +2036,7 @@ impl Document {
     /// [`Document::replace`]).
     pub fn open(&mut self, path: &Path) -> anyhow::Result<()> {
         if crate::files::opens_as_premiere(path) {
-            let lookup = bae_ui_motion::ae_effect_lookup(&Default::default());
+            let lookup = bae_ui_panels::effects::ae_effect_lookup(&Default::default());
             let (opened, _) = Self::load_premiere(path, &lookup)?;
             self.replace(opened);
             return Ok(());
@@ -2044,8 +2044,10 @@ impl Document {
         if crate::files::opens_as_ae(path) {
             // Headless: effects BAE has are matched by the registries the
             // effect crates published.
-            let (opened, (source, _)) =
-                Self::load_ae(path, &bae_ui_motion::ae_effect_lookup(&Default::default()))?;
+            let (opened, (source, _)) = Self::load_ae(
+                path,
+                &bae_ui_panels::effects::ae_effect_lookup(&Default::default()),
+            )?;
             self.replace_from_ae(opened, source);
             return Ok(());
         }

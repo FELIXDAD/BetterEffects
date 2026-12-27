@@ -192,7 +192,7 @@ fn build(document: &mut Document, folder: PathBuf) -> Result<PrimPath, String> {
             outcome => Err(format!("{id}: {outcome:?}")),
         }
     };
-    let probed = bae_ui_motion::import::probe(&files, &Default::default());
+    let probed = bae_import::probe(&files, &Default::default());
     let items = run("item.import", json!({ "files": probed.files }))?;
     let items = items["items"].as_array().cloned().unwrap_or_default();
     if items.is_empty() {

@@ -133,7 +133,8 @@ impl AppModule for ShellModule {
         let feed: Arc<dyn bae_ui::agent::AgentFeed> = Arc::new(
             crate::agent_feed::BaeAgentFeed::new(audit.clone())
                 .with_endpoint(service.clone())
-                .with_take_overs(taken.clone()),
+                .with_take_overs(taken.clone())
+                .with_crafts(app.registry::<dyn bae_ui::Craft>()),
         );
         app.insert_resource(taken);
         app.insert_resource(audit);
@@ -1393,7 +1394,11 @@ impl Shell {
                     if let Some(taken) = self.app.resource::<Arc<crate::agent_feed::TakeOvers>>() {
                         taken.record(&notes);
                     }
-                    let text = crate::ui::edit_notice(self.document.stage(), &notes);
+                    let text = crate::ui::edit_notice(
+                        &self.app.registry::<dyn bae_ui::Craft>(),
+                        self.document.stage(),
+                        &notes,
+                    );
                     // The drag that started “… is editing …” ending does not
                     // clear it.
                     let editing_notice = self
@@ -2098,6 +2103,7 @@ impl Shell {
             .map(bae_ui::presence::Collaborators::get)
             .unwrap_or_default();
         if let Some(text) = crate::collab::editing_notice(
+            &self.app.registry::<dyn bae_ui::Craft>(),
             self.document.stage(),
             &presence.editing_props,
             &others,
@@ -2421,6 +2427,7 @@ impl Shell {
         if let Some(touch) = self.document.take_agent_touch() {
             let time = craft.and_then(|c| c.selection().time).unwrap_or_default();
             for pointer in crate::collab::agent_pointer(
+                &self.app.registry::<dyn bae_ui::Craft>(),
                 self.document.stage(),
                 &touch,
                 time,

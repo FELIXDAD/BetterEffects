@@ -231,13 +231,11 @@ pub fn has(of: Option<&str>, craft: &str) -> bool {
     of.is_none_or(|of| of == craft)
 }
 
+/// The crafts in a program.
+pub type Crafts = bae_app::Registry<dyn Craft>;
+
 /// `attr` of `prim` in the user's words ([`Craft::name_of`]), whichever craft knows it.
-pub fn name_of(
-    crafts: &bae_app::Registry<dyn Craft>,
-    stage: &Stage,
-    prim: &PrimPath,
-    attr: &str,
-) -> (String, String) {
+pub fn name_of(crafts: &Crafts, stage: &Stage, prim: &PrimPath, attr: &str) -> (String, String) {
     let all = crafts.snapshot();
     let (last, first): (Vec<_>, Vec<_>) = all
         .iter()

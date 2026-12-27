@@ -49,6 +49,8 @@ mod sharing_read_only;
 mod sharing_safety;
 mod shell;
 mod startup;
+#[cfg(test)]
+mod testing;
 mod ui;
 #[cfg(test)]
 mod ui_text;

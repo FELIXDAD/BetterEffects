@@ -127,9 +127,13 @@ pub fn failure_notice(error: &bae_model::CommandError) -> String {
 /// ([`bae_model::EditNote`]): the agent proposal they took over by editing
 /// it, or that a stronger sublayer hides their edit. Empty when it says
 /// nothing.
-pub fn edit_notice(stage: &bae_model::Stage, notes: &[bae_model::EditNote]) -> String {
+pub fn edit_notice(
+    crafts: &bae_ui::craft::Crafts,
+    stage: &bae_model::Stage,
+    notes: &[bae_model::EditNote],
+) -> String {
     use bae_model::EditNote;
-    let name = |path, attr| bae_ui_motion::attr_display_name(stage, path, attr);
+    let name = |path, attr| bae_ui::craft::name_of(crafts, stage, path, attr).1;
     // Notes of one kind about proposals: the first one named, the rest counted.
     let about_proposal = |pick: fn(&EditNote) -> bool, one: &str, more: &str| {
         let picked: Vec<_> = notes
