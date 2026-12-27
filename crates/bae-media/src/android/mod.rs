@@ -321,8 +321,7 @@ impl Source {
         times.sort_unstable();
         let start = times.first().copied().unwrap_or(0);
         let spread = |first: i64, last: i64, count: usize, ticks: f64| {
-            (count > 1 && last > first)
-                .then(|| (count - 1) as f64 * ticks / (last - first) as f64)
+            (count > 1 && last > first).then(|| (count - 1) as f64 * ticks / (last - first) as f64)
         };
         let table = moov.as_deref().and_then(|moov| {
             let shown = crate::mp4::video_samples(moov)?.map(|s| s.presentation);
@@ -487,7 +486,11 @@ impl MediaSource for Source {
             let planes = picture
                 .planes()
                 .ok_or_else(|| MediaError::Unsupported("a picture that is too small".into()))?;
-            let shift = if picture.bits > 8 { 16 - picture.bits } else { 0 };
+            let shift = if picture.bits > 8 {
+                16 - picture.bits
+            } else {
+                0
+            };
             gpu.upload_planes(
                 &planes,
                 video,

@@ -71,11 +71,8 @@ unsafe extern "C" {
         time: u64,
         flags: u32,
     ) -> i32;
-    fn AMediaCodec_dequeueOutputBuffer(
-        c: *mut RawCodec,
-        info: *mut BufferInfo,
-        wait: i64,
-    ) -> isize;
+    fn AMediaCodec_dequeueOutputBuffer(c: *mut RawCodec, info: *mut BufferInfo, wait: i64)
+    -> isize;
     fn AMediaCodec_getOutputBuffer(c: *mut RawCodec, index: usize, size: *mut usize) -> *mut u8;
     fn AMediaCodec_getOutputFormat(c: *mut RawCodec) -> *mut RawFormat;
     fn AMediaCodec_releaseOutputBuffer(c: *mut RawCodec, index: usize, render: bool) -> i32;
@@ -121,13 +118,15 @@ impl Format {
     pub fn int(&self, name: &CStr) -> Option<i32> {
         let mut value = 0;
         // SAFETY: a live format, a string with its zero, a place for the value.
-        unsafe { AMediaFormat_getInt32(self.0.as_ptr(), name.as_ptr(), &mut value) }.then_some(value)
+        unsafe { AMediaFormat_getInt32(self.0.as_ptr(), name.as_ptr(), &mut value) }
+            .then_some(value)
     }
 
     pub fn long(&self, name: &CStr) -> Option<i64> {
         let mut value = 0;
         // SAFETY: as in `int`.
-        unsafe { AMediaFormat_getInt64(self.0.as_ptr(), name.as_ptr(), &mut value) }.then_some(value)
+        unsafe { AMediaFormat_getInt64(self.0.as_ptr(), name.as_ptr(), &mut value) }
+            .then_some(value)
     }
 
     pub fn text(&self, name: &CStr) -> Option<CString> {
@@ -144,7 +143,14 @@ impl Format {
         let [mut l, mut t, mut r, mut b] = [0; 4];
         // SAFETY: as in `int`.
         unsafe {
-            AMediaFormat_getRect(self.0.as_ptr(), name.as_ptr(), &mut l, &mut t, &mut r, &mut b)
+            AMediaFormat_getRect(
+                self.0.as_ptr(),
+                name.as_ptr(),
+                &mut l,
+                &mut t,
+                &mut r,
+                &mut b,
+            )
         }
         .then_some([l, t, r, b])
     }
@@ -266,7 +272,13 @@ impl Codec {
             let raw = NonNull::new(AMediaCodec_createDecoderByType(mime.as_ptr())).ok_or(-1)?;
             let this = Self(raw);
             let format = format.0.as_ptr();
-            done(AMediaCodec_configure(raw.as_ptr(), format, null_mut(), null_mut(), 0))?;
+            done(AMediaCodec_configure(
+                raw.as_ptr(),
+                format,
+                null_mut(),
+                null_mut(),
+                0,
+            ))?;
             done(AMediaCodec_start(raw.as_ptr()))?;
             Ok(this)
         }
