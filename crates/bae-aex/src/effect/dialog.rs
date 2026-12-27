@@ -165,6 +165,31 @@ fn asked_after(stage: &Stage, effect: &PrimPath, attr: &str) -> Option<DialogAct
     }
 }
 
+/// What the plug-in of `effect` changes besides after a script gave its parameter
+/// `attr` a value at `time`, as edits of `attr.set_many`: nothing when it does not
+/// watch that parameter. Waits for the plug-in. (Which controls it shows it is asked
+/// once the script is over.)
+pub fn answer_script(
+    stage: &Stage,
+    effect: &PrimPath,
+    attr: &str,
+    time: Time,
+    base: impl FnOnce() -> Option<std::path::PathBuf>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let Some(action @ DialogAction::Changed(_)) = asked_after(stage, effect, attr) else {
+        return Ok(Vec::new());
+    };
+    let request = Request {
+        effect: effect.clone(),
+        time,
+        action,
+        step: None,
+    };
+    let no_window = || unreachable!("a quiet question draws nothing");
+    let changes = run(stage, request, 0, |_| {}, no_window, base())?;
+    Ok(changes.prepare(stage).map_or_else(Vec::new, |w| w.edits))
+}
+
 /// Whether the plug-in of `effect` says which of its controls to show.
 fn shows_controls(stage: &Stage, effect: &PrimPath) -> bool {
     plugin_of(stage, effect).is_some_and(|fx| fx.caps.send_update_params_ui)

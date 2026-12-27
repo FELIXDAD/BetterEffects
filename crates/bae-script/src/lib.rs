@@ -208,6 +208,20 @@ pub trait ScriptApplication: Send + Sync {
         args: &serde_json::Value,
     ) -> Result<serde_json::Value, String>;
 
+    /// The script gave parameter `attr` of plug-in effect `effect` a value at
+    /// `time` (of its comp): what the plug-in changes besides, a preset menu say,
+    /// as edits of `attr.set_many`. AE asks before the script goes on, whether the
+    /// value is a new one or not.
+    fn parameter_set(
+        &self,
+        _stage: &Stage,
+        _effect: &PrimPath,
+        _attr: &str,
+        _time: Time,
+    ) -> Result<Vec<serde_json::Value>, String> {
+        Ok(Vec::new())
+    }
+
     /// Draws the layers whose pixels `sampleImage` asked for while a script
     /// evaluated expressions of `comp` at `time` (`valueAtTime(t, false)`)
     /// and stores them in `samples`: the app's renderer serves them as it

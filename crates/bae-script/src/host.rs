@@ -1096,7 +1096,31 @@ impl RunState<'_, '_, '_> {
                 json!({ "path": path, "attr": attr, "animated": true, "time": kt }),
             )?;
         }
+        self.plugin_hears(&path, &attr, t)?;
         Ok(Json::Null)
+    }
+
+    /// A plug-in effect whose parameter `attr` the script set at comp second
+    /// `t` hears of it ([`crate::ScriptApplication::parameter_set`]); what it
+    /// changes is there for the script's next line.
+    fn plugin_hears(&mut self, path: &PrimPath, attr: &str, t: f64) -> Result<(), String> {
+        let Some(application) = self.application else {
+            return Ok(());
+        };
+        if bae_model::effect::param_id(attr).is_none() {
+            return Ok(());
+        }
+        let edits = match application.parameter_set(self.stage(), path, attr, flicks(t)) {
+            Ok(edits) => edits,
+            Err(e) => {
+                tracing::warn!("an AE plug-in did not hear of a parameter a script set: {e}");
+                return Ok(());
+            }
+        };
+        if !edits.is_empty() {
+            self.invoke("attr.set_many", json!({ "edits": edits }))?;
+        }
+        Ok(())
     }
 
     fn add_key(&mut self, args: &Json) -> R {
@@ -1129,6 +1153,7 @@ impl RunState<'_, '_, '_> {
                 json!({ "path": path, "attr": attr, "animated": true, "time": kt }),
             )?;
         }
+        self.plugin_hears(&path, &attr, t)?;
         let index = self.keys(&path, &attr).iter().position(|k| *k == kt);
         Ok(json!(index.map_or(0, |i| i + 1)))
     }
