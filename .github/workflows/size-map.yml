@@ -1,0 +1,57 @@
+name: size map
+on:
+  push:
+    branches: ['tmp/size-*']
+concurrency:
+  group: size-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  map:
+    name: windows
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - run: cargo install rustfilt --root "$RUNNER_TEMP/tools" 2>&1 | tail -2
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "2914ebb058437021c21c8b086f2b305cec9c59f6"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/all.map")" 
+          echo "all built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/all.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/all.map" -o "out/all.map.txt"
+          rm "out/all.map"
+          echo "SIZE all $(stat -c %s out/all.exe)"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "all", path: out, retention-days: 7 }
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "601517d7fd6b6d0fd539c90006bde1c42763eb04"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/dev.map")" 
+          echo "dev built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/dev.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/dev.map" -o "out/dev.map.txt"
+          rm "out/dev.map"
+          echo "SIZE dev $(stat -c %s out/dev.exe)"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "dev", path: out, retention-days: 7 }
