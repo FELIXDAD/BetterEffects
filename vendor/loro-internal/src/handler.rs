@@ -5068,6 +5068,67 @@ impl MapHandler {
             }),
         }
     }
+
+    /// BAE patch: which write the entry is from, one that removed it included. See
+    /// BAE-PATCH.md (11).
+    pub fn get_last_write(&self, key: &str) -> Option<IdLp> {
+        match &self.inner {
+            MaybeDetached::Detached(_) => None,
+            MaybeDetached::Attached(a) => {
+                let of = |state: &State| state.as_map_state().unwrap().get_last_write(key);
+                a.with_doc_state(|state| state.with_state(a.container_idx, of))
+            }
+        }
+    }
+
+    /// BAE patch: sets the entry (`None`: removes it), unless it is so already (`again`: also
+    /// then), and tells which write it was from before and which it is from now. See
+    /// BAE-PATCH.md (11).
+    pub fn set_marked(
+        &self,
+        key: &str,
+        value: Option<LoroValue>,
+        again: bool,
+    ) -> LoroResult<Option<(Option<IdLp>, IdLp)>> {
+        let MaybeDetached::Attached(a) = &self.inner else {
+            return Err(LoroError::MisuseDetachedContainer {
+                method: "set_marked",
+            });
+        };
+        if let Some(value) = &value {
+            ensure_no_regular_container_value(value)?;
+        }
+        a.with_txn(|txn| {
+            let there = |state: &State| state.as_map_state().unwrap().get_entry(key, &value);
+            let (was, same) = a.with_doc_state(|state| state.with_state(a.container_idx, there));
+            if same && !again {
+                return Ok(None);
+            }
+            let is = txn.next_idlp();
+            let key: InternalString = key.into();
+            txn.apply_local_op(
+                a.container_idx,
+                crate::op::RawOpContent::Map(crate::container::map::MapSet {
+                    key: key.clone(),
+                    value: value.clone(),
+                }),
+                EventHint::Map { key, value },
+                &a.doc,
+            )?;
+            Ok(Some((was, is)))
+        })
+    }
+
+    /// BAE patch: [`Self::get_last_write`] of every entry that ever was.
+    pub fn last_writes(&self) -> Vec<(InternalString, IdLp)> {
+        match &self.inner {
+            MaybeDetached::Detached(_) => Vec::new(),
+            MaybeDetached::Attached(a) => {
+                let of = |state: &State| state.as_map_state().unwrap().last_writes();
+                a.with_doc_state(|state| state.with_state(a.container_idx, of))
+            }
+        }
+    }
 }
 
 fn with_txn<R>(doc: &LoroDoc, f: impl FnOnce(&mut Transaction) -> LoroResult<R>) -> LoroResult<R> {
