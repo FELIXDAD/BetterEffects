@@ -30,6 +30,8 @@ pub struct Stroke<'i> {
     pub opacity: f32,
     /// What is transparent stays so (Lock Transparent Pixels).
     pub keeps_alpha: bool,
+    /// Where nobody painted yet it is white, not nothing: a mask that shows what is outside.
+    pub on_white: bool,
 }
 
 /// Pixels that somebody else painted are on their way still: what is painted on them now would
@@ -48,8 +50,19 @@ pub fn on(
     let mut ink: Vec<([i32; 2], &[u16])> = stroke.ink.tiles().collect();
     ink.sort_unstable_by_key(|([x, y], _)| [*y, *x]);
     let format = tiles.format();
+    // (A block like others: two may paint first on the same place at the same time.)
+    let white = stroke.on_white.then(|| {
+        let count = usize::from(format.side) * usize::from(format.side);
+        let count = count * usize::from(format.channels);
+        let pixels = match format.bytes {
+            4 => 1.0f32.to_le_bytes().repeat(count),
+            bytes => vec![255; count * usize::from(bytes)],
+        };
+        let white = Record::new(format, pixels.clone()).expect("as many as there are");
+        (blocks.put(white), pixels)
+    });
     let one = |(at, ink): &([i32; 2], &[u16])| {
-        let under = under(blocks, tiles, *at, alpha)?;
+        let under = under(blocks, tiles, *at, alpha)?.or_else(|| white.clone());
         let pixels = under.as_ref().map(|(_, pixels)| &pixels[..]);
         let Some((pixels, cover)) = tile(format, pixels, ink, stroke, alpha) else {
             return Ok(None);

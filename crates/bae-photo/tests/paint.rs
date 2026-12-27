@@ -232,6 +232,21 @@ fn masks_and_inks_are_painted() {
     );
     assert_eq!(desk.pixel([305, 50]), [255, 255, 255, 255]);
     assert_eq!(desk.pixel([200, 50]), [255, 0, 0, 255]);
+    // Two paint first on another tile of it.
+    let mut other = desk.other();
+    for (desk, x) in [(&mut desk, 520.0), (&mut other, 590.0)] {
+        desk.run(
+            "photo.stroke",
+            line(&layer, [520.0, 200.0], [590.0, 200.0], json!([1, 0, 0])),
+        );
+        desk.run(
+            "photo.stroke",
+            line(&mask, [x, 200.0], [x, 200.0], json!([0])),
+        );
+    }
+    desk.takes(&other);
+    let seen = [520, 555, 590].map(|x| desk.pixel([x, 200]));
+    assert_eq!(seen, [[255; 4], [255, 0, 0, 255], [255; 4]]);
     let mut inks = Desk::new(json!({"size": [300, 300], "color_mode": "cmyk", "depth": 16}));
     let layer = inks.layer();
     // Cyan. (1 is no ink.)

@@ -23,6 +23,8 @@ struct Canvas {
     within: Area,
     /// What is transparent stays so.
     keeps_alpha: bool,
+    /// Where nobody painted yet it is white.
+    on_white: bool,
     tiles: Tiles,
 }
 
@@ -64,6 +66,8 @@ fn canvas(stage: &Stage, to: &PrimPath) -> Result<Canvas, CommandError> {
             to: [0, 1].map(|i| from[i].saturating_add(info.size[i] as i32)),
         },
         keeps_alpha: is("lock:transparency") || is("background"),
+        on_white: view.is_a(&PrimType::PHOTO_MASK)
+            && view.value("outside") != Some(&Value::Bool(false)),
         tiles: match view.value("pixels") {
             Some(Value::Tiles(tiles)) if tiles.format() == format => (**tiles).clone(),
             _ => Tiles::new(format),
@@ -192,6 +196,7 @@ impl Command for PaintStroke {
             paint,
             opacity: (p.opacity.unwrap_or(100.0) / 100.0).clamp(0.0, 1.0) as f32,
             keeps_alpha: canvas.keeps_alpha,
+            on_white: canvas.on_white,
         };
         let new = paint::on(&blocks, &canvas.tiles, &stroke, canvas.alpha).map_err(
             |NotHere(names)| {
