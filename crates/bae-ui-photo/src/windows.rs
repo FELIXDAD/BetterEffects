@@ -15,7 +15,7 @@ use bae_ui_panels::table::{
 };
 use serde_json::{Map, Value as Json};
 
-use crate::{WORKSPACE, layers, properties, tools};
+use crate::{WORKSPACE, history, layers, properties, tools};
 
 bae_ui_panels::tables!(tables);
 
@@ -130,6 +130,7 @@ pub fn register(app: &mut AppBuilder) {
             }
             layers::LAYERS => Box::new(TablePanel::new(window, layers::Layers::new(spawn))),
             properties::PROPERTIES => Box::new(properties::Properties::new(spawn)),
+            history::HISTORY => Box::new(TablePanel::new(window, history::History::new(spawn))),
             _ => Box::new(TablePanel::new(window, NotYet)),
         });
         // (The menus say where it is in the Window menu.)

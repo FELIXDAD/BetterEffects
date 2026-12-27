@@ -8,6 +8,7 @@ mod canvas;
 #[cfg(test)]
 mod canvas_tests;
 mod craft;
+mod history;
 mod layers;
 mod names;
 mod pictures;
@@ -92,7 +93,14 @@ impl AppModule for PhotoUiModule {
 }
 
 fn names_in_chinese() {
-    for table in [ZH, layers::ZH, names::ZH, craft::ZH, status::ZH] {
+    for table in [
+        ZH,
+        layers::ZH,
+        names::ZH,
+        craft::ZH,
+        status::ZH,
+        history::ZH,
+    ] {
         bae_ui::i18n::register(table);
     }
 }
