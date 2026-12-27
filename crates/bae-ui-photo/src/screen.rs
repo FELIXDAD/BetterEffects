@@ -762,7 +762,9 @@ impl Card {
             return Some(slot);
         }
         let limits = self.gpu.limits();
-        let most = u64::from(limits.max_storage_buffer_binding_size).min(limits.max_buffer_size);
+        let most = limits
+            .max_storage_buffer_binding_size
+            .min(limits.max_buffer_size);
         let most = (most / (INK * 4)).min(2048) as u32;
         let room = (self.ink_room * 2).clamp(64, most.max(64));
         if room <= self.ink_room || room > most {
@@ -866,7 +868,7 @@ impl Card {
     }
 
     fn put_together(
-        &mut self,
+        &self,
         pipes: &Pipes,
         encoder: &mut wgpu::CommandEncoder,
         seen: &Seen<'_>,

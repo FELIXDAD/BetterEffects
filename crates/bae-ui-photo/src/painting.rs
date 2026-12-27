@@ -10,7 +10,7 @@ use bae_blocks::{Blocks, Record};
 use bae_model::tiles::Content;
 use bae_model::{BlockName, PrimPath, Stage, Tiles};
 use bae_photo::brush::Point;
-use bae_photo::commands::{Painter, Prints, StrokeParams};
+use bae_photo::commands::{Painter, Prints};
 use bae_photo::compose::Plan;
 use bae_photo::tiles::SIDE;
 use rayon::prelude::*;
@@ -102,23 +102,19 @@ impl Painting {
         self.down
     }
 
-    /// The pen is down. `params` without points; `step`: what the undo calls it. `Err`: why
-    /// nothing can be painted there.
+    /// The pen is down. `step`: what the undo calls it. `Err`: why nothing can be painted.
     pub fn begin(
         &mut self,
         ctx: &egui::Context,
-        stage: &Stage,
+        painter: Painter,
         blocks: &Blocks,
         pictures: &Pictures,
         screen: Option<&mut Card>,
-        params: &StrokeParams,
         step: &'static str,
     ) -> Result<(), String> {
-        let painter = Painter::begin(stage, blocks.clone(), params);
-        let painter = painter.map_err(|e| e.to_string())?;
         let view = view(pictures).ok_or("there is no document")?;
-        let goes_on = self.open.contains(&params.to);
-        self.open.push(params.to.clone());
+        let goes_on = self.open.contains(painter.to());
+        self.open.push(painter.to().clone());
         self.down = true;
         self.photo = Some(view.photo.clone());
         self.prints = screen.map(|screen| screen.begin(&painter));

@@ -7,7 +7,7 @@ use bae_blocks::{Blocks, OpenBlocks};
 use bae_gpu::GpuContext;
 use bae_gpu::viewport::ViewportTextureRegistry;
 use bae_model::{PrimPath, Stage};
-use bae_photo::commands::StrokeParams;
+use bae_photo::commands::{Painter, StrokeParams};
 use bae_photo::query::{self, PhotoInfo};
 use bae_photo::tiles::SIDE;
 use bae_ui::dock::{DocumentTab, DocumentTabAction, TabInfo};
@@ -337,8 +337,10 @@ impl Canvas {
         let by_card = self.painting.is_by_card().unwrap_or(self.by_card);
         let screen = self.screen.as_mut().filter(|_| by_card);
         let pictures = &self.pictures;
+        let painter = Painter::begin(cx.stage, blocks.clone(), &params);
+        let painter = painter.map_err(|e| e.to_string())?;
         self.painting
-            .begin(ui.ctx(), cx.stage, blocks, pictures, screen, &params, step)
+            .begin(ui.ctx(), painter, blocks, pictures, screen, step)
     }
 
     /// With Alt the brush is a pipette (PS-BRUSHTOOL-012).
