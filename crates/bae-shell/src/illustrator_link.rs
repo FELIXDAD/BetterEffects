@@ -976,7 +976,7 @@ mod tests {
         }
 
         /// Nothing of it is there, nor a step to undo or redo it.
-        fn left_nothing(&mut self) {
+        fn left_nothing(&self) {
             let stage = self.document.stage();
             assert_eq!(stage.traverse().len(), self.before);
             let (undo, redo) = self.document.undo_state();
