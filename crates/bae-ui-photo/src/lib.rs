@@ -16,6 +16,9 @@ mod open;
 mod painting;
 mod pictures;
 mod properties;
+mod screen;
+#[cfg(test)]
+mod screen_tests;
 mod state;
 mod status;
 mod tools;
