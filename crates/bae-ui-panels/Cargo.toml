@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 bae-aex.workspace = true
+bae-anim.workspace = true
 bae-app.workspace = true
 bae-effects.workspace = true
 bae-gpu.workspace = true
@@ -34,6 +35,7 @@ tracing.workspace = true
 vello_cpu.workspace = true
 
 [dev-dependencies]
+png.workspace = true
 tempfile.workspace = true
 
 [lints]

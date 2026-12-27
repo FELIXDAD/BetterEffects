@@ -1390,6 +1390,7 @@ name = "bae-ui-panels"
 version = "0.2.5"
 dependencies = [
  "bae-aex",
+ "bae-anim",
  "bae-app",
  "bae-effects",
  "bae-gpu",
@@ -1404,6 +1405,7 @@ dependencies = [
  "chrono",
  "egui",
  "kurbo",
+ "png",
  "serde",
  "serde_json",
  "tempfile",
