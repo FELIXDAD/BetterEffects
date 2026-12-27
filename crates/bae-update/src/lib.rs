@@ -18,6 +18,7 @@
 
 mod command;
 pub mod fetch;
+mod go;
 mod keys;
 pub mod patience;
 mod place;
@@ -32,6 +33,7 @@ mod updater;
 mod version;
 
 pub use command::UpdateCliModule;
+pub use go::Go;
 pub use place::{Kind, Place};
 pub use problem::Problem;
 pub use product::Product;
