@@ -12,6 +12,8 @@ mod names;
 mod objects;
 mod open;
 mod state;
+#[cfg(test)]
+mod testing;
 mod tools;
 mod windows;
 
@@ -151,8 +153,13 @@ impl ActionHandler for Views {
         } else if action.id == tools::CHOOSE {
             let id = action.params.get("id").and_then(|id| id.as_str());
             tools::choose(cx, id.unwrap_or_default());
-        } else if !objects::act(&action.id, cx) {
-            state::of(cx.resources).lock().ask(&action.id);
+        } else {
+            let state = state::of(cx.resources);
+            // (Single anchors are the canvas's.)
+            let anchors = !state.lock().anchors.is_empty();
+            if action.id == canvas::ids::CLEAR && anchors || !objects::act(&action.id, cx) {
+                state.lock().ask(&action.id);
+            }
         }
         true
     }

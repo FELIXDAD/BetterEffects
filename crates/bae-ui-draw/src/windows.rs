@@ -137,8 +137,7 @@ const TRANSFORMS: &[&str] = &[
 impl DialogSide for Dialogs {
     fn knows(&self, command: &str) -> bool {
         let known = TRANSFORMS.iter().chain(documents::COMMANDS);
-        known.into_iter().any(|c| *c == command)
-            || command != "art.create" && self.commands.contains(command)
+        known.into_iter().any(|c| *c == command) || self.commands.contains(command)
     }
 
     fn has(&self, window: &Window, control: &Part) -> bool {
@@ -163,11 +162,20 @@ impl DialogSide for Dialogs {
         if documents::COMMANDS.contains(&command) {
             return documents::runs(cx, window.id, &values);
         }
+        if command == "art.create" {
+            let shape = crate::canvas::shapes::asked(cx, window.id, &values)?;
+            return Some(Invocation::with_params(command, shape));
+        }
         let state = state::of(cx.resources);
         let mut state = state.lock();
         let selection = state.selection(cx.stage);
         let mut does = match transform(window.id, &values) {
-            Some(params) => Invocation::with_params("art.transform", params),
+            Some(mut params) => {
+                if let Some(about) = state.about {
+                    params["about"] = json!(about);
+                }
+                Invocation::with_params("art.transform", params)
+            }
             None => Invocation::with_params(command, Json::Object(values)),
         };
         if does.id.starts_with("art.") {
@@ -177,6 +185,13 @@ impl DialogSide for Dialogs {
             does.params["objects"] = json!(selection);
         }
         Some(does)
+    }
+
+    fn ran(&self, cx: &mut PanelContext<'_>, does: &Invocation) {
+        if does.id == "art.create" {
+            let state = state::of(cx.resources);
+            crate::canvas::shapes::select_new(cx, &mut state.lock(), &does.params);
+        }
     }
 
     fn unit(&self, cx: &PanelContext<'_>, name: &str) -> Unit {
@@ -199,7 +214,10 @@ impl bae_ui::ActionHandler for Opens {
         Some(WORKSPACE)
     }
 
-    fn handle(&self, action: &Invocation, _: &mut PanelContext<'_>) -> bool {
+    fn handle(&self, action: &Invocation, cx: &mut PanelContext<'_>) -> bool {
+        let about = action.params.get("about").cloned();
+        let about = about.and_then(|a| serde_json::from_value(a).ok());
+        state::of(cx.resources).lock().about = about;
         self.0.open(&action.id)
     }
 }
