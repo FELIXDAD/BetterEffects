@@ -45,6 +45,10 @@ name = "brush"
 harness = false
 
 [[bench]]
+name = "compose"
+harness = false
+
+[[bench]]
 name = "tiles"
 harness = false
 

@@ -1490,7 +1490,9 @@ dependencies = [
  "egui",
  "flate2",
  "parking_lot",
+ "rayon",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
