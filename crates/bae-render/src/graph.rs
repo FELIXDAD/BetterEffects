@@ -5569,14 +5569,42 @@ impl Builder<'_, '_> {
                 continue;
             }
             let effects = self.plan_effects(layer);
-            let (_, regions) = self.adjustment_regions(comp, layer, &effects, region, scale);
+            let (_, regions, _) = self.adjustment_regions(comp, layer, &effects, region, scale);
             region = region.union(&regions[0].intersect(&domain));
         }
         region
     }
 
+    /// Where adjustment layer `layer` and its masks are, in the units of `domain`, the comp.
+    fn adjusted_box(&mut self, layer: &RenderLayer, domain: IRect, scale: f64) -> IRect {
+        if layer.matrix_3d.is_some() || !layer.motion_samples.is_empty() {
+            return domain;
+        }
+        // (Without its effects a layer nobody sees is none.)
+        let skipped = self.skip_effects_of.replace(layer.path.clone());
+        let content = self.plan_content(layer, false);
+        self.skip_effects_of = skipped;
+        let rect = match content {
+            Ok(Some(Content::Solid { rect, .. } | Content::Fill { rect, .. })) => rect,
+            Ok(Some(Content::Source(source, _) | Content::Mix(source, _))) => {
+                source.bounds().to_rect()
+            }
+            Ok(Some(Content::Comp(inner))) => inner.rect(),
+            _ => return domain,
+        };
+        let masks = MaskStack::new(&layer.masks);
+        let rect = match masks.and_then(|m| m.support(mask_unit(layer, scale))) {
+            Some(support) => crate::mask::intersect(&rect, &support),
+            None => rect,
+        };
+        let placed = rect.transformed_bounds(&layer.transform);
+        units(&placed, scale).intersect(&domain)
+    }
+
     /// What each effect of adjustment layer `layer` has to cover for the pixels
-    /// of `canvas`: `[i]` is the input of effect `i`, the last one `canvas`.
+    /// of `canvas`: `[i]` is the input of effect `i`, the last one `canvas`. And all that
+    /// effect `i` sees where that is less than the comp
+    /// ([`Effect::sees_only_what_it_draws`]).
     fn adjustment_regions(
         &mut self,
         comp: &RenderComp,
@@ -5584,7 +5612,7 @@ impl Builder<'_, '_> {
         effects: &[(Arc<dyn Effect>, RenderEffect)],
         canvas: IRect,
         scale: f64,
-    ) -> (EffectFrame, Vec<IRect>) {
+    ) -> (EffectFrame, Vec<IRect>, Vec<Option<IRect>>) {
         let comp_px = comp.rect();
         let domain = units(&comp_px, scale);
         let frame = EffectFrame {
@@ -5624,8 +5652,16 @@ impl Builder<'_, '_> {
         };
         // Needed regions, backwards from the canvas through the effects.
         let mut rois = vec![canvas; effects.len() + 1];
+        let only = |i: usize| effects[i].0.sees_only_what_it_draws(&effects[i].1);
+        let mut asked = match (0..effects.len()).any(only) {
+            true => self.adjusted_box(layer, domain, scale),
+            false => domain,
+        };
+        let mut sees = vec![None; effects.len()];
         for i in (0..effects.len()).rev() {
             let effect = &effects[i].0;
+            sees[i] = only(i).then_some(asked);
+            let all = sees[i].unwrap_or(domain);
             let table = effect
                 .uses_comp_layers()
                 .then(|| self.scene_for(comp, effect.as_ref()));
@@ -5636,7 +5672,7 @@ impl Builder<'_, '_> {
                 parameter_keys: &keys,
                 document,
                 comp: facts.as_deref(),
-                input_all: Some(domain),
+                input_all: Some(all),
                 ..frame.params(&effects[i].1)
             };
             let paths = effect_paths(&*effects[i].0, &params, comp, layer);
@@ -5647,9 +5683,12 @@ impl Builder<'_, '_> {
             if effects[i].0.full_surface() {
                 rois[i + 1] = domain;
             }
-            rois[i] = effects[i].0.required_input(&params, rois[i + 1], domain);
+            rois[i] = effects[i].0.required_input(&params, rois[i + 1], all);
+            if sees[i].is_none() && asked != domain {
+                asked = effects[i].0.required_input(&params, asked, domain);
+            }
         }
-        (frame, rois)
+        (frame, rois, sees)
     }
 
     #[inline(never)]
@@ -5695,7 +5734,7 @@ impl Builder<'_, '_> {
         };
 
         let domain = units(&comp.rect(), scale);
-        let (frame, mut rois) = self.adjustment_regions(comp, layer, &effects, canvas, scale);
+        let (frame, mut rois, sees) = self.adjustment_regions(comp, layer, &effects, canvas, scale);
         let whole = rois.clone();
         let mut base_rect = rois[0].union(&canvas).intersect(&domain);
         let allowed = in_parts(&effects).is_some_and(|exact| {
@@ -5725,7 +5764,7 @@ impl Builder<'_, '_> {
                 let drawn = drawn.inflate(1).intersect(&domain);
                 let less = !self.entire && !self.measured && !drawn.is_empty();
                 let ink = less.then_some(drawn);
-                let inputs = vec![domain; effects.len()];
+                let inputs: Vec<IRect> = sees.iter().map(|s| s.unwrap_or(domain)).collect();
                 let inputs = [&inputs[..]; 2];
                 let (ink, _) = self.cut_effects(
                     comp, layer, &effects, &frame, inputs, needed, ink, &mut rois,
@@ -5783,9 +5822,13 @@ impl Builder<'_, '_> {
             layer.effect_masks.iter().any(|(on, _)| on == e)
         });
         for (i, (effect, instance)) in effects.into_iter().enumerate() {
+            if let Some(all) = sees[i] {
+                over = self.cut_out(layer, over, all, scale);
+                opaque = opaque && all == domain;
+            }
             let frame = EffectFrame {
                 input_opaque: opaque,
-                input_all: Some(domain),
+                input_all: Some(sees[i].unwrap_or(domain)),
                 ..frames[i]
             };
             opaque = opaque && self.still_opaque(&*effect, &instance, &frame, over);
@@ -5846,6 +5889,29 @@ impl Builder<'_, '_> {
             }
         };
         Ok(vec![LayerOp::canvas(layer.path.clone(), out, left, scale)])
+    }
+
+    /// What of `image` is in `rect`, as an image of its own.
+    fn cut_out(&mut self, layer: &RenderLayer, image: NodeId, rect: IRect, scale: f64) -> NodeId {
+        let node = &self.nodes[image.index()];
+        let rect = node.rect.intersect(&rect);
+        if rect == node.rect || rect.is_empty() {
+            return image;
+        }
+        let key = hash_of(&("cut out", node.key, rect));
+        let op = LayerOp::canvas(layer.path.clone(), image, rect, scale);
+        self.push(Node {
+            kind: NodeKind::Composite(CompositeNode {
+                prim: layer.path.clone(),
+                time: layer.time,
+                ops: vec![op],
+                clamp: self.clamp,
+            }),
+            rect,
+            pixel_scale: scale,
+            key,
+            cacheable: false,
+        })
     }
 
     /// A solid as an image of `roi`.

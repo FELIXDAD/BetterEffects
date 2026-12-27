@@ -379,6 +379,16 @@ const ZH: &[(&str, &str)] = &[
         "它没能启动。它要用 After Effects 的这些接口，BAE 还没有：{suites}。更新这个插件或更新 BAE 后会再试。",
     ),
     (crate::plugin_failures::MORE, "另外还有 {n} 个。"),
+    (
+        crate::plugin_waits::ASKS,
+        "插件 {plugin} 在等你回答：{says}",
+    ),
+    (
+        crate::plugin_waits::IS_OPEN,
+        "插件 {plugin} 开着一个窗口：{says}",
+    ),
+    (crate::plugin_waits::SILENT, "插件 {plugin} 开着一个窗口"),
+    (crate::plugin_waits::OPEN, "打开窗口"),
     // Artwork from Illustrator that is not as it is there: the line and the box behind it
     (
         crate::unlike_illustrator::LINE,
@@ -663,6 +673,8 @@ mod tests {
                 p::MORE,
             ];
             strings.extend(texts.map(String::from));
+            use crate::plugin_waits as w;
+            strings.extend([w::ASKS, w::IS_OPEN, w::SILENT, w::OPEN].map(String::from));
         }
         {
             use crate::unlike_illustrator as u;

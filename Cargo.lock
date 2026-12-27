@@ -656,6 +656,7 @@ dependencies = [
  "bae-gpu",
  "bae-ipc",
  "bae-model",
+ "bae-platform",
  "bae-plugin",
  "bae-render",
  "libc",

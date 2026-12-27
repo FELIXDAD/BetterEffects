@@ -446,7 +446,7 @@ mod tests {
                     read.send((name, wanted)).unwrap();
                 })
             });
-            scanner.run_paced(entries, 1, move |_| !wait.load(told));
+            scanner.run_paced(entries, 1, || 1, move |_| !wait.load(told));
         });
         let next = || reads.recv_timeout(std::time::Duration::from_secs(5));
         assert_eq!(next(), Ok(("Vendor Fuse", true)));
