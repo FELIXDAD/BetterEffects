@@ -660,3 +660,29 @@ fn to_the_playhead() {
         assert_eq!(b.picture(), four().picture());
     }
 }
+
+/// A click that is over within a frame, as on a slow computer, is one too.
+#[test]
+fn a_click_within_a_frame() {
+    let mut b = four();
+    let click = |b: &mut Bench, at: Pos2, button: PointerButton| {
+        let of = |pressed| Event::PointerButton {
+            pos: at,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        b.frame(vec![Event::PointerMoved(at)]);
+        b.frame(vec![of(true), of(false)]);
+        b.frame(Vec::new());
+    };
+    click(&mut b, at("V1", 3.0), PointerButton::Primary);
+    assert_eq!(b.picked(), "V1 2 A1 2");
+    assert!(!b.panel.drafts() && b.said.is_empty());
+    click(&mut b, pos2(ZERO + 500.0, 40.0), PointerButton::Primary);
+    assert_eq!(b.now(), 5.0);
+    assert!(!egui::Popup::is_any_open(&b.ctx));
+    click(&mut b, at("V1", 5.0), PointerButton::Secondary);
+    assert_eq!(b.picked(), "V1 4 A1 4");
+    assert!(egui::Popup::is_any_open(&b.ctx));
+}

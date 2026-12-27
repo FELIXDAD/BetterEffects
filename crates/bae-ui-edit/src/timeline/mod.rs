@@ -423,9 +423,10 @@ impl TimelinePanel {
 
         let on_ruler = ui.interact(ruler, ui.id().with("ruler"), Sense::click_and_drag());
         let on_tracks = ui.interact(tracks, ui.id().with("tracks"), Sense::click_and_drag());
-        self.menus(ui, cx, session, &t, (&on_ruler, &on_tracks));
         let of = (&on_ruler, &on_tracks);
         self.pointer(ui, (cx.stage, session), &t, &scale, of, &rows);
+        // (After it: a button that is pressed and let go within a frame has both at once.)
+        self.menus(ui, cx, session, &t, of);
         let own = markers::Ruler {
             area: ruler,
             bottom: ruler.bottom() - 10.0,
@@ -705,8 +706,12 @@ impl TimelinePanel {
     ) {
         let pressed = ui.input(|i| i.pointer.button_pressed(PointerButton::Primary));
         let at = ui.input(|i| i.pointer.interact_pos());
-        if on_ruler.is_pointer_button_down_on() && pressed {
-            self.grip = Some(Grip::new(Drag::Playhead, at.unwrap_or_default(), t));
+        // Down on it still, or up again already: on a slow computer a click is over in a frame.
+        let on = |r: &egui::Response| pressed && (r.is_pointer_button_down_on() || r.clicked());
+        if on(on_ruler) {
+            let at = at.unwrap_or_default();
+            session.go_to(scale.time(at.x));
+            self.grip = Some(Grip::new(Drag::Playhead, at, t));
             return;
         }
         let Some(at) = at.filter(|_| on_tracks.contains_pointer()) else {
@@ -834,7 +839,7 @@ impl TimelinePanel {
             self.grip = Some(Grip::new(pan, at, t));
             return;
         }
-        if !(pressed && on_tracks.is_pointer_button_down_on()) {
+        if !on(on_tracks) {
             return;
         }
         // (A press in the timeline is the end of trimming in the monitor.)

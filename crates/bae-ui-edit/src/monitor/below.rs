@@ -167,6 +167,8 @@ impl Below {
             let shown = items[at].clone().unwrap_or_default();
             ui.scope_builder(at_place, |ui| {
                 ui.set_clip_rect(ui.clip_rect().intersect(row));
+                // (As high as the row, so that it is on one line with the times.)
+                ui.spacing_mut().interact_size.y = place.height();
                 let id = ui.id().with(name);
                 list_dropdown(ui, id, &shown, Some(at), items, place.width(), tr(label))
             })
