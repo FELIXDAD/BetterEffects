@@ -17,7 +17,10 @@ use bae_ui_panels::table::{
 use serde_json::{Map, Value as Json, json};
 
 use crate::selected::SelectedPanel;
-use crate::{WORKSPACE, appearance, artboards, documents, info, state, tools, type_panels};
+use crate::{
+    WORKSPACE, appearance, artboards, colors, documents, gradient, info, state, swatches, tools,
+    type_panels,
+};
 
 bae_ui_panels::tables!(tables);
 
@@ -147,15 +150,28 @@ const TRANSFORMS: &[&str] = &[
 impl DialogSide for Dialogs {
     fn knows(&self, command: &str) -> bool {
         let known = TRANSFORMS.iter().chain(documents::COMMANDS);
+        let known = known.chain(swatches::COMMANDS);
         known.into_iter().any(|c| *c == command) || self.commands.contains(command)
     }
 
     fn has(&self, window: &Window, control: &Part) -> bool {
         !documents::is_missing(window.id, control.id)
+            && !swatches::is_missing(window.id, control.id)
     }
 
     fn opens(&self, cx: &PanelContext<'_>, window: &Window, values: &mut Values) {
         documents::opens(cx, window, values);
+        swatches::opens(cx, window, values);
+    }
+
+    fn own(
+        &self,
+        ui: &mut egui::Ui,
+        _: &mut PanelContext<'_>,
+        part: &Part,
+        values: &mut Values,
+    ) -> bool {
+        swatches::own(ui, part, values)
     }
 
     fn changed(&self, _: &PanelContext<'_>, _: &Window, control: &Part, values: &mut Values) {
@@ -171,6 +187,9 @@ impl DialogSide for Dialogs {
     ) -> Option<Invocation> {
         if documents::COMMANDS.contains(&command) {
             return documents::runs(cx, window.id, &values);
+        }
+        if swatches::COMMANDS.contains(&command) {
+            return swatches::runs(cx, window.id, &values);
         }
         if command == "art.create" {
             let shape = crate::canvas::shapes::asked(cx, window.id, &values)?;
@@ -269,6 +288,9 @@ pub fn register(app: &mut AppBuilder) {
             artboards::ARTBOARDS => Box::new(artboards::ArtboardsPanel::new(spawn, window)),
             info::INFO | info::DOCUMENT_INFO => Box::new(info::InfoPanel::new(spawn, window)),
             appearance::APPEARANCE => Box::new(appearance::AppearancePanel::new(spawn, window)),
+            colors::COLOR => Box::new(colors::ColorPanel::new(spawn, window)),
+            swatches::SWATCHES => Box::new(swatches::SwatchPanel::new(spawn, window)),
+            gradient::GRADIENT => Box::new(gradient::GradientPanel::new(spawn, window)),
             _ => Box::new(TablePanel::new(window, NotYet)),
         });
         // (The menus say where it is in the Window menu.)

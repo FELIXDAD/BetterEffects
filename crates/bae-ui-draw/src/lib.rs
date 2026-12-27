@@ -7,8 +7,10 @@
 mod appearance;
 mod artboards;
 mod canvas;
+mod colors;
 mod craft;
 mod documents;
+mod gradient;
 mod i18n;
 mod info;
 mod layers;
@@ -16,10 +18,12 @@ mod live;
 mod names;
 mod objects;
 mod open;
+mod paint;
 mod same;
 mod save;
 mod selected;
 mod state;
+mod swatches;
 #[cfg(test)]
 mod testing;
 mod tools;
@@ -190,7 +194,7 @@ impl ActionHandler for Views {
         let objects = objects::ITEMS.iter().map(|i| i.id);
         let all = views
             .chain(objects)
-            .chain([open::OPEN, save::SAVE, tools::CHOOSE]);
+            .chain([open::OPEN, save::SAVE, tools::CHOOSE, paint::PAINT]);
         all.map(str::to_owned).collect()
     }
 
@@ -207,6 +211,9 @@ impl ActionHandler for Views {
             if let (Some(drawing), Some(saving)) = (drawing, saving) {
                 save::ask(&saving, cx, &drawing);
             }
+        } else if action.id == paint::PAINT {
+            let id = action.params.get("id").and_then(|id| id.as_str());
+            paint::act(cx, id.unwrap_or_default());
         } else if action.id == tools::CHOOSE {
             let id = action.params.get("id").and_then(|id| id.as_str());
             tools::choose(cx, id.unwrap_or_default());
@@ -244,6 +251,7 @@ fn keymap() -> Keymap {
     keys.retain(|k| !own.iter().any(|o| o.chord == k.chord));
     keys.extend(own);
     keys.extend(windows::tool_keys());
+    keys.extend(paint::keys());
     keys.push(Binding::new("Backspace", "draw.clear").when("canvas"));
     keys.push(Binding::new("Delete", "draw.clear").when("canvas"));
     Keymap::new("Illustrator", keys)
