@@ -715,7 +715,13 @@
         "on"
       ],
       "observations": [
-        "save-copy"
+        "bmp-options",
+        "png-options",
+        "psd-options",
+        "save-copy",
+        "targa-options",
+        "tiff-options",
+        "webp-options"
       ]
     },
     {
