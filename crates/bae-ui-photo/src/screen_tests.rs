@@ -56,7 +56,7 @@ impl Desk {
 
     /// Squares of one color, 16 pixels a side: black, white and what lies between, there wholly or
     /// in part. With two of them, `n` 0 and 1, each lies on each.
-    fn squares(&mut self, n: usize) -> Value {
+    fn squares(&self, n: usize) -> Value {
         const COLORS: [f32; 4] = [0.0, 1.0, 0.5, 0.2];
         const THERE: [f32; 4] = [1.0, 0.5, 0.3, 0.8];
         let format = tiles::format(ColorMode::Rgb, self.depth);
@@ -371,17 +371,7 @@ fn blends(depth: u8) {
         show(&mut screen, &desk.blocks, &plan, 0);
         let Off { most, many, patch } = differ(&screen, &plan, &desk.blocks);
         println!("{depth} {mode}: {most}, {many} of a million more than 2, {patch} together");
-        // (Where a color is one or the other a hair decides.)
-        let jumps = [
-            "hard_mix",
-            "darker_color",
-            "lighter_color",
-            "color_burn",
-            "color_dodge",
-            "vivid_light",
-            "divide",
-        ];
-        if most > 2 && !(jumps.contains(&mode) && many < 5000 && patch < 5) {
+        if most > 2 {
             wrong.push((depth, mode, most, many));
         }
     }
