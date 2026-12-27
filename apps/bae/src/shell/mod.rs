@@ -4254,6 +4254,23 @@ impl Shell {
         Some(self.passed? + seen::PACE)
     }
 
+    /// Preferences ▸ Appearance ▸ UI Text Size (the open dialog's choice
+    /// too), before this frame's input is made: every window's is in points.
+    fn sync_ui_scale(&mut self) {
+        let scale = self.prefs.display().ui_scale();
+        let Some(view) = self.view.as_mut() else {
+            return;
+        };
+        if !bae_ui::theme::set_ui_scale(&view.egui_ctx, scale) {
+            return;
+        }
+        window_state::limit(&view.window, scale);
+        // egui-winit keeps the pointer in the old points until it moves: the
+        // next click would land beside it.
+        point_again(&mut view.egui_state, &view.window);
+        self.floats.borrow_mut().point_again();
+    }
+
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         // Floating windows on: every window asking draws one frame (it draws
         // them all).
@@ -4281,6 +4298,7 @@ impl Shell {
         if let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>() {
             session.lock().set_window_seen(!hidden);
         }
+        self.sync_ui_scale();
         if let Some(locks) = self.app.resource::<bae_ui::keylocks::KeyLocks>() {
             locks.set_caps_lock(caps_lock::on());
         }
@@ -5043,6 +5061,20 @@ fn pointer_over(window: &Window) -> Option<egui::Pos2> {
     {
         let _ = window;
         None
+    }
+}
+
+/// Tells `state` again where the pointer is over `window`, in today's points.
+fn point_again(state: &mut egui_winit::State, window: &Window) {
+    if state.is_pointer_in_window()
+        && let Some(at) = pointer_over(window)
+    {
+        let at = at * window.scale_factor() as f32;
+        let moved = WindowEvent::CursorMoved {
+            device_id: winit::event::DeviceId::dummy(),
+            position: winit::dpi::PhysicalPosition::new(at.x.into(), at.y.into()),
+        };
+        let _ = state.on_window_event(window, &moved);
     }
 }
 
