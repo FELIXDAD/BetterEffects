@@ -129,6 +129,8 @@ struct Fx {
     panel: ProjectPanel,
     width: f32,
     time: f64,
+    /// What the last frame says, and where.
+    written: Vec<(String, Rect)>,
 }
 
 impl Fx {
@@ -155,6 +157,7 @@ impl Fx {
             side,
             width: 500.0,
             time: 0.0,
+            written: Vec::new(),
         }
     }
 
@@ -196,6 +199,13 @@ impl Fx {
             panel.ui(ui, &mut cx);
         });
         out.textures_delta.clear();
+        self.written.clear();
+        for s in out.shapes {
+            if let egui::Shape::Text(t) = s.shape {
+                let place = t.visual_bounding_rect();
+                self.written.push((t.galley.text().to_owned(), place));
+            }
+        }
         requests
     }
 
@@ -359,30 +369,22 @@ fn a_craft_says_how_the_list_looks() {
     for path in ["/S1", "/S2", "/S3"] {
         fx.make(path, "Sequence", Some(&path[1..]), 0);
     }
-    let rows = |fx: &mut Fx| {
-        let mut tops = Vec::new();
-        for y in 40..200 {
-            fx.side.selected.lock().unwrap().clear();
-            fx.time += 1.0;
-            fx.click(pos2(100.0, y as f32));
-            if let Some(item) = fx.side.selected.lock().unwrap().first()
-                && tops.last().is_none_or(|(p, _)| p != item)
-            {
-                tops.push((item.clone(), y));
-            }
-        }
-        tops
+    let pitch = |fx: &mut Fx| {
+        fx.frame(Vec::new());
+        fx.frame(Vec::new());
+        let of = |name: &str| fx.written.iter().find(|(t, _)| t == name).unwrap().1;
+        let [a, b, c] = ["S1", "S2", "S3"].map(|n| of(n).top());
+        assert!((c - b - (b - a)).abs() < 0.01);
+        b - a
     };
-    let ae = rows(&mut fx);
-    assert_eq!(ae[1].1 - ae[0].1, 19);
+    assert_eq!(pitch(&mut fx), 19.0);
     assert!(fx.side.beside.lock().unwrap().is_none());
     *fx.side.look.lock().unwrap() = Some(Look {
         row: 24.0,
         labels_by_name: true,
         beside: 120.0,
     });
-    let pr = rows(&mut fx);
-    assert_eq!(pr[1].1 - pr[0].1, 24);
+    assert_eq!(pitch(&mut fx), 24.0);
     let (at, shown) = fx.side.beside.lock().unwrap().take().unwrap();
     assert_eq!((at.width(), shown), (120.0, 3));
     assert!(at.right() <= 500.0);
