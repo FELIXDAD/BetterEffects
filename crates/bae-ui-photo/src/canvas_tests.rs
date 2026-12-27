@@ -1,5 +1,6 @@
 //! The canvas without a window: what is on it is looked at.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bae_app::Resources;
@@ -388,7 +389,7 @@ fn a_marquee_holds_the_brush_and_what_is_selected_is_cleared_and_moved() {
     state.lock().tool = "marquee";
     drag(&mut desk, [40.0, 40.0], [100.0, 90.0], none);
     let photo = desk.photo.clone();
-    let chosen = |at: [i32; 2]| state.lock().chosen.get(&photo).map(|c| c.made.at(at));
+    let chosen = |at: [i32; 2]| state.lock().chosen(&photo).map(|c| c.pixels().at(at));
     assert_eq!(
         [chosen([40, 40]), chosen([99, 89]), chosen([100, 89])],
         [Some(255), Some(255), Some(0)]
@@ -434,6 +435,111 @@ fn a_marquee_holds_the_brush_and_what_is_selected_is_cleared_and_moved() {
     assert_eq!(at(&picture, [290, 100]), red);
     let undo = desk.stage.undo_label(&me()).map(str::to_owned);
     assert_eq!(undo.as_deref(), Some("Move"));
+    // The pointer comes by several places in a frame: the layer is seen at the last.
+    desk.see(vec![moved([128.0, 118.0])]);
+    desk.see(vec![Desk::button([128.0, 118.0], true, none)]);
+    desk.asked.clear();
+    desk.see((0..9).map(|n| moved([130.0 + n as f32, 118.0])).collect());
+    assert_eq!(desk.asked, ["photo.move"]);
+    desk.see(vec![
+        moved([128.0, 118.0]),
+        Desk::button([128.0, 118.0], false, none),
+    ]);
+}
+
+#[test]
+fn what_is_selected_no_more_is_kept_as_its_parts() {
+    use bae_photo::select::How;
+    let mut desk = Desk::new();
+    desk.frame();
+    let state = crate::state::of(&desk.resources);
+    let photo = desk.photo.clone();
+    let act = |desk: &Desk, id: &str| {
+        let (panel, author) = (PanelId::new("ps.canvas"), me());
+        let mut requests = PanelRequests::default();
+        let (stage, resources) = (&desk.stage, &desk.resources);
+        let mut cx = PanelContext::new(&panel, "Canvas", stage, &author, resources, &mut requests);
+        let action = bae_ui::Invocation::new(id);
+        assert!(crate::selecting::act(
+            &state,
+            &action,
+            Some(&desk.blocks),
+            &mut cx
+        ));
+    };
+    act(&desk, "photo.select_all");
+    let all = state.lock().chosen(&photo).unwrap();
+    assert!(all.is_kept());
+    // Nothing is left of it: nothing is selected, and there is nothing to undo about that.
+    act(&desk, "photo.inverse");
+    assert!(state.lock().chosen(&photo).is_none());
+    assert!(!all.is_kept());
+    act(&desk, "photo.reselect");
+    let again = state.lock().chosen(&photo).unwrap();
+    assert!(Arc::ptr_eq(&again, &all) && all.is_kept());
+    assert_eq!(all.pixels().at([511, 255]), 255);
+    assert_eq!(all.parts()[0].how, How::Add);
+}
+
+/// `cargo test --release -p bae-ui-photo how_long_a_lasso -- --ignored --nocapture`: what the
+/// frame takes in which a ragged lasso on a large canvas is done, when it is known, and the frames
+/// that show it.
+#[test]
+#[ignore = "a measurement"]
+fn how_long_a_lasso_takes_on_a_large_canvas() {
+    let mut desk = Desk::new();
+    let size = json!({"name": "b", "size": [8000, 8000], "background": "transparent"});
+    desk.photo = run(&mut desk.stage, &desk.commands, "photo.create", size);
+    desk.size = vec2(1600.0, 1000.0);
+    let state = crate::state::of(&desk.resources);
+    state.lock().show(desk.photo.clone());
+    desk.still();
+    for feather in [0.0, 100.0] {
+        {
+            let mut state = state.lock();
+            (state.tool, state.marquee.feather) = ("lasso", feather);
+        }
+        let mut seed = 1u32;
+        let mut jump = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as f32 / 65536.0 * 4.0 - 2.0
+        };
+        let round = |n: u32| (n as f32 / 4000.0 * std::f32::consts::TAU).sin_cos();
+        let mut way = (0..4000).map(round).map(|(sin, cos)| {
+            Pos2::new(800.0 + 400.0 * cos + jump(), 480.0 + 400.0 * sin + jump())
+        });
+        let button = |pos: Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let first = way.next().unwrap();
+        desk.see(vec![egui::Event::PointerMoved(first)]);
+        desk.see(vec![button(first, true)]);
+        desk.see(way.map(egui::Event::PointerMoved).collect());
+        let start = Instant::now();
+        desk.frame_with(vec![button(first, false)]);
+        let done = start.elapsed();
+        let chosen = state.lock().chosen(&desk.photo).unwrap();
+        let known = start.elapsed();
+        assert!(chosen.is_something() == Some(Ok(true)));
+        let mut all = Vec::new();
+        for _ in 0..9 {
+            let start = Instant::now();
+            let output = desk.frame();
+            let shapes = desk.ctx.tessellate(output.shapes, 1.0).len();
+            all.push((start.elapsed().as_micros(), shapes));
+        }
+        all.sort_unstable();
+        println!(
+            "TIME feather {feather}: the frame of the release {} us, known after {} ms, a frame with it {} us, the slowest {} us",
+            done.as_micros(),
+            known.as_millis(),
+            all[4].0,
+            all[8].0
+        );
+    }
 }
 
 /// `BAE_PICTURES=<folder>`: pictures of the canvas with five layers, and with strokes, in each

@@ -328,7 +328,7 @@ impl Canvas {
         };
         let mode = query::photo_of(cx.stage, &to).and_then(|p| query::photo_info(cx.stage, &p));
         let mode = mode.map_or(query::ColorMode::Rgb, |info| info.mode);
-        let chosen = query::photo_of(cx.stage, &to).and_then(|p| state.chosen.get(&p).cloned());
+        let chosen = query::photo_of(cx.stage, &to).and_then(|p| state.chosen(&p));
         let params = StrokeParams {
             to,
             points: Vec::new(),
@@ -337,7 +337,7 @@ impl Canvas {
             opacity: Some(set.opacity),
             erase: erases || set.mode == "clear",
             blend_mode: (set.mode != "clear").then_some(set.mode),
-            selection: chosen.map(|chosen| chosen.parts.clone()),
+            selection: chosen.map(|chosen| chosen.parts()),
         };
         let step = if erases { "Eraser Tool" } else { "Brush Tool" };
         drop(state);
@@ -659,7 +659,7 @@ impl Panel for Canvas {
                 let over = !taken && response.contains_pointer();
                 self.selecting.run(ui, cx, &desk, tool, over);
             }
-            self.selecting.paint(ui, &desk, selects);
+            self.selecting.paint(ui, cx, &desk, selects);
             if tool == tools::EYEDROPPER && !taken {
                 self.pick(ui, &response, &blocks, screen, true);
                 if response.hovered() {

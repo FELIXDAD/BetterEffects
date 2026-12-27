@@ -72,6 +72,10 @@ impl DialogSide for Dialogs {
         !dialogs::is_missing(window.id, control.id)
     }
 
+    fn has_choice(&self, window: &Window, control: &Part, choice: &str) -> bool {
+        !dialogs::is_choice_missing(window.id, control.id, choice)
+    }
+
     fn opens(&self, cx: &PanelContext<'_>, window: &Window, values: &mut Values) {
         dialogs::opens(cx, window, values);
     }
