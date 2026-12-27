@@ -74,7 +74,7 @@ pub fn menu(ui: &mut Ui, cx: &mut PanelContext<'_>, window: &Window, side: &mut 
 }
 
 pub(super) struct Draw<'d, 'c> {
-    window: &'d Window,
+    pub(super) window: &'d Window,
     pub cx: &'d mut PanelContext<'c>,
     pub side: &'d mut dyn Side,
     /// How wide a control may be that has others beside it.
@@ -383,6 +383,19 @@ impl Draw<'_, '_> {
                 pressed.then_some((Value::On(!on), Step::Done))
             }
             (Kind::Choice, Some(Value::Text(now))) => self.choice(ui, part, &now, mixed),
+            (Kind::Radio, Some(Value::Text(now))) if part.down => {
+                let mut picked = None;
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    for option in part.parts.iter().filter(|p| p.kind == Kind::Option) {
+                        let on = !mixed && option.id == now;
+                        if widgets::radio(ui, on, option.name.get()).clicked() && !on {
+                            picked = Some((Value::Text(option.id.to_owned()), Step::Done));
+                        }
+                    }
+                });
+                picked
+            }
             (Kind::Radio | Kind::Icons, Some(Value::Text(now))) => {
                 let mut picked = None;
                 if part.kind == Kind::Icons {
@@ -585,6 +598,9 @@ impl Draw<'_, '_> {
 
     fn menu(&mut self, ui: &mut Ui, parts: &[Part]) {
         for part in parts {
+            if !self.is_so(part.shown) {
+                continue;
+            }
             match part.kind {
                 Kind::Line => _ = ui.separator(),
                 Kind::Menu => _ = ui.menu_button(part.name.get(), |ui| self.menu(ui, &part.parts)),
@@ -651,6 +667,8 @@ fn wants(ui: &Ui, part: &Part) -> [f32; 2] {
             let options = part.parts.iter().map(|p| one(p.name.get()) + GAP);
             [if part.kind == Kind::Check {
                 one(name)
+            } else if part.down {
+                options.fold(0.0, f32::max)
             } else {
                 options.sum()
             }; 2]
