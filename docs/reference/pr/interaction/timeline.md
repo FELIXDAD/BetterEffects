@@ -1,6 +1,6 @@
 # 时间轴 / Timelines
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 159 项。已测外观、按键、轨道头、剪辑、字幕、菜单、图形、标记、时码、过渡、音量插值、目标轨、锁定、输出、启用、链接和编组。间隙与多轨拖动细节待测。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 178 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记、时码、过渡、音量插值、目标轨、锁定、输出、启用、链接、编组和间隙。轻移及更多拖动组合待测。
 
 101 至 105 覆盖 「pr:panel/timeline」、「pr:menu/window.timelines」。详见 [timeline.json](timeline.json)。
 
@@ -2281,3 +2281,205 @@ V1、A1 是目标轨，未锁定，链接选择开启。第 967 帧，第二段�
 两对仍有白框。保存后的片段起止点、源入点和链接组回到编组前。
 
 本机图名为 timeline-b-groupundoend.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+## 视频与音频的间隙长度不同
+
+起点与 085 相同。两条轨道都启用、未锁、同步锁定开，V1、A1 都是目标，播放头在 450。区间右端不含。点位以时间轴面板左上角为原点。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+### PR-TIMELINE-160 选择要单独移除的视频
+
+「pr:panel/timeline」、「pr:tool/selection」
+
+没有选中项，第二对仍链接。按住 Alt 点第二段视频 (789,474)〔526,316〕，再松开 Alt。
+
+只有 V1 第二段出现白框。
+
+本机图名为 timeline-b-gjustv.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-161 只删第二段画面
+
+「pr:panel/timeline」、「pr:menu/edit.clear」
+
+V1 第二段有白框。按 Delete。
+
+只移除画面。V1 留下 [800,1600) 的间隙，A1 原位保留第二段，失去链接。后段不动。
+
+本机图名为 timeline-b-gremovev.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-162 删除第三对
+
+「pr:panel/timeline」、「pr:menu/edit.clear」
+
+留着 161 的间隙。点第三段视频 (1161,474)〔774,316〕 后按 Delete。
+
+第三段画面和声音一起消失。V1 空 [800,2400)，A1 空 [1600,2400)。最后一对仍从 2400 开始。
+
+本机图名为 timeline-b-gremoveav.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-163 序列 的下一处间隙
+
+「pr:panel/timeline」、「pr:menu/sequence.go-to-gap.next-in-sequence」
+
+两轨都是目标。无白框，从 450 开始。按 Shift+;，执行序列 › 转到间隔 › 序列中下一段。
+
+到 1600，即两轨共同空出的区间的左端。没有选中片段。
+
+本机图名为 timeline-b-gseqright.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-164 序列 的上一处间隙
+
+「pr:panel/timeline」、「pr:menu/sequence.go-to-gap.previous-in-sequence」
+
+两轨都是目标。无白框，从 2690 开始。按 Ctrl+Shift+;，执行序列 › 转到间隔 › 序列中上一段。
+
+到 1600，即两轨共同空出的区间的左端。没有选中片段。
+
+本机图名为 timeline-b-gseqleft.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-165 V1 的下一处间隙
+
+「pr:panel/timeline」、「pr:menu/sequence.go-to-gap.next-in-track」
+
+只点亮目标 V1。无白框，从 450 开始。点序列 › 转到间隔 › 轨道中下一段。
+
+到 800，即V1 空白区间的左端。没有选中片段。
+
+本机图名为 timeline-b-gvright.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-166 V1 的上一处间隙
+
+「pr:panel/timeline」、「pr:menu/sequence.go-to-gap.previous-in-track」
+
+只点亮目标 V1。无白框，从 2690 开始。点序列 › 转到间隔 › 轨道中上一段。
+
+到 800，即V1 空白区间的左端。没有选中片段。
+
+本机图名为 timeline-b-gvleft.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-167 A1 的下一处间隙
+
+「pr:panel/timeline」、「pr:menu/sequence.go-to-gap.next-in-track」
+
+只点亮目标 A1。无白框，从 450 开始。点序列 › 转到间隔 › 轨道中下一段。
+
+到 1600，即A1 空白区间的左端。没有选中片段。
+
+本机图名为 timeline-b-garight.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-168 A1 的上一处间隙
+
+「pr:panel/timeline」、「pr:menu/sequence.go-to-gap.previous-in-track」
+
+只点亮目标 A1。无白框，从 2690 开始。点序列 › 转到间隔 › 轨道中上一段。
+
+到 1600，即A1 空白区间的左端。没有选中片段。
+
+本机图名为 timeline-b-galeft.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-169 封闭不同长度的间隙
+
+「pr:panel/timeline」、「pr:menu/sequence.close-gap」
+
+恢复 V1、A1 目标。取消选择，回到第 450 帧。点序列 › 封闭间隙。
+
+两轨最后一对从 [2400,3200) 前移到 [1600,2400)，源入点仍为 800。只有两轨共同空出的 800 帧被去掉。V1 还空 [800,1600)，下方的声音没有移动。播放头仍在 450。
+
+本机图名为 timeline-b-gclose.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-170 撤销封闭间隙
+
+「pr:panel/timeline」、「pr:menu/edit.undo」
+
+保持 169 的两轨状态。编辑菜单写撤消。按 Ctrl+Z。
+
+最后一对回到 2400。V1 与 A1 的间隙均恢复。
+
+本机图名为 timeline-b-gundo.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-171 选中 V1 的空白
+
+「pr:panel/timeline」
+
+两轨间隙都在，播放头在 450。单击 V1 空白 (789,474)〔526,316〕。
+
+只有 V1 的 [800,2400) 由 #1D1D1D 变为 #E2E2E2，另一轨空白不变。播放头不动。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 间隙亮区 | 446 | 276 | 479.33 | 64 |
+
+本机图名为 timeline-b-ggapclick.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-172 对选中间隙按 Delete
+
+「pr:panel/timeline」、「pr:menu/edit.clear」
+
+仅 V1 的空白变亮。按 Delete。
+
+最后一对左移 800 帧，落在 [1600,2400)。V1 仍空 [800,1600)，下方有声音。与 169 的片段起止点相同。
+
+本机图名为 timeline-b-ggapdel.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-173 撤销从 V1 删除间隙
+
+「pr:panel/timeline」、「pr:menu/edit.undo」
+
+接上一步。按 Ctrl+Z 一次。
+
+最后一对回到 2400，两条间隙均恢复。
+
+本机图名为 timeline-b-ggapdelundo.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-174 选中 A1 的空白
+
+「pr:panel/timeline」
+
+两轨间隙都在，播放头在 450。单击 A1 空白 (1161,592)〔774,394.67〕。
+
+只有 A1 的 [1600,2400) 由 #1D1D1D 变为 #E2E2E2，另一轨空白不变。播放头不动。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 间隙亮区 | 686 | 345.33 | 239.33 | 63.33 |
+
+本机图名为 timeline-b-gsclick.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-175 对选中间隙按 Delete
+
+「pr:panel/timeline」、「pr:menu/edit.clear」
+
+仅 A1 的空白变亮。按 Delete。
+
+最后一对左移 800 帧，落在 [1600,2400)。A1 已无间隙，V1 仍空 [800,1600)。与 169 的片段起止点相同。
+
+本机图名为 timeline-b-gsdel.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-176 撤销从 A1 删除间隙
+
+「pr:panel/timeline」、「pr:menu/edit.undo」
+
+接上一步。按 Ctrl+Z 一次。
+
+最后一对回到 2400，两条间隙均恢复。
+
+本机图名为 timeline-b-gsdelundo.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-177 再撤销删除第三对
+
+「pr:panel/timeline」、「pr:menu/edit.undo」
+
+取消选择，保留两条间隙。按 Ctrl+Z 一次。
+
+第三对回到 [1600,2400)。V1 还空 [800,1600)，A1 已连续。
+
+本机图名为 timeline-b-gundoav.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-178 最后撤销单独删除画面
+
+「pr:panel/timeline」、「pr:menu/edit.undo」
+
+第二段只剩声音。再按 Ctrl+Z。
+
+V1 第二段回到原位、恢复和下方声音的链接。回到最初的四对连续片段。
+
+本机图名为 timeline-b-gundov.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
