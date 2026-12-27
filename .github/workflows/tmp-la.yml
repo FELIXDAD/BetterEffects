@@ -1,0 +1,43 @@
+name: tmp la play
+on: { push: { branches: ['tmp/la-play'] } }
+permissions: { contents: write, actions: read }
+concurrency: { group: 'tmp/la-play', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: line-tables-only, CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+jobs:
+  run:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: the newest source
+        run: |
+          if git fetch -q --depth 1 origin tmp/la-play-src 2>/dev/null; then git checkout -q -f FETCH_HEAD; fi
+          git log -1 --format=%s
+      - uses: actions/download-artifact@v4
+        with: { name: package, path: p, run-id: 52165571754, github-token: '${{ github.token }}' }
+      - run: 'sudo apt-get update -q; sudo apt-get install -y -q xvfb xdotool imagemagick mesa-vulkan-drivers libvulkan1 libxkbcommon-x11-0 fonts-noto-cjk libasound2 libfontconfig1 >/dev/null'
+      - name: play
+        run: |
+          mkdir -p out x; tar -xzf p/*.tar.gz -C x --strip-components=1; bae=$(find x -name bae -type f -perm -u+x | head -1); "$bae" --version
+          gzip -dc crates/bae-interop-ae/tests/aep/t2.aep.gz > keys.aep
+          export DISPLAY=:77 LANG=zh_CN.UTF-8 BAE_PLAY_REPORT=8 BAE_PLAY_COMP=Keys
+          Xvfb :77 -screen 0 1600x1000x24 >/dev/null 2>&1 & sleep 2
+          one() { # <name> <x of the menu to open, or 0>
+            export BAE_HOME=$PWD/home-$1; "$bae" keys.aep > out/$1.txt 2>&1 & pid=$!
+            for _ in $(seq 60); do w=$(xdotool search --onlyvisible --name BAE 2>/dev/null | head -1 || true); [ -n "$w" ] && break; sleep 0.5; done
+            xdotool windowsize $w 1600 1000 windowmove $w 0 0; sleep 3
+            if [ $2 != 0 ]; then xdotool mousemove $2 12 sleep 0.3 click 1; fi
+            sleep 6; import -window root out/$1.png
+            for _ in $(seq 80); do kill -0 $pid 2>/dev/null || break; sleep 0.5; done; kill $pid 2>/dev/null || true
+            echo "$1: $(grep -A1 'play report' out/$1.txt | tr '\n' ' ')" | tee -a out/play.txt
+          }
+          for i in 1 2 3; do one closed-$i 0; one open-$i 176; done
+      - if: always()
+        run: 'mogrify -resize 50% out/*.png || true'
+      - if: always()
+        run: |
+          mkdir -p out; echo "${{ job.status }}" > out/status.txt
+          cd out; git init -q; git config user.name bae; git config user.email bae@users.noreply.github.com
+          git add .; git commit -qm "output of play"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/tmp/la-play-out
