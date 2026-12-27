@@ -336,6 +336,10 @@ const ZH: &[(&str, &str)] = &[
         "The last action failed: {reason}",
         "上一个操作失败：{reason}",
     ),
+    (
+        crate::ui::step_notice::MORE_LEFT,
+        "{first}另外还有 {count} 个没有改。",
+    ),
     // Plug-ins and scripts where BAE does not look for them
     (
         crate::misplaced::BESIDE_PLUG_INS,
@@ -617,6 +621,7 @@ mod tests {
                 "Untitled Project",
                 "Layer “{name}” is locked. Unlock it first.",
                 "The last action failed: {reason}",
+                crate::ui::step_notice::MORE_LEFT,
                 crate::autosave::FAILED,
                 crate::autosave::FAILED_AGAIN,
                 crate::autosave::WORKS_AGAIN,
