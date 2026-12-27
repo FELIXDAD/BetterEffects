@@ -570,36 +570,9 @@ pub(crate) fn drop_on(cx: &mut PanelContext<'_>, layers: &[PrimPath], drag: &Eff
     }
 }
 
-/// What dragging `effect` takes: the selected effects of its layer when
-/// it is one of them, else just it.
-pub(crate) fn dragged(
-    stage: &bae_model::Stage,
-    session: &SharedSession,
-    effect: &PrimPath,
-) -> EffectDrag {
-    let selected = session.lock().selected_effects.clone();
-    let effects: Vec<PrimPath> = match bae_motion::effect::layer_of_effect(effect) {
-        Some(layer) if selected.contains(effect) => bae_motion::effect::effects_of(stage, &layer)
-            .into_iter()
-            .filter(|e| selected.contains(e))
-            .collect(),
-        _ => vec![effect.clone()],
-    };
-    EffectDrag::Existing(effects.into())
-}
-
-/// Effects of `layer` it reorders when dropped there.
-pub(crate) fn moved_within<'a>(drag: &'a EffectDrag, layer: &PrimPath) -> Option<&'a [PrimPath]> {
-    match drag {
-        EffectDrag::Existing(effects)
-            if effects
-                .iter()
-                .all(|e| bae_motion::effect::layer_of_effect(e).as_ref() == Some(layer)) =>
-        {
-            Some(effects)
-        }
-        _ => None,
-    }
+/// What dragging `effect` takes ([`EffectDrag::of`]).
+pub(crate) fn dragged(stage: &Stage, session: &SharedSession, effect: &PrimPath) -> EffectDrag {
+    EffectDrag::of(stage, &session.lock().selected_effects, effect)
 }
 
 /// `effect.reorder`'s index for dropping `moved` before `target` (`None`:

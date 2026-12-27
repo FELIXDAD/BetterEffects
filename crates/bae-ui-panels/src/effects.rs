@@ -4,7 +4,8 @@ use std::sync::{Arc, RwLock};
 
 use bae_app::{Registry, Resources};
 use bae_effects::EffectInfo;
-use bae_model::{EffectDef, PrimPath};
+use bae_model::{EffectDef, PrimPath, Stage};
+use bae_motion::effect::{effects_of, layer_of_effect};
 use bae_render::effect::registry_id;
 
 use crate::presets::{Parts, PresetSource};
@@ -94,4 +95,33 @@ pub enum EffectDrag {
     /// Effect instances, in stack order: reordered within what they are on, copied
     /// onto another.
     Existing(Arc<[PrimPath]>),
+}
+
+impl EffectDrag {
+    /// What dragging `effect` takes: the `selected` effects of what it is on when it is one of
+    /// them, in stack order, else just it.
+    pub fn of(stage: &Stage, selected: &[PrimPath], effect: &PrimPath) -> Self {
+        let effects: Vec<PrimPath> = match layer_of_effect(effect) {
+            Some(on) if selected.contains(effect) => effects_of(stage, &on)
+                .into_iter()
+                .filter(|e| selected.contains(e))
+                .collect(),
+            _ => vec![effect.clone()],
+        };
+        EffectDrag::Existing(effects.into())
+    }
+
+    /// The effects it moves when it is dropped on `on`, which has them already.
+    pub fn moved_within(&self, on: &PrimPath) -> Option<&[PrimPath]> {
+        match self {
+            EffectDrag::Existing(effects)
+                if effects
+                    .iter()
+                    .all(|e| layer_of_effect(e).as_ref() == Some(on)) =>
+            {
+                Some(effects)
+            }
+            _ => None,
+        }
+    }
 }

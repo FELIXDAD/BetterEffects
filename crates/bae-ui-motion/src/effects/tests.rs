@@ -2309,14 +2309,14 @@ fn dragged_effects_reorder_as_a_group() {
     session
         .lock()
         .select_effects(vec![fill.clone(), blur.clone()]);
-    let drag = EffectDrag::existing(&fx.stage, &session, &fill);
+    let drag = dragged(&fx.stage, &session, &fill);
     let moved = drag.moved_within(&layer).unwrap().to_vec();
     assert_eq!(
         moved,
         [blur.clone(), fill.clone()],
         "the selected ones, in stack order"
     );
-    let unselected = EffectDrag::existing(&fx.stage, &session, &tint);
+    let unselected = dragged(&fx.stage, &session, &tint);
     assert_eq!(
         unselected.moved_within(&layer).unwrap(),
         std::slice::from_ref(&tint)
