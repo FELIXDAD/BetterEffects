@@ -424,6 +424,7 @@ fn groups_masks_and_what_is_clipped_are_the_same() {
         let pixels = desk.pixels(1);
         desk.set(&mask, "pixels", pixels);
         desk.set(&mask, "density", Value::Float(0.6));
+        desk.set(&mask, "feather", Value::Float(7.0));
     }
     desk.set(&inner, "position", Value::Vec2([37.0, -90.0]));
     let plan = desk.plan();
