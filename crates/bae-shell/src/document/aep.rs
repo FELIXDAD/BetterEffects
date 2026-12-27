@@ -137,7 +137,7 @@ impl Document {
         // Effects BAE has are matched by the registries the effect crates
         // published (as when opening an `.aep`).
         let resources = bae_app::Resources::default();
-        self.write_aep_with(path, bae_ui_motion::ae_effect_lookup(&resources))
+        self.write_aep_with(path, bae_effects::registries::ae_effect_lookup(&resources))
     }
 
     fn write_aep_with(
@@ -430,7 +430,7 @@ impl<F: Fn(&str) -> Option<bae_model::EffectDef>> aep::EffectDefs for AppEffects
         (self.0)(match_name)
     }
     fn default_names(&self, match_name: &str) -> Vec<String> {
-        bae_ui_motion::effects::directory()
+        bae_ui_panels::effects::directory()
             .iter()
             .filter(|e| e.match_name == match_name)
             .flat_map(|e| [e.name.to_owned(), e.name_zh.to_owned()])
@@ -706,7 +706,7 @@ fn unwritable_text(what: &aep::Unwritable) -> String {
             id,
             name,
         } => {
-            let shown = bae_ui_motion::effects::param_label_of(match_name, *id);
+            let shown = bae_ui_panels::effects::param_label_of(match_name, *id);
             let shown = shown.filter(|n| !n.trim().is_empty());
             tr("“{parameter}” of the effect “{effect}”")
                 .replace("{effect}", effect)

@@ -936,6 +936,7 @@ mod tests {
     #[test]
     fn edit_notices_name_the_agent_the_property_and_the_layer() {
         use bae_model::{EditNote, PrimPath, SublayerId};
+        let crafts = crate::testing::crafts();
         let stage = bae_model::Stage::new();
         let path = PrimPath::new("/comps/c/layers/a").unwrap();
         let taken = |attr: &str| EditNote::TakenOver {
@@ -943,14 +944,16 @@ mod tests {
             attr: attr.into(),
             proposal: SublayerId::new("agent/claude").unwrap(),
         };
-        let one = crate::ui::edit_notice(&stage, &[taken("transform:position")]);
+        let one = crate::ui::edit_notice(&crafts, &stage, &[taken("transform:position")]);
         assert_eq!(one, "Took over claude’s proposal for “Position”");
         let two = crate::ui::edit_notice(
+            &crafts,
             &stage,
             &[taken("transform:position"), taken("transform:opacity")],
         );
         assert!(two.ends_with("and 1 more"), "{two}");
         let hidden = crate::ui::edit_notice(
+            &crafts,
             &stage,
             &[EditNote::Hidden {
                 path: path.clone(),
@@ -967,17 +970,18 @@ mod tests {
             attr: attr.into(),
             proposal: SublayerId::new("agent/claude").unwrap(),
         };
-        let one = crate::ui::edit_notice(&stage, &[kept("transform:scale")]);
+        let one = crate::ui::edit_notice(&crafts, &stage, &[kept("transform:scale")]);
         assert_eq!(
             one,
             "Kept the current “Scale”: it changed after claude proposed it"
         );
         let two = crate::ui::edit_notice(
+            &crafts,
             &stage,
             &[kept("transform:scale"), kept("transform:opacity")],
         );
         assert!(two.contains("and 1 more"), "{two}");
-        assert!(crate::ui::edit_notice(&stage, &[]).is_empty());
+        assert!(crate::ui::edit_notice(&crafts, &stage, &[]).is_empty());
         for key in [
             "Took over {agent}’s proposal for “{property}”",
             "Took over {agent}’s proposal for “{property}” and {count} more",
@@ -993,6 +997,7 @@ mod tests {
     #[test]
     fn a_hidden_edit_offers_its_layer_only_when_the_user_may_write() {
         use bae_model::{EditNote, PrimPath, SublayerId};
+        let crafts = crate::testing::crafts();
         let mut stage = bae_model::Stage::new();
         let anim = SublayerId::new("anim/shot").unwrap();
         stage.create_sublayer(anim.clone(), 0).unwrap();
@@ -1022,7 +1027,7 @@ mod tests {
             both.invocation.params["moves"].as_array().map(Vec::len),
             Some(2)
         );
-        let text = crate::ui::edit_notice(&stage, &[hidden.clone(), other]);
+        let text = crate::ui::edit_notice(&crafts, &stage, &[hidden.clone(), other]);
         assert!(text.contains("and 1 more"), "{text}");
         assert!(
             crate::ui::edit_notice_action(&stage, std::slice::from_ref(&hidden), false).is_none(),
