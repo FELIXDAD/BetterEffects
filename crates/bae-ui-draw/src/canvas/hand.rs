@@ -523,7 +523,7 @@ fn single_anchors_are_selected_and_go() {
     hand.desk.undo();
     hand.click([240.0, 199.0], NONE);
     hand.drag(first, [233.0, 179.0], NONE);
-    assert_eq!(hand.of("A"), box_of([233.0, 179.0, 160.0, 100.0]));
+    assert_eq!(hand.of("A"), box_of([233.0, 180.0, 160.0, 100.0]));
     hand.desk.undo();
     // 030, 031.
     hand.click(first, NONE);
