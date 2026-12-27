@@ -3,6 +3,7 @@
 use bae_draw::{look, place, query, shape};
 use bae_interop_ai::{KeptKind, OpenedDrawing, open_drawing};
 use bae_model::{AuthorId, PrimPath, PrimType, Stage, Value};
+use bae_vector::kurbo::Affine;
 
 const HEAD: &str = "\
 %!PS-Adobe-3.0 
@@ -466,6 +467,40 @@ fn what_only_illustrator_makes_is_there_as_it_looks() {
     let inside = query::artwork(&shown.0, &shown.named("blend"));
     assert_eq!(shown.value(&inside[0], "ai:of"), None);
     assert_eq!(shown.of("after", "transform:opacity"), None);
+}
+
+#[test]
+fn a_pattern_comes_with_what_is_filled_with_it() {
+    // A piece of 10 by 20, with something in its top left corner.
+    let piece = commented(&rectangle([100.0, -220.0, 5.0, 10.0], "f", ""));
+    let pattern =
+        format!("%AI3_BeginPattern: (Dots)\n(Dots) 100 200 110 220\n{piece}%AI3_EndPattern\n");
+    let filled = |name| {
+        let shape = rectangle([0.0, 200.0, 10.0, 10.0], "f", name);
+        format!("(Dots) 0 0 1 1 0 0 0 0 0 [1 0 0 1 0 0] p\n{shape}")
+    };
+    let both = [filled("one"), filled("two")].concat();
+    let opened = read(&[pattern, layer("Art", USUAL, &both)]);
+    assert!(opened.notes.is_empty(), "{:?}", opened.notes);
+    let all = opened.patterns.iter().map(|p| (p.name.as_str(), p.size));
+    assert_eq!(all.collect::<Vec<_>>(), [("Dots", [10.0, 20.0])]);
+    let shown = Shown::new(opened);
+    let Some(Value::PrimRef(pattern)) = shown.of("one", "fill:pattern") else {
+        panic!("it has one")
+    };
+    let inside = query::artwork(&shown.0, &pattern);
+    let [piece] = inside.as_slice() else {
+        panic!("{inside:?}")
+    };
+    let is = place::bounds(&shown.0, piece, Affine::IDENTITY).unwrap();
+    assert_eq!([is.x0, is.y0, is.x1, is.y1], [0.0, 0.0, 5.0, 10.0]);
+    // From the middle of the shape to the corner of the piece.
+    let at = Value::FloatList(vec![1.0, 0.0, 0.0, 1.0, 95.0, -425.0]);
+    assert_eq!(shown.of("one", "fill:pattern_at"), Some(at));
+    assert_eq!(
+        shown.of("two", "fill:pattern"),
+        shown.of("one", "fill:pattern")
+    );
 }
 
 #[test]
