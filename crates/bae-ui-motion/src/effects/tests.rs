@@ -3380,8 +3380,10 @@ fn a_layer_menu_leaves_out_cameras_and_keeps_the_numbers() {
     let mut panel = crate::EffectControlsPanel::default();
     seen(&fx, &mut panel, Vec::new());
     let (_, all) = seen(&fx, &mut panel, Vec::new());
-    let none = bae_ui::tr("None");
-    let menu = all.iter().find(|w| w.2 == none).unwrap().3;
+    // (It starts on its own layer.)
+    let name = bae_motion::query::display_name_of(&fx.stage, &layer);
+    let own = format!("3. {name}");
+    let menu = all.iter().find(|w| w.2 == own).unwrap().3;
     for events in click(menu.center()) {
         seen(&fx, &mut panel, events);
     }
@@ -3394,8 +3396,7 @@ fn a_layer_menu_leaves_out_cameras_and_keeps_the_numbers() {
     let mut lines: Vec<&str> = all.iter().map(|w| w.1.as_str()).filter(numbered).collect();
     lines.sort_unstable();
     lines.dedup();
-    let name = bae_motion::query::display_name_of(&fx.stage, &layer);
-    assert_eq!(lines, ["1. Top".to_owned(), format!("3. {name}")]);
+    assert_eq!(lines, ["1. Top", own.as_str()]);
 }
 
 /// AE names a checkbox in the name column, beside its box or in both places, as its
