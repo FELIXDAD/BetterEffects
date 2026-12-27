@@ -281,7 +281,7 @@ impl Pictures {
             ctx: ctx.clone(),
         });
         // (No room: it looks for this after what it is at.)
-        let _ = worker.try_send(super::Request::Item);
+        let _ = worker.try_send(super::Request::Wanted);
         self.asked = Some((number, asked));
     }
 

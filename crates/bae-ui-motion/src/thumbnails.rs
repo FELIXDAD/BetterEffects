@@ -1,12 +1,15 @@
 //! Small pictures, made by one thread with a low priority: of the files the Media Browser lists,
-//! and of the item selected in the Project panel ([`Pictures`]).
+//! of the item selected in the Project panel ([`Pictures`]) and of the rows of its list
+//! ([`RowPictures`]).
 
 use egui::{ColorImage, Context};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, mpsc};
 
 mod items;
+mod rows;
 pub(crate) use items::{Facts, Pictures, Shown};
+pub(crate) use rows::{ROOM, RowPictures};
 
 pub(crate) type ResultImage = (PathBuf, Option<ColorImage>);
 
@@ -16,14 +19,15 @@ enum Request {
         reply: mpsc::Sender<ResultImage>,
         ctx: Context,
     },
-    /// Something is in [`Thumbnails::item`].
-    Item,
+    /// Something is in [`Thumbnails::item`] or [`Thumbnails::rows`].
+    Wanted,
 }
 
 #[derive(Default)]
 pub(crate) struct Thumbnails {
     worker: OnceLock<Option<mpsc::SyncSender<Request>>>,
     item: Arc<items::Wanted>,
+    rows: Arc<rows::Rows>,
 }
 
 impl Thumbnails {
@@ -31,19 +35,27 @@ impl Thumbnails {
         self.worker
             .get_or_init(|| {
                 let (tx, rx) = mpsc::sync_channel::<Request>(2);
-                let item = self.item.clone();
+                let (item, rows) = (self.item.clone(), self.rows.clone());
                 std::thread::Builder::new()
                     .name("bae-media-thumbnails".into())
                     .spawn(move || {
                         bae_gpu::warm_up::lower_priority();
                         let _ = crate::import::formats();
-                        for job in rx {
-                            // (Also when there was no room to say so.)
-                            item.work(items::make);
-                            if let Request::File { path, reply, ctx } = job {
-                                let image = thumbnail(&path);
-                                let _ = reply.send((path, image));
-                                ctx.request_repaint();
+                        while let Ok(job) = rx.recv() {
+                            let mut job = Some(job);
+                            // The file a browser waits for first, then the item that is
+                            // selected, then row by row what there is.
+                            loop {
+                                if let Some(Request::File { path, reply, ctx }) = job.take() {
+                                    let image = thumbnail(&path);
+                                    let _ = reply.send((path, image));
+                                    ctx.request_repaint();
+                                }
+                                item.work(items::make);
+                                job = rx.try_recv().ok();
+                                if job.is_none() && !rows.work() {
+                                    break;
+                                }
                             }
                         }
                     })
@@ -82,12 +94,29 @@ impl bae_gpu::WarmUp for Thumbnails {
 }
 
 fn thumbnail(path: &Path) -> Option<ColorImage> {
-    let mut source = crate::import::formats()
-        .open(path, &bae_media::OpenOptions::default())
-        .ok()?;
+    const ROOM: [u32; 2] = [96, 64];
+    let small = bae_media::small::of(path, ROOM).or_else(|| decoded(path, None, ROOM))?;
+    let size = small.size.map(|side| side as usize);
+    Some(ColorImage::from_rgba_premultiplied(size, &small.rgba))
+}
+
+/// The first picture of a file, or of a `layer` in it, inside `room`.
+fn decoded(
+    path: &Path,
+    layer: Option<bae_model::psd::LayerImage>,
+    room: [u32; 2],
+) -> Option<bae_media::small::Small> {
+    let options = bae_media::OpenOptions {
+        psd_layer: layer,
+        ..Default::default()
+    };
+    let mut source = crate::import::formats().open(path, &options).ok()?;
     let frame = source
         .decode_cpu(&bae_media::FrameRequest::new(0).straight())
         .ok()?;
+    if frame.width == 0 || frame.height == 0 {
+        return None;
+    }
     // EXR and float TIFF hold linear light: shown as a new project draws them.
     let info = source.info();
     let float = (info.video.as_ref()).is_some_and(|v| v.sample_type != bae_media::SampleType::UInt);
@@ -100,25 +129,8 @@ fn thumbnail(path: &Path) -> Option<ColorImage> {
         bae_color::ae_working_space,
     )
     .unwrap_or_default();
-    let (w, h) = (frame.width, frame.height);
-    if w == 0 || h == 0 {
-        return None;
-    }
-    let scale = (96.0 / w as f64).min(64.0 / h as f64).min(1.0);
-    let width = (w as f64 * scale).round().max(1.0) as u32;
-    let height = (h as f64 * scale).round().max(1.0) as u32;
-    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
-    for y in 0..height {
-        for x in 0..width {
-            let [r, g, b, a] = frame.pixel_f32(x * w / width, y * h / height);
-            let [r, g, b] = color.apply([r, g, b]);
-            rgba.extend([r, g, b, a].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8));
-        }
-    }
-    Some(ColorImage::from_rgba_unmultiplied(
-        [width as usize, height as usize],
-        &rgba,
-    ))
+    let seen = |rgb| color.apply(rgb);
+    Some(bae_media::small::shrink(&frame, room, seen))
 }
 
 #[cfg(test)]

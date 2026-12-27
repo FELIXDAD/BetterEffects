@@ -135,6 +135,8 @@ pub struct ProjectPanel {
     picks: crate::pick::Picks<PrimPath>,
     /// The pictures at the top, of the items that were selected.
     pictures: crate::thumbnails::Pictures,
+    /// The very small ones before the names.
+    pub(crate) row_pictures: crate::thumbnails::RowPictures,
     /// Layer ▸ Reveal … in Project: the row to scroll to.
     scroll_to: Option<PrimPath>,
     /// Where the New Composition button was drawn (tests drop items on it).
@@ -286,6 +288,31 @@ pub(crate) fn item_kind(stage: &Stage, path: &PrimPath) -> Option<ItemKind> {
     } else {
         None
     }
+}
+
+/// The small picture of the footage `item` around `center`, with what it is in its corner; where
+/// it is. `None`: it is not there, or there will be none.
+fn picture_in_row(
+    pictures: &mut crate::thumbnails::RowPictures,
+    p: &egui::Painter,
+    center: egui::Pos2,
+    stage: &Stage,
+    item: &PrimPath,
+    files: &crate::footage_status::Snapshot,
+) -> Option<Rect> {
+    use crate::item_icon::Media;
+    let item = stage.prim(item)?;
+    let media = Media::of(&item);
+    if !matches!(media, Media::Video | Media::Picture | Media::Sequence) {
+        return None;
+    }
+    let (texture, uv, size) = pictures.picture(&item, files)?;
+    let place = Rect::from_center_size(center, size);
+    p.image(texture, place, uv, egui::Color32::WHITE);
+    let corner = Rect::from_min_size(place.left_bottom() - vec2(0.0, 8.0), vec2(8.0, 8.0));
+    p.rect_filled(corner, 0.0, egui::Color32::from_black_alpha(190));
+    media.paint(p, corner.shrink(0.5));
+    Some(place)
 }
 
 /// The icon of what an item is.
@@ -708,19 +735,6 @@ pub(crate) const COLUMNS: &[Column] = &[
     Column::new("Video Info", 130.0, true, false),
 ];
 
-/// A footage file's size, read once per path (the list redraws every frame).
-fn file_size(path: &str) -> Option<u64> {
-    thread_local! {
-        static SIZES: std::cell::RefCell<std::collections::HashMap<String, Option<u64>>> =
-            std::cell::RefCell::default();
-    }
-    SIZES.with(|m| {
-        *m.borrow_mut()
-            .entry(path.to_owned())
-            .or_insert_with(|| std::fs::metadata(path).ok().map(|m| m.len()))
-    })
-}
-
 /// "834 KB", "2.3 MB" (AE's Size column).
 pub(crate) fn format_bytes(n: u64) -> String {
     const KB: f64 = 1024.0;
@@ -736,7 +750,12 @@ pub(crate) fn format_bytes(n: u64) -> String {
     }
 }
 
-fn column_value(stage: &Stage, row: &Row, title: &str) -> String {
+fn column_value(
+    stage: &Stage,
+    files: &crate::footage_status::Snapshot,
+    row: &Row,
+    title: &str,
+) -> String {
     let Some(v) = stage.prim(&row.path) else {
         return String::new();
     };
@@ -777,9 +796,9 @@ fn column_value(stage: &Stage, row: &Row, title: &str) -> String {
     match title {
         "Type" => describe(stage, &row.path, row.kind).0,
         // AE's Size is the file's size (empty for comps, solids, folders).
-        "Size" if row.kind == ItemKind::Footage => bae_model::asset::AssetFile::from_prim(&v)
-            .and_then(|f| file_size(&f.original))
-            .map(format_bytes)
+        "Size" if row.kind == ItemKind::Footage => (files.files.get(&row.path))
+            .and_then(|file| files.stamps.get(file))
+            .map(|stamp| format_bytes(stamp.0))
             .unwrap_or_default(),
         "Size" => String::new(),
         // "30", "29.97" (AE drops trailing zeros).
@@ -951,6 +970,10 @@ impl Panel for ProjectPanel {
             })
         };
         let rows = self.rows(stage, effects.as_ref());
+        let small = !crate::prefs::current(cx.resources)
+            .bool("appearance.disable_thumbnails_in_project_panel");
+        let files = crate::footage_status::FootageStatus::shared(ui.ctx()).latest();
+        self.row_pictures.begin(ui.ctx(), cx);
         let footer_h = 25.0;
         // The 20 pt header (with its lines) above the list, the column
         // scroll bar and the footer below it.
@@ -1089,7 +1112,9 @@ impl Panel for ProjectPanel {
                     let p = &widgets::in_column(p, column);
                     let clicked = ui.input(|i| i.pointer.primary_clicked().then(|| i.pointer.interact_pos()).flatten())
                         .filter(|pos| column.contains(*pos));
-                    let deep = indent(row.depth, name_right, ICON_ROOM);
+                    // (Wider with pictures, the same for every row: the names begin at one line.)
+                    let room = if small { crate::thumbnails::ROOM.x + 6.0 } else { ICON_ROOM };
+                    let deep = indent(row.depth, name_right, room);
                     let mut x = rect.left() + 2.0 + deep;
                     if row.kind == ItemKind::Folder {
                         let open = !self.collapsed.contains(&row.path);
@@ -1127,16 +1152,21 @@ impl Panel for ProjectPanel {
                         }
                     }
                     x += 14.0;
-                    let icon_rect = Rect::from_center_size(pos2(x + 9.5, rect.center().y), vec2(15.0, 15.0));
+                    let mut icon_rect = Rect::from_center_size(pos2(x + room / 2.0 - 1.0, rect.center().y), vec2(15.0, 15.0));
                     // AE: footage that cannot be shown has the colour-bars
                     // icon and an italic name.
                     let unavailable = unavailable.get(&row.path);
                     if unavailable.is_some() {
                         crate::footage_status::paint_icon(p, icon_rect);
                     } else {
-                        paint_kind(p, icon_rect, stage, &row.path, row.kind);
+                        let seen = (small && row.kind == ItemKind::Footage && icon_rect.left() < column.right())
+                            .then(|| picture_in_row(&mut self.row_pictures, p, icon_rect.center(), stage, &row.path, &files));
+                        match seen.flatten() {
+                            Some(place) => icon_rect = place,
+                            None => paint_kind(p, icon_rect, stage, &row.path, row.kind),
+                        }
                     }
-                    x += ICON_ROOM;
+                    x += room;
                     // The outline a drag carries (AE): the icon and the name column.
                     let name_rect = Rect::from_min_max(
                         pos2(x - 2.0, rect.top() + 2.0),
@@ -1192,7 +1222,7 @@ impl Panel for ProjectPanel {
                         if col.title == "Name" || col.title == "Label" { continue; }
                         let r = Rect::from_min_size(pos2(rect.left()+x, rect.top()), vec2(width, rect.height()));
                         if ui.is_rect_visible(r) {
-                            widgets::clipped_text(ui.painter(), r.left_center()+vec2(4.0,0.0), &column_value(stage, row, col.title), theme::small(), color::TEXT, width-8.0);
+                            widgets::clipped_text(ui.painter(), r.left_center()+vec2(4.0,0.0), &column_value(stage, &files, row, col.title), theme::small(), color::TEXT, width-8.0);
                         }
                     }
 
@@ -1300,6 +1330,8 @@ impl Panel for ProjectPanel {
             });
 
         });
+
+        self.row_pictures.end(ui.ctx(), cx, &files);
 
         // egui identifies its native scroll bars by axis (horizontal is zero).
         if let Some(bar) = ui.ctx().read_response(scroll.id.with(0_usize)) {
