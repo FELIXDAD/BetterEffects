@@ -1450,6 +1450,7 @@ dependencies = [
  "bae-ui",
  "chrono",
  "egui",
+ "parking_lot",
  "serde",
  "serde_json",
  "tempfile",
