@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use bae_interop_ae::{IllustratorText, illustrator_text_data};
 use bae_model::TextDocument;
-use bae_vector::kurbo::Affine;
+use bae_vector::kurbo::{Affine, Point};
 
 use super::look::numbers;
 
@@ -74,6 +74,11 @@ impl Engine {
     /// Where the frame of a text says how it lies. `None`: the text goes on in another one, or it
     /// is not there.
     fn frame(&self, story: usize) -> Option<Range<usize>> {
+        self.in_frame(story, 2)
+    }
+
+    /// What the frame of a text has as `key`: 1 its outline, 2 how it lies.
+    fn in_frame(&self, story: usize, key: u32) -> Option<Range<usize>> {
         let of = |last| {
             [
                 Key(1),
@@ -90,7 +95,7 @@ impl Engine {
         }
         let number = std::str::from_utf8(&self.data[self.find(&of(0))?]);
         let frame: usize = number.ok()?.trim().parse().ok()?;
-        self.find(&[Key(0), Key(8), Key(0), Item(frame), Key(0), Key(2)])
+        self.find(&[Key(0), Key(8), Key(0), Item(frame), Key(0), Key(key)])
     }
 
     /// Whether [`Engine::place`] can.
@@ -101,29 +106,7 @@ impl Engine {
     /// Does `by` to a text, in the drawing, where coordinates go down.
     pub fn place(&mut self, story: usize, by: Affine) -> Option<()> {
         let frame = self.frame(story)?;
-        let mut scan = Scan {
-            data: &self.data[frame.clone()],
-            at: 0,
-        };
-        scan.past(b"<<")?;
-        // (Its keys are in order: the matrix is before what comes after it.)
-        let (at, was) = loop {
-            scan.space();
-            let at = scan.at;
-            let key = scan.a_key();
-            if key.is_none_or(|key| key > 2) {
-                break (at..at, Affine::IDENTITY);
-            }
-            scan.space();
-            let value = scan.at;
-            scan.value()?;
-            if key == Some(2) {
-                let text = std::str::from_utf8(&scan.data[value..scan.at]).ok()?;
-                let list = text.trim().strip_prefix('[')?.strip_suffix(']')?;
-                let all: Vec<f64> = numbers(list).collect();
-                break (at..scan.at, Affine::new(all.try_into().ok()?));
-            }
-        };
+        let (at, was) = matrix(&self.data[frame.clone()])?;
         let ruler = Affine::translate((self.ruler[0], self.ruler[1]));
         let now = ruler * by * ruler.inverse() * was;
         let all = now.as_coeffs().map(|v| format!("{v:.6}")).join(" ");
@@ -131,6 +114,36 @@ impl Engine {
         let new = format!("/2 [ {all} ]{space}");
         let at = frame.start + at.start..frame.start + at.end;
         self.data.splice(at, new.into_bytes());
+        self.changed = true;
+        Some(())
+    }
+
+    /// The box a text is in, or what it runs along, is `curves` now, in the drawing: start, both
+    /// handles, end. `closed`: it comes back to where it begins.
+    pub fn shape(&mut self, story: usize, curves: &[[Point; 4]], closed: bool) -> Option<()> {
+        let frame = self.frame(story)?;
+        let (_, lies) = matrix(&self.data[frame.clone()])?;
+        let to = lies.inverse() * Affine::translate((self.ruler[0], self.ruler[1]));
+        if !to.is_finite() {
+            return None;
+        }
+        let own = self.in_frame(story, 1)?;
+        let list = find_in(&self.data[own.clone()], &[Key(0)])?;
+        let list = own.start + list.start..own.start + list.end;
+        let points = curves.iter().flatten().map(|p| to * *p);
+        let points: String = points.map(|p| format!("{:.6} {:.6} ", p.x, p.y)).collect();
+        // (Where the text begins and ends on them: the number of the curve, and how far.)
+        let long = curves.len() as f64 - if closed { 0.01 } else { 0.0 };
+        if let Some(range) = find_in(&self.data[frame.clone()], &[Key(6)]) {
+            let count = items(&self.data, list.clone())?.len() / 8;
+            if count != curves.len() {
+                let range = frame.start + range.start..frame.start + range.end;
+                let new = format!("[ 0.0 {long:.6} ]").into_bytes();
+                // (What the frame says comes after its outline.)
+                self.data.splice(range, new);
+            }
+        }
+        self.data.splice(list, format!("[ {points}]").into_bytes());
         self.changed = true;
         Some(())
     }
@@ -278,6 +291,30 @@ impl Engine {
             out.extend_from_slice(line);
         }
         file.splice(self.packed.clone(), out);
+    }
+}
+
+/// What `frame` says how it lies, and where in it; nothing is where it would be.
+fn matrix(frame: &[u8]) -> Option<(Range<usize>, Affine)> {
+    let mut scan = Scan { data: frame, at: 0 };
+    scan.past(b"<<")?;
+    // (Its keys are in order: the matrix is before what comes after it.)
+    loop {
+        scan.space();
+        let at = scan.at;
+        let key = scan.a_key();
+        if key.is_none_or(|key| key > 2) {
+            return Some((at..at, Affine::IDENTITY));
+        }
+        scan.space();
+        let value = scan.at;
+        scan.value()?;
+        if key == Some(2) {
+            let text = std::str::from_utf8(&frame[value..scan.at]).ok()?;
+            let list = text.trim().strip_prefix('[')?.strip_suffix(']')?;
+            let all: Vec<f64> = numbers(list).collect();
+            return Some((at..scan.at, Affine::new(all.try_into().ok()?)));
+        }
     }
 }
 

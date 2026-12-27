@@ -173,11 +173,12 @@ pub fn own_data(bytes: &[u8]) -> Option<Vec<u8>> {
 pub fn save_drawing(
     stage: &bae_model::Stage,
     drawing: &bae_model::PrimPath,
+    sources: &dyn bae_draw::scene::Sources,
     bytes: Option<&[u8]>,
 ) -> Result<SavedDrawing, Error> {
     let Some(bytes) = bytes else {
         let blank = native::setup::blank(stage, drawing);
-        return native::save::save(stage, drawing, &blank)
+        return native::save::save(stage, drawing, sources, &blank)
             .map_err(|why| Error::Unsupported(why.into()));
     };
     let packed = match sniff(bytes) {
@@ -187,7 +188,8 @@ pub fn save_drawing(
     };
     let packed =
         packed.ok_or_else(|| Error::Unsupported("files without Illustrator's data".into()))?;
-    native::save::save(stage, drawing, &packed).map_err(|why| Error::Unsupported(why.into()))
+    native::save::save(stage, drawing, sources, &packed)
+        .map_err(|why| Error::Unsupported(why.into()))
 }
 
 /// [`save_drawing`] as a whole .ai file: beside Illustrator's own data every artboard as other
@@ -199,7 +201,7 @@ pub fn save_drawing_file(
     bytes: Option<&[u8]>,
 ) -> Result<SavedDrawing, Error> {
     use bae_draw::query;
-    let mut saved = save_drawing(stage, drawing, bytes)?;
+    let mut saved = save_drawing(stage, drawing, sources, bytes)?;
     let painter = bae_draw::scene::Painter::new(stage, drawing, sources);
     let layers = query::layers(stage, drawing);
     let boards = query::artboards(stage, drawing);
