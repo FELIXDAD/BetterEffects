@@ -121,8 +121,8 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | 100 | 选择 ▸ 存储所选对象... | Save Selection... | 窗口 | [存储所选对象](save-selection.md) AI-SAVESELECT-001 至 002 | `ai:menu/Selection Hat 10` |
 | 101 | 选择 ▸ 编辑所选对象... | Edit Selection... | 窗口 | [编辑所选对象](edit-selection.md) AI-EDITSELECT-001 至 003 | `ai:menu/Selection Hat 11` |
 | 102 | 视图 ▸ 校样设置 ▸ 自定... | Customize... | 窗口 | [校样设置](custom-proof.md) AI-PROOF-001 至 002 | `ai:menu/proof-custom` |
-| 103 | 视图 ▸ 透视网格 ▸ 定义网格... | Define Grid... | 窗口 | [定义透视网格](define-grid.md) AI-DEFINEGRID-001 至 013 | `ai:menu/Define Perspective Grid` |
-| 104 | 视图 ▸ 透视网格 ▸ 将网格存储为预设... | Save Grid as Preset... | 窗口 | [将网格存储为预设](save-grid-as-preset.md) AI-SAVEGRID-001 至 002 | `ai:menu/Save Perspective Grid as Preset` |
+| 103 | 视图 ▸ 透视网格 ▸ 定义网格... | Define Grid... | 窗口 | [定义透视网格](define-grid.md) AI-DEFINEGRID-001 至 002、004 至 013 | `ai:menu/Define Perspective Grid` |
+| 104 | 视图 ▸ 透视网格 ▸ 将网格存储为预设... | Save Grid as Preset... | 窗口 | [将网格存储为预设](save-grid-as-preset.md) AI-SAVEGRID-001 至 002、[未显示网格时灰显](define-grid.md) AI-DEFINEGRID-003 | `ai:menu/Save Perspective Grid as Preset` |
 | 105 | 视图 ▸ 新建视图... | New View... | 窗口 | [新建视图](new-view.md) AI-NEWVIEW-001 至 002 | `ai:menu/newview` |
 | 106 | 视图 ▸ 编辑视图... | Edit Views... | 窗口 | [编辑视图](edit-views.md) AI-EDITVIEWS-001 至 002 | `ai:menu/editview` |
 | 107 | 窗口 ▸ 查找有关 Exchange 的扩展功能... | Find Extensions on Exchange... | 未执行。在线扩展服务 | — | `ai:menu/Browse Add-Ons Menu` |

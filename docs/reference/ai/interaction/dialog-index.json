@@ -3264,7 +3264,6 @@
           "cases": [
             "AI-DEFINEGRID-001",
             "AI-DEFINEGRID-002",
-            "AI-DEFINEGRID-003",
             "AI-DEFINEGRID-004",
             "AI-DEFINEGRID-005",
             "AI-DEFINEGRID-006",
@@ -3305,6 +3304,12 @@
           "cases": [
             "AI-SAVEGRID-001",
             "AI-SAVEGRID-002"
+          ]
+        },
+        {
+          "record": "define-grid.md",
+          "cases": [
+            "AI-DEFINEGRID-003"
           ]
         }
       ],
