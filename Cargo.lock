@@ -1500,6 +1500,7 @@ dependencies = [
  "bae-anim",
  "bae-app",
  "bae-catalog",
+ "bae-color",
  "bae-effects",
  "bae-gpu",
  "bae-import",
