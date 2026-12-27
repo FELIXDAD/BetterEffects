@@ -1,6 +1,6 @@
 # 时间轴 / Timelines
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 71 项。已测外观、剪辑、字幕、菜单、图形、单轨切分、标记、轨高、时码、粘贴及过渡。短片段上先后顺序和拖动碰边见 058 至 066。其他修饰键及焦点组合待测。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 87 项。已测外观、剪辑、字幕、菜单、图形、单轨切分、标记、轨高、时码、粘贴及过渡。067 至 082 测方向键和首尾边界。其他修饰键及焦点组合待测。
 
 101 至 105 覆盖 「pr:panel/timeline」、「pr:menu/window.timelines」。详见 [timeline.json](timeline.json)。
 
@@ -1309,3 +1309,171 @@ V1 只在片尾加单边交叉溶解，范围为 [3200,3220)，正好占满 20 �
 本机图名为 timeline-b-endonly.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
 
 另见本机图 timeline-b-midplain.png、timeline-b-tailselect.png、timeline-b-tailpaste.png、timeline-b-atend.png、timeline-b-endaway.png。
+
+## 按键移动播放头和序列尾部边界
+
+25 fps。时间轴面板有焦点，无选中项，不在输入框内。按反斜杠缩放到序列。V1、A1 为目标轨，四对链接片段首尾相接，切点在 800、1600、2400，最后一帧画面是 3199。其余轨道为空。以序列首帧为 0，每次按键后核对左上角时码和项目保存的位置。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+### PR-TIMELINE-067 Right 从第 967 帧开始
+
+「pr:panel/timeline」
+
+播放头位于 00:00:38:17。按一次 Right。
+
+到 00:00:38:18，第 968 帧。向前走 1 帧。
+
+本机图名为 timeline-b-nav1.png。尺寸 1945 × 138〔1296.67 × 92〕。
+
+另见本机图 timeline-b-fit4.png。
+
+### PR-TIMELINE-068 Shift+Right 从第 968 帧开始
+
+「pr:panel/timeline」
+
+播放头位于 00:00:38:18。按一次 Shift+Right。
+
+到 00:00:38:23，第 973 帧。向前走 5 帧。
+
+本机图名为 timeline-b-nav2.png。尺寸 1945 × 138〔1296.67 × 92〕。
+
+### PR-TIMELINE-069 Left 从第 973 帧开始
+
+「pr:panel/timeline」
+
+播放头位于 00:00:38:23。按一次 Left。
+
+到 00:00:38:22，第 972 帧。退 1 帧。
+
+本机图名为 timeline-b-nav3.png。尺寸 1945 × 138〔1296.67 × 92〕。
+
+### PR-TIMELINE-070 Shift+Left 从第 972 帧开始
+
+「pr:panel/timeline」
+
+播放头位于 00:00:38:22。按一次 Shift+Left。
+
+到 00:00:38:17，第 967 帧。退 5 帧，回到最初的位置。
+
+本机图名为 timeline-b-nav4.png。尺寸 1945 × 138〔1296.67 × 92〕。
+
+### PR-TIMELINE-071 Down 从第 967 帧开始
+
+「pr:panel/timeline」
+
+播放头位于 00:00:38:17。按一次 Down。
+
+到 00:01:04:00，第 1600 帧。跳到第二个切点。
+
+本机图名为 timeline-b-nav5.png。尺寸 1945 × 138〔1296.67 × 92〕。
+
+### PR-TIMELINE-072 Up 从第 1600 帧开始
+
+「pr:panel/timeline」
+
+播放头位于 00:01:04:00。按一次 Up。
+
+到 00:00:32:00，第 800 帧。当前切点不计，跳到前一个切点。
+
+本机图名为 timeline-b-nav6.png。尺寸 1945 × 138〔1296.67 × 92〕。
+
+### PR-TIMELINE-073 Shift+Up 从第 800 帧开始
+
+「pr:panel/timeline」
+
+播放头位于 00:00:32:00。按一次 Shift+Up。
+
+到 00:00:00:00，第 0 帧。跳到序列开头。这组各轨的切点重合，没法区分非目标轨。
+
+本机图名为 timeline-b-nav7.png。尺寸 1945 × 138〔1296.67 × 92〕。
+
+### PR-TIMELINE-074 Shift+Down 从第 0 帧开始
+
+「pr:panel/timeline」
+
+播放头位于 00:00:00:00。按一次 Shift+Down。
+
+到 00:00:32:00，第 800 帧。从头跳到第一个切点。
+
+本机图名为 timeline-b-nav8.png。尺寸 1945 × 138〔1296.67 × 92〕。
+
+### PR-TIMELINE-075 Home 从第 800 帧开始
+
+「pr:panel/timeline」
+
+播放头位于 00:00:32:00。按一次 Home。
+
+到 00:00:00:00，第 0 帧。回到序列开头。
+
+本机图名为 timeline-b-nav9.png。尺寸 1945 × 138〔1296.67 × 92〕。
+
+### PR-TIMELINE-076 Left 从第 0 帧开始
+
+「pr:panel/timeline」
+
+播放头位于 00:00:00:00。按一次 Left。
+
+到 00:00:00:00，第 0 帧。停在 0，不能继续往前退。
+
+本机图名为 timeline-b-nav10.png。尺寸 1945 × 138〔1296.67 × 92〕。
+
+### PR-TIMELINE-077 End 从第 0 帧开始
+
+「pr:panel/timeline」
+
+播放头位于 00:00:00:00。按一次 End。
+
+到 00:02:08:00，第 3200 帧。落在最后一帧画面之后一帧。
+
+本机图名为 timeline-b-nav11.png。尺寸 1945 × 138〔1296.67 × 92〕。
+
+### PR-TIMELINE-078 Right 从第 3200 帧开始
+
+「pr:panel/timeline」
+
+播放头位于 00:02:08:00。按一次 Right。
+
+到 00:02:08:01，第 3201 帧。越过序列尾部，仍能走 1 帧。
+
+本机图名为 timeline-b-nav12.png。尺寸 1945 × 138〔1296.67 × 92〕。
+
+### PR-TIMELINE-079 Shift+Right 从第 3201 帧开始
+
+「pr:panel/timeline」
+
+播放头位于 00:02:08:01。按一次 Shift+Right。
+
+到 00:02:08:06，第 3206 帧。在尾外继续走 5 帧。
+
+本机图名为 timeline-b-nav13.png。尺寸 1945 × 138〔1296.67 × 92〕。
+
+### PR-TIMELINE-080 End 从第 3206 帧开始
+
+「pr:panel/timeline」
+
+播放头位于 00:02:08:06。按一次 End。
+
+到 00:02:08:00，第 3200 帧。从尾外回到尾部边界。
+
+本机图名为 timeline-b-nav14.png。尺寸 1945 × 138〔1296.67 × 92〕。
+
+### PR-TIMELINE-081 Shift+Left 从第 3200 帧开始
+
+「pr:panel/timeline」
+
+播放头位于 00:02:08:00。按一次 Shift+Left。
+
+到 00:02:07:20，第 3195 帧。退 5 帧至最后一段内。
+
+本机图名为 timeline-b-nav15.png。尺寸 1945 × 138〔1296.67 × 92〕。
+
+### PR-TIMELINE-082 Up 从第 3195 帧开始
+
+「pr:panel/timeline」
+
+播放头位于 00:02:07:20。按一次 Up。
+
+到 00:01:36:00，第 2400 帧。跳到最后一段的起点。
+
+本机图名为 timeline-b-nav16.png。尺寸 1945 × 138〔1296.67 × 92〕。
+
+另见本机图 timeline-b-navend.png。
