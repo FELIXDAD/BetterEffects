@@ -34,6 +34,10 @@ const ZH: &[(&str, &str)] = &[
         "无法获取插件对话框的父窗口。",
     ),
     ("The plug-in returned no changes.", "插件未返回修改。"),
+    (
+        "“{layer}” has too many shapes to be drawn: it is missing in the picture.",
+        "“{layer}”的图形太多，画不出来，画面里没有这一层。",
+    ),
     // A user's edit of what an agent proposed (`EditNote`, status bar).
     (
         "Took over {agent}’s proposal for “{property}”",
@@ -224,6 +228,7 @@ const ZH: &[(&str, &str)] = &[
     ("BAE Project", "BAE 项目"),
     ("BAI Project", "BAI 项目"),
     ("BPR Project", "BPR 项目"),
+    ("BPS Project", "BPS 项目"),
     // Windows Explorer: the default verb of `.bae` project folders.
     ("Open in BAE", "用 BAE 打开"),
     ("BAE Package", "BAE 打包项目"),
@@ -502,19 +507,19 @@ const ZH: &[(&str, &str)] = &[
     (crate::plugin_failures::MORE, "另外还有 {n} 个。"),
     // Artwork from Illustrator that is not as it is there: the line and the box behind it
     (
-        crate::unlike_illustrator::LINE,
+        bae_ui_artwork::unlike::LINE,
         "和 Illustrator 里不一样：{objects}",
     ),
-    (crate::unlike_illustrator::SHOW_ALL, "查看全部"),
+    (bae_ui_artwork::unlike::SHOW_ALL, "查看全部"),
     (
-        crate::unlike_illustrator::INTRO,
+        bae_ui_artwork::unlike::INTRO,
         "从 Illustrator 传来的内容，有些和那边看到的不一样。",
     ),
-    (crate::unlike_illustrator::MORE, "{objects}，还有 {n} 处"),
-    (crate::unlike_illustrator::UNNAMED, "没有名字的对象"),
-    (crate::unlike_illustrator::ALL, "整个文档"),
+    (bae_ui_artwork::unlike::MORE, "{objects}，还有 {n} 处"),
+    (bae_ui_artwork::unlike::UNNAMED, "没有名字的对象"),
+    (bae_ui_artwork::unlike::ALL, "整个文档"),
     (
-        crate::unlike_illustrator::FONTS,
+        bae_ui_artwork::unlike::FONTS,
         "缺少这些字体，先用别的字体显示。",
     ),
     (
@@ -879,7 +884,7 @@ mod tests {
             strings.extend(texts.map(String::from));
         }
         {
-            use crate::unlike_illustrator as u;
+            use bae_ui_artwork::unlike as u;
             let texts = [
                 u::LINE,
                 u::SHOW_ALL,

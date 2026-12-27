@@ -20,6 +20,7 @@ use serde_json::Value;
 
 use crate::actions;
 use crate::session::{Deck, EditSession, SharedEdit};
+use crate::windows::{self, State};
 use below::Below;
 pub(crate) use below::PartDrag;
 pub(crate) use screen::Kit;
@@ -78,6 +79,9 @@ impl Panel for MonitorPanel {
         let picture = whole
             .with_min_y(whole.top() + ABOVE)
             .with_max_y(below.top());
+        // (Beside the picture too: PR-PROGRAM-MONITOR-502.)
+        let back = ui.interact(picture, ui.id().with("menu"), Sense::click());
+        self.menu(cx, &session, &back);
         match &shown {
             Some(t) => self.picture(ui, cx, &session, t, picture),
             // (Its pictures and their memory go with what was shown last.)
@@ -98,6 +102,28 @@ impl Panel for MonitorPanel {
         }
     }
 
+    fn menu(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
+        let mut session = self.session.lock();
+        let own = |line: &str| {
+            line.starts_with("close").then_some(State {
+                off: session.active.is_none(),
+                on: false,
+            })
+        };
+        let state = |_: &str, _: &Value| State::default();
+        let of = (session.habits, "panel_monitor");
+        let Some(done) = windows::menu_with(ui, cx, of, &state, &own) else {
+            return;
+        };
+        let gone: Vec<_> = match done.line {
+            "close_all" => session.open.clone(),
+            _ => session.active.iter().cloned().collect(),
+        };
+        for one in gone {
+            session.close(&one);
+        }
+    }
+
     fn on_action(&mut self, action: &Invocation, cx: &mut PanelContext<'_>) -> bool {
         self.run(action, cx)
     }
@@ -114,6 +140,30 @@ fn open(resources: &Resources, kit: &Kit) -> Option<Screen> {
 }
 
 impl MonitorPanel {
+    /// The menu of a right click on the picture.
+    fn menu(&mut self, cx: &mut PanelContext<'_>, session: &EditSession, back: &egui::Response) {
+        let name = match session.deck {
+            Deck::Program => "program",
+            Deck::Source => "source",
+        };
+        let empty = session.timeline().is_none();
+        let to = |params: &Value| params["to"].as_u64().unwrap_or(0) as u32;
+        let below = &self.below;
+        let state = |id: &str, params: &Value| State {
+            off: empty,
+            on: id.starts_with("monitor.") && below.is(id, to(params)),
+        };
+        let shown = egui::Popup::context_menu(back)
+            .show(|ui| windows::menu(ui, cx, (session.habits, name), &state));
+        match shown.and_then(|r| r.inner) {
+            Some(done) if done.id.starts_with("monitor.") => {
+                self.below.set(&done.id, to(&done.params));
+            }
+            Some(done) => cx.invoke_with(&done.id, done.params),
+            None => {}
+        }
+    }
+
     fn picture(
         &mut self,
         ui: &Ui,

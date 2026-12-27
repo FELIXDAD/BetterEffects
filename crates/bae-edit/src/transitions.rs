@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::{TrimEnd, child, sequence_with};
 use crate::draft::{Edge, Refused, refuse};
-use crate::place::Place;
+use crate::place::{Place, nearest_frame};
 use crate::query::{self, Clip, TRANSITION_IN, TRANSITION_OUT};
 use crate::timeline::Timeline;
 use crate::write::{create, delete, set};
@@ -45,6 +45,9 @@ pub struct Wish {
     pub when_short: WhenShort,
     /// Of this clip alone, also where another one follows.
     pub own: bool,
+    /// It is a new one: where another one is in its way it stays a frame away from that
+    /// (PR-TIMELINE-063).
+    pub new: bool,
 }
 
 /// Where a transition goes.
@@ -127,8 +130,18 @@ pub fn lay(
         Align::End => (long, Time::ZERO),
     };
     // Not further than the clips go, nor into a transition at their other ends.
-    let mut before = before.min(goes.place.duration() - taken(clips, goes, false));
-    let mut after = after.min(comes.place.duration() - taken(clips, comes, true));
+    let room = |clip: &Clip, comes: bool, wanted: Time| {
+        let other = taken(clips, clip, comes);
+        let left = clip.place.duration() - other;
+        let apart = wish.new && other > Time::ZERO && wanted > left;
+        wanted.min(if apart {
+            left - rate.frame_duration()
+        } else {
+            left
+        })
+    };
+    let mut before = room(goes, false, before);
+    let mut after = room(comes, true, after);
     let ((spare_before, _), (_, spare_after)) = (spare(stage, comes), spare(stage, goes));
     let mut repeats = before > spare_before || after > spare_after;
     if wish.when_short == WhenShort::Shorten {
@@ -150,6 +163,71 @@ pub fn lay(
         after: after.max(Time::ZERO),
         repeats,
     })
+}
+
+/// `transition` when its ends go `by` further from the cut (nearer, where it is negative): both the
+/// same way (PR-TIMELINE-056 and 057), and only as far as both have room, for they do not push the
+/// next transition away (PR-TIMELINE-064 and 065). One that is all on one side of the cut has only
+/// one end that goes. `None`: nothing changes.
+pub fn grown(t: &Timeline, transition: &PrimPath, by: Time) -> Option<Laid> {
+    let (track, own) = t.clip(&transition.parent()?)?;
+    let comes = transition.name() == TRANSITION_IN;
+    let is = match comes {
+        true => own.transition_in.as_ref()?,
+        false => own.transition_out.as_ref()?,
+    };
+    let clips = t.tracks[track].clips();
+    let before = match comes {
+        true => clips.iter().find(|c| c.place.end() == own.place.start()),
+        false => Some(own),
+    };
+    let after = comes.then_some(own);
+    let room = |c: Option<&Clip>, comes: bool| {
+        c.map_or(Time::ZERO, |c| c.place.duration() - taken(clips, c, comes))
+    };
+    let none = Time::ZERO;
+    let (has_before, has_after) = (is.before > none, is.after > none);
+    // (How far each end can go out, and how far in.)
+    let out = [
+        has_before.then(|| room(before, false) - is.before),
+        has_after.then(|| room(after, true) - is.after),
+    ];
+    let most = out.into_iter().flatten().min()?.max(none);
+    let long = is.before + is.after;
+    let frame = t.sequence.frame_rate.frame_duration();
+    // (A frame of it stays.)
+    let least = match has_before && has_after {
+        true if is.before == is.after => is.before - frame,
+        true => is.before.min(is.after),
+        false => long - frame,
+    };
+    let by = nearest_frame(t.sequence.frame_rate, by).clamp(-least.max(none), most);
+    (by != none).then(|| Laid {
+        clip: own.path.clone(),
+        comes,
+        both: is.both,
+        before: if has_before { is.before + by } else { none },
+        after: if has_after { is.after + by } else { none },
+        repeats: false,
+    })
+}
+
+impl Timeline {
+    /// The same with a transition that is another way.
+    pub fn with_transition(&self, laid: &Laid) -> Self {
+        let Some((track, clip)) = self.place_of(&laid.clip) else {
+            return self.clone();
+        };
+        let mut clips = self.tracks[track].clips().to_vec();
+        let own = match laid.comes {
+            true => &mut clips[clip].transition_in,
+            false => &mut clips[clip].transition_out,
+        };
+        if let Some(own) = own {
+            (own.before, own.after, own.both) = (laid.before, laid.after, laid.both);
+        }
+        self.with_tracks(BTreeMap::from([(track, clips)]))
+    }
 }
 
 /// How much of a clip a transition at its other end has: where it goes, seen from where it
@@ -209,6 +287,7 @@ impl Command for AddTransition {
             align: p.align,
             when_short: p.when_short,
             own: p.own,
+            new: true,
         };
         let mut out: Vec<PrimPath> = Vec::new();
         for end in &p.ends {
@@ -289,6 +368,9 @@ pub struct SetTransitionParams {
     pub align: Option<Align>,
     #[serde(default)]
     pub when_short: WhenShort,
+    /// Both of its ends go this much further from the cut, or nearer (negative), as far as both
+    /// have room.
+    pub grow: Option<Time>,
     /// In percent, how far it is where it begins and where it ends.
     pub start_percent: Option<f64>,
     pub end_percent: Option<f64>,
@@ -329,10 +411,14 @@ impl Command for SetTransition {
                 align,
                 when_short: p.when_short,
                 own: !own.both,
+                new: false,
             };
             // (Without itself: it does not stand in its own way.)
             let edge = if comes { Edge::In } else { Edge::Out };
             let laid = lay(tx.stage(), &t, &clip, edge, &wish)?;
+            lengths(tx, path, &laid)?;
+        }
+        if let Some(laid) = p.grow.and_then(|by| grown(&t, path, by)) {
             lengths(tx, path, &laid)?;
         }
         let percent = |v: f64| Value::Float(v.clamp(0.0, 100.0));

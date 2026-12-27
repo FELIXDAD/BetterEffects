@@ -59,6 +59,8 @@ pub enum Tool {
     Ripple,
     // Covers in part: `pr:tool/rolling-edit`: not tried beside Premiere by hand yet
     Roll,
+    // Covers in part: `pr:tool/rate-stretch`: not tried beside Premiere by hand yet
+    Stretch,
     // Covers in part: `pr:tool/razor`: not tried beside Premiere by hand yet
     Razor,
     // Covers in part: `pr:tool/slip`: not tried beside Premiere by hand yet
@@ -72,12 +74,13 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 10] = [
+    pub const ALL: [Tool; 11] = [
         Tool::Selection,
         Tool::TrackForward,
         Tool::TrackBackward,
         Tool::Ripple,
         Tool::Roll,
+        Tool::Stretch,
         Tool::Razor,
         Tool::Slip,
         Tool::Slide,
@@ -93,6 +96,7 @@ impl Tool {
             Tool::TrackBackward => "track_select_backward",
             Tool::Ripple => "ripple",
             Tool::Roll => "roll",
+            Tool::Stretch => "stretch",
             Tool::Razor => "razor",
             Tool::Slip => "slip",
             Tool::Slide => "slide",
@@ -131,6 +135,8 @@ pub struct View {
     pub fresh: bool,
     /// How many points of time fit in the panel.
     pub wide: f32,
+    /// Where the playhead was when it was drawn last.
+    pub drawn: Time,
 }
 
 impl Default for View {
@@ -148,6 +154,7 @@ impl Default for View {
             before_fit: None,
             fresh: true,
             wide: 800.0,
+            drawn: Time::ZERO,
         }
     }
 }
@@ -202,6 +209,8 @@ pub struct Shows {
     pub video_names: bool,
     pub audio_names: bool,
     pub waves: bool,
+    /// A picture at the beginning of a clip.
+    pub pictures: bool,
 }
 
 impl Default for Shows {
@@ -211,6 +220,7 @@ impl Default for Shows {
             video_names: true,
             audio_names: false,
             waves: true,
+            pictures: true,
         }
     }
 }
@@ -282,6 +292,8 @@ pub struct EditSession {
     pub(crate) scrub: Option<Scrub>,
     /// Clips that were cut or copied.
     pub(crate) copied: Vec<bae_edit::Copied>,
+    /// The clips there were before others were pasted, from when to when: those are selected.
+    pasted: Option<(HashSet<PrimPath>, Time, Time)>,
     /// The sequences there were before the user asked for a new one: that is shown.
     pub(crate) before: Option<HashSet<PrimPath>>,
     /// How the source goes into the sequence once the user has said how it fits (Fit Clip).
@@ -328,6 +340,7 @@ impl Default for EditSession {
             effects: Vec::new(),
             scrub: None,
             copied: Vec::new(),
+            pasted: None,
             before: None,
             fits: None,
             tool: Tool::default(),
@@ -393,7 +406,18 @@ impl EditSession {
                 }
             }
             if let Some(t) = self.timelines.get(&active) {
-                self.selected.retain(|c| t.clip(c).is_some());
+                if let Some((before, from, to)) = self.pasted.take() {
+                    let new = t.clips().map(|(_, c)| c);
+                    let new = new.filter(|c| c.place.start() >= from && c.place.end() <= to);
+                    let new = new.map(|c| c.path.clone()).filter(|c| !before.contains(c));
+                    let new: HashSet<_> = new.collect();
+                    if !new.is_empty() {
+                        self.selected = new;
+                    }
+                }
+                // (What is locked is not selected any more: PR-TIMELINE-130.)
+                let free = |(track, _): (usize, &query::Clip)| !t.tracks[track].info.locked;
+                self.selected.retain(|c| t.clip(c).is_some_and(free));
                 self.marked.retain(|m| stage.prim(m).is_some());
                 let there = |p: &Points| p.ends.iter().all(|(c, _)| t.clip(c).is_some());
                 self.points = self.points.take().filter(there);
@@ -402,7 +426,13 @@ impl EditSession {
         }
     }
 
-    /// Brings a sequence to the front.
+    /// Clips are being pasted there: they are what is selected afterwards.
+    pub(crate) fn pasted(&mut self, from: Time, to: Time) {
+        let all = self.timeline().into_iter().flat_map(|t| t.clips());
+        let all = all.map(|(_, c)| c.path.clone()).collect();
+        self.pasted = Some((all, from, to));
+    }
+
     /// A new sequence is asked for: it is shown when it is there.
     pub(crate) fn awaits(&mut self, stage: &Stage) {
         self.before = Some(
@@ -414,6 +444,7 @@ impl EditSession {
         );
     }
 
+    /// Brings a sequence to the front.
     pub fn show(&mut self, sequence: &PrimPath) {
         if !self.open.contains(sequence) {
             self.open.push(sequence.clone());
@@ -651,13 +682,14 @@ impl EditSession {
         }
     }
 
-    /// The clips on the targeted tracks; `every`: on all of them.
+    /// The clips on the targeted tracks; `every`, or where none is targeted: on all of them
+    /// (PR-TIMELINE-110 to 112).
     pub fn aimed(&self, every: bool) -> Option<impl Iterator<Item = (usize, &query::Clip)>> {
         let t = self.timeline()?;
         let view = self.views.get(self.active.as_ref()?);
-        let on = move |track: &TrackInfo| {
-            every || view.map_or_else(|| at_first(track), |v| v.targeted(track))
-        };
+        let own = move |t: &TrackInfo| view.map_or_else(|| at_first(t), |v| v.targeted(t));
+        let every = every || !t.tracks.iter().any(|t| own(&t.info));
+        let on = move |track: &TrackInfo| every || own(track);
         Some(t.clips().filter(move |(i, _)| on(&t.tracks[*i].info)))
     }
 
@@ -720,14 +752,37 @@ impl EditSession {
         self.fade = transition;
     }
 
+    /// The clips that can be selected: those on locked tracks cannot.
+    pub fn free(&self) -> impl Iterator<Item = (usize, &query::Clip)> {
+        self.timeline().into_iter().flat_map(|t| {
+            let free = |(track, _): &(usize, &query::Clip)| !t.tracks[*track].info.locked;
+            t.clips().filter(free)
+        })
+    }
+
+    /// A clip with its group and what they are linked with, as far as that can be selected.
+    /// `alone`: without the group, and the other way round with the links.
+    pub fn with_all(&self, clip: &PrimPath, alone: bool) -> Vec<PrimPath> {
+        let Some(t) = self.timeline() else {
+            return Vec::new();
+        };
+        let group = match alone {
+            true => t.clip(clip).into_iter().collect(),
+            false => t.grouped(clip),
+        };
+        let links = self.linked != alone;
+        let all = group.into_iter().flat_map(|own| match links {
+            true => t.linked(&own.1.path),
+            false => vec![own],
+        });
+        let all = all.filter(|(track, _)| !t.tracks[*track].info.locked);
+        all.map(|(_, c)| c.path.clone()).collect()
+    }
+
     /// Selects a clip with what goes along with it, or takes it out again (`more`: the
     /// others stay). `alone`: only itself, whatever it is linked with.
     pub fn select(&mut self, clip: &PrimPath, more: bool, alone: bool) {
-        let Some(t) = self.timeline() else { return };
-        let group: Vec<PrimPath> = match self.linked && !alone {
-            true => t.linked(clip).iter().map(|(_, c)| c.path.clone()).collect(),
-            false => vec![clip.clone()],
-        };
+        let group = self.with_all(clip, alone);
         self.points = None;
         let on = self.selected.contains(clip);
         match (more, on) {

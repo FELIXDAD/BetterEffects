@@ -12,7 +12,7 @@ use egui::{Id, Ui};
 use parking_lot::Mutex;
 use serde_json::{Map, Value as Json, json};
 
-use super::{Is, Kind, Part, Side, Step, Tables, Unit, Value, Window};
+use super::{Is, Kind, Listed, Part, Row, Side, Step, Tables, Unit, Value, Window};
 
 /// The values of a dialog's controls, by their ids.
 pub type Values = HashMap<&'static str, Value>;
@@ -30,6 +30,12 @@ pub trait DialogSide: Send + Sync + 'static {
     /// still to be made.
     fn has(&self, _: &Window, _: &Part) -> bool {
         true
+    }
+
+    /// Whether what is selected has several values of this one: it is empty then, and stays out of
+    /// what OK runs until somebody gives it one. Only asked where `values` has none.
+    fn is_mixed(&self, _: &Window, _: &Part) -> bool {
+        false
     }
 
     /// `control` got another value: what goes with it (the other sides, while they are linked).
@@ -63,6 +69,19 @@ pub trait DialogSide: Send + Sync + 'static {
     fn own(&self, _: &mut Ui, _: &mut PanelContext<'_>, _: &Part, _: &mut Values) -> bool {
         false
     }
+
+    /// As [`Side::rows`].
+    fn rows(&self, _: &PanelContext<'_>, _: &Part, _: &Values) -> usize {
+        0
+    }
+
+    /// As [`Side::row`].
+    fn row(&self, _: &PanelContext<'_>, _: &Part, _: usize, _: &Values) -> Row {
+        Row::default()
+    }
+
+    /// As [`Side::listed`].
+    fn listed(&self, _: &mut PanelContext<'_>, _: &Part, _: Listed, _: &mut Values) {}
 
     /// As [`Side::choices`].
     fn choices(&self, _: &PanelContext<'_>, _: &Part) -> Option<Vec<(String, String)>> {
@@ -140,6 +159,7 @@ impl Side for Draft<'_> {
         match (self.values.get(control.id), control.kind) {
             _ if !self.works || !self.side.has(self.window, control) => Is::NotDone,
             (Some(value), _) => Is::Now(value.clone()),
+            _ if self.side.is_mixed(self.window, control) => Is::Mixed,
             (_, Kind::Button)
                 if control.ends || control.id == RESET || self.side.takes(control) =>
             {
@@ -166,7 +186,23 @@ impl Side for Draft<'_> {
     }
 
     fn own(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, part: &Part) -> bool {
-        self.works && self.side.own(ui, cx, part, self.values)
+        // (Its picture can be there before any of it works.)
+        if !self.works {
+            ui.disable();
+        }
+        self.side.own(ui, cx, part, self.values)
+    }
+
+    fn rows(&self, cx: &PanelContext<'_>, part: &Part) -> usize {
+        self.side.rows(cx, part, self.values)
+    }
+
+    fn row(&self, cx: &PanelContext<'_>, part: &Part, i: usize) -> Row {
+        self.side.row(cx, part, i, self.values)
+    }
+
+    fn listed(&mut self, cx: &mut PanelContext<'_>, part: &Part, did: Listed) {
+        self.side.listed(cx, part, did, self.values);
     }
 
     fn choices(&self, cx: &PanelContext<'_>, part: &Part) -> Option<Vec<(String, String)>> {

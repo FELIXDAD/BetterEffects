@@ -3,7 +3,7 @@
 
 mod common;
 
-use bae_edit::{Draft, Edge, Move, Timeline, Trim, Way};
+use bae_edit::{Draft, Edge, Move, Retime, Timeline, Trim, Way};
 use bae_model::{AuthorId, PrimType, Stage, Time, Value};
 use common::{
     SEQUENCE, clip, create, edit, names, p, picture, place, project, read, run, s, set, transition,
@@ -522,6 +522,42 @@ fn linking() {
     assert_eq!(t.linked(&p(&clip("v1/v1_1"))).len(), 1);
 }
 
+/// Two pairs are a group, each pair stays linked, and taken apart they are as before: from
+/// PR-TIMELINE-152 to 158. A copy of them is a group of its own.
+#[test]
+fn grouping() {
+    let mut stage = film(&[(0.0, 3.0), (4.0, 6.0), (7.0, 9.0)]);
+    let pair = |n: usize| [clip(&format!("v1/v1_{n}")), clip(&format!("a1/a1_{n}"))];
+    let all = [pair(0), pair(2)].concat();
+    run(&mut stage, "clip.group", json!({"clips": all, "on": true}));
+    let grouped = |stage: &Stage, of: &str| read(stage).grouped(&p(of)).len();
+    assert_eq!(grouped(&stage, &pair(0)[0]), 4);
+    assert_eq!(grouped(&stage, &pair(1)[0]), 1);
+    assert_eq!(read(&stage).linked(&p(&pair(0)[0])).len(), 2);
+    let away = json!({"clips": all, "by": s(20.0), "copy": true, "linked": false});
+    let done = run(&mut stage, "clip.move", away);
+    let copy = done["clips"][0].as_str().unwrap();
+    assert_eq!((grouped(&stage, copy), grouped(&stage, &all[0])), (4, 4));
+    // Who takes one of them apart means its group.
+    let one = json!({"clips": [all[0]], "on": false});
+    run(&mut stage, "clip.group", one);
+    assert_eq!((grouped(&stage, copy), grouped(&stage, &all[0])), (4, 1));
+}
+
+/// A picture that goes on alone: PR-TIMELINE-185.
+#[test]
+fn what_is_out_of_sync() {
+    let mut stage = film(&[(0.0, 3.0), (4.0, 6.0)]);
+    assert!(read(&stage).out_of_sync().is_empty());
+    let frame = Time(s(1.0).0 / 25);
+    let alone = json!({"clips": [clip("v1/v1_1")], "by": frame, "linked": false});
+    run(&mut stage, "clip.move", alone);
+    let off = read(&stage).out_of_sync();
+    let of = |name: &str| off.get(&p(&clip(name))).copied();
+    assert_eq!((of("v1/v1_1"), of("a1/a1_1")), (Some(1), Some(-1)));
+    assert_eq!(off.len(), 2);
+}
+
 /// Premiere 26.0.2: what is put over the end of a transition makes it shorter,
 /// and the one at the other end of the clip stays as it was.
 #[test]
@@ -803,6 +839,22 @@ fn speed() {
     let (back, place) = go(json!({"reverse": true}));
     assert_eq!(back, "v1: 0-4@1 4-6@2.96 6-7@1");
     assert_eq!(place.source_range(Time(FRAME)), (s(1.0), s(3.0)));
+    // As long as is said; backwards at the speed each has; nothing said, nothing changed.
+    let (_, place) = go(json!({"duration": s(1.0)}));
+    assert_eq!((place.speed, place.duration()), (200.0, s(1.0)));
+    let mut stage = film(&[(0.0, 4.0), (10.0, 12.0)]);
+    let both = [clip("v1/v1_0"), clip("v1/v1_1")];
+    let slow = json!({"clips": [both[1]], "speed": 50.0});
+    run(&mut stage, "clip.set_speed", slow);
+    run(
+        &mut stage,
+        "clip.set_speed",
+        json!({"clips": both, "reverse": true}),
+    );
+    let t = read(&stage);
+    let place = |i: usize| t.clip(&p(&both[i])).unwrap().1.place;
+    assert_eq!((place(0).speed, place(1).speed), (100.0, 50.0));
+    assert!(place(0).reverse && place(1).reverse);
     let mut stage = film(&[(0.0, 4.0)]);
     let none = json!({"clips": [clip("v1/v1_0")], "speed": 0.0});
     assert!(try_run(&mut stage, "clip.set_speed", none).is_err());
@@ -937,7 +989,14 @@ fn what_is_shown_is_what_is_written() {
                 6 => draft.slide(&one[0], linked, by).map(|_| ()),
                 7 => {
                     let speed = [25.0, 90.5, 100.0, 300.0][next(4)];
-                    draft.retime(&one, linked, speed, next(3) == 0, next(2) == 0, sync)
+                    {
+                        let how = Retime {
+                            speed: Some(speed),
+                            reverse: Some(next(3) == 0),
+                            ..Retime::default()
+                        };
+                        draft.retime(&one, linked, how, next(2) == 0, sync)
+                    }
                 }
                 _ => draft.delete(&one, linked, next(2) == 0, sync),
             };
@@ -999,6 +1058,23 @@ fn copied_clips_are_pasted() {
     edit(&mut stage, |tx| {
         set(tx, &clip(&name), "transform:opacity", Value::Float(40.0));
         common::transition(tx, &format!("{name}/transition_in"), 0.5, 0.5, false);
+    });
+    // One over the cut stays there unless both clips of it are copied (PR-TIMELINE-054).
+    let t = read(&stage);
+    assert!(
+        bae_edit::copied(&stage, &t, &all)[0]
+            .clip
+            .children
+            .is_empty()
+    );
+    let both = [t.tracks[0].clips()[0].path.clone(), all[0].clone()];
+    assert_eq!(
+        bae_edit::copied(&stage, &t, &both)[1].clip.children.len(),
+        1
+    );
+    edit(&mut stage, |tx| {
+        let own = Value::Enum("own".into());
+        set(tx, &clip(&format!("{name}/transition_in")), "sides", own);
     });
     let t = read(&stage);
     let kept = bae_edit::copied(&stage, &t, &all);

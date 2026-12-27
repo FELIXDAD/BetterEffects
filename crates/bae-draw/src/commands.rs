@@ -9,6 +9,8 @@ mod look;
 mod order;
 mod path;
 mod pathfinder;
+mod points;
+mod text;
 
 use std::sync::Arc;
 
@@ -31,6 +33,7 @@ pub use look::NewItem;
 pub use order::To;
 pub use path::AnchorChange;
 pub use pathfinder::{OffsetJoins, PathfinderHow};
+pub use points::{DeletePoints, PointsOf};
 
 pub fn register_commands(to: &mut CommandRegistry) -> Result<(), CommandError> {
     // Covers in part: `ai:menu/new`: the command only, no dialog and no presets
@@ -53,6 +56,9 @@ pub fn register_commands(to: &mut CommandRegistry) -> Result<(), CommandError> {
     to.register(align::AlignArt)?;
     to.register(look::SetLook)?;
     to.register(path::SetPath)?;
+    to.register(points::DeletePoints)?;
+    to.register(text::SetArtText)?;
+    to.register(text::SetArtTextStyle)?;
     // Covers in part: `ai:menu/OffsetPath v22`: the command, not compared with Illustrator yet
     to.register(pathfinder::OffsetPath)?;
     to.register(pathfinder::Pathfinder)?;

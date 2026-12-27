@@ -5,6 +5,7 @@ mod direct;
 mod eyedropper;
 #[cfg(test)]
 mod hand;
+pub mod letters;
 mod pen;
 pub mod select;
 pub mod shapes;
@@ -18,6 +19,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::i18n::tr;
+use bae_draw::pick;
 use bae_draw::query::{self, ArtboardInfo};
 use bae_draw::units::Units;
 use bae_gpu::GpuContext;
@@ -34,6 +36,7 @@ use crate::state::{self, SharedDraw};
 use crate::tools::Tool;
 use boards::Boards;
 use direct::Direct;
+use letters::Letters;
 use pen::Pen;
 use select::Select;
 use shapes::Shapes;
@@ -65,6 +68,9 @@ pub struct Canvas {
     pen: Pen,
     turns: Turns,
     boards: Boards,
+    letters: Letters,
+    /// The tool of the last frame.
+    used: Tool,
     /// Where the canvas was, for what menus and keys do.
     area: Rect,
 }
@@ -88,6 +94,8 @@ impl Canvas {
             pen: Pen::default(),
             turns: Turns::default(),
             boards: Boards::default(),
+            letters: Letters::default(),
+            used: Tool::default(),
             area: Rect::NOTHING,
         }
     }
@@ -226,7 +234,7 @@ impl Canvas {
     /// What the tool in use does with the pointer and the keys. `free`: the pointer is not taken.
     fn work(
         &mut self,
-        ui: &Ui,
+        ui: &mut Ui,
         cx: &mut PanelContext<'_>,
         response: &egui::Response,
         screen: Screen,
@@ -238,8 +246,19 @@ impl Canvas {
         let state = &mut *state;
         shapes::follow_paint(state, cx.stage);
         let tool = state.tool;
-        if tool != Tool::Pen {
+        if tool != self.used {
+            // (Another tool was chosen while something was dragged: nothing comes of that.)
+            self.used = tool;
+            self.select.stop(cx);
+            self.direct.stop(cx);
+            self.turns.stop(cx);
+            self.boards.stop(cx);
+            self.shapes.stop();
             self.pen.stop();
+        }
+        let types = matches!(tool, Tool::Type | Tool::VerticalType);
+        if !types && self.letters.is_open() {
+            self.letters.finish(cx, state);
         }
         let direct = tool == Tool::DirectSelection;
         if !self.shapes.is_busy()
@@ -255,7 +274,21 @@ impl Canvas {
         // (Ctrl or Command: the one of the two selection tools that is not in use.)
         let inside = (tool == Tool::GroupSelection) != ui.input(|i| i.modifiers.command);
         let stage = cx.stage;
+        // Two clicks on a text with the selection tool go into it.
+        if free
+            && matches!(tool, Tool::Selection | Tool::DirectSelection)
+            && bae_ui::clicks::double_clicked(response)
+            && let Some(at) = response.interact_pointer_pos()
+            && let Some(hit) = pick::leaf(units, stage, screen.point_at(at), 0.0)
+            && self.letters.go_into(stage, state, &hit, at)
+        {
+            state.tool = Tool::Type;
+            return;
+        }
         match tool {
+            Tool::Type | Tool::VerticalType => {
+                (self.letters).frame(ui, cx, response, screen, units, state, free);
+            }
             Tool::DirectSelection if free || self.direct.is_busy() => {
                 (self.direct).pointer(ui, cx, response, screen, units, state);
             }
@@ -287,6 +320,7 @@ impl Canvas {
                 let over = pointer.filter(|_| response.contains_pointer());
                 self.pen.paint(&painter, stage, screen, over);
             }
+            Tool::Type | Tool::VerticalType if self.letters.is_open() => {}
             Tool::Artboard => (self.boards).paint(&painter, stage, screen, state, pointer),
             _ => {
                 let boxed = tool != Tool::GroupSelection && !tool.turns();
@@ -296,8 +330,9 @@ impl Canvas {
                 }
             }
         }
+        state.partly = direct && self.direct.is_partly();
         state.anchors = match direct {
-            true => self.direct.some(stage),
+            true => self.direct.anchors(),
             false => Vec::new(),
         };
     }
@@ -426,7 +461,7 @@ impl Panel for Canvas {
         self.look(cx.stage, &drawing);
         for action in asked {
             match action.as_str() {
-                ids::CLEAR => _ = self.direct.delete(cx),
+                ids::CLEAR => self.direct.delete(cx, &mut self.state.lock()),
                 action => self.act(action, cx.stage, &drawing),
             }
         }

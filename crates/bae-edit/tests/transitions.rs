@@ -113,6 +113,23 @@ fn at_an_end_it_is_of_that_clip() {
     assert_eq!(there(&stage, 1, true), Some((12, 13, true)));
 }
 
+/// PR-TIMELINE-058, 059 and 063: a new one gives way to the one that is there, and leaves a frame
+/// between them where it is not gone from that clip altogether.
+#[test]
+fn a_new_one_gives_way() {
+    for (long, first, second) in [
+        (20.0, (12, 13, true), (6, 13, true)),
+        (10.0, (12, 10, true), (0, 13, true)),
+    ] {
+        let end = 3.0 + long / 25.0;
+        let mut stage = film(&[(0.0, 3.0), (3.0, end), (end, 6.0)]);
+        run(&mut stage, "transition.add", add(&[(1, "in")], json!({})));
+        run(&mut stage, "transition.add", add(&[(2, "in")], json!({})));
+        assert_eq!(there(&stage, 1, true), Some(first), "{long}");
+        assert_eq!(there(&stage, 2, true), Some(second), "{long}");
+    }
+}
+
 /// The second clip has a second of its film before it begins, the first six after it ends.
 #[test]
 fn where_there_is_no_more_of_the_source() {
@@ -193,4 +210,43 @@ fn changed_and_taken_off() {
     );
     assert!(try_run(&mut stage, "transition.add", add(&[(1, "in")], json!({}))).is_err());
     assert!(try_run(&mut stage, "transition.set", json!({"transition": "/film"})).is_err());
+}
+
+/// Both ends go, and as far as both have room: PR-TIMELINE-056, 057 and 063 to 065.
+#[test]
+fn an_end_is_pulled() {
+    let frames = |n: i64| Time(s(1.0).0 / 25 * n);
+    let grow = |stage: &mut Stage, i: usize, by: i64| {
+        let transition = format!("{}/transition_in", clip(&format!("v1/v1_{i}")));
+        let params = json!({"transition": transition, "grow": frames(by)});
+        run(stage, "transition.set", params);
+        there(stage, i, true).unwrap()
+    };
+    let mut stage = film(&[(0.0, 3.0), (3.0, 6.0)]);
+    run(
+        &mut stage,
+        "transition.add",
+        add(&[(1, "in")], json!({"when_short": "repeat"})),
+    );
+    assert_eq!(grow(&mut stage, 1, -5), (7, 8, true));
+    assert_eq!(grow(&mut stage, 1, 10), (17, 18, true));
+    // Two on a clip of twenty frames: the later one leaves a frame between them.
+    for (pulled, comes) in [(1, (13, 14, true)), (2, (7, 14, true))] {
+        let mut stage = film(&[(0.0, 3.0), (3.0, 3.8), (3.8, 7.0)]);
+        for i in [1, 2] {
+            run(&mut stage, "transition.add", add(&[(i, "in")], json!({})));
+        }
+        assert_eq!(there(&stage, 1, true), Some((12, 13, true)));
+        assert_eq!(there(&stage, 2, true), Some((6, 13, true)));
+        assert_eq!(grow(&mut stage, pulled, 8), comes);
+    }
+    // At the end of a clip alone there is one end, and a frame stays.
+    let mut stage = film(&[(0.0, 3.0)]);
+    run(&mut stage, "transition.add", add(&[(0, "out")], json!({})));
+    let transition = format!("{}/transition_out", clip("v1/v1_0"));
+    for (by, long) in [(-5, 20), (100, 75), (-100, 1)] {
+        let params = json!({"transition": transition, "grow": frames(by)});
+        run(&mut stage, "transition.set", params);
+        assert_eq!(there(&stage, 0, false), Some((long, 0, false)));
+    }
 }

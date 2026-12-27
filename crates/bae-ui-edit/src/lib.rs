@@ -14,10 +14,13 @@ mod face;
 pub mod habits;
 mod markers;
 mod meters;
+mod mixer;
 mod monitor;
+mod pictures;
 mod play;
 mod project;
 mod session;
+mod still;
 #[cfg(test)]
 mod tests;
 mod timecode;
@@ -63,6 +66,7 @@ impl AppModule for EditUiModule {
         let craft: Arc<dyn bae_ui::Craft> = Arc::new(craft::EditCraft::new(&session));
         let _ = app.register_arc::<dyn bae_ui::Craft>(WORKSPACE, craft);
         bae_ui_panels::import::register_text();
+        bae_ui_panels::thumbnails::register(app);
         app.insert_resource(session.clone());
         actions::register(app, habits);
         let everywhere = std::sync::Arc::new(actions::Everywhere(session.clone()));
@@ -86,15 +90,6 @@ impl AppModule for EditUiModule {
         windows::register(app, habits, &own, &session);
         bae_ui::i18n::register(bae_ui_panels::project::ZH);
         bae_ui::i18n::register(bae_ui_panels::values::ZH);
-        // What an effect's parameters are, for Effect Controls.
-        let registries = bae_ui_panels::effects::EffectRegistries {
-            defs: app.registry(),
-            infos: app.registry(),
-        };
-        if !registries.defs.is_empty() {
-            bae_ui_panels::effects::set_global(registries.clone());
-        }
-        app.insert_resource(registries);
         let sequences = std::sync::Arc::new(project::Sequences);
         if let Err(error) = app.register_arc::<dyn ItemKind>("Sequence", sequences) {
             debug_assert!(false, "sequences as items: {error}");
@@ -117,7 +112,7 @@ impl AppModule for EditUiModule {
                 // Covers in part: `pr:PR-TL-002`: one at a time from the menu of a head, no window, no submix
                 // Covers in part: `pr:PR-TL-003`: one track at a time, no recording
                 // Covers in part: `pr:PR-TL-004`: names and waveforms only
-                // Covers in part: `pr:PR-TL-005`: does not follow while it plays
+                // Covers in part: `pr:PR-TL-005`: turns the page while it plays, does not go smoothly
                 // Covers in part: `pr:PR-TL-006`: no edit points, no next and previous clip
                 // Covers in part: `pr:PR-TL-013`: all of them with one key not
                 // Covers in part: `pr:PR-TL-014`: not for pasting, lifting and trimming, which are to be made
@@ -210,6 +205,7 @@ impl AppModule for EditUiModule {
                     let side = project::EditSide {
                         program: session.clone(),
                         source: source.clone(),
+                        pictures: Default::default(),
                     };
                     Box::new(ProjectPanel::new(
                         std::sync::Arc::new(side),
