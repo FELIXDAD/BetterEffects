@@ -1652,7 +1652,7 @@ fn with_flags(
     inside: impl Fn(usize) -> Option<String>,
 ) -> Vec<u8> {
     let mut out = Vec::with_capacity(lines.len() + 40);
-    let mut put = |out: &mut Vec<u8>, line: &str| {
+    let put = |out: &mut Vec<u8>, line: &str| {
         out.extend_from_slice(line.as_bytes());
         out.push(b'\r');
     };

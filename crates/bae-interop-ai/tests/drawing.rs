@@ -1593,7 +1593,7 @@ fn several_fills_and_strokes_are_a_look() {
     }
     check("looks-turned", &again, &first, 7);
     // Another color is another look.
-    let paint = json!({"fill:color": red});
+    let paint = json!({"fill:color": color(0.0, 1.0, 0.0)});
     again.run(
         "art.set_look",
         json!({"objects": [again.named("inside")], "set": paint}),

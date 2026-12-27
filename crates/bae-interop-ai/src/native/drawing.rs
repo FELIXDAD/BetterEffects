@@ -994,16 +994,18 @@ impl<'d> Reader<'d> {
             }
         };
         set.insert("live:kind".into(), Value::Enum(kind.into()));
-        // (What it draws is one group.)
+        // (What it draws is one group, hidden and locked with it.)
         if let [
             NewArt {
                 kind: NewKind::Group { objects: inside },
-                set,
+                set: said,
                 mask: None,
                 ..
             },
         ] = objects.as_mut_slice()
-            && set.keys().all(|k| k == "ai:of")
+            && said
+                .iter()
+                .all(|(k, v)| k == "ai:of" || set.get(k) == Some(v))
         {
             objects = std::mem::take(inside);
         }
