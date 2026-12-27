@@ -2,11 +2,19 @@
 
 use std::sync::Arc;
 
-pub use bae_effects::registries::{EffectRegistries, definition, global, registries};
+pub use bae_effects::registries::{
+    EffectRegistries, ae_params, definition, global, param_position, registries,
+};
 use bae_model::{PrimPath, Stage};
 use bae_motion::effect::{effects_of, layer_of_effect};
 
 use crate::presets::{Parts, PresetSource};
+
+mod ae_effect;
+mod names;
+
+pub use ae_effect::AeEffect;
+pub use names::*;
 
 /// What an entry of the Effects panel is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,4 +77,21 @@ impl EffectDrag {
             _ => None,
         }
     }
+}
+
+/// `effect.reorder`'s index for dropping `moved` before `target` (`None`:
+/// after the last): among the other effects of `on`.
+pub fn reorder_index(
+    stage: &Stage,
+    on: &PrimPath,
+    moved: &[PrimPath],
+    target: Option<&PrimPath>,
+) -> usize {
+    let rest: Vec<PrimPath> = effects_of(stage, on)
+        .into_iter()
+        .filter(|e| !moved.contains(e))
+        .collect();
+    target
+        .and_then(|t| rest.iter().position(|e| e == t))
+        .unwrap_or(rest.len())
 }
