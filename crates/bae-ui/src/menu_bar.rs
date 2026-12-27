@@ -360,7 +360,7 @@ impl MenuBar {
             .show(|ui| drawn.level(ui, lines, 0, room));
         let mut close = drawn.chosen.is_some();
         if let Some(popup) = popup {
-            drawn.pointer_on |= popup.response.contains_pointer();
+            drawn.pointer_on |= is_on(&popup.response);
             // (Escape.)
             close |= popup.response.should_close();
         }
@@ -493,7 +493,7 @@ impl Drawn<'_> {
                 self.level(ui, lines, level, room);
             });
         if let Some(popup) = popup {
-            self.pointer_on |= popup.response.contains_pointer();
+            self.pointer_on |= is_on(&popup.response);
             // (Deeper ones are in already.)
             self.submenus.insert(0, popup.response.rect);
         }
@@ -567,6 +567,12 @@ impl Drawn<'_> {
         ui.painter().galley(at, galley, ink);
         response
     }
+}
+
+/// Whether the pointer is on `popup`. Not `contains_pointer`: for a popup that is moved to stay in
+/// the window, that one asks about the place it had before.
+fn is_on(popup: &Response) -> bool {
+    popup.ctx.rect_contains_pointer(popup.layer_id, popup.rect)
 }
 
 fn separator(ui: &mut Ui, width: f32) {
