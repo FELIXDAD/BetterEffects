@@ -6284,7 +6284,8 @@
         "off"
       ],
       "observations": [
-        "black-white"
+        "black-white",
+        "match-ranges"
       ]
     },
     {
@@ -6643,7 +6644,8 @@
         "off"
       ],
       "observations": [
-        "match-color"
+        "match-color",
+        "match-ranges"
       ]
     },
     {
@@ -6670,6 +6672,7 @@
         "off"
       ],
       "observations": [
+        "match-ranges",
         "replace-color"
       ]
     },
