@@ -10,10 +10,9 @@ use bae_motion::effect::{effects_of, layer_of_effect};
 
 use crate::presets::{Parts, PresetSource};
 
-mod ae_effect;
 mod names;
 
-pub use ae_effect::AeEffect;
+pub use bae_catalog::AeEffect;
 pub use names::*;
 
 /// What an entry of the Effects panel is.
