@@ -93,7 +93,8 @@ impl ArtDialog {
             }
             return false;
         }
-        let title = self.path.file_name().unwrap_or_default().to_string_lossy();
+        let title = self.path.file_name().unwrap_or_default();
+        let title = title.to_string_lossy().into_owned();
         // As in Illustrator's panel, the uppermost first.
         let names: Vec<&str> = (document.layers.iter().rev())
             .map(|l| l.name.as_str())
