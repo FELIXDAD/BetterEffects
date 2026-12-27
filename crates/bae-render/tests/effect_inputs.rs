@@ -95,6 +95,27 @@ impl Effect for Read {
     }
 }
 
+/// Clears `out` to `color`.
+fn fill(ctx: &mut EncodeContext<'_>, out: &GpuImage, color: wgpu::Color) {
+    ctx.encoder()
+        .begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("test.fill"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &out.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(color),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+}
+
 /// Full-surface effect that draws white once its pipeline is ready.
 struct White(EffectDef);
 
@@ -123,23 +144,7 @@ impl Effect for White {
             IRect::new(px(roi.x0), px(roi.y0), px(roi.x1), px(roi.y1)),
             s,
         )?;
-        ctx.encoder()
-            .begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("test.white"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &out.view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+        fill(ctx, &out, wgpu::Color::WHITE);
         Ok(out)
     }
 }
@@ -999,6 +1004,26 @@ impl Effect for Reads {
     }
 }
 
+/// Says how often it was drawn.
+struct Counts(EffectDef, Arc<std::sync::atomic::AtomicUsize>);
+
+impl Effect for Counts {
+    fn def(&self) -> &EffectDef {
+        &self.0
+    }
+
+    fn render(
+        &self,
+        _ctx: &mut EncodeContext<'_>,
+        _params: &EffectParams<'_>,
+        input: &GpuImage,
+        _output_roi: IRect,
+    ) -> Result<GpuImage, RenderError> {
+        self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(input.clone())
+    }
+}
+
 /// A layer that stands still, or changes its colour and moves in every frame.
 struct Coming {
     changes: bool,
@@ -1006,6 +1031,8 @@ struct Coming {
     matte: bool,
     /// [`Reads`] follows.
     read: bool,
+    /// [`Counts`] comes before.
+    count: bool,
     next: Vec<Time>,
 }
 
@@ -1032,6 +1059,15 @@ impl Coming {
                 shape: rect_path(0.0, 0.0, 40.0 + time.as_seconds(), 32.0),
                 ..left_half("b")
             }];
+        }
+        if self.count {
+            let count = RenderEffect {
+                path: p("/comps/main/layers/b/effects/counts"),
+                effect: "test.counts".into(),
+                enabled: true,
+                params: Vec::new(),
+            };
+            comp.layers[0].effects.insert(0, count);
         }
         if self.read {
             comp.layers[0].effects.push(RenderEffect {
@@ -1096,6 +1132,7 @@ fn frames_started_ahead_are_not_part_of_the_picture() {
                 changes,
                 matte,
                 read,
+                count: false,
                 next: vec![second(n + 1), second(n + 2)],
             };
             let comp = coming.at(second(n));
@@ -1105,4 +1142,212 @@ fn frames_started_ahead_are_not_part_of_the_picture() {
         assert_eq!(seen.0, rendered, "changes: {changes}");
         assert_eq!(seen.1[..2], [second(2), second(3)]);
     }
+}
+
+/// What an effect starts coming frames with is drawn once, though each of the next frames
+/// reads it again: in playback, too, which else keeps only what stays the same.
+#[test]
+fn what_the_next_frames_read_is_drawn_once() {
+    let Some(gpu) = gpu() else { return };
+    let second = |n: u32| Time::from_seconds(f64::from(n));
+    for playback in [true, false] {
+        let mut r = renderer(Arc::clone(&gpu));
+        r.set_continuous_preview(playback);
+        let (seen, drawn) = (Arc::default(), Arc::default());
+        let starts = Starts(def("test.starts"), seen, Default::default());
+        r.effects_mut().register(Arc::new(starts));
+        let counts = Counts(def("test.counts"), Arc::clone(&drawn));
+        r.effects_mut().register(Arc::new(counts));
+        // (Times of their own: renderers of one GPU share what they keep. Later it has left.)
+        let first = if playback { 1 } else { 9 };
+        for n in first..first + 6 {
+            let mut coming = Coming {
+                changes: true,
+                matte: false,
+                read: false,
+                count: true,
+                next: vec![second(n + 1), second(n + 2)],
+            };
+            let comp = coming.at(second(n));
+            pixel(&mut r, &comp, Some(&mut coming));
+        }
+        let drawn = drawn.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(drawn, 6 + 2, "playback: {playback}");
+    }
+}
+
+/// Shows a part of its input: as wide as parameter 1 says, as tall as the time does.
+struct Crop(EffectDef, Arc<std::sync::atomic::AtomicUsize>);
+
+impl Effect for Crop {
+    fn def(&self) -> &EffectDef {
+        &self.0
+    }
+
+    fn varies_with_time(&self, _params: &EffectParams<'_>) -> bool {
+        true
+    }
+
+    fn render(
+        &self,
+        ctx: &mut EncodeContext<'_>,
+        params: &EffectParams<'_>,
+        input: &GpuImage,
+        _output_roi: IRect,
+    ) -> Result<GpuImage, RenderError> {
+        self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let out = ctx.allocate(input.rect, input.pixel_scale)?;
+        let [w, h] = input.texel_size();
+        let wide = (f64::from(w) * params.float(1).unwrap()).round() as u32;
+        let tall = h / 4 + params.time.as_seconds() as u32 % 8 * h / 16;
+        fill(ctx, &out, wgpu::Color::TRANSPARENT);
+        ctx.encoder().copy_texture_to_texture(
+            input.texture.as_image_copy(),
+            out.texture.as_image_copy(),
+            wgpu::Extent3d {
+                width: wide.clamp(1, w),
+                height: tall.clamp(1, h),
+                depth_or_array_layers: 1,
+            },
+        );
+        Ok(out)
+    }
+}
+
+/// Starts the frames that come next, as a plug-in with several processes does.
+struct Ahead(EffectDef);
+
+impl Effect for Ahead {
+    fn def(&self) -> &EffectDef {
+        &self.0
+    }
+
+    fn starts_ahead(&self, params: &EffectParams<'_>) -> Vec<(Time, LayerDependency)> {
+        let (layer, effect) = (p("/comps/main/layers/b"), &params.effect.path);
+        let before = |t: &Time| LayerDependency::before_effect(layer.clone(), *t, effect.clone());
+        params.ahead.iter().map(|t| (*t, before(t))).collect()
+    }
+
+    fn render(
+        &self,
+        _ctx: &mut EncodeContext<'_>,
+        _params: &EffectParams<'_>,
+        input: &GpuImage,
+        _output_roi: IRect,
+    ) -> Result<GpuImage, RenderError> {
+        Ok(input.clone())
+    }
+}
+
+/// A layer that changes in every frame, with a parameter and a picture that are edited.
+#[derive(Clone)]
+struct Edited {
+    wide: f64,
+    red: f32,
+    next: Vec<Time>,
+}
+
+impl CompFrames for Edited {
+    fn comp_at(&mut self, _comp: &PrimPath, time: Time) -> Result<Option<RenderComp>, RenderError> {
+        let effect = |name: &str, params| RenderEffect {
+            path: p(&format!("/comps/main/layers/b/effects/{name}")),
+            effect: format!("test.{name}"),
+            enabled: true,
+            params,
+        };
+        let seconds = time.as_seconds();
+        let wide = Value::Float(self.wide + seconds % 4.0 / 16.0);
+        let mut comp = scene(RED, effect("ahead", Vec::new()));
+        comp.layers[0].content = solid("b", [self.red, seconds as f32 / 256.0, 1.0, 1.0]).content;
+        comp.layers[0]
+            .effects
+            .insert(0, effect("crop", vec![(1, wide)]));
+        comp.time = time;
+        Ok(Some(comp))
+    }
+
+    fn next_times(&self) -> &[Time] {
+        &self.next
+    }
+}
+
+/// What is kept for the next frames is only taken for the same picture: playback goes on from
+/// the same time at once after a parameter was changed, the layer shows something else, both
+/// were undone, and at another resolution and depth. Each frame is the one drawn anew.
+#[test]
+fn what_is_kept_for_the_next_frames_is_what_they_would_draw() {
+    use bae_render::{BitDepth, RendererConfig, Resolution, WorkFormat};
+    let Some(gpu) = gpu() else { return };
+    let second = |n: u32| Time::from_seconds(f64::from(n));
+    let renderer = |layer_cache| {
+        let config = RendererConfig {
+            frame_cache_bytes: 0,
+            layer_cache,
+            ..RendererConfig::default()
+        };
+        let mut r = Renderer::with_config(Arc::clone(&gpu), config);
+        let drawn = Arc::<std::sync::atomic::AtomicUsize>::default();
+        let crop = Crop(def("test.crop"), Arc::clone(&drawn));
+        r.effects_mut().register(Arc::new(crop));
+        r.effects_mut().register(Arc::new(Ahead(def("test.ahead"))));
+        (r, drawn)
+    };
+    let (mut playback, drawn) = renderer(true);
+    playback.set_continuous_preview(true);
+    let (mut anew, _) = renderer(false);
+    let as_it_was = Edited {
+        wide: 0.25,
+        red: 0.5,
+        next: Vec::new(),
+    };
+    let wider = Edited {
+        wide: 0.5,
+        ..as_it_was.clone()
+    };
+    let redder = Edited {
+        red: 1.0,
+        ..as_it_was.clone()
+    };
+    let (eight, float) = (WorkFormat::Rgba16Float, WorkFormat::Rgba32Float);
+    let mut seen = std::collections::HashSet::new();
+    for (depth, format, resolution) in [
+        (BitDepth::Bpc8, eight, Resolution::Full),
+        (BitDepth::Bpc8, eight, Resolution::Half),
+        (BitDepth::Float32, float, Resolution::Full),
+        (BitDepth::Bpc8, eight, Resolution::Full),
+    ] {
+        let request = RenderRequest {
+            depth,
+            format,
+            resolution,
+            ..RenderRequest::default()
+        };
+        for (edit, edited) in [&as_it_was, &wider, &redder, &as_it_was]
+            .into_iter()
+            .enumerate()
+        {
+            let before = drawn.load(std::sync::atomic::Ordering::Relaxed);
+            for n in 60..64 {
+                let mut frames = Edited {
+                    next: vec![second(n + 1), second(n + 2)],
+                    ..edited.clone()
+                };
+                let comp = frames.comp_at(&p("/comps/main"), second(n));
+                let comp = comp.unwrap().unwrap();
+                let mut picture = |r: &mut Renderer| {
+                    let frame = r.render_frame_with(&comp, &request, Some(&mut frames));
+                    let read = r.read_rgba8(&frame.unwrap(), OutputAlpha::Premultiplied);
+                    read.unwrap().data
+                };
+                let (kept, new) = (picture(&mut playback), picture(&mut anew));
+                assert!(kept == new, "{request:?}, edit {edit}, {n} s");
+                seen.insert(new);
+            }
+            // (Four frames, and two that come.)
+            let drawn = drawn.load(std::sync::atomic::Ordering::Relaxed) - before;
+            assert!(drawn <= 6, "{request:?}, edit {edit}: drawn {drawn} times");
+        }
+    }
+    // They are not the same all the time: each frame of an edit at each resolution.
+    assert!(seen.len() >= 4 * 3 * 2, "{}", seen.len());
 }

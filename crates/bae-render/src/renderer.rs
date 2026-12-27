@@ -1567,6 +1567,9 @@ impl Renderer {
             .fingerprint(),
             comp,
         });
+        let again = (images.as_deref())
+            .map(|keys| crate::layer_cache::read_again(&graph, keys))
+            .unwrap_or_default();
         // Failures of this frame's effects only.
         let _ = crate::effect::take_effect_failures();
         let _ = crate::effect::take_effect_shortages();
@@ -1589,6 +1592,7 @@ impl Renderer {
                     // The frame cache keeps the frame itself.
                     keep_output: lookup.is_none(),
                     only: self.drawn_before.as_ref(),
+                    again: &again,
                     overwritten_before: &self.overwritten_before,
                 }),
             &mut self.shadow_maps,

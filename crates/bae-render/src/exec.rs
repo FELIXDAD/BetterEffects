@@ -1288,7 +1288,8 @@ pub(crate) fn execute(
             // What the effect reading it may overwrite is not kept unless the
             // frame before drew the same (an edit above it, not playback):
             // then it is kept and the effect copies it.
-            && !(candidate && !l.overwritten_before.contains(&key) && {
+            // One the next frames read is, too.
+            && !(candidate && !l.overwritten_before.contains(&key) && !l.again.contains(&key) && {
                 overwritable.push(key);
                 true
             }) {
