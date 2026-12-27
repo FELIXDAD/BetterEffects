@@ -80,6 +80,7 @@ mod tests {
     fn render_item_and_log_labels_and_availability() {
         bae_ui::i18n::register(crate::catalog::menu_zh());
         bae_ui::i18n::register(super::super::ZH);
+        bae_host::register_words();
         let zh = |key| bae_ui::i18n::translation(key).unwrap();
         assert_eq!(
             ItemAction::ALL[..4]
