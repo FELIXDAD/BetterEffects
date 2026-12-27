@@ -198,7 +198,9 @@ impl Habits {
                 Layout::Column(parts) => Node::column(all(parts)),
             }
         }
-        WorkspacePreset::new(self.workspace.1, self.keymap.0, node(&self.layout)).order(0)
+        WorkspacePreset::new(self.workspace.1, self.keymap.0, node(&self.layout))
+            .order(0)
+            .craft(crate::WORKSPACE)
     }
 
     pub(crate) fn keymap(&self) -> Keymap {

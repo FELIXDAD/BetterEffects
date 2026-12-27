@@ -23,8 +23,8 @@ pub use session::{Deck, EditSession, Marks, Points, SharedEdit, Tool, View};
 use bae_app::{AppBuilder, AppModule};
 use bae_ui::PanelKind;
 
-/// Id of the workspace.
-pub const WORKSPACE: &str = "edit";
+/// Id of the workspace and of the craft ([`bae_ui::Craft`]) it belongs to.
+pub const WORKSPACE: &str = bae_ui::workspace::EDIT;
 
 /// Registers the workspace, its panels, menus and shortcuts.
 #[derive(Debug, Default)]
