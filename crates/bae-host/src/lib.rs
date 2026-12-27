@@ -4,9 +4,12 @@
 pub mod aep;
 pub mod copies;
 mod drawings;
+pub mod effect_names;
 pub mod file_error;
 pub mod files;
 pub mod import;
+pub mod render_queue;
+pub mod snapshot;
 pub mod xmp;
 mod zh;
 
@@ -14,4 +17,5 @@ mod zh;
 pub fn register_words() {
     bae_i18n::register(zh::ZH);
     bae_i18n::register(drawings::ZH);
+    bae_i18n::register(render_queue::zh::ZH);
 }
