@@ -665,7 +665,7 @@ fn run(
     }
     // Footage on disk or inside the .baez the project was opened from.
     let assets = AssetFiles::for_project(&project)?;
-    let mut evaluator = AnimEvaluator::new(None).with_assets(assets);
+    let mut evaluator = AnimEvaluator::new(None).with_assets(assets).only_seen();
 
     let setup = entered.elapsed();
     let ms = |d: Duration| d.as_secs_f64() * 1e3;

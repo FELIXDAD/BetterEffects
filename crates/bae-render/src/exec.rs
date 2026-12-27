@@ -437,7 +437,7 @@ pub(crate) fn execute(
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("bae-render.frame"),
     });
-    let mut needed = needed_nodes(graph, &pipelines.mesh());
+    let mut needed = needed_nodes(graph, &pipelines.mesh(), pipelines.owner);
     // Layers (and whole composites) drawn before: neither they nor what only
     // they read are drawn again.
     let mut hits = layers
@@ -1031,6 +1031,7 @@ pub(crate) fn execute(
                     &mut pipelines.lock(),
                     device,
                     &mut encoder,
+                    ctx.pipelines.owner,
                     format,
                     sky,
                     graph.nodes[e.input.index()].key,
@@ -1408,6 +1409,11 @@ pub(crate) fn execute(
     }
     ctx.pipelines.forget_views(&mut once);
     ctx.pipelines.end_frame();
+    if has_models(graph)
+        && let Some(models) = ctx.pipelines.mesh().lock().as_mut()
+    {
+        models.end_frame(ctx.pipelines.owner);
+    }
     // Buffers are larger than asked for: a test shall not miss what would not
     // fit in a larger frame.
     if cfg!(debug_assertions) && !crate::testing::few_records() {
@@ -1720,9 +1726,15 @@ fn whole(
     Ok(own)
 }
 
+fn has_models(graph: &RenderGraph) -> bool {
+    let model = |n: &Node| matches!(n.kind, NodeKind::Mesh(_) | NodeKind::Sky(_));
+    graph.nodes.iter().any(model)
+}
+
 fn needed_nodes(
     graph: &RenderGraph,
     mesh: &parking_lot::Mutex<Option<mesh::MeshPipelines>>,
+    owner: u64,
 ) -> Vec<bool> {
     let n = graph.nodes.len();
     // Read on the way to the output; read only by built environment maps.
@@ -1730,18 +1742,14 @@ fn needed_nodes(
     let mut env_only = vec![false; n];
     reached[graph.output.index()] = true;
     // Without models there is nothing to wait for (another thread draws some).
-    let models = graph
-        .nodes
-        .iter()
-        .any(|n| matches!(n.kind, NodeKind::Mesh(_) | NodeKind::Sky(_)));
-    let mut mesh = if models {
+    let mut mesh = if has_models(graph) {
         Some(mesh.lock())
     } else {
         mesh.try_lock()
     };
     let mut mesh = mesh.as_mut().and_then(|p| p.as_mut());
     if let Some(p) = &mut mesh {
-        p.begin_frame();
+        p.begin_frame(owner);
     }
     for index in (0..n).rev() {
         let node = &graph.nodes[index];
@@ -1769,7 +1777,7 @@ fn needed_nodes(
             let key = graph.nodes[e.input.index()].key;
             if mesh
                 .as_mut()
-                .is_some_and(|p| p.has_env(key, e.width, linear))
+                .is_some_and(|p| p.has_env(owner, key, e.width, linear))
             {
                 env_only[e.input.index()] = true;
             } else {
