@@ -84,11 +84,12 @@ impl Locale {
     /// Has the interface know [`Self::words`]. What it has a Chinese for already stays: a
     /// plug-in does not reword BAE.
     pub fn publish(&self, manifest: &PluginManifest) {
-        let new = self.words(manifest).into_iter();
-        let new = new.filter(|(en, _)| !bae_i18n::has_translation(en));
+        let mut new = self.words(manifest);
+        // (Before the table is written to: nobody can read it meanwhile.)
+        new.retain(|(en, _)| !bae_i18n::has_translation(en));
         // (The table is there as long as the program. A plug-in's few words are in it once.)
         let kept = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-        bae_i18n::register_base(new.map(|(en, zh)| (kept(en), kept(zh))));
+        bae_i18n::register_base(new.into_iter().map(|(en, zh)| (kept(en), kept(zh))));
     }
 }
 

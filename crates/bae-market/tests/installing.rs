@@ -55,6 +55,7 @@ impl Place {
                 ("bae-plugin.toml", &manifest(TINT, version, EFFECT)),
                 ("tint.wgsl", SHADER),
                 ("presets/soft.baepreset", "{}"),
+                ("locales/zh-CN.toml", "[effect.tint]\nname = \"测试染色\"\n"),
                 (".DS_Store", "litter"),
             ],
         )
@@ -113,6 +114,8 @@ fn a_running_bae_has_what_is_installed_updated_disabled_and_removed() {
     assert_eq!(place.there(), [TINT]);
     assert_eq!(runtime.search_again(&dirs), (1, 0));
     assert!(effects.get(effect).is_some());
+    let zh = bae_i18n::translation("Tint of a test");
+    assert_eq!(zh, Some("测试染色"));
     let presets = runtime.presets();
     assert_eq!((presets.len(), presets[0].name.as_str()), (1, "Soft"));
     assert!(presets[0].path.is_file());
@@ -179,6 +182,10 @@ fn a_package_is_the_same_as_folder_and_as_file() {
             ("Tint/bae-plugin.toml", &text),
             ("Tint/tint.wgsl", SHADER),
             ("Tint/presets/soft.baepreset", "{}"),
+            (
+                "Tint/locales/zh-CN.toml",
+                "[effect.tint]\nname = \"测试染色\"\n",
+            ),
             ("__MACOSX/Tint/._tint.wgsl", "litter"),
         ],
     );
