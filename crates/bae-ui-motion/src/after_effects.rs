@@ -142,7 +142,11 @@ pub(crate) fn paste(cx: &PanelContext<'_>, session: &SharedSession, id: &'static
     let (session, defs) = (session.clone(), crate::effects::registries(cx.resources));
     aside("paste from After Effects", move || {
         let _one = ONE.lock();
-        match layers(&*source, &*link.0, defs.as_ref()) {
+        let began = Instant::now();
+        let gave = layers(&*source, &*link.0, defs.as_ref());
+        let ms = began.elapsed().as_millis();
+        tracing::info!("asked After Effects for the layers copied there: {ms} ms");
+        match gave {
             Ok((file, report)) => {
                 params["file"] = json!(file);
                 session.lock().expect(Pending::NewLayers {

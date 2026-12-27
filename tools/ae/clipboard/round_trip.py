@@ -24,7 +24,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "windows")]
 import clipboard as clip  # noqa: E402
-from bae_window import CTRL, PLACES, SHIFT, C, Results, U, W, click, press, start, until  # noqa: E402
+from bae_window import CTRL, HOME_NEW_PROJECT, PLACES, SHIFT, C, Results, U, W, click, press, start, until  # noqa: E402
 
 ALT = 0x12
 TEN = ["Solid", "Animated", "Text", "Shape", "Still", "Film", "Precomp", "Null", "Adjustment", "Camera", "Light"]
@@ -165,8 +165,13 @@ def main():
     try:
         d = out.as_posix()
         bae = start(a.bae, str(out / "bae"))
-        bae.tool("script_run", source='app.project.items.addComp("Here", 320, 180, 1, 4, 25).openInViewer(); 1')
         bae.prepared()
+        # (Keys go nowhere while the welcome page is there.)
+        bae.front()
+        click(*bae.at_points(HOME_NEW_PROJECT))
+        time.sleep(4)
+        bae.tool("script_run", source='app.project.items.addComp("Here", 320, 180, 1, 4, 25).openInViewer(); 1')
+        time.sleep(2)
         # Not saved, never was, and no comp is open.
         ae.run(f"$.evalFile('{(HERE / 'tell.jsx').as_posix()}');$.global.BAE_CLIP={{dir:'{d}',does:'build'}};$.evalFile('{(HERE / 'in_ae.jsx').as_posix()}');")
         ae.run("BAE_SCENE.layer('Sound').remove();")
