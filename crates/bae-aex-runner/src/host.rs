@@ -12,7 +12,8 @@
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 
 use after_effects_sys as ae;
 use bae_aex_host::binary::{self, PluginFile};
@@ -37,6 +38,7 @@ use crate::trace::{self, trace};
 
 pub(crate) mod beside;
 mod blur;
+pub(crate) use blur::blur_all;
 #[cfg(test)]
 mod copy_test;
 pub(crate) mod dialog;
@@ -445,6 +447,11 @@ struct Pixels {
     layout: std::alloc::Layout,
 }
 
+// SAFETY: memory of its own; who reads and writes it is the plug-in's business.
+unsafe impl Send for Pixels {}
+// SAFETY: as above.
+unsafe impl Sync for Pixels {}
+
 impl Pixels {
     fn new(len: usize) -> Pixels {
         let align = if len >= 4096 { 4096 } else { 128 };
@@ -473,7 +480,7 @@ pub(crate) fn make_world(width: i32, height: i32, format: u32, world: &mut ae::P
     // SAFETY: all-zero is a valid PF_EffectWorld.
     *world = unsafe { std::mem::zeroed() };
     world.data = pixels.data.as_ptr().cast();
-    world.reserved0 = Box::into_raw(Box::new(pixels)).cast();
+    world.reserved0 = Arc::into_raw(Arc::new(pixels)).cast_mut().cast();
     world.reserved_long1 = format as _;
     world.world_flags = world_flags(format);
     world.rowbytes = rowbytes as _;
@@ -528,12 +535,24 @@ pub(crate) unsafe fn free_world(world: *mut ae::PF_EffectWorld) -> ae::PF_Err {
         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
     };
     if !w.reserved0.is_null() {
-        // SAFETY: `reserved0` holds the world's boxed pixels.
-        drop(unsafe { Box::from_raw(w.reserved0.cast::<Pixels>()) });
+        // SAFETY: `reserved0` holds the world's share of its pixels.
+        drop(unsafe { Arc::from_raw(w.reserved0.cast::<Pixels>().cast_const()) });
         // SAFETY: all-zero is a valid PF_EffectWorld.
         *w = unsafe { std::mem::zeroed() };
     }
     ae::PF_Err_NONE as ae::PF_Err
+}
+
+/// Another world of the same pixels, which are there until both are freed.
+///
+/// # Safety
+/// `world` was made by [`make_world`] and is not freed.
+pub(crate) unsafe fn share_world(world: &ae::PF_EffectWorld) -> ae::PF_EffectWorld {
+    if !world.reserved0.is_null() {
+        // SAFETY: as in `free_world`.
+        unsafe { Arc::increment_strong_count(world.reserved0.cast::<Pixels>().cast_const()) };
+    }
+    *world
 }
 
 unsafe extern "C" fn suite_new_world(
@@ -597,19 +616,20 @@ static WORLD_SUITE1: ae::PF_WorldSuite1 = ae::PF_WorldSuite1 {
     dispose_world: Some(util_dispose_world),
 };
 
-/// PF_MoveTimeStep, PF_MoveTimeStepActiveItem, PF_TouchActiveItem and
-/// PF_ForceRerender: the runner has no time to move or panel to redraw,
-/// and BAE renders again whenever what a frame depends on changes.
+/// PF_MoveTimeStep, PF_MoveTimeStepActiveItem and PF_TouchActiveItem: the runner has no
+/// time to move or panel to redraw.
 unsafe extern "C" fn move_time_step(
     _: *mut ae::PF_InData,
     _: *mut ae::PF_EffectWorld,
     _: ae::PF_Step,
     _: ae::A_long,
 ) -> ae::PF_Err {
+    crate::gaps::not_yet("steps in time");
     ae::PF_Err_NONE as ae::PF_Err
 }
 
 unsafe extern "C" fn move_active_time_step(_: ae::PF_Step, _: ae::A_long) -> ae::PF_Err {
+    crate::gaps::not_yet("steps in time");
     ae::PF_Err_NONE as ae::PF_Err
 }
 
@@ -745,6 +765,7 @@ pub(crate) fn given(name: &[u8], version: i32) -> Option<*const c_void> {
         n if n == ae::kPFANSISuite && version == ae::kPFANSISuiteVersion1 as i32 => {
             Some((&raw const ANSI_SUITE).cast())
         }
+        n if n == ae::kPFANSISuite && version == 2 => Some((&raw const *ANSI_SUITE2).cast()),
         n if n == ae::kPFPathQuerySuite && version == ae::kPFPathQuerySuiteVersion1 as i32 => {
             Some((&raw const crate::paths::PATH_QUERY_SUITE).cast())
         }
@@ -4930,15 +4951,18 @@ unsafe extern "C" fn get_platform_data(
         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
     }
     if which as u32 == ae::PF_PlatData_MAIN_WND as u32 {
-        #[cfg(windows)]
-        let Some(window) = main_window() else {
-            return crate::gaps::refused(ae::PF_Err_INTERNAL_STRUCT_DAMAGED as ae::PF_Err);
-        };
+        // (AE has none on a Mac.)
         #[cfg(not(windows))]
-        let window = std::ptr::null_mut();
-        // SAFETY: the plug-in passes room for a window handle.
-        unsafe { data.cast::<*mut c_void>().write(window) };
-        return ae::PF_Err_NONE as ae::PF_Err;
+        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+        #[cfg(windows)]
+        {
+            let Some(window) = main_window() else {
+                return crate::gaps::refused(ae::PF_Err_INTERNAL_STRUCT_DAMAGED as ae::PF_Err);
+            };
+            // SAFETY: the plug-in passes room for a window handle.
+            unsafe { data.cast::<*mut c_void>().write(window) };
+            return ae::PF_Err_NONE as ae::PF_Err;
+        }
     }
 
     let paths = PLUGIN_PATHS.lock().unwrap_or_else(|e| e.into_inner());
@@ -4958,13 +4982,23 @@ unsafe extern "C" fn get_platform_data(
             unsafe { data.cast::<*mut c_void>().write(instance) };
             return ae::PF_Err_NONE as ae::PF_Err;
         }
+        #[cfg(target_os = "macos")]
+        x if x == ae::PF_PlatData_BUNDLE_REF as u32 => {
+            let bundle = crate::bundle::folder_of(res).map(crate::bundle::of);
+            let Some(bundle) = bundle.filter(|b| !b.is_null()) else {
+                return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+            };
+            // SAFETY: the plug-in passes room for one CFBundleRef.
+            unsafe { data.cast::<*mut c_void>().write(bundle) };
+            return ae::PF_Err_NONE as ae::PF_Err;
+        }
         x if x == ae::PF_PlatData_EXE_FILE_PATH_W as u32 => (exe, true),
         x if x == ae::PF_PlatData_RES_FILE_PATH_W as u32 => (res, true),
         x if x == ae::PF_PlatData_EXE_FILE_PATH_DEPRECATED as u32 => (exe, false),
         x if x == ae::PF_PlatData_RES_FILE_PATH_DEPRECATED as u32 => (res, false),
         _ => {
             eprintln!("bae-aex-runner: platform data {which} is not provided");
-            return ae::PF_Err_UNRECOGNIZED_PARAM_TYPE as ae::PF_Err;
+            return ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err;
         }
     };
     // NUL-terminated, in the plug-in's buffer of AEFX_MAX_PATH units (260
@@ -5110,6 +5144,16 @@ static ANSI_SUITE: ae::PF_ANSICallbacksSuite1 = ae::PF_ANSICallbacksSuite1 {
     acos: Some(acos),
 };
 
+/// The same as AE 26.2.1 gives it under version 2: without the two that write text (`sprintf`,
+/// `strcpy`), the others closed up.
+static ANSI_SUITE2: std::sync::LazyLock<[usize; 17]> = std::sync::LazyLock::new(|| {
+    const ALL: usize = size_of::<ae::PF_ANSICallbacksSuite1>() / size_of::<usize>();
+    const { assert!(ALL == 19) };
+    // SAFETY: a table of functions, each as large as an address.
+    let all: [usize; ALL] = unsafe { std::mem::transmute_copy(&ANSI_SUITE) };
+    std::array::from_fn(|i| all[if i < 15 { i } else { i + 2 }])
+});
+
 /// The utility callbacks on a draft layer: they take the nearest pixel (AE 26.2.1).
 fn draft_callbacks() -> *mut ae::_PF_UtilCallbacks {
     struct Table(ae::_PF_UtilCallbacks);
@@ -5143,7 +5187,7 @@ fn util_callbacks() -> ae::_PF_UtilCallbacks {
     // As the layer's quality is, in AE; BAE draws every layer at its best.
     u.copy = Some(copy_hq);
     u.fill = Some(fill8);
-    u.gaussian_kernel = missing!(gaussian_kernel);
+    u.gaussian_kernel = Some(blur::gaussian_kernel);
     u.premultiply = Some(premultiply);
     u.premultiply_color = Some(premultiply_color8);
     u.iterate_origin = Some(iterate_origin8);
@@ -5397,6 +5441,7 @@ impl Module {
         };
         *PLUGIN_PATHS.lock().unwrap_or_else(|e| e.into_inner()) =
             Some((file.library.clone(), resources));
+        crate::gaps::of(path);
         let loading = crate::crash::doing("loading");
         // SAFETY: loading a plug-in runs its initialisers; that is what this
         // process is for.
@@ -5447,6 +5492,12 @@ impl Module {
         module.global = out.global_data;
         module.out_flags = out.out_flags as u32;
         module.out_flags2 = out.out_flags2 as u32;
+        let sound = ae::PF_OutFlag_AUDIO_EFFECT_TOO as u32
+            | ae::PF_OutFlag_AUDIO_EFFECT_ONLY as u32
+            | ae::PF_OutFlag_I_SYNTHESIZE_AUDIO as u32;
+        if module.out_flags & sound != 0 {
+            crate::gaps::not_yet("changed sound");
+        }
         // Param 0 is the layer the effect is on.
         // SAFETY: an all-zero PF_ParamDef is a valid layer param.
         setup.added.push(unsafe { std::mem::zeroed() });

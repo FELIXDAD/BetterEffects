@@ -220,6 +220,8 @@ pub struct LayerFacts {
     pub quality: String,
     pub bicubic: bool,
     pub source: Option<SourceFacts>,
+    /// Of a light its kind (`point`, `spot` …), and the layer an environment light shows.
+    pub light: Option<(String, Option<PrimPath>)>,
 }
 
 impl LayerFacts {
@@ -253,6 +255,7 @@ impl LayerFacts {
             &self.auto_orient,
             &self.quality,
             self.bicubic,
+            &self.light,
         )
             .hash(h);
         if let Some(s) = &self.source {
@@ -296,11 +299,31 @@ pub struct SourceFacts {
 
 pub use crate::source_sound::{CompSound, SourceSound};
 
+/// A marker of a comp or of a layer.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MarkerFacts {
+    /// In the comp's time or the layer's.
+    pub time: Time,
+    pub duration: Time,
+    pub comment: String,
+    pub chapter: String,
+    pub url: String,
+    pub frame_target: String,
+    pub cue_point_name: String,
+    /// The cue point's parameters: name (as its attribute has it) and value.
+    pub parameters: Vec<(String, String)>,
+    /// Label colour, 0 none.
+    pub label: i64,
+    /// The cue point is an event, not a place to go to.
+    pub event: bool,
+    pub protected: bool,
+}
+
 /// The keyframes of a layer's own properties, and its markers, by layer time.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LayerCurves {
     pub curves: Vec<LayerCurve>,
-    pub markers: Vec<Time>,
+    pub markers: Vec<MarkerFacts>,
     /// Of all of it: effect caches key on it.
     pub(crate) hash: u64,
     /// What effects make of it ([`Self::made`]).
@@ -622,6 +645,13 @@ pub struct CompFacts {
     pub comment: String,
     /// The file the project is in, once it was saved.
     pub project: Option<std::path::PathBuf>,
+    /// Drop-frame timecode.
+    pub drop_frame: bool,
+    /// The project shows time in frames, not in timecode.
+    pub in_frames: bool,
+    pub markers: Vec<MarkerFacts>,
+    /// The project's working space and its name, if it has one of three colours and a curve.
+    pub working_space: Option<(String, bae_color::ColorSpace)>,
 }
 
 impl NestedScene {
