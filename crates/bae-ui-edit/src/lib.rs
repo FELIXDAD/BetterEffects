@@ -7,6 +7,7 @@
 
 mod actions;
 mod craft;
+mod effects;
 mod face;
 pub mod habits;
 mod markers;
@@ -70,8 +71,13 @@ impl AppModule for EditUiModule {
             sources: app.registry::<dyn bae_render::SourceProvider>(),
             effects: app.registry::<dyn bae_render::Effect>(),
         };
+        let lists = effects::Lists {
+            effects: app.registry(),
+            transitions: app.registry(),
+        };
         for (id, title) in habits.panels {
             let (session, source, kit) = (session.clone(), source.clone(), kit.clone());
+            let lists = lists.clone();
             let kinds = kinds.clone();
             let kind = match *id {
                 // Covers in part: `pr:PR-TL-001`: no meters, no thumbnails, the mix only to be seen
@@ -87,9 +93,18 @@ impl AppModule for EditUiModule {
                 // Covers in part: `pr:PR-TL-007`: not to markers and in and out points, not measured
                 // Covers in part: `pr:panel/timeline`: no menu of its own
                 "edit_timeline" => PanelKind::new(*title, move |_| {
-                    Box::new(timeline::TimelinePanel::new(session.clone()))
+                    Box::new(timeline::TimelinePanel::new(session.clone()).with(lists.clone()))
                 })
                 .edits_project(),
+                // Covers in part: `pr:PR-FX-001`: no bins of one's own, no presets, only one of the filters
+                // Covers in part: `pr:PR-FX-002`: on pictures only, not into Effect Controls and the monitor
+                // Covers in part: `pr:PR-FX-016`: Premiere's zones around a cut are not measured
+                // Covers in part: `pr:PR-FX-017`: how long one is cannot be set, and it is not kept
+                // Covers in part: `pr:panel/effects`: no bins of one's own, no presets
+                "edit_effects" => PanelKind::new(*title, move |_| {
+                    let (session, lists) = (session.clone(), lists.clone());
+                    Box::new(effects::EffectsPanel::new(session, lists))
+                }),
                 // Covers in part: `pr:panel/tools`: ten tools, not in groups
                 "edit_tools" => PanelKind::new(*title, move |_| {
                     Box::new(tools::ToolsPanel::new(session.clone()))

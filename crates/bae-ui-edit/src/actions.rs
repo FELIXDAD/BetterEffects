@@ -11,6 +11,7 @@ use bae_model::Time;
 use bae_ui::{ActionHandler, ActionInfo, CommandVariant, Invocation, PanelContext};
 use serde_json::{Value, json};
 
+use crate::effects;
 use crate::habits::Habits;
 use crate::markers;
 use crate::session::{Deck, EditSession, SharedEdit, Tool};
@@ -28,6 +29,7 @@ const CLEAR_MARKS: &str = "edit.clear_marks";
 pub(crate) const INSERT: &str = "edit.insert";
 pub(crate) const OVERWRITE: &str = "edit.overwrite";
 pub(crate) const MARKER: &str = "edit.marker";
+const TRANSITION: &str = "edit.transition";
 const TARGET: &str = "edit.target";
 const PATCH: &str = "edit.patch";
 const HEIGHT: &str = "edit.track_height";
@@ -239,6 +241,21 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
                 false => "overwrite",
             };
             place(&mut session, mode, cx);
+        }
+        TRANSITION => {
+            for (sound, of) in [(false, "video"), (true, "audio")] {
+                if word("of").is_some_and(|w| w != of) {
+                    continue;
+                }
+                let ends = effects::meant(&session, sound);
+                // (Both are asked for: what there is of them is enough.)
+                if ends.is_empty() && word("of").is_none() {
+                    continue;
+                }
+                let name = &session.fades[usize::from(sound)];
+                let align = bae_edit::Align::Center;
+                effects::put_transition(name, &ends, session.fade_long, align, cx);
+            }
         }
         MARKER => markers::run(&mut session, word("what").unwrap_or("add"), cx),
         TARGET | PATCH | HEIGHT => {

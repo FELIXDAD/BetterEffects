@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 bae-app.workspace = true
 bae-edit.workspace = true
+bae-effects.workspace = true
 bae-gpu.workspace = true
 bae-media.workspace = true
 bae-model.workspace = true

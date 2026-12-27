@@ -1363,6 +1363,7 @@ version = "0.2.5"
 dependencies = [
  "bae-app",
  "bae-edit",
+ "bae-effects",
  "bae-gpu",
  "bae-media",
  "bae-model",

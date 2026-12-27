@@ -274,6 +274,9 @@ pub struct EditSession {
     /// A clip brings what it is linked with (Linked Selection).
     pub linked: bool,
     pub shows: Shows,
+    /// The default transition of pictures and that of sounds, and how long one is.
+    pub(crate) fades: [String; 2],
+    pub(crate) fade_long: Time,
     /// Playing begins again at the end (Loop Playback).
     pub repeat: bool,
     /// Which of the shuttle's keys were down when a panel was drawn last.
@@ -305,6 +308,8 @@ impl Default for EditSession {
             snap: true,
             linked: true,
             shows: Shows::default(),
+            fades: PREMIERE.fades.map(str::to_owned),
+            fade_long: Time::from_seconds(1.0),
             repeat: false,
             held: [false; 3],
             creeps: None,
