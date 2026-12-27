@@ -34,7 +34,7 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 - 对齐对象标题左 6、顶约 48.67，字高约 11.33。左、中、右对齐三按钮中心 x≈18、54.67、91.33，上、中、下对齐中心 x≈150、186、222，中心 y≈79.33。图案约 18 × 18。
 - 分隔线 y≈98、156，左右各留约 5.33。分布对象标题顶 106.67。上、中、下分布在左，左、中、右分布在右，中心 x 与上排基本相同，y≈137.33。
 - 底部从 y≈162 至 209 由 x≈135 的竖线分栏。分布间距下先竖直再水平，图案中心 (18.67,195.33)、(48,195.33)。数值框约 (67.33,184,57.33,21.33)，含上下步进箭头，0 pt 灰显。
-- 右栏对齐目标由画板、所选对象、关键对象三个图案表示，中心 x≈158、191、221，y≈195.33。当前高亮目标没看清。
+- 右栏对齐目标由画板、所选对象、关键对象三个图案表示，中心 x≈158、191、221，y≈195.33。三项均无深色选中底。
 
 实测常见界面色为 #323232、#262626、#B6B6B6、#393939、#191919、#747474。原生字段字号用字体高度表示。自绘标签的确切字号没看清。
 
@@ -210,3 +210,32 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | AI-ALIGN-065 | 选 A | 点垂直顶对齐 (150, 79.33) | A(180, 0)。还原对齐。一次撤销恢复。 | align-selection-align-a4.png | `ai:panel/AdobeAlignObjects2`、`ai:menu/AdobeAlignObjects2`、`ai:menu/Vertical Align Top`、`ai:menu/undo` |
 | AI-ALIGN-066 | 选 A | 点垂直居中对齐 (187.33, 79.33) | A(180, 310)。还原对齐。一次撤销恢复。 | align-selection-align-a5.png | `ai:panel/AdobeAlignObjects2`、`ai:menu/AdobeAlignObjects2`、`ai:menu/Vertical Align Center`、`ai:menu/undo` |
 | AI-ALIGN-067 | 选 A | 点垂直底对齐 (222.67, 79.33) | A(180, 620)。还原对齐。一次撤销恢复。 | align-selection-align-a6.png | `ai:panel/AdobeAlignObjects2`、`ai:menu/AdobeAlignObjects2`、`ai:menu/Vertical Align Bottom`、`ai:menu/undo` |
+
+## 控件定位
+
+矩形从浮窗左上角起算，依次为左、上、宽、高。外框取边线，图案取可见内容。系统 150% 换算至 100%，单位 px。英文为对照译名。仅凭图形不能确定功能的控件，按外观和次序区分。
+
+- 未选对象，向内和向外拖动右下角后，三张面板截图的尺寸、逐像素颜色和原生文本区位置都相同。下表同时适用于平常、向内拖后和向外拖后。
+- 与 010 的空选区截图比较，主体相差 1 个物理 px 的纵向偏移，校正后像素相同。三项对齐依据都没有 #1F1F1F 选中底。
+- 前十二个按钮的命令 ID 见 JSON 的 menuId。操作表记鼠标落点。下表记图案边界，两者用途不同。
+
+| 控件 | 英文对照 | 测量区域 | 左、上、宽、高 | 初始显示 | 原生编辑区 |
+|---|---|---|---|---|---|
+| 水平左对齐 | Horizontal Align Left | 图案 | 10.67, 70.67, 15.33, 18 | 亮 | — |
+| 水平居中对齐 | Horizontal Align Center | 图案 | 48, 70.67, 13.33, 18 | 亮 | — |
+| 水平右对齐 | Horizontal Align Right | 图案 | 84, 70.67, 15.33, 18 | 亮 | — |
+| 垂直顶对齐 | Vertical Align Top | 图案 | 140.67, 71.33, 18, 15.33 | 亮 | — |
+| 垂直居中对齐 | Vertical Align Center | 图案 | 176.67, 72.67, 18, 13.33 | 亮 | — |
+| 垂直底对齐 | Vertical Align Bottom | 图案 | 212.67, 72.67, 18, 15.33 | 亮 | — |
+| 垂直顶分布 | Vertical Distribute Top | 图案 | 10, 129.33, 18, 16.67 | 亮 | — |
+| 垂直居中分布 | Vertical Distribute Center | 图案 | 46, 130.67, 18, 14 | 亮 | — |
+| 垂直底分布 | Vertical Distribute Bottom | 图案 | 82, 129.33, 18, 16.67 | 亮 | — |
+| 水平左分布 | Horizontal Distribute Left | 图案 | 141.33, 128.67, 16.67, 18 | 亮 | — |
+| 水平居中分布 | Horizontal Distribute Center | 图案 | 178.67, 128.67, 14, 18 | 亮 | — |
+| 水平右分布 | Horizontal Distribute Right | 图案 | 213.33, 128.67, 16.67, 18 | 亮 | — |
+| 垂直分布间距 | Vertical Distribute Space | 图案 | 10, 188.67, 17.33, 14 | 亮 | — |
+| 水平分布间距 | Horizontal Distribute Space | 图案 | 42.67, 186.67, 14, 17.33 | 亮 | — |
+| 分布间距值 | Distribute Spacing | 外框 | 67.33, 184, 57.33, 21.33 | 0 pt，灰显 | 88, 187.33, 33.33, 14.67 |
+| 对齐画板 | Align to Artboard | 图案 | 151.33, 187.33, 13.33, 13.33 | 无深色选中底 | — |
+| 对齐所选对象 | Align to Selection | 图案 | 184, 188.67, 14, 14 | 无深色选中底 | — |
+| 对齐关键对象 | Align to Key Object | 图案 | 214.67, 188.67, 14, 14 | 无深色选中底 | — |
