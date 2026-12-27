@@ -337,6 +337,16 @@ pub struct TableRow {
     pub buttons: &'static [&'static str],
 }
 
+/// A note of those the host fills in ([`SettingsDialog::set_notes`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Note {
+    /// What it is about.
+    pub name: String,
+    pub text: String,
+    /// Where that is; also shown when the pointer is on it.
+    pub path: String,
+}
+
 /// The Preferences window.
 #[derive(Default)]
 pub struct SettingsDialog {
@@ -369,6 +379,8 @@ pub struct SettingsDialog {
     /// is chosen.
     tables: Vec<(&'static str, Vec<TableRow>)>,
     chosen: Option<(&'static str, usize)>,
+    /// The notes the host fills in, each a name with a text, by their title.
+    notes: Vec<(&'static str, Vec<Note>)>,
     /// Host buttons for the row chosen.
     row_buttons: &'static [&'static str],
     /// The UI language when the window opened and the Language value shown: a
@@ -444,6 +456,12 @@ impl SettingsDialog {
         }
         self.tables.retain(|(of, _)| *of != label);
         self.tables.push((label, rows));
+    }
+
+    /// Fills the notes called `title`.
+    pub fn set_notes(&mut self, title: &'static str, notes: Vec<Note>) {
+        self.notes.retain(|(of, _)| *of != title);
+        self.notes.push((title, notes));
     }
 
     /// The row chosen in the table called `label`.
@@ -918,6 +936,24 @@ impl SettingsDialog {
                         });
                         ui.add_space(40.0);
                     });
+            }
+            Item::Notes(title) => {
+                let notes = self.notes.iter().find(|(of, _)| of == title);
+                let notes = notes.map(|(_, notes)| &notes[..]).unwrap_or_default();
+                if notes.is_empty() {
+                    return;
+                }
+                ui.label(tr(title));
+                for note in notes {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&note.name).color(color::TEXT_STRONG));
+                        let path = RichText::new(&note.path).color(color::TEXT_DIM);
+                        let shown = ui.add(egui::Label::new(path).truncate());
+                        shown.on_hover_text(&note.path);
+                    });
+                    ui.add(egui::Label::new(&note.text).wrap());
+                }
+                ui.add_space(8.0);
             }
             Item::Preview(_) => expression_preview::show(ui, &self.draft),
             Item::When(w, item) => {
