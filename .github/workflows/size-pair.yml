@@ -1,0 +1,46 @@
+name: size pair
+on:
+  push:
+    branches: ['tmp/pair-*']
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, ROUNDS: '8', LONGEST: '2100', PYTHONUTF8: '1' }
+jobs:
+  pair:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: echo "W=$(cygpath -m "$RUNNER_TEMP")/work" >> "$GITHUB_ENV"
+      - run: mkdir -p $W && cp tools/tmp/*.py $W/ && git cat-file -e f3f44e0f004b62f8bd339ad24441e418ac2f6676 && git cat-file -e ef2167bb5c189d7ff149c58990799171c25e3a7e && ls $W
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: dev
+        run: |
+          git checkout -q f3f44e0f004b62f8bd339ad24441e418ac2f6676
+          cargo rustc --release --locked -p bae --bin bae -- -C save-temps --print link-args > $W/d.txt
+          mkdir -p $W/exes/D && cp target/release/bae.exe $W/exes/D/D.exe; echo "SIZE D $(stat -c %s $W/exes/D/D.exe)"
+          python -u $W/reorder.py $W/d.txt target/release/bae.exe $W/exes D 1 2
+      - name: with the schemas as text
+        run: |
+          git checkout -q ef2167bb5c189d7ff149c58990799171c25e3a7e
+          cargo xtask schemas; git diff --stat; cp crates/bae-model/command-schemas.txt $W/
+          cargo rustc --release --locked -p bae --bin bae -- -C save-temps --print link-args > $W/s.txt
+          mkdir -p $W/exes/S && cp target/release/bae.exe $W/exes/S/S.exe; echo "SIZE S $(stat -c %s $W/exes/S/S.exe)"
+          python -u $W/reorder.py $W/s.txt target/release/bae.exe $W/exes S 1 2
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: files, path: "${{ runner.temp }}/work/*.txt", retention-days: 7 }
+      - name: compare
+        if: ${{ !cancelled() }}
+        run: |
+          cd $W; all=""; for n in D S D1 S1 D2 S2; do [ -f exes/$n/$n.exe ] && all="$all $n=exes/$n/$n.exe"; done; echo "$all"
+          PARTS=tools,start,open,drag python -u speed.py out $all
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: speed, path: "${{ runner.temp }}/work/out/speed.json", retention-days: 7 }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: exes, path: "${{ runner.temp }}/work/exes/?/*.exe", retention-days: 7 }
