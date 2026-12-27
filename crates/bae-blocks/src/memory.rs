@@ -90,6 +90,7 @@ pub struct TeamQueue {
     pub id: u64,
     pub queue: Queue,
     pub writing: bool,
+    pub thread: Option<JoinHandle<()>>,
     /// The last try failed: the share went away.
     pub failing: bool,
 }
