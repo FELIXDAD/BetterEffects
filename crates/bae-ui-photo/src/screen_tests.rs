@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use bae_blocks::{Blocks, OpenBlocks, Record};
 use bae_gpu::viewport::ViewportTextureRegistry;
+use bae_gpu::wgpu;
 use bae_model::tiles::Content;
 use bae_model::{AuthorId, BlockName, CommandRegistry, Op, PrimPath, Stage, Tiles, Value};
 use bae_photo::brush::Point;
@@ -216,33 +217,40 @@ const MODES: [&str; 26] = [
 
 #[test]
 fn the_card_blends_as_the_processor() {
+    blends(8);
+}
+
+#[test]
+fn the_card_blends_16_bits_as_the_processor() {
+    blends(16);
+}
+
+fn blends(depth: u8) {
     let Some(mut screen) = screen() else { return };
     let mut wrong = Vec::new();
-    for depth in [8, 16] {
-        for mode in MODES {
-            let mut desk = Desk::new(depth);
-            let photo = desk.photo.clone();
-            desk.layer(&photo, json!({}));
-            let looks = json!({"blend_mode": mode, "opacity": 80, "fill_opacity": 60});
-            desk.layer(&photo, looks);
-            desk.layer(&photo, json!({"blend_mode": mode}));
-            let plan = desk.plan();
-            show(&mut screen, &desk.blocks, &plan, 0);
-            let (most, many) = differ(&screen, &plan, &desk.blocks);
-            println!("{depth} {mode}: {most}, {many} of a million more than 2");
-            // (Where a color is one or the other a hair decides.)
-            let jumps = [
-                "hard_mix",
-                "darker_color",
-                "lighter_color",
-                "color_burn",
-                "color_dodge",
-                "vivid_light",
-                "divide",
-            ];
-            if most > 2 && !(jumps.contains(&mode) && many < 5000) {
-                wrong.push((depth, mode, most, many));
-            }
+    for mode in MODES {
+        let mut desk = Desk::new(depth);
+        let photo = desk.photo.clone();
+        desk.layer(&photo, json!({}));
+        let looks = json!({"blend_mode": mode, "opacity": 80, "fill_opacity": 60});
+        desk.layer(&photo, looks);
+        desk.layer(&photo, json!({"blend_mode": mode}));
+        let plan = desk.plan();
+        show(&mut screen, &desk.blocks, &plan, 0);
+        let (most, many) = differ(&screen, &plan, &desk.blocks);
+        println!("{depth} {mode}: {most}, {many} of a million more than 2");
+        // (Where a color is one or the other a hair decides.)
+        let jumps = [
+            "hard_mix",
+            "darker_color",
+            "lighter_color",
+            "color_burn",
+            "color_dodge",
+            "vivid_light",
+            "divide",
+        ];
+        if most > 2 && !(jumps.contains(&mode) && many < 5000) {
+            wrong.push((depth, mode, most, many));
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
@@ -331,5 +339,105 @@ fn a_stroke_is_the_same_on_the_way_and_when_it_is_stored() {
         assert_eq!(screen.open_strokes(), 0);
         let (most, _) = differ(&screen, &plan, &desk.blocks);
         assert!(most <= 2, "{most}");
+    }
+}
+
+/// `cargo test -p bae-ui-photo --lib how_long -- --ignored --nocapture`: 4K at its own size, 20
+/// layers as large as the canvas, each of its own tiles. From the first line of a frame's code
+/// until the card is done.
+#[test]
+#[ignore = "a measurement"]
+fn how_long() {
+    use rayon::prelude::*;
+    let Some(mut screen) = screen() else { return };
+    let gpu = bae_gpu::testing::shared_context().unwrap();
+    let mut desk = Desk::new(8);
+    desk.blocks.set_memory(2 << 30);
+    let size = json!({"size": [3840, 2160], "background": "transparent"});
+    desk.photo = desk.run("photo.create", size);
+    let photo = desk.photo.clone();
+    let all: Vec<[i32; 2]> = (0..9).flat_map(|y| (0..15).map(move |x| [x, y])).collect();
+    let mut layers = Vec::new();
+    for n in 0..20u32 {
+        let layer = desk.run("photo.create_layer", json!({"within": photo}));
+        let format = tiles::format(ColorMode::Rgb, 8);
+        let one = |at: &[i32; 2]| {
+            let from = n * 7919 + at[0] as u32 * 131 + at[1] as u32 * 1777;
+            let word = |i: u32| (i / 256 * 3 + i % 256 * 5 + from).wrapping_mul(0x0101_0305);
+            let pixels: Vec<u32> = (0..65536).map(|i| word(i) | 0x8000_0000).collect();
+            let record = Record::new(format, bytemuck::cast_slice(&pixels).to_vec());
+            (*at, Content::Block(desk.blocks.put(record.unwrap())))
+        };
+        let mut pixels = Tiles::new(format);
+        pixels.put(all.par_iter().map(one).collect::<Vec<_>>());
+        desk.set(&layer, "pixels", Value::Tiles(pixels.into()));
+        layers.push(layer);
+    }
+    let ctx = egui::Context::default();
+    let frame = |screen: &mut Card, desk: &Desk, plan: &Arc<Plan>| {
+        let start = Instant::now();
+        let seen = Seen {
+            plan,
+            level: 0,
+            tiles: &all,
+        };
+        let drew = screen.draw(&ctx, &desk.blocks, &seen);
+        let ours = start.elapsed().as_secs_f64() * 1e3;
+        let done = gpu.device().poll(wgpu::PollType::wait_indefinitely());
+        done.unwrap();
+        assert!(drew != Drew::TooMuch);
+        [ours, start.elapsed().as_secs_f64() * 1e3]
+    };
+    let plan = desk.plan();
+    let start = Instant::now();
+    loop {
+        frame(&mut screen, &desk, &plan);
+        if screen.is_whole() {
+            break;
+        }
+    }
+    println!(
+        "all tiles read and sent: {:.0} ms",
+        start.elapsed().as_secs_f64() * 1e3
+    );
+    let told = |what: &str, mut times: Vec<[f64; 2]>| {
+        times.sort_by(|a, b| a[1].total_cmp(&b[1]));
+        let (half, last) = (times[times.len() / 2], times[times.len() - 1]);
+        println!(
+            "{what}: {:.1} ms (slowest {:.1}), {:.1} of it ours",
+            half[1], last[1], half[0]
+        );
+    };
+    for mode in ["normal", "multiply", "color"] {
+        for layer in &layers[1..] {
+            desk.look(layer, json!({"blend_mode": mode}));
+        }
+        frame(&mut screen, &desk, &desk.plan());
+        let mut times = Vec::new();
+        for n in 0..60 {
+            desk.look(&layers[3], json!({"opacity": 20 + n}));
+            let plan = desk.plan();
+            times.push(frame(&mut screen, &desk, &plan));
+        }
+        told(&format!("{mode}, a layer's opacity, all 135 tiles"), times);
+        for size in [100, 2000] {
+            let params = json!({"to": layers[10], "points": [], "color": [0.8, 0.1, 0.1],
+                "opacity": 90, "brush": {"size": size, "hardness": 0, "spacing": 5}});
+            let params: StrokeParams = serde_json::from_value(params).unwrap();
+            let painter = Painter::begin(&desk.stage, desk.blocks.clone(), &params).unwrap();
+            let plan = desk.plan();
+            frame(&mut screen, &desk, &plan);
+            let mut way = screen.begin(&painter);
+            let mut times = Vec::new();
+            for n in 0..90 {
+                let x = f64::from(n) * 30.0;
+                let at = [500.0 + x, 1080.0 + (x / 200.0).sin() * 300.0];
+                screen.print(way.go(Point { at, pressure: 1.0 }));
+                times.push(frame(&mut screen, &desk, &plan));
+            }
+            told(&format!("{mode}, brush {size}"), times);
+            screen.forget();
+            frame(&mut screen, &desk, &plan);
+        }
     }
 }

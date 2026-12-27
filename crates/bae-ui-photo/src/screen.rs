@@ -15,7 +15,7 @@ use bae_photo::blend::Mode;
 use bae_photo::brush::{Dab, Tip};
 use bae_photo::commands::{Painter, Prints};
 use bae_photo::compose::Plan;
-use bae_photo::compose::steps::{self, Look, Part, Step};
+use bae_photo::compose::steps::{self, Channel, Look, Part, Step};
 use bae_photo::paint::Paint;
 use bae_photo::tiles::SIDE;
 use bytemuck::{Pod, Zeroable};
@@ -434,8 +434,11 @@ impl Card {
             return Drew::TooMuch;
         }
         let same = same(&self.last);
+        // (Half a float has eleven bits: where the card has whole words, 16 bits stay 16.)
+        let words = wgpu::Features::TEXTURE_FORMAT_16BIT_NORM;
         let format = match seen.plan.info.depth {
             8 => wgpu::TextureFormat::Rgba8Unorm,
+            16 if self.gpu.features().contains(words) => wgpu::TextureFormat::Rgba16Unorm,
             _ => wgpu::TextureFormat::Rgba16Float,
         };
         if self.pool.format != format {
@@ -827,10 +830,22 @@ impl Card {
             }
             let (blocks, tell, ctx) = (blocks.clone(), self.loads.0.clone(), ctx.clone());
             let (mode, level, format) = (seen.plan.info.mode, seen.level, self.pool.format);
+            let channel = match format {
+                wgpu::TextureFormat::Rgba8Unorm => Channel::Byte,
+                wgpu::TextureFormat::Rgba16Unorm => Channel::Word,
+                _ => Channel::Half,
+            };
             rayon::spawn(move || {
                 let mut read = |name: BlockName| blocks.read(name).ok();
-                let (bytes, missing) =
-                    steps::load(&want.tiles, mode, want.is_mask, want.tile, level, &mut read);
+                let (bytes, missing) = steps::load(
+                    &want.tiles,
+                    mode,
+                    want.is_mask,
+                    want.tile,
+                    level,
+                    channel,
+                    &mut read,
+                );
                 let _ = tell.send(Loaded {
                     key: want.key,
                     format,

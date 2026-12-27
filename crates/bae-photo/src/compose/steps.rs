@@ -277,14 +277,24 @@ impl Steps<'_> {
     }
 }
 
+/// How a channel is written for the graphics card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    Byte,
+    Word,
+    /// Half a float.
+    Half,
+}
+
 /// A tile of the pixels of a layer or a mask for the graphics card: straight RGBA, a mask's in
-/// all of the first three. Of 8 bits a byte a channel, of others half a float.
+/// the first.
 pub fn load(
     tiles: &Tiles,
     mode: ColorMode,
     is_mask: bool,
     tile: [i32; 2],
     level: u32,
+    channel: Channel,
     blocks: &mut dyn Source,
 ) -> (Vec<u8>, Vec<BlockName>) {
     let format = tiles.format();
@@ -306,7 +316,7 @@ pub fn load(
         if let Some(laid) = &laid
             && !is_mask
             && mode == ColorMode::Rgb
-            && bytes == 1
+            && matches!((bytes, channel), (1, Channel::Byte) | (2, Channel::Word))
         {
             return (laid.to_vec(), lacks.missing);
         }
@@ -344,16 +354,18 @@ pub fn load(
         false => [0.0; 4],
     };
     let out = out.into_iter().map(straight);
-    let bytes = match bytes {
-        1 => out
-            .flat_map(|p| p.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8))
+    let one = |v: f32| v.clamp(0.0, 1.0);
+    let bytes = match channel {
+        Channel::Byte => out
+            .flat_map(|p| p.map(|v| (one(v) * 255.0 + 0.5) as u8))
             .collect(),
-        _ => out
-            .flat_map(|p| {
-                p.map(|v| half::f16::from_f32(v).to_le_bytes())
-                    .as_flattened()
-                    .to_vec()
-            })
+        Channel::Word => out
+            .flat_map(|p| p.map(|v| ((one(v) * 65535.0 + 0.5) as u16).to_le_bytes()))
+            .flatten()
+            .collect(),
+        Channel::Half => out
+            .flat_map(|p| p.map(|v| half::f16::from_f32(v).to_le_bytes()))
+            .flatten()
             .collect(),
     };
     (bytes, lacks.missing)
