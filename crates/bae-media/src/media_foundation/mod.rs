@@ -17,6 +17,7 @@ mod encode;
 mod platform;
 mod preroll;
 mod share;
+pub(crate) mod sound;
 #[cfg(test)]
 mod tests;
 mod trim;

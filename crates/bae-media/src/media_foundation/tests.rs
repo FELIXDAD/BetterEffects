@@ -630,40 +630,73 @@ fn benchmark_upload() {
     }
 }
 
-/// The same movie by every way Windows has of naming it: on a share, too, where it was
-/// colour bars and BAE asked for the decoder component.
-#[test]
-fn movies_open_on_shares_and_by_long_paths() {
-    if let Err(MediaError::Unsupported(_)) = Platform::new() {
-        return;
-    }
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/h264-192x128.mp4");
-    let local = file.to_str().unwrap().replace('/', "\\");
+/// A fixture by every way Windows has of naming it, the plain one first; those that
+/// this computer does not have are left out.
+fn by_every_name(fixture: &str) -> Vec<std::path::PathBuf> {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let local = fixtures.join(fixture);
+    let local = local.to_str().unwrap().replace('/', "\\");
     let (drive, rest) = local.split_once(':').unwrap();
     // The share Windows makes of every drive, for administrators.
     let share = format!(r"localhost\{drive}${rest}");
-    let mut opened = 0;
-    for path in [
+    let names = [
         local.clone(),
         format!(r"\\?\{local}"),
         format!(r"\\{share}"),
         format!("//{}", share.replace('\\', "/")),
         format!(r"\\?\UNC\{share}"),
-    ] {
-        let path = Path::new(&path);
-        if let Err(error) = std::fs::File::open(path) {
+    ];
+    let there = |path: &std::path::PathBuf| {
+        let error = std::fs::File::open(path).err();
+        if let Some(error) = &error {
             eprintln!("SKIP: {}: {error}", path.display());
-            continue;
         }
-        let mut source = Source::open_with_hardware(path, false)
+        error.is_none()
+    };
+    let found: Vec<_> = names.into_iter().map(Into::into).filter(there).collect();
+    assert!(found.len() >= 2, "{found:?}");
+    found
+}
+
+/// The same movie by each of its names: on a share it was colour bars, and BAE asked for
+/// the decoder component.
+#[test]
+fn movies_open_on_shares_and_by_long_paths() {
+    if let Err(MediaError::Unsupported(_)) = Platform::new() {
+        return;
+    }
+    for path in by_every_name("h264-192x128.mp4") {
+        let mut source = Source::open_with_hardware(&path, false)
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         for index in [21, 4] {
             let frame = source.decode_cpu(&FrameRequest::new(index)).unwrap();
             assert_picture(&frame, index);
         }
-        opened += 1;
     }
-    assert!(opened >= 2, "{opened}");
+}
+
+/// So does the sound that Media Foundation reads: the same by each of its names, also
+/// that of a stream, which nothing but its content says what it is.
+#[test]
+fn sound_opens_on_shares_and_by_long_paths() {
+    use crate::AudioSource as _;
+    if let Err(MediaError::Unsupported(_)) = Platform::new() {
+        return;
+    }
+    for name in ["sound/he-aac-said.m4a", "sound/he-aac.aac"] {
+        let heard: Vec<_> = by_every_name(name)
+            .iter()
+            .map(|path| {
+                let sound = sound::Decoder::open(path, None);
+                assert!(sound.is_ok(), "{}: {:?}", path.display(), sound.err());
+                let mut sound = crate::FileAudio::open(path).unwrap();
+                assert_eq!(sound.info().sample_rate, 44_100);
+                sound.read(0, 100_000).unwrap().samples
+            })
+            .collect();
+        assert!(heard[0].len() > 120_000, "{name}: {}", heard[0].len());
+        assert!(heard.iter().all(|h| *h == heard[0]), "{name}");
+    }
 }
 
 /// A file that is not found is not a file in need of another decoder.
