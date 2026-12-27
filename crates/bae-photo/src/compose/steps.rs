@@ -329,11 +329,11 @@ pub fn load(
             missing.extend(lacks);
             let half = |at: &[u8]| f32::from(half::f16::from_le_bytes([at[0], at[1]]));
             // (Where a part of it is nothing there is some of what is outside.)
-            let one = |p: &[u8]| {
+            let one = |p: &[u8; 8]| {
                 let there = half(&p[6..8]);
                 half(&p[..2]) * there + soft.ground * (1.0 - there)
             };
-            Some(bytes.chunks_exact(8).map(one).collect())
+            Some(bytes.as_chunks::<8>().0.iter().map(one).collect())
         });
         missing.sort_unstable();
         missing.dedup();
