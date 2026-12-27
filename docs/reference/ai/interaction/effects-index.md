@@ -61,8 +61,8 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | 47 | 效果 ▸ 路径查找器 ▸ 裁剪 | [无选项窗](effects-without-dialog.md) | AI-FXNOW-029、AI-FXNOW-030 | `ai:effect/Live Pathfinder Crop`、`ai:menu/Live Pathfinder Crop` |
 | 48 | 效果 ▸ 路径查找器 ▸ 轮廓 | [无选项窗](effects-without-dialog.md) | AI-FXNOW-031、AI-FXNOW-032 | `ai:effect/Live Pathfinder Outline`、`ai:menu/Live Pathfinder Outline` |
 | 49 | 效果 ▸ 路径查找器 ▸ 实色混合 | [无选项窗](effects-without-dialog.md) | AI-FXNOW-033、AI-FXNOW-034 | `ai:effect/Live Pathfinder Hard Mix`、`ai:menu/Live Pathfinder Hard Mix` |
-| 50 | 效果 ▸ 路径查找器 ▸ 透明混合... | [选项窗](pathfinder-options.md) | AI-FXPATH-001、AI-FXPATH-002 | `ai:effect/Live Pathfinder Soft Mix`、`ai:menu/Live Pathfinder Soft Mix` |
-| 51 | 效果 ▸ 路径查找器 ▸ 陷印... | [选项窗](pathfinder-options.md) | AI-FXPATH-003、AI-FXPATH-004 | `ai:effect/Live Pathfinder Trap`、`ai:menu/Live Pathfinder Trap` |
+| 50 | 效果 ▸ 路径查找器 ▸ 透明混合... | [选项窗](pathfinder-effect-options.md) | AI-FXPATH-001、AI-FXPATH-002 | `ai:effect/Live Pathfinder Soft Mix`、`ai:menu/Live Pathfinder Soft Mix` |
+| 51 | 效果 ▸ 路径查找器 ▸ 陷印... | [选项窗](pathfinder-effect-options.md) | AI-FXPATH-003、AI-FXPATH-004 | `ai:effect/Live Pathfinder Trap`、`ai:menu/Live Pathfinder Trap` |
 | 52 | 效果 ▸ 转换为形状 ▸ 矩形... | [选项窗](convert-to-shape.md) | AI-CONVERTSHAPE-001 | `ai:effect/Live Rectangle`、`ai:menu/Live Rectangle` |
 | 53 | 效果 ▸ 转换为形状 ▸ 圆角矩形... | [选项窗](convert-to-shape.md) | AI-CONVERTSHAPE-002 | `ai:effect/Live Rounded Rectangle`、`ai:menu/Live Rounded Rectangle` |
 | 54 | 效果 ▸ 转换为形状 ▸ 椭圆... | [选项窗](convert-to-shape.md) | AI-CONVERTSHAPE-003 | `ai:effect/Live Ellipse`、`ai:menu/Live Ellipse` |

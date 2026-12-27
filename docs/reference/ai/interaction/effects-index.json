@@ -693,7 +693,7 @@
         "ai:effect/Live Pathfinder Soft Mix",
         "ai:menu/Live Pathfinder Soft Mix"
       ],
-      "record": "pathfinder-options.md",
+      "record": "pathfinder-effect-options.md",
       "cases": [
         "AI-FXPATH-001",
         "AI-FXPATH-002"
@@ -707,7 +707,7 @@
         "ai:effect/Live Pathfinder Trap",
         "ai:menu/Live Pathfinder Trap"
       ],
-      "record": "pathfinder-options.md",
+      "record": "pathfinder-effect-options.md",
       "cases": [
         "AI-FXPATH-003",
         "AI-FXPATH-004"
