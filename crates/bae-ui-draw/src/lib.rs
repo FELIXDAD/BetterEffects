@@ -13,6 +13,7 @@ mod layers;
 mod names;
 mod objects;
 mod open;
+mod same;
 mod save;
 mod selected;
 mod state;
@@ -271,6 +272,15 @@ const ZH: &[(&str, &str)] = &[
     ("Arrange Objects", "排列对象"),
     ("Pathfinder", "路径查找器"),
     ("Offset Path", "偏移路径"),
+    ("Join", "连接"),
+    ("Add Anchor Points", "添加锚点"),
+    ("Remove Anchor Points", "移去锚点"),
+    ("Reverse Path Direction", "反转路径方向"),
+    ("Average", "平均"),
+    ("Make Compound Path", "建立复合路径"),
+    ("Release Compound Path", "释放复合路径"),
+    ("Divide Objects Below", "分割下方对象"),
+    ("Outline Stroke", "轮廓化描边"),
     ("Group Objects", "编组"),
     ("Ungroup Objects", "取消编组"),
 ];

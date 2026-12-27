@@ -43,6 +43,15 @@ struct Kept {
     looks: BTreeMap<PrimPath, Look>,
 }
 
+/// What a command that is about to run has selected.
+#[derive(Debug)]
+enum Later {
+    /// The names of prims, which are theirs wherever they go.
+    Names(Vec<String>),
+    /// Whatever is not one of these, and what is selected and still there.
+    New(HashSet<String>),
+}
+
 #[derive(Debug)]
 pub struct DrawState {
     /// What the pointer does on the canvas.
@@ -67,6 +76,8 @@ pub struct DrawState {
     pub restyle: Vec<(serde_json::Value, bool)>,
     /// The families of fonts that were used last.
     pub recent_fonts: Vec<String>,
+    /// The last item of Select ▸ Same and Object, for Reselect.
+    pub last_choice: Option<&'static str>,
     /// Where a tool was clicked that asks for a size.
     pub clicked: Point,
     /// The point a dialog is about that a tool opened with a click there.
@@ -94,7 +105,7 @@ pub struct DrawState {
     seen: Arc<Seen>,
     /// What is to be selected once the project is another than at this revision: the names of
     /// prims, which are theirs wherever they go.
-    later: Option<(u64, Vec<String>)>,
+    later: Option<(u64, Later)>,
     /// What menus and keys asked of the canvas, until it is drawn.
     asked: Vec<String>,
 }
@@ -126,6 +137,7 @@ impl Default for DrawState {
             typed: None,
             restyle: Vec::new(),
             recent_fonts: Vec::new(),
+            last_choice: None,
             clicked: Point::ZERO,
             about: None,
             drawing: None,
@@ -221,7 +233,17 @@ impl DrawState {
             .later
             .take_if(|(revision, _)| *revision != stage.revision())
         {
-            Some((_, names)) => Some(names),
+            Some((_, Later::Names(names))) => Some(names),
+            Some((_, Later::New(before))) => {
+                let mut names = Vec::new();
+                if let Some(drawing) = self.drawing(stage) {
+                    for layer in query::layers(stage, &drawing) {
+                        new_ones(stage, &layer, &before, &mut names);
+                    }
+                }
+                names.extend(self.selection.iter().map(|s| s.name().to_owned()));
+                Some(names)
+            }
             None if self.there == Some(stage.revision()) => None,
             None if self.selection.iter().all(|s| stage.has_prim(s)) => None,
             None => Some(self.selection.iter().map(|s| s.name().to_owned()).collect()),
@@ -305,7 +327,21 @@ impl DrawState {
 
     /// Selects those with these names of prims after the command that is about to run.
     pub fn select_after(&mut self, stage: &Stage, names: Vec<String>) {
-        self.later = Some((stage.revision(), names));
+        self.later = Some((stage.revision(), Later::Names(names)));
+    }
+
+    /// Selects what is new after the command that is about to run, and keeps what is selected.
+    pub fn select_new_after(&mut self, stage: &Stage) {
+        let mut before = HashSet::new();
+        let mut open = Vec::new();
+        if let Some(drawing) = self.drawing(stage) {
+            open = query::layers(stage, &drawing);
+        }
+        while let Some(path) = open.pop() {
+            open.extend(query::artwork(stage, &path));
+            before.insert(path.name().to_owned());
+        }
+        self.later = Some((stage.revision(), Later::New(before)));
     }
 
     pub fn ask(&mut self, action: &str) {
@@ -318,6 +354,16 @@ impl DrawState {
 
     pub fn choose_layer(&mut self, layer: PrimPath) {
         self.layer = Some(layer);
+    }
+}
+
+/// The names of the outermost objects in `within` that are not among `before`.
+fn new_ones(stage: &Stage, within: &PrimPath, before: &HashSet<String>, out: &mut Vec<String>) {
+    for path in query::artwork(stage, within) {
+        match before.contains(path.name()) {
+            true => new_ones(stage, &path, before, out),
+            false => out.push(path.name().to_owned()),
+        }
     }
 }
 

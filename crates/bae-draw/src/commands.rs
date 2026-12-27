@@ -4,11 +4,13 @@
 mod align;
 mod art;
 mod artboard;
+mod cut;
 mod drawing;
 mod look;
 mod order;
 mod path;
 mod pathfinder;
+mod paths;
 mod points;
 mod text;
 
@@ -33,6 +35,7 @@ pub use look::NewItem;
 pub use order::To;
 pub use path::AnchorChange;
 pub use pathfinder::{OffsetJoins, PathfinderHow};
+pub use paths::AverageAxis;
 pub use points::{DeletePoints, PointsOf};
 
 pub fn register_commands(to: &mut CommandRegistry) -> Result<(), CommandError> {
@@ -59,7 +62,17 @@ pub fn register_commands(to: &mut CommandRegistry) -> Result<(), CommandError> {
     to.register(points::DeletePoints)?;
     to.register(text::SetArtText)?;
     to.register(text::SetArtTextStyle)?;
-    // Covers in part: `ai:menu/OffsetPath v22`: the command, not compared with Illustrator yet
+    to.register(paths::JoinPaths)?;
+    to.register(paths::AddAnchors)?;
+    to.register(paths::ReversePaths)?;
+    // Covers in part: `ai:menu/average`: not compared in a window yet
+    to.register(paths::AveragePoints)?;
+    to.register(paths::RemoveAnchors)?;
+    to.register(paths::MakeCompound)?;
+    to.register(paths::ReleaseCompound)?;
+    to.register(cut::DivideBelow)?;
+    to.register(cut::OutlineStroke)?;
+    // Covers in part: `ai:menu/OffsetPath v23`: not of open paths as Illustrator, not compared with it yet
     to.register(pathfinder::OffsetPath)?;
     to.register(pathfinder::Pathfinder)?;
     // Covers in part: `ai:menu/sendToFront`, `ai:menu/sendForward`: the command only, no menu item
