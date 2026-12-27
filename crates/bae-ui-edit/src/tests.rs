@@ -9,11 +9,13 @@ use bae_ui::{Invocation, Panel, PanelContext, PanelId};
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2};
 use serde_json::{Value, json};
 
-use bae_ui_panels::table::{DialogSide as _, Value as Said, Values};
+use bae_ui_panels::table::{DialogSide as _, Listed, Value as Said, Values};
 
 use crate::session::{SharedEdit, Tool};
 use crate::timeline::TimelinePanel;
 use crate::{actions, dialogs, session, windows};
+
+mod measured;
 
 const SCREEN: Rect = Rect {
     min: Pos2::ZERO,
@@ -47,6 +49,7 @@ impl Bench {
     fn new() -> Self {
         let mut commands = CommandRegistry::with_builtins();
         bae_edit::register_commands(&mut commands).unwrap();
+        bae_motion::register_commands(&mut commands);
         let session = SharedEdit::default();
         let mut bench = Bench {
             ctx: bae_ui::testing::ctx_with_fonts(),
@@ -176,6 +179,7 @@ impl Bench {
             self.said.push(id.clone());
             let own = [
                 "attr.",
+                "key.",
                 "clip.",
                 "gap.",
                 "track.",
@@ -280,6 +284,12 @@ fn a_clip_is_moved_with_its_sound() {
     // Up a track; the sound stays on its own.
     b.drag(at("V1", 3.0), at("V2", 3.0));
     assert_eq!(b.picture(), ["V1 0-2@4", "V2 2-4@4", "A1 0-2@4 2-4@4"]);
+    // Beyond the last there is a new one, for a sound below them.
+    b.drag(at("V2", 3.0), pos2(at("V2", 3.0).x, 90.0));
+    assert_eq!(b.picture(), ["V1 0-2@4", "V3 2-4@4", "A1 0-2@4 2-4@4"]);
+    b.drag(at("A1", 1.0), pos2(at("A1", 1.0).x, 365.0));
+    let there = ["V1 0-2@4", "V3 2-4@4", "A1 2-4@4", "A3 0-2@4"];
+    assert_eq!(b.picture(), there);
 }
 
 /// Items of the project: covered is what is there, with Ctrl it makes room.
@@ -324,6 +334,12 @@ fn items_come_from_the_project() {
     drop(&mut b, &["/film"], at("A1", 1.0));
     assert_eq!(b.picture()[0], "V1 0-1@4 1-21@0 21-24@5");
     b.keys = Modifiers::NONE;
+    assert!(b.stage.undo(&b.author).is_some());
+    // Above all of them it is on a new one, one step too.
+    drop(&mut b, &["/still"], pos2(ZERO + 100.0, 90.0));
+    assert_eq!(b.picture(), ["V1 0-4@4", "V3 1-6@0", "A1 0-4@4"]);
+    assert!(b.stage.undo(&b.author).is_some());
+    assert_eq!(b.timeline().tracks.len(), 4);
     // Itself it does not take.
     let own = b.timeline().sequence.path.to_string();
     egui::DragAndDrop::set_payload(&b.ctx, items(&[&own]));
@@ -449,10 +465,10 @@ fn escape_takes_it_back() {
         repeat: false,
         modifiers: Modifiers::NONE,
     };
-    // A clip, then a rectangle over both: what was selected before is selected again.
-    for (from, to) in [
-        (at("V1", 1.0), at("V1", 3.0)),
-        (at("V2", 0.5), at("V1", 3.5)),
+    // A clip, then a rectangle over both: what that has taken by then stays (PR-TIMELINE-194).
+    for (from, to, selected) in [
+        (at("V1", 1.0), at("V1", 3.0), 2),
+        (at("V2", 0.5), at("V1", 3.5), 4),
     ] {
         let press = b.button(from, true);
         b.frame(vec![Event::PointerMoved(from)]);
@@ -463,7 +479,7 @@ fn escape_takes_it_back() {
         let release = b.button(to, false);
         b.frame(vec![release]);
         b.frame(Vec::new());
-        assert_eq!(b.selected(), 2);
+        assert_eq!(b.selected(), selected);
     }
     assert!(b.said.is_empty(), "{:?}", b.said);
     assert_eq!(b.picture()[0], "V1 0-2@4 2-4@4");
@@ -835,7 +851,6 @@ fn the_room_of_the_tracks() {
 #[test]
 fn markers_are_added_and_found() {
     let mut b = Bench::new();
-    bae_motion::register_commands(&mut b.commands);
     let source = SharedEdit::both().1;
     b.session.lock().source = Some(source.clone());
     b.film(0.0, 4.0);
@@ -937,7 +952,11 @@ fn effects_and_transitions_are_dropped_on_clips() {
         })
     };
     let push = || EffectDrag::Transition("AE_Impact_Dissolve".into());
-    for (place, before, after) in [(3.0, 12, 13), (3.4, 0, 25), (2.6, 25, 0)] {
+    // (PR-EFFECTS-109 to 112.)
+    for beside in [2.8, 3.2] {
+        assert!(!drop(&mut b, push(), at("V1", beside)));
+    }
+    for (place, before, after) in [(3.0, 12, 13), (3.1, 0, 25), (2.9, 25, 0)] {
         assert!(drop(&mut b, push(), at("V1", place)));
         let is = Some(("AE_Impact_Dissolve".to_owned(), before, after));
         assert_eq!(cut(&b, TrackKind::Video), is);
@@ -1035,6 +1054,82 @@ fn clips_are_cut_and_pasted() {
     assert_eq!(places(&b, audio.unwrap()), places(&b, 0));
 }
 
+/// PR-TIMELINE-036, 107, 110 and 117: only on the tracks that are targeted, and on all of them where
+/// none is.
+#[test]
+fn what_is_targeted() {
+    let mut b = Bench::new();
+    b.film(0.0, 4.0);
+    b.plain();
+    b.action("edit.target", json!({"of": "audio"}));
+    b.session.lock().go_to(s(2.0));
+    b.action("edit.select_at_playhead", Value::Null);
+    assert_eq!(b.selected(), 1);
+    b.action("edit.deselect_all", Value::Null);
+    b.action("edit.add_edit", Value::Null);
+    assert_eq!(b.picture(), ["V1 0-2@4 2-4@6", "A1 0-4@4"]);
+    // The sound stays with the first half.
+    let linked: Vec<usize> = {
+        let t = b.timeline();
+        let own = t.tracks.iter().find(|t| t.info.kind == TrackKind::Video);
+        let own = own.unwrap().clips().iter();
+        own.map(|c| t.linked(&c.path).len()).collect()
+    };
+    assert_eq!(linked, [2, 1]);
+    assert!(b.stage.undo(&b.author).is_some());
+    // (Once for all of them, once for none.)
+    for _ in 0..2 {
+        b.action("edit.target", json!({"of": "video"}));
+    }
+    assert!(b.session.lock().targets().is_empty());
+    b.action("edit.add_edit", Value::Null);
+    assert_eq!(b.picture(), ["V1 0-2@4 2-4@6", "A1 0-2@4 2-4@6"]);
+    b.action("edit.select_at_playhead", Value::Null);
+    assert_eq!(b.selected(), 2);
+}
+
+/// PR-TIMELINE-051 and 054: what was pasted is selected, and a transition over a cut came along only
+/// with both clips of it.
+#[test]
+fn what_is_pasted() {
+    let mut b = Bench::new();
+    b.film(0.0, 3.0);
+    b.film(3.0, 6.0);
+    b.plain();
+    let second = b.timeline().tracks[0].clips()[1].path.clone();
+    b.run(
+        "transition.add",
+        json!({"ends": [{"clip": second, "edge": "in"}], "match_name": "AE_Impact_Dissolve", "duration": s(1.0)}),
+    );
+    b.session.lock().sync(&b.stage);
+    let fades = |b: &Bench| -> usize {
+        let t = b.timeline();
+        let own = t.tracks[0].clips().iter();
+        own.filter(|c| c.transition_in.is_some() || c.transition_out.is_some())
+            .count()
+    };
+    assert_eq!(fades(&b), 1);
+    for (clip, at_end, all) in [(4.5, 6.0, 1), (1.0, 9.0, 1)] {
+        b.click(at("V1", clip));
+        b.action("edit.copy", Value::Null);
+        b.session.lock().go_to(s(at_end));
+        b.action("edit.paste", Value::Null);
+        b.session.lock().sync(&b.stage);
+        assert_eq!(fades(&b), all);
+        assert_eq!(b.session.lock().playhead(), s(at_end + 3.0));
+        let t = b.timeline();
+        let chosen = b.session.lock().chosen();
+        assert_eq!(chosen.len(), 2);
+        let starts = chosen.iter().map(|c| t.clip(c).unwrap().1.place.start());
+        assert!(starts.into_iter().all(|start| start == s(at_end)));
+    }
+    b.action("edit.select_all", Value::Null);
+    b.action("edit.copy", Value::Null);
+    b.session.lock().go_to(s(12.0));
+    b.action("edit.paste", Value::Null);
+    assert_eq!(fades(&b), 2);
+}
+
 /// What a menu is about is selected when it opens: a clip with what it is linked with, unless it is
 /// selected already, or an edit point.
 #[test]
@@ -1075,7 +1170,6 @@ fn a_right_click_selects_what_it_is_on() {
 #[test]
 fn labels_of_clips() {
     let mut b = Bench::new();
-    bae_motion::register_commands(&mut b.commands);
     b.film(0.0, 3.0);
     b.film(3.0, 6.0);
     b.plain();
@@ -1139,7 +1233,6 @@ impl Bench {
 fn dialogs_do_what_they_say() {
     let text = |t: &str| Said::Text(t.into());
     let mut b = Bench::new();
-    bae_motion::register_commands(&mut b.commands);
     b.film(0.0, 4.0);
     // Nothing is selected: there is nothing to do it to.
     assert_eq!(b.dialog("pr.speed", &[]), None);
@@ -1198,6 +1291,20 @@ fn dialogs_do_what_they_say() {
         (now.size[0], now.frame_rate.num, now.frame_rate.den),
         (1080, 30_000, 1001)
     );
+    // A rate the list does not have stays when something else is changed.
+    let rate = bae_model::FrameRate {
+        num: 120_000,
+        den: 1001,
+    };
+    let sequence = b.timeline().sequence.path.clone();
+    let value = bae_model::Value::FrameRate(rate);
+    let fast = json!({"path": sequence, "attr": "frame_rate", "value": value});
+    b.run("attr.set", fast);
+    b.session.lock().sync(&b.stage);
+    b.dialog("pr.sequence_settings", &[("width", Said::Number(720.0))])
+        .unwrap();
+    let now = b.timeline().sequence;
+    assert_eq!((now.size, now.frame_rate), ([720, 1080], rate));
 
     // A new one is the one that is shown.
     let uhd = [
@@ -1212,6 +1319,98 @@ fn dialogs_do_what_they_say() {
         [3840, 2160]
     );
     assert_eq!(b.dialog("pr.new_sequence", &[("name", text("  "))]), None);
+    // One of the presets says the size and the rate.
+    let side = dialogs::Dialogs::new(b.session.clone());
+    let window = windows::tables().get("pr.new_sequence").unwrap();
+    let list = window.part("presets").unwrap();
+    let mut requests = PanelRequests::default();
+    let mut cx = PanelContext::new(
+        &b.id,
+        "Timeline",
+        &b.stage,
+        &b.author,
+        &b.resources,
+        &mut requests,
+    );
+    let mut values = Values::new();
+    side.opens(&cx, window, &mut values);
+    assert_eq!(side.rows(&cx, list, &values), 6 + 5);
+    let open = Listed::Open {
+        row: "UHD (4K)".into(),
+        open: true,
+    };
+    side.listed(&mut cx, list, open, &mut values);
+    assert_eq!(side.rows(&cx, list, &values), 6 + 5 + 5);
+    let one = Listed::Select(vec!["UHD (4K) 50 fps".into()]);
+    side.listed(&mut cx, list, one, &mut values);
+    assert_eq!(values["width"], Said::Number(3840.0));
+    assert_eq!(values["rate"], text("50"));
+}
+
+/// What several clips have several of is empty, and stays what it is for each of them.
+#[test]
+fn speeds_of_several_clips() {
+    let text = |t: &str| Said::Text(t.into());
+    let mut b = Bench::new();
+    b.film(0.0, 4.0);
+    b.film(6.0, 10.0);
+    b.plain();
+    b.click(at("V1", 7.0));
+    b.dialog("pr.speed", &[("speed", Said::Number(200.0))])
+        .unwrap();
+    let all = |b: &Bench| -> Vec<(f64, f64, bool)> {
+        let t = b.timeline();
+        let own = t.tracks[0].clips().iter().map(|c| c.place);
+        own.map(|p| (p.speed, p.duration().as_seconds(), p.reverse))
+            .collect()
+    };
+    assert_eq!(all(&b), [(100.0, 4.0, false), (200.0, 2.0, false)]);
+    b.action("edit.select_all", Value::Null);
+    let window = windows::tables().get("pr.speed").unwrap();
+    let side = dialogs::Dialogs::new(b.session.clone());
+    let mut requests = PanelRequests::default();
+    let cx = PanelContext::new(
+        &b.id,
+        "Timeline",
+        &b.stage,
+        &b.author,
+        &b.resources,
+        &mut requests,
+    );
+    let mut values = Values::new();
+    side.opens(&cx, window, &mut values);
+    let empty = |id: &str| side.is_mixed(window, window.part(id).unwrap());
+    assert!(empty("speed") && empty("duration") && !empty("reverse"));
+    assert_eq!(values.get("speed"), None);
+    b.dialog("pr.speed", &[("reverse", Said::On(true))])
+        .unwrap();
+    assert_eq!(all(&b), [(100.0, 4.0, true), (200.0, 2.0, true)]);
+    b.dialog("pr.speed", &[("duration", text("00:00:01:00"))])
+        .unwrap();
+    assert_eq!(all(&b), [(400.0, 1.0, true), (400.0, 1.0, true)]);
+}
+
+/// After a jump the playhead is seen again, and who scrolls away from it is left alone.
+#[test]
+fn the_playhead_stays_in_sight() {
+    let mut b = Bench::new();
+    b.film(0.0, 16.0);
+    b.plain();
+    b.frame(Vec::new());
+    let from = |b: &Bench| b.session.lock().view().unwrap().from.as_seconds();
+    b.session.lock().go_to(s(5.0));
+    b.frame(Vec::new());
+    assert_eq!(from(&b), 0.0);
+    b.action("edit.go", json!({"to": "end"}));
+    b.frame(Vec::new());
+    let left = from(&b);
+    assert!(left > 6.0 && left < 16.0, "{left}");
+    b.session.lock().view().unwrap().from = Time::ZERO;
+    b.frame(Vec::new());
+    assert_eq!(from(&b), 0.0);
+    b.action("edit.go", json!({"to": "start"}));
+    b.frame(Vec::new());
+    assert_eq!(from(&b), 0.0);
 }
 
 /// A click on a gap selects it, and Delete closes it as far as the other tracks have room; behind

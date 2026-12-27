@@ -38,9 +38,11 @@ impl Scale {
 pub(crate) const ROW: f32 = 41.0;
 /// Between the picture and the sound.
 pub(crate) const MIDDLE: f32 = 5.0;
-/// No track is less or more.
-const LOW: f32 = 16.0;
-const HIGH: f32 = 600.0;
+/// No track is less or more, and how high all are when all are made larger (measured,
+/// PR-TIMELINE-042 to 044).
+pub(crate) const LOW: f32 = 17.0;
+pub(crate) const HIGH: f32 = 476.0;
+pub(crate) const LARGE: f32 = 65.0;
 
 /// A track on the screen.
 #[derive(Clone, Copy, Debug)]
@@ -127,6 +129,19 @@ impl Rows {
         let far = |r: &&Row| (r.rect.y_range().clamp(y) - y).abs();
         let all = self.all.iter().filter(|r| is(r));
         all.min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+
+    /// The half where `y` is beyond all of its tracks.
+    pub fn beyond(&self, y: f32) -> Option<usize> {
+        let half = (0..2).find(|h| self.halves[*h].y_range().contains(y))?;
+        let own = self.all.iter().filter(|r| r.half == half).map(|r| r.rect);
+        let last = own.reduce(|a, b| a.union(b))?;
+        let off = if half == 0 {
+            last.top() - y
+        } else {
+            y - last.bottom()
+        };
+        (off > 4.0).then_some(half)
     }
 
     /// How far each half can be scrolled.

@@ -480,7 +480,7 @@ Effect-category name: Stylize (风格化). Conventions as stated at the start of
 
 - **What it does:** Roughens the alpha edge with fractal noise and optionally colours the edge band (rust, photocopy looks).
 - **Exact semantics:**
-  - matchName `ADBE Roughen Edges`; category Stylize; 8 bpc; GPU —. Expands bounds: no (works inward from the alpha edge).
+  - matchName `ADBE Roughen Edges`; category Stylize; 8 bpc; GPU —. Expands bounds: no (see below).
 
   | # | Parameter (中文) | param matchName | Type | Default | Range | Units | Notes |
   |---|---|---|---|---|---|---|---|
@@ -505,10 +505,22 @@ Effect-category name: Stylize (风格化). Conventions as stated at the start of
   b    = alpha blurred by three equal boxes, standard deviation 0.37 * Border + 0.5 px (less under 3 px)
   g    = 1 + Edge Sharpness * Scale / 10                      // 11 at 1 and 100 %
   n    = 0.6 * 4b(1 - b) * Fractal Influence * sum over octaves i of 0.757^i * (noise_i - 0.5)
-  alpha' = clamp(b * (0.5 + g * (b + n - 0.5)), 0, 1)         // 0 more than a pixel outside the input
+  alpha' = clamp(b * (0.5 + g * (b + n - 0.5)), 0, 1)
   noise_i: Fractal Noise's Spline; cells of layer height * sqrt(2)/100 * Scale/100, each octave 1.75 times as fine
   ```
-  The noise's cells follow the layer's height (a text or shape layer's is the comp's), so the same Scale is coarser on a taller layer. AE's lattice values are not public: the picture differs, its statistics do not. Types 3–8 are matched by eye only.
+  The noise's cells follow the layer's height (a text or shape layer's is the comp's), so the same Scale is coarser on a taller layer. AE's lattice values are not public: the picture differs, its statistics do not.
+
+  Types 3 to 8, measured in AE 26.2.1 on 2026-12-26/27 (even alphas and edges in 32 bpc; what the noise does by its mean and spread at each distance from an edge). `a` is the alpha before, `s` Edge Sharpness, `S = 4b(1 - b)`, `I` Fractal Influence, `N` the sum over octaves:
+
+  ```
+  3 Cut:        alpha' = clamp(a * (0.5 + (3 + 6 s * Scale) * (b + n - 0.5)), 0, 1)        // Scale 1 at 100 %
+  4 Spiky:      as type 1, but n = I * (0.04 + (N > 0 ? 1.16 : 0.52 S) * N)                // spikes reach far out
+  5 Rusty:      alpha' = a * (1 - pit),  pit = clamp(11 I S (N - 0.08), 0, 1)
+  6 Rusty Color: as 5, and the colour goes to Edge Color by min(1, 2 pit)
+  7 Photocopy:  alpha' = a * ink,  ink = clamp((10/255 + 1 + a - 2 min(1, b + 0.35 I sqrt(S) N)) * (1 + s / 4), 0, 1)
+  8 Photocopy Color: the alpha stays, colour = mix(Edge Color, colour, ink)
+  ```
+  Edges grow outwards as far as the layer's own pixels go: all over a pre-comp or footage with alpha, but only in the box of what a shape, text or masked layer has, and not at all beyond a solid.
 - **Priority:** P1 — popular for hand-made/grunge text looks.
 - **Owner:** bae-effects
 - **Notes:** Evolution semantics (revolutions progress forever; Cycle Evolution loops) are shared with Turbulent Displace (AE-FX-355) and Fractal Noise (effects.md [fx-c]). Implementation hint: share one WGSL fractal-noise module across Roughen Edges, Turbulent Displace and Fractal Noise.
@@ -562,7 +574,13 @@ Effect-category name: Stylize (风格化). Conventions as stated at the start of
 - **What it does:** Smooths the image (bilateral-type blur), posterises its shading and draws edge strokes for a cel-shaded look.
 - **Exact semantics:**
   - matchName `ADBE Cartoonify`; 32 bpc; GPU —.
-  - Parameters (AE order): Render (渲染) popup `ADBE Cartoonify-0001`: 1 Fill (填充), 2 Edges (边缘), 3 Fill & Edges (填充和边缘), default 3 (UNVERIFIED); Detail Radius (细节半径); Detail Threshold (细节阈值); Fill group: Shading Steps (阴影级数), Shading Smoothness (阴影平滑度); Edge group: Threshold (阈值), Width (宽度), Softness (柔和度), Opacity (不透明度); Advanced group: Edge Enhancement (边缘增强), Edge Black Level (边缘黑色阶), Edge Contrast (边缘对比度), Performance. Defaults UNVERIFIED.
+  - Parameters (AE order): Render (渲染) popup `ADBE Cartoonify-0001`: 1 Fill (填充), 2 Edges (边缘), 3 Fill & Edges (填充和边缘), default 3 (UNVERIFIED); Detail Radius (细节半径); Detail Threshold (细节阈值); Fill group: Shading Steps (阴影级数), Shading Smoothness (阴影平滑度); Edge group: Threshold (阈值), Width (宽度), Softness (柔和度), Opacity (不透明度); Advanced group: Edge Enhancement (边缘增强), Edge Black Level (边缘黑色阶), Edge Contrast (边缘对比度). Defaults: 3, 8, 10, 8, 70, 1.6, 1.5, 60, 100, 1, 0, 0.5.
+  - What it does, read as floats from AE 26.2.1 (each to 0.002 or better). Colours are straight, black where the layer is empty and past its edges, and coded: `c = rgb ^ 0.625`. `L` is Rec. 601 luma of `c`. A Gaussian ends at a tenth of its middle: at `2.146 σ`, rounded up.
+    1. Smoothing: a bilateral blur along rows, then columns. `σ = Detail Radius / 2.146` pixels. The difference is that of `L`, Cb, Cr and alpha, squared and added, over `(Detail Threshold / 1000)²`; its weight `exp(-q / 2)` comes from a table with a step each 0.092, and is 0 past the 101st. Alpha is smoothed with the colours. Two rounds for the strokes, three for the shades.
+    2. Shades: `t = L · (Steps - 1)`; its fraction goes through a smoothstep `w = 10^(0.12 · Smoothness - 7)` wide, or, where `w > 1`, through the middle of it stretched to 0–1. `w` is divided by `max(1, 500 · |Sobel L| )` (Sobel over two pixels, weights 1 2 1 over 4). The colour is multiplied by the new `L` over the old.
+    3. Strokes: `E = (5.42 - Contrast) · G(Width · Threshold) - 5 · G(Width) + 0.025 · Black Level`, both Gaussians of `L` with the end of the wider; the picture is multiplied by `1 - Opacity · 2/π · atan(200 · (1 - Softness) · max(0, E))`, still coded.
+    4. Edge Enhancement moves the result, colours times alpha: by `0.25 · Enhancement` times the mean slope of its luma over the square of 7 × 7 pixels around, read bilinearly.
+    5. `rgb = c ^ 1.6`.
 - **Priority:** P2
 - **Owner:** bae-effects
 - **Notes:** Added AE CS6 (11.0).
@@ -616,8 +634,8 @@ Effect-category name: Stylize (风格化). Conventions as stated at the start of
 - **What it does:** At periodic or random intervals applies a colour operation to the layer or makes it transparent.
 - **Exact semantics:**
   - matchName `ADBE Strobe`; 8 bpc; GPU —.
-  - Parameters (AE order): Strobe Color (闪光颜色) white; Blend With Original (与原始图像混合) 0 %; Strobe Duration (secs) (闪光持续时间（秒）) 0.1 (UNVERIFIED); Strobe Period (secs) (闪光周期（秒）) 1.0 (UNVERIFIED); Random Strobe Probability (随机闪光概率) 0 %; Strobe (闪光) popup `ADBE Strobe-0006`: 1 Operates On Color Only (仅对颜色操作), 2 Makes Layer Transparent (使图层透明); Strobe Operator (闪光运算符) popup `ADBE Strobe-0007`: Copy, Add, Subtract, Multiply, Difference, And, Or, Xor, Lighter, Darker, Minimum, Maximum, Screen (default Copy); Random Seed (随机植入) (UNVERIFIED).
-  - Timing: strobe active when `(t − layer_in) mod period < duration`, or on frames chosen with probability p (UNVERIFIED reference time).
+  - Parameters (AE order): Strobe Color (闪光颜色) white; Blend With Original (与原始图像混合) 0 %; Strobe Duration (secs) (闪光持续时间（秒）) 0.5; Strobe Period (secs) (闪光周期（秒）) 1.0; Random Strobe Probability (随机闪光概率) 0 %; Strobe (闪光) popup `ADBE Strobe-0006`: 1 Operates On Color Only (仅对颜色操作), 2 Makes Layer Transparent (使图层透明); Strobe Operator (闪光运算符) popup `ADBE Strobe-0007`: Copy, Add, Subtract, Multiply, Difference, And, Or, Xor, Lighter, Darker, Minimum, Maximum, Screen (default Copy); Random Seed (随机植入) (UNVERIFIED).
+  - Timing (AE 26.2.1): the strobe is on while `t mod period < period - duration`, `t` the layer's time: Strobe Duration is how long the *original* shows, at the end of each period, and with 0 it never does. Each frame is the other way round with the probability p; at 100 % all are. AE's random values are not public.
 - **Priority:** P2
 - **Owner:** bae-effects
 - **Notes:** —
