@@ -1236,6 +1236,7 @@ dependencies = [
  "bae-anim",
  "bae-app",
  "bae-artwork",
+ "bae-blocks",
  "bae-cep",
  "bae-effects",
  "bae-gpu",
@@ -1400,6 +1401,7 @@ dependencies = [
  "flate2",
  "parking_lot",
  "png",
+ "serde",
  "serde_json",
  "tracing",
  "vello",
@@ -1410,6 +1412,7 @@ dependencies = [
 name = "bae-ui-edit"
 version = "0.2.5"
 dependencies = [
+ "bae-anim",
  "bae-app",
  "bae-edit",
  "bae-effects",
@@ -1424,6 +1427,7 @@ dependencies = [
  "bae-ui",
  "bae-ui-panels",
  "egui",
+ "flate2",
  "serde",
  "serde_json",
  "tracing",
@@ -1438,6 +1442,7 @@ dependencies = [
  "bae-anim",
  "bae-app",
  "bae-artwork",
+ "bae-blocks",
  "bae-color",
  "bae-effects",
  "bae-gpu",
