@@ -4,7 +4,7 @@ import json, re, subprocess, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-WITHOUT = ("bae-host", "bae-commands", "bae-cli")
+WITHOUT = ("bae-import", "bae-host", "bae-commands", "bae-cli")
 INTERFACE = re.compile(r"(accesskit|eframe|egui|epaint|muda|rfd|tao|winit|wry|bae-ui)([-_].*)?")
 
 
