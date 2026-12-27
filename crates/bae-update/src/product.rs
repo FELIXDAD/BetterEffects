@@ -23,11 +23,13 @@ pub struct Product {
     pub keys: Vec<[u8; 32]>,
 }
 
-/// (Another only in a program that was compiled to try it, see `keys.rs`.)
-const RELEASES: &[&str] = &[match option_env!("BAE_UPDATE_RELEASES") {
-    Some(other) => other,
-    None => "https://github.com/FELIXDAD/betterAfterEffects/releases",
-}];
+/// (Others only in a program that was compiled to try it, see `keys.rs`.)
+const RELEASES: &str = match option_env!("BAE_UPDATE_RELEASES") {
+    Some(others) => others,
+    None => {
+        "https://github.com/FELIXDAD/betterAfterEffects/releases https://rimlight.studio/bae/releases"
+    }
+};
 
 impl Product {
     /// BAE with its window, as `version`.
@@ -39,7 +41,7 @@ impl Product {
         Product {
             name: "BAE".into(),
             version: Version::parse(version).unwrap_or(Version(0, 0, 0)),
-            releases: RELEASES.iter().map(|at| (*at).to_owned()).collect(),
+            releases: RELEASES.split(' ').map(str::to_owned).collect(),
             package,
             inside: None,
             program: "bae".into(),
@@ -49,6 +51,16 @@ impl Product {
 
     pub(crate) fn package_of(&self, version: Version) -> String {
         self.package.replace("{version}", &version.to_string())
+    }
+
+    /// The small package that makes `version` of the one that runs.
+    pub(crate) fn delta_to(&self, version: Version) -> String {
+        let named = format!("{version}-from-{}", self.version);
+        let name = self.package.replace("{version}", &named);
+        match name.rsplit_once('.') {
+            Some((name, _)) => format!("{name}.zip"),
+            None => name,
+        }
     }
 
     /// The page of a release, to read what is new and to download it by hand.

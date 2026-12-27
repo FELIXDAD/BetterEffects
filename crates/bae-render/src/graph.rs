@@ -6713,6 +6713,18 @@ impl Builder<'_, '_> {
         })
     }
 
+    /// `comp` again, with what is in its layer `layer`, which was left out ([`RenderLayer::unseen`]).
+    fn with_unseen(
+        &mut self,
+        comp: &RenderComp,
+        layer: &PrimPath,
+    ) -> Result<Option<RenderComp>, RenderError> {
+        match self.frames.as_mut() {
+            Some(frames) => frames.comp_beyond(&comp.path, comp.time, layer),
+            None => Ok(None),
+        }
+    }
+
     fn plan_layer_input(
         &mut self,
         comp: &RenderComp,
@@ -6756,6 +6768,16 @@ impl Builder<'_, '_> {
             self.time_dependent = true;
             other = found;
             &other
+        };
+        // Left out as nobody sees it, and here is somebody who does (an AE plug-in that asked
+        // for it by its number).
+        let whole;
+        let at = match at.layers.iter().any(|l| l.unseen && l.path == dep.layer) {
+            true => {
+                whole = self.with_unseen(at, &dep.layer)?;
+                whole.as_ref().unwrap_or(at)
+            }
+            false => at,
         };
         let Some(mut layer) = at.layers.iter().find(|l| l.path == dep.layer) else {
             return Ok(None);
@@ -7303,6 +7325,14 @@ impl Builder<'_, '_> {
                 {
                     l.text_outlines = self.sources.paths(c);
                 }
+                let whole = match layer.unseen {
+                    true => self.with_unseen(comp, &layer.path).ok().flatten(),
+                    false => None,
+                };
+                let layer = whole
+                    .as_ref()
+                    .and_then(|comp| comp.layers.iter().find(|l| l.path == layer.path))
+                    .unwrap_or(layer);
                 if let crate::input::LayerContent::Comp(inner) = &layer.content {
                     let facts = self.frames.as_ref().and_then(|f| f.comp_facts(&inner.path));
                     l.nested = facts.map(|comp| {
