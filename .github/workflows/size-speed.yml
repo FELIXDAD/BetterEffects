@@ -1,0 +1,20 @@
+name: size speed
+on:
+  push:
+    branches: ['tmp/speed-*']
+permissions: { contents: read, actions: read }
+env: { GH_TOKEN: '${{ github.token }}', PARTS: 'tools,start,open,edit,frame,drag', ROUNDS: '8', LONGEST: '2100' }
+jobs:
+  speed:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh run download 52150193527 -n c0 -D exes/c0
+      - run: gh run download 52150193527 -n c1 -D exes/c1
+      - run: gh run download 52150193527 -n c2 -D exes/c2
+      - run: python -u tools/tmp/speed.py out c0=exes/c0/c0.exe c1=exes/c1/c1.exe c2=exes/c2/c2.exe
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: speed, path: out, retention-days: 7 }
