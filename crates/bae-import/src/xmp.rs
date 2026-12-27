@@ -1,10 +1,11 @@
-//! The XMP of footage: its markers and descriptive fields.
+//! What the XMP of a file says of it: descriptive fields and markers.
 
 use bae_model::ColdSort as _;
 use bae_model::Value;
 
 pub const DC: &str = "http://purl.org/dc/elements/1.1/";
 pub const DM: &str = "http://ns.adobe.com/xmp/1.0/DynamicMedia/";
+/// Namespace, name and label of the fields shown.
 pub const FIELDS: &[(&str, &str, &str)] = &[
     (DC, "dc:title", "Document Title"),
     (DC, "dc:creator", "Author"),
@@ -15,8 +16,6 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
     (DM, "xmpDM:shotName", "Shot Name"),
     (DM, "xmpDM:logComment", "Log Comment"),
 ];
-
-const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 
 /// Read descriptive fields at import, alongside the decoder's technical properties.
 pub fn import_xmp(path: &std::path::Path, attrs: &mut std::collections::BTreeMap<String, Value>) {
@@ -55,6 +54,8 @@ pub fn import_xmp(path: &std::path::Path, attrs: &mut std::collections::BTreeMap
         }
     }
 }
+
+const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 
 /// The markers of a file's XMP packet: every `xmpDM:Tracks` track (AE's
 /// `comp_markers`, Premiere's Comment, Chapter, WebLink and FLVCuePoints),

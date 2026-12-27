@@ -1,6 +1,7 @@
 //! Import diagnostics. Decode requested sequence frames sequentially off the UI thread.
 use super::{Probed, formats};
 use crate::dialogs::{Dialog, SharedDialogs};
+use bae_import::ranges;
 use bae_media::SequenceMode;
 use bae_ui::{PanelContext, tr};
 use std::collections::VecDeque;
@@ -142,11 +143,5 @@ fn verify(path: &Path, name: &str, mode: SequenceMode) -> Option<String> {
                 .is_err()
         })
         .collect();
-    (!bad.is_empty()).then(|| {
-        format!(
-            "{name} — {}: {}",
-            tr("Unreadable frames"),
-            bae_host::import::ranges(&bad)
-        )
-    })
+    (!bad.is_empty()).then(|| format!("{name} — {}: {}", tr("Unreadable frames"), ranges(&bad)))
 }
