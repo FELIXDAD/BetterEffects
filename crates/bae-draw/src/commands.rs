@@ -26,7 +26,7 @@ pub use bae_model::making::new_name;
 use bae_model::making::{child, create, ensure_folder, fail, outermost, set};
 
 pub use align::AlignHow;
-pub use art::{ArtChanges, NewArt, NewKind, NewMask};
+pub use art::{ArtChanges, NewArt, NewKind, NewMask, TransformArtParams};
 pub use artboard::{ArtboardLayout, NewArtboard};
 pub use drawing::{ColorMode, DrawingOutput};
 pub use look::NewItem;
