@@ -190,14 +190,20 @@ pub enum On<'a> {
     Entry(&'a Entry),
 }
 
+/// The measures of a tree's rows, in points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rows {
+    pub height: f32,
+    pub gap: f32,
+    pub indent: f32,
+}
+
 /// How the tree is drawn. The default is After Effects' way.
 #[derive(Clone, Copy, Debug)]
 pub struct Look {
-    pub row_height: f32,
-    /// Between two rows.
-    pub gap: f32,
-    /// How much farther in a folder's rows are.
-    pub indent: f32,
+    /// The height of a row, what is between two, and how much farther in a folder's rows are.
+    /// `None`: as everything in the program.
+    pub rows: Option<Rows>,
     /// A faint line down the left of what is in a folder.
     pub lines: bool,
     /// Before the name of a closed and of an open folder.
@@ -211,9 +217,7 @@ pub struct Look {
 impl Default for Look {
     fn default() -> Self {
         Look {
-            row_height: 18.0,
-            gap: 4.0,
-            indent: 18.0,
+            rows: None,
             lines: true,
             folder_icons: None,
             folders_picked: false,
@@ -498,12 +502,18 @@ impl Catalog {
         let Some(Shown { tree, query, rows }) = &self.shown else {
             return;
         };
-        let pitch = look.row_height + look.gap;
-        ui.set_height((pitch * rows.len() as f32 - look.gap).max(0.0));
+        let spacing = ui.spacing();
+        let measures = look.rows.unwrap_or(Rows {
+            height: spacing.interact_size.y,
+            gap: spacing.item_spacing.y,
+            indent: spacing.indent,
+        });
+        let pitch = measures.height + measures.gap;
+        ui.set_height((pitch * rows.len() as f32 - measures.gap).max(0.0));
         let area = ui.max_rect();
         let row_rect = |i: usize| {
             let top = area.top() + pitch * i as f32;
-            Rect::from_x_y_ranges(area.x_range(), top..=top + look.row_height)
+            Rect::from_x_y_ranges(area.x_range(), top..=top + measures.height)
         };
         let is_picked = |at: usize| self.picked.as_ref().is_some_and(|p| tree.is(at, p));
         if self.reveal {
@@ -522,6 +532,7 @@ impl Catalog {
                 at,
                 rect: row_rect(i),
                 look,
+                indent: measures.indent,
                 picked: is_picked(at),
                 searching: !query.is_empty(),
                 open: !query.is_empty()
@@ -541,7 +552,7 @@ impl Catalog {
                 if i as f32 * pitch > view.max.y {
                     break;
                 }
-                let x = area.left() + look.indent * (tree.rows[at].depth as f32 + 0.5);
+                let x = area.left() + measures.indent * (tree.rows[at].depth as f32 + 0.5);
                 let (top, bottom) = (row_rect(i + 1).top(), row_rect(last).bottom() - 2.0);
                 ui.painter()
                     .line_segment([pos2(x, top), pos2(x, bottom)], stroke);
@@ -556,6 +567,7 @@ struct Drawn<'a> {
     at: usize,
     rect: Rect,
     look: &'a Look,
+    indent: f32,
     picked: bool,
     searching: bool,
     open: bool,
@@ -577,8 +589,8 @@ impl Drawn<'_> {
         let row = &self.tree.rows[self.at];
         let in_plain = self.tree.folder_at(row.parent).is_some_and(|f| f.plain);
         let x = match in_plain {
-            true => self.look.indent * (row.depth as f32 - 1.0) + PLAIN_COLUMN,
-            false => self.look.indent * row.depth as f32,
+            true => self.indent * (row.depth as f32 - 1.0) + PLAIN_COLUMN,
+            false => self.indent * row.depth as f32,
         };
         let mut rect = self.rect;
         rect.min.x += x;
