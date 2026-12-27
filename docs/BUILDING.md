@@ -54,7 +54,7 @@ rustup target add aarch64-linux-android
 cargo xtask dist --target aarch64-linux-android      # → target/dist/BAE-<版本>-aarch64-android.apk
 ```
 
-- **结构**：`apps/bae-android` 是 NativeActivity 加载的动态库，链接的就是桌面版那份 `bae` 库；`apps/bae/android` 是 Activity、文件浏览器、清单和文字；视频和声音走系统的解码器（`crates/bae-media/src/android`），不带 FFmpeg。
+- **结构**：`apps/bae-android` 是 NativeActivity 加载的动态库，里面就是桌面版那份程序（`bae-shell`）；`apps/bae/android` 是 Activity、文件浏览器、清单和文字；视频和声音走系统的解码器（`crates/bae-media/src/android`），不带 FFmpeg。
 - **权限**：第一次打开或保存文件时才问“所有文件访问权限”。项目按路径引用素材，系统的文件选择器不给路径。
 - **签名**：打出来的 APK 用当场做的钥匙签名，只供试用，换一次就要先卸载再装。发布时在保管钥匙的电脑上重签，`ANDROID_KEYSTORE=<钥匙文件> tools/android/sign.sh <APK>`；怎么做钥匙、要装什么写在脚本开头。钥匙不进仓库，也不放 GitHub。钥匙或密码丢了，已经装了 BAE 的人就不能再升级。
 - **试一遍**：`tools/android/emulator.sh` 开一台没有屏幕的虚拟平板，`tools/android/start_check.sh <APK> <文件夹>` 装上、打开、点菜单、切到后台再回来。GitHub 上每次出包都跑（`.github/workflows/android.yml`）。
