@@ -175,6 +175,8 @@ struct Pool {
     /// Where each is, and in which frame it was used last.
     slots: HashMap<u64, (u32, u64)>,
     free: Vec<u32>,
+    /// How many a sheet can have.
+    sheet_most: u32,
 }
 
 struct Loaded {
@@ -266,6 +268,9 @@ pub struct Seen<'s> {
     pub tiles: &'s [[i32; 2]],
 }
 
+/// A plan, and the level and the tiles it was seen at.
+type Last = (Arc<Plan>, u32, Vec<[i32; 2]>);
+
 pub struct Card {
     gpu: Arc<GpuContext>,
     registry: Arc<ViewportTextureRegistry>,
@@ -283,7 +288,9 @@ pub struct Card {
     frame: u64,
     /// The plan and the tiles of the last frame: where they are the same only strokes make
     /// something new.
-    last: Option<(Arc<Plan>, u32, Vec<[i32; 2]>)>,
+    last: Option<Last>,
+    /// Where there was no room for all.
+    too_near: Option<Last>,
     /// Not all that was seen in the last frame is there as it is.
     lacks: bool,
     loading: HashSet<u64>,
@@ -294,9 +301,7 @@ pub struct Card {
 
 impl Drop for Card {
     fn drop(&mut self) {
-        for shown in [self.now.take(), self.before.take()].into_iter().flatten() {
-            self.registry.remove(shown.id);
-        }
+        self.leave();
     }
 }
 
@@ -316,6 +321,7 @@ impl Card {
         let (device, to) = (gpu.device().clone(), pipes.clone());
         // (It takes a moment on Windows; the processor draws until then.)
         rayon::spawn(move || _ = to.set(Pipes::new(&device)));
+        let sheet_most = SHEET.min(gpu.limits().max_texture_array_layers);
         Card {
             gpu,
             registry,
@@ -325,6 +331,7 @@ impl Card {
                 sheets: Vec::new(),
                 slots: HashMap::new(),
                 free: Vec::new(),
+                sheet_most,
             },
             now: None,
             before: None,
@@ -335,6 +342,7 @@ impl Card {
             begun: 0,
             frame: 0,
             last: None,
+            too_near: None,
             lacks: true,
             loading: HashSet::new(),
             loads: mpsc::channel(),
@@ -417,7 +425,15 @@ impl Card {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
             return Drew::No;
         };
-        self.frame += 1;
+        let same = |last: &Option<Last>| {
+            last.as_ref().is_some_and(|(plan, level, tiles)| {
+                Arc::ptr_eq(plan, seen.plan) && *level == seen.level && tiles == seen.tiles
+            })
+        };
+        if same(&self.too_near) {
+            return Drew::TooMuch;
+        }
+        let same = same(&self.last);
         let format = match seen.plan.info.depth {
             8 => wgpu::TextureFormat::Rgba8Unorm,
             _ => wgpu::TextureFormat::Rgba16Float,
@@ -426,16 +442,23 @@ impl Card {
             (self.pool.sheets, self.pool.slots) = (Vec::new(), HashMap::new());
             (self.pool.free, self.pool.format) = (Vec::new(), format);
         }
+        if !same && self.count(seen) > self.pool.most() {
+            self.too_near = Some((seen.plan.clone(), seen.level, seen.tiles.to_vec()));
+            return Drew::TooMuch;
+        }
+        let other = |(plan, ..): &Last| plan.info.path != seen.plan.info.path;
+        if self.last.as_ref().is_some_and(other) {
+            // (Nothing of the document before is in this one.)
+            self.leave();
+        }
         self.frame_for(seen);
         let mut encoder = self
             .gpu
             .device()
             .create_command_encoder(&Default::default());
-        let arrived = self.take(ctx, blocks, &mut encoder);
-        let same = self.last.as_ref().is_some_and(|(plan, level, tiles)| {
-            Arc::ptr_eq(plan, seen.plan) && *level == seen.level && tiles == seen.tiles
-        });
-        let all = !same || arrived || self.lacks;
+        let arrived = self.take(ctx, blocks);
+        // (`last` is none where there is a new frame for it.)
+        let all = !same || arrived || self.lacks || self.last.is_none();
         self.touch(seen.level);
         let inked = |of: &PrimPath, tile: [i32; 2]| {
             let mut on = self.strokes.iter().filter(|s| s.to == *of);
@@ -454,15 +477,7 @@ impl Card {
                 work.push((*at, steps));
             }
         }
-        let is_part = |step: &&Step| matches!(step, Step::Pixels(..) | Step::MaskPart(_));
-        let parts = work
-            .iter()
-            .flat_map(|(_, steps)| steps)
-            .filter(is_part)
-            .count();
-        if parts as u64 > self.pool.most() {
-            return Drew::TooMuch;
-        }
+        self.frame += u64::from(!quiet);
         self.lacks = false;
         let (mut raw_steps, mut raw_inks, mut jobs) = (Vec::new(), Vec::new(), Vec::new());
         let mut todo = Work {
@@ -545,6 +560,21 @@ impl Card {
         Drew::All
     }
 
+    /// How many tiles of layers are seen.
+    fn count(&self, seen: &Seen<'_>) -> u64 {
+        let none = |_: &PrimPath, _: [i32; 2]| false;
+        let of = |at: &[i32; 2]| seen.plan.steps(*at, seen.level, &none).unwrap_or_default();
+        let part = |step: &Step| matches!(step, Step::Pixels(..) | Step::MaskPart(_));
+        let tiles = seen.tiles.iter().flat_map(of);
+        tiles.filter(part).count() as u64
+    }
+
+    fn leave(&mut self) {
+        for shown in [self.now.take(), self.before.take()].into_iter().flatten() {
+            self.registry.remove(shown.id);
+        }
+    }
+
     /// Room for what is seen from this distance.
     fn frame_for(&mut self, seen: &Seen<'_>) {
         let across = [0, 1].map(|i| {
@@ -569,14 +599,13 @@ impl Card {
     }
 
     /// What was read from the store goes on the card.
-    fn take(
-        &mut self,
-        ctx: &egui::Context,
-        blocks: &Blocks,
-        encoder: &mut wgpu::CommandEncoder,
-    ) -> bool {
+    fn take(&mut self, ctx: &egui::Context, blocks: &Blocks) -> bool {
         let mut arrived = false;
         let some: Vec<Loaded> = self.loads.1.try_iter().take(SENDING).collect();
+        if some.len() == SENDING {
+            // (There may be more.)
+            ctx.request_repaint();
+        }
         for loaded in some {
             arrived = true;
             self.loading.remove(&loaded.key);
@@ -595,7 +624,7 @@ impl Card {
             }
             let slot = match self.pool.slots.get(&loaded.key) {
                 Some((slot, _)) => *slot,
-                None => match self.pool.room(&self.gpu, encoder, self.frame) {
+                None => match self.pool.room(&self.gpu, self.frame) {
                     Some(slot) => slot,
                     None => continue,
                 },
@@ -1040,21 +1069,17 @@ impl Pool {
 
     /// So many tiles there can be.
     fn most(&self) -> u64 {
-        MOST / u64::from(SIDE_ * SIDE_ * self.texel())
+        let by_memory = MOST / u64::from(SIDE_ * SIDE_ * self.texel());
+        by_memory.min(u64::from(self.sheet_most) * SHEETS as u64)
     }
 
     /// A place for one more tile. The ones that were used longest ago go; not those of this frame.
-    fn room(
-        &mut self,
-        gpu: &GpuContext,
-        encoder: &mut wgpu::CommandEncoder,
-        frame: u64,
-    ) -> Option<u32> {
+    fn room(&mut self, gpu: &GpuContext, frame: u64) -> Option<u32> {
         if let Some(slot) = self.free.pop() {
             return Some(slot);
         }
         let bytes = u64::from(SIDE_ * SIDE_ * self.texel());
-        let sheet_most = SHEET.min(gpu.limits().max_texture_array_layers);
+        let sheet_most = self.sheet_most;
         let there: u32 = self.sheets.iter().map(|s| s.depth_or_array_layers()).sum();
         let last = self.sheets.len().max(1) - 1;
         let now = self.sheets.last().map_or(0, |s| s.depth_or_array_layers());
@@ -1067,6 +1092,8 @@ impl Pool {
         if index < SHEETS && u64::from(there + more) * bytes <= MOST {
             let new = sheet(gpu, self.format, layers);
             if index == last && now > 0 {
+                // (At once: what is sent after this is not to be covered by it.)
+                let mut encoder = gpu.device().create_command_encoder(&Default::default());
                 encoder.copy_texture_to_texture(
                     self.sheets[last].as_image_copy(),
                     new.as_image_copy(),
@@ -1076,6 +1103,7 @@ impl Pool {
                         depth_or_array_layers: now,
                     },
                 );
+                gpu.queue().submit([encoder.finish()]);
                 self.sheets[last] = new;
             } else {
                 self.sheets.push(new);

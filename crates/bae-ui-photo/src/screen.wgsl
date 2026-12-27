@@ -289,10 +289,10 @@ fn painted(step: Step, p: vec2<i32>) -> vec4<f32> {
         c = stored(step.slot, p);
     }
     for (var i = 0u; i < step.ink_count; i++) {
-        let of = inks[step.inks + i];
-        let covered = covered_at(of.x, p);
+        let which = inks[step.inks + i];
+        let covered = covered_at(which.x, p);
         if covered <= 0.0 { continue; }
-        let stroke = strokes[of.y];
+        let stroke = strokes[which.y];
         let a = covered * stroke.opacity;
         let keeps = (stroke.how & 2u) != 0u;
         if (stroke.how & 1u) != 0u {
@@ -303,11 +303,11 @@ fn painted(step: Step, p: vec2<i32>) -> vec4<f32> {
         let all = select(a + c.a * (1.0 - a), c.a, keeps);
         if all <= 0.0 { continue; }
         let part = select(a / over_zero(all), a, keeps);
-        var new = stroke.color.rgb;
+        var inked = stroke.color.rgb;
         if stroke.mode > 1u && c.a > 0.0 {
-            new += (blend(stroke.mode, c.rgb, new) - new) * select(c.a, 1.0, keeps);
+            inked += (blend(stroke.mode, c.rgb, inked) - inked) * select(c.a, 1.0, keeps);
         }
-        c = vec4<f32>(c.rgb + (new - c.rgb) * part, all);
+        c = vec4<f32>(c.rgb + (inked - c.rgb) * part, all);
     }
     return c;
 }
@@ -414,14 +414,14 @@ fn put_together(@builtin(global_invocation_id) id: vec3<u32>) {
 fn gray_ink(step: Step, p: vec2<i32>, was: f32) -> f32 {
     var v = was;
     for (var i = 0u; i < step.ink_count; i++) {
-        let of = inks[step.inks + i];
-        let a = covered_at(of.x, p) * strokes[of.y].opacity;
-        let stroke = strokes[of.y];
-        var new = stroke.color.r;
+        let which = inks[step.inks + i];
+        let a = covered_at(which.x, p) * strokes[which.y].opacity;
+        let stroke = strokes[which.y];
+        var inked = stroke.color.r;
         if stroke.mode > 1u {
-            new = blend(stroke.mode, vec3<f32>(v), vec3<f32>(new)).r;
+            inked = blend(stroke.mode, vec3<f32>(v), vec3<f32>(inked)).r;
         }
-        v += (new - v) * a;
+        v += (inked - v) * a;
     }
     return v;
 }

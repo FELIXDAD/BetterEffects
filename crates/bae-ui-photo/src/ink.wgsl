@@ -69,8 +69,8 @@ fn print(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     for (var n = 0u; n < job.count; n++) {
         let d = dabs[job.first + n];
-        let from = vec2<f32>(left) + 0.5 - d.at;
-        let parts = vec2<f32>(part(d, from), part(d, from + vec2<f32>(1.0, 0.0)));
+        let start = vec2<f32>(left) + 0.5 - d.at;
+        let parts = vec2<f32>(part(d, start), part(d, start + vec2<f32>(1.0, 0.0)));
         c += max(d.most - c, vec2<f32>(0.0)) * parts * d.flow * is_in;
     }
     ink[word] = pack2x16unorm(c);
