@@ -10,7 +10,7 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::pack::{Part, Place};
 use crate::shelf::Kind;
-use crate::store::{EXT, Inner, OnFile, new_id};
+use crate::store::{EXT, Inner, NotThere, OnFile, new_id};
 
 impl Inner {
     /// [`crate::Blocks::clear`].
@@ -59,7 +59,8 @@ impl Inner {
     }
 
     /// Those that `stay` go into a new file, the others nowhere; then `file` is deleted. `false`:
-    /// not now, somebody put one of them again.
+    /// not now, somebody put one of them again, or one that is to stay could not be read: it may
+    /// be in no other place.
     fn move_out(
         &self,
         file: usize,
@@ -69,7 +70,22 @@ impl Inner {
         on_file: &OnFile,
     ) -> io::Result<bool> {
         let to = self.own.join(format!("{}.{EXT}", new_id()));
-        let (written, _) = self.copy(stay, &to)?;
+        let (written, missing) = self.copy(stay, &to).inspect_err(|_| {
+            let _ = fs::remove_file(&to);
+        })?;
+        if let Some(name) = missing.first() {
+            let count = missing.len();
+            tracing::warn!(
+                "the scratch stays as it is: {count} not read, {}",
+                NotThere(*name)
+            );
+            written.map_or(Ok(()), fs::remove_file)?;
+            return Ok(false);
+        }
+        // (The old file goes at once: what stays has to be on the disk by then.)
+        if let Some(path) = &written {
+            fs::OpenOptions::new().write(true).open(path)?.sync_all()?;
+        }
         let new = match &written {
             Some(path) => {
                 let part = Part::whole(path)?;

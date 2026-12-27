@@ -289,6 +289,33 @@ fn a_version_and_a_branch_keep_what_was_painted_over() {
     assert!(there(&dark) && there(&old) && there(&needed(doc.stage())));
 }
 
+/// The main line's undo steps are kept while a branch is edited, and so is what they need.
+#[test]
+fn saving_on_a_branch_leaves_the_undo_of_the_main_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut doc = document(&dir.path().join("one"));
+    with_photo(&mut doc);
+    paint(&mut doc, 0..30, 0);
+    let first = needed(doc.stage());
+    paint(&mut doc, 0..30, 100);
+    doc.create_branch("Dark", "", None).unwrap();
+    paint(&mut doc, 0..30, 200);
+    doc.save_as(&dir.path().join("a.bae")).unwrap();
+    // As a save does in the background; twice, the file it writes into is for the next time.
+    let blocks = doc.pixels.blocks.clone();
+    for n in 0..2 {
+        blocks.clear(doc.blocks_in_use()).unwrap();
+        paint(&mut doc, 30..31, 1000 + n);
+        blocks.flush();
+    }
+    doc.pixels.blocks.set_memory(1);
+    doc.switch_line(&bae_sync::Line::Main).unwrap();
+    let me = doc.author.clone();
+    doc.project.stage.undo(&me).unwrap();
+    assert_eq!(needed(doc.stage()), first);
+    reads_all(&doc);
+}
+
 /// Two have the project open: each sees what the other paints, and the last one to close it takes
 /// all of it into the file.
 #[test]

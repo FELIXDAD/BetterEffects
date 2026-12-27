@@ -250,9 +250,18 @@ impl Document {
                 Change::PrimCreated { .. } | Change::Resynced { .. } => true,
                 _ => false,
             };
-            if !of_others && event.changes.iter().any(may) {
-                edits.lock().unwrap().push(event.clone());
+            if of_others || !event.changes.iter().any(may) {
+                return;
             }
+            // (Not all of it: an import can be about a hundred thousand things.)
+            let changes = event.changes.iter().filter(|c| may(c)).cloned().collect();
+            edits.lock().unwrap().push(StageEvent {
+                origin: event.origin.clone(),
+                author: None,
+                sublayers: Vec::new(),
+                changes,
+                notes: Vec::new(),
+            });
         };
         self.watching.push(self.project.stage.subscribe(watch));
     }
@@ -302,14 +311,25 @@ impl Document {
         })
     }
 
+    /// What the project, its versions and an undo in any of its lines need: each line keeps its
+    /// undo steps while another one is edited.
+    pub(super) fn blocks_in_use(&self) -> Vec<BlockName> {
+        let kept = (self.lines.lines()).filter_map(|line| self.lines.stage(line));
+        let mut in_use = Vec::new();
+        for stage in std::iter::once(&self.project.stage).chain(kept) {
+            in_use.extend(in_history(stage));
+            in_use.extend(needed(stage));
+        }
+        in_use.extend(self.pixels.pinned.lock().unwrap().iter());
+        in_use
+    }
+
     /// The project was saved: the user is told what is not in it, and what the disk does not need
     /// to hold any more goes.
     pub(super) fn blocks_saved(&mut self, missing: &[BlockName]) {
         self.tell_missing(missing, true);
         let blocks = self.pixels.blocks.clone();
-        let mut in_use = in_history(&self.project.stage);
-        in_use.extend(needed(&self.project.stage));
-        in_use.extend(self.pixels.pinned.lock().unwrap().iter());
+        let in_use = self.blocks_in_use();
         in_background("bae-blocks-clear", move || {
             if let Err(error) = blocks.clear(in_use) {
                 tracing::warn!("the scratch stays as it is: {error}");

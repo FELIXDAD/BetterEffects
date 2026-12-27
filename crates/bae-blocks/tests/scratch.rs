@@ -1,7 +1,7 @@
 //! What the blocks of an open project take on this computer, and that nothing goes that somebody
 //! still needs.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -93,6 +93,54 @@ fn a_day_of_painting_does_not_fill_the_disk() {
     }
     blocks.close(false);
     assert_eq!(size(&cache), 0);
+}
+
+/// One of those that are to stay cannot be read just now: nothing goes.
+#[test]
+fn what_cannot_be_read_does_not_take_the_rest_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let blocks = Blocks::new(&cache, None);
+    let names = put(&blocks, 0..60);
+    blocks.said(names.iter().copied());
+    blocks.flush();
+    // (What comes now goes into another file.)
+    blocks.clear(names.iter().copied()).unwrap();
+    put(&blocks, 60..61);
+    blocks.flush();
+    blocks.set_memory(1);
+    let files = |folder: &Path| {
+        let mut all = Vec::new();
+        let mut look = vec![folder.to_path_buf()];
+        while let Some(folder) = look.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                match path.is_dir() {
+                    true => look.push(path),
+                    false => all.push(path),
+                }
+            }
+        }
+        all.sort();
+        all
+    };
+    let find = |bytes: &[u8]| {
+        let own = record(5).pack();
+        bytes.windows(own.len()).position(|w| w == own)
+    };
+    let before = files(&cache);
+    let holds = |path: &&PathBuf| find(&std::fs::read(path).unwrap()).is_some();
+    let old = before.iter().find(holds).unwrap();
+    let mut bytes = std::fs::read(old).unwrap();
+    let at = find(&bytes).unwrap();
+    bytes[at + 100..at + 200].fill(0);
+    std::fs::write(old, &bytes).unwrap();
+    // 40 of the 60 are not needed any more, the damaged one is.
+    assert_eq!(blocks.clear(names[..20].iter().copied()).unwrap(), 0);
+    assert_eq!(files(&cache), before);
+    for (i, name) in names.iter().enumerate() {
+        assert_eq!(blocks.read(*name).is_ok(), i != 5, "{i}");
+    }
 }
 
 /// Somebody paints what was there before while it goes.

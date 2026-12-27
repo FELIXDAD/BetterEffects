@@ -413,8 +413,7 @@ impl Blocks {
             }
         }
         // (A damaged one may be there, though this version does not get it out.)
-        if out.missing.is_empty() && !go.is_empty() {
-            self.0.keep_rest(&on_file, &go, &needed)?;
+        if out.missing.is_empty() && !go.is_empty() && self.0.keep_rest(&on_file, &go, &needed)? {
             out.forget = go.iter().map(|at| on_file.entries[*at].clone()).collect();
         }
         for name in &out.missing {
@@ -1125,9 +1124,10 @@ impl Inner {
         Ok((writer.map(Writer::finish).transpose()?, missing))
     }
 
-    /// The files `go` of the project's go with this save. What is in them and not needed stays on
-    /// this computer: an undo brings it back.
-    fn keep_rest(&self, on_file: &OnFile, go: &[usize], needed: &[BlockName]) -> io::Result<()> {
+    /// The files `go` of the project's are to go with this save. What is in them and not needed
+    /// stays on this computer: an undo brings it back. `false`: some of it could not be read, they
+    /// are not to go.
+    fn keep_rest(&self, on_file: &OnFile, go: &[usize], needed: &[BlockName]) -> io::Result<bool> {
         let places = on_file.shelf.there.places.iter();
         let rest = places.filter(|(name, (at, _))| {
             go.contains(at)
@@ -1140,10 +1140,10 @@ impl Inner {
             rest.retain(|name| disks.shelf(Kind::Own).find(*name).is_none());
         }
         if rest.is_empty() {
-            return Ok(());
+            return Ok(true);
         }
         self.own_folder()?;
-        let (written, _) = self.copy(&rest, &self.own.join(format!("{}.{EXT}", new_id())))?;
+        let (written, missing) = self.copy(&rest, &self.own.join(format!("{}.{EXT}", new_id())))?;
         if let Some(path) = written {
             let part = Part::whole(&path)?;
             let (blocks, to) = part.list(0)?;
@@ -1152,7 +1152,7 @@ impl Inner {
             let at = shelf.add_file(part, to);
             shelf.found(at, &blocks);
         }
-        Ok(())
+        Ok(missing.is_empty())
     }
 
     /// Writes some of what is to be written on this computer; waits if there is nothing. `false`:
