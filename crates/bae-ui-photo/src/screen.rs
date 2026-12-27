@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::{Arc, OnceLock, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 use bae_blocks::Blocks;
@@ -22,6 +22,7 @@ use bae_photo::paint::Paint;
 use bae_photo::tiles::SIDE;
 use bytemuck::{Pod, Zeroable};
 use egui::{Rect, TextureId, pos2, vec2};
+use parking_lot::Mutex;
 use rustc_hash::FxHasher;
 use wgpu::util::DeviceExt as _;
 
@@ -172,8 +173,35 @@ struct Want {
     is_mask: bool,
 }
 
+/// The sheets of a [`Pool`], for who asks for their memory while nothing is drawn.
+struct Sheets(Mutex<Held>);
+
+struct Held {
+    sheets: Vec<wgpu::Texture>,
+    drawn: Instant,
+    /// They are no more: nobody has told the pool yet.
+    gone: bool,
+}
+
+/// What was drawn so long ago is not being looked at, or does not change.
+const RESTS: Duration = Duration::from_secs(2);
+
+impl memory::GivesWay for Sheets {
+    fn give_way(&self) {
+        let mut held = self.0.lock();
+        if held.drawn.elapsed() < RESTS || held.sheets.is_empty() {
+            return;
+        }
+        // (What is seen is a picture of its own, and stays.)
+        held.sheets.drain(..).for_each(|sheet| sheet.destroy());
+        held.gone = true;
+        tracing::info!("the canvas rests: its memory of the graphics card is given back");
+    }
+}
+
 /// The tiles of layers on the card.
 struct Pool {
+    held: Arc<Sheets>,
     format: wgpu::TextureFormat,
     sheets: Vec<wgpu::Texture>,
     /// Where each is, and in which frame it was used last.
@@ -338,11 +366,19 @@ impl Card {
         // (It takes a moment on Windows; the processor draws until then.)
         rayon::spawn(move || _ = to.set(Pipes::new(&device)));
         let sheet_most = SHEET.min(gpu.limits().max_texture_array_layers);
+        let held = Arc::new(Sheets(Mutex::new(Held {
+            sheets: Vec::new(),
+            drawn: Instant::now(),
+            gone: false,
+        })));
+        let holder: Weak<Sheets> = Arc::downgrade(&held);
+        memory::holds(holder);
         Card {
             gpu,
             registry,
             pipes,
             pool: Pool {
+                held,
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 sheets: Vec::new(),
                 slots: HashMap::new(),
@@ -478,12 +514,23 @@ impl Card {
         self.pool.held()
     }
 
+    /// It was drawn last so long ago, and somebody needs the memory.
+    #[cfg(test)]
+    pub fn rests(&self, for_: Duration) {
+        self.pool.held.0.lock().drawn = Instant::now().checked_sub(for_).unwrap();
+        memory::GivesWay::give_way(&*self.pool.held);
+    }
+
     /// Makes what is seen and is another one now.
     pub fn draw(&mut self, ctx: &egui::Context, blocks: &Blocks, seen: &Seen<'_>) -> Drew {
         let Some(pipes) = self.pipes.clone().get().map(|_| self.pipes.clone()) else {
             ctx.request_repaint_after(Duration::from_millis(50));
             return Drew::No;
         };
+        if self.pool.is_gone() {
+            self.pool.clear();
+            self.last = None;
+        }
         self.keep_to_share();
         let same = |last: &Option<Last>| {
             last.as_ref().is_some_and(|(plan, level, tiles)| {
@@ -1142,7 +1189,15 @@ impl Pool {
         }
     }
 
+    /// It is drawn now. Whether its sheets were given back since it was last.
+    fn is_gone(&self) -> bool {
+        let mut held = self.held.0.lock();
+        held.drawn = Instant::now();
+        std::mem::take(&mut held.gone)
+    }
+
     fn clear(&mut self) {
+        self.held.0.lock().sheets.clear();
         self.sheets.clear();
         self.slots.clear();
         self.free.clear();
@@ -1202,6 +1257,7 @@ impl Pool {
             } else {
                 self.sheets.push(new);
             }
+            self.held.0.lock().sheets.clone_from(&self.sheets);
             let from = if index == last { now } else { 0 };
             let slots = (from..layers).rev().map(|n| (index as u32) << 10 | n);
             self.free.extend(slots);
