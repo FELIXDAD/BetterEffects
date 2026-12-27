@@ -43,10 +43,10 @@
       "published": "2026-12-27",
       "package": {
         "url": "packages/org.bae.lower-thirds-1.0.0.baeplugin",
-        "size": 55257,
-        "sha256": "56682d8f23d3e9e97d12dbe51e36d62a24ffbcb5649fbdffaa94511a248cc2e8"
+        "size": 55166,
+        "sha256": "1ef506a7b1409031a1e4eb6cf75ea62b8dd4fa6b35128b4b0fcf8c86cc8a8a43"
       },
-      "fingerprint": "6d78c08c4ddfb22f100edab9967709014761cd99e11e982ad35413f0027686ee",
+      "fingerprint": "30a7c37f08090189c88d4c520e387c0b540300576834f962eac125e37148fe56",
       "level": "content",
       "changes": {
         "en": "First version.",

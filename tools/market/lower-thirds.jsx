@@ -17,7 +17,7 @@
         var c = app.project.items.addComp(name, W, H, 1, D, FPS);
         c.parentFolder = folder;
         var n = c.layers.addNull(D);
-        n.name = "Colors"; n.enabled = false; n.label = 2;
+        n.name = "Colors"; n.source.name = "Colors"; n.enabled = false; n.label = 2;
         var e = n.property("Effects").addProperty("ADBE Color Control"); e.name = "Accent";
         e.property(1).setValue([0.96, 0.33, 0.27]);
         e = n.property("Effects").addProperty("ADBE Color Control"); e.name = "Panel";
