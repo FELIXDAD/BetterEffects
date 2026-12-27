@@ -17,7 +17,7 @@ use bae_ui_panels::table::{
 use egui::Ui;
 use serde_json::{Map, Value as Json};
 
-use crate::{WORKSPACE, brushes, dialogs, layers, properties, tools};
+use crate::{WORKSPACE, brushes, dialogs, history, layers, properties, tools};
 
 bae_ui_panels::tables!(tables);
 
@@ -162,6 +162,7 @@ pub fn register(app: &mut AppBuilder) {
             }
             layers::LAYERS => Box::new(TablePanel::new(window, layers::Layers::new(spawn))),
             properties::PROPERTIES => Box::new(properties::Properties::new(spawn)),
+            history::HISTORY => Box::new(TablePanel::new(window, history::History::new(spawn))),
             "ps.brush_settings" => {
                 let state = crate::state::of(spawn.resources);
                 Box::new(TablePanel::new(window, brushes::Settings(state)))

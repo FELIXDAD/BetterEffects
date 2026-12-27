@@ -3,6 +3,7 @@
 use super::*;
 use crate::place::{self, Placed};
 use crate::{ARTBOARDS, query};
+use bae_model::commands::move_everywhere;
 use bae_vector::kurbo::{Affine, Rect, Vec2};
 use serde::Deserialize;
 
@@ -48,6 +49,7 @@ pub(super) fn add(
     drawing: &PrimPath,
     new: NewArtboard,
     index: Option<usize>,
+    prim: Option<String>,
 ) -> Result<PrimPath, CommandError> {
     let size = new.size.unwrap_or([1920.0, 1080.0]);
     check_size(size)?;
@@ -69,7 +71,10 @@ pub(super) fn add(
         });
     let folder = child(drawing, ARTBOARDS)?;
     ensure_folder(tx, &folder)?;
-    let path = child(&folder, &new_name("artboard"))?;
+    let path = child(&folder, &prim.unwrap_or_else(|| new_name("artboard")))?;
+    if tx.stage().has_prim(&path) {
+        return Err(fail(format!("{path} is there already")));
+    }
     create(tx, &path, PrimType::ARTBOARD, index)?;
     set(tx, &path, "name", Value::String(name))?;
     set(tx, &path, "size", Value::Vec2(size))?;
@@ -161,6 +166,9 @@ pub struct CreateArtboardParams {
     /// Its place in the Artboards panel, 0 the first (default the last).
     #[serde(default)]
     pub index: Option<usize>,
+    /// The last segment of its path (default a random one).
+    #[serde(default)]
+    pub prim: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -183,7 +191,7 @@ impl Command for CreateArtboard {
         if query::drawing_info(tx.stage(), &p.drawing).is_none() {
             return Err(fail(format!("{} is not a drawing", p.drawing)));
         }
-        let path = add(tx, &p.drawing, p.artboard, p.index)?;
+        let path = add(tx, &p.drawing, p.artboard, p.index, p.prim)?;
         Ok(ArtboardOutput { path })
     }
 }
@@ -205,6 +213,9 @@ pub struct UpdateArtboardParams {
     /// true).
     #[serde(default = "yes")]
     pub with_artwork: bool,
+    /// Its place in the Artboards panel, 0 the first.
+    #[serde(default)]
+    pub index: Option<usize>,
 }
 
 fn yes() -> bool {
@@ -216,7 +227,7 @@ impl Command for UpdateArtboard {
     type Output = ();
     const ID: &'static str = "artboard.update";
     const TITLE: &'static str = "Artboard Options";
-    const DESCRIPTION: &'static str = "Rename, resize or move an artboard, with the artwork on it or alone. What is left out stays.";
+    const DESCRIPTION: &'static str = "Rename, resize or move an artboard, with the artwork on it or alone, or give it another place among the others. What is left out stays.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<(), CommandError> {
         require(tx.stage(), &p.artboard)?;
@@ -229,6 +240,14 @@ impl Command for UpdateArtboard {
         if let Some(size) = p.size {
             check_size(size)?;
             set(tx, &p.artboard, "size", Value::Vec2(size))?;
+        }
+        if let Some(index) = p.index {
+            let folder = p.artboard.parent().ok_or(ModelError::RootNotEditable)?;
+            let is = tx.stage().children(&folder);
+            let is = is.iter().position(|a| *a == p.artboard);
+            if is != Some(index) {
+                move_everywhere(tx, &p.artboard, &p.artboard, Some(index))?;
+            }
         }
         if let Some(origin) = p.origin {
             finite("the place of an artboard", &origin)?;

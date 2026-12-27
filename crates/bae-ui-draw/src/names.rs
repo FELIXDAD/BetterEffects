@@ -6,7 +6,7 @@ use bae_model::{PrimPath, Stage, Value};
 use serde_json::json;
 
 /// `what` with the first number in place of `{n}` that none of `taken` has.
-fn free(what: &str, taken: &[String]) -> String {
+pub fn free(what: &str, taken: &[String]) -> String {
     let mut names = (1..).map(|n: usize| tr(what).replace("{n}", &n.to_string()));
     names.find(|n| !taken.contains(n)).unwrap_or_default()
 }
@@ -20,6 +20,7 @@ pub fn new_drawing(stage: &Stage) -> serde_json::Value {
         "name": free("Untitled-{n}", &taken),
         "artboards": [{ "name": free("Artboard {n}", &[]) }],
         "layer": free("Layer {n}", &[]),
+        "swatches": crate::swatches::basic(false),
     })
 }
 
