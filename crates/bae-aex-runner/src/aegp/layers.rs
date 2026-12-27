@@ -271,13 +271,9 @@ unsafe fn copy_name(text: &str, out: *mut c_char, size: usize) {
     if out.is_null() {
         return;
     }
-    let bytes = crate::host::to_platform_text(text);
-    let n = bytes.len().min(size - 1);
-    // SAFETY: `n + 1 <= size` bytes, as the caller accepts.
-    unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr().cast(), out, n);
-        *out.add(n) = 0;
-    }
+    let bytes = crate::host::platform_text_in(text, size);
+    // SAFETY: no more than `size` bytes, as the caller accepts.
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr().cast(), out, bytes.len()) };
 }
 
 /// AEGP_GetLayerName (AEGP_LayerSuite1 to 5): fixed-size buffers.

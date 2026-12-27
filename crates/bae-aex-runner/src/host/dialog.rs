@@ -233,8 +233,8 @@ fn restore(def: &mut ae::PF_ParamDef, u: &ParamUi, strings: &mut Vec<CString>) {
     }
     let name = &mut def.name_do_not_use_directly;
     name.fill(0);
-    let n = name.len() - 1;
-    for (dst, b) in name[..n].iter_mut().zip(to_platform_text(&u.name)) {
+    let said = platform_text_in(&u.name, name.len());
+    for (dst, b) in name.iter_mut().zip(said) {
         *dst = b as c_char;
     }
     let mut keep = |s: &str| {

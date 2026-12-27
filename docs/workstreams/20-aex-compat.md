@@ -157,7 +157,8 @@
     - CheckoutCached 没有就报 A_Err_NOT_IN_CACHE_OR_COMPUTE_PENDING。
     - 收据持有值，交回后可以回收。超过 512 MiB 删掉最旧的、没人持有的值。注销类时全部删掉。
 - [x] 插件的图层参数（2026-12-09；Liquid Glass 的背景图层、置换图一类都要）：
-  - 图层参数设成别的图层时，值是那个图层的 id（`ParamValue::Layer`）。BAE 把那个图层（带遮罩和效果，AE 给插件的图层参数一直如此）在这一帧时间的像素随帧发过去（`OtherFrame::param`）。
+  - 图层参数设成别的图层时，值是那个图层的 id（`ParamValue::Layer`）。BAE 把那个图层在这一帧时间的像素随帧发过去（`OtherFrame::param`）。带不带蒙版和效果，看图层参数旁边的菜单“源、蒙版、效果和蒙版”，一开始是“源”（AE 26.2.1，2026-12-27 用探针量的；以前以为一律带上，不对）。
+  - 探针在 20 种图层上问到的（AE 26.2.1）：文字、形状图层给的是合成那么大的一张图，内容在合成里的位置上，三维的按摄像机看到的画；没到入点、关着眼睛也给。纯色、素材、预合成、空对象给图层自己大小的图。`PF_CHECKOUT_PARAM` 在 SMART_PRE_RENDER 里就有宽高和像素；`checkout_layer` 的 `max_result_rect` 只有内容那一块，`ref_width`、`ref_height` 是合成的大小。BAE 问范围时还没有那张图，按“和输入一样大”回答，渲染时重新问一次。入点出点不管，只看源在那个时间有没有画面：纯色、文字、形状一直有，预合成过了自己的时长是透明的。要的矩形和内容没有交集时，`checkout_layer_pixels` 给空指针。空对象给 100×100 的白色，BAE 还是当作没有
   - runner 里拿到这一层的方式：
     - SmartFX 的 checkout_layer(参数序号) 拿到它；
     - PF_CHECKOUT_PARAM 拿到带像素的图层定义；

@@ -327,3 +327,83 @@ fn parameter_keys_carry_whole_keyframes_and_running_expressions() {
     assert!(!keys[0].spatial && keys[0].expression.is_none());
     assert_eq!(keys[1].expression.as_deref(), Some("time"));
 }
+
+/// A comp of `count` solids that move; the first is over after a second, and reads the last by an
+/// effect.
+fn over_after_a_second(count: usize) -> (bae_model::Stage, PrimPath, Vec<PrimPath>) {
+    let mut b = SceneBuilder::new();
+    let long = Time::from_flicks(4 * S);
+    let comp = b.comp("main", 400, 300, FrameRate::FPS_30, long).unwrap();
+    let mut layers = Vec::new();
+    for i in 0..count {
+        let name = format!("s{i}");
+        let at = [i as f64 % 400.0, 50.0];
+        let layer = b
+            .solid_layer(&comp, &name, [1.0, 0.0, 0.0, 1.0], [20, 20], at)
+            .unwrap();
+        for (time, x) in [(0.0, 10.0), (4.0, 300.0)] {
+            let to = Value::Vec3([x, i as f64, 0.0]);
+            b.key(&layer, "transform:position", t(time), to).unwrap();
+        }
+        layers.push(layer);
+    }
+    b.set(&layers[0], "out_point", Value::Time(t(1.0))).unwrap();
+    b.prim(&format!("{}/effects", layers[0]), "Folder").unwrap();
+    let effect = b
+        .prim(&format!("{}/effects/matte", layers[0]), "Effect")
+        .unwrap();
+    let last = Value::PrimRef(layers[count - 1].clone());
+    b.set(&effect, "param:0001", last).unwrap();
+    (b.into_stage(), comp, layers)
+}
+
+/// What an effect reads of a layer outside its in and out points is that layer as the whole comp
+/// has it, with those it needs; the others only keep their places.
+#[test]
+fn only_the_layer_that_goes_on_is_converted() {
+    let (stage, comp, layers) = over_after_a_second(4);
+    let mut eval = AnimEvaluator::new(None);
+    let whole = eval.evaluate(&stage, &comp, t(2.0)).unwrap();
+    let beyond = eval
+        .evaluate_beyond(&stage, &comp, t(2.0), &layers[0])
+        .unwrap();
+    let find = |of: &bae_render::RenderComp, path: &PrimPath| {
+        let place = of.layers.iter().position(|l| l.path == *path);
+        (place, of.layers[place.unwrap()].clone())
+    };
+    let (place, layer) = find(&beyond, &layers[0]);
+    let (was_at, was) = find(&whole, &layers[0]);
+    assert_eq!((place, layer.active, was.active), (was_at, true, false));
+    assert_eq!(layer.transform, was.transform);
+    let drawn = |l: &bae_render::RenderLayer| !matches!(l.content, LayerContent::None);
+    let there = layers.iter().map(|l| drawn(&find(&beyond, l).1));
+    assert_eq!(there.collect::<Vec<_>>(), [true, false, false, true]);
+    // The frame after it is whole again.
+    let next = eval.evaluate(&stage, &comp, t(2.1)).unwrap();
+    assert!(next.layers.iter().all(drawn));
+}
+
+/// How long it takes in a comp of 1000 layers: `cargo test --release -p bae-render --test eval
+/// beyond_costs -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn beyond_costs() {
+    let (stage, comp, layers) = over_after_a_second(1000);
+    let mut eval = AnimEvaluator::new(None);
+    let (mut frame, mut beyond) = (Vec::new(), Vec::new());
+    let ms = |from: std::time::Instant| from.elapsed().as_secs_f64() * 1000.0;
+    for i in 0..60 {
+        let time = t(1.5 + f64::from(i) / 30.0);
+        let start = std::time::Instant::now();
+        eval.evaluate(&stage, &comp, time).unwrap();
+        frame.push(ms(start));
+        let start = std::time::Instant::now();
+        eval.evaluate_beyond(&stage, &comp, time, &layers[0])
+            .unwrap();
+        beyond.push(ms(start));
+    }
+    for (name, times) in [("frame", &mut frame), ("beyond", &mut beyond)] {
+        times.sort_by(f64::total_cmp);
+        println!("{name}: median {:.3} ms", times[times.len() / 2]);
+    }
+}

@@ -96,6 +96,7 @@ bae-script = { path = "crates/bae-script" }
 bae-cep = { path = "crates/bae-cep" }
 bae-package = { path = "crates/bae-package" }
 bae-motion = { path = "crates/bae-motion" }
+bae-track = { path = "crates/bae-track" }
 bae-vision = { path = "crates/bae-vision" }
 bae-vector = { path = "crates/bae-vector" }
 bae-ui-motion = { path = "crates/bae-ui-motion" }
@@ -350,6 +351,8 @@ opt-level = "s"
 [profile.release.package.bae-ui-motion]
 opt-level = "s"
 [profile.release.package.bae-motion]
+opt-level = "s"
+[profile.release.package.bae-track]
 opt-level = "s"
 # Scripts: one run per user action, never in the frame path.
 [profile.release.package.bae-script]

@@ -229,13 +229,9 @@ unsafe extern "C" fn item_name_old(item: ae::AEGP_ItemH, name: *mut c_char) -> a
     let (Some(f), false) = (facts(item), name.is_null()) else {
         return bad();
     };
-    let bytes = crate::host::to_platform_text(&f.name);
-    let n = bytes.len().min(ae::AEGP_MAX_ITEM_NAME_SIZE as usize - 1);
+    let bytes = crate::host::platform_text_in(&f.name, ae::AEGP_MAX_ITEM_NAME_SIZE as usize);
     // SAFETY: the plug-in's buffer of AEGP_MAX_ITEM_NAME_SIZE bytes.
-    unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr().cast(), name, n);
-        *name.add(n) = 0;
-    }
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr().cast(), name, bytes.len()) };
     ok()
 }
 

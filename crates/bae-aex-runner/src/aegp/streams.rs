@@ -1021,12 +1021,10 @@ unsafe extern "C" fn units_text(
         } => "%",
         StreamRef::Mask { .. } => "",
     };
-    let bytes = text.as_bytes();
+    let room = ae::AEGP_MAX_STREAM_UNITS_SIZE as usize;
+    let bytes = crate::host::platform_text_in(text, room);
     // SAFETY: the plug-in's buffer holds AEGP_MAX_STREAM_UNITS_SIZE + 1 bytes.
-    unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), units.cast::<u8>(), bytes.len());
-        *units.add(bytes.len()) = 0;
-    }
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), units.cast(), bytes.len()) };
     ok()
 }
 
