@@ -103,8 +103,12 @@ struct Mcp {
 
 impl Mcp {
     fn start(args: &[&std::ffi::OsStr]) -> Mcp {
+        Mcp::start_as("tester", args)
+    }
+
+    fn start_as(name: &str, args: &[&std::ffi::OsStr]) -> Mcp {
         let mut child = bae()
-            .args(["mcp", "--name", "tester", "--permission", "any-layer"])
+            .args(["mcp", "--name", name, "--permission", "any-layer"])
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -169,6 +173,75 @@ impl Mcp {
         drop(self.stdin.take());
         assert!(self.child.wait().unwrap().success());
         self.errors.join().unwrap()
+    }
+}
+
+/// The names of the comps in the project, as `bae export-json` has them.
+fn comps(project: &Path) -> Vec<String> {
+    let out = bae().arg("export-json").arg(project).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let json: Json = serde_json::from_slice(&out.stdout).unwrap();
+    let prims = json["prims"].as_array().unwrap();
+    // (Of the project nothing else: no second `/comps` under a name of its own.)
+    let [folder] = &prims[..] else {
+        panic!("{prims:?}")
+    };
+    assert_eq!(folder["name"], "comps");
+    let comps = folder["children"].as_array().unwrap().iter();
+    let mut names: Vec<String> = comps
+        .map(|c| {
+            c["attrs"]["name"]["value"]["value"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// Two sessions with one project, as when two people have Claude Code work in it: both are
+/// `claude-code` then. What each made is there whatever the other does, and also when they
+/// are ended without a word right after the answer.
+#[test]
+fn two_sessions_in_one_project_lose_nothing() {
+    let start = |name: &str, project: &Path| Mcp::start_as(name, &[project.as_os_str()]);
+    let made = |who: &mut Mcp, comp: &str| {
+        let made = who.call("comp_create", json!({"name": comp, "duration": "30f"}));
+        assert_eq!(made.unwrap()["saved"], true, "{comp}");
+    };
+    for (one, other) in [("claude-code", "claude-code"), ("SH010", "SH020")] {
+        for round in 0..10 {
+            let dir = tempfile::tempdir().unwrap();
+            let project = dir.path().join("Film.bae");
+            let create = ["--create".as_ref(), project.as_os_str()];
+            let mut first = Mcp::start_as("setup", &create);
+            made(&mut first, "base");
+            first.end();
+
+            let (mut a, mut b) = (start(one, &project), start(other, &project));
+            made(&mut a, "a1");
+            made(&mut b, "b1");
+            // It has not seen the other's yet, and goes on in its own.
+            made(&mut a, "a2");
+            if round % 2 == 0 {
+                a.end();
+                b.end();
+            } else {
+                for mut who in [a, b] {
+                    who.child.kill().unwrap();
+                    who.child.wait().unwrap();
+                }
+            }
+            let what = format!("{one} and {other}, round {round}");
+            assert_eq!(comps(&project), ["a1", "a2", "b1", "base"], "{what}");
+            // One that opens it again goes on.
+            let mut again = start(one, &project);
+            made(&mut again, "later");
+            again.end();
+            let all = ["a1", "a2", "b1", "base", "later"];
+            assert_eq!(comps(&project), all, "{what}, opened again");
+        }
     }
 }
 

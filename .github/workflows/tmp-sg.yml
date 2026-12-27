@@ -1,0 +1,19 @@
+name: tmp same-name-app
+on: { push: { branches: ['tmp/sg-same-name-app'] } }
+permissions: { contents: read }
+concurrency: { group: sg-same-name-app, cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: line-tables-only, CARGO_PROFILE_TEST_DEBUG: line-tables-only, RUST_BACKTRACE: 1 }
+jobs:
+  t:
+    strategy: { fail-fast: false, matrix: { os: [macos-latest, windows-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: 'tmp-sg-bae', save-if: true, cache-on-failure: true }
+      - run: |
+          cargo test --locked -p bae --test without_a_window -- --nocapture 2>&1 | grep -vE "^ +Compiling|^ +Downloaded" | tail -60
+          exit ${PIPESTATUS[0]}
