@@ -517,3 +517,222 @@ fn effect_text_previews_while_typing_and_commits_once_on_enter() {
     assert_eq!(text, "ab\nText");
     assert!(matches!(frame(vec![]), Edit::None), "committed once");
 }
+
+/// A side laid out as Premiere's panel is, that writes down what it is asked.
+#[derive(Default)]
+struct Premiere {
+    did: Vec<String>,
+    beside: Vec<Rect>,
+}
+
+impl ControlsSide for Premiere {
+    fn look(&self) -> Look {
+        Look {
+            row: 21.0,
+            line: 0.0,
+            value_x: |_| 150.0,
+            beside: 200.0,
+            key_buttons: true,
+            reset_buttons: true,
+            starts_closed: true,
+        }
+    }
+    fn value(&mut self, _: &Stage, _: &PrimPath, _: &str, _: Time) -> Option<Value> {
+        None
+    }
+    fn preview(&self, _: &PrimPath, _: &str) -> Option<Value> {
+        None
+    }
+    fn edit(&mut self, _: &mut PanelContext<'_>, _: &PrimPath, _: &str, _: Time, _: Edit) {}
+    fn let_go(&mut self) {}
+    fn act(&mut self, _: &mut PanelContext<'_>, act: Do<'_>) {
+        self.did.push(match act {
+            Do::Reset { of, .. } => format!("all of {}", of.match_name),
+            Do::ResetValue { at, .. } => at.attr.to_owned(),
+            act => format!("{act:?}"),
+        });
+    }
+    fn is_selected(&self, _: &Controls) -> bool {
+        false
+    }
+    fn click(&mut self, _: &mut PanelContext<'_>, _: &Controls, _: Modifiers) {}
+    fn row(&mut self, _: &mut Ui, _: &mut PanelContext<'_>, _: At<'_>, _: &Response, beside: Rect) {
+        self.beside.push(beside);
+    }
+    fn header(&mut self, _: &mut Ui, _: &mut PanelContext<'_>, _: &Controls, beside: Rect) {
+        self.beside.push(beside);
+    }
+}
+
+/// Premiere's Effect Controls: a title that closes what is under it, closed sliders, values that
+/// all start at the same place, and one column of buttons that reset, headers' too.
+#[test]
+fn premieres_rows_keep_their_columns() {
+    bae_ui::i18n::set_lang(bae_ui::Lang::En);
+    let ctx = bae_ui::testing::ctx_with_fonts();
+    ctx.enable_accesskit();
+    let stage = Stage::new();
+    let author = bae_model::AuthorId::new("user:test").unwrap();
+    let resources = bae_app::Resources::new();
+    let id = bae_ui::PanelId::new("effect_controls");
+    // Two of the same kind of thing on one clip.
+    let fixed = |name: &str, attrs: [&str; 2]| {
+        let mut def = bae_effects::get("ADBE Gaussian Blur 2")
+            .unwrap()
+            .def()
+            .clone();
+        def.category = FIXED.into();
+        def.name = name.into();
+        def.params
+            .retain(|p| matches!(p.kind, ParamKind::Slider { .. }));
+        let slider = def.params[0].clone();
+        def.params = attrs
+            .iter()
+            .enumerate()
+            .map(|(k, attr)| {
+                let mut p = slider.clone();
+                p.id = k as u32 + 1;
+                p.name = format!("{name} {k}");
+                p.match_name = Some((*attr).to_owned());
+                p.flags = Default::default();
+                p
+            })
+            .collect();
+        controls("/sequence/tracks/v1/clip", Some(def), name)
+    };
+    let shown = Shown {
+        owner: PrimPath::new("/sequence/tracks/v1/clip").unwrap(),
+        now: Time::ZERO,
+        parts: vec![Part {
+            title: Some("Video".into()),
+            all: vec![
+                fixed("Motion", ["transform:scale", "transform:turn"]),
+                fixed("Opacity", ["opacity", "blend"]),
+            ],
+        }],
+    };
+    let mut state = ControlsState::default();
+    let mut side = Premiere::default();
+    let mut frame = |side: &mut Premiere, events: Vec<Event>| {
+        side.beside.clear();
+        let mut requests = bae_ui::PanelRequests::default();
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 500.0))),
+            events,
+            ..Default::default()
+        };
+        let mut left = 0.0;
+        let mut out = ctx.run_ui(raw, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            left = ui.max_rect().left();
+            let mut cx = PanelContext::new(
+                &id,
+                "Effect Controls",
+                &stage,
+                &author,
+                &resources,
+                &mut requests,
+            );
+            assert!(show(ui, &mut cx, side, &mut state, &shown));
+        });
+        out.textures_delta.clear();
+        // (egui writes over the picture where two things have the same id.)
+        fn texts(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    out.push((t.galley.text().to_owned(), t.visual_bounding_rect()));
+                }
+                egui::Shape::Vec(all) => all.iter().for_each(|s| texts(s, out)),
+                _ => {}
+            }
+        }
+        let mut written = Vec::new();
+        for s in &out.shapes {
+            texts(&s.shape, &mut written);
+        }
+        let nodes = out.platform_output.accesskit_update.unwrap().nodes;
+        let named: Vec<(String, Rect)> = nodes
+            .iter()
+            .filter_map(|(_, n)| {
+                let b = n.bounds()?;
+                let [min, max] =
+                    [(b.x0, b.y0), (b.x1, b.y1)].map(|(x, y)| pos2(x as f32, y as f32));
+                Some((n.label()?.to_owned(), Rect::from_min_max(min, max)))
+            })
+            .collect();
+        (left, written, named)
+    };
+    let of = |named: &[(String, Rect)], name: &str| {
+        let found: Vec<_> = named.iter().filter(|(n, _)| n == name).collect();
+        assert_eq!(found.len(), 1, "{name} in {named:?}");
+        found[0].1
+    };
+    frame(&mut side, vec![]);
+    let (left, written, named) = frame(&mut side, vec![]);
+    assert!(
+        !written.iter().any(|(t, _)| t.contains("use of")),
+        "{written:?}"
+    );
+    assert!(!written.iter().any(|(t, _)| t == "Reset"), "{written:?}");
+    let title = of(&written, "Video");
+    assert!((title.left() - left - 26.0).abs() < 2.0, "{title:?}");
+    // The title, two headers and four rows: nothing is open.
+    assert_eq!(side.beside.len(), 6);
+    for (k, place) in side.beside.iter().enumerate() {
+        assert_eq!(place.x_range(), side.beside[0].x_range());
+        assert_eq!(place.width(), 200.0);
+        assert!((place.top() - side.beside[0].top() - 21.0 * k as f32).abs() < 0.01);
+        assert_eq!(place.height(), 21.0);
+    }
+    assert!((side.beside[0].top() - 21.0 - title.center().y).abs() < 15.0);
+    let ends = side.beside[0].left() - GUTTER;
+    for name in [
+        "Motion",
+        "Motion 0",
+        "Motion 1",
+        "Opacity",
+        "Opacity 0",
+        "Opacity 1",
+    ] {
+        let reset = of(&named, &format!("{name} · Reset"));
+        assert_eq!((reset.left(), reset.right()), (ends - 16.0, ends), "{name}");
+    }
+    for name in ["Motion 0", "Motion 1", "Opacity 0", "Opacity 1"] {
+        let value = of(&named, name);
+        assert!(
+            (value.left() - left - 150.0).abs() < 2.0,
+            "{name} {value:?}"
+        );
+        assert!(value.right() <= ends - 16.0 - 40.0, "{name} {value:?}");
+    }
+    let mut click = |side: &mut Premiere, at: egui::Pos2| {
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(side, vec![Event::PointerMoved(at), button(true)]);
+        frame(side, vec![button(false)]);
+        frame(side, vec![])
+    };
+    for (name, does) in [
+        ("Opacity", "all of Opacity"),
+        ("Motion 1", "transform:turn"),
+        ("Opacity 1", "blend"),
+    ] {
+        let at = of(&named, &format!("{name} · Reset")).center();
+        click(&mut side, at);
+        assert_eq!(std::mem::take(&mut side.did), [does]);
+    }
+    // The twirl before the title closes it all, and opens it again.
+    let twirl = pos2(left + 20.0, title.center().y);
+    let (_, written, _) = click(&mut side, twirl);
+    assert!(side.beside.is_empty() && !written.iter().any(|(t, _)| t == "Motion"));
+    click(&mut side, twirl);
+    assert_eq!(side.beside.len(), 6);
+    // A slider opens by hand.
+    let row = side.beside[1];
+    let (_, written, _) = click(&mut side, pos2(left + 24.0, row.center().y));
+    assert!(written.len() > 1 && side.beside[2].top() > row.bottom() + 20.0);
+}

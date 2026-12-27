@@ -132,10 +132,18 @@ impl Controls {
 }
 
 /// A part of the panel: Premiere's Video and Audio. After Effects has one, without a title.
+/// One with a title opens and closes.
 #[derive(Clone, Debug, Default)]
 pub struct Part {
     pub title: Option<String>,
     pub all: Vec<Controls>,
+}
+
+impl Part {
+    /// (No path starts like this.)
+    fn key(&self) -> Option<String> {
+        Some(format!("part#{}", self.title.as_deref()?))
+    }
 }
 
 /// What the panel shows.
@@ -211,8 +219,10 @@ pub struct Look {
     pub beside: f32,
     /// Each animated row has arrows to the keyframes before and after and a button for one now.
     pub key_buttons: bool,
-    /// Each row can be reset.
+    /// Each row can be reset; Reset in a header is the same button, not a word.
     pub reset_buttons: bool,
+    /// Sliders and dials are closed until they are opened, whatever the effect says.
+    pub starts_closed: bool,
 }
 
 impl Default for Look {
@@ -224,6 +234,7 @@ impl Default for Look {
             beside: 0.0,
             key_buttons: false,
             reset_buttons: false,
+            starts_closed: false,
         }
     }
 }
@@ -469,7 +480,8 @@ pub fn do_it(cx: &mut PanelContext<'_>, key: Time, act: Do<'_>) {
 #[derive(Default)]
 pub struct ControlsState {
     rename: Option<(PrimPath, String)>,
-    /// Collapsed effects (AE shows new effects expanded), by [`Controls::key`].
+    /// Collapsed effects (AE shows new effects expanded), by [`Controls::key`], and parts of
+    /// the panel, by [`Part::key`].
     collapsed: HashSet<String>,
     pub show_presets: bool,
     /// Parameters whose slider / dial row is shown.
@@ -483,6 +495,10 @@ pub struct ControlsState {
     asked: HashMap<PrimPath, (u64, plugin_ui::Pass)>,
     /// The controls plug-ins draw themselves, by effect and parameter.
     own: HashMap<(PrimPath, u32), plugin_ui::Own>,
+    /// [`Look::starts_closed`], also for what opens and closes rows from outside.
+    starts_closed: bool,
+    /// Where the rows end and [`Look::beside`] starts.
+    edge: f32,
 }
 
 impl ControlsState {
@@ -528,8 +544,15 @@ impl ControlsState {
 
     /// Whether `param`'s row is twirled open (its slider, dial or area shown).
     pub fn row_open(&self, effect: &PrimPath, def: &EffectDef, param: &EffectParamDef) -> bool {
-        rows::row_twirl(def, param)
+        self.row_twirl(def, param)
             .is_some_and(|default| default != self.open_params.contains(&param_key(effect, param)))
+    }
+
+    /// [`rows::row_twirl`] in this panel.
+    fn row_twirl(&self, def: &EffectDef, param: &EffectParamDef) -> Option<bool> {
+        let open = rows::row_twirl(def, param)?;
+        let range = matches!(param.kind, ParamKind::Slider { .. } | ParamKind::Angle);
+        Some(open && !(self.starts_closed && range))
     }
 
     /// Opens or closes every group and twirled row in `params`.
@@ -541,10 +564,11 @@ impl ControlsState {
         open: bool,
     ) {
         for p in params {
+            let row = self.row_twirl(def, p);
             // Both sets hold what is twirled away from its default.
             let (toggled, default) = if matches!(p.kind, ParamKind::GroupStart) {
                 (&mut self.toggled_groups, !p.flags.collapsed)
-            } else if let Some(default) = rows::row_twirl(def, p) {
+            } else if let Some(default) = row {
                 (&mut self.open_params, default)
             } else {
                 continue;

@@ -406,10 +406,9 @@ pub(super) const SLIDER_AREA_H: f32 = 41.0;
 /// The text of a row another parameter greys (AE 26.2.1).
 pub const GREYED_TEXT: Color32 = Color32::from_rgb(0x6a, 0x6a, 0x6a);
 
-/// The craft's part of the line `line` ([`Look::beside`]).
-pub(super) fn beside(line: &Response, look: &Look) -> Rect {
-    let x = line.rect.right();
-    Rect::from_x_y_ranges(x..=x + look.beside, line.rect.y_range())
+/// The craft's part of the line `line` ([`Look::beside`]), after `edge`.
+pub(super) fn beside(line: &Response, edge: f32, look: &Look) -> Rect {
+    Rect::from_x_y_ranges(edge..=edge + look.beside, line.rect.y_range())
 }
 
 /// One row, [`Look::row`] tall, laid out left to right with no spacing from
@@ -795,10 +794,11 @@ fn param_row(
             let row = Rect::from_min_size(ui.cursor().min, vec2(w, look.row));
             side.no_name(ui, cx, at, row);
         }
+        // (Before the buttons take their part of the row.)
+        let vx = left + value_x(ui, look);
         if animatable && (look.key_buttons || look.reset_buttons) {
             row_buttons(ui, cx, side, look, at, &label, &spec, value.as_ref(), param);
         }
-        let vx = left + value_x(ui, look);
         values::goto(ui, vx);
         if area {
             return;
@@ -958,7 +958,8 @@ fn param_row(
             Edit::Commit(Value::Int(n)),
         );
     }
-    side.row(ui, cx, at, &line.response, beside(&line.response, look));
+    let rest = beside(&line.response, state.edge, look);
+    side.row(ui, cx, at, &line.response, rest);
     if let Some([_, height]) = own {
         if open_now {
             own_control(ui, cx, side, state, row, &label, height, disabled);
@@ -1241,7 +1242,7 @@ fn row_buttons(
 ) {
     let (nav, reset) = (
         if look.key_buttons { 40.0 } else { 0.0 },
-        if look.reset_buttons { 16.0 } else { 0.0 },
+        if look.reset_buttons { RESET_W } else { 0.0 },
     );
     let row = ui.max_rect();
     let right = row.right() - GUTTER;
@@ -1250,12 +1251,15 @@ fn row_buttons(
         row.top()..=row.top() + look.row,
     );
     let layout = egui::Layout::left_to_right(egui::Align::Center);
-    let build = UiBuilder::new().max_rect(place).layout(layout);
+    let build = UiBuilder::new()
+        .id_salt(("row-buttons", at.prim.as_str(), at.attr))
+        .max_rect(place)
+        .layout(layout);
     let buttons = &mut ui.new_child(build);
     buttons.spacing_mut().item_spacing.x = 0.0;
     if look.key_buttons && spec.is_animated() {
         let now = side.key_time(cx.stage, at.prim, at.now);
-        let times = || spec.keyframes.iter().map(|(time, _)| *time);
+        let times = || spec.keyframes.keys().copied();
         let on = times().any(|t| t == now);
         let (before, after) = (times().any(|t| t < now), times().any(|t| t > now));
         match widgets::keyframe_nav_for(buttons, before, on, after, label) {
@@ -1270,20 +1274,32 @@ fn row_buttons(
     }
     if let Some(to) = param.default.as_ref().filter(|_| look.reset_buttons) {
         let rect = Rect::from_min_max(pos2(right - reset, place.top()), place.right_bottom());
-        let button = buttons.interact(rect, buttons.id().with("reset"), Sense::click());
-        let name = bae_ui::a11y::context(&[label, tr("Reset")]);
-        let button = button.labeled(egui::WidgetType::Button, &name);
-        let ink = match button.hovered() {
-            true => color::TEXT_STRONG,
-            false => color::ICON,
-        };
-        let square = Rect::from_center_size(rect.center(), vec2(12.0, 12.0));
-        bae_ui::icons::paint(buttons.painter(), square, Icon::ResetValue, ink);
+        let button = reset_button(buttons, rect, buttons.id().with("reset"), label);
         if button.clicked() {
             side.act(cx, Do::ResetValue { at, to });
         }
     }
-    ui.set_max_width(ui.available_width() + ui.min_rect().width() - nav - reset);
+    // (It is counted from the cursor, which is past the name.)
+    ui.set_max_width(row.right() - nav - reset - ui.cursor().left());
+}
+
+/// How wide the button is that resets a row or an effect.
+pub(super) const RESET_W: f32 = 16.0;
+
+/// It, for what is called `name`.
+pub(super) fn reset_button(ui: &Ui, rect: Rect, id: egui::Id, name: &str) -> Response {
+    let button = ui.interact(rect, id, Sense::click());
+    let button = button.labeled(
+        egui::WidgetType::Button,
+        &bae_ui::a11y::context(&[name, tr("Reset")]),
+    );
+    let ink = match button.hovered() {
+        true => color::TEXT_STRONG,
+        false => color::ICON,
+    };
+    let square = Rect::from_center_size(rect.center(), vec2(12.0, 12.0));
+    bae_ui::icons::paint(ui.painter(), square, Icon::ResetValue, ink);
+    button
 }
 
 #[allow(clippy::too_many_arguments)]
