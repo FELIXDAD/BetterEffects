@@ -1,6 +1,6 @@
 # 时间轴 / Timelines
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。外观 5 项，剪辑行为 8 项，字幕 6 项，右键和扳手 17 项，图形选择、重做和撤销 4 项。其余键盘焦点、数值框和异常情况待测。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 55 项。外观 5 项，剪辑行为 8 项，字幕 6 项，右键和扳手 17 项，图形片段 4 项，单轨切分、片段和序列标记、轨高与时码 15 项。其余键盘焦点、数值框和异常情况待测。
 
 101 至 105 覆盖 「pr:panel/timeline」、「pr:menu/window.timelines」。详见 [timeline.json](timeline.json)。
 
@@ -923,3 +923,197 @@ V2 的紫色条下方为黑色缩略图。未见片段白框，升级为源图�
 V2 的文字图形消失，项目中不再有 [50,175) 这段图形。后面的独立视频及 V1/A1 仍在原处。
 
 本机图名为 graphics-after-undo.png。尺寸 1282 × 660〔854.67 × 440〕。
+
+## 单独瞄准 V1、片段标记、轨道高度和时码
+
+新建本地项目。自制的 960 × 540 视频，25 fps、1600 帧，立体声。序列只有 V1、A1 各一段，均为 [0,1600)，两者互链。三条视频轨、三条音频轨和一条混合轨均未锁定，链接选择和吸附开。时间轴左上为屏幕 (823,1120)〔548.67,746.67〕，下文点位相对时间轴。清单未单列的轨道按钮和面板级按键关联时间轴 ID。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+### PR-TIMELINE-036 只将 V1 作为目标轨道
+
+「pr:panel/timeline」、「pr:menu/sequence.add-edit」、「pr:menu/sequence.linked-selection」、「pr:menu/edit.undo」
+
+第 500 帧，没有片段白框。新序列的 V1、A1、A2、A3 目标按钮均蓝。依次点 x 112〔74.67〕、y 670、609、548〔446.67、406、365.33〕的 A3、A2、A1 目标按钮。只剩 V1 蓝，按 Ctrl+K。
+
+只切 V1。左段为 [0,500)，右段为 [500,1600)。A1 仍是一整段 [0,1600)。保存后核对链接组，左段与整段声音还在同一组，右段没有链接。播放头仍在 500。编辑菜单写撤消，Ctrl+Z 一次恢复原来的链接片段。再点亮 A1，A2、A3 保持关。
+
+本机图名为 timeline-b-konlyv1.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-alltargets.png、timeline-b-v1target.png、timeline-b-krestored.png。
+
+### PR-TIMELINE-037 对选中片段按 M
+
+「pr:panel/timeline」、「pr:panel/markers」、「pr:menu/markers.add-marker」、「pr:menu/markers.edit-marker」、「pr:tool/selection」
+
+V1、A1 互链，播放头第 500 帧。用选择工具点视频 (455,463)〔303.33,308.67〕，两段都有白框。保持时间轴焦点，切到英文输入，按 M。
+
+V1 与 A1 底边同时出现绿色标记，时间标尺没有标记。保存核对，源视频、源音频和时间轴片段引用同一组标记，仅有一个标记项。序列没有这个标记。白框和播放头位置不变。先前中文输入状态下按 M 没看到标记，切到英文输入后再测。
+
+本机图名为 timeline-b-mmfirst.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-mselected.png、timeline-b-mfirst.png、timeline-b-msecond.png、markers-b-clip.png。
+
+### PR-TIMELINE-038 同一帧再按 M
+
+「pr:panel/timeline」、「pr:panel/markers」、「pr:menu/markers.add-marker」、「pr:menu/markers.edit-marker」
+
+保持 037 的白框和标记，播放头在第 500 帧。保存后仍在时间轴上，英文输入状态下再按 M。
+
+打开标记窗口，标题和灰色时间字段显示 00:00:20:00。名称为空且获得焦点，持续时间为 00:00:00:00。选注释和第一个绿色色块。按 Esc 关窗，片段标记仍保留。窗口完整尺寸与控件见[片段标记](clip-marker.md)。
+
+本机图名为 timeline-b-mmfirst.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 clip-marker.png。
+
+### PR-TIMELINE-039 空选时按 M
+
+「pr:panel/timeline」、「pr:panel/markers」、「pr:menu/markers.add-marker」、「pr:menu/markers.edit-marker」
+
+V1 和 A1 上共用一个第 500 帧的片段标记。点上方空白 (677,372)〔451.33,248〕。时码跳到第 750 帧，英文输入下按 M，保存。跳回第 50 帧，移开鼠标。
+
+第 750 帧的标记画在时间标尺上。片段第 500 帧的标记仍在。项目中序列和素材分别有一组标记，每组一个。面板同时显示第 500、750 帧的两行，详见[标记面板](markers.md)。
+
+本机图名为 timeline-b-markstwo.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 markers-b-both.png。
+
+### PR-TIMELINE-040 独奏亮色
+
+「pr:panel/timeline」
+
+A1 高约 61.5〔41〕，M 和 S 均关。点 S (220,548)〔146.67,365.33〕。
+
+A1 的 S 亮黄 #E9C700。纯色外沿约 36 × 35〔24 × 23.33〕。再点同一处关闭。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| A1 独奏亮底 | 134.67 | 353.33 | 24 | 23.33 |
+
+本机图名为 timeline-b-solo.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+### PR-TIMELINE-041 静音亮色
+
+「pr:panel/timeline」
+
+独奏已关闭。点 M (184,548)〔122.67,365.33〕。
+
+A1 的 M 亮绿 #67DEA8。再点同一处关闭，M 与 S 的有色背景都消失。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| A1 静音亮底 | 110.67 | 353.33 | 24 | 23.33 |
+
+本机图名为 timeline-b-mute.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-smoff.png。
+
+### PR-TIMELINE-042 展开所有轨道
+
+「pr:panel/timeline」
+
+时间轴有焦点。初始相邻分隔线上沿间距交替为 61 和 62〔约 41〕。按 Shift+=。另从右侧缩放条拉满的状态按同一组合键，保存核对。
+
+三条视频、三条音频与混合轨的轨高字段均为 65。实际分隔线步距 97 或 98〔平均 65〕，含分隔线。视频分隔线 y 为 217、315、412、510〔144.67、210、274.67、340〕，音频轨间分隔线为 613、711、808〔408.67、474、538.67〕。轨道头多一行名称。
+
+本机图名为 timeline-b-saved-expand.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-expanded.png。
+
+### PR-TIMELINE-043 最小化所有轨道
+
+「pr:panel/timeline」
+
+展开后，时间轴有焦点。英文输入状态下按 Shift+-。
+
+含混合轨在内的七条轨均记录为 17。分隔线步距为 25 或 26〔平均 17〕。视频分隔线 y 为 433、459、484、510〔288.67、306、322.67、340〕，音频轨间为 541、567、592〔360.67、378、394.67〕。音视频分隔带仍为 y 510 到 518〔340 到 345.33〕。首次在中文输入状态下按组合键，0.48 秒后仍显示展开状态。
+
+本机图名为 timeline-b-min-en.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-minimal.png、timeline-b-minreturn.png。
+
+### PR-TIMELINE-044 竖向缩放条的上限
+
+「pr:panel/timeline」
+
+所有轨道高度 17。拖右边视频条上圆柄，从 (1909,144)〔1272.67,96〕 下拉至 (1909,501)〔1272.67,334〕。再拖音频条下圆柄，从 (1909,883)〔1272.67,588.67〕 上拉到 (1909,526)〔1272.67,350.67〕。
+
+视口只够露出 V1 与 A1 的一部分。保存后读到三条视频、三条音频和混合轨的轨高字段均为 476〔按缩放折算成物理高度约 714〕。实际圆柄在视频 y 463、496〔308.67、330.67〕，音频 y 533、565〔355.33、376.67〕附近停下。上限只证实于此面板尺寸和轨数。
+
+本机图名为 timeline-b-saved-max.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-vbar-max.png、timeline-b-abar-max.png。
+
+### PR-TIMELINE-045 时码右拖
+
+「pr:panel/timeline」
+
+第 500 帧，时码为 00:00:20:00，片段未选。在时码 (87,60)〔58,40〕 按住左键约 0.16 秒，水平逐段拖动，每一站停约 0.19 秒。读数为相对按下点的累计位移→相对第 500 帧的帧差。
+
+1〔0.67〕→0，2〔1.33〕→0，3〔2〕→0，4〔2.67〕→0，5〔3.33〕→0，6〔4〕→0，7〔4.67〕→0，8〔5.33〕→0，9〔6〕→0，10〔6.67〕→0，12〔8〕→0，15〔10〕→1，20〔13.33〕→5，30〔20〕→11，45〔30〕→21，60〔40〕→31，90〔60〕→51。松开后保存核对，播放头在第 551 帧。拖至 12〔8〕仍未动。30 到 90〔20 到 60〕这段走 40 帧。
+
+本机图名为 timeline-b-right90.png。尺寸 133 × 42〔88.67 × 28〕。
+
+另见本机图 timeline-b-right1.png、timeline-b-right2.png、timeline-b-right3.png、timeline-b-right4.png、timeline-b-right5.png、timeline-b-right6.png、timeline-b-right7.png、timeline-b-right8.png、timeline-b-right9.png、timeline-b-right10.png、timeline-b-right12.png、timeline-b-right15.png、timeline-b-right20.png、timeline-b-right30.png、timeline-b-right45.png、timeline-b-right60.png。
+
+### PR-TIMELINE-046 时码左拖
+
+「pr:panel/timeline」
+
+第 500 帧，时码为 00:00:20:00，片段未选。在时码 (87,60)〔58,40〕 按住左键约 0.16 秒，水平逐段拖动，每一站停约 0.19 秒。读数为相对按下点的累计位移→相对第 500 帧的帧差。
+
+-2〔-1.33〕→0，-5〔-3.33〕→-1，-6〔-4〕→-2，-7〔-4.67〕→-2，-8〔-5.33〕→-3，-10〔-6.67〕→-4，-15〔-10〕→-8，-30〔-20〕→-18，-60〔-40〕→-38。松开后保存核对，播放头在第 462 帧。左移 5〔3.33〕首见减 1 帧。30 到 60〔20 到 40〕这段减 20 帧。
+
+本机图名为 timeline-b-left-60.png。尺寸 133 × 42〔88.67 × 28〕。
+
+另见本机图 timeline-b-left-2.png、timeline-b-left-5.png、timeline-b-left-6.png、timeline-b-left-7.png、timeline-b-left-8.png、timeline-b-left-10.png、timeline-b-left-15.png、timeline-b-left-30.png。
+
+### PR-TIMELINE-047 逐像素复查
+
+「pr:panel/timeline」
+
+第 500 帧，时码为 00:00:20:00，片段未选。在时码 (87,60)〔58,40〕 按住左键约 0.16 秒，水平逐段拖动，每一站停约 0.19 秒。读数为相对按下点的累计位移→相对第 500 帧的帧差。
+
+2〔1.33〕→1，5〔3.33〕→3，8〔5.33〕→5，11〔7.33〕→7，12〔8〕→7，13〔8.67〕→8，14〔9.33〕→9，15〔10〕→9，16〔10.67〕→10，17〔11.33〕→11，18〔12〕→11，19〔12.67〕→12，20〔13.33〕→13，21〔14〕→13，22〔14.67〕→14，23〔15.33〕→15，24〔16〕→15，25〔16.67〕→16，26〔17.33〕→17，27〔18〕→17，28〔18.67〕→18，29〔19.33〕→19，30〔20〕→19，60〔40〕→39。松开后保存核对，播放头在第 539 帧。第二次向右拖仅 2〔1.33〕就加了 1 帧。三次拖动进入稳定段都约为每 1.5〔1〕像素一帧，逐点可见一帧占一或两个物理像素。起拖阈值没量准。
+
+本机图名为 timeline-b-fine60.png。尺寸 133 × 42〔88.67 × 28〕。
+
+另见本机图 timeline-b-fine2.png、timeline-b-fine5.png、timeline-b-fine8.png、timeline-b-fine11.png、timeline-b-fine12.png、timeline-b-fine13.png、timeline-b-fine14.png、timeline-b-fine15.png、timeline-b-fine16.png、timeline-b-fine17.png、timeline-b-fine18.png、timeline-b-fine19.png、timeline-b-fine20.png、timeline-b-fine21.png、timeline-b-fine22.png、timeline-b-fine23.png、timeline-b-fine24.png、timeline-b-fine25.png、timeline-b-fine26.png、timeline-b-fine27.png、timeline-b-fine28.png、timeline-b-fine29.png、timeline-b-fine30.png。
+
+### PR-TIMELINE-048 焦点在时间轴，主键区输入数字
+
+「pr:panel/timeline」
+
+第 500 帧。英文输入。单击时间轴标签 (97,21)〔64.67,14〕，不点时码。按主键区 1、2、3，间隔约 0.13 秒。
+
+时码仍为蓝色 00:00:20:00。没有白色输入框。按 Esc 后保存，仍为第 500 帧。中文输入下另试同样的数字，输入后也未见白框。
+
+本机图名为 timeline-b-latin123-typed.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-direct123.png。
+
+### PR-TIMELINE-049 小键盘数字和 Tab
+
+「pr:panel/timeline」
+
+同上。依次按小键盘 1、2、3。重新从第 500 帧做一次，输入后按 Tab。
+
+直接弹出白底输入框，左侧蓝字 123。Tab 关闭白框，扳手出现蓝色焦点框，时码退回 00:00:20:00，保存仍为第 500 帧。另一次用主键区 Enter，约 0.42 秒时屏显第 11 帧，保存读到 15，不能据此确定提交目标。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| 时码输入框 | 19.33 | 26.67 | 168 | 23.33 |
+
+本机图名为 timeline-b-pad123-typed.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-padtab.png、timeline-b-tabafter.png、timeline-b-pad123-ok.png。
+
+### PR-TIMELINE-050 不足一秒的持续时间
+
+「pr:panel/timeline」、「pr:panel/program-monitor」、「pr:menu/markers.mark-in」、「pr:menu/markers.mark-out」
+
+清空序列入出点，英文输入。将时间轴时码设为第 12 帧，按 I。再设为第 19 帧，按 O。
+
+节目监视器右侧持续时间完整显示 00:00:00:08，出点帧算在内。时、分、秒均保留两位 0。左侧当前时间为 00:00:00:19。
+
+本机图名为 timeline-b-shortmarked.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 program-monitor-b-shortmarked.png。
