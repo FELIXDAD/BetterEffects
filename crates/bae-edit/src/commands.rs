@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::draft::{Draft, Edge, Refused};
 use crate::edits::{Fit, Guest, Move, Put, STILL, Trim, Way, part_of, three_points};
+use crate::paste::PasteClips;
 use crate::place::nearest_frame;
 use crate::query::{self, TrackKind};
 use crate::timeline::Timeline;
@@ -55,6 +56,7 @@ pub fn register_commands(r: &mut CommandRegistry) -> Result<(), CommandError> {
     // Covers in part: `pr:PR-TL-034`: the command only, no Linked Selection switch
     r.register(LinkClips)?;
     r.register(ResolveOverlaps)?;
+    r.register(PasteClips)?;
     // Covers in part: `pr:PR-FX-016`, `pr:PR-FX-019`: the command only, nobody is asked
     r.register(AddTransition)?;
     // Covers in part: `pr:PR-FX-018`, `pr:PR-FX-020`: the command only
@@ -100,7 +102,7 @@ pub struct Edited {
 }
 
 /// Works an edit of the sequence that `of` is in out, and writes it.
-fn edit<T>(
+pub(crate) fn edit<T>(
     tx: &mut Transaction<'_>,
     of: &PrimPath,
     f: impl FnOnce(&mut Draft<'_>) -> Result<T, Refused>,
@@ -307,7 +309,7 @@ impl Command for SequenceFrom {
 }
 
 /// `at`: how many of the kind are below them; `None`: all.
-fn add_tracks(
+pub(crate) fn add_tracks(
     tx: &mut Transaction<'_>,
     sequence: &PrimPath,
     kind: TrackKind,
@@ -323,7 +325,11 @@ fn add_tracks(
         last.then(|| tracks.iter().find(|t| t.kind != kind))
             .flatten()
     });
-    let mut index = next.and_then(|t| tx.stage().child_place(&t.path));
+    let mut index = next.and_then(|t| {
+        let stage = tx.stage();
+        let slowly = || stage.children(sequence).iter().position(|c| *c == t.path);
+        stage.child_place(&t.path).or_else(slowly)
+    });
     let mut out = Vec::new();
     for _ in 0..count.min(200) {
         let track = child(sequence, &free_name(tx, sequence, kind.as_str()))?;
