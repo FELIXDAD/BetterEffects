@@ -1,29 +1,44 @@
 //! The canvas: artboards and artwork of the open drawing, that can be moved about and zoomed.
 
-mod rulers;
-mod select;
+mod boards;
+mod direct;
+mod eyedropper;
+#[cfg(test)]
+mod hand;
+mod pen;
+pub mod select;
+pub mod shapes;
 mod sources;
 #[cfg(test)]
 mod tests;
 mod tiles;
+mod turn;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::i18n::tr;
 use bae_draw::query::{self, ArtboardInfo};
+use bae_draw::units::Units;
 use bae_gpu::GpuContext;
 use bae_gpu::viewport::ViewportTextureRegistry;
 use bae_model::{PrimPath, Stage};
 use bae_ui::dock::{DocumentTab, DocumentTabAction, TabInfo};
-use bae_ui::i18n::tr;
 use bae_ui::theme::color;
 use bae_ui::{Accessible as _, Panel, PanelContext, PanelSpawn};
-use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use bae_ui_panels::view::{self, Look, Screen, rulers};
+use egui::{Color32, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use serde_json::json;
 
 use crate::state::{self, SharedDraw};
-use select::{Screen, Select};
+use crate::tools::Tool;
+use boards::Boards;
+use direct::Direct;
+use pen::Pen;
+use select::Select;
+use shapes::Shapes;
 use tiles::{Tiles, View};
+use turn::Turns;
 
 /// Of the panel's own actions.
 pub mod ids {
@@ -33,35 +48,23 @@ pub mod ids {
     pub const FIT_ALL: &str = "draw.fit_all";
     pub const ACTUAL_SIZE: &str = "draw.actual_size";
     pub const RULERS: &str = "draw.rulers";
+    pub const CLEAR: &str = "draw.clear";
 }
 
 /// Around the artboards.
 const PASTEBOARD: Color32 = Color32::from_rgb(0x53, 0x53, 0x53);
 const EDGE: Color32 = Color32::from_rgb(0x1a, 0x1a, 0x1a);
 
-/// Illustrator's steps of zooming in and out, percent.
-const STEPS: [f64; 24] = [
-    3.13, 4.17, 6.25, 8.33, 12.5, 16.67, 25.0, 33.33, 50.0, 66.67, 100.0, 150.0, 200.0, 300.0,
-    400.0, 600.0, 800.0, 1200.0, 1600.0, 2400.0, 3200.0, 4800.0, 6400.0, 64000.0,
-];
-const SMALLEST: f64 = STEPS[0] / 100.0;
-const LARGEST: f64 = STEPS[STEPS.len() - 1] / 100.0;
-
-/// What of a drawing is seen.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Look {
-    /// Points of the screen to one of the drawing.
-    zoom: f64,
-    /// What is in the middle of the canvas.
-    middle: [f64; 2],
-}
-
 pub struct Canvas {
     state: SharedDraw,
     looks: HashMap<PrimPath, Look>,
     tiles: Option<Tiles>,
-    rulers: bool,
     select: Select,
+    shapes: Shapes,
+    direct: Direct,
+    pen: Pen,
+    turns: Turns,
+    boards: Boards,
     /// Where the canvas was, for what menus and keys do.
     area: Rect,
 }
@@ -69,12 +72,22 @@ pub struct Canvas {
 impl Canvas {
     pub fn new(spawn: &PanelSpawn<'_>) -> Self {
         let rulers = spawn.state.and_then(|s| s.get("rulers")?.as_bool());
+        let state = state::of(spawn.resources);
+        state.lock().rulers = rulers.unwrap_or(false);
+        Self::with(state)
+    }
+
+    fn with(state: SharedDraw) -> Self {
         Canvas {
-            state: state::of(spawn.resources),
+            state,
             looks: HashMap::new(),
             tiles: None,
-            rulers: rulers.unwrap_or(false),
             select: Select::default(),
+            shapes: Shapes::default(),
+            direct: Direct::default(),
+            pen: Pen::default(),
+            turns: Turns::default(),
+            boards: Boards::default(),
             area: Rect::NOTHING,
         }
     }
@@ -89,87 +102,10 @@ impl Canvas {
             .or_insert_with(|| fit(first.as_ref(), area))
     }
 
-    /// Closer or farther, with what is at `at` staying there.
-    fn zoom(&mut self, drawing: &PrimPath, zoom: f64, at: Pos2) {
-        let Some(look) = self.looks.get_mut(drawing) else {
-            return;
-        };
-        let zoom = zoom.clamp(SMALLEST, LARGEST);
-        let off = at - self.area.center();
-        for (k, off) in [off.x, off.y].into_iter().enumerate() {
-            look.middle[k] += f64::from(off) * (1.0 / look.zoom - 1.0 / zoom);
-        }
-        look.zoom = zoom;
-    }
-
-    fn step(&mut self, drawing: &PrimPath, up: bool) {
-        let Some(look) = self.looks.get(drawing) else {
-            return;
-        };
-        let now = look.zoom * 100.0;
-        let next = match up {
-            true => STEPS.into_iter().find(|s| *s > now * 1.001),
-            false => STEPS.into_iter().rev().find(|s| *s < now * 0.999),
-        };
-        if let Some(next) = next {
-            self.zoom(drawing, next / 100.0, self.area.center());
-        }
-    }
-
-    /// What fingers, wheels and dragging do.
-    /// `true`: the pointer is taken.
-    fn navigate(&mut self, ui: &Ui, drawing: &PrimPath, response: &egui::Response) -> bool {
-        let space =
-            ui.input(|i| i.key_down(egui::Key::Space)) && !ui.ctx().egui_wants_keyboard_input();
-        let middle = response.dragged_by(egui::PointerButton::Middle);
-        if space {
-            ui.ctx().set_cursor_icon(match response.dragged() {
-                true => egui::CursorIcon::Grabbing,
-                false => egui::CursorIcon::Grab,
-            });
-        }
-        let mut by = Vec2::ZERO;
-        if middle || space && response.dragged() {
-            by += response.drag_delta();
-        }
-        if let Some(pointer) = response.hover_pos() {
-            let (scroll, pinch, alt) =
-                ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.modifiers.alt));
-            let zoom = self.looks.get(drawing).map_or(1.0, |l| l.zoom);
-            if pinch != 1.0 {
-                self.zoom(drawing, zoom * f64::from(pinch), pointer);
-            } else if alt && scroll.y != 0.0 {
-                self.zoom(drawing, zoom * f64::from((scroll.y / 200.0).exp()), pointer);
-            } else {
-                by += scroll;
-            }
-        }
-        if by != Vec2::ZERO
-            && let Some(look) = self.looks.get_mut(drawing)
-        {
-            look.middle[0] -= f64::from(by.x) / look.zoom;
-            look.middle[1] -= f64::from(by.y) / look.zoom;
-        }
-        space || middle
-    }
-
     /// Where the drawing is on the screen: as [`Canvas::paint`] has it, on whole pixels.
     fn screen(&self, ui: &Ui, drawing: &PrimPath) -> Option<Screen> {
         let look = self.looks.get(drawing)?;
-        let pixels = f64::from(ui.pixels_per_point());
-        let at = |k: usize| {
-            let (from, size) = match k {
-                0 => (self.area.min.x, self.area.width()),
-                _ => (self.area.min.y, self.area.height()),
-            };
-            let half = (f64::from(size) * pixels).ceil() / 2.0;
-            let origin = (look.middle[k] * look.zoom * pixels - half).round();
-            (((f64::from(from) * pixels).round() - origin) / pixels) as f32
-        };
-        Some(Screen {
-            origin: pos2(at(0), at(1)),
-            zoom: look.zoom,
-        })
+        Some(look.screen(self.area, ui.pixels_per_point()))
     }
 
     fn paint(&mut self, ui: &Ui, cx: &PanelContext<'_>, drawing: &PrimPath) {
@@ -207,7 +143,8 @@ impl Canvas {
             let gpu = cx.resources.get::<Arc<GpuContext>>().cloned();
             let registry = cx.resources.get::<Arc<ViewportTextureRegistry>>().cloned();
             if let Some((gpu, registry)) = gpu.zip(registry) {
-                let sources = || Box::new(sources::CanvasSources::default()) as Box<_>;
+                let project = cx.resources.get().cloned().unwrap_or_default();
+                let sources = || Box::new(sources::CanvasSources::new(project)) as Box<_>;
                 match Tiles::new(gpu, registry, sources) {
                     Ok(tiles) => self.tiles = Some(tiles),
                     Err(e) => tracing::warn!("canvas: {e}"),
@@ -236,9 +173,14 @@ impl Canvas {
                     .image(texture, whole, uv, Color32::WHITE);
             }
         }
-        if self.rulers {
+        let (rulers, active) = {
+            let mut state = self.state.lock();
+            (state.rulers, state.board(cx.stage))
+        };
+        if rulers {
             let units = query::units(cx.stage, drawing);
-            let zero = boards.first().map_or([0.0; 2], |b| b.origin);
+            let zero = boards.iter().find(|b| Some(&b.path) == active.as_ref());
+            let zero = zero.map_or([0.0; 2], |b| b.origin);
             rulers::paint(ui, area, &units, look.zoom, |x, y| {
                 on_screen((x + zero[0]) * scale, (y + zero[1]) * scale)
             });
@@ -247,21 +189,23 @@ impl Canvas {
 
     /// What a menu item or a key asks.
     fn act(&mut self, action: &str, stage: &Stage, drawing: &PrimPath) {
-        let area = self.area.size();
+        let area = self.area;
+        let mut look = self.look(stage, drawing);
         match action {
-            ids::ZOOM_IN => self.step(drawing, true),
-            ids::ZOOM_OUT => self.step(drawing, false),
-            ids::ACTUAL_SIZE => self.zoom(drawing, 1.0, self.area.center()),
-            ids::RULERS => self.rulers = !self.rulers,
+            ids::ZOOM_IN => look.step(area, true, area.center(), view::DRAWING),
+            ids::ZOOM_OUT => look.step(area, false, area.center(), view::DRAWING),
+            ids::ACTUAL_SIZE => look.zoom_to(area, 1.0, area.center(), view::DRAWING),
+            ids::RULERS => {
+                let mut state = self.state.lock();
+                state.rulers = !state.rulers;
+            }
             ids::FIT_ARTBOARD => {
-                let look = fit(boards(stage, drawing).first(), area);
-                self.looks.insert(drawing.clone(), look);
+                let board = self.state.lock().board(stage);
+                let board = board.and_then(|b| query::artboard_info(stage, &b));
+                look = fit(board.as_ref(), area.size());
             }
             _ => {
-                let all = boards(stage, drawing).into_iter().map(|b| {
-                    let ([x, y], [w, h]) = (b.origin, b.size);
-                    [x, y, x + w, y + h]
-                });
+                let all = boards(stage, drawing).into_iter().map(|b| around(&b));
                 let all = all.reduce(|a, b| {
                     let (min, max) = (f64::min, f64::max);
                     [
@@ -272,10 +216,90 @@ impl Canvas {
                     ]
                 });
                 if let Some(all) = all {
-                    self.looks.insert(drawing.clone(), fit_area(all, area));
+                    look = Look::fit(all, area.size(), view::DRAWING);
                 }
             }
         }
+        self.looks.insert(drawing.clone(), look);
+    }
+
+    /// What the tool in use does with the pointer and the keys. `free`: the pointer is not taken.
+    fn work(
+        &mut self,
+        ui: &Ui,
+        cx: &mut PanelContext<'_>,
+        response: &egui::Response,
+        screen: Screen,
+        units: &Units,
+        free: bool,
+    ) {
+        let shared = self.state.clone();
+        let mut state = shared.lock();
+        let state = &mut *state;
+        shapes::follow_paint(state, cx.stage);
+        let tool = state.tool;
+        if tool != Tool::Pen {
+            self.pen.stop();
+        }
+        let direct = tool == Tool::DirectSelection;
+        if !self.shapes.is_busy()
+            && let Some(by) = nudge(ui, cx)
+        {
+            let selection = state.selection(cx.stage);
+            if direct {
+                self.direct.nudge(cx, by);
+            } else if !selection.is_empty() {
+                cx.invoke_with("art.transform", json!({"objects": selection, "move": by}));
+            }
+        }
+        // (Ctrl or Command: the one of the two selection tools that is not in use.)
+        let inside = (tool == Tool::GroupSelection) != ui.input(|i| i.modifiers.command);
+        let stage = cx.stage;
+        match tool {
+            Tool::DirectSelection if free || self.direct.is_busy() => {
+                (self.direct).pointer(ui, cx, response, screen, units, state);
+            }
+            Tool::Pen if free || self.pen.is_busy() => {
+                (self.pen).pointer(ui, cx, response, screen, units, state);
+            }
+            Tool::Selection | Tool::GroupSelection if free || self.select.is_busy() => {
+                (self.select).pointer(ui, cx, response, screen, units, state, inside);
+            }
+            Tool::Eyedropper if free => {
+                eyedropper::pointer(ui, cx, response, screen, units, state);
+            }
+            Tool::Artboard if free || self.boards.is_busy() => {
+                (self.boards).pointer(ui, cx, response, screen, state);
+            }
+            tool if tool.turns() && (free || self.turns.is_busy()) => {
+                (self.turns).pointer(ui, cx, response, screen, units, state, tool);
+            }
+            tool if tool.draws() && (free || self.shapes.is_busy()) => {
+                (self.shapes).pointer(ui, cx, response, screen, tool, state);
+            }
+            _ => {}
+        }
+        let painter = ui.painter().with_clip_rect(self.area);
+        let pointer = ui.input(|i| i.pointer.interact_pos());
+        match tool {
+            Tool::DirectSelection => self.direct.paint(&painter, stage, screen, pointer),
+            Tool::Pen => {
+                let over = pointer.filter(|_| response.contains_pointer());
+                self.pen.paint(&painter, stage, screen, over);
+            }
+            Tool::Artboard => (self.boards).paint(&painter, stage, screen, state, pointer),
+            _ => {
+                let boxed = tool != Tool::GroupSelection && !tool.turns();
+                (self.select).paint(&painter, stage, screen, state, pointer, boxed);
+                if tool.turns() {
+                    self.turns.paint(&painter, stage, screen, state);
+                }
+            }
+        }
+        state.anchors = match direct {
+            true => self.direct.some(stage),
+            false => Vec::new(),
+        };
     }
 
     fn empty(&self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
@@ -291,29 +315,21 @@ impl Canvas {
 }
 
 /// The arrow keys: a point, with Shift ten.
-fn nudge(ui: &Ui, cx: &mut PanelContext<'_>, state: &mut state::DrawState) {
+fn nudge(ui: &Ui, cx: &PanelContext<'_>) -> Option<[f64; 2]> {
     let ways = [
         (egui::Key::ArrowLeft, [-1.0, 0.0]),
         (egui::Key::ArrowRight, [1.0, 0.0]),
         (egui::Key::ArrowUp, [0.0, -1.0]),
         (egui::Key::ArrowDown, [0.0, 1.0]),
     ];
-    let pressed = ways
-        .into_iter()
-        .find(|(key, _)| bae_ui::panel_key_pressed(ui, *key));
-    let Some((_, way)) = pressed.filter(|_| cx.focused) else {
-        return;
+    let mut ways = ways.into_iter();
+    let (_, way) = ways.find(|(key, _)| bae_ui::panel_key_pressed(ui, *key))?;
+    let far = if ui.input(|i| i.modifiers.shift) {
+        10.0
+    } else {
+        1.0
     };
-    let selection = state.selection(cx.stage);
-    if !selection.is_empty() {
-        let far = if ui.input(|i| i.modifiers.shift) {
-            10.0
-        } else {
-            1.0
-        };
-        let by = way.map(|v: f64| v * far);
-        cx.invoke_with("art.transform", json!({"objects": selection, "move": by}));
-    }
+    cx.focused.then(|| way.map(|v: f64| v * far))
 }
 
 fn boards(stage: &Stage, drawing: &PrimPath) -> Vec<ArtboardInfo> {
@@ -323,33 +339,16 @@ fn boards(stage: &Stage, drawing: &PrimPath) -> Vec<ArtboardInfo> {
         .collect()
 }
 
+/// Left, top, right and bottom.
+fn around(board: &ArtboardInfo) -> [f64; 4] {
+    let ([x, y], [w, h]) = (board.origin, board.size);
+    [x, y, x + w, y + h]
+}
+
 /// All of `board` in a canvas as large as `area`, with some room around it.
 fn fit(board: Option<&ArtboardInfo>, area: Vec2) -> Look {
-    let (origin, size) = board.map_or(([0.0; 2], [1920.0, 1080.0]), |b| (b.origin, b.size));
-    fit_area(
-        [
-            origin[0],
-            origin[1],
-            origin[0] + size[0],
-            origin[1] + size[1],
-        ],
-        area,
-    )
-}
-
-fn fit_area([x0, y0, x1, y1]: [f64; 4], area: Vec2) -> Look {
-    let room = [area.x, area.y].map(|v| f64::from(v.max(80.0)) - 40.0);
-    let zoom = (room[0] / (x1 - x0).max(1.0)).min(room[1] / (y1 - y0).max(1.0));
-    Look {
-        zoom: zoom.clamp(SMALLEST, LARGEST),
-        middle: [(x0 + x1) / 2.0, (y0 + y1) / 2.0],
-    }
-}
-
-/// As Illustrator says it: two decimals at most.
-fn percent(zoom: f64) -> String {
-    let text = format!("{:.2}", zoom * 100.0);
-    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    let board = board.map_or([0.0, 0.0, 1920.0, 1080.0], around);
+    Look::fit(board, area, view::DRAWING)
 }
 
 impl Panel for Canvas {
@@ -370,7 +369,7 @@ impl Panel for Canvas {
             let title = format!(
                 "{} @ {} % ({mode}/{})",
                 info.name,
-                percent(zoom),
+                view::percent(zoom),
                 tr("Preview")
             );
             Some(DocumentTab {
@@ -409,35 +408,53 @@ impl Panel for Canvas {
             return self.empty(ui, cx);
         };
         let whole = ui.available_rect_before_wrap();
-        let ruler = if self.rulers { rulers::WIDTH } else { 0.0 };
+        let ruler = if self.state.lock().rulers {
+            rulers::WIDTH
+        } else {
+            0.0
+        };
         self.area = Rect::from_min_max(whole.min + vec2(ruler, ruler), whole.max);
         ui.painter().rect_filled(whole, 0.0, PASTEBOARD);
         let response = ui.interact(self.area, ui.id().with("canvas"), Sense::click_and_drag());
         let response = response.labeled(egui::WidgetType::Other, tr("Canvas"));
+        let (asked, tool) = {
+            let mut state = self.state.lock();
+            // (Another project has others.)
+            self.looks.clone_from(&state.looks);
+            (state.asked(), state.tool)
+        };
         self.look(cx.stage, &drawing);
-        let asked = self.state.lock().asked();
         for action in asked {
-            self.act(&action, cx.stage, &drawing);
+            match action.as_str() {
+                ids::CLEAR => _ = self.direct.delete(cx),
+                action => self.act(action, cx.stage, &drawing),
+            }
         }
-        let taken = self.navigate(ui, &drawing, &response);
+        let tools = view::Tools {
+            hand: tool == Tool::Hand,
+            zoom: tool == Tool::Zoom,
+            // (A shape that is being drawn goes with the pointer.)
+            busy: self.shapes.is_busy(),
+        };
+        let mut look = self.look(cx.stage, &drawing);
+        let taken = view::navigate(ui, &response, self.area, &mut look, tools, view::DRAWING);
+        self.looks.insert(drawing.clone(), look);
         self.paint(ui, cx, &drawing);
-        let (Some(screen), Some(tiles)) = (self.screen(ui, &drawing), &self.tiles) else {
+        let screen = self.screen(ui, &drawing);
+        {
+            let mut state = self.state.lock();
+            state.looks.clone_from(&self.looks);
+            let pointer = response.hover_pos();
+            state.pointer = pointer.zip(screen).map(|(p, screen)| screen.point_at(p));
+        }
+        let (Some(screen), Some(tiles)) = (screen, &self.tiles) else {
             return;
         };
         let units = tiles.units();
-        let mut state = self.state.lock();
-        nudge(ui, cx, &mut state);
-        if !taken || self.select.is_busy() {
-            self.select
-                .pointer(ui, cx, &response, screen, &units, &mut state);
-        }
-        let painter = ui.painter().with_clip_rect(self.area);
-        let pointer = ui.input(|i| i.pointer.interact_pos());
-        self.select
-            .paint(&painter, cx.stage, screen, &mut state, pointer);
+        self.work(ui, cx, &response, screen, &units, !taken);
     }
 
     fn save_state(&self) -> Option<serde_json::Value> {
-        Some(json!({ "rulers": self.rulers }))
+        Some(json!({ "rulers": self.state.lock().rulers }))
     }
 }

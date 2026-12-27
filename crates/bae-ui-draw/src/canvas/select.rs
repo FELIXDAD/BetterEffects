@@ -1,4 +1,5 @@
 //! The Selection tool: clicking selects, dragging moves, the handles of the box scale and turn.
+//! The Group Selection tool is the same for what is inside of groups, without a box.
 //!
 //! While something is dragged the project only shows it (`live_preview`); letting go is one command.
 
@@ -7,6 +8,7 @@ use bae_draw::{pick, place, query, shape};
 use bae_model::{PrimPath, PrimType, Stage};
 use bae_ui::PanelContext;
 use bae_ui::action::ids::REVERT_PREVIEW;
+use bae_ui_panels::view::Screen;
 use bae_vector::kurbo::{Affine, Point, Rect, Shape as _, Vec2};
 use egui::{Color32, CursorIcon, Modifiers, Pos2, Stroke, Ui, vec2};
 use serde_json::{Value as Json, json};
@@ -15,11 +17,11 @@ use crate::state::DrawState;
 
 /// Points of the screen: a handle each way, how near one has to be, and how far outside of a corner
 /// things turn.
-const HANDLE: f32 = 6.0;
-const NEAR: f32 = 5.0;
+pub const HANDLE: f32 = 6.0;
+pub const NEAR: f32 = 5.0;
 const TURNS: f32 = 14.0;
 /// How near an outline is hit (Illustrator 30: 2.7 points are, 3.3 are not; AI-SELECT-018).
-const REACH: f64 = 3.0;
+pub const REACH: f64 = 3.0;
 /// More outlines than this are not drawn for a selection, only its box.
 const MOST: usize = 2000;
 
@@ -59,13 +61,13 @@ impl Frame {
     }
 
     /// Where a handle is: 0, 0.5, 1 from left to right and from the top down.
-    fn at(&self, [x, y]: [f64; 2]) -> Point {
+    pub fn at(&self, [x, y]: [f64; 2]) -> Point {
         let a = &self.area;
         self.to * Point::new(a.x0 + a.width() * x, a.y0 + a.height() * y)
     }
 }
 
-const HANDLES: [[f64; 2]; 8] = [
+pub const HANDLES: [[f64; 2]; 8] = [
     [0.0, 0.0],
     [0.5, 0.0],
     [1.0, 0.0],
@@ -86,12 +88,14 @@ enum Doing {
         from: Point,
         hit: Option<PrimPath>,
         more: bool,
+        inside: bool,
     },
     Moving {
         from: Point,
     },
     Framing {
         from: Point,
+        inside: bool,
     },
     Scaling {
         frame: Frame,
@@ -103,39 +107,77 @@ enum Doing {
     },
 }
 
+/// What a drag does to what is selected: the project shows it, letting go is one command.
 #[derive(Debug, Default)]
-pub struct Select {
-    doing: Doing,
+pub struct Dragged {
     /// What the last frame asked for: the command, without `live_preview`.
     last: Option<Json>,
     /// Names for the copies that are being dragged, the same in each frame.
     names: Vec<String>,
+}
+
+impl Dragged {
+    /// `command`: the parameters of `art.transform` for where the pointer is. `copies`: Alt is
+    /// down; whether it is when all is let go of counts (AI-SELECT-041 to 043).
+    pub fn step(
+        &mut self,
+        cx: &mut PanelContext<'_>,
+        state: &mut DrawState,
+        mut command: Json,
+        copies: bool,
+        down: bool,
+    ) {
+        if copies {
+            let count = command["objects"].as_array().map_or(0, Vec::len);
+            self.names.truncate(count);
+            while self.names.len() < count {
+                self.names.push(bae_draw::commands::new_name("art"));
+            }
+            command["copy"] = true.into();
+            command["prims"] = json!(self.names);
+        }
+        if down {
+            if self.last.as_ref() == Some(&command) {
+                return;
+            }
+            if self.last.is_some() {
+                cx.invoke(REVERT_PREVIEW);
+            }
+            let mut shown = command.clone();
+            shown[bae_model::PREVIEW] = true.into();
+            cx.invoke_with("art.transform", shown);
+            self.last = Some(command);
+            return;
+        }
+        if self.last.take().is_some() {
+            if copies {
+                state.select_after(cx.stage, std::mem::take(&mut self.names));
+            }
+            cx.invoke_with("art.transform", command);
+        }
+        self.names.clear();
+    }
+
+    /// Nothing comes of it.
+    pub fn stop(&mut self, cx: &mut PanelContext<'_>) {
+        if self.last.take().is_some() {
+            cx.invoke(REVERT_PREVIEW);
+        }
+        self.names.clear();
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Select {
+    doing: Doing,
+    dragged: Dragged,
     /// The outlines of the selection, at which revision, in the drawing.
     outlines: Option<(u64, Vec<PrimPath>, Vec<bae_vector::kurbo::BezPath>)>,
 }
 
-/// Between the screen and the drawing.
-#[derive(Clone, Copy, Debug)]
-pub struct Screen {
-    /// The point of the screen where the drawing's origin is.
-    pub origin: Pos2,
-    /// Points of the screen to one of the drawing.
-    pub zoom: f64,
-}
-
-impl Screen {
-    pub fn point_at(self, p: Pos2) -> Point {
-        let by = p - self.origin;
-        Point::new(f64::from(by.x) / self.zoom, f64::from(by.y) / self.zoom)
-    }
-
-    pub fn place_of(self, p: Point) -> Pos2 {
-        self.origin + vec2((p.x * self.zoom) as f32, (p.y * self.zoom) as f32)
-    }
-}
-
 impl Select {
-    /// One frame of the pointer over the canvas.
+    /// One frame of the pointer over the canvas. `inside`: it takes single objects out of groups.
+    #[allow(clippy::too_many_arguments)]
     pub fn pointer(
         &mut self,
         ui: &Ui,
@@ -144,6 +186,7 @@ impl Select {
         screen: Screen,
         units: &Units,
         state: &mut DrawState,
+        inside: bool,
     ) {
         let (pressed, down, at, modifiers, escape) = ui.input(|i| {
             let at = i.pointer.interact_pos();
@@ -160,35 +203,49 @@ impl Select {
         let point = screen.point_at(at);
         let selection = state.selection(cx.stage);
         if self.doing == Doing::Nothing {
-            if response.hovered() {
+            if response.hovered() && !inside {
                 self.hover(ui, cx.stage, &selection, screen, at);
             }
             if pressed && response.contains_pointer() {
                 let more = modifiers.shift;
-                self.doing = self.press(cx.stage, &selection, screen, units, at, more);
+                self.doing = match inside {
+                    false => self.press(cx.stage, &selection, screen, units, at, more),
+                    true => Doing::Pressed {
+                        from: point,
+                        hit: pick::leaf(units, cx.stage, point, REACH / screen.zoom),
+                        more,
+                        inside,
+                    },
+                };
             }
             return;
         }
         if escape {
-            if self.last.take().is_some() {
-                cx.invoke(REVERT_PREVIEW);
-            }
+            self.dragged.stop(cx);
             self.doing = Doing::Nothing;
             return;
         }
-        if let Doing::Pressed { from, hit, more } = &self.doing {
-            let (from, hit, more) = (*from, hit.clone(), *more);
+        if let Doing::Pressed {
+            from,
+            hit,
+            more,
+            inside,
+        } = &self.doing
+        {
+            let (from, hit, more, inside) = (*from, hit.clone(), *more, *inside);
+            // (What is dragged goes with the group that is selected.)
+            let around = |hit: &PrimPath| selection.iter().any(|s| s.is_prefix_of(hit));
             let far = (screen.place_of(from) - at).length() > 3.0;
             if down && far {
                 self.doing = match hit {
-                    None => Doing::Framing { from },
+                    None => Doing::Framing { from, inside },
                     // What Shift takes out of the selection is not dragged (AI-SELECT-036).
                     Some(hit) if more && selection.contains(&hit) => {
                         click(state, selection, Some(hit), true);
                         Doing::Nothing
                     }
                     Some(hit) => {
-                        if !selection.contains(&hit) {
+                        if !around(&hit) {
                             state.select(match more {
                                 true => selection.iter().cloned().chain([hit]).collect(),
                                 false => vec![hit],
@@ -198,6 +255,10 @@ impl Select {
                     }
                 };
             } else if !down {
+                let hit = match hit {
+                    Some(hit) if inside && !more => Some(wider(cx.stage, &hit, &selection)),
+                    hit => hit,
+                };
                 click(state, selection, hit, more);
                 self.doing = Doing::Nothing;
             }
@@ -205,10 +266,13 @@ impl Select {
         }
         let selection = state.selection(cx.stage);
         let command = match &self.doing {
-            Doing::Framing { from } => {
+            Doing::Framing { from, inside } => {
                 if !down {
                     let frame = Rect::from_points(*from, point);
-                    let mut found = pick::within(units, cx.stage, frame);
+                    let mut found = match inside {
+                        true => pick::leaves_within(units, cx.stage, frame),
+                        false => pick::within(units, cx.stage, frame),
+                    };
                     if modifiers.shift {
                         // Those that were selected are not any more, and the others are.
                         let (gone, new): (Vec<_>, Vec<_>) =
@@ -229,14 +293,7 @@ impl Select {
                 if modifiers.shift {
                     by = along(by, 45.0);
                 }
-                let mut command = json!({"objects": selection, "move": [by.x, by.y]});
-                // Whether Alt is down when it is let go of counts (AI-SELECT-041 to 043).
-                if modifiers.alt {
-                    let names = self.copies(selection.len());
-                    command["copy"] = true.into();
-                    command["prims"] = json!(names);
-                }
-                command
+                json!({"objects": selection, "move": [by.x, by.y]})
             }
             Doing::Scaling { frame, handle } => {
                 scaled(&selection, frame, *handle, point, modifiers)
@@ -252,25 +309,10 @@ impl Select {
             }
             Doing::Nothing | Doing::Pressed { .. } => return,
         };
-        if down {
-            if self.last.as_ref() != Some(&command) {
-                if self.last.is_some() {
-                    cx.invoke(REVERT_PREVIEW);
-                }
-                let mut shown = command.clone();
-                shown[bae_model::PREVIEW] = true.into();
-                cx.invoke_with("art.transform", shown);
-                self.last = Some(command);
-            }
-        } else {
-            if self.last.take().is_some() {
-                if command.get("copy").is_some() {
-                    let names = std::mem::take(&mut self.names);
-                    state.select_after(cx.stage, names);
-                }
-                cx.invoke_with("art.transform", command);
-            }
-            self.names.clear();
+        // (With the box Alt is about the middle.)
+        let copies = modifiers.alt && matches!(self.doing, Doing::Moving { .. });
+        self.dragged.step(cx, state, command, copies, down);
+        if !down {
             self.doing = Doing::Nothing;
         }
     }
@@ -278,14 +320,6 @@ impl Select {
     /// Whether something is being dragged.
     pub fn is_busy(&self) -> bool {
         !matches!(self.doing, Doing::Nothing | Doing::Pressed { .. })
-    }
-
-    fn copies(&mut self, count: usize) -> &[String] {
-        self.names.truncate(count);
-        while self.names.len() < count {
-            self.names.push(bae_draw::commands::new_name("art"));
-        }
-        &self.names
     }
 
     fn press(
@@ -310,6 +344,7 @@ impl Select {
             from,
             hit: pick::at(units, stage, from, REACH / screen.zoom),
             more,
+            inside: false,
         }
     }
 
@@ -332,7 +367,8 @@ impl Select {
         }
     }
 
-    /// Outlines of what is selected, its box, and the frame that is drawn.
+    /// Outlines of what is selected, its box (with the selection tool), and the frame that is
+    /// drawn.
     pub fn paint(
         &mut self,
         p: &egui::Painter,
@@ -340,6 +376,7 @@ impl Select {
         screen: Screen,
         state: &mut DrawState,
         pointer: Option<Pos2>,
+        boxed: bool,
     ) {
         let selection = state.selection(stage);
         let color = Color32::from_rgb(79, 128, 255);
@@ -355,41 +392,17 @@ impl Select {
             self.outlines = Some((revision, selection.clone(), out));
         }
         if let Some((_, _, all)) = &self.outlines {
-            let seen = p.clip_rect();
             for path in all.iter().take(MOST) {
-                let mut points = Vec::new();
-                let tolerance = 0.25 / screen.zoom;
-                let draw = |points: &mut Vec<Pos2>| {
-                    let points = std::mem::take(points);
-                    if points.len() > 1 && egui::Rect::from_points(&points).intersects(seen) {
-                        p.add(egui::Shape::line(points, line));
-                    }
-                };
-                let mut first = None;
-                bae_vector::kurbo::flatten(path, tolerance, |el| {
-                    use bae_vector::kurbo::PathEl;
-                    match el {
-                        PathEl::MoveTo(at) => {
-                            draw(&mut points);
-                            let at = screen.place_of(at);
-                            first = Some(at);
-                            points.push(at);
-                        }
-                        PathEl::LineTo(at) => points.push(screen.place_of(at)),
-                        PathEl::ClosePath => points.extend(first),
-                        _ => {}
-                    }
-                });
-                draw(&mut points);
+                draw_outline(p, path, screen, line);
             }
         }
-        if let (Doing::Framing { from }, Some(to)) = (&self.doing, pointer) {
+        if let (Doing::Framing { from, .. }, Some(to)) = (&self.doing, pointer) {
             let frame = egui::Rect::from_two_pos(screen.place_of(*from), to);
             let dim = Stroke::new(1.0, Color32::from_gray(0x60));
             p.rect_stroke(frame, 0.0, dim, egui::StrokeKind::Middle);
             return;
         }
-        let Some(frame) = Frame::of(stage, &selection) else {
+        let Some(frame) = Frame::of(stage, &selection).filter(|_| boxed) else {
             return;
         };
         let corner = |x, y| screen.place_of(frame.at([x, y]));
@@ -406,6 +419,56 @@ impl Select {
             p.rect(at, 0.0, Color32::WHITE, line, egui::StrokeKind::Middle);
         }
     }
+}
+
+/// An outline of the drawing, as wide on the screen whatever the zoom.
+pub fn draw_outline(
+    p: &egui::Painter,
+    path: &bae_vector::kurbo::BezPath,
+    screen: Screen,
+    line: Stroke,
+) {
+    let seen = p.clip_rect();
+    let mut points = Vec::new();
+    let draw = |points: &mut Vec<Pos2>| {
+        let points = std::mem::take(points);
+        if points.len() > 1 && egui::Rect::from_points(&points).intersects(seen) {
+            p.add(egui::Shape::line(points, line));
+        }
+    };
+    let mut first = None;
+    bae_vector::kurbo::flatten(path, 0.25 / screen.zoom, |el| {
+        use bae_vector::kurbo::PathEl;
+        match el {
+            PathEl::MoveTo(at) => {
+                draw(&mut points);
+                let at = screen.place_of(at);
+                first = Some(at);
+                points.push(at);
+            }
+            PathEl::LineTo(at) => points.push(screen.place_of(at)),
+            PathEl::ClosePath => points.extend(first),
+            _ => {}
+        }
+    });
+    draw(&mut points);
+}
+
+/// `hit`; if it or a group around it is selected, the next group around that: that is how the
+/// group selection tool goes on with each click (AI-GROUP-001 to 004).
+pub fn wider(stage: &Stage, hit: &PrimPath, selected: &[PrimPath]) -> PrimPath {
+    let is_group = |p: &PrimPath| {
+        let view = stage.prim(p);
+        view.is_some_and(|v| {
+            let gone = v.value("dissolved") == Some(&bae_model::Value::Bool(true));
+            v.is_a(&PrimType::ART_GROUP) && !gone
+        })
+    };
+    let above = hit.ancestors().filter(is_group);
+    let around: Vec<PrimPath> = std::iter::once(hit.clone()).chain(above).collect();
+    let is = around.iter().rposition(|p| selected.contains(p));
+    let next = is.map_or(0, |i| (i + 1).min(around.len() - 1));
+    around[next].clone()
 }
 
 fn click(state: &mut DrawState, selection: Vec<PrimPath>, hit: Option<PrimPath>, more: bool) {
@@ -440,7 +503,7 @@ fn turns(frame: &Frame, screen: Screen, at: Pos2) -> bool {
 }
 
 /// `by` in the nearest direction that is a multiple of `step` degrees.
-fn along(by: Vec2, step: f64) -> Vec2 {
+pub fn along(by: Vec2, step: f64) -> Vec2 {
     let angle = (by.atan2().to_degrees() / step).round() * step;
     let way = Vec2::from_angle(angle.to_radians());
     way * by.dot(way)
