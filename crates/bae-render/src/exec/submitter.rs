@@ -357,8 +357,8 @@ mod tests {
         };
         let end = buffer(wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ);
         let value = |v: u32| {
-            use wgpu::util::DeviceExt;
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            use bae_gpu::BufferInit as _;
+            device.buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: None,
                 contents: &v.to_ne_bytes(),
                 usage: wgpu::BufferUsages::COPY_SRC,
