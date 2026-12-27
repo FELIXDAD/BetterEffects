@@ -1,0 +1,22 @@
+name: tmp size
+on: { push: { branches: ['tmp/sg-size'] } }
+permissions: { contents: read }
+concurrency: { group: sg-size, cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: line-tables-only, CARGO_PROFILE_TEST_DEBUG: line-tables-only, RUST_BACKTRACE: 1 }
+jobs:
+  t:
+    strategy: { fail-fast: false, matrix: { os: [windows-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: 'tmp-sg-size', save-if: true, cache-on-failure: true }
+      - run: |
+          set +e +o pipefail; R=0
+          b() { cargo build --locked --release -p bae > out.txt 2>&1 || { tail -30 out.txt; R=1; }; echo "SIZE $1 $(stat -c %s target/release/bae.exe)"; }
+          cp Cargo.lock ../lock-with; b with; cargo test --locked -p bae-platform -p bae-interop-ae --lib 2>&1 | grep "test result\|FAILED\|panicked"
+          git fetch -q --depth 1 origin 1cff36573c665805f6516d54226ee30f9685928c && git checkout -q -f 1cff36573c665805f6516d54226ee30f9685928c && b without
+          exit $R
