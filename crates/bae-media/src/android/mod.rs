@@ -133,7 +133,15 @@ impl Track {
                 self.software = true;
                 self.decoder = None;
                 self.seek(self.from)?;
-                self.step(cancel)
+                self.step(cancel).map_err(|error| match error {
+                    MediaError::Platform { .. } if !self.began => {
+                        let bits = if has_ten_bits(self) { " 10-bit" } else { "" };
+                        let kind = self.mime.to_string_lossy();
+                        let kind = codec_name(&kind).to_uppercase();
+                        MediaError::Unsupported(format!("{kind}{bits} on this phone"))
+                    }
+                    error => error,
+                })
             }
             step => step,
         }

@@ -105,19 +105,18 @@ pub trait WarmUp: Send + Sync {
 /// wait for the user last, logs the time of each and the total, and requests a
 /// redraw after each task.
 pub fn spawn(gpu: Arc<GpuContext>, mut tasks: Vec<Arc<dyn WarmUp>>) {
-    // Pixel 10: PowerVR's fragment compiler can segfault in vkCreateGraphicsPipelines
-    // (#2703). Until it is known which pipeline that is, none is made before it is needed;
-    // `BAE_WARM_UP=all` makes them all, and the log's last one is it.
+    // Drivers that fail over a pipeline take all of BAE along, so these are made when they are
+    // needed. `BAE_WARM_UP=all` makes them all here: the last one in the log is the one.
     #[cfg(target_os = "android")]
-    if gpu.adapter_info().vendor == 0x1010
-        && std::env::var_os("BAE_WARM_UP").is_none_or(|v| v != "all")
-    {
-        tracing::info!("PowerVR: using on-demand compositor and effect pipelines");
-        tasks.retain(|task| {
-            !matches!(
-                task.name(),
-                "compositor" | "compositor (blend modes)" | "effects"
-            )
+    if std::env::var_os("BAE_WARM_UP").is_none_or(|v| v != "all") {
+        // Pixel 10: PowerVR's fragment compiler can segfault in vkCreateGraphicsPipelines
+        // (#2703). Which pipeline that is, is not known yet.
+        let power_vr = gpu.adapter_info().vendor == 0x1010;
+        tasks.retain(|task| match task.name() {
+            "compositor" | "compositor (blend modes)" | "effects" => !power_vr,
+            // The emulator (SwiftShader) never finishes its "peak", and all others wait for it.
+            "motion tracker" => false,
+            _ => true,
         });
     }
 
