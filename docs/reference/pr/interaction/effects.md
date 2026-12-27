@@ -1,8 +1,8 @@
 # 效果 / Effects
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。外观实测。操作细节、键盘焦点、撤销、错误与其他内容状态另测。共 5 项。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。外观 5 项，文件夹、默认交叉溶解拖放及三种对齐 7 项。搜索、筛选、预设和其他效果拖放待测。共 12 项。
 
-以下各项覆盖 「pr:panel/effects」、「pr:menu/window.effects」。详见 [effects.json](effects.json)。
+101 至 105 覆盖 「pr:panel/effects」、「pr:menu/window.effects」。详见 [effects.json](effects.json)。
 
 ## 面板布局
 
@@ -62,3 +62,104 @@ JSON 的 sample.ink100 按菜单顺序列出顶层各项的文字范围。左侧
 ## 量尺与颜色
 
 JSON 的 sample 按行列出文字和控件的可见范围。相邻笔画可能合在一起，不能从中推断点击区域。色值取自界面显示。停靠图包含标签栏，浮窗图从系统标题栏下缘起算，最小图含系统边框。
+
+## 视频过渡树与落点
+
+新项目，25 fps。右侧效果面板左上角为屏幕 (2964,118)〔1976,78.67〕，时间轴左上角为屏幕 (823,1120)〔548.67,746.67〕。V1、A1 各有四段，切点在第 800、1600、2400 帧。只在第 800 帧处测试过渡落点，切点两侧有充足源素材。吸附、链接选择开。播放头在 849。时间轴已放大到约每帧 7.35〔4.9〕像素。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。表格为 100% 像素。
+
+### PR-EFFECTS-106 打开视频过渡
+
+「pr:panel/effects」
+
+搜索为空，七个根节点均收起。点效果面板 (37,302)〔24.67,201.33〕。
+
+视频过渡展开。此机有 13 个子文件夹，第一项是 Animation，第二项是 Dissolve。最后两项为沉浸式视频、溶解。同名或近义的中英文目录同时出现。列表含本机可用的扩展，不能用作全部安装环境的默认目录。
+
+本机图名为 effects-b-tr.png。尺寸 876 × 1059〔584 × 706〕。
+
+另见本机图 effects-b-root.png。
+
+### PR-EFFECTS-107 展开中文溶解目录
+
+「pr:panel/effects」
+
+视频过渡是唯一展开的根节点。点 (54,770)〔36,513.33〕。
+
+中文溶解下看到变形剪切。它上方另有名为 Dissolve 的文件夹。
+
+本机图名为 effects-b-cn.png。尺寸 876 × 1940〔584 × 1293.33〕。
+
+### PR-EFFECTS-108 找到默认交叉溶解
+
+「pr:panel/effects」
+
+保留前一项展开。点 (54,374)〔36,249.33〕。
+
+Dissolve 下有十个过渡。Cross Dissolve 排第四，图形外面有细蓝框。行高 36〔24〕。中文溶解及其变形剪切仍留在下方。
+
+| 控件 | x | y | 宽 | 高 |
+|---|---:|---:|---:|---:|
+| Dissolve 展开箭头 | 33.33 | 246 | 10 | 7.33 |
+| 交叉溶解默认框 | 62 | 338 | 16 | 16 |
+| 交叉溶解文字 | 81.33 | 341.33 | 84 | 10 |
+
+本机图名为 effects-b-en.png。尺寸 876 × 1940〔584 × 1293.33〕。
+
+### PR-EFFECTS-109 横向命中区
+
+「pr:panel/effects」、「pr:panel/timeline」、「pr:menu/sequence.apply-video-transition」、「pr:menu/edit.undo」
+
+时间轴上的第 800 帧对应局部 x 1110〔740〕。切点上没有过渡。在效果面板 (181,519)〔120.67,346〕 按住 Cross Dissolve。从左到右扫过时间轴 y 477〔318〕，每次移 1〔0.67〕物理像素，约停 54 ms。核对 403 个位置的指针和预览图。
+
+以切点为零，−22 到 −12〔−14.67 到 −8〕时预览靠左，−11 到 +10〔−7.33 到 +6.67〕时预览跨切点，+11 到 +21〔+7.33 到 +14〕时预览靠右。最外侧从 −201 到 −23、+22 到 +201〔−134 到 −15.33、+14.67 到 +134〕均未见预览。边界仅适用于本次缩放和高度。下面用三次实际落点核对。
+
+本机图名为 effects-b-probe1099.png。尺寸 491 × 115〔327.33 × 76.67〕。
+
+另见本机图 effects-b-probe1087.png、effects-b-probe1088.png、effects-b-probe1098.png、effects-b-probe1120.png、effects-b-probe1121.png、effects-b-probe1131.png、effects-b-probe1132.png、timeline-b-newdrop.png。
+
+| 时间轴 x（150%） | x（100%） | 落点预览 |
+|---:|---:|---|
+| 1087 | 724.67 | 无预览 |
+| 1088 | 725.33 | 结束于切点 |
+| 1098 | 732 | 结束于切点 |
+| 1099 | 732.67 | 居中 |
+| 1120 | 746.67 | 居中 |
+| 1121 | 747.33 | 开始于切点 |
+| 1131 | 754 | 开始于切点 |
+| 1132 | 754.67 | 无预览 |
+
+### PR-EFFECTS-110 以切点为中心
+
+「pr:panel/effects」、「pr:panel/timeline」、「pr:menu/sequence.apply-video-transition」、「pr:menu/edit.undo」
+
+第 800 帧没有过渡。从同一效果行拖到时间轴 (1110,477)〔740,318〕 后松开。
+
+V1 写入 [788,813)，时长 25 帧。两侧片段、链接音频和播放头不动。每次 Ctrl+Z 一步移除过渡。
+
+本机图名为 timeline-b-dropcenter.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-dropcentermoving.png。
+
+### PR-EFFECTS-111 结束于切点
+
+「pr:panel/effects」、「pr:panel/timeline」、「pr:menu/sequence.apply-video-transition」、「pr:menu/edit.undo」
+
+第 800 帧没有过渡。从同一效果行拖到时间轴 (1095,477)〔730,318〕 后松开。
+
+V1 写入 [775,800)，时长 25 帧。两侧片段、链接音频和播放头不动。每次 Ctrl+Z 一步移除过渡。
+
+本机图名为 timeline-b-dropleft.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-dropleftmoving.png。
+
+### PR-EFFECTS-112 开始于切点
+
+「pr:panel/effects」、「pr:panel/timeline」、「pr:menu/sequence.apply-video-transition」、「pr:menu/edit.undo」
+
+第 800 帧没有过渡。从同一效果行拖到时间轴 (1125,477)〔750,318〕 后松开。
+
+V1 写入 [800,825)，时长 25 帧。两侧片段、链接音频和播放头不动。每次 Ctrl+Z 一步移除过渡。
+
+本机图名为 timeline-b-dropright.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-droprightmoving.png。
