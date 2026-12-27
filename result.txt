@@ -1,0 +1,50 @@
+== cargo test --no-fail-fast -p bae-ui-photo
+--
+    |    ^^^^^
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+--
+  --> crates/bae-platform/src/dirs.rs:98:5
+96 | struct Names {
+   |        ----- field in this struct
+97 |     /// Among those of other applications: `BPR`.
+98 |     name: String,
+   |     ^^^^
+--
+error[E0407]: method `ran` is not a member of trait `Side`
+  --> crates/bae-ui-photo/src/windows.rs:49:5
+49 | /     fn ran(&self, cx: &mut PanelContext<'_>, does: &Invocation) {
+50 | |         if does.id == "photo.create_layer" {
+51 | |             let state = crate::state::of(cx.resources);
+52 | |             state.lock().select_new_after(cx.stage);
+53 | |         }
+--
+error: could not compile `bae-ui-photo` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+FAILED: cargo test --no-fail-fast -p bae-ui-photo
+== cargo clippy --keep-going -p bae-ui-photo --no-deps --all-targets -- -D warnings
+--
+    |    ^^^^^
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+--
+  --> crates/bae-platform/src/dirs.rs:98:5
+96 | struct Names {
+   |        ----- field in this struct
+97 |     /// Among those of other applications: `BPR`.
+98 |     name: String,
+   |     ^^^^
+--
+error[E0407]: method `ran` is not a member of trait `Side`
+  --> crates/bae-ui-photo/src/windows.rs:49:5
+49 | /     fn ran(&self, cx: &mut PanelContext<'_>, does: &Invocation) {
+50 | |         if does.id == "photo.create_layer" {
+51 | |             let state = crate::state::of(cx.resources);
+52 | |             state.lock().select_new_after(cx.stage);
+53 | |         }
+--
+error: could not compile `bae-ui-photo` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `bae-ui-photo` (lib test) due to 1 previous error
+FAILED: cargo clippy --keep-going -p bae-ui-photo --no-deps --all-targets -- -D warnings
+run 52128795606 bad=1
