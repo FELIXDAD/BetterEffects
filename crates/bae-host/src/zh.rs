@@ -1,8 +1,8 @@
 //! Chinese of what this crate says. Keys are the English text; the words are the AE 2026
 //! Simplified Chinese UI's (`docs/glossary.md`).
 
-/// For [`bae_i18n::register`].
-pub const ZH: &[(&str, &str)] = &[
+/// See [`crate::register_words`].
+pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "The file changed on disk. Save as a different file to keep both versions.",
         "磁盘上的文件已被修改。请另存为其他文件以保留两个版本。",

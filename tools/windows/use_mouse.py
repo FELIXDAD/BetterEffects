@@ -546,6 +546,21 @@ def _(d):
     d.hand.click(d.middle("“Blue” · Video"))
 
 
+@case("timeline", "Inverted clicked in a mask's row", "the mask is inverted", "project:inverted", select=picked("Green"))
+def _(d):
+    d.show("Green", "M", "Mask 1 · Inverted$")
+    d.hand.click(d.middle("“Green” · Mask 1 · Inverted$", TIMELINE))
+
+
+@case("timeline", "the mode of a mask picked in its row", "the mask subtracts", "project:subtract", select=picked("Green"))
+def _(d):
+    d.show("Green", "M", "Mask 1 · Mode")
+    d.hand.click(d.middle("“Green” · Mask 1 · Mode", TIMELINE))
+    d.settle()
+    d.bae.shot("mask modes")
+    d.hand.click(d.middle("^Subtract$"))
+
+
 @case("timeline", "the pick whip dragged to a layer", "that is its parent", "project:parent")
 def _(d):
     d.hand.drag(d.middle("“Words” · Parent Pick Whip"), d.layer("Blue"))
@@ -808,7 +823,7 @@ OFTEN = {
     "an item dragged into the timeline", "an item dragged into a folder", "a file dragged from the Explorer",
     "a comp double-clicked", "a layer's bar dragged", "a layer's end dragged", "a layer dragged above another",
     "a keyframe dragged", "the end of the work area dragged from the end of the comp", "the time dragged in the ruler",
-    "a stopwatch clicked", "an eye clicked", "a value dragged", "a value clicked and typed over",
+    "a stopwatch clicked", "an eye clicked", "Inverted clicked in a mask's row", "a value dragged", "a value clicked and typed over",
     "a click beside a menu of the right button", "an effect dragged onto a layer in the timeline",
     "a color swatch clicked, a color typed", "a layer dragged", "a text layer double-clicked and typed",
     "the wheel", "Space held and dragged", "the middle button dragged", "Layer ▸ New ▸ Null Object",

@@ -628,7 +628,7 @@ mod tests {
 
     #[test]
     fn every_sentence_has_chinese() {
-        bae_i18n::register(crate::ZH);
+        crate::register_words();
         let keys = [
             "“{file}” does not exist.",
             "“{file}” is a folder but not a BAE project: it has no project.json.",
