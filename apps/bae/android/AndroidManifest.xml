@@ -21,15 +21,15 @@
         android:allowBackup="false"
         android:resizeableActivity="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
-        <!-- Every change of configuration is taken in place: a second activity would need a
-             second event loop, which winit does not make. -->
+        <!-- Every change of configuration that can be named is taken in place (mcc, mnc: the SIM
+             card answers late); BaeActivity.onDestroy has the others. -->
         <activity
             android:name=".BaeActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:screenOrientation="sensorLandscape"
             android:windowSoftInputMode="adjustNothing"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|colorMode|touchscreen">
+            android:configChanges="mcc|mnc|orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|colorMode|touchscreen|fontWeightAdjustment|grammaticalGender">
             <meta-data android:name="android.app.lib_name" android:value="bae_android" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

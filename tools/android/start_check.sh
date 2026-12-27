@@ -44,6 +44,8 @@ adb logcat -c || true
 adb install -r "$apk"
 # What the user is asked for when they open or save a file.
 adb shell appops set --uid "$app" MANAGE_EXTERNAL_STORAGE allow
+# In Chinese (Android 13 can have a language for one app).
+adb shell cmd locale set-app-locales "$app" --locales zh-CN || true
 adb shell am start -W -n "$app/.BaeActivity"
 for _ in $(seq 60); do
   lives || fail "BAE ended"

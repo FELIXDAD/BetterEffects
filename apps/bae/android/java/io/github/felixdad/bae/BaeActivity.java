@@ -73,21 +73,27 @@ public final class BaeActivity extends NativeActivity {
     protected void onCreate(Bundle state) {
         // Before super: it starts BAE's thread.
         current = this;
+        // The language of the system, or the one chosen for BAE in its settings.
+        tell("LANG", getResources().getConfiguration().getLocales().get(0).toLanguageTag());
         // For looking into a problem (docs/BUILDING.md):
         // adb shell am start -S -n io.github.felixdad.bae/.BaeActivity -e BAE_WARM_UP all
         for (String name : new String[] {"BAE_LOG", "BAE_WARM_UP"}) {
-            String value = getIntent().getStringExtra(name);
-            if (value != null) {
-                try {
-                    Os.setenv(name, value, true);
-                } catch (ErrnoException e) {
-                    // Without it, then.
-                }
-            }
+            tell(name, getIntent().getStringExtra(name));
         }
         super.onCreate(state);
         keyboard = new KeyboardView(this);
         addContentView(keyboard, new ViewGroup.LayoutParams(1, 1));
+    }
+
+    /** BAE reads it from its environment. */
+    private static void tell(String name, String value) {
+        if (value != null) {
+            try {
+                Os.setenv(name, value, true);
+            } catch (ErrnoException e) {
+                // Without it, then.
+            }
+        }
     }
 
     @Override
@@ -124,6 +130,13 @@ public final class BaeActivity extends NativeActivity {
 
     @Override
     protected void onDestroy() {
+        // Android makes the activity anew in this process (new colours of the system, for one).
+        // A second event loop is what winit does not make: BAE starts again, with what was
+        // saved when it was paused.
+        if (isChangingConfigurations()) {
+            startActivity(new Intent(this, BaeActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        }
         // super would wait for BAE's thread to end, and winit does not hear of this.
         android.os.Process.killProcess(android.os.Process.myPid());
     }

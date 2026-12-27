@@ -700,7 +700,11 @@ fn find_system_ui_fonts_uncached() -> Vec<SystemFont> {
             ],
         )
     });
-    let cjk = cjk.first().copied().or_else(|| {
+    // (Android's list names the font of all Han characters by its Japanese part.)
+    let simplified = cfg!(target_os = "android")
+        .then(|| named(&mut collection, &["Noto Sans CJK SC"]))
+        .flatten();
+    let cjk = simplified.or(cjk.first().copied()).or_else(|| {
         named(
             &mut collection,
             &[
