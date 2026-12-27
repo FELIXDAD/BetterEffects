@@ -3131,6 +3131,50 @@
   },
   "behaviorComparisons": [
     {
+      "operation": "框住矩形 A 的左上角",
+      "check": "原来选中外层组。框选后只选中整个 A。",
+      "record": "selection.md",
+      "cases": [
+        "AI-SELECT-010"
+      ]
+    },
+    {
+      "operation": "框住 A 的左上角，再按住 Shift 框住 B 的左上角",
+      "check": "第一次只选中 A 的一个锚点。第二次两个矩形各选中一个锚点。",
+      "record": "direct-selection.md",
+      "cases": [
+        "AI-DIRECT-009",
+        "AI-DIRECT-010"
+      ]
+    },
+    {
+      "operation": "先框住 A 的左上角，再从 E 外框到 F 左侧",
+      "check": "第一次选中 A 的四个锚点。第二次完整覆盖 E，只碰到 F 左侧，结果选中整个内层组。",
+      "record": "group-selection.md",
+      "cases": [
+        "AI-GROUP-018",
+        "AI-GROUP-019"
+      ]
+    },
+    {
+      "operation": "分别圈住和单击 A 的左上角",
+      "check": "从空选区开始。圈住时只选中左上角的锚点。只单击该处时选区仍为空。",
+      "record": "lasso.md",
+      "cases": [
+        "AI-LASSO-002",
+        "AI-LASSO-004"
+      ]
+    },
+    {
+      "operation": "单击 A 或从空白处拖过 A、B",
+      "check": "单击 A 选中同色的 A、C，跳过锁定项和隐藏项。已选 E 时从空白处拖过 A、B，松手后选区为空。",
+      "record": "magic-wand.md",
+      "cases": [
+        "AI-WAND-014",
+        "AI-WAND-025"
+      ]
+    },
+    {
       "operation": "点名称、目标圈、选区列",
       "check": "蓝底标的是列表行。双圈和右端红方块可以在另一行出现，文档选区单独读取。",
       "record": "layers.md",
