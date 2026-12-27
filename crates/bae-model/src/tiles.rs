@@ -136,6 +136,14 @@ impl Tiles {
         self.format
     }
 
+    /// Without any, but not begun anew: what is painted on it goes on from it.
+    pub(crate) fn emptied(&self) -> Self {
+        Tiles {
+            tiles: Vec::new(),
+            ..self.clone()
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.tiles.is_empty()
     }
@@ -316,10 +324,28 @@ impl Edition {
     }
 }
 
+/// What was written where nothing was began with this: several who paint first on an empty layer
+/// began together.
+const FIRST: Stamp = Stamp { edit: 0, site: 1 };
+
+/// The last beginning among `all`, and the format since then. (Of several who began together, but
+/// in different ones, as one of them converted the document: the last one's.)
+fn beginning<'e>(all: impl IntoIterator<Item = &'e Edition>) -> Option<(Stamp, TileFormat)> {
+    let last = all.into_iter().max_by_key(|e| (e.began, e.by))?;
+    Some((last.began, last.format))
+}
+
+impl Edition {
+    fn is_of(&self, beginning: (Stamp, TileFormat)) -> bool {
+        (self.began, self.format) == beginning
+    }
+}
+
 /// All editions as one, and how many of them are of an earlier beginning.
 pub(crate) fn merge(all: &[Edition]) -> Option<(Cow<'_, Edition>, usize)> {
-    let began = all.iter().map(|e| e.began).max()?;
-    let same: Vec<&Edition> = all.iter().filter(|e| e.began == began).collect();
+    let last = beginning(all)?;
+    let began = last.0;
+    let same: Vec<&Edition> = all.iter().filter(|e| e.is_of(last)).collect();
     let left_out = all.len() - same.len();
     if let [one] = same[..]
         && !one.part
@@ -378,8 +404,11 @@ pub(crate) fn merge(all: &[Edition]) -> Option<(Cow<'_, Edition>, usize)> {
 
 /// The editions that [`merge`] leaves out.
 pub(crate) fn left_out(all: &[Edition]) -> Vec<&Edition> {
-    let began = all.iter().map(|e| e.began).max();
-    all.iter().filter(|e| Some(e.began) != began).collect()
+    let last = beginning(all);
+    let earlier = all
+        .iter()
+        .filter(|e| last.is_some_and(|last| !e.is_of(last)));
+    earlier.collect()
 }
 
 /// What an edit writes.
@@ -404,7 +433,7 @@ pub(crate) fn edit(had: &[Edition], to: &Tiles, site: u64) -> Written {
     let goes_on = |now: &Cow<'_, Edition>| now.began == to.began && now.format == to.format;
     let mut new = Edition {
         by,
-        began: by,
+        began: if had.is_empty() { FIRST } else { by },
         format: to.format,
         part: false,
         seen: vec![(site, by.edit)],
@@ -416,8 +445,10 @@ pub(crate) fn edit(had: &[Edition], to: &Tiles, site: u64) -> Written {
         for tile in &mut new.tiles {
             tile.written = by;
         }
-        let last = had.iter().map(|e| e.began).max();
-        let taken = had.iter().filter(|e| Some(e.began) == last);
+        let last = beginning(had);
+        let taken = had
+            .iter()
+            .filter(|e| last.is_some_and(|last| e.is_of(last)));
         return Written {
             value: Tiles {
                 left_out: left,
@@ -448,8 +479,8 @@ pub(crate) fn edit(had: &[Edition], to: &Tiles, site: u64) -> Written {
         left_out: left,
         ..new.value()
     };
-    let began = new.began;
-    let same = had.iter().filter(|e| e.began == began);
+    let last = (new.began, new.format);
+    let same = had.iter().filter(|e| e.is_of(last));
     let (part, taken) = match part_of(&new, &now, same.clone()) {
         Some(part) => part,
         None => (new, same.map(|e| e.by).collect()),
