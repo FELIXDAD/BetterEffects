@@ -315,6 +315,7 @@ struct Shown {
 }
 
 /// The panel. The craft's [`bae_ui::Panel`] holds one and calls it.
+#[derive(Default)]
 pub struct Catalog {
     search: String,
     open: HashSet<String>,
@@ -323,19 +324,6 @@ pub struct Catalog {
     keys: Keys,
     /// Scroll the selection into view.
     reveal: bool,
-}
-
-impl Default for Catalog {
-    fn default() -> Self {
-        Catalog {
-            search: String::new(),
-            open: HashSet::new(),
-            picked: None,
-            shown: None,
-            keys: Keys::default(),
-            reveal: false,
-        }
-    }
 }
 
 /// What the rows did this frame.
