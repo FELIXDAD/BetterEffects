@@ -174,6 +174,7 @@ impl Bench {
             self.said.push(id.clone());
             let own = [
                 "clip.",
+                "gap.",
                 "track.",
                 "sequence.",
                 "marker.",
@@ -1029,6 +1030,67 @@ fn clips_are_cut_and_pasted() {
         .iter()
         .position(|t| t.info.kind == TrackKind::Audio);
     assert_eq!(places(&b, audio.unwrap()), places(&b, 0));
+}
+
+/// What a menu is about is selected when it opens: a clip with what it is linked with, unless it is
+/// selected already, or an edit point.
+#[test]
+fn a_right_click_selects_what_it_is_on() {
+    let mut b = Bench::new();
+    b.film(0.0, 3.0);
+    b.film(3.0, 6.0);
+    b.plain();
+    let right = |b: &mut Bench, at: Pos2| {
+        b.frame(vec![Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            let (button, modifiers) = (PointerButton::Secondary, Modifiers::NONE);
+            b.frame(vec![Event::PointerButton {
+                pos: at,
+                button,
+                pressed,
+                modifiers,
+            }]);
+        }
+        b.frame(Vec::new());
+    };
+    right(&mut b, at("V1", 1.0));
+    assert_eq!(b.selected(), 2);
+    // The menu is there: a click beside it closes it, and does nothing else.
+    assert!(egui::Popup::is_any_open(&b.ctx));
+    b.action("edit.select_all", Value::Null);
+    b.click(at("V1", 5.9));
+    b.action("edit.select_all", Value::Null);
+    right(&mut b, at("V1", 1.0));
+    assert_eq!(b.selected(), 4);
+    b.click(at("V1", 5.9));
+    right(&mut b, at("V1", 3.03));
+    assert!(b.session.lock().points.is_some());
+    assert_eq!(b.selected(), 0);
+}
+
+/// A click on a gap selects it, and Delete closes it as far as the other tracks have room; behind
+/// the last clip there is none.
+#[test]
+fn a_gap_is_picked_and_closed() {
+    let mut b = Bench::new();
+    b.film(0.0, 2.0);
+    b.film(4.0, 6.0);
+    b.plain();
+    b.click(at("V1", 3.0));
+    assert_eq!(b.selected(), 0);
+    let gap = b.session.lock().gap().map(|(_, g)| (g.start, g.end));
+    assert_eq!(gap, Some((s(2.0), s(4.0))));
+    b.action("edit.clear", Value::Null);
+    assert_eq!(b.picture(), ["V1 0-2@4 2-4@4", "A1 0-2@4 2-4@4"]);
+    assert!(b.stage.undo(&b.author).is_some());
+    b.frame(Vec::new());
+    b.click(at("V1", 7.0));
+    assert!(b.session.lock().gap().is_none());
+    b.session.lock().go_to(s(1.0));
+    b.action("edit.go_to_gap", json!({"to": "next"}));
+    assert_eq!(b.session.lock().playhead(), s(2.0));
+    b.action("edit.close_gap", Value::Null);
+    assert_eq!(b.picture()[0], "V1 0-2@4 2-4@4");
 }
 
 /// Where no sequence is open yet, what is dragged onto the timeline makes one and is in it.
