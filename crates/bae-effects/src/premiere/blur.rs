@@ -24,7 +24,9 @@ use crate::{Builtin, rust_builtin};
 
 const WGSL: bae_gpu::Wgsl = crate::wgsl!("lines.wgsl");
 const LABEL: &str = "bae.effects.lines";
-const UNIFORM: u32 = 128;
+const UNIFORM: u32 = 224;
+/// As many as `weights` of `lines.wgsl` has.
+const WEIGHTS: usize = 24;
 const VIDEO: f64 = 2.4;
 /// How often its box is laid over itself, how wide the box is at 100 % (of the height), and how
 /// far the edge of a layer is let down beyond that, in widths of the box.
@@ -121,8 +123,8 @@ struct Told {
     gaussian: bool,
     /// 0 mirrored, 1 its last pixels, 2 nothing.
     beyond: u32,
-    /// Red, green, blue.
-    apart: [f64; 3],
+    /// How far the colours come apart, and how much of it green and blue take part in.
+    apart: [f64; 2],
 }
 
 struct Blur {
@@ -146,7 +148,7 @@ impl Blur {
                 much: [sigma, 0.0],
                 gaussian: true,
                 beyond: 2,
-                apart: [0.0; 3],
+                apart: [0.0; 2],
             };
         }
         let part = |id| v.f(id).clamp(0.0, 100.0) / 100.0;
@@ -164,7 +166,7 @@ impl Blur {
             much: [wide(AMOUNT), across],
             gaussian: false,
             beyond: (v.f(EDGE).max(1.0) as u32 - 1).min(2),
-            apart: [-far, -far * (1.0 - c), -far * (1.0 - 2.0 * c)],
+            apart: [far, c],
         }
     }
 }
@@ -177,11 +179,10 @@ struct Step {
     beyond: u32,
     writes: u32,
     way: DVec2,
-    /// To each side, and how wide the shape is, in steps.
+    /// To each side, and how much each of them matters from the middle on: all alike without.
     count: f64,
-    wide: f64,
-    shape: f64,
-    apart: [f64; 3],
+    weights: Option<[f64; WEIGHTS]>,
+    apart: [f64; 2],
     ends: DVec2,
 }
 
@@ -229,14 +230,21 @@ fn run(
         ImageAlpha::Straight => 1,
         ImageAlpha::Opaque => 2,
     };
-    let [r, g, b] = step.apart;
+    let [far, part] = step.apart;
     let numbers = [
         rect(layer).map(f64::from),
-        [step.way.x, step.way.y, step.count, step.wide],
-        [r, g, b, step.shape],
+        [
+            step.way.x,
+            step.way.y,
+            step.count,
+            f64::from(u8::from(step.weights.is_some())),
+        ],
+        [far, part, 0.0, 0.0],
         [step.ends.x, step.ends.y, 0.0, 0.0],
     ];
-    let numbers: Vec<_> = numbers.concat().iter().map(|v| *v as f32).collect();
+    let weights = step.weights.unwrap_or_default();
+    let numbers = numbers.concat().into_iter().chain(weights);
+    let numbers: Vec<_> = numbers.map(|v| v as f32).collect();
     let mut w = UniformWriter::with_size(UNIFORM as usize);
     w.i32s(0, &rect(roi))
         .i32s(16, &rect(image.rect))
@@ -305,16 +313,15 @@ impl Told {
         roi: IRect,
     ) -> Result<GpuImage, RenderError> {
         let store = params.store();
-        // (A box is a pixel wide at least: then it does nothing.)
-        let some = |v: f64| if self.gaussian { v > 1e-3 } else { v > 1.0 };
-        let apart = self.apart.iter().any(|v| v.abs() > 1e-3);
+        let some = |v: f64| v > 1e-3;
+        let apart = self.apart[0] > 1e-3;
         let down = |wide: f64| match self.beyond == 2 && !self.gaussian && some(wide) {
             true => wide * DOWN,
             false => 0.0,
         };
         if let Some(much) = self.upright() {
             let reach = |v: f64| match some(v) {
-                true if self.gaussian => (3.0 * v).ceil() as i32 + 1,
+                true if self.gaussian => (7.0 * v).ceil() as i32 + 1,
                 true => (2.0 * v).ceil() as i32 + 2,
                 false => 0,
             };
@@ -344,9 +351,9 @@ impl Told {
                 _ => Edge::Repeat,
             };
             let plan = match self.gaussian {
-                true => blur::plan_shape(Shape::Gaussian, given.rect, much, edge, roi),
+                true => blur::plan_shape(Shape::AeGaussianBlur, given.rect, much, edge, roi),
                 false => {
-                    let r = much.map(|w| ((w - 1.0) / 2.0).max(0.0));
+                    let r = much.map(half_width);
                     blur::plan_box(given.rect, r, BOXES, edge, roi)
                 }
             };
@@ -384,13 +391,14 @@ impl Told {
             .fold(DVec2::ZERO, |a, b| a + b);
         for (i, (way, much)) in ways.iter().enumerate() {
             let last = i + 1 == ways.len();
-            // Sixteen pieces to each side at most, each of them averaged first.
+            // So many pieces to each side at most, each of them averaged first.
+            let most = if self.gaussian { 20.0 } else { 16.0 };
             let far = if self.gaussian {
-                3.0 * much
+                7.0 * much
             } else {
                 2.0 * much
             };
-            let piece = (far / 16.0).ceil().max(1.0);
+            let piece = (far / most).ceil().max(1.0);
             if piece > 1.0 {
                 let step = Step {
                     entry: "along",
@@ -406,9 +414,15 @@ impl Told {
                 beyond: self.beyond,
                 writes: if last { 2 } else { 0 },
                 way: *way * piece,
-                count: (far / piece).ceil(),
-                wide: much / piece,
-                shape: if self.gaussian { 2.0 } else { 1.0 },
+                count: (far / piece).ceil().min((WEIGHTS - 1) as f64),
+                weights: Some(std::array::from_fn(|i| {
+                    let x = i as f64 * piece / much;
+                    if self.gaussian {
+                        blur::ae_gaussian(x)
+                    } else {
+                        four_boxes(x)
+                    }
+                })),
                 ends,
                 ..Step::default()
             };
@@ -417,6 +431,30 @@ impl Told {
         }
         Ok(image)
     }
+}
+
+/// Four boxes over each other `x` of their width away from the middle.
+fn four_boxes(x: f64) -> f64 {
+    match x {
+        x if x >= 2.0 => 0.0,
+        x if x >= 1.0 => (2.0 - x).powi(3) / 6.0,
+        x => 2.0 / 3.0 - x * x + 0.5 * x.powi(3),
+    }
+}
+
+/// How many pixels to each side of the middle one a box of `wide` pixels takes in, the last of
+/// them in part. Premiere's are wider than those pixels by as much as reading between pixels
+/// blurs: 0.11 of a pixel² each, which only narrow ones show.
+fn half_width(wide: f64) -> f64 {
+    if wide <= 0.0 {
+        return 0.0;
+    }
+    let spread = wide * wide / 12.0 + 0.11 * wide.min(1.0);
+    let whole = (0..).take_while(|k| spread >= f64::from((k + 1) * (k + 2)) / 3.0);
+    let k = whole.count() as f64;
+    // (The spread of `k` whole pixels to each side and a part of one more.)
+    let all = 2.0 * k + 1.0;
+    k + (spread * all - k * (k + 1.0) * all / 3.0) / (2.0 * ((k + 1.0).powi(2) - spread))
 }
 
 impl TargetEffect for Blur {
@@ -437,11 +475,8 @@ impl TargetEffect for Blur {
             };
             let [width, height] = layer.size().map(f64::from);
             let told = self.told(Params::new(&self.def, params), dvec2(width, height));
-            let still = told.much.iter().all(|v| match told.gaussian {
-                true => *v <= 1e-3,
-                false => *v <= 1.0,
-            });
-            if still && told.apart == [0.0; 3] {
+            let still = told.much.iter().all(|v| *v <= 1e-3);
+            if still && told.apart[0] <= 0.0 {
                 return Ok(input.clone());
             }
             told.draw(target, params, input, layer, roi)

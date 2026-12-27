@@ -509,7 +509,7 @@ impl Rule {
                     p if p >= 1.0 => 1e9,
                     p => (p - 0.5) * long,
                 };
-                let soft = (0.13 * v.f(3) * v.p.scale).max(1.0);
+                let soft = 0.13 * v.f(3).max(0.0) * v.p.scale;
                 told(Kind::Wipe, [[x, y, far, soft], none, none, none])
             }
             Rule::Gamma => {

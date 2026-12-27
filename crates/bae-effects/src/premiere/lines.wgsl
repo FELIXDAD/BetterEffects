@@ -14,13 +14,14 @@ struct Lines {
     modes: vec4<u32>,
     // x0, y0, width, height.
     layer: vec4<f32>,
-    // One step (xy), how many to each side (z), of how many the shape is wide (w).
+    // One step (xy), how many to each side (z), whether they matter by `weights` or alike (w).
     line: vec4<f32>,
-    // How far red, green and blue are from where they were (xyz); the shape: 0 as much of all,
-    // 1 four boxes over each other, 2 a Gaussian (w).
+    // How far the colours come apart (x), how much of it green and blue take part in (y).
     apart: vec4<f32>,
     // How far from each edge it is let down there, sideways and up (xy).
     ends: vec4<f32>,
+    // How much the middle one matters, the ones beside it, and so on.
+    weights: array<vec4<f32>, 6>,
 }
 
 @group(0) @binding(0) var<uniform> u: Lines;
@@ -75,14 +76,9 @@ fn between(p: vec2<f32>) -> vec4<f32> {
 
 // How much something `x` steps away matters.
 fn weight(x: f32) -> f32 {
-    if u.apart.w == 1.0 {
-        let t = abs(x) / u.line.w;
-        if t >= 2.0 { return 0.0; }
-        if t >= 1.0 { return pow(2.0 - t, 3.0) / 6.0; }
-        return 2.0 / 3.0 - t * t + 0.5 * t * t * t;
-    }
-    if u.apart.w == 2.0 { return exp(-0.5 * x * x / (u.line.w * u.line.w)); }
-    return 1.0;
+    if u.line.w == 0.0 { return 1.0; }
+    let i = u32(abs(x) + 0.5);
+    return u.weights[i / 4u][i % 4u];
 }
 
 @compute @workgroup_size(8, 8)
@@ -90,13 +86,18 @@ fn placed(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(vec2<i32>(id.xy) >= u.dst.zw) { return; }
     let p = vec2<f32>(vec2<i32>(id.xy) + u.dst.xy) + 0.5;
     var c = between(p);
-    if any(u.apart.xyz != vec3(0.0)) {
-        let r = between(p - vec2(u.apart.x, 0.0));
-        let g = between(p - vec2(u.apart.y, 0.0));
-        let b = between(p - vec2(u.apart.z, 0.0));
-        c = vec4(r.r, g.g, b.b, max(r.a, max(g.a, b.a)));
+    if u.apart.x > 0.0 {
+        // Red is from one side; green goes over from there to its own place, blue to the other
+        // side.
+        let one = light(between(p + vec2(u.apart.x, 0.0)));
+        let other = light(between(p - vec2(u.apart.x, 0.0)));
+        let g = mix(one, light(c), u.apart.y);
+        let b = mix(one, other, u.apart.y);
+        c = vec4(one.r, g.g, b.b, max(one.a, max(g.a, b.a)));
+        if (u.modes.w & 1u) == 0u { c = numbers(c); }
+    } else if (u.modes.w & 1u) != 0u {
+        c = light(c);
     }
-    if (u.modes.w & 1u) != 0u { c = light(c); }
     textureStore(out, id.xy, c);
 }
 
@@ -113,7 +114,7 @@ fn along(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var i = 0; i < count; i++) {
         let x = from_ + f32(i);
         let w = weight(x);
-        if w <= 0.0 { continue; }
+        if w == 0.0 { continue; }
         c += between(p + x * u.line.xy) * w;
         sum += w;
     }

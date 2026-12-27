@@ -65,8 +65,8 @@ fn straight(c: vec4<f32>) -> vec3<f32> { return c.rgb / max(c.a, 1e-6); }
 // From a (w: of all three) on, times b, to a power (e), times d and c more: what goes in first of
 // all three, what comes out of them last.
 fn levels(rgb: vec3<f32>) -> vec3<f32> {
-    let all = pow(saturate((rgb - u.a.w) * u.b.w), vec3(u.e.w));
-    let own = pow(saturate((all - u.a.xyz) * u.b.xyz), u.e.xyz) * u.d.xyz + u.c.xyz;
+    let all = saturate((rgb - u.a.w) * u.b.w);
+    let own = pow(saturate((all - u.a.xyz) * u.b.xyz), u.e.xyz * u.e.w) * u.d.xyz + u.c.xyz;
     return own * u.d.w + u.c.w;
 }
 
@@ -139,10 +139,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         case WIPE: {
             // How far beyond a line (a: the way it goes, how far it is from the middle) a pixel
-            // is; the line is as soft as a.w.
+            // is; the line is as soft as a.w. One that is not soft (0) takes a sixteenth of the
+            // pixel it begins with.
             let far = dot(q - u.layer.zw / 2.0, u.a.xy) - u.a.z;
-            let part = saturate(far / u.a.w + 0.5);
-            c = at(p) * (part * part * (3.0 - 2.0 * part));
+            let part = saturate(far / max(u.a.w, 1.0) + 0.5);
+            let hard = saturate(far + 0.5 - 1.0 / 16.0);
+            c = at(p) * select(part * part * (3.0 - 2.0 * part), hard, u.a.w <= 0.0);
         }
         case LUMA, default: {
             c = at(p);
