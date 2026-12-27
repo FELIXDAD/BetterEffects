@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bae_app::Resources;
+use bae_edit::query::{TrackInfo, TrackKind};
 use bae_edit::{Edge, Timeline, Trim, nearest_frame, query};
 use bae_model::{PrimPath, PrimType, Stage, Time, TimeRange};
 
@@ -33,15 +34,25 @@ impl SharedEdit {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Tool {
     #[default]
+    // Covers in part: `pr:tool/selection`: not tried beside Premiere by hand yet
     Selection,
+    // Covers in part: `pr:tool/track-select-forward`: not tried beside Premiere by hand yet
     TrackForward,
+    // Covers in part: `pr:tool/track-select-backward`: not tried beside Premiere by hand yet
     TrackBackward,
+    // Covers in part: `pr:tool/ripple-edit`: not tried beside Premiere by hand yet
     Ripple,
+    // Covers in part: `pr:tool/rolling-edit`: not tried beside Premiere by hand yet
     Roll,
+    // Covers in part: `pr:tool/razor`: not tried beside Premiere by hand yet
     Razor,
+    // Covers in part: `pr:tool/slip`: not tried beside Premiere by hand yet
     Slip,
+    // Covers in part: `pr:tool/slide`: not tried beside Premiere by hand yet
     Slide,
+    // Covers in part: `pr:tool/hand`: not tried beside Premiere by hand yet
     Hand,
+    // Covers in part: `pr:tool/zoom`: not tried beside Premiere by hand yet
     Zoom,
 }
 
@@ -88,8 +99,17 @@ pub struct View {
     pub from: Time,
     /// Points a second.
     pub scale: f64,
-    /// Points the tracks are scrolled down.
-    pub down: f32,
+    /// Points the pictures' and the sounds' tracks are scrolled away from the middle.
+    pub down: [f32; 2],
+    /// How much of the height the pictures have.
+    pub split: f32,
+    /// How much larger the tracks of each half are, and those that are of another height.
+    pub zoom: [f32; 2],
+    pub high: HashMap<PrimPath, f32>,
+    /// Targets that were none at first, and the other way round.
+    pub(crate) turned: HashSet<PrimPath>,
+    /// Where the picture and the sound of a source go.
+    pub patch: [Patch; 2],
     /// What it was before all of it was asked for: that is gone back to.
     pub before_fit: Option<(f64, Time)>,
     /// It was not drawn yet: all of it is to be seen at first.
@@ -104,11 +124,52 @@ impl Default for View {
             playhead: Time::ZERO,
             from: Time::ZERO,
             scale: 40.0,
-            down: 0.0,
+            down: [0.0; 2],
+            split: 0.5,
+            zoom: [1.0; 2],
+            high: HashMap::new(),
+            turned: HashSet::new(),
+            patch: Default::default(),
             before_fit: None,
             fresh: true,
             wide: 800.0,
         }
+    }
+}
+
+/// Source Patching: the track one part of a source goes to, the first where none is named.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Patch {
+    pub track: Option<PrimPath>,
+    /// It is left out.
+    pub off: bool,
+}
+
+fn at_first(track: &TrackInfo) -> bool {
+    track.kind != TrackKind::Video || track.number == 1
+}
+
+impl View {
+    /// Track Targeting: what goes by tracks is done on these. At first V1 and every sound.
+    pub fn targeted(&self, track: &TrackInfo) -> bool {
+        at_first(track) != self.turned.contains(&track.path)
+    }
+
+    pub fn turn(&mut self, track: &PrimPath) {
+        if !self.turned.remove(track) {
+            self.turned.insert(track.clone());
+        }
+    }
+
+    /// The track a source's picture, or its sound, goes to if it does.
+    pub fn patched(&self, t: &Timeline, sound: bool) -> Option<usize> {
+        let own = self.patch[usize::from(sound)].track.as_ref();
+        let kind = match sound {
+            true => TrackKind::Audio,
+            false => TrackKind::Video,
+        };
+        let find = |is: &dyn Fn(&TrackInfo) -> bool| t.tracks.iter().position(|t| is(&t.info));
+        find(&|t| t.kind == kind && Some(&t.path) == own).or_else(|| find(&|t| t.kind == kind))
     }
 }
 
@@ -117,6 +178,24 @@ impl Default for View {
 pub struct Points {
     pub ends: Vec<(PrimPath, Edge)>,
     pub how: Trim,
+}
+
+/// What of a clip is drawn in the timeline (Timeline Display Settings).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shows {
+    pub video_names: bool,
+    pub audio_names: bool,
+    pub waves: bool,
+}
+
+impl Default for Shows {
+    fn default() -> Self {
+        Shows {
+            video_names: true,
+            audio_names: true,
+            waves: true,
+        }
+    }
 }
 
 /// What a session is of.
@@ -152,8 +231,13 @@ pub struct EditSession {
     pub snap: bool,
     /// A clip brings what it is linked with (Linked Selection).
     pub linked: bool,
+    pub shows: Shows,
     /// Playing begins again at the end (Loop Playback).
     pub repeat: bool,
+    /// Which of the shuttle's keys were down when a panel was drawn last.
+    pub(crate) held: [bool; 3],
+    /// It plays slowly until this one of them, or that in the middle, is let go.
+    creeps: Option<usize>,
     pub(crate) transport: Transport,
     views: HashMap<PrimPath, View>,
     timelines: HashMap<PrimPath, Arc<Timeline>>,
@@ -175,7 +259,10 @@ impl Default for EditSession {
             tool: Tool::default(),
             snap: true,
             linked: true,
+            shows: Shows::default(),
             repeat: false,
+            held: [false; 3],
+            creeps: None,
             transport: Transport::default(),
             views: HashMap::new(),
             timelines: HashMap::new(),
@@ -279,7 +366,16 @@ impl EditSession {
     }
 
     pub fn stop(&mut self) {
+        self.creeps = None;
         self.transport.stop();
+    }
+
+    /// One frame on, or back, and slowly further while the keys are held.
+    pub(crate) fn creep(&mut self, on: bool) {
+        let way = if on { 1 } else { -1 };
+        self.step(way);
+        self.play(self.habits.creep * way as f64);
+        self.creeps = Some(if on { 2 } else { 0 });
     }
 
     /// Plays from the playhead to the end of the sequence, from its end on all of it again.
@@ -294,6 +390,7 @@ impl EditSession {
             _ => now,
         };
         let range = TimeRange::new(Time::ZERO, end);
+        self.creeps = None;
         self.transport.play(from, range, speed, self.repeat);
         self.put_playhead(from);
     }
@@ -341,6 +438,13 @@ impl EditSession {
     /// first.
     pub(crate) fn tick(&mut self, stage: &Stage, resources: &Resources, ctx: &egui::Context) {
         self.sync(stage);
+        self.held = ctx.input(|i| self.habits.shuttle_keys.map(|key| i.key_down(key)));
+        if self
+            .creeps
+            .is_some_and(|key| !(self.held[1] && self.held[key]))
+        {
+            self.stop();
+        }
         let Some(active) = self.active.clone() else {
             self.transport.stop();
             return;
@@ -354,11 +458,14 @@ impl EditSession {
         };
         match self.transport.now(self.playhead()) {
             Some(now) => {
-                let frame = rate.time_to_frame(now);
+                // Backwards a frame lasts until the one before it is reached.
+                let begun = rate.time_to_frame(now);
+                let back = speed < 0.0 && rate.frame_to_time(begun) < now;
+                let frame = begun + i64::from(back);
                 self.put_playhead(rate.frame_to_time(frame));
                 let next = match speed > 0.0 {
                     true => rate.frame_to_time(frame + 1) - now,
-                    false => now - rate.frame_to_time(frame),
+                    false => now - rate.frame_to_time(frame - 1),
                 };
                 let wait = next.as_seconds().max(0.0) / speed.abs();
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
@@ -401,14 +508,49 @@ impl EditSession {
     }
 
     /// The cut nearest to the playhead behind it, or before it.
-    pub fn next_edit(&self, back: bool) -> Option<Time> {
+    /// `every`: on any track, not only on those that are targeted.
+    pub fn next_edit(&self, back: bool, every: bool) -> Option<Time> {
         let now = self.playhead();
-        let clips = self.timeline()?.clips();
+        let clips = self.aimed(every)?;
         let ends = clips.flat_map(|(_, c)| [c.place.start(), c.place.end()]);
         match back {
             true => ends.filter(|t| *t < now).max(),
             false => ends.filter(|t| *t > now).min(),
         }
+    }
+
+    /// The clips on the targeted tracks; `every`: on all of them.
+    pub fn aimed(&self, every: bool) -> Option<impl Iterator<Item = (usize, &query::Clip)>> {
+        let t = self.timeline()?;
+        let view = self.views.get(self.active.as_ref()?);
+        let on = move |track: &TrackInfo| {
+            every || view.map_or_else(|| at_first(track), |v| v.targeted(track))
+        };
+        Some(t.clips().filter(move |(i, _)| on(&t.tracks[*i].info)))
+    }
+
+    /// The tracks that are targeted.
+    pub fn targets(&self) -> Vec<PrimPath> {
+        let view = self.active.as_ref().and_then(|p| self.views.get(p));
+        let on = |t: &&TrackInfo| view.map_or_else(|| at_first(t), |v| v.targeted(t));
+        let all = self.timeline().into_iter().flat_map(|t| t.tracks.iter());
+        all.map(|t| &t.info)
+            .filter(on)
+            .map(|t| t.path.clone())
+            .collect()
+    }
+
+    /// The tracks the picture and the sound of a source go to.
+    pub fn patched(&self) -> [Option<PrimPath>; 2] {
+        let (Some(t), Some(active)) = (self.timeline(), &self.active) else {
+            return [None, None];
+        };
+        let view = self.views.get(active).cloned().unwrap_or_default();
+        [false, true].map(|sound| {
+            let track = view.patched(t, sound)?;
+            let on = !view.patch[usize::from(sound)].off;
+            on.then(|| t.tracks[track].info.path.clone())
+        })
     }
 
     /// Selects a clip with what goes along with it, or takes it out again (`more`: the
