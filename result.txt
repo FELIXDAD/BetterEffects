@@ -1,0 +1,17 @@
+== echo IyEvYmluL2Jhc2gKIyBUaGUgbWVhc3VyZW1lbnRzIG9mIHRoZSB0cmlhbCBicmFuY2g6IHRoZSBpbnRlcmZhY2UsIHRoZW4gc2VsZWN0LnJzIG5ldyBhbmQgb2xkLgpjYXJnbyB0ZXN0IC0tcmVsZWFzZSAtcCBiYWUtdWktcGhvdG8gLS1saWIgaG93X2xvbmdfYSAtLSAtLWlnbm9y
+== UI TIME feather 0: the frame of the release 548 us, known after 40 ms, a frame with it 853 us, the slowest 4997 us
+== UI thread 'canvas_tests::how_long_a_lasso_takes_on_a_large_canvas' (9176) panicked at crates/bae-ui-photo/src/canvas_tests.rs:524:55:
+== UI TIME the first: 5724 ms, 3650.1 MB read
+== UI TIME after a stroke: 7 ms, 7.9 MB read
+== UI TIME after a stroke: 7 ms, 7.9 MB read
+== UI TIME after a stroke: 7 ms, 7.9 MB read
+== UI test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 30 filtered out; finished in 9.53s
+== UI error: test failed, to rerun pass `-p bae-ui-photo --lib`
+== NEW    Compiling thiserror-impl v2.0.21
+== NEW    Compiling thiserror v2.0.21
+== NEW TIME an ellipse: selected, with its line (ms), pieces of it: [(7, 46, 1), (8, 46, 1), (7, 44, 1)]
+== NEW TIME feather 5: selected, with its line (ms), pieces of it: [(104, 144, 1), (105, 144, 1), (105, 145, 1)]
+== NEW TIME feather 100: selected, with its line (ms), pieces of it: [(30, 97, 1), (29, 98, 1), (30, 97, 1)]
+== NEW TIME a ragged lasso: selected, with its line (ms), pieces of it: [(21, 59, 1048), (21, 59, 1048), (20, 57, 1048)]
+== NEW test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 1.06s
+run 52122649335 bad=0
