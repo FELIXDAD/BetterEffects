@@ -57,6 +57,18 @@ pub fn is_missing(window: &str, control: &str) -> bool {
     missing.contains(&control)
 }
 
+/// Choices that nobody does anything with yet.
+pub fn is_choice_missing(window: &str, control: &str, choice: &str) -> bool {
+    let missing: &[&str] = match (window, control) {
+        // (One bit a pixel: there are no layers in it.)
+        (DOCUMENT, "mode") => &["bitmap"],
+        (FILL, "contents") => &["color", "content_aware", "pattern", "history"],
+        (FILL, "mode") => &["dissolve", "behind"],
+        _ => &[],
+    };
+    missing.contains(&choice)
+}
+
 fn text(values: &Values, id: &str) -> String {
     let text = values.get(id).and_then(Value::text);
     text.unwrap_or_default().to_owned()
@@ -164,7 +176,7 @@ pub fn runs(cx: &PanelContext<'_>, window: &str, values: &Map<String, Json>) -> 
     let info = front(cx, &mut state)?;
     let get = |id: &str| values.get(id).cloned().unwrap_or(Json::Null);
     let word = |id: &str| values.get(id).and_then(Json::as_str).unwrap_or_default();
-    let chosen = state.chosen.get(&info.path).map(|c| c.parts.clone());
+    let chosen = state.chosen(&info.path).map(|c| c.parts());
     Some(match window {
         CANVAS => {
             let colors = [state.foreground, state.background];
@@ -178,7 +190,6 @@ pub fn runs(cx: &PanelContext<'_>, window: &str, values: &Map<String, Json>) -> 
                 "white" => [1.0; 3],
                 "gray" => [0.5; 3],
                 "" | "foreground" => state.foreground,
-                // (The others are to be made.)
                 _ => return None,
             };
             let mode = word("mode");
@@ -243,7 +254,6 @@ fn document(values: &Map<String, Json>, colors: [[f64; 3]; 2]) -> Option<Json> {
     };
     let mode = match word("mode") {
         "" => "rgb",
-        // (One bit a pixel: there are no layers in it.)
         "bitmap" => return None,
         mode => mode,
     };
