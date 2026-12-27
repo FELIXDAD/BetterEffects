@@ -21,7 +21,8 @@ use bae_vector::kurbo::{
 use egui::{Color32, Modifiers, Pos2, Stroke, StrokeKind, Ui, vec2};
 use serde_json::{Value as Json, json};
 
-use super::select::{along, carries};
+use super::guides::{Guides, told};
+use super::select::{along, carries, seen};
 use crate::state::DrawState;
 
 /// How near something is hit (3 and 4 pixels of a screen at 150 % are, 5 are not: AI-DIRECT-017).
@@ -80,6 +81,9 @@ enum Doing {
     },
     Moving {
         from: Point,
+        /// Where all of it is before, and the anchor of it that was taken hold of.
+        area: Option<Rect>,
+        grabbed: Option<Point>,
     },
     /// The piece itself is bent.
     Bending {
@@ -103,6 +107,7 @@ enum Doing {
 pub struct Direct {
     picked: Vec<Picked>,
     doing: Doing,
+    guides: Guides,
     /// What is dragged, as it was before: while something is shown the project has it where it
     /// goes.
     goes: Goes,
@@ -130,6 +135,52 @@ struct Goes {
 }
 
 impl Goes {
+    fn paths(&self) -> Vec<PrimPath> {
+        let parts = self.parts.iter().map(|(path, ..)| path);
+        self.whole.iter().chain(parts).cloned().collect()
+    }
+
+    /// The box around all that goes, and the anchor at `at`, of `hit`.
+    fn lies(
+        &self,
+        stage: &Stage,
+        state: &mut DrawState,
+        hit: Option<PrimPath>,
+        at: Point,
+        near: f64,
+    ) -> (Option<Rect>, Option<Point>) {
+        let mut anchors: Vec<Point> = Vec::new();
+        let mut areas: Vec<Rect> = Vec::new();
+        // (Of very many the box is known: to begin is to take no longer than a frame.)
+        if self.whole.len() > MOST
+            && let Some(frame) = state.frame(stage)
+        {
+            areas.push(frame.to.transform_rect_bbox(frame.area));
+        } else {
+            for path in &self.whole {
+                let to = place::in_drawing(stage, path);
+                areas.extend(place::bounds_with(stage, path, to));
+            }
+        }
+        let hit = hit.filter(|hit| self.whole.contains(hit));
+        if let Some(lies) = hit.and_then(|hit| Lies::of(stage, &hit)) {
+            anchors.extend(lies.all().map(|(_, a)| lies.place(a)));
+        }
+        for (_, lies, some) in &self.parts {
+            let points = some
+                .iter()
+                .filter_map(|i| Some(lies.place(lies.anchor(*i)?)));
+            for point in points {
+                areas.push(Rect::from_points(point, point));
+                anchors.push(point);
+            }
+        }
+        let far = |p: &Point| (*p - at).hypot();
+        let grabbed = anchors.into_iter().filter(|p| far(p) <= near);
+        let grabbed = grabbed.min_by(|a, b| far(a).total_cmp(&far(b)));
+        (areas.into_iter().reduce(|a, b| a.union(b)), grabbed)
+    }
+
     /// The commands that move it by `by`; `down`: those the project shows.
     fn by(&self, by: Vec2, down: bool) -> Vec<Json> {
         let mut commands = Vec::new();
@@ -543,7 +594,8 @@ impl Direct {
                     }
                     self.doing = Doing::Nothing;
                 } else if (screen.place_of(from) - at).length() > FAR {
-                    self.begin(cx.stage, units, state, from, hit, more);
+                    let area = (seen(response.rect, screen), REACH / screen.zoom);
+                    self.begin(cx.stage, units, state, from, hit, more, area);
                 }
             }
             Doing::Framing { from, more } if !down => {
@@ -552,12 +604,33 @@ impl Direct {
             }
             Doing::Framing { .. } => {}
             doing => {
-                let commands = self.dragged(&doing, to, keys, down);
+                let by = match &doing {
+                    Doing::Moving {
+                        from,
+                        area,
+                        grabbed,
+                    } => {
+                        let mut by = moved(*from, to, keys);
+                        let free = match keys.shift {
+                            true => [by.y.abs() < 1e-9, by.x.abs() < 1e-9],
+                            false => [true; 2],
+                        };
+                        if let Some(area) = area {
+                            let grabbed = grabbed.map(|at| at + by);
+                            by += self.guides.hold(*area + by, grabbed, screen, free, keys);
+                        }
+                        let units = state.units(cx.stage);
+                        (self.guides).tell(told(&[("dX", by.x), ("dY", by.y)], &units));
+                        by
+                    }
+                    _ => Vec2::ZERO,
+                };
+                let commands = self.dragged(&doing, by, to, keys, down);
                 self.run(cx, commands, !down);
-                if let (Doing::Moving { from }, Some(objects)) = (&doing, &self.goes.carries) {
+                if let (Doing::Moving { .. }, Some(objects)) = (&doing, &self.goes.carries) {
                     let new = Some(Carried {
                         objects: objects.clone(),
-                        by: Affine::translate(moved(*from, to, keys)),
+                        by: Affine::translate(by),
                         copies: false,
                     });
                     if state.carried != new {
@@ -575,6 +648,7 @@ impl Direct {
     fn ends(&mut self, state: &mut DrawState) {
         self.doing = Doing::Nothing;
         self.before = None;
+        self.guides.end();
         if std::mem::take(&mut self.goes).carries.is_some() {
             state.carried = None;
         }
@@ -589,7 +663,9 @@ impl Direct {
         }
     }
 
-    /// The pointer goes away from where it was pressed.
+    /// The pointer goes away from where it was pressed. Then: what is seen, and how near an anchor
+    /// is hit.
+    #[allow(clippy::too_many_arguments)]
     fn begin(
         &mut self,
         stage: &Stage,
@@ -598,6 +674,7 @@ impl Direct {
         from: Point,
         hit: Hit,
         more: bool,
+        (area, near): (Rect, f64),
     ) {
         if hit == Hit::Nothing {
             self.doing = Doing::Framing { from, more };
@@ -611,21 +688,35 @@ impl Direct {
             let piece = self.before.as_ref().and_then(|l| l.piece(at));
             piece.is_some_and(|(_, straight)| !straight)
         };
+        let held = hit.path().cloned();
         self.doing = match hit {
             Hit::Handle { path, at, out } => Doing::Turning { path, at, out },
             Hit::Piece { path, at, t } if curved(at) => Doing::Bending { from, path, at, t },
             _ => {
                 self.goes = self.goes(stage);
                 self.goes.carries = carries(units, &self.goes.whole);
-                Doing::Moving { from }
+                (self.guides).begin(stage, state, units, area, &self.goes.paths());
+                let (area, grabbed) = self.goes.lies(stage, state, held, from, near);
+                Doing::Moving {
+                    from,
+                    area,
+                    grabbed,
+                }
             }
         };
     }
 
-    fn dragged(&self, doing: &Doing, to: Point, keys: Modifiers, down: bool) -> Vec<Json> {
+    fn dragged(
+        &self,
+        doing: &Doing,
+        by: Vec2,
+        to: Point,
+        keys: Modifiers,
+        down: bool,
+    ) -> Vec<Json> {
         let straight = |by: Vec2| if keys.shift { along(by, 45.0) } else { by };
         match doing {
-            Doing::Moving { from } => self.goes.by(moved(*from, to, keys), down),
+            Doing::Moving { .. } => self.goes.by(by, down),
             Doing::Bending { from, path, at, t } => {
                 let before = self.before.as_ref();
                 let bent = before.and_then(|l| bent(l, *at, *t, to - *from));
@@ -774,6 +865,7 @@ impl Direct {
         state: &DrawState,
         pointer: Option<Pos2>,
     ) {
+        self.guides.paint(p, screen, pointer);
         let color = Color32::from_rgb(79, 128, 255);
         let line = Stroke::new(1.0, color);
         for picked in self.picked.iter().take(MOST) {

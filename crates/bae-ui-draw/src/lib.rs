@@ -160,6 +160,8 @@ const VIEWS: &[&str] = &[
     canvas::ids::FIT_ALL,
     canvas::ids::ACTUAL_SIZE,
     canvas::ids::RULERS,
+    canvas::ids::SMART_GUIDES,
+    canvas::ids::SNAP_TO_POINT,
 ];
 
 /// Whether this module does it.
