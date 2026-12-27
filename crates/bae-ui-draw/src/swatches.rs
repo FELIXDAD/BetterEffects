@@ -934,11 +934,13 @@ mod tests {
         });
         desk.go(|cx| side.look(cx));
         assert_eq!(names(&side)[2..], ["c", "Both", "a", "b"]);
-        // Into it, and out of it again.
+        // A gradient is in no group; a color goes out of it, and into it again.
         does(&mut desk, &mut side, Did::Moved { from: 2, to: 5 });
-        assert_eq!(names(&side)[2..], ["Both", "a", "c", "b"]);
-        does(&mut desk, &mut side, Did::Moved { from: 4, to: 2 });
         assert_eq!(names(&side)[2..], ["c", "Both", "a", "b"]);
+        does(&mut desk, &mut side, Did::Moved { from: 4, to: 2 });
+        assert_eq!(names(&side)[2..], ["a", "c", "Both", "b"]);
+        does(&mut desk, &mut side, Did::Moved { from: 2, to: 6 });
+        assert_eq!(names(&side)[2..], ["c", "Both", "b", "a"]);
     }
 
     /// Those of a new document are what the command takes, and in one of inks they have some.
