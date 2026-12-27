@@ -458,15 +458,18 @@ class Engines(threading.Thread):
         self.start()
 
     def run(self):
-        ask = (f"Get-Counter '\\GPU Engine(*)\\Utilization Percentage' -SampleInterval 2 -MaxSamples {self.seconds // 2}"
-               " | % { $_.CounterSamples | ? CookedValue -gt 0 | % { \"$($_.InstanceName) $($_.CookedValue)\" }; '--' }")
+        # Those of these programs alone: all of a computer with many take seconds to read, or fail.
+        names = ",".join(f"'\\GPU Engine(pid_{pid}_*)\\Utilization Percentage'" for pid in self.pids)
+        ask = (f"Get-Counter {names} -SampleInterval 2 -MaxSamples {max(1, self.seconds // 2)} -ErrorAction SilentlyContinue"
+               " | % { $_.CounterSamples | % { \"$($_.InstanceName) $($_.CookedValue)\" }; '--' }")
         said = subprocess.run(["powershell", "-NoProfile", "-Command", ask], capture_output=True, text=True).stdout
         rounds, engines = said.count("--"), collections.Counter()
         for line in said.splitlines():
-            found = re.match(r"pid_(\d+)_.*_phys_(\d+)_eng_(\d+)_engtype_(\S+) ([\d.,]+)", line)
-            if found and int(found[1]) in self.pids:
-                engines[f"{found[4]} {found[2]}.{found[3]}"] += float(found[5].replace(",", "."))
-        if rounds:
+            found = re.match(r"pid_\d+_.*_phys_(\d+)_eng_(\d+)_engtype_(.*) ([\d.,]+)", line)
+            if found:
+                engines[f"{found[3]} {found[1]}.{found[2]}"] += float(found[4].replace(",", "."))
+        # (Nothing said is not nothing used.)
+        if rounds and engines:
             self.busy = {name: value / rounds for name, value in engines.items()}
 
 
@@ -493,11 +496,13 @@ def look(program, seconds):
         shown += " rendered " in line and "bae_ui_motion::viewer" in line
     if engines:
         engines.join()
-    busy = max((engines.busy or {}).values(), default=0) if WINDOWS else 100 * gpu / took
+    busy = 100 * gpu / took
+    if engines:
+        busy = max(engines.busy.values()) if engines.busy else None
     return {
         "seconds": round(took, 1), "pictures": frames, "a_second": round(frames / took, 2),
-        "cpu": round(100 * cpu / took, 1), "gpu": round(busy, 1),
-        "engines": {k: round(v, 1) for k, v in sorted((engines.busy or {}).items()) if v >= 0.1} if engines else None,
+        "cpu": round(100 * cpu / took, 1), "gpu": None if busy is None else round(busy, 1),
+        "engines": {k: round(v, 1) for k, v in sorted(engines.busy.items()) if v >= 0.1} if engines and engines.busy else None,
         "comp_frames": shown, "unseen": unseen, "helpers": len(pids) - 1, "why": why.most_common(8),
     }
 
@@ -530,7 +535,7 @@ def main():
             sys.exit(f"BAE ended with {b.process.returncode}")
         make()
         done[name] = found = look(b, a.seconds)
-        print(f"{name:22} {found['a_second']:7.2f} pictures/s  cpu {found['cpu']:6.1f} %  gpu {found['gpu']:5.1f} %"
+        print(f"{name:22} {found['a_second']:7.2f} pictures/s  cpu {found['cpu']:6.1f} %  gpu {'?' if found['gpu'] is None else found['gpu']:>5} %"
               f"  comp frames {found['comp_frames']}  helpers {found['helpers']}", flush=True)
         for who, times in found["why"]:
             print(f"      {times:6} {who}", flush=True)
