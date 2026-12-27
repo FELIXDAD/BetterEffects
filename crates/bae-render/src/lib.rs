@@ -56,6 +56,8 @@ mod gpu;
 mod gpu_timer;
 pub mod graph;
 pub mod input;
+#[cfg(test)]
+mod large_data_tests;
 pub mod layer_cache;
 pub mod light;
 pub mod mask;

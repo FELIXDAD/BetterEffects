@@ -1556,6 +1556,7 @@ impl Panel for TimelinePanel {
             match action {
                 DocumentTabAction::Select => session.open_comp(&comp),
                 DocumentTabAction::Close => session.close_comp(&comp),
+                DocumentTabAction::Move(to) => session.move_comp_tab(&comp, to),
             }
         }
     }
