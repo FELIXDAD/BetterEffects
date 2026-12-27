@@ -271,7 +271,7 @@ pub(crate) fn lines(
 }
 
 /// A line in the middle of an empty page.
-pub(crate) fn empty(ui: &mut Ui, text: &str) {
+pub(crate) fn empty(ui: &Ui, text: &str) {
     let rect = ui.available_rect_before_wrap();
     ui.painter().text(
         pos2(rect.center().x, rect.top() + rect.height() * 0.4),

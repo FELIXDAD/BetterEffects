@@ -153,6 +153,8 @@ fn until(
 fn click(h: &mut Harness<'static, App>, label: &str) {
     h.get_by_label(label).click();
     h.step();
+    // (What it changed is drawn in the next one.)
+    h.step();
 }
 
 #[test]
