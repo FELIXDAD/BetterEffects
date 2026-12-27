@@ -23,6 +23,7 @@ mod screen_tests;
 mod selecting;
 mod state;
 mod status;
+mod thumbs;
 mod tools;
 mod windows;
 
