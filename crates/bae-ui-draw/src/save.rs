@@ -214,8 +214,9 @@ fn title(kind: LostKind) -> &'static str {
     match kind {
         LostKind::Text => "{n} texts say what they said",
         LostKind::Placed => "{n} pictures, symbols or effects are as they were",
-        LostKind::Look => "{n} objects have only their topmost fill and stroke",
         LostKind::Paint => "{n} fills or strokes are grey",
+        LostKind::Stroke => "{n} strokes have no arrowheads, uneven width or brush",
+        LostKind::Look => "The fills and strokes of {n} groups themselves are missing",
         LostKind::Mask => "{n} masks are missing",
         LostKind::Document => "Artboards, units, bleed or resolution are as they were",
     }
@@ -280,8 +281,12 @@ pub const ZH: &[(&str, &str)] = &[
         "{n} 个图片、符号或带效果的对象还是原来的样子",
     ),
     (
-        "{n} objects have only their topmost fill and stroke",
-        "{n} 个对象只留最上面的填色和描边",
+        "{n} strokes have no arrowheads, uneven width or brush",
+        "{n} 处描边少了箭头、宽窄变化或画笔",
+    ),
+    (
+        "The fills and strokes of {n} groups themselves are missing",
+        "少了 {n} 个编组自己的填色和描边",
     ),
     ("{n} fills or strokes are grey", "{n} 处填色或描边变成灰色"),
     ("{n} masks are missing", "少 {n} 个蒙版"),

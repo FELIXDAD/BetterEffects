@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use bae_draw::{ColorMode, DrawingOutput, NewArt, NewArtboard, NewKind, NewMask, build, place};
@@ -17,6 +18,7 @@ use bae_vector::{BlendMode, Gradient, GradientKind, LineCap, LineJoin};
 
 use super::look::{self, Ink, Look, Ramp, Setup};
 use super::parts::{self, MaskPart, Part, PartKind, Parts};
+use super::style::Styles;
 use super::text::Texts;
 use super::{bare, image, mesh, plain_name, quoted};
 use crate::doc::AiImage;
@@ -254,6 +256,8 @@ struct Reader<'d> {
     head: String,
     setup: Setup,
     texts: Option<Texts>,
+    /// The looks of the Appearance panel, once one is asked for.
+    styles: Option<Rc<Styles>>,
     fingerprint: String,
     /// Of the objects, in the order they are in.
     count: usize,
@@ -302,6 +306,7 @@ impl<'d> Reader<'d> {
             head,
             setup,
             texts: None,
+            styles: None,
             fingerprint: fingerprint[..16].to_owned(),
             count: 0,
             ranges: Ranges::new(),
@@ -965,7 +970,8 @@ impl<'d> Reader<'d> {
                 let own = own?;
                 name = own.name.clone();
                 set.extend(flags(&own_state));
-                if let Some(plain) = painted_again(&own, &objects) {
+                let look = self.of_look(part, &own, &objects);
+                if let Some(plain) = look.or_else(|| painted_again(&own, &objects)) {
                     return Some(plain);
                 }
                 self.note(KeptKind::Appearance, name.as_ref());
@@ -1012,6 +1018,120 @@ impl<'d> Reader<'d> {
             set,
             mask: None,
         })
+    }
+
+    /// The object `own` with the fills and strokes its look has, if that is all it does. `drawn`:
+    /// what it draws, which says where gradients and patterns are.
+    fn of_look(&mut self, part: &Part, own: &NewArt, drawn: &[NewArt]) -> Option<NewArt> {
+        let NewKind::Path { outline } = &own.kind else {
+            return None;
+        };
+        let about = self.lines(part.about.clone());
+        let named = about.iter().rev().find_map(|l| l.strip_suffix(" XW"))?;
+        let named = quoted(named.split_once(' ')?.1)?;
+        let styles = self.styles.take();
+        let styles = styles.unwrap_or_else(|| Rc::new(Styles::of(&self.head, &self.setup)));
+        self.styles = Some(styles.clone());
+        let (items, opacity, blend) = styles.painted(&named)?;
+        // Those of what it draws, topmost first.
+        fn placed<'n>(all: &'n [NewArt], base: &str, out: &mut Vec<&'n BTreeMap<String, Value>>) {
+            for one in all {
+                let kind = one.set.get(&format!("{base}:kind")).and_then(Value::as_str);
+                if matches!(kind, Some("gradient" | "pattern")) {
+                    out.push(&one.set);
+                }
+                if let NewKind::Group { objects } = &one.kind {
+                    placed(objects, base, out);
+                }
+            }
+        }
+        let middle = place::bez_path(outline).bounding_box().center();
+        let mut art = own.clone();
+        let mut order: Vec<String> = Vec::new();
+        for (stroke, base) in [(true, "stroke"), (false, "fill")] {
+            let op = if stroke { "s" } else { "f" };
+            let is_placed = |look: &Look| {
+                look.gradient(stroke, &self.setup).is_some()
+                    || look.patterns(op).iter().any(Option::is_some)
+            };
+            let mut there = Vec::new();
+            placed(drawn, base, &mut there);
+            let own = items.iter().filter(|i| i.stroke == stroke && !i.hidden);
+            if own.filter(|i| is_placed(i.look)).count() != there.len() {
+                return None;
+            }
+        }
+        let mut counts = [0; 2];
+        let mut taken = [0; 2];
+        for item in &items {
+            let (n, base, op) = match item.stroke {
+                true => (1, "stroke", "s"),
+                false => (0, "fill", "f"),
+            };
+            counts[n] += 1;
+            let name = match counts[n] {
+                1 => base.to_owned(),
+                count => format!("{base}_{count}"),
+            };
+            let is_placed = item.look.gradient(item.stroke, &self.setup).is_some()
+                || item.look.patterns(op).iter().any(Option::is_some);
+            let mut set = BTreeMap::new();
+            if is_placed && !item.hidden {
+                let mut there = Vec::new();
+                placed(drawn, base, &mut there);
+                let own = there[taken[n]].iter();
+                taken[n] += 1;
+                let own = own.filter(|(attr, _)| attr.starts_with(&format!("{base}:")));
+                set.extend(own.map(|(attr, value)| (attr.clone(), value.clone())));
+            } else {
+                let state = State {
+                    look: item.look.clone(),
+                    locked: false,
+                    overprint: [false; 2],
+                };
+                // (Where the gradient of one that is not seen is, nothing says.)
+                let notes = self.notes.len();
+                self.paint(&mut set, &state, op, middle, None);
+                self.notes.truncate(notes);
+            }
+            let mut put = |what: &str, value: Value| {
+                set.insert(format!("{base}:{what}"), value);
+            };
+            if item.even_odd {
+                put("fill_rule", Value::Enum("even_odd".into()));
+            }
+            if item.opacity != 1.0 {
+                put("opacity", Value::Float((item.opacity * 1e8).round() / 1e6));
+            }
+            if item.blend != BlendMode::Normal {
+                put("blend_mode", Value::Enum(blend_token(item.blend).into()));
+            }
+            if item.hidden {
+                put("visible", Value::Bool(false));
+            }
+            if let Some(inside) = item.side {
+                let side = if inside { "inside" } else { "outside" };
+                put("align", Value::Enum(side.into()));
+            }
+            for (attr, value) in set {
+                let what = &attr[base.len()..];
+                art.set.insert(format!("{name}{what}"), value);
+            }
+            order.push(name);
+        }
+        if order.is_empty() {
+            return None;
+        }
+        art.set.remove("transform:opacity");
+        art.set.remove("blend_mode");
+        let mut whole = Look::default();
+        (whole.opacity, whole.blend) = (opacity, blend);
+        art.set.extend(seen(&whole));
+        if order != ["stroke", "fill"] && order != ["stroke"] && order != ["fill"] {
+            let order = Value::String(order.join(" "));
+            art.set.insert("look".into(), order);
+        }
+        Some(art)
     }
 
     /// For something that cannot be shown: it is there all the same.
