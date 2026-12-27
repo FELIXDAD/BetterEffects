@@ -34,6 +34,8 @@ pub enum Problem {
     NotInstalled(String),
     /// It was not installed: somebody put it there.
     ByHand(PathBuf),
+    /// There is no catalog where it should be.
+    NoCatalog,
     /// The catalog has nothing of that id for this BAE.
     NotInCatalog(String),
     /// The catalog is not signed by who should have.
@@ -89,6 +91,7 @@ impl Problem {
             Problem::Approval(_) => "approval_required",
             Problem::NotInstalled(_) => "not_installed",
             Problem::ByHand(_) => "put_there_by_hand",
+            Problem::NoCatalog => "no_catalog",
             Problem::NotInCatalog(_) => "not_in_catalog",
             Problem::NotSigned | Problem::Catalog(_) => "bad_catalog",
             Problem::NewerCatalog => "catalog_needs_newer_bae",
@@ -141,6 +144,7 @@ impl Problem {
             Problem::Approval(_) => tr("Not installed: it carries code, so you have to approve it first.").into(),
             Problem::NotInstalled(id) => with("“{what}” is not installed.", id),
             Problem::ByHand(folder) => with("Somebody put this plug-in there by hand, BAE does not delete it: {what}", &path(folder)),
+            Problem::NoCatalog => tr("The plug-in market is not there right now. Try again later.").into(),
             Problem::NotInCatalog(id) => with("The plug-in market has no “{what}” for this BAE.", id),
             Problem::NotSigned => tr("The list of the plug-in market is not the real one. It was not used.").into(),
             Problem::Catalog(why) => with("The list of the plug-in market cannot be read: {what}", why),

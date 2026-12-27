@@ -50,6 +50,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "这个插件是手动放进去的，BAE 不会替你删：{what}",
     ),
     (
+        "The plug-in market is not there right now. Try again later.",
+        "插件市场现在打不开，过一会儿再试。",
+    ),
+    (
         "The plug-in market has no “{what}” for this BAE.",
         "插件市场里没有适合这个 BAE 的“{what}”。",
     ),

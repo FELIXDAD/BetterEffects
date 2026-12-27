@@ -266,7 +266,7 @@ fn as_id(path: &Path) -> Option<&str> {
 /// The catalog as it is now, or as it was if nobody answers.
 fn catalog(market: &Market) -> Result<Catalog, Problem> {
     let catalog = match market.look() {
-        Err(problem @ Problem::Fetching(_)) => match market.known() {
+        Err(problem @ (Problem::Fetching(_) | Problem::NoCatalog)) => match market.known() {
             Some(known) => {
                 eprintln!("{} {}", problem.sentence(), old(&known));
                 known

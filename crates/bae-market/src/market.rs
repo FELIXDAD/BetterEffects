@@ -94,7 +94,10 @@ impl Market {
         let known = self.known();
         let (mut problem, mut old) = (None, false);
         for address in &self.source.addresses {
-            let read = fetch::text(address, LARGEST_CATALOG).map_err(Problem::Fetching);
+            let read = fetch::text(address, LARGEST_CATALOG).map_err(|error| match error {
+                Fetching::NoPackage => Problem::NoCatalog,
+                error => Problem::Fetching(error),
+            });
             let read = read.and_then(|text| {
                 let catalog = Catalog::read(&text, &self.source.keys)?;
                 Ok((catalog, text))
