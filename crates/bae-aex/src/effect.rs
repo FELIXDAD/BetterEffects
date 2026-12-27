@@ -3718,7 +3718,10 @@ fn layer_stream_of(attr: &str) -> Option<i32> {
 fn key_set(curves: &bae_render::effect::LayerCurves) -> bae_aex_host::keys::KeySet {
     use bae_aex_host::keys::{KeySet, StreamKeys};
     let make = || -> Arc<[StreamKeys]> {
-        let marker = |at: &Time| (*at, bae_model::Keyframe::linear(Value::Float(0.0)));
+        let marker = |m: &bae_render::effect::MarkerFacts| {
+            let text = serde_json::to_string(&ae_marker(m)).unwrap_or_default();
+            (m.time, bae_model::Keyframe::linear(Value::String(text)))
+        };
         let own = curves.curves.iter().filter_map(|c| {
             Some(StreamKeys {
                 which: layer_stream_of(c.attr)?,
@@ -3795,6 +3798,30 @@ fn mask_path((id, m): (u32, &bae_render::RenderMask)) -> MaskPath {
     }
 }
 
+/// A marker as AE's marker values have it.
+fn ae_marker(m: &bae_render::effect::MarkerFacts) -> bae_aex_host::ipc::Marker {
+    let named = |(name, value): &(String, String)| {
+        let name = bae_interop_ae::names::decode_segment(name)?.match_name;
+        Some((name, value.clone()))
+    };
+    let texts = [
+        &m.comment,
+        &m.chapter,
+        &m.url,
+        &m.frame_target,
+        &m.cue_point_name,
+    ];
+    bae_aex_host::ipc::Marker {
+        time: m.time,
+        duration: [m.duration.flicks(), Time::FLICKS_PER_SECOND],
+        texts: texts.map(String::clone),
+        parameters: m.parameters.iter().filter_map(named).collect(),
+        label: m.label as i32,
+        navigation: !m.event,
+        protected: m.protected,
+    }
+}
+
 /// A comp as AEGP's comp queries see it, rendered at `scale`.
 pub fn comp_info(c: &bae_render::effect::CompFacts, scale: f64) -> CompInfo {
     CompInfo {
@@ -3821,7 +3848,39 @@ pub fn comp_info(c: &bae_render::effect::CompFacts, scale: f64) -> CompInfo {
         comment: c.comment.clone(),
         downsample: (1.0 / scale).round().max(1.0) as u32,
         project: c.project.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        display: bae_aex_host::ipc::TimeDisplay {
+            frames: c.in_frames,
+            drop_frame: c.drop_frame,
+        },
+        markers: c.markers.iter().map(ae_marker).collect(),
+        colors: c.working_space.as_ref().and_then(working_colors),
     }
+}
+
+/// A working space as an ICC profile says it: its colours under a white of D50.
+fn working_colors(
+    (name, space): &(String, bae_color::ColorSpace),
+) -> Option<bae_aex_host::ipc::WorkingColors> {
+    use bae_aex_host::ipc::{ToneCurve, WorkingColors};
+    use bae_color::{Adaptation, TransferFunction as Curve, math, primaries::white};
+    let gamut = space.gamut()?;
+    let adapted = Adaptation::Bradford.matrix(gamut.white, white::D50);
+    let xyz = math::mul(&adapted, &gamut.rgb_to_xyz());
+    Some(WorkingColors {
+        name: name.clone(),
+        colorants: [0, 1, 2].map(|c| xyz.map(|row| row[c])),
+        curve: match space.transfer()? {
+            Curve::Linear => ToneCurve::Power(1.0),
+            Curve::Gamma(g) => ToneCurve::Power(g),
+            Curve::Srgb => ToneCurve::Srgb,
+            curve => ToneCurve::Points(
+                (0..256)
+                    .map(|i| curve.decode(f64::from(i) / 255.0).clamp(0.0, 1.0) * 65535.0)
+                    .map(|v| v.round() as u16)
+                    .collect(),
+            ),
+        },
+    })
 }
 
 /// AE's units of time in a comp at `rate`: how many are a second, and how many
@@ -3962,6 +4021,10 @@ fn layer_facts(
             has_audio: s.has_audio,
             label: s.label as i32,
             comment: s.comment.clone(),
+        }),
+        light: f.light.as_ref().map(|(kind, source)| {
+            let source = source.as_ref().map(|path| ae_layer_id(layers, path));
+            (kind.clone(), source)
         }),
     }
 }

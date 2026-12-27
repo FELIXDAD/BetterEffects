@@ -31,6 +31,7 @@ unsafe extern "C" fn save_project() -> ae::PF_Err {
 /// for a plug-in about to show a window while AE is in the background. The
 /// runner does not bring its windows to the front yet.
 unsafe extern "C" fn foreground() -> ae::PF_Err {
+    crate::gaps::not_yet("windows brought to the front");
     none()
 }
 
