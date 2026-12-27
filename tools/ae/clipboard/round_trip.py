@@ -1,4 +1,4 @@
-"""Layers from After Effects to BAE and back, as a person does it (Windows).
+r"""Layers from After Effects to BAE and back, as a person does it (Windows).
 
     python round_trip.py path\to\bae.exe out_folder [--ae ...\AfterFX.exe]
 
@@ -15,6 +15,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -140,6 +141,7 @@ def main():
     results, desk = Results(), clip.Desk()
     users, _ = desk.read(illustrator_too=False)
     users = [(n, d) for n, d in users if d is not None and clip.number_of(n) not in clip.MADE]
+    clip.keep(out / "users", users)  # (`clipboard.py put-back --out`, where this is cut off.)
     ae, bae = Ae(a.ae, out, desk), None
 
     def log():
@@ -256,6 +258,7 @@ def main():
             ae.close_dialogs()
             ae.end()
         desk.put(users)
+        shutil.rmtree(out / "users", ignore_errors=True)
         print("the user's clipboard is back:", [n for n, _ in users], "After Effects runs:", clip.running(), flush=True)
     results.end(bae)
 
