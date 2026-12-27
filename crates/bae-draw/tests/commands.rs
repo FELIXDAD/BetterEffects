@@ -1759,3 +1759,24 @@ fn shapes_are_built_of_pieces() {
     let none = json!({"objects": both, "points": [[500.0, 60.0]]});
     assert!(me.tries("art.build_shape", none).is_err());
 }
+
+#[test]
+fn an_artboard_gets_another_place_among_the_others() {
+    let mut me = Person::new("me");
+    let made = me.run("drawing.create", json!({}));
+    let drawing = p(&made["path"]);
+    for name in ["b", "c"] {
+        me.run(
+            "artboard.create",
+            json!({"drawing": made["path"], "name": name}),
+        );
+    }
+    let first = query::artboards(&me.stage, &drawing);
+    let before = me.text();
+    me.run("artboard.update", json!({"artboard": first[2], "index": 0}));
+    let now = query::artboards(&me.stage, &drawing);
+    assert_eq!(now, [2, 0, 1].map(|i| first[i].clone()));
+    me.undo();
+    assert_eq!(query::artboards(&me.stage, &drawing), first);
+    assert_eq!(me.text(), before);
+}

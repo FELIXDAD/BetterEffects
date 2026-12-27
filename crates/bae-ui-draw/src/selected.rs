@@ -142,9 +142,19 @@ impl Seen {
         out
     }
 
+    /// The paths and texts in it.
+    pub fn painted(&self) -> &[PrimPath] {
+        &self.painted
+    }
+
     /// The box around it.
     pub fn frame(&self) -> Option<Frame> {
         self.frame
+    }
+
+    /// Where the rulers begin.
+    pub fn zero(&self) -> [f64; 2] {
+        self.zero
     }
 
     fn token(&self, attr: &str) -> Option<&str> {
