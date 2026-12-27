@@ -1,0 +1,53 @@
+ALSA lib confmisc.c:855:(parse_card) cannot find card '0'
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) error evaluating strings
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1334:(snd_func_refer) error evaluating name
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5705:(snd_config_expand) Evaluate error: No such file or directory
+ALSA lib pcm.c:2664:(snd_pcm_open_noupdate) Unknown PCM default
+2026-12-27T21:10:51.997043Z  INFO bae_shell::startup: BAE 0.2.5 (x86_64-linux, release)
+2026-12-27T21:10:51.997305Z  INFO bae_aex: bae-aex-runner not found: AE plug-ins are not loaded
+2026-12-27T21:10:51.998660Z  WARN winit::platform_impl::linux::x11::xdisplay: error setting XSETTINGS; Xft options won't reload automatically
+2026-12-27T21:10:52.001789Z  WARN bae_ui::theme: no system font for ui-ja
+2026-12-27T21:10:52.001801Z  WARN bae_ui::theme: no system font for ui-ko
+2026-12-27T21:10:52.001805Z  WARN bae_ui::theme: no system font for ui-symbols
+2026-12-27T21:10:52.001858Z  INFO bae_ui::theme: UI fonts: Noto Sans CJK SC, Noto Sans CJK SC, Noto Sans CJK SC, Noto Sans CJK SC (4.4 ms)
+2026-12-27T21:10:52.023874Z  INFO bae_shell::cep: CEP extension folders ["/home/runner/work/betterAfterEffects/betterAfterEffects/home-closed-1/data/CEP/extensions"], PlayerDebugMode off
+2026-12-27T21:10:52.023966Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:39199/mcp
+2026-12-27T21:10:52.023975Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:39199/mcp
+2026-12-27T21:10:52.034406Z  WARN winit::platform_impl::linux::x11::util::randr: XRandR reported that the display's 0mm in size, which is certifiably insane
+2026-12-27T21:10:52.060214Z  INFO bae_gpu::context: GPU device created adapter=llvmpipe (LLVM 15.0.7, 256 bits) backend=Vulkan device_type=Cpu driver=llvmpipe
+2026-12-27T21:10:52.060612Z  INFO bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+ALSA lib confmisc.c:855:(parse_card) cannot find card '0'
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) error evaluating strings
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1334:(snd_func_refer) error evaluating name
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5705:(snd_config_expand) Evaluate error: No such file or directory
+ALSA lib pcm.c:2664:(snd_pcm_open_noupdate) Unknown PCM default
+2026-12-27T21:10:52.062397Z  WARN bae_ui_motion::session: Audio output unavailable error=The requested audio device is not available. It may have been disconnected.
+2026-12-27T21:10:52.081746Z  WARN {}{task_name="org.a11y.Status proxy caching"}: zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+2026-12-27T21:10:52.093823Z  WARN bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "llvmpipe (LLVM 15.0.7, 256 bits)" is Cpu)
+2026-12-27T21:10:52.098541Z  INFO bae_shell: the names of 87 fonts read in 1µs
+2026-12-27T21:10:52.205016Z  INFO bae_shell::view_state: opened keys.aep
+2026-12-27T21:10:54.495180Z  INFO bae_ui_motion::playback: preview memory: cache 0 MiB of 11264 MiB, rest of the process 521 MiB, system available 14087 MiB
+2026-12-27T21:10:56.153760Z  WARN bae_aex::gpu_frame: the GPU cannot use plug-in frame memory itself (unsupported configuration: external memory is only wrapped on Metal and Direct3D 12); frames are copied through GPU buffers
+2026-12-27T21:10:56.927636Z  INFO bae_ui_motion::playback: preview memory: cache 0 MiB of 11264 MiB, rest of the process 1082 MiB, system available 13487 MiB
+ALSA lib confmisc.c:855:(parse_card) cannot find card '0'
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) error evaluating strings
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1334:(snd_func_refer) error evaluating name
+ALSA lib conf.c:5182:(_snd_config_evaluate) function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5705:(snd_config_expand) Evaluate error: No such file or directory
+ALSA lib pcm.c:2664:(snd_pcm_open_noupdate) Unknown PCM default
+play report: 23.9 pictures/s for 8.0 s of a 23.98 fps comp, speed 1.00; first after 50 ms, longest gap 75 ms, 58 ms after the first 2 s
+pictures in each second: 22 25 23 24 24 24 24 24
+decoders: 0 open at the end, 0 at most, 0 opened, 0 seeks; 0 frames/s decoded (0.0 ms each), 0 more passed; 0 waits of 0.0 ms; GPU memory 0 MiB at most
+
+2026-12-27T21:11:05.447209Z  INFO bae_shell::shell: play report: 23.9 pictures/s for 8.0 s of a 23.98 fps comp, speed 1.00; first after 50 ms, longest gap 75 ms, 58 ms after the first 2 s
+pictures in each second: 22 25 23 24 24 24 24 24
+decoders: 0 open at the end, 0 at most, 0 opened, 0 seeks; 0 frames/s decoded (0.0 ms each), 0 more passed; 0 waits of 0.0 ms; GPU memory 0 MiB at most
+
