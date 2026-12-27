@@ -25,10 +25,12 @@ mod emergency;
 mod expr_corpus;
 mod file_association;
 mod files;
+mod folders;
 mod headless;
 mod i18n;
 mod illustrator_link;
 mod last_line;
+mod misplaced;
 mod plugin_failures;
 mod recent;
 #[cfg(test)]
