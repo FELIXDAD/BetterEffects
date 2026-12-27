@@ -162,6 +162,9 @@ pub mod ids {
     /// Edit > Copy Expression Only: the selected properties' expressions (the
     /// selected layers' when no property is selected).
     pub const COPY_EXPRESSION_ONLY: &str = "motion.edit.copy_expression_only";
+    /// Edit ▸ Copy to After Effects (BAE's): the selected layers go into the comp that is
+    /// open there.
+    pub const COPY_TO_AE: &str = "motion.edit.copy_to_after_effects";
     /// Edit > Copy with Property Links (AE Cmd/Ctrl+Alt+C) / Copy with Relative
     /// Property Links: what Paste makes is linked to the original by
     /// expressions (`comp("Comp 1").layer("A")…` / `thisComp.layer("A")…`).
@@ -866,6 +869,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     (ids::LIFT_WORK_AREA, "Lift Work Area"),
     (ids::EXTRACT_WORK_AREA, "Extract Work Area"),
     (ids::COPY_EXPRESSION_ONLY, "Copy Expression Only"),
+    (ids::COPY_TO_AE, "Copy to After Effects"),
     (ids::COPY_WITH_LINKS, "Copy with Property Links"),
     (
         ids::COPY_WITH_RELATIVE_LINKS,
@@ -2944,6 +2948,11 @@ fn go_to(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) {
 
 pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) -> bool {
     let id = inv.id.as_str();
+    for paste in [ids::PASTE, ids::PASTE_AT_TIME] {
+        if id == paste && crate::after_effects::paste(cx, session, paste) {
+            return true;
+        }
+    }
     if id == ids::PASTE {
         if crate::artwork::paste(cx, session) {
             return true;
@@ -3859,6 +3868,10 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             s.layer_clipboard.clear();
             s.clipboard = None;
             s.expression_clipboard.clear();
+        }
+        ids::COPY_TO_AE => {
+            drop(s);
+            crate::after_effects::copy_to(cx, session, &layers);
         }
         ids::COPY_WITH_LINKS | ids::COPY_WITH_RELATIVE_LINKS => {
             // Properties, else layer contents (effects, masks, shapes), else
