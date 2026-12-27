@@ -43,7 +43,7 @@ fn ffmpeg() -> Command {
 }
 
 /// `ffmpeg` could not be started.
-fn missing(error: io::Error) -> MediaError {
+fn not_started(error: io::Error) -> MediaError {
     tracing::warn!("ffmpeg: {error}");
     MediaError::NoEncoder(MISSING)
 }
@@ -86,7 +86,7 @@ impl Encoders {
             .arg("-encoders")
             .stdin(Stdio::null())
             .output()
-            .map_err(missing)?;
+            .map_err(not_started)?;
         let list = String::from_utf8_lossy(&list.stdout).into_owned();
         Ok(FOUND.get_or_init(|| Self::in_list(&list)))
     }
@@ -134,7 +134,7 @@ impl Running {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(missing)?;
+            .map_err(not_started)?;
         let mut errors = child.stderr.take().expect("piped");
         let said = std::thread::spawn(move || {
             let mut said = Vec::new();
