@@ -779,6 +779,31 @@ fn rgb16(pixel: &[u8; 8]) -> Pixel {
     [r * a, g * a, b * a, a]
 }
 
+/// Whether a layer of pixels has anything at a pixel of the document (its mask does not count).
+pub fn is_at(stage: &Stage, layer: &PrimPath, at: [i32; 2], blocks: &mut dyn Source) -> bool {
+    let Some(view) = stage.prim(layer) else {
+        return false;
+    };
+    let Some(Value::Tiles(tiles)) = view.value("pixels") else {
+        return false;
+    };
+    let begin = match view.value("position") {
+        Some(Value::Vec2(v)) => v.map(|v| v.round() as i32),
+        _ => [0; 2],
+    };
+    let side = i32::from(SIDE);
+    let own = [0, 1].map(|i| at[i] - begin[i]);
+    let tile = own.map(|v| v.div_euclid(side));
+    let Some(laid) = laid(tiles, tile, true, blocks, &mut Lacks::default()) else {
+        return false;
+    };
+    let format = tiles.format();
+    let (bytes, channels) = (usize::from(format.bytes), usize::from(format.channels));
+    let pixel = (own[1].rem_euclid(side) * side + own[0].rem_euclid(side)) as usize;
+    let alpha = &laid[((pixel + 1) * channels - 1) * bytes..][..bytes];
+    alpha.iter().any(|v| *v != 0)
+}
+
 /// How a layer is on what is below.
 struct Blends {
     mode: Mode,
