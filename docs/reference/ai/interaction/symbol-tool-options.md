@@ -2,7 +2,7 @@
 
 Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中文 · 3840 × 2160，150% · 2026-12-27
 
-双击入口 8 条。新增 42 条输入记录和 4 条跨窗口复测。本轮补 6 条。已逐页测三项输入边界及喷枪页下方六个菜单。未测其他工具的方法、压感和切换文档后的保留行为。
+双击入口 8 条。新增 42 条输入记录和 4 条跨窗口复测。本轮补 6 条。另测 13 条页内切换和方法菜单。已逐页测三项输入边界和六个可用的方法菜单。未测压感和切换文档后的保留行为。
 
 - 实机在单画板 RGB 文档中双击。高级工具栏双列停靠在左边。先切到目标工具，确认高亮，再在同一按钮连续单击两次，间隔约 70 ms。模态选项用 Esc 退出。
 - 以下位置和大小都是系统显示缩放 100% 的 px，用 150% 实测值除以 1.5。双击点相对应用窗口左上角。对话框内部坐标相对系统窗口外接框，含透明边缘。画布显示 47.06%，只影响画布。
@@ -204,3 +204,26 @@ tool-symbol-sprayer-menus-style.png。起点 (330.67, 294)，宽高 90.67 × 44.
 
 - 直径 200 pt，强度 8，符号组密度 5。上方方法显示用户定义，字段灰显。强度右侧固定也灰显。下半部六个菜单都可以打开，均勾选平均。
 - 两列下拉底色 #323232，边线 #3E3E3E。每行步距 22，第一行蓝字。只展开和收起，未切换到用户定义。
+
+## 切换符号工具后展开方法
+
+从单列工具栏双击符号喷枪，本次是在同一窗口切页。每个页面先核对深色选中格，再展开方法。下拉关闭用 Esc。以下点击点相对选项窗口左上。系统 150% 已按 100% 折算，画布 47.06%。
+
+| 编号 | 起始状态 | 操作 | 结果 | 本机截图 | 清单 ID |
+|---|---|---|---|---|---|
+| AI-SYMMETHOD-001 | 喷枪页 | 点第 3 格 (183.33, 187.33) | 符号紧缩器高亮。方法可用，显示用户定义。 | tool-symbol-sprayer-menus-symbol3.png | `ai:tool/Adobe Symbol Sprayer Tool`、`ai:tool/Adobe Symbol Scruncher Tool` |
+| AI-SYMMETHOD-002 | 符号紧缩器页 | 点方法 (200.67, 92.67) | 平均、用户定义、随机。中间项蓝字，左侧打勾。 | tool-symbol-sprayer-menus-symbol3-method.png | `ai:tool/Adobe Symbol Sprayer Tool`、`ai:tool/Adobe Symbol Scruncher Tool` |
+| AI-SYMMETHOD-003 | 符号紧缩器页 | 点第 4 格 (212, 187.33) | 符号缩放器高亮。方法可用，显示用户定义。 | tool-symbol-sprayer-menus-symbol4.png | `ai:tool/Adobe Symbol Sprayer Tool`、`ai:tool/Adobe Symbol Sizer Tool` |
+| AI-SYMMETHOD-004 | 符号缩放器页 | 点方法 (200.67, 92.67) | 平均、用户定义、随机。中间项蓝字，左侧打勾。 | tool-symbol-sprayer-menus-symbol4-method.png | `ai:tool/Adobe Symbol Sprayer Tool`、`ai:tool/Adobe Symbol Sizer Tool` |
+| AI-SYMMETHOD-005 | 符号缩放器页 | 点第 5 格 (241.33, 187.33) | 符号旋转器高亮。方法可用，显示用户定义。 | tool-symbol-sprayer-menus-symbol5.png | `ai:tool/Adobe Symbol Sprayer Tool`、`ai:tool/Adobe Symbol Spinner Tool` |
+| AI-SYMMETHOD-006 | 符号旋转器页 | 点方法 (200.67, 92.67) | 平均、用户定义、随机。中间项蓝字，左侧打勾。 | tool-symbol-sprayer-menus-symbol5-method.png | `ai:tool/Adobe Symbol Sprayer Tool`、`ai:tool/Adobe Symbol Spinner Tool` |
+| AI-SYMMETHOD-007 | 符号旋转器页 | 点第 6 格 (270.67, 187.33) | 符号着色器高亮。方法可用，显示用户定义。 | tool-symbol-sprayer-menus-symbol6.png | `ai:tool/Adobe Symbol Sprayer Tool`、`ai:tool/Adobe Symbol Stainer Tool` |
+| AI-SYMMETHOD-008 | 符号着色器页 | 点方法 (200.67, 92.67) | 平均、用户定义、随机。中间项蓝字，左侧打勾。 | tool-symbol-sprayer-menus-symbol6-method.png | `ai:tool/Adobe Symbol Sprayer Tool`、`ai:tool/Adobe Symbol Stainer Tool` |
+| AI-SYMMETHOD-009 | 符号着色器页 | 点第 7 格 (299.33, 187.33) | 符号滤色器高亮。方法可用，显示用户定义。 | tool-symbol-sprayer-menus-symbol7.png | `ai:tool/Adobe Symbol Sprayer Tool`、`ai:tool/Adobe Symbol Screener Tool` |
+| AI-SYMMETHOD-010 | 符号滤色器页 | 点方法 (200.67, 92.67) | 平均、用户定义、随机。中间项蓝字，左侧打勾。 | tool-symbol-sprayer-menus-symbol7-method.png | `ai:tool/Adobe Symbol Sprayer Tool`、`ai:tool/Adobe Symbol Screener Tool` |
+| AI-SYMMETHOD-011 | 符号滤色器页 | 点第 8 格 (328, 187.33) | 符号样式器高亮。方法可用，显示用户定义。 | tool-symbol-sprayer-menus-symbol8.png | `ai:tool/Adobe Symbol Sprayer Tool`、`ai:tool/Adobe Symbol Styler Tool` |
+| AI-SYMMETHOD-012 | 符号样式器页 | 点方法 (200.67, 92.67) | 平均、用户定义、随机。中间项蓝字，左侧打勾。 | tool-symbol-sprayer-menus-symbol8-method.png | `ai:tool/Adobe Symbol Sprayer Tool`、`ai:tool/Adobe Symbol Styler Tool` |
+| AI-SYMMETHOD-013 | 符号样式器页 | 点第一格 (125.33, 187.33) | 喷枪页重新高亮。方法灰显，下半部六项恢复显示。 | tool-symbol-sprayer-menus-returned.png | `ai:tool/Adobe Symbol Sprayer Tool` |
+
+- 全部六个方法 / Method 菜单都在 (120.67, 104) 展开，外框 90.67 × 66.67。三个选项按顺序为平均 / Average、用户定义 / User Defined、随机 / Random，步距 22。逐张比较，弹出区像素相同。
+- 切页期间直径 200 pt、强度 8、符号组密度 5 都没有变化。上方方法菜单有三项，喷枪页下方六个属性菜单只有两项。回到喷枪页后用 Esc 关闭。
