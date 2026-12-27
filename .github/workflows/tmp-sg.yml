@@ -1,0 +1,21 @@
+name: tmp copy-win
+on: { push: { branches: ['tmp/sg-copy-win'] } }
+permissions: { contents: read }
+concurrency: { group: sg-copy-win, cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: line-tables-only, CARGO_PROFILE_TEST_DEBUG: line-tables-only, RUST_BACKTRACE: 1 }
+jobs:
+  t:
+    strategy: { fail-fast: false, matrix: { os: [windows-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: 'tmp-sg-bae', save-if: true, cache-on-failure: true }
+      - run: |
+          set +e +o pipefail; R=0
+          cargo clippy --locked -p bae-platform -p bae-host -p bae -p xtask --all-targets --no-deps -- -D warnings > out.txt 2>&1 || R=1; echo "=== clippy"; grep -vE "^ +(Compiling|Checking|Downloaded|Downloading)" out.txt | tail -80
+          echo "=== tests"; cargo test --locked -p bae-platform --lib > out.txt 2>&1 || R=1; grep -vE "^ +(Compiling|Downloaded|Downloading)|\.\.\. ok$|^$" out.txt | tail -40
+          exit $R
