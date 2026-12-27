@@ -28,6 +28,7 @@ mod aep_text;
 mod command;
 mod disk;
 mod error;
+mod exchange;
 pub mod export;
 pub mod format;
 mod import;

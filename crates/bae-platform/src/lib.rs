@@ -13,8 +13,10 @@
 //! * [`settings`] — versioned JSON settings files with migration and atomic writes.
 //! * [`cli`] — the `bae` command line with an extensible subcommand registry.
 //! * [`clipboard`] — vector artwork other programs copied.
+//! * [`after_effects`] — the After Effects that is open, and scripts for it.
 //! * [`console`] — Windows console attachment for the GUI-subsystem binary.
 
+pub mod after_effects;
 mod awake;
 pub mod cli;
 pub mod clipboard;

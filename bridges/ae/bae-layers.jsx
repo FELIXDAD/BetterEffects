@@ -5,6 +5,8 @@
 // BAE_LAYERS.paste(comp, file)         puts the layers of BAE's project `file` (an .aep of one comp
 //                                      called "BAE Clipboard" and what that uses) into `comp`, above
 //                                      its selected layers. One undo step.
+// BAE_LAYERS.answer(does, file, to)    does either ("copy", "paste") for BAE, with the open comp, and
+//                                      writes to the file `to` how it went.
 // Neither saves the project or gives it another file, nor touches the clipboard.
 
 (function (global) {
@@ -240,6 +242,53 @@
     LAYERS.words = function (key) {
         var zh = String(app.isoLanguage || "").substr(0, 2) === "zh";
         return (zh ? WORDS.zh : WORDS.en)[key];
+    };
+
+    // ------------------------------------------------------------------ for BAE
+
+    function write(name, value) {
+        var file = new File(name);
+        file.encoding = "UTF-8";
+        if (!file.open("w")) {
+            return;
+        }
+        file.write(global.BAE_EXPORT.stringify(value, ""));
+        file.close();
+    }
+
+    function done(does, file) {
+        var comp = app.project ? app.project.activeItem : null;
+        if (!(comp instanceof CompItem)) {
+            return {error: "no comp"};
+        }
+        if (does === "paste") {
+            return {layers: LAYERS.paste(comp, file).length, comp: comp.name};
+        }
+        var layers = comp.selectedLayers;
+        if (!layers.length) {
+            return {error: "no layers"};
+        }
+        LAYERS.copy(comp, layers, file);
+        return {layers: layers.length, comp: comp.name};
+    }
+
+    /**
+     * BAE waits for `to`, and first for `to`.begun: After Effects may not run the script at all. It can
+     * come to it late, too: `to`.wanted is gone once BAE does not wait any more.
+     */
+    LAYERS.answer = function (does, file, to) {
+        var said;
+        if (!new File(to + ".wanted").exists) {
+            return;
+        }
+        write(to + ".begun", {});
+        try {
+            said = done(does, file);
+        } catch (e) {
+            said = {error: "failed", why: e.message + (e.line ? " (line " + e.line + ")" : "")};
+        }
+        write(to + ".part", said);
+        new File(to + ".part").rename(new File(to).name);
     };
 
     global.BAE_LAYERS = LAYERS;

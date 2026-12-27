@@ -252,6 +252,33 @@ pub fn save_older_ae(
     Ok(lacks)
 }
 
+/// Writes `stage`, a project of its own, as the new AE project `path`, for After Effects
+/// `version`: 26. What an AE project of that version cannot have is what it returns.
+pub fn write_for(
+    stage: &Stage,
+    base_dir: Option<&Path>,
+    path: &Path,
+    version: u32,
+) -> anyhow::Result<Vec<String>> {
+    let older = aep::Older::named(&version.to_string());
+    let write = |without| match older {
+        Some(to) => write_older_copy(stage, base_dir, None, without, path, to),
+        None => Ok(write_aep(stage, base_dir, None, without, path)?.1),
+    };
+    let refused = match write(false) {
+        Err(error) => error,
+        written => return written,
+    };
+    let lacks = refused.downcast_ref::<AeRefused>();
+    let Some(lacks) = lacks.filter(|r| r.without.is_some()) else {
+        return Err(refused);
+    };
+    let lacks = lacks.without.iter().flatten().cloned();
+    let mut lacks = grouped_lines(lacks, REFUSED_LINES, REFUSED_PLACES);
+    lacks.extend(write(true)?);
+    Ok(lacks)
+}
+
 /// What came with a later After Effects than a copy is for, in the UI's language.
 fn newer_text(what: aep::Newer) -> String {
     use aep::Newer;
