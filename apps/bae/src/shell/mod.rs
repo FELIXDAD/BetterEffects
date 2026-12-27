@@ -18,8 +18,11 @@
 
 mod aex_dialog;
 pub(crate) mod builtin_scripts;
-#[cfg(any(target_os = "macos", windows))]
 mod caps_lock;
+#[cfg(any(target_os = "macos", windows))]
+mod cep_views;
+#[cfg(not(any(target_os = "macos", windows)))]
+#[path = "cep_views_stub.rs"]
 mod cep_views;
 mod dialogs;
 mod floating;
@@ -252,6 +255,7 @@ enum UserEvent {
     AexDialog(Box<Result<bae_aex::effect::dialog::Changes, String>>),
     /// An AE plug-in waits for a script to be run ([`bae_aex::effect::scripts`]): that is
     /// done with the idle time after every event.
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     AexScript,
     /// An AE plug-in's answer to a change of the user's, and the undo step of it.
     AexAnswer(
@@ -791,6 +795,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         return ExitCode::FAILURE;
     }
     muda::MenuEvent::set_event_handler(None::<fn(muda::MenuEvent)>);
+    bae_gpu::warm_up::stop_and_join();
     crate::recent::finish();
     let exit_code = shell.exit_code;
     let updates = shell.workspace.updates.take();
@@ -3990,9 +3995,27 @@ impl Shell {
         let document = &self.document;
         let resources = self.app.resources();
         let mut invocations = Vec::new();
+        #[cfg(target_os = "linux")]
+        let linux_menu = self.menu.as_ref();
+        #[cfg(target_os = "linux")]
+        let mut clicked_menu_id: Option<String> = None;
         let opening = self.reading.as_ref().map(|job| job.path.as_path());
         let output = view.egui_ctx.run_ui(input, |ui| {
-            invocations = workspace.ui(ui, status, document, resources);
+            #[cfg(target_os = "linux")]
+            if let Some(menu) = linux_menu {
+                clicked_menu_id = menu.draw_linux_bar(ui);
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        invocations = workspace.ui(ui, status, document, resources);
+                    });
+            } else {
+                invocations = workspace.ui(ui, status, document, resources);
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                invocations = workspace.ui(ui, status, document, resources);
+            }
             // A project dropped where no panel took it opens (#866).
             if let Some(path) = bae_ui_motion::import::untaken_project_drop(ui.ctx()) {
                 invocations.extend(open_files_invocation(&[path]));
@@ -4001,6 +4024,15 @@ impl Shell {
                 project_read::progress(ui.ctx(), path);
             }
         });
+        #[cfg(target_os = "linux")]
+        if let Some(id) = clicked_menu_id {
+            let _ = self.proxy.send_event(UserEvent::Menu(
+                muda::MenuEvent {
+                    id: muda::MenuId::new(id),
+                },
+                None,
+            ));
+        }
         self.ui_passes += 1;
         // The floating windows' passes (run inside the main one).
         let (float_passes, float_textures) = {
@@ -4012,7 +4044,7 @@ impl Shell {
             self.native_menus
                 .extend(bae_ui::native_menu::take_requests(&view.egui_ctx));
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             menu::sync_title_theme(&view.window);
             for window in self.floats.borrow().windows() {

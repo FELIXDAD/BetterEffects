@@ -160,6 +160,16 @@ pub fn alert_sound() {
     if !recorded(Launch::Sound) {
         beep();
     }
+    #[cfg(target_os = "linux")]
+    {
+        // Best-effort Freedesktop event sound; silent when neither helper is installed.
+        let _ = std::process::Command::new("canberra-gtk-play")
+            .args(["-i", "complete"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
 }
 
 #[cfg(target_os = "macos")]
