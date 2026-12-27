@@ -8,7 +8,7 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 
 另见[工具双击去向](tool-double-click.md)、[所有工具](advanced-drawer.md)、[分组菜单](tool-flyouts.md)、[各工具的控制栏](tool-control-bar.md)、[窗口菜单](menu-window.md)和[首选项 16 个分类](preferences.md)。
 
-本轮补量 44 个面板或栏的 121 个弹出菜单。面板菜单 43 个，子菜单 33 个，标签右键菜单 45 个，共 1010 个非分隔行。按出现位置计数，相同命令可以出现在多个面板。上下文任务栏的更多选项另见该页。
+本轮补量 44 个面板或栏的 121 个弹出菜单。面板菜单 43 个，子菜单 33 个，标签右键菜单 45 个，共 1010 个非分隔行。按出现位置计数，相同命令可以出现在多个面板。属性和上下文任务栏内部的更多选项另见各页。
 
 | 面板 | 证据 | 编号或原因 | 本机截图数 | 清单 ID |
 |---|---|---|---|---|
@@ -16,7 +16,7 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | 查找有关 Exchange 的扩展功能... | 只查菜单，未点，可选 | Adobe Exchange 入口 | 0 | `ai:panel/Browse Add-Ons Menu`、`ai:menu/Browse Add-Ons Menu` |
 | [上下文任务栏](contextual-task-bar.md) | 实测外观 | AI-CONTEXT-001 至 AI-CONTEXT-005 | 3 | `ai:panel/上下文任务栏`、`ai:menu/#-2147483223` |
 | [帮助栏](help-bar.md) | 实测帮助栏 | AI-HELPBAR-001 至 AI-HELPBAR-006 | 4 | `ai:panel/帮助栏`、`ai:menu/#-2147483547` |
-| [控制](control.md) | 外观、面板菜单 | AI-CONTROL-001 至 AI-CONTROL-009 | 6 | `ai:panel/drover control palette plugin`、`ai:menu/drover control palette plugin` |
+| [控制](control.md) | 外观、面板菜单、选区布局 | AI-CONTROL-001 至 AI-CONTROL-022 | 19 | `ai:panel/drover control palette plugin`、`ai:menu/drover control palette plugin` |
 | 隐藏生成式菜单 | 只查菜单，未点，可选 | 会改变生成式菜单的显示状态 | 0 | `ai:panel/隐藏生成式菜单`、`ai:menu/#-2147483391` |
 | [3D 和材质](3d-and-materials.md) | 外观、标签右键 | AI-3DMATERIALS-001 至 AI-3DMATERIALS-006 | 5 | `ai:panel/Adobe 3D Panel`、`ai:menu/Adobe 3D Panel` |
 | [CSS 属性（已弃用）](css-properties.md) | 外观、面板菜单、标签右键 | AI-CSS-001 至 AI-CSS-008 | 6 | `ai:panel/CSS Menu Item`、`ai:menu/CSS Menu Item` |
@@ -35,7 +35,7 @@ Illustrator 2026 30.1.0（136R） · Windows 11 专业版 26200 x64 · 简体中
 | [外观](appearance.md) | 外观、面板菜单、标签右键 | AI-APPEARANCE-001 至 AI-APPEARANCE-008 | 6 | `ai:panel/Style Palette`、`ai:menu/Style Palette` |
 | [对齐](align.md) | 外观、面板菜单、标签右键 | AI-ALIGN-001 至 AI-ALIGN-009 | 7 | `ai:panel/AdobeAlignObjects2`、`ai:menu/AdobeAlignObjects2` |
 | [导航器](navigator.md) | 外观、面板菜单、标签右键 | AI-NAVIGATOR-001 至 AI-NAVIGATOR-008 | 6 | `ai:panel/AdobeNavigator`、`ai:menu/AdobeNavigator` |
-| [属性](properties.md) | 外观、标签右键 | AI-PROPERTIES-001 至 AI-PROPERTIES-006 | 5 | `ai:panel/Adobe Property Palette`、`ai:menu/Adobe Property Palette` |
+| [属性](properties.md) | 外观、选区、快速操作、弹层 | AI-PROPERTIES-001 至 AI-PROPERTIES-044 | 38 | `ai:panel/Adobe Property Palette`、`ai:menu/Adobe Property Palette` |
 | 库 | 只查菜单，未点，可选 | 云端资源库入口 | 0 | `ai:panel/Adobe CSXS Extension com.adobe.DesignLibraries.angularLibraries`、`ai:menu/Adobe CSXS Extension com.adobe.DesignLibraries.angularLibraries` |
 | [拼合器预览](flattener-preview.md) | 外观、面板菜单、标签右键 | AI-FLATTENER-001 至 AI-FLATTENER-008 | 6 | `ai:panel/Adobe Flattening Preview`、`ai:menu/Adobe Flattening Preview` |
 | [描边](stroke.md) | 外观、面板菜单、标签右键 | AI-STROKE-001 至 AI-STROKE-008 | 6 | `ai:panel/Adobe Stroke Palette`、`ai:menu/Adobe Stroke Palette` |

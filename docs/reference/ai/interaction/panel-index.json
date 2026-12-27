@@ -77,7 +77,7 @@
         "ai:panel/drover control palette plugin",
         "ai:menu/drover control palette plugin"
       ],
-      "status": "外观、面板菜单",
+      "status": "外观、面板菜单、选区布局",
       "record": "control.md",
       "screenshots": [
         "control-none.png",
@@ -85,10 +85,23 @@
         "control-wide.png",
         "control.png",
         "control-min.png",
-        "control-panel-menu.png"
+        "control-panel-menu.png",
+        "control-variant-path.png",
+        "control-variant-two.png",
+        "control-variant-stroke.png",
+        "control-variant-mixed.png",
+        "control-variant-group.png",
+        "control-variant-type.png",
+        "control-variant-typemix.png",
+        "control-variant-rectangle.png",
+        "control-variant-rounded.png",
+        "control-variant-ellipse.png",
+        "control-variant-polygon.png",
+        "control-variant-star.png",
+        "control-variant-line.png"
       ],
       "first": "AI-CONTROL-001",
-      "last": "AI-CONTROL-009"
+      "last": "AI-CONTROL-022"
     },
     {
       "name": "隐藏生成式菜单",
@@ -485,17 +498,50 @@
         "ai:panel/Adobe Property Palette",
         "ai:menu/Adobe Property Palette"
       ],
-      "status": "外观、标签右键",
+      "status": "外观、选区、快速操作、弹层",
       "record": "properties.md",
       "screenshots": [
         "properties.png",
         "properties-min.png",
         "properties-wide.png",
         "properties-fold.png",
-        "properties-tab-menu.png"
+        "properties-tab-menu.png",
+        "properties-selection-path.png",
+        "properties-selection-two.png",
+        "properties-selection-stroke.png",
+        "properties-selection-mixed.png",
+        "properties-selection-group.png",
+        "properties-selection-type.png",
+        "properties-selection-typemix.png",
+        "properties-selection-rectangle.png",
+        "properties-selection-rounded.png",
+        "properties-selection-ellipse.png",
+        "properties-selection-polygon.png",
+        "properties-selection-star.png",
+        "properties-selection-line.png",
+        "properties-selection-type-down.png",
+        "properties-more-transform.png",
+        "properties-more-appearance.png",
+        "properties-more-align.png",
+        "properties-more-align-two.png",
+        "properties-more-relative.png",
+        "properties-more-relative-two.png",
+        "properties-more-pathfinder.png",
+        "properties-more-arrange.png",
+        "properties-more-global.png",
+        "properties-more-character.png",
+        "properties-more-paragraph.png",
+        "properties-more-stroke-edit.png",
+        "properties-more-opacity.png",
+        "properties-more-stroke-width.png",
+        "properties-more-opacity-slider.png",
+        "properties-more-fill.png",
+        "properties-more-fill-after.png",
+        "properties-more-fill-collapsed.png",
+        "properties-more-effects.png"
       ],
       "first": "AI-PROPERTIES-001",
-      "last": "AI-PROPERTIES-006"
+      "last": "AI-PROPERTIES-044"
     },
     {
       "name": "库",
@@ -1041,7 +1087,7 @@
       "last": "AI-WAND-028"
     }
   ],
-  "menuSummary": "本轮补量 44 个面板或栏的 121 个弹出菜单。面板菜单 43 个，子菜单 33 个，标签右键菜单 45 个，共 1010 个非分隔行。按出现位置计数，相同命令可以出现在多个面板。上下文任务栏的更多选项另见该页。",
+  "menuSummary": "本轮补量 44 个面板或栏的 121 个弹出菜单。面板菜单 43 个，子菜单 33 个，标签右键菜单 45 个，共 1010 个非分隔行。按出现位置计数，相同命令可以出现在多个面板。属性和上下文任务栏内部的更多选项另见各页。",
   "menuCount": {
     "面板菜单": 43,
     "条目": 1010,
