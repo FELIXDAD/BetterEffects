@@ -70,6 +70,11 @@ def initial_fields(file, ident):
             unit = text[-1]
         result.append(dict(label=field["label"], initialText=text, unit=unit,
                            minimum=None, maximum=None))
+    for view in layouts:
+        for field in view.get("extraFields", []):
+            result.append(dict(label=field["label"], initialText=field["display"],
+                               unit=field["unit"], when=field["when"],
+                               minimum=None, maximum=None))
     return result
 
 
@@ -127,6 +132,10 @@ def main():
                     raise ValueError(f"Invalid field range in {code}")
                 ranges[key] = dict(minimum=bounds["minimum"], maximum=bounds["maximum"],
                                    unit=bounds["unit"], rangeCase=code)
+                if "fixturePx" in bounds:
+                    ranges[key]["fixturePx"] = bounds["fixturePx"]
+                if "when" in bounds:
+                    ranges[key]["when"] = bounds["when"]
 
     layouts = load(folder / "options.json")["layout"]
     if len({d["toolId"] for d in layouts}) != len(layouts):

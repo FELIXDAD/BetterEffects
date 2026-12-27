@@ -2174,25 +2174,29 @@
           "label": "数量",
           "initialText": "50",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 500,
+          "rangeCase": "PS-NOISERANGE-001"
         },
         {
           "label": "半径",
           "initialText": "1.0",
           "unit": "px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.1,
+          "maximum": 1000.0,
+          "rangeCase": "PS-NOISERANGE-002"
         },
         {
           "label": "阈值",
           "initialText": "0",
           "unit": "levels",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 255,
+          "rangeCase": "PS-NOISERANGE-003"
         }
       ],
       "observations": [
+        "noise-ranges",
         "unsharp-mask"
       ]
     },
@@ -2236,32 +2240,92 @@
           "label": "数量",
           "initialText": "200",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 500,
+          "rangeCase": "PS-NOISERANGE-004"
         },
         {
           "label": "半径",
           "initialText": "1.0",
           "unit": "px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.0,
+          "maximum": 64.0,
+          "rangeCase": "PS-NOISERANGE-005"
         },
         {
           "label": "减少杂色",
           "initialText": "10",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-NOISERANGE-006"
         },
         {
           "label": "角度",
           "initialText": "0",
           "unit": "°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -360,
+          "maximum": 360,
+          "rangeCase": "PS-NOISERANGE-007",
+          "when": "移去选择动感模糊"
+        },
+        {
+          "label": "阴影渐隐量",
+          "initialText": "0",
+          "unit": "%",
+          "when": "展开阴影/高光",
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-SMARTSHARPEN-009"
+        },
+        {
+          "label": "阴影色调宽度",
+          "initialText": "50",
+          "unit": "%",
+          "when": "展开阴影/高光",
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-SMARTSHARPEN-010"
+        },
+        {
+          "label": "阴影半径",
+          "initialText": "1",
+          "unit": "px",
+          "when": "展开阴影/高光",
+          "minimum": 1,
+          "maximum": 100,
+          "rangeCase": "PS-SMARTSHARPEN-011"
+        },
+        {
+          "label": "高光渐隐量",
+          "initialText": "0",
+          "unit": "%",
+          "when": "展开阴影/高光",
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-SMARTSHARPEN-012"
+        },
+        {
+          "label": "高光色调宽度",
+          "initialText": "50",
+          "unit": "%",
+          "when": "展开阴影/高光",
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-SMARTSHARPEN-013"
+        },
+        {
+          "label": "高光半径",
+          "initialText": "1",
+          "unit": "px",
+          "when": "展开阴影/高光",
+          "minimum": 1,
+          "maximum": 100,
+          "rangeCase": "PS-SMARTSHARPEN-014"
         }
       ],
       "observations": [
+        "noise-ranges",
         "smart-sharpen"
       ]
     },
@@ -3701,32 +3765,37 @@
           "label": "强度",
           "initialText": "6",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 10,
+          "rangeCase": "PS-NOISERANGE-008"
         },
         {
           "label": "保留细节",
           "initialText": "60",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-NOISERANGE-009"
         },
         {
           "label": "减少杂色",
           "initialText": "45",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-NOISERANGE-010"
         },
         {
           "label": "锐化细节",
           "initialText": "25",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 100,
+          "rangeCase": "PS-NOISERANGE-011"
         }
       ],
       "observations": [
+        "noise-ranges",
         "reduce-noise"
       ]
     },
@@ -3740,19 +3809,22 @@
           "label": "半径",
           "initialText": "1",
           "unit": "px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 500,
+          "rangeCase": "PS-NOISERANGE-012"
         },
         {
           "label": "阈值",
           "initialText": "0",
           "unit": "levels",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 255,
+          "rangeCase": "PS-NOISERANGE-013"
         }
       ],
       "observations": [
-        "dust-scratches"
+        "dust-scratches",
+        "noise-ranges"
       ]
     },
     {
@@ -3775,12 +3847,14 @@
           "label": "数量",
           "initialText": "12.5",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.1,
+          "maximum": 400.0,
+          "rangeCase": "PS-NOISERANGE-014"
         }
       ],
       "observations": [
-        "add-noise"
+        "add-noise",
+        "noise-ranges"
       ]
     },
     {
@@ -3843,18 +3917,29 @@
           "label": "水平",
           "initialText": "0",
           "unit": "px",
-          "minimum": null,
-          "maximum": null
+          "minimum": -2560,
+          "maximum": 2560,
+          "rangeCase": "PS-NOISERANGE-015",
+          "fixturePx": [
+            1280,
+            900
+          ]
         },
         {
           "label": "垂直",
           "initialText": "0",
           "unit": "px",
-          "minimum": null,
-          "maximum": null
+          "minimum": -1800,
+          "maximum": 1800,
+          "rangeCase": "PS-NOISERANGE-016",
+          "fixturePx": [
+            1280,
+            900
+          ]
         }
       ],
       "observations": [
+        "noise-ranges",
         "offset"
       ]
     },
@@ -4068,12 +4153,14 @@
           "label": "半径",
           "initialText": "1",
           "unit": "px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 500,
+          "rangeCase": "PS-NOISERANGE-017"
         }
       ],
       "observations": [
-        "maximum"
+        "maximum",
+        "noise-ranges"
       ]
     },
     {
@@ -4086,12 +4173,14 @@
           "label": "半径",
           "initialText": "1",
           "unit": "px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 500,
+          "rangeCase": "PS-NOISERANGE-018"
         }
       ],
       "observations": [
-        "minimum"
+        "minimum",
+        "noise-ranges"
       ]
     }
   ]

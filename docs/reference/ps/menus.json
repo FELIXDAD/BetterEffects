@@ -15640,6 +15640,7 @@
         "off"
       ],
       "observations": [
+        "noise-ranges",
         "unsharp-mask"
       ]
     },
@@ -15748,6 +15749,7 @@
         "off"
       ],
       "observations": [
+        "noise-ranges",
         "smart-sharpen"
       ]
     },
@@ -17144,6 +17146,7 @@
         "off"
       ],
       "observations": [
+        "noise-ranges",
         "reduce-noise"
       ]
     },
@@ -17171,7 +17174,8 @@
         "off"
       ],
       "observations": [
-        "dust-scratches"
+        "dust-scratches",
+        "noise-ranges"
       ]
     },
     {
@@ -17225,7 +17229,8 @@
         "off"
       ],
       "observations": [
-        "add-noise"
+        "add-noise",
+        "noise-ranges"
       ]
     },
     {
@@ -17335,6 +17340,7 @@
         "off"
       ],
       "observations": [
+        "noise-ranges",
         "offset"
       ]
     },
@@ -17389,7 +17395,8 @@
         "off"
       ],
       "observations": [
-        "maximum"
+        "maximum",
+        "noise-ranges"
       ]
     },
     {
@@ -17416,7 +17423,8 @@
         "off"
       ],
       "observations": [
-        "minimum"
+        "minimum",
+        "noise-ranges"
       ]
     },
     {
