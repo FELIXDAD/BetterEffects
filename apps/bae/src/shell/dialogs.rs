@@ -249,6 +249,9 @@ impl bae_ui::files::FilePicker for NativePicker {
         for (label, extensions) in &request.filters {
             dialog = dialog.add_filter(label, extensions);
         }
-        dialog.save_file()
+        let chosen = dialog.save_file();
+        #[cfg(target_os = "linux")]
+        let chosen = chosen.map(|path| request.with_extension(path));
+        chosen
     }
 }
