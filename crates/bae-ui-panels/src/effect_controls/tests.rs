@@ -576,7 +576,7 @@ fn premieres_rows_keep_their_columns() {
     let resources = bae_app::Resources::new();
     let id = bae_ui::PanelId::new("effect_controls");
     // Two of the same kind of thing on one clip.
-    let fixed = |name: &str, attrs: &[&str]| {
+    let fixed = |name: &str, first: u32, attrs: &[&str]| {
         let mut def = bae_effects::get("ADBE Gaussian Blur 2")
             .unwrap()
             .def()
@@ -591,7 +591,7 @@ fn premieres_rows_keep_their_columns() {
             .enumerate()
             .map(|(k, attr)| {
                 let mut p = slider.clone();
-                p.id = k as u32 + 1;
+                p.id = first + k as u32;
                 p.name = format!("{name} {k}");
                 p.match_name = Some((*attr).to_owned());
                 p.flags = Default::default();
@@ -609,9 +609,10 @@ fn premieres_rows_keep_their_columns() {
                 // (The first and the last are two rows of one attribute.)
                 fixed(
                     "Motion",
+                    1,
                     &["transform:scale", "transform:turn", "transform:scale"],
                 ),
-                fixed("Opacity", &["opacity", "blend"]),
+                fixed("Opacity", 11, &["opacity", "blend"]),
             ],
         }],
     };
