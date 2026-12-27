@@ -361,6 +361,7 @@
         "on"
       ],
       "observations": [
+        "home",
         "new-document"
       ]
     },
@@ -410,6 +411,7 @@
         "on"
       ],
       "observations": [
+        "home",
         "open"
       ]
     },
