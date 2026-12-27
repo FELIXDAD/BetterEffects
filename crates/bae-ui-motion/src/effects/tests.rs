@@ -1677,6 +1677,8 @@ fn panel_menus_match_chinese_and_selection() {
         ),
         ("刷新列表", true, false),
         ("管理效果...", true, false),
+        // BAE's own.
+        ("在插件市场里找更多...", true, false),
     ];
     let observed: Vec<_> = before
         .iter()
