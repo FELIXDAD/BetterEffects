@@ -135,12 +135,17 @@
         return {kind: kind.name, inside: came};
     }
 
+    // (`a ? b : c ? d : e` is `(a ? b : c) ? d : e` in ExtendScript.)
+    function kindOf(source) {
+        if (!source) return null;
+        if (source instanceof CompItem) return "comp";
+        if (source.mainSource instanceof SolidSource) return "solid";
+        return source.mainSource instanceof FileSource ? "file" : "other";
+    }
     function told(layer) {
-        var source = layer.source, effects = layer.property("ADBE Effect Parade");
+        var effects = layer.property("ADBE Effect Parade");
         return {
-            name: layer.name, type: layer.matchName, adjustment: layer.adjustmentLayer === true,
-            source: !source ? null : source instanceof CompItem ? "comp" : source.mainSource instanceof SolidSource ? "solid"
-                : source.mainSource instanceof FileSource ? "file" : "other",
+            name: layer.name, type: layer.matchName, adjustment: layer.adjustmentLayer === true, source: kindOf(layer.source),
             keys: layer.property("ADBE Transform Group").property("ADBE Position").numKeys,
             effects: effects ? effects.numProperties : 0,
             "in": layer.inPoint, out: layer.outPoint
