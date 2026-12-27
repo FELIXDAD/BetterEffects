@@ -274,6 +274,10 @@ fn part(line: &Line, inside: &[Line], drawn: &Drawings) -> At<Part> {
     let number = line.at;
     let at = |e: String| (number, e);
     let mut line = line.clone();
+    if line.kind == "tab" {
+        // (With a check before its name it is that check too.)
+        line.id = line.take("check").unwrap_or_default();
+    }
     let is = line.take("is");
     let kind = match line.kind {
         "row" => Kind::Row,
@@ -337,7 +341,11 @@ fn part(line: &Line, inside: &[Line], drawn: &Drawings) -> At<Part> {
         return Err(at(format!("`{}` has no range", line.kind)));
     }
     let parts = parts(inside, drawn)?;
-    let is = value(kind, is, &parts).map_err(at)?;
+    let is = match kind {
+        Kind::Tab if !line.id.is_empty() => value(Kind::Check, is, &parts),
+        _ => value(kind, is, &parts),
+    };
+    let is = is.map_err(at)?;
     let needs_id = !matches!(
         kind,
         Kind::Row

@@ -35,7 +35,7 @@ dialog ai.offset_path "Offset Path" "偏移路径" runs=art.offset_path preview 
 | `row "Position:" "位置："` | 并排 |
 | `column wide=` | 分栏，挨着写的几个并排 |
 | `group "标题"`、`fold "标题"` | 带框的一组；能收起来的一组（加 `closed`：一开始是收着的） |
-| `tabs 编号` 里面 `tab "名字"` | 分页 |
+| `tabs 编号` 里面 `tab "名字"` | 分页；写了 `wide=150` 就竖着排在左边（首选项）。竖着排时 `tab` 可以写 `check=编号`，名字前面多一个勾（图层样式里开关效果），`is=on` 是一开始开着 |
 | `menu` | 面板右上角的菜单，里面写 `item`、`line`、`menu`。`item` 写了 `opens=窗口` 就能打开那个窗口，不用等功能做好 |
 
 **控件**
