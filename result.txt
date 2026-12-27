@@ -1,0 +1,151 @@
+== sudo apt-get install -yq mesa-vulkan-drivers libvulkan1 > /dev/null 2>&1
+== export BAE_GPU_BACKEND=vulkan BAE_REQUIRE_GPU=1; cargo test --no-fail-fast -p bae-photo -p bae-ui-photo -p bae-interop-photo --features bae-gpu/vulkan
+--
+    |    ^^^^^
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+--
+  --> crates/bae-platform/src/dirs.rs:98:5
+96 | struct Names {
+   |        ----- field in this struct
+97 |     /// Among those of other applications: `BPR`.
+98 |     name: String,
+   |     ^^^^
+--
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/files.rs (target/debug/build/bae-interop-photo/b0b76b627ddb55c5/out/files-b0b76b627ddb55c5)
+
+running 7 tests
+test a_file_is_a_document_and_nobody_changed_it ... ok
+test pixels_are_as_in_the_file ... ok
+--
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.20s
+
+     Running tests/photo_layer.rs (target/debug/build/bae-interop-photo/103e3749ddaa5c02/out/photo_layer-103e3749ddaa5c02)
+
+running 7 tests
+test how_long_a_stroke_takes_to_the_comp ... ignored, measures
+test a_layer_shows_a_document_as_it_is_now ... ok
+--
+test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 21.15s
+
+     Running unittests src/lib.rs (target/debug/build/bae-photo/f434fa3936de4dc4/out/bae_photo-f434fa3936de4dc4)
+
+running 25 tests
+test blend::tests::every_mode_has_its_name ... ok
+test brush::tests::a_tip_can_be_flat_and_turned ... ok
+--
+test soft::tests::an_edge_is_as_wide_as_it_says_and_ends ... FAILED
+test stack::tests::a_stroke_on_what_it_was_painted_on_is_as_it_was_left ... ok
+test stack::tests::a_stroke_taken_back_leaves_the_one_on_it ... ok
+test stack::tests::the_arithmetic_is_as_it_always_was ... ok
+test select::tests::what_is_kept_as_pixels_is_the_same ... ok
+test select::tests::what_somebody_has_is_not_worked_out_again ... ok
+test stack::tests::two_strokes_at_once_are_as_one_after_the_other ... ok
+test select::tests::a_soft_edge_is_the_same_by_tiles_and_by_the_pixel ... FAILED
+
+failures:
+
+---- soft::tests::an_edge_is_as_wide_as_it_says_and_ends stdout ----
+
+thread 'soft::tests::an_edge_is_as_wide_as_it_says_and_ends' (13299) panicked at crates/bae-photo/src/soft.rs:233:13:
+0.3: 0.6538510660883579
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- select::tests::a_soft_edge_is_the_same_by_tiles_and_by_the_pixel stdout ----
+
+thread 'select::tests::a_soft_edge_is_the_same_by_tiles_and_by_the_pixel' (13293) panicked at crates/bae-photo/src/select.rs:981:13:
+100: 1.7922654516101773
+
+
+failures:
+    select::tests::a_soft_edge_is_the_same_by_tiles_and_by_the_pixel
+    soft::tests::an_edge_is_as_wide_as_it_says_and_ends
+
+test result: FAILED. 22 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 26.64s
+
+error: test failed, to rerun pass `-p bae-photo --lib`
+     Running tests/area.rs (target/debug/build/bae-photo/a3c9079ad7c9c220/out/area-a3c9079ad7c9c220)
+
+running 5 tests
+test a_whole_canvas_of_one_color_is_kept_once ... ok
+test a_selection_is_kept_and_comes_back ... ok
+test layers_move_with_what_belongs_to_them ... ok
+--
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+
+     Running tests/commands.rs (target/debug/build/bae-photo/e4db70088ab1b55b/out/commands-e4db70088ab1b55b)
+
+running 7 tests
+test masks_are_made_changed_and_taken_away ... ok
+test groups_are_made_and_undone_and_what_shows_a_layer_follows_it ... ok
+--
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/compose.rs (target/debug/build/bae-photo/9bb86da71e1b6904/out/compose-9bb86da71e1b6904)
+
+running 11 tests
+test a_small_layer_changes_only_its_own_tiles ... ok
+test a_tile_knows_what_it_is_made_of ... ok
+--
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.80s
+
+     Running tests/paint.rs (target/debug/build/bae-photo/24ca45b7c28d7a00/out/paint-24ca45b7c28d7a00)
+
+running 8 tests
+test a_stroke_covers_as_a_whole ... ok
+test nothing_is_painted_where_it_is_locked_or_cannot_be ... ok
+--
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.13s
+
+     Running tests/query.rs (target/debug/build/bae-photo/e13b8299a8784f30/out/query-e13b8299a8784f30)
+
+running 5 tests
+test a_layer_of_a_comp_shows_a_document_an_artboard_or_a_layer ... ok
+test layers_are_clipped_as_in_photoshop ... ok
+--
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/bae-ui-photo/e6fe44cdd4398eeb/out/bae_ui_photo-e6fe44cdd4398eeb)
+
+running 34 tests
+test brushes::tests::keys_do_what_photoshop_does ... ok
+test canvas_tests::how_long_a_lasso_takes_on_a_large_canvas ... ignored, a measurement
+--
+test result: ok. 31 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 62.92s
+
+   Doc-tests bae_interop_photo
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests bae_photo
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests bae_ui_photo
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: 1 target failed:
+    `-p bae-photo --lib`
+FAILED: export BAE_GPU_BACKEND=vulkan BAE_REQUIRE_GPU=1; cargo test --no-fail-fast -p bae-photo -p bae-ui-photo -p bae-interop-photo --features bae-gpu/vulkan
+== cargo clippy --keep-going -p bae-photo -p bae-ui-photo -p bae-interop-photo --no-deps --all-targets -- -D warnings
+--
+    |    ^^^^^
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+--
+  --> crates/bae-platform/src/dirs.rs:98:5
+96 | struct Names {
+   |        ----- field in this struct
+97 |     /// Among those of other applications: `BPR`.
+98 |     name: String,
+   |     ^^^^
+run 52164823217 bad=1
