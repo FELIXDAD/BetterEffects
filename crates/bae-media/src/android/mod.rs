@@ -126,25 +126,26 @@ impl Track {
 
     /// The next buffer the decoder puts out; `None` after the last.
     fn next(&mut self, cancel: &AtomicBool) -> Result<Option<Lent>, MediaError> {
-        match self.step(cancel) {
-            // Not every phone's decoder can do what it is chosen for (10 bits).
-            Err(MediaError::Platform { message, .. }) if !self.began && !self.software => {
-                tracing::warn!(mime = ?self.mime, "{message}; trying Android's own decoder");
-                self.software = true;
-                self.decoder = None;
-                self.seek(self.from)?;
-                self.step(cancel).map_err(|error| match error {
-                    MediaError::Platform { .. } if !self.began => {
-                        let bits = if has_ten_bits(self) { " 10-bit" } else { "" };
-                        let kind = self.mime.to_string_lossy();
-                        let kind = codec_name(&kind).to_uppercase();
-                        MediaError::Unsupported(format!("{kind}{bits} on this phone"))
-                    }
-                    error => error,
-                })
-            }
-            step => step,
+        let mut step = self.step(cancel);
+        // Not every phone's decoder can do what it is chosen for (10 bits).
+        if let Err(MediaError::Platform { message, .. }) = &step
+            && !self.began
+            && !self.software
+        {
+            tracing::warn!(mime = ?self.mime, "{message}; trying Android's own decoder");
+            (self.software, self.decoder) = (true, None);
+            self.seek(self.from)?;
+            step = self.step(cancel);
         }
+        step.map_err(|error| match error {
+            MediaError::Platform { .. } if !self.began => {
+                let bits = if has_ten_bits(self) { " 10-bit" } else { "" };
+                let kind = self.mime.to_string_lossy();
+                let kind = codec_name(&kind).to_uppercase();
+                MediaError::Unsupported(format!("{kind}{bits} on this phone"))
+            }
+            error => error,
+        })
     }
 
     /// [`Self::next`] of this decoder. It gets as many samples as it takes, so it

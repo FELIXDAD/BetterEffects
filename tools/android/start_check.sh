@@ -8,6 +8,17 @@ out="${2:?a folder}"
 mkdir -p "$out"
 app=io.github.felixdad.bae
 shot() { sleep "${2:-3}"; adb exec-out screencap -p > "$out/$1.png"; }
+# Takes the picture <new> again and again, up to half a minute, until it differs from <old> by more
+# (or, with "same", by less) than <pixels>.
+until_shot() { # <new> <old> <pixels> [same]
+  local n
+  for _ in $(seq 15); do
+    shot "$1" 2
+    n="$(differ "$2" "$1")"
+    if [[ "${4:-}" == same ]]; then [[ "$n" -lt "$3" ]] && return; else [[ "$n" -gt "$3" ]] && return; fi
+  done
+  return 1
+}
 lives() { [[ -n "$(adb shell pidof "$app" || true)" ]]; }
 fail() {
   echo "$1"
@@ -57,21 +68,23 @@ lives || fail "BAE ended"
 colours="$(identify -format %k "$out/1-start.png" 2>/dev/null || echo 0)"
 [[ "$colours" -gt 50 ]] || fail "an empty screen ($colours colours)"
 
-echo "== a menu opens"
+echo "== a menu opens, and Escape closes it"
 read -r width height < <(identify -format '%w %h\n' "$out/1-start.png")
+part=$((width * height / 50))
 adb shell input tap $((width / 64)) $((height / 80))
-shot 2-menu
-changed="$(differ 1-start 2-menu)"
-[[ "$changed" -gt 5000 ]] || fail "no menu came ($changed pixels)"
+until_shot 2-menu 1-start "$part" || fail "no menu came"
 adb shell input keyevent KEYCODE_ESCAPE
+until_shot 2-closed 1-start 500 same || fail "the menu stays"
 
 echo "== a new composition, saved"
+adb shell input tap $((width * 52 / 1000)) $((height * 183 / 1000))
+until_shot 3-project 1-start "$part" || fail "no new project"
 keys KEYCODE_CTRL_LEFT KEYCODE_N
-shot 3-new
-changed="$(differ 1-start 3-new)"
-[[ "$changed" -gt 20000 ]] || fail "Ctrl+N did nothing ($changed pixels)"
+until_shot 3-settings 3-project "$part" || fail "Ctrl+N did nothing"
 adb shell input keyevent KEYCODE_ENTER
-shot 4-composition 4
+until_shot 4-composition 3-settings "$part" || fail "Enter did nothing"
+changed="$(differ 3-project 4-composition)"
+[[ "$changed" -gt "$part" ]] || fail "no composition came ($changed pixels)"
 adb shell touch /data/local/tmp/bae-began
 keys KEYCODE_CTRL_LEFT KEYCODE_S
 sleep 3
@@ -90,7 +103,7 @@ adb shell am start -W -n "$app/.BaeActivity"
 shot 8-back 5
 lives || fail "BAE ended in the background"
 changed="$(differ 6-saved 8-back)"
-[[ "$changed" -lt $((width * height / 50)) ]] || fail "not the same after the background ($changed pixels)"
+[[ "$changed" -lt "$part" ]] || fail "not the same after the background ($changed pixels)"
 
 echo "== and after Android ended it there, with a change that is not saved"
 keys KEYCODE_CTRL_LEFT KEYCODE_N
