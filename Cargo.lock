@@ -966,13 +966,17 @@ dependencies = [
 name = "bae-interop-photo"
 version = "0.2.5"
 dependencies = [
+ "bae-app",
  "bae-blocks",
  "bae-model",
  "bae-photo",
  "rayon",
  "rust-motion-psd",
+ "schemars",
+ "serde",
  "serde_json",
  "tempfile",
+ "tracing",
 ]
 
 [[package]]
@@ -1550,6 +1554,7 @@ dependencies = [
  "bae-app",
  "bae-blocks",
  "bae-gpu",
+ "bae-interop-photo",
  "bae-model",
  "bae-photo",
  "bae-ui",
