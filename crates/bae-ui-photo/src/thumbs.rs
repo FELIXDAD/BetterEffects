@@ -4,8 +4,9 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
-use bae_blocks::{Blocks, OpenBlocks};
+use bae_blocks::{OpenBlocks, Record};
 use bae_model::{BlockName, PrimPath, Tiles, Value};
 use bae_photo::compose::steps::{self, Channel};
 use bae_photo::query::PhotoInfo;
@@ -18,6 +19,8 @@ use rustc_hash::FxHasher;
 const MOST: usize = 64;
 /// So many are being made at a time.
 const MAKING: usize = 4;
+/// Where pixels are not there (whoever has them is away) it is tried again after so long.
+const AGAIN: Duration = Duration::from_secs(1);
 
 struct Made {
     of: PrimPath,
@@ -29,6 +32,8 @@ struct Made {
 
 struct Thumb {
     stamp: u64,
+    /// When it is made again though nothing changed.
+    again: Option<Instant>,
     texture: TextureHandle,
 }
 
@@ -77,16 +82,22 @@ impl Thumbs {
     ) -> Option<&TextureHandle> {
         for made in self.made.1.try_iter() {
             self.making.remove(&made.of);
-            let stamp = if made.again { 0 } else { made.stamp };
+            let stamp = made.stamp;
+            let again = made.again.then(|| Instant::now() + AGAIN);
             let options = TextureOptions::LINEAR;
             match self.all.get_mut(&made.of) {
                 Some(thumb) => {
                     thumb.texture.set(made.picture, options);
-                    thumb.stamp = stamp;
+                    (thumb.stamp, thumb.again) = (stamp, again);
                 }
                 None => {
                     let texture = ui.ctx().load_texture("layer", made.picture, options);
-                    self.all.insert(made.of, Thumb { stamp, texture });
+                    let thumb = Thumb {
+                        stamp,
+                        again,
+                        texture,
+                    };
+                    self.all.insert(made.of, thumb);
                 }
             }
         }
@@ -101,14 +112,21 @@ impl Thumbs {
             }
         };
         let stamp = stamp?;
-        let there = self.all.get(of).is_some_and(|thumb| thumb.stamp == stamp);
+        let mut there = self.all.get(of).is_some_and(|thumb| thumb.stamp == stamp);
+        if there && let Some(again) = self.all.get(of).and_then(|thumb| thumb.again) {
+            let left = again.saturating_duration_since(Instant::now());
+            match left.is_zero() {
+                true => there = false,
+                false => ui.ctx().request_repaint_after(left),
+            }
+        }
         if !there && !self.making.contains_key(of) && self.making.len() < MAKING {
             let blocks = cx.resources.get::<OpenBlocks>().and_then(OpenBlocks::get);
             if let (Some(blocks), Some(job)) = (blocks, job(cx, info, of, is_mask)) {
                 self.making.insert(of.clone(), stamp);
                 let (tell, ctx) = (self.made.0.clone(), ui.ctx().clone());
                 rayon::spawn(move || {
-                    let _ = tell.send(make(&job, &blocks));
+                    let _ = tell.send(make(&job, |name| blocks.read(name).ok()));
                     ctx.request_repaint();
                 });
             }
@@ -145,8 +163,7 @@ fn job(cx: &PanelContext<'_>, info: &PhotoInfo, of: &PrimPath, is_mask: bool) ->
     }
     Some(Job {
         of: of.clone(),
-        // (0 is one that is made again.)
-        stamp: hasher.finish().max(1),
+        stamp: hasher.finish(),
         tiles,
         at,
         is_mask,
@@ -161,7 +178,7 @@ fn size_of(canvas: [u32; 2]) -> [usize; 2] {
     canvas.map(|v| (v as usize * MOST / long).clamp(1, MOST))
 }
 
-fn make(job: &Job, blocks: &Blocks) -> Made {
+fn make(job: &Job, mut read: impl FnMut(BlockName) -> Option<Arc<Record>>) -> Made {
     let size = size_of(job.info.size);
     let scale = job.info.size[0] as f32 / size[0] as f32;
     // (At most twice as many pixels as are shown are looked at each way.)
@@ -178,7 +195,6 @@ fn make(job: &Job, blocks: &Blocks) -> Made {
             let own = [0, 1].map(|i| ((at[i] - job.at[i] as f32) / every).floor() as i32);
             let tile = own.map(|v| v.div_euclid(side));
             let loaded = tiles.entry(tile).or_insert_with(|| {
-                let mut read = |name: BlockName| blocks.read(name).ok();
                 if steps::key(&job.tiles, tile, level).is_none() {
                     return Vec::new();
                 }
@@ -222,9 +238,12 @@ fn make(job: &Job, blocks: &Blocks) -> Made {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bae_blocks::Record;
+    use bae_app::Resources;
+    use bae_blocks::Blocks;
     use bae_model::tiles::Content;
+    use bae_model::{AuthorId, Op, Stage};
     use bae_photo::query::ColorMode;
+    use bae_ui::{PanelId, PanelRequests};
 
     fn job(size: [u32; 2], at: [i32; 2], blocks: &Blocks, is_mask: bool) -> Job {
         let format = match is_mask {
@@ -260,7 +279,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let blocks = Blocks::new(dir.path(), None);
         // A quarter of the width and half of the height, in the middle.
-        let made = make(&job([1024, 512], [384, 128], &blocks, false), &blocks);
+        let made = make(&job([1024, 512], [384, 128], &blocks, false), |n| {
+            blocks.read(n).ok()
+        });
         assert_eq!(made.picture.size, [64, 32]);
         let red = egui::Color32::RED;
         let count = made.picture.pixels.iter().filter(|p| **p == red).count();
@@ -268,10 +289,114 @@ mod tests {
         assert_eq!(made.picture[(24, 8)], red);
         assert_eq!(made.picture[(23, 8)], egui::Color32::TRANSPARENT);
         assert!(!made.again);
-        let mask = make(&job([1024, 512], [0, 0], &blocks, true), &blocks);
+        let mask = make(&job([1024, 512], [0, 0], &blocks, true), |n| {
+            blocks.read(n).ok()
+        });
         assert_eq!(mask.picture[(0, 0)], egui::Color32::BLACK);
         assert_eq!(mask.picture[(63, 31)], egui::Color32::WHITE);
         // As high as it is wide at most, however large.
         assert_eq!(size_of([30_000, 1]), [64, 1]);
+    }
+
+    #[test]
+    fn pixels_that_are_not_there_are_asked_for_once_a_second() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = OpenBlocks::default();
+        open.set(Some(Blocks::new(&dir.path().join("here"), None)));
+        let mut commands = CommandRegistry::new();
+        bae_photo::register_commands(&mut commands, &open).unwrap();
+        let (mut stage, me) = (Stage::new(), AuthorId::new("user:me").unwrap());
+        let mut run = |id: &str, params: serde_json::Value| {
+            let done = commands.execute(&mut stage, &me, id, params).unwrap();
+            PrimPath::new(done.output["path"].as_str().unwrap()).unwrap()
+        };
+        let photo = run(
+            "photo.create",
+            json!({"name": "a", "size": [512, 512], "background": "transparent"}),
+        );
+        let layer = run("photo.create_layer", json!({"within": photo}));
+        // Pixels that only somebody else has.
+        let away = Blocks::new(&dir.path().join("away"), None);
+        let pixels = Op::SetValue {
+            path: layer.clone(),
+            attr: "pixels".into(),
+            value: Some(Value::Tiles(job([512; 2], [0; 2], &away, false).tiles)),
+        };
+        let edit = |tx: &mut Transaction<'_>| tx.apply(pixels).map(|_| ());
+        stage.transact::<_, ModelError>(&me, "put", edit).unwrap();
+        let info = bae_photo::query::photo_info(&stage, &photo).unwrap();
+        let mut resources = Resources::new();
+        resources.insert(open);
+        let ctx = egui::Context::default();
+        // Whether there is a picture, and after how long the panel wants to be drawn again.
+        let frame = |thumbs: &mut Thumbs| {
+            let id = PanelId::new("a");
+            let mut requests = PanelRequests::default();
+            let cx = PanelContext::new(&id, "a", &stage, &me, &resources, &mut requests);
+            let mut there = false;
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                there = thumbs.of(ui, &cx, &info, &layer, false).is_some();
+            });
+            let mut all = output.viewport_output.values();
+            (there, all.next().unwrap().repaint_delay)
+        };
+        let mut thumbs = Thumbs::default();
+        let start = Instant::now();
+        while !frame(&mut thumbs).0 {
+            assert!(start.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        // (Whatever egui wants for itself after something new.)
+        (0..3).for_each(|_| _ = frame(&mut thumbs));
+        let (_, after) = frame(&mut thumbs);
+        assert!(thumbs.making.is_empty());
+        assert!(after > AGAIN / 4 && after <= AGAIN, "{after:?}");
+        let first = thumbs.all.values().next().unwrap().again.unwrap();
+        while thumbs.all.values().next().unwrap().again == Some(first) {
+            assert!(start.elapsed() < Duration::from_secs(20));
+            frame(&mut thumbs);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(Instant::now() >= first);
+    }
+
+    /// `cargo test --release -p bae-ui-photo how_long_a_small -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement, and 3.6 GB to read"]
+    fn how_long_a_small_picture_of_a_large_canvas_takes() {
+        const COUNT: i32 = 30_000i32.div_euclid(256) + 1;
+        let dir = tempfile::tempdir().unwrap();
+        let blocks = Blocks::new(dir.path(), None);
+        let format = bae_photo::tiles::format(ColorMode::Rgb, 8);
+        let block = |n: i32| {
+            let pixel = |i: i32| [(i % 251) as u8, (i / 256) as u8, (n % 253) as u8, 255];
+            let mut pixels: Vec<u8> = (0..256 * 256).flat_map(pixel).collect();
+            pixels[..4].copy_from_slice(&n.to_le_bytes());
+            Content::Block(blocks.put(Record::new(format, pixels).unwrap()))
+        };
+        let mut tiles = Tiles::new(format);
+        tiles.put((0..COUNT * COUNT).map(|n| ([n % COUNT, n / COUNT], block(n))));
+        let mut one = job([30_000; 2], [0, 0], &blocks, false);
+        let mut take = |tiles: &Tiles, name: &str| {
+            one.tiles = Arc::new(tiles.clone());
+            let mut bytes = 0;
+            let start = Instant::now();
+            let made = make(&one, |name| {
+                let record = blocks.read(name).ok()?;
+                bytes += record.pixels.len();
+                Some(record)
+            });
+            assert!(!made.again);
+            let (time, mb) = (start.elapsed().as_millis(), bytes as f64 / 1e6);
+            println!("TIME {name}: {time} ms, {mb:.1} MB read");
+        };
+        take(&tiles, "the first");
+        for n in 0..3 {
+            // A stroke of a brush of 500 pixels over 2500.
+            let changed =
+                (0..30).map(|i| ([40 + i % 10, 40 + i / 10], block(20_000 + n * 100 + i)));
+            tiles.put(changed);
+            take(&tiles, "after a stroke");
+        }
     }
 }
