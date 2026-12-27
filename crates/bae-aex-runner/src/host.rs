@@ -55,6 +55,7 @@ mod transfer_test;
 
 pub use dialog::{Asks, Frames, Pick};
 pub use events::Editors;
+pub use kept::Around;
 
 /// What went wrong.
 #[derive(Debug)]
@@ -633,6 +634,14 @@ unsafe extern "C" fn move_active_time_step(_: ae::PF_Step, _: ae::A_long) -> ae:
     ae::PF_Err_NONE as ae::PF_Err
 }
 
+/// The plug-in wants its frames drawn again.
+static AGAIN: AtomicBool = AtomicBool::new(false);
+
+/// Whether it did since this was asked last.
+pub fn wants_frames_again() -> bool {
+    AGAIN.swap(false, Ordering::Relaxed)
+}
+
 unsafe extern "C" fn touch_active_item() -> ae::PF_Err {
     ae::PF_Err_NONE as ae::PF_Err
 }
@@ -641,6 +650,7 @@ unsafe extern "C" fn force_rerender(
     _: *mut ae::PF_InData,
     _: *mut ae::PF_EffectWorld,
 ) -> ae::PF_Err {
+    AGAIN.store(true, Ordering::Relaxed);
     ae::PF_Err_NONE as ae::PF_Err
 }
 
@@ -5933,6 +5943,16 @@ impl Module {
                 message: c_text(&out.return_msg),
             });
         }
+        // (In what it says of itself and of a frame the flag means nothing.)
+        let used = [
+            ae::PF_Cmd_EVENT as u32,
+            ae::PF_Cmd_USER_CHANGED_PARAM as u32,
+            ae::PF_Cmd_UPDATE_PARAMS_UI as u32,
+            ae::PF_Cmd_DO_DIALOG as u32,
+        ];
+        if used.contains(&cmd) && out.out_flags as u32 & ae::PF_OutFlag_FORCE_RERENDER as u32 != 0 {
+            AGAIN.store(true, Ordering::Relaxed);
+        }
         Ok(out)
     }
 
@@ -7125,19 +7145,24 @@ impl Module {
         }
         let first = Some(instance.first).filter(|first| !first.is_null());
         for sequence in std::iter::once(instance.sequence).chain(first) {
-            let mut call = Call::default();
-            let mut in_data = self.in_data(&mut call);
-            no_layer(&mut in_data);
-            in_data.sequence_data = sequence;
-            let _ = self.run(
-                ae::PF_Cmd_SEQUENCE_SETDOWN as u32,
-                "SEQUENCE_SETDOWN",
-                &mut in_data,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            );
+            self.set_down(sequence);
         }
+    }
+
+    /// SEQUENCE_SETDOWN of `sequence`.
+    fn set_down(&self, sequence: ae::PF_Handle) {
+        let mut call = Call::default();
+        let mut in_data = self.in_data(&mut call);
+        no_layer(&mut in_data);
+        in_data.sequence_data = sequence;
+        let _ = self.run(
+            ae::PF_Cmd_SEQUENCE_SETDOWN as u32,
+            "SEQUENCE_SETDOWN",
+            &mut in_data,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
     }
 }
 
