@@ -2763,11 +2763,7 @@ impl Shell {
                     } else {
                         None
                     };
-                    dialogs::pick_folder(
-                        self.view.as_ref().map(|view| view.window.as_ref()),
-                        tr("Choose Folder..."),
-                        initial.as_deref(),
-                    )
+                    self.native_dialogs().pick_folder(initial.as_deref())
                 };
                 if let Some(path) = picked {
                     self.workspace
@@ -2803,12 +2799,10 @@ impl Shell {
                 let folder = self.workspace.chosen_folder();
                 folder.map(|f| folders::without(draft, &f))
             }
-            ADD => dialogs::pick_folder(
-                self.view.as_ref().map(|view| view.window.as_ref()),
-                tr("Choose Folder..."),
-                None,
-            )
-            .map(|folder| folders::with(draft, &folder)),
+            ADD => self
+                .native_dialogs()
+                .pick_folder(None)
+                .map(|folder| folders::with(draft, &folder)),
             _ => return false,
         };
         if let Some(text) = changed {
@@ -2823,8 +2817,7 @@ impl Shell {
     /// Preferences ▸ Appearance ▸ Skin ▸ Import…: a skin file becomes a
     /// custom skin (selected in the dialog, kept on OK).
     fn import_skin(&mut self) {
-        let parent = self.view.as_ref().map(|view| view.window.as_ref());
-        let Some(path) = dialogs::pick_skin(parent) else {
+        let Some(path) = self.native_dialogs().pick_skin() else {
             return;
         };
         let imported = std::fs::read_to_string(&path)
@@ -2843,8 +2836,7 @@ impl Shell {
         let Some((name, text)) = self.workspace.skin_to_export() else {
             return;
         };
-        let parent = self.view.as_ref().map(|view| view.window.as_ref());
-        if let Some(path) = dialogs::save_skin(parent, &format!("{name}.toml"))
+        if let Some(path) = self.native_dialogs().save_skin(&name)
             && let Err(error) = std::fs::write(&path, text)
         {
             let text =
@@ -3665,10 +3657,12 @@ impl Shell {
         if self.smoke.is_some() {
             Box::new(NoDialogs)
         } else {
-            Box::new(dialogs::Native::new(
-                self.view.as_ref().map(|v| v.window.clone()),
-            ))
+            Box::new(self.native_dialogs())
         }
+    }
+
+    fn native_dialogs(&self) -> dialogs::Native {
+        dialogs::Native::new(self.view.as_ref().map(|v| v.window.clone()))
     }
 
     /// Runs `run` with the file dialogs for `inv`: none in smoke tests (they
