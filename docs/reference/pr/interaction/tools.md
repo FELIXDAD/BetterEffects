@@ -1,6 +1,6 @@
 # 工具 / Tools
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已测外观、工具键焦点、无标签上沿、选轨、波纹、滚动、比率拉伸、外滑、内滑与 Esc。拖动时的修饰键待补。共 63 项。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已测外观、工具键焦点、无标签上沿、两种选轨与五种编辑工具的拖动、Esc 和中途切换修饰键。其他工具与修饰键按下次序待补。共 78 项。
 
 101 至 105 覆盖 「pr:panel/tools」、「pr:menu/window.tools」。详见 [tools.json](tools.json)。
 
@@ -816,3 +816,187 @@ V2 为空，各轨没有白框。单击 (789,368)〔526,245.33〕。
 本机图名为 timeline-b-slideesc.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
 
 另见本机图 timeline-b-slideescdrag.png、program-monitor-c-slideescdrag.png。
+
+## 五种编辑工具在拖动中切换修饰键
+
+初态、序列和坐标原点同 148。播放头在 967。每次先按住左键拖动，再按下一个修饰键，松开该键后继续拖动，最后放开鼠标。每一行都从原四对重新开始，横向总位移均为 63〔42〕。对比三处停顿的提示、指针和最终保存值。没有验证按键早于鼠标或一直按到鼠标松开的组合。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。
+
+### PR-TOOLS-164 波纹编辑中按下再松开 Shift
+
+「pr:panel/tools」、「pr:tool/ripple-edit」、「pr:panel/timeline」、「pr:menu/edit.undo」
+
+工具键 B。从 (661,474)〔440.67,316〕 右拖 23〔15.33〕像素。按住 Shift 继续到总位移 45〔30〕，松开 Shift 后拖到 63〔42〕，松开左键。
+
+三处位移提示依次为 +50、+100、+140 帧。三个阶段的指针读数相同。第一对延长到 940，后面三对整体右移 140 帧，末尾到 3340。V1、A1 同步变化。编辑菜单写撤消。按一次 Ctrl+Z 恢复。
+
+本机图名为 timeline-b-modbshift.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-modbshiftdrag.png、timeline-b-modbshiftheld.png、timeline-b-modbshiftreleased.png、timeline-b-modbshiftundo.png。
+
+### PR-TOOLS-165 波纹编辑中按下再松开 Alt
+
+「pr:panel/tools」、「pr:tool/ripple-edit」、「pr:panel/timeline」、「pr:menu/edit.undo」
+
+工具键 B。从 (661,474)〔440.67,316〕 右拖 23〔15.33〕像素。按住 Alt 继续到总位移 45〔30〕，松开 Alt 后拖到 63〔42〕，松开左键。
+
+三处位移提示依次为 +50、+100、+140 帧。三个阶段的指针读数相同。第一对延长到 940，后面三对整体右移 140 帧，末尾到 3340。V1、A1 同步变化。编辑菜单写撤消。按一次 Ctrl+Z 恢复。
+
+本机图名为 timeline-b-modbalt.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-modbaltdrag.png、timeline-b-modbaltheld.png、timeline-b-modbaltreleased.png、timeline-b-modbaltundo.png。
+
+### PR-TOOLS-166 波纹编辑中按下再松开 Ctrl
+
+「pr:panel/tools」、「pr:tool/ripple-edit」、「pr:panel/timeline」、「pr:menu/edit.undo」
+
+工具键 B。从 (661,474)〔440.67,316〕 右拖 23〔15.33〕像素。按住 Ctrl 继续到总位移 45〔30〕，松开 Ctrl 后拖到 63〔42〕，松开左键。
+
+三处位移提示依次为 +50、+100、+140 帧。三个阶段的指针读数相同。第一对延长到 940，后面三对整体右移 140 帧，末尾到 3340。V1、A1 同步变化。编辑菜单写撤消。按一次 Ctrl+Z 恢复。
+
+本机图名为 timeline-b-modbctrl.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-modbctrldrag.png、timeline-b-modbctrlheld.png、timeline-b-modbctrlreleased.png、timeline-b-modbctrlundo.png。
+
+### PR-TOOLS-167 滚动编辑中按下再松开 Shift
+
+「pr:panel/tools」、「pr:tool/rolling-edit」、「pr:panel/timeline」、「pr:menu/edit.undo」
+
+工具键 N。从 (669,474)〔446,316〕 右拖 23〔15.33〕像素。按住 Shift 继续到总位移 45〔30〕，松开 Shift 后拖到 63〔42〕，松开左键。
+
+三处位移提示依次为 +53、+100、+140 帧。三个阶段的指针读数相同。第一、二对的切点到 940，第二对源入点为 940，序列尾部仍为 3200。V1、A1 同步变化。编辑菜单写撤消。按一次 Ctrl+Z 恢复。
+
+本机图名为 timeline-b-modnshift.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-modnshiftdrag.png、timeline-b-modnshiftheld.png、timeline-b-modnshiftreleased.png、timeline-b-modnshiftundo.png。
+
+### PR-TOOLS-168 滚动编辑中按下再松开 Alt
+
+「pr:panel/tools」、「pr:tool/rolling-edit」、「pr:panel/timeline」、「pr:menu/edit.undo」
+
+工具键 N。从 (669,474)〔446,316〕 右拖 23〔15.33〕像素。按住 Alt 继续到总位移 45〔30〕，松开 Alt 后拖到 63〔42〕，松开左键。
+
+三处位移提示依次为 +53、+100、+140 帧。三个阶段的指针读数相同。第一、二对的切点到 940，第二对源入点为 940，序列尾部仍为 3200。V1、A1 同步变化。编辑菜单写撤消。按一次 Ctrl+Z 恢复。
+
+本机图名为 timeline-b-modnalt.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-modnaltdrag.png、timeline-b-modnaltheld.png、timeline-b-modnaltreleased.png、timeline-b-modnaltundo.png。
+
+### PR-TOOLS-169 滚动编辑中按下再松开 Ctrl
+
+「pr:panel/tools」、「pr:tool/rolling-edit」、「pr:panel/timeline」、「pr:menu/edit.undo」
+
+工具键 N。从 (669,474)〔446,316〕 右拖 23〔15.33〕像素。按住 Ctrl 继续到总位移 45〔30〕，松开 Ctrl 后拖到 63〔42〕，松开左键。
+
+三处位移提示依次为 +53、+100、+140 帧。三个阶段的指针读数相同。第一、二对的切点到 940，第二对源入点为 940，序列尾部仍为 3200。V1、A1 同步变化。编辑菜单写撤消。按一次 Ctrl+Z 恢复。
+
+本机图名为 timeline-b-modnctrl.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-modnctrldrag.png、timeline-b-modnctrlheld.png、timeline-b-modnctrlreleased.png、timeline-b-modnctrlundo.png。
+
+### PR-TOOLS-170 比率拉伸中按下再松开 Shift
+
+「pr:panel/tools」、「pr:tool/rate-stretch」、「pr:panel/timeline」、「pr:menu/edit.undo」
+
+工具键 R。从 (1396,474)〔930.67,316〕 右拖 23〔15.33〕像素。按住 Shift 继续到总位移 45〔30〕，松开 Shift 后拖到 63〔42〕，松开左键。
+
+三处位移提示依次为 +50、+100、+140 帧。三个阶段的指针读数相同。第四对变成 [2540,3200)，源入点为 800。拖动末尾缩略图内一度显示 660，松手后回到 800，视频名旁显示 121.21%。V1、A1 同步变化。编辑菜单写撤消。按一次 Ctrl+Z 恢复。
+
+本机图名为 timeline-b-modrshift.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-modrshiftdrag.png、timeline-b-modrshiftheld.png、timeline-b-modrshiftreleased.png、timeline-b-modrshiftundo.png。
+
+### PR-TOOLS-171 比率拉伸中按下再松开 Alt
+
+「pr:panel/tools」、「pr:tool/rate-stretch」、「pr:panel/timeline」、「pr:menu/edit.undo」
+
+工具键 R。从 (1396,474)〔930.67,316〕 右拖 23〔15.33〕像素。按住 Alt 继续到总位移 45〔30〕，松开 Alt 后拖到 63〔42〕，松开左键。
+
+三处位移提示依次为 +50、+100、+140 帧。三个阶段的指针读数相同。第四对变成 [2540,3200)，源入点为 800。拖动末尾缩略图内一度显示 660，松手后回到 800，视频名旁显示 121.21%。V1、A1 同步变化。编辑菜单写撤消。按一次 Ctrl+Z 恢复。
+
+本机图名为 timeline-b-modralt.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-modraltdrag.png、timeline-b-modraltheld.png、timeline-b-modraltreleased.png、timeline-b-modraltundo.png。
+
+### PR-TOOLS-172 比率拉伸中按下再松开 Ctrl
+
+「pr:panel/tools」、「pr:tool/rate-stretch」、「pr:panel/timeline」、「pr:menu/edit.undo」
+
+工具键 R。从 (1396,474)〔930.67,316〕 右拖 23〔15.33〕像素。按住 Ctrl 继续到总位移 45〔30〕，松开 Ctrl 后拖到 63〔42〕，松开左键。
+
+三处位移提示依次为 +50、+100、+140 帧。三个阶段的指针读数相同。第四对变成 [2540,3200)，源入点为 800。拖动末尾缩略图内一度显示 660，松手后回到 800，视频名旁显示 121.21%。V1、A1 同步变化。编辑菜单写撤消。按一次 Ctrl+Z 恢复。
+
+本机图名为 timeline-b-modrctrl.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-modrctrldrag.png、timeline-b-modrctrlheld.png、timeline-b-modrctrlreleased.png、timeline-b-modrctrlundo.png。
+
+### PR-TOOLS-173 外滑中按下再松开 Shift
+
+「pr:panel/tools」、「pr:tool/slip」、「pr:panel/timeline」、「pr:menu/edit.undo」
+
+工具键 Y。从 (789,474)〔526,316〕 右拖 23〔15.33〕像素。按住 Shift 继续到总位移 45〔30〕，松开 Shift 后拖到 63〔42〕，松开左键。
+
+三处位移提示依次为 +53、+100、+140 帧。三个阶段的指针读数相同。第二对的区间仍是 [800,1600)，源入点从 800 变成 660。V1、A1 同步变化。编辑菜单写撤消。按一次 Ctrl+Z 恢复。
+
+本机图名为 timeline-b-modyshift.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-modyshiftdrag.png、timeline-b-modyshiftheld.png、timeline-b-modyshiftreleased.png、timeline-b-modyshiftundo.png。
+
+### PR-TOOLS-174 外滑中按下再松开 Alt
+
+「pr:panel/tools」、「pr:tool/slip」、「pr:panel/timeline」、「pr:menu/edit.undo」
+
+工具键 Y。从 (789,474)〔526,316〕 右拖 23〔15.33〕像素。按住 Alt 继续到总位移 45〔30〕，松开 Alt 后拖到 63〔42〕，松开左键。
+
+三处位移提示依次为 +53、+100、+140 帧。三个阶段的指针读数相同。第二对的区间仍是 [800,1600)，源入点从 800 变成 660。V1、A1 同步变化。编辑菜单写撤消。按一次 Ctrl+Z 恢复。
+
+本机图名为 timeline-b-modyalt.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-modyaltdrag.png、timeline-b-modyaltheld.png、timeline-b-modyaltreleased.png、timeline-b-modyaltundo.png。
+
+### PR-TOOLS-175 外滑中按下再松开 Ctrl
+
+「pr:panel/tools」、「pr:tool/slip」、「pr:panel/timeline」、「pr:menu/edit.undo」
+
+工具键 Y。从 (789,474)〔526,316〕 右拖 23〔15.33〕像素。按住 Ctrl 继续到总位移 45〔30〕，松开 Ctrl 后拖到 63〔42〕，松开左键。
+
+三处位移提示依次为 +53、+100、+140 帧。三个阶段的指针读数相同。第二对的区间仍是 [800,1600)，源入点从 800 变成 660。V1、A1 同步变化。编辑菜单写撤消。按一次 Ctrl+Z 恢复。
+
+本机图名为 timeline-b-modyctrl.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-modyctrldrag.png、timeline-b-modyctrlheld.png、timeline-b-modyctrlreleased.png、timeline-b-modyctrlundo.png。
+
+### PR-TOOLS-176 内滑中按下再松开 Shift
+
+「pr:panel/tools」、「pr:tool/slide」、「pr:panel/timeline」、「pr:menu/edit.undo」
+
+工具键 U。从 (789,474)〔526,316〕 右拖 23〔15.33〕像素。按住 Shift 继续到总位移 45〔30〕，松开 Shift 后拖到 63〔42〕，松开左键。
+
+三处位移提示依次为 +53、+100、+140 帧。三个阶段的指针读数相同。第二对移到 [940,1740)，源入点为 800。第一对终点到 940，第三对源入点变为 140。V1、A1 同步变化。编辑菜单写撤消。按一次 Ctrl+Z 恢复。
+
+本机图名为 timeline-b-modushift.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-modushiftdrag.png、timeline-b-modushiftheld.png、timeline-b-modushiftreleased.png、timeline-b-modushiftundo.png。
+
+### PR-TOOLS-177 内滑中按下再松开 Alt
+
+「pr:panel/tools」、「pr:tool/slide」、「pr:panel/timeline」、「pr:menu/edit.undo」
+
+工具键 U。从 (789,474)〔526,316〕 右拖 23〔15.33〕像素。按住 Alt 继续到总位移 45〔30〕，松开 Alt 后拖到 63〔42〕，松开左键。
+
+三处位移提示依次为 +53、+100、+140 帧。三个阶段的指针读数相同。第二对移到 [940,1740)，源入点为 800。第一对终点到 940，第三对源入点变为 140。V1、A1 同步变化。编辑菜单写撤消。按一次 Ctrl+Z 恢复。
+
+本机图名为 timeline-b-modualt.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-modualtdrag.png、timeline-b-modualtheld.png、timeline-b-modualtreleased.png、timeline-b-modualtundo.png。
+
+### PR-TOOLS-178 内滑中按下再松开 Ctrl
+
+「pr:panel/tools」、「pr:tool/slide」、「pr:panel/timeline」、「pr:menu/edit.undo」
+
+工具键 U。从 (789,474)〔526,316〕 右拖 23〔15.33〕像素。按住 Ctrl 继续到总位移 45〔30〕，松开 Ctrl 后拖到 63〔42〕，松开左键。
+
+三处位移提示依次为 +53、+100、+140 帧。三个阶段的指针读数相同。第二对移到 [940,1740)，源入点为 800。第一对终点到 940，第三对源入点变为 140。V1、A1 同步变化。编辑菜单写撤消。按一次 Ctrl+Z 恢复。
+
+本机图名为 timeline-b-moductrl.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-moductrldrag.png、timeline-b-moductrlheld.png、timeline-b-moductrlreleased.png、timeline-b-moductrlundo.png。
