@@ -9,27 +9,27 @@
 use bae_model::loro::{Frontiers, PeerID};
 use bae_model::{Stage, Sublayer, SublayerId, SublayerMirror};
 
-pub(crate) struct PreviewSnapshot {
+pub struct PreviewSnapshot {
     /// The stage's: one built from this is a copy of it as it was, and what the interface worked
     /// out for the stage is right for the copy, too ([`bae_anim::Evaluator`]).
-    revision: u64,
-    layers: Vec<Layer>,
-    external: Vec<(String, Self)>,
+    pub revision: u64,
+    pub layers: Vec<Layer>,
+    pub external: Vec<(String, Self)>,
 }
 
 /// One sublayer of a [`PreviewSnapshot`].
-struct Layer {
-    id: SublayerId,
+pub struct Layer {
+    pub id: SublayerId,
     /// Which document it is (a project opened again has another one).
-    peer: PeerID,
+    pub peer: PeerID,
     /// The version of the document the mirror shows, and the dialog's preview
     /// it shows on top.
-    version: (Frontiers, Option<u64>),
-    mirror: SublayerMirror,
+    pub version: (Frontiers, Option<u64>),
+    pub mirror: SublayerMirror,
 }
 
 impl PreviewSnapshot {
-    pub(crate) fn take(stage: &Stage) -> Self {
+    pub fn take(stage: &Stage) -> Self {
         Self {
             revision: stage.revision(),
             layers: stage
@@ -57,7 +57,7 @@ impl PreviewSnapshot {
     }
 
     /// Stable across reopening the same project. Includes linked project versions.
-    pub(crate) fn disk_revision(&self) -> u64 {
+    pub fn disk_revision(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut state = std::collections::hash_map::DefaultHasher::new();
         for layer in &self.layers {
@@ -81,7 +81,7 @@ impl PreviewSnapshot {
 
     /// Whether `other` holds the same versions of the same documents: a
     /// stage restored from one is the other's too.
-    pub(crate) fn same_version(&self, other: &Self) -> bool {
+    pub fn same_version(&self, other: &Self) -> bool {
         self.same_documents(other)
             && self
                 .layers
@@ -92,7 +92,7 @@ impl PreviewSnapshot {
 
     /// The same sublayers of the same documents (any versions), and the same
     /// versions of the projects they reference.
-    fn same_documents(&self, other: &Self) -> bool {
+    pub fn same_documents(&self, other: &Self) -> bool {
         self.layers.len() == other.layers.len()
             && self.external.len() == other.external.len()
             && self
@@ -111,7 +111,7 @@ impl PreviewSnapshot {
     /// mirrors of the sublayers that changed are swapped in, and what changed
     /// in them is published. `Ok(None)` when that cannot be done (other
     /// documents); after an error `stage` must be restored again.
-    pub(crate) fn update(
+    pub fn update(
         &self,
         base: &Self,
         stage: &mut Stage,
@@ -135,7 +135,7 @@ impl PreviewSnapshot {
 
     /// The stage at this snapshot's version, built from its mirrors (and the
     /// projects it references from theirs).
-    pub(crate) fn restore(&self) -> Result<Stage, String> {
+    pub fn restore(&self) -> Result<Stage, String> {
         let layers = self
             .layers
             .iter()
@@ -155,7 +155,7 @@ mod tests {
     use super::*;
     use bae_model::PrimPath;
 
-    fn stage_with_comp() -> (Stage, bae_model::CommandRegistry, PrimPath) {
+    pub fn stage_with_comp() -> (Stage, bae_model::CommandRegistry, PrimPath) {
         let mut stage = Stage::new();
         let mut reg = bae_model::CommandRegistry::with_builtins();
         bae_motion::register_commands(&mut reg);
@@ -173,7 +173,12 @@ mod tests {
         (stage, reg, comp)
     }
 
-    fn rename(reg: &bae_model::CommandRegistry, stage: &mut Stage, comp: &PrimPath, name: &str) {
+    pub fn rename(
+        reg: &bae_model::CommandRegistry,
+        stage: &mut Stage,
+        comp: &PrimPath,
+        name: &str,
+    ) {
         let author = bae_model::AuthorId::new("user:test").unwrap();
         reg.execute(
             stage,
@@ -189,7 +194,7 @@ mod tests {
     /// restored stage moves to another snapshot's version by taking its
     /// mirrors, publishing what changed.
     #[test]
-    fn snapshots_restore_and_update_their_own_versions() {
+    pub fn snapshots_restore_and_update_their_own_versions() {
         let (mut stage, reg, comp) = stage_with_comp();
         let name = |stage: &Stage| bae_motion::query::display_name_of(stage, &comp);
         let first = PreviewSnapshot::take(&stage);
@@ -215,7 +220,7 @@ mod tests {
     /// A dialog's preview is a version of its own, for the renderer and for
     /// the frames kept on disk; afterwards the project's own is back.
     #[test]
-    fn a_preview_is_its_own_version() {
+    pub fn a_preview_is_its_own_version() {
         let (mut stage, reg, comp) = stage_with_comp();
         let name = |stage: &Stage| bae_motion::query::display_name_of(stage, &comp);
         let author = bae_model::AuthorId::new("user:test").unwrap();
@@ -248,7 +253,7 @@ mod tests {
     /// A restored stage reads the snapshot's specs without a copy of the
     /// document, and edits made to the live stage afterwards do not reach it.
     #[test]
-    fn restored_stages_share_specs_but_not_edits() {
+    pub fn restored_stages_share_specs_but_not_edits() {
         let (mut stage, reg, comp) = stage_with_comp();
         let snapshot = PreviewSnapshot::take(&stage);
         let restored = snapshot.restore().unwrap();

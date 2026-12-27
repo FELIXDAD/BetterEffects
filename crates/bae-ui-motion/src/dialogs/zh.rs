@@ -717,7 +717,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("{name} copy", "{name} 副本"),
     ("PNG with Alpha", "带有 Alpha 的 PNG"),
     ("BAE Templates", "BAE 模板"),
-    ("{file} has no templates.", "{file} 里没有模板。"),
     ("Audio:", "音频:"),
     // View ▸ Simulate Output ▸ Custom….
     ("Custom Output Simulation", "自定义输出模拟"),
