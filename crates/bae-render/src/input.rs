@@ -390,6 +390,10 @@ pub struct RenderLayer {
     /// depends only on the switches that could make it show
     /// ([`Dependency::INACTIVE`]), not on its content.
     pub inert: bool,
+    /// A pre-comp that was left out, as nobody sees it: its comp is there without its layers
+    /// ([`bae_anim::EvaluatedComp::unseen`]). Who needs its picture after all asks for the comp
+    /// again ([`crate::graph::CompFrames::comp_beyond`]).
+    pub unseen: bool,
     /// Adjustment layer: not drawn itself; its effects apply to the layers
     /// below, mixed back by its own pixels' coverage (see `graph`).
     pub adjustment: bool,
@@ -593,6 +597,7 @@ impl RenderLayer {
             visible: true,
             active: true,
             inert: false,
+            unseen: false,
             adjustment: false,
             masks: Vec::new(),
             effects: Vec::new(),
