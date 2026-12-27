@@ -10,6 +10,9 @@
 //! * `Registry<EffectInfo>`: catalog entries (Chinese names, category,
 //!   keywords) for the Effect menu and the Effects & Presets panel.
 //!
+//! They are the process-wide ones too ([`crate::registries`]): reading and writing AE projects
+//! and expressions find an effect's parameters there, with or without a window.
+//!
 //! Renderers sync their [`bae_render::EffectLibrary`] from the registry
 //! ([`bae_render::EffectLibrary::sync`]), so effects loaded later (plugins)
 //! reach open viewers without a restart.
@@ -19,9 +22,10 @@ use std::sync::Arc;
 use bae_app::{AppBuilder, AppModule};
 use bae_model::EffectDef;
 use bae_render::Effect;
-use bae_render::effect::{DEEP_GLOW_ID, FRAME_INTERPOLATOR_ID, registry_id};
+use bae_render::effect::{DEEP_GLOW_ID, FRAME_INTERPOLATOR_ID, LONG_SHADOW_ID, registry_id};
 
 use crate::catalog::EffectInfo;
+use crate::registries::{self, EffectRegistries};
 
 /// App module of the built-in effects.
 #[derive(Debug, Default)]
@@ -97,6 +101,10 @@ impl AppModule for EffectsModule {
             if let Err(e) = tx.register_arc(owner.clone(), DEEP_GLOW_ID, glow) {
                 tracing::warn!("Deep Glow is not registered: {e}");
             }
+            let shadow = Arc::new(crate::effects::long_shadow::LongShadow::default());
+            if let Err(e) = tx.register_arc(owner.clone(), LONG_SHADOW_ID, shadow) {
+                tracing::warn!("Long Shadow is not registered: {e}");
+            }
             for b in crate::builtins() {
                 if let Err(e) =
                     tx.register_arc(owner.clone(), registry_id(&b.info.match_name), b.effect())
@@ -119,6 +127,10 @@ impl AppModule for EffectsModule {
                 }
             }
         });
+        // For who asks by name: panels, AE projects, expressions.
+        let registries = EffectRegistries { defs, infos };
+        registries::publish_first(registries.clone());
+        app.insert_resource(registries);
     }
 }
 
@@ -137,13 +149,14 @@ mod tests {
         let effects = app.get_registry::<dyn Effect>().expect("effects");
         let infos = app.get_registry::<EffectInfo>().expect("infos");
         assert_eq!(defs.len(), n);
-        assert_eq!(effects.len(), n + 2);
+        // (And the interpolator, and what stands in for Deep Glow and Long Shadow.)
+        assert_eq!(effects.len(), n + 3);
         assert_eq!(infos.len(), n);
         let mut library = bae_render::EffectLibrary::new();
         assert!(library.sync(&effects));
         assert!(!library.sync(&effects));
         assert!(library.frame_interpolator().is_some());
-        assert_eq!(library.len(), n + 1);
+        assert_eq!(library.len(), n + 2);
         assert!(library.get("ADBE Gaussian Blur 2").is_some());
         for b in crate::builtins() {
             let name = b.info.match_name.as_str();

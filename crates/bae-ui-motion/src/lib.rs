@@ -107,7 +107,8 @@ use bae_app::{AppBuilder, AppModule};
 use bae_ui::{ActionHandler, ActionInfo, KeymapBindings, MenuItemSpec, PanelKind};
 
 pub use ae_panels::character::installed_fonts_changed;
-pub use dialogs::ae_import::{ae_effect_lookup, text as ae_import_text};
+pub use bae_effects::registries::ae_effect_lookup;
+pub use dialogs::ae_import::text as ae_import_text;
 pub use dialogs::{MotionDialogs, SharedDialogs};
 pub use display_color::{ExtendedDisplay, set_extended_display};
 pub use gpu_preview::{PreviewEffects, PreviewSources};
@@ -231,26 +232,6 @@ impl AppModule for WindowlessModule {
         render_queue::register_templates(app);
         script_services::install_windowless(app);
     }
-
-    fn finish(&self, app: &mut AppBuilder) {
-        publish_effects(app);
-    }
-}
-
-/// The app's effects, for this crate and for expressions, which name an effect's
-/// parameters (`effect("Gaussian Blur")("Blurriness")`).
-fn publish_effects(app: &mut AppBuilder) -> effects::EffectRegistries {
-    let registries = effects::EffectRegistries {
-        defs: app.registry::<bae_model::EffectDef>(),
-        infos: app.registry::<bae_effects::EffectInfo>(),
-    };
-    // Process-wide copy for code without resources (timeline labels). An
-    // app without effect modules (tests) must not replace a real one.
-    if !registries.defs.is_empty() {
-        effects::set_global(registries.clone());
-    }
-    app.insert_resource(registries.clone());
-    registries
 }
 
 impl AppModule for MotionUiModule {
@@ -498,7 +479,15 @@ impl AppModule for MotionUiModule {
         let effect_impls = app.registry::<dyn bae_render::Effect>();
         app.insert_resource(PreviewEffects(effect_impls));
         // Effect definitions for the Effect menu and the effect panels.
-        let registries = publish_effects(app);
+        let registries = effects::EffectRegistries {
+            defs: app.registry::<bae_model::EffectDef>(),
+            infos: app.registry::<bae_effects::EffectInfo>(),
+        };
+        // Process-wide copy for code without resources (timeline labels). An
+        // app without effect modules (tests) must not replace a real one.
+        if !registries.defs.is_empty() {
+            bae_effects::registries::publish(registries.clone());
+        }
         // Pseudo effects' definitions, from the projects that carry them.
         let _ = app.register_arc::<dyn bae_ui::DialogHost>(
             "effects.pseudo",
@@ -509,6 +498,7 @@ impl AppModule for MotionUiModule {
             "effects.renumber",
             std::sync::Arc::new(effects::renumber::Renumber::new(registries.defs.clone())),
         );
+        app.insert_resource(registries);
     }
 }
 

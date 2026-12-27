@@ -113,11 +113,11 @@ fn a_model_plays_the_animation_chosen_in_layer_time() {
 #[test]
 fn cameras_and_missing_pictures_of_a_model_are_told() {
     let left = |name: &str| model::probe(&file(name), None).unwrap().left_out;
-    let said = crate::model_layers::notice("a.fbx", &left("colors_camera_light.fbx")).unwrap();
+    let said = bae_host::import::left_out("a.fbx", &left("colors_camera_light.fbx")).unwrap();
     assert_eq!(said, "a.fbx — Not imported: 1 camera(s), 1 light(s).");
-    let said = crate::model_layers::notice("b.fbx", &left("picture_missing.fbx")).unwrap();
+    let said = bae_host::import::left_out("b.fbx", &left("picture_missing.fbx")).unwrap();
     assert_eq!(said, "b.fbx — Pictures not found: gone.png.");
-    assert!(crate::model_layers::notice("c.fbx", &left("box_cm.fbx")).is_none());
+    assert!(bae_host::import::left_out("c.fbx", &left("box_cm.fbx")).is_none());
 }
 
 /// A file that cannot be read does not become an item: the import says why.

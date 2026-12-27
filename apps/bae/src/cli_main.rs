@@ -15,7 +15,6 @@ mod collab;
 mod document;
 mod emergency;
 mod file_association;
-mod file_error;
 mod files;
 mod headless;
 mod i18n;
@@ -37,6 +36,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use bae_app::{App, AppBuilder};
+use bae_host::file_error;
 use bae_platform::cli::{self, CliSubcommand, Invocation};
 use bae_platform::crash::{self, CrashConfig};
 use bae_platform::logging::{self, LogOptions};
