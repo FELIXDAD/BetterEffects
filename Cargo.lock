@@ -764,6 +764,7 @@ version = "0.2.5"
 dependencies = [
  "bae-app",
  "bae-model",
+ "bae-text",
  "bae-vector",
  "schemars",
  "serde",
