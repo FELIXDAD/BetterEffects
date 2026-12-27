@@ -2184,6 +2184,29 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             let spec = query::attr_spec(s.stage(), &path, &attr);
             Ok(s.keyframes(&path, &attr, spec, &asked(args)))
         }
+        // How much of its layer a layer parameter reads: the menu beside it.
+        "layerSource" => {
+            use bae_model::effect::{LAYER_STAGES, layer_stage_id, param_attr};
+            let (p, attr) = (path(args, "path")?, string(args, "attr")?);
+            let is_layer = |p: &bae_model::EffectParamDef| {
+                matches!(p.kind, bae_model::ParamKind::Layer).then_some(p.id)
+            };
+            let Some(id) = s.effect_param(&p, &attr, is_layer).flatten() else {
+                return Ok(Json::Null);
+            };
+            let menu = param_attr(layer_stage_id(id));
+            if let Some(value) = args.get("value") {
+                let n = value.as_i64().filter(|n| (1..=LAYER_STAGES.len() as i64).contains(n));
+                let n = n.ok_or("layerSource is 1 (source), 2 (masks) or 3 (effects and masks)")?;
+                s.invoke("attr.set", json!({"path": p, "attr": menu, "value": Value::Int(n)}))?;
+            }
+            let set = s.stage().prim(&p).and_then(|v| v.value(&menu).cloned());
+            let first = || s.effect_param(&p, &menu, |p| p.default.clone()).flatten();
+            Ok(match set.or_else(first) {
+                Some(Value::Int(n)) => json!(n),
+                _ => json!(1),
+            })
+        }
         "selectProp" => {
             let (p, attr) = (path(args, "path")?, string(args, "attr")?);
             s.generation += 1;

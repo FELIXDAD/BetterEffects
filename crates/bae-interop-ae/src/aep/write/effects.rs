@@ -673,6 +673,10 @@ fn pard(kind: u8, p: Option<&EffectParamDef>, size: [f64; 2]) -> ([u8; 148], Opt
             word(&mut d, 56, dflt as u32);
             d[60] = dflt as u8;
             text = Some(String::new());
+            if let Some(p) = p.filter(|p| p.flags.nameless) {
+                d[16..48].fill(0);
+                text = Some(p.name.clone());
+            }
         }
         COLOR => {
             if let Some(Value::Color([r, g, b, a])) = p.and_then(|p| p.default.as_ref()) {

@@ -1041,6 +1041,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Path...", "路径..."),
     ("Contents", "内容"),
     ("Masks", "蒙版"),
+    ("Effects & Masks", "效果和蒙版"),
     ("Effects", "效果"),
     ("Anchor Point", "锚点"),
     ("Position", "位置"),

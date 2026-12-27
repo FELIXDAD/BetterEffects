@@ -1556,6 +1556,55 @@ impl TimelinePanel {
                     }
                     _ => common::Edit::None,
                 }
+            } else if matches!(
+                value,
+                bae_model::Value::PrimRef(_) | bae_model::Value::String(_)
+            ) && let Some((menu, first)) = crate::effects::layer_stage(stage, path, attr)
+            {
+                // An effect's layer: AE has its two menus here too.
+                let layers = crate::effects::layer_choices(stage, path);
+                let at = value.as_prim_ref();
+                let at = at.and_then(|p| layers.iter().position(|(l, _)| l == p));
+                let none = tr("None");
+                let items: Vec<Option<&str>> = [Some(none), None]
+                    .into_iter()
+                    .chain(layers.iter().map(|(_, name)| Some(name.as_str())))
+                    .collect();
+                const WIDTH: f32 = 78.0;
+                let picked = widgets::list_dropdown(
+                    &mut child,
+                    id.with("fx_layer"),
+                    at.map_or(none, |i| layers[i].1.as_str()),
+                    Some(at.map_or(0, |i| i + 2)),
+                    &items,
+                    WIDTH,
+                    &prop_name,
+                );
+                let set = common::current_value(self.eval.get(cx.stage), stage, path, &menu, now);
+                let read = set.map_or(first, |v| crate::effects::stage_number(Some(v))) as usize;
+                let stages = bae_model::effect::LAYER_STAGES.map(|s| Some(tr(s)));
+                let how = widgets::list_dropdown(
+                    &mut child,
+                    id.with("fx_layer_stage"),
+                    stages[read - 1].unwrap_or_default(),
+                    Some(read - 1),
+                    &stages,
+                    WIDTH,
+                    &prop_name,
+                );
+                if let Some(i) = how.filter(|i| i + 1 != read) {
+                    let to = common::Edit::Commit(bae_model::Value::Int(i as i64 + 1));
+                    common::apply_edit(cx, session, path, &menu, now, to);
+                }
+                match picked {
+                    Some(0) if at.is_some() => {
+                        common::Edit::Commit(bae_model::Value::String(String::new()))
+                    }
+                    Some(i) if i >= 2 && at != Some(i - 2) => {
+                        common::Edit::Commit(bae_model::Value::PrimRef(layers[i - 2].0.clone()))
+                    }
+                    _ => common::Edit::None,
+                }
             } else if attr == crate::model_layers::CLIP
                 && let Some(clips) = crate::model_layers::clips(stage, path)
             {

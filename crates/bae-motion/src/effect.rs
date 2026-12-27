@@ -962,6 +962,15 @@ impl bae_model::Command for ResetEffects {
                     write_attr(tx, e, &attr, AttrSpec::with_value(default))?;
                 }
             }
+            // How much of its layer a layer parameter reads: its source again.
+            for param in def.params.iter().filter(|p| p.kind == ParamKind::Layer) {
+                let id = bae_model::effect::layer_stage_id(param.id);
+                let attr = param_attr(id);
+                let set = |v: bae_model::PrimView<'_>| v.attr(&attr).is_some();
+                if def.param(id).is_none() && tx.stage().prim(e).is_some_and(set) {
+                    write_attr(tx, e, &attr, AttrSpec::with_value(Value::Int(1)))?;
+                }
+            }
         }
         Ok(())
     }
