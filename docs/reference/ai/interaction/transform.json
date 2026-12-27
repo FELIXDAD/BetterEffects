@@ -86,6 +86,93 @@
         [24.0, 302.0, 46.67, 11.33],
         [6.67, 320.67, 12.0, 12.67],
         [24.0, 322.0, 83.33, 11.33]
+      ],
+      "controls": [
+        {
+          "label": "参考点",
+          "english": "Reference Point",
+          "rect": [5.33, 60.67, 19.33, 19.33],
+          "value": "中心填实",
+          "measurement": "外框"
+        },
+        {
+          "label": "X",
+          "english": "X",
+          "rect": [51.33, 46.67, 58.0, 21.33],
+          "value": "灰显，0 pt",
+          "measurement": "外框",
+          "editorRect": [54.67, 50.0, 52.0, 14.67]
+        },
+        {
+          "label": "宽",
+          "english": "Width",
+          "rect": [138.67, 46.67, 58.0, 21.33],
+          "value": "灰显，0 pt",
+          "measurement": "外框",
+          "editorRect": [142.0, 50.0, 51.33, 14.67]
+        },
+        {
+          "label": "Y",
+          "english": "Y",
+          "rect": [51.33, 72.67, 58.0, 21.33],
+          "value": "灰显，0 pt",
+          "measurement": "外框",
+          "editorRect": [54.67, 76.0, 52.0, 14.67]
+        },
+        {
+          "label": "高",
+          "english": "Height",
+          "rect": [138.67, 72.67, 58.0, 21.33],
+          "value": "灰显，0 pt",
+          "measurement": "外框",
+          "editorRect": [142.0, 76.0, 51.33, 14.67]
+        },
+        {
+          "label": "旋转",
+          "english": "Rotate",
+          "rect": [51.33, 98.67, 57.33, 21.33],
+          "value": "灰显，0°",
+          "measurement": "外框",
+          "editorRect": [54.0, 102.0, 33.33, 14.67]
+        },
+        {
+          "label": "倾斜",
+          "english": "Shear",
+          "rect": [132.67, 98.67, 57.33, 21.33],
+          "value": "灰显，0°",
+          "measurement": "外框",
+          "editorRect": [134.67, 102.0, 34.0, 14.67]
+        },
+        {
+          "label": "约束比例",
+          "english": "Constrain Proportions",
+          "rect": [205.33, 62.0, 15.33, 16.67],
+          "value": "断开",
+          "measurement": "图案",
+          "highlight": 182
+        },
+        {
+          "label": "形状属性提示",
+          "english": "Shape properties message",
+          "rect": [85.33, 204.0, 58.67, 11.33],
+          "value": "无形状属性",
+          "measurement": "文字",
+          "highlight": 82
+        },
+        {
+          "label": "缩放圆角",
+          "english": "Scale Corners",
+          "rect": [6.67, 301.33, 12.0, 12.0],
+          "value": "未勾",
+          "measurement": "外框"
+        },
+        {
+          "label": "缩放描边和效果",
+          "english": "Scale Strokes & Effects",
+          "rect": [6.67, 321.33, 12.0, 12.0],
+          "value": "未勾",
+          "measurement": "外框"
+        }
       ]
     },
     "min": {
@@ -159,7 +246,8 @@
         [24.0, 302.0, 46.67, 11.33],
         [6.67, 320.67, 12.0, 12.67],
         [24.0, 322.0, 83.33, 11.33]
-      ]
+      ],
+      "sameControlsAs": "normal"
     },
     "wide": {
       "screenshot": "transform-wide.png",
@@ -232,7 +320,8 @@
         [24.0, 302.0, 46.67, 11.33],
         [6.67, 320.67, 12.0, 12.67],
         [24.0, 322.0, 83.33, 11.33]
-      ]
+      ],
+      "sameControlsAs": "normal"
     },
     "fold": {
       "screenshot": "transform-fold.png",
@@ -6586,5 +6675,10 @@
         "title": "选择单一路径的面板菜单 / Panel Menu"
       }
     }
-  }
+  },
+  "controlNotes": [
+    "矩形从浮窗左上角起算，依次为左、上、宽、高。外框取边线，图案和文字取可见内容。系统 150% 换算至 100%，单位 px。英文为对照译名。仅凭图形不能确定功能的控件，按外观和次序区分。",
+    "未选对象，向内和向外拖动右下角后，三张面板截图的尺寸、逐像素颜色和原生文本区位置都相同。下表同时适用于平常、向内拖后和向外拖后。",
+    "本表只量空选区。框内文字和九点参考框的选中状态随选区变化，见本页选区测试。"
+  ]
 }
