@@ -248,6 +248,48 @@ impl bae_ui::files::FilePicker for NativePicker {
         for (label, extensions) in &request.filters {
             dialog = dialog.add_filter(label, extensions);
         }
-        dialog.save_file()
+        let chosen = dialog.save_file();
+        #[cfg(target_os = "linux")]
+        let chosen = chosen.map(|path| with_extension(path, &request.filters));
+        chosen
+    }
+}
+
+/// `path` with the first of the offered extensions if it has none of them. The dialogs of
+/// macOS and Windows add it themselves, a Linux desktop's need not.
+#[cfg(target_os = "linux")]
+fn with_extension(path: PathBuf, filters: &[(String, Vec<String>)]) -> PathBuf {
+    let mut offered = filters.iter().flat_map(|(_, extensions)| extensions);
+    let Some(first) = offered.clone().next() else {
+        return path;
+    };
+    let has = path.extension().and_then(|has| has.to_str());
+    if offered.any(|e| e == "*" || has.is_some_and(|has| has.eq_ignore_ascii_case(e))) {
+        return path;
+    }
+    // (`Path::with_extension` would take the ".2" of "take 1.2" for one.)
+    let mut path = path.into_os_string();
+    path.push(".");
+    path.push(first);
+    path.into()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_file_has_one_of_the_offered_extensions() {
+        let movies = [
+            ("QuickTime".to_owned(), vec!["mov".to_owned()]),
+            ("H.264".to_owned(), vec!["mp4".to_owned()]),
+        ];
+        let named = |name: &str| with_extension(name.into(), &movies);
+        assert_eq!(named("/a/film"), Path::new("/a/film.mov"));
+        assert_eq!(named("/a/take 1.2"), Path::new("/a/take 1.2.mov"));
+        assert_eq!(named("/a/film.MP4"), Path::new("/a/film.MP4"));
+        let any = [("All".to_owned(), vec!["*".to_owned()])];
+        assert_eq!(with_extension("/a/b".into(), &any), Path::new("/a/b"));
+        assert_eq!(with_extension("/a/b".into(), &[]), Path::new("/a/b"));
     }
 }
