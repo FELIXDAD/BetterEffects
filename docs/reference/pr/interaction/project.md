@@ -1,6 +1,6 @@
 # 项目 / Projects
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已实测外观、右键菜单、导入、新建项目项、16 种标签、标签组与匹配项选择、列表与图标中的键盘导航。其他焦点、拖动和异常输入待补。共 77 项。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。已实测外观、右键菜单、导入、新建项目项、16 种标签、标签组与匹配项选择、列表与图标键盘导航、素材箱、重复、名称框和空值。拖放和其他输入边界待补。共 98 项。
 
 101 至 105 覆盖 「pr:panel/project」、「pr:menu/window.projects」。详见 [project.json](project.json)。
 
@@ -1145,3 +1145,231 @@ JSON 的 sample 按行列出文字和控件的可见范围。相邻笔画可能�
 本机图名为 project-c-lpmixundo.png。尺寸 742 × 938〔494.67 × 625.33〕。
 
 另见本机图 timeline-b-lpmixundo.png。
+
+## 新建素材箱、按选择项建箱和重复 / New Bin, New Bin from Selection and Duplicate
+
+沿用三项项目。列表按帧速率列排序，列表有焦点。新建箱后在此样本看到顺序变成序列、视频、声音，上箭头仍在帧速率列。后文按画面中的项目类型和行号识别。只操作自建项目。快捷键按项目面板作用域核对。坐标相对面板左上角。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。
+
+### PR-PROJECT-178 空白处新建素材箱
+
+「pr:panel/project」、「pr:menu/file.new.bin」
+
+点项目列表空白 (374,482)〔249.33,321.33〕。按 Ctrl+B。
+
+新箱在首行，箭头向下，名称「素材箱」全选。焦点外框左上 (69,178)〔46,118.67〕，大小 300 × 35〔200 × 23.33〕。应用程序菜单另列 Ctrl+/，此处实际按的是项目面板的 Ctrl+B。
+
+本机图名为 project-c-pnewbinfield.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-179 在新箱名称上取消输入
+
+「pr:panel/project」、「pr:menu/file.new.bin」
+
+接上条，未更改默认文字。按 Esc。
+
+关闭行内编辑。新箱保留，名为「素材箱」，第一行仍选中。保存记录为 1 个箱和 3 个原项目项。
+
+本机图名为 project-c-pnewbin.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-180 撤消普通新建
+
+「pr:panel/project」、「pr:menu/edit.undo」
+
+点列表空白 (323,703)〔215.33,468.67〕。编辑菜单显示「撤消」。按一次 Ctrl+Z。
+
+空箱消失，仅剩原来三项，无选中行。画面顺序为序列、视频、声音。
+
+本机图名为 project-c-pnewbinundo.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-181 用两个选择项新建
+
+「pr:panel/project」、「pr:menu/file.new.bin-from-selection」
+
+点第 1 行序列 (290,196)〔193.33,130.67〕，按住 Ctrl 再点第 2 行视频 (290,232)〔193.33,154.67〕，松开 Ctrl。按 Shift+B。
+
+首行出现新箱，默认名称全选。此刻下方两行图标仍在原来的横坐标。
+
+本机图名为 project-c-pselectbinfield.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 project-c-pselectbinbefore.png。
+
+### PR-PROJECT-182 接受新箱名称
+
+「pr:panel/project」、「pr:menu/file.new.bin-from-selection」
+
+接上条，名称不改。按 Enter。
+
+箱展开，第 2、3 行序列与视频图标左沿从约 x=111 移到 143〔74 到 95.33〕，多缩进 32〔21.33〕。声音仍在根层。焦点移到首个子项即序列的名称，文字全选。
+
+本机图名为 project-c-pselectbin.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-183 按选择项建箱的第一次撤消
+
+「pr:panel/project」、「pr:menu/edit.undo」
+
+点空白 (323,703)〔215.33,468.67〕 结束输入。查看编辑菜单「撤消」。按一次 Ctrl+Z。
+
+两个子项都回到根层。箱仍在第一行，已无子项。保存记录中根层有 4 项。
+
+本机图名为 project-c-pselectbinundo.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-184 第二次撤消
+
+「pr:panel/project」、「pr:menu/edit.undo」
+
+空箱与原三个项目项同层。点空白 (300,706)〔200,470.67〕。再次按 Ctrl+Z。
+
+新箱消失，根层恢复三项，均未选中。此次 Shift+B 后接受默认名、移入两项，共需两次撤消。
+
+本机图名为 project-c-pselectbinundo2.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-185 从编辑菜单重复视频
+
+「pr:panel/project」、「pr:menu/edit.duplicate」
+
+列表第二行为带声音的视频，单击 (290,232)〔193.33,154.67〕。点「编辑 › 重复」。
+
+在原项下一行新增同色副本，名称在完整原名含扩展名之后追加「复制 01」。只选中新项，原项取消选择。项目项从 3 变 4，原序列仍只有一个。点空白后编辑菜单显示「撤消」。一次 Ctrl+Z 回到 3 项。
+
+本机图名为 project-c-pdup.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 project-c-pdupbefore.png、project-c-pdupundo.png。
+
+### PR-PROJECT-186 用快捷键重复视频
+
+「pr:panel/project」、「pr:menu/edit.duplicate」
+
+列表第二行为带声音的视频，单击 (290,232)〔193.33,154.67〕。按 Ctrl+Shift+/。
+
+在原项下一行新增同色副本，名称在完整原名含扩展名之后追加「复制 01」。只选中新项，原项取消选择。项目项从 3 变 4，原序列仍只有一个。点空白后编辑菜单显示「撤消」。一次 Ctrl+Z 回到 3 项。
+
+本机图名为 project-c-pdkone.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 project-c-pdktarget.png、project-c-pdkoneundo.png。
+
+## 名称编辑中的方向切换与空值 / Rename
+
+序列、视频、声音分别为第 1、2、3 行。焦点外框灰色，第二行名称框左边线取色 #D0D0D0。外框高度均为 35〔23.33〕。以下字段移动没有主动更改素材名。
+
+### PR-PROJECT-187 从菜单重命名
+
+「pr:panel/project」、「pr:menu/clip.rename」
+
+点视频行 (293,232)〔195.33,154.67〕。点「剪辑 › 重命名」。
+
+名称及扩展名全部选中。外框左上 (69,214)〔46,142.67〕，宽 300〔200〕。
+
+本机图名为 project-c-pfrename.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-188 从名称到右邻字段
+
+「pr:panel/project」、「pr:menu/clip.rename」
+
+接上条。按 Tab。
+
+第二行仍选中。文字高亮消失，焦点移至帧速率框 (369,214)〔246,142.67〕，宽 150〔100〕。值为 25.00 fps。
+
+本机图名为 project-c-pftab.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-189 回到左邻字段
+
+「pr:panel/project」、「pr:menu/clip.rename」
+
+第二行帧速率框有焦点。按 Shift+Tab。
+
+焦点回第二行名称，含扩展名全选。
+
+本机图名为 project-c-pfback.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-190 移动到下一行同一列
+
+「pr:panel/project」、「pr:menu/clip.rename」
+
+第二行名称正在编辑。按 Enter。
+
+焦点移到第三行声音名称，文字含扩展名全选。框左上 (69,250)〔46,166.67〕，纵向移动 36〔24〕。
+
+本机图名为 project-c-pfenter.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-191 移动到上一行同一列
+
+「pr:panel/project」、「pr:menu/clip.rename」
+
+第三行名称正在编辑。按 Shift+Enter。
+
+第二行视频名称重新全选。
+
+本机图名为 project-c-pfprevious.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-192 从编辑回到行选择
+
+「pr:panel/project」、「pr:menu/clip.rename」
+
+第二行名称正在编辑。按 Esc。
+
+撤去输入外框，第二行仍选中。没有移到下一行。
+
+本机图名为 project-c-pfesc.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-193 同一个 Enter 在行选择时的作用
+
+「pr:panel/project」、「pr:menu/clip.rename」
+
+点列表空白，再点视频行 (295,232)〔196.67,154.67〕。按 Enter。
+
+直接进入本行名称编辑，文字全选，焦点外框与 187 相同。再按 Esc 回到行选择。
+
+本机图名为 project-c-pfenterrow.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 project-c-pfout.png、project-c-pfesctwo.png。
+
+### PR-PROJECT-194 选中名称后键入数字
+
+「pr:panel/project」、「pr:menu/clip.rename」
+
+第二行视频名称全选。键入 2468。
+
+名称框只显示 2468，原扩展名也被替换。仍在输入，未提交。
+
+本机图名为 project-c-pfdigits.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-195 名称框中全选
+
+「pr:panel/project」、「pr:menu/clip.rename」
+
+接上条。按 Ctrl+A。
+
+只高亮 2468，其他项目行不亮。对照 154 的列表全选。
+
+本机图名为 project-c-pfselecttext.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-196 取消已经键入的数字
+
+「pr:panel/project」、「pr:menu/clip.rename」
+
+数字已全选。按 Esc。
+
+恢复视频原名和扩展名。结束输入，视频行保持选中。
+
+本机图名为 project-c-pfcancel.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-197 把名称清空
+
+「pr:panel/project」、「pr:menu/clip.rename」
+
+重新点视频行，按 Enter 全选原名。按 Backspace。
+
+输入框变空，焦点仍在本行。
+
+本机图名为 project-c-pfblank.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+### PR-PROJECT-198 提交空名称
+
+「pr:panel/project」、「pr:menu/clip.rename」
+
+接上条，第二行名称框为空。按 Enter。
+
+未出现提示窗口。第二行立即恢复完整原名，第三行声音名称全选。点空白退出输入并保存，第二行仍为原名，项目项仍是三项。
+
+本机图名为 project-c-pfacceptblank.png。尺寸 742 × 938〔494.67 × 625.33〕。
+
+另见本机图 project-c-pfblankfinal.png。
