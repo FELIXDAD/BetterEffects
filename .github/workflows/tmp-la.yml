@@ -1,0 +1,75 @@
+name: tmp la emu
+on: { push: { branches: ['tmp/la-emu'] } }
+permissions: { contents: write, actions: read }
+concurrency: { group: 'tmp/la-emu', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: line-tables-only, CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: the newest source
+        run: |
+          if git fetch -q --depth 1 origin tmp/la-emu-src 2>/dev/null; then git checkout -q -f FETCH_HEAD; fi
+          git log -1 --format=%s
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - run: rustup toolchain install || rustup show; rustup target add x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: tmp-la-x64a, save-if: true, cache-on-failure: true }
+      - run: sudo apt-get update -q >/dev/null; sudo apt-get install -y -q libclang-dev imagemagick ffmpeg >/dev/null; sudo chmod 666 /dev/kvm
+      - name: build
+        run: |
+          mkdir -p out; set -o pipefail
+          export CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+          cargo xtask dist --target x86_64-linux-android > out/dist.txt 2>&1 || { grep -E "^error" -A12 out/dist.txt | head -150; tail -30 out/dist.txt; exit 1; }
+          tail -12 out/dist.txt
+          source tools/android/env.sh x86_64
+          cargo build --locked -p bae-media --example decoded_colours --target x86_64-linux-android 2>&1 | tail -20 | tee out/example.txt
+          cargo test --locked -p bae-media --no-run --lib --target x86_64-linux-android 2>&1 | tee out/tests-build.txt | tail -20
+      - name: tablet
+        run: |
+          tools/android/emulator.sh out/emulator.txt
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: start
+        run: |
+          set -o pipefail
+          tools/android/start_check.sh "$(ls target/dist/*x86_64-android.apk)" out/start 2>&1 | tee out/start.txt || echo "start check failed" >> out/failed.txt
+      - uses: actions/download-artifact@v4
+        with: { name: samples, path: s, run-id: 52163544049, github-token: '${{ github.token }}' }
+      - name: movies
+        run: |
+          T=/data/local/tmp; adb push crates/bae-media/tests/fixtures $T/fixtures >/dev/null
+          adb push s $T/s >/dev/null
+          adb push target/x86_64-linux-android/debug/examples/decoded_colours $T/ >/dev/null
+          adb root >/dev/null 2>&1 || true; sleep 3; adb wait-for-device
+          adb shell "chmod 755 $T/decoded_colours"
+          # One file at a time; what hangs says where before it is ended.
+          limited() { # <seconds> <name> <command>
+            adb shell "cd $T && TMPDIR=$T RUST_BACKTRACE=1 $3" & shell=$!
+            for _ in $(seq $1); do kill -0 $shell 2>/dev/null || return 0; sleep 1; done
+            pid=$(adb shell pidof $2 | tr -d '\r'); echo "$3 hangs" >> out/failed.txt
+            adb shell debuggerd -b $pid >> out/hangs.txt 2>&1 || true; adb shell kill -9 $pid; wait $shell || true
+          }
+          for f in $(adb shell "cd $T && ls s/* | grep -v hevc10-" | tr -d '\r'); do
+            limited 25 decoded_colours "./decoded_colours $f" >> out/Android.txt 2>> out/Android-errors.txt || true
+          done
+          cat out/Android.txt | cut -c1-200 | head -60; tail -20 out/Android-errors.txt
+          n=0
+          for t in $(grep -o '(target/x86_64[^)]*)' out/tests-build.txt | tr -d '()'); do
+            n=$((n+1)); adb push "$t" $T/test$n >/dev/null
+            f=""; case "$t" in *bae_media*) f="android::" ;; esac
+            adb shell chmod 755 $T/test$n
+            limited 120 test$n "./test$n --nocapture $f" 2>&1 | tail -60 | tee out/test$n.txt
+            grep -q "test result: ok" out/test$n.txt || echo "$t failed" >> out/failed.txt
+          done
+          adb logcat -d > out/logcat-all.txt; tail -c 3000000 out/logcat-all.txt > out/logcat.txt; rm out/logcat-all.txt
+      - run: 'cat out/failed.txt 2>/dev/null; test ! -s out/failed.txt'
+      - if: always()
+        run: |
+          mkdir -p out; echo "${{ job.status }}" > out/status.txt
+          cd out; git init -q; git config user.name bae; git config user.email bae@users.noreply.github.com
+          git add .; git commit -qm "output of emu"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/tmp/la-emu-out

@@ -112,8 +112,15 @@ pub(crate) const ZOOM_100_RESIZE: &str = "motion.viewer.zoom_100_resize";
 /// viewer shows, as an image other applications paste.
 pub(crate) const COPY_FRAME: &str = "motion.viewer.copy_frame_to_clipboard";
 
+#[cfg(target_os = "android")]
+fn clipboard_image(_: bae_gpu::transfer::ImageData, actions: Option<bae_ui::Actions>) {
+    let reason = "Android's clipboard takes no images from BAE yet";
+    why::tell(actions.as_ref(), COPY_FRAME, why::NOT_ON_CLIPBOARD, reason);
+}
+
 /// Put a read-back frame (premultiplied RGBA8) on the system clipboard as an
 /// image, on a thread of its own: the clipboard encodes it (PNG/TIFF).
+#[cfg(not(target_os = "android"))]
 fn clipboard_image(image: bae_gpu::transfer::ImageData, actions: Option<bae_ui::Actions>) {
     let failed = move |error: &dyn std::fmt::Display| {
         let error = error.to_string();

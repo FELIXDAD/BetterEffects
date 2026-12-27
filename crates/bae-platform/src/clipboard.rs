@@ -835,8 +835,14 @@ mod imp {
     pub fn has_artwork() -> bool {
         false
     }
+    #[cfg(not(target_os = "android"))]
     pub fn read(_: super::Kind) -> Option<Vec<u8>> {
         None
+    }
+    #[cfg(target_os = "android")]
+    pub fn read(kind: super::Kind) -> Option<Vec<u8>> {
+        let text = matches!(kind, super::Kind::Text).then(bae_android_host::clipboard_text)?;
+        text.map(String::into_bytes)
     }
     pub fn all() -> Vec<Vec<(String, Vec<u8>)>> {
         Vec::new()
