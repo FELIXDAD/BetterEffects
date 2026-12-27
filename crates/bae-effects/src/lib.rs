@@ -52,6 +52,7 @@ mod obsolete;
 mod packed;
 pub(crate) use packed::wgsl;
 mod params;
+mod plugin_controls;
 #[cfg(windows)]
 mod project_warmup;
 #[cfg(windows)]
