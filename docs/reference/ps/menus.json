@@ -6460,6 +6460,9 @@
         "on",
         "on",
         "on"
+      ],
+      "observations": [
+        "rename-layer"
       ]
     },
     {
