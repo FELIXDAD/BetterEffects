@@ -372,9 +372,9 @@ pub(super) fn native_themes(light: bool) -> (winit::window::Theme, muda::MenuThe
     (title, menu)
 }
 
-/// Keeps a macOS window's appearance on the workbench's, including the
-/// Appearance dialog's live preview (checked every frame: one AppKit call).
-#[cfg(target_os = "macos")]
+/// Keeps a macOS/Linux window's appearance on the workbench's, including the
+/// Appearance dialog's live preview.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn sync_title_theme(window: &winit::window::Window) {
     let theme = title_theme(bae_ui::theme::is_light());
     if window.theme() != Some(theme) {
@@ -881,9 +881,105 @@ impl AppMenu {
         #[cfg(not(any(target_os = "macos", windows)))]
         {
             let _ = window;
-            tracing::debug!("native menu bar not implemented on this platform");
+            tracing::debug!("using in-window egui menu bar on this platform");
         }
     }
+
+    /// Draws the application menu bar inside the main window on Linux using
+    /// egui, walking the same synchronized `muda::Menu` tree used by macOS and
+    /// Windows. Works identically on X11, Wayland, and headless Xvfb without
+    /// pulling in GTK. Returns the clicked menu item id, if any.
+    #[cfg(target_os = "linux")]
+    pub fn draw_linux_bar(&self, ui: &mut egui::Ui) -> Option<String> {
+        let mut clicked = None;
+        let frame =
+            egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(6, 2));
+        egui::Panel::top("bae_linux_menu_bar")
+            .frame(frame)
+            .show(ui, |ui| {
+                egui::MenuBar::new().ui(ui, |ui| {
+                    for kind in self.menu.items() {
+                        if let muda::MenuItemKind::Submenu(sub) = kind {
+                            let title = unescape_menu_text(&sub.text());
+                            ui.add_enabled_ui(sub.is_enabled(), |ui| {
+                                ui.menu_button(title, |ui| {
+                                    ui.set_min_width(210.0);
+                                    self.draw_linux_submenu(ui, &sub, &mut clicked);
+                                });
+                            });
+                        }
+                    }
+                });
+            });
+        clicked
+    }
+
+    #[cfg(target_os = "linux")]
+    fn draw_linux_submenu(
+        &self,
+        ui: &mut egui::Ui,
+        submenu: &Submenu,
+        clicked: &mut Option<String>,
+    ) {
+        for kind in submenu.items() {
+            match kind {
+                muda::MenuItemKind::Predefined(_) => {
+                    ui.separator();
+                }
+                muda::MenuItemKind::Submenu(sub) => {
+                    let title = unescape_menu_text(&sub.text());
+                    ui.add_enabled_ui(sub.is_enabled(), |ui| {
+                        ui.menu_button(title, |ui| {
+                            ui.set_min_width(200.0);
+                            self.draw_linux_submenu(ui, &sub, clicked);
+                        });
+                    });
+                }
+                muda::MenuItemKind::MenuItem(item) => {
+                    let id = item.id().as_ref();
+                    let label = unescape_menu_text(&item.text());
+                    let mut button = egui::Button::new(label);
+                    if let Some(chord) = self.contributed_chord(id) {
+                        button = button.shortcut_text(chord.to_string());
+                    }
+                    if ui.add_enabled(item.is_enabled(), button).clicked() {
+                        *clicked = Some(id.to_owned());
+                        ui.close();
+                    }
+                }
+                muda::MenuItemKind::Check(item) => {
+                    let id = item.id().as_ref();
+                    let prefix = if item.is_checked() { "✓ " } else { "   " };
+                    let label = format!("{prefix}{}", unescape_menu_text(&item.text()));
+                    let mut button = egui::Button::new(label);
+                    if let Some(chord) = self.contributed_chord(id) {
+                        button = button.shortcut_text(chord.to_string());
+                    }
+                    if ui.add_enabled(item.is_enabled(), button).clicked() {
+                        *clicked = Some(id.to_owned());
+                        ui.close();
+                    }
+                }
+                muda::MenuItemKind::Icon(item) => {
+                    let id = item.id().as_ref();
+                    let label = unescape_menu_text(&item.text());
+                    let mut button = egui::Button::new(label);
+                    if let Some(chord) = self.contributed_chord(id) {
+                        button = button.shortcut_text(chord.to_string());
+                    }
+                    if ui.add_enabled(item.is_enabled(), button).clicked() {
+                        *clicked = Some(id.to_owned());
+                        ui.close();
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn unescape_menu_text(raw: &str) -> String {
+    raw.replace("&&", "&")
 }
 
 #[cfg(windows)]

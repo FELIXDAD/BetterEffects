@@ -176,6 +176,16 @@ pub fn alert_sound() {
         // SAFETY: MessageBeep only queues the sound.
         unsafe { MessageBeep(MB_OK) };
     }
+    #[cfg(target_os = "linux")]
+    {
+        // Best-effort Freedesktop event sound; silent when neither helper is installed.
+        let _ = std::process::Command::new("canberra-gtk-play")
+            .args(["-i", "complete"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
 }
 
 /// explorer.exe's argument selecting `path`: `/select,"<path>"`.
