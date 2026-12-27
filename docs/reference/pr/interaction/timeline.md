@@ -1,6 +1,6 @@
 # 时间轴 / Timelines
 
-Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 275 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记、时码、过渡、音量、目标轨、锁定、输出、启用、链接、编组、间隙、轻移、框选、同轨和跨轨拖放、吸附、扩展编辑点、跟随选择、连接的编辑点与键盘缩放。其他焦点和编辑边界待补。
+Premiere 26.0.2.2 · Windows 11 x64 · 简体中文 · 2026-12-27。共 282 项。已测外观、按键、轨道头、片段、字幕、菜单、图形、标记、时码、过渡、音量、目标轨、锁定、输出、启用、链接、编组、间隙、轻移、框选、同轨和跨轨拖放、吸附、扩展编辑点、跟随选择、连接的编辑点、键盘缩放和帧定格。其他焦点和编辑边界待补。
 
 101 至 105 覆盖 「pr:panel/timeline」、「pr:menu/window.timelines」。详见 [timeline.json](timeline.json)。
 
@@ -3668,3 +3668,91 @@ V1 和 A1 的第一段都在 700 结束。下一段起点仍为 800，留下 [70
 三处 x 为 669、744、732〔446、496、488〕。播放头仍在 967。三处与起始画面相同。快捷键表有此命令，顶层菜单清单未列单独一项。
 
 本机图名为 timeline-b-zfit.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+## 添加帧定格与插入帧定格分段 / Add Frame Hold and Insert Frame Hold Segment
+
+25 fps。沿用 067 的四对链接片段，V1、A1 目标和同步锁定开启。第二对占 [800,1600)，源入点 800。区间不含右端。每项先点空轨，输入序列时码，选第二段，再用「剪辑 › 视频选项」菜单。播放头用保存值复核，定格帧取自保存的定格起点。每项结束后恢复四对再测下一项。轨道数组各列为序列起点、序列终点、源入点及链接组号，空组号表示无链接。下文点位先给 150% 实测物理像素，〔〕内为 100% 像素。
+
+### PR-TIMELINE-276 在第二段内部添加定格
+
+「pr:panel/timeline」、「pr:menu/clip.video-options.add-frame-hold」、「pr:panel/program-monitor」、「pr:menu/edit.undo」
+
+播放头在 967。点 V1 (886,474)〔590.67,316〕，第二对音视频亮白框。点「添加帧定格」。
+
+视频在 967 分成两段。左段 [800,967) 仍与整段 A1 [800,1600) 链接，白框在这两项。右段 [967,1600) 定格源第 967 帧，单独存在。声音没有切口。序列仍长 3200 帧。播放头留在 967。编辑菜单只写「撤消」，一次 Ctrl+Z 恢复四对。
+
+本机图名为 timeline-b-holdadd.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-holdaddbefore.png、program-monitor-c-holdadd.png、timeline-b-holdaddundo.png。
+
+### PR-TIMELINE-277 在同一帧插入定格
+
+「pr:panel/timeline」、「pr:menu/clip.video-options.insert-frame-hold-segment」、「pr:panel/program-monitor」、「pr:menu/edit.undo」
+
+播放头在 967。点 V1 (886,474)〔590.67,316〕，第二对音视频亮白框。点「插入帧定格分段」。
+
+V1 插入无链接定格 [967,1017)，长 50 帧（2 秒），取源第 967 帧。A1 在同区间留空。左侧 [800,967) 仍成对并有白框。右侧音视频从 1017 起成对继续，源入点 967。后两对移到 1650、2450，片尾到 3250。播放头留在 967。编辑菜单只写「撤消」，一次 Ctrl+Z 恢复四对。
+
+本机图名为 timeline-b-holdinsert.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-holdinsertbefore.png、program-monitor-c-holdinsert.png、timeline-b-holdinsertundo.png。
+
+### PR-TIMELINE-278 只选视频添加定格
+
+「pr:panel/timeline」、「pr:menu/clip.video-options.add-frame-hold」、「pr:panel/program-monitor」、「pr:menu/edit.undo」
+
+播放头在 967。按住 Alt 点 V1 (886,474)〔590.67,316〕，松开 Alt，只有视频有白框。点「添加帧定格」。
+
+轨道和链接结果与 276 相同。白框只留在左边视频，整段声音未选中。播放头留在 967。编辑菜单只写「撤消」，一次 Ctrl+Z 恢复四对。
+
+本机图名为 timeline-b-holdonlyv.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-holdonlyvbefore.png、program-monitor-c-holdonlyv.png、timeline-b-holdonlyvundo.png。
+
+### PR-TIMELINE-279 只选视频插入定格
+
+「pr:panel/timeline」、「pr:menu/clip.video-options.insert-frame-hold-segment」、「pr:panel/program-monitor」、「pr:menu/edit.undo」
+
+播放头在 967。按住 Alt 点 V1 (886,474)〔590.67,316〕，松开 Alt，只有视频有白框。点「插入帧定格分段」。
+
+仍在 A1 留出 [967,1017) 的空隙。音视频接续位置、链接与 277 完全相同。只有左段视频有白框。播放头留在 967。编辑菜单只写「撤消」，一次 Ctrl+Z 恢复四对。
+
+本机图名为 timeline-b-holdvins.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-holdvinsbefore.png、program-monitor-c-holdvins.png、timeline-b-holdvinsundo.png。
+
+### PR-TIMELINE-280 播放头在所选段外
+
+「pr:panel/timeline」、「pr:menu/clip.video-options.add-frame-hold」、「pr:panel/program-monitor」
+
+播放头在 1800。点 V1 (886,474)〔590.67,316〕，第二对音视频亮白框。点「添加帧定格」。
+
+菜单项可点。选中的第二对和播放头下的第三对均未分段，保存值没有定格起点。第二对白框保留。播放头留在 1800。未看到定格变化，没有执行撤消。
+
+本机图名为 timeline-b-holdoutside.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-holdoutsidebefore.png、program-monitor-c-holdoutside.png。
+
+### PR-TIMELINE-281 在所选段首帧插入
+
+「pr:panel/timeline」、「pr:menu/clip.video-options.insert-frame-hold-segment」、「pr:panel/program-monitor」、「pr:menu/edit.undo」
+
+播放头在 800。点 V1 (886,474)〔590.67,316〕，第二对音视频亮白框。点「插入帧定格分段」。
+
+直接在片头前放单独的 [800,850) 定格，源帧 800。原第二对整体右移到 [850,1650)，链接和白框保留。A1 同处留空，第一对不动，两条轨道都到 3250。播放头留在 800。编辑菜单只写「撤消」，一次 Ctrl+Z 恢复四对。
+
+本机图名为 timeline-b-holdatstart.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-holdatstartbefore.png、program-monitor-c-holdatstart.png、timeline-b-holdatstartundo.png。
+
+### PR-TIMELINE-282 在所选段最后一帧添加定格
+
+「pr:panel/timeline」、「pr:menu/clip.video-options.add-frame-hold」、「pr:panel/program-monitor」、「pr:menu/edit.undo」
+
+播放头在 1599。点 V1 (886,474)〔590.67,316〕，第二对音视频亮白框。点「添加帧定格」。
+
+V1 仍分出 [1599,1600) 这一帧，定格在 1599。它没有链接。左段视频和整段 A1 仍互链且有白框。单帧段太窄，白框没看清。播放头留在 1599。编辑菜单只写「撤消」，一次 Ctrl+Z 恢复四对。
+
+本机图名为 timeline-b-holdatend.png。尺寸 1945 × 938〔1296.67 × 625.33〕。
+
+另见本机图 timeline-b-holdatendbefore.png、program-monitor-c-holdatend.png、timeline-b-holdatendundo.png。
