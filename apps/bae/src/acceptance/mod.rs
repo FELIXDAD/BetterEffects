@@ -488,7 +488,7 @@ impl Gui {
                 let text = inv.params["text"].as_str().unwrap_or_default();
                 self.status.say(text.to_owned());
                 self.status.notice_action = crate::ui::NoticeAction::of(&inv.params);
-                self.status.notice_stays = inv.params["stays"] == true;
+                self.status.notice_kept = inv.params["stays"] == true;
             }
             // Sharing needs the shell's event loop to wake it; the document's
             // tests share projects through a folder.

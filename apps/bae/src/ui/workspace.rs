@@ -35,6 +35,9 @@ pub struct StatusInfo {
     pub notice_action: Option<NoticeAction>,
     /// The notice stays until another comes: it is true for as long as it is there.
     pub notice_stays: bool,
+    /// The notice is not over after its few seconds, but once it is clicked or something else
+    /// is said: whoever it is for may be away (a render that ends).
+    pub notice_kept: bool,
 }
 
 impl StatusInfo {
@@ -57,7 +60,29 @@ impl StatusInfo {
         self.notice = notice;
         self.notice_action = None;
         self.notice_stays = false;
+        self.notice_kept = false;
         new
+    }
+
+    /// Says what a plug-in waits for, when nothing else is said; `None`: nothing, any more.
+    /// True: something else is, ask again soon.
+    pub fn say_waiting(&mut self, waits: Option<(String, NoticeAction)>) -> bool {
+        match waits {
+            Some((text, action)) if self.is_free() => {
+                if !self.notice_stays || self.notice != text {
+                    self.say(text);
+                    (self.notice_action, self.notice_stays) = (Some(action), true);
+                }
+                false
+            }
+            Some(_) => true,
+            None => {
+                if self.notice_stays {
+                    self.say(String::new());
+                }
+                false
+            }
+        }
     }
 }
 
@@ -1332,7 +1357,7 @@ fn status_bar(ui: &mut egui::Ui, status: &StatusInfo) -> Option<Invocation> {
         (at, _) => at,
     };
     let age = since.map_or(0.0, |at| at.elapsed().as_secs_f32());
-    if !status.notice_stays {
+    if !status.notice_stays && !status.notice_kept {
         if age > limit {
             return None;
         }

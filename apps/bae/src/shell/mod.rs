@@ -1453,7 +1453,7 @@ impl Shell {
                     self.say(text.to_owned(), inv.params["log"].as_str());
                     if let Some(view) = &mut self.view {
                         view.status.notice_action = ui::NoticeAction::of(&inv.params);
-                        view.status.notice_stays = inv.params["stays"] == true;
+                        view.status.notice_kept = inv.params["stays"] == true;
                     }
                 }
             }
@@ -2928,21 +2928,10 @@ impl Shell {
         let Some(view) = &mut self.view else {
             return;
         };
-        let status = &mut view.status;
-        match waiting.first() {
-            Some(waiting) if status.is_free() => {
-                let (text, action) = crate::plugin_waits::notice(waiting);
-                if !status.notice_stays || status.notice != text {
-                    status.say(text);
-                    (status.notice_action, status.notice_stays) = (Some(action), true);
-                }
-            }
+        let waits = waiting.first().map(crate::plugin_waits::notice);
+        if view.status.say_waiting(waits) {
             // (When the other notice goes nothing else may have BAE draw again.)
-            Some(_) => (view.egui_ctx).request_repaint_after(Duration::from_millis(250)),
-            None if status.notice_stays => {
-                status.say(String::new());
-            }
-            None => {}
+            (view.egui_ctx).request_repaint_after(Duration::from_millis(250));
         }
     }
 
