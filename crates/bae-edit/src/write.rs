@@ -32,6 +32,10 @@ pub(crate) fn create(
         prim_type: Some(prim_type),
         index,
     })?;
+    if let Some(index) = index {
+        // (Among all of them, those of other sublayers too.)
+        tx.place_child(path, bae_model::Place::At(index));
+    }
     Ok(())
 }
 
