@@ -885,11 +885,13 @@
           "label": "色阶",
           "initialText": "128",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 0,
+          "maximum": 255,
+          "rangeCase": "PS-BLURRANGE-001"
         }
       ],
       "observations": [
+        "blur-ranges",
         "trace-contour"
       ]
     },
@@ -913,25 +915,29 @@
           "label": "角度",
           "initialText": "135",
           "unit": "°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -360,
+          "maximum": 360,
+          "rangeCase": "PS-BLURRANGE-002"
         },
         {
           "label": "高度",
           "initialText": "3",
           "unit": "px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "rangeCase": "PS-BLURRANGE-003"
         },
         {
           "label": "数量",
           "initialText": "100",
           "unit": "%",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 500,
+          "rangeCase": "PS-BLURRANGE-004"
         }
       ],
       "observations": [
+        "blur-ranges",
         "emboss"
       ]
     },
@@ -1349,18 +1355,21 @@
           "label": "半径",
           "initialText": "5",
           "unit": "px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 100,
+          "rangeCase": "PS-BLURRANGE-005"
         },
         {
           "label": "阈值",
           "initialText": "15",
           "unit": "levels",
-          "minimum": null,
-          "maximum": null
+          "minimum": 2,
+          "maximum": 255,
+          "rangeCase": "PS-BLURRANGE-006"
         }
       ],
       "observations": [
+        "blur-ranges",
         "surface-blur"
       ]
     },
@@ -1374,18 +1383,21 @@
           "label": "角度",
           "initialText": "0",
           "unit": "°",
-          "minimum": null,
-          "maximum": null
+          "minimum": -360,
+          "maximum": 360,
+          "rangeCase": "PS-BLURRANGE-007"
         },
         {
           "label": "距离",
           "initialText": "10",
           "unit": "px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 2000,
+          "rangeCase": "PS-BLURRANGE-008"
         }
       ],
       "observations": [
+        "blur-ranges",
         "motion-blur"
       ]
     },
@@ -1399,11 +1411,13 @@
           "label": "半径",
           "initialText": "10",
           "unit": "px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 2000,
+          "rangeCase": "PS-BLURRANGE-009"
         }
       ],
       "observations": [
+        "blur-ranges",
         "box-blur"
       ]
     },
@@ -1417,11 +1431,13 @@
           "label": "半径",
           "initialText": "1.0",
           "unit": "px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.1,
+          "maximum": 1000.0,
+          "rangeCase": "PS-BLURRANGE-010"
         }
       ],
       "observations": [
+        "blur-ranges",
         "gaussian-blur"
       ]
     },
@@ -1568,11 +1584,13 @@
           "label": "半径",
           "initialText": "10",
           "unit": "px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 5,
+          "maximum": 1000,
+          "rangeCase": "PS-BLURRANGE-011"
         }
       ],
       "observations": [
+        "blur-ranges",
         "shape-blur"
       ]
     },
@@ -3023,11 +3041,13 @@
           "label": "单元格大小",
           "initialText": "8",
           "unit": null,
-          "minimum": null,
-          "maximum": null
+          "minimum": 2,
+          "maximum": 200,
+          "rangeCase": "PS-BLURRANGE-012"
         }
       ],
       "observations": [
+        "blur-ranges",
         "mosaic"
       ]
     },
@@ -3773,11 +3793,13 @@
           "label": "半径",
           "initialText": "1",
           "unit": "px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 1,
+          "maximum": 500,
+          "rangeCase": "PS-BLURRANGE-013"
         }
       ],
       "observations": [
+        "blur-ranges",
         "median"
       ]
     },
@@ -3801,11 +3823,13 @@
           "label": "半径",
           "initialText": "10.0",
           "unit": "px",
-          "minimum": null,
-          "maximum": null
+          "minimum": 0.1,
+          "maximum": 1000.0,
+          "rangeCase": "PS-BLURRANGE-014"
         }
       ],
       "observations": [
+        "blur-ranges",
         "high-pass"
       ]
     },

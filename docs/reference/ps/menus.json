@@ -14418,6 +14418,7 @@
         "off"
       ],
       "observations": [
+        "blur-ranges",
         "trace-contour"
       ]
     },
@@ -14472,6 +14473,7 @@
         "off"
       ],
       "observations": [
+        "blur-ranges",
         "emboss"
       ]
     },
@@ -14877,6 +14879,7 @@
         "off"
       ],
       "observations": [
+        "blur-ranges",
         "surface-blur"
       ]
     },
@@ -14904,6 +14907,7 @@
         "off"
       ],
       "observations": [
+        "blur-ranges",
         "motion-blur"
       ]
     },
@@ -14931,6 +14935,7 @@
         "off"
       ],
       "observations": [
+        "blur-ranges",
         "box-blur"
       ]
     },
@@ -14958,6 +14963,7 @@
         "off"
       ],
       "observations": [
+        "blur-ranges",
         "gaussian-blur"
       ]
     },
@@ -15147,6 +15153,7 @@
         "off"
       ],
       "observations": [
+        "blur-ranges",
         "shape-blur"
       ]
     },
@@ -16470,6 +16477,7 @@
         "off"
       ],
       "observations": [
+        "blur-ranges",
         "mosaic"
       ]
     },
@@ -17244,6 +17252,7 @@
         "off"
       ],
       "observations": [
+        "blur-ranges",
         "median"
       ]
     },
@@ -17298,6 +17307,7 @@
         "off"
       ],
       "observations": [
+        "blur-ranges",
         "high-pass"
       ]
     },
