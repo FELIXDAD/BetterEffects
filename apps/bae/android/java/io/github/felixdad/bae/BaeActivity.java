@@ -227,6 +227,28 @@ public final class BaeActivity extends NativeActivity {
                 .show());
     }
 
+    /**
+     * Opens a web page in the browser. Of a file or a folder it says where it is: Android has
+     * no app that every device has and that shows one by its path.
+     */
+    static void open(String what) {
+        BaeActivity activity = current;
+        if (activity == null) {
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            if (what.startsWith("https://")) {
+                try {
+                    activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(what)));
+                    return;
+                } catch (android.content.ActivityNotFoundException e) {
+                    // No browser: the address is shown.
+                }
+            }
+            Toast.makeText(activity, what, Toast.LENGTH_LONG).show();
+        });
+    }
+
     static String clipboardText() {
         BaeActivity activity = current;
         if (activity == null) {

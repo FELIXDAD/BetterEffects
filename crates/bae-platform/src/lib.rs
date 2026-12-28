@@ -111,6 +111,10 @@ pub fn open(path: &std::path::Path) {
     if recorded(Launch::Open(path.to_owned())) {
         return;
     }
+    #[cfg(target_os = "android")]
+    if bae_android_host::open(&path.to_string_lossy()) {
+        return;
+    }
     #[cfg(windows)]
     if let Some(address) = path.to_str().filter(|p| p.starts_with("https://")) {
         return open_address(address);
@@ -159,6 +163,10 @@ fn open_address(address: &str) {
 /// Shows `path` selected in Finder / Explorer (other systems: its folder).
 pub fn reveal(path: &std::path::Path) {
     if recorded(Launch::Reveal(path.to_owned())) {
+        return;
+    }
+    #[cfg(target_os = "android")]
+    if bae_android_host::open(&path.to_string_lossy()) {
         return;
     }
     #[cfg(target_os = "macos")]

@@ -162,6 +162,11 @@ impl Updates {
 
     /// The user wants to know.
     pub fn check(&mut self) {
+        // (Android installs apps, not they themselves: the page has the new package.)
+        if cfg!(target_os = "android") {
+            let page = self.updater.product.page_of(None);
+            return bae_platform::open(std::path::Path::new(&page));
+        }
         self.asked = true;
         self.closed = None;
         self.news = None;

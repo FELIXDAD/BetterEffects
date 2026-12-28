@@ -70,6 +70,22 @@ pub fn message(title: &str, body: &str) {
     });
 }
 
+/// Opens a web page in the browser, and says where a file or a folder is. `false`: the
+/// activity did not hear of it.
+pub fn open(what: &str) -> bool {
+    with(|env, class| {
+        let what = env.new_string(what)?;
+        env.call_static_method(
+            class,
+            "open",
+            "(Ljava/lang/String;)V",
+            &[JValue::Object(&what)],
+        )?;
+        Ok(())
+    })
+    .is_some()
+}
+
 pub fn clipboard_text() -> Option<String> {
     string("clipboardText")
 }
