@@ -117,6 +117,15 @@ fn proxy_of_mac(said: &str) -> Option<String> {
     of("HTTPS").or_else(|| Some(format!("socks5h://{}", of("SOCKS")?)))
 }
 
+/// Why curl itself did not run. Windows and macOS have it, Ubuntu's desktop does not.
+fn not_started(error: &io::Error) -> Problem {
+    #[cfg(target_os = "linux")]
+    if error.kind() == io::ErrorKind::NotFound {
+        return Problem::Other(bae_i18n::tr(crate::problem::NO_CURL).into());
+    }
+    Problem::NoConnection(error.to_string())
+}
+
 /// What curl's exit code and its words mean.
 fn failed(code: Option<i32>, said: &[u8]) -> Problem {
     let said = String::from_utf8_lossy(said);
@@ -203,7 +212,7 @@ pub(crate) fn latest(releases: &str) -> Result<Version, Problem> {
         .args(["--max-filesize", "65536"])
         .arg(format!("{releases}/latest"))
         .output()
-        .map_err(|e| Problem::NoConnection(e.to_string()))?;
+        .map_err(|e| not_started(&e))?;
     if !answer.status.success() {
         return Err(match failed(answer.status.code(), &answer.stderr) {
             Problem::NoPackage => Problem::NoRelease,
@@ -228,7 +237,7 @@ pub fn text(url: &str, limit: u64) -> Result<String, Problem> {
         .args(["--max-filesize", &limit.to_string()])
         .arg(url)
         .output()
-        .map_err(|e| Problem::NoConnection(e.to_string()))?;
+        .map_err(|e| not_started(&e))?;
     match answer.status.success() {
         true => String::from_utf8(answer.stdout).map_err(|_| Problem::NotSigned),
         false => Err(failed(answer.status.code(), &answer.stderr)),
