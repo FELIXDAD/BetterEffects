@@ -178,7 +178,8 @@ fn choose(h: &mut Ui, rng: &mut Rng, keys: bool) {
 }
 
 /// What `act` changes, one Edit ▸ Undo takes back, and Redo brings again. The
-/// name of the step; `None`: it changed nothing.
+/// name of the step; `None`: it made none. (A label the layers have already is a
+/// step all the same, and one too.)
 fn undone_once(h: &mut Ui, act: impl FnOnce(&mut Ui)) -> Result<Option<String>, String> {
     h.state_mut().doc.clear_undo();
     let before = lines(h.state().stage());
@@ -192,11 +193,8 @@ fn undone_once(h: &mut Ui, act: impl FnOnce(&mut Ui)) -> Result<Option<String>, 
     at_rest(h);
     let after = lines(h.state().stage());
     let name = h.state().doc.undo_state().0;
-    if after == before {
-        return match name {
-            None => Ok(None),
-            Some(name) => Err(format!("changed nothing, but left “{name}” to undo")),
-        };
+    if after == before && name.is_none() {
+        return Ok(None);
     }
     let undo = |h: &mut Ui| {
         h.state_mut().dispatch(Invocation::new(ids::UNDO));
