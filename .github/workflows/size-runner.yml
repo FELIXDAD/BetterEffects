@@ -1,0 +1,36 @@
+name: size runner
+on:
+  push:
+    branches: ['tmp/runner-*']
+concurrency:
+  group: size-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  map:
+    name: windows
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - run: |
+          git checkout -q 21799d9b04d3ca418b44bc3eec033bc5f33dca7e
+          cargo build --release --locked -p bae-aex-runner
+          echo "SIZE runner_dev $(stat -c %s target/release/bae-aex-runner.exe)"
+      - run: |
+          git checkout -q 21799d9b04d3ca418b44bc3eec033bc5f33dca7e
+          cargo build --release --locked -p bae-aex-runner
+          echo "SIZE runner_with_2685 $(stat -c %s target/release/bae-aex-runner.exe)"
