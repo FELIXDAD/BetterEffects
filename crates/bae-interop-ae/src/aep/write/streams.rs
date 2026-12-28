@@ -354,6 +354,7 @@ impl Chunks {
             base,
             start: 0.,
             stretch: 100.,
+            preset: false,
         };
         let mut stream = Self::split(timing, &[], None);
         // As AE 26.2.1 has it (`tdsb`).
@@ -603,13 +604,18 @@ impl Chunks {
     ) -> Result<()> {
         let mut shapes = Self::default();
         let aspect = units[0] / units[1];
+        let place = if timing.preset {
+            Place::Pixels(preset_origin(mn, units, stroke))
+        } else {
+            Place::Box(units)
+        };
         let keys = timing.in_layer_order(&a.keyframes);
         let mut tdbs = if keys.is_empty() {
-            shapes.list(b"shap", shape(a.value.as_ref(), units, roto, stroke)?);
+            shapes.list(b"shap", shape(a.value.as_ref(), place, roto, stroke)?);
             Self::split(timing, &[], Some(aspect))
         } else {
             for (_, k) in &keys {
-                shapes.list(b"shap", shape(Some(&k.value), units, roto, stroke)?);
+                shapes.list(b"shap", shape(Some(&k.value), place, roto, stroke)?);
             }
             Self::path_keys(timing, &keys, aspect)?
         };
@@ -840,17 +846,45 @@ pub(super) enum Roto {
     ShapePath,
 }
 
+/// How the points of a path are written.
+#[derive(Clone, Copy, Debug)]
+enum Place {
+    /// In a project: their places in the box around them (0 to 1), and the box
+    /// as a share of this size.
+    Box([f64; 2]),
+    /// In a preset: pixels from this place, and so is the box. AE 26.2.1 does
+    /// not take the other ("cannot change the value, a relative shape") and
+    /// leaves out what comes after it.
+    Pixels([f64; 2]),
+}
+
+/// Where a preset's points of the path `mn` are counted from, on a layer of
+/// `size`: a shape's from its own origin, a mask's from the middle of the
+/// layer, a paint `stroke`'s from there too, with where it is moved to.
+fn preset_origin(mn: &str, size: [f64; 2], stroke: Option<&PrimTree>) -> [f64; 2] {
+    if mn == "ADBE Vector Shape" {
+        return [0.; 2];
+    }
+    let moved = |name: &str| {
+        let key = names::encode_names(&["ADBE Paint Transform", name]);
+        let spec = stroke.and_then(|t| t.spec.attrs.get(&key))?;
+        let first = spec.keyframes.values().next().map(|k| &k.value);
+        match first.or(spec.value.as_ref())? {
+            Value::Vec2([x, y]) | Value::Vec3([x, y, _]) => Some([*x, *y]),
+            _ => None,
+        }
+    };
+    let [anchor, position] =
+        ["ADBE Paint Anchor Point", "ADBE Paint Position"].map(|p| moved(p).unwrap_or_default());
+    [0, 1].map(|i| size[i] / 2. + anchor[i] - position[i])
+}
+
 /// One path value; a RotoBezier mask path also gets its vertices' tensions
 /// (AE writes 1 for each, then works the tangents out from them), a paint
 /// `stroke`'s how it was drawn, a mask its variable-width feather. A path
 /// without vertices (a shape group's or a mask's nobody has drawn yet) is an
 /// empty list in a box of 0 to 1.
-fn shape(
-    v: Option<&Value>,
-    units: [f64; 2],
-    roto: Roto,
-    stroke: Option<&PrimTree>,
-) -> Result<Chunks> {
+fn shape(v: Option<&Value>, place: Place, roto: Roto, stroke: Option<&PrimTree>) -> Result<Chunks> {
     let empty = bae_model::BezierPath::default();
     let p = match v {
         Some(Value::Bezier(p)) => &**p,
@@ -869,11 +903,9 @@ fn shape(
         ]);
     }
     let mut header = [0; 24];
-    put(
-        &mut header,
-        0,
-        [0xb3, 0xde, 2, if p.closed { 1 } else { 9 }],
-    );
+    let open = if p.closed { 0 } else { 8 };
+    let boxed = u8::from(matches!(place, Place::Box(_)));
+    put(&mut header, 0, [0xb3, 0xde, 2, open | boxed]);
     header[20] = 1;
     if n == 0 {
         put(&mut header, 12, 1f32.to_be_bytes());
@@ -885,21 +917,17 @@ fn shape(
             .iter()
             .map(|p| p[i])
             .fold(f64::NEG_INFINITY, f64::max);
-        put(
-            &mut header,
-            4 + 4 * i,
-            ((lo / units[i]) as f32).to_be_bytes(),
-        );
-        put(
-            &mut header,
-            12 + 4 * i,
-            ((hi / units[i]) as f32).to_be_bytes(),
-        );
+        let edge = |at: f64| match place {
+            Place::Box(size) => at / size[i],
+            Place::Pixels(from) => at - from[i],
+        };
+        put(&mut header, 4 + 4 * i, (edge(lo) as f32).to_be_bytes());
+        put(&mut header, 12 + 4 * i, (edge(hi) as f32).to_be_bytes());
         for pt in &mut points {
-            pt[i] = if hi == lo {
-                0.
-            } else {
-                (pt[i] - lo) / (hi - lo)
+            pt[i] = match place {
+                Place::Pixels(_) => edge(pt[i]),
+                Place::Box(_) if hi == lo => 0.,
+                Place::Box(_) => (pt[i] - lo) / (hi - lo),
             };
         }
     }

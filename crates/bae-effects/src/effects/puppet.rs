@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 pub use bae_anim::puppet::{Mask, grid, mesh_of, reach, traced};
 use bae_anim::puppet::{Rig, TRACE_CELLS, legacy_mesh_of_ae, made_for, rig_of_ae};
-use bae_gpu::wgpu::{self, util::DeviceExt};
+use bae_gpu::{BufferInit as _, wgpu};
 use bae_model::{EffectDef, ParamKind, PrimPath, Value};
 use bae_render::puppet::{self, Pin, PinKind};
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError};
@@ -473,13 +473,11 @@ impl Puppet {
                     "puppet mesh exceeds the GPU buffer limit".into(),
                 ));
             }
-            Ok(rt
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some(LABEL),
-                    contents: data,
-                    usage: wgpu::BufferUsages::STORAGE,
-                }))
+            Ok(rt.device.buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(LABEL),
+                contents: data,
+                usage: wgpu::BufferUsages::STORAGE,
+            }))
         };
         let new = Uploaded {
             posed: posed.clone(),

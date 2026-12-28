@@ -1,4 +1,4 @@
-use crate::effects::image_grid;
+use crate::effects::{image_grid, layer_input};
 use crate::{
     Builtin, EffectTarget, TargetEffect, gpu::UniformWriter, params::Params, rust_builtin,
 };
@@ -85,15 +85,8 @@ impl Effect for Colorama {
         &self.0
     }
     fn layer_dependencies(&self, p: &EffectParams<'_>) -> Vec<LayerDependency> {
-        [4, 28]
-            .into_iter()
-            .filter_map(|id| match p.value(id) {
-                Some(Value::PrimRef(layer)) => {
-                    Some(LayerDependency::source(layer.clone(), p.comp_time))
-                }
-                _ => None,
-            })
-            .collect()
+        let read = |id| layer_input::dependency(p, id, false);
+        [4, 28].into_iter().filter_map(read).collect()
     }
     fn render(
         &self,
@@ -118,9 +111,9 @@ impl TargetEffect for Colorama {
         if roi.is_empty() {
             return Ok(input.clone());
         }
-        let source = |id| match p.value(id) {
-            Some(Value::PrimRef(layer)) => target.effect_input(layer).cloned(),
-            _ => None,
+        let source = |id| {
+            let dep = layer_input::dependency(p, id, false)?;
+            target.effect_layer(&dep).cloned()
         };
         let phase = source(4);
         let mask = source(28);

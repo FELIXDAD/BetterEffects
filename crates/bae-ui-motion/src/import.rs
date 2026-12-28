@@ -42,10 +42,33 @@ use serde_json::json;
 use crate::session::SharedSession;
 use crate::why;
 
+/// Animation presets dropped on a panel from the Finder or the Explorer: they
+/// go on the layer under the pointer, as those dragged from Effects & Presets.
+/// Whether there were any.
+pub(crate) fn drop_presets(ui: &egui::Ui) -> bool {
+    let over = ui.rect_contains_pointer(ui.available_rect_before_wrap());
+    let dropped = ui.input(|i| {
+        let mut files = i.raw.dropped_files.iter().map(|f| f.path().to_owned());
+        files.find(|f| over && crate::presets::is_preset_file(f))
+    });
+    let Some(path) = dropped else {
+        return false;
+    };
+    take_drop(ui.ctx());
+    let source = crate::presets::PresetSource::File(path);
+    let parts = source.parts();
+    let drag = crate::effects::EffectDrag::Preset(source, parts);
+    crate::drag_feedback::dropped(ui.ctx(), drag);
+    true
+}
+
 /// Route external drops on the Composition and Timeline panels through the same
 /// import command as the Project panel, including folders and image sequences;
 /// the files also become layers of the open comp (AE), in the same undo step.
 pub(crate) fn drop_on_panel(ui: &egui::Ui, cx: &mut PanelContext<'_>) {
+    if drop_presets(ui) {
+        return;
+    }
     if ui.rect_contains_pointer(ui.available_rect_before_wrap()) {
         let paths = ui.input(|i| {
             i.raw
@@ -464,7 +487,7 @@ pub(crate) fn reload_footage(cx: &mut PanelContext<'_>, session: &SharedSession)
         let Some(path) = footage_file(cx.stage, &item) else {
             continue;
         };
-        if is_photoshop(&path) {
+        if is_photoshop(&path) || is_vector(&path) {
             layered.push(item);
             continue;
         }
@@ -677,7 +700,15 @@ fn replace_individual(
         return;
     }
     let mut probed = probe_selected(&[path], &defaults, sequence);
-    if let Some(file) = probed.files.pop() {
+    if let Some(mut file) = probed.files.pop() {
+        if let Some(view) = cx.stage.prim(&item)
+            && !bae_import::become_layer(&view, &mut file, &probed)
+        {
+            let why = tr("Matching layer could not be identified.");
+            let text = format!("{}\n{why}", file.path);
+            crate::dialogs::alert(cx, tr("Replace Footage File"), text);
+            return;
+        }
         auto_reload::invalidate(cx.resources, &file.path);
         let keep = crate::prefs::current(cx.resources)
             .str("import.footage_interpretation_on_replace")

@@ -57,6 +57,7 @@ bae-app.workspace = true
 bae-gpu.workspace = true
 bae-plugin.workspace = true
 bae-render.workspace = true
+tempfile.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
 bae-platform.workspace = true
@@ -87,6 +88,12 @@ crate-type = ["cdylib"]
 
 [[example]]
 name = "talks"
+crate-type = ["cdylib"]
+
+# Asks its host for everything; run in AE and in BAE (`tools/aex-examiner`).
+[[example]]
+name = "examiner"
+path = "examples/examiner/lib.rs"
 crate-type = ["cdylib"]
 
 [lints]

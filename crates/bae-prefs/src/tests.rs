@@ -25,6 +25,7 @@ fn pages_in_ae_order() {
             "Scripting & Expressions",
             "Plug-in & Script Folders",
             "Updates",
+            "About",
         ]
     );
 }
@@ -237,6 +238,7 @@ fn every_string_translated() {
                 Item::Only(_, item) | Item::When(_, item) => {
                     items(std::slice::from_ref(*item), check)
                 }
+                Item::Notes(text) => check(text),
                 Item::Preview(_) => {}
             }
         }

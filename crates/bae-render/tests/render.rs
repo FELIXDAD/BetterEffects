@@ -1187,8 +1187,10 @@ fn float_arithmetic_preserves_hdr_and_negative_values() {
         let got = bae_render::testing::read_pixels(&gpu, &image).unwrap()[0];
         let want = blend_reference::pixel(mode, s, 1., b, req.depth, 0.);
         for i in 0..4 {
+            // (0.75 divided by next to nothing is 412317, where floats are 0.03 apart.)
+            let near = (want[i].abs() * 1e-6).max(0.001);
             assert!(
-                (got[i] - want[i]).abs() < 0.001,
+                (got[i] - want[i]).abs() < near,
                 "{mode}: {got:?} vs {want:?}"
             );
         }
