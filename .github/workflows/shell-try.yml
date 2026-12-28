@@ -1,0 +1,59 @@
+name: shell try
+on:
+  push:
+    branches: ['tmp/shell-*']
+concurrency:
+  group: shell-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  try:
+    name: windows
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: plug-in host as released
+        env: { CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16', CARGO_PROFILE_RELEASE_DEBUG: '0' }
+        run: |
+          git checkout -q 07d36c053cadf45cc67314d02722322c4b45df0d
+          cargo test --release --locked --no-fail-fast -p bae-plugin -p bae-plugin-pixels
+      - name: font size field, with the four
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout -q 07d36c053cadf45cc67314d02722322c4b45df0d; bad=0
+          cargo test --locked -p bae-shell --lib --no-run
+          for n in 1 2 3; do cargo test --locked -p bae-shell --lib -- --exact acceptance::a11y_focus::a_press_or_focus_on_a_font_size_field_takes_the_keyboard 2>&1 | grep -E "^test |left:|right:|panicked|assertion" || bad=1; done; echo "== with the four"
+      - name: font size field, dev
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout -q 08f889cbecf3dc7ca5f624023af1307216b429f0; bad=0
+          cargo test --locked -p bae-shell --lib --no-run
+          for n in 1 2 3; do cargo test --locked -p bae-shell --lib -- --exact acceptance::a11y_focus::a_press_or_focus_on_a_font_size_field_takes_the_keyboard 2>&1 | grep -E "^test |left:|right:|panicked|assertion" || bad=1; done; echo "== dev"
+      - name: font size field, text one way
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout -q bad34487be7dcd0fca697aa734a93116778e1fb2; bad=0
+          cargo test --locked -p bae-shell --lib --no-run
+          for n in 1 2 3; do cargo test --locked -p bae-shell --lib -- --exact acceptance::a11y_focus::a_press_or_focus_on_a_font_size_field_takes_the_keyboard 2>&1 | grep -E "^test |left:|right:|panicked|assertion" || bad=1; done; echo "== text one way"
+      - name: clippy
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout -q 07d36c053cadf45cc67314d02722322c4b45df0d
+          cargo clippy --locked -p bae-plugin -p bae-plugin-pixels -p bae-model -p bae-render -p xtask --all-targets -- -D warnings
