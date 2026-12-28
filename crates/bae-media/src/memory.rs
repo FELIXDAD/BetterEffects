@@ -156,7 +156,11 @@ pub(crate) fn look_at_the_card() {
     #[cfg(windows)]
     {
         let used = gpu_memory().map_or(0, |memory| memory.used);
-        let card = crate::media_foundation::on_the_card();
+        let mut card = crate::media_foundation::on_the_card();
+        if let (Some(card), Some(total)) = (&mut card, bae_gpu::pretended_card()) {
+            card.free = card.free.min(total.saturating_sub(used));
+            card.total = card.total.min(total);
+        }
         let room = card.map_or(0, |card| {
             let away = card.away >= 256 << 20;
             let looks = if away {
@@ -320,7 +324,12 @@ fn ram_for_bae() -> u64 {
 pub fn gpu_memory() -> Option<GpuMemory> {
     #[cfg(windows)]
     {
-        crate::media_foundation::video_memory()
+        let (card, budget) = (bae_gpu::pretended_card(), bae_gpu::pretended_budget());
+        crate::media_foundation::video_memory().map(|memory| GpuMemory {
+            budget: memory.budget.min(budget.unwrap_or(u64::MAX)),
+            total: memory.total.min(card.unwrap_or(u64::MAX)),
+            ..memory
+        })
     }
     #[cfg(target_vendor = "apple")]
     {
@@ -714,6 +723,14 @@ pub fn watch() {
                     );
                 }
                 if let Some(memory) = gpu_memory() {
+                    tracing::debug!(
+                        target: bae_gpu::MEMORY_LOG,
+                        used_mib = memory.used >> 20,
+                        limit_mib = memory.limit() >> 20,
+                        budget_mib = memory.budget >> 20,
+                        total_mib = memory.total >> 20,
+                        "graphics memory"
+                    );
                     let shared = memory.beside.is_some();
                     watcher.look(memory, shared && system_is_out(), Instant::now());
                     note_if_crowded(memory);
