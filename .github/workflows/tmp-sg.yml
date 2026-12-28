@@ -1,0 +1,19 @@
+name: tmp fields
+on: { push: { branches: ['tmp/sg-fields'] } }
+permissions: { contents: read }
+concurrency: { group: sg-fields, cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: line-tables-only, CARGO_PROFILE_TEST_DEBUG: line-tables-only, RUST_BACKTRACE: 1 }
+jobs:
+  t:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: 'tmp-sg-model', save-if: true, cache-on-failure: true }
+      - run: |
+          cargo test --locked -p bae-interop-ae 2>&1 | grep -v "Compiling\|Download\|\.\.\. ok" | tail -60; r=${PIPESTATUS[0]}
+          cargo clippy --locked -p bae-interop-ae --all-targets --no-deps -- -D warnings 2>&1 | tail -5; [ ${PIPESTATUS[0]} = 0 ] && exit $r; exit 1
