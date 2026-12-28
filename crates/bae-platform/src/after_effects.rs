@@ -15,6 +15,8 @@ pub enum Refused {
     Dialog,
     /// It does not answer the system: it is working.
     Busy,
+    /// More than one is open, and the system does not say which is meant.
+    Several,
     /// macOS: the user did not allow it.
     NotAllowed,
     Failed,
@@ -26,14 +28,19 @@ impl AfterEffects {
         imp::open().into_iter().next().map(AfterEffects)
     }
 
-    /// The one that copied what is on the clipboard, else the one that was in front last.
-    pub fn that_copied() -> Option<Self> {
-        imp::that_copied().map(AfterEffects)
+    /// The one that copied what is on the clipboard, or the only one.
+    pub fn that_copied() -> Result<Option<Self>, Refused> {
+        Ok(imp::that_copied()?.map(AfterEffects))
     }
 
     /// Its version: 26.
     pub fn version(&self) -> Option<u32> {
         self.0.version()
+    }
+
+    /// Has it be the one of its version that gets the next script, where several are open.
+    pub fn before_the_others(&self) -> Result<(), Refused> {
+        self.0.before_the_others()
     }
 
     /// Whether it could run a script now.
@@ -91,6 +98,7 @@ impl Asked {
 mod imp {
     use std::path::PathBuf;
     use std::process::Command;
+    use std::time::{Duration, Instant};
 
     use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM};
     use windows_sys::Win32::System::DataExchange::GetClipboardOwner;
@@ -98,9 +106,10 @@ mod imp {
         OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GWL_STYLE, GetClassNameW, GetWindowLongW, GetWindowThreadProcessId,
-        IsHungAppWindow, IsIconic, LSFW_LOCK, LSFW_UNLOCK, LockSetForegroundWindow, SW_RESTORE,
-        SetForegroundWindow, ShowWindow, WS_DISABLED,
+        EnumWindows, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongW,
+        GetWindowThreadProcessId, IsHungAppWindow, IsIconic, LSFW_LOCK, LSFW_UNLOCK,
+        LockSetForegroundWindow, SW_RESTORE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SetForegroundWindow, SetWindowPos, ShowWindow, WS_DISABLED,
     };
     use windows_sys::core::BOOL;
 
@@ -127,6 +136,9 @@ mod imp {
 
     /// What the class of its main window begins with; the version follows: `26.0`.
     const CLASS: &str = "AE_CApplication_";
+
+    /// How long a window may take to come before another; one that is working does not at all.
+    const TAKES_ITS_PLACE: Duration = Duration::from_millis(500);
 
     pub struct Open {
         window: HWND,
@@ -187,12 +199,15 @@ mod imp {
         }
     }
 
-    pub fn that_copied() -> Option<Open> {
+    pub fn that_copied() -> Result<Option<Open>, Refused> {
         // SAFETY: only reads; null where no window owns the clipboard.
         let owner = process_of(unsafe { GetClipboardOwner() });
         let mut open = open();
-        let at = open.iter().position(|ae| ae.process == owner);
-        (!open.is_empty()).then(|| open.swap_remove(at.unwrap_or(0)))
+        match open.iter().position(|ae| ae.process == owner) {
+            Some(at) => Ok(Some(open.swap_remove(at))),
+            None if open.len() > 1 => Err(Refused::Several),
+            None => Ok(open.pop()),
+        }
     }
 
     impl Open {
@@ -213,6 +228,27 @@ mod imp {
                 return Err(Refused::Dialog);
             }
             if hung { Err(Refused::Busy) } else { Ok(()) }
+        }
+
+        /// Where two of one version are open, the script goes to the one whose window is above the
+        /// other's (AE 26.0): this one's is put right behind the window in front.
+        pub fn before_the_others(&self) -> Result<(), Refused> {
+            let is_first = || open().first().is_none_or(|ae| ae.process == self.process);
+            if is_first() {
+                return Ok(());
+            }
+            // (Asked of its own thread, which may be working: BAE does not wait in there.)
+            let how = SWP_ASYNCWINDOWPOS | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            // SAFETY: a window that is gone is not moved; both are only named.
+            unsafe { SetWindowPos(self.window, GetForegroundWindow(), 0, 0, 0, 0, how) };
+            let since = Instant::now();
+            while !is_first() {
+                if since.elapsed() > TAKES_ITS_PLACE {
+                    return Err(Refused::Busy);
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(())
         }
 
         pub fn command(&self, script: &str) -> Command {
@@ -273,9 +309,9 @@ mod imp {
         })
     }
 
-    pub fn that_copied() -> Option<Open> {
-        // (macOS does not say who.)
-        open().into_iter().next()
+    pub fn that_copied() -> Result<Option<Open>, Refused> {
+        // (macOS does not say who; `is_ready` refuses where there are others.)
+        Ok(open().into_iter().next())
     }
 
     /// `Adobe After Effects 2026.app`: 26.
@@ -291,6 +327,14 @@ mod imp {
         }
 
         pub fn is_ready(&self) -> Result<(), Refused> {
+            match open().len() {
+                0 | 1 => Ok(()),
+                _ => Err(Refused::Several),
+            }
+        }
+
+        /// (`is_ready` refuses where there are others.)
+        pub fn before_the_others(&self) -> Result<(), Refused> {
             Ok(())
         }
 
@@ -346,8 +390,8 @@ mod imp {
         Vec::new()
     }
 
-    pub fn that_copied() -> Option<Open> {
-        None
+    pub fn that_copied() -> Result<Option<Open>, super::Refused> {
+        Ok(None)
     }
 
     impl Open {
@@ -355,6 +399,9 @@ mod imp {
             match *self {}
         }
         pub fn is_ready(&self) -> Result<(), super::Refused> {
+            match *self {}
+        }
+        pub fn before_the_others(&self) -> Result<(), super::Refused> {
             match *self {}
         }
         pub fn command(&self, _: &str) -> std::process::Command {

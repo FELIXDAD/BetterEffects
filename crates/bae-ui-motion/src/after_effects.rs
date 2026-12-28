@@ -27,6 +27,7 @@ use crate::{actions::ids, common, why};
 
 const NOT_OPEN: &str = "After Effects is not open.";
 const DIALOG: &str = "After Effects has a dialog open. Close it, then try again.";
+const SEVERAL: &str = "More than one After Effects is open. Close all but one, then copy again.";
 const BUSY: &str = "After Effects is busy. Try again when it is done.";
 const NOT_ALLOWED: &str = "BAE may not control After Effects. Allow it in System Settings ▸ Privacy & Security ▸ Automation.";
 const SILENT: &str =
@@ -47,6 +48,10 @@ const NO_FONTS: &str = "BAE does not find these fonts on this computer: {fonts}.
 pub(crate) const ZH: &[(&str, &str)] = &[
     (NOT_OPEN, "After Effects 没有打开。"),
     (DIALOG, "After Effects 正开着一个对话框，先关掉它再试。"),
+    (
+        SEVERAL,
+        "同时开着不止一个 After Effects，只留一个，再重新复制。",
+    ),
     (BUSY, "After Effects 正忙，等它做完再试。"),
     (
         NOT_ALLOWED,
@@ -338,11 +343,12 @@ impl Ae for System {
 
     fn ask(&self, what: What, file: &Path) -> Result<Said, Why> {
         let (ae, does) = match what {
-            What::Copy => (AfterEffects::that_copied(), "copy"),
+            What::Copy => (AfterEffects::that_copied().map_err(refused)?, "copy"),
             What::Paste => (AfterEffects::open(), "paste"),
         };
         let ae = ae.ok_or_else(|| tr(NOT_OPEN).to_owned())?;
         ae.is_ready().map_err(refused)?;
+        ae.before_the_others().map_err(refused)?;
         let failed = |e: &dyn std::fmt::Display| tr(FAILED).replace("{why}", &e.to_string());
         let folder = exchange()?;
         let script = folder.join("bae-layers.jsx");
@@ -395,6 +401,7 @@ fn refused(why: Refused) -> Why {
     let why = match why {
         Refused::Dialog => DIALOG,
         Refused::Busy => BUSY,
+        Refused::Several => SEVERAL,
         Refused::NotAllowed => NOT_ALLOWED,
         Refused::Failed => SILENT,
     };
