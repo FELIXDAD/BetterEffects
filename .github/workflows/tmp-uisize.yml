@@ -1,0 +1,36 @@
+name: tmp uisize pics win
+on: { push: { branches: ['tmp/uisize-pics-win'] } }
+permissions: { contents: read }
+concurrency: { group: 'uisize-pics-win', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  run:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: tmp/uisize-pics-src, fetch-depth: 2, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: 'uisize-win', save-if: false }
+      - run: cargo build --locked -p bae && mkdir -p ../exe && cp target/debug/bae.exe ../exe/bae.exe
+      - run: |
+          pip install pillow comtypes --quiet
+          powershell -c 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+          python uisize/window_sizes.py ../exe/bae.exe keep/sizes
+      - uses: actions/upload-artifact@v4
+        if: '!cancelled()'
+        with: { name: sizes, path: keep/sizes/*.png, retention-days: 5 }
+      - uses: actions/upload-artifact@v4
+        if: '!cancelled()'
+        with: { name: sizes-log, path: keep/sizes/log/*/bae.txt, retention-days: 2, if-no-files-found: ignore }
+      - if: '!cancelled()'
+        timeout-minutes: 8
+        run: python uisize/second_screen.py ../idd
+      - if: '!cancelled()'
+        timeout-minutes: 20
+        run: mkdir -p keep/two && python tools/windows/two_screens.py ../exe/bae.exe keep/two 2>&1 | tee keep/two/out.txt; exit ${PIPESTATUS[0]}
+      - uses: actions/upload-artifact@v4
+        if: '!cancelled()'
+        with: { name: two, path: "keep/two/*.*", retention-days: 5, if-no-files-found: ignore }
