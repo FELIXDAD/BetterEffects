@@ -404,6 +404,8 @@ pub struct Sharing {
     of_file: bool,
     /// Others had the project open at the last pump.
     others_here: bool,
+    /// Agents' sublayers that have changed at theirs since.
+    agents_there: std::collections::BTreeSet<SublayerId>,
     /// Others' edits wait to get into the project's file
     /// ([`bae_sync::FileNotes::others_unsaved`]).
     others_unsaved: bool,
@@ -1870,16 +1872,17 @@ impl Document {
 
     /// Run `f` on the project as an agent connected over MCP sees it: every
     /// command the app has, the project's named versions, and the user's side
-    /// (steps an agent writes as the user go on the user's undo stack and into
-    /// History; `selection` tells what they selected). Returns `f`'s result
-    /// and the undo labels written.
+    /// (`selection` tells what they selected). An agent writes its own sublayer,
+    /// in steps of its own. Returns `f`'s result and what was done: the agent
+    /// and the step's label.
     pub fn with_agent_workspace<R>(
         &mut self,
         selection: &dyn Fn() -> bae_agent::Selection,
         f: impl FnOnce(&mut bae_agent::WorkspaceMut<'_>) -> R,
-    ) -> (R, Vec<String>) {
+    ) -> (R, Vec<(String, String)>) {
         let registry = self.agent_registry();
         let read_only = self.read_only();
+        let elsewhere = self.agents_elsewhere();
         let shared = self.versions.clone();
         let mut versions = shared.lock();
         let before = versions.history.version();
@@ -1889,13 +1892,13 @@ impl Document {
         let queue = |job| queued.borrow_mut().push(job);
         let line = versions.line.clone();
         let log = self.history.clone();
-        let label_next = |label: &str| {
+        let label_next = |agent: &str, label: &str| {
             if let Some(log) = &log {
-                // "claude-code: Create Layer": History shows the command's name
-                // in the UI language.
+                // History shows the command's name in the UI language.
                 log.label_next(shown_label(label));
             }
-            written.borrow_mut().push(label.to_owned());
+            let step = (agent.to_owned(), label.to_owned());
+            written.borrow_mut().push(step);
         };
         self.agent_change.lock().unwrap().take();
         self.agent_busy
@@ -1905,9 +1908,9 @@ impl Document {
             registry: &registry,
             history: &mut versions.history,
             user: Some(bae_agent::UserSide {
-                author: &self.author,
                 label_next: &label_next,
                 selection,
+                elsewhere: &|id| elsewhere.contains(id),
                 line,
                 branches: Some(&queue),
                 saves: None,
@@ -1916,11 +1919,10 @@ impl Document {
         });
         self.agent_busy
             .store(false, std::sync::atomic::Ordering::Relaxed);
-        // Who changed what: the agent the last call's label names.
+        // Who changed what: the agent of the last step.
         let agent = written
             .borrow()
             .last()
-            .and_then(|l| l.split_once(": "))
             .and_then(|(agent, _)| AuthorId::new(&format!("agent:{agent}")).ok());
         if let (Some(agent), Some((path, attr))) = (agent, self.agent_change.lock().unwrap().take())
         {
@@ -2422,6 +2424,7 @@ impl Document {
             placing,
             of_file: self.is_file(),
             others_here: false,
+            agents_there: std::collections::BTreeSet::new(),
             others_unsaved: false,
             recovering: self.is_file(),
             set_aside: None,
@@ -2434,6 +2437,23 @@ impl Document {
     /// snapshots that can wait, wait (`bae_sync::Activity`, #1110).
     pub fn note_activity(&self) {
         self.activity.touch();
+    }
+
+    /// The sublayers that agents of others who have the project open write now.
+    fn agents_elsewhere(&self) -> std::collections::BTreeSet<SublayerId> {
+        let Some(sharing) = self.sharing.as_ref().filter(|s| s.others_here) else {
+            return Default::default();
+        };
+        let others = sharing
+            .connection()
+            .map(|c| c.presence())
+            .unwrap_or_default();
+        let at_work = others.iter().flat_map(|other| &other.state.agents);
+        let at_work = at_work.filter_map(|agent| bae_agent::AgentIdentity::new(&agent.name).ok());
+        let at_work = at_work.map(|agent| agent.proposal_layer().clone());
+        at_work
+            .chain(sharing.agents_there.iter().cloned())
+            .collect()
     }
 
     /// The shared folder's link, while the project is shared.
@@ -2946,6 +2966,15 @@ impl Document {
             sharing.others_here = !connection.presence().is_empty();
         }
         let first_came = alone && sharing.others_here;
+        if !sharing.others_here {
+            sharing.agents_there.clear();
+        } else if !first_came {
+            // (What comes with the first of them may be from long ago. The rest of an
+            // event's sublayers are ours: `Stage::mend_crossed`.)
+            let came = outcome.events.iter().filter_map(|e| e.sublayers.first());
+            let came = came.filter(|id| id.is_agent_proposal());
+            sharing.agents_there.extend(came.cloned());
+        }
         sharing.others_unsaved = file.others_unsaved;
         // The folder's edits are all here: is there something nobody saved?
         let recovered = sharing.recovering && online && connection.behind(&docs).is_empty();
@@ -5334,6 +5363,71 @@ mod tests {
         // The link took everything: nothing is left unsaved.
         assert!(!alice.is_dirty());
         assert!(links_closed(&mut alice));
+    }
+
+    /// A project has the sublayer of an agent from last time: the next of its name goes on
+    /// with it, also when somebody else has the project open. Only while an agent of theirs
+    /// writes it, it is that one's.
+    #[test]
+    fn an_agents_sublayer_is_anothers_only_while_they_write_it() {
+        use bae_agent::{AgentIdentity, AgentSession, Permission, Selection, Step};
+
+        fn writes(doc: &mut Document, session: &mut AgentSession, value: f64) -> String {
+            let params = serde_json::json!({"path": "/Comp1", "attr": "note",
+                "value": {"type": "float", "value": value}});
+            let command = "attr.set".to_owned();
+            let step = Step { command, params };
+            let (done, _) = doc.with_agent_workspace(&Selection::default, |ws| {
+                session.execute(ws, None, &[step]).map(|_| ())
+            });
+            done.unwrap();
+            session.identity().name().to_owned()
+        }
+        let claude = || {
+            let name = AgentIdentity::new("claude-code").unwrap();
+            AgentSession::new(name, Permission::AnyLayer)
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (mut alice, mut bob) = shared_pair(dir.path());
+        assert_eq!(writes(&mut alice, &mut claude(), 1.0), "claude-code");
+        alice.save().unwrap();
+        for doc in [&mut alice, &mut bob] {
+            assert!(stop(doc));
+        }
+
+        let path = dir.path().join("Shared.bae");
+        let [mut alice, mut bob] = ["alice", "bob"].map(|who| {
+            let mut doc = Document::new(None);
+            doc.author = AuthorId::new(&format!("user:{who}")).unwrap();
+            doc.open(&path).unwrap();
+            doc.share(ClientId::new(who).unwrap(), Arc::new(|| {}))
+                .unwrap();
+            let link = doc.sharing.as_mut().unwrap().connection.as_mut();
+            link.unwrap().set_presence(bae_sync::PresenceState {
+                name: who.into(),
+                ..Default::default()
+            });
+            doc
+        });
+        let here = |doc: &Document| doc.sharing().is_some_and(|s| s.others_here);
+        sync_until(&mut alice, &mut bob, |a, b| here(a) && here(b));
+        // (And what is on its way is there.)
+        for _ in 0..20 {
+            alice.pump_sync();
+            bob.pump_sync();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let layer = SublayerId::new("agent/claude-code").unwrap();
+        let mut hers = claude();
+        assert_eq!(writes(&mut alice, &mut hers, 2.0), "claude-code");
+        sync_until(&mut alice, &mut bob, |_, b| {
+            b.agents_elsewhere().contains(&layer)
+        });
+        assert_eq!(writes(&mut bob, &mut claude(), 3.0), "claude-code-2");
+        assert_eq!(writes(&mut alice, &mut hers, 4.0), "claude-code");
+        for doc in [&mut alice, &mut bob] {
+            assert!(stop(doc));
+        }
     }
 
     /// Someone who joins through a hub has no `project.json`: the project

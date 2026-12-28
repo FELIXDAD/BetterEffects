@@ -707,6 +707,19 @@ impl Sublayer {
             .map(|n| &n.path)
     }
 
+    /// Whether what there is in `parent` is up to weaker sublayers: here are only
+    /// `over`s, of no type and in no order of their own. (One of a prim that is
+    /// made nowhere is of none.)
+    pub(crate) fn only_over(&self, parent: &PrimPath) -> bool {
+        let Some(at) = self.parent_id(parent) else {
+            return true;
+        };
+        let kids = self.child_ids(at).iter();
+        let mut nodes = kids.filter_map(|id| self.nodes.get(id));
+        let over = |spec: &PrimSpec| spec.specifier != Specifier::Def && spec.prim_type.is_none();
+        !self.orders.has(parent) && nodes.all(|node| over(&node.spec))
+    }
+
     /// Parent-first traversal in the tree's authored sibling order, including
     /// `under` itself. Unlike `paths`, this is suitable for transferring specs.
     pub fn ordered_paths(&self, under: Option<&PrimPath>) -> Vec<PrimPath> {

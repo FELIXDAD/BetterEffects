@@ -131,7 +131,7 @@ glTF、GLB、OBJ、FBX 直接当图层用，和文字、灯光在同一个合成
 
 ### 让 AI 动手
 
-BAE 自带 MCP 接口。动图是 Claude 写的 MCP 调用从空工程一步步搭出这段蓝色动效（4 倍速），每一步都能看、能撤。
+BAE 自带 MCP 接口。动图是 Claude 写的 MCP 调用从空工程一步步搭出这段蓝色动效（4 倍速），每一步都能看、能撤。你和每个 AI 各写各的层、各撤各的，谁也不会撤掉别人做的。
 
 [文档 →](docs/agent-guide/connect-claude-code.md)
 
