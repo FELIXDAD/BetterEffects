@@ -347,7 +347,7 @@ incremental = false
 
 # Cold-path dependencies are optimized for size (ARCHITECTURE §11): CLI, MCP/async
 # runtime, JSON and schemas, archives and hashing, menus/clipboard, URL/Unicode tables,
-# image codecs used at import time, and BAE's own UI/agent/platform glue. Per-frame paths (wgpu, naga, vello, egui painting,
+# image codecs used at import time, and BAE's own UI/agent/platform glue. Per-frame paths (wgpu, vello, egui painting,
 # loro, bae-render/bae-anim, the png export encoder) keep opt-level 3. Measured in the PR that added this.
 # The application crate itself (apps/bae). Its level is also the level of the last
 # step of the whole program: with `lto = "fat"` the crates come unvectorized and
@@ -527,6 +527,16 @@ opt-level = "z"
 [profile.release.package.rfd]
 opt-level = "z"
 [profile.release.package.codespan-reporting]
+opt-level = "s"
+# Shaders are translated once each, when they are first used (start-up, a new effect); the driver
+# compiles them after that, which takes far longer.
+[profile.release.package.naga]
+opt-level = "s"
+# Opens the sound device; the samples are bae-media's.
+[profile.release.package.cpal]
+opt-level = "s"
+# Names in crash reports.
+[profile.release.package.rustc-demangle]
 opt-level = "s"
 [profile.release.package.image]
 opt-level = "s"
