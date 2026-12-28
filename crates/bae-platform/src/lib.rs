@@ -35,6 +35,7 @@ pub mod settings;
 pub mod single_instance;
 pub mod sound;
 mod stack;
+pub mod system;
 mod time;
 #[cfg(windows)]
 pub mod unseen;
@@ -154,30 +155,53 @@ pub fn reveal(path: &std::path::Path) {
     }
 }
 
+/// Shows `path`, or the nearest folder above it that is there. It looks for that on a thread
+/// of its own: a share that is gone takes seconds to say so.
+pub fn reveal_nearest(path: std::path::PathBuf) {
+    let caller = std::thread::current();
+    // (What a test starts belongs to it: nothing is opened, see `recorded`.)
+    let test = caller.name().filter(|name| name.contains("::"));
+    let looks = std::thread::Builder::new()
+        .name(test.unwrap_or("bae-reveal").to_owned())
+        .spawn(move || {
+            let there = path.ancestors().find(|p| p.exists());
+            reveal(there.unwrap_or(&path));
+        });
+    if let Err(error) = looks {
+        tracing::warn!("nothing revealed: {error}");
+    }
+}
+
 /// Plays the system's alert sound (Export ▸ Play Sound When Render
 /// Finishes).
 pub fn alert_sound() {
-    if recorded(Launch::Sound) {
-        return;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        #[link(name = "AppKit", kind = "framework")]
-        unsafe extern "C" {
-            fn NSBeep();
-        }
-        // SAFETY: AppKit's NSBeep takes no arguments and may be called from
-        // any thread.
-        unsafe { NSBeep() };
-    }
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
-        use windows_sys::Win32::UI::WindowsAndMessaging::MB_OK;
-        // SAFETY: MessageBeep only queues the sound.
-        unsafe { MessageBeep(MB_OK) };
+    if !recorded(Launch::Sound) {
+        beep();
     }
 }
+
+#[cfg(target_os = "macos")]
+fn beep() {
+    #[link(name = "AppKit", kind = "framework")]
+    unsafe extern "C" {
+        fn NSBeep();
+    }
+    // SAFETY: AppKit's NSBeep takes no arguments and may be called from
+    // any thread.
+    unsafe { NSBeep() };
+}
+
+#[cfg(windows)]
+fn beep() {
+    use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
+    use windows_sys::Win32::UI::WindowsAndMessaging::MB_OK;
+    // SAFETY: MessageBeep only queues the sound.
+    unsafe { MessageBeep(MB_OK) };
+}
+
+/// Other systems have none.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn beep() {}
 
 /// explorer.exe's argument selecting `path`: `/select,"<path>"`.
 #[cfg_attr(not(windows), allow(dead_code))]

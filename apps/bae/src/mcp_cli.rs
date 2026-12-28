@@ -283,8 +283,12 @@ impl AppModule for McpCliModule {
             }
             let workspace = workspace.shared();
             let tracks = crate::agent_track::AgentTracks::new(ctx.app, frames.clone(), false);
+            let effects = bae_effects::registries::ae_effect_lookup(ctx.app.resources());
             let mut server = BaeMcpServer::new(workspace.clone(), options)
                 .with_renderer(frames)
+                .with_effects(bae_agent::EffectLookup::new(move |name| {
+                    effects(name).map(Arc::new)
+                }))
                 .with_analyses(Arc::new(tracks))
                 .with_audit_log(Arc::new(audit))
                 .with_footage_reader(Arc::new(bae_ui_motion::import::read_footage))
@@ -327,4 +331,30 @@ fn attach(state_dir: &std::path::Path) -> anyhow::Result<()> {
         std::io::stdout().lock(),
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use bae_model::DynCommand;
+
+    /// A release build has what agents read about the parameters as text; a test of
+    /// `bae-agent` compares it with the types of the commands it knows. That is all of them.
+    #[test]
+    fn no_command_of_the_app_is_without_its_schema() {
+        let text = include_str!("../../../crates/bae-model/command-schemas.txt");
+        let mut app = crate::app_builder().build();
+        let commands = app.registry::<dyn DynCommand>().snapshot();
+        let all = bae_agent::agent_registry(commands.iter().map(|e| e.item().clone()));
+        let without: Vec<&str> = all
+            .infos()
+            .filter(|info| info.owner.is_none())
+            .map(|info| info.id.as_str())
+            .filter(|id| !text.lines().any(|line| line.split('\t').next() == Some(id)))
+            .collect();
+        assert!(
+            without.is_empty(),
+            "Name the crate of {without:?} in crates/bae-agent/tests/command_schemas.rs, \
+             then run: cargo xtask schemas"
+        );
+    }
 }

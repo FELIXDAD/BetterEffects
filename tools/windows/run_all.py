@@ -18,11 +18,16 @@ SAMPLES = os.path.join(HERE, "..", "..", "crates", "bae-interop-ae", "tests", "a
 TESTS = [
     ("paste_keys", "eyes", 15, []),
     ("press_keys", "eyes", 15, ["--often"]),
+    ("reveal_keys", "eyes", 10, []),
     ("use_mouse", "eyes", 15, ["--often"]),
     ("change_scale", "eyes", 5, []),
     ("fetch_ahead", "eyes", 5, []),
     ("quiet_scripts", "eyes", 10, []),
     ("own_folders", "eyes", 15, []),
+    ("auto_save", "eyes", 25, []),
+    ("panel_checks", "eyes", 5, []),
+    ("covered_panel", "eyes", 10, []),
+    ("fill_expressions", "eyes", 10, []),
 ]
 
 

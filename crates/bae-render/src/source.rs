@@ -633,6 +633,12 @@ pub trait LayerSource: Send + Sync {
         request: &SourceRequest,
     ) -> Result<GpuImage, RenderError>;
 
+    /// What it draws is as its file was before: the frame is drawn again until the file can be
+    /// read as it is now, and not kept.
+    fn unfinished(&self) -> bool {
+        false
+    }
+
     /// Whether [`render`](Self::render) takes a texture from the frame's pool
     /// for each image, instead of handing out one it keeps or that was drawn
     /// with the frame's batch (what a frame will take is worked out before it
@@ -886,6 +892,23 @@ pub trait SourceProvider: Send + Sync {
     fn planes(&self, _content: &CustomContent) -> Option<Arc<[ContentPlane]>> {
         None
     }
+
+    /// What a layer draws at the times of `contents` as pictures that only move, bottom
+    /// first (a text layer's characters): blurred like layers, each drawn once. `None`
+    /// when it changes in another way.
+    fn moving(&self, _contents: &[CustomContent]) -> Option<Vec<MovingContent>> {
+        None
+    }
+}
+
+/// A picture that moves in its layer ([`SourceProvider::moving`]).
+#[derive(Clone, Debug)]
+pub struct MovingContent {
+    /// What it draws, in layer space.
+    pub content: CustomContent,
+    pub opacity: f32,
+    /// Where it is at each of the times: applied before the layer's transform.
+    pub places: Vec<glam::DAffine2>,
 }
 
 /// One of the 3D planes a layer's content is drawn as (Per-character 3D: a

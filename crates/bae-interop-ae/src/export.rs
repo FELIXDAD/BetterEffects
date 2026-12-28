@@ -382,6 +382,12 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "psd:layer",
         "psd:canvas",
         "psd:layer_name",
+        // And one of an Illustrator or PDF file (`bae_model::art_layer`).
+        "ai:layer",
+        "ai:layer_name",
+        "ai:layer_count",
+        "ai:layer_area",
+        "ai:page",
     ];
     const COMP: &[&str] = &[
         "name",
@@ -512,6 +518,8 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         _ => ITEM,
     };
     list.contains(&attr)
+        // (The `.aep` writer has a place for it, a script has not.)
+        || prim_type == "Comp" && attr.starts_with(bae_model::schema::DEFAULT_CAMERA)
 }
 
 /// The AE property of `attr` of a `prim_type` prim laid out as `layout`.

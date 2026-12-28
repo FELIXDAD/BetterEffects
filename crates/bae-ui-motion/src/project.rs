@@ -1095,7 +1095,8 @@ impl Panel for ProjectPanel {
                     let resp = ui
                         .allocate_rect(rest, Sense::click())
                         .labeled(egui::WidgetType::Other, tr("Project Items"));
-                    if resp.clicked() {
+                    // (AE 26: with Shift or Cmd/Ctrl nothing changes.)
+                    if resp.clicked() && !ui.input(|i| i.modifiers.shift || i.modifiers.command) {
                         session.lock().selected_items.clear();
                     }
                     if bae_ui::clicks::double_clicked(&resp) {

@@ -950,6 +950,15 @@
   var compSetter = function (field) {
     return function (v) { H("setComp", { path: this._p, field: field, value: v }); };
   };
+  // Beyond what AE takes it says so, in the words it has for it.
+  var compNumber = function (field, min, max, whole) {
+    var set = compSetter(field);
+    return function (v) {
+      if (whole && v % 1 !== 0) badValue(field, v + " is not an integer.");
+      if (!(v >= min && v <= max)) badValue(field, "Value " + v + " out of range " + min + " to " + max + ".");
+      set.call(this, v);
+    };
+  };
   CompItem.prototype = derive(AVItem.prototype, {
     constructor: { value: CompItem },
     width: { get: function () { return this._i().width; }, set: compSetter("width") },
@@ -982,10 +991,10 @@
     workAreaDuration: { get: function () { return this._i().workAreaDuration; }, set: compSetter("workAreaDuration") },
     displayStartTime: { get: function () { return this._i().displayStartTime; }, set: compSetter("displayStartTime") },
     resolutionFactor: { get: function () { return this._i().resolutionFactor.slice(); }, set: compSetter("resolutionFactor") },
-    shutterAngle: { get: function () { return this._i().shutterAngle; }, set: compSetter("shutterAngle") },
-    shutterPhase: { get: function () { return this._i().shutterPhase; }, set: compSetter("shutterPhase") },
-    motionBlurSamplesPerFrame: { get: function () { return this._i().motionBlurSamplesPerFrame; }, set: compSetter("motionBlurSamplesPerFrame") },
-    motionBlurAdaptiveSampleLimit: { get: function () { return this._i().motionBlurAdaptiveSampleLimit; }, set: compSetter("motionBlurAdaptiveSampleLimit") },
+    shutterAngle: { get: function () { return this._i().shutterAngle; }, set: compNumber("shutterAngle", 0, 720) },
+    shutterPhase: { get: function () { return this._i().shutterPhase; }, set: compNumber("shutterPhase", -360, 360) },
+    motionBlurSamplesPerFrame: { get: function () { return this._i().motionBlurSamplesPerFrame; }, set: compNumber("motionBlurSamplesPerFrame", 2, 64, true) },
+    motionBlurAdaptiveSampleLimit: { get: function () { return this._i().motionBlurAdaptiveSampleLimit; }, set: compNumber("motionBlurAdaptiveSampleLimit", 16, 256, true) },
     motionBlur: { get: function () { return this._i().motionBlur; }, set: compSetter("motionBlur") },
     frameBlending: { get: function () { return this._i().frameBlending; }, set: compSetter("frameBlending") },
     draft3d: { get: function () { return this._i().draft3d; }, set: compSetter("draft3d") },
@@ -1342,6 +1351,17 @@
       value: { type: "string", value: JSON.stringify(list) } } });
     return this;
   };
+  // How much of its layer an effect's layer parameter reads: 1 its source, 2 with its
+  // masks, 3 with its masks and effects (the menu beside it in Effect Controls).
+  // BAE's own: After Effects' scripts cannot reach that menu.
+  Object.defineProperty(Property.prototype, "layerSource", {
+    configurable: true,
+    get: function () {
+      var n = H("layerSource", { path: this._p, attr: this._a });
+      return n === null ? undefined : n;
+    },
+    set: function (n) { H("layerSource", { path: this._p, attr: this._a, value: Number(n) }); },
+  });
   Property.prototype.keyLabel = function (i) { return keyData(this, i).label; };
   Property.prototype.setLabelAtKey = function (i, label) { editKey(this, i, { label: Number(label) }); };
   Property.prototype.isInterpolationTypeValid = function (type) {
@@ -2374,6 +2394,9 @@
     set startTime(v) { layerSetter("startTime").call(this, v); },
     get stretch() { return this._i().stretch; },
     set stretch(v) {
+      // (AE makes 1 of what is nearer to 0.)
+      if (!(v >= -9900 && v <= 9900)) badValue("stretch", "Value " + v + " out of range -9900 to 9900.");
+      if (v > -1 && v < 1) v = v < 0 ? -1 : 1;
       H("invoke", { id: "layer.time_stretch", params: { layers: [this._p], stretch: Number(v) } });
     },
     get enabled() { return this._i().enabled; },
@@ -2482,7 +2505,9 @@
   };
   // Transform properties directly on the layer (`layer.position`), as AE allows.
   TRANSFORM.concat([AIMED_TRANSFORM[0]]).forEach(function (d) {
+    // (Open: `shortcuts` has others for two of them. A plug-in's script is strict about that.)
     Object.defineProperty(Layer.prototype, d[3], {
+      configurable: true,
       get: function () { return this.transform[d[3]]; },
     });
   });

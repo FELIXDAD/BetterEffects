@@ -7,8 +7,9 @@
 
 use std::collections::HashSet;
 
+use bae_aex::effect::AexEffect;
 use bae_aex::effect::dialog::{self, DialogAction};
-use bae_model::effect::{ParamKind, STATE_ATTR, param_attr};
+use bae_model::effect::{LAYER_STAGES, ParamKind, STATE_ATTR, param_attr};
 use bae_model::{EffectDef, EffectParamDef, PrimPath, Time, Value};
 use bae_motion::query;
 use bae_ui::theme::{self, color};
@@ -17,6 +18,7 @@ use bae_ui::{Accessible as _, PanelContext, tr};
 use egui::{Color32, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::json;
 
+use super::BoxText;
 use crate::common::{self, Edit, EvalCache};
 use crate::session::SharedSession;
 
@@ -147,12 +149,6 @@ fn row_twirl(def: &EffectDef, param: &EffectParamDef) -> Option<bool> {
 /// size says whether it does.
 fn is_own(def: &EffectDef, param: &EffectParamDef) -> bool {
     def.plugin.is_some() && param.flags.custom_ui
-}
-
-/// An AE plug-in's effect, not one of BAE's own.
-fn is_ae_plugin(def: &EffectDef) -> bool {
-    let plugin = def.plugin.as_ref();
-    plugin.is_some_and(|p| p.id == bae_aex::catalog::OWNER)
 }
 
 /// Colorama's Output Cycle row, which twirls AE's colour wheel open.
@@ -655,6 +651,13 @@ pub(crate) fn show(
     if effects.is_empty() {
         return false;
     }
+    // Left of what is in the rows is empty (under them: the effects' arrows are
+    // there), as is all below them.
+    let margin = ui.available_rect_before_wrap();
+    let margin = margin.with_max_x(margin.left() + 18.0);
+    let margin = ui.interact(margin, ui.id().with("margin"), Sense::click());
+    let margin = margin.labeled(egui::WidgetType::Other, tr("Effect Controls"));
+    empty_place(ui, session, &margin);
     let registries = super::registries(cx.resources);
     if cx.focused && state.rename.is_none() && bae_ui::panel_key_pressed(ui, egui::Key::Enter) {
         let s = session.lock();
@@ -703,7 +706,7 @@ pub(crate) fn show(
                     if ui.button(&preset.name).clicked() {
                         let time = query::to_key_time(cx.stage, effect, now);
                         let parts = preset.parts();
-                        let values = parts.effects.iter().flat_map(|e| &e.values);
+                        let values = parts.content.effects.iter().flat_map(|e| &e.values);
                         let edits: Vec<_> = values.map(|(attr,value)| {
                             json!({"path":effect,"time":time,"attr":attr,"value":value})
                         }).collect();
@@ -737,8 +740,10 @@ pub(crate) fn show(
     let rest = ui.available_rect_before_wrap();
     let end = ui.allocate_rect(
         Rect::from_min_size(rest.min, vec2(rest.width(), rest.height().max(ROW_H))),
-        Sense::hover(),
+        Sense::click(),
     );
+    let end = end.labeled(egui::WidgetType::Other, tr("Effect Controls"));
+    empty_place(ui, session, &end);
     if let Some(dragged) = end.dnd_hover_payload::<super::EffectDrag>()
         && let Some(moved) = dragged.moved_within(layer)
     {
@@ -754,6 +759,14 @@ pub(crate) fn show(
         }
     }
     true
+}
+
+/// A click on an empty place deselects the effects, and the layer stays selected
+/// (AE 26; with Shift or Cmd/Ctrl nothing changes).
+fn empty_place(ui: &Ui, session: &SharedSession, place: &egui::Response) {
+    if place.clicked() && !ui.input(|i| i.modifiers.shift || i.modifiers.command) {
+        session.lock().select_effects(Vec::new());
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1035,7 +1048,7 @@ fn params(
         let control = controls.as_ref().and_then(|map| map.get(&param.id));
         let param = if let Some(u) = control {
             let mut p = param.clone();
-            p.name.clone_from(&u.name);
+            super::rename(&mut p, u);
             p.flags.disabled = u.disabled;
             p.flags.hidden = u.hidden;
             if let (ParamKind::Popup { options }, Some(items)) = (&mut p.kind, &u.choices) {
@@ -1161,7 +1174,8 @@ fn params(
             });
             continue;
         }
-        let own = plugin.as_ref().and_then(|fx| fx.own_control(param.id));
+        let fx = plugin.as_deref();
+        let own = fx.and_then(|fx| fx.own_control(param.id));
         let button = if matches!(param.kind, ParamKind::Button) {
             plugin
                 .as_ref()
@@ -1178,12 +1192,12 @@ fn params(
             let specified = bae_motion::camera_track::Settings::read(cx.stage, effect).shot == 4;
             ui.add_enabled_ui(specified, |ui| {
                 param_row(
-                    ui, cx, session, eval, state, effect, def, param, depth, now, button, own,
+                    ui, cx, session, eval, state, effect, def, param, depth, now, button, own, fx,
                 );
             });
         } else {
             param_row(
-                ui, cx, session, eval, state, effect, def, param, depth, now, button, own,
+                ui, cx, session, eval, state, effect, def, param, depth, now, button, own, fx,
             );
         }
     }
@@ -1203,6 +1217,7 @@ fn param_row(
     now: Time,
     button: Option<&str>,
     own: Option<[f32; 2]>,
+    plugin: Option<&AexEffect>,
 ) {
     let stage = cx.stage;
     let attr = param_attr(row_param(eval, stage, effect, def, param.id, now));
@@ -1279,29 +1294,20 @@ fn param_row(
                 .unwrap_or_default()
         })
         .unwrap_or_default();
-    // A layer's source menu (Source, Masks, Effects & Masks): its id, the
-    // chosen option and the options.
-    // AE plug-ins do not know of it: their definitions lack it, AE shows it all the same.
-    let source_menu = matches!(param.kind, ParamKind::Layer)
-        .then(|| {
-            let id = bae_effects::layer_stage_id(param.id);
-            let (options, first) = match def.param(id).map(|p| (&p.kind, &p.default)) {
-                Some((ParamKind::Popup { options }, first)) => (options.clone(), first.clone()),
-                None if is_ae_plugin(def) => {
-                    let all = ["Source", "Masks", "Effects & Masks"];
-                    (all.map(str::to_owned).to_vec(), None)
-                }
-                _ => return None,
-            };
-            let set = common::current_value(eval.get(stage), stage, effect, &param_attr(id), now);
-            let current = match set.or(first) {
-                Some(Value::Int(n)) => n,
-                _ => 1,
-            };
-            Some((id, current, options))
-        })
-        .flatten();
+    // A layer's source menu: its id and the chosen option. AE has it beside the menu of
+    // every layer parameter, whatever the effect and the layer, on None too (AE 26.2.1);
+    // the effect itself does not know of it.
+    let source_menu = matches!(param.kind, ParamKind::Layer).then(|| {
+        let id = bae_effects::layer_stage_id(param.id);
+        let set = common::current_value(eval.get(stage), stage, effect, &param_attr(id), now);
+        let first = || def.param(id)?.default.clone();
+        let current = super::stage_number(set.or_else(first));
+        (id, current)
+    });
     let mut stage_choice = None;
+    // Where a checkbox says what it is.
+    let box_text =
+        matches!(param.kind, ParamKind::Checkbox).then(|| super::box_text(def, param, plugin));
     let lumetri = def.match_name == "ADBE Lumetri";
     // Lumetri's custom controls open under their row (AE twirls them too).
     let hue_range = is_hue_range(def, param);
@@ -1362,10 +1368,9 @@ fn param_row(
                 }
             }
         }
-        // AE: a checkbox's name is beside the box, its name column is empty;
-        // a name without a stopwatch starts where the stopwatch would be.
+        // A name without a stopwatch starts where the stopwatch would be.
         goto(ui, x + if animatable { NAME_X } else { 27.0 });
-        if !matches!(param.kind, ParamKind::Checkbox) {
+        if box_text != Some(BoxText::Beside) {
             let w = (left + value_x(ui) - 4.0 - ui.cursor().left()).max(0.0);
             let (r, name) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::click());
             // AE: double-clicking a property name reveals it in the Timeline.
@@ -1395,9 +1400,9 @@ fn param_row(
                 &attr,
             );
         } else {
-            // A checkbox's name is beside its box: its marks stay at the end
-            // of the (empty) name column, in line with the others, and so
-            // does its row for the pointers on it.
+            // The name is beside the box: its marks stay at the end of the
+            // (empty) name column, in line with the others, and so does its
+            // row for the pointers on it.
             let w = (left + value_x(ui) - 4.0 - ui.cursor().left()).max(0.0);
             let row = Rect::from_min_size(ui.cursor().min, vec2(w, ROW_H));
             crate::presence::property_row(ui, cx, effect, &attr, row);
@@ -1529,13 +1534,13 @@ fn param_row(
                     );
                     return;
                 }
-                if let Some((_, current, options)) = &source_menu {
+                if let Some((_, current)) = &source_menu {
                     // AE 26: the layer menu and its source menu side by side.
                     let half =
                         ((value_right(ui) - ui.cursor().left()) / 2.0 - 2.0).clamp(50.0, 120.0);
                     let id = ui.id().with(("fx-param", effect.as_str(), param.id));
                     edit = layer_picker(ui, cx, effect, id, value.as_ref(), half);
-                    let options: Vec<String> = options.iter().map(|o| tr(o).to_owned()).collect();
+                    let options = LAYER_STAGES.map(|o| tr(o).to_owned());
                     let text = options
                         .get(*current as usize - 1)
                         .cloned()
@@ -1562,6 +1567,7 @@ fn param_row(
                     expression,
                     now,
                     button,
+                    box_text.as_ref(),
                 );
             });
         }
@@ -1584,7 +1590,7 @@ fn param_row(
         session.lock().scrub = None;
         return;
     }
-    if let (Some((id, ..)), Some(n)) = (&source_menu, stage_choice) {
+    if let (Some((id, _)), Some(n)) = (&source_menu, stage_choice) {
         common::apply_edit(
             cx,
             session,
@@ -1936,6 +1942,7 @@ fn own_control(
     }
     let own = state.own.entry((effect.clone(), param.id)).or_default();
     super::plugin_ui::show(ui, cx, own, control);
+    own.inform(session);
 }
 
 /// AE 26's effect popup: a dark well from the value column toward the panel's
@@ -2018,6 +2025,7 @@ fn value_control(
     expression: bool,
     now: Time,
     button: Option<&str>,
+    box_text: Option<&BoxText>,
 ) -> Edit {
     let id = ui.id().with(("fx-param", effect.as_str(), param.id));
     // Lumetri's selectors: a swatch and an eyedropper (white balance, the
@@ -2080,12 +2088,14 @@ fn value_control(
         ParamKind::Checkbox => {
             let on = value.and_then(Value::as_bool).unwrap_or(false);
             let mut now_on = on;
-            // AE: the box 1 pt into the value column, its text 4 pt after it
-            // (the name, or AE's own box label where that differs).
-            let text = bae_effects::box_label(&def.match_name, param.id)
-                .map_or(label, |(en, zh)| if super::chinese() { zh } else { en });
+            // AE: the box 1 pt into the value column, its text 4 pt after it.
+            let (text, called) = match &box_text {
+                Some(BoxText::Beside) | None => (label, label),
+                Some(BoxText::Name) => ("", label),
+                Some(BoxText::Both(text)) => (text.as_str(), text.as_str()),
+            };
             ui.add_space(1.0);
-            if widgets::checkbox_spaced(ui, &mut now_on, text, 4.0).changed() {
+            if widgets::checkbox_named(ui, &mut now_on, text, called, 4.0).changed() {
                 Edit::Commit(Value::Bool(now_on))
             } else {
                 Edit::None
@@ -2363,7 +2373,7 @@ fn popup_index(value: Option<&Value>) -> i64 {
     }
 }
 
-/// A Layer parameter: "None" or a layer of the same comp (AE).
+/// A Layer parameter: "None" or a layer of the effect's comp ([`super::layer_choices`]).
 fn layer_picker(
     ui: &mut Ui,
     cx: &PanelContext<'_>,
@@ -2372,17 +2382,8 @@ fn layer_picker(
     value: Option<&Value>,
     width: f32,
 ) -> Edit {
-    let layers = super::layer_of(effect)
-        .and_then(|l| query::owning_comp(cx.stage, &l))
-        .map(|comp| query::comp_layers(cx.stage, &comp))
-        .unwrap_or_default();
-    let name = |p: &PrimPath| query::display_name_of(cx.stage, p);
-    let items: Vec<_> = layers
-        .iter()
-        .enumerate()
-        .map(|(i, l)| (l.clone(), format!("{}. {}", i + 1, name(l))))
-        .collect();
-    prim_picker(ui, cx, id, value, &items, width)
+    let items = super::layer_choices(cx.stage, effect);
+    prim_picker(ui, id, value, &items, width)
 }
 
 /// A Path parameter: "None" or a mask of the effect's layer (AE).
@@ -2401,37 +2402,39 @@ fn mask_picker(
         })
         .collect();
     let width = (value_right(ui) - ui.cursor().left()).clamp(60.0, 200.0);
-    prim_picker(ui, cx, id, value, &items, width)
+    prim_picker(ui, id, value, &items, width)
 }
 
-/// "None" or one of `items` (prim, menu text) in AE's popup well, `width`
-/// points wide. A reference to a prim that no longer exists shows as "None";
-/// choosing "None" writes an empty string.
+/// "None", a line, and `items` (prim, menu text) in AE's popup well, `width`
+/// points wide. A reference to a prim that is not one of them (any more) shows
+/// as "None"; choosing "None" writes an empty string.
 fn prim_picker(
     ui: &mut Ui,
-    cx: &PanelContext<'_>,
     id: egui::Id,
     value: Option<&Value>,
     items: &[(PrimPath, String)],
     width: f32,
 ) -> Edit {
+    const BEFORE: usize = 2;
     let current = match value {
-        Some(Value::PrimRef(p)) if cx.stage.prim(p).is_some() => Some(p),
+        Some(Value::PrimRef(p)) => items.iter().position(|(item, _)| item == p),
         _ => None,
     };
-    let shown = current.map_or_else(
-        || tr("None").to_owned(),
-        |p| query::display_name_of(cx.stage, p),
-    );
-    let options: Vec<String> = std::iter::once(tr("None").to_owned())
-        .chain(items.iter().map(|(_, text)| text.clone()))
+    let none = tr("None");
+    let shown = current.map_or(none, |i| items[i].1.as_str());
+    let line = (!items.is_empty()).then_some("(-");
+    let options: Vec<String> = std::iter::once(none)
+        .chain(line)
+        .chain(items.iter().map(|(_, text)| text.as_str()))
+        .map(str::to_owned)
         .collect();
-    let index = current
-        .and_then(|c| items.iter().position(|(p, _)| p == c))
-        .map_or(1, |i| i as i64 + 2);
-    match popup_well(ui, id, &shown, &shown, &options, index, width) {
+    let index = current.map_or(1, |i| (i + BEFORE + 1) as i64);
+    match popup_well(ui, id, shown, shown, &options, index, width) {
         Some(1) => Edit::Commit(Value::String(String::new())),
-        Some(n) => Edit::Commit(Value::PrimRef(items[n as usize - 2].0.clone())),
+        Some(n) => match items.get((n as usize).wrapping_sub(BEFORE + 1)) {
+            Some((prim, _)) => Edit::Commit(Value::PrimRef(prim.clone())),
+            None => Edit::None,
+        },
         None => Edit::None,
     }
 }
@@ -2658,6 +2661,7 @@ mod tests {
                         );
                         value_control(
                             ui, &mut cx, &effect, &def, &param, None, "Edit", false, time, caption,
+                            None,
                         );
                     },
                 );

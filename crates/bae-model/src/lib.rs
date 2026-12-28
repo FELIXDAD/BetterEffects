@@ -10,6 +10,7 @@
 //!
 //! This crate has no GPU, window or platform dependencies.
 
+pub mod art_layer;
 pub mod asset;
 mod attr;
 mod attr_map;
@@ -30,6 +31,7 @@ mod ids;
 mod json;
 mod kept;
 pub mod layer_styles;
+pub mod limits;
 mod op;
 mod parts;
 mod path;
@@ -52,7 +54,7 @@ pub use child_order::Place;
 pub use cold_sort::ColdSort;
 pub use command::{
     BY_ITSELF, Command, CommandError, CommandInfo, CommandOutput, CommandRegistry, DynCommand,
-    PREVIEW, ParamsSchema, UNDO_GROUP, take_by_itself, take_preview, take_undo_group,
+    PREVIEW, ParamsSchema, UNDO_GROUP, schema_in, take_by_itself, take_preview, take_undo_group,
 };
 pub use compose::{Opinion, PrimView};
 pub use effect::{
@@ -81,7 +83,7 @@ pub use text::{
     TextStyle,
 };
 pub use time::{FrameRate, Time, TimeRange};
-pub use value::{BezierPath, FeatherPoint, Value, ValueType, base64_bytes, drawable};
+pub use value::{BezierPath, Bytes, FeatherPoint, Value, ValueType, base64_bytes, drawable};
 
 /// Re-exported for `bae-sync` (version vectors, export modes).
 pub use loro;

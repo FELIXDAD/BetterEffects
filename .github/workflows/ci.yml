@@ -127,7 +127,7 @@ jobs:
         # These are the crates whose tests run egui.
         run: |
           failed=0
-          for crate in bae-ui bae-ui-motion bae; do
+          for crate in bae-ui bae-ui-motion bae-shell bae; do
             cargo test --locked --no-fail-fast -p "$crate" || failed=1
           done
           exit $failed
@@ -387,7 +387,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [paste_keys, press_keys, use_mouse, quiet_scripts, change_scale, own_folders]
+        test: [paste_keys, press_keys, use_mouse, quiet_scripts, change_scale, own_folders, auto_save, panel_checks, covered_panel, reveal_keys, fill_expressions]
     steps:
       - uses: actions/checkout@v4
 

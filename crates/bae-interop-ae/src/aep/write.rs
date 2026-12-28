@@ -2,8 +2,8 @@
 //! Layouts measured from our own AE 26 projects, not a project template.
 use super::versions::{self, FORMAT, VERSION};
 use super::{
-    BLEND_MODES, LETTERS_ORIENT, LIGHT_TYPES, QUALITIES, TRACK_MATTES, TRANSFORM, footage_colors,
-    format_error, settings, trackers,
+    BLEND_MODES, LETTERS_ORIENT, LIGHT_TYPES, QUALITIES, TRACK_MATTES, TRANSFORM, default_camera,
+    footage_colors, format_error, settings, trackers,
 };
 use crate::mapping::mesh;
 use crate::{Error, Interchange, names};
@@ -254,7 +254,7 @@ fn size(t: &PrimTree) -> (u16, u16) {
 /// A time as AE keeps a layer's start, in and out points: seconds as a
 /// fraction, `base` ticks when it falls on one, else the simplest fraction
 /// within one BAE time unit.
-fn time_pair(b: &mut [u8], at: usize, seconds: f64, base: u32) {
+pub(super) fn time_pair(b: &mut [u8], at: usize, seconds: f64, base: u32) {
     let ticks = seconds * f64::from(base);
     let exact = simplest_fraction(seconds.abs(), 1. / 705_600_000., u64::from(i32::MAX as u32))
         .filter(|(n, _)| (ticks - ticks.round()).abs() >= 1e-6 && *n <= i32::MAX as u32);
@@ -417,7 +417,7 @@ fn assign(
 /// The id a thing has in the project (0: none) where the one of the file
 /// (`ae:id`) is another, in an [`Interchange`] from [`with_ids`]. A project
 /// nothing was changed in is the same with its ids as without.
-const OWN_ID: &str = "ae:own_id";
+pub(super) const OWN_ID: &str = "ae:own_id";
 
 pub(super) fn id_in(t: &PrimTree, attr: &str) -> Option<u32> {
     let id = number(t, attr, 0.) as u32;
@@ -855,6 +855,7 @@ impl<'a> Index<'a> {
             let comp = (path, (w, h));
             out.layer(b"Layr", self.layer(l, id, clock, duration, zoom, comp)?);
         }
+        let seen_through = default_camera::as_layer(t);
         // Even a 2D comp must have exactly 1 default, 6 side and 3 custom
         // cameras, and a separate marker layer. None are user layers.
         for (i, label) in [
@@ -890,7 +891,11 @@ impl<'a> Index<'a> {
                 ld[99] = 2;
                 ld[131] = 4;
             } else {
-                ld[38] = 68;
+                ld[38] = match i == 0 && !default_camera::aims(t) {
+                    true => 4,
+                    // Towards its point of interest.
+                    false => 68,
+                };
                 ld[39] = 1;
                 ld[61] = 4;
                 ld[131] = 2;
@@ -906,12 +911,19 @@ impl<'a> Index<'a> {
                 group.markers(t, clock)?;
             }
             let zoom = super::default_zoom(w.into(), number(t, "pixel_aspect", 1.));
+            let kept = (i == 0).then_some(&seen_through);
+            let middle = [f64::from(w) / 2., f64::from(h) / 2.];
             group.subgroup(
                 "ADBE Transform Group",
-                hidden_transform(i, [f64::from(w) / 2., f64::from(h) / 2.], zoom, clock)?,
+                hidden_transform(i, middle, zoom, clock, kept)?,
             );
             if i < 10 {
-                group.subgroup("ADBE Camera Options Group", Chunks::group("-_0_/-"));
+                let mn = "ADBE Camera Options Group";
+                let mut options = Chunks::group("-_0_/-");
+                if let Some(kept) = kept {
+                    options.attributes(kept, clock, &[mn])?;
+                }
+                group.subgroup(mn, options);
             }
             l.list(b"tdgp", group.end());
             l.list(b"Gide", guides(None));
@@ -1409,8 +1421,14 @@ fn guides(guides: Option<&Value>) -> Chunks {
 /// (0), the six side views (1–6: 5000 pixels out, front, left, top, back,
 /// right, bottom), the three custom views (7–9: a default zoom out, up and
 /// to the left, centre and right), the marker layer (10). Without it AE
-/// does not save the project.
-fn hidden_transform(i: usize, center: [f64; 2], zoom: f64, timing: Timing) -> Result<Chunks> {
+/// does not save the project. `kept`: what the layer has of its own.
+fn hidden_transform(
+    i: usize,
+    center: [f64; 2],
+    zoom: f64,
+    timing: Timing,
+    kept: Option<&PrimTree>,
+) -> Result<Chunks> {
     let [x, y] = center;
     let number = |v: f64| AttrSpec::with_value(Value::Float(v));
     let point = |v: [f64; 3]| AttrSpec::with_value(Value::Vec3(v));
@@ -1448,6 +1466,20 @@ fn hidden_transform(i: usize, center: [f64; 2], zoom: f64, timing: Timing) -> Re
         props.push(("ADBE Rotate Y", number(0.)));
     }
     props.push(("ADBE Envir Appear in Reflect", number(1.)));
+    for (at, mn) in TRANSFORM.iter().enumerate() {
+        let key = names::encode_names(&["ADBE Transform Group", mn]);
+        let Some(a) = kept.and_then(|t| t.spec.attrs.get(&key)) else {
+            continue;
+        };
+        let before = |known: &str| TRANSFORM.iter().take(at).any(|mn| *mn == known);
+        match props.iter().position(|(known, _)| known == mn) {
+            Some(i) => props[i].1 = a.clone(),
+            None => {
+                let place = props.iter().rposition(|(known, _)| before(known));
+                props.insert(place.map_or(0, |i| i + 1), (*mn, a.clone()));
+            }
+        }
+    }
     let mut transform = Chunks::group("-_0_/-");
     for (mn, a) in &props {
         if *mn == "ADBE Orientation" {
@@ -1962,6 +1994,7 @@ fn asset(
     let mut opt;
     let mut alias = None;
     let mut psd = None;
+    let mut art = None;
     if let Some(Value::Color(c)) = value(t, "solid_color") {
         put(&mut s, 22, *b"Soli");
         s[73] = 3;
@@ -2069,6 +2102,18 @@ fn asset(
             }
             fixed(&mut opt[344..600], &layer.name);
             psd = Some(layer);
+        }
+        // One of an Illustrator or PDF file, as `super::footage` reads it.
+        let of_file = bae_model::art_layer::ArtLayer::read(|key| value(t, key));
+        if let Some(layer) = of_file.filter(|_| &codec == b"TEXT") {
+            word(&mut opt, 48, layer.of.unwrap_or(layer.index + 1));
+            opt[61] = 1;
+            fixed(&mut opt[68..582], &layer.name);
+            for (i, side) in layer.area.iter().flatten().enumerate() {
+                let side = (side * 65536.0).round() as i32;
+                put(&mut opt, 16 + 4 * i, side.to_be_bytes());
+            }
+            art = Some(layer);
         }
         if importer.generic() {
             s[if sequence { 114 } else { 112 }] = 8;
@@ -2197,10 +2242,15 @@ fn asset(
         put(&mut s, 192, layer.index.to_be_bytes());
         s[199] = u8::from(layer.canvas);
     }
+    if let Some(layer) = &art {
+        word(&mut s, 192, layer.index);
+        s[199] = u8::from(layer.area.is_none());
+    }
     s[212] = 1;
     pin.leaf(b"sspc", &s);
-    // One layer of a PSD: its name, which AE finds it by with the index.
-    pin.text(psd.as_ref().map_or("", |l| l.name.as_str()));
+    // One layer of a file: its name, which AE finds it by with the index.
+    let of_psd = psd.as_ref().map(|l| l.name.as_str());
+    pin.text((of_psd.or(art.as_ref().map(|l| l.name.as_str()))).unwrap_or(""));
     if let Some((a, names)) = alias {
         pin.list(b"Als2", a);
         pin.0.extend(names.0);

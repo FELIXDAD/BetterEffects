@@ -621,6 +621,14 @@ impl SourceResolver for Resolver<'_> {
         self.providers.get(&content.provider)?.planes(content)
     }
 
+    fn moving(&mut self, contents: &[CustomContent]) -> Option<Vec<crate::MovingContent>> {
+        let provider = &contents.first()?.provider;
+        if contents.iter().any(|c| c.provider != *provider) {
+            return None;
+        }
+        self.providers.get(provider)?.moving(contents)
+    }
+
     fn is_still(&mut self, layer: &PrimPath, content: u64, shown: crate::IRect) -> bool {
         (self.stills.as_mut()).is_some_and(|stills| stills.is_still(layer, content, shown))
     }
@@ -1559,6 +1567,9 @@ impl Renderer {
             .fingerprint(),
             comp,
         });
+        let again = (images.as_deref())
+            .map(|keys| crate::layer_cache::read_again(&graph, keys))
+            .unwrap_or_default();
         // Failures of this frame's effects only.
         let _ = crate::effect::take_effect_failures();
         let _ = crate::effect::take_effect_shortages();
@@ -1581,6 +1592,7 @@ impl Renderer {
                     // The frame cache keeps the frame itself.
                     keep_output: lookup.is_none(),
                     only: self.drawn_before.as_ref(),
+                    again: &again,
                     overwritten_before: &self.overwritten_before,
                 }),
             &mut self.shadow_maps,
