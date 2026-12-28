@@ -67,6 +67,7 @@ mod menus;
 mod menus_over_panels;
 mod modal_text_edit;
 mod monkey;
+mod narrow_window;
 mod panel_parity;
 mod plugin_waits;
 mod preference_controls;
@@ -103,6 +104,7 @@ mod startup;
 mod stress;
 mod switches_respond;
 mod text_orientation;
+mod text_size;
 #[cfg(any(target_os = "macos", windows))]
 mod timeline;
 #[cfg(any(target_os = "macos", windows))]
