@@ -1,0 +1,1699 @@
+### cp uisize/strip_time.rs crates/bae-ui/tests/strip_time.rs && for i in 1 2 3; do cargo test --locked --release -p bae-ui --test strip_time -- --nocapture; done
+cp: cannot create regular file 'crates/bae-ui/tests/strip_time.rs': No such file or directory
+### cargo clippy --locked -p bae-ui -p bae-ui-motion -p bae-ui-collab --all-targets -- -D warnings
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded byteorder-lite v0.1.0
+  Downloaded adler2 v2.0.1
+  Downloaded cfg-if v1.0.5
+  Downloaded errno v0.3.15
+  Downloaded fdeflate v0.3.7
+  Downloaded accesskit v0.24.1
+  Downloaded accesskit_consumer v0.35.0
+  Downloaded ahash v0.8.12
+  Downloaded allocator-api2 v0.2.21
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded pollster v1.0.3
+  Downloaded potential_utf v0.1.6
+  Downloaded polycool v0.4.0
+  Downloaded postcard v1.1.3
+  Downloaded arref v0.1.0
+  Downloaded target-features v0.1.6
+  Downloaded futures-intrusive v0.5.0
+  Downloaded ppv-lite86 v0.2.21
+  Downloaded rand_chacha v0.3.1
+  Downloaded rquickjs-core v0.14.0
+  Downloaded sharded-slab v0.1.7
+  Downloaded syn v2.0.119
+  Downloaded presser v0.3.1
+  Downloaded rand_xoshiro v0.7.0
+  Downloaded regex-syntax v0.8.12
+  Downloaded proc-macro2 v1.0.107
+  Downloaded ref-cast v1.0.27
+  Downloaded regex-lite v0.1.9
+  Downloaded quick-error v2.0.1
+  Downloaded quote v1.0.47
+  Downloaded raw-window-handle v0.6.2
+  Downloaded relative-path v2.0.3
+  Downloaded renderdoc-sys v1.1.0
+  Downloaded rand_core v0.9.5
+  Downloaded rayon v1.12.0
+  Downloaded roxmltree v0.21.2
+  Downloaded rquickjs v0.14.0
+  Downloaded rust-motion-color v1.1.0
+  Downloaded rustc_version v0.4.1
+  Downloaded profiling v1.0.18
+  Downloaded rustc-hash v1.1.0
+  Downloaded svg_fmt v0.4.5
+  Downloaded rand v0.8.8
+  Downloaded rand_core v0.6.4
+  Downloaded cursor-icon v1.2.0
+  Downloaded append-only-bytes v0.1.12
+  Downloaded colorchoice v1.0.5
+  Downloaded strsim v0.11.1
+  Downloaded symphonia-codec-pcm v0.6.1
+  Downloaded clap_lex v1.1.2
+  Downloaded cobs v0.3.0
+  Downloaded cpufeatures v0.3.1
+  Downloaded anstyle-query v1.1.5
+  Downloaded bit-set v0.10.0
+  Downloaded cfg_aliases v0.2.2
+  Downloaded constant_time_eq v0.6.1
+  Downloaded anstyle-parse v1.0.0
+  Downloaded darling_macro v0.20.11
+  Downloaded enum-as-inner v0.5.1
+  Downloaded dasp_sample v0.11.0
+  Downloaded dpi v0.1.2
+  Downloaded dyn-clone v1.0.20
+  Downloaded embedded-io v0.6.1
+  Downloaded ensure-cov v0.1.0
+  Downloaded calloop-wayland-source v0.4.1
+  Downloaded document-features v0.2.12
+  Downloaded equivalent v1.0.3
+  Downloaded bit_field v0.10.4
+  Downloaded derive_arbitrary v1.5.0
+  Downloaded dlib v0.5.3
+  Downloaded enum-as-inner v0.6.1
+  Downloaded futures-core v0.3.34
+  Downloaded smol_str v0.2.2
+  Downloaded dirs-sys v0.5.0
+  Downloaded downcast-rs v1.2.1
+  Downloaded embedded-io v0.4.0
+  Downloaded extended v0.1.0
+  Downloaded itoa v1.0.19
+  Downloaded rustc-hash v2.1.3
+  Downloaded scoped-tls v1.0.1
+  Downloaded scopeguard v1.2.0
+  Downloaded stable_deref_trait v1.2.1
+  Downloaded thread_local v1.1.10
+  Downloaded utf8_iter v1.1.0
+  Downloaded utf8parse v0.2.2
+  Downloaded aho-corasick v1.1.5
+  Downloaded leb128 v0.2.7
+  Downloaded lebe v0.5.3
+  Downloaded nohash-hasher v0.2.0
+  Downloaded nonmax v0.5.5
+  Downloaded parley_emoji v0.13.0
+  Downloaded self_cell v1.3.0
+  Downloaded simd-adler32 v0.3.10
+  Downloaded synstructure v0.14.0
+  Downloaded wayland-protocols-misc v0.3.12
+  Downloaded xcursor v0.3.11
+  Downloaded zerofrom v0.1.8
+  Downloaded zerofrom-derive v0.1.8
+  Downloaded zeroize_derive v1.5.0
+  Downloaded anstyle v1.0.14
+  Downloaded as-raw-xcb-connection v1.0.1
+  Downloaded bytemuck_derive v1.12.1
+  Downloaded displaydoc v0.2.7
+  Downloaded foldhash v0.2.0
+  Downloaded rustversion v1.0.23
+  Downloaded serde_columnar_derive v0.3.7
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded smallvec v1.16.6
+  Downloaded static_assertions v1.1.0
+  Downloaded thiserror v1.0.69
+  Downloaded tinystr v0.8.5
+  Downloaded alsa-sys v0.4.0
+  Downloaded anstream v1.0.0
+  Downloaded archery v1.2.3
+  Downloaded bit-vec v0.9.1
+  Downloaded byteorder v1.5.0
+  Downloaded constant_time_eq v0.4.2
+  Downloaded directories v6.0.0
+  Downloaded ecolor v0.36.2
+  Downloaded either v1.19.0
+  Downloaded enum_dispatch v0.3.13
+  Downloaded fax v0.2.7
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded fnv v1.0.7
+  Downloaded font-types v0.12.7
+  Downloaded generic-btree v0.10.8
+  Downloaded heck v0.4.1
+  Downloaded heck v0.5.0
+  Downloaded is_terminal_polyfill v1.70.2
+  Downloaded lazy_static v1.5.1
+  Downloaded loro-kv-store v1.18.0
+  Downloaded matchers v0.2.0
+  Downloaded md5 v0.7.0
+  Downloaded multiversion v0.8.1
+  Downloaded num-rational v0.4.2
+  Downloaded parlance v0.1.1
+  Downloaded semver v1.0.28
+  Downloaded serde_columnar v0.3.14
+  Downloaded serde_spanned v1.1.3
+  Downloaded shlex v2.0.1
+  Downloaded slab v0.4.12
+  Downloaded smithay-clipboard v0.7.3
+  Downloaded spin v0.9.9
+  Downloaded symphonia-bundle-flac v0.6.1
+  Downloaded symphonia-codec-aac v0.6.1
+  Downloaded symphonia-common v0.6.1
+  Downloaded symphonia-format-riff v0.6.1
+  Downloaded symphonia-metadata v0.6.1
+  Downloaded tempfile v3.27.0
+  Downloaded thiserror v2.0.21
+  Downloaded thiserror-impl v1.0.69
+  Downloaded thiserror-impl v2.0.21
+  Downloaded type-map v0.5.1
+  Downloaded utf_types v1.0.0
+  Downloaded wayland-protocols-experimental v20250721.0.1
+  Downloaded wayland-protocols-wlr v0.3.12
+  Downloaded zeroize v1.9.2
+  Downloaded anyhow v1.0.104
+  Downloaded arbitrary v1.5.0
+  Downloaded autocfg v1.5.1
+  Downloaded bytemuck v1.25.2
+  Downloaded crossbeam-deque v0.8.8
+  Downloaded crossbeam-epoch v0.9.21
+  Downloaded crossbeam-utils v0.8.23
+  Downloaded darling v0.20.11
+  Downloaded diff v0.1.13
+  Downloaded emath v0.36.2
+  Downloaded glifo v0.2.0
+  Downloaded guillotiere v0.7.0
+  Downloaded lz4_flex v0.11.7
+  Downloaded memmap2 v0.9.12
+  Downloaded num-iter v0.1.46
+  Downloaded num-traits v0.2.19
+  Downloaded parley_data v0.13.0
+  Downloaded parley_engine v0.13.0
+  Downloaded pollster v0.4.0
+  Downloaded pretty_assertions v1.4.1
+  Downloaded quick_cache v0.6.24
+  Downloaded rayon-core v1.13.0
+  Downloaded rtrb v0.4.1
+  Downloaded safe_arch v0.7.4
+  Downloaded schemars_derive v1.2.3
+  Downloaded serde v1.0.229
+  Downloaded serde_core v1.0.229
+  Downloaded serde_derive v1.0.229
+  Downloaded symphonia v0.6.1
+  Downloaded symphonia-bundle-mp3 v0.6.1
+  Downloaded symphonia-format-isomp4 v0.6.1
+  Downloaded twox-hash v2.1.5
+  Downloaded wayland-scanner v0.31.11
+  Downloaded xkbcommon-dl v0.4.2
+  Downloaded zune-core v0.5.3
+  Downloaded zune-inflate v0.2.54
+  Downloaded bitflags v2.13.2
+  Downloaded clap v4.6.8
+  Downloaded codespan-reporting v0.13.1
+  Downloaded crc32fast v1.5.5
+  Downloaded egui-wgpu v0.36.2
+  Downloaded fastrand v2.5.0
+  Downloaded fontique v0.13.0
+  Downloaded gethostname v1.1.0
+  Downloaded gpu-allocator v0.28.0
+  Downloaded icu_locale_fallback v2.3.0
+  Downloaded icu_locale_fallback_data v2.3.0
+  Downloaded num v0.4.3
+  Downloaded num-complex v0.4.6
+  Downloaded peniko v0.6.1
+  Downloaded quick-xml v0.41.0
+  Downloaded ruzstd v0.9.1
+  Downloaded schemars v1.2.3
+  Downloaded symphonia-core v0.6.1
+  Downloaded tiff v0.11.3
+  Downloaded toml_datetime v1.1.3+spec-1.1.0
+  Downloaded toml_writer v1.2.0+spec-1.1.0
+  Downloaded tracing-attributes v0.1.31
+  Downloaded typed-path v0.13.0
+  Downloaded wayland-csd-frame v0.3.0
+  Downloaded wayland-cursor v0.31.14
+  Downloaded wayland-sys v0.31.11
+  Downloaded web-time v1.1.0
+  Downloaded wgpu-core-deps-windows-linux-android v30.0.2
+  Downloaded wgpu-naga-bridge v30.0.2
+  Downloaded writeable v0.6.4
+  Downloaded x11-dl v2.21.0
+  Downloaded xxhash-rust v0.8.21
+  Downloaded yeslogic-fontconfig-sys v6.0.1
+  Downloaded yoke v0.8.4
+  Downloaded yoke-derive v0.8.4
+  Downloaded zmij v1.0.23
+  Downloaded alsa v0.11.0
+  Downloaded arboard v3.7.0
+  Downloaded arrayvec v0.7.8
+  Downloaded bytes v1.12.2
+  Downloaded calloop v0.14.5
+  Downloaded color v0.3.3
+  Downloaded darling_core v0.20.11
+  Downloaded egui-winit v0.36.2
+  Downloaded egui_kittest v0.36.2
+  Downloaded hash32 v0.2.1
+  Downloaded iana-time-zone v0.1.65
+  Downloaded icu_collections v2.3.0
+  Downloaded icu_locale_core v2.4.0
+  Downloaded ident_case v1.0.1
+  Downloaded image-webp v0.2.4
+  Downloaded itertools v0.11.0
+  Downloaded libloading v0.8.9
+  Downloaded multiversion-macros v0.8.1
+  Downloaded nu-ansi-term v0.50.3
+  Downloaded num-integer v0.1.47
+  Downloaded parley v0.13.0
+  Downloaded percent-encoding v2.3.2
+  Downloaded rust-motion-cms v1.1.0
+  Downloaded serde_json v1.0.154
+  Downloaded smithay-client-toolkit v0.20.0
+  Downloaded toml v1.2.1+spec-1.1.0
+  Downloaded toml_parser v1.1.5+spec-1.1.0
+  Downloaded vello_encoding v0.12.0
+  Downloaded wayland-protocols v0.32.13
+  Downloaded weezl v0.1.12
+  Downloaded yansi v1.0.1
+  Downloaded zune-jpeg v0.5.15
+  Downloaded arc-swap v1.9.5
+  Downloaded calloop v0.13.0
+  Downloaded effectcraft-psd v0.9.2
+  Downloaded euclid v0.22.14
+  Downloaded flate2 v1.1.11
+  Downloaded getrandom v0.2.17
+  Downloaded getrandom v0.3.4
+  Downloaded getrandom v0.4.3
+  Downloaded hash32 v0.3.1
+  Downloaded icu_normalizer_data v2.3.0
+  Downloaded indexmap v2.14.2
+  Downloaded linebender_resource_handle v0.1.1
+  Downloaded loro-rle v1.6.0
+  Downloaded miniz_oxide v0.8.9
+  Downloaded once_cell v1.21.4
+  Downloaded option-ext v0.2.0
+  Downloaded png v0.18.1
+  Downloaded rust-motion-psd v1.1.0
+  Downloaded tinyvec v1.13.3
+  Downloaded vello v0.12.0
+  Downloaded xkeysym v0.2.1
+  Downloaded icu_provider v2.4.0
+  Downloaded jobserver v0.1.35
+  Downloaded kittest v0.4.0
+  Downloaded lock_api v0.4.14
+  Downloaded memchr v2.8.3
+  Downloaded syn v1.0.109
+  Downloaded tracing-core v0.1.36
+  Downloaded tracing-log v0.2.0
+  Downloaded version_check v0.9.5
+  Downloaded wayland-client v0.31.15
+  Downloaded half v2.7.1
+  Downloaded litemap v0.8.3
+  Downloaded litrs v1.0.1
+  Downloaded log v0.4.35
+  Downloaded loro_fractional_index v1.18.0
+  Downloaded miniz_oxide v0.9.1
+  Downloaded naga-types v30.0.2
+  Downloaded parking_lot v0.12.5
+  Downloaded unicode-general-category v1.1.0
+  Downloaded unicode-ident v1.0.27
+  Downloaded wide v0.7.33
+  Downloaded zerovec-derive v0.11.7
+  Downloaded cc v1.11.2
+  Downloaded eframe v0.36.2
+  Downloaded heapless v0.7.17
+  Downloaded heapless v0.8.0
+  Downloaded imbl-sized-chunks v0.2.0
+  Downloaded loro-thunderdome v0.6.2
+  Downloaded parking_lot_core v0.9.12
+  Downloaded pin-project-lite v0.2.18
+  Downloaded pkg-config v0.3.34
+  Downloaded vello_cpu v0.1.0
+  Downloaded wayland-backend v0.3.17
+  Downloaded clap_builder v4.6.7
+  Downloaded icu_properties v2.3.0
+  Downloaded kurbo v0.13.1
+  Downloaded loro-delta v1.18.0
+  Downloaded ordered-float v5.5.1
+  Downloaded polling v3.11.0
+  Downloaded skrifa v0.44.0
+  Downloaded uuid v1.29.3
+  Downloaded x11rb v0.13.2
+  Downloaded zerotrie v0.2.5
+  Downloaded heapless v0.9.4
+  Downloaded imbl v7.0.2
+  Downloaded itertools v0.12.1
+  Downloaded syn v3.0.10
+  Downloaded unicode-segmentation v1.13.3
+  Downloaded wgpu-types v30.0.2
+  Downloaded blake3 v1.8.7
+  Downloaded fearless_simd v0.4.1
+  Downloaded num-bigint v0.4.8
+  Downloaded wgpu v30.0.2
+  Downloaded hashbrown v0.16.1
+  Downloaded hashbrown v0.17.1
+  Downloaded icu_properties_data v2.3.0
+  Downloaded libm v0.2.16
+  Downloaded skrifa v0.49.0
+  Downloaded unicode-normalization v0.1.26
+  Downloaded winnow v1.0.5
+  Downloaded zerocopy-derive v0.8.63
+  Downloaded chrono v0.4.45
+  Downloaded cpal v0.18.2
+  Downloaded moxcms v0.8.1
+  Downloaded rustix v0.38.44
+  Downloaded zerovec v0.11.9
+  Downloaded itertools v0.15.0
+  Downloaded tracing-subscriber v0.3.23
+  Downloaded exr v1.74.3
+  Downloaded rustix v1.1.6
+  Downloaded image v0.25.10
+  Downloaded unicode-width v0.2.3
+  Downloaded zlib-rs v0.6.8
+  Downloaded read-fonts v0.41.0
+  Downloaded x11rb-protocol v0.13.2
+  Downloaded zip v9.8.0
+  Downloaded egui v0.36.2
+  Downloaded harfrust v0.15.0
+  Downloaded tracing v0.1.44
+  Downloaded ufbx v0.11.8
+  Downloaded zerocopy v0.8.63
+  Downloaded regex-automata v0.4.19
+  Downloaded loro v1.18.0
+  Downloaded winit v0.30.13
+  Downloaded icu_normalizer v2.3.0
+  Downloaded linesweeper v0.5.0
+  Downloaded pxfm v0.1.30
+  Downloaded read-fonts v0.46.0
+  Downloaded libc v0.2.191
+  Downloaded glam v0.34.3
+  Downloaded naga v30.0.2
+  Downloaded rquickjs-sys v0.14.0
+  Downloaded linux-raw-sys v0.4.15
+  Downloaded linux-raw-sys v0.12.1
+  Downloaded icu_segmenter_data v2.3.0
+  Downloaded icu_segmenter v2.3.0
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.229
+   Compiling serde v1.0.229
+    Checking cfg-if v1.0.5
+   Compiling autocfg v1.5.1
+   Compiling libm v0.2.16
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling libc v0.2.191
+    Checking once_cell v1.21.4
+    Checking log v0.4.35
+   Compiling num-traits v0.2.19
+    Checking bitflags v2.13.2
+    Checking foldhash v0.2.0
+    Checking stable_deref_trait v1.2.1
+    Checking equivalent v1.0.3
+    Checking allocator-api2 v0.2.21
+   Compiling zerocopy v0.8.63
+   Compiling thiserror v2.0.21
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling cc v1.11.2
+    Checking scopeguard v1.2.0
+    Checking lock_api v0.4.14
+    Checking hashbrown v0.17.1
+   Compiling pkg-config v0.3.34
+   Compiling parking_lot_core v0.9.12
+    Checking libloading v0.8.9
+   Compiling synstructure v0.14.0
+   Compiling zmij v1.0.23
+    Checking either v1.19.0
+   Compiling cfg_aliases v0.2.2
+    Checking simd-adler32 v0.3.10
+   Compiling rustix v1.1.6
+    Checking hashbrown v0.16.1
+    Checking num-complex v0.4.6
+    Checking tracing-core v0.1.36
+    Checking adler2 v2.0.1
+    Checking linux-raw-sys v0.12.1
+    Checking indexmap v2.14.2
+    Checking pin-project-lite v0.2.18
+   Compiling crc32fast v1.5.5
+    Checking byteorder v1.5.0
+   Compiling getrandom v0.3.4
+   Compiling version_check v0.9.5
+   Compiling serde_derive v1.0.229
+   Compiling bytemuck_derive v1.12.1
+   Compiling thiserror-impl v2.0.21
+    Checking bytemuck v1.25.2
+   Compiling zerofrom-derive v0.1.8
+   Compiling yoke-derive v0.8.4
+   Compiling zerocopy-derive v0.8.63
+    Checking smallvec v1.16.6
+    Checking arrayvec v0.7.8
+    Checking parking_lot v0.12.5
+   Compiling tracing-attributes v0.1.31
+    Checking zerofrom v0.1.8
+   Compiling getrandom v0.4.3
+   Compiling thiserror v1.0.69
+   Compiling thiserror-impl v1.0.69
+    Checking yoke v0.8.4
+   Compiling ahash v0.8.12
+    Checking miniz_oxide v0.9.1
+    Checking zlib-rs v0.6.8
+    Checking memchr v2.8.3
+    Checking flate2 v1.1.11
+    Checking tracing v0.1.44
+   Compiling serde_json v1.0.154
+   Compiling rustversion v1.0.23
+    Checking itoa v1.0.19
+    Checking rustc-hash v2.1.3
+   Compiling semver v1.0.28
+   Compiling rustc_version v0.4.1
+    Checking num-integer v0.1.47
+   Compiling ident_case v1.0.1
+   Compiling fnv v1.0.7
+   Compiling strsim v0.11.1
+   Compiling heapless v0.7.17
+   Compiling darling_core v0.20.11
+    Checking num-bigint v0.4.8
+    Checking hash32 v0.2.1
+    Checking itertools v0.11.0
+    Checking dlib v0.5.3
+    Checking spin v0.9.9
+    Checking num-rational v0.4.2
+    Checking num-iter v0.1.46
+    Checking cobs v0.3.0
+    Checking hash32 v0.3.1
+    Checking getrandom v0.2.17
+   Compiling syn v1.0.109
+   Compiling heapless v0.9.4
+    Checking rand_core v0.6.4
+    Checking postcard v1.1.3
+    Checking num v0.4.3
+   Compiling derive_arbitrary v1.5.0
+    Checking thread_local v1.1.10
+   Compiling heck v0.5.0
+    Checking append-only-bytes v0.1.12
+   Compiling heapless v0.8.0
+    Checking ppv-lite86 v0.2.21
+    Checking loro-rle v1.6.0
+    Checking rand_chacha v0.3.1
+   Compiling enum-as-inner v0.6.1
+    Checking safe_arch v0.7.4
+    Checking arref v0.1.0
+    Checking nonmax v0.5.5
+    Checking leb128 v0.2.7
+    Checking twox-hash v2.1.5
+    Checking rand_core v0.9.5
+   Compiling heck v0.4.1
+    Checking arbitrary v1.5.0
+    Checking profiling v1.0.18
+    Checking lazy_static v1.5.1
+    Checking loro-thunderdome v0.6.2
+    Checking rand_xoshiro v0.7.0
+    Checking generic-btree v0.10.8
+    Checking lz4_flex v0.11.7
+    Checking wide v0.7.33
+    Checking rand v0.8.8
+    Checking quick_cache v0.6.24
+    Checking half v2.7.1
+   Compiling constant_time_eq v0.6.1
+    Checking polycool v0.4.0
+    Checking font-types v0.12.7
+   Compiling ref-cast v1.0.27
+    Checking raw-window-handle v0.6.2
+    Checking xxhash-rust v0.8.21
+    Checking bytes v1.12.2
+    Checking linebender_resource_handle v0.1.1
+    Checking imbl-sized-chunks v0.2.0
+    Checking ensure-cov v0.1.0
+    Checking yansi v1.0.1
+    Checking rustc-hash v1.1.0
+    Checking diff v0.1.13
+    Checking archery v1.2.3
+    Checking imbl v7.0.2
+    Checking pretty_assertions v1.4.1
+    Checking naga-types v30.0.2
+    Checking read-fonts v0.46.0
+    Checking kurbo v0.13.1
+    Checking loro_fractional_index v1.18.0
+   Compiling enum_dispatch v0.3.13
+   Compiling enum-as-inner v0.5.1
+    Checking loro-delta v1.18.0
+   Compiling zeroize_derive v1.5.0
+   Compiling darling_macro v0.20.11
+   Compiling darling v0.20.11
+   Compiling serde_columnar_derive v0.3.7
+   Compiling ref-cast-impl v1.0.27
+    Checking itertools v0.12.1
+   Compiling naga v30.0.2
+   Compiling blake3 v1.8.7
+   Compiling serde_derive_internals v0.30.0
+    Checking md5 v0.7.0
+    Checking bit-vec v0.9.1
+    Checking unicode-width v0.2.3
+    Checking codespan-reporting v0.13.1
+    Checking bit-set v0.10.0
+    Checking zeroize v1.9.2
+    Checking dyn-clone v1.0.20
+    Checking cpufeatures v0.3.1
+    Checking tinyvec v1.13.3
+    Checking static_assertions v1.1.0
+    Checking typed-path v0.13.0
+    Checking constant_time_eq v0.4.2
+    Checking unicode-normalization v0.1.26
+    Checking zip v9.8.0
+    Checking wgpu-types v30.0.2
+    Checking color v0.3.3
+    Checking miniz_oxide v0.8.9
+   Compiling wgpu-hal v30.0.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-hal)
+    Checking euclid v0.22.14
+    Checking svg_fmt v0.4.5
+    Checking presser v0.3.1
+    Checking gpu-allocator v0.28.0
+    Checking guillotiere v0.7.0
+   Compiling schemars_derive v1.2.3
+    Checking peniko v0.6.1
+    Checking skrifa v0.49.0
+    Checking wgpu-naga-bridge v30.0.2
+    Checking ordered-float v5.5.1
+    Checking renderdoc-sys v1.1.0
+   Compiling crossbeam-utils v0.8.23
+    Checking serde_columnar v0.3.14
+    Checking loro-common v1.18.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-common)
+    Checking symphonia-core v0.6.1
+    Checking loro-kv-store v1.18.0
+    Checking loro-internal v1.18.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-internal)
+   Compiling wgpu-core v30.0.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-core)
+   Compiling litrs v1.0.1
+   Compiling crossbeam-epoch v0.9.21
+    Checking wgpu-core-deps-windows-linux-android v30.0.2
+    Checking arc-swap v1.9.5
+    Checking fdeflate v0.3.7
+   Compiling wgpu v30.0.2
+   Compiling document-features v0.2.12
+   Compiling crossbeam-deque v0.8.8
+    Checking quick-error v2.0.1
+    Checking zune-core v0.5.3
+    Checking zune-jpeg v0.5.15
+    Checking png v0.18.1
+    Checking bae-app v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-app)
+   Compiling zerovec-derive v0.11.7
+   Compiling rquickjs-sys v0.14.0
+    Checking schemars v1.2.3
+    Checking loro v1.18.0
+    Checking byteorder-lite v0.1.0
+   Compiling rayon-core v1.13.0
+    Checking bae-model v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-model)
+    Checking utf8parse v0.2.2
+    Checking fearless_simd v0.4.1
+    Checking pxfm v0.1.30
+    Checking regex-lite v0.1.9
+    Checking symphonia-metadata v0.6.1
+    Checking moxcms v0.8.1
+    Checking zerovec v0.11.9
+    Checking anstyle-parse v1.0.0
+    Checking vello_common v0.1.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/vello_common)
+    Checking image-webp v0.2.4
+   Compiling displaydoc v0.2.7
+    Checking memmap2 v0.9.12
+    Checking anstyle-query v1.1.5
+    Checking colorchoice v1.0.5
+   Compiling target-features v0.1.6
+    Checking is_terminal_polyfill v1.70.2
+    Checking anstyle v1.0.14
+    Checking image v0.25.10
+    Checking anstream v1.0.0
+    Checking vello_cpu v0.1.0
+    Checking harfrust v0.15.0
+    Checking clap_lex v1.1.2
+    Checking option-ext v0.2.0
+    Checking writeable v0.6.4
+   Compiling anyhow v1.0.104
+    Checking dirs-sys v0.5.0
+    Checking clap_builder v4.6.7
+    Checking rayon v1.12.0
+    Checking symphonia-common v0.6.1
+    Checking sharded-slab v0.1.7
+    Checking tracing-log v0.2.0
+   Compiling alsa-sys v0.4.0
+    Checking nu-ansi-term v0.50.3
+    Checking tracing-subscriber v0.3.23
+    Checking rust-motion-cms v1.1.0
+    Checking clap v4.6.8
+    Checking directories v6.0.0
+    Checking tinystr v0.8.5
+   Compiling bae-anim v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-anim)
+    Checking litemap v0.8.3
+    Checking rust-motion-color v1.1.0
+    Checking icu_locale_core v2.4.0
+   Compiling multiversion-macros v0.8.1
+    Checking bae-platform v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-platform)
+    Checking zerotrie v0.2.5
+    Checking potential_utf v0.1.6
+   Compiling yeslogic-fontconfig-sys v6.0.1
+    Checking glam v0.34.3
+   Compiling cpal v0.18.2
+    Checking extended v0.1.0
+    Checking utf_types v1.0.0
+    Checking utf8_iter v1.1.0
+    Checking symphonia-format-riff v0.6.1
+    Checking icu_provider v2.4.0
+    Checking alsa v0.11.0
+    Checking rust-motion-psd v1.1.0
+    Checking symphonia-format-isomp4 v0.6.1
+    Checking symphonia-bundle-flac v0.6.1
+    Checking symphonia-codec-aac v0.6.1
+    Checking symphonia-codec-pcm v0.6.1
+    Checking symphonia-bundle-mp3 v0.6.1
+    Checking effectcraft-psd v0.9.2
+    Checking zune-inflate v0.2.54
+    Checking bit_field v0.10.4
+    Checking dasp_sample v0.11.0
+    Checking fastrand v2.5.0
+    Checking weezl v0.1.12
+    Checking lebe v0.5.3
+    Checking pollster v0.4.0
+    Checking bae-gpu v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu)
+    Checking tiff v0.11.3
+    Checking tempfile v3.27.0
+    Checking bae-interop-psd v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-psd)
+    Checking symphonia v0.6.1
+    Checking icu_collections v2.3.0
+   Compiling bae-color v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-color)
+    Checking parlance v0.1.1
+    Checking rtrb v0.4.1
+   Compiling icu_properties_data v2.3.0
+   Compiling icu_locale_fallback_data v2.3.0
+    Checking fontique v0.13.0
+   Compiling ufbx v0.11.8
+    Checking multiversion v0.8.1
+   Compiling wayland-sys v0.31.11
+    Checking exr v1.74.3
+   Compiling icu_segmenter_data v2.3.0
+   Compiling icu_normalizer_data v2.3.0
+    Checking vello_encoding v0.12.0
+   Compiling bae-render v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-render)
+    Checking uuid v1.29.3
+   Compiling wayland-backend v0.3.17
+    Checking futures-core v0.3.34
+    Checking futures-intrusive v0.5.0
+    Checking icu_locale_fallback v2.3.0
+    Checking icu_properties v2.3.0
+    Checking downcast-rs v1.2.1
+   Compiling unicode-general-category v1.1.0
+    Checking scoped-tls v1.0.1
+    Checking icu_normalizer v2.3.0
+    Checking rquickjs-core v0.14.0
+    Checking icu_segmenter v2.3.0
+    Checking parley_data v0.13.0
+    Checking accesskit v0.24.1
+   Compiling quick-xml v0.41.0
+    Checking rquickjs v0.14.0
+    Checking linesweeper v0.5.0
+   Compiling bae-interop-ae v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-ae)
+    Checking emath v0.36.2
+    Checking parley_emoji v0.13.0
+   Compiling wayland-client v0.31.15
+    Checking parley_engine v0.13.0
+    Checking bae-media v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-media)
+    Checking bae-package v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-package)
+    Checking ecolor v0.36.2
+   Compiling wayland-scanner v0.31.11
+    Checking nohash-hasher v0.2.0
+    Checking winnow v1.0.5
+    Checking self_cell v1.3.0
+    Checking unicode-segmentation v1.13.3
+    Checking epaint v0.36.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/epaint)
+    Checking toml_parser v1.1.5+spec-1.1.0
+    Checking parley v0.13.0
+    Checking polling v3.11.0
+    Checking itertools v0.15.0
+    Checking serde_spanned v1.1.3
+    Checking toml_datetime v1.1.3+spec-1.1.0
+    Checking toml_writer v1.2.0+spec-1.1.0
+    Checking ruzstd v0.9.1
+    Checking egui v0.36.2
+    Checking toml v1.2.1+spec-1.1.0
+    Checking bae-vision v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-vision)
+    Checking gethostname v1.1.0
+    Checking cursor-icon v1.2.0
+    Checking xkeysym v0.2.1
+   Compiling rustix v0.38.44
+   Compiling vello_shaders v0.12.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/vello_shaders)
+    Checking x11rb-protocol v0.13.2
+    Checking as-raw-xcb-connection v1.0.1
+    Checking wayland-protocols v0.32.13
+   Compiling x11-dl v2.21.0
+    Checking percent-encoding v2.3.2
+    Checking linux-raw-sys v0.4.15
+    Checking bae-i18n v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-i18n)
+    Checking vello v0.12.0
+    Checking bae-vector v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-vector)
+    Checking bae-text v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-text)
+    Checking bae-interop-ai v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-ai)
+    Checking bae-prefs v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-prefs)
+   Compiling winit v0.30.13
+    Checking slab v0.4.12
+    Checking calloop v0.13.0
+    Checking xkbcommon-dl v0.4.2
+    Checking calloop v0.14.5
+    Checking bae-actions v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-actions)
+    Checking bae-motion v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-motion)
+   Compiling bae-script v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-script)
+   Compiling smithay-client-toolkit v0.20.0
+    Checking x11rb v0.13.2
+    Checking smol_str v0.2.2
+    Checking dpi v0.1.2
+    Checking xcursor v0.3.11
+    Checking wayland-cursor v0.31.14
+    Checking calloop-wayland-source v0.4.1
+    Checking wayland-protocols-misc v0.3.12
+    Checking wayland-protocols-experimental v20250721.0.1
+    Checking wayland-protocols-wlr v0.3.12
+    Checking arboard v3.7.0
+    Checking wayland-csd-frame v0.3.0
+    Checking bae-extendscript v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-extendscript)
+    Checking bae-ipc v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ipc)
+    Checking iana-time-zone v0.1.65
+    Checking web-time v1.1.0
+    Checking chrono v0.4.45
+    Checking bae-ui v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui)
+    Checking type-map v0.5.1
+    Checking bae-plugin-sdk v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-plugin-sdk)
+    Checking egui-wgpu v0.36.2
+    Checking smithay-clipboard v0.7.3
+   Compiling bae-effects v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-effects)
+   Compiling bae-catalog v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-catalog)
+    Checking accesskit_consumer v0.35.0
+   Compiling bae-track v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-track)
+    Checking roxmltree v0.21.2
+    Checking kittest v0.4.0
+    Checking egui-winit v0.36.2
+    Checking bae-aex-host v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-aex-host)
+   Compiling bae-ui-motion v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui-motion)
+    Checking pollster v1.0.3
+    Checking eframe v0.36.2
+    Checking egui_kittest v0.36.2
+    Checking bae-sync v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-sync)
+    Checking bae-import v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-import)
+    Checking bae-ui-collab v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui-collab)
+    Checking bae-plugin v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-plugin)
+    Checking bae-aex v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-aex)
+    Finished `dev` profile [unoptimized] target(s) in 3m 39s
+### cargo test --locked -p bae-ui --lib
+   Compiling serde_core v1.0.229
+   Compiling log v0.4.35
+   Compiling bitflags v2.13.2
+   Compiling libc v0.2.191
+   Compiling num-traits v0.2.19
+   Compiling bytemuck v1.25.2
+   Compiling thiserror v2.0.21
+   Compiling libloading v0.8.9
+   Compiling scopeguard v1.2.0
+   Compiling lock_api v0.4.14
+   Compiling stable_deref_trait v1.2.1
+   Compiling arrayvec v0.7.8
+   Compiling linux-raw-sys v0.12.1
+   Compiling hashbrown v0.17.1
+   Compiling dlib v0.5.3
+   Compiling either v1.19.0
+   Compiling allocator-api2 v0.2.21
+   Compiling hashbrown v0.16.1
+   Compiling byteorder v1.5.0
+   Compiling indexmap v2.14.2
+   Compiling serde v1.0.229
+   Compiling rustix v1.1.6
+   Compiling tracing-core v0.1.36
+   Compiling pin-project-lite v0.2.18
+   Compiling tracing v0.1.44
+   Compiling smallvec v1.16.6
+   Compiling wayland-sys v0.31.11
+   Compiling parking_lot_core v0.9.12
+   Compiling getrandom v0.3.4
+   Compiling parking_lot v0.12.5
+   Compiling scoped-tls v1.0.1
+   Compiling downcast-rs v1.2.1
+   Compiling thiserror v1.0.69
+   Compiling ahash v0.8.12
+   Compiling simd-adler32 v0.3.10
+   Compiling zerofrom v0.1.8
+   Compiling num-integer v0.1.47
+   Compiling adler2 v2.0.1
+   Compiling rustc-hash v2.1.3
+   Compiling yoke v0.8.4
+   Compiling polycool v0.4.0
+   Compiling font-types v0.12.7
+   Compiling raw-window-handle v0.6.2
+   Compiling linebender_resource_handle v0.1.1
+   Compiling profiling v1.0.18
+   Compiling naga-types v30.0.2
+   Compiling read-fonts v0.46.0
+   Compiling kurbo v0.13.1
+   Compiling num-bigint v0.4.8
+   Compiling wayland-backend v0.3.17
+   Compiling wayland-client v0.31.15
+   Compiling polling v3.11.0
+   Compiling crc32fast v1.5.5
+   Compiling miniz_oxide v0.9.1
+   Compiling hash32 v0.2.1
+   Compiling itertools v0.11.0
+   Compiling spin v0.9.9
+   Compiling euclid v0.22.14
+   Compiling color v0.3.3
+   Compiling zlib-rs v0.6.8
+   Compiling serde_json v1.0.154
+   Compiling peniko v0.6.1
+   Compiling guillotiere v0.7.0
+   Compiling heapless v0.7.17
+   Compiling num-rational v0.4.2
+   Compiling flate2 v1.1.11
+   Compiling num-iter v0.1.46
+   Compiling hash32 v0.3.1
+   Compiling getrandom v0.2.17
+   Compiling half v2.7.1
+   Compiling num-complex v0.4.6
+   Compiling cobs v0.3.0
+   Compiling static_assertions v1.1.0
+   Compiling uuid v1.29.3
+   Compiling fearless_simd v0.4.1
+   Compiling accesskit v0.24.1
+   Compiling wgpu-types v30.0.2
+   Compiling num v0.4.3
+   Compiling postcard v1.1.3
+   Compiling naga v30.0.2
+   Compiling vello_common v0.1.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/vello_common)
+   Compiling rand_core v0.6.4
+   Compiling wayland-protocols v0.32.13
+   Compiling ppv-lite86 v0.2.21
+   Compiling emath v0.36.2
+   Compiling xkeysym v0.2.1
+   Compiling presser v0.3.1
+   Compiling append-only-bytes v0.1.12
+   Compiling cursor-icon v1.2.0
+   Compiling loro-rle v1.6.0
+   Compiling gpu-allocator v0.28.0
+   Compiling arbitrary v1.5.0
+   Compiling ecolor v0.36.2
+   Compiling rand_chacha v0.3.1
+   Compiling wgpu-naga-bridge v30.0.2
+   Compiling vello_cpu v0.1.0
+   Compiling serde_columnar v0.3.14
+   Compiling heapless v0.9.4
+   Compiling unicode-general-category v1.1.0
+   Compiling harfrust v0.15.0
+   Compiling skrifa v0.49.0
+   Compiling gethostname v1.1.0
+   Compiling ordered-float v5.5.1
+   Compiling safe_arch v0.7.4
+   Compiling leb128 v0.2.7
+   Compiling as-raw-xcb-connection v1.0.1
+   Compiling rand_core v0.9.5
+   Compiling nonmax v0.5.5
+   Compiling x11rb-protocol v0.13.2
+   Compiling arref v0.1.0
+   Compiling renderdoc-sys v1.1.0
+   Compiling loro-thunderdome v0.6.2
+   Compiling unicode-segmentation v1.13.3
+   Compiling linux-raw-sys v0.4.15
+   Compiling self_cell v1.3.0
+   Compiling nohash-hasher v0.2.0
+   Compiling twox-hash v2.1.5
+   Compiling lz4_flex v0.11.7
+   Compiling epaint v0.36.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/epaint)
+   Compiling rustix v0.38.44
+   Compiling generic-btree v0.10.8
+   Compiling x11rb v0.13.2
+   Compiling wgpu-hal v30.0.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-hal)
+   Compiling loro-common v1.18.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-common)
+   Compiling rand_xoshiro v0.7.0
+   Compiling wide v0.7.33
+   Compiling rand v0.8.8
+   Compiling heapless v0.8.0
+   Compiling calloop v0.14.5
+   Compiling miniz_oxide v0.8.9
+   Compiling quick_cache v0.6.24
+   Compiling fdeflate v0.3.7
+   Compiling itertools v0.15.0
+   Compiling memmap2 v0.9.12
+   Compiling yansi v1.0.1
+   Compiling imbl-sized-chunks v0.2.0
+   Compiling archery v1.2.3
+   Compiling percent-encoding v2.3.2
+   Compiling xcursor v0.3.11
+   Compiling bytes v1.12.2
+   Compiling slab v0.4.12
+   Compiling diff v0.1.13
+   Compiling pxfm v0.1.30
+   Compiling ensure-cov v0.1.0
+   Compiling xxhash-rust v0.8.21
+   Compiling loro-kv-store v1.18.0
+   Compiling pretty_assertions v1.4.1
+   Compiling calloop v0.13.0
+   Compiling wayland-cursor v0.31.14
+   Compiling moxcms v0.8.1
+   Compiling imbl v7.0.2
+   Compiling egui v0.36.2
+   Compiling png v0.18.1
+   Compiling calloop-wayland-source v0.4.1
+   Compiling loro-delta v1.18.0
+   Compiling loro_fractional_index v1.18.0
+   Compiling x11-dl v2.21.0
+   Compiling wgpu-core-deps-windows-linux-android v30.0.2
+   Compiling wayland-csd-frame v0.3.0
+   Compiling xkbcommon-dl v0.4.2
+   Compiling wayland-protocols-misc v0.3.12
+   Compiling wayland-protocols-wlr v0.3.12
+   Compiling wayland-protocols-experimental v20250721.0.1
+   Compiling itertools v0.12.1
+   Compiling thread_local v1.1.10
+   Compiling dpi v0.1.2
+   Compiling byteorder-lite v0.1.0
+   Compiling md5 v0.7.0
+   Compiling smol_str v0.2.2
+   Compiling winit v0.30.13
+   Compiling loro-internal v1.18.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-internal)
+   Compiling image v0.25.10
+   Compiling ref-cast v1.0.27
+   Compiling zeroize v1.9.2
+   Compiling smithay-client-toolkit v0.20.0
+   Compiling wgpu-core v30.0.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-core)
+   Compiling constant_time_eq v0.6.1
+   Compiling getrandom v0.4.3
+   Compiling constant_time_eq v0.4.2
+   Compiling cpufeatures v0.3.1
+   Compiling tinyvec v1.13.3
+   Compiling typed-path v0.13.0
+   Compiling web-time v1.1.0
+   Compiling winnow v1.0.5
+   Compiling dyn-clone v1.0.20
+   Compiling schemars v1.2.3
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling zip v9.8.0
+   Compiling wgpu v30.0.2
+   Compiling unicode-normalization v0.1.26
+   Compiling blake3 v1.8.7
+   Compiling loro v1.18.0
+   Compiling smithay-clipboard v0.7.3
+   Compiling arboard v3.7.0
+   Compiling accesskit_consumer v0.35.0
+   Compiling arc-swap v1.9.5
+   Compiling type-map v0.5.1
+   Compiling serde_spanned v1.1.3
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling toml v1.2.1+spec-1.1.0
+   Compiling kittest v0.4.0
+   Compiling egui-wgpu v0.36.2
+   Compiling bae-app v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-app)
+   Compiling egui-winit v0.36.2
+   Compiling bae-model v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-model)
+   Compiling yeslogic-fontconfig-sys v6.0.1
+   Compiling parlance v0.1.1
+   Compiling pollster v1.0.3
+   Compiling eframe v0.36.2
+   Compiling fontique v0.13.0
+   Compiling bae-actions v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-actions)
+   Compiling egui_kittest v0.36.2
+   Compiling bae-prefs v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-prefs)
+   Compiling bae-i18n v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-i18n)
+   Compiling bae-ui v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui)
+    Finished `test` profile [unoptimized] target(s) in 3m 29s
+     Running unittests src/lib.rs (target/debug/build/bae-ui/75c0affde5eb7a40/out/bae_ui-75c0affde5eb7a40)
+
+running 206 tests
+test a11y::tests::every_label_has_chinese ... ok
+test action::tests::the_most_specific_matching_variant_names_the_command ... ok
+test a11y::tests::egui_labels_are_replaced_by_ours ... ok
+test a11y::tests::focus_opens_a_hot_number_for_typing ... ok
+test a11y::tests::a_press_moves_the_keyboard_like_a_click ... ok
+test clicks::tests::a_click_in_one_pass_is_seen_pressed_then_released ... ok
+test clicks::tests::a_stroke_in_one_pass_is_a_drag_with_all_of_its_way ... ok
+test clicks::tests::an_unconfigured_context_starts_counting_at_its_first_click ... ok
+test clicks::tests::select_then_double_click_is_a_double_click ... ok
+test clicks::tests::distance_follows_the_system ... ok
+test color_picker::tests::every_label_has_chinese ... ok
+test color_picker::tests::field_and_slider_edit_the_right_channels ... ok
+test color_picker::tests::hex_parses_and_formats ... ok
+test color_picker::tests::hsb_round_trips ... ok
+test color_picker::tests::hsb_values_match_ae ... ok
+test color_picker::tests::screenshot_pixels_are_sampled_in_physical_pixels ... ok
+test color_picker::tests::the_system_picker_previews_and_commits_on_close ... ok
+test dialog::alert_tests::button_order_follows_the_platform ... ok
+test agent::tests::panels_read_the_feed_incrementally ... ok
+test agent::tests::taken_over_and_set_aside_attributes_are_listed ... ok
+test dialog::tests::a_dialog_that_fits_does_not_scroll ... ok
+test dialog::tests::clicking_outside_keeps_the_dialog_clickable ... ok
+test dialog::tests::dropdown_menu_opens_above_the_dialog ... ok
+test dialog::tests::escape_closes_an_open_menu_first ... ok
+test dialog::tests::enter_is_ok_on_every_focused_control_but_multiline_text ... ok
+test dialog::alert_tests::keys_choose_like_ae ... ok
+test dock::drag_tests::a_floating_window_stands_out_from_what_is_below ... ok
+test dialog::tests::a_dialog_larger_than_the_window_scrolls_between_title_and_buttons ... ok
+test dock::drag_tests::a_panel_dropped_on_a_floating_groups_side_splits_the_window ... ok
+test dock::drag_tests::layouts_with_split_floating_windows_roundtrip ... ok
+test dock::drag_tests::escape_cancels_a_drag ... ok
+test dock::drag_tests::command_drag_floats_a_docked_panel ... ok
+test dock::drag_tests::the_group_gripper_moves_the_whole_group ... ok
+test dock::drag_tests::released_away_from_the_panels_a_floating_window_stays_floating ... ok
+test dock::native_tests::a_docked_panel_dragged_onto_a_floating_window_docks_in_it ... ok
+test dock::drag_tests::window_edges_dock_along_the_whole_edge ... ok
+test dock::drag_tests::a_floating_panel_docks_in_each_zone_of_a_group ... ok
+test dock::drag_tests::tab_row_drops_insert_at_the_pointer ... ok
+test dock::native_tests::a_floating_windows_title_bar_closes_and_moves_it ... ok
+test dock::native_tests::a_floating_window_grows_and_stays_resizable ... ok
+test dock::native_tests::a_moved_floating_window_keeps_its_place_in_the_layout ... ok
+test dock::native_tests::a_tab_dragged_out_of_the_main_window_floats_on_the_screen ... ok
+test dock::native_tests::closing_a_floating_window_closes_its_panels ... ok
+test dock::native_tests::a_floating_window_dragged_onto_the_main_window_docks ... ok
+test dock::native_tests::floating_windows_open_where_saved_or_over_the_main_window ... ok
+test dock::stack_menu_tests::solo_and_multi_panel_modes_retain_the_visible_panels ... ok
+test dock::tests::a_panel_closed_beside_others_in_a_floating_window_goes_back_there ... ok
+test dock::tests::a_panel_closed_in_its_own_floating_window_reopens_there ... ok
+test dock::tests::close_others_uses_the_selected_tabs_group ... ok
+test dock::tests::cycle_tab_walks_the_focused_frame ... ok
+test dock::native_tests::floating_windows_on_another_screen ... ok
+test dock::native_tests::let_go_out_of_every_window_a_panel_floats_there ... ok
+test dock::native_tests::dragging_onto_another_screen ... ok
+test dock::tests::layout_matches_ae_default ... ok
+test dock::tests::layout_roundtrips_through_json ... ok
+test dock::tests::maximize_takes_the_panel_under_the_pointer ... ok
+test dock::tests::dragging_a_tab_onto_a_frame_edge_redocks ... ok
+test dock::tests::dragging_a_splitter_resizes ... ok
+test dock::tests::move_to_edge_splits_and_cleans_up ... ok
+test dock::tests::floating_windows_grow_for_their_panel ... ok
+test dock::tests::panel_id_kind_and_instance ... ok
+test dock::tests::panels_can_open_floating_the_first_time ... ok
+test dock::tests::reopened_panels_go_back_where_they_were ... ok
+test dock::tests::splits_give_panels_their_minimum_size ... ok
+test dock::tests::tabs_tighten_then_shorten_and_keep_the_active_one ... ok
+test dock::zones::tests::each_zone_holds_its_points_and_not_the_others ... ok
+test dock::tests::window_resizes_go_to_the_viewers_like_ae ... ok
+test dock::zones::tests::diagonals_split_the_trapezoids ... ok
+test dock::zones::tests::painted_zones_match_the_hit_test ... ok
+test dock::zones::tests::stacks_have_no_tab_row ... ok
+test dock::zones::tests::tabs_go_before_the_tab_under_the_pointer ... ok
+test dock::zones::tests::the_center_is_inset_50_points_below_the_tab_row ... ok
+test dock::zones::tests::window_edges_are_a_band_at_the_sides_and_bottom ... ok
+test form::tests::a_wide_panel_keeps_the_form_and_a_narrow_one_shrinks_its_controls ... ok
+test history::tests::a_dialog_is_one_entry_and_its_preview_none ... ok
+test form::tests::long_texts_widen_their_columns ... ok
+test history::tests::records_labels_authors_and_origins ... ok
+test i18n::tests::falls_back_to_english ... ok
+test icons::tests::all_lists_every_variant_in_declaration_order ... ok
+test icons::vector::tests::blob_parses ... ok
+test form::tests::buttons_and_checks_share_the_forms_edges ... ok
+test icons::vector::tests::half_pixel_edges_are_antialiased ... ok
+test icons::vector::tests::reversed_inner_outline_is_a_hole ... ok
+test icons::vector::tests::appearance_adjusts_theme_tints_but_not_fixed_colors ... ok
+test icons::vector::tests::square_covers_its_area ... ok
+test icons::tests::every_icon_has_a_picture ... ok
+test keymap::tests::chord_serde_is_a_string ... ok
+test keymap::tests::chords_roundtrip ... ok
+test keymap::tests::conflicts_and_overrides ... ok
+test icons::vector::tests::second_frame_reuses_the_atlas ... ok
+test keymap::tests::event_matching_uses_physical_key_and_exact_modifiers ... ok
+test keymap::tests::numpad_enter_is_its_own_key ... ok
+test keymap::tests::numpad_keys_parse_and_display ... ok
+test keymap::tests::navigation_keys_ignore_numpad_scan_codes ... ok
+test menu::tests::conflicts_prefer_the_active_workspace_then_registration ... ok
+test icons::vector::tests::theme_layers_take_the_tint_and_fixed_layers_keep_their_color ... ok
+test keymap::tests::panel_scoped_bindings_win ... ok
+test menu::tests::enabled_checks_and_invocations ... ok
+test menu::tests::items_that_change_the_project_grey_while_it_may_only_be_read ... ok
+test menu::tests::levels_place_submenus_and_separators ... ok
+test menu::tests::menus_are_ordered_grouped_and_nested ... ok
+test menu::tests::needs_handler_items_follow_the_handlers ... ok
+test menu::tests::placeholders_keep_empty_submenus ... ok
+test menu::tests::sorted_levels_follow_the_localized_titles ... ok
+test menu_bar::tests::a_menu_opens_and_its_line_is_chosen ... ok
+test menu_bar::tests::a_press_elsewhere_and_escape_close_it ... ok
+test menu_bar::tests::a_text_field_keeps_the_focus ... ok
+test menu_bar::tests::marks_are_not_shown_as_text ... ok
+test menu_bar::tests::the_pointer_goes_from_menu_to_menu ... ok
+test menu_bar::tests::a_long_submenu_stays_in_the_window ... ok
+test native_menu::tests::a_choice_after_a_long_open_menu_still_runs ... ok
+test native_menu::tests::a_list_checks_its_selected_line_and_keeps_separators ... ok
+test native_menu::tests::a_menu_that_fits_or_in_the_main_window_is_drawn ... ok
+test native_menu::tests::a_menu_too_tall_for_its_os_window_waits_for_the_system_menu ... ok
+test icons::vector::tests::every_icon_paints_at_every_scale ... ok
+test menu_bar::tests::titles_that_do_not_fit_are_in_the_last_menu ... ok
+test native_menu::tests::a_submenu_too_tall_makes_the_menu_a_system_menu ... ok
+test native_menu::tests::a_popup_closed_during_its_menu_opens_again_later ... ok
+test native_menu::tests::an_old_choice_is_not_taken ... ok
+test native_menu::tests::only_enabled_lines_and_submenu_lines_can_be_chosen ... ok
+test pointers::tests::a_pointer_glides_and_fades_out ... ok
+test pointers::tests::sources_set_their_own_pointers ... ok
+test presets::tests::ae_keymap_has_no_conflicts ... ok
+test presets::tests::presets_use_known_panels ... ok
+test panel::tests::factory_gets_instance_and_state ... ok
+test panel::tests::the_enter_that_confirms_a_field_is_not_one_for_the_panel ... ok
+test read_only::tests::locked_widgets_do_not_take_clicks ... ok
+test read_only::tests::the_flag_is_one_switch_for_the_app ... ok
+test settings::tests::color_theme_changes_grays_only ... ok
+test settings::tests::escape_cancels ... ok
+test settings::tests::dependent_controls_gray_out ... ok
+test settings::tests::color_theme_cards ... ok
+test settings::tests::file_association_shows_the_default_app_and_greys_buttons ... ok
+test settings::tests::grid_and_safe_margins_follow_preferences ... ok
+test menu_bar::tests::a_submenu_follows_the_pointer_and_the_place ... ok
+test settings::tests::previous_next_wrap_and_page_list ... FAILED
+test settings::tests::ok_returns_the_edits_cancel_drops_them ... ok
+test settings::tests::unknown_page_opens_the_first_page ... ok
+test skin::tests::a_partial_file_takes_the_rest_from_its_base ... ok
+test skin::tests::adobe_palette_maps_tokens_to_themselves ... ok
+test skin::tests::adobe_preset_is_the_theme_tokens ... ok
+test skin::tests::color_math_matches_known_values ... ok
+test skin::tests::designed_labels_are_distinct_and_visible ... ok
+test skin::tests::designed_skins_meet_wcag_aa ... ok
+test skin::tests::files_round_trip ... ok
+test skin::tests::key_colors_move_their_family ... ok
+test skin::tests::labels_are_not_mapped_as_roles ... ok
+test skin::tests::look_maps_each_token_to_its_role ... ok
+test skin::tests::presets_load_and_set_every_color ... ok
+test strip::tests::a_row_is_not_cut_after_a_gap ... ok
+test settings::tests::skins_duplicate_export_import_and_delete ... ok
+test strip::tests::a_row_with_room_is_as_without_a_strip ... ok
+test testing::tests::a_default_context_lays_text_out_empty ... ok
+test testing::tests::the_first_drawn_pass_has_fonts_when_installed_on_the_first_pass ... ok
+test testing::tests::the_first_pass_lays_text_out_with_the_ui_fonts ... ok
+test testing::text_tests::texts_that_overlap_or_are_cut_off_are_found ... ok
+test strip::tests::what_does_not_fit_is_in_the_menu_and_works_there ... ok
+test testing::text_tests::what_is_covered_or_scrolled_away_is_not_counted ... ok
+test theme::accessible_contrast_brightens_text_like_ae ... ok
+test theme::the_native_window_theme_is_left_to_the_shell ... ok
+test theme::the_title_bar_turns_light_with_the_light_appearance ... ok
+test tests::module_fills_missing_panels_and_registers_actions ... ok
+test titlebar::tests::the_title_reads_on_the_title_bar_in_every_appearance ... ok
+test theme::the_ui_text_size_scales_points ... ok
+test widgets::hot_number_tests::only_the_primary_button_drags_values ... ok
+test widgets::hot_number_tests::click_selects_all_tab_moves_arrows_step ... ok
+test widgets::tests::a_dropdowns_divider_counts_but_is_no_choice ... ok
+test widgets::tests::dragged_values_lose_float_noise_but_keep_typed_digits ... ok
+test widgets::tests::drop_frame_timecode_skips_frame_numbers ... ok
+test widgets::tests::eval_numbers_and_chains ... ok
+test widgets::tests::frames_and_feet_frames_count_from_their_start ... ok
+test widgets::tests::names_are_shortened_before_their_number ... ok
+test widgets::tests::timecode_format ... ok
+test widgets::tests::a_paste_without_text_leaves_the_value ... ok
+test widgets::tests::timecodes_format_and_parse ... ok
+test workbench::shortcuts::keyboard::tests::keys_do_not_overlap_and_fit ... ok
+test workbench::shortcuts::keyboard::tests::looks_like_ae ... ok
+test workbench::shortcuts::presets::tests::names_become_file_names ... ok
+test workbench::shortcuts::presets::tests::staged_until_applied_then_on_disk ... ok
+test workbench::shortcuts::tests::pills_record_and_escape_steps_back ... ok
+test workbench::shortcuts::tests::changes_apply_on_ok_only ... ok
+test workbench::shortcuts::tests::presets_are_files_written_on_ok ... ok
+test workbench::shortcuts::tests::the_keyboard_shows_and_binds_keys ... ok
+test workbench::shortcuts::tests::the_tree_is_grouped_like_ae ... ok
+test workbench::shortcuts::text::tests::chords_are_written_like_ae ... ok
+test workbench::shortcuts::text::tests::the_key_table_lists_every_combination_once ... ok
+test workbench::tests::focused_panel_gets_actions_first_and_overrides_apply ... ok
+test workbench::shortcuts::tests::the_dialog_is_modal ... ok
+test workbench::tests::focused_widgets_get_their_keys_before_shortcuts ... ok
+test workbench::tests::keymap_extensions_prefer_the_active_workspace ... ok
+test workbench::tests::layouts_are_kept_per_workspace_and_reset_to_saved ... ok
+test workbench::tests::modified_copy_keys_run_their_own_shortcuts ... ok
+test workbench::tests::ime_composition_in_text_fields ... ok
+test workbench::tests::module_handlers_run_by_workspace_priority ... ok
+test workbench::tests::module_dialogs_are_modal_and_run_commands_after_the_frame ... ok
+test workbench::tests::modules_extend_keymaps ... ok
+test workbench::tests::no_shortcuts_behind_a_modal ... ok
+test workbench::tests::shortcuts_switch_workspaces_and_keymaps ... ok
+test workbench::tests::typing_keys_are_left_to_text_fields ... ok
+test workbench::tests::registered_toolbar_draws_and_keeps_its_state ... ok
+test workbench::tests::user_workspaces_order_hide_delete_and_persist ... ok
+test workbench::workspaces::tests::a_dragged_workspace_goes_where_the_line_is ... ok
+test workbench::workspaces::tests::deleting_waits_for_ok_and_spares_what_cannot_be_deleted ... ok
+test workbench::tests::undo_in_a_text_field_skips_ime_composition ... ok
+test settings::tests::every_page_fits_a_small_window_with_the_largest_text ... ok
+test settings::tests::every_page_has_its_controls_with_defaults ... ok
+
+failures:
+
+---- settings::tests::previous_next_wrap_and_page_list stdout ----
+
+thread 'settings::tests::previous_next_wrap_and_page_list' (11931) panicked at crates/bae-ui/src/settings/tests.rs:135:5:
+assertion `left == right` failed
+  left: "updates"
+ right: "folders"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<&str, &str>
+   4: bae_ui::settings::tests::previous_next_wrap_and_page_list
+   5: bae_ui::settings::tests::previous_next_wrap_and_page_list::{closure#0}
+   6: <bae_ui::settings::tests::previous_next_wrap_and_page_list::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    settings::tests::previous_next_wrap_and_page_list
+
+test result: FAILED. 205 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+
+error: test failed, to rerun pass `-p bae-ui --lib`
+### cargo test --locked -p bae-ui-motion --lib -- chinese dialogs scriptui panels ae_panels
+   Compiling bitflags v2.13.2
+   Compiling hashbrown v0.17.1
+   Compiling arrayvec v0.7.8
+   Compiling num-complex v0.4.6
+   Compiling tracing-core v0.1.36
+   Compiling lazy_static v1.5.1
+   Compiling half v2.7.1
+   Compiling num v0.4.3
+   Compiling loro-rle v1.6.0
+   Compiling indexmap v2.14.2
+   Compiling tracing v0.1.44
+   Compiling loro-common v1.18.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-common)
+   Compiling loro-delta v1.18.0
+   Compiling symphonia-core v0.6.1
+   Compiling polycool v0.4.0
+   Compiling naga-types v30.0.2
+   Compiling loro-kv-store v1.18.0
+   Compiling blake3 v1.8.7
+   Compiling loro-internal v1.18.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/loro-internal)
+   Compiling wgpu-types v30.0.2
+   Compiling zip v9.8.0
+   Compiling naga v30.0.2
+   Compiling kurbo v0.13.1
+   Compiling crossbeam-utils v0.8.23
+   Compiling rustix v1.1.6
+   Compiling crossbeam-epoch v0.9.21
+   Compiling regex-lite v0.1.9
+   Compiling linux-raw-sys v0.12.1
+   Compiling wgpu-naga-bridge v30.0.2
+   Compiling utf8parse v0.2.2
+   Compiling anstyle-parse v1.0.0
+   Compiling wgpu-hal v30.0.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-hal)
+   Compiling symphonia-metadata v0.6.1
+   Compiling loro v1.18.0
+   Compiling bae-model v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-model)
+   Compiling zerovec v0.11.9
+   Compiling crossbeam-deque v0.8.8
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling anstyle v1.0.14
+   Compiling anstyle-query v1.1.5
+   Compiling colorchoice v1.0.5
+   Compiling svg_fmt v0.4.5
+   Compiling guillotiere v0.7.0
+   Compiling anstream v1.0.0
+   Compiling peniko v0.6.1
+   Compiling bae-app v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-app)
+   Compiling rayon-core v1.13.0
+   Compiling rquickjs-sys v0.14.0
+   Compiling wgpu-core-deps-windows-linux-android v30.0.2
+   Compiling skrifa v0.49.0
+   Compiling option-ext v0.2.0
+   Compiling writeable v0.6.4
+   Compiling clap_lex v1.1.2
+   Compiling clap_builder v4.6.7
+   Compiling dirs-sys v0.5.0
+   Compiling wgpu-core v30.0.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/wgpu-core)
+   Compiling rayon v1.12.0
+   Compiling symphonia-common v0.6.1
+   Compiling tracing-log v0.2.0
+   Compiling sharded-slab v0.1.7
+   Compiling quick-error v2.0.1
+   Compiling nu-ansi-term v0.50.3
+   Compiling zune-core v0.5.3
+   Compiling zune-jpeg v0.5.15
+   Compiling tracing-subscriber v0.3.23
+   Compiling png v0.18.1
+   Compiling rust-motion-cms v1.1.0
+   Compiling wgpu v30.0.2
+   Compiling directories v6.0.0
+   Compiling anyhow v1.0.104
+   Compiling clap v4.6.8
+   Compiling rquickjs-core v0.14.0
+   Compiling tinystr v0.8.5
+   Compiling bae-anim v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-anim)
+   Compiling litemap v0.8.3
+   Compiling icu_locale_core v2.4.0
+   Compiling image-webp v0.2.4
+   Compiling rquickjs v0.14.0
+   Compiling bae-platform v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-platform)
+   Compiling rust-motion-color v1.1.0
+   Compiling alsa-sys v0.4.0
+   Compiling potential_utf v0.1.6
+   Compiling zerotrie v0.2.5
+   Compiling glam v0.34.3
+   Compiling utf_types v1.0.0
+   Compiling extended v0.1.0
+   Compiling symphonia-format-riff v0.6.1
+   Compiling vello_common v0.1.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/vello_common)
+   Compiling utf8_iter v1.1.0
+   Compiling icu_provider v2.4.0
+   Compiling alsa v0.11.0
+   Compiling rust-motion-psd v1.1.0
+   Compiling multiversion v0.8.1
+   Compiling image v0.25.10
+   Compiling symphonia-bundle-flac v0.6.1
+   Compiling symphonia-format-isomp4 v0.6.1
+   Compiling symphonia-codec-aac v0.6.1
+   Compiling effectcraft-psd v0.9.2
+   Compiling symphonia-codec-pcm v0.6.1
+   Compiling symphonia-bundle-mp3 v0.6.1
+   Compiling zune-inflate v0.2.54
+   Compiling lebe v0.5.3
+   Compiling pollster v0.4.0
+   Compiling fastrand v2.5.0
+   Compiling bit_field v0.10.4
+   Compiling weezl v0.1.12
+   Compiling dasp_sample v0.11.0
+   Compiling cpal v0.18.2
+   Compiling tiff v0.11.3
+   Compiling exr v1.74.3
+   Compiling tempfile v3.27.0
+   Compiling bae-gpu v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu)
+   Compiling symphonia v0.6.1
+   Compiling bae-interop-psd v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-psd)
+   Compiling icu_collections v2.3.0
+   Compiling vello_cpu v0.1.0
+   Compiling harfrust v0.15.0
+   Compiling bae-color v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-color)
+   Compiling rtrb v0.4.1
+   Compiling bae-media v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-media)
+   Compiling icu_properties_data v2.3.0
+   Compiling icu_locale_fallback_data v2.3.0
+   Compiling vello_encoding v0.12.0
+   Compiling bae-render v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-render)
+   Compiling futures-core v0.3.34
+   Compiling futures-intrusive v0.5.0
+   Compiling fontique v0.13.0
+   Compiling vello_shaders v0.12.0 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/vello_shaders)
+   Compiling icu_locale_fallback v2.3.0
+   Compiling icu_properties v2.3.0
+   Compiling ufbx v0.11.8
+   Compiling icu_normalizer_data v2.3.0
+   Compiling icu_segmenter_data v2.3.0
+   Compiling bae-package v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-package)
+   Compiling icu_segmenter v2.3.0
+   Compiling icu_normalizer v2.3.0
+   Compiling parley_data v0.13.0
+   Compiling vello v0.12.0
+   Compiling linesweeper v0.5.0
+   Compiling bae-interop-ae v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-ae)
+   Compiling parley_emoji v0.13.0
+   Compiling parley_engine v0.13.0
+   Compiling parley v0.13.0
+   Compiling ruzstd v0.9.1
+   Compiling bae-vector v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-vector)
+   Compiling bae-text v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-text)
+   Compiling bae-interop-ai v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-interop-ai)
+   Compiling bae-vision v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-vision)
+   Compiling memchr v2.8.3
+   Compiling serde_json v1.0.154
+   Compiling bae-script v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-script)
+   Compiling bae-ipc v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ipc)
+   Compiling bae-extendscript v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-extendscript)
+   Compiling epaint v0.36.2 (/home/runner/work/betterAfterEffects/betterAfterEffects/vendor/epaint)
+   Compiling bae-motion v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-motion)
+   Compiling bae-plugin-sdk v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-plugin-sdk)
+   Compiling bae-effects v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-effects)
+   Compiling bae-catalog v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-catalog)
+   Compiling gethostname v1.1.0
+   Compiling roxmltree v0.21.2
+   Compiling bae-track v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-track)
+   Compiling iana-time-zone v0.1.65
+   Compiling x11rb-protocol v0.13.2
+   Compiling chrono v0.4.45
+   Compiling x11rb v0.13.2
+   Compiling egui v0.36.2
+   Compiling bae-aex-host v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-aex-host)
+   Compiling bae-actions v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-actions)
+   Compiling bae-ui-motion v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui-motion)
+   Compiling egui-wgpu v0.36.2
+   Compiling bae-plugin v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-plugin)
+   Compiling arboard v3.7.0
+   Compiling bae-ui v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-ui)
+   Compiling bae-aex v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-aex)
+   Compiling bae-import v0.2.5 (/home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-import)
+    Finished `test` profile [unoptimized] target(s) in 4m 20s
+     Running unittests src/lib.rs (target/debug/build/bae-ui-motion/cc104a144966cb19/out/bae_ui_motion-cc104a144966cb19)
+
+running 59 tests
+test ae_panels::character::font_menu::tests::chinese_names_show_in_the_chinese_ui_unless_english_is_on ... ok
+test ae_panels::align::tests::aligns_to_the_selection_or_the_comp ... ok
+test ae_panels::character::tests::numbers_drop_trailing_zeros_like_ae ... ok
+test ae_panels::align::tests::distributes_between_the_outermost_layers ... ok
+test ae_panels::character::tests::style_names_come_from_postscript_names ... ok
+test ae_panels::info::tests::colors_read_like_ae ... ok
+test ae_panels::info::tests::info_modes_show_the_ae_ranges_and_default_selection_in_chinese ... ok
+test ae_panels::text_menu::tests::menus_follow_ae_and_toggle_the_selection ... ok
+test dialogs::ae_import::open_project_resolves_an_installed_effect_before_the_scan_finishes ... ok
+test dialogs::auto_trace::tests::defaults_and_work_area_frames ... ok
+test context_menu::tests::every_title_has_chinese ... ok
+test dialogs::comp_settings::tests::presets_and_labels ... ok
+test dialogs::go_to_time::tests::typed_times_read_like_ae ... ok
+test dialogs::gradient_editor::tests::stops_and_midpoints_edit_like_ae ... ok
+test catalog::tests::sorted_entries_follow_ae_chinese_order ... ok
+test dialogs::interpret_footage::tests::invert_alpha_round_trips ... ok
+test catalog::tests::menu_items_use_ae_chinese_labels ... ok
+test dialogs::interpret_footage::tests::linear_light_round_trips ... ok
+test dialogs::package_project::tests::choices_map_to_pack_options ... ok
+test dialogs::memory::tests::remembered_values_survive_a_restart ... ok
+test dialogs::interpret_footage::tests::guess_reads_the_alpha_kind_from_the_pixels ... ok
+test dialogs::collect_files::tests::collects_the_project_and_writes_the_report ... ok
+test dialogs::package_project::tests::packages_on_the_worker ... ok
+test dialogs::photoshop_layers::tests::deep_projects_write_deep_files ... FAILED
+test dialogs::photoshop_layers::tests::saves_the_frame_as_aes_layered_file ... FAILED
+test dialogs::render_output::tests::post_render_menu_picks_each_action ... ok
+test dialogs::render_output::tests::resize_lock_and_roi_edges ... ok
+test dialogs::render_templates::tests::templates_go_to_a_file_and_back ... ok
+test dialogs::render_templates::tests::templates_are_made_and_chosen ... ok
+test dialogs::solid_settings::tests::color_names ... ok
+test dialogs::solid_settings::tests::units_convert_both_ways ... ok
+test dialogs::tests::a_dialog_that_raises_an_alert_goes_on_after_it ... ok
+test effects::directory_tests::chinese_effect_menu_sorts_by_pinyin ... ok
+test effects::directory_tests::chinese_immersive_video_keeps_aes_order ... ok
+test dialogs::scene_edit::tests::finds_hard_cuts ... ok
+test dialogs::render_output::tests::bitrate_encoding_is_picked_with_a_click ... ok
+test panels::audio::tests::changing_units_preserves_gain_and_clamps_silence_to_the_selected_floor ... ok
+test panels::properties::tests::kept_mixed_values_are_the_ones_worked_out_again ... ok
+test source_view_menu::tests::source_menu_defaults_and_chinese ... ok
+test tests::accessibility_labels_have_chinese ... ok
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) test dialogs::project_settings::tests::menus_of_aces_12_are_after_effects ... ok
+[error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test tests::dialog_strings_have_chinese ... ok
+test tests::camera_and_light_settings_dialogs ... ok
+test tests::every_english_ui_string_has_chinese ... ok
+test tests::every_menu_title_has_chinese ... ok
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test tests::menu_dialogs::a_photoshop_picture_becomes_its_layers ... ok
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test tests::menu_dialogs::templates_are_chosen_in_their_dialogs ... ok
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test tests::menu_dialogs::a_custom_output_is_kept_as_my_custom_rgb ... ok
+test tests::paint_and_brushes_panels_show_for_each_paint_tool ... ok
+test tests::module_registers_panels_shortcuts_and_commands ... ok
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test tests::panels_that_change_the_project_are_marked ... ok
+test tests::transform_value_dialogs_set_every_selected_layer ... ok
+test timeline::tests::keyframes::keyframe_dialogs_cancel_with_esc_and_need_selected_keys ... ok
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test tests::panels_render_a_project ... ok
+test viewer::errors::tests::ae_messages_have_chinese_with_the_same_arguments ... ok
+test viewer::start::tests::every_tip_has_english_and_chinese ... ok
+test effects::tests::panel_menus_match_chinese_and_selection ... ok
+test tools::tests::every_tool_is_in_one_group_and_named_in_chinese ... ok
+test effects::tests::expressions_find_parameters_by_their_chinese_names ... ok
+
+failures:
+
+---- dialogs::photoshop_layers::tests::deep_projects_write_deep_files stdout ----
+
+thread 'dialogs::photoshop_layers::tests::deep_projects_write_deep_files' (15540) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: <wgpu::api::instance::Instance>::new
+   3: bae_gpu::context::create_instance
+   4: <bae_gpu::context::GpuContext>::new_headless_async::{closure#0}
+   5: pollster::block_on::<<bae_gpu::context::GpuContext>::new_headless_async::{closure#0}>
+   6: <bae_gpu::context::GpuContext>::new_headless
+   7: bae_gpu::testing::shared_context::{closure#0}
+   8: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}
+   9: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>::{closure#0}
+  10: <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0}
+  11: <std::sys::sync::once::futex::Once>::call
+  12: <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>::{closure#0}>
+  13: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>
+  14: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_try_init::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>
+  15: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>
+  16: bae_gpu::testing::shared_context
+  17: bae_ui_motion::dialogs::photoshop_layers::tests::deep_projects_write_deep_files
+  18: bae_ui_motion::dialogs::photoshop_layers::tests::deep_projects_write_deep_files::{closure#0}
+  19: <bae_ui_motion::dialogs::photoshop_layers::tests::deep_projects_write_deep_files::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- dialogs::photoshop_layers::tests::saves_the_frame_as_aes_layered_file stdout ----
+
+thread 'dialogs::photoshop_layers::tests::saves_the_frame_as_aes_layered_file' (15542) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: <wgpu::api::instance::Instance>::new
+   3: bae_gpu::context::create_instance
+   4: <bae_gpu::context::GpuContext>::new_headless_async::{closure#0}
+   5: pollster::block_on::<<bae_gpu::context::GpuContext>::new_headless_async::{closure#0}>
+   6: <bae_gpu::context::GpuContext>::new_headless
+   7: bae_gpu::testing::shared_context::{closure#0}
+   8: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}
+   9: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>::{closure#0}
+  10: <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0}
+  11: <std::sys::sync::once::futex::Once>::call
+  12: <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>::{closure#0}>
+  13: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>
+  14: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_try_init::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>
+  15: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>
+  16: bae_gpu::testing::shared_context
+  17: bae_ui_motion::dialogs::photoshop_layers::tests::saves_the_frame_as_aes_layered_file
+  18: bae_ui_motion::dialogs::photoshop_layers::tests::saves_the_frame_as_aes_layered_file::{closure#0}
+  19: <bae_ui_motion::dialogs::photoshop_layers::tests::saves_the_frame_as_aes_layered_file::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    dialogs::photoshop_layers::tests::deep_projects_write_deep_files
+    dialogs::photoshop_layers::tests::saves_the_frame_as_aes_layered_file
+
+test result: FAILED. 57 passed; 2 failed; 0 ignored; 0 measured; 940 filtered out; finished in 0.51s
+
+error: test failed, to rerun pass `-p bae-ui-motion --lib`
