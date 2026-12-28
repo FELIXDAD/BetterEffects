@@ -3029,6 +3029,27 @@ impl<T: Copy> Shared<T> {
     }
 }
 
+/// (A trial: what is below on the stack is this byte, `BAE_AEX_STACK`.)
+#[inline(never)]
+fn fill_stack() {
+    static BYTE: std::sync::OnceLock<Option<u8>> = std::sync::OnceLock::new();
+    let byte = BYTE.get_or_init(|| {
+        let set = std::env::var("BAE_AEX_STACK").ok()?;
+        u8::from_str_radix(&set, 16).ok()
+    });
+    if let Some(byte) = byte {
+        fill(*byte);
+    }
+}
+
+#[inline(never)]
+fn fill(byte: u8) {
+    let mut area = std::mem::MaybeUninit::<[u8; 256 * 1024]>::uninit();
+    // SAFETY: memory of its own.
+    unsafe { std::ptr::write_bytes(area.as_mut_ptr().cast::<u8>(), byte, 256 * 1024) };
+    std::hint::black_box(&mut area);
+}
+
 /// Rows per thread, at least.
 const BAND_ROWS: i32 = 32;
 
@@ -5955,6 +5976,7 @@ impl Module {
         crate::opengl::before(cmd);
         let doing = crate::crash::doing(name);
         let began = trace::timing_on().then(std::time::Instant::now);
+        fill_stack();
         // SAFETY: the protocol call; every pointer is valid for its duration.
         let code = unsafe { self.hand(cmd, call, in_data, &mut out, params, output, extra) };
         if let Some(began) = began {
