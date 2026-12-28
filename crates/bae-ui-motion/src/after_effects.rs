@@ -9,7 +9,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use bae_effects::registries::EffectRegistries;
 use bae_interop_ae::ImportReport;
 use bae_model::{PrimPath, Stage};
 use bae_motion::{from_ae, query};
@@ -199,11 +198,12 @@ pub(crate) fn paste(cx: &PanelContext<'_>, session: &SharedSession, id: &'static
         params["time"] = json!(now);
     }
     let (link, dialogs) = (link(cx), dialogs::shared(cx.resources));
-    let (session, defs) = (session.clone(), crate::effects::registries(cx.resources));
+    // (Plug-ins may still be being read: the ones of these layers are now.)
+    let (session, effects) = (session.clone(), crate::ae_effect_lookup(cx.resources));
     aside("paste from After Effects", move || {
         let _one = ONE.lock();
         let began = Instant::now();
-        let gave = layers(&*source, &*link.0, defs.as_ref());
+        let gave = layers(&*source, &*link.0, &effects);
         let ms = began.elapsed().as_millis();
         tracing::info!("asked After Effects for the layers copied there: {ms} ms");
         match gave {
@@ -226,7 +226,7 @@ pub(crate) fn paste(cx: &PanelContext<'_>, session: &SharedSession, id: &'static
 fn layers(
     source: &dyn Source,
     ae: &dyn Ae,
-    defs: Option<&EffectRegistries>,
+    effects: bae_interop_ae::EffectLookup<'_>,
 ) -> Result<(PathBuf, ImportReport), Why> {
     let copied = source.ae_exchange();
     let file = file("from-ae", bae_interop_ae::FILE_SUFFIX)?;
@@ -236,8 +236,7 @@ fn layers(
     if copied.is_some_and(|copied| !gave.can_be_the_copy(&copied)) {
         return Err(tr(CHANGED).to_owned());
     }
-    let lookup = |name: &str| defs?.def(name).map(|def| (*def).clone());
-    let report = bae_interop_ae::preview_import(&file, &lookup, None).map_err(|e| failed(&e))?;
+    let report = bae_interop_ae::preview_import(&file, effects, None).map_err(|e| failed(&e))?;
     Ok((file, report))
 }
 

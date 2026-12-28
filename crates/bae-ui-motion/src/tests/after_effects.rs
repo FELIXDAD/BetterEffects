@@ -94,6 +94,11 @@ const CLIPS: [&str; 8] = [
 
 fn window(h: &mut Harness, ae: Fake) -> (Arc<Clipboard>, mpsc::Receiver<Invocation>) {
     bae_motion::effect::register_effect_commands(&mut h.reg, Arc::default());
+    // It knows no effects. (Another test may have given this process some.)
+    h.resources.insert(crate::effects::EffectRegistries {
+        defs: Arc::default(),
+        infos: Arc::default(),
+    });
     let clipboard = Arc::new(Clipboard::default());
     h.session().lock().artwork.source = Some(clipboard.clone());
     let (send, sent) = mpsc::channel();
@@ -139,7 +144,7 @@ fn layers_copied_in_after_effects_are_pasted() {
         "above the selected one"
     );
     assert_eq!(h.session().lock().selected_layers, all[1..11]);
-    // The registry of this test knows no effects, and that is said.
+    // This BAE has no such effect, and that is said.
     let said = alert(&h);
     assert!(said.contains("Gaussian"), "{said}");
 
