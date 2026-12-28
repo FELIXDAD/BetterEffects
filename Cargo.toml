@@ -90,6 +90,7 @@ bae-update = { path = "crates/bae-update" }
 bae-ui = { path = "crates/bae-ui" }
 bae-color = { path = "crates/bae-color" }
 bae-plugin = { path = "crates/bae-plugin" }
+bae-plugin-pixels = { path = "crates/bae-plugin-pixels" }
 bae-extendscript = { path = "crates/bae-extendscript" }
 bae-plugin-sdk = { path = "crates/bae-plugin-sdk" }
 bae-aex = { path = "crates/bae-aex" }
@@ -381,6 +382,10 @@ opt-level = "s"
 [profile.release.package.bae-update]
 opt-level = "s"
 # Preferences: schema, validation and storage, read once per change.
+# The plug-in host: manifests, shaders, what each frame hands an effect. The pixels of native
+# plug-ins are converted in bae-plugin-pixels, which stays at 3.
+[profile.release.package.bae-plugin]
+opt-level = "s"
 [profile.release.package.bae-prefs]
 opt-level = "s"
 # What was in bae-ui until it became crates of its own.
