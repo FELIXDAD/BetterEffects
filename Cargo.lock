@@ -1111,6 +1111,7 @@ dependencies = [
  "bae-model",
  "bae-motion",
  "bae-platform",
+ "bae-plugin-pixels",
  "bae-plugin-sdk",
  "bae-render",
  "bae-script",
@@ -1135,6 +1136,17 @@ dependencies = [
  "tracing",
  "uuid",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "bae-plugin-pixels"
+version = "0.2.8"
+dependencies = [
+ "bae-gpu",
+ "bae-plugin-sdk",
+ "bae-render",
+ "half",
+ "rayon",
 ]
 
 [[package]]

@@ -1,0 +1,21 @@
+[package]
+name = "bae-plugin-pixels"
+description = "BAE plug-in host: the pictures native plug-ins get and give back, between the GPU's formats and theirs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Apart from bae-plugin for its speed: every pixel goes through here, the rest of the host is
+# compiled for size (Cargo.toml of the workspace).
+[dependencies]
+bae-gpu.workspace = true
+bae-plugin-sdk.workspace = true
+bae-render.workspace = true
+half.workspace = true
+rayon.workspace = true

@@ -91,6 +91,7 @@ bae-update = { path = "crates/bae-update" }
 bae-ui = { path = "crates/bae-ui" }
 bae-color = { path = "crates/bae-color" }
 bae-plugin = { path = "crates/bae-plugin" }
+bae-plugin-pixels = { path = "crates/bae-plugin-pixels" }
 bae-extendscript = { path = "crates/bae-extendscript" }
 bae-plugin-sdk = { path = "crates/bae-plugin-sdk" }
 bae-aex = { path = "crates/bae-aex" }
@@ -390,6 +391,10 @@ opt-level = "z"
 # Preferences: schema, validation and storage, read once per change.
 [profile.release.package.bae-prefs]
 opt-level = "s"
+# The plug-in host: manifests, shaders, what each frame hands an effect. The pixels of native
+# plug-ins are converted in bae-plugin-pixels, which stays at 3.
+[profile.release.package.bae-plugin]
+opt-level = "s"
 # What was in bae-ui until it became crates of its own.
 [profile.release.package.bae-i18n]
 opt-level = "s"
@@ -417,8 +422,7 @@ opt-level = "s"
 [profile.release.package.bae-aex-host]
 opt-level = "s"
 # AE project/JSX import and export, packaging, sync: file and network I/O
-# bound, never per frame. (bae-plugin stays at 3: it converts native effects'
-# pixels every frame.)
+# bound, never per frame.
 [profile.release.package.bae-interop-ae]
 opt-level = "z"
 [profile.release.package.bae-package]
