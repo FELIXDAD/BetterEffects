@@ -1,0 +1,73 @@
+name: size more
+on:
+  push:
+    branches: ['tmp/more-*']
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, ROUNDS: '8', LONGEST: '2400', PYTHONUTF8: '1', CARGO_PROFILE_DEV_DEBUG: line-tables-only, BAE_GPU_VALIDATION: '0' }
+jobs:
+  more:
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: echo "W=$(cygpath -m "$RUNNER_TEMP")/work" >> "$GITHUB_ENV"
+      - run: mkdir -p $W && cp tools/tmp/*.py $W/ && for c in 57660f50052d49c3c806b3b7a3cd9dcc2c781107 2c50de251be1540a20ca39babddb5cb42e67864f ca3783626583b985a20548f6b81337e26a4f1505 dfb515361eb86ce929f19b94d4ec1768d40c6e2f 5ae90ef200acfe7eb2929c66ae49f70d9d4bc1f6; do git cat-file -e $c; done && ls $W
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: build k0
+        run: |
+          git checkout -q 2c50de251be1540a20ca39babddb5cb42e67864f
+          cargo build --release --locked -p bae --bin bae
+          mkdir -p $W/exes/k0 && cp target/release/bae.exe $W/exes/k0/k0.exe; echo "SIZE k0 $(stat -c %s $W/exes/k0/k0.exe)"
+      - name: build k1
+        run: |
+          git checkout -q ca3783626583b985a20548f6b81337e26a4f1505
+          cargo build --release --locked -p bae --bin bae
+          mkdir -p $W/exes/k1 && cp target/release/bae.exe $W/exes/k1/k1.exe; echo "SIZE k1 $(stat -c %s $W/exes/k1/k1.exe)"
+      - name: build k2
+        run: |
+          git checkout -q dfb515361eb86ce929f19b94d4ec1768d40c6e2f
+          cargo build --release --locked -p bae --bin bae
+          mkdir -p $W/exes/k2 && cp target/release/bae.exe $W/exes/k2/k2.exe; echo "SIZE k2 $(stat -c %s $W/exes/k2/k2.exe)"
+      - name: build k4
+        run: |
+          git checkout -q 57660f50052d49c3c806b3b7a3cd9dcc2c781107
+          cargo build --release --locked -p bae --bin bae
+          mkdir -p $W/exes/k4 && cp target/release/bae.exe $W/exes/k4/k4.exe; echo "SIZE k4 $(stat -c %s $W/exes/k4/k4.exe)"; cp -r plugins/examples $W/examples
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: exes, path: "${{ runner.temp }}/work/exes/*/*.exe", retention-days: 7 }
+      - name: speed
+        if: ${{ !cancelled() }}
+        run: |
+          cd $W; all=""; for n in k0 k1 k2 k4; do [ -f exes/$n/$n.exe ] && all="$all $n=exes/$n/$n.exe"; done; echo "$all"
+          PLUGINS="$W/examples" PARTS=tools,start,open,save,drag,plug python -u speed.py out $all
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: speed, path: "${{ runner.temp }}/work/out/speed.json", retention-days: 7 }
+      - name: build k3 as a package is built
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout -q 5ae90ef200acfe7eb2929c66ae49f70d9d4bc1f6
+          cargo xtask size --no-breakdown; echo "SIZE k3 $(stat -c %s target/release/bae.exe)"
+          python -c "d=open('target/release/bae.exe','rb').read(); print('PATHS', d.count(b'index.crates.io-'), d.count(b'runneradmin'))"
+          python -c "d=open(r'$W/exes/k2/k2.exe','rb').read(); print('PATHS before', d.count(b'index.crates.io-'), d.count(b'runneradmin'))"
+          target/release/bae.exe --version
+      - name: tests
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout -q 5ae90ef200acfe7eb2929c66ae49f70d9d4bc1f6
+          cargo clippy --locked -p xtask -p bae-model -p bae-ui -p bae-motion --all-targets -- -D warnings
+          cargo test --locked -p bae-model -p xtask -p bae-ui -p bae-prefs
+      - name: tests of the plug-in host
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout -q 57660f50052d49c3c806b3b7a3cd9dcc2c781107
+          cargo clippy --locked -p bae-plugin -p bae-plugin-pixels --all-targets -- -D warnings
+          cargo test --locked -p bae-plugin -p bae-plugin-pixels
+      - name: tests of the shell
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p bae-shell --lib
