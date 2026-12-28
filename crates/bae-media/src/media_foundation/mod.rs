@@ -142,6 +142,9 @@ struct Source {
     shared: Option<share::SharedFrames>,
     /// Sharing failed once: frames are read back instead.
     share_failed: bool,
+    /// Frames the reader is to skip, and how often.
+    #[cfg(test)]
+    skips: Vec<(i64, u32)>,
     /// Opened with hardware decoding allowed.
     hardware: bool,
     /// [`Self::keyframes`], once read.
@@ -414,6 +417,8 @@ impl Source {
                 reported: false,
                 shared: None,
                 share_failed: false,
+                #[cfg(test)]
+                skips: Vec::new(),
                 hardware,
                 keyframes: None,
                 platform,
@@ -719,11 +724,47 @@ impl Source {
 
     /// The picture at frame `index`: the last one that is not later.
     fn read_picture(&mut self, index: i64, retain_preroll: bool) -> Result<IMFSample, MediaError> {
+        match self.read_to(index, retain_preroll, None)? {
+            Some(sample) => Ok(sample),
+            None => self.recover(index),
+        }
+    }
+
+    /// Frame `index` after the reader skipped it, which is in the file: once more from the
+    /// keyframe before it, then from the one before that. An error when both miss it, never
+    /// another frame (as on the Mac: `apple::Source::recover`).
+    fn recover(&mut self, index: i64) -> Result<IMFSample, MediaError> {
+        tracing::debug!(
+            "{}: the reader skipped frame {index}",
+            self.info.path.display()
+        );
+        let keys = self.keyframes();
+        let mut starts: Vec<i64> = keys[..keys.partition_point(|&k| k <= index)].to_vec();
+        starts.drain(..starts.len().saturating_sub(2));
+        for start in starts.into_iter().rev() {
+            if let Some(sample) = self.read_to(index, false, Some(start))? {
+                return Ok(sample);
+            }
+        }
+        Err(MediaError::decode(
+            &self.info.path,
+            format!("the decoder skipped frame {index}"),
+        ))
+    }
+
+    /// Reads on to frame `index`, or to it from the keyframe `start`. `None`: the reader has
+    /// skipped it, though the file has a picture for each frame.
+    fn read_to(
+        &mut self,
+        index: i64,
+        retain_preroll: bool,
+        start: Option<i64>,
+    ) -> Result<Option<IMFSample>, MediaError> {
         check_index(&self.info, index)?;
         if let Some(picture) = &self.current
             && (picture.from..=picture.until).contains(&index)
         {
-            return Ok(picture.sample.clone());
+            return Ok(Some(picture.sample.clone()));
         }
         let _timed = timing::Timed::new(Stage::Decode);
         let first_to_keep = (index - PREROLL_FRAMES).max(0);
@@ -742,10 +783,10 @@ impl Source {
             last = Some((from, sample));
             next = next.map(|next| next.min(index));
             if from == index && self.times != Times::Uneven {
-                return Ok(self.shows(last, None, index));
+                return Ok(Some(self.shows(last, None, index)));
             }
         }
-        let seek = self.seek_target(next, index);
+        let seek = start.or_else(|| self.seek_target(next, index));
         // SAFETY: synchronous reads; MF seeks to the preceding keyframe. Discard
         // or retain earlier samples by presentation time, keeping this reader for the next call.
         unsafe {
@@ -790,6 +831,13 @@ impl Source {
                     if self.waits {
                         n = n.max(0);
                     }
+                    #[cfg(test)]
+                    if let Some((_, times)) =
+                        (self.skips.iter_mut()).find(|(at, times)| *at == n && *times > 0)
+                    {
+                        *times -= 1;
+                        continue;
+                    }
                     // Skip the rest of the GOP before touching the GPU cache.
                     // Include the target only if we passed pictures on the way:
                     // ordinary sequential reads never start a run.
@@ -807,19 +855,25 @@ impl Source {
                             self.disable_preroll(error);
                         }
                     }
+                    if n > index && self.times == Times::Even {
+                        return Ok(None);
+                    }
                     if n > index {
-                        return Ok(self.shows(last, Some((n, sample)), index));
+                        return Ok(Some(self.shows(last, Some((n, sample)), index)));
                     }
                     let found = n == index && self.times != Times::Uneven;
                     if found || self.times != Times::Even {
                         last = Some((n, sample));
                     }
                     if found {
-                        return Ok(self.shows(last, None, index));
+                        return Ok(Some(self.shows(last, None, index)));
                     }
                     timing::note(timing::Event::Passed);
                 }
                 if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                    if self.times == Times::Even {
+                        return Ok(None);
+                    }
                     let Some((from, sample)) = last else {
                         return Err(MediaError::decode(
                             &self.info.path,
@@ -833,7 +887,7 @@ impl Source {
                         until,
                         sample: sample.clone(),
                     });
-                    return Ok(sample);
+                    return Ok(Some(sample));
                 }
             }
         }

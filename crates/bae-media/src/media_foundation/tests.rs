@@ -57,6 +57,30 @@ fn software_reader_preserves_colors_when_seeking_h264_and_hevc() {
     }
 }
 
+/// A frame the reader skips is read again, from farther back if that does not help; another
+/// frame is never shown for it, and those after it are not moved.
+#[test]
+fn a_frame_the_reader_skips_is_read_again() {
+    if let Err(MediaError::Unsupported(_)) = Platform::new() {
+        return;
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/h264-192x128.mp4");
+    let mut source = Source::open_with_hardware(&path, false).unwrap();
+    assert_eq!(source.times, Times::Even);
+    source.skips = vec![(3, 1), (30, 2), (40, 3)];
+    for index in 0..48 {
+        let frame = source.decode_cpu(&FrameRequest::new(index));
+        match index {
+            40 => {
+                let error = frame.unwrap_err().to_string();
+                assert!(error.contains("skipped frame 40"), "{error}");
+            }
+            _ => assert_picture(&frame.unwrap(), index),
+        }
+    }
+    assert!(source.skips.iter().all(|(_, times)| *times == 0));
+}
+
 #[test]
 fn hevc_seeks_return_leading_pictures_and_the_end_of_the_last_gop() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
