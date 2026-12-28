@@ -20,6 +20,31 @@ pub(super) const LOOK_AGAIN: std::time::Duration =
 /// (playback, scripts, caching), only not for the eye.
 pub(super) const PACE: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// Whether BAE is the program the user works in.
+#[cfg(target_os = "macos")]
+pub(super) fn in_front() -> bool {
+    use objc2::{class, msg_send, runtime::AnyObject};
+    // SAFETY: the running application, asked on the main thread.
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        msg_send![app, isActive]
+    }
+}
+
+#[cfg(windows)]
+pub(super) fn in_front() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let mut process = 0;
+    // SAFETY: queries by handle. (None while the front changes: nobody's.)
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut process)) };
+    process == std::process::id()
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+pub(super) fn in_front() -> bool {
+    true
+}
+
 #[cfg(target_os = "macos")]
 pub(super) fn hidden(window: &Window) -> bool {
     use objc2::{msg_send, runtime::AnyObject};

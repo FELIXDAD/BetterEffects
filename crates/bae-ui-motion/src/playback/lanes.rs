@@ -813,6 +813,10 @@ pub(super) fn worker(
                         state = shared.state.lock().unwrap();
                         continue;
                     }
+                    Work::Rest(left) => {
+                        state = shared.changed.wait_timeout(state, left).unwrap().0;
+                        continue;
+                    }
                     Work::Wait => {}
                 }
                 // The comp stands still on screen: the lanes compile it one

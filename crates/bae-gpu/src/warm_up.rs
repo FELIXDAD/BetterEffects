@@ -51,6 +51,20 @@ pub fn set_playing(playing: bool) {
     PLAYING.store(playing, Ordering::Relaxed);
 }
 
+/// Another program is the one the user works in.
+static BEHIND: AtomicBool = AtomicBool::new(false);
+
+/// Whether BAE is the program the user works in: see [`in_front`].
+pub fn set_in_front(front: bool) {
+    BEHIND.store(!front, Ordering::Relaxed);
+}
+
+/// Whether the user works in BAE. Otherwise what nobody waits for leaves the graphics
+/// card to the program they work in, most of the time.
+pub fn in_front() -> bool {
+    !BEHIND.load(Ordering::Relaxed)
+}
+
 /// The user drags, types or scrolls: see [`user_is_busy`].
 pub fn note_input() {
     TOUCHED.store(since_start(), Ordering::Relaxed);

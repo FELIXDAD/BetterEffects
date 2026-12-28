@@ -5525,6 +5525,9 @@ impl ApplicationHandler<UserEvent> for Shell {
             self.document.note_activity();
         }
         bae_gpu::warm_up::set_playing(playing);
+        // (Nor does anybody work in a program they do not see.)
+        let unseen = self.hidden.is_some_and(|(_, hidden)| hidden);
+        bae_gpu::warm_up::set_in_front(seen::in_front() && !unseen);
         let busy = self.busy().is_some();
         if let Some(updates) = &self.workspace.updates {
             updates.hold(playing || busy);

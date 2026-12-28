@@ -340,6 +340,8 @@ struct Demand {
     idle_index: i64,
     /// A visible viewer renews this allowance on repaint. Hidden tabs stop requesting work.
     idle_allowance: usize,
+    /// How many that were the last time ([`idle::batch`]).
+    idle_batch: usize,
     range: TimeRange,
     looping: bool,
     reverse: bool,
@@ -733,6 +735,8 @@ struct Mailbox {
     work: Option<(u64, Duration)>,
     /// Frames going from RAM to the GPU ([`upload_worker`]).
     uploading: Vec<Time>,
+    /// While BAE is not the program the user works in: when it caches on.
+    rest: idle::Rest,
     failed: Vec<Time>,
     epoch: u64,
     /// The epoch the present scrub began with: the playhead only moved since,
@@ -751,6 +755,8 @@ enum Work {
     Prepare(Arc<Scene>, Time, i64),
     CheckMore,
     Wait,
+    /// Nothing for so long ([`idle::Rest`]).
+    Rest(Duration),
 }
 
 impl Mailbox {
@@ -840,6 +846,15 @@ impl Mailbox {
         }
         let more = self.queued.iter().any(|t| *t != time);
         self.done = more.then_some(now);
+    }
+
+    /// The viewer hears of a frame cached for later.
+    fn tell(&self) {
+        match &self.demand {
+            Some(d) if d.idle.is_some() => d.repaint.request_repaint_after(idle::TOLD),
+            Some(d) => d.repaint.request_repaint(),
+            None => {}
+        }
     }
 
     /// Whether `scene` is what is asked for now: its frames may be kept.
@@ -933,6 +948,15 @@ impl Mailbox {
         if d.idle_allowance == 0 {
             return Work::Wait;
         }
+        let behind = !bae_gpu::warm_up::in_front();
+        if behind {
+            if !self.queued.is_empty() {
+                return Work::Wait;
+            }
+            if let Some(left) = self.rest.left(Instant::now()) {
+                return Work::Rest(left);
+            }
+        }
         let stats = self.cache.ram.stats();
         // Frames that repeat a picture take none.
         let average = stats.bytes.checked_div(stats.entries as u64);
@@ -961,6 +985,9 @@ impl Mailbox {
         }
         if let Some(d) = &mut self.demand {
             (d.idle_index, d.idle_allowance) = (index, allowance);
+        }
+        if behind && matches!(work, Work::Render(..)) {
+            self.rest.begun(Instant::now());
         }
         work
     }
@@ -1228,15 +1255,18 @@ impl PlaybackPreview {
     /// Changes the idle range and order, or pauses speculative rendering.
     pub(super) fn prefetch(&self, plan: Option<idle::Plan>) {
         let mut state = self.shared.state.lock().unwrap();
+        let in_front = bae_gpu::warm_up::in_front();
+        let back = in_front && state.rest.over();
         if let Some(d) = state.demand.as_mut() {
             let changed = d.idle != plan;
             if changed {
                 d.idle = plan;
-                d.idle_index = 0;
+                (d.idle_index, d.idle_batch) = (0, DEPTH);
             }
             let resume = plan.is_some() && d.idle_allowance == 0;
-            d.idle_allowance = if plan.is_some() { DEPTH } else { 0 };
-            if changed || resume {
+            d.idle_batch = idle::batch(d.idle_batch, resume && !changed, in_front);
+            d.idle_allowance = if plan.is_some() { d.idle_batch } else { 0 };
+            if changed || resume || back {
                 self.shared.changed.notify_all();
             }
         }
@@ -1794,6 +1824,7 @@ impl PlaybackPreview {
                 idle: None,
                 idle_index: 0,
                 idle_allowance: 0,
+                idle_batch: DEPTH,
                 range,
                 looping,
                 reverse: false,
@@ -2374,9 +2405,8 @@ fn render_worker(
                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let time = job.time;
                     state.queued.retain(|t| *t != time);
-                    if let Some(demand) = &state.demand {
-                        demand.repaint.request_repaint();
-                    }
+                    state.rest.done(Instant::now());
+                    state.tell();
                     drop(state);
                     shared.changed.notify_all();
                     continue;
@@ -2868,6 +2898,7 @@ fn deliver(
     }
     let time = slot.time;
     state.one_done(time, Instant::now());
+    state.rest.done(Instant::now());
     if !state.is_current(scene) {
         // Drawn before an edit: shown in its turn, not kept.
         let wanted = |d: &Demand| d.times.contains(&time);
@@ -2935,9 +2966,7 @@ fn deliver(
         // An older copy may finish after newer frames reached the viewer.
         // Its pixels belong in RAM, outside the display-ready queue.
         state.queued.retain(|t| *t != time);
-        if let Some(demand) = &state.demand {
-            demand.repaint.request_repaint();
-        }
+        state.tell();
         shared.changed.notify_all();
     }
 }
