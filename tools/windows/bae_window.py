@@ -166,8 +166,9 @@ def use_chinese(window):
 
 
 class Bae:
-    def __init__(self, exe, out, settings=None, log="info"):
-        """`settings`: preferences that are not as they come (bae-prefs' keys); `log`: what BAE_LOG takes."""
+    def __init__(self, exe, out, settings=None, log="info", prepare=None):
+        """`settings`: preferences that are not as they come (bae-prefs' keys); `log`: what BAE_LOG takes;
+        `prepare`: puts into the folder BAE has its things in (it is given) what has to be there at its start."""
         self.out, self.shots, self.session, self.n = out, 0, None, 0
         # Settings of its own: BAE is ended at once after a test, and would ask about the crash.
         self.home = os.path.join(out, "home")
@@ -176,6 +177,8 @@ class Bae:
         if settings:
             with open(os.path.join(self.home, "config", "preferences.json"), "w") as file:
                 json.dump({"kind": "bae-preferences", "version": 1, "data": settings}, file)
+        if prepare:
+            prepare(self.home)
         self.log = open(os.path.join(out, "bae.txt"), "wb")
         self.process = subprocess.Popen([exe, "--log", log], stdout=self.log, stderr=self.log,
                                         env={**os.environ, "BAE_HOME": self.home})
