@@ -41,6 +41,7 @@ pub mod drawn;
 mod excess;
 mod idle;
 mod moments;
+mod own_blur;
 pub mod scripts;
 
 pub use idle::idle;
@@ -119,6 +120,8 @@ pub struct Plugin {
     /// What it took too much memory for: it does not draw that again.
     excess: excess::Known,
     idles: idle::Idles,
+    /// Whether it is told of motion blur.
+    own_blur: own_blur::OwnBlur,
 }
 
 /// A runner's frame memory as a GPU buffer, and which memory it is.
@@ -1076,6 +1079,7 @@ impl Plugin {
             writes_input: Default::default(),
             excess: Default::default(),
             idles: Default::default(),
+            own_blur: Default::default(),
         }
     }
 
@@ -1195,6 +1199,17 @@ impl Plugin {
                 state.crashes.push(now);
                 if state.crashes.len() == 1 && make_room(self) {
                     tracing::info!("{}: {why}; the frame once more", self.name);
+                    return Err(ONCE_MORE.into());
+                }
+                let hung = RunnerError::Crashed(why.clone()).timed_out();
+                if self.own_blur.crashed(hung) {
+                    // (It is dealt with: it does not count towards switching it off.)
+                    state.crashes.pop();
+                    let how = match self.own_blur.withholds() {
+                        true => " without its motion blur",
+                        false => "",
+                    };
+                    tracing::info!("{}: {why}; once more{how}", self.name);
                     return Err(ONCE_MORE.into());
                 }
                 if state.crashes.len() >= MAX_CRASHES {
@@ -2015,7 +2030,12 @@ impl AexEffect {
             same: Vec::new(),
             apart: self.own_layers(params).iter().map(|(i, _)| *i).collect(),
             kept: Self::kept(params),
-            shutter: (params.motion_blur).then_some([params.shutter_angle, params.shutter_phase]),
+            shutter: {
+                let shutter = [params.shutter_angle, params.shutter_phase];
+                self.plugin
+                    .own_blur
+                    .told(params.motion_blur.then_some(shutter))
+            },
             sounds: Vec::new(),
             ahead: false,
             place: Self::own_place(params).map(|(_, place)| place),
@@ -3566,6 +3586,10 @@ impl AexEffect {
             Ok((frames, frame_memory, (asked, runner.take_moments())))
         })?;
         self.note_own(ctx.gpu, params, (steps[1], steps[2]));
+        if self.plugin.own_blur.drew() {
+            let detail = "it is not told of the composition's motion blur";
+            self.plugin.notice(NoticeKind::NoOwnBlur, detail.into());
+        }
         let (asked, moments) = asked;
         let again = self.again_with_values(params, &asked);
         if self.again_with_moments(params, &moments) || again {
@@ -4510,7 +4534,12 @@ impl Effect for AexEffect {
         match excess.keep_from(params, input.rect, || {
             self.render_cpu(ctx, params, input, output_roi)
         }) {
-            Ok(image) => Ok(image),
+            Ok(image) => {
+                if params.motion_blur && self.plugin.own_blur.withholds() {
+                    bae_render::effect::effect_without_own_blur(params, &self.def.name);
+                }
+                Ok(image)
+            }
             // From now on frames come with what it asked for: this one again,
             // too, not without the effect.
             Err(e) if asked_more(&e, params.comp_layers) => {

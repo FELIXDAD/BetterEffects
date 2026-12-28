@@ -2282,6 +2282,8 @@ const BARS_MISSING: &str =
     "The file of “{file}” is missing: colour bars were rendered (layer {layers}, frames {frames})";
 const BARS_UNREADABLE: &str = "“{file}” could not be read: colour bars were rendered (layer {layers}, frames {frames}): {why}";
 
+const WITHOUT_OWN_BLUR: &str = "Effect “{effect}” was drawn without the motion blur it makes itself (frames {frames}): the plug-in stopped when it drew it. How the layer moves is blurred as before";
+
 /// The warning for an effect left out of frames.
 fn failed_effect(stage: &Stage, failed: &bae_render::FailedEffect) -> String {
     if failed.message == bae_render::TOO_MANY_SHAPES {
@@ -2306,6 +2308,14 @@ fn failed_effect(stage: &Stage, failed: &bae_render::FailedEffect) -> String {
 /// settings ask for.
 fn short_effect(stage: &Stage, short: &bae_render::ShortEffect) -> String {
     let shortage = &short.shortage;
+    if shortage.own_blur {
+        return tr(WITHOUT_OWN_BLUR)
+            .replace(
+                "{effect}",
+                &crate::effects::instance_name(stage, &shortage.path),
+            )
+            .replace("{frames}", &bae_render::frame_spans(&short.frames));
+    }
     tr("Effect “{effect}” used {used} of the {asked} pictures its settings ask for (frames {frames}): GPU memory has no room for more")
         .replace("{effect}", &crate::effects::instance_name(stage, &shortage.path))
         .replace("{used}", &shortage.used.to_string())
@@ -4282,6 +4292,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Done", "完成"),
     ("Done (with Warnings)", "完成（有警告）"),
     (
+        WITHOUT_OWN_BLUR,
+        "效果“{effect}”没有画它自己的运动模糊（第 {frames} 帧）：插件画那层模糊时出错停了。图层移动的模糊照旧",
+    ),
+    (
         "Effect “{effect}” used {used} of the {asked} pictures its settings ask for (frames {frames}): GPU memory has no room for more",
         "效果“{effect}”需要 {asked} 幅画面，显存放不下，只用了 {used} 幅（第 {frames} 帧）",
     ),
@@ -4332,8 +4346,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Windows 版 BAE 暂时无法解码 H.264 4:2:2 10 位素材。可以先转成 ProRes 或 H.264 4:2:0。",
     ),
     (
-        "HEVC decoding is unsupported. Check that Windows HEVC Video Extensions are installed.",
-        "系统不支持此 HEVC 视频。请检查是否已安装 Windows「HEVC 视频扩展」。",
+        "This H.265 (HEVC) video needs a decoder that this computer does not have.",
+        "这台电脑没有 H.265（HEVC）的解码器。",
     ),
     (
         "A hardware HEVC encoder is required.",

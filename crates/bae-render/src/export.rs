@@ -2288,7 +2288,7 @@ impl FailedEffect {
 }
 
 /// An effect that drew some frames of an export with fewer pictures than its
-/// settings ask for ([`ExportReport`]).
+/// settings ask for, or without its own motion blur ([`ExportReport`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShortEffect {
     /// The effect, the fewest pictures it had in a frame and the most it
@@ -2301,8 +2301,16 @@ pub struct ShortEffect {
 impl ShortEffect {
     /// The warning that says so: `effect “Echo” used 43 of the 60
     /// pictures its settings ask for on frames 0–2: GPU memory has no room
-    /// for more`.
+    /// for more`; or that its own motion blur is missing.
     pub fn warning(&self) -> String {
+        if self.shortage.own_blur {
+            return format!(
+                "effect “{}” was drawn without the motion blur it makes itself on {}: the \
+                 plug-in stopped when it drew it",
+                self.shortage.name,
+                frames_text(&self.frames)
+            );
+        }
         format!(
             "effect “{}” used {} of the {} pictures its settings ask for on {}: GPU memory has \
              no room for more",
@@ -2927,7 +2935,10 @@ fn export_continuous(
             }
             let number = frame.unwrap_or(index as i64);
             for s in &rendered.effect_shortages {
-                let known = short_effects.iter_mut().find(|e| e.shortage.path == s.path);
+                let same = |e: &&mut ShortEffect| {
+                    (&e.shortage.path, e.shortage.own_blur) == (&s.path, s.own_blur)
+                };
+                let known = short_effects.iter_mut().find(same);
                 match known {
                     Some(e) => {
                         e.shortage.used = e.shortage.used.min(s.used);

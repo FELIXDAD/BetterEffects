@@ -316,6 +316,10 @@ pub fn plugin_notice_template(kind: bae_plugin::NoticeKind) -> &'static str {
              smaller settings."
         }
         K::Says => "{plugin} says: {detail}",
+        K::NoOwnBlur => {
+            "{plugin} stopped while it drew the motion blur it makes itself. It is drawn without \
+             that blur until BAE is started again; how the layer moves is blurred as before."
+        }
     }
 }
 

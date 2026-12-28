@@ -4,10 +4,10 @@
 
 A preset After Effects saved lies in its User Presets (made in the documents where there is none, and
 taken away again): it is found by its name, double-clicked, dragged onto a layer, and another one is
-dragged from the Explorer. A property dragged onto Effects & Presets and Animation ▸ Save Animation
-Preset ask for a file, which the panel lists and which gives another layer the same. What was saved is
-left in `out_folder/saved`, to be opened in After Effects. Takes the keyboard and the pointer: only for
-a computer nobody uses.
+dragged from the Explorer. A property, one with keys and a mask dragged onto Effects & Presets, and
+Animation ▸ Save Animation Preset, ask for a file, which the panel lists and which gives another layer
+the same. What was saved is left in `out_folder/saved`, to be opened in After Effects. Takes the
+keyboard and the pointer: only for a computer nobody uses.
 """
 
 import json
@@ -33,8 +33,16 @@ def documents():
     return subprocess.run(["powershell", "-NoProfile", "-Command", asked], capture_output=True, text=True).stdout.strip()
 
 
+MASKS = FIND.split("\n")[0] + """
+(function (m) { return m.numProperties + " " + (m.numProperties ? m.property(1).name : ""); })(c.layer("%s").property("Masks"))"""
+
+
 def has(d, layer):
-    answer = d.script(HAS % layer)
+    return ask(d, HAS % layer)
+
+
+def ask(d, script):
+    answer = d.script(script)
     try:
         return json.loads(answer)["output"]["result"]
     except (ValueError, KeyError, TypeError):
@@ -156,13 +164,29 @@ def steps(bae, project, picture, own, saved, results):
     d.settle()
     check("listed at once and applied, it is the rotation alone", "30 |  | ", has(d, "Blue"))
 
-    d.ready('c.layer("Red").property("Effects").property(1).selected = true; c.layer("Red").property("Effects").property(2).selected = true')
+    effects = 'c.layer("Red").property("Effects")'
+    d.ready(f"{effects}.property(1).property(1).setValue(12); {effects}.property(1).selected = true; {effects}.property(2).selected = true")
     d.menu("Animation", "Save Animation Preset")
     check("Save Animation Preset in the menu, a file is asked for", lambda n: n.startswith("Untitled"), keep("菜单存的 BAE"))
     d.ready(picked("Blue"))
     d.hand.click(row("菜单存的 BAE"), times=2)
     d.settle()
     check("two effects come back, with the expression", "30 |  | Amount,Gaussian Blur*", has(d, "Blue"))
+
+    def dragged(key, name, preset):
+        d.find_effect("")
+        left, top, right, bottom = d.show("Green", key, name)[0]
+        d.hand.drag((left + 20, (top + bottom) / 2), to, hold=0.8)
+        offered = keep(preset)
+        d.ready(picked("Blue"))
+        d.hand.click(row(preset), times=2)
+        d.settle()
+        return offered
+
+    dragged("P", "Position$", "关键帧 BAE")
+    check("a property with keys comes back with them", "30 | 0.60=100,1.60=700 | Amount,Gaussian Blur*", has(d, "Blue"))
+    dragged("M", "Mask 1 · Select$", "蒙版 BAE")
+    check("a mask comes back", "1 Mask 1", ask(d, MASKS % "Blue"))
 
 
 if __name__ == "__main__":

@@ -1724,7 +1724,8 @@ pub fn take_effect_failures() -> Vec<EffectFailure> {
 }
 
 /// An effect that drew a frame with fewer pictures than its settings ask
-/// for, as GPU memory has no room for more ([`effect_short`]).
+/// for, as GPU memory has no room for more ([`effect_short`]), or without its own motion
+/// blur ([`effect_without_own_blur`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EffectShortage {
     /// The effect.
@@ -1735,6 +1736,8 @@ pub struct EffectShortage {
     pub used: usize,
     /// Pictures its settings ask for.
     pub asked: usize,
+    /// It is the motion blur the effect makes itself that is missing, and no pictures.
+    pub own_blur: bool,
 }
 
 thread_local! {
@@ -1762,11 +1765,26 @@ pub fn effect_short(p: &EffectParams<'_>, name: &str, used: usize, asked: usize)
             name: name.to_owned(),
             used,
             asked,
+            own_blur: false,
         });
     });
 }
 
-/// The shortages [`effect_short`] noted on this thread since the last call.
+/// The effect of `p`, `name`, draws the frame this thread renders without the motion blur
+/// it makes itself: it stops when it does.
+pub fn effect_without_own_blur(p: &EffectParams<'_>, name: &str) {
+    SHORTAGES.with(|s| {
+        s.borrow_mut().push(EffectShortage {
+            path: p.effect.path.clone(),
+            name: name.to_owned(),
+            used: 0,
+            asked: 0,
+            own_blur: true,
+        });
+    });
+}
+
+/// The shortages [`effect_short`] and [`effect_without_own_blur`] noted on this thread since the last call.
 pub fn take_effect_shortages() -> Vec<EffectShortage> {
     SHORTAGES.with(|s| std::mem::take(&mut *s.borrow_mut()))
 }

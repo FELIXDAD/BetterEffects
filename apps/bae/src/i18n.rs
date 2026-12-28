@@ -563,6 +563,10 @@ const ZH: &[(&str, &str)] = &[
     ),
     ("{plugin} says: {detail}", "{plugin} 说：{detail}"),
     (
+        "{plugin} stopped while it drew the motion blur it makes itself. It is drawn without that blur until BAE is started again; how the layer moves is blurred as before.",
+        "{plugin} 画自己的运动模糊时出错停了。这次运行里不画这层模糊，图层移动的模糊照旧。",
+    ),
+    (
         "{plugin} took {detail} of memory and was stopped before the computer ran out: try smaller settings.",
         "{plugin} 占了 {detail} 内存，为了不拖垮电脑已被结束。请把参数改小再试。",
     ),
@@ -723,6 +727,7 @@ mod tests {
                 bae_plugin::NoticeKind::Disabled,
                 bae_plugin::NoticeKind::TooMuchMemory,
                 bae_plugin::NoticeKind::Says,
+                bae_plugin::NoticeKind::NoOwnBlur,
             ]
             .map(|kind| crate::ui::plugin_notice_template(kind).to_owned()),
         );

@@ -29,6 +29,7 @@ pub mod disk;
 pub mod links;
 pub mod logging;
 pub mod memory;
+pub mod plain_temp;
 pub mod process;
 pub mod registry;
 pub mod settings;

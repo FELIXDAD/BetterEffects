@@ -514,7 +514,8 @@ def _(d):
     end_of_work_area(d, 120)
 
 
-@case("timeline", "the time dragged in the ruler", "the picture of that time", "selection")
+# (All of the comp is the work area: what is left of it from another case would move with the drag.)
+@case("timeline", "the time dragged in the ruler", "the picture of that time", "selection", select="c.workAreaStart = 0; c.workAreaDuration = c.duration")
 def _(d):
     left, top, right, bottom = d.rect("^Time Ruler$")
     x0, _, x1, _ = d.bar("Red")
@@ -689,11 +690,28 @@ def _(d):
 
 @case("empty", "below the layers clicked", "nothing is selected", "selection", select=picked("Red"))
 def _(d):
-    lowest = max(r[3] for r in d.rects(" · Duration Bar$"))
-    unit, parent = d.bae.scale(), d.rect("“Red” · Parent & Link$")
+    # (What is open under the last layer is not empty: the bottom of the list.)
+    y, parent = d.rect("^Timeline Layer List$")[3] - 8 * d.bae.scale(), d.rect("“Red” · Parent & Link$")
     clicked_empty(d, picked("Red"), [
-        ("the names", (d.layer("Red")[0], lowest + 25 * unit)), ("the parent's column", (middle(parent)[0], lowest + 25 * unit)),
-        ("the time graph", (middle(d.bar("Red"))[0], lowest + 25 * unit))])
+        ("the names", (d.layer("Red")[0], y)), ("the parent's column", (middle(parent)[0], y)),
+        ("the time graph", (middle(d.bar("Red"))[0], y))])
+
+
+@case("empty", "the number of a layer clicked with the right button", "the comp's menu, and the selection stays", "panels:Composition Settings", select=picked("Blue"))
+def _(d):
+    _, top, label, bottom = d.rect("“Red” · Label$")
+    name, before = d.rect("^Layer \\d+ “Red”$")[0], d.selection()
+    d.hand.click(((label + name) / 2, (top + bottom) / 2), "right")
+    assert until(lambda: d.rects("^Composition Settings"), 6, None), "no menu"
+    assert not d.rects("^Pre-compose"), "the layer's menu"
+    assert d.selection() == before, d.selection()
+
+
+@case("empty", "the label of a layer clicked with the right button", "the label menu, and the layer is selected", "panels:Select Label Group", select=picked("Blue"))
+def _(d):
+    d.hand.click(middle(d.rect("“Red” · Label$")), "right")
+    until(lambda: d.rects("^Select Label Group"), 6, None)
+    assert "/Red" in json.loads(d.selection())["layers"][0], d.selection()
 
 
 @case("empty", "beside the composition clicked", "nothing is selected", "selection", select=picked("Red"))

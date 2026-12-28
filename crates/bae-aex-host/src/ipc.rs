@@ -1959,6 +1959,10 @@ impl Runner {
         if let Some(file) = &preferences {
             set.push((PREFERENCES_ENV, file));
         }
+        let temp = bae_platform::plain_temp::plain_temp();
+        if let Some(temp) = temp.as_deref().and_then(Path::to_str) {
+            set.extend([("TEMP", temp), ("TMP", temp)]);
+        }
         // Where it asks something nobody sees, nobody would ever end it.
         let bae = std::process::id().to_string();
         if cfg!(windows) && unseen {

@@ -2,6 +2,8 @@
 //! A pre-comp layer's sound is its composition's mix; Time Remap and Time
 //! Stretch change a layer's speed and pitch together, as in AE.
 mod ahead;
+#[cfg(test)]
+mod joins;
 mod nested;
 pub(crate) mod opening;
 mod remap;
@@ -361,7 +363,7 @@ impl AudioMix {
     }
 
     /// The sound of the file at `path`, as a layer of it has it.
-    #[cfg(any(windows, target_vendor = "apple"))]
+    #[cfg(any(windows, target_vendor = "apple", test))]
     pub(crate) fn of_file(path: PathBuf) -> Self {
         Self::of_footage(Footage {
             path,

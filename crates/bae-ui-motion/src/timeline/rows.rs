@@ -196,10 +196,10 @@ impl TimelinePanel {
                         color::TEXT,
                     );
                 }
-                // AE: a click on the swatch opens Edit ▸ Label (Select Label
-                // Group, the colors) for the layer.
+                // AE: a click on the swatch, with either button, opens Edit ▸
+                // Label (Select Label Group, the colors) for the layer.
                 if cols.visible(Column::Label) {
-                    let swatch = ui
+                    let mut swatch = ui
                         .interact(
                             // (All of its column: beside it is an empty place.)
                             cols.cell(Column::Label, rect),
@@ -210,6 +210,9 @@ impl TimelinePanel {
                             egui::WidgetType::Button,
                             &bae_ui::a11y::context(&[&layer_ctx, tr("Label")]),
                         );
+                    if swatch.secondary_clicked() {
+                        swatch.flags |= egui::response::Flags::FAKE_PRIMARY_CLICKED;
+                    }
                     if swatch.clicked() && !session.lock().selected_layers.contains(layer) {
                         select_layer(session, stage, layer, egui::Modifiers::NONE);
                     }
