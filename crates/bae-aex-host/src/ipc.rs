@@ -1440,6 +1440,9 @@ pub enum Request {
         #[serde(default)]
         context: FrameContext,
     },
+    /// Nobody wants the frame any more: a plug-in that asks whether to go on is told, and
+    /// its reply comes the sooner. This has none of its own.
+    GiveUp,
     /// Idle time: the plug-in's idle hooks run, with what AE would say is
     /// the active item and the project's timestamp.
     Idle {
@@ -1626,10 +1629,7 @@ impl std::fmt::Display for RunnerError {
             RunnerError::Unseen => {
                 write!(f, "the plug-in opened a window; it starts again to show it")
             }
-            RunnerError::Abandoned => write!(
-                f,
-                "the frame was no longer wanted; the plug-in working on it was stopped"
-            ),
+            RunnerError::Abandoned => write!(f, "the frame was no longer wanted and was given up"),
             RunnerError::TooMuchMemory(bytes) => write!(
                 f,
                 "{TOO_MUCH_MEMORY}{}; it was stopped, try smaller settings",
@@ -1865,6 +1865,8 @@ pub struct Runner {
     /// Tells whether the frame it renders is still wanted
     /// ([`Runner::set_wanted`]).
     wanted: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
+    /// Tells whether it is to be told so ([`Runner::set_dropped`]).
+    dropped: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
     /// [`Runner::take_asked`].
     asked: Vec<f64>,
     /// [`Runner::take_moments`].
@@ -2021,6 +2023,7 @@ impl Runner {
             patience: Patience::FRAME,
             answer_within: Duration::from_secs(60),
             wanted: None,
+            dropped: None,
             asked: Vec::new(),
             moments: Vec::new(),
             unheard: Vec::new(),
@@ -2079,6 +2082,13 @@ impl Runner {
     /// export).
     pub fn set_wanted(&mut self, wanted: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>) {
         self.wanted = wanted;
+    }
+
+    /// Once `dropped` says that a frame is for nobody and a newer one waits for it, the
+    /// plug-in is told when it asks whether to go on (PF_ABORT). What comes of the frame is
+    /// nothing ([`RunnerError::Abandoned`]), but the runner stays.
+    pub fn set_dropped(&mut self, dropped: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>) {
+        self.dropped = dropped;
     }
 
     /// It was started for something the user clicked on ([`Runner::start_for_user`]).
@@ -2450,11 +2460,30 @@ impl Runner {
         let mut last = (asked, self.cpu.and_then(|f| f(&self.child)));
         let mut working = asked;
         let mut watch = Watch::default();
+        // How often it is looked at whether anybody wants the frame.
+        const LOOK: Duration = Duration::from_millis(20);
+        let mut told = false;
         loop {
-            if let Some(message) = self.message(last.0 + p.every, &mut watch)? {
-                return self.reply(message);
+            let due = last.0 + p.every;
+            let until = match self.dropped.is_some() && !told {
+                true => due.min(std::time::Instant::now() + LOOK),
+                false => due,
+            };
+            if let Some(message) = self.message(until, &mut watch)? {
+                let reply = self.reply(message);
+                // (Whatever it says: the picture may be half done.)
+                return match told && self.alive {
+                    true => Err(RunnerError::Abandoned),
+                    false => reply,
+                };
+            }
+            if !told && self.dropped.as_ref().is_some_and(|dropped| dropped()) {
+                told = self.send(&Request::GiveUp).is_ok();
             }
             let now = std::time::Instant::now();
+            if now < due {
+                continue;
+            }
             let cpu = self.cpu.and_then(|f| f(&self.child));
             let quiet = match (last.1, cpu) {
                 (Some(before), Some(after)) => {

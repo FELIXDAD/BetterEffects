@@ -100,6 +100,8 @@ pub(crate) struct LiveFrame {
 #[derive(Default)]
 struct State {
     pending: Option<LiveJob>,
+    /// When it came.
+    since: Option<std::time::Instant>,
     /// How often [`LivePreview::submit`] was called.
     asked: u64,
     /// The texture of the whole frame handed out last.
@@ -152,6 +154,7 @@ impl LivePreview {
         tracing::debug!("live preview: asked for a frame");
         let mut state = self.shared.state.lock().unwrap();
         state.pending = Some(job);
+        state.since = Some(std::time::Instant::now());
         state.asked += 1;
         state.warm = None;
         drop(state);
@@ -334,6 +337,15 @@ fn worker(gpu: Arc<GpuContext>, shared: Arc<Shared>) {
                 !newer && !state.shutdown
             })
         };
+        // The value rests, and another than this frame's: it only keeps the other waiting.
+        let dropped: bae_render::effect::FrameWanted = {
+            let shared = shared.clone();
+            Arc::new(move || {
+                let state = shared.state.lock().unwrap();
+                let settled = |t: std::time::Instant| t.elapsed() >= bae_render::effect::SETTLED;
+                state.pending.is_some() && state.since.is_some_and(settled)
+            })
+        };
         let effect = job.histogram.as_ref().map(|(effect, ..)| effect.clone());
         engine.renderer.set_histogram_probe(effect);
         let target = {
@@ -363,11 +375,18 @@ fn worker(gpu: Arc<GpuContext>, shared: Arc<Shared>) {
             plays: job.plays,
         };
         let rendered = bae_render::effect::with_frame_wanted(wanted, || {
-            bae_render::footage::with_reading(reading, render)
+            bae_render::effect::with_frame_dropped(dropped.clone(), || {
+                bae_render::footage::with_reading(reading, render)
+            })
         });
         let Ok((out, source, _)) = rendered else {
             continue;
         };
+        // (Without what was given up it does not look like anything.)
+        if source.is_none() && dropped() {
+            targets.push(out);
+            continue;
+        }
         tracing::debug!(
             "live preview: {} frame {:?}: prepared {:.1} ms, converted {:.1} ms, rendered {:.1} ms",
             match (&job.histogram, job.unseen) {

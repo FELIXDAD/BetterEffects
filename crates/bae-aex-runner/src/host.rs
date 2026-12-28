@@ -2929,12 +2929,18 @@ unsafe extern "C" fn const_sequence_data(
     }
 }
 
+/// PF_ABORT: whether to go on with the frame.
 unsafe extern "C" fn abort(_: ae::PF_ProgPtr) -> ae::PF_Err {
-    ae::PF_Err_NONE as ae::PF_Err
+    match crate::given_up::is() {
+        true => ae::PF_Interrupt_CANCEL as ae::PF_Err,
+        false => ae::PF_Err_NONE as ae::PF_Err,
+    }
 }
 
-unsafe extern "C" fn progress(_: ae::PF_ProgPtr, _: ae::A_long, _: ae::A_long) -> ae::PF_Err {
-    ae::PF_Err_NONE as ae::PF_Err
+/// PF_PROGRESS: the same (BAE has no bar for a single frame).
+unsafe extern "C" fn progress(who: ae::PF_ProgPtr, _: ae::A_long, _: ae::A_long) -> ae::PF_Err {
+    // SAFETY: as the caller says.
+    unsafe { abort(who) }
 }
 
 /// What iterating does with a destination pixel whose source pixel is
@@ -2984,6 +2990,9 @@ unsafe fn iterate_world<P>(
             unsafe { w.data.cast::<u8>().offset(offset).cast::<P>() }
         };
         for y in y0..y1 {
+            if crate::given_up::is() {
+                error.store(ae::PF_Interrupt_CANCEL as i32, Ordering::Relaxed);
+            }
             if error.load(Ordering::Relaxed) != 0 {
                 return;
             }
@@ -4542,6 +4551,9 @@ pub(crate) unsafe extern "C" fn iterate_generic(
     let each = |thread: i32, first: i32, last: i32| {
         let refcon = refcon.get();
         for i in first..last {
+            if crate::given_up::is() {
+                error.store(ae::PF_Interrupt_CANCEL as i32, Ordering::Relaxed);
+            }
             if error.load(Ordering::Relaxed) != 0 {
                 return;
             }

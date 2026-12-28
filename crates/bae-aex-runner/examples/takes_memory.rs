@@ -1,6 +1,7 @@
 //! An AE effect for tests (`tests/memory*.rs`, `tests/several.rs`): it copies its input, and
 //! takes as much memory for a frame as its slider says, whatever the size of the picture, or
-//! ever more. Every process that draws writes a line into the file `BAE_TAKES_MEMORY_LOG`
+//! ever more; with less than nothing it takes so many milliseconds, and asks whether to go on
+//! meanwhile (`tests/give_up.rs`). Every process that draws writes a line into the file `BAE_TAKES_MEMORY_LOG`
 //! names; while there is a file `BAE_TAKES_MEMORY_CARD` names, one draws at a time, as if all
 //! needed the graphics card. With `BAE_TAKES_MEMORY_IDLE` (`tests/idle.rs`) it asks for idle
 //! time, takes so many milliseconds of it, and then has a script run. No code of Adobe's.
@@ -85,7 +86,12 @@ pub unsafe extern "C" fn EffectMain(
             add(i.effect_ref, -1, &mut slider);
             o.num_params = 2;
         } else if cmd as u32 == ae::PF_Cmd_RENDER as u32 {
-            draw(&(**params).u.ld, &*output, (**params.add(1)).u.sd.value);
+            let megabytes = (**params.add(1)).u.sd.value;
+            let stopped = asks(i, megabytes.min(0).unsigned_abs());
+            if stopped != 0 {
+                return stopped;
+            }
+            draw(&(**params).u.ld, &*output, megabytes);
         }
     }
     0
@@ -185,6 +191,23 @@ unsafe fn draw(from: &ae::PF_LayerDef, to: &ae::PF_LayerDef, megabytes: i32) {
             std::ptr::copy_nonoverlapping(a, b, row as usize);
         }
     }
+}
+
+/// Works for `milliseconds`, unless the host says that it may stop.
+///
+/// # Safety
+/// The host's struct.
+unsafe fn asks(i: &ae::PF_InData, milliseconds: u32) -> ae::PF_Err {
+    let abort = i.inter.abort.expect("a host has it");
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(milliseconds.into());
+    while std::time::Instant::now() < end {
+        // SAFETY: the host's function, with what it wants.
+        let said = unsafe { abort(i.effect_ref) };
+        if said != 0 {
+            return said;
+        }
+    }
+    0
 }
 
 /// Holds `bytes` for a moment and gives them back to the system. (Written into: memory

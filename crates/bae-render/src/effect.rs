@@ -1588,6 +1588,30 @@ pub fn frame_wanted() -> Option<FrameWanted> {
     FRAME_WANTED.with(|w| w.borrow().clone())
 }
 
+thread_local! {
+    static FRAME_DROPPED: std::cell::RefCell<Option<FrameWanted>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `render` with `dropped` telling whether its frame is for nobody by now and a newer
+/// one waits for it to end: an effect that can stops at once, and the frame is not whole
+/// ([`RenderError::Unfinished`]). Where frames show although a newer one was asked for (while
+/// a value is dragged) that is only once nothing new came for a moment.
+pub fn with_frame_dropped<T>(dropped: FrameWanted, render: impl FnOnce() -> T) -> T {
+    let before = FRAME_DROPPED.with(|d| d.replace(Some(dropped)));
+    let out = render();
+    FRAME_DROPPED.with(|d| *d.borrow_mut() = before);
+    out
+}
+
+/// The test of whether the frame this thread renders is for nobody, while
+/// [`with_frame_dropped`] runs.
+pub fn frame_dropped() -> Option<FrameWanted> {
+    FRAME_DROPPED.with(|d| d.borrow().clone())
+}
+
+/// For how long nothing new has to be asked for until a frame that is late is for nobody.
+pub const SETTLED: std::time::Duration = std::time::Duration::from_millis(80);
+
 /// Counts the times an effect let go of what [`Effect::prepare`] got ready
 /// (an AE plug-in's runner stopped after it went unused): a viewer the
 /// user comes back to prepares its comp's effects again when it changed.

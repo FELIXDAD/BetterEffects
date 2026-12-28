@@ -735,6 +735,8 @@ struct Mailbox {
     uploading: Vec<Time>,
     failed: Vec<Time>,
     epoch: u64,
+    /// When it began.
+    since: Option<Instant>,
     /// The epoch the present scrub began with: the playhead only moved since,
     /// so a picture of one after it is late, not wrong.
     scrub_from: u64,
@@ -815,10 +817,15 @@ impl Mailbox {
 
     /// Whatever is on its way is not wanted any more.
     fn start_over(&mut self) {
-        self.epoch += 1;
+        self.next_epoch();
         self.done = None;
         self.scrub_from = self.epoch;
         self.late = None;
+    }
+
+    fn next_epoch(&mut self) {
+        self.epoch += 1;
+        self.since = Some(Instant::now());
     }
 
     /// The playhead was dragged on while a frame of `epoch` was drawn. It
@@ -1889,7 +1896,7 @@ impl PlaybackPreview {
                 d.idle = None;
                 d.idle_index = 0;
                 if scrubbed {
-                    state.epoch += 1;
+                    state.next_epoch();
                 } else {
                     state.start_over();
                 }
@@ -2471,10 +2478,19 @@ fn render_worker(
             let (shared, epoch) = (shared.clone(), job.epoch);
             Arc::new(move || shared.state.lock().unwrap().epoch == epoch)
         };
+        // The playhead, or what changed, rests by now.
+        let dropped: bae_render::effect::FrameWanted = {
+            let (shared, epoch) = (shared.clone(), job.epoch);
+            Arc::new(move || {
+                let state = shared.state.lock().unwrap();
+                let settled = |t: Instant| t.elapsed() >= bae_render::effect::SETTLED;
+                state.epoch != epoch && state.since.is_some_and(settled)
+            })
+        };
         let render = || {
             let spare = spares.lock().unwrap().take();
             let schedule = shared.state.lock().unwrap().sequence_playback(job.time);
-            bae_render::effect::with_frame_wanted(wanted, || {
+            let render = || {
                 bae_render::footage::with_sequence_playback(schedule, || {
                     engine.render(
                         &job.stage,
@@ -2487,6 +2503,9 @@ fn render_worker(
                         graph,
                     )
                 })
+            };
+            bae_render::effect::with_frame_wanted(wanted, || {
+                bae_render::effect::with_frame_dropped(dropped, render)
             })
         };
         let drawing = crate::pace_log::Drawing::begin();

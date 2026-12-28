@@ -36,6 +36,49 @@ pub fn read_message(r: &mut impl Read) -> io::Result<Vec<u8>> {
     Ok(buf)
 }
 
+/// Whether `message`, as [`write_message`] writes it, is what comes next on `input`: nothing
+/// is read of it, nor waited for.
+pub fn comes_next(input: &File, message: &[u8]) -> bool {
+    let mut seen = vec![0u8; message.len()];
+    waiting(input, &mut seen) == message.len() && seen == message
+}
+
+/// Copies what waits on `input` to `into`, as far as it goes: how much.
+fn waiting(input: &File, into: &mut [u8]) -> usize {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: an open descriptor (of a socket, or it says so) and a buffer of that size.
+        let read = unsafe {
+            let flags = libc::MSG_PEEK | libc::MSG_DONTWAIT;
+            libc::recv(
+                input.as_raw_fd(),
+                into.as_mut_ptr().cast(),
+                into.len(),
+                flags,
+            )
+        };
+        usize::try_from(read).unwrap_or(0)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        let mut read = 0;
+        // SAFETY: an open pipe (or it says so) and a buffer of that size.
+        let done = unsafe {
+            windows_sys::Win32::System::Pipes::PeekNamedPipe(
+                input.as_raw_handle(),
+                into.as_mut_ptr().cast(),
+                into.len() as u32,
+                &mut read,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        if done == 0 { 0 } else { read as usize }
+    }
+}
+
 /// In a helper process: the protocol output, the original stdout, after
 /// stdout itself was pointed at stderr (so `printf` in a plug-in cannot
 /// corrupt the channel).
@@ -72,6 +115,42 @@ pub fn protocol_output() -> io::Result<File> {
             }
         }
         Ok(File::from(channel))
+    }
+}
+
+#[cfg(test)]
+mod pipe_tests {
+    use super::*;
+
+    /// What comes next is seen and stays there; half of it is not it.
+    #[test]
+    fn a_message_is_seen_before_it_is_read() {
+        #[cfg(unix)]
+        let (mut input, mut output) = {
+            let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+            let file = |s| File::from(std::os::fd::OwnedFd::from(s));
+            (file(a), file(b))
+        };
+        #[cfg(windows)]
+        let (mut input, mut output) = {
+            use std::os::windows::io::OwnedHandle;
+            let (a, b) = io::pipe().unwrap();
+            (
+                File::from(OwnedHandle::from(a)),
+                File::from(OwnedHandle::from(b)),
+            )
+        };
+        let mut stop = Vec::new();
+        write_message(&mut stop, &"stop").unwrap();
+        assert!(!comes_next(&input, &stop));
+        output.write_all(&stop[..5]).unwrap();
+        assert!(!comes_next(&input, &stop));
+        output.write_all(&stop[5..]).unwrap();
+        write_message(&mut output, &7).unwrap();
+        assert!(comes_next(&input, &stop) && comes_next(&input, &stop));
+        assert_eq!(read_message(&mut input).unwrap(), b"\"stop\"");
+        assert!(!comes_next(&input, &stop));
+        assert_eq!(read_message(&mut input).unwrap(), b"7");
     }
 }
 

@@ -60,6 +60,7 @@ mod gaps;
 #[cfg(windows)]
 pub mod gdiplus;
 pub mod general;
+pub mod given_up;
 mod gpu;
 pub mod host;
 #[cfg(test)]

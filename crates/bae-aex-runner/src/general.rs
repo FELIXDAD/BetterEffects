@@ -89,9 +89,12 @@ fn ask(question: Question) -> Option<Answer> {
         return None;
     }
     write_message(output, &Reply::Asks(question)).ok()?;
-    match serde_json::from_slice(&read_message(input).ok()?).ok()? {
-        Request::Answer(answer) => Some(answer),
-        _ => None,
+    loop {
+        match serde_json::from_slice(&read_message(input).ok()?).ok()? {
+            Request::Answer(answer) => return Some(answer),
+            Request::GiveUp => crate::given_up::told(),
+            _ => return None,
+        }
     }
 }
 

@@ -148,6 +148,9 @@ struct State {
     not_before: Option<Instant>,
     /// The input its runner's frame memory holds ([`crate::input_reuse`]).
     last_input: crate::input_reuse::LastInput,
+    /// The last frame was given up ([`Runner::set_dropped`]): the next one is drawn whatever
+    /// comes, or a plug-in that takes long would never show anything.
+    given_up: bool,
 }
 
 impl State {
@@ -1163,14 +1166,25 @@ impl Plugin {
         // first seconds; an export's is not.
         let runner = state.runner.as_mut().unwrap();
         runner.set_wanted(bae_render::effect::frame_wanted());
+        let dropped = bae_render::effect::frame_dropped();
+        runner.set_dropped(dropped.filter(|_| !state.given_up));
         let result = call(runner, &mut state.memory, &mut state.last_input);
+        state.given_up = matches!(result, Err(RunnerError::Abandoned));
         if let Some(runner) = state.runner.as_mut() {
             runner.set_wanted(None);
+            runner.set_dropped(None);
         }
         let runner = state.runner.as_ref();
         self.note_memory(runner);
         match result {
             Ok(v) => Ok(v),
+            // The plug-in was told and stopped by itself.
+            Err(e @ RunnerError::Abandoned) if state.runner.as_ref().is_some_and(|r| r.alive()) => {
+                tracing::debug!("{}: {e}", self.name);
+                // (It may have written into it.)
+                state.last_input = Default::default();
+                Err(e.to_string())
+            }
             // Not the plug-in's fault: no crash counted, nobody told.
             Err(e @ (RunnerError::Abandoned | RunnerError::CudaCrashed | RunnerError::Unseen)) => {
                 tracing::debug!("{}: {e}", self.name);
@@ -4527,13 +4541,12 @@ impl Effect for AexEffect {
                 Err(RenderError::Unfinished(e))
             }
             Err(e) => {
-                tracing::warn!("{}: {e}", self.def.name);
-                // The frame shows the layer without the effect: an export
-                // says so. A frame given up because nobody wanted it any
-                // more is not a failure.
+                // Given up because nobody wanted it any more: not a failure, nor a picture.
                 if e == RunnerError::Abandoned.to_string() {
-                    return Ok(input.clone());
+                    return Err(RenderError::Unfinished(e));
                 }
+                tracing::warn!("{}: {e}", self.def.name);
+                // The frame shows the layer without the effect: an export says so.
                 let own = self.own.as_ref();
                 let asks = [
                     LayerDetail::Facts,

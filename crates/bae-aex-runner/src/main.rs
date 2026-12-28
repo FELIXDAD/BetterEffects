@@ -812,7 +812,9 @@ impl State {
             Request::Dialog { .. } | Request::DialogPixels { .. } | Request::Picked(_) => {
                 Reply::Failed("unexpected dialog request".into())
             }
-            Request::Answer(_) => Reply::Failed("an answer to no question".into()),
+            Request::Answer(_) | Request::GiveUp => {
+                Reply::Failed("an answer to no question".into())
+            }
             Request::Render {
                 instance,
                 at,
@@ -899,17 +901,19 @@ impl State {
                     let rendered = match self
                         .instance(instance, &when, size, kept, around)
                         .and_then(|(module, instance)| {
-                            module.render(
-                                instance,
-                                &when,
-                                &values,
-                                &mut input,
-                                &mut other_worlds,
-                                &mut renders,
-                                &comp,
-                                &context,
-                                &mut output,
-                            )?;
+                            bae_aex_runner::given_up::drawing(|| {
+                                module.render(
+                                    instance,
+                                    &when,
+                                    &values,
+                                    &mut input,
+                                    &mut other_worlds,
+                                    &mut renders,
+                                    &comp,
+                                    &context,
+                                    &mut output,
+                                )
+                            })?;
                             Ok((
                                 instance.take_asked_values(),
                                 instance.take_unheard(),
@@ -1080,6 +1084,9 @@ fn serve() -> u8 {
         };
         std::fs::File::from(handle)
     };
+    if let Ok(input) = input.try_clone() {
+        bae_aex_runner::given_up::listens_to(input);
+    }
     let mut state = State::default();
     // The effects that answered quiet questions, the last one last. They stay set up, as
     // in AE: a crash in one's GLOBAL_SETDOWN would take the others with it.
@@ -1104,6 +1111,11 @@ fn serve() -> u8 {
                 return 1;
             }
         };
+        // (It came when the frame was done.)
+        if matches!(request, Request::GiveUp) {
+            general::turn().works(false);
+            continue;
+        }
         match &mut request {
             Request::Render { comp, .. } | Request::Bounds { comp, .. } => {
                 state.layers = bae_aex_runner::host::receive_list(comp);
