@@ -1124,6 +1124,18 @@ impl AnimEvaluator {
             (duration * f64::from(RATE)).floor()
         }
         .max(1.0) as usize;
+        // A stretched layer sounds no lower: there is less of it, or more when it is faster.
+        let stretch = timing.stretch_percent() / 100.0;
+        let (timing, count) = if stretch == 1.0 {
+            (timing, count)
+        } else {
+            let place = bae_anim::LayerTiming {
+                start_time: start - timing.layer_time(start),
+                stretch: 100.0,
+                ..timing
+            };
+            (place, ((count as f64 / stretch) as usize).max(1))
+        };
         let samples = if comp {
             // Mixed as it is heard: its layers' own places, levels and switches count.
             let layer = layer.clone();
