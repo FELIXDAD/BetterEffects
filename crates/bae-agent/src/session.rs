@@ -9,14 +9,13 @@
 //! call leaves no trace in other people's sublayers (not even in their CRDT history).
 
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use bae_model::{
-    CommandError, DynCommand, ModelError, ProjectError, Stage, StageEvent, SublayerId,
-};
+use bae_model::{CommandError, DynCommand, ModelError, ProjectError, StageEvent, SublayerId};
 use serde_json::Value as Json;
 
-use crate::identity::{AgentIdentity, Permission};
+use crate::identity::{AgentIdentity, AgentNames, NameInUse, Permission};
 use crate::workspace::WorkspaceMut;
 
 #[derive(Debug, thiserror::Error)]
@@ -70,14 +69,18 @@ impl From<ModelError> for TxError {
 /// An agent connected to a workspace.
 #[derive(Debug)]
 pub struct AgentSession {
+    /// With the number it has when others are called so, too.
     identity: AgentIdentity,
+    /// What it calls itself.
+    called: AgentIdentity,
+    names: AgentNames,
+    /// Its name while it has it, and in which project (`None`: in none yet).
+    name: Option<NameInUse>,
+    named_in: Option<Option<PathBuf>>,
     permission: Permission,
     /// Where this agent's edits go. `None` until the first write, which creates the
     /// proposal sublayer.
     edit_target: Option<SublayerId>,
-    /// In the desktop app: write as the user (their author and edit target, steps
-    /// labelled "<agent>: …" on their undo stack) instead of into a proposal.
-    as_user: bool,
     /// The effects there are, for the limits of their parameters.
     effects: Option<crate::EffectLookup>,
 }
@@ -85,10 +88,13 @@ pub struct AgentSession {
 impl AgentSession {
     pub fn new(identity: AgentIdentity, permission: Permission) -> Self {
         AgentSession {
+            called: identity.clone(),
             identity,
+            names: AgentNames::default(),
+            name: None,
+            named_in: None,
             permission,
             edit_target: None,
-            as_user: false,
             effects: None,
         }
     }
@@ -98,22 +104,41 @@ impl AgentSession {
         self
     }
 
-    /// Write as the user of the desktop app (see [`AgentSession::acts_as_user`]);
-    /// needs [`Permission::AnyLayer`]. Without a user side (`bae mcp`) the agent
-    /// writes its proposal as usual.
-    pub fn with_as_user(mut self, as_user: bool) -> Self {
-        self.as_user = as_user && self.permission == Permission::AnyLayer;
+    /// One of several agents that share `names`: when another has its name, it
+    /// gets a number.
+    pub fn with_names(mut self, names: AgentNames) -> Self {
+        let (identity, name) = names.take(&self.called, None, |_| true);
+        (self.identity, self.name, self.names) = (identity, Some(name), names);
         self
     }
 
-    /// Whether this agent writes as the user when the workspace has one.
-    pub fn acts_as_user(&self) -> bool {
-        self.as_user
-    }
-
-    /// The undo label of this agent's steps when it acts as the user.
-    fn user_label(&self, label: &str) -> String {
-        format!("{}: {label}", self.identity.name())
+    /// Its name in this project, before it writes there the first time: another
+    /// program on this computer may have one called so at work in it, and so may
+    /// somebody who edits it with others.
+    fn settle_name(&mut self, ws: &WorkspaceMut<'_>) {
+        let project = ws.project.location().map(PathBuf::from);
+        if self.named_in.as_ref() == Some(&project) {
+            return;
+        }
+        let stage = &ws.project.stage;
+        // (Only the app knows who is there.)
+        let others = ws.user.is_some() && stage.others_may_write();
+        let elsewhere = |layer: &bae_model::Sublayer| {
+            let me = layer.doc().peer_id();
+            layer.version().iter().any(|(peer, _)| *peer != me)
+        };
+        let free = |agent: &AgentIdentity| {
+            let layer = stage.sublayer(agent.proposal_layer());
+            !(others && layer.is_some_and(elsewhere))
+        };
+        // (It may keep the one it has.)
+        self.name = None;
+        let (identity, name) = self.names.take(&self.called, project.as_deref(), free);
+        if identity != self.identity {
+            self.edit_target = None;
+        }
+        (self.identity, self.name) = (identity, Some(name));
+        self.named_in = Some(project);
     }
 
     pub fn identity(&self) -> &AgentIdentity {
@@ -130,16 +155,6 @@ impl AgentSession {
         self.edit_target
             .as_ref()
             .unwrap_or_else(|| self.identity.proposal_layer())
-    }
-
-    /// Where this agent's next edit goes in `stage`: the user's edit target when
-    /// it acts as the user, else [`AgentSession::edit_target`].
-    pub fn writes_to<'a>(&'a self, stage: &'a Stage) -> &'a SublayerId {
-        if self.as_user {
-            stage.edit_target()
-        } else {
-            self.edit_target()
-        }
     }
 
     /// Whether this agent may write `id` at all.
@@ -165,6 +180,7 @@ impl AgentSession {
     /// Make sure the edit target exists, creating the proposal sublayer (strongest
     /// position) through the `sublayer.create` command if needed.
     fn ensure_target(&mut self, ws: &mut WorkspaceMut<'_>) -> Result<SublayerId, AgentError> {
+        self.settle_name(ws);
         let stage = &ws.project.stage;
         let target = self.edit_target().clone();
         if stage.sublayer(&target).is_some() {
@@ -241,22 +257,15 @@ impl AgentSession {
             })
             .collect();
 
-        // As the user: their author, the edit target the app has, their undo stack.
-        let user = ws.user.as_ref().filter(|_| self.as_user);
-        let author = user.map_or_else(|| self.identity.author().clone(), |u| u.author.clone());
-        let label = match user {
-            Some(u) => {
-                let label = self.user_label(&label);
-                (u.label_next)(&label);
-                label
-            }
-            None => label,
-        };
-        let target = if user.is_some() {
-            ws.project.stage.edit_target().clone()
-        } else {
-            self.ensure_target(ws)?
-        };
+        let had = self.edit_target.clone();
+        let stack = ws.project.stage.layer_stack().len();
+        let target = self.ensure_target(ws)?;
+        // (`bae mcp` keeps it: nobody is asked there whether to save.)
+        let new = ws.user.is_some() && ws.project.stage.layer_stack().len() > stack;
+        let author = self.identity.author().clone();
+        if let Some(app) = &ws.user {
+            (app.label_next)(self.identity.name(), &label);
+        }
         let stage = &mut ws.project.stage;
         let restore_target = stage.edit_target().clone();
         stage.set_edit_target(&target)?;
@@ -320,12 +329,22 @@ impl AgentSession {
         });
 
         let new_target = stage.edit_target().clone();
+        // Nothing came of it (a script that only reads): then the agent has no
+        // sublayer yet, and the project is as it was.
+        let unused = |layer: &bae_model::Sublayer| layer.is_empty() && layer.version().is_empty();
         match result {
             Ok((outputs, event)) => {
-                if new_target != target && !self.as_user {
+                if new_target != target {
                     self.edit_target = Some(new_target);
                 }
                 let _ = stage.set_edit_target(&restore_target);
+                if new
+                    && stage.sublayer(&target).is_some_and(unused)
+                    && self.edit_target.as_ref() == Some(&target)
+                {
+                    let _ = stage.remove_sublayer(&target);
+                    self.edit_target = had;
+                }
                 Ok(ExecOutcome { outputs, event })
             }
             Err(TxError { step, error }) => {
@@ -341,6 +360,11 @@ impl AgentSession {
                     let _ = stage.remove_sublayer(&id);
                 }
                 let _ = stage.set_edit_target(&restore_target);
+                // Nor when it failed.
+                if new && stage.sublayer(&target).is_some_and(|l| l.is_empty()) {
+                    let _ = stage.remove_sublayer(&target);
+                    self.edit_target = had;
+                }
                 Err(match denied.take() {
                     Some(id) => {
                         let command = steps.get(step).map_or("the batch", |s| s.command.as_str());
@@ -365,8 +389,8 @@ impl AgentSession {
         )
     }
 
-    /// Undo this agent's most recent step. `Ok(None)` if there is nothing to undo.
-    /// As the user, only when the user's last step is this agent's.
+    /// Undo this agent's most recent step, whatever others did since.
+    /// `Ok(None)` if there is nothing to undo.
     pub fn undo(&mut self, ws: &mut WorkspaceMut<'_>) -> Result<Option<StageEvent>, AgentError> {
         self.require_write()?;
         ws.read_only()?;
@@ -386,31 +410,16 @@ impl AgentSession {
         undo: bool,
     ) -> Result<Option<StageEvent>, AgentError> {
         let stage = &mut ws.project.stage;
-        let Some(user) = ws.user.as_ref().filter(|_| self.as_user) else {
-            let me = self.identity.author();
-            return Ok(if undo { stage.undo(me) } else { stage.redo(me) });
-        };
+        let me = self.identity.author();
         let next = if undo {
-            stage.undo_label(user.author)
+            stage.undo_label(me)
         } else {
-            stage.redo_label(user.author)
+            stage.redo_label(me)
         };
-        let Some(next) = next.map(str::to_owned) else {
-            return Ok(None);
-        };
-        if !next.starts_with(&self.user_label("")) {
-            return Err(AgentError::Invalid(format!(
-                "the user's last {} step is not yours ({next:?}); ask the user to use Edit > {}",
-                if undo { "undo" } else { "redo" },
-                if undo { "Undo" } else { "Redo" },
-            )));
+        if let (Some(app), Some(next)) = (&ws.user, next) {
+            (app.label_next)(self.identity.name(), next);
         }
-        (user.label_next)(&next);
-        Ok(if undo {
-            stage.undo(user.author)
-        } else {
-            stage.redo(user.author)
-        })
+        Ok(if undo { stage.undo(me) } else { stage.redo(me) })
     }
 }
 
