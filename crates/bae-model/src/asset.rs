@@ -456,10 +456,19 @@ pub fn item_duration(item: &PrimView<'_>) -> Option<Time> {
     Some(AssumedRate::of(item).map_or(duration, |rate| rate.to_item(duration)))
 }
 
-/// How long the footage item `item` is, if its interpretation can make it
-/// shorter than what its layers show of it: an [`AssumedRate`], or a number of
-/// [`Passes`] (1 too: it may have been more). They keep that for when it is
-/// longer again.
+/// Where the footage item `item` ends: a movie, a sound, a sequence. Its layers
+/// show nothing past that, and keep the in and out points they have for when it
+/// is longer again (AE 26.2.1). `None`: a picture, which stays for as long as it
+/// is shown, or one whose length is not known.
+pub fn end_of(item: &PrimView<'_>) -> Option<Time> {
+    let ends = !is_still(item) && can_loop(item);
+    ends.then(|| item_duration(item))?
+}
+
+/// [`end_of`] where the interpretation of `item` can have made it shorter: an
+/// [`AssumedRate`], or a number of [`Passes`] (1 too: it may have been more).
+/// Time Remap stops there. BAE 0.2.6 and 0.2.7 end only the layers of such items,
+/// so an item is said to play once where layers go on past its end.
 pub fn interpreted_end(item: &PrimView<'_>) -> Option<Time> {
     let interpreted =
         AssumedRate::of(item).is_some() || item.value(LOOP).is_some() && can_loop(item);

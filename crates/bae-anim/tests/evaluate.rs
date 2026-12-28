@@ -1059,10 +1059,11 @@ fn wiggles_run_on_the_layers_time_and_hold_their_rate() {
     }
 }
 
-/// A comp made shorter ends the layers that show it there: AE 26.2.1's in and out points of eight
-/// of them, their comp made 2 seconds from 10, and again when it is 8 (they keep their own).
+/// A comp or a movie made shorter ends the layers that show it there: AE 26.2.1's in and out
+/// points of eight of them, their source made 2 seconds from 10, and again when it is 8 (they keep
+/// their own).
 #[test]
-fn a_layer_ends_with_the_comp_it_shows() {
+fn a_layer_ends_with_the_source_it_shows() {
     // Start, stretch, in and out as set; in and out at 2 and at 8 seconds.
     let layers = [
         ("plain", [0.0, 100.0, 0.0, 10.0], [0.0, 2.0], [0.0, 8.0]),
@@ -1090,13 +1091,32 @@ fn a_layer_ends_with_the_comp_it_shows() {
             [0.0, 8.0],
         ),
     ];
+    for kind in ["pre_comp", "footage"] {
+        ends_with_its_source(kind, &layers);
+    }
+}
+
+type Ending = (&'static str, [f64; 4], [f64; 2], [f64; 2]);
+
+fn ends_with_its_source(kind: &str, layers: &[Ending]) {
     let main = "/comps/main";
     let mut s = stage(|b| {
-        b.set(main, "duration", Value::Time(secs(20.0)))
-            .prim("/comps/inner", PrimType::COMP)
-            .folder("/comps/inner/layers");
-        for (name, [start, stretch, from, to], ..) in &layers {
-            let l = b.layer(main, &name.replace(' ', "_"), "pre_comp");
+        b.set(main, "duration", Value::Time(secs(20.0)));
+        match kind {
+            "footage" => b
+                .prim("/comps/inner", PrimType::ASSET)
+                .set("/comps/inner", "kind", Value::Enum("footage".into()))
+                .set(
+                    "/comps/inner",
+                    "frame_rate",
+                    Value::FrameRate(FrameRate::FPS_25),
+                ),
+            _ => b
+                .prim("/comps/inner", PrimType::COMP)
+                .folder("/comps/inner/layers"),
+        };
+        for (name, [start, stretch, from, to], ..) in layers {
+            let l = b.layer(main, &name.replace(' ', "_"), kind);
             b.set(&l, "source", Value::PrimRef(p("/comps/inner")))
                 .set(&l, "start_time", Value::Time(secs(*start)))
                 .set(&l, "stretch", *stretch)
@@ -1119,8 +1139,9 @@ fn a_layer_ends_with_the_comp_it_shows() {
         let ((), event) = s.transact(&author, "length", length).unwrap();
         evaluator.invalidate(&event);
         let ec = evaluator.evaluate_comp(&s, &p(main), secs(2.5)).unwrap();
-        for (l, (name, _, short, long)) in ec.layers.iter().zip(&layers) {
+        for (l, (name, _, short, long)) in ec.layers.iter().zip(layers) {
             let [from, to] = [short, long][which];
+            let name = format!("{kind}: {name}");
             let spans = [l.timing.in_point, l.timing.out_point];
             assert_eq!(spans, [secs(*from), secs(*to)], "{name} at {duration} s");
             let on = from.min(*to) <= 2.5 && 2.5 < from.max(*to);

@@ -1285,8 +1285,8 @@ impl Command for TrimLayers {
         same_comp(tx.stage(), &p.layers)?;
         for l in &p.layers {
             let t = query::layer_timing(tx.stage(), l);
-            // As in AE. (What a layer has past its source already stays: older
-            // projects show its last frame there.)
+            // As in AE. (What a layer has past its source already stays in it,
+            // for when that is longer.)
             let source =
                 query::source_span(tx.stage(), l).filter(|_| !query::is_remapped(tx.stage(), l));
             let within = |time: Time| source.map_or(time, |(start, end)| time.clamp(start, end));

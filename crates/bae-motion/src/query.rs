@@ -380,7 +380,8 @@ pub fn locked_layer_of(stage: &Stage, path: &PrimPath) -> Option<PrimPath> {
 }
 
 /// A layer's placement in comp time. An unset out point is the comp's end. It ends with the comp
-/// it shows, whatever it keeps ([`stored_timing`], [`bae_anim::shown_end`]).
+/// or the footage it shows, whatever it keeps ([`stored_timing`], [`bae_anim::shown_end`]): what
+/// writes in and out points that come from here takes them away from the layer.
 pub fn layer_timing(stage: &Stage, layer: &PrimPath) -> LayerTiming {
     let timing = stored_timing(stage, layer);
     let end = (stage.prim(layer)).and_then(|view| bae_anim::shown_end(&view));

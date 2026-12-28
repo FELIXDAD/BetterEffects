@@ -456,7 +456,7 @@ impl Command for NewItem {
                     set(tx, layer, "source", Value::PrimRef(item.clone()))?;
                     crate::source_size::replaced(tx, layer, old_size)?;
                 }
-                Ok(())
+                crate::interpret::say_it_plays_once(tx, &item)
             })?;
             crate::layer::DeleteItems
                 .run(tx, crate::layer::DeleteItemsParams { paths: vec![old] })?;
@@ -675,6 +675,7 @@ impl Command for ReplaceFile {
         for op in file.to_ops(&p.item) {
             tx.apply(op)?;
         }
+        crate::interpret::say_it_plays_once(tx, &p.item)?;
         crate::source_size::resized(tx, &p.item, old_size)
     }
 }

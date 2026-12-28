@@ -155,6 +155,97 @@ fn two_position_keyframes_survive_save_as_bae_and_baez() {
     assert_reads_back(&baez, &want);
 }
 
+/// Layers whose source is shorter now end with it, and have what they had
+/// before in every kind of file a project is saved as.
+#[test]
+fn layers_that_go_on_past_their_source_are_saved_as_they_are() {
+    let mut doc = motion_document();
+    let size = json!({"width": 100, "height": 100});
+    let with = |more: Json| {
+        let mut all = size.clone();
+        (all.as_object_mut().unwrap()).extend(more.as_object().unwrap().clone());
+        all
+    };
+    let mut names = Vec::new();
+    for (name, length) in [("Main", 20), ("Long", 3), ("Short", 1)] {
+        let settings = json!({"name": name, "fps": 25, "duration": length * SEC});
+        run(&mut doc, "comp.create", with(settings));
+        let footage = json!({"kind": "placeholder", "name": format!("{name} file"),
+            "frame_rate": 25, "duration": length * SEC});
+        run(&mut doc, "item.new", with(footage));
+    }
+    // One of a comp, one of footage, one of footage that is long enough.
+    let items = |doc: &Document| -> Vec<(String, PrimPath)> {
+        let all = doc.stage().traverse().into_iter();
+        all.map(|p| (query::display_name_of(doc.stage(), &p), p))
+            .collect()
+    };
+    let item = |doc: &Document, name: &str| {
+        let mut all = items(doc).into_iter();
+        all.find(|(n, _)| n == name).unwrap().1
+    };
+    for (name, kind, end) in [
+        ("Short", "pre_comp", 3),
+        ("Short file", "footage", 3),
+        ("Short file", "footage", 2),
+    ] {
+        let long = item(&doc, &name.replace("Short", "Long"));
+        let layer = format!("{name} until {end}");
+        run(
+            &mut doc,
+            "layer.create",
+            json!({"comp": COMP, "kind": kind, "source": long, "name": layer}),
+        );
+        let path = item(&doc, &layer);
+        for (attr, at) in [("start_time", 1), ("in_point", 1), ("out_point", end)] {
+            run(
+                &mut doc,
+                "attr.set",
+                json!({"path": path, "attr": attr, "value": {"type": "time", "value": at * SEC}}),
+            );
+        }
+        let short = item(&doc, name);
+        run(
+            &mut doc,
+            "layer.replace_source",
+            json!({"layers": [path], "source": short}),
+        );
+        names.push(layer);
+    }
+    let hundredths = |t: Time| (t.as_seconds() * 100.0).round() as i64;
+    let times = |doc: &Document| -> Vec<[i64; 3]> {
+        let of = |name: &String| {
+            let (stage, layer) = (doc.stage(), item(doc, name));
+            let shown = query::layer_timing(stage, &layer);
+            let kept = query::stored_timing(stage, &layer);
+            [kept.in_point, kept.out_point, shown.out_point].map(hundredths)
+        };
+        names.iter().map(of).collect()
+    };
+    let want = [[100, 300, 200], [100, 300, 200], [100, 200, 200]];
+    assert_eq!(times(&doc), want);
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| dir.path().join(name);
+    let mut saved = vec![file("Auto-Save.bae"), file("Copy.aep")];
+    doc.save_copy(&saved[0]).unwrap();
+    doc.save_a_copy(&saved[1]).unwrap();
+    for older in bae_interop_ae::aep::Older::ALL {
+        let copy = file(&format!("Copy {}.aep", older.name()));
+        doc.save_older_copy(&copy, older).unwrap();
+        saved.push(copy);
+    }
+    for name in ["Ends.bae", "Ends.baez", "Ends.aep"] {
+        doc.save_as(&file(name)).unwrap();
+        saved.push(file(name));
+    }
+    for path in saved {
+        let mut back = Document::new(None);
+        back.open(&path).unwrap();
+        assert_eq!(times(&back), want, "{}", path.display());
+    }
+}
+
 /// The 5090 repro: P, Alt+Shift+P at frame 0, Alt+Shift+P at frame 3, the
 /// rectangle never moved — two keyframes 0.1 s apart with the same value.
 #[test]

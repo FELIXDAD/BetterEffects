@@ -1012,7 +1012,7 @@ fn read_as_named(bytes: &[u8], file_name: &str) -> Result<Interchange, Error> {
 
 /// Footage that plays once and has layers going on past its end was longer (it
 /// looped, or was another file), and AE shows nothing there. Its loop count
-/// says so ([`bae_model::asset::interpreted_end`]).
+/// says so for BAE 0.2.6 and 0.2.7 ([`bae_model::asset::interpreted_end`]).
 fn say_what_was_longer(assets: &mut [PrimTree], comps: &[PrimTree]) {
     let value = |t: &PrimTree, name: &str| t.spec.attrs.get(name).and_then(|a| a.value.clone());
     let time = |t: &PrimTree, name: &str| value(t, name).and_then(|v| v.as_time());

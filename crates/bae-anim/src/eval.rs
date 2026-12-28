@@ -983,23 +983,22 @@ pub fn layer_timing(view: &PrimView<'_>, comp_duration: Time) -> LayerTiming {
     }
 }
 
-/// Where layer `layer` ends at the latest without Time Remap: with the comp it
-/// shows, or where [`assumed_end`] says. One of a comp that was made shorter
-/// keeps its in and out points and has them again when the comp is as long
-/// as that (AE 26.2.1).
+/// Where layer `layer` ends at the latest without Time Remap: with the comp or
+/// the footage it shows. One of a source that was made shorter, or that took a
+/// longer one's place, keeps its in and out points and has them again when the
+/// source is as long as that (AE 26.2.1).
 pub fn shown_end(layer: &PrimView<'_>) -> Option<Time> {
     let source = layer.value(l::SOURCE)?.as_prim_ref()?;
     let item = layer.stage().prim(source)?;
     match item.is_a(&PrimType::COMP) {
         true => Some(comp_duration(&item)).filter(|end| *end > Time::ZERO),
-        false => bae_model::asset::interpreted_end(&item),
+        false => bae_model::asset::end_of(&item),
     }
 }
 
-/// Where the source of `layer` ends, if it is footage whose interpretation (an
-/// assumed frame rate, a loop) may have made it shorter than what its layers
-/// show of it: they keep that for when it is longer again
-/// ([`bae_model::asset::interpreted_end`]).
+/// Where Time Remap stops: the end of the footage `layer` shows, if its
+/// interpretation (an assumed frame rate, a loop) may have made it shorter than
+/// what the layer's keys ask for ([`bae_model::asset::interpreted_end`]).
 pub fn assumed_end(layer: &PrimView<'_>) -> Option<Time> {
     let source = layer.value(l::SOURCE)?.as_prim_ref()?;
     let item = layer.stage().prim(source)?;

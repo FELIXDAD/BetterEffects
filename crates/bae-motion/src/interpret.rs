@@ -14,33 +14,31 @@ use crate::util::{ensure_unlocked, fail, set};
 /// The file's own frame rate, kept while an assumed rate is in use.
 pub use bae_model::asset::attrs::FRAME_RATE as FILE_FRAME_RATE;
 
-/// Layers that were made while the item was longer end where the file does,
-/// where nothing of its interpretation says that they keep their times
-/// ([`bae_model::asset::interpreted_end`]).
-fn end_with_the_file(tx: &mut Transaction<'_>, item: &PrimPath) -> Result<(), CommandError> {
-    let view = tx.stage().prim(item);
-    if view.is_some_and(|v| bae_model::asset::interpreted_end(&v).is_some()) {
+/// Says of the footage item `item` that it plays once, where layers go on past
+/// its end: they keep that for when it is longer again, and show nothing there
+/// ([`bae_anim::shown_end`]). BAE 0.2.6 and 0.2.7 end them there only if the item
+/// says how often it plays ([`bae_model::asset::interpreted_end`]).
+pub(crate) fn say_it_plays_once(
+    tx: &mut Transaction<'_>,
+    item: &PrimPath,
+) -> Result<(), CommandError> {
+    let stage = tx.stage();
+    let Some(view) = stage.prim(item).filter(|v| v.is_a(&PrimType::ASSET)) else {
         return Ok(());
+    };
+    let said = bae_model::asset::interpreted_end(&view).is_some();
+    let Some(end) = bae_model::asset::end_of(&view).filter(|_| !said) else {
+        return Ok(());
+    };
+    let layers = crate::layer::layers_showing(stage, std::slice::from_ref(item));
+    let go_on = layers.iter().any(|layer| {
+        let kept = query::stored_timing(stage, layer);
+        kept != kept.ending_at(end) && !query::is_remapped(stage, layer)
+    });
+    match go_on {
+        true => set(tx, item, bae_model::asset::LOOP, Value::Int(1)),
+        false => Ok(()),
     }
-    for layer in crate::layer::layers_showing(tx.stage(), std::slice::from_ref(item)) {
-        let Some(end) = query::source_duration(tx.stage(), &layer) else {
-            continue;
-        };
-        if query::is_remapped(tx.stage(), &layer) {
-            continue;
-        }
-        let was = query::layer_timing(tx.stage(), &layer);
-        let now = was.ending_at(end);
-        for (attr, was, now) in [
-            ("in_point", was.in_point, now.in_point),
-            ("out_point", was.out_point, now.out_point),
-        ] {
-            if was != now {
-                set(tx, &layer, attr, Value::Time(now))?;
-            }
-        }
-    }
-    Ok(())
 }
 
 pub struct InterpretFootage;
@@ -169,7 +167,6 @@ impl Command for InterpretFootage {
                     false => set(tx, item, "color_space", Value::String(space.clone()))?,
                 }
             }
-            let mut file_rate_again = false;
             if p.use_file_frame_rate {
                 if let Some(rate) = file_rate {
                     set(tx, item, "frame_rate", rate)?;
@@ -178,7 +175,6 @@ impl Command for InterpretFootage {
                         attr: FILE_FRAME_RATE.into(),
                         value: None,
                     })?;
-                    file_rate_again = true;
                 }
             } else if let Some(fps) = p.frame_rate {
                 // Keep the file's rate the first time another is assumed.
@@ -201,9 +197,7 @@ impl Command for InterpretFootage {
             if let Some(n) = p.loop_count {
                 set(tx, item, bae_model::asset::LOOP, Value::Int(n))?;
             }
-            if file_rate_again {
-                end_with_the_file(tx, item)?;
-            }
+            say_it_plays_once(tx, item)?;
         }
         Ok(())
     }

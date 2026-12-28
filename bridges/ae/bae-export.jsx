@@ -1737,6 +1737,8 @@
             this.setAttr(prim, "parent", vRef(compCtx.layerPaths[parent.index]));
         }
         this.setTime(prim, "in_point", layer.inPoint, path);
+        // (Where the source ends, at the latest: what a layer has past that, for
+        // when the source is longer again, is in the .aep but no script can read it.)
         this.setTime(prim, "out_point", layer.outPoint, path);
         this.setTime(prim, "start_time", layer.startTime, path);
         this.setNum(prim, "stretch", tryGet(layer, "stretch"), path);

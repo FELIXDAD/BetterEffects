@@ -291,6 +291,12 @@ fn footage_is_replaced_and_stays_the_same_item() {
             true
         ]),
     );
+    let got = app.run(&format!(
+        r#"{names} var a = app.project.importPlaceholder("Long file", 9, 9, 25, 3), b = app.project.importPlaceholder("Short file", 9, 9, 25, 1), l = c.layers.add(a), r = [l.outPoint];
+           l.replaceSource(b, false); r.push(l.outPoint); l.replaceSource(a, false); r.push(l.outPoint);
+           a.replaceWithPlaceholder("Shorter", 9, 9, 25, 2); r.push(l.outPoint); a.replaceWithPlaceholder("Longer", 9, 9, 25, 8); r.push(l.outPoint); r"#
+    ));
+    check(&got, &json!([3, 1, 3, 2, 3]));
 }
 
 #[test]
