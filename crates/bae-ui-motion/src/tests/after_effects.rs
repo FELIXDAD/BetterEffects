@@ -9,7 +9,7 @@ use bae_model::PrimPath;
 
 use super::*;
 use crate::actions::ids;
-use crate::after_effects::{Ae, Link, Said, What, Why, Writer};
+use crate::after_effects::{Ae, Link, Said, Unlike, What, Why, Writer};
 use crate::artwork::Source;
 
 /// Ten layers as After Effects 26 gives them (`bae-motion`'s test of the command has them, too).
@@ -203,7 +203,10 @@ fn layers_go_to_after_effects_alone() {
             .iter()
             .map(|l| query::display_name_of(stage, l) + "\n");
         std::fs::write(to, names.collect::<String>()).map_err(|e| e.to_string())?;
-        Ok(vec!["a thing AE has no place for".to_owned()])
+        Ok(Unlike {
+            lacks: vec!["a thing AE has no place for".to_owned()],
+            fonts: vec!["NoSuchFont".to_owned()],
+        })
     };
     h.resources.insert(Writer(Arc::new(write)));
     let before = h.stage.flatten();
@@ -217,5 +220,6 @@ fn layers_go_to_after_effects_alone() {
     assert!(said.params["text"].to_string().contains('1'), "{said:?}");
     assert_eq!(h.stage.flatten(), before);
     // What is not in it is said; that comes right after the line.
-    assert!(alert(&h).contains("no place for"));
+    let said = alert(&h);
+    assert!(said.contains("no place for") && said.contains("NoSuchFont"));
 }

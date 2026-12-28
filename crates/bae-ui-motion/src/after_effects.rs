@@ -42,6 +42,7 @@ const PASTED: &str = "{n} layers are in “{comp}” in After Effects now.";
 const FROM: &str = "Paste from After Effects";
 const TO: &str = "Copy to After Effects";
 const NOT_THERE: &str = "These are not in After Effects:";
+const NO_FONTS: &str = "BAE does not find these fonts on this computer: {fonts}. After Effects may show others in their place.";
 
 pub(crate) const ZH: &[(&str, &str)] = &[
     (NOT_OPEN, "After Effects 没有打开。"),
@@ -68,6 +69,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (FROM, "从 After Effects 粘贴"),
     (TO, "复制到 After Effects"),
     (NOT_THERE, "下面这些没有带到 After Effects："),
+    (
+        NO_FONTS,
+        "BAE 在这台电脑上找不到这些字体：{fonts}。After Effects 可能会显示成别的字体。",
+    ),
 ];
 
 /// Does something with an After Effects: the one that is open, or a test's.
@@ -104,8 +109,30 @@ pub type Why = String;
 pub struct Link(pub Arc<dyn Ae>);
 
 /// Writes a project whose files are found from a folder as the new file of the After Effects with
-/// this version; what cannot be in it.
-type Write = dyn Fn(&Stage, Option<&Path>, &Path, u32) -> Result<Vec<String>, String> + Send + Sync;
+/// this version.
+type Write = dyn Fn(&Stage, Option<&Path>, &Path, u32) -> Result<Unlike, String> + Send + Sync;
+
+/// What is not in the file as it is in BAE.
+#[derive(Clone, Debug, Default)]
+pub struct Unlike {
+    /// What After Effects has no place for.
+    pub lacks: Vec<String>,
+    /// Fonts BAE does not find on this computer.
+    pub fonts: Vec<String>,
+}
+
+impl Unlike {
+    fn text(&self) -> String {
+        let mut text = Vec::new();
+        if !self.lacks.is_empty() {
+            text.push(format!("{}\n{}", tr(NOT_THERE), self.lacks.join("\n")));
+        }
+        if !self.fonts.is_empty() {
+            text.push(tr(NO_FONTS).replace("{fonts}", &self.fonts.join(", ")));
+        }
+        text.join("\n\n")
+    }
+}
 
 /// What the app writes AE projects with.
 #[derive(Clone)]
@@ -217,26 +244,25 @@ pub(crate) fn copy_to(cx: &PanelContext<'_>, session: &SharedSession, layers: &[
             }
             let stage = alone.project().map_err(|e| failed(&e))?;
             let file = file("from-bae", ".aep")?;
-            let lacks = (writer.0)(&stage, folder.as_deref(), &file, version)?;
+            let unlike = (writer.0)(&stage, folder.as_deref(), &file, version)?;
             let written = began.elapsed().as_millis();
             let said = link.0.ask(What::Paste, &file);
             // (After Effects that did not answer in time is not to do it later.)
             let _ = std::fs::remove_file(&file);
             let all = began.elapsed().as_millis();
             tracing::info!("copied to After Effects: {written} ms to write, {all} ms in all");
-            Ok((said?, lacks))
+            Ok((said?, unlike.text()))
         })();
         match sent {
-            Ok((said, lacks)) => {
+            Ok((said, unlike)) => {
                 let text = tr(PASTED)
                     .replace("{n}", &said.layers.to_string())
                     .replace("{comp}", &said.comp);
                 tell(&actions, id, &text);
-                if lacks.is_empty() {
+                if unlike.is_empty() {
                     link.0.show();
                 } else {
-                    let list = format!("{}\n{}", tr(NOT_THERE), lacks.join("\n"));
-                    dialogs.lock().alert(tr(TO), list);
+                    dialogs.lock().alert(tr(TO), unlike);
                 }
             }
             Err(why) => tell(&actions, id, &why),

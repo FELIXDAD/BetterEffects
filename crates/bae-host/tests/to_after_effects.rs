@@ -63,8 +63,8 @@ fn layers_come_from_after_effects_and_go_back() {
     let alone = from_ae::Alone::of(&stage, &comp, copied).project().unwrap();
     for version in [26, 25, 24, 23] {
         let aep = dir.path().join(format!("layers-{version}.aep"));
-        let lacks = bae_host::aep::write_for(&alone, None, &aep, version).unwrap();
-        assert!(lacks.is_empty(), "{version}: {lacks:?}");
+        let unlike = bae_host::aep::write_for(&alone, None, &aep, version).unwrap();
+        assert!(unlike.lacks.is_empty(), "{version}: {unlike:?}");
         let back = bae_interop_ae::read_project(&aep).unwrap();
         let comps = &back.root("comps").unwrap().children;
         let there = comps.iter().find(|c| {

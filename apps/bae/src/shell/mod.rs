@@ -1284,8 +1284,12 @@ impl Shell {
                          base: Option<&std::path::Path>,
                          to: &std::path::Path,
                          version: u32| {
-                let written = bae_host::aep::write_for(stage, base, to, version);
-                written.map_err(|error| error.to_string())
+                let unlike = bae_host::aep::write_for(stage, base, to, version);
+                let unlike = unlike.map_err(|error| error.to_string())?;
+                Ok(bae_ui_motion::after_effects::Unlike {
+                    lacks: unlike.lacks,
+                    fonts: unlike.fonts,
+                })
             };
             let writer = bae_ui_motion::after_effects::Writer(Arc::new(write));
             self.app.insert_resource(writer);
