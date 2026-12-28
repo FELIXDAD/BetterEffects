@@ -1,0 +1,59 @@
+name: size map
+on:
+  push:
+    branches: ['tmp/size-*']
+concurrency:
+  group: size-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  map:
+    name: windows
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - run: cargo install rustfilt --root "$RUNNER_TEMP/tools" 2>&1 | tail -2
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "1e6504d3cb4432849b230569959a201096a99b55"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/dev2.map")" 
+          echo "dev2 built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/dev2.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/dev2.map" -o "out/dev2.map.txt"
+          rm "out/dev2.map"
+          echo "SIZE dev2 $(stat -c %s out/dev2.exe)"
+          case dev2 in *_r) cargo build --release --locked -p bae-aex-runner; echo "SIZE dev2.runner $(stat -c %s target/release/bae-aex-runner.exe)";; esac
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "dev2", path: out, retention-days: 7 }
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "d0f6e7cfb067aa702a4b63d9b0c1c63dbe225bb0"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/w2711.map")" 
+          echo "w2711 built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/w2711.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/w2711.map" -o "out/w2711.map.txt"
+          rm "out/w2711.map"
+          echo "SIZE w2711 $(stat -c %s out/w2711.exe)"
+          case w2711 in *_r) cargo build --release --locked -p bae-aex-runner; echo "SIZE w2711.runner $(stat -c %s target/release/bae-aex-runner.exe)";; esac
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "w2711", path: out, retention-days: 7 }
