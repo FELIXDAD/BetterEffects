@@ -40,7 +40,8 @@ AE_SCRIPT = os.path.join(HERE, "..", "ae", "ae_script")
 AECTL = os.path.join(HERE, "..", "ae", "aectl")
 W, H = 480, 270
 
-LIST = "for (var i = 0; i < app.effects.length; i++) { var f = app.effects[i]; if (!/^(ADBE|CC )/.test(f.matchName)) say(f.matchName + '\\t' + f.displayName + '\\t' + f.category); }"
+# (An effect that is missing is listed as well once a project with it was open: without a category.)
+LIST = "for (var i = 0; i < app.effects.length; i++) { var f = app.effects[i]; if (f.category && !/^(ADBE|CC )/.test(f.matchName)) say(f.matchName + '\\t' + f.displayName + '\\t' + f.category); }"
 
 # What both scripts begin with: a composition with the effect on it.
 SCENE = r"""

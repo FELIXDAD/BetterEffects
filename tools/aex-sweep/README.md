@@ -10,7 +10,7 @@ python3 tools/aex-sweep/sweep.py --effect "VIDEOCOPILOT LightSaber" --bae <bae> 
 - AE 不开窗口（`tools/ae/ae_script`），不碰用户的 AE、设置和插件文件夹。插件没有装进系统时，`--plug-ins <文件夹>` 让 AE 和 BAE 都从那里读，不用管理员密码。
 - AE 的图只画一次：同一个 `--out` 再跑，只重画 BAE 的。换了插件版本才加 `--again`。
 - 要 `numpy` 和 `Pillow`。BAE 要用自己的设置和缓存时加 `--home <文件夹>`。
-- 效果要别的东西才有画面时，用 `--setup` 给一段脚本：`function setup(comp, layer, effect) {}`。`camera()`、`light()`、`words()`、`outline()` 已经有了，`setups/` 里有现成的：摄像机、摄像机加灯光、文字加蒙版、三维图层、声音（先跑 `setups/sound.py`）。
+- 效果要别的东西才有画面时，用 `--setup` 给一段脚本：`function setup(comp, layer, effect) {}`。`camera()`、`light()`、`words()`、`outline()` 已经有了，`setups/` 里有现成的：摄像机、摄像机加灯光、文字加蒙版、三维图层、声音（先跑 `setups/sound.py`）、当图层用的合成（一个加号和一段声音）。
 - `--start '{"Core Type": 3}'` 让每个合成都先设好这些参数，`--only` 只试名字里有这几个字的参数。
 - `--time 1,0,2.5`：默认设置在另外几个时间也各画一张。`--presets <文件夹>`：把里面每个 `.ffx` 套上去画，代替逐个参数。
 - `--back`：BAE 把工程存成 `.aep`，AE 再画一遍，和 AE 自己的图比。插件存在参数以外的数据（曲线、自绘控件）丢没丢，看这张表。
@@ -35,8 +35,8 @@ tools/aex-sweep/trapcode.sh bae  <python> <bae>      # BAE 画、出表；以后
 
 | 效果 | 场景 | 还要在窗口里走的 |
 | --- | --- | --- |
-| Particular | 普通、移动的摄像机、灯光发射、文字和蒙版发射、图层发射 | Designer 窗口、曲线控件、播放的帧数 |
-| Form | 普通、摄像机、图层贴图、声音 | Designer 窗口、播放的帧数 |
+| Particular | 合成当精灵、普通、移动的摄像机、灯光发射、文字和蒙版发射、图层发射 | Designer 窗口、曲线控件、播放的帧数 |
+| Form | 合成里的声音、普通、摄像机、图层贴图、声音 | Designer 窗口、播放的帧数 |
 | Mir | 摄像机、灯光阴影 | |
 | Tao | 摄像机、蒙版路径 | |
 | 3D Stroke | 曲线蒙版、自带摄像机 | |

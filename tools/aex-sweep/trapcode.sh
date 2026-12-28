@@ -54,19 +54,23 @@ presets() {
         while read -r d; do find "$d" -name '*.ffx' -print -quit | grep -q . && { echo "$d"; break; }; done)
     [[ -n $at ]] && run "$1" "$2" --presets "$at"
 }
+# Every parameter of an effect with thousands: long. (Not in the last step, which draws the defaults and the scenes.)
+whole() { if [[ $step == back ]]; then run "$@" --only "no parameter"; else run "$@"; fi; }
 # (Not in the last step: it is about what is saved.)
 fast() { [[ $step == back ]] || run "$1" "$2" --speed "${@:3}"; }
 # The defaults at other times, too: what grows, and what starts late.
 times=(--time 1,0,0.2,2.5)
 
-run Particular camera "${times[@]}"
-run Particular plain "${times[@]}"
+# First what a user's project was empty with: particles that are a composition, a grid that moves to a composition's sound.
+run Particular comps --only "Layer"
+run Form comps --only "Layer"
+# Then every effect in what it is used for; what takes hours comes last, and may go on another day.
+run Particular plain "${times[@]}" --only "no parameter"
 run Particular camera --depth 16 --only "Color"
 run Particular camera-lights --only "Emitter"
 run Particular text-mask --only "Emitter"
 run Particular layers-3d --only "Layer"
-run Form camera "${times[@]}"
-run Form plain "${times[@]}"
+run Form plain "${times[@]}" --only "no parameter"
 run Form layers-3d --only "Layer"
 run Form sound --only "Audio"
 run Mir camera "${times[@]}"
@@ -96,3 +100,5 @@ fast Starglow plain --adjust
 fast Lux camera-lights --adjust
 fast Echospace layers-3d
 fast Geo layers-3d
+whole Particular camera "${times[@]}"
+whole Form camera "${times[@]}"
