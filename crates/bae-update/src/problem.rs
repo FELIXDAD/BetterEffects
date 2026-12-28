@@ -117,7 +117,15 @@ impl Problem {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) const NO_CURL: &str = "BAE downloads with curl, which is not on this computer. Install it and try again: sudo apt install curl";
+
 pub(crate) const ZH: &[(&str, &str)] = &[
+    #[cfg(target_os = "linux")]
+    (
+        NO_CURL,
+        "BAE 用 curl 下载，这台电脑上没有。装上再试：sudo apt install curl",
+    ),
     (
         "Another BAE is downloading this version right now.",
         "另一个 BAE 正在下载这一版。",
