@@ -17,6 +17,7 @@
 //! (premultiplied `Rgba8Unorm`). See [`VectorBackend`].
 
 use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
 
 use bae_anim::EvaluatedLayer;
 use bae_gpu::{GpuContext, wgpu};
@@ -436,6 +437,8 @@ pub struct VelloRenderer {
     backend: VectorBackend,
     /// `None` on the CPU backend (Vello's pipelines are never created there).
     renderer: Option<Mutex<vello::Renderer>>,
+    /// Of the shared one.
+    buffers: Option<Buffers>,
 }
 
 impl std::fmt::Debug for VelloRenderer {
@@ -443,6 +446,52 @@ impl std::fmt::Debug for VelloRenderer {
         f.debug_struct("VelloRenderer")
             .field("backend", &self.backend)
             .finish_non_exhaustive()
+    }
+}
+
+/// How long Vello's buffers are kept after a drawing. They are 165 MB, whatever is drawn, and
+/// a program left open or one that plays footage has no use for them.
+const BUFFERS_STAY: Duration = Duration::from_secs(10);
+
+/// Gives Vello's buffers back when nothing was drawn for a while.
+struct Buffers {
+    renderer: Weak<VelloRenderer>,
+    gpu: Weak<GpuContext>,
+    stay: Duration,
+    state: Mutex<Drawn>,
+}
+
+#[derive(Default)]
+struct Drawn {
+    last: Option<Instant>,
+    /// Whether a thread waits to give them back.
+    watched: bool,
+}
+
+impl Buffers {
+    /// Something was drawn just now.
+    fn drawn(&self) {
+        let mut state = self.state.lock();
+        state.last = Some(Instant::now());
+        if state.watched {
+            return;
+        }
+        let (renderer, gpu, stay) = (self.renderer.clone(), self.gpu.clone(), self.stay);
+        let thread = std::thread::Builder::new().name("bae-vector-buffers".into());
+        let spawned = thread.spawn(move || {
+            let mut wait = stay;
+            loop {
+                std::thread::sleep(wait);
+                let (Some(renderer), Some(gpu)) = (renderer.upgrade(), gpu.upgrade()) else {
+                    return;
+                };
+                match renderer.give_buffers_back(&gpu) {
+                    Some(left) => wait = left,
+                    None => return,
+                }
+            }
+        });
+        state.watched = spawned.is_ok();
     }
 }
 
@@ -510,7 +559,31 @@ impl VelloRenderer {
                 .map_err(vello_error)?,
             )),
         };
-        Ok(Self { backend, renderer })
+        Ok(Self {
+            backend,
+            renderer,
+            buffers: None,
+        })
+    }
+
+    /// Frees Vello's buffers if it did not draw for as long as they are kept; else how long
+    /// that still is.
+    fn give_buffers_back(&self, gpu: &GpuContext) -> Option<Duration> {
+        let (renderer, buffers) = (self.renderer.as_ref()?, self.buffers.as_ref()?);
+        {
+            let mut state = buffers.state.lock();
+            let since = state.last.map_or(Duration::MAX, |last| last.elapsed());
+            if since < buffers.stay {
+                return Some(buffers.stay - since);
+            }
+            // A drawing that begins now is watched by a thread of its own.
+            state.watched = false;
+        }
+        let bytes = renderer.lock().free_buffers();
+        // (They go once the device was asked what it has done, and nobody else may.)
+        gpu.wait_idle().ok();
+        tracing::debug!(mib = bytes >> 20, "vector drawing gave its buffers back");
+        None
     }
 
     /// The renderer shared by everyone drawing on `gpu`; created on first use and
@@ -573,10 +646,11 @@ impl VelloRenderer {
     }
 
     fn build_shared(
-        gpu: &GpuContext,
+        gpu: &Arc<GpuContext>,
         threads: Option<std::num::NonZeroUsize>,
     ) -> Result<Arc<Self>, RenderError> {
-        let r = Arc::new(Self::build(gpu, VectorBackend::for_adapter(gpu), threads)?);
+        let built = Self::build(gpu, VectorBackend::for_adapter(gpu), threads)?;
+        let r = Self::that_gives_back(built, gpu, BUFFERS_STAY);
         if r.backend == VectorBackend::Cpu {
             tracing::warn!(
                 "vector shapes and text are rasterized on the CPU (adapter {:?} is {:?})",
@@ -585,6 +659,19 @@ impl VelloRenderer {
             );
         }
         Ok(r)
+    }
+
+    /// `built`, with its buffers kept for `stay` after a drawing.
+    fn that_gives_back(built: Self, gpu: &Arc<GpuContext>, stay: Duration) -> Arc<Self> {
+        Arc::new_cyclic(|renderer| Self {
+            buffers: Some(Buffers {
+                renderer: renderer.clone(),
+                gpu: Arc::downgrade(gpu),
+                stay,
+                state: Mutex::default(),
+            }),
+            ..built
+        })
     }
 
     /// Publishes the outcome of a build and wakes the threads waiting for it.
@@ -741,21 +828,22 @@ impl VelloRenderer {
                 "vello GPU rendering is disabled on this adapter (CPU backend)".into(),
             ));
         };
-        renderer
-            .lock()
-            .render_to_texture(
-                gpu.device(),
-                gpu.queue(),
-                scene,
-                target,
-                &vello::RenderParams {
-                    base_color: Color::TRANSPARENT,
-                    width,
-                    height,
-                    antialiasing_method: vello::AaConfig::Area,
-                },
-            )
-            .map_err(vello_error)
+        let drawn = renderer.lock().render_to_texture(
+            gpu.device(),
+            gpu.queue(),
+            scene,
+            target,
+            &vello::RenderParams {
+                base_color: Color::TRANSPARENT,
+                width,
+                height,
+                antialiasing_method: vello::AaConfig::Area,
+            },
+        );
+        if let Some(buffers) = &self.buffers {
+            buffers.drawn();
+        }
+        drawn.map_err(vello_error)
     }
 
     /// Rasterizes `width × height` texels with `vello_cpu` and uploads them as a
@@ -1817,6 +1905,94 @@ pub(crate) mod tests {
         assert!(several > 1);
         let lit = |data: &[u8]| data.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count();
         assert!(lit(&many) > 1_500_000, "{}", lit(&many));
+    }
+
+    /// Vello's buffers go when nothing was drawn for a while, and what is drawn after that
+    /// is the same picture. They are not gone while there is something to draw.
+    #[test]
+    fn the_buffers_go_when_nothing_is_drawn() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let built = VelloRenderer::new(&gpu).unwrap();
+        if built.vello().is_none() {
+            return;
+        }
+        let stay = Duration::from_millis(400);
+        let renderer = VelloRenderer::that_gives_back(built, &gpu, stay);
+        let mut scene = vello::Scene::new();
+        for k in 0..200 {
+            let (x, y) = ((k * 97 % 600) as f64, (k * 61 % 400) as f64);
+            let star = crate::load::tests::star(x, y, 20.0, k as f64);
+            let color = Color::from_rgb8(200, 60, k as u8);
+            scene.fill(peniko::Fill::NonZero, Affine::IDENTITY, color, None, &star);
+        }
+        let draw = || {
+            let texture = renderer.render(&gpu, &scene, 640, 480).unwrap();
+            bae_gpu::transfer::read_texture(&gpu, &texture)
+                .unwrap()
+                .data
+        };
+        let watched = || renderer.buffers.as_ref().unwrap().state.lock().watched;
+        let first = draw();
+        assert!(first.iter().any(|v| *v > 0));
+        // Drawing goes on for longer than they stay: one thread, and it leaves them.
+        let began = Instant::now();
+        while began.elapsed() < stay * 2 {
+            assert!(watched());
+            assert_eq!(draw(), first);
+        }
+        // All of what Vello always takes.
+        let kept = renderer.vello().unwrap().lock().free_buffers();
+        assert!(kept > 100 << 20, "{kept}");
+        assert_eq!(draw(), first);
+        let began = Instant::now();
+        while watched() && began.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!watched());
+        // (The thread says so before it takes the renderer.)
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(renderer.vello().unwrap().lock().free_buffers(), 0);
+        assert_eq!(draw(), first);
+        assert!(watched());
+    }
+
+    /// What the first drawing takes when Vello's buffers were given back, against one that
+    /// finds them.
+    #[test]
+    #[ignore = "a measurement"]
+    fn the_first_drawing_after_a_rest() {
+        let gpu = bae_gpu::testing::shared_context().expect("a graphics card");
+        let renderer = VelloRenderer::new(&gpu).unwrap();
+        let mut scene = vello::Scene::new();
+        for k in 0..200 {
+            let (x, y) = ((k * 97 % 1900) as f64, (k * 61 % 1060) as f64);
+            let star = crate::load::tests::star(x, y, 20.0, k as f64);
+            let color = Color::from_rgb8(200, 60, k as u8);
+            scene.fill(peniko::Fill::NonZero, Affine::IDENTITY, color, None, &star);
+        }
+        for (width, height) in [(1920, 1080), (3840, 2160)] {
+            let draw = || {
+                let began = Instant::now();
+                renderer.render(&gpu, &scene, width, height).unwrap();
+                let asked = began.elapsed().as_secs_f64() * 1e3;
+                gpu.wait_idle().unwrap();
+                format!("{asked:.1}/{:.1}", began.elapsed().as_secs_f64() * 1e3)
+            };
+            draw();
+            for _ in 0..3 {
+                let kept = (0..5).map(|_| draw()).collect::<Vec<_>>().join(" ");
+                let bytes = renderer.vello().unwrap().lock().free_buffers();
+                gpu.wait_idle().unwrap();
+                let mib = bytes >> 20;
+                let first = draw();
+                println!(
+                    "{width}x{height}: ms to ask / until done: kept {kept}; {mib} MB given back {first}, then {}",
+                    draw()
+                );
+            }
+        }
     }
 
     /// A drawing Vello has no room for is an error, one that nearly fills it is not.

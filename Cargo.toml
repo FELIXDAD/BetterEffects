@@ -25,6 +25,7 @@ exclude = [
     "vendor/epaint",
     "vendor/loro-common",
     "vendor/loro-internal",
+    "vendor/vello",
     "vendor/vello_common",
     "vendor/vello_shaders",
     "vendor/wgpu-core",
@@ -285,6 +286,9 @@ wgpu-hal = { path = "vendor/wgpu-hal" }
 # wrote to a new buffer meanwhile, and a window being resized during playback got no
 # picture for as long as others submitted. Upgrade criteria: vendor/wgpu-core/BAE-PATCH.md.
 wgpu-core = { path = "vendor/wgpu-core" }
+# vello 0.12.0 with a way to free the buffers it keeps from one render for the next: 165 MB
+# of graphics memory, whatever is drawn. Re-apply on upgrade: vendor/vello/BAE-PATCH.md.
+vello = { path = "vendor/vello" }
 # vello_shaders 0.12.0 with fine.wgsl's area coverage summed in fixed point: the
 # segments of a tile come in an atomics-set order, and the float sum made the same
 # scene render differently from run to run. Re-apply on upgrade: vendor/vello_shaders/BAE-PATCH.md.

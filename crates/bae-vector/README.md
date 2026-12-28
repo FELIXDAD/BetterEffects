@@ -24,7 +24,7 @@ bae-anim EvaluatedLayer.contents ──► ShapeGroup（类型化的形状树）
 | `ops::trim_shapes`、`ops::path_length` | 修剪路径（同时 / 单独，偏移，跨起点时经过顶点 0 连成一条） |
 | `shape_layer_scene(&EvaluatedLayer, &mut warnings)` | 一步得到形状图层的显示列表 |
 | `render::encode`（`render`） | 把 `VectorScene` 写进 `vello::Scene` |
-| `render::VelloRenderer`（`render`） | 每个 `GpuContext` 一个共享的 Vello 渲染器（`VelloRenderer::shared`），文字和其他矢量绘制共用，管线只编译一次 |
+| `render::VelloRenderer`（`render`） | 每个 `GpuContext` 一个共享的 Vello 渲染器（`VelloRenderer::shared`），文字和其他矢量绘制共用，管线只编译一次；10 秒没画就把它的 165 MB 缓冲还掉 |
 | `render::ShapeSource` / `ShapeProvider`（`render`） | bae-render 的 `LayerSource` / `SourceProvider`，provider ID 是 `SHAPE_PROVIDER = "bae.shape"` |
 
 ### 已实现的 AE 行为
