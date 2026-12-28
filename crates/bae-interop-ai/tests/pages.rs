@@ -83,6 +83,33 @@ const GREEN: [u8; 4] = [0, 255, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
 const NONE: [u8; 4] = [0; 4];
 
+/// A page that is to be turned to be read is drawn as it is (AE 26.2.1, by 90, 180, 270 and
+/// -90 degrees).
+#[test]
+fn a_page_is_not_turned() {
+    let of = |rotate: &str| {
+        let file = format!("bae-turned-{}-{}.pdf", std::process::id(), rotate.len());
+        let file = std::env::temp_dir().join(file);
+        let content = stream("", "1 0 0 rg 5 5 30 10 re f");
+        let page = format!("/MediaBox[0 0 100 80]{rotate}/Contents 4 0 R/Resources<<>>");
+        let all = format!(
+            "%PDF-1.7\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n\
+             2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1>> endobj\n\
+             3 0 obj <</Type/Page/Parent 2 0 R{page}>> endobj\n\
+             4 0 obj {content} endobj\ntrailer <</Root 1 0 R>>\n%%EOF"
+        );
+        std::fs::write(&file, all).unwrap();
+        let page = draw_page(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        (page.size, page.scene)
+    };
+    let upright = of("");
+    assert_eq!(upright.0, [100.0, 80.0]);
+    assert_eq!(of("/Rotate 90"), upright);
+    assert_eq!(of("/Rotate -90 "), upright);
+    assert_eq!(of("/Rotate   180"), upright);
+}
+
 /// A clip in a clip, a layer that is off, and a fill with its stroke at half opacity:
 /// the fill does not show through the stroke.
 #[test]

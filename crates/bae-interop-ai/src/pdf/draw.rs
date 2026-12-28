@@ -85,7 +85,8 @@ pub(crate) fn first_page(bytes: &[u8]) -> Result<Page, Error> {
     let mut pdf = PdfFile::open(bytes)?;
     pdf.footage = true;
     let sheet = Sheet::read(&pdf, 0)?;
-    let (ctm, size) = sheet.upright();
+    let ctm = sheet.to_board();
+    let size = [sheet.area.width(), sheet.area.height()];
     let mut warnings = Warnings::default();
     let on = vec![On::But(OcLayers::read(&pdf, &sheet.root).hidden)];
     let mut painter = Painter::new(&pdf, size, on, &mut warnings);
@@ -126,8 +127,7 @@ pub(crate) fn layers(bytes: &[u8], number: usize) -> Result<Layers, Error> {
         0 => None,
         n => Sheet::read(&pdf, n).ok(),
     };
-    // (AE does not turn a page that is to be turned.) Another page than the first has its
-    // middle where the first has its own.
+    // Another page than the first has its middle where the first has its own.
     let sheet = other.as_ref().unwrap_or(&first);
     let middle = sheet.area.center() - first.area.center();
     let ctm = Affine::new([
@@ -175,8 +175,6 @@ struct Sheet {
     page: Dict,
     resources: Dict,
     area: Rect,
-    /// Quarter turns.
-    turned: i64,
 }
 
 impl Sheet {
@@ -186,29 +184,19 @@ impl Sheet {
             .ok_or_else(|| Error::Malformed("no document catalog".into()))?;
         let page = super::pages(pdf, &root).into_iter().nth(number);
         let page = page.ok_or_else(|| Error::Malformed("the PDF has no pages".into()))?;
-        let turned = pdf.dict_get(&page, b"Rotate").as_i64().unwrap_or(0);
         let resources = pdf.dict_get(&page, b"Resources");
         Ok(Self {
             area: super::page_box(pdf, &page),
-            turned: turned.rem_euclid(360) / 90,
             resources: resources.as_dict().cloned().unwrap_or_default(),
             root,
             page,
         })
     }
 
-    /// To the board, turned as the page is to be, and the board's size.
-    fn upright(&self) -> (Affine, [f64; 2]) {
-        let area = self.area;
-        let (w, h) = (area.width(), area.height());
-        let upright = Affine::new([1.0, 0.0, 0.0, -1.0, -area.x0, area.y1]);
-        let (to_board, size) = match self.turned {
-            1 => (Affine::new([0.0, 1.0, -1.0, 0.0, h, 0.0]), [h, w]),
-            2 => (Affine::new([-1.0, 0.0, 0.0, -1.0, w, h]), [w, h]),
-            3 => (Affine::new([0.0, -1.0, 1.0, 0.0, 0.0, w]), [h, w]),
-            _ => (Affine::IDENTITY, [w, h]),
-        };
-        (to_board * upright, size)
+    /// Upside up. (A page that is to be turned to be read, `/Rotate`, is not: After Effects
+    /// 26.2.1 leaves it as it is.)
+    fn to_board(&self) -> Affine {
+        Affine::new([1.0, 0.0, 0.0, -1.0, -self.area.x0, self.area.y1])
     }
 }
 
