@@ -962,6 +962,10 @@ fn create_instance(desc: &GpuContextDescriptor) -> wgpu::Instance {
     instance_desc.backends = desc.backends;
     instance_desc.flags = flags;
     instance_desc.memory_budget_thresholds.for_resource_creation = Some(MOST_OF_THE_BUDGET);
+    #[cfg(windows)]
+    if let Some(bytes) = crate::pretended_budget() {
+        wgpu_hal::dx12::budget_at_most(bytes);
+    }
     instance_desc.backend_options = wgpu::BackendOptions::from_env_or_default();
     instance_desc.backend_options.dx12.shader_compiler =
         dx12_compiler(std::env::var(DX12_COMPILER_ENV).ok().as_deref());

@@ -1,5 +1,5 @@
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use gpu_allocator::{d3d12::AllocationCreateDesc, MemoryLocation};
 use parking_lot::{Mutex, MutexGuard};
@@ -110,6 +110,14 @@ static SMALL_BLOCKS: AtomicBool = AtomicBool::new(false);
 /// ones go back at once, but asking anew takes time: they are for a card that is full.
 pub fn small_memory_blocks(on: bool) {
     SMALL_BLOCKS.store(on, Ordering::Relaxed);
+}
+
+/// BAE: [`budget_at_most`].
+static BUDGET_AT_MOST: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// BAE: tests only: Windows' budget for the process counts as no more than `bytes`.
+pub fn budget_at_most(bytes: u64) {
+    BUDGET_AT_MOST.store(bytes, Ordering::Relaxed);
 }
 
 #[derive(Clone)]
@@ -680,11 +688,12 @@ impl<'a> DeviceAllocationContext<'a> {
             return Ok(allocation_info);
         }
 
-        let info = self
+        let mut info = self
             .shared
             .adapter
             .query_video_memory_info(memory_segment_group)?;
         if own {
+            info.Budget = info.Budget.min(BUDGET_AT_MOST.load(Ordering::Relaxed));
             *self.mem_allocator.gate.lock() = Gate {
                 at: Some(std::time::Instant::now()),
                 used: info.CurrentUsage + allocation_info.SizeInBytes,
