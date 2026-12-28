@@ -57,6 +57,11 @@ pub enum MediaError {
     /// No registered format recognizes the file.
     #[error("unsupported media format: {0}")]
     UnsupportedFormat(String),
+    /// An EPS file: After Effects draws those (#2780).
+    #[error(
+        "BAE cannot draw EPS files yet. Save the artwork as .ai or PDF and use that file instead."
+    )]
+    Eps,
     /// The file is recognized but broken or uses an unsupported variant.
     #[error("cannot decode {path}: {message}")]
     Decode {
@@ -406,7 +411,10 @@ impl MediaFormats {
             .iter()
             .find(|format| format.extensions().contains(&ext.as_str()) && format.accepts(path))
             .cloned()
-            .ok_or_else(|| MediaError::UnsupportedFormat(path.display().to_string()))
+            .ok_or_else(|| match ext.as_str() {
+                "eps" | "epsf" => MediaError::Eps,
+                _ => MediaError::UnsupportedFormat(path.display().to_string()),
+            })
     }
 
     /// Opens `path` (or the image sequence it belongs to).

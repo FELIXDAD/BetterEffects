@@ -120,6 +120,10 @@ pub const ZH: &[(&str, &str)] = &[
         CONTENT,
         "这个文件存的时候没有带 PDF 内容，所以只能看到 Illustrator 的提示文字。请在 Illustrator 里勾上“创建 PDF 兼容文件”，再存一次。",
     ),
+    (
+        "BAE cannot draw EPS files yet. Save the artwork as .ai or PDF and use that file instead.",
+        "BAE 还画不了 EPS 文件。请把图稿另存成 .ai 或 PDF，再换成那个文件。",
+    ),
     // Of sequences and 3D models.
     ("Unsupported camera codec", "暂不支持这种相机编码"),
     ("Missing frames", "缺少帧"),
@@ -139,6 +143,19 @@ pub const ZH: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An EPS file does not come in: it is said why, and what to do (#2780).
+    #[test]
+    fn an_eps_file_says_what_to_do() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("logo.eps");
+        std::fs::write(&file, b"%!PS-Adobe-3.0 EPSF-3.0").unwrap();
+        let probed = crate::probe(&[file], &Default::default());
+        assert!(probed.files.is_empty());
+        let why = bae_media::MediaError::Eps.to_string();
+        assert_eq!(probed.failed, [format!("logo.eps — {}", tr(&why))]);
+        assert!(ZH.iter().any(|(english, _)| *english == why));
+    }
 
     #[test]
     fn what_is_missing_is_said_once_in_a_line() {

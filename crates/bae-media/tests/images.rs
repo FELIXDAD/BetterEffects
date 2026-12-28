@@ -370,6 +370,13 @@ fn format_is_sniffed_not_guessed_from_extension() {
         .open(&junk, &OpenOptions::default())
         .unwrap_err();
     assert!(matches!(err, MediaError::UnsupportedFormat(_)), "{err}");
+    // It is said what to do with one After Effects draws.
+    let eps = dir.path().join("logo.EPS");
+    std::fs::write(&eps, b"%!PS-Adobe-3.0 EPSF-3.0").unwrap();
+    let err = MediaFormats::builtin()
+        .open(&eps, &OpenOptions::default())
+        .unwrap_err();
+    assert!(matches!(err, MediaError::Eps), "{err}");
 }
 
 #[test]

@@ -425,6 +425,11 @@ pub fn probe_file(
             file_name(path),
             tr("Unsupported camera codec")
         )),
+        Err(error @ bae_media::MediaError::Eps) => {
+            let why = error.to_string();
+            out.failed
+                .push(format!("{} — {}", file_name(path), tr(&why)));
+        }
         Err(_) => out.failed.push(file_name(path)),
     }
 }
