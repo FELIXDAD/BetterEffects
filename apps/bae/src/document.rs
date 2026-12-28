@@ -2086,6 +2086,11 @@ impl Document {
         self.note_footage(true, place);
     }
 
+    /// The number of the user's last step ([`bae_model::Stage::undo_steps`]).
+    pub fn last_step(&self) -> Option<u64> {
+        self.project.stage.undo_steps(&self.author).last()
+    }
+
     /// Edit ▸ Purge ▸ Undo (and All Memory): no undo or redo steps left; the
     /// History panel empties too.
     pub fn clear_undo(&mut self) {

@@ -1228,6 +1228,11 @@ impl Workbench {
         }
     }
 
+    /// Whether no command waits that an action asked for since the last frame.
+    pub fn nothing_asked(&self) -> bool {
+        self.requests.invocations.is_empty()
+    }
+
     /// Run `inv` if the focused panel or the workbench handles it. Returns `false`
     /// when the shell should handle it (undo/redo, application, model commands).
     pub fn handle(&mut self, inv: &Invocation, cx: &WorkbenchContext<'_>) -> bool {

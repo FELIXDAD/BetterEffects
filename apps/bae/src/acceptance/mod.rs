@@ -88,6 +88,7 @@ mod render_templates;
 mod responsiveness;
 mod says_why;
 mod script_services;
+mod selection_comes_back;
 mod settings;
 mod shape_anchor;
 #[cfg(feature = "profile-sync")]
@@ -534,7 +535,10 @@ impl Gui {
             _ => {
                 // As `Shell::dispatch`: a failure is explained in the status bar
                 // until the next change.
-                let outcome = match self.doc.run(&inv) {
+                let before = crate::ui::step_selection::Before::of(&self.doc);
+                let ran = self.doc.run(&inv);
+                before.after(&self.doc, &inv, self.app.resource());
+                let outcome = match ran {
                     Outcome::Changed => {
                         // What the step tells its author (a take-over, a
                         // hidden edit), else nothing.

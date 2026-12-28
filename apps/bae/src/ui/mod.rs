@@ -7,6 +7,7 @@ pub(crate) mod crash_repair;
 pub(crate) mod downloads;
 mod home;
 mod renderer;
+pub(crate) mod step_selection;
 mod workspace;
 
 pub use renderer::{UiOutput, UiRenderer};

@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+mod selected;
 mod sound;
 use sound::Sound;
 
@@ -628,6 +629,7 @@ pub struct Session {
     /// mask, effect or text animator; [`group_prim`] gives the prim).
     pub selected_groups: Vec<String>,
     pub(crate) reveal_tracker: Option<PrimPath>,
+    around_steps: selected::AroundSteps,
     /// Effects selected in Effect Controls: the viewer draws their point
     /// controls (AE).
     pub selected_effects: Vec<PrimPath>,

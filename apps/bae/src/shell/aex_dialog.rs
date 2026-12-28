@@ -28,6 +28,13 @@ impl Shell {
     /// parameters, and their answer joins the command's undo step. So do the
     /// sliders of a color picked for one of BAE's own effects.
     pub(super) fn run_watched(&mut self, inv: &mut Invocation) -> Outcome {
+        let before = crate::ui::step_selection::Before::of(&self.document);
+        let outcome = self.run_with_plug_ins(inv);
+        before.after(&self.document, inv, self.app.resource());
+        outcome
+    }
+
+    fn run_with_plug_ins(&mut self, inv: &mut Invocation) -> Outcome {
         let preview = inv.params.get(PREVIEW).is_some_and(|p| p == true);
         let edit = is_users_edit(&inv.id);
         if preview || matches!(inv.id.as_str(), ids::UNDO | ids::REDO) || !(edit || dialog::any()) {

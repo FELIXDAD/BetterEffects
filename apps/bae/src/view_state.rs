@@ -275,6 +275,9 @@ pub fn project_opened(app: &mut App, doc: &Document, workspace: &mut crate::ui::
         queue.lock().clear();
     }
     bae_ui_motion::end_tracking(app.resources());
+    if let Some(session) = app.resource::<SharedSession>() {
+        session.lock().forget_steps();
+    }
 }
 
 /// The project to open could not be read, as `error` says. Whether a script

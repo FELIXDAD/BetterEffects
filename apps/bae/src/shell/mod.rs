@@ -2682,6 +2682,9 @@ impl Shell {
     fn purge(&mut self, what: Option<&str>) {
         if matches!(what, Some("undo" | "all_memory" | "memory_and_disk_cache")) {
             self.document.clear_undo();
+            if let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>() {
+                session.lock().forget_steps();
+            }
             if let Some(menu) = &mut self.menu {
                 menu.set_undo_state(self.document.undo_state());
             }

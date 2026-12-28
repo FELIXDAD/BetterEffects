@@ -912,6 +912,11 @@ impl Workspace {
         doc: &Document,
         resources: &Resources,
     ) -> Vec<Invocation> {
+        if self.workbench.nothing_asked()
+            && let Some(session) = resources.get::<bae_ui_motion::SharedSession>()
+        {
+            session.lock().at_rest();
+        }
         let answered = self.show_alert(ui.ctx());
         if self.settings.is_open()
             && let Some(updates) = &self.updates
