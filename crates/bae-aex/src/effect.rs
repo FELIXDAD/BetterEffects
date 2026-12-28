@@ -5871,8 +5871,8 @@ mod tests {
         plugin.queued.load(std::sync::atomic::Ordering::Acquire)
     }
 
-    /// A frame given up because nobody wanted it any more stops the runner
-    /// but is not a crash: three of them do not disable the effect.
+    /// A frame given up because nobody wanted it any more is not a crash: three of them do
+    /// not disable the effect, and the runner that was told goes on.
     #[test]
     fn frames_given_up_are_not_crashes() {
         #[cfg(windows)]
@@ -5880,16 +5880,18 @@ mod tests {
         #[cfg(not(windows))]
         let program = std::path::Path::new("/bin/cat");
         let plugin = unstartable("GivenUp");
+        plugin.state.lock().runner = Some(Runner::start(program).unwrap());
         for _ in 0..3 {
-            plugin.state.lock().runner = Some(Runner::start(program).unwrap());
             let e = plugin
                 .with_runner(|_| -> Result<(), RunnerError> { Err(RunnerError::Abandoned) })
                 .unwrap_err();
             assert_eq!(e, RunnerError::Abandoned.to_string());
-            assert!(plugin.state.lock().runner.is_none());
+            let state = plugin.state.lock();
+            assert!(state.runner.is_some() && state.given_up);
         }
+        plugin.with_runner(|_| Ok(())).unwrap();
         let state = plugin.state.lock();
-        assert!(!state.disabled);
+        assert!(!state.given_up && !state.disabled);
         assert!(state.crashes.is_empty());
     }
 
