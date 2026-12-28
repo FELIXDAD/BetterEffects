@@ -22,6 +22,7 @@ pub struct Document {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Layer {
     pub key: LayerKey,
+    /// 该图层在 PSD 图层记录中的位置（从 0 起）：从 .aep 导入的工程用 `LayerKey::Index` 按这个位置认图层。
     /// The record's place among the file's layer records: what an index key
     /// (`LayerKey::Index`) names, even when Photoshop also gave the layer an ID.
     pub index: u32,
@@ -91,6 +92,10 @@ impl Document {
         if matches!(key, LayerKey::Id(_)) && same.is_some() {
             return Some(key);
         }
+        // 从 .aep 导入的工程按位置（索引）记住 PSD 图层：文件被 Photoshop 保存后，
+        // 同一位置仍叫这个名字的图层就是原来那一层——即使文件里已经有 Photoshop 图层 ID，
+        // 且模板里有很多重名图层（例如每层都有的“勿删 绘画示意框”）。下面的“唯一名”匹配
+        // 找不到重名图层，保存一次就会把它们全部判成缺失、显示彩条。
         // An index key (an .aep project keeps the layer's place among the file's
         // layer records): the same place still holding the name the project
         // knows is that layer, even when the file has Photoshop IDs as well and
@@ -163,6 +168,7 @@ fn describe_node(
     }
     Ok(Layer {
         key: layer_key(rec, index),
+        // 记下它在 PSD 图层记录里的位置，索引型引用可以按位置找回同一层。
         index: index as u32,
         name: rec.name(),
         origin,
