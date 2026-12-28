@@ -1,0 +1,40 @@
+name: size more
+on:
+  push:
+    branches: ['tmp/more-*']
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, ROUNDS: '8', LONGEST: '2400', PYTHONUTF8: '1', CARGO_PROFILE_DEV_DEBUG: line-tables-only, BAE_GPU_VALIDATION: '0' }
+jobs:
+  more:
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: echo "W=$(cygpath -m "$RUNNER_TEMP")/work" >> "$GITHUB_ENV"
+      - run: mkdir -p $W && cp tools/tmp/*.py tools/windows/test_plug_in.rs $W/ && for c in 38aa0c29ae5c04167e2e59e479dabd554ff22b01 f1b2b1a40e96105fdc8865b147596694ba353116; do git cat-file -e $c; done
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: build b0
+        run: |
+          git checkout -q 38aa0c29ae5c04167e2e59e479dabd554ff22b01
+          cargo build --release --locked -p bae -p bae-aex-runner
+          mkdir -p $W/exes/b0 && cp target/release/bae-aex-runner.exe $W/exes/b0/ && cp target/release/bae.exe $W/exes/b0/b0.exe
+          echo "SIZE b0 $(stat -c %s $W/exes/b0/b0.exe) runner $(stat -c %s $W/exes/b0/bae-aex-runner.exe)"; [ -d $W/examples ] || cp -r plugins/examples $W/examples
+      - name: build b1
+        run: |
+          git checkout -q f1b2b1a40e96105fdc8865b147596694ba353116
+          cargo build --release --locked -p bae -p bae-aex-runner
+          mkdir -p $W/exes/b1 && cp target/release/bae-aex-runner.exe $W/exes/b1/ && cp target/release/bae.exe $W/exes/b1/b1.exe
+          echo "SIZE b1 $(stat -c %s $W/exes/b1/b1.exe) runner $(stat -c %s $W/exes/b1/bae-aex-runner.exe)"; [ -d $W/examples ] || cp -r plugins/examples $W/examples
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: exes, path: "${{ runner.temp }}/work/exes/*/*.exe", retention-days: 7 }
+      - name: speed
+        run: |
+          cd $W; AE_PLUG_SOURCE="$W/test_plug_in.rs" PLUGINS="$W/examples" PARTS=aeplug,plug,start,open,edit,save,drag,frame python -u speed.py out b0=exes/b0/b0.exe b1=exes/b1/b1.exe
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: speed, path: "${{ runner.temp }}/work/out/speed.json", retention-days: 7 }
