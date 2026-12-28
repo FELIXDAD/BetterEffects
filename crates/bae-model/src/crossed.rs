@@ -914,6 +914,7 @@ impl Stage {
                 sublayers,
                 changes,
                 notes: Vec::new(),
+                step: None,
             });
             for id in mended.sublayers {
                 if !event.sublayers.contains(&id) {

@@ -199,6 +199,10 @@ pub struct Stage {
     /// Whose steps somebody has taken one out of ([`Stage::undo_step`]): they may
     /// be in another order since than they were made in.
     mixed: FxHashSet<AuthorId>,
+    /// Agents' proposals the user does not want to see now
+    /// ([`Stage::hide_sublayer`]), and the stack without them.
+    hidden: FxHashSet<SublayerId>,
+    pub(crate) shown: Vec<SublayerId>,
     /// Other projects that cross-project references resolve against, by the
     /// `Reference::project` key.
     pub(crate) externals: FxHashMap<String, Stage>,
@@ -300,6 +304,7 @@ impl Stage {
             .iter()
             .map(|(k, v)| (k.clone(), v.reader(aside)))
             .collect();
+        let hidden = self.hidden.clone();
         Box::new(move || {
             let mut stage = Self::from_sublayers(
                 layers
@@ -310,6 +315,8 @@ impl Stage {
             for (name, read) in linked {
                 stage.externals.insert(name, read()?);
             }
+            stage.hidden = hidden;
+            stage.restack();
             Ok(stage)
         })
     }
@@ -347,13 +354,22 @@ impl Stage {
     /// prims are shared ([`Sublayer::mirror`]), nothing is decoded, and edits
     /// here go on meanwhile.
     pub fn reading_copy(&self) -> Self {
-        let layers = self.sublayers().map(|l| Sublayer::from_mirror(l.mirror()));
+        self.copy_of(self.shown_sublayers())
+    }
+
+    /// [`Self::reading_copy`] with what is hidden, too: of what is saved.
+    pub fn whole_copy(&self) -> Self {
+        self.copy_of(self.sublayers())
+    }
+
+    fn copy_of<'s>(&'s self, layers: impl Iterator<Item = &'s Sublayer>) -> Self {
+        let layers = layers.map(|l| Sublayer::from_mirror(l.mirror()));
         let mut copy = Self::from_sublayers(layers.collect()).expect("they are a stage's");
         let attached = self.externals.iter();
         copy.externals = attached
             .map(|(key, stage)| (key.clone(), stage.reading_copy()))
             .collect();
-        if !self.in_step {
+        if !self.in_step && copy.stack == self.shown {
             copy.is_copy_of(self.revision);
         }
         copy
@@ -380,6 +396,8 @@ impl Stage {
             revision: NEXT_REVISION.fetch_add(1, Ordering::Relaxed),
             sublayers: map,
             mixed: FxHashSet::default(),
+            shown: stack.clone(),
+            hidden: FxHashSet::default(),
             stack,
             edit_target,
             undo: FxHashMap::default(),
@@ -479,6 +497,44 @@ impl Stage {
         self.stack.iter().map(|id| &self.sublayers[id])
     }
 
+    /// [`Self::sublayers`] without those that are hidden: what the project is
+    /// composed of.
+    pub fn shown_sublayers(&self) -> impl Iterator<Item = &Sublayer> {
+        self.shown.iter().map(|id| &self.sublayers[id])
+    }
+
+    /// Whether the user has turned the sublayer off ([`Self::hide_sublayer`]).
+    pub fn is_hidden(&self, id: &SublayerId) -> bool {
+        self.hidden.contains(id)
+    }
+
+    /// Composes the project without an agent's proposal, or with it again: what
+    /// is seen, rendered and exported. Of this session on this computer; it is
+    /// saved and sent as ever. `None`: it is so, or no proposal.
+    pub fn hide_sublayer(&mut self, id: &SublayerId, hide: bool) -> Option<StageEvent> {
+        if !id.is_agent_proposal() || !self.sublayers.contains_key(id) {
+            return None;
+        }
+        let was = match hide {
+            true => !self.hidden.insert(id.clone()),
+            false => !self.hidden.remove(id),
+        };
+        if was {
+            return None;
+        }
+        self.end_preview();
+        self.restack();
+        Some(self.stack_event(id.clone()))
+    }
+
+    /// The stack or what is hidden changed.
+    fn restack(&mut self) {
+        let (stack, hidden) = (&self.stack, &mut self.hidden);
+        hidden.retain(|id| stack.contains(id));
+        let shown = stack.iter().filter(|id| !hidden.contains(*id));
+        self.shown = shown.cloned().collect();
+    }
+
     pub fn edit_target(&self) -> &SublayerId {
         &self.edit_target
     }
@@ -524,6 +580,7 @@ impl Stage {
         }
         self.sublayers.insert(id.clone(), sublayer);
         self.stack.insert(index.min(self.stack.len()), id.clone());
+        self.restack();
         Ok(self.stack_event(id))
     }
 
@@ -538,6 +595,7 @@ impl Stage {
         if &self.edit_target == id {
             self.edit_target = self.stack.last().expect("non-empty").clone();
         }
+        self.restack();
         let layer = self.sublayers.remove(id).expect("in stack");
         Ok((layer, self.stack_event(id.clone())))
     }
@@ -548,6 +606,7 @@ impl Stage {
         self.check_in_stack(id)?;
         self.stack.retain(|s| s != id);
         self.stack.insert(index.min(self.stack.len()), id.clone());
+        self.restack();
         Ok(self.stack_event(id.clone()))
     }
 
@@ -568,6 +627,7 @@ impl Stage {
                 path: PrimPath::root(),
             }],
             notes: Vec::new(),
+            step: None,
         };
         self.publish(event)
     }
@@ -718,6 +778,7 @@ impl Stage {
             sublayers: touched,
             changes,
             notes: Vec::new(),
+            step: None,
         }))
     }
 
@@ -843,6 +904,7 @@ impl Stage {
                         sublayers: touched,
                         changes,
                         notes: Vec::new(),
+                        step: None,
                     });
                     return Ok((r, event));
                 }
@@ -1025,12 +1087,15 @@ impl Stage {
                 self.drop_redo(author);
             }
         }
+        let step = self.undo.get(author).and_then(|steps| steps.back());
+        let step = step.filter(|_| origin != EventOrigin::Undo).map(|s| s.at);
         self.publish(StageEvent {
             origin,
             author: Some(author.clone()),
             sublayers: touched,
             changes,
             notes: done.notes,
+            step,
         })
     }
 
@@ -1162,6 +1227,12 @@ impl Stage {
     pub fn steps_by(&self, author: &AuthorId) -> impl Iterator<Item = (u64, &str)> {
         let steps = self.undo.get(author).into_iter().flatten();
         steps.map(|step| (step.at, step.label.as_str()))
+    }
+
+    /// Who has steps to undo here.
+    pub fn with_steps(&self) -> impl Iterator<Item = &AuthorId> {
+        let steps = self.undo.iter().filter(|(_, steps)| !steps.is_empty());
+        steps.map(|(author, _)| author)
     }
 
     /// Takes back one step of `author`, not necessarily the last: what of it
@@ -1310,7 +1381,8 @@ impl Stage {
             false => layer.says_again(edit)?,
         };
         let at = self.stack.iter().position(|id| id == sublayer)?;
-        let shown = |id: &&SublayerId| self.sublayers[*id].attr(&path, attr).is_some();
+        let says = |id: &SublayerId| self.sublayers[id].attr(&path, attr).is_some();
+        let shown = |id: &&SublayerId| !self.hidden.contains(*id) && says(id);
         let shown = self.stack[at + 1..].iter().find(shown)?;
         let since = seen.until(shown);
         let shown = &self.sublayers[shown];
@@ -1424,8 +1496,9 @@ impl Stage {
 
     /// What is said below the sublayer at `at` about the attribute.
     fn said_below(&self, at: usize, path: &PrimPath, attr: &str) -> Option<&AttrSpec> {
-        let mut below = self.stack[at + 1..].iter();
-        below.find_map(|id| self.sublayers[id].attr(path, attr))
+        let below = self.stack[at + 1..].iter();
+        let mut shown = below.filter(|id| !self.hidden.contains(*id));
+        shown.find_map(|id| self.sublayers[id].attr(path, attr))
     }
 
     /// `edit`s of an agent write a part of the attribute again, of which nothing
@@ -2039,6 +2112,7 @@ impl Stage {
                 sublayers,
                 changes,
                 notes: Vec::new(),
+                step: None,
             })
         })
     }
@@ -2079,6 +2153,7 @@ impl Stage {
             sublayers: vec![sublayer],
             changes,
             notes: Vec::new(),
+            step: None,
         }))
     }
 
@@ -2107,6 +2182,7 @@ impl Stage {
             sublayers: vec![sublayer.clone()],
             changes,
             notes: Vec::new(),
+            step: None,
         });
         if let Some(before) = before {
             self.mend_crossed(&before, &mut event);
@@ -2411,6 +2487,7 @@ impl Transaction<'_> {
             sublayers: Vec::new(),
             changes: self.changes[from..].to_vec(),
             notes: Vec::new(),
+            step: None,
         };
         if event
             .changes
@@ -2759,7 +2836,7 @@ impl Transaction<'_> {
         let Some(at) = stack.iter().position(|s| s == target) else {
             return Ok(());
         };
-        let deciding: Vec<SublayerId> = stack[..at]
+        let (hidden, deciding): (Vec<SublayerId>, _) = stack[..at]
             .iter()
             .filter(|id| {
                 self.stage
@@ -2769,7 +2846,14 @@ impl Transaction<'_> {
                     .is_some_and(|spec| spec.attrs.contains_key(attr))
             })
             .cloned()
-            .collect();
+            .partition(|id| self.stage.is_hidden(id));
+        let deciding: Vec<SublayerId> = deciding;
+        // What nobody sees now is not to come back over this.
+        for proposal in &hidden {
+            if self.may_write(proposal) {
+                self.take_out(proposal, path, attr)?;
+            }
+        }
         let Some(strongest) = deciding.first().cloned() else {
             return Ok(());
         };
@@ -2803,16 +2887,7 @@ impl Transaction<'_> {
             },
         )?;
         for proposal in &deciding {
-            self.apply_to(
-                proposal,
-                Op::SetAttr {
-                    path: path.clone(),
-                    attr: attr.to_owned(),
-                    spec: None,
-                },
-            )?;
-            self.prune_empty_specs(proposal, path)?;
-            self.forget_cover(proposal, path, attr)?;
+            self.take_out(proposal, path, attr)?;
         }
         self.notes.push(EditNote::TakenOver {
             path: path.clone(),
@@ -2839,6 +2914,19 @@ impl Transaction<'_> {
             layer.forget_taken(path, attr)?;
         }
         self.forget_cover(&target, path, attr)
+    }
+
+    /// `proposal` says nothing about `path`.`attr` any more.
+    fn take_out(&mut self, proposal: &SublayerId, path: &PrimPath, attr: &str) -> Result<()> {
+        let (at, name, spec) = (path.clone(), attr.to_owned(), None);
+        let clear = Op::SetAttr {
+            path: at,
+            attr: name,
+            spec,
+        };
+        self.apply_to(proposal, clear)?;
+        self.prune_empty_specs(proposal, path)?;
+        self.forget_cover(proposal, path, attr)
     }
 
     /// Clears `attr` of `path` in the edit target. For a person also what agents

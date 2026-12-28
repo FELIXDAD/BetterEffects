@@ -197,6 +197,124 @@ fn an_agents_sublayer_goes_wherever_the_project_goes() {
     assert_eq!(seen(again.state().stage()), before);
 }
 
+/// The agent's sublayer, turned on or off.
+fn turn(h: &mut Ui, off: bool) {
+    let params = json!({"sublayer": own(), "hide": off});
+    h.state_mut()
+        .invoke(Invocation::with_params(ids::HIDE_SUBLAYER, params));
+    settle(h);
+}
+
+/// What goes out of the project is what is seen: an `.aep`, a rendered frame, a layer that is copied
+/// and pasted have what the agent did, and have it not while its sublayer is turned off.
+#[test]
+fn what_is_seen_is_what_goes_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = super::render_queue::gpu_gui();
+    let renders = gpu.is_some();
+    let mut h = gpu.unwrap_or_else(gui);
+    comp_with(&mut h, &["motion.layer.new.solid"]);
+    let layer = h.state().layers()[0].clone();
+    let set = json!({"path": layer, "attr": OPACITY, "value": float(37.0)});
+    runs(&mut h, &mut agent(), vec![("attr.set", set)]);
+    settle(&mut h);
+
+    let of_aep = |h: &mut Ui, name: &str| {
+        let aep = dir.path().join(name);
+        h.state_mut().doc.save_a_copy(&aep).unwrap();
+        let mut again = gui();
+        again.state_mut().dialogs.open.push_back(Some(aep));
+        again.state_mut().invoke(Invocation::new(ids::OPEN_PROJECT));
+        settle(&mut again);
+        seen(again.state().stage())
+    };
+    let opacity = |seen: &Seen| seen[0].2;
+    let mut frames = 0;
+    let mut picture = |h: &mut Ui| {
+        let file = dir.path().join(format!("p{frames}_####.png"));
+        key(h, Modifiers::COMMAND | Modifiers::CTRL, Key::M);
+        super::render_queue::configure(h, frames, bae_render::ExportFormat::Png, &file, 0, 1);
+        super::render_queue::render(h);
+        super::render_queue::wait_done(h, std::time::Duration::from_secs(60));
+        let written = dir.path().join(format!("p{frames}_0000.png"));
+        frames += 1;
+        std::fs::read(written).unwrap()
+    };
+    let mut pictures = Vec::new();
+    for (off, value) in [(false, 37.0), (true, 100.0)] {
+        turn(&mut h, off);
+        assert_eq!(opacity(&seen(h.state().stage())), value, "off: {off}");
+        let aep = of_aep(&mut h, &format!("off-{off}.aep"));
+        assert_eq!(aep, seen(h.state().stage()), "off: {off}, .aep");
+        if renders {
+            pictures.push(picture(&mut h));
+        }
+        h.state().session().lock().selected_layers = vec![layer.clone()];
+        send(&mut h, Event::Copy);
+        settle(&mut h);
+        send(&mut h, Event::Paste(String::new()));
+        settle(&mut h);
+        let all = seen(h.state().stage());
+        assert_eq!(all.len(), 2, "off: {off}, pasted");
+        assert!(all.iter().all(|l| l.2 == value), "off: {off}: {all:?}");
+        // The pasted one is the user's; it is taken back for the next round.
+        let pasted = h.state().layers().into_iter().find(|l| *l != layer);
+        let root = h.state().stage().sublayer(&SublayerId::root()).unwrap();
+        let said = root.attr(&pasted.unwrap(), OPACITY).cloned();
+        let said = said.and_then(|a| a.value?.as_f64()).unwrap_or(100.0);
+        assert_eq!(said, value, "off: {off}, in the user's own");
+        key(&mut h, Modifiers::COMMAND, Key::Z);
+        assert_eq!(h.state().layers().len(), 1);
+    }
+    // While it is off it is saved all the same.
+    let file = dir.path().join("Off.bae");
+    h.state_mut().doc.save_a_copy(&file).unwrap();
+    let saved = Project::open(&file).unwrap();
+    assert_eq!(opacity(&seen(&saved.stage)), 37.0);
+    if let [on, off] = &pictures[..] {
+        assert!(on != off, "the pictures differ");
+        // As if the user had done it all, or nobody.
+        turn(&mut h, false);
+        let all = json!({"sublayer": own()});
+        for (id, as_is) in [("proposal.accept", on), ("proposal.reject", off)] {
+            h.state_mut()
+                .invoke(Invocation::with_params(id, all.clone()));
+            settle(&mut h);
+            assert!(picture(&mut h) == *as_is, "{id}");
+            key(&mut h, Modifiers::COMMAND, Key::Z);
+        }
+    }
+}
+
+/// A project that has an agent's sublayer from before: the next agent of its name goes on with
+/// that.
+#[test]
+fn an_agent_goes_on_with_its_sublayer_of_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = users_project();
+    let layer = h.state().layers()[0].clone();
+    let set = |attr: &str, v: f64| json!({"path": layer, "attr": attr, "value": float(v)});
+    runs(&mut h, &mut agent(), vec![("attr.set", set(OPACITY, 37.0))]);
+    let file = dir.path().join("Project.bae");
+    h.state_mut().doc.save_as(&file).unwrap();
+    drop(h);
+
+    let mut h = gui();
+    h.state_mut().dialogs.open.push_back(Some(file));
+    h.state_mut().invoke(Invocation::new(ids::OPEN_PROJECT));
+    settle(&mut h);
+    let mut next = agent();
+    let turned = set("transform:rotation_x", 5.0);
+    runs(&mut h, &mut next, vec![("attr.set", turned)]);
+    assert_eq!(next.identity().name(), "claude");
+    let stage = h.state().stage();
+    assert_eq!(stage.layer_stack(), [own(), SublayerId::root()]);
+    let its = stage.sublayer(&own()).unwrap();
+    for attr in [OPACITY, "transform:rotation_x"] {
+        assert!(its.attr(&layer, attr).is_some(), "{attr}");
+    }
+}
+
 /// The user and an agent each do things to three layers at once, by turns, the
 /// agent's even in the middle of the user's: each undo takes back one whole step,
 /// of whose it is.

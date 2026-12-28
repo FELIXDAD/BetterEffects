@@ -16,7 +16,7 @@ use serde_json::json;
 use super::*;
 
 /// A GUI with the GPU, or `None` (test skipped).
-fn gpu_gui() -> Option<Ui> {
+pub(super) fn gpu_gui() -> Option<Ui> {
     let mut g = Gui::new();
     if !g.with_gpu() {
         eprintln!("no GPU adapter: render queue test skipped");
@@ -29,7 +29,14 @@ fn items(h: &Ui) -> Vec<QueueItem> {
     h.state().render_queue().lock().items().to_vec()
 }
 
-fn configure(h: &Ui, index: usize, format: ExportFormat, output: &Path, start: i64, end: i64) {
+pub(super) fn configure(
+    h: &Ui,
+    index: usize,
+    format: ExportFormat,
+    output: &Path,
+    start: i64,
+    end: i64,
+) {
     let queue = h.state().render_queue();
     let mut q = queue.lock();
     let id = q.items()[index].id;
@@ -59,7 +66,7 @@ fn assert_explained(message: &str, says: &str, file: &str) {
 }
 
 /// Frames until no item renders (or `timeout`).
-fn wait_done(h: &mut Ui, timeout: Duration) {
+pub(super) fn wait_done(h: &mut Ui, timeout: Duration) {
     let started = Instant::now();
     loop {
         frame(h);
@@ -89,7 +96,7 @@ fn files_in(dir: &Path, ext: &str) -> Vec<String> {
     v
 }
 
-fn render(h: &mut Ui) {
+pub(super) fn render(h: &mut Ui) {
     h.get_by_role_and_label(egui::accesskit::Role::Button, bae_ui::tr("Render"))
         .click();
     settle(h);

@@ -581,7 +581,7 @@ impl Document {
         // An untitled project may have some from its template.
         let package = self.assets.package().map(bae_package::PackageReader::path);
         Shown {
-            stage: self.main_stage().reading_copy(),
+            stage: self.main_stage().whole_copy(),
             manifest: self.project.manifest.clone(),
             location: package.or(self.project.location()).map(Path::to_owned),
         }
