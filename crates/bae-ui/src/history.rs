@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::SystemTime;
 
-use bae_model::{AuthorId, EventOrigin, PrimPath, StageEvent};
+use bae_model::{AuthorId, EventOrigin, PrimPath, Stage, StageEvent, SublayerId};
 use egui::{Color32, RichText, Ui};
 
 use crate::action::ids;
@@ -33,6 +33,8 @@ pub struct HistoryEntry {
     /// Number of changed prims / attributes.
     pub changes: usize,
     pub time: SystemTime,
+    /// The step to undo ([`bae_model::StageEvent::step`]).
+    pub step: Option<u64>,
 }
 
 /// A bounded, thread-safe log of stage events (an app resource, `Arc<HistoryLog>`).
@@ -130,6 +132,7 @@ impl HistoryLog {
             origin: event.origin,
             changes: event.changes.len(),
             time: SystemTime::now(),
+            step: event.step,
         };
         inner.entries.push_back(entry);
         inner.last_group = group;
@@ -245,12 +248,27 @@ pub fn author_label_named(
     }
 }
 
-/// The History panel (`"history"`).
+/// The History panel (`"history"`): what everybody did, or one of them; an
+/// agent's steps can be taken back one by one, and its sublayer turned off,
+/// taken away or accepted.
 #[derive(Default)]
 pub struct HistoryPanel {
-    /// Show only the local user's steps.
-    mine_only: bool,
+    /// Whose steps to show (`None`: everybody's).
+    whose: Option<Whose>,
     last_seq: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Whose {
+    Mine,
+    Of(AuthorId),
+}
+
+/// A row: what was done, by whom, and the step to take it back.
+struct Row<'a> {
+    label: String,
+    author: Option<&'a AuthorId>,
+    step: Option<u64>,
 }
 
 impl Panel for HistoryPanel {
@@ -282,69 +300,193 @@ impl Panel for HistoryPanel {
                         cx.invoke(ids::REDO);
                     }
                     ui.add_space(8.0);
-                    crate::widgets::checkbox(ui, &mut self.mine_only, tr("Only My Changes"));
+                    self.choose(ui, &entries, stage, &me, &names);
                 });
+                let agent = match &self.whose {
+                    Some(Whose::Of(who)) => agent_sublayer(stage, who),
+                    _ => None,
+                };
+                if let Some(sublayer) = agent {
+                    sublayer_row(ui, cx, &sublayer);
+                }
                 ui.add_space(4.0);
-                if entries.is_empty() {
+                let stick = log.last_seq() != self.last_seq;
+                self.last_seq = log.last_seq();
+                let rows = self.rows(&entries, stage, &me);
+                if rows.is_empty() {
                     ui.weak(tr("No history."));
                     return;
                 }
-                let stick = log.last_seq() != self.last_seq;
-                self.last_seq = log.last_seq();
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .stick_to_bottom(stick)
                     .show(ui, |ui| {
-                        for e in &entries {
-                            if self.mine_only && e.author.as_ref() != Some(&me) {
-                                continue;
-                            }
-                            entry_row(ui, stage, e, &me, &names);
+                        for row in &rows {
+                            entry_row(ui, cx, row, &me, &names);
                         }
                     });
             });
     }
 
-    fn menu(&mut self, ui: &mut Ui, _cx: &mut PanelContext<'_>) {
-        crate::widgets::checkbox(ui, &mut self.mine_only, tr("Only My Changes"));
-    }
-
     fn save_state(&self) -> Option<serde_json::Value> {
-        Some(serde_json::json!({ "mine_only": self.mine_only }))
+        // (An agent is gone the next time; what is one's own is not.)
+        Some(serde_json::json!({ "mine_only": self.whose == Some(Whose::Mine) }))
     }
 }
 
 impl HistoryPanel {
     pub fn from_state(state: Option<&serde_json::Value>) -> Self {
+        let mine = state.is_some_and(|s| s["mine_only"] == true);
         HistoryPanel {
-            mine_only: state
-                .and_then(|s| s.get("mine_only"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
+            whose: mine.then_some(Whose::Mine),
             last_seq: 0,
         }
     }
+
+    /// Whose steps to show: everybody's, one's own, or those of one of the others.
+    fn choose(
+        &mut self,
+        ui: &mut Ui,
+        entries: &[HistoryEntry],
+        stage: &Stage,
+        me: &AuthorId,
+        names: &AuthorNames,
+    ) {
+        let seen = entries.iter().filter_map(|e| e.author.as_ref());
+        let agents = stage.layer_stack().iter().filter_map(agent_of);
+        let others = seen.chain(stage.with_steps()).cloned().chain(agents);
+        let mut others: Vec<AuthorId> = others
+            .filter(|a| a != me && *a != AuthorId::system())
+            .collect();
+        others.sort();
+        others.dedup();
+        let label = |whose: &Option<Whose>| match whose {
+            None => tr("Everyone").to_owned(),
+            Some(Whose::Mine) => tr("You").to_owned(),
+            Some(Whose::Of(who)) => author_label_named(Some(who), me, Some(names)).0,
+        };
+        let all = [None, Some(Whose::Mine)].into_iter();
+        let all = all.chain(others.into_iter().map(|a| Some(Whose::Of(a))));
+        let chosen = label(&self.whose);
+        egui::ComboBox::from_id_salt("history_whose")
+            .selected_text(chosen)
+            .show_ui(ui, |ui| {
+                for whose in all {
+                    let text = label(&whose);
+                    ui.selectable_value(&mut self.whose, whose, text);
+                }
+            });
+    }
+
+    fn rows<'a>(
+        &'a self,
+        entries: &'a [HistoryEntry],
+        stage: &'a Stage,
+        me: &'a AuthorId,
+    ) -> Vec<Row<'a>> {
+        let undoable = |author: Option<&AuthorId>, step: Option<u64>| {
+            let author = author.filter(|a| a.is_agent())?;
+            step.filter(|step| stage.undo_steps(author).any(|s| s == *step))
+        };
+        let of = match &self.whose {
+            // What an agent can still take back, and the user with it.
+            Some(Whose::Of(who)) if who.is_agent() => {
+                let steps = stage.steps_by(who);
+                let row = |(step, label): (u64, &str)| Row {
+                    label: tr(label).to_owned(),
+                    author: Some(who),
+                    step: Some(step),
+                };
+                return steps.map(row).collect();
+            }
+            Some(Whose::Of(who)) => Some(who),
+            Some(Whose::Mine) => Some(me),
+            None => None,
+        };
+        let shown = entries
+            .iter()
+            .filter(|e| of.is_none() || e.author.as_ref() == of);
+        let label = |e: &HistoryEntry| {
+            let place = (e.path.as_ref()).and_then(|p| crate::names::place(stage, p));
+            let place = place.map_or_else(String::new, |p| format!(" {p}"));
+            let label = tr(&e.label);
+            match e.origin {
+                EventOrigin::Undo => format!("{} {label}{place}", tr("Undo")),
+                EventOrigin::Redo => format!("{} {label}{place}", tr("Redo")),
+                _ => format!("{label}{place}"),
+            }
+        };
+        let row = |e: &'a HistoryEntry| Row {
+            label: label(e),
+            author: e.author.as_ref(),
+            step: undoable(e.author.as_ref(), e.step),
+        };
+        shown.map(row).collect()
+    }
+}
+
+/// The agent that writes `id`.
+fn agent_of(id: &SublayerId) -> Option<AuthorId> {
+    let name = id.as_str().strip_prefix("agent/")?;
+    AuthorId::new(&format!("agent:{}", name.split('/').next()?)).ok()
+}
+
+/// The sublayer `agent` writes, if there is something in it.
+fn agent_sublayer(stage: &Stage, agent: &AuthorId) -> Option<SublayerId> {
+    let name = agent.as_str().strip_prefix("agent:")?;
+    let id = SublayerId::new(&format!("agent/{}", name.to_ascii_lowercase())).ok()?;
+    stage.sublayer(&id).filter(|l| !l.is_empty()).map(|_| id)
+}
+
+/// All an agent did at once: turned off (as if it were not there, until turned
+/// on again), taken away, or accepted into the user's own.
+fn sublayer_row(ui: &mut Ui, cx: &mut PanelContext<'_>, id: &SublayerId) {
+    let hidden = cx.stage.is_hidden(id);
+    ui.horizontal(|ui| {
+        let (text, tip) = match hidden {
+            false => (
+                "Turn Off",
+                "Show, render and export the project as if the agent had done nothing, until it is turned on again",
+            ),
+            true => ("Turn On", "Show what the agent did again"),
+        };
+        if ui.button(tr(text)).on_hover_text(tr(tip)).clicked() {
+            let params = serde_json::json!({ "sublayer": id, "hide": !hidden });
+            cx.invoke_with(ids::HIDE_SUBLAYER, params);
+        }
+        let all = serde_json::json!({ "sublayer": id });
+        let tip = tr("Take away everything in the agent’s sublayer. Undo brings it back.");
+        if ui.button(tr("Reject All")).on_hover_text(tip).clicked() {
+            cx.invoke_with(crate::agent::ids::REJECT, all.clone());
+        }
+        let tip = tr("Make everything in the agent’s sublayer yours");
+        if ui.button(tr("Accept All")).on_hover_text(tip).clicked() {
+            cx.invoke_with(crate::agent::ids::ACCEPT, all);
+        }
+    });
 }
 
 fn entry_row(
     ui: &mut Ui,
-    stage: &bae_model::Stage,
-    e: &HistoryEntry,
+    cx: &mut PanelContext<'_>,
+    row: &Row<'_>,
     me: &AuthorId,
     names: &AuthorNames,
 ) {
-    let (who, who_color) = author_label_named(e.author.as_ref(), me, Some(names));
+    let (who, who_color) = author_label_named(row.author, me, Some(names));
     ui.horizontal(|ui| {
-        let prefix = match e.origin {
-            EventOrigin::Undo => format!("{} ", tr("Undo")),
-            EventOrigin::Redo => format!("{} ", tr("Redo")),
-            _ => String::new(),
-        };
-        let place = (e.path.as_ref()).and_then(|p| crate::names::place(stage, p));
-        let place = place.map_or_else(String::new, |p| format!(" {p}"));
-        let text = format!("{prefix}{}{place}", tr(&e.label));
-        ui.label(RichText::new(text).color(color::TEXT));
+        ui.label(RichText::new(&row.label).color(color::TEXT));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if let (Some(step), Some(author)) = (row.step, row.author) {
+                let tip = tr(
+                    "Take back this step alone. What was changed since stays; Undo gives it back.",
+                );
+                let button = ui.small_button(tr("Undo This Step"));
+                if button.on_hover_text(tip).clicked() {
+                    let params = serde_json::json!({ "author": author, "step": step });
+                    cx.invoke_with(ids::UNDO_STEP, params);
+                }
+            }
             ui.label(RichText::new(who).size(10.5).color(who_color));
         });
     });
@@ -353,7 +495,7 @@ fn entry_row(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bae_model::{CommandRegistry, Stage};
+    use bae_model::CommandRegistry;
 
     #[test]
     fn records_labels_authors_and_origins() {
@@ -402,6 +544,54 @@ mod tests {
         assert!(log.last_seq() > seq);
         stage.undo(&agent);
         assert_ne!(log.entries()[0].label, "dangling");
+    }
+
+    /// Everybody's steps, or one's: an agent's that it can still undo have a
+    /// button, the user's have not (they have Undo).
+    #[test]
+    fn an_agents_steps_can_be_taken_back_one_by_one() {
+        let log = std::sync::Arc::new(HistoryLog::new());
+        let mut stage = Stage::new();
+        let own = SublayerId::new("agent/claude").unwrap();
+        stage.create_sublayer(own.clone(), 0).unwrap();
+        {
+            let log = log.clone();
+            stage.subscribe(move |e| log.record(e));
+        }
+        let registry = CommandRegistry::with_builtins();
+        let agent = AuthorId::new("agent:claude").unwrap();
+        let me = AuthorId::new("user:me").unwrap();
+        for (who, path) in [(&agent, "/A"), (&me, "/B"), (&agent, "/C")] {
+            let target = if who.is_agent() {
+                own.clone()
+            } else {
+                SublayerId::root()
+            };
+            stage.set_edit_target(&target).unwrap();
+            let params = serde_json::json!({ "path": path, "prim_type": "Comp" });
+            registry
+                .execute(&mut stage, who, "prim.create", params)
+                .unwrap();
+        }
+        let mut panel = HistoryPanel::default();
+        let rows = |panel: &HistoryPanel, stage: &Stage| -> Vec<Option<u64>> {
+            let entries = log.entries();
+            let rows = panel.rows(&entries, stage, &me);
+            rows.iter().map(|r| r.step).collect()
+        };
+        let steps: Vec<u64> = stage.undo_steps(&agent).collect();
+        assert_eq!(rows(&panel, &stage), [Some(steps[0]), None, Some(steps[1])]);
+        panel.whose = Some(Whose::Of(agent.clone()));
+        assert_eq!(rows(&panel, &stage), [Some(steps[0]), Some(steps[1])]);
+        assert_eq!(agent_sublayer(&stage, &agent), Some(own.clone()));
+        assert_eq!(agent_of(&own), Some(agent.clone()));
+        stage.undo_step(&me, "one", &agent, steps[0]).unwrap();
+        assert_eq!(rows(&panel, &stage), [Some(steps[1])]);
+        panel.whose = Some(Whose::Mine);
+        assert_eq!(rows(&panel, &stage), [None, None]);
+        assert_eq!(panel.save_state().unwrap()["mine_only"], true);
+        panel.whose = None;
+        assert_eq!(rows(&panel, &stage), [None, None, Some(steps[1]), None]);
     }
 
     /// The commands of a dialog's OK are one entry, named by the command; its
