@@ -4,7 +4,7 @@ r"""Layers from After Effects to BAE and back, as a person does it (Windows).
 
 Starts an After Effects and a BAE of its own (another AE may be open: BAE has to ask the one that
 copied then), copies ten kinds of layers in AE, presses
-Ctrl+V in BAE's window, sends them back with Ctrl+Alt+Shift+A, and compares: the picture of each (AE's,
+Ctrl+V in BAE's window, sends them back with Alt+Shift+E, and compares: the picture of each (AE's,
 BAE's, AE's again) and every property AE's scripts can read. Then what BAE says where it cannot be done.
 Takes the keyboard, the mouse and the clipboard: only while nobody uses the computer. Needs Pillow, and
 tools\windows\bae_window.py beside it or in the repository.
@@ -28,7 +28,8 @@ import clipboard as clip  # noqa: E402
 from bae_window import CTRL, HOME_NEW_PROJECT, PLACES, SHIFT, C, K, Results, U, W, click, press, start, until  # noqa: E402
 
 ALT = 0x12
-TEN = ["Solid", "Animated", "Text", "Shape", "Still", "Film", "Precomp", "Null", "Adjustment", "Camera", "Light"]
+# The topmost first: AE and BAE paste layers in the order they were selected in.
+TEN = ["Light", "Camera", "Adjustment", "Null", "Precomp", "Film", "Still", "Shape", "Text", "Animated", "Solid"]
 TIMES = [0, 0.52, 1, 2]
 PICTURES_AND_FILES = {2, 8, 15, 17}
 
@@ -229,14 +230,15 @@ def main():
         """`act`, and BAE says `text` for it."""
         before = len(log())
         act()
-        found = until(lambda: text in log()[before:], 40, None)
-        results.add(found, f"{why}: “{text}”")
+        found = until(lambda: re.search(text, log()[before:]), 40, None)
+        results.add(found, f"{why}: “{found and found[0]}”")
 
     def paste():
         bae.front()
         click(*bae.at(PLACES["the timeline"]))
         time.sleep(0.4)
         press(CTRL, ord("V"))
+        return time.time()
 
     try:
         d = out.as_posix()
@@ -281,8 +283,7 @@ def main():
             results.add(on_top != ae.process, "another After Effects is above the one that copied")
         state = "r=[app.project.dirty,app.project.revision,app.project.file].join();"
         before, there = ae.run(state), bae.layers()
-        began = time.time()
-        paste()
+        began = paste()
         while len(bae.layers()) < len(there) + len(TEN) and time.time() < began + 30:
             time.sleep(0.02)
         took = time.time() - began
@@ -314,7 +315,7 @@ def main():
         press(CTRL, ord("A"))
         time.sleep(0.5)
         before = len(log())
-        press(CTRL, ALT, SHIFT, ord("A"))
+        press(ALT, SHIFT, ord("E"))
         done = until(lambda: "copied to After Effects:" in log()[before:], 40, "copy to After Effects")
         print(re.findall(r"copied to After Effects: .*", log()[before:]) if done else log()[before:][-800:], flush=True)
         time.sleep(1)
@@ -349,19 +350,18 @@ def main():
         ae.close_dialogs()
         ae.run("var c=app.project.items.addComp('Long',640,360,1,120,25);var s=c.layers.addSolid([1,0,0],'x',640,360,1);"
                "s.property('ADBE Effect Parade').addProperty('ADBE Fractal Noise');var q=app.project.renderQueue.items.add(c);"
-               f"q.outputModule(1).file=new File('{d}/long');app.scheduleTask('app.project.renderQueue.render()',1500,false);")
+               f"q.outputModule(1).file=new File('{d}/long');app.project.renderQueue.render();", wait=0)
         time.sleep(4)
-        says("After Effects", "it is rendering", paste)
-        print("said:", re.findall(r"After Effects [^\n]*", log())[-1:], flush=True)
+        says("正忙|没有回答", "it is rendering", paste)
         ended = until(lambda: ae.run("r='x';", 5), 240, "end of the render")
-        print("the render ended:", bool(ended), flush=True)
+        print("the render ended:", bool(ended), [f.name for f in out.glob("long*")], flush=True)
         ae.close_dialogs()
         ae.select(["Solid"])
         ae.run("BAE_SCENE.remove();for(var i=app.project.numItems;i>0;i--)if(app.project.item(i) instanceof CompItem)app.project.item(i).remove();")
         says("没有打开合成", "no comp is open", paste)
         ae.end()
         if not others:
-            says("没有打开", "After Effects is closed", lambda: (bae.front(), press(CTRL, ord("A")), press(CTRL, ALT, SHIFT, ord("A"))))
+            says("没有打开", "After Effects is closed", lambda: (bae.front(), press(CTRL, ord("A")), press(ALT, SHIFT, ord("E"))))
     finally:
         if ae.process in processes():
             ae.end()
