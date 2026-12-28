@@ -112,6 +112,13 @@ pub fn tell(owner: usize, front: bool, active_comp: Option<&CompFacts>, stamp: u
         SAID.store(true, Ordering::Relaxed);
         THERE.notify_all();
     }
+    if front {
+        // Keep foreground-activation permission granted to resident plug-in processes while
+        // BAE has focus so popups (such as FX Console) can call SetForegroundWindow directly.
+        for (_, resident) in &bae.residents {
+            bae_platform::process::allow_foreground(resident.process());
+        }
+    }
     let of = Some((front, active_comp.map(|c| c.ae_id), stamp));
     if bae.of == of {
         return;
@@ -232,6 +239,9 @@ pub(crate) fn start(files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, notices
         let mut bae = BAE.lock();
         match Resident::new(left, host) {
             Ok(resident) => {
+                if bae.now.front {
+                    bae_platform::process::allow_foreground(resident.process());
+                }
                 resident.tell(bae.now.clone());
                 bae.residents.push((number, resident));
             }

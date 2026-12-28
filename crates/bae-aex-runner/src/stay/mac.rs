@@ -12,6 +12,12 @@ use objc2::{class, msg_send, sel};
 use super::{EVERY, Next, bae_in_front, tick};
 use crate::host::dialog;
 
+pub(super) fn before_hooks() {}
+
+pub(super) fn owner_in_front() -> bool {
+    false
+}
+
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     static kCFRunLoopCommonModes: *const c_void;

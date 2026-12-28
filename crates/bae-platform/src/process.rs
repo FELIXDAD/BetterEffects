@@ -123,6 +123,48 @@ pub fn graphics_memory(pid: u32) -> Option<[u64; 2]> {
     }
 }
 
+/// Allows the process `pid` to bring one of its own windows to the front while this
+/// program is in front. Windows only.
+pub fn allow_foreground(pid: u32) {
+    #[cfg(windows)]
+    // SAFETY: a process id.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(pid);
+    }
+    #[cfg(not(windows))]
+    let _ = pid;
+}
+
+/// Whether `owner` (an HWND) or another window of this process is currently the OS foreground
+/// window. Complements `winit::Window::has_focus()`, which can report false on Windows when
+/// keyboard focus sits in a child HWND (such as a CEP WebView2 panel).
+pub fn is_foreground(owner: usize) -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GW_OWNER, GetForegroundWindow, GetWindow, GetWindowThreadProcessId,
+        };
+        // SAFETY: queries current foreground HWND and its owner / process id.
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.is_null() {
+                return false;
+            }
+            if fg as usize == owner || GetWindow(fg, GW_OWNER) as usize == owner {
+                return true;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(fg, &mut pid);
+            pid == std::process::id()
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = owner;
+        false
+    }
+}
+
 /// Puts `window` (an HWND) of the process `pid` before this program's, which has to be the
 /// one in front: no other may do that. Windows only.
 pub fn bring_forward(pid: u32, window: usize) {

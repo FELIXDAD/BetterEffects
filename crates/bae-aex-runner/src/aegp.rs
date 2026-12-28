@@ -1652,10 +1652,11 @@ unsafe extern "C" fn installed_name<const WHICH: usize>(
         ae::AEGP_MAX_EFFECT_NAME_SIZE,
         ae::AEGP_MAX_EFFECT_CATEGORY_NAME_SIZE,
     ][WHICH] as usize;
+    let text = names[WHICH].split('\0').next().unwrap_or("");
     let bytes = match WHICH {
         // (A match name is UTF-8, the others the system's text.)
-        0 => names[0].clone().into_bytes(),
-        _ => crate::host::platform_text_in(&names[WHICH], most),
+        0 => text.as_bytes().to_vec(),
+        _ => crate::host::platform_text_in(text, most),
     };
     let n = bytes.len().min(most - 1);
     // SAFETY: the plug-in's buffer of that size.

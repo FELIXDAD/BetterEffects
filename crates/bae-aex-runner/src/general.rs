@@ -617,6 +617,8 @@ fn started_as(plugin: &Path, guest: bool) -> Result<(), String> {
         // SAFETY: the PiPL names this symbol as a general plug-in's entry point.
         let entry =
             *unsafe { library.get::<Entry>(entry.symbol.as_bytes()) }.map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        host_path::patch_module(entry as *const c_void, &file.library);
         let id = number(Numbered {
             library: Some(file.library.clone()),
             refcon: 0,
@@ -632,6 +634,240 @@ fn started_as(plugin: &Path, guest: bool) -> Result<(), String> {
     }
     drop(asked);
     done
+}
+
+/// On Windows, general plug-ins such as Video Copilot FX Console call `GetModuleFileNameW(NULL)`
+/// to locate After Effects' `Support Files` directory (for built-in `.ffx` presets) and parse
+/// its parent directory name (`"Adobe After Effects 2024".substr(6)`) for user presets. When
+/// hosted inside `bae-aex-runner.exe` in a folder whose parent name has fewer than 6 characters
+/// (e.g. `...\BAE\BAE-0.2.6-x86_64-windows`), `substr(6)` throws `std::out_of_range("invalid
+/// string position")` and stalls the plug-in with an exception dialog. Patching the loaded
+/// plug-in DLL's IAT redirects `hModule == NULL` (or the host exe handle) to AE's `AfterFX.exe`
+/// path without affecting `bae-aex-runner.exe` itself or queries for other modules.
+#[cfg(windows)]
+mod host_path {
+    use std::ffi::{CStr, c_void};
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
+
+    type HModule = *mut c_void;
+
+    const GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS: u32 = 0x0000_0004;
+    const GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT: u32 = 0x0000_0002;
+    const PAGE_READWRITE: u32 = 0x04;
+    const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> HModule;
+        fn GetModuleHandleExW(flags: u32, address: *const c_void, module: *mut HModule) -> i32;
+        fn GetModuleFileNameW(module: HModule, filename: *mut u16, size: u32) -> u32;
+        fn GetModuleFileNameA(module: HModule, filename: *mut u8, size: u32) -> u32;
+        fn VirtualProtect(addr: *mut c_void, size: usize, new: u32, old: *mut u32) -> i32;
+        fn SetLastError(err: u32);
+    }
+
+    static AE_HOST_W: OnceLock<Vec<u16>> = OnceLock::new();
+    static AE_HOST_A: OnceLock<Vec<u8>> = OnceLock::new();
+
+    fn ae_host_exe(plugin: &Path) -> Option<PathBuf> {
+        let mut fallback = None;
+        for ancestor in plugin.ancestors() {
+            let is_support = ancestor
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("Support Files"));
+            if is_support {
+                let candidate = ancestor.join("AfterFX.exe");
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+                fallback.get_or_insert(candidate);
+            }
+        }
+        if let Some(app) = bae_aex_host::scan::newest_ae() {
+            return Some(app.join("Support Files").join("AfterFX.exe"));
+        }
+        fallback
+    }
+
+    fn is_host_module(module: HModule) -> bool {
+        // SAFETY: NULL queries the current executable module handle.
+        module.is_null() || module == unsafe { GetModuleHandleW(std::ptr::null()) }
+    }
+
+    unsafe extern "system" fn patched_get_module_file_name_w(
+        module: HModule,
+        filename: *mut u16,
+        size: u32,
+    ) -> u32 {
+        if is_host_module(module)
+            && let Some(wide) = AE_HOST_W.get()
+        {
+            if filename.is_null() || size == 0 {
+                return 0;
+            }
+            let cap = (size - 1) as usize;
+            let n = wide.len().min(cap);
+            // SAFETY: caller provides a buffer of `size` u16 elements.
+            unsafe {
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), filename, n);
+                *filename.add(n) = 0;
+                if wide.len() > cap {
+                    SetLastError(ERROR_INSUFFICIENT_BUFFER);
+                    return size;
+                }
+                SetLastError(0);
+            }
+            return n as u32;
+        }
+        // SAFETY: forwards directly to kernel32.
+        unsafe { GetModuleFileNameW(module, filename, size) }
+    }
+
+    unsafe extern "system" fn patched_get_module_file_name_a(
+        module: HModule,
+        filename: *mut u8,
+        size: u32,
+    ) -> u32 {
+        if is_host_module(module)
+            && let Some(ansi) = AE_HOST_A.get()
+        {
+            if filename.is_null() || size == 0 {
+                return 0;
+            }
+            let cap = (size - 1) as usize;
+            let n = ansi.len().min(cap);
+            // SAFETY: caller provides a buffer of `size` bytes.
+            unsafe {
+                std::ptr::copy_nonoverlapping(ansi.as_ptr(), filename, n);
+                *filename.add(n) = 0;
+                if ansi.len() > cap {
+                    SetLastError(ERROR_INSUFFICIENT_BUFFER);
+                    return size;
+                }
+                SetLastError(0);
+            }
+            return n as u32;
+        }
+        // SAFETY: forwards directly to kernel32.
+        unsafe { GetModuleFileNameA(module, filename, size) }
+    }
+
+    /// Patches the IAT of the DLL containing `symbol_addr` so host-path queries return AE's
+    /// `AfterFX.exe` path when known.
+    pub(super) fn patch_module(symbol_addr: *const c_void, plugin: &Path) {
+        let Some(exe) = ae_host_exe(plugin) else {
+            return;
+        };
+        let _ = AE_HOST_W.get_or_init(|| exe.as_os_str().encode_wide().collect());
+        let _ = AE_HOST_A.get_or_init(|| crate::host::to_platform_text(&exe.to_string_lossy()));
+
+        let mut module: HModule = std::ptr::null_mut();
+        // SAFETY: `symbol_addr` is an exported function inside the loaded plug-in DLL.
+        let ok = unsafe {
+            GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                    | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                symbol_addr,
+                &mut module,
+            )
+        };
+        if ok == 0 || module.is_null() {
+            return;
+        }
+        // SAFETY: `module` is the base address of a loaded PE32+ image.
+        unsafe { patch_pe_iat(module.cast()) };
+    }
+
+    unsafe fn patch_pe_iat(base: *const u8) {
+        // SAFETY: reading DOS and PE headers of a loaded image in our address space.
+        unsafe {
+            if u16::from_le_bytes(*(base as *const [u8; 2])) != 0x5A4D {
+                return;
+            }
+            let pe_off = u32::from_le_bytes(*(base.add(0x3C) as *const [u8; 4])) as usize;
+            let pe = base.add(pe_off);
+            if u32::from_le_bytes(*(pe as *const [u8; 4])) != 0x0000_4550 {
+                return;
+            }
+            let opt = pe.add(24);
+            // PE32+ (x86_64) magic is 0x20B.
+            if u16::from_le_bytes(*(opt as *const [u8; 2])) != 0x020B {
+                return;
+            }
+            let num_dirs = u32::from_le_bytes(*(opt.add(108) as *const [u8; 4]));
+            if num_dirs <= 1 {
+                return;
+            }
+            let import_rva = u32::from_le_bytes(*(opt.add(120) as *const [u8; 4])) as usize;
+            if import_rva == 0 {
+                return;
+            }
+            let mut desc = base.add(import_rva);
+            loop {
+                let orig_first_thunk = u32::from_le_bytes(*(desc as *const [u8; 4])) as usize;
+                let name_rva = u32::from_le_bytes(*(desc.add(12) as *const [u8; 4])) as usize;
+                let first_thunk = u32::from_le_bytes(*(desc.add(16) as *const [u8; 4])) as usize;
+                if name_rva == 0 && first_thunk == 0 {
+                    break;
+                }
+                let dll = CStr::from_ptr(base.add(name_rva).cast()).to_string_lossy();
+                let is_kernel = dll.eq_ignore_ascii_case("kernel32.dll")
+                    || dll
+                        .to_ascii_lowercase()
+                        .starts_with("api-ms-win-core-libraryloader-");
+                if is_kernel && first_thunk != 0 {
+                    let lookup_rva = if orig_first_thunk != 0 {
+                        orig_first_thunk
+                    } else {
+                        first_thunk
+                    };
+                    let mut lookup = base.add(lookup_rva) as *const u64;
+                    let mut iat = base.add(first_thunk) as *mut usize;
+                    while *lookup != 0 {
+                        let entry = *lookup;
+                        // High bit clear => import by name.
+                        if entry & (1u64 << 63) == 0 {
+                            let by_name = base.add((entry & 0x7FFF_FFFF) as usize);
+                            let func = CStr::from_ptr(by_name.add(2).cast()).to_bytes();
+                            let replacement = match func {
+                                b"GetModuleFileNameW" => {
+                                    Some(patched_get_module_file_name_w as *const () as usize)
+                                }
+                                b"GetModuleFileNameA" => {
+                                    Some(patched_get_module_file_name_a as *const () as usize)
+                                }
+                                _ => None,
+                            };
+                            if let Some(new_fn) = replacement {
+                                let mut old = 0u32;
+                                if VirtualProtect(
+                                    iat.cast(),
+                                    std::mem::size_of::<usize>(),
+                                    PAGE_READWRITE,
+                                    &mut old,
+                                ) != 0
+                                {
+                                    *iat = new_fn;
+                                    let _ = VirtualProtect(
+                                        iat.cast(),
+                                        std::mem::size_of::<usize>(),
+                                        old,
+                                        &mut old,
+                                    );
+                                }
+                            }
+                        }
+                        lookup = lookup.add(1);
+                        iat = iat.add(1);
+                    }
+                }
+                desc = desc.add(20);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

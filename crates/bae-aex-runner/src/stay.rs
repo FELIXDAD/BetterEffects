@@ -28,7 +28,7 @@ mod app;
 mod app;
 
 /// Between two calls of the idle hooks: AE's come 20 to 50 times a second.
-const EVERY: Duration = Duration::from_millis(33);
+const EVERY: Duration = Duration::from_millis(16);
 
 /// How long neither BAE nor the plug-in is in front before the hooks rest: the front changes
 /// hands in between.
@@ -44,8 +44,11 @@ static NEW: AtomicBool = AtomicBool::new(false);
 static OVER: AtomicBool = AtomicBool::new(false);
 static END: OnceLock<fn(u8) -> !> = OnceLock::new();
 
-/// Whether BAE is in front, as it said last.
+/// Whether BAE is in front, as it said last (or directly on Windows).
 fn bae_in_front() -> bool {
+    if app::owner_in_front() {
+        return true;
+    }
     let now = NOW.lock().unwrap_or_else(PoisonError::into_inner);
     now.as_ref().is_some_and(|now| now.front)
 }
@@ -160,6 +163,7 @@ fn tick() -> Next {
     };
     drop(quiet);
     if front {
+        app::before_hooks();
         aegp::hooks();
         app::hand_over();
     }

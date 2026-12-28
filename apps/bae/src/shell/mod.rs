@@ -3385,7 +3385,9 @@ impl Shell {
             && let Some(view) = &self.view
             && let Some(owner) = self.owner_window()
         {
-            let front = view.window.has_focus() || self.floats.borrow().any_focused();
+            let front = view.window.has_focus()
+                || self.floats.borrow().any_focused()
+                || bae_platform::process::is_foreground(owner);
             bae_aex::stay::tell(owner, front, facts.as_ref(), stamp);
         }
         let mut changed = false;
