@@ -68,7 +68,7 @@ fn a_frame_for_nobody_ends_when_the_plug_in_asks() {
             at,
             &[ParamValue::Int(-milliseconds)],
             frame(),
-            &[7; 2 * 16],
+            &vec![7; 2 * Depth::Eight.row_bytes(4)],
             &[],
             &Default::default(),
             &FrameContext::default(),
