@@ -277,7 +277,9 @@ pub fn save_older_ae(
 }
 
 /// Writes `stage`, a project of its own, as the new AE project `path`, for After Effects
-/// `version`: 26. What an AE project of that version cannot have is what it returns.
+/// `version`: 26. What an AE project of that version cannot have is what it returns; not what
+/// else is said when a project is saved (fonts that are not here are not in that After Effects
+/// either).
 pub fn write_for(
     stage: &Stage,
     base_dir: Option<&Path>,
@@ -286,21 +288,18 @@ pub fn write_for(
 ) -> anyhow::Result<Vec<String>> {
     let older = aep::Older::named(&version.to_string());
     let write = |without| match older {
-        Some(to) => write_older_copy(stage, base_dir, None, without, path, to),
-        None => Ok(write_aep(stage, base_dir, None, without, path)?.1),
+        Some(to) => write_older_copy(stage, base_dir, None, without, path, to).map(drop),
+        None => write_aep(stage, base_dir, None, without, path).map(drop),
     };
-    let refused = match write(false) {
-        Err(error) => error,
-        written => return written,
+    let Err(refused) = write(false) else {
+        return Ok(Vec::new());
     };
     let lacks = refused.downcast_ref::<AeRefused>();
-    let Some(lacks) = lacks.filter(|r| r.without.is_some()) else {
+    let Some(lacks) = lacks.and_then(|r| r.without.clone()) else {
         return Err(refused);
     };
-    let lacks = lacks.without.iter().flatten().cloned();
-    let mut lacks = grouped_lines(lacks, REFUSED_LINES, REFUSED_PLACES);
-    lacks.extend(write(true)?);
-    Ok(lacks)
+    write(true)?;
+    Ok(grouped_lines(lacks, REFUSED_LINES, REFUSED_PLACES))
 }
 
 /// What came with a later After Effects than a copy is for, in the UI's language.
