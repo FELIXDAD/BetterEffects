@@ -1,0 +1,32 @@
+name: tmp uisize fits lin
+on: { push: { branches: ['tmp/uisize-fits-lin'] } }
+permissions: { contents: write }
+concurrency: { group: 'uisize-fits-lin', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0', RUST_BACKTRACE: 1 }
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: tmp/uisize-fits-src, fetch-depth: 2 }
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -qq && sudo apt-get install -qq -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev fonts-noto-cjk clang nasm >/dev/null || true
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: 'uisize-lin', save-if: true, cache-on-failure: true }
+      - run: mkdir -p ../keep
+      - if: '!cancelled()'
+        run: |
+          set -o pipefail; echo '### cargo clippy --locked -p bae-ui -p bae-ui-motion -p bae-ui-collab --all-targets -- -D warnings' >> ../out.txt; { cargo clippy --locked -p bae-ui -p bae-ui-motion -p bae-ui-collab --all-targets -- -D warnings; } 2>&1 | tee -a ../out.txt
+      - if: '!cancelled()'
+        run: |
+          set -o pipefail; echo '### cargo test --locked -p bae-ui -p bae-ui-collab --lib' >> ../out.txt; { cargo test --locked -p bae-ui -p bae-ui-collab --lib; } 2>&1 | tee -a ../out.txt
+      - if: '!cancelled()'
+        run: |
+          set -o pipefail; echo '### cargo test --locked -p bae-ui-motion --lib -- panels properties viewer::bar start info tracks' >> ../out.txt; { cargo test --locked -p bae-ui-motion --lib -- panels properties viewer::bar start info tracks; } 2>&1 | tee -a ../out.txt
+      - if: always()
+        run: |
+          git switch -q --orphan result && git clean -fdxq -e target 2>/dev/null; mv ../out.txt . || echo nothing > out.txt; cp -r ../keep . 2>/dev/null || true
+          git add out.txt keep 2>/dev/null || git add out.txt; git -c user.name=ci -c user.email=ci@example.invalid commit -qm 'result ${{ job.status }}'
+          git push -qf origin HEAD:refs/heads/tmp/uisize-fits-lin-out
