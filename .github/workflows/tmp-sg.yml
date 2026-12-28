@@ -1,0 +1,22 @@
+name: tmp fieldsb
+on: { push: { branches: ['tmp/sg-fieldsb'] } }
+permissions: { contents: read }
+concurrency: { group: sg-fieldsb, cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: line-tables-only, CARGO_PROFILE_TEST_DEBUG: line-tables-only, RUST_BACKTRACE: 1 }
+jobs:
+  t:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: 'tmp-sg-fields', save-if: true, cache-on-failure: true }
+      - run: |
+          set +e +o pipefail; R=0
+          t() { echo "=== $*"; "$@" > out.txt 2>&1 || R=1; grep -vE "^ +(Compiling|Downloaded|Downloading|Checking)|\.\.\. ok$|^$" out.txt | tail -60; }
+          t cargo test --locked -p bae-interop-ae
+          t cargo clippy --locked -p bae-interop-ae --all-targets --no-deps -- -D warnings
+          exit $R
