@@ -928,7 +928,9 @@ impl SettingsDialog {
                         match item {
                             // A word on what is before it.
                             Item::Info(note, "") if i > 0 => {
-                                ui.label(RichText::new(tr(note)).color(color::TEXT_DIM));
+                                // (Short of room it ends in "…"; the pointer over it shows it whole.)
+                                let note = RichText::new(tr(note)).color(color::TEXT_DIM);
+                                ui.add(egui::Label::new(note).truncate());
                             }
                             item => self.item(ui, item),
                         }

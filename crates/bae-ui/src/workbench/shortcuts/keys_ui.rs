@@ -211,16 +211,24 @@ impl Workbench {
                 let pad = 5.0 * scale;
                 let inner = r.width() - 2.0 * pad;
                 let name_galley = p.layout_job(cap_label(&name, name_font.clone(), inner, 2));
-                if let Some(label) = look.label(panel_scope) {
-                    // Two lines, one when the key's name needs two (Page Down).
-                    let rows = if name_galley.rows.len() > 1 { 1 } else { 2 };
-                    let galley = p.layout_job(cap_label(label, name_font.clone(), inner, rows));
-                    p.galley(r.min + vec2(pad, pad * 0.8), galley, Color32::WHITE);
-                }
                 let pos = pos2(
                     r.left() + pad,
                     r.bottom() - pad * 0.6 - name_galley.size().y,
                 );
+                if let Some(label) = look.label(panel_scope) {
+                    // Two lines, one when the key's name needs two (Page
+                    // Down); as many as a small key has room for above its
+                    // name (the tooltip has it whole).
+                    let top = r.top() + pad * 0.8;
+                    let lines = name_galley.rows.len();
+                    let line = name_galley.size().y / lines.max(1) as f32;
+                    let room = ((pos.y - top) / line + 0.25).max(0.0) as usize;
+                    let rows = room.min(if lines > 1 { 1 } else { 2 });
+                    if rows > 0 {
+                        let galley = p.layout_job(cap_label(label, name_font.clone(), inner, rows));
+                        p.galley(pos2(r.left() + pad, top), galley, Color32::WHITE);
+                    }
+                }
                 p.galley(pos, name_galley, Color32::from_rgb(0x1a, 0x1a, 0x1a));
                 if resp.dnd_hover_payload::<RowKey>().is_some() && key.is_some() {
                     p.rect_stroke(
@@ -256,8 +264,10 @@ impl Workbench {
 
     /// AE's legend under the keyboard.
     pub(super) fn legend_ui(&self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
+        // (In a narrow window on more than one line.)
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 2.0);
+            let right = ui.max_rect().right();
             for (c, text) in [
                 (
                     colors::APPLICATION,
@@ -269,6 +279,12 @@ impl Workbench {
                 ),
                 (colors::PRESSED, "Modifier key pressed"),
             ] {
+                let words = |p: &egui::Painter| {
+                    p.layout_no_wrap(tr(text).to_owned(), theme::body(), color::TEXT)
+                };
+                if ui.cursor().left() + 21.0 + words(ui.painter()).size().x > right {
+                    ui.end_row();
+                }
                 let (r, _) = ui.allocate_exact_size(vec2(13.0, 13.0), Sense::hover());
                 ui.painter().rect_filled(r, 1.0, c);
                 ui.label(egui::RichText::new(tr(text)).color(color::TEXT));

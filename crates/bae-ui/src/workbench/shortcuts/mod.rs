@@ -989,13 +989,15 @@ impl Workbench {
         let mut outcome = None;
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         let label_w = 64.0;
+        // AE's width; less where the row's buttons would run into Keyboard Layout.
+        let field_w = (258.0 - (840.0 - ui.available_width()).max(0.0)).max(140.0);
         // Preset row.
         ui.horizontal(|ui| {
             right_label(ui, label_w, tr("Preset:"));
             let names = s.presets.names();
             let current = tr(&s.preset).to_owned();
             let mut picked = None;
-            combo(ui, "preset", tr("Preset:"), &current, 258.0, |ui| {
+            combo(ui, "preset", tr("Preset:"), &current, field_w, |ui| {
                 for n in &names {
                     if check_item(ui, tr(n), *n == s.preset, true).clicked() {
                         picked = Some(n.clone());
@@ -1045,7 +1047,7 @@ impl Workbench {
                 None => tr("Application").to_owned(),
             };
             let mut picked = None;
-            combo(ui, "scope", tr("Commands:"), &current, 258.0, |ui| {
+            combo(ui, "scope", tr("Commands:"), &current, field_w, |ui| {
                 if check_item(ui, tr("Application"), s.scope.is_none(), true).clicked() {
                     picked = Some(None);
                 }
