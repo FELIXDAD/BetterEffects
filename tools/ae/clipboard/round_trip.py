@@ -37,7 +37,7 @@ class Ae:
     """An After Effects of this test's, that runs scripts."""
 
     def __init__(self, folder, process):
-        self.folder, self.process, self.n = folder, process, 0
+        self.folder, self.process = folder, process
 
     @staticmethod
     def open(exe, folder):
@@ -53,8 +53,9 @@ class Ae:
 
     def run(self, body, wait=60):
         """What `body` puts into `r`; without `wait` it is only begun."""
-        self.n += 1
-        name, d = f"run-{self.n}", self.folder.as_posix()
+        # (Whoever started it may have had it run some.)
+        turn = 1 + max([int(f.stem[4:]) for f in self.folder.glob("run-*.jsx")], default=0)
+        name, d = f"run-{turn}", self.folder.as_posix()
         part = self.folder / f"{name}.tmp"
         part.write_text(
             "(function(){var r='';try{" + body + "}catch(e){r='! '+e.message+' (line '+e.line+')';}"
@@ -273,7 +274,7 @@ def main():
             ae.select(TEN)
         owner = process_of(U.GetClipboardOwner())
         results.add(owner == ae.process, "the clipboard is that of the After Effects that copied")
-        print("made in:", [d.split(b"\0")[0] for n, d in desk.read(illustrator_too=False)[0] if "MadeInAE" in n], "process", ae.process, flush=True)
+        print("made in:", [(d or b"").split(b"\0")[0] for n, d in desk.read(illustrator_too=False)[0] if "MadeInAE" in n], "process", ae.process, flush=True)
         if others:
             below(ae.windows()[0], others[-1])
             on_top = process_of(windows("AE_CApplication")[0])
