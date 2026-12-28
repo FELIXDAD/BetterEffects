@@ -1083,6 +1083,10 @@ impl Watcher {
     }
 }
 
+/// Held by the tests that change this state, or go by it: it is the whole program's.
+#[cfg(test)]
+pub(crate) static TESTED: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1090,8 +1094,7 @@ mod tests {
     /// What the limits go by is the process's: tests that set it and tests that read it run
     /// one after another.
     fn limits() -> parking_lot::MutexGuard<'static, ()> {
-        static ONE: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
-        ONE.lock()
+        TESTED.lock()
     }
 
     #[test]
