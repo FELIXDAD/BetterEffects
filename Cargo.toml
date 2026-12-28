@@ -405,6 +405,10 @@ opt-level = "s"
 # moved by the GPU and drawn by the plug-in, in a process of its own.
 [profile.release.package.bae-aex]
 opt-level = "s"
+# What is said to the process of a plug-in and what its files say of it. (Its pixels are read and
+# written by the GPU and in that process.)
+[profile.release.package.bae-aex-host]
+opt-level = "s"
 # AE project/JSX import and export, packaging, sync: file and network I/O
 # bound, never per frame. (bae-plugin stays at 3: it converts native effects'
 # pixels every frame.)
