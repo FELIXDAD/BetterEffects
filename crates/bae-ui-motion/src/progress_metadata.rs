@@ -48,8 +48,8 @@ impl Panel for ProgressPanel {
         let Some(queue) = cx.resources.get::<SharedRenderQueue>() else {
             return;
         };
+        let queue = queue.lock();
         let rows: Vec<(String, f32, String)> = queue
-            .lock()
             .items()
             .iter()
             .filter_map(|item| {
@@ -71,6 +71,10 @@ impl Panel for ProgressPanel {
                 }
             })
             .collect();
+        // The last picture is the one of the end: what is still said to render has that to come.
+        let renders = queue.is_running()
+            || (queue.items().iter()).any(|i| matches!(i.status, ItemStatus::Rendering { .. }));
+        drop(queue);
         let font = theme::body();
         ui.add_space(6.0);
         for (name, fraction, state) in rows {
@@ -100,7 +104,7 @@ impl Panel for ProgressPanel {
             done.set_width(bar.width() * fraction.clamp(0.0, 1.0));
             p.rect_filled(done, 2.0, color::ACCENT);
         }
-        if ui.is_rect_visible(ui.max_rect()) {
+        if renders && ui.is_rect_visible(ui.max_rect()) {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
         }

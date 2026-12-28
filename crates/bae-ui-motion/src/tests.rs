@@ -1717,6 +1717,45 @@ fn numpad_enter_shortcuts_are_bound() {
     assert_eq!(run(enter, egui::Modifiers::ALT, "timeline"), None);
 }
 
+/// It had the whole window drawn four times a second as long as it was open (#2658).
+#[test]
+fn the_progress_panel_asks_for_pictures_only_while_something_renders() {
+    use crate::render_queue::ItemStatus;
+    let mut h = Harness::new();
+    let queue = crate::render_queue::SharedRenderQueue::default();
+    h.resources.insert(queue.clone());
+    let (comp, _, _) = h.comp_with_layers();
+    let info = query::comp_info(&h.stage, &comp).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let id = queue.lock().add(&info, dir.path());
+    let again = |status: ItemStatus| {
+        queue.lock().item_mut(id).unwrap().status = status;
+        let mut delay = std::time::Duration::ZERO;
+        // (egui itself asks for some more at first.)
+        for _ in 0..6 {
+            let mut requests = PanelRequests::default();
+            let id = PanelId::new("progress");
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))),
+                ..Default::default()
+            };
+            let mut out = h.ctx.run_ui(raw, |ui| {
+                let (stage, author, resources) = (&h.stage, &h.author, &h.resources);
+                let mut cx =
+                    PanelContext::new(&id, "progress", stage, author, resources, &mut requests);
+                crate::progress_metadata::ProgressPanel.ui(ui, &mut cx);
+            });
+            out.textures_delta.clear();
+            delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        }
+        delay
+    };
+    let second = std::time::Duration::from_secs(1);
+    assert!(again(ItemStatus::Queued) > second);
+    assert!(again(ItemStatus::Rendering { done: 1, total: 9 }) < second);
+    assert!(again(ItemStatus::Failed("no".into())) > second);
+}
+
 /// A render item is selected with a click (Cmd/Ctrl adds) and removed with
 /// Delete; a queued item's right-click menu has AE 26's four items.
 #[test]
