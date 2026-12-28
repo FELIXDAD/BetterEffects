@@ -27,10 +27,10 @@ jobs:
           shared-key: x86_64-pc-windows-msvc-build
           save-if: false
       - run: |
-          git checkout -q 21799d9b04d3ca418b44bc3eec033bc5f33dca7e
+          git checkout -q ba72b44fd203f8b639b970f8838e8710f57893ed
           cargo build --release --locked -p bae-aex-runner
           echo "SIZE runner_dev $(stat -c %s target/release/bae-aex-runner.exe)"
       - run: |
-          git checkout -q 21799d9b04d3ca418b44bc3eec033bc5f33dca7e
+          git checkout -q f95477706aca47f25c5033b0e49bce1d42af06df
           cargo build --release --locked -p bae-aex-runner
           echo "SIZE runner_with_2685 $(stat -c %s target/release/bae-aex-runner.exe)"
