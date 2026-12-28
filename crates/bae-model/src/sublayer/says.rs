@@ -52,8 +52,8 @@ impl Sublayer {
     /// The prim an edit of an undo step is about, as it is now.
     pub(crate) fn reverts(&self, revert: &Revert) -> Option<TreeID> {
         match revert.node {
-            Some(first) => Some(self.reborn.now(first)),
-            None => self.node_id(revert.op.path()),
+            Some(node) => Some(self.now_at(node)),
+            None => self.node_id(revert.op()?.path()),
         }
     }
 
@@ -93,6 +93,23 @@ impl Sublayer {
             None => self.tree.get_meta(node).ok()?.get_last_editor(K_NAME),
         }
     }
+
+    /// Whether who gave `node` the name it has left the expressions on purpose
+    /// ([`crate::Transaction::leave_expressions`]).
+    pub(crate) fn named_alone(&self, node: TreeID) -> bool {
+        let part = match self.own_name(node) {
+            Some(_) => super::Part::Value,
+            None => super::Part::Name,
+        };
+        let write = self.last_write(node, "name", part);
+        let change = write.and_then(|write| self.doc.inner().get_change_of(write));
+        let message = change.and_then(|change| change.message);
+        let message = message.and_then(|m| serde_json::from_str::<serde_json::Value>(&m).ok());
+        message.is_some_and(|says| says.get(Self::NAME_ALONE).is_some())
+    }
+
+    /// The key of a step's message that says so.
+    pub(crate) const NAME_ALONE: &'static str = "name_alone";
 
     pub(crate) fn take_renamed(&mut self) -> Vec<(TreeID, String)> {
         std::mem::take(&mut self.renamed)

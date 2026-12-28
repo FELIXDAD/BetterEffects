@@ -13,7 +13,7 @@
 //! Both are ordinary undoable commands. [`proposals`] lists what each agent layer
 //! changes, for the review UI.
 
-use bae_model::commands::move_opinions;
+use bae_model::commands::{move_opinions, renamed, shown_name};
 use bae_model::proposal_meta::{self, COVER, KEPT, Kept};
 use bae_model::{
     Command, CommandError, CommandRegistry, EditNote, ModelError, Op, PrimPath, Specifier, Stage,
@@ -354,9 +354,19 @@ impl Command for RejectProposal {
         tx: &mut Transaction<'_>,
         p: Self::Params,
     ) -> Result<ProposalOutput, CommandError> {
-        proposal_layer(tx.stage(), &p.sublayer)?;
-        // Where a person has made or changed something, and what they use, stays.
+        let layer = proposal_layer(tx.stage(), &p.sublayer)?;
         let scope = p.path.as_ref();
+        // What the agent gave another name has its own again, and so it is called in what a
+        // person wrote since.
+        let named = |path: &PrimPath| layer.attr(path, "name").is_some();
+        let named = layer.ordered_paths(scope).into_iter().filter(named);
+        let named: Vec<(PrimPath, String)> = named
+            .map(|path| {
+                let name = shown_name(tx, &path);
+                (path, name)
+            })
+            .collect();
+        // Where a person has made or changed something, and what they use, stays.
         let whole = p.attr.is_none();
         let stays = whole.then(|| what_stays(tx.stage(), &p.sublayer, scope));
         let stays = stays.unwrap_or_default();
@@ -390,6 +400,12 @@ impl Command for RejectProposal {
         remove_left_overrides(tx, &p.sublayer, &made)?;
         for prefix in [COVER, KEPT] {
             forget(tx, &p.sublayer, prefix, p.path.as_ref(), p.attr.as_deref())?;
+        }
+        for (path, old) in named {
+            if tx.stage().has_prim(&path) {
+                let new = shown_name(tx, &path);
+                renamed(tx, &path, &old, &new)?;
+            }
         }
         Ok(out)
     }

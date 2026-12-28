@@ -292,18 +292,9 @@ fn move_notes(
     from: &PrimPath,
     to: &PrimPath,
 ) -> Result<(), CommandError> {
-    for prefix in [proposal_meta::COVER, proposal_meta::KEPT] {
-        let layer = tx.stage().sublayer(proposal).expect("in the stack");
-        let mut notes = Vec::new();
-        for (key, path, attr) in proposal_meta::entries_under(layer, prefix, Some(from)) {
-            let new = path.reparent(from, to).expect("below it");
-            let value = layer.meta(&key).map(str::to_owned);
-            notes.push((proposal_meta::key(prefix, &new, &attr), value));
-            notes.push((key, None));
-        }
-        for (key, value) in notes {
-            tx.apply_to(proposal, Op::SetMeta { key, value })?;
-        }
+    let layer = tx.stage().sublayer(proposal).expect("in the stack");
+    for op in proposal_meta::moved(layer, from, to) {
+        tx.apply_to(proposal, op)?;
     }
     Ok(())
 }
@@ -381,7 +372,7 @@ pub(crate) fn rename_follower() -> Option<std::sync::Arc<dyn RenameFollower>> {
 }
 
 /// A prim's name as expressions see it: its `name`, else its path name.
-fn shown_name(tx: &Transaction<'_>, path: &PrimPath) -> String {
+pub fn shown_name(tx: &Transaction<'_>, path: &PrimPath) -> String {
     tx.stage()
         .prim(path)
         .and_then(|v| v.value("name").and_then(Value::as_str).map(str::to_owned))
@@ -390,7 +381,7 @@ fn shown_name(tx: &Transaction<'_>, path: &PrimPath) -> String {
 }
 
 /// `path`, called `old` until now, is called `new`: what follows that.
-fn renamed(
+pub fn renamed(
     tx: &mut Transaction<'_>,
     path: &PrimPath,
     old: &str,
@@ -473,11 +464,7 @@ impl Command for ClearAttr {
             .and_then(|s| s.attr(&p.path, &p.attr))
             .is_some();
         if has {
-            tx.apply(Op::SetAttr {
-                path: p.path,
-                attr: p.attr,
-                spec: None,
-            })?;
+            tx.withdraw_attr(&p.path, &p.attr)?;
         } else {
             // A person can only mean what an agent proposes.
             tx.clear_attr(&p.path, &p.attr)?;
