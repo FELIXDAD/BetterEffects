@@ -328,6 +328,7 @@ crates/
   bae-agent/             MCP 服务器与 Agent 会话
   bae-plugin/            插件宿主：清单、发现、加载、注册、能力协商
   bae-plugin-sdk/        给插件作者的 Rust SDK（封装稳定 C ABI）
+  bae-plugin-pixels/     原生插件收发的画面，在显卡格式和插件格式之间转换（逐像素，按速度编译）
   bae-package/           工程打包、素材收集、视频裁片
   bae-aex-host/          （预留）AE 插件兼容层，现阶段只有设计和接口
 sdk/c/                   插件 C ABI 头文件 bae_plugin.h 与示例
