@@ -21,6 +21,7 @@ pub mod action;
 pub mod agent;
 pub mod clicks;
 pub mod color_picker;
+pub mod cursor;
 pub mod dialog;
 pub mod dock;
 pub use bae_actions::files;

@@ -681,6 +681,8 @@ pub struct Session {
     opening_audio: bool,
     audio_clock: bool,
     mute_slow_preview: bool,
+    /// Nobody sees BAE's windows ([`Session::set_window_seen`]).
+    unwatched: bool,
     last_scrub: Option<Time>,
     /// The composition, the edit and the scan of the footage it was made of.
     mix_revision: Option<(PrimPath, u64, u64)>,
@@ -886,6 +888,7 @@ impl Session {
             opening_audio,
             no_sound_said,
             mute_slow_preview,
+            unwatched,
             // How the user works, whichever project is open.
             preview,
             mini_flow_options,
@@ -1025,6 +1028,7 @@ impl Session {
             opening_audio,
             no_sound_said,
             mute_slow_preview,
+            unwatched,
             preview,
             mini_flow_options,
             last_effect,
@@ -2473,6 +2477,22 @@ impl Session {
         }
     }
 
+    /// Whether anybody sees BAE's windows: minimized, or behind those of another program,
+    /// they are not drawn. Playback goes on all the same, as in AE, by the clock alone: no
+    /// picture comes to the screen it could wait for.
+    pub fn set_window_seen(&mut self, seen: bool) {
+        if std::mem::replace(&mut self.unwatched, !seen) != seen {
+            return;
+        }
+        let Some(pb) = self.playback.as_mut().filter(|_| seen) else {
+            return;
+        };
+        // From here on every picture is shown again. Those nobody saw are no drops.
+        let stats = &mut self.playback_stats;
+        stats.next_source = stats.next_source.max(pb.ordinal);
+        (stats.sample, stats.frames) = (Some(Instant::now()), 0);
+    }
+
     pub fn playback_deadline(&self) -> Option<Instant> {
         self.playback
             .as_ref()
@@ -2545,7 +2565,7 @@ impl Session {
         }
         pb.unseen += 1;
         // A viewer draws the comp after each tick, if one shows it.
-        let each_picture = video && skip == 0 && pb.unseen <= UNSEEN_MAX;
+        let each_picture = video && skip == 0 && pb.unseen <= UNSEEN_MAX && !self.unwatched;
         let frozen = pb.frozen.is_some();
         let finished = self.audio_clock && !frozen && self.follow_sound(now);
         let Some(pb) = self.playback.as_mut() else {
@@ -2870,6 +2890,40 @@ mod tests {
         assert_eq!(s.playback_stats.dropped, 0);
     }
 
+    /// Minimized, or behind another program's window: nothing comes to the screen, and
+    /// playback goes on. Seen again it waits for each picture as before.
+    #[test]
+    fn playback_goes_on_where_nobody_sees_it() {
+        let i = info();
+        let mut s = Session::default();
+        s.play(&i);
+        let start = s.playback.as_ref().unwrap().started;
+        let at = |frame: u32| start + Duration::from_secs_f64((f64::from(frame) + 0.5) / 30.0);
+        let time = |frame: i64| i.frame_rate.frame_to_time(frame);
+        s.drew_preview(time(0));
+        s.frame_presented(at(0));
+        s.tick(at(1));
+        // A viewer draws it, the window does not show it: it waits.
+        s.drew_preview(time(1));
+        s.tick(at(10));
+        assert_eq!(s.time(&i.path), time(1));
+        s.set_window_seen(false);
+        for frame in [12, 15, 30] {
+            s.tick(at(frame));
+            assert_eq!(s.time(&i.path), time(i64::from(frame)));
+            s.drew_preview(time(i64::from(frame)));
+            assert!(s.playback_deadline().is_some());
+        }
+        s.set_window_seen(true);
+        s.tick(at(40));
+        assert_eq!(s.time(&i.path), time(30), "this one was not shown yet");
+        s.drew_preview(time(30));
+        s.frame_presented(at(40));
+        assert_eq!(s.playback_stats.dropped, 0);
+        s.tick(at(41));
+        assert_eq!(s.time(&i.path), time(31));
+    }
+
     #[test]
     fn fifo_at_the_preview_rate_needs_no_second_timer() {
         let mut i = info();
@@ -3171,6 +3225,7 @@ mod tests {
             s.master_db = -12.0;
             s.retry_audio_after = Some(Instant::now());
             (s.mute_slow_preview, s.no_sound_said) = (true, true);
+            s.unwatched = true;
             // The user's.
             s.preview.favor_active_camera = false;
             s.mini_flow_options.left_to_right ^= true;
@@ -3234,6 +3289,7 @@ mod tests {
             "retry_audio_after",
             "no_sound_said",
             "mute_slow_preview",
+            "unwatched",
             "preview",
             "mini_flow_options",
             "last_effect",

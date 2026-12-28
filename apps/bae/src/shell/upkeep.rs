@@ -27,6 +27,11 @@ impl Upkeep {
         self.following = FOLLOWING;
     }
 
+    /// Something was, and no picture has it yet.
+    pub fn is_asked(&self) -> bool {
+        self.following > 0
+    }
+
     /// `None`: it is to be done now. Else when, if nothing happens before.
     pub fn later(&mut self, now: Instant) -> Option<Instant> {
         if self.following > 0 {
@@ -62,7 +67,9 @@ mod tests {
         assert_eq!(menus.later(start + 199 * MS), Some(start + 200 * MS));
         assert_eq!(menus.later(start + 200 * MS), None);
         // A click: with the next pictures, then as before.
+        assert!(!menus.is_asked());
         menus.asked();
+        assert!(menus.is_asked());
         for _ in 0..FOLLOWING {
             assert_eq!(menus.later(start + 8 * MS), None);
         }
