@@ -1,0 +1,59 @@
+name: size map
+on:
+  push:
+    branches: ['tmp/size-*']
+concurrency:
+  group: size-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  map:
+    name: windows
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - run: cargo install rustfilt --root "$RUNNER_TEMP/tools" 2>&1 | tail -2
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "dfbfd410ac0dcc657c009a50412d1cfda2bda354"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/f0.map")" 
+          echo "f0 built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/f0.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/f0.map" -o "out/f0.map.txt"
+          rm "out/f0.map"
+          echo "SIZE f0 $(stat -c %s out/f0.exe)"
+          case f0 in *_r) cargo build --release --locked -p bae-aex-runner; echo "SIZE f0.runner $(stat -c %s target/release/bae-aex-runner.exe)";; esac
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "f0", path: out, retention-days: 7 }
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -rf out; mkdir -p out
+          git checkout -q "30e5d0c5d80c33b221ca735be66f6bfcd9c40be3"
+          began=$SECONDS
+          cargo rustc --release --locked -p bae --bin bae -- -C "link-arg=/MAP:$(cygpath -w "$PWD/out/fm.map")" 
+          echo "fm built in $((SECONDS - began)) s"
+          cp target/release/bae.exe "out/fm.exe"
+          "$RUNNER_TEMP/tools/bin/rustfilt" -i "out/fm.map" -o "out/fm.map.txt"
+          rm "out/fm.map"
+          echo "SIZE fm $(stat -c %s out/fm.exe)"
+          case fm in *_r) cargo build --release --locked -p bae-aex-runner; echo "SIZE fm.runner $(stat -c %s target/release/bae-aex-runner.exe)";; esac
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "fm", path: out, retention-days: 7 }
