@@ -1,0 +1,14 @@
+2026-12-28T01:36:37.933284Z  INFO bae_shell::startup: BAE 0.2.5 (x86_64-windows, debug)
+2026-12-28T01:36:37.935119Z  INFO bae_aex: bae-aex-runner not found: AE plug-ins are not loaded
+2026-12-28T01:36:37.954499Z  WARN bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-28T01:36:37.958639Z  INFO bae_shell::cep: CEP extension folders ["D:\\a\\betterAfterEffects\\window\\text_size\\home\\data\\CEP/extensions"], PlayerDebugMode off
+2026-12-28T01:36:37.960659Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:51782/mcp
+2026-12-28T01:36:37.960812Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:51782/mcp
+2026-12-28T01:36:39.027278Z  INFO bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (1077.5 ms)
+2026-12-28T01:36:39.607706Z  INFO bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-28T01:36:39.631072Z  INFO bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+2026-12-28T01:36:42.413228Z  WARN bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "Microsoft Basic Render Driver" is Cpu)
+ICU4X data error: No segmentation model for complex script: Chinese/Japanese
+2026-12-28T01:36:42.552159Z  INFO bae_shell: the names of 262 fonts read in 31µs
+2026-12-28T01:37:02.218571Z  INFO bae_gpu::warm_up: warm-up done in 23s (audio output 587µs, fonts 3s, font names 499µs, vector renderer 13µs, built-in script panels 73ms, compositor (text and shapes) 956ms, vertical text 7ms, compositor 12s, expressions 8ms, Photoshop decoder 348µs, Windows movie decoders 232ms, render queue templates 113µs, Lumetri Scopes 801ms, media browser thumbnails 142µs, footage focus watcher 59µs, import format registry 168µs, script prelude 106µs, animation preset directory 68µs, AE plug-in frames 161ms, conformed audio and media index 115µs, disk preview cache 273µs, compositor (blend modes) 7µs, motion tracker 5s, vision sequence renderer 33µs, content-aware fill target 257µs, agent frames 690ms)
+2026-12-28T01:38:22.728183Z  INFO bae_agent::server: agent paste-keys connected (any-layer permission)

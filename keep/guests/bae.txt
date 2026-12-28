@@ -1,0 +1,15 @@
+2026-12-28T01:38:44.774668Z  INFO bae_shell::startup: BAE 0.2.5 (x86_64-windows, debug)
+2026-12-28T01:38:44.776057Z  INFO bae_aex: bae-aex-runner not found: AE plug-ins are not loaded
+2026-12-28T01:38:44.781562Z  INFO bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (4.5 ms)
+2026-12-28T01:38:44.785692Z  INFO bae_shell::cep: CEP extension folders ["D:\\a\\betterAfterEffects\\window\\text_size\\guests\\home\\data\\CEP/extensions"], PlayerDebugMode on
+2026-12-28T01:38:44.785774Z  INFO bae_shell::cep: CEP extension bae.sizes.panel (D:\a\betterAfterEffects\window\text_size\guests\home\data\CEP/extensions\bae.sizes)
+2026-12-28T01:38:44.787815Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:51845/mcp
+2026-12-28T01:38:44.788088Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:51845/mcp
+2026-12-28T01:38:44.962265Z  INFO bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-28T01:38:44.966504Z  INFO bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+2026-12-28T01:38:44.968290Z  WARN bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-28T01:38:44.968921Z  WARN bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "Microsoft Basic Render Driver" is Cpu)
+ICU4X data error: No segmentation model for complex script: Chinese/Japanese
+2026-12-28T01:38:44.973970Z  INFO bae_shell: the names of 262 fonts read in 20µs
+2026-12-28T01:39:04.331827Z  INFO bae_gpu::warm_up: warm-up done in 19s (audio output 198µs, fonts 6ms, font names 96µs, vector renderer 6µs, built-in script panels 50ms, compositor (text and shapes) 1s, vertical text 1ms, compositor 11s, expressions 7ms, Photoshop decoder 173µs, Windows movie decoders 76ms, render queue templates 66µs, Lumetri Scopes 787ms, media browser thumbnails 132µs, footage focus watcher 102µs, import format registry 66µs, script prelude 28µs, animation preset directory 41µs, AE plug-in frames 159ms, conformed audio and media index 104µs, disk preview cache 310µs, compositor (blend modes) 7µs, motion tracker 5s, vision sequence renderer 35µs, content-aware fill target 154µs, agent frames 611ms)
+2026-12-28T01:39:07.653972Z  INFO bae_agent::server: agent paste-keys connected (any-layer permission)

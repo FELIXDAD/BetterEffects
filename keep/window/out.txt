@@ -1,0 +1,38 @@
+scale before: 100
+prepared after 23 s
+window -9 -9 1929 1029 in front: True
+window -9 -9 1929 1029 in front: True
+RESULT ok  125 %, large: a tool is 37 pixels wide, 37.5 wanted
+RESULT ok  125 %, large: a click on the Hand Tool takes it
+RESULT ok  125 %, large: a click on the Selection Tool takes it
+window -11 -11 1931 1019 in front: True
+RESULT ok  150 %, large: a tool is 45 pixels wide, 45.0 wanted
+RESULT ok  150 %, large: a click on the Hand Tool takes it
+RESULT ok  150 %, large: a click on the Selection Tool takes it
+window -8 -8 1928 1040 in front: True
+RESULT ok  100 %, large: a tool is 30 pixels wide, 30.0 wanted
+RESULT ok  100 %, large: a click on the Hand Tool takes it
+RESULT ok  100 %, large: a click on the Selection Tool takes it
+RESULT ok  chosen in Preferences: a tool is 36 pixels wide at once, 36 wanted
+RESULT ok  Preferences, Extra Large: OK is at (1523, 139, 1629, 175), the window 1920 x 989 from 0, 43
+RESULT ok  Preferences, Extra Large: Cancel is at (1523, 187, 1629, 223), the window 1920 x 989 from 0, 43
+RESULT ok  Cancel: 30 pixels again, 30 wanted
+RESULT ok  after Cancel the file says large
+RESULT ok  after OK the file says extra_large
+RESULT ok  100 %, extra_large: a tool is 36 pixels wide, 36.0 wanted
+RESULT ok  100 %, extra_large: a click on the Hand Tool takes it
+RESULT ok  100 %, extra_large: a click on the Selection Tool takes it
+RESULT ok  Preferences in a small window: OK is at (1200, 187, 1306, 223), the window 1280 x 701 from 68, 91
+RESULT ok  Preferences in a small window: Cancel is at (1200, 235, 1306, 271), the window 1280 x 701 from 68, 91
+comp: {"changed":["/comps","/comps/Sizes","/comps/Sizes/layers"],"ok":true,"output":{"name":"script","result":"Sizes"},"sublayers":["root"]}
+RESULT ok  Composition Settings in a small window: OK is at (946, 744, 1025, 780), the window 1280 x 701 from 68, 91
+RESULT ok  Composition Settings in a small window: Cancel is at (1037, 744, 1127, 780), the window 1280 x 701 from 68, 91
+RESULT ok  back to Standard: a tool is 24 pixels wide, 24 wanted
+prepared after 19 s
+window -9 -9 1929 1029 in front: True
+RESULT ok  an extension's square of 100 is at (1456, 479, 157, 157), 156.25 wanted
+RESULT ok  a click in its corner is the page's
+RESULT ok  a script's button of 100 is 156 pixels wide, 156.25 wanted
+RESULT ok  a click on it runs its script
+RESULT ok  with a floating panel: a tool is 45 pixels wide, 45 wanted
+RESULT failed: 0
