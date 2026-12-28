@@ -220,7 +220,9 @@ impl Command for TimeStretch {
             let start = h - Time((lh.0 as f64 * new / 100.0).round() as i64);
             let ratio = new / old;
             let scale = |c: Time| h + Time(((c - h).0 as f64 * ratio).round() as i64);
-            let (a, b) = (scale(t.in_point), scale(t.out_point));
+            // (What it goes on for past its source's end, too.)
+            let kept = query::stored_timing(tx.stage(), l);
+            let (a, b) = (scale(kept.in_point), scale(kept.out_point));
             set(tx, l, "stretch", Value::Float(new))?;
             set(tx, l, "start_time", Value::Time(start))?;
             set(tx, l, "in_point", Value::Time(a.min(b)))?;
@@ -253,6 +255,12 @@ impl Command for TimeReverse {
             // Frame for frame (AE): the first frame shows what the last one did,
             // not a time one frame past the source's end (#764).
             let frame = comp_frame(tx, l);
+            // (The part shown is turned round where it is: what the layer goes on
+            // for past its source's end would come before that.)
+            if t != query::stored_timing(tx.stage(), l) {
+                set(tx, l, "in_point", Value::Time(t.in_point))?;
+                set(tx, l, "out_point", Value::Time(t.out_point))?;
+            }
             set(tx, l, "stretch", Value::Float(-t.stretch))?;
             set(
                 tx,

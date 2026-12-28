@@ -451,7 +451,7 @@ impl Command for Precompose {
                 .and_then(|v| v.value("out_point"))
                 .is_some();
             if !authored {
-                let out = span(tx.stage(), l).1;
+                let out = query::stored_timing(tx.stage(), l).out_point;
                 set(tx, l, "out_point", Value::Time(out))?;
             }
         }

@@ -753,21 +753,26 @@ impl Command for TrimCompToWorkArea {
         let duration = info.work_area.duration();
         let layers = query::comp_layers(tx.stage(), &p.comp).into_iter();
         let layers: Vec<_> = layers
-            .map(|l| (l.clone(), query::layer_timing(tx.stage(), &l)))
+            .map(|l| {
+                let of = [query::layer_timing, query::stored_timing];
+                let times = of.map(|timing| timing(tx.stage(), &l));
+                (l, times)
+            })
             .collect();
         set(tx, &p.comp, "duration", Value::Time(duration))?;
         // AE shifts every layer, locked ones too: the comp's range moves, not what the
         // layers show. What is over an end of the comp then goes (AE 26.2.1). (Of a layer
         // outside it AE leaves a length of 0; here it keeps its own.)
         tx.allow_locked(|tx| -> Result<(), CommandError> {
-            for (layer, t) in layers {
-                let [a, b] = [t.in_point, t.out_point].map(|t| t - shift);
+            for (layer, [shown, kept]) in layers {
+                let [a, b] = [shown.in_point, shown.out_point].map(|t| t - shift);
                 let inside = a.max(b) > Time::ZERO && a.min(b) < duration;
+                let [a, b] = [kept.in_point, kept.out_point].map(|t| t - shift);
                 let cut = |t: Time| match inside {
                     true => t.clamp(Time::ZERO, duration),
                     false => t,
                 };
-                crate::layer::place(tx, &layer, t.start_time - shift, cut(a), cut(b))?;
+                crate::layer::place(tx, &layer, kept.start_time - shift, cut(a), cut(b))?;
             }
             Ok(())
         })?;

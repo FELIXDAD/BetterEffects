@@ -96,7 +96,7 @@ impl Command for LiftWorkArea {
         }
         if p.extract && gap > Time::ZERO {
             for l in &moved {
-                shift(tx, l, -gap)?;
+                crate::layer::shift(tx, l, -gap, false)?;
             }
         }
         if !deleted.is_empty() {
@@ -123,13 +123,6 @@ fn drop_markers(
         return Ok(());
     }
     crate::layer::delete_prims(tx, &gone, Time::ZERO)
-}
-
-/// Moves `layer` (with its keyframes and markers) by `delta` in comp time.
-fn shift(tx: &mut Transaction<'_>, layer: &PrimPath, delta: Time) -> Result<(), CommandError> {
-    let t = query::layer_timing(tx.stage(), layer);
-    let [start, from, to] = [t.start_time, t.in_point, t.out_point].map(|t| t + delta);
-    crate::layer::place(tx, layer, start, from, to)
 }
 
 #[cfg(test)]

@@ -920,8 +920,27 @@ impl CopyNames {
     }
 }
 
-/// Puts `layer` at these comp times. (One that was never trimmed ends with its comp or its
-/// source: its end is written where that is not `to`.)
+/// Moves `layer` by `delta` with the in and out points it keeps, those past its source's end too
+/// ([`query::stored_timing`]). One that was never trimmed and ends with its comp still does
+/// (`ends_with_comp`), or gets an out point of its own.
+pub(crate) fn shift(
+    tx: &mut Transaction<'_>,
+    layer: &PrimPath,
+    delta: Time,
+    ends_with_comp: bool,
+) -> Result<(), CommandError> {
+    let t = query::stored_timing(tx.stage(), layer);
+    let trimmed = (tx.stage().prim(layer)).is_some_and(|v| v.value("out_point").is_some());
+    set(tx, layer, "start_time", Value::Time(t.start_time + delta))?;
+    set(tx, layer, "in_point", Value::Time(t.in_point + delta))?;
+    if trimmed || !ends_with_comp {
+        set(tx, layer, "out_point", Value::Time(t.out_point + delta))?;
+    }
+    Ok(())
+}
+
+/// Puts `layer` at these comp times. (One that was never trimmed ends with its comp: its end is
+/// written where that is not `to`.)
 pub(crate) fn place(
     tx: &mut Transaction<'_>,
     layer: &PrimPath,
@@ -929,14 +948,14 @@ pub(crate) fn place(
     from: Time,
     to: Time,
 ) -> Result<(), CommandError> {
-    let now = query::layer_timing(tx.stage(), layer);
+    let now = query::stored_timing(tx.stage(), layer);
     if now.start_time != start {
         set(tx, layer, "start_time", Value::Time(start))?;
     }
     if now.in_point != from {
         set(tx, layer, "in_point", Value::Time(from))?;
     }
-    if query::layer_timing(tx.stage(), layer).out_point != to {
+    if now.out_point != to {
         set(tx, layer, "out_point", Value::Time(to))?;
     }
     Ok(())
@@ -1140,16 +1159,7 @@ impl Command for PasteLayers {
         {
             let delta = at - first;
             for l in &paths {
-                let t = query::layer_timing(tx.stage(), l);
-                let has_out = tx
-                    .stage()
-                    .prim(l)
-                    .is_some_and(|v| v.value("out_point").is_some());
-                set(tx, l, "start_time", Value::Time(t.start_time + delta))?;
-                set(tx, l, "in_point", Value::Time(t.in_point + delta))?;
-                if has_out {
-                    set(tx, l, "out_point", Value::Time(t.out_point + delta))?;
-                }
+                shift(tx, l, delta, true)?;
             }
         }
         Ok(LayersOutput { paths })
@@ -1267,8 +1277,8 @@ pub struct TrimLayersParams {
     /// of a movie, a sound or a pre-comp starts.
     #[serde(default)]
     pub in_point: Option<Time>,
-    /// New out point (comp time, flicks, exclusive); omitted keeps it. Not after
-    /// the source ends.
+    /// New out point (comp time, flicks, exclusive); omitted keeps it. One past
+    /// the source's end is kept for when that is longer; the layer ends with it.
     #[serde(default)]
     pub out_point: Option<Time>,
 }
@@ -1285,11 +1295,15 @@ impl Command for TrimLayers {
         same_comp(tx.stage(), &p.layers)?;
         for l in &p.layers {
             let t = query::layer_timing(tx.stage(), l);
-            // As in AE. (What a layer has past its source already stays in it,
-            // for when that is longer.)
+            // As in AE: not before the source starts, and past its end the layer
+            // keeps what it is given, for when the source is longer.
             let source =
                 query::source_span(tx.stage(), l).filter(|_| !query::is_remapped(tx.stage(), l));
-            let within = |time: Time| source.map_or(time, |(start, end)| time.clamp(start, end));
+            let within = |time: Time| match source {
+                Some((start, _)) if t.stretch >= 0.0 => time.max(start),
+                Some((_, start)) => time.min(start),
+                None => time,
+            };
             let in_point = p.in_point.map_or(t.in_point, within);
             let out_point = p.out_point.map_or(t.out_point, within);
             if in_point >= out_point {
@@ -1302,6 +1316,11 @@ impl Command for TrimLayers {
             }
             if p.out_point.is_some() {
                 set(tx, l, "out_point", Value::Time(out_point))?;
+            }
+            if query::layer_timing(tx.stage(), l) != query::stored_timing(tx.stage(), l)
+                && let Some(source) = source_of(tx.stage(), l)
+            {
+                crate::interpret::say_it_plays_once(tx, &source)?;
             }
         }
         Ok(())
@@ -1494,10 +1513,7 @@ impl Command for ShiftLayers {
         // The out point moves too, past the comp's end if need be (AE); a
         // layer that ended with the comp gets an out point of its own.
         for l in &p.layers {
-            let t = query::stored_timing(tx.stage(), l);
-            set(tx, l, "start_time", Value::Time(t.start_time + p.delta))?;
-            set(tx, l, "in_point", Value::Time(t.in_point + p.delta))?;
-            set(tx, l, "out_point", Value::Time(t.out_point + p.delta))?;
+            shift(tx, l, p.delta, false)?;
         }
         Ok(())
     }
@@ -1565,16 +1581,7 @@ impl Command for SequenceLayers {
             let (start, _) = span(tx, next);
             let delta = end - overlap - start;
             if delta != Time::ZERO {
-                let t = query::layer_timing(tx.stage(), next);
-                let has_out = tx
-                    .stage()
-                    .prim(next)
-                    .is_some_and(|v| v.value("out_point").is_some());
-                set(tx, next, "start_time", Value::Time(t.start_time + delta))?;
-                set(tx, next, "in_point", Value::Time(t.in_point + delta))?;
-                if has_out {
-                    set(tx, next, "out_point", Value::Time(t.out_point + delta))?;
-                }
+                shift(tx, next, delta, true)?;
             }
             if overlap == Time::ZERO || p.transition == SequenceTransition::Off {
                 continue;
@@ -1685,6 +1692,12 @@ impl Command for SlipLayers {
                 continue;
             }
             let t = query::layer_timing(tx.stage(), l);
+            // The in and out points shown stay: a layer that goes on past its
+            // source would follow that.
+            if t != query::stored_timing(tx.stage(), l) {
+                set(tx, l, "in_point", Value::Time(t.in_point))?;
+                set(tx, l, "out_point", Value::Time(t.out_point))?;
+            }
             let factor = if t.stretch.abs() < 1.0 {
                 1.0
             } else {

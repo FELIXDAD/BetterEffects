@@ -2482,14 +2482,13 @@ fn in_and_out_points_stop_at_the_source() {
     };
     set(&mut fx, &layer, "stretch", Value::Float(200.0));
     assert_eq!(trim(&mut fx, &layer, None, Some(99)), (1, 21));
-    // What an older project has past it stays in the layer, until that end is
-    // set, though the layer ends with its source.
+    // What is past it stays in the layer, though that ends with its source.
     let kept = |fx: &Fx| query::stored_timing(&fx.stage, &layer).out_point.0 / SEC;
     set(&mut fx, &layer, "out_point", Value::Time(Time(40 * SEC)));
     assert_eq!(trim(&mut fx, &layer, Some(3), None), (3, 21));
     assert_eq!(kept(&fx), 40);
     assert_eq!(trim(&mut fx, &layer, None, Some(35)), (3, 21));
-    assert_eq!(kept(&fx), 21);
+    assert_eq!(kept(&fx), 35);
     fx.run(
         "layer.time_remap",
         json!({"layers": [layer], "enabled": true}),

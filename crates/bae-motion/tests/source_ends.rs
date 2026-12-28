@@ -261,3 +261,202 @@ fn layers_keep_their_times_at_another_frame_rate() {
     fx.run("footage.interpret", half);
     assert_eq!(fx.times(&layer), [[0, 2000]; 2]);
 }
+
+/// What one command makes of a layer of 3 seconds at 1 second, kept until 4,
+/// that shows a second of a shorter source: returns the layer to look at.
+type Edit = fn(&mut Fx, &PrimPath) -> PrimPath;
+type Row = (&'static str, Edit, [[i64; 2]; 2]);
+
+/// Commands that move, scale or cut layers take along what a layer keeps past
+/// its source's end: in and out points shown and kept, in thousandths. Not to
+/// is to make the layer shorter without anybody seeing it.
+const EDITS: [Row; 17] = [
+    (
+        "moved",
+        |fx, l| {
+            fx.run(
+                "layer.shift_time",
+                json!({"layers": [l], "delta": secs(1.0)}),
+            );
+            l.clone()
+        },
+        [[2000, 3000], [2000, 5000]],
+    ),
+    (
+        "duplicated",
+        |fx, l| p(&fx.run("layer.duplicate", json!({"layers": [l]}))["paths"][0]),
+        [[1000, 2000], [1000, 4000]],
+    ),
+    ("split, first", split::<false>, [[1000, 1500]; 2]),
+    ("split, second", split::<true>, [[1500, 2000], [1500, 4000]]),
+    (
+        "pasted at 5 s",
+        |fx, l| {
+            let layers = bae_motion::copy_layers(&fx.stage, std::slice::from_ref(l), Time::ZERO);
+            let to = json!({"comp": fx.comp, "layers": layers, "time": secs(5.0)});
+            p(&fx.run("layer.paste", to)["paths"][0])
+        },
+        [[5000, 6000], [5000, 8000]],
+    ),
+    ("sequenced", sequence::<1>, [[3000, 4000], [3000, 6000]]),
+    ("the one after it", sequence::<2>, [[4000, 5000]; 2]),
+    (
+        "half as fast",
+        |fx, l| {
+            fx.run(
+                "layer.time_stretch",
+                json!({"layers": [l], "stretch": 200.0}),
+            );
+            l.clone()
+        },
+        [[1000, 3000], [1000, 7000]],
+    ),
+    (
+        "half a second long",
+        |fx, l| {
+            let to = json!({"layers": [l], "new_duration": secs(0.5), "hold": "out_point"});
+            fx.run("layer.time_stretch", to);
+            l.clone()
+        },
+        [[1500, 2000], [1500, 3000]],
+    ),
+    // What is shown is turned round where it is.
+    (
+        "backwards",
+        |fx, l| {
+            fx.run("layer.time_reverse", json!({"layers": [l]}));
+            l.clone()
+        },
+        [[1000, 2000]; 2],
+    ),
+    // Nor does a slip edit move what is shown.
+    (
+        "slipped",
+        |fx, l| {
+            let trim = json!({"layers": [l], "in_point": secs(1.4)});
+            fx.run("layer.trim", trim);
+            fx.run("layer.slip", json!({"layers": [l], "delta": secs(0.4)}));
+            l.clone()
+        },
+        [[1400, 2000]; 2],
+    ),
+    (
+        "out point set",
+        |fx, l| trim(fx, l, json!({"out_point": secs(1.6)})),
+        [[1000, 1600]; 2],
+    ),
+    (
+        "out point set past the end",
+        |fx, l| trim(fx, l, json!({"out_point": secs(2.5)})),
+        [[1000, 2000], [1000, 2500]],
+    ),
+    (
+        "comp cut to its work area",
+        |fx, l| {
+            let area = json!({"comp": fx.comp, "start": secs(0.5), "end": secs(5.0)});
+            fx.run("comp.set_work_area", area);
+            fx.run("comp.trim_to_work_area", json!({"comp": fx.comp}));
+            l.clone()
+        },
+        [[500, 1500], [500, 3500]],
+    ),
+    (
+        "work area extracted",
+        |fx, l| {
+            let area = json!({"comp": fx.comp, "start": secs(1.25), "end": secs(1.5)});
+            fx.run("comp.set_work_area", area);
+            let out = json!({"comp": fx.comp, "layers": [l], "extract": true});
+            p(&fx.run("comp.lift_work_area", out)["paths"][0])
+        },
+        [[1250, 1750], [1250, 3750]],
+    ),
+    (
+        "in a comp of its own",
+        |fx, l| {
+            let into = json!({"layers": [l], "mode": "move", "adjust_duration": true});
+            let comp = p(&fx.run("layer.precompose", into)["comp"]);
+            assert_eq!(
+                query::comp_info(&fx.stage, &comp).unwrap().duration,
+                secs(1.0)
+            );
+            query::comp_layers(&fx.stage, &comp).remove(0)
+        },
+        [[0, 1000], [0, 3000]],
+    ),
+    (
+        "remapped",
+        |fx, l| {
+            fx.run("layer.time_remap", json!({"layers": [l], "enabled": true}));
+            l.clone()
+        },
+        [[1000, 4000]; 2],
+    ),
+];
+
+fn trim(fx: &mut Fx, layer: &PrimPath, mut to: Json) -> PrimPath {
+    to["layers"] = json!([layer]);
+    fx.run("layer.trim", to);
+    layer.clone()
+}
+
+fn split<const SECOND: bool>(fx: &mut Fx, layer: &PrimPath) -> PrimPath {
+    let at = json!({"layers": [layer], "time": secs(1.5)});
+    let new = p(&fx.run("layer.split", at)["paths"][0]);
+    if SECOND { new } else { layer.clone() }
+}
+
+/// `layer` between two solids, of 3 seconds and of 1.
+fn sequence<const WHICH: usize>(fx: &mut Fx, layer: &PrimPath) -> PrimPath {
+    let solid = fx.item("solid", 0.0);
+    let [first, last] = [3.0, 1.0].map(|end| fx.layer(&solid, [0.0, 100.0, 0.0, end]));
+    let all = [first, layer.clone(), last];
+    fx.run("layer.sequence", json!({"layers": all}));
+    all[WHICH].clone()
+}
+
+#[test]
+fn commands_take_along_what_a_layer_keeps() {
+    for kind in ["comp", "movie"] {
+        for (what, edit, want) in EDITS {
+            let mut fx = Fx::new();
+            let [long, short] = [3.0, 1.0].map(|length| fx.item(kind, length));
+            let layer = fx.layer(&long, [1.0, 100.0, 1.0, 4.0]);
+            let replace = |fx: &mut Fx, layer: &PrimPath, source: &PrimPath| {
+                fx.run(
+                    "layer.replace_source",
+                    json!({"layers": [layer], "source": source}),
+                );
+            };
+            replace(&mut fx, &layer, &short);
+            assert_eq!(fx.times(&layer), [[1000, 2000], [1000, 4000]]);
+            let edited = edit(&mut fx, &layer);
+            assert_eq!(fx.times(&edited), want, "{kind}: {what}");
+            // With a source that is long enough it is as long as it keeps.
+            if what != "the one after it" {
+                let whole = fx.item(kind, 30.0);
+                replace(&mut fx, &edited, &whole);
+                assert_eq!(
+                    fx.times(&edited),
+                    [want[1]; 2],
+                    "{kind}: {what}, then longer"
+                );
+            }
+        }
+    }
+}
+
+/// Undo gives a layer that was cut and then moved everything it had.
+#[test]
+fn undo_gives_back_what_a_layer_kept() {
+    let mut fx = Fx::new();
+    let [long, short] = [3.0, 1.0].map(|length| fx.item("movie", length));
+    let layer = fx.layer(&long, [1.0, 100.0, 1.0, 4.0]);
+    let replace = json!({"layers": [layer], "source": short});
+    fx.run("layer.replace_source", replace);
+    fx.run("layer.time_reverse", json!({"layers": [layer]}));
+    assert_eq!(fx.times(&layer), [[1000, 2000]; 2]);
+    fx.stage.undo(&fx.author).unwrap();
+    assert_eq!(fx.times(&layer), [[1000, 2000], [1000, 4000]]);
+    fx.stage.undo(&fx.author).unwrap();
+    assert_eq!(fx.times(&layer), [[1000, 4000]; 2]);
+}
