@@ -1895,6 +1895,11 @@ impl Panel for CompositionViewer {
             if fullscreen {
                 return;
             }
+            // The tools wait for the end of it; the pointer stays theirs.
+            if resp.hovered() {
+                let tool = crate::tools::shared(cx.resources).current();
+                cursor::show(ui, cursor::for_tool(tool, Hover::default()));
+            }
             Self::paint_guides(cx, &painter, &clip, comp_rect, &view, opts);
             let (fps, dropped) = {
                 let s = session.lock();
@@ -1937,6 +1942,8 @@ impl Panel for CompositionViewer {
             return;
         }
 
+        let snapping = crate::tools::shared(cx.resources).lock().options.snapping;
+        self.select.follow(ui, &resp, snapping, &view);
         // Evaluate, with the value a panel drag has reached (live, uncommitted);
         // sampleImage reads the pixels the GPU preview reads back.
         // What is dragged here is among those values where expressions follow it.
@@ -2924,24 +2931,10 @@ impl Panel for CompositionViewer {
                 );
             }
         }
-        if resp.hovered()
-            && let Some(pos) = resp.hover_pos()
-        {
-            let hover = Hover {
-                alt: ui.input(|i| i.modifiers.alt),
-                dragging: self.panning,
-            };
-            let shown = pen.as_ref().map_or(effective, |p| p.tool);
-            match select_cursor.or(type_cursor) {
-                Some(icon) => ui.ctx().set_cursor_icon(icon),
-                None => cursor::show(ui, &painter, pos, cursor::for_tool(shown, hover)),
-            }
-            if pen.as_ref().is_some_and(|p| p.close) {
-                cursor::close_mark(&painter, pos);
-            }
+        if resp.hovered() {
             // A small star by the crosshair: the drag makes a shape, not a mask.
-            if effective.is_shape() {
-                let makes_shape = match &self.shape {
+            let makes_shape = effective.is_shape()
+                && match &self.shape {
                     Some(d) => d.target.makes_shape(),
                     None => {
                         let selected = session.lock().selected_layers.clone();
@@ -2949,9 +2942,16 @@ impl Panel for CompositionViewer {
                         shape_tool::Target::of(cx.stage, &info.path, &selected, mask).makes_shape()
                     }
                 };
-                if makes_shape {
-                    cursor::shape_star(&painter, pos);
-                }
+            let hover = Hover {
+                alt: ui.input(|i| i.modifiers.alt),
+                dragging: self.panning,
+                closes: pen.as_ref().is_some_and(|p| p.close),
+                makes_shape,
+            };
+            let shown = pen.as_ref().map_or(effective, |p| p.tool);
+            match select_cursor.or(type_cursor) {
+                Some(icon) => ui.ctx().set_cursor_icon(icon),
+                None => cursor::show(ui, cursor::for_tool(shown, hover)),
             }
         }
         if resp.secondary_clicked() {

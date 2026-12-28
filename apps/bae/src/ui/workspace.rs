@@ -144,7 +144,7 @@ fn notice_hover_id() -> egui::Id {
 
 /// The About window's version line: [`bae_platform::version_line`] with the
 /// build kind translated (the line itself stays English for logs).
-fn about_version() -> String {
+pub(super) fn about_version() -> String {
     let build = if cfg!(debug_assertions) {
         tr("debug")
     } else {
@@ -413,7 +413,6 @@ pub(crate) fn hardware_information(
 pub struct Workspace {
     workbench: Workbench,
     fullscreen_before_preview: Option<bool>,
-    show_about: bool,
     home: bool,
     /// Preferences (app resource `Arc<PrefsStore>`; in memory when absent).
     prefs: Arc<bae_prefs::PrefsStore>,
@@ -493,7 +492,6 @@ impl Workspace {
         Self {
             workbench,
             fullscreen_before_preview: None,
-            show_about: false,
             home: false,
             audio_page_visible: false,
             crash_repair: None,
@@ -535,7 +533,9 @@ impl Workspace {
                     crate::folders::ADD,
                     crate::folders::AGAIN,
                 ])
-                .with_row_buttons(crate::folders::ROW_BUTTONS),
+                .with_row_buttons(crate::folders::ROW_BUTTONS)
+                .without_buttons(&super::downloads::unused_buttons())
+                .with_about(super::about::page()),
         }
         .with_file_association_unknown()
     }
@@ -581,9 +581,15 @@ impl Workspace {
     }
 
     /// The folders of Preferences ▸ Plug-in & Script Folders, as the shell listed them.
-    pub fn set_folders(&mut self, folders: &[crate::folders::Folder]) {
+    pub fn set_folders(
+        &mut self,
+        folders: &[crate::folders::Folder],
+        unused: &[bae_aex::catalog::Unused],
+    ) {
         let rows = crate::folders::rows(folders);
         self.settings.set_table(crate::folders::TABLE, rows);
+        let notes = crate::folders::notes(unused);
+        self.settings.set_notes(crate::folders::UNUSED, notes);
     }
 
     /// The folder chosen there.
@@ -847,7 +853,7 @@ impl Workspace {
 
     /// Opens the About window.
     pub fn show_about(&mut self) {
-        self.show_about = true;
+        self.show_settings(Some(super::about::PAGE));
     }
 
     /// Builds the UI for one frame; returns the invocations it produced.
@@ -1184,20 +1190,6 @@ impl Workspace {
             if page == Some(crate::folders::PAGE) {
                 self.host_requests.push(crate::folders::LIST.to_owned());
             }
-        }
-        if self.show_about {
-            let mut open = true;
-            egui::Window::new(tr("About BAE"))
-                .open(&mut open)
-                .collapsible(false)
-                .resizable(false)
-                .show(ui.ctx(), |ui| {
-                    ui.heading(bae_platform::APP_NAME);
-                    ui.label(about_version());
-                    ui.label(tr("GPU-first motion graphics and compositing."));
-                    ui.label(tr("License: {license}").replace("{license}", "Apache-2.0"));
-                });
-            self.show_about = open;
         }
         out
     }

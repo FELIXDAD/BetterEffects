@@ -628,7 +628,7 @@ fn spec(path: &[&str], item: &'static Item, levels: Vec<MenuPos>) -> MenuItemSpe
         }),
         crate::effects::LAST_EFFECT => spec.enabled_when(crate::effects::last_effect_enabled),
         actions::ids::SAVE_PRESET => spec.enabled_when(|cx| {
-            !crate::presets::effects_to_save(&common::session(cx.resources)).is_empty()
+            crate::presets::save::can_save(cx.stage, &common::session(cx.resources))
         }),
         crate::effects::REMOVE_ALL => spec.enabled_when(crate::effects::remove_all_enabled),
         actions::ids::LAYER_SWITCH => {

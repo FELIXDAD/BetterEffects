@@ -280,6 +280,11 @@ pub struct ApplyPresetParams {
     /// takes it (AE: a preset double-clicked with no layer selected).
     #[serde(default)]
     pub new_layer: Option<NewPresetLayer>,
+    /// An effect that takes the values, keys and expressions of the preset's
+    /// effect of its kind; nothing else is applied and no layer is needed (AE:
+    /// the Animation Presets menu above an effect in Effect Controls).
+    #[serde(default)]
+    pub onto: Option<PrimPath>,
 }
 
 impl ApplyPresetParams {
@@ -335,6 +340,9 @@ impl bae_model::Command for ApplyPreset {
     ) -> Result<AppliedPreset, CommandError> {
         if p.preset.is_empty() {
             return Err(fail("the preset has nothing to apply"));
+        }
+        if let Some(effect) = &p.onto {
+            return self.fill(tx, effect, &p.preset, p.time);
         }
         if p.layers.is_empty() {
             let Some(new) = &p.new_layer else {
@@ -400,6 +408,33 @@ impl bae_model::Command for ApplyPreset {
 }
 
 impl ApplyPreset {
+    /// Gives `effect` what the preset has of an effect of its kind.
+    fn fill(
+        &self,
+        tx: &mut Transaction<'_>,
+        effect: &PrimPath,
+        preset: &crate::preset::PresetContent,
+        from: Time,
+    ) -> Result<AppliedPreset, CommandError> {
+        let layer = require_effect(tx.stage(), effect)?;
+        ensure_unlocked(tx.stage(), [&layer])?;
+        let view = tx.stage().prim(effect);
+        let kind = view.and_then(|v| query::static_value(&v, "match_name"));
+        let kind = kind.and_then(|v| v.as_str().map(str::to_owned));
+        let mut effects = preset.effects.iter();
+        let own = effects.find(|e| Some(&e.match_name) == kind.as_ref());
+        let own = own.ok_or_else(|| fail("the preset has no effect of this kind"))?;
+        let def = find_def(&self.defs, &own.match_name).ok_or_else(|| {
+            let name = &own.match_name;
+            fail(format!("unknown effect `{name}`"))
+        })?;
+        set_params(tx, &layer, effect, own, &def, from)?;
+        Ok(AppliedPreset {
+            layers: vec![layer],
+            effects: vec![effect.clone()],
+        })
+    }
+
     /// Puts a preset on one layer, its keys from comp time `time` on; what
     /// the layer has no place for is left out (AE 26.2.1).
     fn apply(
@@ -518,48 +553,7 @@ impl ApplyPreset {
         if e.disabled {
             set(tx, &effect, "enabled", Value::Bool(false))?;
         }
-        // Parameters, and the Compositing Options of AE presets.
-        let settable = |attr: &str| {
-            bae_model::effect::param_id(attr).is_some()
-                || bae_interop_ae::aep::is_compositing_attr(attr)
-        };
-        let is_point = |attr: &str| {
-            bae_model::effect::param_id(attr)
-                .and_then(|id| def.param(id))
-                .is_some_and(|p| matches!(p.kind, ParamKind::Point | ParamKind::Point3d))
-        };
-        let scale = |tx: &Transaction<'_>, attr: &str| {
-            is_point(attr)
-                .then(|| e.point_scale(tx.stage(), layer, attr))
-                .flatten()
-        };
-        for (attr, value) in &e.values {
-            if attr.starts_with("param:")
-                || bae_interop_ae::aep::is_compositing_attr(attr)
-                || attr == bae_model::effect::STATE_ATTR
-            {
-                let mut value = value.clone();
-                if let Some(by) = scale(tx, attr) {
-                    value.scale_points(by);
-                }
-                set(tx, &effect, attr, value)?;
-            }
-        }
-        for (attr, keys) in &e.keys {
-            if !settable(attr) {
-                return Err(fail("expected an effect parameter for the preset keys"));
-            }
-            let by = scale(tx, attr);
-            put_keys(tx, &effect, attr, keys, from, by)?;
-        }
-        for (attr, source) in &e.expressions {
-            if !settable(attr) {
-                return Err(fail(
-                    "expected an effect parameter for the preset expressions",
-                ));
-            }
-            put_expression(tx, &effect, attr, source)?;
-        }
+        set_params(tx, layer, &effect, e, def, from)?;
         for tree in &e.children {
             let mut tree = tree.clone();
             let key_time = |t| query::to_key_time(tx.stage(), &effect, from.saturating_add(t));
@@ -591,6 +585,77 @@ fn move_stroke(tree: &mut bae_model::PrimTree, by: [f64; 2]) {
             (*x, *y) = (*x + by[0], *y + by[1]);
         }
     }
+}
+
+/// Sets what a preset has of an effect's parameters, and of its Compositing
+/// Options.
+fn set_params(
+    tx: &mut Transaction<'_>,
+    layer: &PrimPath,
+    effect: &PrimPath,
+    e: &PresetEffect,
+    def: &EffectDef,
+    from: Time,
+) -> Result<(), CommandError> {
+    let settable = |attr: &str| {
+        bae_model::effect::param_id(attr).is_some()
+            || bae_interop_ae::aep::is_compositing_attr(attr)
+    };
+    let is_point = |attr: &str| {
+        bae_model::effect::param_id(attr)
+            .and_then(|id| def.param(id))
+            .is_some_and(|p| matches!(p.kind, ParamKind::Point | ParamKind::Point3d))
+    };
+    let scale = |tx: &Transaction<'_>, attr: &str| {
+        is_point(attr)
+            .then(|| e.point_scale(tx.stage(), layer, attr))
+            .flatten()
+    };
+    for (attr, value) in &e.values {
+        if attr.starts_with("param:")
+            || bae_interop_ae::aep::is_compositing_attr(attr)
+            || attr == bae_model::effect::STATE_ATTR
+        {
+            let mut value = value.clone();
+            if let Some(by) = scale(tx, attr) {
+                value.scale_points(by);
+            }
+            set_now(tx, effect, attr, from, value)?;
+        }
+    }
+    for (attr, keys) in &e.keys {
+        if !settable(attr) {
+            return Err(fail("expected an effect parameter for the preset keys"));
+        }
+        let by = scale(tx, attr);
+        put_keys(tx, effect, attr, keys, from, by)?;
+    }
+    for (attr, source) in &e.expressions {
+        if !settable(attr) {
+            return Err(fail(
+                "expected an effect parameter for the preset expressions",
+            ));
+        }
+        put_expression(tx, effect, attr, source)?;
+    }
+    Ok(())
+}
+
+/// Sets `attr` as editing it at comp time `at` does: one with keys gets a key
+/// there.
+fn set_now(
+    tx: &mut Transaction<'_>,
+    path: &PrimPath,
+    attr: &str,
+    at: Time,
+    value: Value,
+) -> Result<(), CommandError> {
+    if !query::attr_spec(tx.stage(), path, attr).is_some_and(AttrSpec::is_animated) {
+        return set(tx, path, attr, value);
+    }
+    let now = query::to_key_time(tx.stage(), path, at);
+    let spec = crate::keys::spec_with_value_at(tx.stage(), path, attr, now, value, false);
+    write_attr(tx, path, attr, spec)
 }
 
 /// The path AE gives a new mask that got none: the layer's edge.
@@ -702,7 +767,9 @@ fn set_properties(
             };
             [from / to, 1.0]
         });
-        let picture = property.source_size.zip(source_size(tx.stage(), layer));
+        let whole = |size: &[f64; 2]| size.iter().all(|v| v.is_finite() && *v > 0.0);
+        let from = property.source_size.filter(whole);
+        let picture = from.zip(source_size(tx.stage(), layer));
         let by = picture.map_or(by, |(from, to)| Some([to[0] / from[0], to[1] / from[1]]));
         if attr == "time_remap" {
             set(tx, layer, "time_remap_enabled", Value::Bool(true))?;
@@ -714,15 +781,7 @@ fn set_properties(
             if let Some(by) = by {
                 value.scale_points(by);
             }
-            // A property with keys gets one at the playhead.
-            if query::attr_spec(tx.stage(), layer, attr).is_some_and(AttrSpec::is_animated) {
-                let now = query::to_key_time(tx.stage(), layer, time);
-                let spec =
-                    crate::keys::spec_with_value_at(tx.stage(), layer, attr, now, value, false);
-                write_attr(tx, layer, attr, spec)?;
-            } else {
-                set(tx, layer, attr, value)?;
-            }
+            set_now(tx, layer, attr, time, value)?;
         }
         if !property.keys.is_empty() {
             crate::util::check_animatable(tx.stage(), layer, attr)?;

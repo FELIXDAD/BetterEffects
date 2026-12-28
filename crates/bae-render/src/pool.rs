@@ -287,6 +287,7 @@ impl TexturePool {
         }
         let frame = self.frame;
         let reusable = match leftovers {
+            None if crate::testing::refuses_textures() => None,
             None => self.reusable(format, usage, size),
             Some(_) => None,
         };
@@ -295,6 +296,7 @@ impl TexturePool {
             None => {
                 let bytes = u64::from(size[0]) * u64::from(size[1]) * bytes_per_texel(format);
                 self.make_room(bytes);
+                let faults = bae_gpu::Faults::begin();
                 let texture = device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("bae-render.pool"),
                     size: wgpu::Extent3d {
@@ -310,6 +312,12 @@ impl TexturePool {
                     view_formats: &[],
                 });
                 let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                crate::testing::refuse_texture_memory();
+                // One that could not be made is not kept: whoever got it next would draw
+                // into nothing, and nobody would hear of it.
+                if faults.any() {
+                    return Err(crate::renderer::no_memory());
+                }
                 self.created += 1;
                 self.slots.push(Slot {
                     texture,
@@ -564,6 +572,23 @@ impl TexturePool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whoever draws a frame again would get it next, draw into nothing and hear of no error.
+    #[test]
+    fn a_texture_there_was_no_memory_for_is_not_kept() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let mut pool = TexturePool::new(u64::MAX);
+        let mut acquire = || {
+            let rect = IRect::from_size(64, 64);
+            pool.acquire(gpu.device(), wgpu::TextureFormat::Rgba16Float, rect, 1.0)
+        };
+        crate::testing::refuse_textures(1);
+        assert!(matches!(acquire(), Err(RenderError::NoMemory(_))));
+        acquire().unwrap();
+        assert_eq!((pool.stats().textures, pool.stats().created), (1, 1));
+    }
 
     /// Layers that move ask for other large sizes every frame, and final output takes only the
     /// very same: it does not fill the memory with them. Small ones stay, as many as before.

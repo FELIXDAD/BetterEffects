@@ -1,10 +1,13 @@
 //! Animation presets After Effects saved (`bae-interop-ae/tests/ffx`), applied:
 //! what a layer gets is what AE 26.2.1 gives it from the same file.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use bae_model::effect::{EffectParamDef, ParamKind};
-use bae_model::{AuthorId, CommandRegistry, EffectDef, PrimPath, Stage, Time, Value};
+use bae_model::{
+    AttrSpec, AuthorId, CommandRegistry, EffectDef, PrimPath, PrimTree, Stage, Time, Value,
+};
 use bae_motion::query;
 use serde_json::{Value as Json, json};
 
@@ -21,26 +24,37 @@ fn p(s: &str) -> PrimPath {
 
 /// Some effects as the app defines them.
 fn definitions() -> Vec<EffectDef> {
-    let def = |match_name: &str, name: &str| EffectDef {
+    let param = |id, kind, default| EffectParamDef {
+        id,
+        name: format!("Parameter {id}"),
+        match_name: None,
+        kind,
+        default: Some(default),
+        flags: Default::default(),
+    };
+    let def = |match_name: &str, name: &str, params| EffectDef {
         match_name: match_name.into(),
         name: name.into(),
         category: String::new(),
         plugin: None,
-        params: vec![EffectParamDef {
-            id: 1,
-            name: "Amount".into(),
-            match_name: None,
-            kind: ParamKind::Angle,
-            default: Some(Value::Float(0.0)),
-            flags: Default::default(),
-        }],
+        params,
         thread_safe: true,
         gpu: false,
     };
+    let number = || param(1, ParamKind::Angle, Value::Float(0.0));
+    let options = ["Both", "Horizontal", "Vertical"]
+        .map(String::from)
+        .to_vec();
+    let on = param(1, ParamKind::Checkbox, Value::Bool(false));
+    let blur = vec![
+        number(),
+        param(2, ParamKind::Popup { options }, Value::Int(1)),
+        param(3, ParamKind::Checkbox, Value::Bool(false)),
+    ];
     vec![
-        def("ADBE Slider Control", "Slider Control"),
-        def("ADBE Gaussian Blur 2", "Gaussian Blur"),
-        def("ADBE Paint", "Paint"),
+        def("ADBE Slider Control", "Slider Control", vec![number()]),
+        def("ADBE Gaussian Blur 2", "Gaussian Blur", blur),
+        def("ADBE Paint", "Paint", vec![on]),
     ]
 }
 
@@ -90,11 +104,15 @@ impl Fx {
     fn apply(&mut self, name: &str, layers: &[&PrimPath]) -> Json {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../bae-interop-ae/tests/ffx");
         let bytes = std::fs::read(format!("{folder}/{name}.ffx")).unwrap();
+        self.apply_bytes(name, &bytes, layers)
+    }
+
+    fn apply_bytes(&mut self, name: &str, bytes: &[u8], layers: &[&PrimPath]) -> Json {
         let defs = |m: &str| {
             let mut all = definitions().into_iter();
             all.find(|d| d.match_name == m).map(Arc::new)
         };
-        let preset = bae_motion::preset::read_preset(&bytes, &defs).unwrap();
+        let preset = bae_motion::preset::read_preset(bytes, &defs).unwrap();
         assert!(preset.skipped.is_empty(), "{name}: {:?}", preset.skipped);
         let mut params = serde_json::to_value(&preset).unwrap();
         params["layers"] = json!(layers);
@@ -154,6 +172,22 @@ fn an_anchor_point_comes_in_pixels_and_with_its_group_in_the_picture() {
     fx.apply("anchor", &[&solid]);
     let anchor = fx.value(&solid, "transform:anchor_point");
     assert_eq!(anchor, Some(Value::Vec3([480.0, 270.0, 0.0])));
+}
+
+/// A preset that says its layer had no size: the anchor point is in pixels.
+#[test]
+fn an_anchor_point_of_a_layer_without_size_is_not_scaled() {
+    let mut fx = Fx::new();
+    let solid = fx.solid();
+    let point = Value::Vec3([30.0, 40.0, 0.0]);
+    for size in [[0.0, 480.0], [-640.0, 480.0]] {
+        let property =
+            json!({"attr": "transform:anchor_point", "value": point, "source_size": size});
+        let params = json!({"layers": [solid], "properties": [property]});
+        fx.run("effect.apply_preset", params);
+        let anchor = fx.value(&solid, "transform:anchor_point");
+        assert_eq!(anchor, Some(point.clone()));
+    }
 }
 
 /// A paint stroke keeps its path in pixels and its place around the middle of
@@ -328,6 +362,31 @@ fn a_whole_effects_group_replaces_the_layers_effects() {
     assert_eq!(expression.as_deref(), Some("effect(\"Amount\")(1) * 2"));
 }
 
+/// From the menu above an effect in Effect Controls: that effect gets what the
+/// preset has of its kind; no other is added.
+#[test]
+fn a_preset_can_be_put_onto_an_effect() {
+    let mut fx = Fx::new();
+    let solid = fx.solid();
+    let applied = json!({"layers": [solid], "match_name": "ADBE Gaussian Blur 2"});
+    let out = fx.run("effect.apply", applied);
+    let blur = p(out["effects"][0].as_str().unwrap());
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../bae-interop-ae/tests/ffx");
+    let bytes = std::fs::read(format!("{folder}/effects.ffx")).unwrap();
+    let defs = |m: &str| {
+        let mut all = definitions().into_iter();
+        all.find(|d| d.match_name == m).map(Arc::new)
+    };
+    let preset = bae_motion::preset::read_preset(&bytes, &defs).unwrap();
+    let mut params = serde_json::to_value(&preset).unwrap();
+    params["layers"] = json!([]);
+    params["onto"] = json!(blur);
+    fx.run("effect.apply_preset", params);
+    assert_eq!(fx.names(&solid, "effects"), ["Gaussian Blur"]);
+    let expression = fx.expression(&blur, "param:0001");
+    assert_eq!(expression.as_deref(), Some("effect(\"Amount\")(1) * 2"));
+}
+
 /// A layer style with keys, an expression and a color.
 #[test]
 fn layer_styles_come_with_keys_and_expressions() {
@@ -348,4 +407,186 @@ fn layer_styles_come_with_keys_and_expressions() {
         panic!("no color")
     };
     assert!(r == 0.0 && (g - 0.6).abs() < 1e-6 && (b - 0.3).abs() < 1e-6 && a == 1.0);
+}
+
+/// A preset saved from a layer gives another layer all the first one has:
+/// what AE's own file gave it, written again.
+#[test]
+fn saved_presets_bring_what_the_layer_had() {
+    use bae_motion::preset_save::{Selected, What, style_group, to_write};
+    let mut fx = Fx::new();
+    let group = |of: &PrimPath, ae: &[&str]| What::Group {
+        of: of.clone(),
+        ae: ae.iter().map(|s| (*s).to_owned()).collect(),
+    };
+    let property = |path: &PrimPath, attr: &str| What::Property {
+        path: path.clone(),
+        attr: attr.to_owned(),
+        keys: Vec::new(),
+    };
+    let stroke = style_group(bae_model::layer_styles::group("frameFX").unwrap());
+    let stroke: Vec<&str> = stroke.iter().map(String::as_str).collect();
+    let mut wrong = Vec::new();
+    for name in [
+        "transform",
+        "anchor",
+        "x-position",
+        "material",
+        "two-masks",
+        "mask-opacity",
+        "trim-end",
+        "contents",
+        "effects",
+        "paint",
+        "style",
+    ] {
+        let shape = matches!(name, "trim-end" | "contents");
+        let mut layer = || match shape {
+            true => fx.layer("shape", json!({})),
+            false => fx.solid(),
+        };
+        let (first, second) = (layer(), layer());
+        if name == "material" {
+            let params =
+                json!({"layers": [first, second], "attr": "three_d", "value": Value::Bool(true)});
+            fx.run("layer.set_attr", params);
+        }
+        fx.apply(name, &[&first]);
+        let items = |folder: &str| -> Vec<What> {
+            let all = fx.stage.children(&first.child(folder).unwrap());
+            all.into_iter().map(What::Item).collect()
+        };
+        let what = match name {
+            "transform" => vec![group(&first, &["ADBE Transform Group"])],
+            "anchor" => vec![property(&first, "transform:anchor_point")],
+            "x-position" => vec![property(&first, "transform:position_x")],
+            "material" => vec![group(&first, &["ADBE Material Options Group"])],
+            "two-masks" => items("masks"),
+            "mask-opacity" => {
+                let mask = &fx.stage.children(&first.child("masks").unwrap())[0];
+                vec![property(mask, "opacity"), property(mask, "expansion")]
+            }
+            "trim-end" => {
+                let inside =
+                    |of: &PrimPath| fx.stage.children(&of.child("contents").unwrap())[0].clone();
+                vec![property(&inside(&inside(&first)), "trim:end")]
+            }
+            "contents" => vec![group(&first, &["ADBE Root Vectors Group"])],
+            "effects" | "paint" => items("effects"),
+            _ => vec![group(&first, &stroke)],
+        };
+        let selected: Vec<_> = what
+            .into_iter()
+            .map(|what| Selected {
+                name: match &what {
+                    What::Item(item) => query::display_name_of(&fx.stage, item),
+                    _ => name.to_owned(),
+                },
+                what,
+            })
+            .collect();
+        let saved = to_write(&fx.stage, &first, &selected).unwrap();
+        assert!(saved.left_out.is_empty(), "{name}: {:?}", saved.left_out);
+        let defs = |m: &str| definitions().into_iter().find(|d| d.match_name == m);
+        let place = (saved.comp.as_str(), saved.layer.as_str());
+        let bytes = bae_interop_ae::aep::write_ffx(&saved.doc, place, &saved.parts, &defs);
+        let bytes = bytes.unwrap_or_else(|e| panic!("{name}: {e}"));
+        // AE takes no path that is a share of the layer's size.
+        let mut words = bytes.windows(4);
+        assert!(!words.any(|w| w[..3] == [0xb3, 0xde, 2] && w[3] & 1 == 1));
+        // (To try them in After Effects.)
+        if let Some(folder) = std::env::var_os("BAE_FFX_OUT") {
+            let folder = std::path::PathBuf::from(folder);
+            std::fs::write(folder.join(format!("{name}.ffx")), &bytes).unwrap();
+        }
+        fx.apply_bytes(name, &bytes, &[&second]);
+        let of = |layer: &PrimPath| {
+            let mut trees = fx.stage.flatten();
+            let mut steps = layer.as_str()[1..].split('/').peekable();
+            while let Some(step) = steps.next() {
+                let mut tree = trees.into_iter().find(|t| t.name == step).unwrap();
+                if steps.peek().is_none() {
+                    for own in ["name", "source"] {
+                        tree.spec.attrs.remove(own);
+                    }
+                    let mut all = BTreeMap::new();
+                    values("", &tree, &mut all);
+                    return all;
+                }
+                trees = tree.children;
+            }
+            unreachable!()
+        };
+        let (had, has) = (of(&first), of(&second));
+        for key in had.keys().chain(has.keys()).collect::<BTreeSet<_>>() {
+            let (had, has) = (had.get(key), has.get(key));
+            // (A group has all of its properties, those at their defaults too.)
+            if had != has && (had.is_some() || name != "material") {
+                wrong.push(format!("{name} {key}\n  had {had:?}\n  has {has:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What `tree` and all in it have, but for the ids they go by in an AE project.
+fn values(at: &str, tree: &PrimTree, out: &mut BTreeMap<String, AttrSpec>) {
+    for (attr, spec) in tree.spec.attrs.iter().filter(|(k, _)| *k != "ae_id") {
+        out.insert(format!("{at} {attr}"), spec.clone());
+    }
+    for child in &tree.children {
+        out.insert(format!("{at}/{}", child.name), AttrSpec::default());
+        values(&format!("{at}/{}", child.name), child, out);
+    }
+}
+
+/// Of a property with some of its keyframes selected these alone are saved; of
+/// a group and what is in it, what is in it; a parameter takes its effect.
+#[test]
+fn what_is_selected_is_what_is_saved() {
+    use bae_motion::preset_save::{Selected, What, to_write};
+    let mut fx = Fx::new();
+    let solid = fx.solid();
+    fx.apply("two-masks", &[&solid]);
+    fx.apply("effects", &[&solid]);
+    let masks = fx.stage.children(&solid.child("masks").unwrap());
+    let effects = fx.stage.children(&solid.child("effects").unwrap());
+    let save = |what: Vec<What>| {
+        let name = String::from("Part");
+        let selected: Vec<_> = what
+            .into_iter()
+            .map(|what| Selected {
+                what,
+                name: name.clone(),
+            })
+            .collect();
+        let saved = to_write(&fx.stage, &solid, &selected).unwrap();
+        let defs = |m: &str| definitions().into_iter().find(|d| d.match_name == m);
+        let place = (saved.comp.as_str(), saved.layer.as_str());
+        let bytes = bae_interop_ae::aep::write_ffx(&saved.doc, place, &saved.parts, &defs);
+        bae_motion::preset::read_preset(&bytes.unwrap(), &|m| defs(m).map(Arc::new)).unwrap()
+    };
+    let property = |path: &PrimPath, attr: &str, keys| What::Property {
+        path: path.clone(),
+        attr: attr.to_owned(),
+        keys,
+    };
+    let second = query::attr_spec(&fx.stage, &masks[1], "opacity").unwrap();
+    let last = *second.keyframes.keys().next_back().unwrap();
+    let one = save(vec![
+        What::Item(masks[1].clone()),
+        property(&masks[1], "opacity", vec![last]),
+        property(&effects[1], "param:0001", Vec::new()),
+    ]);
+    let [mask] = &one.contents[..] else {
+        panic!("{one:?}")
+    };
+    let opacity = &mask.tree.spec.attrs["opacity"].keyframes;
+    let keys: Vec<_> = opacity.iter().map(|(t, k)| (*t, &k.value)).collect();
+    assert_eq!(keys, [(Time::ZERO, &Value::Float(90.0))]);
+    assert!(!mask.tree.spec.attrs.contains_key("path"));
+    let [effect] = &one.effects[..] else {
+        panic!("{one:?}")
+    };
+    assert_eq!(effect.match_name, "ADBE Gaussian Blur 2");
 }

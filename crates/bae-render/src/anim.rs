@@ -28,8 +28,8 @@ use crate::error::RenderError;
 use crate::eval::CompEvaluator;
 use crate::graph::MAX_DEPTH;
 use crate::input::{
-    CustomContent, FootageRef, FrameBlend, LayerContent, RenderComp, RenderEffect, RenderLayer,
-    RenderMask, TrackMatte, hash_value,
+    CustomContent, Dependency, FootageRef, FrameBlend, LayerContent, RenderComp, RenderEffect,
+    RenderLayer, RenderMask, TrackMatte, hash_value,
 };
 use crate::light::{Falloff, Light, LightKind, Material, ShadowMode};
 use crate::motion::{CompMotionBlur, LayerSample};
@@ -922,6 +922,12 @@ impl AnimEvaluator {
             .and_then(|mode| l.track_matte_layer.map(|layer| TrackMatte { layer, mode }));
         if out.active {
             out.content = self.content(stage, l, depth, passed)?;
+            if let LayerSource::Asset { asset, time, .. } = &l.source {
+                out.source = Some(Dependency {
+                    path: asset.clone(),
+                    time: *time,
+                });
+            }
             out.unseen = matches!(&out.content, LayerContent::Comp(_))
                 && matches!(&l.source, LayerSource::Comp { nested: Some(n), .. } if n.unseen);
             if let (LayerKind::Null, LayerSource::Asset { info, .. }) = (&l.kind, &l.source) {

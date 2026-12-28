@@ -840,12 +840,9 @@ impl TimelinePanel {
                             pos2(l + cols.x(Column::Switches), rect.bottom()),
                         ),
                         rid("group_name"),
-                        // Effect rows drag (reorder, copy onto another layer).
-                        if effect.is_some() {
-                            Sense::click_and_drag()
-                        } else {
-                            Sense::click()
-                        },
+                        // Effect rows drag (reorder, copy onto another layer);
+                        // any item to Effects & Presets, to be saved there.
+                        Sense::click_and_drag(),
                     )
                     .labeled_toggle(
                         egui::WidgetType::SelectableLabel,
@@ -889,6 +886,15 @@ impl TimelinePanel {
                             );
                         }
                     }
+                }
+                // A mask, a shape, a text animator; Transform, Effects and the
+                // like stay (AE).
+                if effect.is_none() && crate::session::group_prim(id).is_some() {
+                    crate::drag_feedback::source(
+                        &name,
+                        || crate::drag_feedback::Ghost::of(&name, 1),
+                        || crate::presets::save::Part::Group(id.clone()),
+                    );
                 }
                 if name.clicked() && ui.input(|i| i.modifiers.alt && i.modifiers.shift) {
                     // AE: Alt/Opt+Shift-click hides the group from the outline.
@@ -1392,20 +1398,17 @@ impl TimelinePanel {
             name_rect.right() - 5.0,
             id.with("origin"),
         );
-        // Dragged to the Essential Graphics panel, it is published there.
-        if !attr.starts_with(bae_model::essential::OVERRIDE_PREFIX)
-            && bae_motion::essential::can_publish(stage, path, attr)
-        {
-            crate::drag_feedback::source(
-                &nresp,
-                || crate::drag_feedback::Ghost::of(&nresp, 1),
-                || crate::essential_graphics::PropDrag {
-                    path: path.clone(),
-                    attr: attr.to_owned(),
-                    label: prop_name.clone(),
-                },
-            );
-        }
+        // Dragged to the Essential Graphics panel, it is published there; to
+        // Effects & Presets, it is saved in a preset.
+        crate::drag_feedback::source(
+            &nresp,
+            || crate::drag_feedback::Ghost::of(&nresp, 1),
+            || crate::essential_graphics::PropDrag {
+                path: path.clone(),
+                attr: attr.to_owned(),
+                label: prop_name.clone(),
+            },
+        );
         let hide = nresp.clicked() && ui.input(|i| i.modifiers.alt && i.modifiers.shift);
         if hide {
             // AE: Alt/Opt+Shift-click hides the property from the outline.
@@ -2262,8 +2265,8 @@ fn paint_guide_mark(painter: &egui::Painter, c: egui::Pos2) {
 
 /// The layer's type as AE 26 shows it before the name: T for text, a star for
 /// shapes, the color of a solid (a white one for adjustment layers), a hollow
-/// square for nulls, the comp or footage icon (colour bars for footage whose
-/// file is `missing` or cannot be read).
+/// square for nulls, the comp icon or that of what the footage is (colour bars for footage
+/// whose file is `missing` or cannot be read).
 fn paint_layer_type(
     painter: &egui::Painter,
     stage: &bae_model::Stage,
@@ -2311,7 +2314,11 @@ fn paint_layer_type(
         "pre_comp" => icons::paint(painter, square.expand(2.0), Icon::Composition, color::ICON),
         "footage" if missing => crate::footage_status::paint_icon(painter, square.expand(1.0)),
         "footage" | "audio" => {
-            icons::paint(painter, square.expand(2.0), Icon::Footage, color::ICON)
+            let source = stage.prim(layer);
+            let source = source.and_then(|l| l.value("source")?.as_prim_ref().cloned());
+            if let Some(item) = source.and_then(|s| stage.prim(&s)) {
+                crate::item_icon::Media::of(&item).paint(painter, square.expand(2.0));
+            }
         }
         _ => {}
     }

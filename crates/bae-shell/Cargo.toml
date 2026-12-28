@@ -54,6 +54,8 @@ egui.workspace = true
 egui-wgpu.workspace = true
 # Screenshots of an HDR window (already in the tree via bae-render).
 half.workspace = true
+# The picture in Preferences ▸ About (already in the tree via bae-render).
+png.workspace = true
 # accesskit: VoiceOver / Narrator / UI Automation see the labelled widgets (issue #116).
 egui-winit = { workspace = true, features = ["accesskit"] }
 muda.workspace = true
@@ -75,7 +77,7 @@ wry.workspace = true
 # Save As on Windows drives IFileSaveDialog itself (`shell::win_save`, issue #126).
 # Same 0.62 line wgpu-hal already links; only the shell dialog bindings are added.
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_UI_Controls", "Win32_UI_Controls_Dialogs", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Com", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_Controls", "Win32_UI_Controls_Dialogs", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Com", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 windows-core = { workspace = true, features = ["std"] }
 
 # Projects opened from Finder (double-click, Dock drop) arrive as an Apple event:
@@ -95,7 +97,6 @@ cc.workspace = true
 bae-cep = { workspace = true, features = ["test-signing"] }
 # Two documents sharing a project through a running hub (document tests).
 bae-hub = { path = "../../services/bae-hub" }
-png.workspace = true
 # Unpacks the .aep test fixtures of bae-interop-ae (already a workspace dependency).
 flate2.workspace = true
 # Glyph coverage test (ui_text.rs) reads font character maps; already linked through

@@ -49,6 +49,7 @@ pub(crate) mod arbitrary_map;
 mod color;
 mod default_camera;
 mod ffx;
+mod ffx_write;
 mod font_records;
 mod footage_colors;
 mod found;
@@ -74,6 +75,7 @@ pub use ffx::{
     Ffx, FfxContent, FfxEffect, FfxProperty, FfxStyle, PER_CHAR_3D, PRESET_LAYER, ffx_effect,
     is_ffx, read_ffx,
 };
+pub use ffx_write::{FfxPart, write_ffx};
 pub use font_records::{FontRecord, FontRecords, plainly_named_texts, with_font_records};
 pub use found::FoundFootage;
 pub use lumetri::place_luts;

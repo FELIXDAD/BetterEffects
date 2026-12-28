@@ -1491,6 +1491,21 @@ fn a_curve_file_becomes_the_maps_of_ps_arbitrary_map() {
     assert_eq!(maps.to_amp()[255], 128);
 }
 
+/// What Save Animation Preset saves with `effects` selected, read back.
+fn saved(fx: &Fx, effects: &[PrimPath]) -> crate::presets::Preset {
+    use crate::presets::save::to_save;
+    let session = fx.resources.get::<SharedSession>().unwrap();
+    session.lock().select_effects(effects.to_vec());
+    let what = to_save(&fx.stage, session).unwrap();
+    let what = bae_motion::preset_save::to_write(&fx.stage, &what.layer, &what.selected).unwrap();
+    assert!(what.left_out.is_empty(), "{:?}", what.left_out);
+    let defs = |m: &str| crate::effects::definition(m).map(|d| (*d).clone());
+    let place = (what.comp.as_str(), what.layer.as_str());
+    let bytes = bae_interop_ae::aep::write_ffx(&what.doc, place, &what.parts, &defs).unwrap();
+    let read = bae_motion::preset::read_preset(&bytes, &|m| crate::effects::definition(m));
+    read.unwrap().into()
+}
+
 #[test]
 fn animation_presets_save_and_apply_effects_with_their_values() {
     let mut fx = Fx::new();
@@ -1502,13 +1517,13 @@ fn animation_presets_save_and_apply_effects_with_their_values() {
     let blur = PrimPath::new(out["effects"][0].as_str().unwrap()).unwrap();
     fx.run(
         "attr.set",
-        json!({"path": blur, "attr": "param:1", "value": {"type": "float", "value": 25.0}}),
+        json!({"path": blur, "attr": "param:0001", "value": {"type": "float", "value": 25.0}}),
     );
     // Save: the layer's effects and their values.
-    let preset = crate::presets::preset_of(&fx.stage, &[blur], bae_model::Time::ZERO);
+    let preset = saved(&fx, &[blur]);
     assert_eq!(preset.content.effects[0].match_name, "ADBE Gaussian Blur 2");
     assert_eq!(
-        preset.content.effects[0].values.get("param:1"),
+        preset.content.effects[0].values.get("param:0001"),
         Some(&Value::Float(25.0))
     );
     // Apply to another layer: the effect with the stored value, one step.
@@ -1522,7 +1537,7 @@ fn animation_presets_save_and_apply_effects_with_their_values() {
     let applied = PrimPath::new(out["effects"][0].as_str().unwrap()).unwrap();
     let v = fx.stage.prim(&applied).unwrap();
     assert_eq!(
-        bae_motion::query::static_value(&v, "param:1"),
+        bae_motion::query::static_value(&v, "param:0001"),
         Some(Value::Float(25.0))
     );
     // Applied from a preset file, then Cmd+Opt+Shift+F on a third layer:
@@ -1563,7 +1578,7 @@ fn animation_presets_save_and_apply_effects_with_their_values() {
     assert_eq!(applied.len(), 1, "one effect on the third layer");
     let v = fx.stage.prim(&applied[0]).unwrap();
     assert_eq!(
-        bae_motion::query::static_value(&v, "param:1"),
+        bae_motion::query::static_value(&v, "param:0001"),
         Some(Value::Float(25.0))
     );
     assert_eq!(
@@ -1886,7 +1901,7 @@ fn after_effects_presets_are_listed_in_their_folders() {
     let mut fx = Fx::new();
     let layer = fx.comp_with_layer();
     let blur = fx.apply(&layer, "ADBE Gaussian Blur 2");
-    let preset = crate::presets::preset_of(&fx.stage, &[blur], bae_model::Time::ZERO);
+    let preset = saved(&fx, &[blur]);
     let preset = serde_json::to_vec(&preset).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let (ae, user) = (dir.path().join("ae"), dir.path().join("user"));
@@ -1999,7 +2014,7 @@ fn presets_out_of_sight_are_not_laid_out() {
     let mut fx = Fx::new();
     let layer = fx.comp_with_layer();
     let blur = fx.apply(&layer, "ADBE Gaussian Blur 2");
-    let preset = crate::presets::preset_of(&fx.stage, &[blur], bae_model::Time::ZERO);
+    let preset = saved(&fx, &[blur]);
     let preset = serde_json::to_vec(&preset).unwrap();
     let dir = tempfile::tempdir().unwrap();
     for n in 0..600 {
@@ -2733,7 +2748,7 @@ fn animation_presets_keep_their_keyframes_from_the_current_time() {
         1.5,
         json!({"type": "int", "value": 2}),
     );
-    let preset = crate::presets::preset_of(&fx.stage, std::slice::from_ref(&blur), secs(0.5));
+    let preset = saved(&fx, std::slice::from_ref(&blur));
     let other = fx.solid();
     let out = fx.run(
         "effect.apply_preset",
@@ -2934,6 +2949,15 @@ fn missing_effects_are_named_and_revealed_by_ff() {
     );
     let blur = bae_motion::effect::effects_of(&fx.stage, &layer)[0].clone();
     assert!(!is_missing(&fx.stage, &blur));
+    // Where to see why.
+    let says_why = |fx: &Fx| {
+        let texts = drawn_texts(fx, &mut crate::EffectControlsPanel::default());
+        let page = ["Plug-in & Script Folders", "插件和脚本文件夹"];
+        texts
+            .iter()
+            .any(|t| page.iter().any(|page| t.contains(page)))
+    };
+    assert!(says_why(&fx));
     // Cineware and mocha shape are not missing: BAE does not support them, and
     // says so only here.
     for (match_name, name) in [
@@ -2947,6 +2971,7 @@ fn missing_effects_are_named_and_revealed_by_ff() {
         );
         assert!(!is_missing(&fx.stage, &missing));
         assert_eq!(shown_name(&fx.stage, &missing), "Unknown Glow");
+        assert!(!says_why(&fx));
         let mut panel = crate::EffectControlsPanel::default();
         let texts = drawn_texts(&fx, &mut panel);
         assert!(
@@ -3540,4 +3565,116 @@ fn a_checkbox_says_what_it_is_where_ae_says_it() {
     assert_eq!(named(&pseudo), BoxText::Name);
     pseudo.params[0].flags.nameless = true;
     assert_eq!(named(&pseudo), BoxText::Beside);
+}
+
+/// Save Animation Preset (AE 26.2): grey with nothing but a layer selected and
+/// for a selection across layers; what is selected of one layer goes into an
+/// `.ffx` in After Effects' folder of the user's presets, and the panel lists
+/// it. Dragged onto the panel, a property is saved alone, or with all
+/// that is selected when it is part of that.
+#[test]
+fn what_is_selected_or_dragged_onto_the_panel_is_saved() {
+    use crate::presets::save::{Part, WritePreset, can_save};
+    use bae_ui::files::{FilePicker, OpenRequest, SaveRequest, SharedFilePicker};
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+    struct Picker(Arc<Mutex<Vec<SaveRequest>>>);
+    impl FilePicker for Picker {
+        fn open(&self, _: &OpenRequest) -> Vec<PathBuf> {
+            Vec::new()
+        }
+        fn save(&self, request: &SaveRequest) -> Option<PathBuf> {
+            self.0.lock().unwrap().push(request.clone());
+            Some(request.directory.as_ref()?.join(&request.file_name))
+        }
+    }
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let session = fx.resources.get::<SharedSession>().unwrap().clone();
+    let blur = fx.apply(&layer, "ADBE Gaussian Blur 2");
+    let other = fx.solid();
+    let tint = fx.apply(&other, "ADBE Tint");
+
+    let dir = tempfile::tempdir().unwrap();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let picker = SharedFilePicker::new(Picker(asked.clone()));
+    fx.resources.insert(picker);
+    let write: WritePreset = Arc::new(|what| {
+        let defs = |m: &str| crate::effects::definition(m).map(|d| (*d).clone());
+        let place = (what.comp.as_str(), what.layer.as_str());
+        let bytes = bae_interop_ae::aep::write_ffx(&what.doc, place, &what.parts, &defs);
+        Ok((bytes.map_err(|e| e.to_string())?, Vec::new()))
+    });
+    fx.resources.insert(crate::presets::save::Writer(write));
+    let own = bae_aex::PresetFolder {
+        app: "After Effects 2026".into(),
+        path: dir.path().to_owned(),
+        own: true,
+    };
+    let find = Box::new(move || vec![own.clone()]);
+    let index = crate::presets::PresetIndex::new(dir.path().join("bae"), find);
+    index.scan();
+    let index = Arc::new(index);
+    fx.resources.insert(index.clone());
+
+    session.lock().select_effects(Vec::new());
+    session.lock().selected_layers = vec![layer.clone()];
+    assert!(!can_save(&fx.stage, &session), "a layer alone");
+    session
+        .lock()
+        .select_effects(vec![blur.clone(), tint.clone()]);
+    assert!(!can_save(&fx.stage, &session), "of two layers");
+
+    // One effect and a property of the same layer, from the menu.
+    let rotation = (layer.clone(), "transform:rotation".to_owned());
+    session.lock().select_effects(vec![blur.clone()]);
+    session.lock().selected_props = vec![rotation.clone()];
+    assert!(can_save(&fx.stage, &session));
+    session.lock().selected_layers.push(other.clone());
+    assert!(!can_save(&fx.stage, &session), "another layer too");
+    session.lock().selected_layers.pop();
+    let mut panel = browser::EffectsPanel::default();
+    let save = |fx: &Fx| {
+        let mut requests = PanelRequests::default();
+        let id = PanelId::new("effects");
+        let resources = &fx.resources;
+        let cx = PanelContext::new(&id, "", &fx.stage, &fx.author, resources, &mut requests);
+        crate::presets::save(&cx, &session);
+        let request = asked.lock().unwrap().pop().expect("a file is asked for");
+        let path = request.directory.unwrap().join(&request.file_name);
+        crate::presets::read(&path).unwrap_or_else(|| panic!("{}", path.display()))
+    };
+    let both = save(&fx);
+    assert_eq!(both.effects.len(), 1);
+    assert_eq!(both.properties[0].attr, "transform:rotation");
+    index.scan();
+    let listed = index.entries();
+    let listed: Vec<_> = listed
+        .iter()
+        .map(|e| (e.name.as_str(), &e.effect))
+        .collect();
+    assert_eq!(listed, [("Untitled", &None)]);
+
+    // Dragged: the tint of the other layer is not selected, the rotation is.
+    let mut drop_on_panel = |fx: &Fx, part: Part| {
+        let pos = egui::pos2(200.0, 300.0);
+        fx.frame_with_input("effects", &mut panel, vec![egui::Event::PointerMoved(pos)]);
+        egui::DragAndDrop::set_payload(&fx.ctx, part);
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        fx.frame_with_input("effects", &mut panel, vec![button(true)]);
+        let (requests, _) = fx.frame_with_input("effects", &mut panel, vec![button(false)]);
+        let ids: Vec<_> = requests.invocations.iter().map(|i| i.id.clone()).collect();
+        assert_eq!(ids, [crate::actions::ids::SAVE_PRESET]);
+        save(fx)
+    };
+    let alone = drop_on_panel(&fx, Part::Effect(tint));
+    assert_eq!(alone.effects[0].match_name, "ADBE Tint");
+    assert!(alone.properties.is_empty());
+    let selected = drop_on_panel(&fx, Part::Property(rotation.0, rotation.1));
+    assert_eq!((selected.effects.len(), selected.properties.len()), (1, 1));
 }

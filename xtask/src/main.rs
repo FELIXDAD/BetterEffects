@@ -7,7 +7,7 @@
 //! - `icons`: render the application icon into `assets/icons/app/`.
 //! - `schemas`: write what agents read about the commands' parameters into
 //!   `crates/bae-model/command-schemas.txt`.
-//! - `update-key`, `sign`: the signatures BAE checks before it updates itself.
+//! - `update-key`, `sign`, `verify`: the signatures BAE checks before it updates itself.
 //!
 //! Kept deliberately small: no CLI framework, arguments are parsed by hand.
 
@@ -45,6 +45,7 @@ Tasks:
             (after a command was added or its parameters changed)
   update-key  Make the key that signs packages, print the public half
   sign    Sign packages for BAE's own updates: <package>.sig beside each
+  verify  Look at the signatures beside packages as BAE does before it installs one
   help    Show this message
 
 Sizes are reported in MiB (1 MiB = 1024 * 1024 bytes). When GITHUB_STEP_SUMMARY is set,
@@ -67,6 +68,7 @@ fn main() -> ExitCode {
         Some("schemas") => schemas(),
         Some("update-key") => sign::key(rest),
         Some("sign") => sign::sign(rest),
+        Some("verify") => sign::verify(rest),
         Some(other) => Err(anyhow::anyhow!(
             "unknown task `{other}` (run `cargo xtask help`)"
         )),

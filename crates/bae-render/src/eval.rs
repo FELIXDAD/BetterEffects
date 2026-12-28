@@ -514,6 +514,13 @@ impl<'a> MockPass<'a> {
                 });
             if out.active {
                 out.content = self.content(layer, &kind, local, depth)?;
+                out.source = match sample(layer, "source", local) {
+                    Some(Value::PrimRef(path) | Value::AssetRef(path)) => stage
+                        .prim(&path)
+                        .is_some_and(|v| v.is_a(&PrimType::ASSET))
+                        .then_some(crate::input::Dependency { path, time: local }),
+                    _ => None,
+                };
                 out.effects = self.effects(layer, local);
                 if !boolean(layer, "effects_enabled", local).unwrap_or(true) {
                     out.effects_off = !out.effects.is_empty();

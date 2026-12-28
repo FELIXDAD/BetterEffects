@@ -6,7 +6,7 @@
 //! [`Cutter::enlarge`] puts the outline back on the image's edges.
 use std::sync::Arc;
 
-use bae_gpu::wgpu::{self, util::DeviceExt};
+use bae_gpu::{BufferInit as _, wgpu};
 use bae_render::{GpuImage, IRect, RenderError};
 
 use crate::{
@@ -518,7 +518,7 @@ impl<'a> Cutter<'a> {
         bytes.resize(bytes.len().max(32), 0);
         self.rt
             .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            .buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("bae.vision.cut.seeds"),
                 contents: &bytes,
                 usage: wgpu::BufferUsages::STORAGE,

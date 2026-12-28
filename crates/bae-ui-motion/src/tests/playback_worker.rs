@@ -1337,6 +1337,77 @@ fn edits_faster_than_frames_do_not_stop_playback() {
     }
 }
 
+/// Only a solid's color is another: set in Solid Settings, taken back, set by somebody else
+/// in a shared project. The picture follows each time; a solid that is not in the comp
+/// changes nothing.
+#[test]
+fn a_solid_in_another_color_is_drawn_again() {
+    use bae_model::{PrimPath, Stage, Sublayer, SublayerId};
+    use serde_json::json;
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut h = super::Harness::new();
+    let (comp, solid, _) = h.comp_with_layers();
+    let (_, other, _) = h.comp_with_layers();
+    let rate = FrameRate::FPS_60;
+    let registry = Arc::new(ViewportTextureRegistry::new());
+    let mut worker = PlaybackPreview::new(gpu, registry.clone());
+    let range = TimeRange::new(Time::ZERO, rate.frame_to_time(1));
+    let mut shown = |h: &super::Harness| {
+        let deadline = crate::tests::hang_deadline();
+        loop {
+            for e in registry.snapshot() {
+                if e.texture.is_some() {
+                    registry.set_display_handle(e.id, Some(e.id.raw()));
+                }
+            }
+            let picture = worker.poll(
+                &h.stage,
+                &h.resources,
+                &comp,
+                Time::ZERO,
+                rate,
+                range,
+                false,
+                0,
+                [1; 2],
+                true,
+                &h.ctx,
+            );
+            if let Some((image, _, _)) = picture
+                && worker.rests()
+            {
+                return (image.handle, worker.frames_rendered());
+            }
+            assert!(Instant::now() < deadline, "{}", worker.debug_state());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let paint = |layer: &PrimPath, color: [f64; 4]| json!({ "target": layer, "color": color });
+    let red = shown(&h);
+    h.run("solid.set_settings", paint(&other, [0., 1., 0., 1.]));
+    assert_eq!(shown(&h), red, "a solid of another comp");
+    h.run("solid.set_settings", paint(&solid, [0., 0., 1., 1.]));
+    let blue = shown(&h);
+    assert_eq!(blue.1, red.1 + 1, "drawn once more");
+    h.stage.undo(&h.author).unwrap();
+    let back = shown(&h);
+    assert_ne!(back.0, blue.0, "taken back");
+    let id = SublayerId::root();
+    let snapshot = h.stage.sublayer(&id).unwrap().export_snapshot().unwrap();
+    let peer = Sublayer::from_snapshot(id.clone(), &snapshot).unwrap();
+    let mut peer = Stage::from_sublayers(vec![peer]).unwrap();
+    let edit = paint(&solid, [0., 1., 0., 1.]);
+    h.reg
+        .execute(&mut peer, &h.author, "solid.set_settings", edit)
+        .unwrap();
+    let seen = h.stage.sublayer(&id).unwrap().version();
+    let updates = peer.sublayer(&id).unwrap().export_updates(&seen).unwrap();
+    assert!(!h.stage.import_updates(&id, &updates).unwrap().is_empty());
+    assert_ne!(shown(&h).0, back.0, "somebody else's color");
+}
+
 #[test]
 fn remote_edit_keeps_unrelated_hidden_and_trimmed_frames_on_the_gpu() {
     use bae_model::{PrimPath, Stage, Sublayer, SublayerId, Value};

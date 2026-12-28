@@ -337,6 +337,16 @@ pub struct TableRow {
     pub buttons: &'static [&'static str],
 }
 
+/// A note of those the host fills in ([`SettingsDialog::set_notes`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Note {
+    /// What it is about.
+    pub name: String,
+    pub text: String,
+    /// Where that is; also shown when the pointer is on it.
+    pub path: String,
+}
+
 /// The Preferences window.
 #[derive(Default)]
 pub struct SettingsDialog {
@@ -350,6 +360,8 @@ pub struct SettingsDialog {
     save_theme_name: Option<String>,
     display_changed: bool,
     page: usize,
+    /// The page the list was last scrolled to.
+    listed: Option<usize>,
     draft: Preferences,
     requests: Vec<Request>,
     audio_device: String,
@@ -363,12 +375,16 @@ pub struct SettingsDialog {
     host_buttons: Vec<String>,
     /// Host buttons the host greys for now ([`Self::set_button_enabled`]).
     greyed_buttons: Vec<String>,
+    /// Buttons that are not drawn.
+    left_out: Vec<String>,
     /// Values the host fills in for `<…>` placeholders ([`Self::set_info`]).
     infos: Vec<(String, String)>,
     /// The rows of the tables the host fills, by the table's label; and which row of which
     /// is chosen.
     tables: Vec<(&'static str, Vec<TableRow>)>,
     chosen: Option<(&'static str, usize)>,
+    /// The notes the host fills in, each a name with a text, by their title.
+    notes: Vec<(&'static str, Vec<Note>)>,
     /// Host buttons for the row chosen.
     row_buttons: &'static [&'static str],
     /// The UI language when the window opened and the Language value shown: a
@@ -386,7 +402,12 @@ pub struct SettingsDialog {
     color_before: Option<(&'static str, String)>,
     /// A custom skin's color being picked: the skin before, for Cancel.
     skin_edit: Option<skins::SkinEdit>,
+    /// Draws the page called About ([`Self::with_about`]).
+    about: Option<HostPage>,
 }
+
+/// A page only the host can draw; what was pressed on it that the host has to run.
+pub type HostPage = Box<dyn FnMut(&mut Ui) -> Option<&'static str> + Send>;
 
 impl SettingsDialog {
     /// Update the Audio page from the already-open preview stream.
@@ -410,10 +431,22 @@ impl SettingsDialog {
         self.audio_buffer_ms = buffer_ms;
     }
 
+    /// The page called About: it has pictures and links of the program's own.
+    pub fn with_about(mut self, page: HostPage) -> Self {
+        self.about = Some(page);
+        self
+    }
+
     /// Buttons the host handles from [`Self::take_requests`]; every other button
     /// is drawn disabled.
     pub fn with_host_buttons(mut self, ids: &[&str]) -> Self {
         self.host_buttons = ids.iter().map(|s| (*s).to_owned()).collect();
+        self
+    }
+
+    /// Buttons of the pages that this host has no use for: they are not drawn.
+    pub fn without_buttons(mut self, ids: &[&str]) -> Self {
+        self.left_out = ids.iter().map(|s| (*s).to_owned()).collect();
         self
     }
 
@@ -444,6 +477,12 @@ impl SettingsDialog {
         }
         self.tables.retain(|(of, _)| *of != label);
         self.tables.push((label, rows));
+    }
+
+    /// Fills the notes called `title`.
+    pub fn set_notes(&mut self, title: &'static str, notes: Vec<Note>) {
+        self.notes.retain(|(of, _)| *of != title);
+        self.notes.push((title, notes));
     }
 
     /// The row chosen in the table called `label`.
@@ -483,6 +522,7 @@ impl SettingsDialog {
         self.page = page
             .and_then(|id| PAGES.iter().position(|p| p.id == id))
             .unwrap_or(0);
+        self.listed = None;
         self.draft = current.clone();
         if let Some(total) = self.installed_ram {
             self.draft.set_installed_ram(total);
@@ -736,6 +776,11 @@ impl SettingsDialog {
                     color::TEXT
                 },
             );
+            // In a low window the list is longer than its room.
+            if selected && self.listed != Some(i) {
+                self.listed = Some(i);
+                ui.scroll_to_rect_animation(rect, None, egui::style::ScrollAnimation::none());
+            }
             if resp.clicked() {
                 self.page = i;
             }
@@ -829,6 +874,7 @@ impl SettingsDialog {
                 });
                 ui.add_space(8.0);
             }
+            Item::Button(id, _) if self.left_out.iter().any(|out| out == id) => {}
             Item::Button(id, label) => {
                 if *id == "scripting_expressions.expr_save_theme" {
                     if dialog::button(ui, tr(label), 0.0).clicked() {
@@ -920,6 +966,28 @@ impl SettingsDialog {
                         });
                         ui.add_space(40.0);
                     });
+            }
+            Item::Notes(title) => {
+                let notes = self.notes.iter().find(|(of, _)| of == title);
+                let notes = notes.map(|(_, notes)| &notes[..]).unwrap_or_default();
+                if notes.is_empty() {
+                    return;
+                }
+                ui.label(tr(title));
+                for note in notes {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&note.name).color(color::TEXT_STRONG));
+                        let path = RichText::new(&note.path).color(color::TEXT_DIM);
+                        let shown = ui.add(egui::Label::new(path).truncate());
+                        shown.on_hover_text(&note.path);
+                    });
+                    ui.add(egui::Label::new(&note.text).wrap());
+                }
+                ui.add_space(8.0);
+            }
+            Item::Preview("about") => {
+                let pressed = self.about.as_mut().and_then(|draw| draw(ui));
+                self.requests.extend(pressed.map(str::to_owned));
             }
             Item::Preview(_) => expression_preview::show(ui, &self.draft),
             Item::When(w, item) => {
