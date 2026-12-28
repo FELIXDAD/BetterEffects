@@ -867,6 +867,7 @@ fn run(
                         "effect": e.shortage.name,
                         "used": e.shortage.used,
                         "asked": e.shortage.asked,
+                        "without_own_motion_blur": e.shortage.own_blur,
                         "frames": e.frames,
                     }))
                     .collect::<Vec<_>>(),
