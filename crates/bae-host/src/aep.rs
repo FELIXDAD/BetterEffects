@@ -287,9 +287,14 @@ pub fn write_for(
     version: u32,
 ) -> anyhow::Result<Vec<String>> {
     let older = aep::Older::named(&version.to_string());
+    let what = Saving {
+        stage,
+        base_dir,
+        view: None,
+    };
     let write = |without| match older {
-        Some(to) => write_older_copy(stage, base_dir, None, without, path, to).map(drop),
-        None => write_aep(stage, base_dir, None, without, path).map(drop),
+        Some(to) => write_older_copy(what, None, without, path, to).map(drop),
+        None => write_aep(what, None, without, path).map(drop),
     };
     let Err(refused) = write(false) else {
         return Ok(Vec::new());
