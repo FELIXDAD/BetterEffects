@@ -5201,8 +5201,8 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.request_redraw();
                 }
             }
-            UserEvent::Folders(crate::folders::Told::List(folders)) => {
-                self.workspace.set_folders(&folders);
+            UserEvent::Folders(crate::folders::Told::List(folders, unused)) => {
+                self.workspace.set_folders(&folders, &unused);
                 self.request_redraw();
             }
             UserEvent::Folders(crate::folders::Told::Searched(text)) => {
