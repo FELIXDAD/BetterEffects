@@ -22,6 +22,9 @@ pub struct Document {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Layer {
     pub key: LayerKey,
+    /// The record's place among the file's layer records: what an index key
+    /// (`LayerKey::Index`) names, even when Photoshop also gave the layer an ID.
+    pub index: u32,
     pub name: String,
     pub origin: [i32; 2],
     pub size: [u32; 2],
@@ -88,6 +91,19 @@ impl Document {
         if matches!(key, LayerKey::Id(_)) && same.is_some() {
             return Some(key);
         }
+        // An index key (an .aep project keeps the layer's place among the file's
+        // layer records): the same place still holding the name the project
+        // knows is that layer, even when the file has Photoshop IDs as well and
+        // the name repeats (a template's guide layers). The unique-name lookup
+        // below cannot find those, and a file saved from Photoshop used to lose
+        // every one of them.
+        if let LayerKey::Index(i) = key
+            && let Some(layer) = layers
+                .iter()
+                .find(|l| l.index == i && name.is_none_or(|n| n == l.name))
+        {
+            return Some(layer.key);
+        }
         let mut named = layers.iter().filter(|l| Some(l.name.as_str()) == name);
         if let Some(first) = named.next()
             && named.next().is_none()
@@ -147,6 +163,7 @@ fn describe_node(
     }
     Ok(Layer {
         key: layer_key(rec, index),
+        index: index as u32,
         name: rec.name(),
         origin,
         size: extent,
