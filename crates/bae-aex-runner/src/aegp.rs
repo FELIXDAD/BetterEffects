@@ -3239,7 +3239,8 @@ unsafe extern "C" fn is_render_engine(engine: *mut ae::PF_Boolean) -> ae::PF_Err
     // SAFETY: `engine` is the plug-in's out value.
     match unsafe { fresh(engine) } {
         Some(out) => {
-            *out = 0;
+            // (A trial.)
+            *out = std::env::var_os("BAE_AEX_ENGINE").is_some().into();
             ok()
         }
         None => bad(),
