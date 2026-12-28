@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use bae_model::{AttrSpec, EffectDef, Keyframe, ParamKind, Time, Value};
+use bae_model::{AttrSpec, ColdCollect, EffectDef, Keyframe, ParamKind, Time, Value};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -311,7 +311,7 @@ pub(crate) fn retime(tree: &mut bae_model::PrimTree, to: &dyn Fn(Time) -> Time) 
         a.keyframes = std::mem::take(&mut a.keyframes)
             .into_iter()
             .map(|(t, k)| (to(t), k))
-            .collect();
+            .cold_map();
     }
     tree.children.iter_mut().for_each(|c| retime(c, to));
 }
