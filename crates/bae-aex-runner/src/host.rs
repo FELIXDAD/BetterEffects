@@ -5976,9 +5976,39 @@ impl Module {
         crate::opengl::before(cmd);
         let doing = crate::crash::doing(name);
         let began = trace::timing_on().then(std::time::Instant::now);
-        fill_stack();
-        // SAFETY: the protocol call; every pointer is valid for its duration.
-        let code = unsafe { self.hand(cmd, call, in_data, &mut out, params, output, extra) };
+        // (A trial: `BAE_AEX_THREAD`, frames on a thread of their own, whose stack is new, or
+        // filled with `BAE_AEX_STACK` as here.)
+        static OTHER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let other = *OTHER.get_or_init(|| std::env::var_os("BAE_AEX_THREAD").is_some());
+        let frame = [
+            ae::PF_Cmd_SMART_PRE_RENDER,
+            ae::PF_Cmd_SMART_RENDER,
+            ae::PF_Cmd_RENDER,
+        ]
+        .contains(&(cmd as _));
+        let code = if other && frame {
+            struct Sent<T>(T);
+            // SAFETY: a trial: this thread waits for the other one.
+            unsafe impl<T> Send for Sent<T> {}
+            let all = Sent((self, call, &mut *in_data, &mut out, params, output, extra));
+            std::thread::scope(|scope| {
+                let on = std::thread::Builder::new().stack_size(4 << 20);
+                on.spawn_scoped(scope, move || {
+                    let all = all;
+                    let Sent((this, call, in_data, out, params, output, extra)) = all;
+                    fill_stack();
+                    // SAFETY: as below.
+                    unsafe { this.hand(cmd, call, in_data, out, params, output, extra) }
+                })
+                .unwrap()
+                .join()
+                .unwrap()
+            })
+        } else {
+            fill_stack();
+            // SAFETY: the protocol call; every pointer is valid for its duration.
+            unsafe { self.hand(cmd, call, in_data, &mut out, params, output, extra) }
+        };
         if let Some(began) = began {
             eprintln!(
                 "bae-aex-runner timing: {name} {:.2} ms",
