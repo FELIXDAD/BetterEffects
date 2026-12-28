@@ -24,10 +24,12 @@ python tools\ae\clipboard\clipboard.py look premiere-clip --out D:\AITEMP\bae-cl
 
 ## 来回一趟（`round_trip.py`）
 
-在 AE 里复制十种图层，到 BAE 的窗口里真的按 Ctrl+V，再用 Ctrl+Alt+Shift+A 送回 AE。比三样：几个时刻的画面（AE 的、BAE 的、回到 AE 的），脚本读得到的每个属性，在 AE 里撤销后还剩什么。然后把做不了的情况各试一次（选择变了、没选、开着对话框、正在渲染、没有合成、AE 没开），看 BAE 说的话对不对。
+在 AE 里真的按 Ctrl+C 复制十种图层，到 BAE 的窗口里按 Ctrl+V，再用 Ctrl+Alt+Shift+A 送回 AE。比三样：几个时刻的画面（AE 的、BAE 的、回到 AE 的），脚本读得到的每个属性，在 AE 里按一次 Ctrl+Z 后还剩什么。然后把做不了的情况各试一次（选择变了、没选、开着对话框、正在渲染、没有合成、AE 没开），看 BAE 说的话对不对。
 
 ```
 python tools\ae\clipboard\round_trip.py 路径\bae.exe 输出文件夹
 ```
 
-要 `pip install pillow`。会占用键盘、鼠标和剪贴板；跑之前关掉 AE。
+要 `pip install pillow`。会占用键盘、鼠标和剪贴板；用户的剪贴板先记下来，跑完放回去，里面是图片或文件时不开始。
+
+它自己开一个 AE，只认自己开的那个，别的 AE 开着也可以：那时先把自己的 AE 排到别的下面，看 BAE 找的是不是刚才复制的那一个。加 `--which` 还会往上面那个 AE 递一段只写一个小文件的脚本，看 AE 把脚本交给谁；别的 AE 不是自己开的就不要加。

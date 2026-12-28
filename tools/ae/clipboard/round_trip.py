@@ -2,7 +2,8 @@ r"""Layers from After Effects to BAE and back, as a person does it (Windows).
 
     python round_trip.py path\to\bae.exe out_folder [--ae ...\AfterFX.exe]
 
-Starts an After Effects and a BAE of its own (needs AE closed), copies ten kinds of layers in AE, presses
+Starts an After Effects and a BAE of its own (another AE may be open: BAE has to ask the one that
+copied then), copies ten kinds of layers in AE, presses
 Ctrl+V in BAE's window, sends them back with Ctrl+Alt+Shift+A, and compares: the picture of each (AE's,
 BAE's, AE's again) and every property AE's scripts can read. Then what BAE says where it cannot be done.
 Takes the keyboard, the mouse and the clipboard: only while nobody uses the computer. Needs Pillow, and
@@ -24,35 +25,44 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "windows")]
 import clipboard as clip  # noqa: E402
-from bae_window import CTRL, HOME_NEW_PROJECT, PLACES, SHIFT, C, Results, U, W, click, press, start, until  # noqa: E402
+from bae_window import CTRL, HOME_NEW_PROJECT, PLACES, SHIFT, C, K, Results, U, W, click, press, start, until  # noqa: E402
 
 ALT = 0x12
 TEN = ["Solid", "Animated", "Text", "Shape", "Still", "Film", "Precomp", "Null", "Adjustment", "Camera", "Light"]
 TIMES = [0, 0.52, 1, 2]
+PICTURES_AND_FILES = {2, 8, 15, 17}
 
 
 class Ae:
     """An After Effects of this test's, that runs scripts."""
 
-    def __init__(self, exe, folder, desk):
-        self.exe, self.folder, self.desk, self.n = exe, folder, desk, 0
-        if os.environ.get("AE_IS_OPEN"):  # Whoever starts this has opened one for it.
-            return
-        if clip.running():
-            sys.exit("After Effects is open: not this test's")
-        subprocess.Popen([exe])
-        until(lambda: clip.Ae.window(None), 120, "After Effects")
-        time.sleep(12)
+    def __init__(self, folder, process):
+        self.folder, self.process, self.n = folder, process, 0
+
+    @staticmethod
+    def open(exe, folder):
+        """Starts one, beside those that are open, and gives its process."""
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir(parents=True)
+        script = f"$.global.BAE_TURNS='{folder.as_posix()}';$.evalFile('{(HERE / 'turns.jsx').as_posix()}');"
+        return subprocess.Popen([exe, "-m", "-so", script]).pid
+
+    def windows(self, others=False):
+        """Its main windows, or those of the others, the topmost first."""
+        return [w for w in windows("AE_CApplication") if (process_of(w) == self.process) != others]
 
     def run(self, body, wait=60):
-        """What `body` puts into `r`."""
+        """What `body` puts into `r`; without `wait` it is only begun."""
         self.n += 1
         name, d = f"run-{self.n}", self.folder.as_posix()
-        (self.folder / f"{name}.jsx").write_text(
+        part = self.folder / f"{name}.tmp"
+        part.write_text(
             "(function(){var r='';try{" + body + "}catch(e){r='! '+e.message+' (line '+e.line+')';}"
             f"var f=new File('{d}/{name}.part');f.encoding='UTF-8';f.open('w');f.write(String(r));f.close();f.rename('{name}.txt');}})();",
             encoding="utf-8-sig")
-        subprocess.Popen([self.exe, "-so", f"$.evalFile('{d}/{name}.jsx')"])
+        part.rename(self.folder / f"{name}.jsx")
+        if not wait:
+            return None
         end, said = time.time() + wait, self.folder / f"{name}.txt"
         while time.time() < end:
             if said.exists():
@@ -70,6 +80,30 @@ class Ae:
         body += "".join(f"BAE_SCENE.layer({json.dumps(n)}).selected=true;" for n in names)
         return self.run("BAE_SCENE.openInViewer();" + body + ("app.findMenuCommandId('Copy');app.executeCommand(19);" if copy else ""))
 
+    def front(self):
+        """Windows keeps a program from taking the front of another one, unless it has its input."""
+        window, me = self.windows()[0], K.GetCurrentThreadId()
+        for _ in range(20):
+            now = U.GetForegroundWindow()
+            if process_of(now) == self.process:
+                return True
+            others = {U.GetWindowThreadProcessId(W.HWND(w), None) for w in (now, window) if w} - {0, me}
+            for thread in others:
+                U.AttachThreadInput(me, thread, True)
+            U.BringWindowToTop(W.HWND(window))
+            U.SetForegroundWindow(W.HWND(window))
+            for thread in others:
+                U.AttachThreadInput(me, thread, False)
+            time.sleep(0.5)
+        return False
+
+    def press(self, *keys):
+        """Presses them in its window, and nowhere else."""
+        there = self.front()
+        if there:
+            press(*keys)
+        return there
+
     def pictures(self, comp, name):
         """Its frames at TIMES."""
         d = self.folder.as_posix()
@@ -82,16 +116,7 @@ class Ae:
         return {json.loads(layer[".name"]): layer for layer in json.loads(self.run(f"r=BAE_TELL({comp});"))}
 
     def dialogs(self):
-        found = []
-
-        def each(window, _):
-            name = C.create_unicode_buffer(64)
-            U.GetClassNameW(window, name, 64)
-            if name.value == "#32770" and U.IsWindowVisible(window) and clip.program(window).lower() == "afterfx.exe":
-                found.append(window)
-            return True
-        U.EnumWindows(C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)(each), 0)
-        return found
+        return [w for w in windows("#32770") if process_of(w) == self.process]
 
     def close_dialogs(self):
         for window in self.dialogs():
@@ -101,8 +126,49 @@ class Ae:
             time.sleep(0.5)
 
     def end(self):
-        self.run("app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES);app.scheduleTask('app.quit()',500,false);")
-        until(lambda: not clip.running(), 60, "end of After Effects")
+        """As with the x of its window: `app.quit()` does nothing in a script that comes again and again."""
+        self.close_dialogs()
+        self.run("app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES);app.exitAfterLaunchAndEval=true;")
+        time.sleep(1.5)
+        for _ in range(5):
+            for window in self.windows()[:1]:
+                U.PostMessageW(window, 0x10, 0, 0)
+            if until(lambda: self.process not in processes(), 10, None):
+                return
+        print("After Effects does not end: close it by hand", flush=True)
+
+
+def process_of(window):
+    process = W.DWORD()
+    U.GetWindowThreadProcessId(window, C.byref(process))
+    return process.value
+
+
+def windows(kind):
+    """Those there are of a class that begins so, the topmost first."""
+    found = []
+
+    def each(window, _):
+        name = C.create_unicode_buffer(64)
+        U.GetClassNameW(window, name, 64)
+        if name.value.startswith(kind) and U.IsWindowVisible(window):
+            found.append(window)
+        return True
+    U.EnumWindows(C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)(each), 0)
+    return found
+
+
+def processes():
+    """The After Effects that run."""
+    out = subprocess.run(["tasklist", "/fi", "imagename eq AfterFX.exe", "/fo", "csv", "/nh"],
+                         capture_output=True, text=True, errors="replace", creationflags=0x08000000).stdout
+    return [int(line.split('","')[1]) for line in out.splitlines() if line.lower().startswith('"afterfx.exe')]
+
+
+def below(window, other):
+    """Puts a window under another one, without either coming to the front."""
+    U.SetWindowPos(W.HWND(window), W.HWND(other), 0, 0, 0, 0, 0x13)
+    time.sleep(0.5)
 
 
 def picture(data):
@@ -133,6 +199,8 @@ def main():
     ask.add_argument("bae")
     ask.add_argument("out", type=Path)
     ask.add_argument("--ae", default=clip.AE)
+    ask.add_argument("--process", type=int, help="of the After Effects that `Ae.open` has started in <out>-ae")
+    ask.add_argument("--which", action="store_true", help="see which one gets a script where another is open: that one may")
     a = ask.parse_args()
     out = a.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -142,9 +210,16 @@ def main():
     os.environ["BAE_LANG"] = "zh"
     results, desk = Results(), clip.Desk()
     users, _ = desk.read(illustrator_too=False)
+    lost = [n for n, d in users if clip.number_of(n) not in clip.MADE and (d is None or clip.number_of(n) in PICTURES_AND_FILES)]
+    if lost:
+        sys.exit(f"the user's clipboard could not be put back as it is: {lost}")
     users = [(n, d) for n, d in users if d is not None and clip.number_of(n) not in clip.MADE]
     clip.keep(out / "users", users)  # (`clipboard.py put-back --out`, where this is cut off.)
-    ae, bae = Ae(a.ae, out, desk), None
+    talk = out.with_name(out.name + "-ae")
+    ae, bae = Ae(talk, a.process or Ae.open(a.ae, talk)), None
+    if not a.process:
+        until(ae.windows, 120, "After Effects")
+        time.sleep(12)
 
     def log():
         return Path(bae.log.name).read_text(encoding="utf-8", errors="replace")
@@ -177,8 +252,32 @@ def main():
         ae.run("BAE_SCENE.layer('Sound').remove();")
         first, seen = ae.told("BAE_SCENE"), ae.pictures("BAE_SCENE", "ae")
 
+        others = ae.windows(others=True)
+        print("other After Effects:", [process_of(w) for w in others], "this test's:", ae.process, flush=True)
+        if others and a.which:
+            # A script goes to the one on top, not to the one that was started last.
+            below(ae.windows()[0], others[-1])
+            who = out / "who.txt"
+            subprocess.Popen([a.ae, "-so", f"var f=new File('{who.as_posix()}');f.open('w');f.write(typeof BAE_SCENE);f.close();"])
+            until(who.exists, 20, "the script that goes to one of two")
+            time.sleep(0.5)
+            results.add(who.exists() and who.read_text() == "undefined", "a script goes to the After Effects on top")
+
         # From After Effects.
-        ae.select(TEN)
+        ae.select(TEN, copy=False)
+        before = U.GetClipboardSequenceNumber()
+        ae.press(CTRL, ord("C"))
+        copied = until(lambda: U.GetClipboardSequenceNumber() != before, 10, None)
+        results.add(copied, "Ctrl+C in After Effects")
+        if not copied:
+            ae.select(TEN)
+        owner = process_of(U.GetClipboardOwner())
+        results.add(owner == ae.process, "the clipboard is that of the After Effects that copied")
+        print("made in:", [d.split(b"\0")[0] for n, d in desk.read(illustrator_too=False)[0] if "MadeInAE" in n], "process", ae.process, flush=True)
+        if others:
+            below(ae.windows()[0], others[-1])
+            on_top = process_of(windows("AE_CApplication")[0])
+            results.add(on_top != ae.process, "another After Effects is above the one that copied")
         state = "r=[app.project.dirty,app.project.revision,app.project.file].join();"
         before, there = ae.run(state), bae.layers()
         began = time.time()
@@ -227,13 +326,13 @@ def main():
             results.add(not off, f"{name}: {len(first[name])} values, {len(off)} not the same")
             for what, one, two in off[:12]:
                 print("   ", what, "|", one, "->", two, flush=True)
-        ae.run("BACK.layer('over').enabled=false;BACK.layer('under').enabled=false;")
         for t, one, two in zip(TIMES, seen, ae.pictures("BACK", "back")):
             mean, most = difference(one, two)
             results.add(mean < 0.6, f"the picture at {t} s back in AE: {mean} on average, {most} at most")
-        ae.run("app.executeCommand(16);app.executeCommand(16);app.executeCommand(16);")
+        ae.press(CTRL, ord("Z"))
+        time.sleep(1)
         left = ae.run("r=BACK.numLayers+' '+app.project.numItems;")
-        results.add(left == f"2 {items}", f"undone in AE: {left}, before {items} items")
+        results.add(left == f"2 {items}", f"Ctrl+Z once in AE: {left}, before {items} items")
 
         # What cannot be done is said.
         ae.select(["Solid", "Text"])
@@ -243,7 +342,7 @@ def main():
         ae.select([], copy=False)
         says("没有选中图层", "no selection", paste)
         ae.select(["Solid"])
-        subprocess.Popen([a.ae, "-so", "alert('BAE test')"])
+        ae.run("alert('BAE test');", wait=0)
         until(ae.dialogs, 10, "dialog in After Effects")
         says("对话框", "a dialog is open", paste)
         ae.close_dialogs()
@@ -260,14 +359,14 @@ def main():
         ae.run("BAE_SCENE.remove();for(var i=app.project.numItems;i>0;i--)if(app.project.item(i) instanceof CompItem)app.project.item(i).remove();")
         says("没有打开合成", "no comp is open", paste)
         ae.end()
-        says("没有打开", "After Effects is closed", lambda: (bae.front(), press(CTRL, ord("A")), press(CTRL, ALT, SHIFT, ord("A"))))
+        if not others:
+            says("没有打开", "After Effects is closed", lambda: (bae.front(), press(CTRL, ord("A")), press(CTRL, ALT, SHIFT, ord("A"))))
     finally:
-        if clip.running():
-            ae.close_dialogs()
+        if ae.process in processes():
             ae.end()
         desk.put(users)
         shutil.rmtree(out / "users", ignore_errors=True)
-        print("the user's clipboard is back:", [n for n, _ in users], "After Effects runs:", clip.running(), flush=True)
+        print("the user's clipboard is back:", [n for n, _ in users], "After Effects runs:", ae.process in processes(), flush=True)
     results.end(bae)
 
 
