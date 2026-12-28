@@ -89,11 +89,18 @@ impl Stage {
         let mut changes = Vec::new();
         for (id, op) in parts {
             let layer = self.sublayers.get_mut(&id).expect("in the stack");
-            match layer.apply(&op) {
-                Ok(applied) => changes.extend(applied.changes),
+            // (In an agent's it is only a copy: it goes with what the agent said.)
+            let done = match op {
+                Op::SetAttr { path, attr, spec } if id.is_agent_proposal() => {
+                    layer.copy_in(&path, &attr, spec)
+                }
+                op => layer.apply_edit(&op, None),
+            };
+            match done {
+                Ok((_, changed)) => changes.extend(changed),
                 Err(error) => tracing::warn!("{id}: {error}"),
             }
-            layer.commit(&step);
+            layer.commit(&step, false);
             if !sublayers.contains(&id) {
                 sublayers.push(id);
             }

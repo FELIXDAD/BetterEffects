@@ -10,22 +10,28 @@
 //! The same with undo: a rename taken back leaves what others wrote into the expressions since, and
 //! an expression put back as it was names what it names as that is called by now.
 //!
+//! To give an expression the new name of something is no work of its own: it stays whose it was
+//! ([`Transaction::follow_name`](crate::Transaction::follow_name)), so their undo still takes it
+//! back, and the undo of the rename only the name in it.
+//!
 //! What this program wrote is remembered since the project was opened, while others may write too
 //! ([`Stage::others_may_write`]).
 
 use std::collections::VecDeque;
 
-use loro::{ContainerID, ID, IdSpan, JsonMapOp, JsonOpContent, LoroValue, TreeID, VersionVector};
+use loro::{
+    ContainerID, ID, IdLp, IdSpan, JsonMapOp, JsonOpContent, LoroValue, TreeID, VersionVector,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ColdSort as _;
 use crate::attr::Expression;
 use crate::commands::rename_follower;
 use crate::event::{Change, EventOrigin, StageEvent};
-use crate::ids::{AuthorId, SublayerId};
+use crate::ids::SublayerId;
 use crate::op::Op;
 use crate::path::PrimPath;
-use crate::stage::Stage;
+use crate::stage::{Said, Stage};
 use crate::sublayer::{Revert, Sublayer};
 use crate::value::Value;
 
@@ -109,6 +115,8 @@ struct Renamed {
     at: ID,
     old: String,
     new: String,
+    /// The expressions were left on purpose.
+    alone: bool,
 }
 
 /// What this program wrote into one expression.
@@ -117,6 +125,8 @@ struct Written {
     /// Each time: up to which of our ops, and what was there before.
     steps: Vec<(i32, Option<Expression>)>,
     now: Option<Expression>,
+    /// The last time, as whose it is goes by.
+    write: Option<IdLp>,
 }
 
 /// An expression to be put right by whoever is still there.
@@ -127,8 +137,16 @@ struct Left {
     should: Option<Expression>,
     /// It is only wrong if it does not work.
     if_it_fails: bool,
-    /// An op of the edit that is put right.
-    of: ID,
+    /// The write that is put right (`None`: the last there is).
+    write: Option<IdLp>,
+}
+
+/// An expression that is put right.
+struct Mend {
+    place: Place,
+    should: Option<Expression>,
+    /// The write it is of: it stays theirs who made that (`None`: the last there is).
+    write: Option<IdLp>,
 }
 
 /// See the module.
@@ -142,8 +160,13 @@ pub(crate) struct Crossed {
     left: Vec<Left>,
 }
 
-/// The expressions a step rewrote because of its renames.
-pub(crate) type Followed = Vec<(SublayerId, TreeID, String)>;
+/// What something a step may rename was called before.
+pub(crate) struct Called {
+    sublayer: SublayerId,
+    node: TreeID,
+    path: PrimPath,
+    name: String,
+}
 
 impl Crossed {
     const KEEP: usize = 4096;
@@ -153,11 +176,15 @@ impl Crossed {
         self.forgotten + self.renames.len()
     }
 
-    /// Those since there were `seen`.
-    fn names_since(&self, seen: usize) -> Names {
+    /// Those since there were `seen`, for what is said in `sublayer`: also all in others, which
+    /// may not have changed it there (an agent's: [`Transaction::follow_name`]).
+    ///
+    /// [`Transaction::follow_name`]: crate::Transaction::follow_name
+    fn names_since(&self, seen: usize, sublayer: &SublayerId) -> Names {
         let known = seen.saturating_sub(self.forgotten);
-        let new = self.renames.iter().skip(known);
-        new.map(|r| (r.old.clone(), r.new.clone())).collect()
+        let new = self.renames.iter().enumerate();
+        let new = new.filter(|(i, r)| *i >= known || r.sublayer != *sublayer);
+        new.map(|(_, r)| (r.old.clone(), r.new.clone())).collect()
     }
 
     fn renamed(&mut self, renamed: Renamed) {
@@ -174,7 +201,7 @@ impl Crossed {
         place: Place,
         until: i32,
         before: Option<Expression>,
-        now: Option<Expression>,
+        now: (Option<Expression>, Option<IdLp>),
     ) {
         /// Of one expression.
         const STEPS: usize = 32;
@@ -185,12 +212,13 @@ impl Crossed {
             place,
             steps: Vec::new(),
             now: None,
+            write: None,
         });
         if written.steps.len() == STEPS {
             written.steps.remove(0);
         }
         written.steps.push((until, before));
-        written.now = now;
+        (written.now, written.write) = now;
     }
 }
 
@@ -208,7 +236,7 @@ fn expressions_in(
     layer: &Sublayer,
     span: IdSpan,
     maps: &FxHashMap<ContainerID, Written>,
-    found: &mut FxHashMap<ContainerID, (ID, Option<Expression>)>,
+    found: &mut FxHashMap<ContainerID, (IdLp, Option<Expression>)>,
 ) {
     /// Read as they are; more are halved as long as only one half says something.
     const FEW: i32 = 64;
@@ -243,8 +271,9 @@ fn expressions_in(
                 _ => None,
             };
             if key == Sublayer::EXPRESSION && maps.contains_key(&op.container) {
-                let id = ID::new(change.id.peer, op.counter);
-                found.insert(op.container.clone(), (id, expression));
+                let since = u32::try_from(op.counter - change.id.counter).unwrap_or(0);
+                let write = IdLp::new(change.id.peer, change.lamport + since);
+                found.insert(op.container.clone(), (write, expression));
             }
         }
     }
@@ -258,6 +287,22 @@ impl Stage {
         Some(layer.expression(path, &place.attr))
     }
 
+    /// What people and expressions call the prim that `node` of `sublayer` is about: by all
+    /// that is said of it (an agent's sublayer may say no name). `path`: where it was, if the
+    /// sublayer does not say anything of it any more.
+    fn name_now(&self, sublayer: &SublayerId, node: TreeID, path: &PrimPath) -> Option<String> {
+        let layer = self.sublayers.get(sublayer)?;
+        let path = layer.node_path(node).unwrap_or(path);
+        let view = self.prim(path)?;
+        let named = view.value("name").and_then(Value::as_str);
+        let named = named.filter(|n| !n.is_empty());
+        let named = named.map(str::to_owned);
+        named.or_else(|| match layer.node_path(node) {
+            Some(_) => layer.shown_name(node).map(str::to_owned),
+            None => Some(path.name().to_owned()),
+        })
+    }
+
     /// The expression says something that is not there, or fails otherwise.
     fn fails(&self, place: &Place) -> bool {
         let layer = self.sublayers.get(&place.sublayer);
@@ -268,12 +313,12 @@ impl Stage {
         follower.fails(self, path, &place.attr)
     }
 
-    /// Notes what a step did that somebody else's may cross: `inverse` takes it back. Which
-    /// expressions it rewrote because it renamed something.
-    pub(crate) fn note_step(&mut self, inverse: &[(SublayerId, Revert)]) -> Followed {
+    /// Notes what a step did that somebody else's may cross: `inverse` takes it back; `alone`: it
+    /// left the expressions that name what it renamed.
+    pub(crate) fn note_step(&mut self, inverse: &[(SublayerId, Revert)], alone: bool) {
         let shared = self.others_may_write();
         let mut made = FxHashSet::default();
-        let mut names: Vec<(SublayerId, TreeID, String)> = Vec::new();
+        let mut names: Vec<Called> = Vec::new();
         let mut before: Vec<(Place, Option<Expression>)> = Vec::new();
         let mut seen = FxHashSet::default();
         for (sublayer, revert) in inverse {
@@ -288,14 +333,23 @@ impl Stage {
                 node,
                 attr: attr.to_owned(),
             };
-            let (attr, name, expression) = match &revert.op {
+            let called = |path: &PrimPath, name: &str| Called {
+                sublayer: sublayer.clone(),
+                node,
+                path: path.clone(),
+                name: name.to_owned(),
+            };
+            let Some(op) = revert.op() else {
+                continue;
+            };
+            let (attr, name, expression) = match op {
                 Op::DeletePrim { .. } => {
                     made.insert(node);
                     continue;
                 }
                 Op::MovePrim { from, to, .. } if from.name() != to.name() => {
                     if layer.own_name(node).is_none() {
-                        names.push((sublayer.clone(), node, to.name().to_owned()));
+                        names.push(called(from, to.name()));
                     }
                     continue;
                 }
@@ -315,8 +369,8 @@ impl Stage {
             }
             if attr == "name" {
                 let named = name.and_then(Value::as_str).filter(|n| !n.is_empty());
-                let old = named.unwrap_or_else(|| revert.op.path().name());
-                names.push((sublayer.clone(), node, old.to_owned()));
+                let old = named.unwrap_or_else(|| op.path().name());
+                names.push(called(op.path(), old));
             } else {
                 let is = layer
                     .node_path(node)
@@ -327,114 +381,151 @@ impl Stage {
             }
         }
         // (Of one renamed twice in the step, the first is what it was.)
-        let mut renamed = Names::new();
-        let mut ends = FxHashMap::<&SublayerId, ID>::default();
+        let mut ends = FxHashMap::<SublayerId, ID>::default();
         let mut once = FxHashSet::default();
-        for (sublayer, node, old) in &names {
-            let layer = &self.sublayers[sublayer];
-            let new = layer.shown_name(*node).unwrap_or_default();
-            if once.insert(*node) && old != new && !new.is_empty() {
-                let at = *ends.entry(sublayer).or_insert_with(|| layer.last_own_op());
-                renamed.push((old.clone(), new.to_owned()));
+        for was in names {
+            let Called {
+                sublayer,
+                node,
+                path,
+                name: old,
+            } = was;
+            let new = self.name_now(&sublayer, node, &path).unwrap_or_default();
+            if once.insert(node) && old != new && !new.is_empty() {
+                let at = *ends
+                    .entry(sublayer.clone())
+                    .or_insert_with(|| self.sublayers[&sublayer].last_own_op());
                 self.crossed.renamed(Renamed {
-                    sublayer: sublayer.clone(),
+                    sublayer,
                     at,
-                    old: old.clone(),
-                    new: new.to_owned(),
+                    old,
+                    new,
+                    alone,
                 });
             }
         }
-        let mut followed = Followed::new();
-        for (place, was) in before {
+        if !once.is_empty() {
+            self.tell_renames();
+        }
+        for (place, was) in before.into_iter().filter(|_| shared) {
             let now = self.expression_at(&place).flatten().cloned();
-            if !renamed.is_empty() && with_names(&was, &renamed) == now {
-                let Place {
-                    sublayer,
-                    node,
-                    attr,
-                } = place.clone();
-                followed.push((sublayer, node, attr));
-            }
             let layer = &self.sublayers[&place.sublayer];
-            if shared && let Some(map) = layer.attr_map(place.node, &place.attr) {
+            if let Some(map) = layer.attr_map(place.node, &place.attr) {
                 let end = layer.last_own_op().counter + 1;
-                self.crossed.wrote(map, place, end, was, now);
+                let write = layer.expression_write(place.node, &place.attr);
+                self.crossed.wrote(map, place, end, was, (now, write));
             }
         }
-        followed
     }
 
-    /// What is to be taken back with a step, if one of its expressions was only rewritten because
-    /// of the step's rename and somebody wrote into it since: theirs, with the old name again.
-    pub(crate) fn theirs_with_old_names(
+    /// The sublayers know how many renames there have been.
+    fn tell_renames(&mut self) {
+        let renames = self.crossed.renames();
+        for layer in self.sublayers.values_mut() {
+            layer.note_names(renames);
+        }
+    }
+
+    /// What the things are called now that `edits`, of a step that is to be taken back or done
+    /// again, may rename.
+    pub(crate) fn called<'e>(
+        &self,
+        edits: impl Iterator<Item = &'e (SublayerId, Revert)>,
+    ) -> Vec<Called> {
+        let mut all: Vec<Called> = Vec::new();
+        for (sublayer, revert) in edits {
+            match revert.op() {
+                Some(Op::SetValue { attr, .. } | Op::SetAttr { attr, .. }) if attr == "name" => {}
+                Some(Op::MovePrim { from, to, .. }) if from.name() != to.name() => {}
+                _ => continue,
+            }
+            let layer = self.sublayers.get(sublayer);
+            let Some((layer, node)) = layer.and_then(|l| Some((l, l.reverts(revert)?))) else {
+                continue;
+            };
+            let Some(path) = layer.node_path(node).or(revert.op().map(Op::path)) else {
+                continue;
+            };
+            let known = |c: &Called| c.sublayer == *sublayer && c.node == node;
+            if !all.iter().any(known)
+                && let Some(name) = self.name_now(sublayer, node, path)
+            {
+                all.push(Called {
+                    sublayer: sublayer.clone(),
+                    node,
+                    path: path.clone(),
+                    name,
+                });
+            }
+        }
+        all
+    }
+
+    /// The names that changed since `before`: what those things were called, and what they are.
+    pub(crate) fn called_otherwise(&self, before: &[Called]) -> Names {
+        let now = |was: &Called| {
+            let new = self.name_now(&was.sublayer, was.node, &was.path)?;
+            (new != was.name).then(|| (was.name.clone(), new))
+        };
+        before.iter().filter_map(now).collect()
+    }
+
+    /// What takes back `revert`, of an edit that only gave something the new name of something
+    /// else ([`Transaction::follow_name`](crate::Transaction::follow_name)): what was there, or
+    /// with `names`, those the step gives back, in it if somebody has written there since.
+    pub(crate) fn follows_back(
         &self,
         sublayer: &SublayerId,
         revert: &Revert,
-        followed: &[(SublayerId, TreeID, String)],
         names: &[Name],
     ) -> Option<Op> {
-        let Op::SetExpression {
-            attr, expression, ..
-        } = &revert.op
-        else {
-            return None;
-        };
         let layer = self.sublayers.get(sublayer)?;
+        // (What an agent knew of what it covers: [`crate::proposal_meta`].)
+        if let Some(op @ Op::SetMeta { key, .. }) = revert.op() {
+            return layer.is_meta_untouched(key, revert).then(|| op.clone());
+        }
         let node = layer.reverts(revert)?;
-        let was_followed =
-            |(s, n, a): &(SublayerId, TreeID, String)| s == sublayer && *n == node && a == attr;
-        if !followed.iter().any(was_followed) {
-            return None;
-        }
-        let path = layer.node_path(node)?;
-        let is = layer.expression(path, attr).cloned();
-        let forth: Names = names.iter().map(|(n, o)| (o.clone(), n.clone())).collect();
-        if is == *expression || is == with_names(expression, &forth) {
-            return None;
-        }
-        Some(Op::SetExpression {
-            path: path.clone(),
-            attr: attr.clone(),
-            expression: with_names(&is, names),
-        })
-    }
-
-    /// The names a step gives back: what those things are called now, and what they were.
-    pub(crate) fn names_given_back(&self, edits: &[(SublayerId, Revert)]) -> Names {
-        // (Of one renamed twice in the step, the last is what it was at first.)
-        let mut names: Vec<(TreeID, String, String)> = Vec::new();
-        for (sublayer, revert) in edits {
-            let old = match &revert.op {
-                Op::SetValue { attr, value, .. } if attr == "name" => {
-                    let named = value.as_ref().and_then(Value::as_str);
-                    named.filter(|n| !n.is_empty())
-                }
-                Op::MovePrim { from, to, .. } if from.name() != to.name() => Some(to.name()),
-                _ => continue,
-            };
-            let layer = self.sublayers.get(sublayer);
-            let now = layer.and_then(|l| {
-                let node = l.reverts(revert)?;
-                Some((node, l.shown_name(node)?))
-            });
-            if let Some((node, now)) = now {
-                let old = old.unwrap_or_else(|| revert.op.path().name());
-                names.retain(|(n, ..)| *n != node);
-                names.push((node, now.to_owned(), old.to_owned()));
+        let path = layer.node_path(node)?.clone();
+        match revert.op()? {
+            Op::SetExpression {
+                attr, expression, ..
+            } => {
+                let is = layer.expression(&path, attr).cloned();
+                let forth: Names = names.iter().map(|(n, o)| (o.clone(), n.clone())).collect();
+                let as_it_was =
+                    layer.is_untouched(node, attr, revert) || is == with_names(expression, &forth);
+                let expression = match as_it_was {
+                    true => expression.clone(),
+                    false => with_names(&is, names),
+                };
+                (expression != is).then(|| Op::SetExpression {
+                    path,
+                    attr: attr.clone(),
+                    expression,
+                })
             }
+            // The name of a layer that goes by that of its source.
+            Op::SetValue { attr, value, .. } => {
+                let is = layer.attr(&path, attr).and_then(|a| a.value.clone());
+                let old = value.as_ref().and_then(Value::as_str);
+                let old = old.filter(|n| !n.is_empty()).unwrap_or(path.name());
+                let now = is.as_ref().and_then(Value::as_str);
+                let went_along = || names.iter().any(|(n, o)| Some(&**n) == now && *o == old);
+                let back = layer.is_untouched(node, attr, revert) || went_along();
+                (back && is != *value).then(|| Op::SetValue {
+                    path,
+                    attr: attr.clone(),
+                    value: value.clone(),
+                })
+            }
+            _ => None,
         }
-        let names = names.into_iter().map(|(_, now, old)| (now, old));
-        names.filter(|(now, old)| now != old).collect()
     }
 
     /// What else is to be written after a step was taken back: `names` are those it gave back,
-    /// `seen` how many renames there had been when it was made.
-    pub(crate) fn after_taking_back(
-        &self,
-        edits: &[(SublayerId, Revert)],
-        names: &[Name],
-        seen: usize,
-    ) -> Vec<(SublayerId, Op)> {
+    /// `said` the expressions that are there again, and how many renames there had been when they
+    /// were.
+    pub(crate) fn after_taking_back(&self, said: &Said, names: &[Name]) -> Vec<(SublayerId, Op)> {
         let mut out = Vec::new();
         let mut put_right = |place: &Place, names: &[Name], literals: &FxHashSet<String>| {
             let Some(Some(is)) = self.expression_at(place) else {
@@ -455,36 +546,41 @@ impl Stage {
             }
         };
         // Expressions that came back, about something that has another name since.
-        let gives_back = |(_, revert): &(SublayerId, Revert)| matches!(&revert.op, Op::SetExpression { expression, .. } if expression.is_some());
-        let since = match edits.iter().any(gives_back) {
-            true => self.crossed.names_since(seen),
-            false => Names::new(),
-        };
-        if !since.is_empty() {
-            let literals = old_literals(&since);
-            for (sublayer, revert) in edits {
-                if let Op::SetExpression {
-                    attr,
-                    expression: Some(_),
-                    ..
-                } = &revert.op
-                    && let Some(node) = self.sublayers.get(sublayer).and_then(|l| l.reverts(revert))
-                {
-                    let place = Place {
-                        sublayer: sublayer.clone(),
-                        node,
-                        attr: attr.clone(),
-                    };
-                    put_right(&place, &since, &literals);
-                }
+        let mut since: Option<((usize, &SublayerId), Names, FxHashSet<String>)> = None;
+        for (sublayer, node, attr, seen) in said {
+            if since
+                .as_ref()
+                .is_none_or(|(of, ..)| *of != (*seen, sublayer))
+            {
+                // (Then those that are given back now.)
+                let mut all = self.crossed.names_since(*seen, sublayer);
+                all.extend(names.iter().cloned());
+                let literals = old_literals(&all);
+                since = Some(((*seen, sublayer), all, literals));
+            }
+            let (_, names, literals) = since.as_ref().expect("just looked for");
+            if !names.is_empty() {
+                let place = Place {
+                    sublayer: sublayer.clone(),
+                    node: *node,
+                    attr: attr.clone(),
+                };
+                put_right(&place, names, literals);
             }
         }
         // Expressions others wrote since, with the name that is gone again.
         if !names.is_empty() && (self.others_may_write() || self.has_several_authors()) {
             let literals = old_literals(names);
+            let there_again = |place: &Place| {
+                (said.iter()).any(|(s, node, attr, _)| {
+                    (s, node, attr) == (&place.sublayer, &place.node, &place.attr)
+                })
+            };
             for id in self.layer_stack() {
                 for place in self.places_that_say(id, &literals) {
-                    put_right(&place, names, &literals);
+                    if !there_again(&place) {
+                        put_right(&place, names, &literals);
+                    }
                 }
             }
         }
@@ -522,7 +618,8 @@ impl Stage {
     pub(crate) fn before_import(&self, sublayer: &SublayerId) -> Option<VersionVector> {
         let layer = self.sublayers.get(sublayer)?;
         // (While a project is opened there is nothing of ours.)
-        (self.others_may_write() && !layer.is_empty()).then(|| layer.version())
+        let ours = !layer.is_empty() || !self.crossed.renames.is_empty();
+        (self.others_may_write() && ours).then(|| layer.version())
     }
 
     /// Puts expressions right that somebody's rename crossed, after an import into `sublayer`:
@@ -561,9 +658,10 @@ impl Stage {
                 at: ID::new(by, span.counter.end - 1),
                 old,
                 new: new.to_owned(),
+                alone: layer.named_alone(node),
             });
         }
-        let mut mend: Vec<(Place, Option<Expression>, ID)> = Vec::new();
+        let mut mend: Vec<Mend> = Vec::new();
         let mut left: Vec<Left> = Vec::new();
 
         // What we wrote is gone, for an expression that was only rewritten because of the rename.
@@ -586,8 +684,12 @@ impl Stage {
             if w.steps.iter().any(only_renamed) {
                 let should = with_names(&w.now, &names);
                 if should.as_ref() != is {
-                    let of = ID::new(me, w.steps.last().map_or(0, |(end, _)| end - 1));
-                    mend.push((w.place.clone(), should, of));
+                    let (place, write) = (w.place.clone(), w.write);
+                    mend.push(Mend {
+                        place,
+                        should,
+                        write,
+                    });
                 }
             }
         }
@@ -605,7 +707,7 @@ impl Stage {
             let ours = ours.filter(|r| r.sublayer == sublayer && r.at.peer == me);
             let ours = ours.filter(|r| !knew.includes_id(r.at));
             let ours: Names = ours.map(|r| (r.old.clone(), r.new.clone())).collect();
-            for (map, (id, theirs)) in wrote {
+            for (map, (write, theirs)) in wrote {
                 let w = &self.crossed.written[&map];
                 let is = self.expression_at(&w.place).flatten().cloned();
                 let only_renamed = |(_, was): &(i32, Option<Expression>)| {
@@ -614,23 +716,23 @@ impl Stage {
                 if is == w.now && theirs != is && w.steps.iter().any(only_renamed) {
                     let should = with_names(&theirs, &ours);
                     if should != is {
-                        found.insert(w.place.clone(), (is, should, id));
+                        found.insert(w.place.clone(), (is, should, write));
                     }
                 }
             }
         }
-        left.extend(found.into_iter().map(|(place, (is, should, of))| Left {
+        left.extend(found.into_iter().map(|(place, (is, should, write))| Left {
             place,
             is,
             should,
             if_it_fails: false,
-            of,
+            write: Some(write),
         }));
 
         // Expressions that name what somebody just renamed, not knowing of them.
         if let Some(known) = &known {
             for place in self.places_that_say(&sublayer, &old_literals(&names)) {
-                if mend.iter().any(|(p, ..)| *p == place) || self.is_locked_at(&place) {
+                if mend.iter().any(|m| m.place == place) || self.is_locked_at(&place) {
                     continue;
                 }
                 let Some(map) = layer.attr_map(place.node, &place.attr) else {
@@ -657,16 +759,53 @@ impl Stage {
                 }
                 let is = self.expression_at(&place).flatten().cloned();
                 let should = with_names(&is, &names);
+                let write = None;
                 match (last, by) {
-                    (Some(of), _) => mend.push((place, should, of)),
-                    (None, Some(by)) => left.push(Left {
+                    (Some(_), _) => mend.push(Mend {
+                        place,
+                        should,
+                        write,
+                    }),
+                    (None, Some(_)) => left.push(Left {
                         place,
                         is,
                         should,
                         if_it_fails: true,
-                        of: ID::new(by, after.get(&by).map_or(0, |end| end - 1)),
+                        write,
                     }),
                     (None, None) => {}
+                }
+            }
+        }
+
+        // Those in the other sublayers, an agent's or a person's: whether whoever renamed it knew
+        // of one is not to be told from here, but it has an error, and was not left on purpose.
+        let not_alone = renames.iter().filter(|r| !r.alone);
+        let names: Names = not_alone.map(|r| (r.old.clone(), r.new.clone())).collect();
+        let others = self.stack.iter().filter(|id| **id != sublayer);
+        for id in others.filter(|_| !names.is_empty()) {
+            let layer = &self.sublayers[id];
+            for place in self.places_that_say(id, &old_literals(&names)) {
+                if self.is_locked_at(&place) || !self.fails(&place) {
+                    continue;
+                }
+                let is = self.expression_at(&place).flatten().cloned();
+                let should = with_names(&is, &names);
+                let write = layer.expression_write(place.node, &place.attr);
+                let ours = write.is_some_and(|w| w.peer == layer.doc().peer_id());
+                match ours {
+                    true => mend.push(Mend {
+                        place,
+                        should,
+                        write,
+                    }),
+                    false => left.push(Left {
+                        place,
+                        is,
+                        should,
+                        if_it_fails: true,
+                        write,
+                    }),
                 }
             }
         }
@@ -682,8 +821,11 @@ impl Stage {
             let (names, literals) = unknown.entry(span.peer).or_insert_with(|| {
                 let knew = knew(layer, span);
                 let renames = self.crossed.renames.iter();
-                let renames = renames.filter(|r| r.sublayer == sublayer);
-                let renames = renames.filter(|r| r.at.peer != span.peer && !knew.includes_id(r.at));
+                // (In another sublayer: as above.)
+                let renames = renames.filter(|r| match r.sublayer == sublayer {
+                    true => r.at.peer != span.peer && !knew.includes_id(r.at),
+                    false => !r.alone,
+                });
                 let names: Names = renames.map(|r| (r.old.clone(), r.new.clone())).collect();
                 let literals = old_literals(&names);
                 (names, literals)
@@ -701,13 +843,16 @@ impl Stage {
                     place,
                     is,
                     if_it_fails: true,
-                    of: ID::new(span.peer, span.counter.end - 1),
+                    write: None,
                 });
             }
         }
 
-        for renamed in renames {
-            self.crossed.renamed(renamed);
+        if !renames.is_empty() {
+            for renamed in renames {
+                self.crossed.renamed(renamed);
+            }
+            self.tell_renames();
         }
         for map in gone {
             self.crossed.written.remove(&map);
@@ -728,6 +873,11 @@ impl Stage {
                 changes,
                 notes: Vec::new(),
             });
+            for id in mended.sublayers {
+                if !event.sublayers.contains(&id) {
+                    event.sublayers.push(id);
+                }
+            }
             event.changes.extend(mended.changes);
         }
     }
@@ -779,18 +929,27 @@ impl Stage {
         let left = std::mem::take(&mut self.crossed.left);
         let left = left.into_iter().filter(|l| self.is_left(l));
         let left = left.filter(|l| !l.if_it_fails || self.fails(&l.place));
-        let left = left.map(|l| (l.place, l.should, l.of)).collect();
-        self.write_expressions(left, sublayers)
+        let left = left.map(|l| Mend {
+            place: l.place,
+            should: l.should,
+            write: l.write,
+        });
+        self.write_expressions(left.collect(), sublayers)
     }
 
-    /// Writes expressions as part of the edits they belong to.
+    /// Writes expressions as part of the edits they belong to: they are theirs who made those.
     fn write_expressions(
         &mut self,
-        edits: Vec<(Place, Option<Expression>, ID)>,
+        edits: Vec<Mend>,
         sublayers: &mut Vec<SublayerId>,
     ) -> Vec<Change> {
         let mut all = Vec::new();
-        for (place, expression, of) in edits {
+        for edit in edits {
+            let Mend {
+                place,
+                should,
+                write,
+            } = edit;
             let was = self.expression_at(&place).flatten().cloned();
             let Some(layer) = self.sublayers.get_mut(&place.sublayer) else {
                 continue;
@@ -798,28 +957,24 @@ impl Stage {
             let Some(path) = layer.node_path(place.node).cloned() else {
                 continue;
             };
-            let applied = layer.apply(&Op::SetExpression {
+            let write = write.or_else(|| layer.expression_write(place.node, &place.attr));
+            let op = Op::SetExpression {
                 path,
                 attr: place.attr.clone(),
-                expression: expression.clone(),
-            });
-            match applied {
-                Ok(applied) => all.extend(applied.changes),
+                expression: should.clone(),
+            };
+            match layer.mend(&op, write) {
+                Ok(changes) => all.extend(changes),
                 Err(error) => {
                     tracing::warn!("an expression two people changed at once: {error}");
                     continue;
                 }
             }
-            let message = layer.doc().get_change(of).and_then(|c| c.message);
-            let message = message.map(|m| m.to_string()).unwrap_or_else(|| {
-                let author = AuthorId::system();
-                serde_json::json!({ "author": author, "label": "Rename" }).to_string()
-            });
-            layer.commit(&message);
             let end = layer.last_own_op().counter + 1;
+            let write = layer.expression_write(place.node, &place.attr);
             if let Some(map) = layer.attr_map(place.node, &place.attr) {
                 let at = place.clone();
-                self.crossed.wrote(map, at, end, was, expression);
+                self.crossed.wrote(map, at, end, was, (should, write));
             }
             if !sublayers.contains(&place.sublayer) {
                 sublayers.push(place.sublayer);

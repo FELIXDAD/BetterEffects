@@ -141,6 +141,8 @@ fn replace_sources(
             set(tx, layer, "name", Value::String(name.clone()))?;
             if expressions {
                 bae_anim::fix_expressions(tx, &old, &name);
+            } else {
+                tx.leave_expressions();
             }
         } else if query::display_name_of(tx.stage(), layer)
             == query::display_name_of(tx.stage(), source)
@@ -217,6 +219,8 @@ impl Command for SetLayerName {
         set(tx, &p.layer, "name", Value::String(name.clone()))?;
         if p.expressions {
             bae_anim::fix_expressions(tx, &old, &name);
+        } else {
+            tx.leave_expressions();
         }
         Ok(())
     }

@@ -9,7 +9,6 @@ use bae_model::commands::{RenameFollower, SetAttr, SetAttrParams, set_rename_fol
 use bae_model::{Command as _, CommandError, PrimPath, PrimType, Stage, Transaction, Value};
 
 use crate::query;
-use crate::util::set;
 
 /// Calls what is at `path` `name`.
 pub(crate) fn rename(
@@ -52,7 +51,7 @@ impl RenameFollower for Follow {
                     if query::display_name_of(tx.stage(), layer) == old
                         && !crate::replace_source::has_own_name(tx.stage(), layer)
                     {
-                        set(tx, layer, "name", Value::String(new.to_owned()))?;
+                        tx.follow_name(layer, "name", old, new)?;
                     }
                 }
                 Ok(())

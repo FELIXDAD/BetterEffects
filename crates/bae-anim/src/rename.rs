@@ -18,7 +18,7 @@
 use std::collections::BTreeSet;
 
 use bae_model::{
-    Change, Expression, Op, PrimPath, PrimView, Stage, Time, Transaction, name_literals,
+    Change, Expression, PrimPath, PrimView, Stage, Time, Transaction, name_literals,
     rename_literals,
 };
 
@@ -103,21 +103,10 @@ fn fix(
         .collect();
     let mut fixed = Vec::new();
     for (path, attr, source) in broken {
-        let rewritten = rename_literals(&source, old, new);
-        if rewritten == source {
+        if rename_literals(&source, old, new) == source {
             continue;
         }
-        let applied = tx.ensure_spec(&path).and_then(|()| {
-            tx.apply(Op::SetExpression {
-                path: path.clone(),
-                attr: attr.clone(),
-                expression: Some(Expression {
-                    source: rewritten,
-                    enabled: true,
-                }),
-            })
-        });
-        if applied.is_ok() {
+        if let Ok(true) = tx.follow_name(&path, &attr, old, new) {
             fixed.push((path, attr));
         }
     }
