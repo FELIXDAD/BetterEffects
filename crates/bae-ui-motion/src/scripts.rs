@@ -146,7 +146,7 @@ pub const INSTALL_SCRIPTUI_PANEL: &str = "motion.file.install_scriptui_panel";
 /// An installed script, `{"path": …}` (catalog action of the Scripts list).
 pub const RUN_INSTALLED: &str = "motion.file.run_script";
 /// Shows the report of the script that just ran.
-pub(super) const REPORT: &str = "motion.file.script_report";
+pub const REPORT: &str = "motion.file.script_report";
 const EDITOR: &str = "motion.file.script_editor";
 const EDITOR_PANEL: &str = "script_editor";
 const RECENT_LIMIT: usize = 10;

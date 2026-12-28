@@ -632,6 +632,31 @@ fn scheduled_script_tasks_run_in_their_engine_and_can_be_cancelled() {
     );
 }
 
+/// The application's window runs them itself, between its pictures.
+#[test]
+fn panels_leave_scheduled_tasks_to_the_window_that_runs_them() {
+    let mut h = panel_gui();
+    let sessions = h
+        .state()
+        .app
+        .resource::<bae_script::ScriptSessions>()
+        .unwrap()
+        .clone();
+    let source = r#"app.scheduleTask("1", 0, false);"#;
+    let mut waiting_after_pictures = |outside: bool| {
+        if outside {
+            sessions.run_outside();
+        }
+        let inv = Invocation::with_params(bae_script::RUN_SCRIPT, json!({"source": source}));
+        let out = h.state_mut().doc.run_with_output(&inv).1;
+        assert!(out["error"].is_null(), "{out}");
+        settle(&mut h);
+        sessions.next_task(std::time::Instant::now()).is_some()
+    };
+    assert!(!waiting_after_pictures(false));
+    assert!(waiting_after_pictures(true));
+}
+
 #[test]
 fn script_plugplug_events_are_queued_once_for_cep() {
     let mut h = panel_gui();

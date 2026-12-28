@@ -186,18 +186,23 @@ impl Host {
     }
 }
 
+/// Whether a script runs or shows a dialog: nothing else is done meanwhile.
+pub fn is_dialog_open(windows: &bae_script::ScriptWindows) -> bool {
+    let windows = windows.windows();
+    let mut windows = windows.iter();
+    windows.any(|w| w.is_running() || shown(w)["type"] == "dialog")
+}
+
 impl bae_ui::DialogHost for Host {
     fn is_open(&self, _: &Resources) -> bool {
-        self.0
-            .windows()
-            .iter()
-            .any(|w| w.is_running() || shown(w)["type"] == "dialog")
+        is_dialog_open(&self.0)
     }
     fn takes_escape(&self, _: &Resources) -> bool {
         self.0.windows().iter().any(stops_with_its_render)
     }
     fn ui(&self, ctx: &egui::Context, cx: &mut PanelContext<'_>) {
-        if let Some(sessions) = cx.resources.get::<bae_script::ScriptSessions>() {
+        let sessions = cx.resources.get::<bae_script::ScriptSessions>();
+        if let Some(sessions) = sessions.filter(|s| !s.are_run_outside()) {
             let now = std::time::Instant::now();
             // As in AE 26.2: no task runs while a dialog is open or the render
             // queue renders; one that was due meanwhile runs once after that.

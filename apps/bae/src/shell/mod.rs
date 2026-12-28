@@ -258,6 +258,10 @@ enum UserEvent {
     /// The plug-in and script folders were read, or searched again (Preferences).
     Folders(crate::folders::Told),
     AexDialog(Box<Result<bae_aex::effect::dialog::Changes, String>>),
+    /// The page of an extension's panel has something to say: read with the idle time after
+    /// every event, and drawn again only for what is seen of it.
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+    Page,
     /// An AE plug-in waits for a script to be run ([`bae_aex::effect::scripts`]): that is
     /// done with the idle time after every event.
     AexScript,
@@ -674,6 +678,9 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
                 folders.search(now);
             }
         });
+    }
+    if let Some(sessions) = app.resource::<bae_script::ScriptSessions>() {
+        sessions.run_outside();
     }
     let mut shell = Shell {
         aex_dialog: false,
@@ -3156,6 +3163,68 @@ impl Shell {
         }
     }
 
+    /// What scripts can change that is not in the project and is seen at once: what is
+    /// selected, the time, and their own windows.
+    fn seen_of_scripts(&self) -> impl PartialEq + use<> {
+        let session = self.app.resource::<bae_ui_motion::SharedSession>();
+        let windows = self.app.resource::<bae_script::ScriptWindows>();
+        let windows = windows.map(|w| w.windows()).unwrap_or_default();
+        let windows: Vec<_> = windows.into_iter().map(|w| (w.id, w.tree)).collect();
+        (session.map(|s| agent_selection(&s.lock())), windows)
+    }
+
+    /// Runs a script nobody pressed anything for: a page of an extension asks how things
+    /// are, or it is time for a task. A picture comes at once where something changed.
+    /// Otherwise within a second, for what is not known of; many ask several times a
+    /// second, and that is no reason to draw as often.
+    fn run_quietly(&mut self, inv: &Invocation) -> Option<bae_script::ScriptReport> {
+        let before = self.seen_of_scripts();
+        let (outcome, output) = self.document.run_with_output(inv);
+        if matches!(outcome, Outcome::Changed) {
+            if let Some(menu) = &mut self.menu {
+                menu.set_undo_state(self.document.undo_state());
+            }
+            self.request_redraw();
+        } else if before != self.seen_of_scripts() {
+            self.request_redraw();
+        } else {
+            let now = Instant::now();
+            let next = |last: Instant| now.max(last + Duration::from_secs(1));
+            let at = self.passed.map_or(now, next);
+            self.repaint_at = Some(self.repaint_at.map_or(at, |other| other.min(at)));
+        }
+        serde_json::from_value(output).ok()
+    }
+
+    /// The tasks scripts scheduled (`app.scheduleTask`) that are due, and when the next
+    /// one is. None runs while a dialog is open or the render queue renders, as in AE 26.2;
+    /// one that was due meanwhile runs once after that.
+    fn run_script_tasks(&mut self) -> Option<Instant> {
+        let sessions = self.app.resource::<bae_script::ScriptSessions>()?.clone();
+        let now = Instant::now();
+        let next = sessions.next_task(now)?;
+        let queue = self.app.resource::<bae_ui_motion::SharedRenderQueue>();
+        let scripts = self.app.resource::<bae_script::ScriptWindows>();
+        let dialog = |v: &WindowView| bae_ui::modal_open(&v.egui_ctx);
+        if queue.is_some_and(|q| q.lock().is_running())
+            || self.view.as_ref().is_some_and(dialog)
+            // (Of one that just opened there is no picture yet.)
+            || scripts.is_some_and(bae_ui_motion::is_script_dialog_open)
+        {
+            return Some(now + next.max(Duration::from_millis(200)));
+        }
+        for task in sessions.due_tasks(now).0 {
+            let task = Invocation::with_params(bae_script::RUN_SCRIPT, task);
+            let report = self.run_quietly(&task);
+            if report.is_some_and(|r| r.error.is_some() || !r.alerts.is_empty()) {
+                self.pending
+                    .push(Invocation::new(bae_ui_motion::scripts::REPORT));
+            }
+        }
+        let now = Instant::now();
+        sessions.next_task(now).map(|left| now + left)
+    }
+
     /// An event of a floating panel window.
     fn float_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if matches!(event, WindowEvent::RedrawRequested) {
@@ -3287,9 +3356,7 @@ impl Shell {
         open.extend(frame.modal_panel());
         let proxy = self.proxy.clone();
         let wake: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(move || {
-            let _ = proxy.send_event(UserEvent::Repaint {
-                delay: Duration::ZERO,
-            });
+            let _ = proxy.send_event(UserEvent::Page);
         });
         let host = self.cep_host();
         let Some(view) = self.view.as_ref() else {
@@ -3353,10 +3420,7 @@ impl Shell {
             .get_or_insert_with(|| {
                 let proxy = std::sync::Mutex::new(proxy);
                 let host = crate::cep::HostCalls::new(move || {
-                    let proxy = proxy.lock().unwrap();
-                    let _ = proxy.send_event(UserEvent::Repaint {
-                        delay: Duration::ZERO,
-                    });
+                    let _ = proxy.lock().unwrap().send_event(UserEvent::Page);
                 });
                 Arc::new(match stored {
                     Some(file) => host.moving_stored(file),
@@ -3429,6 +3493,20 @@ impl Shell {
         }
         let posted = self.cep_host.as_ref().map(|h| h.take_posted());
         for (panel, loaded, message) in self.cep.take(posted.unwrap_or_default()) {
+            // What a script changed it says itself ([`Self::cep_eval`]).
+            let unseen = matches!(
+                message,
+                Message::Eval { .. }
+                    | Message::Event { .. }
+                    | Message::Stored { .. }
+                    | Message::PageError { .. }
+                    | Message::ContextMenu { .. }
+                    | Message::ContextItem { .. }
+                    | Message::ShowContextMenu
+            );
+            if !unseen {
+                self.request_redraw();
+            }
             match message {
                 Message::Eval { id, script } => {
                     let result = self.cep_eval(&panel, &loaded, &script);
@@ -3579,14 +3657,10 @@ impl Shell {
                 "time_limit": crate::cep::EVAL_TIME_LIMIT,
             }),
         );
-        let (outcome, output) = self.document.run_with_output(&inv);
-        if matches!(outcome, Outcome::Changed) {
-            if let Some(menu) = &mut self.menu {
-                menu.set_undo_state(self.document.undo_state());
-            }
+        let report = self.run_quietly(&inv);
+        if report.as_ref().is_some_and(|r| !r.alerts.is_empty()) {
             self.request_redraw();
         }
-        let report = serde_json::from_value::<bae_script::ScriptReport>(output).ok();
         for alert in report.iter().flat_map(|r| &r.alerts) {
             self.workspace.alert(PendingAlert::new(Alert::ok(
                 AlertKind::Warning,
@@ -5307,7 +5381,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             UserEvent::Agent => self.run_agent_calls(),
             UserEvent::Illustrator(ask) => self.answer_illustrator(ask),
             // `about_to_wait` is next: once, also after several of these.
-            UserEvent::Sync | UserEvent::AexScript => {}
+            UserEvent::Sync | UserEvent::AexScript | UserEvent::Page => {}
             // Said by the idle time that is next, or when nothing else is.
             UserEvent::Misplaced(found) => self.misplaced = Some(found),
             UserEvent::AepDefault(state) => {
@@ -5549,6 +5623,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             self.run_cep_messages();
             self.run_aex_idle();
         }
+        let task_at = self.run_script_tasks();
         self.run_pending(event_loop);
         self.work_on_pastes();
         self.finish_read();
@@ -5625,7 +5700,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             let at = turned.map_or(now, |t| t + Self::UNDRAWN);
             deadline = Some(deadline.map_or(at, |d| d.min(at)));
         }
-        for at in autosave_at.into_iter().chain(save_at) {
+        for at in autosave_at.into_iter().chain(save_at).chain(task_at) {
             deadline = Some(deadline.map_or(at, |d| d.min(at)));
         }
         if let Some(at) = snapshot_at {

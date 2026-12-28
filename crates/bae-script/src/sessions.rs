@@ -8,6 +8,7 @@
 //! [`target_engine`]). Every run is still one command, one undo step.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -31,6 +32,7 @@ struct Session {
 pub struct ScriptSessions {
     sessions: Arc<Mutex<HashMap<String, Session>>>,
     tasks: Arc<Mutex<Tasks>>,
+    outside: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
@@ -168,6 +170,16 @@ impl ScriptSessions {
         });
         let next = tasks.next(now);
         (due, next)
+    }
+
+    /// The application's window runs the tasks between its pictures ([`Self::due_tasks`]):
+    /// its panels do not look for them.
+    pub fn run_outside(&self) {
+        self.outside.store(true, Ordering::Relaxed);
+    }
+
+    pub fn are_run_outside(&self) -> bool {
+        self.outside.load(Ordering::Relaxed)
     }
 
     /// How long until the next task is due, if there is one.

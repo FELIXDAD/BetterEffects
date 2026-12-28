@@ -81,6 +81,7 @@ pub use presets::{
     RecentPresets, WritePreset, register_preset_index, register_preset_writer,
     register_recent_presets,
 };
+pub use scriptui::is_dialog_open as is_script_dialog_open;
 pub use vision_bake::last_failure as generation_failure;
 pub mod presence;
 mod preview_snapshot;
