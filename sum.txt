@@ -1,0 +1,1 @@
+0  cargo build -p bae-aex-runner --bins; mkdir built; cp target/debug/bae-aex-runner.exe built/; ls -la built
