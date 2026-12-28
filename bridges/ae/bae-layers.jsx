@@ -266,7 +266,8 @@
             return {error: "no comp"};
         }
         if (does === "paste") {
-            return {layers: LAYERS.paste(comp, file).length, comp: comp.name};
+            var saved = app.project.file;
+            return {layers: LAYERS.paste(comp, file).length, comp: comp.name, project: saved ? File.decode(saved.name) : ""};
         }
         var layers = comp.selectedLayers;
         if (!layers.length) {

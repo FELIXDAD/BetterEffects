@@ -72,7 +72,11 @@ impl Ae for Fake {
             What::Paste => std::fs::read_to_string(file).unwrap().lines().count(),
         };
         let comp = "Scene".to_owned();
-        Ok(Said { layers, comp })
+        Ok(Said {
+            layers,
+            comp,
+            project: None,
+        })
     }
 }
 
@@ -222,4 +226,23 @@ fn layers_go_to_after_effects_alone() {
     // What is not in it is said; that comes right after the line.
     let said = alert(&h);
     assert!(said.contains("no place for") && said.contains("NoSuchFont"));
+}
+
+#[test]
+fn where_the_layers_went_is_said_with_more_than_one_after_effects() {
+    let said = |project: Option<&str>| {
+        let project = project.map(str::to_owned);
+        let comp = "Scene".to_owned();
+        let layers = 2;
+        Said {
+            layers,
+            comp,
+            project,
+        }
+        .text()
+    };
+    assert!(!said(None).contains("More than one"));
+    let saved = said(Some("film.aep"));
+    assert!(saved.contains("“Scene” of the project “film.aep”") && saved.contains("More than one"));
+    assert!(said(Some("")).contains("never saved"));
 }

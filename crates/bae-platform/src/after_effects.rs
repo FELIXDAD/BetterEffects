@@ -28,6 +28,10 @@ impl AfterEffects {
         imp::open().into_iter().next().map(AfterEffects)
     }
 
+    pub fn are_several() -> bool {
+        imp::open().len() > 1
+    }
+
     /// The one that copied what is on the clipboard, or the only one.
     pub fn that_copied() -> Result<Option<Self>, Refused> {
         Ok(imp::that_copied()?.map(AfterEffects))

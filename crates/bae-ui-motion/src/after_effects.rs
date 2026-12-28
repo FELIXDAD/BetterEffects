@@ -40,6 +40,9 @@ const CHANGED: &str =
 const FAILED: &str = "After Effects could not do it: {why}";
 const TOO_OLD: &str = "This needs After Effects 2023 or later.";
 const PASTED: &str = "{n} layers are in “{comp}” in After Effects now.";
+const PASTED_IN: &str = "{n} layers are in “{comp}” of {project} now. More than one After Effects is open; this is the one you used last.";
+const THE_PROJECT: &str = "the project “{name}”";
+const UNSAVED: &str = "a project that was never saved";
 const FROM: &str = "Paste from After Effects";
 const TO: &str = "Copy to After Effects";
 const NOT_THERE: &str = "These are not in After Effects:";
@@ -71,6 +74,12 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (FAILED, "After Effects 没有做成：{why}"),
     (TOO_OLD, "这个功能要 After Effects 2023 或更新的版本。"),
     (PASTED, "{n} 个图层已经放进 After Effects 的合成“{comp}”。"),
+    (
+        PASTED_IN,
+        "{n} 个图层已经放进{project}的合成“{comp}”。现在开着不止一个 After Effects，这是你最后用过的那个。",
+    ),
+    (THE_PROJECT, "工程“{name}”"),
+    (UNSAVED, "一个还没保存过的工程"),
     (FROM, "从 After Effects 粘贴"),
     (TO, "复制到 After Effects"),
     (NOT_THERE, "下面这些没有带到 After Effects："),
@@ -97,13 +106,32 @@ pub enum What {
     Paste,
 }
 
-/// How many layers, and the comp they are in.
+/// How many layers, and where they are.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Said {
     #[serde(default)]
     pub layers: usize,
     #[serde(default)]
     pub comp: String,
+    /// The file of its project, empty where that was never saved. Told where more than one After
+    /// Effects is open.
+    pub project: Option<String>,
+}
+
+impl Said {
+    /// What the user is told once they are there.
+    pub(crate) fn text(&self) -> String {
+        let text = match self.project.as_deref() {
+            None => tr(PASTED).to_owned(),
+            Some("") => tr(PASTED_IN).replace("{project}", tr(UNSAVED)),
+            Some(name) => {
+                let project = tr(THE_PROJECT).replace("{name}", name);
+                tr(PASTED_IN).replace("{project}", &project)
+            }
+        };
+        text.replace("{n}", &self.layers.to_string())
+            .replace("{comp}", &self.comp)
+    }
 }
 
 /// Why it did not do it, in the words of the window.
@@ -260,10 +288,7 @@ pub(crate) fn copy_to(cx: &PanelContext<'_>, session: &SharedSession, layers: &[
         })();
         match sent {
             Ok((said, unlike)) => {
-                let text = tr(PASTED)
-                    .replace("{n}", &said.layers.to_string())
-                    .replace("{comp}", &said.comp);
-                tell(&actions, id, &text);
+                tell(&actions, id, &said.text());
                 if unlike.is_empty() {
                     link.0.show();
                 } else {
@@ -368,7 +393,9 @@ impl Ae for System {
         let (since, mut empty) = (Instant::now(), None);
         loop {
             if let Ok(said) = std::fs::read_to_string(&talk.0) {
-                return answer(&said);
+                let mut said = answer(&said)?;
+                said.project = said.project.filter(|_| AfterEffects::are_several());
+                return Ok(said);
             }
             if let Some(why) = asked.refused() {
                 return Err(refused(why));
