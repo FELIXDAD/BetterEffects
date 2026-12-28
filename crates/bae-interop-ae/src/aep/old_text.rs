@@ -205,7 +205,12 @@ fn gbk() -> impl Iterator<Item = ([u8; 2], char)> {
 }
 
 /// Text of a computer: GBK where that is what it is, else a character a byte.
-fn decoded(bytes: &[u8]) -> String {
+pub(super) fn decoded(bytes: &[u8]) -> String {
+    from_gbk(bytes).unwrap_or_else(|| bytes.iter().map(|b| char::from(*b)).collect())
+}
+
+/// `bytes` as GBK; `None`: they are not.
+pub(super) fn from_gbk(bytes: &[u8]) -> Option<String> {
     let mut out = String::new();
     let mut rest = bytes;
     while let [first, more @ ..] = rest {
@@ -220,15 +225,10 @@ fn decoded(bytes: &[u8]) -> String {
             let c = GBK.as_chunks::<2>().0.get(i)?;
             char::from_u32(u32::from(u16::from_le_bytes(*c))).filter(|c| *c != '\0')
         });
-        match two {
-            Some(c) => {
-                out.push(c);
-                rest = &more[1..];
-            }
-            None => return bytes.iter().map(|b| char::from(*b)).collect(),
-        }
+        out.push(two?);
+        rest = &more[1..];
     }
-    out
+    Some(out)
 }
 
 fn encoded(text: &str) -> Option<Vec<u8>> {

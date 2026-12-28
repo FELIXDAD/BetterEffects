@@ -1284,6 +1284,16 @@ impl Session {
         self.item_clipboard = items;
     }
 
+    /// Edit ▸ Deselect All, and a click on an empty place: the layers and all
+    /// that is selected in them. Selected Project items stay.
+    pub(crate) fn deselect_all(&mut self) {
+        self.selected_layers.clear();
+        self.selected_keys.clear();
+        self.selected_props.clear();
+        self.selected_groups.clear();
+        self.selected_effects.clear();
+    }
+
     /// Select effects the way AE does from Effect Controls, the Flowchart or
     /// Reveal in Effect Controls: the effects (not their layers) become what
     /// Clear, Copy and Duplicate act on. Their Timeline rows are selected with

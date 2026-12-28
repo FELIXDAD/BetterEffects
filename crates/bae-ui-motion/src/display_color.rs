@@ -332,6 +332,47 @@ pub(crate) fn current() -> Current {
     cell().lock().unwrap().clone()
 }
 
+/// The viewers' colors are everybody's, also those of the tests that run at the same time:
+/// one that changes them does it alone, one that looks at pictures while they stay.
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::cell::RefCell;
+    use std::rc::{Rc, Weak};
+    use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+
+    static TURN: RwLock<()> = RwLock::new(());
+
+    /// Until it is dropped; then the numbers are shown as they are again.
+    #[must_use]
+    pub(crate) struct Changes(#[expect(dead_code, reason = "held")] RwLockWriteGuard<'static, ()>);
+
+    impl Drop for Changes {
+        fn drop(&mut self) {
+            *super::cell().lock().unwrap_or_else(PoisonError::into_inner) = (0, None);
+        }
+    }
+
+    pub(crate) fn changes() -> Changes {
+        Changes(TURN.write().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    pub(crate) type Stay = Rc<RwLockReadGuard<'static, ()>>;
+
+    /// Until all that this thread has of them are dropped.
+    pub(crate) fn stay() -> Stay {
+        thread_local! {
+            static HELD: RefCell<Weak<RwLockReadGuard<'static, ()>>> = const { RefCell::new(Weak::new()) };
+        }
+        HELD.with_borrow_mut(|held| {
+            held.upgrade().unwrap_or_else(|| {
+                let now = Rc::new(TURN.read().unwrap_or_else(PoisonError::into_inner));
+                *held = Rc::downgrade(&now);
+                now
+            })
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

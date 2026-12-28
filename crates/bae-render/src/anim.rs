@@ -540,6 +540,7 @@ impl AnimEvaluator {
             shutter: [ec.motion_blur.shutter_angle, ec.motion_blur.shutter_phase],
             layers: Vec::with_capacity(ec.layers.len()),
             camera: active_camera(ec, self.layer_switches()),
+            default_camera: ec.default_camera.map(|c| camera_of(ec, &c)),
             lights: comp_lights(ec, self.layer_switches()).to_vec(),
             motion_blur: None,
             working_space: crate::input::project_working_space(stage),
@@ -894,6 +895,9 @@ impl AnimEvaluator {
             out.content = self.content(stage, l, depth, passed)?;
             out.unseen = matches!(&out.content, LayerContent::Comp(_))
                 && matches!(&l.source, LayerSource::Comp { nested: Some(n), .. } if n.unseen);
+            if let (LayerKind::Null, LayerSource::Asset { info, .. }) = (&l.kind, &l.source) {
+                out.read_as = (info.kind == "solid").then(|| Box::new(solid(info)));
+            }
             for read in &l.read_precomps {
                 let Some(r) = ec.layers.iter().find(|r| r.path == read.layer) else {
                     continue;
@@ -1204,14 +1208,7 @@ impl AnimEvaluator {
                 }
             },
             LayerSource::Asset { asset, time, info } => Ok(match info.kind.as_str() {
-                "solid" => LayerContent::Solid {
-                    color: info
-                        .solid_color
-                        .unwrap_or([0.5, 0.5, 0.5, 1.0])
-                        .map(|v| v as f32),
-                    width: info.width,
-                    height: info.height,
-                },
+                "solid" => solid(info),
                 "footage" | "sequence" | "placeholder"
                     if let Some((proxy, file)) = self.proxy_for(stage, asset, false) =>
                 {
@@ -1322,6 +1319,18 @@ impl AnimEvaluator {
     }
 }
 
+/// A solid's colour and size.
+fn solid(info: &bae_anim::AssetInfo) -> LayerContent {
+    LayerContent::Solid {
+        color: info
+            .solid_color
+            .unwrap_or([0.5, 0.5, 0.5, 1.0])
+            .map(|v| v as f32),
+        width: info.width,
+        height: info.height,
+    }
+}
+
 /// The clip a model layer plays, `time` into its source.
 fn playing(stage: &Stage, l: &EvaluatedLayer, time: Time) -> Option<crate::input::Playing> {
     let layer = stage.prim(&l.path)?;
@@ -1359,6 +1368,10 @@ impl CompEvaluator for AnimEvaluator {
 
     fn solo_counts(&self) -> bool {
         self.layer_switches().solo
+    }
+
+    fn guides_count(&self) -> bool {
+        self.layer_switches().guides
     }
 
     fn footage_file(&self, asset: &bae_model::PrimView<'_>) -> Option<std::path::PathBuf> {
@@ -1694,6 +1707,7 @@ fn draw_as_draft(comp: &mut RenderComp) {
     };
     dark(&mut comp.lights);
     sharp(&mut comp.camera);
+    sharp(&mut comp.default_camera);
     if let Some(blur) = &mut comp.motion_blur {
         let blur = Arc::make_mut(blur);
         blur.cameras.iter_mut().for_each(sharp);
@@ -1744,8 +1758,12 @@ fn active_camera(ec: &EvaluatedComp, switches: LayerSwitchUse) -> Option<Camera>
             cameras.find(|l| switches.shows(l))?
         }
     };
-    let c: &CameraState = layer.camera.as_ref()?;
-    Some(Camera {
+    Some(camera_of(ec, layer.camera.as_ref()?))
+}
+
+/// The camera `c` of `ec`, as it is drawn through.
+fn camera_of(ec: &EvaluatedComp, c: &CameraState) -> Camera {
+    Camera {
         world: c.world_matrix,
         zoom: c.zoom,
         // Advanced 3D draws none (AE 26.2.1).
@@ -1755,7 +1773,7 @@ fn active_camera(ec: &EvaluatedComp, switches: LayerSwitchUse) -> Option<Camera>
         blur_level: c.blur_level,
         iris: c.iris,
         projection: crate::camera::Projection::Perspective,
-    })
+    }
 }
 
 /// Leaves of a layer at Wireframe quality what AE 26.2.1 draws of it: a white

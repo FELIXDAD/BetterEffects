@@ -1144,13 +1144,7 @@ pub(super) fn frame(
                 s.selected_groups.clear();
                 s.selected_effects.clear();
             }
-            Press::Empty if !shift => {
-                s.selected_layers.clear();
-                s.selected_keys.clear();
-                s.selected_props.clear();
-                s.selected_groups.clear();
-                s.selected_effects.clear();
-            }
+            Press::Empty if !shift => s.deselect_all(),
             Press::Points if alone => {
                 state.vertices.clear();
                 deselect_masks(stage, &mut s);
@@ -1417,9 +1411,7 @@ pub(super) fn frame(
             Press::Empty if tool == Tool::Selection => {
                 let base = if shift { selected.clone() } else { Vec::new() };
                 if !shift {
-                    let mut s = session.lock();
-                    s.selected_layers.clear();
-                    s.selected_keys.clear();
+                    session.lock().deselect_all();
                 }
                 state.marquee = Some(Marquee {
                     origin,

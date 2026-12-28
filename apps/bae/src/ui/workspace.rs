@@ -35,6 +35,9 @@ pub struct StatusInfo {
     pub notice_action: Option<NoticeAction>,
     /// The notice stays until another comes: it is true for as long as it is there.
     pub notice_stays: bool,
+    /// The notice waits for whoever it is for, who may be away (a render that ends): its few
+    /// seconds begin when the user is back ([`Self::user_is_there`]).
+    pub notice_kept: bool,
 }
 
 impl StatusInfo {
@@ -57,7 +60,50 @@ impl StatusInfo {
         self.notice = notice;
         self.notice_action = None;
         self.notice_stays = false;
+        self.notice_kept = false;
         new
+    }
+
+    /// What the user does in the window: a notice that waited for it is read now, and goes as
+    /// others do, not to lie over the panels.
+    pub fn user_is_there(&mut self, events: &[egui::Event]) {
+        use egui::Event::{Key, MouseWheel, PointerButton, PointerMoved, Text, Touch};
+        let does = |e: &egui::Event| {
+            matches!(
+                e,
+                PointerMoved(_)
+                    | PointerButton { .. }
+                    | Key { .. }
+                    | MouseWheel { .. }
+                    | Text(_)
+                    | Touch { .. }
+            )
+        };
+        if self.notice_kept && events.iter().any(does) {
+            self.notice_kept = false;
+            self.notice_at = Some(std::time::Instant::now());
+        }
+    }
+
+    /// Says what a plug-in waits for, when nothing else is said; `None`: nothing, any more.
+    /// True: something else is, ask again soon.
+    pub fn say_waiting(&mut self, waits: Option<(String, NoticeAction)>) -> bool {
+        match waits {
+            Some((text, action)) if self.is_free() => {
+                if !self.notice_stays || self.notice != text {
+                    self.say(text);
+                    (self.notice_action, self.notice_stays) = (Some(action), true);
+                }
+                false
+            }
+            Some(_) => true,
+            None => {
+                if self.notice_stays {
+                    self.say(String::new());
+                }
+                false
+            }
+        }
     }
 }
 
@@ -66,6 +112,17 @@ impl StatusInfo {
 pub struct NoticeAction {
     pub label: String,
     pub invocation: Invocation,
+}
+
+impl NoticeAction {
+    /// The action in the parameters of a notice (`ids::NOTICE`).
+    pub fn of(params: &serde_json::Value) -> Option<Self> {
+        let action = params.get("action")?;
+        Some(Self {
+            label: action["label"].as_str()?.to_owned(),
+            invocation: Invocation::with_params(action["id"].as_str()?, action["params"].clone()),
+        })
+    }
 }
 
 /// Nothing took a command that something in BAE takes.
@@ -1232,6 +1289,11 @@ impl Workspace {
         }
     }
 
+    /// Brings a panel to the front, open or not.
+    pub fn show_panel(&mut self, id: &str) {
+        self.workbench.open_panel(bae_ui::PanelId::new(id));
+    }
+
     /// The panel kind that has the keyboard focus.
     pub fn focused_kind(&self) -> Option<String> {
         self.workbench.focused_panel().map(|p| p.kind().to_owned())
@@ -1316,7 +1378,7 @@ fn status_bar(ui: &mut egui::Ui, status: &StatusInfo) -> Option<Invocation> {
         (at, _) => at,
     };
     let age = since.map_or(0.0, |at| at.elapsed().as_secs_f32());
-    if !status.notice_stays {
+    if !status.notice_stays && !status.notice_kept {
         if age > limit {
             return None;
         }

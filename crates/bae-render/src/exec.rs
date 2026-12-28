@@ -1288,7 +1288,8 @@ pub(crate) fn execute(
             // What the effect reading it may overwrite is not kept unless the
             // frame before drew the same (an edit above it, not playback):
             // then it is kept and the effect copies it.
-            && !(candidate && !l.overwritten_before.contains(&key) && {
+            // One the next frames read is, too.
+            && !(candidate && !l.overwritten_before.contains(&key) && !l.again.contains(&key) && {
                 overwritable.push(key);
                 true
             }) {
@@ -1580,6 +1581,7 @@ fn effect_params<'a>(
     params.aligned_layer_roi = fx.aligned_layer_roi;
     params.scene = fx.scene.as_deref();
     params.comp_layers = fx.comp_layers.as_deref().unwrap_or(&[]);
+    params.comp_table = fx.comp_layers.as_ref();
     params.comp = fx.comp_facts.as_deref();
     params.pictures = fx.pictures;
     params.aside = fx.frame.comp_time != graph.time;

@@ -310,6 +310,16 @@ fn expand_timeline(h: &mut Ui) {
     panic!("timeline rows still closed after 400 clicks");
 }
 
+/// Whether `name` is painted, whole or, as in After Effects where the values leave it no
+/// more room, without its middle (“Rectangle P…1”).
+fn names_a_row(h: &Ui, name: &str) -> bool {
+    let cut = |text: &str| {
+        let (start, end) = text.split_once('…')?;
+        Some(!start.is_empty() && name.starts_with(start) && name.ends_with(end))
+    };
+    !find_texts(h, |t| t == name || cut(t) == Some(true)).is_empty()
+}
+
 /// Display names of every prim under `root` (itself included), by path.
 fn names_under(stage: &Stage, root: &str) -> BTreeMap<String, String> {
     stage
@@ -661,7 +671,7 @@ fn english_ui_names_new_items_in_english() {
         "Fill 1",
         "Ellipse Path 1",
     ] {
-        assert!(find_text(&h, want).is_some(), "timeline lacks “{want}”");
+        assert!(names_a_row(&h, want), "timeline lacks “{want}”");
     }
     check(&h, "comp 2 expanded", &mut problems);
     h.state().session().lock().active_comp = Some(made.comps[0].clone());
