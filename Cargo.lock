@@ -956,6 +956,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "bae-market"
+version = "0.2.5"
+dependencies = [
+ "anyhow",
+ "bae-app",
+ "bae-i18n",
+ "bae-model",
+ "bae-platform",
+ "bae-plugin",
+ "bae-update",
+ "clap",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "tracing",
+ "zip",
+]
+
+[[package]]
 name = "bae-media"
 version = "0.2.5"
 dependencies = [
@@ -1083,6 +1104,7 @@ dependencies = [
  "anyhow",
  "bae-app",
  "bae-gpu",
+ "bae-i18n",
  "bae-ipc",
  "bae-model",
  "bae-motion",
@@ -1207,6 +1229,7 @@ dependencies = [
  "bae-hub",
  "bae-interop-ae",
  "bae-interop-ai",
+ "bae-market",
  "bae-media",
  "bae-model",
  "bae-motion",
@@ -1221,6 +1244,7 @@ dependencies = [
  "bae-track",
  "bae-ui",
  "bae-ui-collab",
+ "bae-ui-market",
  "bae-ui-motion",
  "bae-update",
  "bae-vector",
@@ -1346,6 +1370,26 @@ dependencies = [
  "chrono",
  "egui",
  "serde_json",
+]
+
+[[package]]
+name = "bae-ui-market"
+version = "0.2.5"
+dependencies = [
+ "bae-app",
+ "bae-market",
+ "bae-media",
+ "bae-model",
+ "bae-platform",
+ "bae-plugin",
+ "bae-ui",
+ "bae-update",
+ "egui",
+ "egui_kittest",
+ "png",
+ "serde_json",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]
@@ -5797,6 +5841,10 @@ name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+dependencies = [
+ "serde",
+ "serde_core",
+]
 
 [[package]]
 name = "serde"
@@ -7853,6 +7901,7 @@ dependencies = [
  "bae-delta",
  "ed25519-compact",
  "png",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.11.1",

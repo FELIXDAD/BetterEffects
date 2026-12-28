@@ -81,6 +81,7 @@ bae-interop-ai = { path = "crates/bae-interop-ai" }
 bae-model = { path = "crates/bae-model" }
 bae-anim = { path = "crates/bae-anim" }
 bae-agent = { path = "crates/bae-agent" }
+bae-market = { path = "crates/bae-market" }
 bae-media = { path = "crates/bae-media" }
 bae-sync = { path = "crates/bae-sync" }
 bae-ui-collab = { path = "crates/bae-ui-collab" }
@@ -103,6 +104,7 @@ bae-motion = { path = "crates/bae-motion" }
 bae-track = { path = "crates/bae-track" }
 bae-vision = { path = "crates/bae-vision" }
 bae-vector = { path = "crates/bae-vector" }
+bae-ui-market = { path = "crates/bae-ui-market" }
 bae-ui-motion = { path = "crates/bae-ui-motion" }
 bae-effects = { path = "crates/bae-effects" }
 bae-text = { path = "crates/bae-text" }
@@ -395,6 +397,11 @@ opt-level = "s"
 opt-level = "s"
 [profile.release.package.bae-import]
 opt-level = "s"
+# Installing plug-ins and their market: files and network, once per click.
+[profile.release.package.bae-market]
+opt-level = "z"
+[profile.release.package.bae-ui-market]
+opt-level = "z"
 # What was in bae-ui-motion and in apps/bae: reading and saving projects, the tables of menus
 # and effects.
 [profile.release.package.bae-host]
