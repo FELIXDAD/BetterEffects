@@ -13,8 +13,8 @@
 //! its invocation ([`AppMenu::sync`]); the native key equivalent then handles
 //! the key. Undo, Redo, Cut, Copy, Paste and Select All while a text field has
 //! focus are handed back to the field (`Shell::user_event`), so the usual keys
-//! still edit the text. The macOS application menu's About, Services, Hide,
-//! Hide Others and Show All are the system's own items.
+//! still edit the text. The macOS application menu's Services, Hide, Hide
+//! Others and Show All are the system's own items.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -22,8 +22,6 @@ use std::sync::Arc;
 use bae_ui::action::ids;
 use bae_ui::menu::{APP_MENU, MenuContext, MenuEntry, MenuItemSpec, MenuPos, MenuTree};
 use bae_ui::{Chord, Invocation, Keymap};
-#[cfg(target_os = "macos")]
-use muda::AboutMetadata;
 #[cfg(any(target_os = "macos", windows))]
 use muda::accelerator::{Accelerator, Code, Modifiers};
 use muda::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -193,6 +191,16 @@ pub fn extra_items() -> Vec<(&'static str, MenuItemSpec)> {
             MenuItemSpec::new(&["Help"], "Check for Updates...", crate::updates::CHECK)
                 .group(10)
                 .order(1),
+        ),
+        (
+            "shell.help.report_a_problem",
+            MenuItemSpec::new(
+                &["Help"],
+                "Report a Problem...",
+                bae_ui_motion::actions::ids::FEEDBACK,
+            )
+            .group(10)
+            .order(2),
         ),
         // File ▸ Collaborate: whoever opens a project folder edits it with
         // the others; what is left here is to look at who and what.
@@ -1053,7 +1061,6 @@ fn predefined(spec: &MenuItemSpec) -> Option<PredefinedMenuItem> {
     let owned = native_text(spec.display_title());
     let text = Some(owned.as_str());
     Some(match spec.action.as_str() {
-        ids::ABOUT => PredefinedMenuItem::about(text, Some(about_metadata())),
         "app.services" => PredefinedMenuItem::services(text),
         "app.hide" => PredefinedMenuItem::hide(text),
         "app.hide_others" => PredefinedMenuItem::hide_others(text),
@@ -1352,17 +1359,6 @@ fn mac_extended_key(key: egui::Key) -> Option<Code> {
         bae_ui::keymap::PAD_ENTER => Code::NumpadEnter,
         _ => return None,
     })
-}
-
-#[cfg(target_os = "macos")]
-fn about_metadata() -> AboutMetadata {
-    AboutMetadata {
-        name: Some(bae_platform::APP_NAME.to_owned()),
-        version: Some(bae_platform::VERSION.to_owned()),
-        license: Some("Apache-2.0".to_owned()),
-        comments: Some(tr("GPU-first motion graphics and compositing.").to_owned()),
-        ..Default::default()
-    }
 }
 
 /// "Undo New Layer" / "撤消 新建图层": the Edit menu's undo and redo items. `label` is

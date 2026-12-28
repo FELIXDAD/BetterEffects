@@ -1233,6 +1233,38 @@ fn comp_settings_resize_keeps_layers_in_place_and_undo_restores() {
     );
 }
 
+/// A comp's default camera keeps its zoom when the comp is resized (AE 26.2.1: 1080 across made
+/// 2160 is still seen with 1500), and one with a place of its own its place around the middle.
+#[test]
+fn a_resized_comp_keeps_its_default_camera() {
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let kept = |fx: &Fx, attr: &str| fx.value(&comp, &format!("default_camera:{attr}"));
+    let resize = |fx: &mut Fx, what: Json| {
+        let mut p = what;
+        p["comp"] = json!(comp);
+        fx.run("comp.set_settings", p);
+    };
+    resize(&mut fx, json!({"fps": 25}));
+    assert_eq!(kept(&fx, "zoom"), None);
+    let of_1920 = Some(Value::Float(1920.0 * 50.0 / 36.0));
+    resize(&mut fx, json!({"width": 3840, "height": 2160}));
+    assert_eq!(kept(&fx, "zoom"), of_1920);
+    assert_eq!(kept(&fx, "position"), None);
+    resize(&mut fx, json!({"width": 1000, "pixel_aspect": 2.0}));
+    assert_eq!(kept(&fx, "zoom"), of_1920);
+    let at = |v: [f64; 3]| Some(Value::Vec3(v));
+    fx.run(
+        "attr.set",
+        json!({"path": comp, "attr": "default_camera:position", "value": {"type": "vec3", "value": [500, 1080, -900]}}),
+    );
+    resize(
+        &mut fx,
+        json!({"width": 1200, "height": 2000, "anchor": "top_left"}),
+    );
+    assert_eq!(kept(&fx, "position"), at([600.0, 1000.0, -900.0]));
+}
+
 #[test]
 fn comp_settings_anchor_and_validation() {
     let mut fx = Fx::new();
@@ -3020,6 +3052,29 @@ fn remove_unused_consolidate_and_reduce_project() {
     assert_eq!(out["removed"], 2);
     assert!(fx.stage.has_prim(&side) && !fx.stage.has_prim(&main) && !fx.stage.has_prim(&a));
     assert!(fx.try_run("item.reduce", json!({"items": []})).is_err());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Two layers of one Photoshop or Illustrator file are not the same footage; the same layer
+/// twice is.
+#[test]
+fn consolidating_keeps_the_layers_of_a_file_apart() {
+    let dir = std::env::temp_dir().join(format!("bae-consolidate-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, key) in [("art.psd", "psd:layer"), ("art.ai", "ai:layer")] {
+        let file = dir.join(name);
+        std::fs::write(&file, b"art").unwrap();
+        let mut fx = Fx::new();
+        let mut import = |layer: i64| {
+            let attrs = json!({ key: Value::Int(layer) });
+            let files = json!({"files": [{"path": file, "attrs": attrs}]});
+            p(fx.run("item.import", files)["items"][0].as_str().unwrap())
+        };
+        let (first, second, again) = (import(1), import(2), import(1));
+        assert_eq!(fx.run("item.consolidate", json!({}))["removed"], 1);
+        let left = [&first, &second, &again].map(|item| fx.stage.has_prim(item));
+        assert_eq!(left, [true, true, false], "{name}");
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 

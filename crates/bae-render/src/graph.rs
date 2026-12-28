@@ -61,7 +61,8 @@ mod under;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use bae_model::{PrimPath, Time};
+use bae_model::effect::layer_stage_id;
+use bae_model::{PrimPath, Time, Value};
 use glam::{DAffine2, DMat4, DVec2};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
@@ -746,6 +747,9 @@ pub(crate) struct EffectSamples {
     pub paths: Vec<RenderMask>,
     pub history: Vec<(Time, RenderEffect)>,
     pub history_at: Vec<crate::effect::AtTime>,
+    pub moments: Vec<crate::effect::Moment>,
+    /// [`EffectParams::masks_move`].
+    pub masks_move: bool,
     pub ahead: Vec<Time>,
     /// How many of the node's layers, the last ones, it only starts coming
     /// frames with ([`Effect::starts_ahead`]).
@@ -1364,12 +1368,7 @@ pub trait CompFrames {
     }
 
     /// What property `attr` of `layer` is at comp time `time`, after its expression.
-    fn expressed(
-        &mut self,
-        _layer: &PrimPath,
-        _attr: &str,
-        _time: Time,
-    ) -> Option<bae_model::Value> {
+    fn expressed(&mut self, _layer: &PrimPath, _attr: &str, _time: Time) -> Option<Value> {
         None
     }
 
@@ -1391,6 +1390,11 @@ pub trait CompFrames {
 
     /// Whether a sampled control may vary with time.
     fn animated_controls(&self, _effect: &PrimPath, _ids: &[u32]) -> bool {
+        true
+    }
+
+    /// Whether anything of a mask may vary with time.
+    fn moves(&self, _mask: &PrimPath) -> bool {
         true
     }
 
@@ -1553,6 +1557,33 @@ fn alone(comp: &RenderComp, path: &PrimPath, source: bool) -> RenderComp {
         }
     }
     out
+}
+
+/// Whether the picture of `from`, one of `layers`, with its effects takes `to` with its
+/// effects: it is that layer, or an effect of it is set to one that does.
+fn reads(layers: &[RenderLayer], from: &PrimPath, to: &PrimPath) -> bool {
+    let (mut found, mut next) = (vec![from], 0);
+    while let Some(&path) = found.get(next) {
+        if path == to {
+            return true;
+        }
+        next += 1;
+        let Some(layer) = layers.iter().find(|l| l.path == *path) else {
+            continue;
+        };
+        for effect in layer.effects.iter().filter(|e| e.enabled) {
+            for (id, value) in &effect.params {
+                let menu = layer_stage_id(*id);
+                if let Value::PrimRef(read) = value
+                    && effect.param(menu).and_then(Value::as_f64) == Some(3.0)
+                    && !found.contains(&read)
+                {
+                    found.push(read);
+                }
+            }
+        }
+    }
+    false
 }
 
 /// `comp` with layer `path` as an effect that is set to it reads it: on, without its
@@ -4536,6 +4567,7 @@ impl Builder<'_, '_> {
             let facts = self.comp_facts(&**effect, &comp.path);
             let params = EffectParams {
                 comp_layers: table.as_deref().unwrap_or(&[]),
+                comp_table: table.as_ref(),
                 parameter_keys: &keys,
                 document,
                 comp: facts.as_deref(),
@@ -4724,6 +4756,7 @@ impl Builder<'_, '_> {
             let facts = self.comp_facts(&**effect, &comp.path);
             let params = EffectParams {
                 comp_layers: table.as_deref().unwrap_or(&[]),
+                comp_table: table.as_ref(),
                 parameter_keys: &keys,
                 document,
                 comp: facts.as_deref(),
@@ -5876,6 +5909,7 @@ impl Builder<'_, '_> {
             let facts = self.comp_facts(&*effects[i].0, &comp.path);
             let params = EffectParams {
                 comp_layers: table.as_deref().unwrap_or(&[]),
+                comp_table: table.as_ref(),
                 parameter_keys: &keys,
                 document,
                 comp: facts.as_deref(),
@@ -6331,7 +6365,7 @@ impl Builder<'_, '_> {
             effect: put_back.def().match_name.clone(),
             enabled: true,
             params: opaque
-                .then_some((1, bae_model::Value::Bool(true)))
+                .then_some((1, Value::Bool(true)))
                 .into_iter()
                 .collect(),
         };
@@ -6387,18 +6421,8 @@ impl Builder<'_, '_> {
             ..frame
         };
         let (parameter_keys, document) = self.effect_keys(&*effect, &instance);
-        // Effects may vary with time on their own (noise evolution, wiggle);
-        // the others render the same picture at every time their parameters
-        // and input stay the same (one cached image for all those frames).
-        let (varies, own) = effect.kept_by(&EffectParams {
-            parameter_keys: &parameter_keys,
-            document,
-            ..frame.params(&instance)
-        });
-        frame.hash_into(varies, &mut h);
-        own.hash(&mut h);
         instance.path.hash(&mut h);
-        crate::input::hash_value(&bae_model::Value::String(instance.effect.clone()), &mut h);
+        crate::input::hash_value(&Value::String(instance.effect.clone()), &mut h);
         for (id, value) in &instance.params {
             id.hash(&mut h);
             crate::input::hash_value(value, &mut h);
@@ -6439,6 +6463,7 @@ impl Builder<'_, '_> {
         }
         let params = EffectParams {
             comp_layers: comp_layers.as_deref().unwrap_or(&[]),
+            comp_table: comp_layers.as_ref(),
             comp: comp_facts.as_deref(),
             ..params
         };
@@ -6483,6 +6508,7 @@ impl Builder<'_, '_> {
                 v.to_bits().hash(&mut h);
             }
             crate::input::hash_camera(&comp.camera, &mut h);
+            crate::input::hash_camera(&comp.default_camera, &mut h);
             if let Some(light) = &layer_light {
                 crate::input::hash_light(light, &mut h);
             }
@@ -6490,6 +6516,7 @@ impl Builder<'_, '_> {
                 projection,
                 light,
                 camera: comp.camera,
+                default_camera: comp.default_camera,
                 size: [comp.width, comp.height],
                 placement: layer.transform,
                 layer_light,
@@ -6538,6 +6565,13 @@ impl Builder<'_, '_> {
             ..params
         };
         let dependencies = effect.layer_dependencies(&with_scene);
+        // Effects may vary with time on their own (noise evolution, wiggle);
+        // the others render the same picture at every time their parameters
+        // and input stay the same (one cached image for all those frames).
+        // (A plug-in is asked, which has to be told all of this.)
+        let (varies, own) = effect.kept_by(&with_scene);
+        frame.hash_into(varies, &mut h);
+        own.hash(&mut h);
         let region = (dependencies.len() == 1 && effect.accepts_aligned_layer_roi())
             .then_some((frame.layer_bounds, rect));
         let mut aligned_layer_roi = false;
@@ -6705,8 +6739,13 @@ impl Builder<'_, '_> {
                 }
             }
         }
+        let moments = self.moments(comp, layer, &*effect, &params, &mut h)?;
+        let masks_move = !paths.is_empty()
+            && effect.uses_comp_layers()
+            && (self.frames.as_ref()).is_some_and(|f| paths.iter().any(|m| f.moves(&m.path)));
         let samples = (!paths.is_empty()
             || !history.is_empty()
+            || !moments.is_empty()
             || !parameter_samples.is_empty()
             || !tracks.is_empty()
             || !ahead.is_empty()
@@ -6717,6 +6756,8 @@ impl Builder<'_, '_> {
                     paths,
                     history,
                     history_at,
+                    moments,
+                    masks_move,
                     parameter_samples,
                     parameter_keys,
                     document,
@@ -7036,9 +7077,28 @@ impl Builder<'_, '_> {
             };
             layer = &read;
         }
+        let null;
+        if by.is_some()
+            && let Some(content) = &layer.read_as
+        {
+            null = RenderLayer {
+                content: (**content).clone(),
+                ..layer.clone()
+            };
+            layer = &null;
+        }
+        // An adjustment layer set to itself is what is below it, whatever the menu says
+        // (AE 26.2.1).
+        let below = by == Some(&dep.layer)
+            && layer.adjustment
+            && matches!(
+                dep.stage,
+                LayerStage::Source | LayerStage::Masks | LayerStage::EffectsAndMasks
+            );
         // Resolve Essential Properties first. A matching crop then shares the
         // ordinary precomp node, even when a different layer requested it.
         if let Some((bounds, roi)) = region
+            && !below
             && dep.stage == LayerStage::Source
             && let LayerContent::Comp(nested) = &layer.content
             && scale == 1.0
@@ -7058,8 +7118,24 @@ impl Builder<'_, '_> {
             return Ok(None);
         }
         let mut stage = dep.stage.clone();
+        if below {
+            let Some(first) = layer.effects.first() else {
+                return Ok(None);
+            };
+            stage = LayerStage::BeforeEffect {
+                effect: first.path.clone(),
+                native_motion_blur: true,
+            };
+        } else if stage == LayerStage::EffectsAndMasks && by.is_some() && layer.adjustment {
+            // Its effects are for what is below it (AE 26.2.1).
+            stage = LayerStage::Masks;
+        }
         let whole = matches!(stage, LayerStage::EffectsAndMasks | LayerStage::Rendered);
-        if whole && self.resolving.contains(&dep.layer) {
+        // The effect's own layer, or one that reads that back with its effects, comes
+        // without effects, from whichever of them the loop is looked at (AE 26.2.1).
+        let looped = stage == LayerStage::EffectsAndMasks
+            && by.is_some_and(|by| reads(&at.layers, &dep.layer, by));
+        if whole && (looped || self.resolving.contains(&dep.layer)) {
             self.warn(format!(
                 "{}: circular layer reference, using the layer with its masks",
                 dep.layer
@@ -7223,6 +7299,7 @@ impl Builder<'_, '_> {
                 let facts = self.comp_facts(&*effect, &comp.path);
                 let params = EffectParams {
                     comp_layers: table.as_deref().unwrap_or(&[]),
+                    comp_table: table.as_ref(),
                     parameter_keys: &keys,
                     document,
                     comp: facts.as_deref(),
@@ -7446,7 +7523,10 @@ impl Builder<'_, '_> {
                 Some(Content::Comp(nested.clone()))
             }
             LayerContent::Custom(custom) => match self.sources.custom(custom) {
-                Ok(source) => Some(Content::Source(source, layer.time)),
+                Ok(source) => {
+                    self.incomplete |= source.unfinished();
+                    Some(Content::Source(source, layer.time))
+                }
                 // Drawn again when it is ready (the frame is not kept).
                 Err(error) if error.is_warming_up() => {
                     self.incomplete = true;
@@ -7458,6 +7538,42 @@ impl Builder<'_, '_> {
                 }
             },
         })
+    }
+
+    /// The comp at the times the effect asks for ([`Effect::scene_times`]).
+    fn moments(
+        &mut self,
+        comp: &RenderComp,
+        layer: &RenderLayer,
+        effect: &dyn Effect,
+        params: &EffectParams<'_>,
+        h: &mut FxHasher,
+    ) -> Result<Vec<crate::effect::Moment>, RenderError> {
+        if !effect.uses_comp_layers() {
+            return Ok(Vec::new());
+        }
+        let mut moments = Vec::new();
+        for time in effect.scene_times(params) {
+            let Some(frames) = self.frames.as_mut() else {
+                break;
+            };
+            self.time_dependent = true;
+            let Some(then) = frames.comp_at(&comp.path, time)? else {
+                continue;
+            };
+            let own = then.layers.iter().find(|l| l.path == layer.path);
+            let masks = own.map_or(Vec::new(), |l| effect_paths(effect, params, &then, l));
+            let layers = self.scene_for(&then, effect);
+            time.hash(h);
+            hash_scene_layers(&layers, h);
+            masks.iter().for_each(|m| m.hash_into(h));
+            moments.push(crate::effect::Moment {
+                time,
+                layers,
+                masks,
+            });
+        }
+        Ok(moments)
     }
 
     /// An effect's own animated controls at the times it asks for

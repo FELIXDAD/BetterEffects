@@ -142,18 +142,29 @@ fn searched(dirs: &bae_platform::AppDirs) -> Vec<PathBuf> {
     folders.into_iter().map(|(_, folder)| folder).collect()
 }
 
-/// The animation presets that come with the After Effects installed here: its
-/// name and its Presets folder.
-pub fn ae_presets() -> Option<(String, PathBuf)> {
-    bae_aex_host::scan::ae_presets().or_else(|| {
-        let ae = |f: &PathBuf| bae_aex_host::scan::ae_in_folder(f);
-        let mut presets = added_folders().into_iter().filter_map(|folder| {
-            let presets = ae(&folder)?.join("Presets");
-            let name = folder.file_name()?.to_string_lossy().into_owned();
-            presets.is_dir().then_some((name, presets))
+pub use bae_aex_host::scan::PresetFolder;
+
+/// The folders with animation presets of After Effects (`.ffx`): those of every
+/// After Effects of this machine, the newest first, then the folders `added` in
+/// the preferences.
+pub fn preset_folders(added: &[PathBuf]) -> Vec<(Whose, PresetFolder)> {
+    let ae = bae_aex_host::scan::ae_preset_folders().into_iter();
+    let added = inside(added, "Presets")
+        .into_iter()
+        .filter_map(|(whose, path)| {
+            // (`…/After Effects/Support Files/Presets`: named after what was added.)
+            let named = path.ancestors().find(|p| added.iter().any(|a| a == p))?;
+            let app = named.file_name()?.to_string_lossy().into_owned();
+            Some((
+                whose,
+                PresetFolder {
+                    app,
+                    path,
+                    own: false,
+                },
+            ))
         });
-        presets.next()
-    })
+    ae.map(|f| (Whose::AfterEffects, f)).chain(added).collect()
 }
 
 /// The `bae-aex-runner` executable: [`RUNNER_ENV`], or the one next to BAE.
@@ -164,6 +175,26 @@ pub fn runner_exe() -> Option<PathBuf> {
     let name = format!("bae-aex-runner{}", std::env::consts::EXE_SUFFIX);
     let path = std::env::current_exe().ok()?.parent()?.join(name);
     path.is_file().then_some(path)
+}
+
+/// The plug-ins that were found and are not used, with the search `again` that found them;
+/// without, that none can be where the program that runs them is gone.
+pub fn unused(again: Option<&Again>) -> Vec<catalog::Unused> {
+    match again {
+        Some(again) => again.known.unused(),
+        None if runner_exe().is_none() => vec![no_runner()],
+        None => Vec::new(),
+    }
+}
+
+/// What is said where the program that runs plug-ins is not next to BAE.
+fn no_runner() -> catalog::Unused {
+    let name = format!("bae-aex-runner{}", std::env::consts::EXE_SUFFIX);
+    let path = std::env::current_exe().map(|bae| bae.with_file_name(&name));
+    catalog::Unused {
+        path: path.unwrap_or_else(|_| name.into()),
+        why: format!("{}: it is not there", bae_aex_host::ipc::NO_RUNNER),
+    }
 }
 
 /// Looks for plug-ins again while the app runs (Preferences).
@@ -221,12 +252,23 @@ pub fn load_installed(app: &mut bae_app::App, wait: bool) {
     ) else {
         return;
     };
-    let Some(runner) = runner_exe() else {
-        tracing::info!("bae-aex-runner not found: AE plug-ins are not loaded");
-        return;
-    };
     let registries = runtime.registries().clone();
     let notices = runtime.with_host(|h| h.notices().clone());
+    let Some(runner) = runner_exe() else {
+        // (An antivirus program may have taken it away.)
+        notices.post(no_runner().notice());
+        return;
+    };
+    bae_aex_host::ipc::keep_preferences_in(&dirs.data.join("AE plug-ins/preferences.json"));
+    let to = notices.clone();
+    bae_aex_host::ipc::on_message(move |plugin, message| {
+        let name = plugin.file_stem().unwrap_or_default().to_string_lossy();
+        to.post(bae_plugin::Notice {
+            kind: bae_plugin::NoticeKind::Says,
+            plugin: name.into_owned(),
+            detail: message.to_owned(),
+        });
+    });
     let cache = Arc::new(catalog::CacheFile::new(dirs.cache.join("aex-plugins.json")));
     let dirs = dirs.clone();
     let again = Again {

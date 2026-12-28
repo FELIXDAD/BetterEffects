@@ -42,7 +42,7 @@ cargo xtask bench                        # 性能基准入口（criterion）
 - 试自动更新要用自己的假发布页和密钥：编译时设 `BAE_UPDATE_RELEASES`、`BAE_UPDATE_KEY`，打包加 `--for-trying-updates`。不加这个选项时，两个变量有一个设着，或者程序是带着它们编出来的，`dist` 就停下来：那样的包会从别的地方更新，不能给别人。
 - Linux 包在最老的那台 GitHub Ubuntu（现在是 22.04）上编，换新系统编的包在老系统上打不开。`tools/linux/start_check.sh <包> <文件夹>` 照用户的做法装一遍、开窗口、开菜单、退出，不用屏幕和显卡；GitHub 上每次出 Linux 包都在三个版本的 Ubuntu 上各跑一遍（`.github/workflows/linux.yml`）。
 - Linux 上读写视频的测试平时不跑（要先装解码组件和 `ffmpeg`）：`BAE_HOME=<文件夹> cargo test -p bae-media --lib -- --ignored the_component_is_downloaded`，再用同一个 `BAE_HOME` 跑 `cargo test -p bae-media --features movie-tests`。
-- 发布前签名：`cargo xtask sign <这次的包>… --from <放着前几版包的文件夹>`。每个包旁边生成 `.sig`；前几版里的每一版再生成一个差分包（`BAE-0.2.8-from-0.2.7-….zip`，约为整包的十分之一），当场拼一遍、和整包逐个文件比过才算数。`.sig` 和差分包都要一起传到发布页，再照原名搬到 rimlight.studio 的 `bae/releases/download/v<版本>/`，最后把那里的 `bae/releases/latest`（一个只写版本号的文本）改成新版本；没传差分包也能更新，只是下载整包。DMG 要在 macOS 上做，zip 在哪里都行。带前三版就够，更旧的会自己下整包。
+- 发布前签名：`cargo xtask sign <这次的包>… --from <放着前几版包的文件夹>`。每个包旁边生成 `.sig`；前几版里的每一版再生成一个差分包（`BAE-0.2.8-from-0.2.7-….zip`，约为整包的十分之一），当场拼一遍、和整包逐个文件比过才算数。上传前后各跑一次 `cargo xtask verify <包>…`：照 BAE 安装前的规矩、用程序里的公钥看每个 `.sig`，缺了或者验不过就停，并说明是哪个包；不需要私钥。`.sig` 和差分包都要一起传到发布页，再照原名搬到 rimlight.studio 的 `bae/releases/download/v<版本>/`，最后把那里的 `bae/releases/latest`（一个只写版本号的文本）改成新版本；没传差分包也能更新，只是下载整包。DMG 要在 macOS 上做，zip 在哪里都行。带前三版就够，更旧的会自己下整包。
 - 运行 `cargo xtask help` 查看全部参数。
 
 ## 安卓：构建、签名、查问题
