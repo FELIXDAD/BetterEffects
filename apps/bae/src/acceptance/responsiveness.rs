@@ -238,11 +238,205 @@ fn ui_frame_times_on_a_heavy_project() {
     ui_frame_times(200);
 }
 
+/// What an agent's sublayer over the user's costs. Of two projects that look the
+/// same the user changed three properties of every layer in one, and an agent in
+/// the other. They take turns frame by frame, so that whatever else the computer
+/// does meets both alike. `BAE_HEAVY_SAVE`: a folder both are saved in, to play
+/// them ([`super::project_playback`]).
+#[test]
+#[ignore = "benchmark: run in release with --ignored --nocapture"]
+fn ui_frame_times_with_an_agents_sublayer() {
+    let both = [By::User, By::Agent].into_iter().filter_map(|by| {
+        let mut app = Gui::new();
+        app.with_gpu().then(|| {
+            app.app.insert_resource(std::sync::Arc::new(
+                bae_gpu::viewport::ViewportTextureRegistry::new(),
+            ));
+            let mut h = gui_with(app);
+            heavy_project(&mut h, 200);
+            change_every_layer(&mut h, by);
+            if let Some(folder) = std::env::var_os("BAE_HEAVY_SAVE") {
+                let path = std::path::Path::new(&folder).join(format!("{by:?}.bae"));
+                h.state_mut().doc.save_as(&path).unwrap();
+            }
+            pause(&mut h);
+            h
+        })
+    });
+    let mut both: Vec<Ui> = both.collect();
+    if both.len() < 2 {
+        return;
+    }
+    println!("UI frame times, 200 layers changed by the user, and by an agent:");
+    turns(&mut both, "idle", 1500, |_| Box::new(|_| Vec::new()));
+
+    turns(&mut both, "scrub", 600, |h| {
+        let head = timeline_header(h).expect("timeline");
+        let tick = find_texts(h, |t| t == "02s" || t == "02:00f")
+            .into_iter()
+            .find(|r| r.left() > head.right())
+            .expect("a ruler label");
+        let at = move |i: usize| tick.center() + egui::vec2(-120.0 + (i % 60) as f32 * 8.0, 0.0);
+        Box::new(move |i| match i {
+            0 => vec![Event::PointerMoved(at(0))],
+            1 => vec![button(at(0), true, PointerButton::Primary)],
+            599 => vec![button(at(0), false, PointerButton::Primary)],
+            _ => vec![Event::PointerMoved(at(i))],
+        })
+    });
+
+    turns(&mut both, "scroll", 480, |h| {
+        let first = rows(h).first().copied().expect("layer rows");
+        let over = first.center() + egui::vec2(100.0, 40.0);
+        Box::new(move |i| {
+            let down = i % 120 < 60;
+            vec![
+                Event::PointerMoved(over),
+                Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, if down { -60.0 } else { 60.0 }),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: Modifiers::NONE,
+                },
+            ]
+        })
+    });
+
+    turns(&mut both, "click", 480, |h| {
+        let rows = rows(h);
+        Box::new(move |i| {
+            let at = rows[i / 6 % rows.len()].center();
+            match i % 6 {
+                0 => vec![Event::PointerMoved(at)],
+                1 => vec![button(at, true, PointerButton::Primary)],
+                2 => vec![button(at, false, PointerButton::Primary)],
+                _ => Vec::new(),
+            }
+        })
+    });
+
+    for h in &mut both {
+        let some: Vec<PrimPath> = h.state().layers().into_iter().take(5).collect();
+        h.state().session().lock().selected_layers = some;
+        settle(h);
+    }
+    // One edit in five frames, then those undone and done again.
+    let keys = |modifiers: Modifiers, key: Key, i: usize| {
+        let events = key_events(modifiers, key).into_iter();
+        events.skip(i % 5).take(1).collect::<Vec<_>>()
+    };
+    turns(&mut both, "nudge", 400, |_| {
+        Box::new(move |i| keys(Modifiers::NONE, Key::ArrowRight, i))
+    });
+    turns(&mut both, "undo/redo", 400, |_| {
+        Box::new(move |i| {
+            let again = i / 100 % 2 == 1;
+            let shift = if again {
+                Modifiers::SHIFT
+            } else {
+                Modifiers::NONE
+            };
+            keys(Modifiers::COMMAND | shift, Key::Z, i)
+        })
+    });
+
+    for h in &mut both {
+        let first = h.state().layers()[0].clone();
+        h.state().session().lock().selected_layers = vec![first];
+        settle(h);
+        key(h, Modifiers::NONE, Key::T);
+    }
+    turns(&mut both, "value drag", 480, |h| {
+        let label = find_texts(h, |t| t == "Opacity").into_iter().next();
+        let label = label.expect("Opacity row");
+        let value = find_texts(h, |t| t.ends_with('%'))
+            .into_iter()
+            .filter(|r| (r.center().y - label.center().y).abs() < 4.0 && r.left() > label.right())
+            .min_by(|a, b| a.left().total_cmp(&b.left()))
+            .expect("Opacity value");
+        let from = value.center();
+        Box::new(move |i| match i {
+            0 => vec![Event::PointerMoved(from)],
+            1 => vec![button(from, true, PointerButton::Primary)],
+            479 => vec![button(from, false, PointerButton::Primary)],
+            _ => vec![Event::PointerMoved(
+                from - egui::vec2((i % 45) as f32 * 2.0, 0.0),
+            )],
+        })
+    });
+}
+
+/// What to do in each frame.
+type Input = Box<dyn Fn(usize) -> Vec<Event>>;
+
+/// Both projects get the same input, by turns.
+fn turns(both: &mut [Ui], name: &'static str, frames: usize, input: impl Fn(&Ui) -> Input) {
+    both.iter_mut().for_each(settle);
+    let input = [input(&both[0]), input(&both[1])];
+    let mut times = [Times::new(name), Times::new(name)];
+    for i in 0..frames {
+        for k in [i % 2, 1 - i % 2] {
+            times[k].frame(&mut both[k], input[k](i));
+        }
+    }
+    println!(
+        "  user   {}\n  agent  {}",
+        times[0].report(),
+        times[1].report()
+    );
+}
+
 /// [`ui_frame_times_on_a_heavy_project`] with 1000 layers.
 #[test]
 #[ignore = "benchmark: run in release with --ignored --nocapture"]
 fn ui_frame_times_on_a_1000_layer_project() {
     ui_frame_times(1000);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum By {
+    User,
+    Agent,
+}
+
+/// Changes three properties of every layer.
+fn change_every_layer(h: &mut Ui, by: By) {
+    use bae_agent::{AgentIdentity, AgentSession, Permission, Selection, Step};
+    let layers = h.state().layers();
+    let values = [
+        (
+            "transform:opacity",
+            serde_json::json!({"type": "float", "value": 90.0}),
+        ),
+        (
+            "transform:rotation",
+            serde_json::json!({"type": "float", "value": 3.0}),
+        ),
+        ("label", serde_json::json!({"type": "int", "value": 4})),
+    ];
+    let mut steps = Vec::new();
+    for layer in &layers {
+        for (attr, value) in &values {
+            let params = serde_json::json!({"path": layer, "attr": attr, "value": value});
+            let command = "attr.set".to_owned();
+            steps.push(Step { command, params });
+        }
+    }
+    if by == By::User {
+        for step in steps {
+            h.state_mut()
+                .invoke(Invocation::with_params(step.command, step.params));
+        }
+        return;
+    }
+    let agent = AgentIdentity::new("claude").unwrap();
+    let mut agent = AgentSession::new(agent, Permission::AnyLayer);
+    let doc = &mut h.state_mut().doc;
+    let (done, _) = doc.with_agent_workspace(&Selection::default, |ws| {
+        agent.execute(ws, None, &steps).map(|_| ())
+    });
+    done.unwrap();
+    assert_eq!(doc.stage().layer_stack().len(), 2);
 }
 
 fn ui_frame_times(count: usize) {
