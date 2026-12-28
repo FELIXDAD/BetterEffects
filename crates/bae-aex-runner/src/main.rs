@@ -41,7 +41,43 @@ fn failure(e: bae_aex_runner::host::Error) -> Reply {
     }
 }
 
+/// (A trial: `BAE_AEX_KEEP`: 1, what is freed stays as it is and is not used again; dd, it is
+/// filled with that.)
+struct Keeps;
+static KEEP: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+// SAFETY: the system's allocator, which gets some of it back never.
+unsafe impl std::alloc::GlobalAlloc for Keeps {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        // SAFETY: as the caller says.
+        unsafe { std::alloc::System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
+        // SAFETY: as the caller says.
+        unsafe { std::alloc::System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn dealloc(&self, at: *mut u8, layout: std::alloc::Layout) {
+        // SAFETY: as the caller says.
+        unsafe {
+            match KEEP.load(std::sync::atomic::Ordering::Relaxed) {
+                0 => std::alloc::System.dealloc(at, layout),
+                1 => {}
+                fill => at.write_bytes(fill, layout.size()),
+            }
+        }
+    }
+}
+
+#[global_allocator]
+static MEMORY: Keeps = Keeps;
+
 fn main() {
+    if let Ok(set) = std::env::var("BAE_AEX_KEEP") {
+        let keep = u8::from_str_radix(&set, 16).unwrap_or(0);
+        KEEP.store(keep, std::sync::atomic::Ordering::Relaxed);
+    }
     // A crash says where it happened and what the plug-in was doing.
     bae_aex_runner::report_crashes();
     #[cfg(windows)]
