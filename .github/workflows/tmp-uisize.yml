@@ -1,0 +1,34 @@
+name: tmp uisize zoom win
+on: { push: { branches: ['tmp/uisize-zoom-win'] } }
+permissions: { contents: write }
+concurrency: { group: 'uisize-zoom-win', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0', RUST_BACKTRACE: 1 }
+jobs:
+  run:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: tmp/uisize-zoom-src, fetch-depth: 2 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: 'uisize-win', save-if: true, cache-on-failure: true }
+      - run: mkdir -p ../keep
+      - if: '!cancelled()'
+        run: |
+          set -o pipefail; echo '### cargo build --locked -p bae && mkdir -p ../exe && cp target/debug/bae.exe ../exe/after.exe' >> ../out.txt; { cargo build --locked -p bae && mkdir -p ../exe && cp target/debug/bae.exe ../exe/after.exe; } 2>&1 | tee -a ../out.txt
+      - if: '!cancelled()'
+        run: |
+          set -o pipefail; echo '### pip install pillow comtypes --quiet; powershell -c Set-DisplayResolution -Width 1920 -Height 1080 -Force; e=0; PYTHONUTF8=1 python tools/windows/run_all.py ../exe/after.exe ../window text_size covered_panel || e=1; mkdir -p ../keep/window ../keep/guests ../keep/covered; cp ../window/text_size/*.png ../window/text_size/*.txt ../keep/window/ || true; cp ../window/text_size/guests/*.png ../window/text_size/guests/*.txt ../keep/guests/ || true; cp ../window/covered_panel/*.png ../window/covered_panel/*.txt ../keep/covered/ || true; exit $e' >> ../out.txt; { pip install pillow comtypes --quiet; powershell -c 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'; e=0; PYTHONUTF8=1 python tools/windows/run_all.py ../exe/after.exe ../window text_size covered_panel || e=1; mkdir -p ../keep/window ../keep/guests ../keep/covered; cp ../window/text_size/*.png ../window/text_size/*.txt ../keep/window/ || true; cp ../window/text_size/guests/*.png ../window/text_size/guests/*.txt ../keep/guests/ || true; cp ../window/covered_panel/*.png ../window/covered_panel/*.txt ../keep/covered/ || true; exit $e; } 2>&1 | tee -a ../out.txt
+      - if: '!cancelled()'
+        run: |
+          set -o pipefail; echo '### cargo clippy --locked -p bae-shell -p bae-ui -p bae-ui-motion -p bae-prefs --all-targets -- -D warnings' >> ../out.txt; { cargo clippy --locked -p bae-shell -p bae-ui -p bae-ui-motion -p bae-prefs --all-targets -- -D warnings; } 2>&1 | tee -a ../out.txt
+      - if: '!cancelled()'
+        run: |
+          set -o pipefail; echo '### cargo test --locked -p bae-shell --lib -- acceptance::narrow_window acceptance::dialogs acceptance::settings acceptance::appearance_preferences acceptance::menus ui_text' >> ../out.txt; { cargo test --locked -p bae-shell --lib -- acceptance::narrow_window acceptance::dialogs acceptance::settings acceptance::appearance_preferences acceptance::menus ui_text; } 2>&1 | tee -a ../out.txt
+      - if: always()
+        run: |
+          git switch -q --orphan result && git clean -fdxq -e target 2>/dev/null; mv ../out.txt . || echo nothing > out.txt; cp -r ../keep . 2>/dev/null || true
+          git add out.txt keep 2>/dev/null || git add out.txt; git -c user.name=ci -c user.email=ci@example.invalid commit -qm 'result ${{ job.status }}'
+          git push -qf origin HEAD:refs/heads/tmp/uisize-zoom-win-out
