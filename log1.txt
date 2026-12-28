@@ -1,0 +1,30 @@
+call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+python make.py
+
+D:\a\betterAfterEffects\betterAfterEffects\tmpgl>call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"   || for /F "usebackq tokens=*" %i in (`"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%i\VC\Auxiliary\Build\vcvars64.bat" 
+The system cannot find the path specified.
+
+D:\a\betterAfterEffects\betterAfterEffects\tmpgl>call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvars64.bat" 
+**********************************************************************
+** Visual Studio 2026 Developer Command Prompt v18.13.0
+** Copyright (c) 2026 Microsoft Corporation
+**********************************************************************
+[vcvarsall.bat] Environment initialized for: 'x64'
+ Assembling: t.asm
+stub.c
+   Creating object opengl32.exp
+368 names
+total 465
+drwxr-xr-x 1 runneradmin 197121      0 Dec 28 03:18 .
+drwxr-xr-x 1 runneradmin 197121      0 Dec 28 03:17 ..
+-rw-r--r-- 1 runneradmin 197121    301 Dec 28 03:18 b.bat
+-rw-r--r-- 1 runneradmin 197121   1356 Dec 28 03:17 make.py
+-rwxr-xr-x 1 runneradmin 197121 181760 Dec 28 03:18 opengl32.dll
+-rw-r--r-- 1 runneradmin 197121  44054 Dec 28 03:18 opengl32.exp
+-rw-r--r-- 1 runneradmin 197121   4736 Dec 28 03:17 stub.c
+-rw-r--r-- 1 runneradmin 197121 104442 Dec 28 03:18 stub.obj
+-rw-r--r-- 1 runneradmin 197121  37659 Dec 28 03:18 t.asm
+-rw-r--r-- 1 runneradmin 197121  11245 Dec 28 03:18 t.def
+-rw-r--r-- 1 runneradmin 197121  29940 Dec 28 03:18 t.obj
+-rw-r--r-- 1 runneradmin 197121  31214 Dec 28 03:18 table.h
+opengl32.dll
