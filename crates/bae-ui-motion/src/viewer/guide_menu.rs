@@ -39,11 +39,31 @@ fn file(folder: &Path, name: &str) -> PathBuf {
     folder.join(format!("{name}.{EXTENSION}"))
 }
 
+/// Whether Windows means one of its devices by it (`NUL`, `com1`), also with something after a dot.
+fn device(name: &str) -> bool {
+    let name = name.split('.').next().unwrap_or_default().trim_end();
+    let is = |device: &str| name.eq_ignore_ascii_case(device);
+    // (The small raised 1, 2 and 3 count, too.)
+    let port = |(at, _): (usize, char)| {
+        let (kind, number) = name.split_at(at);
+        ["COM", "LPT"].iter().any(|k| kind.eq_ignore_ascii_case(k))
+            && matches!(
+                number,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+    };
+    ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]
+        .into_iter()
+        .any(is)
+        || name.char_indices().nth(3).is_some_and(port)
+}
+
 /// Whether a file can have this name on every system.
 pub(crate) fn can_be_named(name: &str) -> bool {
     let bad = |c: char| r#"/\:*?"<>|"#.contains(c) || c.is_control();
     let ends = |c: char| c == '.' || c == ' ';
     (1..=80).contains(&name.len())
+        && !device(name)
         && !name.contains(bad)
         && !name.starts_with('.')
         && !name.ends_with(ends)
