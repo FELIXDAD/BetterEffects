@@ -1,0 +1,103 @@
+OF c954cbf6be2f5a4992dc0d5f1f7a36847abe506d
+### cargo clippy --locked -p bae-gpu -p bae-media -p bae-ui-motion --all-targets --features bae-gpu/vulkan -- -D warnings
+error: duplicated attribute
+   --> crates/bae-media/src/memory.rs:111:32
+    |
+111 | #[cfg_attr(not(windows), allow(dead_code))]
+    |                                ^^^^^^^^^
+    |
+note: first defined here
+   --> crates/bae-media/src/memory.rs:110:32
+    |
+110 | #[cfg_attr(not(windows), allow(dead_code))]
+    |                                ^^^^^^^^^
+help: remove this attribute
+   --> crates/bae-media/src/memory.rs:111:32
+    |
+111 | #[cfg_attr(not(windows), allow(dead_code))]
+    |                                ^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#duplicated_attributes
+    = note: `-D clippy::duplicated-attributes` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::duplicated_attributes)]`
+
+error: could not compile `bae-media` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+### EXIT 1
+### cargo test --locked -p bae-gpu --lib -- level
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 14s
+     Running unittests src/lib.rs (target/debug/build/bae-gpu/50508c18fdee7269/out/bae_gpu-50508c18fdee7269)
+
+running 5 tests
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.00s
+
+### EXIT 0
+### cargo test --locked -p bae-media --lib -- memory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 56s
+     Running unittests src/lib.rs (target/debug/build/bae-media/d83e37fea8b03028/out/bae_media-d83e37fea8b03028)
+
+running 12 tests
+test memory::tests::pictures_get_half_of_the_limit_and_give_way_over_it ... FAILED
+
+failures:
+
+---- memory::tests::pictures_get_half_of_the_limit_and_give_way_over_it stdout ----
+
+thread 'memory::tests::pictures_get_half_of_the_limit_and_give_way_over_it' (11985) panicked at crates/bae-media/src/memory.rs:1144:9:
+assertion `left == right` failed
+  left: 2147483648
+ right: 3221225472
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: core::panicking::assert_failed_inner
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:452:17
+   3: core::panicking::assert_failed::<u64, u64>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:407:5
+   4: bae_media::memory::tests::pictures_get_half_of_the_limit_and_give_way_over_it
+             at ./src/memory.rs:1144:9
+   5: bae_media::memory::tests::pictures_get_half_of_the_limit_and_give_way_over_it::{closure#0}
+             at ./src/memory.rs:1130:61
+   6: <bae_media::memory::tests::pictures_get_half_of_the_limit_and_give_way_over_it::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    memory::tests::pictures_get_half_of_the_limit_and_give_way_over_it
+
+test result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 202 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `-p bae-media --lib`
+### EXIT 1
+### cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- tests::layer_cache tests::playback_worker
+error[E0004]: non-exhaustive patterns: `Kind::GraphicsCard` not covered
+   --> crates/bae-prefs/src/ae.rs:646:23
+    |
+646 |         None => match p.kind {
+    |                       ^^^^^^ pattern `Kind::GraphicsCard` not covered
+    |
+note: `Kind` defined here
+   --> crates/bae-prefs/src/schema.rs:38:10
+    |
+ 38 | pub enum Kind {
+    |          ^^^^
+...
+ 60 |     GraphicsCard,
+    |     ------------ not covered
+    = note: the matched value is of type `Kind`
+help: ensure that all possible cases are being handled by adding a match arm with a wildcard pattern or an explicit pattern as shown
+    |
+654 ~             Kind::Int { .. } | Kind::Float { .. } | Kind::Slider { .. } => Is::Number(number()?),
+655 ~             Kind::GraphicsCard => todo!(),
+    |
+
+For more information about this error, try `rustc --explain E0004`.
+error: could not compile `bae-prefs` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+### EXIT 1
+DONE
