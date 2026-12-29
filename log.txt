@@ -1,0 +1,7 @@
+OF af970a8a811dbb327f65499746067af5ff243531
+EXIT 0
+total 776
+drwxr-xr-x  2 runner runner   4096 Dec 29 11:28 .
+drwxr-x--- 14 runner runner   4096 Dec 29 11:27 ..
+-rwxr-xr-x  1 runner runner 778796 Dec 29 11:28 bae_platform.xz
+-rw-r--r--  1 runner runner     51 Dec 29 11:28 log.txt
