@@ -444,6 +444,15 @@ fn guides_are_kept_as_a_template() {
         ("a:b", false),
         (".a", false),
         ("a.", false),
+        ("CON", false),
+        ("nul", false),
+        ("Com1", false),
+        ("lpt9.old", false),
+        ("COM\u{b2}", false),
+        ("Console", true),
+        ("COM10", true),
+        ("com 1", true),
+        ("片头1", true),
     ] {
         assert_eq!(can_be_named(name), good, "{name:?}");
     }
