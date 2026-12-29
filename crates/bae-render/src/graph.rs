@@ -107,6 +107,8 @@ pub struct RenderGraph {
     pub time: Time,
     /// Project depth for blend functions with depth-specific arithmetic.
     pub depth: crate::request::BitDepth,
+    /// [`RenderComp::software`].
+    pub software: bool,
     /// Blend Colors Using 1.0 Gamma on encoded buffers: layers blend in linear
     /// light, straight colour raised to this power and the result back
     /// ([`bae_color::WorkingSpace::blend_gamma`]).
@@ -2496,6 +2498,7 @@ impl<'a, 'f> Builder<'a, 'f> {
         RenderGraph {
             time: self.time,
             depth: request.depth,
+            software: self.software,
             blend_gamma: self.blend_gamma,
             nodes: self.nodes,
             output,

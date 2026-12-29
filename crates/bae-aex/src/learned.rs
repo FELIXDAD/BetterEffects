@@ -214,8 +214,7 @@ mod tests {
         assert!(next.whole("PEDG2") && Learned::load(path.clone()).whole("PEDG2"));
         // Whether it renders on the card: until the plug-in or the card is another one.
         let on = OnCard {
-            card: true,
-            apart: 0.06,
+            why: crate::card::Why::OnlyThere,
             ms: [2.0, 800.0],
         };
         assert_eq!(next.on_card("BSKLQRLHT", "1.0, M6"), None);

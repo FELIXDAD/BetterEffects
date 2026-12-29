@@ -2,272 +2,261 @@
 //! processor.
 //!
 //! AE gives such plug-ins the card whatever the project's depth. Here a frame has to go to the
-//! plug-in's process and back, which can take longer than the card saves. So BAE finds out: the
-//! first frames are rendered both ways. Where the pictures are others, the plug-in makes what it
-//! is for only on the card (AI Relight writes an error into its picture on the processor), and
-//! the card it is; where they are the same, it is the faster of the two.
+//! plug-in's process and back, which can take longer than the card saves, and a plug-in does not
+//! say when the processor is no good to it: AI Relight writes an error into its picture there.
+//! So BAE finds out before the plug-in's first frame, with a picture of its own: both sides
+//! render it. All frames come from the side it is then, in previews and exports, here and in
+//! the next sessions, until the plug-in's file, the graphics card or its driver is another.
 
-use std::collections::HashMap;
+pub use bae_aex_host::let_on_card;
 
 use bae_aex_host::ipc::{Depth, Rect};
-use bae_model::PrimPath;
 use serde::{Deserialize, Serialize};
 
-/// Where a frame is rendered.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Side {
-    Processor,
-    Card,
-    /// On both, to find out which it is to be.
-    Both,
-}
+/// The size of the picture both sides render: large enough for what the way there and back
+/// takes to be in proportion.
+pub(crate) const PICTURE: [u32; 2] = [1920, 1080];
+
+/// How often each side renders it. The first time takes the plug-in's preparations and does
+/// not count, the fastest of the others does.
+pub(crate) const TIMES: usize = 3;
+
+/// How much of the processor's time the card may take: about as fast is no reason to use it,
+/// or every computer would come to another answer.
+const WORTH: f32 = 0.8;
 
 /// What was found out about a plug-in.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OnCard {
-    /// It renders on the card.
-    pub card: bool,
-    /// How far the two pictures were apart, 0 to 1.
-    pub apart: f32,
-    /// Milliseconds of a frame on the processor and on the card.
+    pub why: Why,
+    /// Milliseconds of the picture on the processor and on the card.
     pub ms: [f32; 2],
 }
 
-/// How far apart the pictures of one frame may be for the plug-in to do the same on both
-/// sides: 5 levels of 255 on average. (Those of ProductionCrate's 54 are 0 to 0.1 levels.)
-const SAME: f32 = 0.02;
-
-/// How many frames are rendered both ways; the first ones take the plug-in's preparations too
-/// and do not count.
-const FRAMES: usize = 5;
-const FIRST: usize = 2;
-
-/// The card has to be that much faster: it is not only the plug-in's.
-const WORTH: f32 = 0.9;
-
-/// Pixels of a frame that says which side is faster: of a small one the way to the plug-in's
-/// process and back is most of it.
-const LARGE: u64 = 500_000;
-
-/// Frames on the processor after the first time it did not render on the card; twice as many
-/// after each further one.
-const REST: u32 = 16;
-const LONGEST_REST: u32 = 1024;
-
-/// One plug-in's way to the card.
-#[derive(Default)]
-pub(crate) struct Finding {
-    pub(crate) found: Option<OnCard>,
-    tried: Vec<[f32; 2]>,
-    /// A small frame looked the same on both sides.
-    alike: bool,
-    /// Its effects that did not render on the card (it can go by a parameter), with the
-    /// frames until they are asked again and how many there were this time.
-    rest: HashMap<PrimPath, (u32, u32)>,
+/// Why it renders where it does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Why {
+    /// On the card: the same picture, and faster.
+    Faster,
+    /// On the card: another picture, or the only one. AE has it from the card.
+    OnlyThere,
+    /// On the processor: the same picture, about as fast or faster.
+    NotFaster,
+    /// On the processor: nothing comes from the card.
+    Empty,
+    /// On the processor: it failed on the card, now or later.
+    Failed,
 }
 
-impl Finding {
-    pub(crate) fn new(found: Option<OnCard>) -> Self {
-        Finding {
-            found,
-            ..Finding::default()
-        }
+impl OnCard {
+    /// It renders on the card.
+    pub fn card(&self) -> bool {
+        matches!(self.why, Why::Faster | Why::OnlyThere)
     }
+}
 
-    /// Where the next frame of `effect`, of `pixels`, is rendered. `forced`: what the user says.
-    pub(crate) fn side(&mut self, effect: &PrimPath, pixels: u64, forced: Option<bool>) -> Side {
-        if forced == Some(false) {
-            return Side::Processor;
-        }
-        if let Some((left, _)) = self.rest.get_mut(effect)
-            && *left > 0
-        {
-            *left -= 1;
-            return Side::Processor;
-        }
-        match (forced, &self.found) {
-            (Some(true), _) => Side::Card,
-            (_, Some(found)) if found.card => Side::Card,
-            (_, Some(_)) => Side::Processor,
-            _ if self.alike && pixels < LARGE => Side::Processor,
-            _ => Side::Both,
-        }
-    }
-
-    /// `effect` did not render on the card.
-    pub(crate) fn refused(&mut self, effect: &PrimPath) {
-        let (left, length) = self.rest.entry(effect.clone()).or_default();
-        *length = (*length * 2).clamp(REST, LONGEST_REST);
-        *left = *length;
-    }
-
-    /// A frame of `pixels` was rendered both ways, in `ms`; the pictures are `apart`
-    /// ([`apart`]). What it is, once that is known.
-    pub(crate) fn tried(&mut self, ms: [f32; 2], apart: f32, pixels: u64) -> Option<OnCard> {
-        if apart > SAME {
-            self.found = Some(OnCard {
-                card: true,
-                apart,
-                ms,
-            });
-            return self.found;
-        }
-        if pixels < LARGE {
-            self.alike = true;
-            return None;
-        }
-        self.tried.push(ms);
-        if self.tried.len() < FRAMES {
-            return None;
-        }
-        let middle = |side: usize| {
-            let mut all: Vec<f32> = self.tried[FIRST..].iter().map(|t| t[side]).collect();
-            all.sort_by(f32::total_cmp);
-            all[all.len() / 2]
+impl std::fmt::Display for OnCard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let why = match self.why {
+            Why::Faster => "graphics card (the same picture, faster)",
+            Why::OnlyThere => "graphics card (the processor's picture is another one)",
+            Why::NotFaster => "processor (the same picture, the graphics card is not much faster)",
+            Why::Empty => "processor (nothing comes from the graphics card)",
+            Why::Failed => "processor (it failed on the graphics card)",
         };
-        let ms = [middle(0), middle(1)];
-        self.tried.clear();
-        self.found = Some(OnCard {
-            card: ms[1] < ms[0] * WORTH,
-            apart,
-            ms,
-        });
-        self.found
+        let [processor, card] = self.ms;
+        write!(
+            f,
+            "{why}; {processor:.1} ms on the processor, {card:.1} ms on the graphics card"
+        )
     }
+}
+
+/// What one side made of the picture.
+#[derive(Default)]
+pub(crate) struct Tried {
+    /// Milliseconds.
+    pub(crate) ms: f32,
+    /// Some of its pixels ([`sample`]); `None`: it failed.
+    pub(crate) pixels: Option<Vec<[f32; 4]>>,
+}
+
+/// Where the plug-in renders from now on.
+pub(crate) fn decide(processor: &Tried, card: &Tried) -> OnCard {
+    let why = match (&processor.pixels, &card.pixels) {
+        (_, None) => Why::Failed,
+        (None, Some(_)) => Why::OnlyThere,
+        (Some(own), Some(theirs)) if !alike(own, theirs) => match is_empty(theirs) {
+            true => Why::Empty,
+            false => Why::OnlyThere,
+        },
+        _ if card.ms < processor.ms * WORTH => Why::Faster,
+        _ => Why::NotFaster,
+    };
+    let ms = [processor.ms, card.ms];
+    OnCard { why, ms }
 }
 
 /// Up to this many pixels across and down are looked at.
-const LOOKED_AT: u32 = 96;
+const LOOKED_AT: u32 = 128;
 
 /// Some of the pixels of a rendered world at `depth`, straight ARGB from 0 to 1.
-///
-/// # Safety
-/// `at` has the world's rows ([`Depth::world_bytes`] of the size of `output`).
-pub(crate) unsafe fn sample(at: *const u8, depth: Depth, output: Rect) -> Vec<[f32; 4]> {
+pub(crate) fn sample(rows: &[u8], depth: Depth, output: Rect) -> Vec<[f32; 4]> {
     let (w, h) = (output.width(), output.height());
     let step = |n: u32| n.div_ceil(LOOKED_AT).max(1) as usize;
     let row = depth.row_bytes(w);
+    let float = |b: &[u8], k: usize| f32::from_ne_bytes(b[4 * k..4 * k + 4].try_into().unwrap());
     let mut out = Vec::new();
-    for y in (0..h).step_by(step(h)) {
-        for x in (0..w).step_by(step(w)) {
-            // SAFETY: a pixel of the world, as the caller says.
-            let pixel = unsafe {
-                let p = at.add(y as usize * row + x as usize * depth.pixel_bytes());
-                match depth {
-                    Depth::Eight => std::array::from_fn(|k| f32::from(p.add(k).read()) / 255.0),
-                    Depth::Sixteen => std::array::from_fn(|k| {
-                        f32::from(p.cast::<u16>().add(k).read_unaligned()) / 32768.0
-                    }),
-                    Depth::Float => {
-                        std::array::from_fn(|k| p.cast::<f32>().add(k).read_unaligned())
-                    }
-                    Depth::Card => {
-                        std::array::from_fn(|k| p.cast::<f32>().add(3 - k).read_unaligned())
-                    }
-                }
-            };
-            out.push(pixel);
+    for y in (0..h as usize).step_by(step(h)) {
+        for x in (0..w as usize).step_by(step(w)) {
+            let p = &rows[y * row + x * depth.pixel_bytes()..];
+            out.push(std::array::from_fn(|k| match depth {
+                Depth::Eight => f32::from(p[k]) / 255.0,
+                Depth::Sixteen => f32::from(u16::from_ne_bytes([p[2 * k], p[2 * k + 1]])) / 32768.0,
+                Depth::Float => float(p, k),
+                Depth::Card => float(p, 3 - k),
+            }));
         }
     }
     out
 }
 
-/// How far two pictures are apart on average, as they are seen: 0 to 1.
-pub(crate) fn apart(a: &[[f32; 4]], b: &[[f32; 4]]) -> f32 {
+/// A pixel as it is seen: alpha, and the colour as much as that shows of it.
+fn seen(p: &[f32; 4]) -> [f32; 4] {
+    // (Nothing, too, where it is no number.)
+    let whole = |v: f32| if v > 0.0 { v.min(1.0) } else { 0.0 };
+    let alpha = whole(p[0]);
+    [
+        alpha,
+        whole(p[1]) * alpha,
+        whole(p[2]) * alpha,
+        whole(p[3]) * alpha,
+    ]
+}
+
+/// Whether two pictures are the same to the eye: up to 2 levels of 255 apart on average, and
+/// nowhere much. (Those of ProductionCrate's 54 are 0 to 0.1 levels; an error in small letters
+/// is in few pixels, but plain there.)
+fn alike(a: &[[f32; 4]], b: &[[f32; 4]]) -> bool {
     if a.len() != b.len() {
-        return 1.0;
+        return false;
     }
-    let seen = |p: &[f32; 4]| {
-        let alpha = p[0].clamp(0.0, 1.0);
-        [alpha, p[1], p[2], p[3]].map(|v| v.clamp(0.0, 1.0) * alpha)
-    };
-    let sum: f32 = a
+    let (mut sum, mut plain) = (0.0, 0);
+    for (a, b) in a.iter().zip(b) {
+        let (a, b) = (seen(a), seen(b));
+        let off = (0..4).map(|k| (a[k] - b[k]).abs()).fold(0.0, f32::max);
+        sum += off;
+        plain += usize::from(off > 0.1);
+    }
+    let of = a.len().max(1) as f32;
+    sum / of <= 2.0 / 255.0 && plain as f32 / of <= 0.002
+}
+
+/// Whether there is nothing to see: all transparent, or black.
+fn is_empty(picture: &[[f32; 4]]) -> bool {
+    picture
         .iter()
-        .zip(b)
-        .map(|(a, b)| {
-            let (a, b) = (seen(a), seen(b));
-            (0..4).map(|k| (a[k] - b[k]).abs()).sum::<f32>() / 4.0
-        })
-        // (Not a number: nothing anyone sees the same twice.)
-        .map(|d| if d.is_finite() { d } else { 1.0 })
-        .sum();
-    sum / a.len().max(1) as f32
+        .all(|p| seen(p)[1..].iter().all(|v| *v < 1.0 / 255.0))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn effect(name: &str) -> PrimPath {
-        PrimPath::new(&format!("/comps/c/layers/l/effects/{name}")).unwrap()
-    }
+    const GREY: [f32; 4] = [1.0, 0.5, 0.5, 0.5];
 
-    #[test]
-    fn a_plug_in_goes_where_its_picture_is_or_where_it_is_faster() {
-        let one = effect("one");
-        // Another picture: at once, however long it takes and small as it is.
-        let mut card_only = Finding::default();
-        assert_eq!(card_only.side(&one, 100, None), Side::Both);
-        assert!(card_only.tried([10.0, 800.0], 0.06, 100).unwrap().card);
-        assert_eq!(card_only.side(&one, LARGE, None), Side::Card);
-        assert_eq!(card_only.side(&one, LARGE, Some(false)), Side::Processor);
-        // The same picture: the faster, without the first frames.
-        for (card_ms, card) in [(40.0, true), (95.0, false), (300.0, false)] {
-            let mut finding = Finding::default();
-            // (A small one says nothing about that.)
-            assert_eq!(finding.tried([1.0, 2.0], 0.001, 100), None);
-            assert_eq!(finding.side(&one, 100, None), Side::Processor);
-            for n in 0..FRAMES {
-                assert_eq!(finding.side(&one, LARGE, None), Side::Both);
-                let slow = if n < FIRST { 1000.0 } else { 0.0 };
-                let found = finding.tried([100.0, card_ms + slow], 0.001, LARGE);
-                assert_eq!(found.is_some(), n + 1 == FRAMES);
-            }
-            assert_eq!(finding.found.unwrap().card, card, "{card_ms}");
-            let side = if card { Side::Card } else { Side::Processor };
-            assert_eq!(finding.side(&one, 100, None), side);
+    fn tried(ms: f32, pixels: Vec<[f32; 4]>) -> Tried {
+        Tried {
+            ms,
+            pixels: Some(pixels),
         }
     }
 
-    /// One whose settings keep it off the card is asked again now and then, the others of the
-    /// plug-in's are not held up by it.
+    fn why(processor: Tried, card: Tried) -> Why {
+        decide(&processor, &card).why
+    }
+
     #[test]
-    fn an_effect_that_stays_off_the_card_rests() {
-        let (one, two) = (effect("one"), effect("two"));
-        let mut finding = Finding::new(Some(OnCard {
-            card: true,
-            apart: 0.0,
-            ms: [2.0, 1.0],
-        }));
-        for rest in [REST, 2 * REST] {
-            assert_eq!(finding.side(&one, LARGE, None), Side::Card);
-            finding.refused(&one);
-            for _ in 0..rest {
-                assert_eq!(finding.side(&one, LARGE, None), Side::Processor);
-                assert_eq!(finding.side(&two, LARGE, None), Side::Card);
-            }
+    fn the_same_picture_comes_from_the_card_where_that_is_much_faster() {
+        let picture = || vec![GREY; 1000];
+        // Rounded elsewhere is the same.
+        let near = || vec![[1.0, 0.501, 0.499, 0.5]; 1000];
+        for (ms, expected) in [
+            (300.0, Why::NotFaster),
+            (99.0, Why::NotFaster),
+            (81.0, Why::NotFaster),
+            (79.0, Why::Faster),
+        ] {
+            assert_eq!(why(tried(100.0, picture()), tried(ms, near())), expected);
         }
     }
 
     #[test]
-    fn pictures_are_compared_as_they_are_seen() {
-        let output = Rect {
-            left: 0,
-            top: 0,
-            right: 2,
-            bottom: 1,
-        };
-        let eight = [255u8, 255, 0, 51, 0, 9, 9, 9];
-        let card = [0.2f32, 0.0, 1.0, 1.0, 0.5, 0.5, 0.5, 0.0];
-        // SAFETY: worlds of two pixels.
-        let (a, b) = unsafe {
+    fn another_picture_comes_from_the_card_unless_there_is_nothing_on_it() {
+        let picture = || vec![GREY; 1000];
+        // Words of an error, in one pixel of a hundred.
+        let mut words = picture();
+        (0..10).for_each(|k| words[k * 100] = [1.0; 4]);
+        assert_eq!(
+            why(tried(1.0, words), tried(800.0, picture())),
+            Why::OnlyThere
+        );
+        for nothing in [[0.0; 4], [0.0, 1.0, 1.0, 1.0], [1.0, 0.0, 0.0, 0.0]] {
+            let nothing = || vec![nothing; 1000];
+            assert_eq!(
+                why(tried(100.0, picture()), tried(1.0, nothing())),
+                Why::Empty
+            );
+            assert_eq!(
+                why(tried(100.0, nothing()), tried(200.0, picture())),
+                Why::OnlyThere
+            );
+            // Both: what it draws is not to be seen on this picture.
+            let card = tried(1.0, nothing());
+            assert_eq!(why(tried(100.0, nothing()), card), Why::Faster);
+        }
+        // What is no number is nothing.
+        let none = vec![[f32::NAN; 4]; 1000];
+        assert_eq!(why(tried(1.0, picture()), tried(1.0, none)), Why::Empty);
+    }
+
+    #[test]
+    fn it_goes_where_it_does_not_fail() {
+        let picture = || vec![GREY; 1000];
+        let failed = Tried::default;
+        assert_eq!(why(tried(100.0, picture()), failed()), Why::Failed);
+        assert_eq!(why(failed(), tried(100.0, picture())), Why::OnlyThere);
+        assert_eq!(why(failed(), failed()), Why::Failed);
+        assert!(!decide(&failed(), &failed()).card());
+    }
+
+    #[test]
+    fn worlds_of_every_depth_are_read_alike() {
+        let output = Rect::sized(2, 1);
+        let bytes = |v: &[f32]| v.iter().flat_map(|v| v.to_ne_bytes()).collect::<Vec<u8>>();
+        let sixteen = [32768u16, 0, 16384, 32768, 0, 0, 0, 0];
+        let worlds = [
+            (Depth::Eight, vec![255, 0, 128, 255, 0, 0, 0, 0]),
             (
-                sample(eight.as_ptr(), Depth::Eight, output),
-                sample(card.as_ptr().cast(), Depth::Card, output),
-            )
-        };
-        assert_eq!(b[0], [1.0, 1.0, 0.0, 0.2]);
-        assert!(apart(&a, &b) < 1e-6, "{a:?} {b:?}");
-        assert!(apart(&a, &[[1.0, 0.0, 0.0, 0.0]; 2]) > SAME);
+                Depth::Sixteen,
+                sixteen.iter().flat_map(|v| v.to_ne_bytes()).collect(),
+            ),
+            (
+                Depth::Float,
+                bytes(&[1.0, 0.0, 0.5, 1.0, 0.0, 0.0, 0.0, 0.0]),
+            ),
+            (
+                Depth::Card,
+                bytes(&[1.0, 0.5, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]),
+            ),
+        ];
+        for (depth, mut rows) in worlds {
+            rows.resize(depth.world_bytes(2, 1), 0);
+            let read = sample(&rows, depth, output);
+            assert!(
+                alike(&read, &[[1.0, 0.0, 0.5, 1.0], [0.0; 4]]),
+                "{depth:?}: {read:?}"
+            );
+        }
     }
 }

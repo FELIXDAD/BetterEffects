@@ -1547,8 +1547,9 @@ pub enum Reply {
     /// The plug-in asked for sounds BAE did not send ([`FrameContext::sounds`]).
     /// Render again with them.
     NeedsSounds(Vec<SoundAsk>),
-    /// The plug-in did not render a frame on the graphics card ([`Depth::Card`]), and why.
-    NotOnCard(String),
+    /// The plug-in did not render a frame on the graphics card ([`Depth::Card`]): it says it
+    /// renders this one on the processor, or it failed there, and how.
+    NotOnCard(Option<String>),
     /// The plug-in cancelled the frame (`PF_Interrupt_CANCEL`) and gave no
     /// reason.
     Cancelled,
@@ -1599,7 +1600,7 @@ pub enum RunnerError {
     /// The plug-in asked for these sounds ([`Reply::NeedsSounds`]).
     NeedsSounds(Vec<SoundAsk>),
     /// It did not render on the graphics card ([`Reply::NotOnCard`]).
-    NotOnCard(String),
+    NotOnCard(Option<String>),
     /// The plug-in cancelled the frame ([`Reply::Cancelled`]).
     Cancelled,
     /// NVIDIA's CUDA driver crashed under the plug-in, as it does when the
@@ -1618,9 +1619,6 @@ pub enum RunnerError {
     /// it was stopped. The plug-in would do the same again.
     TooMuchMemory(u64),
 }
-
-/// How the text of [`RunnerError::NotOnCard`] starts.
-pub const NOT_ON_CARD: &str = "not on the graphics card: ";
 
 /// How the text of [`RunnerError::TooMuchMemory`] starts.
 pub const TOO_MUCH_MEMORY: &str = "the plug-in took more memory than there is: ";
@@ -1658,7 +1656,12 @@ impl std::fmt::Display for RunnerError {
             RunnerError::NeedsTimes => {
                 write!(f, "the plug-in asks for a layer at a time BAE did not send")
             }
-            RunnerError::NotOnCard(why) => write!(f, "{NOT_ON_CARD}{why}"),
+            RunnerError::NotOnCard(None) => {
+                write!(f, "the plug-in renders this frame on the processor")
+            }
+            RunnerError::NotOnCard(Some(why)) => {
+                write!(f, "the plug-in failed on the graphics card: {why}")
+            }
             RunnerError::Cancelled => write!(f, "the plug-in cancelled the frame"),
             RunnerError::CudaCrashed => {
                 write!(

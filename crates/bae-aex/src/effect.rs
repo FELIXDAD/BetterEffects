@@ -124,8 +124,8 @@ pub struct Plugin {
     idles: idle::Idles,
     /// Whether it is told of motion blur.
     own_blur: own_blur::OwnBlur,
-    /// Whether it renders on the graphics card, if it can.
-    card: Mutex<Option<crate::card::Finding>>,
+    /// Whether it renders on the graphics card, if it can; found out before its first frame.
+    card: Mutex<Option<crate::card::OnCard>>,
 }
 
 /// A runner's frame memory as a GPU buffer, and which memory it is.
@@ -334,11 +334,10 @@ impl WarmUp {
 }
 
 /// The frame an effect's own runner warms up with before a viewer asks for
-/// one ([`Plugin::prepare`]): the small ramp, 8 bits, with the plug-in's
+/// one ([`Plugin::prepare`]): the ramp of this size and `depth`, with the plug-in's
 /// own default values for its `params` parameters, on a layer of its size
 /// at time 0.
-fn default_warm_up(params: usize) -> WarmUp {
-    let side = WARM_UP_SIDE;
+fn default_warm_up(params: usize, [width, height]: [u32; 2], depth: Depth) -> WarmUp {
     WarmUp {
         at: FrameTime {
             time: 0,
@@ -347,12 +346,12 @@ fn default_warm_up(params: usize) -> WarmUp {
         },
         values: vec![ParamValue::None; params],
         frame: Frame {
-            width: side,
-            height: side,
+            width,
+            height,
             origin: [0, 0],
-            depth: Depth::Eight,
+            depth,
             scale: 1.0,
-            output: Rect::sized(side, side),
+            output: Rect::sized(width, height),
             asked: None,
             layer: LayerInfo {
                 start: 0.0,
@@ -365,7 +364,7 @@ fn default_warm_up(params: usize) -> WarmUp {
                 adjustment: false,
                 three_d: false,
                 solid: false,
-                bounds: [0.0, 0.0, f64::from(side), f64::from(side)],
+                bounds: [0.0, 0.0, f64::from(width), f64::from(height)],
                 comp_background: [0.0; 3],
                 to_world: Some(IDENTITY),
                 kind: LayerKind::Av,
@@ -2923,7 +2922,7 @@ impl AexEffect {
         // a device context of its own (600 MiB under CUDA) for a GPU that is
         // busy anyway.
         self.caps.threaded_rendering
-            && !self.may_be_on_card()
+            && !self.may_be_on_card(params)
             && !self.listening.lock().any(&params.effect.path)
             && !params.ahead.is_empty()
             && params.translated_values.is_none()
@@ -3407,22 +3406,101 @@ impl AexEffect {
         Ok(image)
     }
 
-    /// Whether it renders on the graphics card, or that is being found out.
-    fn may_be_on_card(&self) -> bool {
-        self.goes_on_card()
-            && bae_aex_host::on_card() != Some(false)
-            && (self.plugin.card.lock().as_ref())
-                .and_then(|finding| finding.found)
-                .is_none_or(|found| found.card)
-    }
-
     /// Whether the plug-in can render on the graphics card.
     fn goes_on_card(&self) -> bool {
         self.caps.smart_render && self.caps.gpu_render_f32
     }
 
-    /// The plug-in's picture: from the graphics card or the processor, whichever it is for
-    /// this plug-in ([`crate::card`]).
+    /// Whether its frames come from the graphics card, or that is still to be found out.
+    fn may_be_on_card(&self, params: &EffectParams<'_>) -> bool {
+        self.goes_on_card()
+            && !params.software
+            && bae_aex_host::on_card()
+                .unwrap_or_else(|| self.plugin.card.lock().is_none_or(|found| found.card()))
+    }
+
+    /// Whether its frames come from the graphics card. Before the plug-in's first one that is
+    /// found out ([`crate::card`]).
+    fn is_on_card(&self, gpu: &bae_gpu::GpuContext, params: &EffectParams<'_>) -> bool {
+        if !self.goes_on_card() || params.software {
+            return false;
+        }
+        if let Some(said) = bae_aex_host::on_card() {
+            return said;
+        }
+        let plugin = &self.plugin;
+        let mut known = plugin.card.lock();
+        let found = *known.get_or_insert_with(|| {
+            let with = plugin.with(gpu);
+            let kept = plugin.learned.on_card(&plugin.match_name, with);
+            kept.unwrap_or_else(|| self.find_side(with))
+        });
+        found.card()
+    }
+
+    /// Has the plug-in's runner render a picture both ways, and keeps what that says.
+    fn find_side(&self, with: &str) -> crate::card::OnCard {
+        use crate::card::{PICTURE, TIMES, Tried, decide, sample};
+        let began = Instant::now();
+        // (The depth most projects have.)
+        let own = match self.caps.deep_color {
+            true => Depth::Sixteen,
+            false => Depth::Eight,
+        };
+        let plugin = &self.plugin;
+        let on = |depth: Depth| {
+            let warm = default_warm_up(self.params.len(), PICTURE, depth);
+            let input = ramp(&warm.frame);
+            let frame = warm.frame;
+            let render = |runner: &mut Runner| -> Result<Tried, RunnerError> {
+                let (at, values) = (warm.at, &warm.values);
+                let (comp, context) = (&warm.comp, &warm.context);
+                let id = WARM_UP_INSTANCE;
+                let rows = runner.render(id, at, values, frame, &input, &[], comp, context)?;
+                let pixels = sample(rows, depth, frame.output);
+                let mut ms = f32::MAX;
+                for _ in 1..TIMES {
+                    let began = Instant::now();
+                    runner.render_in_place(id, at, values, frame, &[], comp, context)?;
+                    ms = ms.min(began.elapsed().as_secs_f32() * 1000.0);
+                }
+                Ok(Tried {
+                    ms,
+                    pixels: Some(pixels),
+                })
+            };
+            // (Nobody is told of what happens to this picture.)
+            let tried = plugin.with_runner(|runner| {
+                let tried = render(runner);
+                if runner.alive() {
+                    let _ = runner.forget(WARM_UP_INSTANCE);
+                }
+                Ok(tried)
+            });
+            let why = match tried {
+                Ok(Ok(tried)) => return tried,
+                Ok(Err(e)) => e.to_string(),
+                Err(e) => e,
+            };
+            tracing::debug!("{}: the picture to try at {depth:?}: {why}", self.def.name);
+            Tried::default()
+        };
+        let (processor, card) = (on(own), on(Depth::Card));
+        let found = decide(&processor, &card);
+        tracing::info!(
+            "{}: renders on the {found} (found out in {:.0} ms)",
+            self.def.name,
+            began.elapsed().as_secs_f32() * 1000.0
+        );
+        // (Neither: that says nothing of the plug-in. It is tried again in the next session.)
+        if processor.pixels.is_some() || card.pixels.is_some() {
+            (plugin.learned).learn_on_card(&plugin.match_name, with, found);
+        }
+        found
+    }
+
+    /// The plug-in's picture: from the graphics card or from the processor, for all its frames
+    /// alike.
     fn render_plugin(
         &self,
         ctx: &mut EncodeContext<'_>,
@@ -3430,100 +3508,40 @@ impl AexEffect {
         input: &GpuImage,
         output_roi: IRect,
     ) -> Result<GpuImage, String> {
-        use crate::card::{Finding, Side};
         let depth = self.depth(params);
-        let effect = &params.effect.path;
-        let [w, h] = input.texel_size().map(u64::from);
-        let pixels = w * h;
-        let side = match self.goes_on_card() {
-            false => Side::Processor,
-            true => {
-                let plugin = &self.plugin;
-                let known = || {
-                    plugin
-                        .learned
-                        .on_card(&plugin.match_name, plugin.with(ctx.gpu))
-                };
-                let mut card = plugin.card.lock();
-                card.get_or_insert_with(|| Finding::new(known())).side(
-                    effect,
-                    pixels,
-                    bae_aex_host::on_card(),
-                )
-            }
-        };
-        // Whether it came to nothing on the card (not for want of what BAE did not say, nor
-        // because nobody wants the frame any more): the processor renders it then.
-        let off = |e: &str| {
-            let given_up = [RunnerError::Cancelled, RunnerError::Abandoned];
-            let off = !asked_more(e, params.comp_layers)
-                && !given_up.iter().any(|given_up| e == given_up.to_string());
-            if off && let Some(card) = self.plugin.card.lock().as_mut() {
-                card.refused(effect);
-            }
-            off
-        };
-        let mut at = |depth, looked: Option<&mut Looked>| {
-            self.render_at(ctx, params, input, output_roi, depth, looked)
-        };
-        match side {
-            Side::Processor => return at(depth, None),
-            Side::Card => {
-                return match at(Depth::Card, None) {
-                    Err(e) if off(&e) => at(depth, None),
-                    rendered => rendered,
-                };
-            }
-            Side::Both => {}
+        if !self.is_on_card(ctx.gpu, params) {
+            return self.render_at(ctx, params, input, output_roi, depth);
         }
-        let mut looked = [Looked::default(), Looked::default()];
-        let [on_processor, on_card] = &mut looked;
-        let own = at(depth, Some(on_processor));
-        if let Err(e) = &own
-            && asked_more(e, params.comp_layers)
-        {
-            return own;
-        }
-        let card = match at(Depth::Card, Some(on_card)) {
-            Err(e) if off(&e) => return own,
-            rendered => rendered?,
+        let on_card = self.render_at(ctx, params, input, output_roi, Depth::Card);
+        let Err(e) = &on_card else {
+            return on_card;
         };
-        let [on_processor, on_card] = looked;
-        if on_card.pixels.is_empty() {
-            return own;
+        // For want of what BAE did not say, or nobody wants the frame any more.
+        let again = asked_more(e, params.comp_layers)
+            || [RunnerError::Cancelled, RunnerError::Abandoned]
+                .iter()
+                .any(|given_up| *e == given_up.to_string());
+        if again {
+            return on_card;
         }
-        let apart = match own {
-            Ok(_) => crate::card::apart(&on_processor.pixels, &on_card.pixels),
-            Err(_) => 1.0,
-        };
-        let plugin = &self.plugin;
-        let found = (plugin.card.lock().as_mut())
-            .and_then(|finding| finding.tried([on_processor.ms, on_card.ms], apart, pixels));
-        if let Some(found) = found {
-            tracing::info!(
-                "{}: renders on the {} from now on: the two pictures are {:.1} levels of 255 \
-                 apart, a frame takes {:.1} ms on the processor and {:.1} ms on the graphics card",
-                self.def.name,
-                match found.card {
-                    true => "graphics card",
-                    false => "processor",
-                },
-                found.apart * 255.0,
-                found.ms[0],
-                found.ms[1],
-            );
+        // (A plug-in may say so of a frame, by its parameters: AE has it from the processor
+        // then too.)
+        if *e != RunnerError::NotOnCard(None).to_string() {
+            let plugin = &self.plugin;
+            let mut known = plugin.card.lock();
+            let failed = crate::card::OnCard {
+                why: crate::card::Why::Failed,
+                ms: known.map_or([0.0; 2], |found| found.ms),
+            };
+            *known = Some(failed);
+            tracing::warn!("{}: {e}; it renders on the {failed}", self.def.name);
             let with = plugin.with(ctx.gpu);
-            (plugin.learned).learn_on_card(&plugin.match_name, with, found);
+            (plugin.learned).learn_on_card(&plugin.match_name, with, failed);
         }
-        match (found, own) {
-            (Some(found), _) if found.card => Ok(card),
-            (_, Ok(own)) => Ok(own),
-            _ => Ok(card),
-        }
+        self.render_at(ctx, params, input, output_roi, depth)
     }
 
-    /// The plug-in's picture of a frame at `depth`; `looked` gets how long it took and some of
-    /// its pixels.
+    /// The plug-in's picture of a frame at `depth`.
     fn render_at(
         &self,
         ctx: &mut EncodeContext<'_>,
@@ -3531,7 +3549,6 @@ impl AexEffect {
         input: &GpuImage,
         output_roi: IRect,
         depth: Depth,
-        looked: Option<&mut Looked>,
     ) -> Result<GpuImage, String> {
         let texels = input.texel_size();
         if texels.contains(&0) || output_roi.is_empty() {
@@ -3587,7 +3604,6 @@ impl AexEffect {
         };
         let values = self.values(params, s);
         if depth != Depth::Card
-            && looked.is_none()
             && let Some(image) = self.take_ahead(ctx, params, &values, &frame, out)?
         {
             timing!(
@@ -3793,15 +3809,6 @@ impl AexEffect {
             }
             self.plugin.weigh(runner, layout.len);
             steps[2] = Instant::now();
-            if let Some(looked) = looked {
-                looked.ms = steps[2].duration_since(steps[1]).as_secs_f32() * 1000.0;
-                // SAFETY: the output's rows in the frame memory, which is BAE's until the
-                // next request.
-                looked.pixels = unsafe {
-                    let at = frame_memory.ptr.add(layout.output.start);
-                    crate::card::sample(at, depth, frame.output)
-                };
-            }
             Ok((frames, frame_memory, (asked, runner.take_moments())))
         })?;
         if depth != Depth::Card {
@@ -3850,15 +3857,6 @@ impl AexEffect {
         );
         image
     }
-}
-
-/// How a frame was rendered, for [`AexEffect::render_plugin`].
-#[derive(Default)]
-struct Looked {
-    /// Milliseconds in the plug-in's runner.
-    ms: f32,
-    /// Some of its pixels ([`crate::card::sample`]).
-    pixels: Vec<[f32; 4]>,
 }
 
 /// What makes a list of layers another one than the table it is of: whose effects are known in
@@ -4490,7 +4488,8 @@ impl Effect for AexEffect {
 
     /// The frames BAE draws are other ones.
     fn variant(&self) -> u64 {
-        u64::from(self.ours.is_some())
+        let on_processor = self.goes_on_card() && bae_aex_host::on_card() == Some(false);
+        u64::from(self.ours.is_some()) | u64::from(on_processor) << 1
     }
 
     /// Starts and warms up the plug-in's own runner in the background.
@@ -4498,7 +4497,9 @@ impl Effect for AexEffect {
         if self.ours.as_ref().is_some_and(|ours| !ours.plugin_too) {
             return;
         }
-        self.plugin.prepare(|| default_warm_up(self.params.len()));
+        let side = [WARM_UP_SIDE; 2];
+        self.plugin
+            .prepare(|| default_warm_up(self.params.len(), side, Depth::Eight));
     }
 
     /// Its frames wait on its runner for as long as the plug-in works.
@@ -5166,7 +5167,12 @@ mod tests {
             plugin.ahead.lock().starting = 1;
             let process = std::sync::atomic::AtomicU32::new(0);
             let turn = starts.turn(Instant::now() + 2 * CARD_WAIT);
-            plugin.start_ahead_runner(&default_warm_up(1), &process, || room, turn);
+            plugin.start_ahead_runner(
+                &default_warm_up(1, [WARM_UP_SIDE; 2], Depth::Eight),
+                &process,
+                || room,
+                turn,
+            );
             assert_eq!(process.into_inner(), NO_PROCESS);
             let ahead = plugin.ahead.lock();
             (ahead.starting, ahead.runners, ahead.off)
@@ -5294,7 +5300,7 @@ mod tests {
                 kept: 0,
                 masks: Vec::new(),
                 document: None,
-                frame: default_warm_up(0).frame,
+                frame: default_warm_up(0, [WARM_UP_SIDE; 2], Depth::Eight).frame,
                 output: IRect::new(0, 0, 1, 1),
                 at: 0,
                 job,
@@ -6188,7 +6194,7 @@ mod tests {
     #[test]
     fn the_runner_warms_up_only_when_there_is_room_and_nothing_else_runs_it() {
         let plugin = unstartable("Room");
-        let warm = default_warm_up(3);
+        let warm = default_warm_up(3, [WARM_UP_SIDE; 2], Depth::Eight);
         assert_eq!(warm.values.len(), 3);
         assert_eq!(plugin.warm_own(&warm, || false), Warmed::NoRoom);
         {
@@ -6217,7 +6223,7 @@ mod tests {
         let made = std::sync::atomic::AtomicUsize::new(0);
         let warm = || {
             made.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            default_warm_up(0)
+            default_warm_up(0, [WARM_UP_SIDE; 2], Depth::Eight)
         };
         for p in &plugins {
             p.prepare(warm);

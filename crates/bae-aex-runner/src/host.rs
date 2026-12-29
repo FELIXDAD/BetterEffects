@@ -78,8 +78,9 @@ pub enum Error {
     NeedsTimes,
     /// The plug-in asked for sounds BAE did not send.
     NeedsSounds(Vec<SoundAsk>),
-    /// The frame was to be rendered on the graphics card ([`Depth::Card`]) and was not.
-    NotOnCard(String),
+    /// The frame was to be rendered on the graphics card ([`Depth::Card`]): the plug-in
+    /// renders it on the processor, or failed there, and how.
+    NotOnCard(Option<String>),
 }
 
 impl fmt::Display for Error {
@@ -100,7 +101,8 @@ impl fmt::Display for Error {
             Error::Lacks { why, suites } => write!(f, "{why}; {NOT_PROVIDED}{suites}"),
             Error::NeedsLayers(_) => write!(f, "the plug-in asks about the comp's layers"),
             Error::NeedsTimes => write!(f, "the plug-in asks for a layer at another time"),
-            Error::NotOnCard(why) => write!(f, "not on the graphics card: {why}"),
+            Error::NotOnCard(None) => write!(f, "the plug-in renders this on the processor"),
+            Error::NotOnCard(Some(why)) => write!(f, "failed on the graphics card: {why}"),
             Error::NeedsSounds(_) => write!(f, "the plug-in asks what a layer sounds like"),
         }
     }
@@ -6571,7 +6573,7 @@ impl Module {
             let card = input.depth == Depth::Card;
             let gpu = card.then(|| self.gpu()).flatten();
             match self.smart_render(&mut in_data, frame, input.depth, gpu, kept) {
-                Err(e @ Error::Plugin { .. }) if card => Err(Error::NotOnCard(e.to_string())),
+                Err(e @ Error::Plugin { .. }) if card => Err(Error::NotOnCard(Some(e.to_string()))),
                 rendered => rendered,
             }
         } else {
@@ -6947,10 +6949,14 @@ impl Module {
         let gpu = gpu
             .filter(|_| pre.flags as u32 & ae::PF_RenderOutputFlag_GPU_RENDER_POSSIBLE as u32 != 0);
         if depth == Depth::Card && gpu.is_none() {
+            let why = match self.gpu() {
+                Some(_) => None,
+                None => Some("it did not take the graphics card".to_owned()),
+            };
             let outer = now_running(resolve(in_data.effect_ref));
             delete_pre_render(&pre);
             now_running(outer);
-            return Err(Error::NotOnCard("it renders this on the processor".into()));
+            return Err(Error::NotOnCard(why));
         }
         let result = rendered_rect(&pre, wanted);
         let rendered = drawn_at(frame, result, || {

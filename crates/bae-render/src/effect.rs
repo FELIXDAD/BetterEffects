@@ -836,6 +836,9 @@ pub struct EffectParams<'a> {
     pub whole: bool,
     /// 16-bpc integer project (AE uses 32768 for white).
     pub sixteen_bpc: bool,
+    /// The project does without the graphics card ([`crate::RenderComp::software`]): AE does
+    /// not give it to plug-ins then.
+    pub software: bool,
     /// Comp shutter angle in degrees (AE default 180).
     pub shutter_angle: f64,
     /// Comp shutter phase in degrees (AE default −90).
@@ -957,6 +960,7 @@ impl<'a> EffectParams<'a> {
             input: Store::Cut,
             whole: false,
             sixteen_bpc: false,
+            software: false,
             shutter_angle: 180.0,
             shutter_phase: -90.0,
             motion_blur: false,
