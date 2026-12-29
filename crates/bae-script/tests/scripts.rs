@@ -2001,6 +2001,66 @@ fn properties_are_named_and_ordered_as_in_after_effects() {
     assert_eq!(ours.len(), theirs.len());
 }
 
+/// AE's functions without an object, with what AE 26.2.1 answers.
+#[test]
+fn global_functions_answer_as_in_after_effects() {
+    let mut fx = Fx::new();
+    let report = fx.script(
+        r#"
+        var P = app.project;
+        function to() { try { return timeToCurrentFormat.apply(null, arguments); } catch (e) { return e.message.replace("After Effects error: ", ""); } }
+        function back() { return Math.round(currentFormatToTime.apply(null, arguments) * 1e6) / 1e6; }
+        var said = [to(1.5, 25), to(1.5, 25, true), to(1.41, 25), to(1.41, 25, true), to(1.999999, 25), to(-1.5, 25), to(3725.5, 24), to(1, 23.976),
+            to(1, 120), to(61.04, 29.97), to("1", "25"), to("a", 25), to(1, 0), to(1),
+            back("1:12", 25), back("112", 25), back("-1:00", 25), back("1.5", 25), back("abc", 25), back("0;01;00;02", 29.97), back("1:xx", 25)];
+        P.timeDisplayType = TimeDisplayType.FRAMES; P.displayStartFrame = 1;
+        said.push(to(1.5, 25), to(-1, 25), to(1.41, 25, true), back("30", 25), back("30", 25, true));
+        P.displayStartFrame = 0; P.framesUseFeetFrames = true;
+        said.push(to(10, 25), to(1.41, 25, true), back("0001+04", 25));
+        var r = generateRandomNumber(); said.push(r >= 0 && r < 1);
+        write("a"); write("b"); writeLn("c"); writeLn("d"); said.push(typeof $.colorPicker, $.colorPicker(0));
+        said;"#,
+        json!({}),
+    );
+    assert_eq!(report.error, None);
+    let expected = json!([
+        "00:00:01:12",
+        "00:00:01:13",
+        "00:00:01:10",
+        "00:00:01:11",
+        "00:00:02:00",
+        "-00:00:01:13",
+        "01:02:05:12",
+        "00:00:00:23",
+        "00:00:01:000",
+        "00:01:00:29",
+        "00:00:01:00",
+        "Unable to call “timeToCurrentFormat” because of parameter 1. a is not a number.",
+        "Unable to call “timeToCurrentFormat” because of parameter 2. Value 0 out of range 1 to 999.",
+        "Unable to call “timeToCurrentFormat” because the call requires between 2 and 3 parameters.",
+        1.48,
+        1.48,
+        -1,
+        1.2,
+        0,
+        60.126793,
+        1,
+        "00038",
+        "-0024",
+        "00036",
+        1.16,
+        1.2,
+        "0015+10",
+        "0002+04",
+        0.8,
+        true,
+        "function",
+        -1
+    ]);
+    assert_eq!(norm(report.result), norm(expected));
+    assert_eq!(report.log, ["a", "b", "c", "d"]);
+}
+
 /// Text ▸ Path Options and More Options as AE 26.2.1 has them: where they are,
 /// what they start with, what they refuse and with which words.
 #[test]

@@ -175,6 +175,8 @@ pub trait ScriptView: std::fmt::Debug + Send + Sync {
     /// `app.executeCommand` copies and pastes through it, as the menu does.
     fn clipboard(&self) -> ScriptClipboard;
     fn set_clipboard(&self, clipboard: ScriptClipboard);
+    /// What the Info panel says, until the selection changes (`writeLn()`; empty: nothing).
+    fn set_info(&self, _lines: &str) {}
 }
 
 /// What Edit ▸ Copy put on the app's clipboard, as scripts paste it.

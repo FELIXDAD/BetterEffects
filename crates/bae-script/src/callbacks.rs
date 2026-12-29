@@ -671,3 +671,21 @@ fn what_a_script_hands_over_is_limited() {
     assert_eq!(report.result.as_array().map(Vec::len), Some(1_000_000));
     assert_eq!(report.result[3], json!([3, 1.5]));
 }
+
+/// `$.colorPicker()` waits for the application's Color Picker: the color as a number, -1 for Cancel.
+#[test]
+fn a_script_asks_for_a_color() {
+    for (event, says) in [
+        (json!({"color": [1.0, 0.5, 0.0]}), "16744448"),
+        (json!({"close": true}), "-1"),
+    ] {
+        let mut desk = Desk::new(false);
+        let source = "alert(String($.colorPicker(0x3366FF)));";
+        let begun = desk.run(json!({"source": source, "interactive": true}));
+        assert_eq!((begun.error, begun.alerts.len()), (None, 0));
+        let window = desk.windows.windows().remove(0);
+        assert_eq!(window.tree["color"], json!([0.2, 0.4, 1]));
+        let report = desk.run(json!({"window": window.id, "event": event}));
+        assert_eq!(report.alerts, [says]);
+    }
+}
