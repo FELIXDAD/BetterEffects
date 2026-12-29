@@ -1,0 +1,62 @@
+linux: of 520f6cacda0f2ad6ff72e4ed5c99f4fa9bc4e818 (tmp: train 210 of try/0210), 21:57 UTC
+ok fmt
+ok tools/ci: Ran 37 tests in 0.071s
+ok tools/git: Ran 8 tests in 1.555s
+ok tools/merge-train: Ran 70 tests in 10.276s
+ok tools/progress-web: Ran 15 tests in 7.500s
+RED 101 140s clippy
+error: very complex type used. Consider factoring parts into `type` definitions
+   --> crates/bae-text/tests/gpu.rs:887:15
+    |
+887 |     let ways: [(&str, fn(&mut TextDocument)); 4] = [
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#type_complexity
+    = note: `-D clippy::type-complexity` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::type_complexity)]`
+
+error: could not compile `bae-text` (test "gpu") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+RED 101 133s  -p bae-interop-ae: 331 passed, 3 failed, 0 ignored
+test shapes_and_texts_are_always_rasterised ... FAILED
+
+failures:
+
+thread 'shapes_and_texts_are_always_rasterised' (13641) panicked at crates/bae-interop-ae/tests/aep_layout.rs:811:13:
+roto
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+test result: FAILED. 43 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.09s
+
+error: test failed, to rerun pass `-p bae-interop-ae --test aep_layout`
+     Running tests/edit_aep.rs (target/debug/build/bae-interop-ae/716b87a6b4919d69/out/edit_aep-716b87a6b4919d69)
+
+running 9 tests
+test a_kept_font_axis_does_not_damage_the_aep ... FAILED
+test a_dropdown_menu_control_round_trips_through_a_new_aep ... ok
+test a_pattern_overlay_goes_both_ways ... ok
+test a_plug_ins_custom_data_has_its_default ... ok
+test roto_brush_does_not_damage_the_aep ... FAILED
+test published_layer_styles_go_both_ways ... ok
+test rotobezier_shape_paths_round_trip ... ok
+test puppet_effects_go_back_to_ae ... ok
+thread 'a_kept_font_axis_does_not_damage_the_aep' (18161) panicked at crates/bae-interop-ae/tests/import.rs:8141:5:
+assertion failed: whole == anew
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+thread 'roto_brush_does_not_damage_the_aep' (19398) panicked at crates/bae-interop-ae/tests/import.rs:2893:5:
+assertion `left == right` failed
+  left: [[85, 116, 102, 56], [85, 116, 102, 56], [76, 73, 83, 84]]
+ right: [[85, 116, 102, 56], [76, 73, 83, 84]]
+test result: FAILED. 125 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.91s
+
+error: test failed, to rerun pass `-p bae-interop-ae --test import`
+     Running tests/update_aep.rs (target/debug/build/bae-interop-ae/b2c11e8d63568f74/out/update_aep-b2c11e8d63568f74)
+
+running 5 tests
+error: 2 targets failed:
+    `-p bae-interop-ae --test aep_layout`
+    `-p bae-interop-ae --test import`
+ok 140s   -p bae-text  --features bae-gpu/vulkan: 110 passed, 0 failed, 1 ignored
+ok 122s   -p bae-render --lib  --features bae-gpu/vulkan: 182 passed, 0 failed, 3 ignored
+linux: done, 9 minutes, 22:06 UTC
