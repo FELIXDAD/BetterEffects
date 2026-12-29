@@ -10,7 +10,7 @@ use bae_model::PrimPath;
 use bae_ui::{PanelContext, tr};
 use egui::Ui;
 
-use super::guides::{Guide, guides_of, parse_guides, set_guides, shares_json};
+use super::guides::{Guide, guides_of, parse_guides, set_guides, shares_json, usual_color};
 use crate::dialogs::guide;
 use crate::{common, why};
 
@@ -75,6 +75,7 @@ pub(crate) fn save(cx: &PanelContext<'_>, item: &PrimPath, name: &str) {
         return;
     };
     let guides = shares_json(
+        name,
         &guides_of(cx.stage, item),
         super::guides::size_of(cx.stage, item),
     );
@@ -96,7 +97,7 @@ pub(crate) fn save(cx: &PanelContext<'_>, item: &PrimPath, name: &str) {
 fn apply(cx: &mut PanelContext<'_>, item: &PrimPath, folder: &Path, name: &str) {
     let size = super::guides::size_of(cx.stage, item);
     let read = std::fs::read_to_string(file(folder, name)).ok();
-    match read.and_then(|text| parse_guides(&text, size)) {
+    match read.and_then(|text| parse_guides(&text, size, usual_color(cx.resources))) {
         Some(guides) if guides != guides_of(cx.stage, item) => set_guides(cx, item, &guides),
         Some(_) => {}
         None => why::say(cx, "guide template", why::NO_GUIDES),
