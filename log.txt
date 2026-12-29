@@ -1,0 +1,134 @@
+OF ef9b101b0de7289992d0a3a1f482187674c45822
+### cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib --no-run
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5m 43s
+  Executable unittests src/lib.rs (target/debug/build/bae-ui-motion/26d487ca62911784/out/bae_ui_motion-26d487ca62911784)
+### EXIT 0
+### B=$(ls -t target/debug/build/bae-ui-motion/*/out/bae_ui_motion-* target/debug/deps/bae_ui_motion-* 2>/dev/null | grep -v "\.d$" | head -1); cd crates/bae-ui-motion; for i in $(seq 30); do timeout 200 ../../$B tests::playback_views tests::playback_worker playback:: > /tmp/o.txt 2>&1 || { echo "round $i FAILED"; grep -A3 "panicked" /tmp/o.txt | head -12; }; done; echo rounds done; cd ../..
+round 2 FAILED
+thread 'tests::playback_views::frames_from_before_what_is_not_known_any_more_go' (12486) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.039237663s, nothing happened for 120.000505286s: "running=true epoch=4 scene_rev=Some(22) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[211680000, 188160000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+--
+thread 'tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen' (12485) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.02718605s, nothing happened for 120.000910877s: "running=true epoch=20 scene_rev=Some(38) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 3 FAILED
+thread 'tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen' (12976) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.020721943s, nothing happened for 120.000601359s: "running=true epoch=129 scene_rev=Some(1671) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 4 FAILED
+thread 'tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen' (13614) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.040158847s, nothing happened for 120.000786219s: "running=true epoch=4 scene_rev=Some(38) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[211680000, 235200000, 258720000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 5 FAILED
+thread 'tests::playback_views::frames_from_before_what_is_not_known_any_more_go' (14118) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.03003407s, nothing happened for 120.000663498s: "running=true epoch=4 scene_rev=Some(24) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+--
+thread 'tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen' (14117) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.033439146s, nothing happened for 120.001061302s: "running=true epoch=165 scene_rev=Some(1239) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 6 FAILED
+thread 'tests::playback_views::frames_from_before_what_is_not_known_any_more_go' (14644) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.017940296s, nothing happened for 120.001089234s: "running=true epoch=20 scene_rev=Some(276) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 8 FAILED
+thread 'tests::playback_views::frames_from_before_what_is_not_known_any_more_go' (15710) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.023470791s, nothing happened for 120.00033391s: "running=true epoch=24 scene_rev=Some(276) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 9 FAILED
+thread 'tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen' (16253) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.033429326s, nothing happened for 120.000184995s: "running=true epoch=8 scene_rev=Some(38) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 11 FAILED
+thread 'tests::playback_views::frames_from_before_what_is_not_known_any_more_go' (17287) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.021813417s, nothing happened for 120.000289241s: "running=true epoch=20 scene_rev=Some(276) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+--
+thread 'tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen' (17286) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.016997579s, nothing happened for 120.001082515s: "running=true epoch=129 scene_rev=Some(318) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 15 FAILED
+thread 'tests::playback_views::frames_from_before_what_is_not_known_any_more_go' (19416) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.033762012s, nothing happened for 120.000235552s: "running=true epoch=16 scene_rev=Some(254) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 16 FAILED
+thread 'tests::playback_views::frames_from_before_what_is_not_known_any_more_go' (19944) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.02658449s, nothing happened for 120.000443267s: "running=true epoch=16 scene_rev=Some(263) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[211680000, 235200000, 258720000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 17 FAILED
+thread 'tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen' (20474) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.042324713s, nothing happened for 120.000032491s: "running=true epoch=4 scene_rev=Some(38) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 18 FAILED
+thread 'tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen' (20975) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.055306046s, nothing happened for 120.000529008s: "running=true epoch=52 scene_rev=Some(393) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 19 FAILED
+thread 'tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen' (21494) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.043913654s, nothing happened for 120.000632696s: "running=true epoch=4 scene_rev=Some(38) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 20 FAILED
+thread 'tests::playback_views::frames_from_before_what_is_not_known_any_more_go' (21992) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.04283788s, nothing happened for 120.000176337s: "running=true epoch=12 scene_rev=Some(263) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 21 FAILED
+thread 'tests::playback_views::frames_from_before_what_is_not_known_any_more_go' (22512) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.017030141s, nothing happened for 120.001040521s: "running=true epoch=8 scene_rev=Some(32) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 22 FAILED
+thread 'tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen' (23037) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.038711666s, nothing happened for 120.000775408s: "running=true epoch=4 scene_rev=Some(38) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 23 FAILED
+thread 'tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen' (23538) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.028773191s, nothing happened for 120.000240163s: "running=true epoch=8 scene_rev=Some(38) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 24 FAILED
+thread 'tests::playback_views::frames_from_before_what_is_not_known_any_more_go' (24117) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.024807222s, nothing happened for 120.000534771s: "running=true epoch=16 scene_rev=Some(263) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 25 FAILED
+thread 'tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen' (24649) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.027098645s, nothing happened for 120.000482397s: "running=true epoch=8 scene_rev=Some(38) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 26 FAILED
+thread 'tests::playback_views::frames_from_before_what_is_not_known_any_more_go' (25157) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.033654114s, nothing happened for 120.000465764s: "running=true epoch=4 scene_rev=Some(25) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 29 FAILED
+thread 'tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen' (26716) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:370:13:
+undo: [12, 14, 12, 0, 0] drawn again, [12, 12, 12, 0, 0] changed
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+round 30 FAILED
+thread 'tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen' (27188) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.052358291s, nothing happened for 120.000258505s: "running=true epoch=193 scene_rev=Some(1833) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false in RAM=Some(([23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000], true)) uncached=[] idle=Some((false, 0, 1))"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+rounds done
+### EXIT 0
+DONE
