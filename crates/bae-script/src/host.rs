@@ -1196,6 +1196,12 @@ impl RunState<'_, '_, '_> {
             }
         } else {
             let template = self.sample(&path, &attr, t);
+            // (The depth of a Scale of two numbers is 100 %, AE.)
+            let deep = match value.as_array().map(Vec::as_slice) {
+                Some([x, y]) if attr == "transform:scale" => Some(json!([x, y, 100])),
+                _ => None,
+            };
+            let value = deep.as_ref().unwrap_or(value);
             let v = match ae_conv(self.stage(), &path, &attr) {
                 Some(conv @ Conv::Sides) => conv
                     .import(&from_js(template.as_ref(), value)?)
@@ -1489,7 +1495,12 @@ impl RunState<'_, '_, '_> {
     /// AE 26.2.1 selects a layer a script adds (`layers.add*`, the pre-comp
     /// layer of `precompose`, the solid `applyPreset` makes), and only it.
     fn select_only(&mut self, layer: PrimPath) {
-        self.select_in_comp(vec![layer]);
+        let text = query::layer_kind(self.stage(), &layer).as_deref() == Some("text");
+        self.select_in_comp(vec![layer.clone()]);
+        if text {
+            // (A text layer's Source Text with it.)
+            self.selected_props.push((layer, "text:source".to_owned()));
+        }
     }
 
     /// Selects `layers` (of one comp) and nothing else in their comp. Every
