@@ -566,6 +566,31 @@ mod platform {
 
 #[cfg(test)]
 mod tests {
+    /// What a look at the memory costs, once a second in the background: the numbers, and the
+    /// program in front.
+    #[test]
+    #[ignore = "timing"]
+    fn a_look_at_the_memory_is_cheap() {
+        let look = || {
+            let free = super::available_bytes();
+            let pressure = super::pressure(free, 1 << 30);
+            let here = crate::at_work() || crate::process::is_active();
+            (super::total_bytes(), free, pressure, here)
+        };
+        let (_, free, _, here) = look();
+        let start = std::time::Instant::now();
+        for _ in 0..1000 {
+            std::hint::black_box(look());
+        }
+        let each = start.elapsed() / 1000;
+        eprintln!("a look at the memory: {each:?}; {free:?} free, the user is here: {here}");
+        let start = std::time::Instant::now();
+        for _ in 0..1000 {
+            std::hint::black_box(crate::process::is_active());
+        }
+        eprintln!("the program in front: {:?} of it", start.elapsed() / 1000);
+    }
+
     #[test]
     fn preview_reserve_and_pressure_thresholds() {
         use super::{Pressure::*, classify, reserve};

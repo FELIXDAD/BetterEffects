@@ -143,10 +143,12 @@ pub fn is_in_front() -> bool {
 /// Whether the user is at this program: a window of its own or of a process it started, such as
 /// that of a plug-in, is in front. Where the system does not say, they are.
 pub fn is_active() -> bool {
-    #[cfg(windows)]
-    return in_front().is_some_and(|program| is_ours(&program));
-    #[cfg(target_os = "macos")]
-    return in_front().is_none_or(|program| is_ours(&program));
+    #[cfg(any(windows, target_os = "macos"))]
+    return match in_front() {
+        Front::Own => true,
+        Front::Of(program) => is_ours(&program),
+        Front::Unknown => cfg!(target_os = "macos"),
+    };
     #[cfg(not(any(windows, target_os = "macos")))]
     true
 }
@@ -154,14 +156,24 @@ pub fn is_active() -> bool {
 /// Those BAE starts lie beside it.
 #[cfg(any(windows, target_os = "macos"))]
 fn is_ours(program: &std::path::Path) -> bool {
-    let own = std::env::current_exe().unwrap_or_default();
+    static OWN: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     let folder = |path: &std::path::Path| Some(path.parent()?.to_string_lossy().to_lowercase());
-    folder(&own).is_some() && folder(&own) == folder(program)
+    let own = OWN.get_or_init(|| folder(&std::env::current_exe().ok()?));
+    own.is_some() && *own == folder(program)
 }
 
-/// The program whose window is in front.
+/// Whose window is in front.
+#[cfg(any(windows, target_os = "macos"))]
+enum Front {
+    /// This process's.
+    Own,
+    /// Another program's.
+    Of(std::path::PathBuf),
+    Unknown,
+}
+
 #[cfg(windows)]
-fn in_front() -> Option<std::path::PathBuf> {
+fn in_front() -> Front {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -178,11 +190,11 @@ fn in_front() -> Option<std::path::PathBuf> {
         let mut id = 0;
         GetWindowThreadProcessId(GetForegroundWindow(), &raw mut id);
         if id == std::process::id() {
-            return std::env::current_exe().ok();
+            return Front::Own;
         }
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
         if process.is_null() {
-            return None;
+            return Front::Unknown;
         }
         let known = QueryFullProcessImageNameW(
             process,
@@ -193,24 +205,32 @@ fn in_front() -> Option<std::path::PathBuf> {
         CloseHandle(process);
         known
     };
+    if known == 0 {
+        return Front::Unknown;
+    }
     use std::os::windows::ffi::OsStringExt as _;
-    (known != 0).then(|| std::ffi::OsString::from_wide(&name[..length as usize]).into())
+    Front::Of(std::ffi::OsString::from_wide(&name[..length as usize]).into())
 }
 
-/// The program that is active.
 #[cfg(target_os = "macos")]
-fn in_front() -> Option<std::path::PathBuf> {
-    objc2::rc::autoreleasepool(|_| {
+fn in_front() -> Front {
+    let front = objc2::rc::autoreleasepool(|_| {
         use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
         // SAFETY: plain getters of AppKit's for any thread.
         unsafe {
             let all: Option<Retained<AnyObject>> = msg_send![class!(NSWorkspace), sharedWorkspace];
             let front: Option<Retained<AnyObject>> = msg_send![&*all?, frontmostApplication];
-            let file: Option<Retained<AnyObject>> = msg_send![&*front?, executableURL];
+            let front = front?;
+            let id: i32 = msg_send![&*front, processIdentifier];
+            if id == std::process::id() as i32 {
+                return Some(Front::Own);
+            }
+            let file: Option<Retained<AnyObject>> = msg_send![&*front, executableURL];
             let path: Option<Retained<objc2_foundation::NSString>> = msg_send![&*file?, path];
-            Some(path?.to_string().into())
+            Some(Front::Of(path?.to_string().into()))
         }
-    })
+    });
+    front.unwrap_or(Front::Unknown)
 }
 
 /// Puts `window` (an HWND) of the process `pid` before this program's, which has to be the
