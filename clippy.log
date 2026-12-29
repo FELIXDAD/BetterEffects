@@ -1,0 +1,13 @@
+    Updating crates.io index
+error: very complex type used. Consider factoring parts into `type` definitions
+   --> crates\bae-text\tests\gpu.rs:887:15
+    |
+887 |     let ways: [(&str, fn(&mut TextDocument)); 4] = [
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#type_complexity
+    = note: `-D clippy::type-complexity` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::type_complexity)]`
+
+error: could not compile `bae-text` (test "gpu") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...

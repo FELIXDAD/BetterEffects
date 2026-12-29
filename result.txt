@@ -1,0 +1,17 @@
+win-b: of 520f6cacda0f2ad6ff72e4ed5c99f4fa9bc4e818 (tmp: train 210 of try/0210), 21:52 UTC
+RED 101 333s clippy
+error: very complex type used. Consider factoring parts into `type` definitions
+   --> crates\bae-text\tests\gpu.rs:887:15
+    |
+887 |     let ways: [(&str, fn(&mut TextDocument)); 4] = [
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#type_complexity
+    = note: `-D clippy::type-complexity` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::type_complexity)]`
+
+error: could not compile `bae-text` (test "gpu") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+ok 621s  -p bae-ui-motion --lib: 1140 passed, 0 failed, 20 ignored
+ok 1027s  -p bae-shell --lib: 597 passed, 0 failed, 15 ignored
+win-b: done, 36 minutes, 22:28 UTC
