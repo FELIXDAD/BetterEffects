@@ -1,0 +1,58 @@
+name: tmp 027 update to the release package, windows
+on: { push: { branches: ['tmp/hl-rcshort'] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: hl-windows, cancel-in-progress: false }
+env: { PYTHONIOENCODING: utf-8 }
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: old-windows, path: kit, run-id: 52518466442, github-token: '${{ github.token }}' }
+      # (The machine is asked for before everything is there: it waits for what to walk with.)
+      - name: What to walk with
+        shell: bash
+        run: |
+          for i in $(seq 160); do
+            c=$(git ls-remote origin refs/heads/tmp/hl-rcgo | cut -f1)
+            if [ -n "$c" ] && git fetch -q --depth 1 origin "$c" && git show "$c:go/for.txt" 2>/dev/null | grep -qx "$GITHUB_RUN_ID"; then
+              mkdir go; git show "$c:go/BAE-0.2.7-x86_64-windows.zip.sig" > go/BAE-0.2.7-x86_64-windows.zip.sig
+              git show "$c:go/run.txt" | tr -d '\r' > go/run.txt; cat go/run.txt; exit 0
+            fi
+            sleep 15
+          done; exit 1
+      # (The same commit was packed more than once. The one that was signed is taken, whatever its name.)
+      - name: The package that was signed
+        shell: bash
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          want=$(sed -n 's/^sha256 //p' go/*.sig | tr -d '\r'); [ ${#want} = 64 ]; mkdir release; n=0
+          while read -r run name; do
+            n=$((n+1)); gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$name" -D "cand/$n" < /dev/null || { echo "$run $name: not there"; continue; }
+            f=$(find "cand/$n" -name BAE-0.2.7-x86_64-windows.zip | head -1); [ -n "$f" ] || { echo "$run $name: no package in it"; continue; }
+            if [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$want" ]; then echo "SIGNED is $run $name"; find "cand/$n" -name commit.txt -exec cat {} +; cp "$f" release/; break; fi
+            echo "$run $name: another one"
+          done < go/run.txt
+          ls -la release; [ -s release/BAE-0.2.7-x86_64-windows.zip ]
+      - name: The release package with the release's own signature
+        shell: bash
+        run: |
+          mkdir kit/packages kit/earlier; mv kit/BAE-0.2.6-x86_64-windows.zip kit/earlier/
+          cp "$(find release -name 'BAE-0.2.7-x86_64-windows.zip')" kit/packages/
+          cp go/*.sig kit/packages/; head -4 go/*.sig
+          python -c "import zipfile; zipfile.ZipFile('kit/earlier/BAE-0.2.6-x86_64-windows.zip').extractall('kit/unpacked')"
+          mv "$(dirname "$(find kit/unpacked -name bae.exe)")" kit/old
+          python -c "import gzip;open('kit/eyes.aep','wb').write(gzip.open('crates/bae-interop-ae/tests/aep/eyes.aep.gz').read())"
+          ls -la kit kit/packages
+      - name: In the window, with the mouse
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          python tools/windows/update_itself.py kit/old kit/packages/BAE-0.2.7-x86_64-windows.zip - out kit/eyes.aep
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: update-window, path: "out/*.png\nout/*.txt\nout/*.log\nout/home/logs/**", if-no-files-found: warn, retention-days: 14 }
