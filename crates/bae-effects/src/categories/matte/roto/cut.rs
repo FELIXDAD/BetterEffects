@@ -119,6 +119,8 @@ pub(super) struct Seed {
     pub mark: Mark,
     /// Quick Selection: stays close to the stroke.
     pub quick: bool,
+    /// Drawn since how far the strokes are counts ([`bae_vision::KEEPS_NEAR`]).
+    pub near: bool,
 }
 
 /// How one frame's matte comes from the one before.
@@ -139,7 +141,7 @@ pub(super) fn merge(seeds: &mut Vec<Seed>) {
     for s in seeds.drain(..) {
         let [ax, ay, bx, by] = s.ends;
         if let Some(last) = out.last_mut()
-            && (last.mark, last.quick) == (s.mark, s.quick)
+            && (last.mark, last.quick, last.near) == (s.mark, s.quick, s.near)
             && last.radius == s.radius
             && last.ends[2..] == [ax, ay]
         {
@@ -797,6 +799,9 @@ impl<'a> Cutter<'a> {
             1.
         };
         let reach = 0.2 * across.max(1. - across / 0.3) * sparse * sparse;
+        // Strokes of before select as they did, until one is added.
+        let counts = (strokes.iter()).any(|s| s.near && s.mark == Mark::Foreground);
+        let reach = if counts { reach.clamp(0.02, 1.) } else { 1e9 };
         let extent = extent[0].max(extent[1]);
         // Quick Selection stays close to its stroke.
         let (margin, least) = if strokes.iter().any(|s| s.quick) {
@@ -806,7 +811,7 @@ impl<'a> Cutter<'a> {
         };
         self.around = Around {
             near,
-            reach: reach.clamp(0.02, 1.),
+            reach,
             bounds: [
                 low[0] - margin,
                 low[1] - margin,

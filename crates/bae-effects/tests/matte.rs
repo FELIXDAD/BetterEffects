@@ -936,8 +936,14 @@ fn roto_corrections_follow_each_arrow_and_stop_at_the_next_span() {
 /// Corner, size and colour.
 type Block = ([u32; 2], [u32; 2], [f32; 3]);
 
-/// Coloured rectangles, the first on top, with the strokes of an Object Matte on them.
-fn blocks_with_strokes(size: [u32; 2], blocks: &[Block], strokes: Vec<f64>, t: Time) -> RenderComp {
+/// Coloured rectangles, the first on top, with the strokes of an Object Matte on them and the
+/// mode of each.
+fn blocks_with_strokes(
+    size: [u32; 2],
+    blocks: &[Block],
+    [strokes, modes]: [Vec<f64>; 2],
+    t: Time,
+) -> RenderComp {
     let mut sub = RenderComp::new(path("/comps/sub"), size[0], size[1]);
     for (i, (corner, [width, height], [r, g, b])) in blocks.iter().enumerate() {
         let mut layer = bae_render::RenderLayer::new(
@@ -958,7 +964,10 @@ fn blocks_with_strokes(size: [u32; 2], blocks: &[Block], strokes: Vec<f64>, t: T
     layer.effects.push(effect(
         "roto",
         bae_vision::ROTO,
-        vec![(bae_vision::STROKES, Value::FloatList(strokes))],
+        vec![
+            (bae_vision::STROKES, Value::FloatList(strokes)),
+            (bae_vision::STROKE_MODES, Value::FloatList(modes)),
+        ],
     ));
     let mut comp = RenderComp::new(path("/comps/main"), size[0], size[1]);
     comp.time = t;
@@ -969,7 +978,8 @@ fn blocks_with_strokes(size: [u32; 2], blocks: &[Block], strokes: Vec<f64>, t: T
 
 /// Dark hair before a dark wall, dark trousers, and a stroke on every part of them: the wall
 /// is of the same colour and begins right at the hair, but it goes on far from every stroke.
-/// What is far off and wanted, a stick held out, a stroke of its own selects.
+/// What is far off and wanted, a stick held out, a stroke of its own selects. Strokes from
+/// before that counted take the wall as they did, until one is added.
 #[test]
 fn many_roto_strokes_do_not_take_what_is_far_from_them() {
     const SIZE: [u32; 2] = [320, 180];
@@ -1000,18 +1010,26 @@ fn many_roto_strokes_do_not_take_what_is_far_from_them() {
         [[147., 100.], [147., 152.]],
         [[173., 100.], [173., 152.]],
     ];
-    for held in [false, true] {
+    for (old, held) in [(true, false), (false, false), (false, true)] {
         let Some(mut renderer) = renderer() else {
             return;
         };
         if held {
             lines.push([[192., 89.5], [280., 89.5]]);
         }
-        let mut strokes = Vec::new();
-        for line in &lines {
+        let [mut strokes, mut modes] = [Vec::new(), Vec::new()];
+        for (i, line) in lines.iter().enumerate() {
             bae_vision::append_stroke(&mut strokes, Time::ZERO, 3., line);
+            // (All but the last are old ones, too, where they do not select as before.)
+            let last = i + 1 == lines.len();
+            let mode = if last && !old {
+                bae_vision::KEEPS_NEAR
+            } else {
+                0.
+            };
+            modes.extend([mode; 2]);
         }
-        let scene = |t| blocks_with_strokes(SIZE, &blocks, strokes.clone(), t);
+        let scene = |t| blocks_with_strokes(SIZE, &blocks, [strokes.clone(), modes.clone()], t);
         let image = pixels(&mut renderer, scene, 0.);
         let part = |(corner, size, _): &Block| {
             let cells = (corner[1]..corner[1] + size[1])
@@ -1026,7 +1044,12 @@ fn many_roto_strokes_do_not_take_what_is_far_from_them() {
             assert!(part(block) > 0.95, "{what}: {}", part(block));
         }
         for (what, block) in ["left", "right"].iter().zip([&wall[0], &wall[2]]) {
-            assert!(part(block) < 0.05, "wall {what}: {}", part(block));
+            let part = part(block);
+            assert!(
+                part < 0.05 || old && part > 0.95,
+                "wall {what}: {part}, old {old}"
+            );
+            assert_eq!(part > 0.5, old, "wall {what}: {part}");
         }
         assert!((part(&stick) > 0.9) == held, "stick: {}", part(&stick));
     }
@@ -1056,7 +1079,7 @@ fn a_roto_correction_beside_a_person_leaves_the_person() {
         let mut strokes = Vec::new();
         append_stroke(&mut strokes, at(0), 4., &[[160., 30.], [150., 140.]]);
         append_stroke(&mut strokes, at(3), -fix.0, &fix.1);
-        blocks_with_strokes(SIZE, &blocks, strokes, t)
+        blocks_with_strokes(SIZE, &blocks, [strokes, Vec::new()], t)
     };
     let overlap = |frame: &[u8]| {
         let (mut both, mut either) = (0, 0);
