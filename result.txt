@@ -1,0 +1,21 @@
+win-a: of 6a5e868ed03304ace022daf48c8f9c112b8f7b28 (tmp: train 29c of try/029-with-3022), 19:12 UTC
+ok 281s  -p bae-anim: 222 passed, 0 failed, 1 ignored
+RED 101 297s  -p bae-motion: 271 passed, 1 failed, 1 ignored
+test convert_orientation_preserves_source_text_keys_and_undo ... FAILED
+
+failures:
+
+thread 'convert_orientation_preserves_source_text_keys_and_undo' (6876) panicked at crates\bae-motion\tests\text.rs:406:5:
+assertion `left == right` failed
+  left: 1
+ right: 2
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.51s
+
+error: test failed, to rerun pass `-p bae-motion --test text`
+     Running tests\time.rs (target\debug\build\bae-motion/90b7c6d33fee2997\out\time-90b7c6d33fee2997.exe)
+
+running 5 tests
+error: 1 target failed:
+    `-p bae-motion --test text`
+ok 113s  -p bae-script: 123 passed, 0 failed, 1 ignored
+win-a: done, 11 minutes, 19:24 UTC
