@@ -59,19 +59,17 @@ mod platform {
             fdwRevocationChecks: WTD_REVOKE_NONE,
             dwUnionChoice: WTD_CHOICE_FILE,
             Anonymous: WINTRUST_DATA_0 { pFile: &mut info },
-            dwStateAction: WTD_STATEACTION_VERIFY,
             ..Default::default()
         };
         let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-        let pointer = (&raw mut data).cast();
-        // SAFETY: the structures and the name outlive both calls; the second gives back what
-        // the first keeps.
-        let status = unsafe {
-            let status = WinVerifyTrust(HWND::default(), &mut action, pointer);
-            data.dwStateAction = WTD_STATEACTION_CLOSE;
-            WinVerifyTrust(HWND::default(), &mut action, pointer);
-            status
+        let mut call = |state| {
+            data.dwStateAction = state;
+            // SAFETY: the structures and the name outlive the call.
+            unsafe { WinVerifyTrust(HWND::default(), &mut action, (&raw mut data).cast()) }
         };
+        let status = call(WTD_STATEACTION_VERIFY);
+        // (Gives back what the first call keeps.)
+        call(WTD_STATEACTION_CLOSE);
         match status {
             0 => Ok(()),
             code => Err(io::Error::other(format!(
