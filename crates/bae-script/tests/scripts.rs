@@ -4215,6 +4215,59 @@ fn scripts_add_columns_and_cue_points_and_clean_up() {
     );
 }
 
+/// Expressions that name a text layer go with its name when its text changes, in every comp, on
+/// locked layers too; not those that are off, nor where another layer has the name now. Of what
+/// scripts rename only `replaceSource(item, true)` takes them along (AE 26.2.1).
+#[test]
+fn expressions_go_with_the_name_a_text_layer_gets_from_its_text() {
+    let out = Fx::new().ok(
+        r#"
+        var p = app.project, all = [];
+        function t(l) { return l.property("ADBE Text Properties").property("ADBE Text Document"); }
+        function one(prepare, act) {
+            var c = p.items.addComp("R", 400, 300, 1, 4, 25), h = c.layers.addText("Hello"), s = c.layers.addSolid([1, 0, 0], "Sol", 50, 50, 1);
+            s.opacity.expression = 'thisComp.layer("Hello").transform.opacity / 2'; prepare(c, h, s); act(c, h, s);
+            all.push([h.name, s.opacity.expression, s.opacity.expressionError === ""]); c.remove();
+        }
+        var none = function () {}, say = function (c, h) { t(h).setValue("World"); };
+        one(none, say);
+        one(function (c, h, s) { s.locked = true; }, say);
+        one(function (c, h, s) { s.opacity.expressionEnabled = false; }, say);
+        one(function (c, h, s) { c.layers.addNull().name = "Hello"; }, say);
+        one(function (c, h, s) { h.name = "Mine"; s.opacity.expression = 'thisComp.layer("Mine").opacity'; }, say);
+        one(function (c, h, s) { t(h).setValueAtTime(0, new TextDocument("Hello")); t(h).setValueAtTime(2, new TextDocument("Later")); },
+            function (c, h) { t(h).setValueAtTime(0, new TextDocument("World")); });
+        one(function (c, h, s) { h.name = "Hello"; }, say);
+        one(none, function (c, h) { h.name = "Script"; });
+        one(function (c, h, s) { h.name = "Mine"; }, function (c, h) { h.name = ""; });
+        var far = p.items.addComp("Far", 100, 100, 1, 4, 25), q = far.layers.addSolid([1, 0, 0], "Q", 50, 50, 1), c = p.items.addComp("R", 400, 300, 1, 4, 25), h = c.layers.addText("Hello");
+        q.opacity.expression = "comp('R').layer('Hello').opacity"; t(h).setValue("It's"); all.push(q.opacity.expression);
+        var a = p.importPlaceholder("A", 64, 48, 25, 3), b = p.importPlaceholder("B", 64, 48, 25, 3), l = c.layers.add(a); q.opacity.expression = 'comp("R").layer("A").opacity';
+        l.replaceSource(b, false); all.push([l.name, q.opacity.expression]); q.opacity.expression = 'comp("R").layer("B").opacity'; l.replaceSource(a, true); all.push([l.name, q.opacity.expression]);
+        all
+    "#,
+    );
+    let hello = "thisComp.layer(\"Hello\").transform.opacity / 2";
+    let world = "thisComp.layer(\"World\").transform.opacity / 2";
+    assert_eq!(
+        out,
+        json!([
+            ["World", world, true],
+            ["World", world, true],
+            ["World", hello, true],
+            ["World", hello, true],
+            ["Mine", "thisComp.layer(\"Mine\").opacity", true],
+            ["World", world, true],
+            ["Hello", hello, true],
+            ["Script", hello, false],
+            ["Hello", hello, true],
+            "comp('R').layer('It\\'s').opacity",
+            ["B", "comp(\"R\").layer(\"A\").opacity"],
+            ["A", "comp(\"R\").layer(\"A\").opacity"],
+        ])
+    );
+}
+
 /// What is wrong with an expression, names put right in all that are broken,
 /// and what a layer and footage refuse (AE 26.2.1).
 #[test]

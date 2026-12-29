@@ -391,14 +391,45 @@ impl Row {
 /// The way to more effects and presets than there are here.
 const MARKET: &str = "Find More in the Plug-in Market...";
 
-fn open_market(cx: &mut PanelContext<'_>) {
-    let bae_ui::Invocation { id, params } = bae_ui::Invocation::plugin_market();
+/// The market, with what was looked for here.
+fn open_market(cx: &mut PanelContext<'_>, search: &str) {
+    let bae_ui::Invocation { id, mut params } = bae_ui::Invocation::plugin_market();
+    if !search.trim().is_empty() {
+        params["search"] = search.trim().into();
+    }
     cx.invoke_with(&id, params);
 }
+
+/// A script or a project template of a plug-in. They are not in this list, and are looked for here
+/// all the same: a line says where they are.
+#[derive(Clone, Debug)]
+pub struct PluggedTool {
+    /// As it is shown.
+    pub name: String,
+    /// All it is found by.
+    pub find: String,
+    /// `Script: Animation > Script Tools`.
+    pub place: String,
+    /// What the button beside it is called, and does.
+    pub button: String,
+    pub does: Invocation,
+}
+
+/// Finds them in the plug-ins that are loaded (an app resource).
+pub struct PluggedTools(pub Box<dyn Fn() -> Vec<PluggedTool> + Send + Sync>);
 
 impl Panel for EffectsPanel {
     fn tab(&self, _cx: &PanelContext<'_>) -> TabInfo {
         TabInfo::new(tr("Effects & Presets"))
+    }
+
+    fn search(&mut self, text: &str) {
+        self.search = text.to_owned();
+        // (Whatever was hidden before, it is to be seen.)
+        self.options = Options {
+            grouping: self.options.grouping,
+            ..Options::default()
+        };
     }
 
     fn on_action(&mut self, action: &Invocation, cx: &mut PanelContext<'_>) -> bool {
@@ -493,7 +524,7 @@ impl Panel for EffectsPanel {
             ui.close();
         }
         if ui.button(tr(MARKET)).clicked() {
-            open_market(cx);
+            open_market(cx, &self.search);
             ui.close();
         }
     }
@@ -540,14 +571,14 @@ impl Panel for EffectsPanel {
         let query = self.search.trim().to_lowercase();
         let depth = project_depth(cx.stage);
         rows.retain(|r| r.matches(&query) && self.options.accepts(r.capabilities, depth));
-        let (presets, ae) = cx
+        let ((presets, users), ae) = cx
             .resources
             .get::<Arc<PresetIndex>>()
             .map(|index| {
                 if self.options.show_presets {
                     index.refresh(false);
                 }
-                (index.entries(), index.ae())
+                (index.listed(), index.ae())
             })
             .unwrap_or_default();
         if let Some(Selection::Preset(selected)) = &self.selection
@@ -576,6 +607,9 @@ impl Panel for EffectsPanel {
         let mut apply: Option<String> = None;
         let mut apply_preset = None;
         let mut market = false;
+        let tools = cx.resources.get::<PluggedTools>();
+        let tools = tools.filter(|_| searching).map(|tools| (tools.0)());
+        let mut tool = None;
         let mut list: Rows = Vec::new();
         let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
         if browse {
@@ -599,9 +633,12 @@ impl Panel for EffectsPanel {
                             }
                         }
                         self.builtin_folders(ui, crate::presets::builtins::LIBRARY, "", &query, &mut apply_preset, &mut list);
+                        // A folder for each plug-in, called as it is.
+                        let (users, plugged) = presets.split_at(users.min(presets.len()));
+                        self.preset_files(ui, "presets/plugged", plugged, "", &query, &mut apply_preset, &mut list);
                         if self.preset_folder(ui, "presets/user", tr("User Presets"), searching) {
                             ui.indent("presets/user", |ui| {
-                                self.preset_files(ui, "presets/user", &presets, "", &query, &mut apply_preset, &mut list);
+                                self.preset_files(ui, "presets/user", users, "", &query, &mut apply_preset, &mut list);
                             });
                         }
                     });
@@ -664,6 +701,18 @@ impl Panel for EffectsPanel {
                         });
                     }
                 }
+                for found in tools.iter().flatten() {
+                    if !found.find.to_lowercase().contains(&query) {
+                        continue;
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label(&found.name);
+                        ui.weak(&found.place);
+                        if widgets::link(ui, &found.button).clicked() {
+                            tool = Some(found.does.clone());
+                        }
+                    });
+                }
                 // Not here: perhaps there.
                 if searching {
                     ui.add_space(8.0);
@@ -672,7 +721,10 @@ impl Panel for EffectsPanel {
             });
         self.rows = list;
         if market {
-            open_market(cx);
+            open_market(cx, &self.search);
+        }
+        if let Some(Invocation { id, params }) = tool {
+            cx.invoke_with(&id, params);
         }
         // Properties, items and effects dragged onto the list are saved in a
         // preset (AE: not on the search field).

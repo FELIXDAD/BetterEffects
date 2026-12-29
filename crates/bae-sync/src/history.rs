@@ -1592,6 +1592,10 @@ pub struct PrimDiff {
     pub sublayer: SublayerId,
     /// Path at the newer version (the older one for `Removed`).
     pub path: PrimPath,
+    /// Its `name` value there, if it has one: what people know it by.
+    pub name: Option<String>,
+    /// Which effect it is, for one.
+    pub match_name: Option<String>,
     pub change: PrimChange,
     /// Attributes whose opinion (value, keyframes or expression) differs.
     pub attrs: Vec<String>,
@@ -1668,6 +1672,8 @@ fn diff_layers(
         out.push(PrimDiff {
             sublayer: id.clone(),
             path: n.path.clone(),
+            name: title(n.spec),
+            match_name: said(n.spec, "match_name"),
             change,
             attrs,
             fields,
@@ -1683,6 +1689,8 @@ fn diff_layers(
         out.push(PrimDiff {
             sublayer: id.clone(),
             path: was.path.clone(),
+            name: title(was.spec),
+            match_name: said(was.spec, "match_name"),
             change: PrimChange::Removed,
             attrs: listed(was.spec.attrs.keys()),
             fields: Vec::new(),
@@ -1694,6 +1702,15 @@ fn diff_layers(
     let removed = |d: &PrimDiff| d.change == PrimChange::Removed;
     out.cold_sort_by(|x, y| x.path.cmp(&y.path).then(removed(x).cmp(&removed(y))));
     out
+}
+
+/// A prim's `name` value in one sublayer.
+fn title(spec: &PrimSpec) -> Option<String> {
+    said(spec, "name").filter(|name| !name.is_empty())
+}
+
+fn said(spec: &PrimSpec, attr: &str) -> Option<String> {
+    Some(spec.attrs.get(attr)?.value.as_ref()?.as_str()?.to_owned())
 }
 
 /// Attribute names a diff reports: the layer's AE id is bookkeeping the model
@@ -1747,9 +1764,11 @@ fn node_authors(doc: &LoroDoc, a: &VersionVector, b: &VersionVector) -> FxHashMa
     for span in spans {
         walker.walk(span, |op| {
             let t = out.entry(op.target.node()).or_default();
-            if let Some(a) = op.author {
-                t.authors.insert(a.clone());
-            }
+            // (An agent that works in the user's window writes as the user.)
+            let agent = op
+                .agent
+                .and_then(|a| AuthorId::new(&format!("agent:{a}")).ok());
+            t.authors.extend(agent.or_else(|| op.author.cloned()));
             t.last = t.last.max(op.timestamp);
         });
     }

@@ -57,6 +57,10 @@ pub struct CompFromItemsParams {
     /// Label of the new comps (the UI passes the Preferences > Labels default).
     #[serde(default)]
     pub label: Option<i64>,
+    /// A comp of sounds alone is as large as this one, with its frame rate (the UI passes the
+    /// open comp; default 1920 x 1080, 30).
+    #[serde(default)]
+    pub like: Option<PrimPath>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -140,6 +144,8 @@ impl Command for CompFromItems {
             .iter()
             .map(|i| item(tx.stage(), i))
             .collect::<Result<Vec<_>, _>>()?;
+        let like = p.like.as_ref();
+        let like = like.and_then(|comp| query::comp_info(tx.stage(), comp));
         let still = p.still_duration.unwrap_or(Time::from_seconds(5.0));
         let fps = |i: &Item| i.fps.or(p.fps).unwrap_or(30.0);
         let length = |i: &Item| i.duration.unwrap_or(still);
@@ -155,7 +161,17 @@ impl Command for CompFromItems {
                 _ => None,
             }
             .unwrap_or(group[0]);
-            let rate = bae_model::FrameRate::from_fps(fps(dims));
+            // (A sound has no size.)
+            let seen = |i: &&&Item| i.kind != LayerKind::Audio;
+            let picture = Some(&dims).filter(seen).or_else(|| group.iter().find(seen));
+            let (size, pixel_aspect, rate) = match picture.copied() {
+                Some(i) => (i.size, i.pixel_aspect, fps(i)),
+                None => match &like {
+                    Some(c) => ([c.width, c.height], c.pixel_aspect, c.frame_rate.as_f64()),
+                    None => ([1920, 1080], 1.0, p.fps.unwrap_or(30.0)),
+                },
+            };
+            let rate = bae_model::FrameRate::from_fps(rate);
             let overlap = if p.sequence && !p.multiple {
                 p.overlap.unwrap_or(Time::ZERO).max(Time::ZERO)
             } else {
@@ -173,9 +189,9 @@ impl Command for CompFromItems {
             }
             let params = serde_json::from_value(json!({
                 "name": dims.name,
-                "width": dims.size[0],
-                "height": dims.size[1],
-                "pixel_aspect": dims.pixel_aspect,
+                "width": size[0],
+                "height": size[1],
+                "pixel_aspect": pixel_aspect,
                 "fps": rate.as_f64(),
                 "duration": end.max(rate.frame_to_time(1)),
                 "label": p.label,

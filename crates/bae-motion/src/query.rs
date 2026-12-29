@@ -532,9 +532,11 @@ pub fn unique_child_name(stage: &Stage, parent: &PrimPath, base: &str) -> String
     free_child_name(stage, parent, &own_name(stage, base))
 }
 
-/// What [`unique_child_name`] starts from.
+/// What [`unique_child_name`] starts from: not all of a long name (a text layer goes by its
+/// text), which each path below it and each reference to it would repeat.
 pub(crate) fn own_name(stage: &Stage, base: &str) -> String {
-    let base = sanitize_name(base);
+    const CHARACTERS: usize = 64;
+    let base: String = sanitize_name(base).chars().take(CHARACTERS).collect();
     match stage.name_tag() {
         Some(tag) => format!("{base}_{tag}"),
         None => base,

@@ -1231,7 +1231,8 @@ impl RunState<'_, '_, '_> {
         match field.as_str() {
             "name" => self.invoke(
                 "layer.set_name",
-                json!({ "layer": path, "name": string(args, "value")? }),
+                // (AE's scripts leave the expressions: `project.autoFixExpressions` is theirs.)
+                json!({ "layer": path, "name": string(args, "value")?, "expressions": false }),
             ),
             "comment" => self.invoke(
                 "attr.set",

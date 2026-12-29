@@ -249,7 +249,10 @@ pub(crate) struct AePresets {
 
 #[derive(Default)]
 struct IndexState {
+    /// The user's, then those of plug-ins.
     entries: PresetList,
+    /// How many of them are the user's.
+    users: usize,
     /// The newest first; of an older one, what the newer do not have.
     ae: Arc<[AePresets]>,
     /// The user's own folders in After Effects' documents, of every version.
@@ -293,9 +296,16 @@ impl PresetIndex {
         }
     }
 
-    /// The user's presets: BAE's folder and After Effects' User Presets.
+    /// The user's presets, those of BAE's folder and After Effects' User Presets, and after them
+    /// the plug-ins'.
     pub(crate) fn entries(&self) -> PresetList {
-        self.state.lock().unwrap().entries.clone()
+        self.listed().0
+    }
+
+    /// The same, and how many of them are the user's.
+    pub(crate) fn listed(&self) -> (PresetList, usize) {
+        let state = self.state.lock().unwrap();
+        (state.entries.clone(), state.users)
     }
 
     /// The user's own folders in After Effects' documents, the newest first.
@@ -394,13 +404,16 @@ impl PresetIndex {
         let own = self.state.lock().unwrap().own.clone();
         let mut presets = list(&self.folder);
         presets.extend(own.iter().flat_map(|folder| list(folder)));
-        presets.extend((self.plugged)());
+        let mut plugged = (self.plugged)();
         let mut seen = std::collections::HashSet::new();
         presets.retain(|(folder, name, path)| {
             let kind = path.extension().map(|x| x.to_ascii_lowercase());
             seen.insert((folder.clone(), name.clone(), kind))
         });
         in_order(&mut presets);
+        in_order(&mut plugged);
+        let users = presets.len();
+        presets.extend(plugged);
         let known: HashMap<&Path, &IndexedPreset> =
             previous.iter().map(|e| (&*e.path, e)).collect();
         let entries = presets.into_iter().map(|(folder, name, path)| {
@@ -421,7 +434,9 @@ impl PresetIndex {
                 stamp,
             }
         });
-        self.state.lock().unwrap().entries = entries.collect();
+        let entries = entries.collect();
+        let mut state = self.state.lock().unwrap();
+        (state.entries, state.users) = (entries, users);
     }
 
     pub(crate) fn refresh(self: &Arc<Self>, force: bool) {

@@ -418,7 +418,7 @@ impl Command for SetCompSettings {
             if name.is_empty() {
                 return Err(fail("the comp name cannot be empty"));
             }
-            set(tx, &p.comp, "name", Value::String(name.to_owned()))?;
+            crate::rename::rename(tx, &p.comp, name)?;
         }
         let width = p.width.unwrap_or(info.width);
         let height = p.height.unwrap_or(info.height);

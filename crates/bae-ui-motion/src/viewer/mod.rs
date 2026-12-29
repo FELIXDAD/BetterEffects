@@ -1743,8 +1743,12 @@ impl Panel for CompositionViewer {
         }
         // A value drag that ended without a commit (e.g. cancelled) must not leave
         // its preview behind (a committed one stays until its command has run;
-        // text being typed stays while its field has focus).
-        if !ui.input(|i| i.pointer.any_down()) && ui.memory(|m| m.focused().is_none()) {
+        // text being typed stays while its field has focus; an open color picker
+        // keeps its live preview until OK or Cancel, #2838).
+        if !ui.input(|i| i.pointer.any_down())
+            && ui.memory(|m| m.focused().is_none())
+            && !bae_ui::color_picker::open_last_pass(ui.ctx())
+        {
             let mut s = session.lock();
             if s.scrub.as_ref().is_some_and(|s| s.committed.is_none()) {
                 s.scrub = None;

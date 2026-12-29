@@ -382,6 +382,7 @@ impl CepViews {
         let (inbox, panel, wake) = (self.inbox.clone(), panel.clone(), wake.clone());
         let [r, g, b, _] = bae_ui::theme::color::PANEL.to_array();
         let [x, y, w, h] = bounds.unwrap_or_default();
+        cep_cut::before_the_first();
         let builder = wry::WebViewBuilder::new();
         #[cfg(windows)]
         let builder = {

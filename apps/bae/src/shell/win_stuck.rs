@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use bae_ui::tr;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    IDYES, IsHungAppWindow, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
+    IDYES, IsHungAppWindow, MB_ICONERROR, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST,
+    MB_YESNO, MessageBoxW,
 };
 use windows::core::HSTRING;
 
@@ -71,6 +72,20 @@ fn run(pid: u32, name: &str, over: &AtomicBool) {
             return;
         }
         (since, patience) = (None, LONGER);
+    }
+}
+
+/// Says `text`, and returns once it was read. On a thread of its own: this one crashed, and
+/// must not be given its windows' messages.
+pub(super) fn say(text: &str) {
+    let text = HSTRING::from(text);
+    let said = std::thread::Builder::new().spawn(move || {
+        let how = MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST;
+        // SAFETY: strings that outlive the call, and no window it belongs to.
+        unsafe { MessageBoxW(None, &text, &HSTRING::from("BAE"), how) }
+    });
+    if let Ok(said) = said {
+        let _ = said.join();
     }
 }
 

@@ -66,7 +66,8 @@ fn point_and_paragraph_text_in_one_step() {
     );
     let layer = p(&out["path"]);
     // Named after its first line.
-    assert_eq!(query::display_name_of(&fx.stage, &layer), "Hello");
+    // (All of its text in one line: AE 26.2.1.)
+    assert_eq!(query::display_name_of(&fx.stage, &layer), "Hello World");
     let d = fx.doc(&layer);
     assert_eq!(d.text, "Hello\nWorld");
     assert_eq!(d.style.font_size, bae_motion::text::DEFAULT_SIZE);
@@ -391,4 +392,30 @@ fn converting_between_point_and_paragraph_text() {
     fx.stage.undo(&fx.author).unwrap();
     assert_eq!(fx.doc(&layer).text, "aa bb cc");
     assert_eq!(fx.doc(&layer).box_size, Some([200.0, 100.0]));
+}
+
+/// A layer goes by all of its text, as in AE (26.2.1 cuts nothing), but the paths in the project
+/// do not repeat it; a second layer with the same text is another one.
+#[test]
+fn a_long_text_makes_a_long_name_and_a_short_path() {
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let text = "很长的一段字".repeat(334);
+    assert!(text.chars().count() > 2000);
+    let mut made = Vec::new();
+    for _ in 0..2 {
+        let layer = fx.run(
+            "text.create",
+            json!({"comp": comp, "text": text, "position": [0, 0]}),
+        );
+        made.push(p(&layer["path"]));
+    }
+    assert_ne!(made[0], made[1]);
+    for (layer, more) in made.iter().zip(["", " 2"]) {
+        let name = query::display_name_of(&fx.stage, layer);
+        assert_eq!(name, format!("{text}{more}"), "{layer}");
+        let length = layer.name().chars().count();
+        assert!((60..=70).contains(&length), "{length}: {layer}");
+        assert_eq!(fx.doc(layer).text, text, "{layer}");
+    }
 }

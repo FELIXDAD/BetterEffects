@@ -220,7 +220,7 @@ impl Command for ReplaceWithPrecomp {
         let new_name = query::display_name_of(tx.stage(), &result.comp);
         for layer in others {
             if query::display_name_of(tx.stage(), layer) == name {
-                set(tx, layer, "name", Value::String(new_name.clone()))?;
+                crate::rename::rename(tx, layer, &new_name)?;
             }
             set(tx, layer, "source", Value::PrimRef(result.comp.clone()))?;
             if query::layer_kind(tx.stage(), layer).as_deref() != Some("adjustment") {
@@ -384,7 +384,7 @@ impl Command for Precompose {
             // becomes the new comp's.
             let layer_name = query::display_name_of(tx.stage(), layer);
             if layer_name == query::display_name_of(tx.stage(), &source) {
-                set(tx, layer, "name", Value::String(name.clone()))?;
+                crate::rename::rename(tx, layer, &name)?;
             }
             set(tx, layer, "source", Value::PrimRef(created.path.clone()))?;
             if query::layer_kind(tx.stage(), layer).as_deref() != Some("adjustment") {
