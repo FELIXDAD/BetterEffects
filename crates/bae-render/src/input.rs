@@ -431,11 +431,9 @@ pub struct RenderLayer {
     /// It has effects, all switched off by its Effects switch: [`Self::effects`] is empty.
     /// (A collapsed pre-comp with an effect is drawn on its own whether that is on or not.)
     pub effects_off: bool,
-    /// The masks effects are limited to (Compositing Options > Masks), by
-    /// effect prim: an effect's result shows inside its mask, the layer as it
-    /// was before the effect outside. In [`Self::masks`] these masks have
-    /// mode None (AE does not mask the layer with them).
-    pub effect_masks: Vec<(PrimPath, RenderMask)>,
+    /// The effects that do not show in full (Compositing Options). In [`Self::masks`] the masks
+    /// they are limited to have mode None (AE does not mask the layer with them).
+    pub effect_limits: Vec<EffectLimit>,
     /// Photoshop styles applied in composition space before the matte and blend.
     pub layer_styles: Option<RenderEffect>,
     /// 3D layer (AE-CMP-400): layer space → comp space as a 4×4 matrix (anchor,
@@ -631,7 +629,7 @@ impl RenderLayer {
             masks: Vec::new(),
             effects: Vec::new(),
             effects_off: false,
-            effect_masks: Vec::new(),
+            effect_limits: Vec::new(),
             layer_styles: None,
             matrix_3d: None,
             world_3d: None,
@@ -675,9 +673,12 @@ impl RenderLayer {
                 variant.hash(h);
             }
         }
-        for (effect, mask) in &self.effect_masks {
-            effect.hash(h);
-            mask.hash_into(h);
+        for limit in &self.effect_limits {
+            limit.effect.hash(h);
+            limit.opacity.to_bits().hash(h);
+            if let Some(mask) = &limit.mask {
+                mask.hash_into(h);
+            }
         }
         for (layer, nested) in &self.read_precomps {
             layer.hash(h);
@@ -1237,6 +1238,17 @@ impl RenderMask {
             hash_bezier(p, h);
         }
     }
+}
+
+/// How much of an effect's result shows over what it got (Compositing Options).
+#[derive(Clone, Debug)]
+pub struct EffectLimit {
+    /// The `Effect` prim.
+    pub effect: PrimPath,
+    /// Masks: its result shows inside this one, the layer as it was before the effect outside.
+    pub mask: Option<RenderMask>,
+    /// Effect Opacity, 0 to 1.
+    pub opacity: f32,
 }
 
 /// An evaluated effect instance.
