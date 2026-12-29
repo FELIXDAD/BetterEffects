@@ -354,6 +354,19 @@ const ZH: &[(&str, &str)] = &[
         "显卡停止了响应。BAE 已重新连接显卡；工程没有改动，缓存的帧已清空。",
     ),
     (
+        crate::shell::GPU_GONE_KEPT,
+        "显卡驱动停了，没存的改动已经留了一份，下次打开 BAE 时可以恢复。",
+    ),
+    (
+        crate::shell::GPU_GONE_NOT_KEPT,
+        "显卡驱动停了，BAE 只能退出。上次保存以后的改动没能存下来：{why}",
+    ),
+    (crate::shell::GPU_GONE, "显卡驱动停了，BAE 只能退出。"),
+    (
+        crate::shell::NO_CARD,
+        "没有找到能用的显卡，BAE 打不开。请更新显卡驱动，或者重启电脑再试。",
+    ),
+    (
         "Not enough graphics memory: BAE draws with less at a time, which is slower, and leaves out what it cannot draw. Your project is safe and can be saved.",
         "显存不足：分几次画，会慢一些；画不出来的停在上一帧。工程没有受影响，可以照常保存。",
     ),
@@ -489,6 +502,10 @@ const ZH: &[(&str, &str)] = &[
     (
         crate::ui::crash_repair::MESSAGE,
         "我们检测到您的上次会话发生崩溃。崩溃可能是由存在缺陷的增效工具引起。我们建议启动安全模式会话以诊断问题。在安全模式会话期间，不会加载已安装的增效工具。",
+    ),
+    (
+        crate::ui::crash_repair::CARD_MESSAGE,
+        "上次打开时显卡驱动停了，BAE 只能退出。",
     ),
     (
         crate::ui::crash_repair::COPY_SAVED,
@@ -943,6 +960,7 @@ mod tests {
                 "Revert",
                 "Crash Repair Options",
                 crate::ui::crash_repair::MESSAGE,
+                crate::ui::crash_repair::CARD_MESSAGE,
                 crate::ui::crash_repair::COPY_SAVED,
                 "Start in Safe Mode",
                 "Continue",

@@ -1768,21 +1768,37 @@ pub(crate) fn new_layer(
     kind: LayerKind,
     extra: serde_json::Value,
 ) {
-    let stage = cx.stage;
-    let (comp, index) = {
-        let s = session.lock();
-        let Some(comp) = s.active_comp.clone() else {
-            return;
-        };
-        let layers = query::comp_layers(stage, &comp);
-        let index = s
-            .selected_layers
-            .iter()
-            .filter_map(|l| layers.iter().position(|x| x == l))
-            .min()
-            .unwrap_or(0);
-        (comp, index)
+    let Some(comp) = session.lock().active_comp.clone() else {
+        return;
     };
+    let index = above_selected(cx.stage, session, &comp);
+    if let Some(layer) = new_layer_in(cx, session, comp, index, kind, extra) {
+        session.lock().expect(Pending::Layer(layer));
+    }
+}
+
+/// Where a new layer of `comp` goes: above its selected ones, else on top.
+pub(crate) fn above_selected(stage: &Stage, session: &SharedSession, comp: &PrimPath) -> usize {
+    let layers = query::comp_layers(stage, comp);
+    let s = session.lock();
+    let selected = s.selected_layers.iter();
+    selected
+        .filter_map(|l| layers.iter().position(|x| x == l))
+        .min()
+        .unwrap_or(0)
+}
+
+/// [`new_layer`] in any comp, at `index` of its layers unless `extra` says otherwise. What is
+/// selected stays so.
+pub(crate) fn new_layer_in(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    comp: PrimPath,
+    index: usize,
+    kind: LayerKind,
+    extra: serde_json::Value,
+) -> Option<PrimPath> {
+    let stage = cx.stage;
     let folder = query::layers_folder(&comp);
     let base = match kind {
         LayerKind::Shape => "Shape Layer",
@@ -1802,9 +1818,8 @@ pub(crate) fn new_layer(
         (LayerKind::Text, Some(t)) => t.to_owned(),
         _ => numbered(stage, session, &folder, base),
     };
-    let Ok(path) = folder.child(&query::unique_child_name(stage, &folder, &name)) else {
-        return;
-    };
+    let path = query::unique_child_name(stage, &folder, &name);
+    let path = folder.child(&path).ok()?;
     let mut params = json!({"comp": comp, "kind": kind, "name": name, "index": index});
     if let Some(info) = query::comp_info(stage, &comp) {
         crate::prefs::apply_layer_defaults(cx.resources, session, &info, kind, &mut params);
@@ -1824,9 +1839,8 @@ pub(crate) fn new_layer(
         p.extend(m);
     }
     cx.invoke_with("layer.create", params);
-    let mut s = session.lock();
-    s.expect(Pending::Layer(path.clone()));
-    s.reserve_name(path, name);
+    session.lock().reserve_name(path.clone(), name);
+    Some(path)
 }
 
 /// The comp info of the session's active comp.

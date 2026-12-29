@@ -313,13 +313,9 @@ impl Command for CreateLayer {
         let name = match p.name.filter(|n| !n.trim().is_empty()) {
             Some(n) => n,
             None => match (kind, &p.source, &p.text) {
-                (LayerKind::Text, _, Some(t)) if !t.trim().is_empty() => t
-                    .lines()
-                    .next()
-                    .unwrap_or(crate::names::localized("Text"))
-                    .chars()
-                    .take(64)
-                    .collect(),
+                (LayerKind::Text, _, Some(t)) => {
+                    crate::text::layer_name(tx.stage(), &p.comp, None, t)
+                }
                 (_, Some(src), _) => query::display_name_of(tx.stage(), src),
                 _ => crate::names::next_numbered(
                     tx,

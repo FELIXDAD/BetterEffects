@@ -1764,9 +1764,11 @@ fn node_authors(doc: &LoroDoc, a: &VersionVector, b: &VersionVector) -> FxHashMa
     for span in spans {
         walker.walk(span, |op| {
             let t = out.entry(op.target.node()).or_default();
-            if let Some(a) = op.author {
-                t.authors.insert(a.clone());
-            }
+            // (An agent that works in the user's window writes as the user.)
+            let agent = op
+                .agent
+                .and_then(|a| AuthorId::new(&format!("agent:{a}")).ok());
+            t.authors.extend(agent.or_else(|| op.author.cloned()));
             t.last = t.last.max(op.timestamp);
         });
     }

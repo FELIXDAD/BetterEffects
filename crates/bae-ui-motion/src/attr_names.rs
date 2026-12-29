@@ -172,12 +172,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Default Camera", "默认摄像机"),
     ("Per-character 3D", "逐字 3D 化"),
     ("Shape Direction", "形状方向"),
-    ("Copies", "副本"),
-    ("Copy Offset", "副本位移"),
-    ("Start Opacity", "起始点不透明度"),
-    ("End Opacity", "结束点不透明度"),
     ("Twist Center", "扭转中心"),
-    ("Ridges per segment", "每段的背脊"),
     ("Preserve frame rate when nested", "在嵌套时保留帧速率"),
     ("Poster Time", "海报时间"),
     ("Alpha Interpretation", "Alpha 的解释方式"),
@@ -186,7 +181,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Start Time", "开始时间"),
     ("Model", "模型"),
     ("Interpret As Linear Light", "解释为线性光"),
-    ("Clone Source", "仿制源"),
     // What has no name anywhere: a parameter of an effect that is not here, a
     // setting only After Effects uses.
     ("a parameter", "一个参数"),

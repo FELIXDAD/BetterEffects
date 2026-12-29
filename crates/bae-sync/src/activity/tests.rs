@@ -582,3 +582,27 @@ fn what_holds_the_first_one_was_not_added() {
         assert_eq!(name, wanted);
     }
 }
+
+/// An agent connected to the window writes in the user's name, who can undo it. The step is the
+/// agent's; undoing and redoing it, with the same label, is the user's.
+#[test]
+fn what_an_agent_did_in_the_users_name_is_the_agents() {
+    let alice = who("user:alice");
+    let mut stage = Stage::new();
+    let made = vec![create("/Intro", "Comp")];
+    edit(&mut stage, &alice, "claude-code: Create Prim", made);
+    stage.undo(&alice).unwrap();
+    stage.redo(&alice).unwrap();
+    edit(
+        &mut stage,
+        &alice,
+        "Set Value: Opacity",
+        vec![set("/Intro", "opacity", 0.5)],
+    );
+    let mut activity = Activity::new();
+    assert!(activity.update(&stage));
+    let entries = activity.entries();
+    let agents: Vec<_> = entries.iter().map(|e| e.agent.as_deref()).collect();
+    assert_eq!(agents, [None, None, None, Some("claude-code")]);
+    assert!(entries.iter().all(|e| e.author.as_ref() == Some(&alice)));
+}

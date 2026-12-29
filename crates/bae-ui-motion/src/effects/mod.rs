@@ -49,6 +49,7 @@ pub const LAST_PRESET: &str = "motion.anim.recent_animation_preset";
 pub const REMOVE_ALL: &str = "motion.effect.remove_all";
 
 pub use crate::catalog::AeEffect;
+pub use browser::{PluggedTool, PluggedTools};
 
 /// Every AE 26 effect of the Effect menu (299 in 22 categories; from the
 /// command catalog).
