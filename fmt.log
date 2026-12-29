@@ -1,0 +1,45 @@
+Diff in crates/bae-anim/src/lib.rs:65:
+ };
+ pub use kept_camera::kept_camera;
+ pub use reads::{ExprRead, FrameReads, ReadKind, reads_touched};
+-pub use rename::{
+-    expression_fails, fix_expressions, fix_expressions_of_locked_too, follow_rename,
+-};
++pub use rename::{expression_fails, fix_expressions, fix_expressions_of_locked_too, follow_rename};
+ pub use samples::{
+     ImageSamples, LayerPixels, SAMPLE_ROUNDS, SampleKey, SampleRequests, SampleSource,
+ };
+Diff in crates/bae-model/src/sublayer.rs:120:
+     old: &FxHashMap<TreeID, Arc<Node>>,
+     new: &FxHashMap<TreeID, Arc<Node>>,
+ ) -> Vec<(TreeID, String)> {
+-    let both = old.iter().filter_map(|(id, was)| Some((*id, was, new.get(id)?)));
++    let both = old
++        .iter()
++        .filter_map(|(id, was)| Some((*id, was, new.get(id)?)));
+     both.filter(|(_, was, is)| !Arc::ptr_eq(was, is))
+         .filter_map(|(id, was, is)| {
+             let (was, is) = (was.shown_name(id)?, is.shown_name(id)?);
+Diff in crates/bae-model/src/sublayer.rs:1177:
+                 Some(ValueOrContainer::Container(loro::Container::Map(all))) => Some(all),
+                 _ => None,
+             };
+-            let was_called = attrs.iter().any(|a| a == "name").then(|| node.shown_name(id));
++            let was_called = attrs
++                .iter()
++                .any(|a| a == "name")
++                .then(|| node.shown_name(id));
+             let was_called = was_called.flatten().map(str::to_owned);
+             let node = Arc::make_mut(node);
+             for name in attrs {
+Diff in crates/bae-motion/src/lib.rs:117:
+ pub mod proxy;
+ pub mod puppet;
+ pub mod query;
++mod rename;
+ pub mod renumber;
+ mod reparent;
+-mod rename;
+ pub mod replace_source;
+ pub mod roto;
+ pub mod scene_edit;

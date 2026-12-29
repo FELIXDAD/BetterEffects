@@ -1,0 +1,50 @@
+linux: of 0791b32252a206cc3fd797ae470eb4c4aafeaa30 (tmp: train 28d2 of tmp/try-names-and-chains), 15:56 UTC
+RED fmt
+Diff in crates/bae-anim/src/lib.rs:65:
+ };
+ pub use kept_camera::kept_camera;
+ pub use reads::{ExprRead, FrameReads, ReadKind, reads_touched};
+-pub use rename::{
+-    expression_fails, fix_expressions, fix_expressions_of_locked_too, follow_rename,
+-};
++pub use rename::{expression_fails, fix_expressions, fix_expressions_of_locked_too, follow_rename};
+ pub use samples::{
+     ImageSamples, LayerPixels, SAMPLE_ROUNDS, SampleKey, SampleRequests, SampleSource,
+ };
+Diff in crates/bae-model/src/sublayer.rs:120:
+     old: &FxHashMap<TreeID, Arc<Node>>,
+     new: &FxHashMap<TreeID, Arc<Node>>,
+ ) -> Vec<(TreeID, String)> {
+-    let both = old.iter().filter_map(|(id, was)| Some((*id, was, new.get(id)?)));
++    let both = old
++        .iter()
++        .filter_map(|(id, was)| Some((*id, was, new.get(id)?)));
+     both.filter(|(_, was, is)| !Arc::ptr_eq(was, is))
+         .filter_map(|(id, was, is)| {
+             let (was, is) = (was.shown_name(id)?, is.shown_name(id)?);
+Diff in crates/bae-model/src/sublayer.rs:1177:
+                 Some(ValueOrContainer::Container(loro::Container::Map(all))) => Some(all),
+                 _ => None,
+             };
+-            let was_called = attrs.iter().any(|a| a == "name").then(|| node.shown_name(id));
++            let was_called = attrs
++                .iter()
++                .any(|a| a == "name")
++                .then(|| node.shown_name(id));
+             let was_called = was_called.flatten().map(str::to_owned);
+             let node = Arc::make_mut(node);
+             for name in attrs {
+Diff in crates/bae-motion/src/lib.rs:117:
+ pub mod proxy;
+ pub mod puppet;
+ pub mod query;
++mod rename;
+ pub mod renumber;
+ok tools/ci: Ran 25 tests in 0.056s
+ok tools/git: Ran 8 tests in 1.199s
+ok tools/merge-train: Ran 70 tests in 9.943s
+ok tools/progress-web: Ran 15 tests in 5.861s
+ok 83s clippy
+ok 91s  -p bae-anim: 220 passed, 0 failed, 1 ignored
+ok 113s  -p bae-motion --test rename_expressions --test two_people: 14 passed, 0 failed, 0 ignored
+linux: done, 5 minutes, 16:01 UTC

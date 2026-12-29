@@ -1,0 +1,27 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 51s
+     Running tests/rename_expressions.rs (target/debug/build/bae-motion/e5e96eb9dda6919d/out/rename_expressions-e5e96eb9dda6919d)
+
+running 3 tests
+test a_rename_rewrites_the_expressions_it_breaks_as_ae_does ... ok
+test every_command_that_renames_takes_the_expressions_along ... ok
+test renames_of_one_transaction_know_the_edits_between_them ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+
+     Running tests/two_people.rs (target/debug/build/bae-motion/c80f75c5cdc4edac/out/two_people-c80f75c5cdc4edac)
+
+running 11 tests
+test a_rename_that_crossed_the_edit_of_somebody_who_is_gone ... ok
+test first_proposals_at_once_are_all_there ... ok
+test a_rename_and_an_edit_of_the_expression_that_names_it_at_once ... ok
+test folders_left_by_people_who_are_gone_are_joined ... ok
+test undoing_the_first_of_something_leaves_the_others ... ok
+test the_first_of_something_at_once_is_in_one_folder ... ok
+test undoing_the_first_of_something_leaves_what_is_on_its_way ... ok
+test what_a_rename_leaves_is_left_by_the_others_too ... ok
+test undo_after_the_same_names_at_once_is_of_ones_own ... ok
+test what_is_made_at_once_refers_to_its_own ... ok
+test typing_and_an_expression_that_names_the_text_at_once ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.17s
+
