@@ -1,0 +1,31 @@
+prepared after 25 s
+window -8 -8 1928 1040 in front: True
+RESULT ok  Ctrl+O (opens a project) on the welcome page
+comps: ['/Eyes_1', '/Eyes_2']
+window -8 -8 1928 1040 in front: True
+scene: {"changed":["/assets","/assets/picture_png","/Folder","/comps","/comps/MOUSE","/comps/MOUSE/layers","/comps/MOUSE/layers/Green","/assets/solids","/assets/solids/Green","/comps/MOUSE/layers/Green/masks","/comps/MOUSE/layers/Green/masks/Mask_1","/comps/MOUSE/layers/Red","/assets/solids/Red","/comps/MO
+the window follows after [3.76, 2.83, 2.77] s
+the comp: [862.0, 356.0, 1.0]
+RESULT ok  a guide's right-click menu: Edit Position...  (100.00), Remove Guide
+RESULT ok  150 typed, there it is: ('v150 h200', [])
+beside ^Hex Color$ (982, 596, 1046, 615) ^Hex Color$ [[982, 596, 1046, 615]]
+beside ^Edit Guide$ (811, 418, 1110, 450) ^OK$ [[969, 614, 1022, 638]]
+RESULT ok  the color is kept: [1.0, 150.0, 1.0, 0.25, 0.0]
+D:\a\BetterEffects\BetterEffects\walk\guides_and_axes.py:58: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  return max(seen.getdata(), key=lambda p: max(p) - min(p))
+RESULT ok  and seen: (255, 64, 0)
+RESULT ok  dragged, with its color: v220 h200 [1.0, 220.0, 1.0, 0.25, 0.0]
+RESULT ok  one Ctrl+Z takes it back: ('v150 h200', [1.0, 150.0, 1.0, 0.25, 0.0])
+RESULT ok  “nul” is no name for a template: it still asks
+RESULT ok  kept as a file: ['片头 thirds.guides']
+RESULT ok  in a comp twice as large at the same place: ('v300 h400', [1.0, 300.0, 1.0, 0.25, 0.0])
+RESULT ok  the font is Bahnschrift
+RESULT ok  the slider dragged: Bahnschrift is Bahnschrift_669.000wght_100.000wdth
+RESULT ok  the axes stay open
+RESULT ok  one Ctrl+Z takes it back
+RESULT ok  it was told its size: (306, 'size 1: 316,239')
+RESULT ok  200 wider, so is its button: (506, 'size 7: 516,239')
+RESULT ok  over the empty part the whole panel is framed: (2, 0, 320, 428)
+RESULT ok  over the folder its row alone: (2, 148, 320, 165), the row is [1, 147, 321, 166]
+RESULT ok  let go there: item dropped.png in Folder
+RESULT failed: 0

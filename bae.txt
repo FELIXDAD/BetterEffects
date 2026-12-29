@@ -1,0 +1,37 @@
+2026-12-29T22:39:19.607537Z  INFO bae_shell::startup: BAE 0.2.9 (x86_64-windows, release)
+2026-12-29T22:39:19.611468Z  INFO bae_aex: AE plug-ins: 0 effects
+2026-12-29T22:39:19.613219Z  INFO bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (4.1 ms)
+2026-12-29T22:39:19.613609Z  INFO bae_shell::cep: CEP extension folders ["D:\\a\\BetterEffects\\BetterEffects\\out\\home\\data\\CEP/extensions"], PlayerDebugMode off
+2026-12-29T22:39:19.614737Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:56917/mcp
+2026-12-29T22:39:19.614778Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:56917/mcp
+2026-12-29T22:39:19.642152Z  INFO bae_gpu::level: performance level machine=Machine { kind: Software, ram: 17174360064 } level="low"
+2026-12-29T22:39:19.675276Z  INFO bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-29T22:39:19.678246Z  INFO bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+2026-12-29T22:39:19.679065Z  WARN bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "Microsoft Basic Render Driver" is Cpu)
+2026-12-29T22:39:19.679294Z  WARN bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-29T22:39:19.681545Z  INFO bae_shell: the names of 262 fonts read in 2µs
+2026-12-29T22:39:44.969894Z  INFO bae_gpu::warm_up: warm-up done in 25s (audio output 62µs, fonts 3ms, font names 46µs, vector renderer 600ns, built-in script panels 32ms, compositor (text and shapes) 1s, vertical text 604µs, compositor 12s, expressions 4ms, Photoshop decoder 69µs, Windows movie decoders 9ms, render queue templates 46µs, Lumetri Scopes 936ms, media browser thumbnails 74µs, footage focus watcher 44µs, import format registry 23µs, script prelude 62µs, animation preset directory 75µs, AE plug-in frames 2s, conformed audio and media index 65µs, disk preview cache 206µs, compositor (blend modes) 2µs, motion tracker 8s, vision sequence renderer 7µs, content-aware fill target 43µs, agent frames 1s)
+2026-12-29T22:39:52.106380Z  INFO bae_shell::view_state: opened D:\a\BetterEffects\BetterEffects\eyes.aep
+2026-12-29T22:39:52.106618Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-29T22:39:52.106646Z  INFO loro_internal::oplog::change_store::block_encode:   header 16 bytes
+2026-12-29T22:39:52.106650Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 74 bytes
+2026-12-29T22:39:52.106654Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 2320 bytes
+2026-12-29T22:39:52.106657Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 12196 bytes
+2026-12-29T22:39:52.106661Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 60 bytes
+2026-12-29T22:39:52.106664Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2057 bytes
+2026-12-29T22:39:52.106667Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-29T22:39:52.106671Z  INFO loro_internal::oplog::change_store::block_encode:   values: 16777 bytes
+2026-12-29T22:39:52.378725Z  INFO bae_agent::server: agent paste-keys connected (any-layer permission)
+2026-12-29T22:40:01.075814Z  INFO bae_ui_motion::footage_status: looked at 1 files for whether a decoder is missing in 16.8µs
+2026-12-29T22:40:08.171411Z  WARN bae_render::exec::submitter: part 1 waited 2.0007433s for the GPU to do 4 nodes, 1 parts left
+2026-12-29T22:40:20.103095Z  INFO bae_shell::shell: the window was drawn 299 times in 60 s without input: bae-ui-motion/src/footage_status.rs:481 163×, bae/src/ui/workspace.rs:1720 100×, once more 85×, bae/src/shell/mod.rs:1506 49×, bae/src/shell/mod.rs:5943 42×
+2026-12-29T22:41:02.177945Z  WARN bae_render::exec::submitter: part 6 waited 2.0187718s for the GPU to do 1 nodes, 5 parts left
+2026-12-29T22:41:06.869919Z  WARN bae_render::exec::submitter: part 9 waited 2.0007571s for the GPU to do 1 nodes, 2 parts left
+2026-12-29T22:41:40.315485Z  WARN bae_render::exec::submitter: part 13 waited 2.0001539s for the GPU to do 1 nodes, 4 parts left
+2026-12-29T22:41:40.316768Z  WARN bae_render::exec::submitter: part 4 waited 2.0004661s for the GPU to do 1 nodes, 3 parts left
+2026-12-29T22:41:45.062639Z  WARN bae_render::exec::submitter: part 16 waited 2.0111163s for the GPU to do 1 nodes, 1 parts left
+2026-12-29T22:41:48.583353Z  WARN bae_render::exec::submitter: part 9 waited 2.0003288s for the GPU to do 1 nodes, 4 parts left
+2026-12-29T22:41:54.495747Z  WARN bae_render::exec::submitter: part 19 waited 2.0007152s for the GPU to do 1 nodes, 4 parts left
+2026-12-29T22:41:56.875074Z  WARN bae_render::exec::submitter: part 14 waited 2.0005284s for the GPU to do 1 nodes, 5 parts left
+2026-12-29T22:41:59.222335Z  WARN bae_render::exec::submitter: part 22 waited 2.0060641s for the GPU to do 1 nodes, 1 parts left
+2026-12-29T22:42:37.052786Z  INFO bae_ui_motion::footage_status: looked at 1 files for whether a decoder is missing in 7.2µs

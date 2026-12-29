@@ -1,0 +1,25 @@
+{
+  "guideTemplates": [
+    {
+      "guides": [
+        {
+          "color:blue": 0.0,
+          "color:green": 0.25098039215686274,
+          "color:red": 1.0,
+          "orientationType": 1,
+          "pinToOpposite": false,
+          "position": 37.5,
+          "positionType": 1
+        },
+        {
+          "orientationType": 0,
+          "pinToOpposite": false,
+          "position": 66.66666666666667,
+          "positionType": 1
+        }
+      ],
+      "name": "片头 thirds"
+    }
+  ],
+  "version": 1
+}
