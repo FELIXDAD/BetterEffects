@@ -1,0 +1,7 @@
+cp: cannot stat 'target/dist/BAE-*.zip': No such file or directory
+cp: cannot stat 'target/dist/BAE-*.dmg': No such file or directory
+ls: cannot access 'target/release/bae*': No such file or directory
+built:
+total 4
+drwxr-xr-x 1 runneradmin 197121 0 Dec 29 06:15 .
+drwxr-xr-x 1 runneradmin 197121 0 Dec 29 06:15 ..
