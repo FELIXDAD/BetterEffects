@@ -1,0 +1,105 @@
+warning: unused variable: `now`
+    --> crates\bae-render\src\export.rs:2831:33
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                 ^^^ help: if this is intentional, prefix it with an underscore: `_now`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `drawn`
+    --> crates\bae-render\src\export.rs:2831:45
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_drawn`
+
+warning: constant `STRAIGHT` is never used
+  --> crates\bae-render\src\color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INWARDS` is never used
+  --> crates\bae-render\src\color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+warning: method `for_one_frame` is never used
+   --> crates\bae-render\src\source.rs:213:19
+    |
+158 | impl GpuImage {
+    | ------------- method in this implementation
+...
+213 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+
+warning: field `revision` is never read
+  --> crates\bae-render\src\source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+
+warning: `bae-render` (lib) generated 6 warnings (run `cargo fix --lib -p bae-render` to apply 2 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4m 31s
+     Running tests\font_fallback.rs (target\debug\build\bae-text/18efdaf67c0d2639\out\font_fallback-18efdaf67c0d2639.exe)
+
+running 3 tests
+test a_damaged_font_is_not_used ... ok
+test missing_fonts_draw_with_the_faces_that_have_the_glyphs ... ok
+test what_skia_lacks_is_regular ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.13s
+
+     Running tests\gpu.rs (target\debug\build\bae-text/cbea0196d902d446\out\gpu-cbea0196d902d446.exe)
+
+running 16 tests
+test a_font_with_bitmaps_draws_as_without_them ... ok
+test a_mask_leaves_the_characters_in_3d ... ok
+test a_stroke_is_as_wide_on_a_stretched_character ... ok
+test animated_blur_softens_the_selected_characters ... ok
+test character_scales_stretch_the_drawn_text ... ok
+test animated_characters_leave_no_copies ... ok
+test enormous_text_casts_its_shadow ... ok
+test chinese_text_renders_above_the_baseline ... ok
+test faux_bold_is_as_thick_as_in_after_effects ... ok
+test font_axis_weight_thickens_the_selected_characters ... ok
+test per_character_3d_turns_each_character_in_3d ... ok
+test placed_glyphs_reuse_only_matching_coverage ... ok
+test stroke_and_faux_bold_add_ink ... ok
+test text_that_is_too_much_for_one_render_is_all_there ... ok
+test evaluated_text_layer_reaches_the_provider ... ok
+test provider_lays_out_documents_and_caches_by_hash ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.67s
+
+     Running tests\layout.rs (target\debug\build\bae-text/178acd395e82fcca\out\layout-178acd395e82fcca.exe)
+
+running 20 tests
+test all_caps_keeps_character_indices ... ok
+test centred_paragraph_lines_centre_in_the_box ... ok
+test box_first_baseline_uses_the_largest_nominal_ascender_on_the_first_line ... ok
+test horizontal_and_vertical_scale_stretch_the_glyphs ... ok
+test chinese_after_latin_text_is_drawn_with_a_chinese_font ... ok
+test chinese_falls_back_to_a_system_cjk_font ... ok
+test installed_fonts_have_files_and_project_fonts_are_added ... ok
+test mixed_styles_share_a_line_and_paragraphs_have_independent_margins ... ok
+test chinese_paragraph_text_wraps_with_kinsoku ... ok
+test pair_kerning_is_what_the_font_has ... ok
+test point_text_alignment_and_lines ... ok
+test source_rect_grows_by_the_whole_stroke_width ... ok
+test provider_measures_text_and_shapes_for_expressions ... ok
+test postscript_outlines_are_as_large_as_in_ae ... ok
+test system_fonts_are_enumerated_and_matched_by_postscript_name ... ok
+test tracking_widens_lines_but_not_their_trailing_edge ... ok
+test vertical_point_tracking_leading_shift_and_roman_alignment ... ok
+test vertical_columns_keep_punctuation_and_combined_digits_together ... ok
+test vertical_columns_show_when_they_fit ... ok
+test vertical_text_stands_where_ae_puts_it ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+

@@ -1,0 +1,6 @@
+win-a: of 3ead6ae41c01795ea75c26374d6f13238c91ae25 (Merge fix/drop-folder-on-the-script-chain into try/0211b (#3047 and #3126, try: ), 23:35 UTC
+ok 175s  -p bae-gpu: 64 passed, 0 failed, 0 ignored
+ok 467s  -p bae-render --lib: 192 passed, 0 failed, 4 ignored
+ok 69s  -p bae-render --test render --test effect_inputs --test effect_failures --test masks --test ae_golden --test three_d: 119 passed, 0 failed, 0 ignored
+ok 278s  -p bae-text --test font_fallback --test layout --test gpu: 39 passed, 0 failed, 0 ignored
+win-a: done, 16 minutes, 23:52 UTC
