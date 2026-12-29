@@ -26,6 +26,9 @@ pub struct Now {
     pub stamp: u64,
     /// Changes whenever other things are selected.
     pub selected: u64,
+    /// Its interface is in Chinese, else in English.
+    #[serde(default)]
+    pub chinese: bool,
 }
 
 /// A command of a plug-in in the menus.

@@ -160,8 +160,8 @@ struct Bae {
     /// Its main window ([`tell`]), once it is there.
     owner: Option<usize>,
     /// What `now` was made of: in front, the active comp's id, the project's stamp, what is
-    /// selected.
-    of: Option<(bool, Option<u32>, u64, u64)>,
+    /// selected, in Chinese.
+    of: Option<(bool, Option<u32>, u64, u64, bool)>,
     now: Now,
     /// By number, with the file.
     residents: Vec<(u64, PathBuf, Resident)>,
@@ -175,6 +175,7 @@ static BAE: Mutex<Bae> = Mutex::new(Bae {
         active_comp: None,
         stamp: 0,
         selected: 0,
+        chinese: false,
     },
     residents: Vec::new(),
 });
@@ -203,7 +204,14 @@ pub fn tell(
         THERE.notify_all();
     }
     let selected = selected();
-    let of = Some((front, active_comp.map(|c| c.ae_id), stamp, selected));
+    let chinese = bae_i18n::lang() == bae_i18n::Lang::Zh;
+    let of = Some((
+        front,
+        active_comp.map(|c| c.ae_id),
+        stamp,
+        selected,
+        chinese,
+    ));
     if bae.of == of {
         return;
     }
@@ -213,6 +221,7 @@ pub fn tell(
         active_comp: active_comp.map(|c| comp_info(c, 1.0)),
         stamp,
         selected,
+        chinese,
     };
     for (.., resident) in &bae.residents {
         resident.tell(bae.now.clone());

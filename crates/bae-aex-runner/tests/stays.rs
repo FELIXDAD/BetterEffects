@@ -92,6 +92,7 @@ impl Trial {
             active_comp: None,
             stamp: 1,
             selected: 0,
+            chinese: false,
         });
     }
 
