@@ -1259,6 +1259,7 @@ impl<'a> Index<'a> {
                 |root| root.text_layer(t, timing, id),
             )?;
         }
+        let model = self.shows_model(t);
         for &mn in TRANSFORM {
             let key = names::encode_names(&["ADBE Transform Group", mn]);
             let Some(a) = t.spec.attrs.get(&key) else {
@@ -1287,7 +1288,7 @@ impl<'a> Index<'a> {
                 a
             };
             let units = match mn {
-                "ADBE Anchor Point" => [f64::from(w), f64::from(h), f64::from(h)],
+                "ADBE Anchor Point" if !model => [f64::from(w), f64::from(h), f64::from(h)],
                 "ADBE Scale" | "ADBE Opacity" => [100.; 3],
                 _ => [1.; 3],
             };
@@ -1342,6 +1343,22 @@ impl<'a> Index<'a> {
                 root.subgroup(mn, group);
             }
         }
+        if model {
+            // Without them AE's own shadows and reflections of it are off.
+            let material =
+                names::encode_names(&["ADBE Material Options Group", "ADBE Casts Shadows"]);
+            let on = AttrSpec::with_value(Value::Float(1.));
+            let casts = match t.spec.attrs.get(&material) {
+                Some(a) if number(t, &material, 0.) != 0. || !a.keyframes.is_empty() => Some(a),
+                _ => flag(t, super::MODEL_SHADOWS, true).then_some(&on),
+            };
+            let mut group = Chunks::group("-_0_/-");
+            if let Some(a) = casts {
+                group.property("ADBE Casts Shadows", a, timing, [1.; 3])?;
+            }
+            group.property("ADBE Appears in Reflections", &on, timing, [1.; 3])?;
+            root.subgroup(mesh::COMPOSITING, group);
+        }
         self.or_mark(
             &mut root,
             "ADBE Layer Overrides",
@@ -1351,7 +1368,7 @@ impl<'a> Index<'a> {
         root.0.extend(unknown.0);
         out.list(b"tdgp", root.end());
         out.list(b"Gide", guides(value(t, "ae:guides")));
-        if self.shows_model(t) {
+        if model {
             // Which of the file's animations plays (0: none), and whether the
             // file is an FBX.
             let mut animation = [0; 256];
