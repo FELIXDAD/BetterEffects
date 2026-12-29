@@ -1,0 +1,4 @@
+# #3022 on Windows
+b | -p bae-ui-motion --lib
+b | -p bae-motion
+b | -p bae-script
