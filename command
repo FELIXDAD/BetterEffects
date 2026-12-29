@@ -1,0 +1,4 @@
+export GH_TOKEN="${GH_TOKEN:-$GITHUB_TOKEN}"; mkdir p; gh run download 52510609187 -R FELIXDAD/BetterEffects -n bae-aarch64-apple-darwin -D p; D=$(find p -name "*.dmg" | head -1); hdiutil attach -nobrowse -readonly -mountpoint /tmp/baedmg "$D" > /dev/null; cp -R /tmp/baedmg/*.app p/; B=$(find p -path "*.app/Contents/MacOS/bae" | head -1); [ -x "$B" ] || { echo NO PACKAGE; exit 9; }; "$B" --version
+python3 -m venv v; . v/bin/activate; pip install imageio-ffmpeg --quiet; export BAE_HOME="$RUNNER_TEMP/baehome"
+for k in "" --h265; do echo "######## the system decoder ${k:-mp4}"; d="$OUT/x${k#--}"; python -u tools/media/uneven_movies.py "$B" "$d" $k > "$d.txt" 2>&1; echo "exit $?"; cut -c1-300 "$d.txt"; rm -rf "$d"/exported.mp4 "$d"/uneven*; done
+echo "######## the real program"; python -u tmp_cand/real7.py "$B" tmp_cand/snd "$RUNNER_TEMP/r1" 2>&1 | cut -c1-220; true
