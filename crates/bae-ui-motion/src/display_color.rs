@@ -266,17 +266,84 @@ fn through(working: &WorkingSpace, view: &str) -> Option<ColorTransform> {
     config.seen(&working.space.as_ref()?.name, view)
 }
 
-pub(crate) type Current = (u64, Option<Arc<ColorTransform>>);
-
-fn cell() -> &'static Mutex<Current> {
-    static CURRENT: Mutex<Current> = Mutex::new((0, None));
-    &CURRENT
+/// Per-viewer display colour management settings (View ▸ Use Display Color
+/// Management and View ▸ Simulate Output).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct ViewerColor {
+    /// View ▸ Use Display Color Management (AE's default: on).
+    pub display_color_management: bool,
+    /// View ▸ Simulate Output.
+    pub simulate_output: SimulateOutput,
 }
 
-/// Recomputes the transform when the project's working space or the
-/// viewer's choices changed; returns it with its key (part of the playback
-/// cache key: cached frames are display-converted).
-pub(crate) fn update(stage: &Stage, managed: bool, simulate: SimulateOutput) -> Current {
+impl Default for ViewerColor {
+    fn default() -> Self {
+        Self {
+            display_color_management: true,
+            simulate_output: SimulateOutput::None,
+        }
+    }
+}
+
+impl ViewerColor {
+    /// Display Color Management follows the user across projects; Simulate
+    /// Output belongs to the project's delivery target and resets on project
+    /// switch.
+    pub(crate) fn for_another_project(self) -> Self {
+        Self {
+            simulate_output: SimulateOutput::None,
+            ..self
+        }
+    }
+}
+
+pub(crate) type Current = (u64, Option<Arc<ColorTransform>>);
+
+/// The concrete display transform for one rendered frame (either SDR 8-bit or
+/// extended-range float output).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DisplayColor {
+    pub key: u64,
+    pub transform: Option<Arc<ColorTransform>>,
+    pub extended: bool,
+}
+
+/// Both SDR and (when the window is in an extended HDR space) extended-range
+/// display transforms resolved for one viewer.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ResolvedColor {
+    pub sdr: Current,
+    pub extended: Option<Current>,
+}
+
+impl ResolvedColor {
+    /// Picks the extended float transform when `extended_float` is true and the
+    /// window is in an extended space; otherwise the SDR transform.
+    pub(crate) fn for_output(&self, extended_float: bool) -> DisplayColor {
+        if extended_float && let Some((key, transform)) = &self.extended {
+            return DisplayColor {
+                key: *key,
+                transform: transform.clone(),
+                extended: true,
+            };
+        }
+        DisplayColor {
+            key: self.sdr.0,
+            transform: self.sdr.1.clone(),
+            extended: false,
+        }
+    }
+}
+
+/// Computes the SDR and (when active) extended-range display transforms for one
+/// viewer's choices and the project's working space. Pure per-viewer value with
+/// no shared global state so multiple viewers stay independent and background
+/// renders always match the cache key they were queued with.
+pub(crate) fn resolve(stage: &Stage, color: ViewerColor) -> ResolvedColor {
+    let ViewerColor {
+        display_color_management: managed,
+        simulate_output: simulate,
+    } = color;
     let working = bae_render::project_working_space(stage);
     let view = match &working.ocio {
         Some(_) => bae_motion::project_settings::display_color_space(stage),
@@ -289,88 +356,17 @@ pub(crate) fn update(stage: &Stage, managed: bool, simulate: SimulateOutput) -> 
         (&working, managed, simulate, extended, &view, read).hash(&mut h);
         h.finish().max(1)
     };
-    // The viewers' float frames in the window's extended space.
-    let extended = extended_display();
-    {
-        let mut current = extended_cell().lock().unwrap();
-        match extended {
-            Some(space) if current.0 != key(Some(space)) => {
-                *current = (
-                    key(Some(space)),
-                    transform(working.clone(), &view, managed, simulate, Some(space)).map(Arc::new),
-                );
-            }
-            None => *current = (0, None),
-            _ => {}
-        }
-    }
-    let sdr = key(None);
-    let mut current = cell().lock().unwrap();
-    if current.0 != sdr {
-        *current = (
-            sdr,
-            transform(working, &view, managed, simulate, None).map(Arc::new),
-        );
-    }
-    current.clone()
-}
-
-fn extended_cell() -> &'static Mutex<Current> {
-    static CURRENT: Mutex<Current> = Mutex::new((0, None));
-    &CURRENT
-}
-
-/// The transform of the viewers' float frames in the window's extended
-/// space, with its key; `None` in SDR (8-bit frames and playback's caches
-/// use [`current`]).
-pub(crate) fn current_extended() -> Option<Current> {
-    extended_display().map(|_| extended_cell().lock().unwrap().clone())
-}
-
-/// The current transform and its key (0 before any viewer computed one).
-pub(crate) fn current() -> Current {
-    cell().lock().unwrap().clone()
-}
-
-/// The viewers' colors are everybody's, also those of the tests that run at the same time:
-/// one that changes them does it alone, one that looks at pictures while they stay.
-#[cfg(test)]
-pub(crate) mod testing {
-    use std::cell::RefCell;
-    use std::rc::{Rc, Weak};
-    use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
-
-    static TURN: RwLock<()> = RwLock::new(());
-
-    /// Until it is dropped; then the numbers are shown as they are again.
-    #[must_use]
-    pub(crate) struct Changes(#[expect(dead_code, reason = "held")] RwLockWriteGuard<'static, ()>);
-
-    impl Drop for Changes {
-        fn drop(&mut self) {
-            *super::cell().lock().unwrap_or_else(PoisonError::into_inner) = (0, None);
-        }
-    }
-
-    pub(crate) fn changes() -> Changes {
-        Changes(TURN.write().unwrap_or_else(PoisonError::into_inner))
-    }
-
-    pub(crate) type Stay = Rc<RwLockReadGuard<'static, ()>>;
-
-    /// Until all that this thread has of them are dropped.
-    pub(crate) fn stay() -> Stay {
-        thread_local! {
-            static HELD: RefCell<Weak<RwLockReadGuard<'static, ()>>> = const { RefCell::new(Weak::new()) };
-        }
-        HELD.with_borrow_mut(|held| {
-            held.upgrade().unwrap_or_else(|| {
-                let now = Rc::new(TURN.read().unwrap_or_else(PoisonError::into_inner));
-                *held = Rc::downgrade(&now);
-                now
-            })
-        })
-    }
+    let extended = extended_display().map(|space| {
+        (
+            key(Some(space)),
+            transform(working.clone(), &view, managed, simulate, Some(space)).map(Arc::new),
+        )
+    });
+    let sdr = (
+        key(None),
+        transform(working, &view, managed, simulate, None).map(Arc::new),
+    );
+    ResolvedColor { sdr, extended }
 }
 
 #[cfg(test)]

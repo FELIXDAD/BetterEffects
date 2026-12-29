@@ -125,6 +125,9 @@ impl SceneKey {
 struct Scene {
     reads: std::sync::OnceLock<Arc<Reads>>,
     key: SceneKey,
+    /// Per-viewer display transform bound to `key.display` so in-flight frames
+    /// always render with the exact transform recorded in their cache key.
+    color: crate::display_color::DisplayColor,
     files: Arc<crate::footage_status::Snapshot>,
     snapshot: PreviewSnapshot,
     sources: Option<PreviewSources>,
@@ -1169,9 +1172,15 @@ pub(super) struct PlaybackPreview {
     /// Nothing was shown on the last poll (logged once per gap).
     missing: bool,
     effects_in_use: crate::effects_in_use::EffectsInUse,
+    display_color: crate::display_color::ResolvedColor,
 }
 
 impl PlaybackPreview {
+    /// Updates this viewer's display colour transforms used for playback caching.
+    pub(crate) fn set_display_color(&mut self, color: crate::display_color::ResolvedColor) {
+        self.display_color = color;
+    }
+
     /// The render times of its frames.
     pub(super) fn cost(&self) -> &crate::frame_cost::FrameCost {
         &self.shared.cost
@@ -1188,6 +1197,7 @@ impl PlaybackPreview {
             ranges_revision: 0,
             missing: false,
             effects_in_use: Default::default(),
+            display_color: Default::default(),
         }
     }
 
@@ -1641,6 +1651,7 @@ impl PlaybackPreview {
         let effects = resources.get::<PreviewEffects>();
         let float = crate::project::render_depth(stage) == bae_render::BitDepth::Float32
             && crate::display_color::extended_display().is_some();
+        let color = self.display_color.for_output(float);
         let files = crate::footage_status::FootageStatus::shared(repaint)
             .snapshot(stage, resources, repaint)?;
         let key = SceneKey {
@@ -1648,11 +1659,8 @@ impl PlaybackPreview {
             files: files.generation,
             path: path.clone(),
             resolution,
-            display: match float {
-                true => crate::display_color::current_extended().map_or(0, |c| c.0),
-                false => crate::display_color::current().0,
-            },
-            float,
+            display: color.key,
+            float: color.extended,
             scope_source: crate::scopes::needs_working_frame(repaint),
             sources: sources.map(|s| s.0.generation()),
             effects: effects.map(|e| self.effects_version(stage, e)),
@@ -1749,6 +1757,7 @@ impl PlaybackPreview {
             let scene = Arc::new(Scene {
                 reads: Default::default(),
                 key,
+                color,
                 files,
                 snapshot: PreviewSnapshot::take(stage),
                 sources: sources.cloned(),
@@ -1779,6 +1788,7 @@ impl PlaybackPreview {
                 scene: Arc::new(Scene {
                     reads: Default::default(),
                     key,
+                    color,
                     files,
                     snapshot: PreviewSnapshot::take(stage),
                     sources: sources.cloned(),
@@ -2494,6 +2504,7 @@ fn render_worker(
                         job.scene.key.resolution,
                         bae_render::Display::default(),
                         None,
+                        &job.scene.color,
                         spare,
                         None,
                         graph,

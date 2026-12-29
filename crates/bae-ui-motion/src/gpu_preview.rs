@@ -269,24 +269,20 @@ impl RenderEngine {
         resolution: [u32; 2],
         display: bae_render::Display,
         roi: Option<IRect>,
+        display_color: &crate::display_color::DisplayColor,
         reuse: Option<OutputTarget>,
         shown: Option<u64>,
         prepared: Option<PlaybackGraph>,
     ) -> Result<(OutputTarget, Option<bae_render::GpuImage>, bool), bae_render::RenderError> {
         let started = std::time::Instant::now();
         // Display colour management (View ▸ Use Display Color Management,
-        // Simulate Output): the viewers' current transform, into the
+        // Simulate Output): the caller's per-viewer transform, into the
         // window's extended space for a viewer's float frames (HDR).
-        // Only 32-bpc projects have super-whites: 8 and 16 bpc stay 8-bit.
-        let extended = (self.extended
-            && crate::project::render_depth(stage) == bae_render::BitDepth::Float32)
-            .then(crate::display_color::current_extended)
-            .flatten();
-        self.renderer.set_extended_output(extended.is_some());
-        let (color, transform) = extended.unwrap_or_else(crate::display_color::current);
-        if color != self.color {
-            self.renderer.set_display_transform(transform.as_deref());
-            self.color = color;
+        self.renderer.set_extended_output(display_color.extended);
+        if display_color.key != self.color {
+            self.renderer
+                .set_display_transform(display_color.transform.as_deref());
+            self.color = display_color.key;
         }
         let (request, sampled) = Self::request(stage, rc, resolution, roi);
         let mut frames = SampledFrames {
@@ -332,7 +328,8 @@ impl RenderEngine {
         self.content_key = frame.content_key;
         self.layer_times = (!frame.from_cache).then(|| (frame.comp.clone(), frame.layer_times));
         self.channels = ChannelFrame::from_comp(&self.renderer, rc);
-        let source = (!frame.incomplete).then_some(frame.image);
+        let source =
+            (!frame.incomplete && !self.renderer.display_color_pending()).then_some(frame.image);
         Ok((target, source, frames.sampled))
     }
 
@@ -564,6 +561,8 @@ pub(crate) struct GpuPreview {
     pub roi: Option<IRect>,
     /// The display and region of the published frame.
     last_view: Option<(bae_render::Display, Option<IRect>)>,
+    /// This viewer's resolved display color transforms (SDR and optional HDR).
+    display_color: crate::display_color::ResolvedColor,
     /// The display transform of the published frame (its key).
     color: u64,
     /// Content key of the frame `target` holds as converted for `last_view`
@@ -665,6 +664,7 @@ struct LiveRequest {
     resolution: [u32; 2],
     camera: Option<bae_render::Camera>,
     view: (bae_render::Display, Option<IRect>),
+    color: u64,
     overrides: Vec<bae_anim::AttrOverride>,
 }
 
@@ -718,6 +718,7 @@ impl GpuPreview {
             display: bae_render::Display::default(),
             roi: None,
             last_view: None,
+            display_color: Default::default(),
             shown: None,
             color: 0,
             snapshots: Default::default(),
@@ -757,6 +758,19 @@ impl GpuPreview {
             repaint: None,
             files: Arc::default(),
         }
+    }
+
+    /// Updates this viewer's display colour transforms (used by direct renders,
+    /// live drags, and background playback).
+    pub(crate) fn set_display_color(&mut self, color: crate::display_color::ResolvedColor) {
+        self.display_color = color.clone();
+        self.playback.set_display_color(color);
+    }
+
+    fn output_color(&self, stage: &Stage) -> crate::display_color::DisplayColor {
+        let extended = self.engine.extended
+            && crate::project::render_depth(stage) == bae_render::BitDepth::Float32;
+        self.display_color.for_output(extended)
     }
 
     /// Whether a frame was rendered on this thread.
@@ -1046,6 +1060,7 @@ impl GpuPreview {
                 resolution,
                 camera,
                 view: (self.display, self.roi),
+                color: self.output_color(stage).key,
                 overrides: overrides.clone(),
             };
             let input = live_edit == Some(true);
@@ -1089,11 +1104,9 @@ impl GpuPreview {
         }
         // Another display transform (or the window entering or leaving the
         // display's extended range) redraws the frame.
-        let color = crate::display_color::current_extended()
-            .unwrap_or_else(crate::display_color::current)
-            .0;
-        if color != self.color {
-            self.color = color;
+        let output_color = self.output_color(stage);
+        if output_color.key != self.color {
+            self.color = output_color.key;
             self.last = None;
             self.shown = None;
         }
@@ -1122,6 +1135,7 @@ impl GpuPreview {
                     resolution,
                     self.display,
                     self.roi,
+                    &output_color,
                     self.target.take(),
                     shown,
                     None,
@@ -1225,6 +1239,7 @@ impl GpuPreview {
             resolution: key.2,
             camera,
             view,
+            color: self.output_color(stage).key,
             overrides: Vec::new(),
         };
         // (The same request can be of another picture: the Layer panel's own
@@ -1318,6 +1333,7 @@ impl GpuPreview {
             return;
         }
         let scene = self.live_scene(resources, stage);
+        let color = self.output_color(stage);
         self.live.probe(crate::live_preview::LiveJob {
             scene,
             comp: comp.clone(),
@@ -1326,6 +1342,7 @@ impl GpuPreview {
             resolution,
             display: bae_render::Display::default(),
             roi: self.roi,
+            color,
             keep_shown: true,
             plays: false,
             measure: false,
@@ -1657,6 +1674,7 @@ impl GpuPreview {
         }
         let frame = Some((comp.path.clone(), resolution));
         let render = self.live_warm_frame != frame;
+        let color = self.output_color(stage);
         self.live.warm(crate::live_preview::LiveJob {
             scene: scene.clone(),
             comp: comp.clone(),
@@ -1665,6 +1683,7 @@ impl GpuPreview {
             resolution,
             display: self.display,
             roi: self.roi,
+            color,
             keep_shown: false,
             plays: false,
             measure: false,
@@ -1808,6 +1827,7 @@ impl GpuPreview {
         if reading || self.waiting {
             if reading {
                 let scene = self.live_scene(resources, stage);
+                let color = self.output_color(stage);
                 self.live.submit(LiveJob {
                     scene,
                     comp: comp.shared(),
@@ -1816,6 +1836,7 @@ impl GpuPreview {
                     resolution,
                     display: self.display,
                     roi: self.roi,
+                    color,
                     keep_shown: self.keep_shown,
                     plays: self.plays,
                     measure: false,
@@ -1829,6 +1850,7 @@ impl GpuPreview {
         }
         if input || self.live_sent.as_ref() != Some(&request) {
             let scene = self.live_scene(resources, stage);
+            let color = self.output_color(stage);
             self.live.submit(LiveJob {
                 scene,
                 comp: comp.shared(),
@@ -1837,6 +1859,7 @@ impl GpuPreview {
                 resolution,
                 display: self.display,
                 roi: self.roi,
+                color,
                 keep_shown: self.keep_shown,
                 plays: self.plays,
                 measure: measure_layer_times,

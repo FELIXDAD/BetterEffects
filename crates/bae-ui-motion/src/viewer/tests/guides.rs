@@ -167,28 +167,44 @@ fn guide_files_round_trip_like_ae() {
 
 /// View ▸ Use Display Color Management (on by default) and View ▸ Simulate
 /// Output: a managed project's viewers convert to the display; off, or an
-/// unmanaged project, shows the numbers as they are.
+/// unmanaged project, shows the numbers as they are. Each viewer keeps its
+/// own toggles independently (#2715).
 #[test]
 fn display_color_management_and_simulate_output() {
-    use crate::display_color::{SimulateOutput, update};
-    let _alone = crate::display_color::testing::changes();
+    use crate::display_color::{SimulateOutput, resolve};
     let mut h = H::new();
-    let now = |h: &H| {
-        let o = h.session().lock().view_options;
-        update(&h.stage, o.display_color_management, o.simulate_output)
+    let now = |h: &H, panel: &str| {
+        let c = h.session().lock().viewer_color(panel);
+        resolve(&h.stage, c).sdr
     };
-    assert!(h.session().lock().view_options.display_color_management);
+    assert!(
+        h.session()
+            .lock()
+            .viewer_color("composition")
+            .display_color_management
+    );
     // Unmanaged (no working space): nothing to convert.
-    assert!(now(&h).1.is_none());
+    assert!(now(&h, "composition").1.is_none());
     h.run(
         "project.set_settings",
         json!({"working_space": "HDTV (Rec. 709)"}),
     );
     h.frame(Vec::new(), Modifiers::NONE);
-    assert!(now(&h).1.is_some(), "Rec. 709 converts to the sRGB display");
+    assert!(
+        now(&h, "composition").1.is_some(),
+        "Rec. 709 converts to the sRGB display"
+    );
     tool_action(&h, "motion.view.use_display_color_management", json!({}));
-    assert!(!h.session().lock().view_options.display_color_management);
-    assert!(now(&h).1.is_none(), "off: the numbers as they are");
+    assert!(
+        !h.session()
+            .lock()
+            .viewer_color("composition")
+            .display_color_management
+    );
+    assert!(
+        now(&h, "composition").1.is_none(),
+        "off: the numbers as they are"
+    );
     tool_action(&h, "motion.view.use_display_color_management", json!({}));
     tool_action(
         &h,
@@ -196,21 +212,259 @@ fn display_color_management_and_simulate_output() {
         json!({"profile": "legacy_mac"}),
     );
     assert_eq!(
-        h.session().lock().view_options.simulate_output,
+        h.session()
+            .lock()
+            .viewer_color("composition")
+            .simulate_output,
         SimulateOutput::LegacyMac
     );
     assert!(crate::viewer::guides::simulate_checked(
         &h.resources,
         "legacy_mac"
     ));
-    let mac = now(&h);
+    let mac = now(&h, "composition");
     assert!(mac.1.is_some());
+
+    // A second composition viewer keeps its own defaults and toggles
+    // independently of the first viewer.
+    let second = bae_ui::PanelId::new("composition:2");
+    assert!(
+        h.session()
+            .lock()
+            .viewer_color(second.as_str())
+            .display_color_management
+    );
+    assert_eq!(
+        h.session()
+            .lock()
+            .viewer_color(second.as_str())
+            .simulate_output,
+        SimulateOutput::None
+    );
+    assert_ne!(now(&h, second.as_str()).0, mac.0);
+
+    // Focusing the second viewer updates menu check marks and routes View
+    // commands only to the second viewer.
+    let run_focused = |h: &H, panel: &bae_ui::PanelId, id: &str, params: serde_json::Value| {
+        let mut requests = bae_ui::PanelRequests::default();
+        let mut cx = bae_ui::PanelContext::new(
+            panel,
+            "Composition",
+            &h.stage,
+            &h.author,
+            &h.resources,
+            &mut requests,
+        );
+        cx.focused_panel = Some(panel);
+        let inv = bae_ui::Invocation::with_params(id, params);
+        assert!(crate::viewer::guides::handle(&inv, &mut cx));
+    };
+    run_focused(
+        &h,
+        &second,
+        "motion.view.use_display_color_management",
+        json!({}),
+    );
+    assert!(
+        !h.session()
+            .lock()
+            .viewer_color(second.as_str())
+            .display_color_management
+    );
+    assert!(
+        h.session()
+            .lock()
+            .viewer_color("composition")
+            .display_color_management,
+        "first viewer stays managed"
+    );
+    assert!(
+        !crate::viewer::guides::checked(&h.resources, "motion.view.use_display_color_management"),
+        "menu check follows focused second viewer"
+    );
+    assert!(
+        crate::viewer::guides::simulate_checked(&h.resources, "none"),
+        "second viewer still has No Output Simulation"
+    );
+
+    // Switching focus back to the first viewer restores its menu checks.
+    h.session().lock().set_active_viewer("composition");
+    assert!(crate::viewer::guides::checked(
+        &h.resources,
+        "motion.view.use_display_color_management"
+    ));
+    assert!(crate::viewer::guides::simulate_checked(
+        &h.resources,
+        "legacy_mac"
+    ));
+
     tool_action(
         &h,
         "motion.view.simulate_output",
         json!({"profile": "none"}),
     );
-    assert_ne!(now(&h).0, mac.0, "another transform");
+    assert_ne!(now(&h, "composition").0, mac.0, "another transform");
+}
+
+/// Two independent GPU previews of the same comp can use different Simulate
+/// Output / Display Color Management settings simultaneously without
+/// overwriting each other's rendered pixels (#2715).
+#[test]
+fn two_gpu_previews_render_independent_display_color_transforms() {
+    use crate::display_color::{SimulateOutput, ViewerColor, resolve};
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut h = H::new();
+    h.run(
+        "project.set_settings",
+        json!({"working_space": "sRGB IEC61966-2.1"}),
+    );
+    h.run(
+        "layer.create",
+        json!({
+            "comp": h.comp,
+            "kind": "solid",
+            "name": "MidGrey",
+            "solid_color": [0.5, 0.5, 0.5, 1.0],
+        }),
+    );
+    let evaluated = bae_anim::Evaluator::new()
+        .evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO)
+        .unwrap();
+    let registry = std::sync::Arc::new(bae_gpu::viewport::ViewportTextureRegistry::new());
+    let mut plain = crate::gpu_preview::GpuPreview::with(gpu.clone(), registry.clone());
+    let mut legacy = crate::gpu_preview::GpuPreview::with(gpu.clone(), registry.clone());
+    let publish_handles = |reg: &bae_gpu::viewport::ViewportTextureRegistry| {
+        for e in reg.snapshot() {
+            reg.set_display_handle(e.id, Some(e.id.raw()));
+        }
+    };
+    publish_handles(&registry);
+
+    let legacy_resolved = resolve(
+        &h.stage,
+        ViewerColor {
+            display_color_management: true,
+            simulate_output: SimulateOutput::LegacyMac,
+        },
+    );
+    let expected_legacy = (legacy_resolved
+        .sdr
+        .1
+        .as_ref()
+        .expect("LegacyMac transform")
+        .apply([0.5; 3])[0]
+        * 255.0)
+        .round() as u8;
+    plain.set_display_color(resolve(&h.stage, ViewerColor::default()));
+    legacy.set_display_color(legacy_resolved.clone());
+
+    let render_ready = |preview: &mut crate::gpu_preview::GpuPreview| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            publish_handles(&registry);
+            if let Some(img) = preview.frame_alone(&h.resources, &h.stage, &evaluated, [4, 4])
+                && !preview.preparing
+            {
+                return img;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "display color pipeline did not finish compiling in time"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    let img_plain = render_ready(&mut plain);
+    let img_legacy = render_ready(&mut legacy);
+    assert_ne!(img_plain.handle, img_legacy.handle);
+
+    let read_center = |tex: &bae_gpu::wgpu::Texture| -> [u8; 4] {
+        let img = bae_gpu::transfer::read_texture(&gpu, tex).expect("readback");
+        let row = (img.height / 2 * img.bytes_per_row) as usize;
+        let off = row + (img.width as usize / 2) * 4;
+        [
+            img.data[off],
+            img.data[off + 1],
+            img.data[off + 2],
+            img.data[off + 3],
+        ]
+    };
+
+    let (plain_tex, _) = plain.output().expect("plain output texture");
+    let (legacy_tex, _) = legacy.output().expect("legacy output texture");
+    let px_plain = read_center(&plain_tex);
+    let px_legacy = read_center(&legacy_tex);
+    assert!(
+        px_plain[0].abs_diff(128) <= 2,
+        "sRGB without simulation stays mid-grey: {px_plain:?}"
+    );
+    assert!(
+        px_legacy[0].abs_diff(expected_legacy) <= 2 && px_legacy[0] > px_plain[0] + 12,
+        "Legacy Macintosh RGB (Gamma 1.8) matches exact transform (~{expected_legacy}): {px_legacy:?}"
+    );
+
+    // Also verify two independent background PlaybackPreview workers render and
+    // cache their own display color transforms without cross-talk, and switching
+    // Simulate Output on one viewer updates only that viewer.
+    let rate = bae_model::FrameRate::FPS_30;
+    let range = bae_model::TimeRange::new(bae_model::Time::ZERO, rate.frame_to_time(1));
+    let mut pb_plain = crate::playback::PlaybackPreview::new(gpu.clone(), registry.clone());
+    let mut pb_legacy = crate::playback::PlaybackPreview::new(gpu.clone(), registry.clone());
+    pb_plain.set_display_color(resolve(&h.stage, ViewerColor::default()));
+    pb_legacy.set_display_color(resolve(
+        &h.stage,
+        ViewerColor {
+            display_color_management: true,
+            simulate_output: SimulateOutput::LegacyMac,
+        },
+    ));
+    let poll_center = |pb: &mut crate::playback::PlaybackPreview| -> [u8; 4] {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            publish_handles(&registry);
+            let shown = pb
+                .poll(
+                    &h.stage,
+                    &h.resources,
+                    &h.comp,
+                    bae_model::Time::ZERO,
+                    rate,
+                    range,
+                    false,
+                    0,
+                    [4, 4],
+                    false,
+                    &h.ctx,
+                )
+                .is_some();
+            if shown && let Some(frame) = pb.shown_texture() {
+                return read_center(&frame.texture);
+            }
+            assert!(std::time::Instant::now() < deadline, "playback timed out");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    let pb_px_plain = poll_center(&mut pb_plain);
+    let pb_px_legacy = poll_center(&mut pb_legacy);
+    assert!(
+        pb_px_plain[0].abs_diff(128) <= 2,
+        "playback plain viewer stays mid-grey: {pb_px_plain:?}"
+    );
+    assert!(
+        pb_px_legacy[0].abs_diff(expected_legacy) <= 2 && pb_px_legacy[0] > pb_px_plain[0] + 12,
+        "playback simulated viewer matches Legacy Mac transform (~{expected_legacy}): {pb_px_legacy:?}"
+    );
+
+    // Turning off simulation on the second playback viewer updates it back to
+    // mid-grey without disturbing the first viewer.
+    pb_legacy.set_display_color(resolve(&h.stage, ViewerColor::default()));
+    let pb_px_reset = poll_center(&mut pb_legacy);
+    assert!(
+        pb_px_reset[0].abs_diff(128) <= 2,
+        "switching Simulate Output back to None restores mid-grey: {pb_px_reset:?}"
+    );
 }
 
 /// AE's View ▸ Export Guides… writes a `.guides` file.

@@ -701,6 +701,12 @@ pub struct Session {
     pub fixed_resolution: bool,
     /// View ▸ rulers, guides, grid and safe areas (the viewer's options).
     pub(crate) view_options: crate::viewer::guides::ViewOptions,
+    /// Per-viewer View ▸ Use Display Color Management and View ▸ Simulate Output
+    /// keyed by panel id (`"composition"`, `"composition:2"`, `"layer"`, `"footage"`, …).
+    pub(crate) viewer_colors: HashMap<String, crate::display_color::ViewerColor>,
+    /// Most recently focused viewer panel id (for View menu check marks and
+    /// menu commands when the menu bar has focus).
+    pub(crate) active_viewer: Option<String>,
     /// The same options of each Layer and Footage viewer (by panel id) and
     /// the item it shows, whose guides it edits.
     pub(crate) source_views: HashMap<String, crate::viewer::guides::SourceViewOptions>,
@@ -894,6 +900,7 @@ impl Session {
             mini_flow_options,
             last_effect,
             view_options,
+            mut viewer_colors,
             view_shortcuts,
             layer_controls,
             panel_background,
@@ -963,6 +970,7 @@ impl Session {
             footage_sound: _,
             next_options: _,
             fixed_resolution: _,
+            active_viewer: _,
             source_views: _,
             views3d: _,
             roi: _,
@@ -1017,6 +1025,10 @@ impl Session {
         let copied_here = clipboard.is_some()
             || !content_clipboard.is_empty()
             || !expression_clipboard.is_empty();
+        viewer_colors.retain(|_, c| {
+            *c = c.for_another_project();
+            *c != Default::default()
+        });
         Session {
             output,
             output_config,
@@ -1032,6 +1044,8 @@ impl Session {
             preview,
             mini_flow_options,
             last_effect,
+            view_options,
+            viewer_colors,
             view_shortcuts,
             layer_controls,
             panel_background,
@@ -1045,10 +1059,49 @@ impl Session {
             purge,
             snapshot_purge,
             solid_reload,
-            view_options: view_options.for_another_project(),
             artwork: artwork.for_another_project(copied_here),
             project: project + 1,
             ..Session::default()
+        }
+    }
+
+    /// Record the most recently focused viewer panel (`composition`, `layer`, `footage`).
+    pub(crate) fn set_active_viewer(&mut self, panel: &str) {
+        if self.active_viewer.as_deref() != Some(panel) {
+            self.active_viewer = Some(panel.to_owned());
+        }
+    }
+
+    /// Panel id of the viewer panel View menu color actions apply to when no
+    /// viewer panel explicitly holds focus.
+    pub(crate) fn active_viewer_id(&self) -> &str {
+        self.active_viewer.as_deref().unwrap_or("composition")
+    }
+
+    /// Display color settings for `panel` (defaulting to managed, no simulation).
+    pub(crate) fn viewer_color(&self, panel: &str) -> crate::display_color::ViewerColor {
+        self.viewer_colors.get(panel).copied().unwrap_or_default()
+    }
+
+    /// Mutable display color settings for `panel`.
+    pub(crate) fn viewer_color_mut(
+        &mut self,
+        panel: &str,
+    ) -> &mut crate::display_color::ViewerColor {
+        self.viewer_colors.entry(panel.to_owned()).or_default()
+    }
+
+    /// Display color settings for the active viewer panel.
+    pub(crate) fn active_viewer_color(&self) -> crate::display_color::ViewerColor {
+        self.viewer_color(self.active_viewer_id())
+    }
+
+    /// Remove per-viewer display color settings when a viewer panel closes so a
+    /// freshly opened viewer starts with the defaults.
+    pub(crate) fn close_viewer(&mut self, panel: &str) {
+        self.viewer_colors.remove(panel);
+        if self.active_viewer.as_deref() == Some(panel) {
+            self.active_viewer = None;
         }
     }
 }
@@ -3231,6 +3284,7 @@ mod tests {
             s.mini_flow_options.left_to_right ^= true;
             s.last_effect = Some("ADBE Fill".into());
             s.view_options.rulers = true;
+            s.viewer_color_mut("composition").display_color_management = false;
             s.view_shortcuts.0.swap(0, 2);
             s.layer_controls.handles = false;
             s.panel_background.custom = [1, 2, 3];
@@ -3294,6 +3348,7 @@ mod tests {
             "mini_flow_options",
             "last_effect",
             "view_options",
+            "viewer_colors",
             "view_shortcuts",
             "layer_controls",
             "panel_background",
@@ -3331,13 +3386,26 @@ mod tests {
         {
             let mut s = shared.lock();
             s.view_options.grid = true;
-            s.view_options.simulate_output = crate::display_color::SimulateOutput::Rec709;
+            s.viewer_color_mut("composition").simulate_output =
+                crate::display_color::SimulateOutput::Rec709;
+            s.viewer_color_mut("composition:2").display_color_management = false;
+            s.viewer_color_mut("composition:2").simulate_output =
+                crate::display_color::SimulateOutput::LegacyMac;
             s.layer_clipboard = vec![];
         }
         shared.replace_project();
         let s = shared.lock();
         assert!(s.view_options.grid);
-        assert_eq!(s.view_options.simulate_output, Default::default());
+        assert_eq!(
+            s.viewer_color("composition").simulate_output,
+            Default::default()
+        );
+        assert!(s.viewer_color("composition").display_color_management);
+        assert_eq!(
+            s.viewer_color("composition:2").simulate_output,
+            Default::default()
+        );
+        assert!(!s.viewer_color("composition:2").display_color_management);
     }
 
     #[test]

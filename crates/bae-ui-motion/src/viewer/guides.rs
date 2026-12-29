@@ -53,10 +53,6 @@ pub(crate) struct ViewOptions {
     /// directions in the viewer's lower-left corner when the comp has 3D
     /// layers.
     pub axes: bool,
-    /// View ▸ Use Display Color Management (AE's default: on).
-    pub display_color_management: bool,
-    /// View ▸ Simulate Output.
-    pub simulate_output: SimulateOutput,
 }
 
 impl Default for ViewOptions {
@@ -73,19 +69,6 @@ impl Default for ViewOptions {
             layer_controls: true,
             paths: true,
             axes: true,
-            display_color_management: true,
-            simulate_output: Default::default(),
-        }
-    }
-}
-
-impl ViewOptions {
-    /// The user's, whichever project is open, but for the output that is simulated: that
-    /// changes the picture, for what the project is made for.
-    pub(crate) fn for_another_project(self) -> Self {
-        Self {
-            simulate_output: Default::default(),
-            ..self
         }
     }
 }
@@ -127,6 +110,15 @@ fn focused_source(cx: &PanelContext<'_>) -> Option<String> {
     cx.focused_panel
         .filter(|p| matches!(p.kind(), "layer" | "footage"))
         .map(|p| p.as_str().to_owned())
+}
+
+/// The viewer panel (Composition, Layer, or Footage) that View ▸ Use Display
+/// Color Management / Simulate Output targets.
+fn target_viewer(cx: &PanelContext<'_>, session: &crate::session::Session) -> String {
+    cx.focused_panel
+        .filter(|p| matches!(p.kind(), "composition" | "layer" | "footage"))
+        .map(|p| p.as_str().to_owned())
+        .unwrap_or_else(|| session.active_viewer_id().to_owned())
 }
 
 /// A viewer item's name and size (comp or footage item), for guide files.
@@ -173,10 +165,10 @@ pub(crate) const CUSTOM_OUTPUT: &str = "motion.view.simulate_output_custom";
 /// The profile of View ▸ Simulate Output ▸ My Custom RGB.
 pub(crate) const CUSTOM_RGB: &str = "custom_rgb";
 
-/// Whether Simulate Output is set to `profile` (menu check marks).
+/// Whether Simulate Output is set to `profile` on the active viewer (menu check marks).
 pub(crate) fn simulate_checked(resources: &bae_app::Resources, profile: &str) -> bool {
     let session = common::session(resources);
-    let current = session.lock().view_options.simulate_output;
+    let current = session.lock().active_viewer_color().simulate_output;
     match current {
         SimulateOutput::Custom(_) => profile == CUSTOM_RGB,
         current => SimulateOutput::from_param(profile) == Some(current),
@@ -281,7 +273,6 @@ fn option<'a>(o: &'a mut ViewOptions, id: &str) -> Option<&'a mut bool> {
         "motion.view.proportional_grid" => &mut o.proportional,
         "motion.view.title_action_safe" => &mut o.safe,
         "motion.view.show_layer_controls" => &mut o.layer_controls,
-        "motion.view.use_display_color_management" => &mut o.display_color_management,
         _ => return None,
     })
 }
@@ -289,6 +280,12 @@ fn option<'a>(o: &'a mut ViewOptions, id: &str) -> Option<&'a mut bool> {
 /// Whether the toggle of `id` is on (menu check marks).
 pub(crate) fn checked(resources: &bae_app::Resources, id: &str) -> bool {
     let session = common::session(resources);
+    if id == "motion.view.use_display_color_management" {
+        return session
+            .lock()
+            .active_viewer_color()
+            .display_color_management;
+    }
     let mut o = session.lock().view_options;
     option(&mut o, id).is_some_and(|v| *v)
 }
@@ -328,18 +325,33 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>) -> bool {
             }
             return true;
         }
+        "motion.view.use_display_color_management" => {
+            let mut s = session.lock();
+            let viewer = target_viewer(cx, &s);
+            s.set_active_viewer(&viewer);
+            let c = s.viewer_color_mut(&viewer);
+            c.display_color_management = !c.display_color_management;
+            return true;
+        }
         SIMULATE_OUTPUT => {
             let simulate = match inv.params["profile"].as_str() {
                 Some(CUSTOM_RGB) => Some(simulate_output::custom(cx.resources)),
                 profile => profile.and_then(SimulateOutput::from_param),
             };
             if let Some(simulate) = simulate {
-                session.lock().view_options.simulate_output = simulate;
+                let mut s = session.lock();
+                let viewer = target_viewer(cx, &s);
+                s.set_active_viewer(&viewer);
+                s.viewer_color_mut(&viewer).simulate_output = simulate;
             }
             return true;
         }
         CUSTOM_OUTPUT => {
-            simulate_output::open(cx);
+            let viewer = {
+                let s = session.lock();
+                target_viewer(cx, &s)
+            };
+            simulate_output::open(cx, viewer);
             return true;
         }
         _ => {}

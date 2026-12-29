@@ -468,9 +468,18 @@ impl Panel for LayerPanel {
         self.locked = locked;
     }
 
+    fn on_close(&mut self, cx: &mut PanelContext<'_>) {
+        common::session(cx.resources)
+            .lock()
+            .close_viewer(cx.panel.as_str());
+    }
+
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let session = common::session(cx.resources);
         session.lock().sync(cx.stage);
+        if cx.focused || (ui.ui_contains_pointer() && ui.input(|i| i.pointer.any_pressed())) {
+            session.lock().set_active_viewer(cx.panel.as_str());
+        }
         if !self.locked {
             self.pinned = None;
         } else if self.pinned.is_none() {
@@ -972,6 +981,10 @@ impl LayerPanel {
             self.gpu = GpuPreview::new(cx.resources, ui.ctx());
         }
         let g = self.gpu.as_mut()?;
+        let viewer_color = common::session(cx.resources)
+            .lock()
+            .viewer_color(cx.panel.as_str());
+        g.set_display_color(crate::display_color::resolve(cx.stage, viewer_color));
         g.never_waits = true;
         g.keep_shown = true;
         g.plays = common::session(cx.resources).lock().is_playing();

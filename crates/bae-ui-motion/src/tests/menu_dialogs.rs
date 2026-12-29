@@ -51,7 +51,6 @@ fn pick(h: &Harness, id: &str) -> PanelRequests {
 fn a_custom_output_is_kept_as_my_custom_rgb() {
     const CUSTOM: &str = "menu.view.simulate_output.custom";
     const MINE: &str = "menu.view.simulate_output.my_custom_rgb";
-    let _alone = display_color::testing::changes();
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("dialogs.json");
     let mut h = Harness::new();
@@ -68,7 +67,7 @@ fn a_custom_output_is_kept_as_my_custom_rgb() {
         preserve_rgb: true,
         simulation: at("Legacy Macintosh RGB (Gamma 1.8)"),
     };
-    let now = |h: &Harness| h.session().lock().view_options.simulate_output;
+    let now = |h: &Harness| h.session().lock().active_viewer_color().simulate_output;
     let label = |h: &Harness| item(MINE).label(&MenuContext::new(&h.stage, &h.resources, "motion"));
     let checked =
         |h: &Harness| item(MINE).is_checked(&MenuContext::new(&h.stage, &h.resources, "motion"));
@@ -93,7 +92,14 @@ fn a_custom_output_is_kept_as_my_custom_rgb() {
     assert!(checked(&h));
     // What the preset of the same profiles shows.
     let shown = |h: &Harness, s| {
-        let t = display_color::update(&h.stage, true, s).1.expect("changes");
+        let color = display_color::ViewerColor {
+            display_color_management: true,
+            simulate_output: s,
+        };
+        let t = display_color::resolve(&h.stage, color)
+            .sdr
+            .1
+            .expect("changes");
         t.apply([0.5, 0.25, 0.75])
     };
     let (ours, preset) = (shown(&h, now(&h)), shown(&h, SimulateOutput::LegacyMac));
