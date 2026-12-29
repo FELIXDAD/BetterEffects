@@ -539,8 +539,12 @@ impl Panel for EffectsPanel {
             self.open.insert(PRESETS.to_owned());
         }
         ui.horizontal(|ui| {
+            // (The same field whatever becomes of the panel around it: one that begins to scroll
+            // gives what is in it other ids, and who types would lose the keyboard.)
+            let id = egui::Id::new(("effects & presets search", cx.panel.as_str()));
             ui.add(
                 egui::TextEdit::singleline(&mut self.search)
+                    .id(id)
                     .hint_text(tr("Search"))
                     .desired_width(f32::INFINITY),
             );
@@ -705,13 +709,20 @@ impl Panel for EffectsPanel {
                     if !found.find.to_lowercase().contains(&query) {
                         continue;
                     }
-                    ui.horizontal(|ui| {
-                        ui.label(&found.name);
-                        ui.weak(&found.place);
+                    // Two lines, neither wider than the panel.
+                    let line = vec2(ui.available_width(), ui.spacing().interact_size.y);
+                    let from_right = egui::Layout::right_to_left(egui::Align::Center);
+                    ui.allocate_ui_with_layout(line, from_right, |ui| {
                         if widgets::link(ui, &found.button).clicked() {
                             tool = Some(found.does.clone());
                         }
+                        let rest = egui::Layout::left_to_right(egui::Align::Center);
+                        ui.with_layout(rest, |ui| {
+                            ui.add(egui::Label::new(&found.name).truncate());
+                        });
                     });
+                    let place = egui::RichText::new(&found.place).weak();
+                    ui.add(egui::Label::new(place).truncate());
                 }
                 // Not here: perhaps there.
                 if searching {

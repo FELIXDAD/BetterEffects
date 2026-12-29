@@ -127,6 +127,12 @@ pub fn install(config: CrashConfig) {
     }
     let previous = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
+        while ENDING
+            .get()
+            .is_some_and(|ending| *ending != std::thread::current().id())
+        {
+            std::thread::park();
+        }
         // A panic while handling a panic (or two threads panicking at once): do the
         // minimum and let the previous hook print the message.
         if !IN_HOOK.swap(true, Ordering::SeqCst) {
@@ -254,6 +260,14 @@ pub fn report_fatal(message: &str) -> Vec<EmergencyOutcome> {
         message,
         &format!("{}:{}:{}", l.file(), l.line(), l.column()),
     )
+}
+
+static ENDING: OnceLock<std::thread::ThreadId> = OnceLock::new();
+
+/// This thread ends BAE for a reason it knows ([`report_fatal`]): others that crash because of
+/// it wait from now on, and do not end the process before everything is saved and said.
+pub fn hold_other_crashes() {
+    let _ = ENDING.set(std::thread::current().id());
 }
 
 /// What a crash says to the user, after everything was saved.

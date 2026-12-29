@@ -4,11 +4,13 @@
 //! belongs to neither window.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use bae_ui::tr;
 use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Diagnostics::Debug::{EXCEPTION_POINTERS, SetUnhandledExceptionFilter};
+use windows::Win32::System::Threading::{GetCurrentThreadId, Sleep};
 use windows::Win32::UI::WindowsAndMessaging::{
     IDYES, IsHungAppWindow, MB_ICONERROR, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST,
     MB_YESNO, MessageBoxW,
@@ -72,6 +74,28 @@ fn run(pid: u32, name: &str, over: &AtomicBool) {
             return;
         }
         (since, patience) = (None, LONGER);
+    }
+}
+
+static ENDING: AtomicU32 = AtomicU32::new(0);
+
+/// This thread ends BAE, and saves and says something first: another one that faults meanwhile
+/// (it works with a device that is gone) waits, and does not take the process with it.
+pub(super) fn hold_other_faults() {
+    unsafe extern "system" fn hold(_: *const EXCEPTION_POINTERS) -> i32 {
+        // SAFETY: asks for this thread's number, and sleeps.
+        unsafe {
+            while ENDING.load(Ordering::SeqCst) != GetCurrentThreadId() {
+                Sleep(u32::MAX);
+            }
+        }
+        // EXCEPTION_CONTINUE_SEARCH
+        0
+    }
+    // SAFETY: `hold` is a function of the program, there until its end.
+    unsafe {
+        ENDING.store(GetCurrentThreadId(), Ordering::SeqCst);
+        SetUnhandledExceptionFilter(Some(hold));
     }
 }
 
