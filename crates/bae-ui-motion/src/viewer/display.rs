@@ -194,7 +194,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Show/Hide Grid", "显示/隐藏网格"),
     ("Rulers", "标尺"),
     ("Guides", "参考线"),
-    ("Guide Colors", "参考线颜色"),
     ("Take Snapshot", "拍摄快照"),
     ("Show Snapshot", "显示快照"),
     (
