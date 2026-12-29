@@ -1,0 +1,38 @@
+name: warm windows
+# Three Windows machines compile the release before its last fix is there. When refs/heads/tmp/release-commit3 names another commit than f581ea55923e9dd5f678005d03d0d104c1406b5b, they go on with that one:
+# what did not change stays compiled. The steps are ci.yml's for a package.
+on: { push: { branches: ['tmp/warm-win3'] } }
+permissions: { contents: write, actions: read }
+concurrency: { group: warm-win3, cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: always, RUST_BACKTRACE: 1, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  package:
+    name: warm ${{ matrix.n }}
+    runs-on: windows-latest
+    timeout-minutes: 170
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: 'f581ea55923e9dd5f678005d03d0d104c1406b5b' }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: compile, and go on with the fixed commit
+        id: go
+        run: |
+          (BAE_BUILD_SHA=f581ea55923e9dd5f678005d03d0d104c1406b5b cargo xtask size --json size-report.json > first.log 2>&1; echo "first: exit $?" >> first.log) &
+          for i in $(seq 600); do c=$(git ls-remote origin refs/heads/tmp/release-commit3 | cut -f1); [ -n "$c" ] && [ "$c" != f581ea55923e9dd5f678005d03d0d104c1406b5b ] && break; [ $((i%10)) = 0 ] && tail -1 first.log | cut -c1-120; sleep 8; done
+          [ -n "$c" ] && [ "$c" != f581ea55923e9dd5f678005d03d0d104c1406b5b ]; date -u +"%H:%M:%S the commit is $c"; tail -2 first.log
+          taskkill //F //T //IM cargo.exe || true; taskkill //F //IM rustc.exe || true; taskkill //F //IM link.exe || true; taskkill //F //IM rust-lld.exe || true; sleep 2; wait || true
+          git fetch -q --depth 1 origin "$c"; git checkout -q -f "$c"; [ "$(git rev-parse HEAD)" = "$c" ]; git diff --name-only f581ea55923e9dd5f678005d03d0d104c1406b5b "$c"
+          rm -f size-report.json; BAE_BUILD_SHA=$c cargo xtask size --json size-report.json; date -u +%H:%M:%S; echo "commit=$c" >> "$GITHUB_OUTPUT"; echo "$c" > commit.txt
+          mkdir -p target/symbols; bin=$(cygpath -u "$(jq -r .binary size-report.json)"); cp "$(dirname "$bin")/bae.pdb" "$bin" target/symbols/
+          cargo xtask dist --no-build; date -u +%H:%M:%S; grep -c "$c" "$bin"
+          python tools/ci/system_libraries.py "$(dirname "$bin")/bae.exe" "$(dirname "$bin")/bae-aex-runner.exe"; "$bin" --version || true
+      - uses: actions/upload-artifact@v4
+        with: { name: 'bae-x86_64-pc-windows-msvc-${{ matrix.n }}', path: "target/dist/*.zip\nsize-report.json\ncommit.txt", if-no-files-found: error, retention-days: 14, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'bae-symbols-x86_64-pc-windows-msvc-${{ matrix.n }}', path: target/symbols, if-no-files-found: error, retention-days: 90 }
+      - if: always()
+        run: tail -60 first.log | cut -c1-200
