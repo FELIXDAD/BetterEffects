@@ -1004,7 +1004,37 @@ fn change_chunk(
         &units(after.data, &after.children)?,
         files,
     )?;
+    if source.is_list(b"SecL") {
+        let changed = before.and_then(marker_times) != marker_times(after);
+        let as_in = if changed { after } else { source };
+        markers_begin(&mut out[size + 8..], as_in);
+    }
     finish(out, size)
+}
+
+/// The keys of a comp's markers, on their layer (`SecL`).
+fn marker_times<'a>(layer: &Chunk<'a>) -> Option<&'a [u8]> {
+    let markers = layer.list_child(b"tdgp")?.group_item("ADBE Marker")?;
+    markers.list_child(b"tdbs").map(|keys| keys.data)
+}
+
+/// Has the marker layer of a comp, whose chunks are `out`, begin where the one that its keys are
+/// from does. A comp's markers count from there: from before the comp, where AE trimmed it
+/// (AE 26.2.1), and from its first frame, where BAE writes them.
+fn markers_begin(out: &mut [u8], keys_from: &Chunk<'_>) {
+    const BEGINS: std::ops::Range<usize> = 12..20;
+    let mut at = 0;
+    while let Some(size) = Fields(out).u32(at + 4) {
+        if out[at..].starts_with(b"ldta") {
+            let from = keys_from.child(b"ldta").and_then(|l| l.data.get(BEGINS));
+            let to = out.get_mut(at + 8 + BEGINS.start..at + 8 + BEGINS.end);
+            if let Some((from, to)) = from.zip(to) {
+                to.copy_from_slice(from);
+            }
+            return;
+        }
+        at += 8 + (size as usize).next_multiple_of(2);
+    }
 }
 
 // These structures mix model fields with private AE fields. Copy whole
