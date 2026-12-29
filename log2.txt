@@ -1,0 +1,8 @@
+-rwxr-xr-x 2 runneradmin 197121  3485184 Dec 29 06:51 target/release/bae-aex-runner.exe
+-rwxr-xr-x 2 runneradmin 197121 51698176 Dec 29 07:05 target/release/bae.exe
+
+built:
+total 28012
+drwxr-xr-x 1 runneradmin 197121        0 Dec 29 07:08 .
+drwxr-xr-x 1 runneradmin 197121        0 Dec 29 07:08 ..
+-rw-r--r-- 1 runneradmin 197121 28679214 Dec 29 07:08 BAE-0.2.5-x86_64-windows.zip

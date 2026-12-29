@@ -1,0 +1,10 @@
+
+### BAE release size: x86_64-pc-windows-msvc
+
+| Artifact | Size | Budget | Headroom | Result |
+|---|---:|---:|---:|---|
+| `bae.exe` (app) | 49.30 MiB (51,698,176 B) | 50.00 MiB | +0.70 MiB (1.4%) | PASS |
+
+`bae` 0.2.5, profile `release`. Budget `[app]` (bae executable (release, stripped), enforced) from `tools/size-budget/budget.toml`.
+
+Per-crate breakdown skipped: cargo-bloat is not installed (cargo install cargo-bloat).
