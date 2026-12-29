@@ -18,6 +18,7 @@ use crate::gpu_preview::{GpuPreview, PreviewImage};
 use crate::project::{DropPlacement, ItemDrag};
 use crate::render::{self, Affine, View};
 use crate::session::SharedSession;
+use crate::session::moves::moved;
 use crate::tools::cursor::{self, Hover};
 use crate::tools::{Tool, ViewRequest};
 use crate::why;
@@ -434,6 +435,8 @@ pub struct CompositionViewer {
     locked: bool,
     /// The comp a locked viewer keeps showing (AE's viewer lock).
     pinned: Option<PrimPath>,
+    /// The items that moved up to here ([`crate::session::Session::items_moved`]).
+    moves_seen: Option<usize>,
     /// Zoom step requested by a shortcut, applied in `ui` (needs the panel rect).
     pending_zoom: Option<bool>,
     /// View ▸ Zoom to 100 % (/) waits for the frame's area.
@@ -1328,6 +1331,10 @@ impl Panel for CompositionViewer {
         self.saved = opts;
         self.prefs = prefs::ViewerPrefs::current(cx.resources);
         crate::import::drop_on_panel(ui, cx);
+        let moves = session.lock().items_moved(&mut self.moves_seen).to_vec();
+        if let Some(to) = (self.pinned.as_ref()).and_then(|p| moved(&moves, p)) {
+            self.pinned = Some(to);
+        }
         // A viewer opened locked takes its comp; locking keeps the comp shown.
         if let Some(p) = session.lock().viewer_pins.remove(cx.panel.as_str()) {
             self.pinned = Some(p);
