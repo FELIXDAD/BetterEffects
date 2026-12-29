@@ -1,0 +1,5 @@
+0  cargo build --release --locked -p bae-aex-runner && mkdir -p built && cp target/release/bae-aex-runner.exe built/; ls -la built
+0  cargo build -p bae-aex-runner --bins --examples
+0  cargo test -p bae-aex-runner --test stays --no-fail-fast
+101  cargo test -p bae-aex-runner --lib --no-fail-fast
+101  git fetch -q --depth 1 origin aex/stay && git checkout -q FETCH_HEAD -- crates apps && cargo clippy -p bae-platform -p bae-aex -p bae-aex-runner --all-targets --no-deps -- -D warnings
