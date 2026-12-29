@@ -3,9 +3,9 @@
 //! onto the Project panel.
 //!
 //! Files are probed here with `bae-media` (size, frame rate, duration, alpha,
-//! sequences) and imported with one `item.import` (one undo step). A numbered
-//! image picked or dropped on its own imports its whole sequence, named like
-//! AE (`shot_[0001-0024].png`); a dropped folder keeps its structure. Files no
+//! sequences), on a thread ([`reading`]), and imported with one `item.import`
+//! (one undo step). A numbered image picked or dropped on its own imports its
+//! whole sequence, named like AE (`shot_[0001-0024].png`); a dropped folder keeps its structure. Files no
 //! format can read are reported in an alert, like AE's import error.
 
 use std::path::{Path, PathBuf};
@@ -14,9 +14,16 @@ use std::sync::Arc;
 pub(crate) mod auto_reload;
 mod decoder;
 pub(crate) mod locate;
+mod reading;
+mod system_decoder;
 mod verify;
 pub(crate) use decoder::Decoder;
 pub use decoder::DecoderDialog;
+pub use reading::ReadingPatience;
+pub(crate) use reading::{Reading, poll as poll_reading, rows as reading_rows};
+#[cfg(test)]
+pub(crate) use reading::{Shown, read};
+pub(crate) use system_decoder::{SystemDecoder, tell_of_decoder};
 pub(crate) use verify::FrameChecks;
 
 use crate::actions::ids;
@@ -33,9 +40,9 @@ pub fn read_footage(path: &Path, sequence: bool) -> Result<serde_json::Value, St
     let file = script_footage(path, sequence, false, None)?;
     serde_json::to_value(file).map_err(|e| e.to_string())
 }
-use bae_media::SequenceMode;
+use bae_media::{MediaLibrary, SequenceMode};
 use bae_model::PrimPath;
-use bae_motion::query;
+use bae_motion::{ImportFile, query};
 use bae_ui::files::{ImportSelection, OpenRequest, SharedFilePicker};
 use bae_ui::{PanelContext, tr};
 use serde_json::json;
@@ -159,7 +166,11 @@ const GIVEN: SequenceMode = SequenceMode::Single;
 /// Import `paths` into `parent` (default the assets folder): one
 /// `item.import`; unreadable files are reported in an alert.
 pub(crate) fn import_paths(cx: &mut PanelContext<'_>, paths: &[PathBuf], parent: Option<PrimPath>) {
-    import_into(cx, paths, parent, None, GIVEN, false, Default::default());
+    let job = decoder::ImportJob {
+        parent,
+        ..decoder::ImportJob::of(cx, paths)
+    };
+    import_into(cx, job);
 }
 
 pub(crate) fn drop_paths(
@@ -178,60 +189,74 @@ pub(crate) fn drop_paths(
     } else {
         ImportKind::Footage
     };
-    import_into(cx, paths, parent, comp, GIVEN, false, kind);
-}
-
-fn import_into(
-    cx: &mut PanelContext<'_>,
-    paths: &[PathBuf],
-    parent: Option<PrimPath>,
-    comp: Option<PrimPath>,
-    sequence: SequenceMode,
-    create_comp: bool,
-    photoshop_kind: bae_model::psd::ImportKind,
-) {
-    // AE projects (.aep, or exported by the BAE script) come in through the
-    // AE importer, each into its own folder (AE).
-    let (projects, paths): (Vec<&PathBuf>, Vec<&PathBuf>) = paths
-        .iter()
-        .partition(|p| p.is_file() && bae_interop_ae::is_project_file(p));
-    for project in projects {
-        crate::dialogs::ae_import::import_path(cx, project);
-    }
-    let paths: Vec<PathBuf> = paths.into_iter().cloned().collect();
-    if paths.is_empty() {
-        return;
-    }
-    let defaults = ImportDefaults::of(&crate::prefs::current(cx.resources));
-    let probed = probe_selected(&paths, &defaults, sequence);
     let job = decoder::ImportJob {
-        paths,
-        defaults,
-        sequence,
         parent,
         comp,
-        create_comp,
-        photoshop_kind,
+        photoshop_kind: kind,
+        ..decoder::ImportJob::of(cx, paths)
     };
-    if !probed.need_decoder.is_empty() {
-        crate::dialogs::shared(cx.resources)
-            .lock()
-            .decoder_queue
-            .push_back(DecoderDialog::new(job, probed));
-    } else {
-        finish_import(cx, &job, probed);
+    import_into(cx, job);
+}
+
+fn import_into(cx: &mut PanelContext<'_>, mut job: decoder::ImportJob) {
+    // AE projects (.aep, or exported by the BAE script) come in through the
+    // AE importer, each into its own folder (AE).
+    let (projects, paths) = std::mem::take(&mut job.paths)
+        .into_iter()
+        .partition::<Vec<_>, _>(|p| p.is_file() && bae_interop_ae::is_project_file(p));
+    for project in projects {
+        crate::dialogs::ae_import::import_path(cx, &project);
+    }
+    if !paths.is_empty() {
+        job.paths = paths;
+        read_for_import(cx, job);
     }
 }
 
-fn finish_import(cx: &mut PanelContext<'_>, job: &decoder::ImportJob, mut probed: Probed) {
+/// What is known of the files to import once they are read.
+#[derive(Clone, Debug, Default)]
+struct Read {
+    probed: Probed,
+    /// Those to ask about: they do not say how their alpha is meant.
+    asks: Vec<ImportFile>,
+}
+
+/// Reads the files of `job`, then imports them, or offers the decoder they need.
+fn read_for_import(cx: &mut PanelContext<'_>, job: decoder::ImportJob) {
+    // Guess reads the pixels (the window has no library among its
+    // resources: the guess gave up and every file came in straight).
+    let library: Option<Arc<MediaLibrary>> = (job.defaults.unlabeled_alpha
+        == UnlabeledAlpha::Guess)
+        .then(|| crate::media_library::for_reading(cx.resources));
+    let rows = job.paths.iter().map(|p| file_name(p)).collect();
+    let of = job.clone();
+    let work = move || {
+        let mut probed = probe_selected(&of.paths, &of.defaults, of.sequence);
+        let asks = settle_unlabeled(library.as_deref(), of.defaults.unlabeled_alpha, &mut probed);
+        Read { probed, asks }
+    };
+    reading::read(cx, reading::Shown::Rows(rows), work, move |cx, read| {
+        if read.probed.need_decoder.is_empty() {
+            return finish_import(cx, &job, read);
+        }
+        let dialogs = crate::dialogs::shared(cx.resources);
+        let dialog = DecoderDialog::new(job, read);
+        dialogs.lock().decoder_queue.push_back(dialog);
+    });
+}
+
+fn finish_import(cx: &mut PanelContext<'_>, job: &decoder::ImportJob, read: Read) {
+    let Read { mut probed, asks } = read;
     let decoder::ImportJob {
         ref defaults,
-        ref parent,
-        ref comp,
         create_comp,
+        shows_comp,
         photoshop_kind,
         ..
     } = *job;
+    // (Where they were to go may be gone by now.)
+    let there = |p: &Option<PrimPath>| p.clone().filter(|p| cx.stage.prim(p).is_some());
+    let (parent, comp) = (&there(&job.parent), &there(&job.comp));
     if let Some(cache) = cx
         .resources
         .get::<Arc<bae_media::conform::ConformedAudio>>()
@@ -260,12 +285,6 @@ fn finish_import(cx: &mut PanelContext<'_>, job: &decoder::ImportJob, mut probed
                 photoshop_kind,
             ));
     }
-    // Guess reads the pixels (the window has no library among its
-    // resources: the guess gave up and every file came in straight).
-    let library = (defaults.unlabeled_alpha == UnlabeledAlpha::Guess
-        && !probed.unlabeled.is_empty())
-    .then(|| crate::media_library::for_reading(cx.resources));
-    let asks = settle_unlabeled(library.as_deref(), defaults.unlabeled_alpha, &mut probed);
     let mut params = json!({ "folder_label": crate::prefs::current(cx.resources).int("labels.label_default_folder") });
     if create_comp {
         params["create_comp"] = json!(true);
@@ -284,6 +303,16 @@ fn finish_import(cx: &mut PanelContext<'_>, job: &decoder::ImportJob, mut probed
     }
     params["footage_markers"] =
         json!(crate::prefs::current(cx.resources).bool("disk.create_layer_markers_from_xmp"));
+    if shows_comp {
+        let before = query::comps(cx.stage);
+        let session = crate::common::session(cx.resources);
+        session.lock().expect(crate::session::Pending::NewComps {
+            before,
+            queue: false,
+        });
+        cx.open_panel("timeline");
+        cx.open_panel("composition");
+    }
     if !probed.files.is_empty() {
         params["files"] = json!(probed.files);
         cx.invoke_with("item.import", params);
@@ -333,25 +362,18 @@ pub(crate) fn import_file(cx: &mut PanelContext<'_>, session: &SharedSession) {
 /// The empty Composition panel's New Composition From Footage (AE 26): the
 /// Import File panel, then a composition matching the first file, with the
 /// files as its layers, opens.
-pub(crate) fn new_comp_from_footage(cx: &mut PanelContext<'_>, session: &SharedSession) {
-    let before = query::comps(cx.stage);
-    if choose_import(cx, &request(), None, true) {
-        session.lock().expect(crate::session::Pending::NewComps {
-            before,
-            queue: false,
-        });
-        cx.open_panel("timeline");
-        cx.open_panel("composition");
-    }
+pub(crate) fn new_comp_from_footage(cx: &mut PanelContext<'_>) {
+    choose_import(cx, &request(), None, true);
 }
 
-/// The open panel, then the chosen files come in; `create_comp` makes a
-/// composition of them whatever the panel's Create Composition says.
+/// The open panel, then the chosen files come in; `shows_comp` makes a
+/// composition of them, whatever the panel's Create Composition says, and opens it.
+/// Whether any were chosen.
 fn choose_import(
     cx: &mut PanelContext<'_>,
     request: &OpenRequest,
     folder: Option<PrimPath>,
-    create_comp: bool,
+    shows_comp: bool,
 ) -> bool {
     let Some(picker) = cx.resources.get::<SharedFilePicker>() else {
         return false;
@@ -360,15 +382,15 @@ fn choose_import(
     if selection.paths.is_empty() {
         return false;
     }
-    import_into(
-        cx,
-        &selection.paths,
-        folder,
-        None,
-        chosen_mode(&selection),
-        create_comp || selection.create_comp,
-        selection.photoshop_kind,
-    );
+    let job = decoder::ImportJob {
+        sequence: chosen_mode(&selection),
+        parent: folder,
+        create_comp: shows_comp || selection.create_comp,
+        shows_comp,
+        photoshop_kind: selection.photoshop_kind,
+        ..decoder::ImportJob::of(cx, &selection.paths)
+    };
+    import_into(cx, job);
     true
 }
 
@@ -482,7 +504,7 @@ fn apply_reloads(cx: &mut PanelContext<'_>, items: Vec<bae_motion::ReloadItem>, 
 /// files again (a file changed on disk); they keep their names.
 pub(crate) fn reload_footage(cx: &mut PanelContext<'_>, session: &SharedSession) {
     let defaults = ImportDefaults::of(&crate::prefs::current(cx.resources));
-    let mut reloads = Vec::new();
+    let mut again = Vec::new();
     let mut layered = Vec::new();
     let footage = selected_footage(cx, session);
     if footage.is_empty() {
@@ -505,14 +527,44 @@ pub(crate) fn reload_footage(cx: &mut PanelContext<'_>, session: &SharedSession)
             model_pictures: crate::model_layers::pictures(&view),
             ..defaults.clone()
         };
-        let mut probed = probe_selected(&[path], &defaults, sequence);
-        if let Some(file) = probed.files.pop() {
-            reloads.push(bae_motion::ReloadItem { item, file });
-        }
-        verify::report(cx, tr("Reload Footage"), probed);
+        again.push((item, path, defaults, sequence));
     }
-    apply_reloads(cx, reloads, false);
     auto_reload::read_again(cx.resources, layered);
+    let Some((_, first, ..)) = again.first() else {
+        return;
+    };
+    let shown = reading::Shown::Notice(file_name(first));
+    let work = move || {
+        let read =
+            |(item, path, defaults, sequence)| (item, probe_selected(&[path], &defaults, sequence));
+        again.into_iter().map(read).collect::<Vec<_>>()
+    };
+    reading::read(cx, shown, work, |cx, read| {
+        let mut reloads = Vec::new();
+        for (item, mut probed) in read {
+            if let Some(file) = probed.files.pop()
+                && cx.stage.prim(&item).is_some()
+            {
+                reloads.push(bae_motion::ReloadItem { item, file });
+            }
+            verify::report(cx, tr("Reload Footage"), probed);
+        }
+        apply_reloads(cx, reloads, false);
+    });
+}
+
+/// The file at `path`, read as `defaults` and `sequence` say, for something that is in the
+/// project already: `then` goes on with it.
+fn read_one(
+    cx: &mut PanelContext<'_>,
+    path: PathBuf,
+    defaults: ImportDefaults,
+    sequence: SequenceMode,
+    then: impl FnOnce(&mut PanelContext<'_>, Probed) + Send + 'static,
+) {
+    let shown = reading::Shown::Notice(file_name(&path));
+    let work = move || probe_selected(&[path], &defaults, sequence);
+    reading::read(cx, shown, work, then);
 }
 
 /// Project panel ▸ a 3D model ▸ Find Missing Pictures…: the folder chosen is
@@ -540,13 +592,17 @@ pub(crate) fn find_model_pictures(cx: &mut PanelContext<'_>, session: &SharedSes
         model_pictures: Some(folder.clone()),
         ..ImportDefaults::of(&crate::prefs::current(cx.resources))
     };
-    let mut probed = probe_selected(&[path], &defaults, SequenceMode::Single);
-    if let Some(mut file) = probed.files.pop() {
-        let folder = bae_model::Value::String(folder.to_string_lossy().into_owned());
-        file.attrs.insert("model:pictures".to_owned(), folder);
-        apply_reloads(cx, vec![bae_motion::ReloadItem { item, file }], false);
-    }
-    verify::report(cx, title, probed);
+    let then = move |cx: &mut PanelContext<'_>, mut probed: Probed| {
+        if let Some(mut file) = probed.files.pop()
+            && cx.stage.prim(&item).is_some()
+        {
+            let folder = bae_model::Value::String(folder.to_string_lossy().into_owned());
+            file.attrs.insert("model:pictures".to_owned(), folder);
+            apply_reloads(cx, vec![bae_motion::ReloadItem { item, file }], false);
+        }
+        verify::report(cx, title, probed);
+    };
+    read_one(cx, path, defaults, SequenceMode::Single, then);
 }
 
 /// File / Layer ▸ Reveal in Explorer (Finder on macOS): the file of the
@@ -606,24 +662,34 @@ pub(crate) fn set_proxy_file(cx: &mut PanelContext<'_>, session: &SharedSession)
         return;
     };
     let defaults = ImportDefaults::of(&crate::prefs::current(cx.resources));
-    let mut probed = probe_selected(&[path], &defaults, mode);
-    if let Some(file) = probed.files.pop() {
+    let then = |cx: &mut PanelContext<'_>, mut probed: Probed| {
+        if let Some(file) = probed.files.pop() {
+            set_proxy(cx, items, &file);
+        }
+        verify::report(cx, tr("Set Proxy File"), probed);
+    };
+    read_one(cx, path, defaults, mode, then);
+}
+
+/// `file` becomes the proxy of those of `items` that are still there.
+fn set_proxy(cx: &mut PanelContext<'_>, mut items: Vec<PrimPath>, file: &ImportFile) {
+    items.retain(|item| cx.stage.prim(item).is_some());
+    if !items.is_empty() {
         cx.invoke_with("item.set_proxy", json!({"items": items, "file": file}));
     }
-    verify::report(cx, tr("Set Proxy File"), probed);
 }
 
 /// `file` (probed as for import) becomes `item`'s proxy and is used (the
 /// Render Queue's Post-Render Action ▸ Set Proxy).
 pub(crate) fn set_proxy_to(cx: &mut PanelContext<'_>, item: &PrimPath, file: &std::path::Path) {
     let defaults = ImportDefaults::of(&crate::prefs::current(cx.resources));
-    if let Some(file) = probe(&[file.to_owned()], &defaults)
-        .files
-        .into_iter()
-        .next()
-    {
-        cx.invoke_with("item.set_proxy", json!({"items": [item], "file": file}));
-    }
+    let items = vec![item.clone()];
+    let then = |cx: &mut PanelContext<'_>, mut probed: Probed| {
+        if !probed.files.is_empty() {
+            set_proxy(cx, items, &probed.files.swap_remove(0));
+        }
+    };
+    read_one(cx, file.to_owned(), defaults, SequenceMode::Sequence, then);
 }
 
 /// Render Queue ▸ Post-Render Action ▸ Import (`replace` None) or Import &
@@ -645,28 +711,31 @@ pub(crate) fn import_rendered(
         sequence_fps: rate.as_f64(),
         ..ImportDefaults::of(&crate::prefs::current(cx.resources))
     };
-    // A rendered image sequence is one item (AE 26.2.1).
-    let mut probed = probe_selected(&[file.to_owned()], &defaults, SequenceMode::Sequence);
     let alpha = if straight {
         "straight"
     } else {
         "premultiplied"
     };
-    for i in std::mem::take(&mut probed.unlabeled) {
-        bae_import::interpret(&mut probed.files[i], alpha, false);
-    }
-    if let Some(file) = probed.files.pop() {
-        // The item goes to the Project panel's root (no `parent`), even when
-        // the rendered comp is in a folder (AE 26.2.1).
-        match replace {
-            Some(item) => cx.invoke_with(
-                "item.import_replace_usage",
-                json!({ "file": file, "item": item }),
-            ),
-            None => cx.invoke_with("item.import", json!({ "files": [file] })),
+    let replace = replace.cloned();
+    let then = move |cx: &mut PanelContext<'_>, mut probed: Probed| {
+        for i in std::mem::take(&mut probed.unlabeled) {
+            bae_import::interpret(&mut probed.files[i], alpha, false);
         }
-    }
-    verify::report(cx, tr("Import File"), probed);
+        if let Some(file) = probed.files.pop() {
+            // The item goes to the Project panel's root (no `parent`), even when
+            // the rendered comp is in a folder (AE 26.2.1).
+            match replace.filter(|item| cx.stage.prim(item).is_some()) {
+                Some(item) => cx.invoke_with(
+                    "item.import_replace_usage",
+                    json!({ "file": file, "item": item }),
+                ),
+                None => cx.invoke_with("item.import", json!({ "files": [file] })),
+            }
+        }
+        verify::report(cx, tr("Import File"), probed);
+    };
+    // A rendered image sequence is one item (AE 26.2.1).
+    read_one(cx, file.to_owned(), defaults, SequenceMode::Sequence, then);
 }
 
 /// File > Replace Footage > File… (Cmd/Ctrl+H): the item takes another file.
@@ -704,11 +773,22 @@ fn replace_individual(
     if queue_psd_replace(cx, &path, &item, &defaults) {
         return;
     }
-    let mut probed = probe_selected(&[path], &defaults, sequence);
+    read_one(cx, path, defaults, sequence, move |cx, probed| {
+        replace_with(cx, &item, probed, group);
+    });
+}
+
+fn replace_with(
+    cx: &mut PanelContext<'_>,
+    item: &PrimPath,
+    mut probed: Probed,
+    group: Option<bae_model::UndoGroup>,
+) {
+    let Some(view) = cx.stage.prim(item) else {
+        return;
+    };
     if let Some(mut file) = probed.files.pop() {
-        if let Some(view) = cx.stage.prim(&item)
-            && !bae_import::become_layer(&view, &mut file, &probed)
-        {
+        if !bae_import::become_layer(&view, &mut file, &probed) {
             let why = tr("Matching layer could not be identified.");
             let text = format!("{}\n{why}", file.path);
             crate::dialogs::alert(cx, tr("Replace Footage File"), text);
@@ -796,6 +876,16 @@ pub(crate) fn import_multiple(cx: &mut PanelContext<'_>, session: &SharedSession
 /// Chinese strings of this module (keys are the English text, see
 /// `bae_ui::i18n`).
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("Reading “{file}”…", "正在读取“{file}”…"),
+    ("Reading…", "正在读取…"),
+    (
+        "The system's video decoder does not answer. Restart the computer.",
+        "系统的视频解码没有反应，重启电脑后恢复。",
+    ),
+    (
+        "The system's video decoder does not answer: the processor decodes videos until you restart the computer.",
+        "系统的视频解码没有反应，先改用处理器解码，重启电脑后恢复。",
+    ),
     (
         "This media requires the optional FFmpeg decoder component.",
         "素材需要安装可选的 FFmpeg 解码组件。",

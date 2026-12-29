@@ -77,6 +77,9 @@ pub mod psd;
 pub mod quicktime;
 pub mod sequence;
 mod share;
+#[cfg(any(target_vendor = "apple", test))]
+#[cfg_attr(not(target_vendor = "apple"), allow(dead_code))]
+mod silence;
 pub mod small;
 mod source;
 mod staging;
@@ -124,6 +127,17 @@ pub use export::{
 };
 pub use trim::{TimeRange, TrimMode, TrimPlan, TrimRequest, TrimResult, Trimmer, plan_trim};
 pub use yuv::YuvLayout;
+
+/// Whether the system's video decoder has stopped answering: the processor decodes movies then,
+/// until it answers after all or the computer is restarted. (macOS's is known to; no other is
+/// watched.)
+pub fn system_decoder_is_silent() -> bool {
+    #[cfg(target_vendor = "apple")]
+    let silent = silence::SYSTEM.is_silent();
+    #[cfg(not(target_vendor = "apple"))]
+    let silent = false;
+    silent
+}
 
 /// The formats compiled into this crate for the current platform, in
 /// registration order.

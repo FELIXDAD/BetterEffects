@@ -441,6 +441,11 @@ pub fn probe_file(
             file_name(path),
             tr("Unsupported camera codec")
         )),
+        // (It is not the file.)
+        Err(error @ bae_media::MediaError::SystemDecoder) => {
+            out.notices
+                .push(format!("{} — {}", file_name(path), tr(&error.to_string())))
+        }
         Err(_) => out.failed.push(file_name(path)),
     }
 }

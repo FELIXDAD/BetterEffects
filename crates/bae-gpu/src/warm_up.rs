@@ -184,6 +184,51 @@ pub fn is_raised() -> bool {
     RAISED.get()
 }
 
+/// How the system favours a thread (its QoS class on Apple platforms, nothing elsewhere):
+/// whoever does work that another thread waits for takes that one's, or the work goes to the
+/// slow cores of a busy computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Favour(u32);
+
+impl Favour {
+    /// The calling thread's.
+    pub fn here() -> Self {
+        #[cfg_attr(not(target_vendor = "apple"), allow(unused_mut))]
+        let mut class = 0_u32;
+        #[cfg(target_vendor = "apple")]
+        // SAFETY: reads the calling thread's class (a `u32`); the relative priority is not
+        // asked for.
+        unsafe {
+            let class = (&raw mut class).cast();
+            libc::pthread_get_qos_class_np(libc::pthread_self(), class, std::ptr::null_mut());
+        }
+        Self(class)
+    }
+
+    /// Gives it to the calling thread.
+    pub fn take(self) {
+        #[cfg(target_vendor = "apple")]
+        {
+            use libc::qos_class_t::{
+                QOS_CLASS_BACKGROUND, QOS_CLASS_DEFAULT, QOS_CLASS_USER_INITIATED,
+                QOS_CLASS_USER_INTERACTIVE, QOS_CLASS_UTILITY,
+            };
+            let classes = [
+                QOS_CLASS_USER_INTERACTIVE,
+                QOS_CLASS_USER_INITIATED,
+                QOS_CLASS_UTILITY,
+                QOS_CLASS_BACKGROUND,
+            ];
+            // (One the system was told nothing of has the default.)
+            let class = classes.into_iter().find(|&class| class as u32 == self.0);
+            // SAFETY: changes only the calling thread's QoS class.
+            unsafe {
+                libc::pthread_set_qos_class_self_np(class.unwrap_or(QOS_CLASS_DEFAULT), 0);
+            }
+        }
+    }
+}
+
 /// Lowers the calling thread's priority so warm-up does not compete with the UI.
 pub fn lower_priority() {
     bae_platform::process::lower_this_thread();
@@ -192,6 +237,29 @@ pub fn lower_priority() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A thread that works for another is favoured as that one is.
+    #[test]
+    fn a_thread_takes_the_favour_of_another() {
+        let taken = |favour: Favour| {
+            let took = std::thread::spawn(move || {
+                favour.take();
+                Favour::here()
+            });
+            took.join().unwrap()
+        };
+        std::thread::spawn(move || {
+            raise_priority(true);
+            let raised = Favour::here();
+            assert_eq!(taken(raised), raised);
+            lower_priority();
+            let lowered = Favour::here();
+            assert_eq!(taken(lowered), lowered);
+            assert_eq!(raised == lowered, !cfg!(target_vendor = "apple"));
+        })
+        .join()
+        .unwrap();
+    }
 
     /// Playing holds background work back until it ends, input for a second.
     #[test]

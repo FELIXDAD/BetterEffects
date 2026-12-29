@@ -172,6 +172,8 @@ pub struct Dialogs {
     /// Files File ▸ Import asks about (unlabeled alpha, Ask User).
     pub(crate) unlabeled_queue: std::collections::VecDeque<unlabeled_alpha::UnlabeledAlpha>,
     pub(crate) frame_checks: crate::import::FrameChecks,
+    /// The system's video decoder does not answer: when the user was told.
+    pub(crate) system_decoder: crate::import::SystemDecoder,
     /// Settings of the last comp created through the dialog (AE starts the next
     /// New Composition from them).
     pub comp: CompSettingsMemory,
@@ -834,6 +836,8 @@ impl bae_ui::DialogHost for MotionDialogs {
     }
 
     fn ui(&self, ctx: &egui::Context, cx: &mut PanelContext<'_>) {
+        crate::import::poll_reading(cx);
+        crate::import::tell_of_decoder(ctx, cx, bae_media::system_decoder_is_silent());
         if crate::import::locate::poll(ctx, cx) {
             return;
         }

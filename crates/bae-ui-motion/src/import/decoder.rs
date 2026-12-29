@@ -2,7 +2,7 @@
 //! or are in the project already (opened, relinked, added by somebody else). An import
 //! holds its complete selection until the component is there or skipped: a mixed drop
 //! still creates a single import command and a single undo step.
-use super::{ImportDefaults, Probed, finish_import, probe_selected};
+use super::{GIVEN, ImportDefaults, Read, finish_import, read_for_import};
 use crate::footage_status::FootageStatus;
 use bae_media::{SequenceMode, component};
 use bae_model::{PrimPath, psd::ImportKind};
@@ -25,13 +25,32 @@ pub(super) struct ImportJob {
     pub(super) parent: Option<PrimPath>,
     pub(super) comp: Option<PrimPath>,
     pub(super) create_comp: bool,
+    /// The composition made of them opens.
+    pub(super) shows_comp: bool,
     pub(super) photoshop_kind: ImportKind,
+}
+
+impl ImportJob {
+    /// `paths` as they come in when nothing else is asked for: each file as it is, into the
+    /// default folder.
+    pub(super) fn of(cx: &PanelContext<'_>, paths: &[PathBuf]) -> Self {
+        Self {
+            paths: paths.to_vec(),
+            defaults: ImportDefaults::of(&crate::prefs::current(cx.resources)),
+            sequence: GIVEN,
+            parent: None,
+            comp: None,
+            create_comp: false,
+            shows_comp: false,
+            photoshop_kind: ImportKind::default(),
+        }
+    }
 }
 
 /// What waits for the component.
 #[derive(Clone, Debug)]
 enum For {
-    Import(Box<ImportJob>, Box<Probed>),
+    Import(Box<ImportJob>, Box<Read>),
     /// Footage of the project.
     Project,
 }
@@ -134,9 +153,9 @@ impl DecoderDialog {
         &self.files
     }
 
-    pub(super) fn new(job: ImportJob, original: Probed) -> Self {
+    pub(super) fn new(job: ImportJob, original: Read) -> Self {
         Self {
-            files: original.need_decoder.clone(),
+            files: original.probed.need_decoder.clone(),
             what: For::Import(Box::new(job), Box::new(original)),
             installing: None,
             failed: false,
@@ -168,8 +187,7 @@ impl DecoderDialog {
     fn go_on(&self, ctx: &egui::Context, cx: &mut PanelContext<'_>) {
         FootageStatus::shared(ctx).try_again();
         if let For::Import(job, _) = &self.what {
-            let probed = probe_selected(&job.paths, &job.defaults, job.sequence);
-            finish_import(cx, job, probed);
+            read_for_import(cx, (**job).clone());
         }
     }
 

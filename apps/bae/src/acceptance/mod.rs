@@ -282,6 +282,9 @@ impl Gui {
         let mut doc = Document::new(app.resource::<Arc<bae_ui::history::HistoryLog>>().cloned());
         // As the shell: the Version History panel reads the versions.
         app.insert_resource(doc.versions().clone());
+        // The tests look at the project right after an import, however slow the computer is.
+        let patience = std::time::Duration::from_secs(60);
+        app.insert_resource(bae_ui_motion::import::ReadingPatience(patience));
         doc.add_module_commands(&app);
         // Preferences in memory (as the shell's store, never written). Applied
         // after a change only: the stress tests keep the model's deep undo stack
