@@ -1,0 +1,31 @@
+name: tmp size, crash records of the real mac program
+on: { push: { branches: ['tmp/hl-nofs'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, RUST_BACKTRACE: 1, CARGO_INCREMENTAL: 0 }
+jobs:
+  crash:
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aarch64-apple-darwin-build, save-if: false }
+      - name: The program without the table, then the same with it
+        run: |
+          mkdir -p made/without made/with
+          take() { cp target/release/bae made/$1/; cp -RL target/release/bae.dSYM made/$1/; ls -l made/$1/bae; otool -l made/$1/bae | grep -A3 FUNCTION_STARTS || echo "$1: no table of function starts"; codesign --force -s - made/$1/bae; codesign --verify --strict -v made/$1/bae; }
+          date; cargo build --release -p bae; date; take without
+          sed -i '' 's/-Wl,-no_function_starts/-Wl,-function_starts/' apps/bae/build.rs; grep -n 'function_starts' apps/bae/build.rs
+          cargo build --release -p bae; date; take with
+      - name: Each is brought down while it works, and its record gets its names
+        run: |
+          for w in without with; do
+            export BAE_HOME=$PWD/home-$w; mkdir -p $BAE_HOME
+            mkfifo in-$w; (sleep 60 > in-$w) & made/$w/bae mcp < in-$w > /dev/null 2> $w.err & p=$!; sleep 15; kill -SEGV $p; wait $p || true
+            find $BAE_HOME -type f | head -20; r=$(find $BAE_HOME -type f | grep -i crash | head -1); cp "$r" made/$w/record.txt; head -60 made/$w/record.txt
+            python3 tools/crash/symbolize.py made/$w/record.txt --symbols made/$w | tee made/$w/named.txt
+          done; ls ~/Library/Logs/DiagnosticReports || true; cp ~/Library/Logs/DiagnosticReports/bae* made/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: nofs, path: made, retention-days: 3 }
