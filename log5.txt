@@ -1,0 +1,8 @@
+prepared after 33 s
+window -8 -8 1928 1040 in front: True
+  42.9 plug-in there: True | BAE in front: True
+ 262.2 an effect, then Ctrl+Z: 0 of 100 lost []
+ 370.9 Ctrl+C (what is on the clipboard changes): 50 of 50 lost [0, 1, 2, 3, 4, 5]
+ 393.7 Ctrl+Shift+arrow (ten frames): 0 of 50 lost []
+ 433.7 dragged with Shift (stays on one line): 0 of 50 lost []
+ 433.8 RESULT {"an effect, then Ctrl+Z": [0, 100], "Ctrl+C (what is on the clipboard changes)": [50, 50], "Ctrl+Shift+arrow (ten frames)": [0, 50], "dragged with Shift (stays on one line)": [0, 50]}

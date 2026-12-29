@@ -1,0 +1,12 @@
+total 54228
+drwxr-xr-x 1 runneradmin 197121        0 Dec 29 10:08 .
+drwxr-xr-x 1 runneradmin 197121        0 Dec 29 10:08 ..
+-rw-r--r-- 1 runneradmin 197121    11541 Dec 29 10:08 LICENSE
+drwxr-xr-x 1 runneradmin 197121        0 Dec 29 10:08 Plug-ins
+-rw-r--r-- 1 runneradmin 197121    15608 Dec 29 10:08 README.md
+drwxr-xr-x 1 runneradmin 197121        0 Dec 29 10:08 Scripts
+drwxr-xr-x 1 runneradmin 197121        0 Dec 29 10:08 ThirdPartyNotices
+-rwxr-xr-x 1 runneradmin 197121  3502080 Dec 29 10:08 bae-aex-runner.exe
+-rwxr-xr-x 1 runneradmin 197121 51988992 Dec 29 10:08 bae.exe
+drwxr-xr-x 1 runneradmin 197121        0 Dec 29 10:08 market
+drwxr-xr-x 1 runneradmin 197121        0 Dec 29 10:08 shaders
