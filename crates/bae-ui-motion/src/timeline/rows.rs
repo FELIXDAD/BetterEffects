@@ -269,18 +269,41 @@ impl TimelinePanel {
                     )
                     .clicked()
                 {
-                    session.lock().hidden_rows.remove(layer);
-                    // A folded layer opens showing all its properties.
-                    if folded {
-                        session.lock().reveal.remove(layer);
-                        self.folded.remove(layer);
-                        self.expanded.insert(layer.to_string());
-                    } else if ui.input(|i| i.modifiers.command) {
-                        // AE: Cmd/Ctrl-click twirls the layer and all of it.
-                        session.lock().reveal.remove(layer);
-                        self.toggle_all(stage, layer, layer.as_str());
-                    } else if session.lock().reveal.remove(layer).is_none() {
-                        self.toggle(layer.as_str());
+                    // AE: clicking one layer's twirl with several layers
+                    // selected folds (or unfolds) every selected layer, in the
+                    // direction shown by the clicked arrow.
+                    let targets: Vec<PrimPath> = {
+                        let s = session.lock();
+                        if s.selected_layers.len() > 1 && s.selected_layers.contains(layer) {
+                            s.selected_layers.clone()
+                        } else {
+                            vec![layer.clone()]
+                        }
+                    };
+                    let cmd = ui.input(|i| i.modifiers.command);
+                    let expand = folded || !open;
+                    let open_all = !self.expanded.contains(layer.as_str());
+                    for target in &targets {
+                        session.lock().hidden_rows.remove(target);
+                        if cmd && !folded {
+                            // AE: Cmd/Ctrl-click twirls the layer and all of it.
+                            session.lock().reveal.remove(target);
+                            let mut ids = HashSet::from([target.to_string()]);
+                            search::group_ids(&props::layer_tree(stage, target), &mut ids);
+                            if open_all {
+                                self.expanded.extend(ids);
+                            } else {
+                                self.expanded.retain(|e| !ids.contains(e));
+                            }
+                        } else if expand {
+                            // A folded layer opens showing all its properties.
+                            session.lock().reveal.remove(target);
+                            self.folded.remove(target);
+                            self.expanded.insert(target.to_string());
+                        } else {
+                            session.lock().reveal.remove(target);
+                            self.expanded.remove(target.as_str());
+                        }
                     }
                 }
                 // AE 26: the layer's type before its name (T, a star, the

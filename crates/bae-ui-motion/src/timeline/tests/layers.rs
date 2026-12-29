@@ -999,6 +999,32 @@ fn cmd_click_twirl_opens_and_closes_everything_inside() {
     assert!(!tl.expanded.contains(&format!("{layer}#transform")));
 }
 
+#[test]
+fn twirl_folds_every_selected_layer() {
+    let mut h = H::new();
+    let comp = h.comp.clone();
+    let a = h.layer.clone();
+    let b = path(&h.run("layer.create", json!({"comp": comp, "kind": "solid"}))["path"]);
+    let mut tl = h.bars();
+    h.session().lock().selected_layers = vec![a.clone(), b.clone()];
+    tl.expanded.insert(a.to_string());
+    tl.expanded.insert(b.to_string());
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let y = tl
+        .last_bars
+        .iter()
+        .find(|(p, _)| *p == a)
+        .unwrap()
+        .1
+        .center()
+        .y;
+    let twirl = pos2(5.0 + 63.0 + 7.0, y);
+    h.click(&mut tl, twirl, Modifiers::NONE);
+    assert!(!tl.expanded.contains(a.as_str()), "clicked layer folded");
+    assert!(!tl.expanded.contains(b.as_str()), "other selected layer folded");
+}
+
 /// AE: a click on a layer's label swatch opens the Label menu; Select Label
 /// Group there selects every layer with that color.
 #[test]
