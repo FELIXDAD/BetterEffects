@@ -1581,7 +1581,7 @@ impl Panel for CompositionViewer {
             let n = bae_gpu::level::now().play_factor(info.width, info.height);
             if n > resolution[0].min(resolution[1]) {
                 resolution = resolution.map(|r| r.max(n));
-                reduced = Some((n, "Plays Smaller"));
+                reduced = Some((n, "While Playing"));
             }
         }
         // Fast Previews while something is dragged.
@@ -2422,7 +2422,7 @@ impl Panel for CompositionViewer {
             painter.text(
                 area.right_top() + vec2(-8.0, 8.0),
                 Align2::RIGHT_TOP,
-                format!("{} (1/{n})", tr(why)),
+                format!("{}: 1/{n}", tr(why)),
                 theme::small(),
                 color::TEXT,
             );

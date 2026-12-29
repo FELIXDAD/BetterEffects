@@ -5244,7 +5244,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                         .current()
                         .bool("startup_repair.show_system_compatibility_issues")
                 {
-                    self.set_notice(tr("BAE is using software rendering. Check that a hardware GPU driver is available.").to_owned());
+                    self.set_notice(tr("BAE found no graphics card it can use: the processor draws, which is much slower. If this computer has one, update its driver.").to_owned());
                 }
                 if self.menu.is_none() {
                     self.menu_lang = bae_ui::i18n::lang();

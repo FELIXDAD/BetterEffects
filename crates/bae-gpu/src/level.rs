@@ -64,8 +64,10 @@ impl Level {
     /// What [`Chosen::Auto`] is on `machine`.
     pub fn of(machine: Machine) -> Self {
         let steps = match machine.kind {
-            // The processor draws, or graphics in it that have none of their own.
-            Kind::Software | Kind::Integrated => return Level::Low,
+            Kind::Software => return Level::Low,
+            // Graphics in the processor share what the computer has.
+            Kind::Integrated if gb(machine.ram) < 16 => return Level::Low,
+            Kind::Integrated => return Level::Medium,
             Kind::Card(own) => (gb(own), CARD_STEPS),
             // All of its memory is the graphics' too.
             Kind::Unified => (gb(machine.ram), MEMORY_STEPS),
@@ -321,7 +323,10 @@ mod tests {
             ]
         );
         assert_eq!(Level::of(with(Kind::Software, 128)), Low);
-        assert_eq!(Level::of(with(Kind::Integrated, 64)), Low);
+        assert_eq!(
+            [8, 16, 64].map(|ram| Level::of(with(Kind::Integrated, ram))),
+            [Low, Medium, Medium]
+        );
         assert_eq!(
             [8, 16, 18, 24, 32, 36, 64].map(|ram| Level::of(with(Kind::Unified, ram))),
             [Medium, High, High, VeryHigh, VeryHigh, Ultra, Ultra]

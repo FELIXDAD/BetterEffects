@@ -322,8 +322,12 @@ const ZH: &[(&str, &str)] = &[
         "导出的成片每一档都一样。以后在 首选项 > 内存和 CPU 里改。",
     ),
     (
-        "For no graphics card, or one with less than {b} GB.",
-        "适合没有独立显卡，或显存不到 {b} GB 的电脑。",
+        "For no graphics card and less than 16 GB of memory, or a card with less than {b} GB.",
+        "适合没有独立显卡、内存不到 16 GB，或者显存不到 {b} GB 的电脑。",
+    ),
+    (
+        "For a graphics card with {a} to {b} GB, or none and 16 GB of memory or more.",
+        "适合 {a} 到 {b} GB 显存，或者没有独立显卡、内存有 16 GB 的电脑。",
     ),
     (
         "For less than {b} GB of memory.",
@@ -376,8 +380,8 @@ const ZH: &[(&str, &str)] = &[
     ("{card}, {n} GB of memory", "{card}，{n} GB 内存"),
     ("Use a Lower Performance Level", "换成低一档"),
     (
-        "BAE is using software rendering. Check that a hardware GPU driver is available.",
-        "BAE 正在使用软件渲染。请检查显卡驱动是否可用。",
+        "BAE found no graphics card it can use: the processor draws, which is much slower. If this computer has one, update its driver.",
+        "没有能用的显卡，BAE 让处理器来画，会慢很多。电脑上有显卡的话，请更新显卡驱动。",
     ),
     (
         "The graphics card stopped responding. BAE reconnected to it; your project is unchanged and cached frames were dropped.",

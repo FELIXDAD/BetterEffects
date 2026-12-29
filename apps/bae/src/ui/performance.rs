@@ -42,7 +42,12 @@ fn is_for(level: Level, machine: Option<Machine>) -> String {
     let steps = if unified { MEMORY_STEPS } else { CARD_STEPS };
     let at = level as usize;
     let text = match (at, unified) {
-        (0, false) => "For no graphics card, or one with less than {b} GB.",
+        (0, false) => {
+            "For no graphics card and less than 16 GB of memory, or a card with less than {b} GB."
+        }
+        (1, false) => {
+            "For a graphics card with {a} to {b} GB, or none and 16 GB of memory or more."
+        }
         (0, true) => "For less than {b} GB of memory.",
         (4, false) => "For a graphics card with {a} GB and more.",
         (4, true) => "For {a} GB of memory and more.",
@@ -129,10 +134,14 @@ impl FirstLevel {
     /// Draws it; true once it is answered (the button, Enter, Esc or the close button).
     pub fn show(&mut self, ctx: &egui::Context, card: &str, machine: Machine) -> bool {
         let id = egui::Id::new("bae.first-performance-level");
-        let shown = dialog::window(ctx, id, tr("Choose a Performance Level"), |ui| {
+        let title = bae_ui::settings::text("Performance Level");
+        let shown = dialog::window(ctx, id, title, |ui| {
             ui.set_width(WIDTH);
-            ui.label(RichText::new(found(card, machine)).color(color::TEXT_STRONG));
-            ui.add_space(6.0);
+            let head = RichText::new(tr("Choose a Performance Level")).size(16.0);
+            ui.label(head.color(color::TEXT_STRONG));
+            ui.add_space(2.0);
+            ui.label(RichText::new(found(card, machine)).color(color::TEXT));
+            ui.add_space(8.0);
             for (i, key) in self.keys.iter().enumerate() {
                 let label = match *key {
                     "auto" => tr("Automatic (recommended), here: {level}")
@@ -198,8 +207,8 @@ mod tests {
         assert_eq!(
             texts,
             [
-                "For no graphics card, or one with less than 4 GB.",
-                "For a graphics card with 4 to 7 GB.",
+                "For no graphics card and less than 16 GB of memory, or a card with less than 4 GB.",
+                "For a graphics card with 4 to 7 GB, or none and 16 GB of memory or more.",
                 "For a graphics card with 8 to 11 GB.",
                 "For a graphics card with 12 to 23 GB.",
                 "For a graphics card with 24 GB and more.",
