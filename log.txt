@@ -1,0 +1,27 @@
+SOUND component: false
+SOUND ac3.mp4 with=false: written NOT READ: audio stream without rate or channels, played 0.0000
+SOUND alac.mp4 with=false: written NOT READ: unsupported audio codec, played 0.0000
+SOUND dts.mp4 with=false: written NOT READ: audio stream without rate or channels, played 0.0000
+SOUND eac3.mp4 with=false: written NOT READ: audio stream without rate or channels, played 0.0000
+SOUND flac.mp4 with=false: written 0.0884, played 0.0884
+SOUND frag.mp4 with=false: written 0.0883, played 0.0883
+SOUND lc.mp4 with=false: written 0.0883, played 0.0883
+SOUND mp3.mp4 with=false: written 0.0839, played 0.0839
+SOUND opus.mp4 with=false: written NOT READ: unsupported audio codec, played 0.0000
+SOUND s51.mp4 with=false: written 0.0625, played 0.0625
+SOUND two.mp4 with=false: written 0.0883, played 0.0883
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 232 filtered out; finished in 1.46s
+SOUND install: Ok(())
+SOUND component: true
+SOUND ac3.mp4 with=true: written 0.0884, played 0.0884
+SOUND alac.mp4 with=true: written 0.0884, played 0.0884
+SOUND dts.mp4 with=true: written 0.0625, played 0.0625
+SOUND eac3.mp4 with=true: written 0.0884, played 0.0884
+SOUND flac.mp4 with=true: written 0.0884, played 0.0884
+SOUND frag.mp4 with=true: written 0.0883, played 0.0883
+SOUND lc.mp4 with=true: written 0.0883, played 0.0883
+SOUND mp3.mp4 with=true: written 0.0839, played 0.0839
+SOUND opus.mp4 with=true: written 0.0883, played 0.0883
+SOUND s51.mp4 with=true: written 0.0625, played 0.0625
+SOUND two.mp4 with=true: written 0.0883, played 0.0883
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 232 filtered out; finished in 2.62s
