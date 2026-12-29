@@ -46,8 +46,8 @@ fn the_panels_go_on_with_another_device() {
         return;
     };
     let mut gui = Gui::new();
-    let registry = Arc::new(ViewportTextureRegistry::new());
-    gui.app.insert_resource(registry.clone());
+    let registry = gui.app.resource::<Arc<ViewportTextureRegistry>>();
+    let registry = registry.expect("the registry of the app").clone();
     gui.app.insert_resource(gpu.clone());
     let mut h = gui_with(gui);
     comp_with(&mut h, &["motion.layer.new.solid", "shape:ellipse"]);
