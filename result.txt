@@ -1,0 +1,18 @@
+mac: of f2d629f34f4d7a4a151e5ec0c43851c25f3e7777 (Merge next/0.2.9 into the trial with #3022: the time presets may take), 20:21 UTC
+ok 308s clippy
+ok 548s  -p bae-ui-motion --lib: 1135 passed, 0 failed, 20 ignored
+RED 101 1049s  -p bae-shell --lib: 733 passed, 1 failed, 20 ignored
+test acceptance::preview_preferences::idle_cache_waits_and_fills_the_selected_range_in_the_viewer ... FAILED
+test acceptance::release_001::every_enabled_menu_item_does_something ... ok
+test acceptance::release_001::menus_show_the_ae_shortcuts ... ok
+test acceptance::release_001::layers_copy_cut_and_paste_like_ae ... ok
+thread 'acceptance::preview_preferences::idle_cache_waits_and_fills_the_selected_range_in_the_viewer' (114381) panicked at crates/bae-shell/../../apps/bae/src/acceptance/preview_preferences.rs:51:13:
+cached [], wanted [TimeRange { start: Time(0), end: Time(29400000) }]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+test result: FAILED. 733 passed; 1 failed; 20 ignored; 0 measured; 0 filtered out; finished in 678.62s
+
+error: test failed, to rerun pass `-p bae-shell --lib`
+error: 1 target failed:
+    `-p bae-shell --lib`
+mac: done, 31 minutes, 20:53 UTC
