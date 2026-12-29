@@ -376,9 +376,16 @@
   CSXSEvent.prototype.dispatch = function () {
     host("dispatchEvent", {type:String(this.type), data:String(this.data)});
   };
+  // The user hears why, in their language: scripts show the message as it is.
+  function noLibrary(specifier) {
+    var name = String(specifier).replace(/^lib:/i, "").replace(/^.*[\\\/]/, "");
+    throw new Error(g.app.isoLanguage === "zh_CN"
+      ? "\u8fd9\u4e2a\u811a\u672c\u8981\u7528\u81ea\u5df1\u5e26\u7684\u672c\u673a\u5e93\u201c" + name + "\u201d\uff0cBAE \u8fd8\u4e0d\u652f\u6301\u3002"
+      : "This script needs a native library of its own, \u201c" + name + "\u201d. BAE does not support that yet.");
+  }
   function ExternalObject(specifier) {
     if (!/^lib:PlugPlugExternalObject(?:\.dll)?$/i.test(specifier))
-      throw new Error("Unsupported external object: " + specifier);
+      noLibrary(specifier);
     g.CSXSEvent = CSXSEvent;
   }
   g.ExternalObject = ExternalObject;

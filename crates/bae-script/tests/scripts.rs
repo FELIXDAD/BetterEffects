@@ -2322,6 +2322,20 @@ fn dashes_are_hidden_until_they_are_added() {
     );
 }
 
+/// A script that comes with a native library of its own says so, by its name.
+#[test]
+fn a_native_library_of_a_scripts_own_is_named() {
+    let bad = Fx::new().script(
+        r#"new ExternalObject("lib:" + "C:\\kit\\Own Kit.dll");"#,
+        json!({}),
+    );
+    let says = bad.error.unwrap();
+    assert!(
+        says.contains("native library of its own, “Own Kit.dll”"),
+        "{says}"
+    );
+}
+
 /// The match names, names and order of the properties of shapes, text and layers: what AE 26.2.1
 /// (in English) says to the same script.
 #[test]
