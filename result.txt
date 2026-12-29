@@ -1,0 +1,2 @@
+win-b: of 46d2bffc7ffffa43405ba386f0b330efc2ba73d2 (tmp: train 28t of tests/style-kernels-on-windows), 17:50 UTC
+ok 382s clippy
