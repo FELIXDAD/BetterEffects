@@ -496,6 +496,7 @@ impl Command for ConvertTextKind {
                     attr: "transform:anchor_point".into(),
                     time,
                     value: Value::Vec3(a),
+                    exact: false,
                 },
             )?;
         }
@@ -591,6 +592,7 @@ impl Command for SetText {
                 attr: SOURCE.into(),
                 time,
                 value: Value::TextDocument(Box::new(doc)),
+                exact: false,
             },
         )?;
         Ok(SetTextOutput { changed: true })
@@ -922,6 +924,7 @@ impl Command for SetTextStyle {
                     attr: SOURCE.into(),
                     time,
                     value: Value::TextDocument(Box::new(doc)),
+                    exact: false,
                 },
             )?;
         }

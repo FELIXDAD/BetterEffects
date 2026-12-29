@@ -916,3 +916,32 @@ fn a_keyframe_every_frame_stays_fast_and_selectable() {
     let each = start.elapsed() / 5;
     assert!(each.as_millis() < 250, "{each:?} a frame");
 }
+
+/// AE 26.2.1: a keyframe less than half a frame from the current time is the one there: the
+/// diamond shows it and takes it away, and the arrows go past it to the next one's frame.
+#[test]
+fn the_navigator_takes_a_keyframe_beside_the_frame_for_the_frames() {
+    let mut h = H::new();
+    let frame = 1.0 / 30.0;
+    h.keys(
+        ROT,
+        &[
+            (0.0, float(0.0)),
+            (1.0 + 0.3 * frame, float(45.0)),
+            (2.0 - 0.3 * frame, float(90.0)),
+        ],
+    );
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    h.session().lock().set_time(&info, Time::from_seconds(1.0));
+    let mut tl = h.bars();
+    let at = tl.last_swept[0].2.center();
+    let r = h.click(&mut tl, at + vec2(13.0, 0.0), Modifiers::NONE);
+    assert!(r.invocations.is_empty());
+    assert_eq!(h.session().lock().time(&h.comp), Time::from_seconds(2.0));
+    h.session().lock().set_time(&info, Time::from_seconds(1.0));
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let r = h.click(&mut tl, at, Modifiers::NONE);
+    assert_eq!(r.invocations[0].id, "key.delete");
+    h.apply(&r);
+    assert_eq!(h.times(ROT).len(), 2);
+}

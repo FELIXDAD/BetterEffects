@@ -822,9 +822,14 @@ impl CompositionViewer {
         match self.nudge.take() {
             Some(Nudge::Vertices(drag, _)) if drag.changed() => drag.commit(cx, session, info),
             Some(Nudge::Layers(drag, _)) => {
-                let time = session.lock().time(&info.path);
+                let (time, keys) = {
+                    let s = session.lock();
+                    (s.time(&info.path), s.selected_keys.clone())
+                };
                 let edits = drag.commit(cx.stage, time);
+                let edits = common::with_selected_keys(cx.stage, &keys, edits);
                 if !edits.is_empty() {
+                    common::keep_selected(cx.stage, session, &edits);
                     cx.invoke_with("attr.set_many", json!({ "edits": edits }));
                 }
             }
@@ -2082,7 +2087,11 @@ impl Panel for CompositionViewer {
                 let groups = &self.select.group_drags;
                 commits.extend(groups.iter().flat_map(|d| d.commit(cx.stage, time)));
             }
-            let auto_key = session.lock().auto_key;
+            let (auto_key, keys) = {
+                let s = session.lock();
+                (s.auto_key, s.selected_keys.clone())
+            };
+            let commits = common::with_selected_keys(cx.stage, &keys, commits);
             follow::overrides(cx.stage, time, auto_key, commits, previews.clone())
         };
         if edits.is_empty() {

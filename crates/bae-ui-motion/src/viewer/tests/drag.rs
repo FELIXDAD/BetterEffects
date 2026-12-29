@@ -463,3 +463,36 @@ fn a_dragged_layer_is_under_the_hand_in_the_same_picture() {
     }
     h.release((350.0, 180.0), Modifiers::NONE);
 }
+
+/// The viewer is drawn before the panel whose number is dragged: as the button goes up the
+/// new value has not been committed yet, and the old one must not show for that moment.
+#[test]
+fn a_dragged_number_never_shows_its_old_value_as_the_button_goes_up() {
+    let mut h = H::new();
+    let layer = h.solid([100.0, 100.0], [320.0, 180.0]);
+    let at = pos2(5.0, 790.0);
+    h.frame(vec![Event::PointerMoved(at)], Modifiers::NONE);
+    h.pointer_button(at, true, Modifiers::NONE);
+    let session = h.session();
+    session.lock().scrub = Some(crate::session::Scrub {
+        auto_key: false,
+        path: layer.clone(),
+        attr: "transform:scale".into(),
+        value: Value::Vec3([-40.0, -40.0, 100.0]),
+        peers: Vec::new(),
+        time: bae_model::Time::ZERO,
+        committed: None,
+    });
+    let scale = |h: &H| {
+        let comp = h.viewer.last_comp.clone().expect("a comp was shown");
+        comp.layer(&layer).expect("the layer").transform.scale.x
+    };
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(scale(&h), -40.0, "while it is dragged");
+    h.pointer_button(at, false, Modifiers::NONE);
+    assert_eq!(scale(&h), -40.0, "as the button goes up");
+    // (Nobody took it: a drag that was given up.)
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(session.lock().scrub.is_none());
+    assert_eq!(scale(&h), 100.0);
+}

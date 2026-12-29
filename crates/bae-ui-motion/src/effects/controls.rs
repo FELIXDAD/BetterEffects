@@ -1491,7 +1491,7 @@ fn param_row(
                     if on && !sync.is_empty() {
                         cx.invoke_with("attr.set_many", json!({"edits": sync}));
                     }
-                    common::set_stopwatches(cx, [effect], &attr, on, now);
+                    common::set_stopwatches(cx, [(effect, attr.as_str())], on, now);
                     if !on && !sync.is_empty() {
                         cx.invoke_with("attr.set_many", json!({"edits": sync}));
                     }

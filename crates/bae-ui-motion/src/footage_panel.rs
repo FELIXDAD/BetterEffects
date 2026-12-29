@@ -986,6 +986,8 @@ fn edit_icon(p: &egui::Painter, slot: Rect, ripple: bool, ink: Color32) {
 pub(crate) const ZH: &[(&str, &str)] = &[
     ("Ripple Insert Edit", "波纹插入编辑"),
     ("Overlay Edit", "叠加编辑"),
+    // (The command behind the first one, in Keyboard Shortcuts.)
+    ("Insert Time", "插入时间"),
     ("Edit Target: {name}", "编辑目标: {name}"),
     ("Set In Point", "设置入点"),
     ("Set Out Point", "设置出点"),

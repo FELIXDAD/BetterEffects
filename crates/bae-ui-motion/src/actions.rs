@@ -1854,10 +1854,7 @@ pub(crate) fn set_keyframe_targets(
         })
         .cloned()
         .collect();
-    let has_key = |(p, a): &(PrimPath, String)| {
-        query::attr_spec(stage, p, a)
-            .is_some_and(|s| s.keyframes.contains_key(&query::to_key_time(stage, p, now)))
-    };
+    let has_key = |(p, a): &(PrimPath, String)| common::key_here(stage, p, a, now).is_some();
     if !props.is_empty() && props.iter().all(has_key) {
         return (true, props);
     }
@@ -1949,7 +1946,8 @@ pub(crate) fn jump_to_key_with(
     let now = s.time(&info.path);
     let mut times: Vec<Time> = Vec::new();
     for l in &layers {
-        times.extend(layer_key_times(stage, l));
+        let keys = layer_key_times(stage, l).into_iter();
+        times.extend(keys.map(|t| info.nearest_frame(t)));
         let timing = query::layer_timing(stage, l);
         times.push(timing.in_point);
         times.push(timing.out_point - info.frame_duration());
@@ -3777,7 +3775,8 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             return true;
         }
         ids::TIME_STRETCH => {
-            crate::dialogs::time_stretch(cx, session);
+            let layers = session.lock().selected_layers.clone();
+            crate::dialogs::time_stretch(cx, session, &layers);
             return true;
         }
         ids::AUTO_ORIENT => {
@@ -3985,7 +3984,10 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             if remove {
                 let keys: Vec<KeyRef> = targets
                     .iter()
-                    .map(|(p, a)| KeyRef::new(p.clone(), a, query::to_key_time(stage, p, now)))
+                    .filter_map(|(p, a)| {
+                        let time = common::key_here(stage, p, a, now)?;
+                        Some(KeyRef::new(p.clone(), a, time))
+                    })
                     .collect();
                 cx.invoke_with("key.delete", json!({ "keys": keys }));
             } else {
