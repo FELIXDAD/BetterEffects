@@ -237,6 +237,12 @@ impl AgentSession {
                 {
                     obj.insert("project".into(), loc.clone());
                 }
+                // Whatever it says itself: the window is the user's (`by_agent` there).
+                if step.command == "script.run"
+                    && let Json::Object(obj) = &mut params
+                {
+                    obj.insert("by_agent".into(), Json::Bool(true));
+                }
                 params
             })
             .collect();
