@@ -157,7 +157,7 @@ impl Builder<'_, '_> {
             cover.hidden[index] = !cover.parts.is_empty()
                 && (placed.extent(layer))
                     .is_some_and(|extent| cover.hides(index, &extent.intersect(&region)))
-                && !self.draws_around(comp, layer, placed.size, scale);
+                && !self.draws_around(comp, layer, &placed, scale);
             if !fills || cover.hidden[index] {
                 continue;
             }
@@ -390,15 +390,16 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// Whether an effect of `layer`, a picture of `size`, also draws outside it, like
+    /// Whether an effect of `layer`, which lies at `placed`, also draws outside it, like
     /// a shadow.
-    fn draws_around(
+    pub(super) fn draws_around(
         &self,
         comp: &RenderComp,
         layer: &RenderLayer,
-        size: [u32; 2],
+        placed: &Placed,
         scale: f64,
     ) -> bool {
+        let size = placed.size;
         let content = Rect::from_size(f64::from(size[0]), f64::from(size[1]));
         let frame = self.effect_frame(comp, layer, content.round_out(), scale);
         let rect = units(&content, scale);

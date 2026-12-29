@@ -2900,6 +2900,91 @@ fn a_layer_that_shows_and_is_read_is_drawn_once() {
     assert_eq!(drawn(&part, preview, 1000, true).0, 2, "no room");
 }
 
+/// A matte with effects that several layers use is drawn once for those that lie over one
+/// another, and looks the same; for each of its own where they are far apart, where one draws
+/// around itself, and in an export.
+#[test]
+fn a_matte_of_layers_over_one_another_is_drawn_once() {
+    let mut library = bae_render::EffectLibrary::default();
+    bae_effects::register(&mut bae_model::EffectRegistry::new(), &mut library);
+    let main = PrimPath::new("/comps/main").unwrap();
+    let solid = |name: &str, [width, height]: [u32; 2], at: [f64; 2]| {
+        let content = LayerContent::Solid {
+            color: [0.9, 0.5, 0.2, 1.0],
+            width,
+            height,
+        };
+        let mut layer = RenderLayer::new(main.child(name).unwrap(), content);
+        layer.transform = DAffine2::from_translation(DVec2::from(at));
+        layer
+    };
+    let blur = |radius| vec![("ADBE Gaussian Blur 2", vec![(1, Value::Float(radius))])];
+    // Layers of 60 x 40 at these places, and the matte they share below them.
+    let comp = |places: &[[f64; 2]], soft: bool| {
+        let mut comp = RenderComp::new(main.clone(), SIZE[0], SIZE[1]);
+        let mut matte = with_effects(solid("matte", [90, 60], [30.0, 25.0]), &blur(14.0));
+        matte.visible = false;
+        comp.layers = (places.iter().enumerate())
+            .map(|(i, at)| {
+                let mut layer = solid(&format!("user{i}"), [60, 40], *at);
+                layer.track_matte = Some(TrackMatte {
+                    layer: places.len(),
+                    mode: TrackMatteMode::Alpha,
+                });
+                match soft {
+                    true => with_effects(layer, &blur(9.0)),
+                    false => layer,
+                }
+            })
+            .collect();
+        comp.layers.push(matte);
+        comp
+    };
+    let request = |purpose| RenderRequest {
+        purpose,
+        ..RenderRequest::full()
+    };
+    let (preview, export) = (RenderPurpose::Preview, RenderPurpose::Final);
+    let drawn = |comp: &RenderComp, purpose| {
+        let request = request(purpose);
+        let mut room = Room(u64::MAX);
+        let graph = bae_render::graph::build(comp, &request, &mut room, &library).unwrap();
+        let matte = main.child("matte").unwrap();
+        let blurs = graph.nodes.iter().filter(
+            |n| matches!(&n.kind, bae_render::graph::NodeKind::Effect(e) if e.layer == matte),
+        );
+        blurs.count()
+    };
+    let over: Vec<_> = (0..5).map(|i| [40.0 + 4.0 * f64::from(i), 30.0]).collect();
+    let apart = [[0.0, 0.0], [100.0, 60.0]];
+    for (what, comp, n) in [
+        ("over one another", comp(&over, false), 1),
+        ("one", comp(&over[..1], false), 1),
+        ("far apart", comp(&apart, false), 2),
+        ("draw around themselves", comp(&over, true), 5),
+    ] {
+        assert_eq!(drawn(&comp, preview), n, "{what}");
+        let each = comp.layers.len() - 1;
+        assert_eq!(drawn(&comp, export), each, "{what}, exported");
+    }
+    let Some(gpu) = context() else { return };
+    let mut renderer = renderer(&gpu);
+    let mut draw = |comp: &RenderComp| {
+        let frame = renderer.render_frame(comp, &request(preview)).unwrap();
+        Pixels::download(&gpu, &frame.image)
+    };
+    let comp = comp(&over, false);
+    let once = draw(&comp);
+    let each = bae_render::testing::with_layers_drawn_twice(|| draw(&comp));
+    let values = once.data.iter().flatten().zip(each.data.iter().flatten());
+    let most = values.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+    assert!(most <= 0.5 / 255.0, "off by {most:e}");
+    assert!(
+        once.data.iter().any(|texel| texel[0] > 0.1),
+        "nothing shows"
+    );
+}
+
 /// Shown from the picture that another layer reads, a layer looks as it does drawn for itself,
 /// and so does who reads it: in an export to the last bit, in a preview but for half a level
 /// of 8 bits.

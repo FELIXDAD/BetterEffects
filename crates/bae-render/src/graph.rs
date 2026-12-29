@@ -56,6 +56,7 @@ mod cover;
 pub use cover::{Layers, ShownSoon, Upcoming};
 pub mod layer_styles;
 mod model_samples;
+mod shared;
 mod shown;
 mod under;
 
@@ -2255,6 +2256,7 @@ struct Builder<'a, 'f> {
     cut: Option<Cut>,
     /// Of the comp whose layers are planned.
     readers: shown::Readers,
+    shared: shared::Shared,
     /// How the layer is drawn whose effects are planned.
     drawing: Option<Drawing>,
     /// Plan up to this effect only: what it gets.
@@ -2480,6 +2482,7 @@ impl<'a, 'f> Builder<'a, 'f> {
             soon: None,
             cut: None,
             readers: Default::default(),
+            shared: Default::default(),
             drawing: None,
             until: None,
             ready: Vec::new(),
@@ -2788,9 +2791,10 @@ impl Builder<'_, '_> {
         let (entire, reach, measured) = (self.entire, self.reach, self.measured);
         (self.entire, self.reach, self.measured) = (false, IRect::EMPTY, drawn_only);
         let readers = std::mem::take(&mut self.readers);
+        let shared = std::mem::take(&mut self.shared);
         let node =
             self.plan_composite(comp, first_layer, rect, scale, depth, cacheable, drawn_only);
-        self.readers = readers;
+        (self.readers, self.shared) = (readers, shared);
         (self.entire, self.reach, self.measured) = (entire, reach, measured);
         node
     }
@@ -2917,6 +2921,7 @@ impl Builder<'_, '_> {
         let gentle = |index: usize| split_hairs.is_none_or(|top| index <= top);
         let cover = self.cover(comp, first_layer, region, scale);
         self.readers = self.readers(comp, &cover.hidden, region, scale);
+        self.shared = self.shared_mattes(comp, &cover.hidden, region, scale);
         if cover.all.is_none()
             && let Some(sky) = self.sky_op(comp, region, scale, depth)?
         {
@@ -5642,7 +5647,8 @@ impl Builder<'_, '_> {
         }))
     }
 
-    /// The matte composite for matte layer `index`, covering at most `needed`.
+    /// The matte composite for matte layer `index`, covering at most `needed`, or what the
+    /// layers that use it need of it together ([`shared::Shared`]).
     fn matte(
         &mut self,
         comp: &RenderComp,
@@ -5668,6 +5674,9 @@ impl Builder<'_, '_> {
         if !matte_layer.active {
             return Ok(None);
         }
+        // For several layers at once, where that is less to draw.
+        let part = self.shared.part(comp, index, needed);
+        let needed = part.unwrap_or(needed);
         visiting.push(index);
         let before = std::mem::replace(&mut self.reach, IRect::EMPTY);
         // (What the matte differs by adds to what the layer does.)

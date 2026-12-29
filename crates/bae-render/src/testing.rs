@@ -57,7 +57,8 @@ thread_local! {
 }
 
 /// Runs `f` with every layer drawn for itself on this thread, also one that an effect of
-/// another layer reads whole: to compare with showing it from the picture that is read.
+/// another layer reads whole, and a matte for each layer that uses it: to compare with showing
+/// it from the picture that is read, and with one matte for several.
 pub fn with_layers_drawn_twice<R>(f: impl FnOnce() -> R) -> R {
     struct Restore(bool);
     impl Drop for Restore {
