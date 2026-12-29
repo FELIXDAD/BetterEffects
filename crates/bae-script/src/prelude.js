@@ -1590,6 +1590,8 @@
     return short === key || isGroup && short === key + "s";
   }
   function shortNamed(owner, key) {
+    // (The class itself is asked too: it has no members.)
+    if (!owner._children) return undefined;
     var list = owner._children(), ofList = owner._list !== undefined;
     for (var i = 0; i < list.length; i++)
       if (calledBy(String(list[i].name), key, list[i] instanceof PropertyGroup, ofList)) return list[i];
@@ -2649,6 +2651,7 @@
     toString: function () { return "[object " + this.constructor.name + "]"; },
   };
   __lib.missing(Layer.prototype, function (layer, key) {
+    if (layer._p === undefined) return undefined;
     var table = layer._table();
     for (var i = 0; i < table.length; i++)
       if (calledBy(table[i][0], key, /Options$|s$/.test(table[i][0]), false)) return table[i][2](layer);
