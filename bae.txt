@@ -1,0 +1,21 @@
+2026-12-29T10:07:46.319437Z  INFO bae_shell::startup: BAE 0.2.5 (x86_64-windows, release)
+2026-12-29T10:07:46.407389Z  WARN bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-29T10:07:46.411417Z  INFO bae_aex: AE plug-ins: 0 effects
+2026-12-29T10:07:46.415103Z  INFO bae_shell::cep: CEP extension folders ["D:\\a\\BetterEffects\\BetterEffects\\out\\home\\data\\CEP/extensions"], PlayerDebugMode on
+2026-12-29T10:07:46.415154Z  INFO bae_shell::cep: CEP extension org.bae.cover.blue (D:\a\BetterEffects\BetterEffects\out\home\data\CEP/extensions\org.bae.cover)
+2026-12-29T10:07:46.415169Z  INFO bae_shell::cep: CEP extension org.bae.cover.green (D:\a\BetterEffects\BetterEffects\out\home\data\CEP/extensions\org.bae.cover)
+2026-12-29T10:07:46.416794Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:63776/mcp
+2026-12-29T10:07:46.416840Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:63776/mcp
+2026-12-29T10:07:47.094677Z  INFO bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-29T10:07:47.108938Z  INFO bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+2026-12-29T10:07:47.110033Z  WARN bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "Microsoft Basic Render Driver" is Cpu)
+2026-12-29T10:07:47.402861Z  INFO bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (992.9 ms)
+2026-12-29T10:07:53.564010Z  INFO bae_shell: the names of 262 fonts read in 6s
+2026-12-29T10:08:13.276785Z  INFO bae_gpu::warm_up: warm-up done in 26s (audio output 87µs, fonts 182ms, font names 65µs, vector renderer 6µs, built-in script panels 31ms, compositor (text and shapes) 2s, vertical text 8ms, compositor 18s, expressions 7ms, Photoshop decoder 124µs, Windows movie decoders 391ms, render queue templates 110µs, Lumetri Scopes 2s, media browser thumbnails 92µs, footage focus watcher 118µs, import format registry 42µs, script prelude 1µs, animation preset directory 113µs, AE plug-in frames 1s, conformed audio and media index 70µs, disk preview cache 253µs, compositor (blend modes) 1µs, motion tracker 713ms, vision sequence renderer 4µs, content-aware fill target 56µs, agent frames 1s)
+2026-12-29T10:08:23.967796Z  INFO bae_agent::server: agent paste-keys connected (any-layer permission)
+2026-12-29T10:08:30.823265Z  INFO bae_update::fetch: https://github.com/FELIXDAD/BetterEffects/releases: NoPackage
+2026-12-29T10:08:30.823341Z  INFO bae_update::updater: BAE-0.2.6-from-0.2.5-x86_64-windows.zip: NoPackage, so the whole package
+2026-12-29T10:08:31.050850Z  INFO bae_update::fetch: https://github.com/FELIXDAD/BetterEffects/releases: NoPackage
+2026-12-29T10:08:31.050929Z  WARN bae_update::updater: 0.2.6 is not installed: NoPackage
+2026-12-29T10:09:34.604356Z  WARN bae_shell::shell::cep_views: the page of the CEP extension org.bae.cover.blue ended by itself (1×)
+2026-12-29T10:09:34.604709Z  WARN bae_shell::shell::cep_views: the page of the CEP extension org.bae.cover.green ended by itself (1×)
