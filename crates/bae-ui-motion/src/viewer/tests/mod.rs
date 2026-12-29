@@ -562,6 +562,7 @@ fn tool_action(h: &H, id: &str, params: serde_json::Value) -> PanelRequests {
     requests
 }
 
+mod comp_length;
 mod context_menu;
 mod continuity;
 mod display;

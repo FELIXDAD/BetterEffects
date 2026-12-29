@@ -1982,6 +1982,129 @@ fn a_run_names_the_lines_read_from_left_to_right() {
     assert_eq!(same.warnings, [""; 0]);
 }
 
+/// What AE 26.2.1 has hidden refuses changes; keyframes, their property and new layers in the
+/// selection; markers in it; and what a comp's new length leaves as it is.
+#[test]
+fn hidden_properties_selection_and_a_comps_length_are_as_in_after_effects() {
+    let out = Fx::new().ok(
+        r#"
+        var c = app.project.items.addComp("C", 100, 100, 1, 5, 25), s = c.layers.addSolid([1, 0, 0], "s", 10, 10, 1), r = [];
+        var tr = s.property("ADBE Transform Group"), q = tr.property("ADBE Position"), x = tr.property("ADBE Position_0"), z = tr.property("ADBE Position_2");
+        var N = ["Position", "Position_0", "Position_1", "Position_2", "Scale", "Orientation", "Rotate X", "Rotate Y", "Rotate Z"];
+        function can() { for (var o = "", i = 0; i < N.length; i++) o += tr.property("ADBE " + N[i]).canSetExpression ? 1 : 0; return o; }
+        function no(f) { try { f(); return "taken"; } catch (e) { return e.message.replace(/^.*Can not .(.*?). with.*hidden\.$/, "$1 is refused"); } }
+        r.push(can()); s.threeDLayer = true; r.push(can()); q.dimensionsSeparated = true; r.push(can()); s.threeDLayer = false; r.push(can());
+        r.push(no(function () { q.setValue([1, 2]); }), no(function () { q.setValueAtTime(1, [1, 2]); }), no(function () { q.expression = "[1,1]"; }), no(function () { z.setValue(5); }), no(function () { x.setValue(50); }));
+        q.dimensionsSeparated = false; r.push(no(function () { x.setValue(7); }), no(function () { tr.property("ADBE Rotate X").addKey(1); }),
+            no(function () { s.property("ADBE Material Options Group").property("ADBE Ambient Coefficient").setValue(50); }), s.property("ADBE Mask Parade").addProperty("ADBE Mask Atom").propertyType === PropertyType.NAMED_GROUP);
+        q.setValueAtTime(0, [1, 1]); q.setValueAtTime(1, [2, 2]); s.selected = false;
+        function told() { return [q.selected, q.keySelected(1), q.keySelected(2), s.selected].map(Number).join(""); }
+        q.setSelectedAtKey(1, true); r.push(told()); q.setSelectedAtKey(1, false); r.push(told()); q.selected = false; q.selected = true; r.push(told());
+        var n = c.layers.addNull(4); r.push(told()); q.selected = true; q.removeKey(1); r.push([q.selected, q.keySelected(1)].join());
+        var m = c.markerProperty; m.setValueAtTime(1, new MarkerValue("a")); m.setValueAtTime(2, new MarkerValue("b"));
+        r.push(m.keySelected(1)); m.setSelectedAtKey(2, true); r.push([m.keySelected(1), m.keySelected(2), m.selected, m.selectedKeys].join(), no(function () { m.keySelected(5); }));
+        function long() { return [c.time, c.workAreaStart, c.workAreaDuration, s.outPoint, n.outPoint].map(function (v) { return Math.round(v * 100) / 100; }).join(); }
+        c.time = 4; c.workAreaStart = 1; c.workAreaDuration = 3; r.push(long()); c.duration = 2; r.push(long()); c.duration = 1; r.push(long()); c.duration = 6; r.push(long());
+        r.push(no(function () { c.time = -5; }));
+        r"#,
+    );
+    assert_eq!(
+        out,
+        norm(json!([
+            "100010001",
+            "100011111",
+            "011111111",
+            "011010001",
+            "set value is refused",
+            "set value at time is refused",
+            "set expression is refused",
+            "set value is refused",
+            "taken",
+            "set value is refused",
+            "addKey is refused",
+            "set value is refused",
+            true,
+            "1101",
+            "1001",
+            "1111",
+            "0000",
+            "false,false",
+            false,
+            "false,true,true,2",
+            "After Effects error: Unable to call “keySelected” because of parameter 1. Value 5 out of range 1 to 2.",
+            "4,1,3,5,4",
+            "1.96,1,1,5,4",
+            "0.96,0.96,0.04,5,4",
+            "0.96,0.96,5.04,5,4",
+            "After Effects error: Unable to set “time”. Value -5 out of range 0 to 10800."
+        ]))
+    );
+}
+
+/// A comp that moves to another folder, and one in a folder that moves, stay where they are in
+/// time and with what is selected in them (AE 26.2.1).
+#[test]
+fn a_comp_keeps_its_time_and_selection_when_it_moves() {
+    let out = Fx::new().ok(
+        r#"
+        var P = app.project.items, r = [], c = P.addComp("C", 100, 100, 1, 5, 25), o = P.addComp("O", 100, 100, 1, 5, 25);
+        var s = c.layers.addSolid([1, 0, 0], "s", 10, 10, 1), f = P.addFolder("F"), g = P.addFolder("G"), q = s.property("ADBE Transform Group").property("ADBE Position");
+        q.setValueAtTime(0, [1, 1]); q.setValueAtTime(1, [2, 2]); q.setSelectedAtKey(2, true); o.time = 1; c.time = 2; c.selected = true;
+        var m = s.property("ADBE Mask Parade").addProperty("ADBE Mask Atom"); m.selected = true;
+        function told() {
+            r.push([c.time, o.time, m.selected, s.selected, q.selected, q.keySelected(1), q.keySelected(2), c.selected, c.selectedLayers.length, c.selectedProperties.length].map(Number).join(""));
+        }
+        told(); c.parentFolder = f; o.parentFolder = f; told(); f.parentFolder = g; told(); c.parentFolder = app.project.rootFolder; told();
+        r"#,
+    );
+    assert_eq!(out, norm(json!(vec!["2111101112"; 4])));
+}
+
+/// A stroke has all seven of its dashes, hidden until they are added (AE 26.2.1; once taken
+/// away they are at 10 again, where AE keeps what they were).
+#[test]
+fn dashes_are_hidden_until_they_are_added() {
+    let out = Fx::new().ok(
+        r#"
+        var c = app.project.items.addComp("C", 100, 100, 1, 5, 25), r = [];
+        var d = c.layers.addShape().property("ADBE Root Vectors Group").addProperty("ADBE Vector Graphic - Stroke").property("ADBE Vector Stroke Dashes");
+        var D = "ADBE Vector Stroke Dash 1", G = "ADBE Vector Stroke Gap 1", O = "ADBE Vector Stroke Offset";
+        function no(f) { try { f(); return "taken"; } catch (e) { return e.message.replace(/^.*Can not .(.*?). with.*hidden\.$/, "$1 is refused").replace("After Effects error: ", ""); } }
+        function told(n) { var p = d.property(n); return [p.value, p.canSetExpression, p.isModified, p.numKeys, p.expression, p.propertyValueType, p.valueAtTime(0, false)].join("|"); }
+        for (var i = 1, all = []; i <= d.numProperties; i++) all.push(d.property(i).name + ":" + d.property(i).value);
+        r.push(all.join(), told(G), no(function () { d.property(D).remove(); }), no(function () { d.property(G).setValue(1); }), no(function () { d.property(G).expression = "1"; }),
+            no(function () { d.property(G).setValueAtTime(1, 5); }), no(function () { d.property(G).addKey(1); }), no(function () { d.property(G).setValuesAtTimes([1], [5]); }),
+            no(function () { d.property(G).selected = true; }), no(function () { d.addProperty("x"); }), no(function () { d.property(G).nearestKeyIndex(0); }), no(function () { d.property(G).removeKey(1); }));
+        d.addProperty(O); r.push([told(O), d.property(D).canSetExpression].join()); d.property(O).setValue(7); r.push(told(O)); d.property(O).remove(); r.push(told(O).slice(2));
+        d.addProperty(D); r.push(told(D)); d.property(D).setValue(33); d.addProperty(D); r.push(told(D)); d.property(D).setValueAtTime(1, 5); d.property(D).setValueAtTime(2, 9); r.push(told(D)); d.property(D).remove(); r.push(told(D));
+        r"#,
+    );
+    assert_eq!(
+        out,
+        norm(json!([
+            "Dash:10,Gap:10,Dash 2:10,Gap 2:10,Dash 3:10,Gap 3:10,Offset:0",
+            "10|false|false|0||6417|10",
+            "taken",
+            "set value is refused",
+            "set expression is refused",
+            "set value at time is refused",
+            "addKey is refused",
+            "set value at times is refused",
+            "set selected is refused",
+            "Can not add a property with name “x” to this PropertyGroup.",
+            "Can not operations on keys for this property because it has no keyframes.",
+            "Unable to call “removeKey” because of parameter 1. The range has no values.",
+            "0|true|false|0||6417|0,false",
+            "7|true|true|0||6417|7",
+            "false|false|0||6417|0",
+            "10|true|false|0||6417|10",
+            "33|true|true|0||6417|33",
+            "5|true|true|2||6417|5",
+            "10|false|false|0||6417|10"
+        ]))
+    );
+}
+
 /// The match names, names and order of the properties of shapes, text and layers: what AE 26.2.1
 /// (in English) says to the same script.
 #[test]

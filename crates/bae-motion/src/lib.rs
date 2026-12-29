@@ -86,6 +86,7 @@ pub mod camera_track;
 pub mod cleanup;
 pub mod comp;
 pub mod comp_from_items;
+mod comp_length;
 pub mod content;
 pub mod data;
 pub mod dimensions;

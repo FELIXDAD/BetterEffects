@@ -49,6 +49,8 @@ pub(crate) struct RunState<'a, 'e, 't> {
     pub effect_defs: Option<std::sync::Arc<bae_app::Registry<bae_model::EffectDef>>>,
     /// The comp `comp.openInViewer()` opened (`app.project.activeItem`).
     pub opened: Option<PrimPath>,
+    /// Where the comp that was open when the run began is, once something moved.
+    pub active_now: Option<PrimPath>,
     /// Version of the project and selection visible to this run.
     pub generation: u32,
     /// The lists of layers and items the script counts in.
@@ -677,6 +679,9 @@ impl RunState<'_, '_, '_> {
                     return middle([side("width")?, side("height")?]);
                 }
             }
+            a if bae_motion::shape_dash::DASHES.contains(&a) => {
+                return Some(Value::Float(bae_motion::shape_dash::ADDED));
+            }
             _ => {}
         }
         let kind = stage.prim(path)?.prim_type().cloned()?;
@@ -833,9 +838,8 @@ impl RunState<'_, '_, '_> {
                 }
                 crate::ScriptClipboard::Layers(copied) => {
                     let comp = self
-                        .opened
-                        .clone()
-                        .or_else(|| self.env.active_comp.clone())
+                        .active_comp()
+                        .cloned()
                         .ok_or("Paste needs an active composition")?;
                     let out =
                         self.invoke("layer.paste", json!({"comp": comp, "layers": copied}))?;
@@ -1038,6 +1042,29 @@ impl RunState<'_, '_, '_> {
         Ok(info)
     }
 
+    /// What AE has hidden on a layer now (26.2.1): what is for one in 3D while it is in 2D,
+    /// Position while its dimensions are separated, and the three while they are not.
+    fn hides(&self, path: &PrimPath, attr: &str) -> bool {
+        let stage = self.stage();
+        let is = |attr: &str| {
+            let on = stage.prim(path).and_then(|v| query::static_value(&v, attr));
+            on.and_then(|v| v.as_bool()) == Some(true)
+        };
+        let flat = || {
+            let kind = query::layer_kind(stage, path);
+            !is("three_d") && !matches!(kind.as_deref(), Some("camera" | "light"))
+        };
+        let hides = match attr {
+            "transform:position" => is("transform:separate_dimensions"),
+            "transform:position_x" | "transform:position_y" => !is("transform:separate_dimensions"),
+            "transform:position_z" => !is("transform:separate_dimensions") || flat(),
+            "transform:orientation" | "transform:rotation_x" | "transform:rotation_y" => flat(),
+            _ => attr.starts_with("material:") && flat(),
+        };
+        // (Shape groups have a Position, too.)
+        hides && query::is_layer(stage, path)
+    }
+
     /// `setValue` (`key` false) or `setValueAtTime` (`key` true).
     fn set(&mut self, args: &Json) -> R {
         let path = path(args, "path")?;
@@ -1045,6 +1072,16 @@ impl RunState<'_, '_, '_> {
         let key = args.get("key").and_then(Json::as_bool).unwrap_or(false);
         let value = arg(args, "value")?;
         view(self.stage(), &path)?;
+        if self.hides(&path, &attr) {
+            let what = if key {
+                "set value at time"
+            } else {
+                "set value"
+            };
+            return Err(format!(
+                "After Effects error: Can not “{what}” with this property, because the property or a parent property is hidden."
+            ));
+        }
         let t = seconds(args, "time").unwrap_or_else(|| self.now(&path));
         let kt = self.key_time(&path, t);
         let animated =
@@ -1417,11 +1454,41 @@ impl RunState<'_, '_, '_> {
     fn select_in_comp(&mut self, layers: Vec<PrimPath>) {
         let stage = self.tx.stage();
         let comp = layers.first().and_then(|l| query::owning_comp(stage, l));
-        self.selected
-            .retain(|l| stage.has_prim(l) && query::owning_comp(stage, l) != comp);
+        let stays = |p: &PrimPath| stage.has_prim(p) && query::owning_comp(stage, p) != comp;
+        self.selected.retain(stays);
+        self.selected_props.retain(|(p, _)| stays(p));
+        self.selected_keys.retain(|k| stays(&k.path));
+        self.selected_groups.retain(stays);
         self.selected.extend(layers);
         self.selection_changed = true;
         self.generation += 1;
+    }
+
+    /// What the run has of `from` is of `to` now.
+    fn follow(&mut self, from: &PrimPath, to: &PrimPath) {
+        for comp in query::comps(self.stage()) {
+            let Some(was) = comp.reparent(to, from) else {
+                continue;
+            };
+            let time = self.comp_time(&was);
+            self.playheads.remove(&was);
+            self.playheads.insert(comp, time);
+        }
+        let go = |p: &mut PrimPath| {
+            if let Some(now) = p.reparent(from, to) {
+                *p = now;
+            }
+        };
+        if self.active_now.is_none() {
+            self.active_now = self.env.active_comp.clone();
+        }
+        self.active_now.iter_mut().for_each(go);
+        self.opened.iter_mut().for_each(go);
+        self.selected.iter_mut().for_each(go);
+        self.selected_groups.iter_mut().for_each(go);
+        self.selected_items.iter_mut().for_each(go);
+        (self.selected_props.iter_mut()).for_each(|(p, _)| go(p));
+        (self.selected_keys.iter_mut()).for_each(|k| go(&mut k.path));
     }
 
     /// The selected layers still there; `comp`: only its.
@@ -1439,7 +1506,9 @@ impl RunState<'_, '_, '_> {
 
     /// The comp `app.project.activeItem` returns.
     pub(crate) fn active_comp(&self) -> Option<&PrimPath> {
-        self.opened.as_ref().or(self.env.active_comp.as_ref())
+        (self.opened.as_ref())
+            .or(self.active_now.as_ref())
+            .or(self.env.active_comp.as_ref())
     }
 
     fn set_comp(&mut self, args: &Json) -> R {
@@ -1469,7 +1538,8 @@ impl RunState<'_, '_, '_> {
                 return Ok(Json::Null);
             }
             "duration" => {
-                params["duration"] = json!(flicks(value.as_f64().ok_or("expected seconds")?))
+                let duration = flicks(value.as_f64().ok_or("expected seconds")?);
+                return self.set_comp_duration(&comp, duration);
             }
             "bgColor" => {
                 let n: Vec<f64> = value
@@ -1534,6 +1604,23 @@ impl RunState<'_, '_, '_> {
             other => return Err(format!("comp.{other} cannot be set from a script")),
         }
         self.invoke("comp.set_settings", params)
+    }
+
+    /// The playhead stays inside the new length (AE 26.2.1).
+    fn set_comp_duration(&mut self, comp: &PrimPath, duration: Time) -> R {
+        let out = self.invoke(
+            "comp.set_settings",
+            json!({ "comp": comp, "duration": duration }),
+        )?;
+        let now = query::comp_info(self.stage(), comp).ok_or("expected composition")?;
+        let last = now.playhead_time(now.duration);
+        if self.comp_time(comp) > last {
+            if let Some(view) = self.env.view {
+                view.set_time(&now, last);
+            }
+            self.playheads.insert(comp.clone(), last);
+        }
+        Ok(out)
     }
 
     fn effect(&self, path: &PrimPath) -> R {
@@ -1646,22 +1733,40 @@ struct Moves {
     list: Vec<(PrimPath, PrimPath)>,
 }
 
+/// Takes in what the run's commands moved since the last time; what the run
+/// holds of it (playheads, the selection) goes along, as in AE.
+pub(crate) fn note_moves(s: &mut RunState<'_, '_, '_>) {
+    let seen = s.tx.memo::<Moves>().seen;
+    let changes = s.tx.changes();
+    if changes.len() == seen {
+        return;
+    }
+    let moved: Vec<_> = changes[seen..]
+        .iter()
+        .filter_map(|change| match change {
+            Change::PrimMoved { from, to } if from != to && !query::is_layer(s.tx.stage(), to) => {
+                Some((from.clone(), to.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    let count = changes.len();
+    for (from, to) in &moved {
+        s.follow(from, to);
+    }
+    let moves = s.tx.memo::<Moves>();
+    moves.seen = count;
+    moves.list.extend(moved);
+}
+
 /// `args` with the paths of prims that a command of this run moved since the
 /// script got them (`comp.parentFolder = …` moves the comp and its layers)
 /// forwarded to where the prims are now: AE's objects stay valid when their
 /// item moves. Layers a precompose moved are not followed: AE's objects of
 /// them become invalid. `None` when nothing needs forwarding.
 fn forward_moves(s: &mut RunState<'_, '_, '_>, args: &Json) -> Option<Json> {
-    let mut moves = std::mem::take(s.tx.memo::<Moves>());
-    for change in &s.tx.changes()[moves.seen..] {
-        if let Change::PrimMoved { from, to } = change
-            && from != to
-            && !query::is_layer(s.tx.stage(), to)
-        {
-            moves.list.push((from.clone(), to.clone()));
-        }
-    }
-    moves.seen = s.tx.changes().len();
+    note_moves(s);
+    let moves = std::mem::take(s.tx.memo::<Moves>());
     let stage = s.tx.stage();
     let out = (!moves.list.is_empty() && holds_moved(stage, &moves.list, args)).then(|| {
         let mut args = args.clone();
@@ -2172,6 +2277,15 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             let now = now.or_else(|| style_value(&prim, &attr).map(layer_styles::Field::initial));
             Ok(json!(start.is_none() || now != start))
         }
+        // The dashes, gaps and offset a stroke has.
+        "dashes" => {
+            let stroke = path(args, "path")?;
+            let mut all = bae_motion::shape_dash::dashes(s.stage(), &stroke);
+            if !all.is_empty() || query::attr_spec(s.stage(), &stroke, "dash_offset").is_some() {
+                all.push("dash_offset");
+            }
+            Ok(json!(all))
+        }
         // `AVItem.proxySource`: the proxy's own footage.
         "proxy" => {
             let item = path(args, "path")?;
@@ -2259,6 +2373,7 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             }
             Ok(Json::Null)
         }
+        "groupSelected" => Ok(json!(s.selected_groups.contains(&path(args, "path")?))),
         "selectGroup" => {
             let p = path(args, "path")?;
             s.generation += 1;
@@ -2343,7 +2458,7 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             }
             // The selection belongs to the comp that was active (the
             // Timeline clears it too).
-            if s.opened.as_ref().or(s.env.active_comp.as_ref()) != Some(&comp) {
+            if s.active_comp() != Some(&comp) {
                 s.selected.clear();
                 s.selected_props.clear();
                 s.selected_keys.clear();
@@ -2436,6 +2551,7 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             }))
         }
         "set" => s.set(args),
+        "hidden" => Ok(json!(s.hides(&path(args, "path")?, &string(args, "attr")?))),
         // After several values at once (`setValuesAtTimes`), at the comp's time.
         "pluginHears" => {
             let (path, attr) = (path(args, "path")?, string(args, "attr")?);
@@ -2547,10 +2663,14 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
         }
         "removeKey" => {
             let (p, attr, t) = s.key_at(args)?;
-            s.invoke(
+            let out = s.invoke(
                 "key.delete",
                 json!({ "keys": [{ "path": p, "attr": attr, "time": t }] }),
-            )
+            )?;
+            // The others are not selected any more, nor is the property (AE).
+            s.selected_keys.retain(|k| k.path != p || *k.attr != *attr);
+            s.selected_props.retain(|(q, a)| *q != p || *a != attr);
+            Ok(out)
         }
         "setInterpolation" => {
             let (p, attr, t) = s.key_at(args)?;

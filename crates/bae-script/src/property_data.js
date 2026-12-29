@@ -198,7 +198,10 @@
     maxValue: function () { return limit(this, "max", "maximum"); },
     unitsText: function () { return UNITS[g.app.isoLanguage === "zh_CN" ? "zh" : "en"][known(this).unit] || ""; },
     canVaryOverTime: function () { return known(this).varies; },
-    canSetExpression: function () { return known(this).expression; },
+    canSetExpression: function () {
+      if (__lib.isHidden(this)) return false;
+      return known(this).expression || this.isSeparationFollower;
+    },
     active: yes, elided: no, isEffect: no, isMask: no, canSetEnabled: no
   });
   // A name and the eye switch: what AE says of a property that has neither.
