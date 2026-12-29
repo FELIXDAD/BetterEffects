@@ -299,18 +299,15 @@ fn markers_of_a_trimmed_comp_stay_where_they_are() {
         let comps = after.prims.iter_mut().find(|g| g.name == "comps").unwrap();
         change(&mut comps.children[0], at);
         let after = aep::with_ids(after, Some((&before, &trimmed)));
-        times(&aep::encode_edits(&trimmed, &before, &after, &CONTROLS).unwrap())
+        let bytes = aep::encode_edits(&trimmed, &before, &after, &CONTROLS).unwrap();
+        // (For a look at it in AE.)
+        if let Some(out) = std::env::var_os("BAE_NEW_AEP_OUT") {
+            let to = std::path::Path::new(&out).join("trimmed_comp.aep");
+            std::fs::write(to, &bytes).unwrap();
+        }
+        times(&bytes)
     };
     let layers = |comp: &PrimTree| comp.children.iter().position(|c| c.name == "layers");
-    // A new layer: the ones AE has for itself get other ids.
-    let more = saved(&|comp, _| {
-        let list = &mut comp.children[layers(comp).unwrap()].children;
-        let mut new = list[0].clone();
-        new.name = "Another".into();
-        new.spec.attrs.remove("ae:id");
-        list.push(new);
-    });
-    assert_eq!(more, [0.25, 1.25]);
     let shorter = saved(&|comp, _| {
         let duration = Value::Time(Time::from_seconds(1.5));
         let attrs = &mut comp.spec.attrs;
@@ -332,6 +329,16 @@ fn markers_of_a_trimmed_comp_stay_where_they_are() {
     assert_eq!(moved, [0.25, 1.]);
     let one = saved(&|comp, at| drop(comp.children[at].children.remove(0)));
     assert_eq!(one, [1.25]);
+    // A new layer: the ones AE has for itself get other ids.
+    let more = saved(&|comp, _| {
+        let at = layers(comp).unwrap();
+        let list = &mut comp.children[at].children;
+        let mut new = list[0].clone();
+        new.name = "Another".into();
+        new.spec.attrs.remove("ae:id");
+        list.push(new);
+    });
+    assert_eq!(more, [0.25, 1.25]);
 }
 
 #[test]
