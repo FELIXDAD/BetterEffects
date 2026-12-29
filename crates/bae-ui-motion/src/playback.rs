@@ -2093,7 +2093,7 @@ impl PlaybackPreview {
         let s = self.shared.state.lock().unwrap();
         let times = |v: &mut dyn Iterator<Item = Time>| v.map(|t| t.0).collect::<Vec<_>>();
         format!(
-            "running={} epoch={} scene_rev={:?} cache={} demand={:?} queued={:?} ready={:?} failed={:?} shown={:?} shutdown={}",
+            "running={} epoch={} scene_rev={:?} cache={} demand={:?} queued={:?} ready={:?} failed={:?} shown={:?} shutdown={} in RAM={:?} uncached={:?} idle={:?}",
             self.running,
             s.epoch,
             s.demand.as_ref().map(|d| d.scene.key.revision),
@@ -2108,6 +2108,15 @@ impl PlaybackPreview {
                 .as_ref()
                 .map(|r| (r.time.0, r.rect, r.image().is_some())),
             s.shutdown,
+            s.demand.as_ref().map(|d| {
+                let there = |t: &Time| s.cache.ram.contains(&d.scene.key.frame(*t));
+                let same = s.cache.scene.as_ref() == Some(&d.scene.key);
+                (times(&mut d.times.iter().copied().filter(there)), same)
+            }),
+            times(&mut s.cache.uncached.iter().copied()),
+            s.demand
+                .as_ref()
+                .map(|d| (d.idle.is_some(), d.idle_allowance, d.display_times)),
         )
     }
 
