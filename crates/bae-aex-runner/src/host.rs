@@ -5563,6 +5563,37 @@ pub struct Module {
     _library: std::mem::ManuallyDrop<libloading::Library>,
 }
 
+/// Element 3D can spin in the NVIDIA OpenCL/OpenGL interop on its first
+/// frame. Keep the loading thread on one processor during setup only.
+#[cfg(windows)]
+fn element_setup_affinity() -> impl Drop {
+    use windows_sys::Win32::System::Threading::{
+        GetActiveProcessorGroupCount, GetCurrentProcessorNumber, GetCurrentThread,
+        SetThreadAffinityMask,
+    };
+
+    struct Restore(usize, std::marker::PhantomData<*mut ()>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if self.0 != 0 {
+                // SAFETY: this guard cannot leave the thread whose mask it saved.
+                unsafe { SetThreadAffinityMask(GetCurrentThread(), self.0) };
+            }
+        }
+    }
+
+    // SAFETY: the current CPU is allowed for this thread. A single mask
+    // cannot restore affinity spanning multiple processor groups.
+    let old = unsafe {
+        if GetActiveProcessorGroupCount() == 1 {
+            SetThreadAffinityMask(GetCurrentThread(), 1usize << GetCurrentProcessorNumber())
+        } else {
+            0
+        }
+    };
+    Restore(old, std::marker::PhantomData)
+}
+
 impl Module {
     /// Loads effect `effect` of `path` and runs its global and parameter
     /// setup.
@@ -5590,6 +5621,9 @@ impl Module {
             Some((file.library.clone(), resources));
         crate::gaps::of(path);
         let loading = crate::crash::doing("loading");
+        #[cfg(windows)]
+        let _affinity =
+            (descriptor.match_name.as_str() == "VIDEOCOPILOT 3DArray").then(element_setup_affinity);
         // SAFETY: loading a plug-in runs its initialisers; that is what this
         // process is for.
         let library = unsafe { open_library(&file.library) }?;
@@ -7910,6 +7944,35 @@ fn descriptor(index: u32, def: &ae::PF_ParamDef) -> ParamDescriptor {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn element_setup_restores_the_loading_thread() {
+        use windows_sys::Win32::System::Threading::{
+            GetActiveProcessorGroupCount, GetCurrentThread, GetThreadGroupAffinity,
+        };
+
+        let affinity = || {
+            let mut group = Default::default();
+            // SAFETY: the current thread and writable storage for its affinity.
+            let ok = unsafe { GetThreadGroupAffinity(GetCurrentThread(), &mut group) };
+            assert_ne!(ok, 0);
+            (group.Group, group.Mask)
+        };
+        let before = affinity();
+        let during = {
+            let _guard = element_setup_affinity();
+            affinity()
+        };
+        assert_eq!(affinity(), before);
+        // SAFETY: the system query takes no arguments.
+        if unsafe { GetActiveProcessorGroupCount() } == 1 {
+            assert_eq!(during.1.count_ones(), 1);
+            assert_ne!(during.1 & before.1, 0);
+        } else {
+            assert_eq!(during, before);
+        }
+    }
 
     /// The second parameter of an id has 1000 more, as in AE's projects, and
     /// says which id BAE gave it before; ids that nobody repeats stay, and so
