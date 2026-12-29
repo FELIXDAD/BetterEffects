@@ -1,0 +1,493 @@
+   Compiling serde_core v1.0.229
+   Compiling windows-link v0.2.1
+   Compiling cfg-if v1.0.5
+   Compiling stable_deref_trait v1.2.1
+   Compiling foldhash v0.2.0
+   Compiling equivalent v1.0.3
+   Compiling allocator-api2 v0.2.21
+   Compiling libm v0.2.16
+   Compiling bytemuck v1.25.2
+   Compiling thiserror v2.0.21
+   Compiling hashbrown v0.17.1
+   Compiling scopeguard v1.2.0
+   Compiling lock_api v0.4.14
+   Compiling zerocopy v0.8.63
+   Compiling num-traits v0.2.19
+   Compiling windows-sys v0.61.2
+   Compiling serde v1.0.229
+   Compiling either v1.19.0
+   Compiling byteorder v1.5.0
+   Compiling indexmap v2.14.2
+   Compiling smallvec v1.16.6
+   Compiling arrayvec v0.7.8
+   Compiling parking_lot_core v0.9.12
+   Compiling simd-adler32 v0.3.10
+   Compiling parking_lot v0.12.5
+   Compiling memchr v2.8.3
+   Compiling adler2 v2.0.1
+   Compiling hashbrown v0.16.1
+   Compiling zerofrom v0.1.8
+   Compiling serde_json v1.0.154
+   Compiling num-integer v0.1.47
+   Compiling yoke v0.8.4
+   Compiling crc32fast v1.5.5
+   Compiling miniz_oxide v0.9.1
+   Compiling tracing-core v0.1.36
+   Compiling rustc-hash v2.1.3
+   Compiling zlib-rs v0.6.8
+   Compiling num-bigint v0.4.8
+   Compiling hash32 v0.2.1
+   Compiling itertools v0.11.0
+   Compiling spin v0.9.9
+   Compiling thiserror v1.0.69
+   Compiling heapless v0.7.17
+   Compiling flate2 v1.1.11
+   Compiling num-rational v0.4.2
+   Compiling num-iter v0.1.46
+   Compiling hash32 v0.3.1
+   Compiling num-complex v0.4.6
+   Compiling cobs v0.3.0
+   Compiling getrandom v0.2.17
+   Compiling pin-project-lite v0.2.18
+   Compiling cpufeatures v0.3.1
+   Compiling constant_time_eq v0.4.2
+   Compiling blake3 v1.8.7
+   Compiling tracing v0.1.44
+   Compiling rand_core v0.6.4
+   Compiling postcard v1.1.3
+   Compiling num v0.4.3
+   Compiling getrandom v0.3.4
+   Compiling ppv-lite86 v0.2.21
+   Compiling thread_local v1.1.10
+   Compiling append-only-bytes v0.1.12
+   Compiling loro-rle v1.6.0
+   Compiling rand_chacha v0.3.1
+   Compiling arbitrary v1.5.0
+   Compiling ahash v0.8.12
+   Compiling serde_columnar v0.3.14
+   Compiling heapless v0.9.4
+   Compiling getrandom v0.4.3
+   Compiling safe_arch v0.7.4
+   Compiling windows-result v0.4.1
+   Compiling windows-strings v0.5.1
+   Compiling rand_core v0.9.5
+   Compiling arref v0.1.0
+   Compiling twox-hash v2.1.5
+   Compiling nonmax v0.5.5
+   Compiling loro-thunderdome v0.6.2
+   Compiling leb128 v0.2.7
+   Compiling generic-btree v0.10.8
+   Compiling loro-common v1.18.0 (D:\a\BetterEffects\BetterEffects\vendor\loro-common)
+   Compiling lz4_flex v0.11.7
+   Compiling rand_xoshiro v0.7.0
+   Compiling wide v0.7.33
+   Compiling windows-core v0.62.2
+   Compiling quick_cache v0.6.24
+   Compiling rand v0.8.8
+   Compiling heapless v0.8.0
+   Compiling bitflags v2.13.2
+   Compiling archery v1.2.3
+   Compiling bytes v1.12.2
+   Compiling diff v0.1.13
+   Compiling xxhash-rust v0.8.21
+   Compiling imbl-sized-chunks v0.2.0
+   Compiling yansi v1.0.1
+   Compiling ensure-cov v0.1.0
+   Compiling loro-kv-store v1.18.0
+   Compiling pretty_assertions v1.4.1
+   Compiling imbl v7.0.2
+   Compiling loro-delta v1.18.0
+   Compiling loro_fractional_index v1.18.0
+   Compiling itertools v0.12.1
+   Compiling md5 v0.7.0
+   Compiling zerovec v0.11.9
+   Compiling zeroize v1.9.2
+   Compiling ref-cast v1.0.27
+   Compiling constant_time_eq v0.6.1
+   Compiling bae-model v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-model)
+   Compiling windows-threading v0.2.1
+   Compiling log v0.4.35
+   Compiling tinyvec v1.13.3
+   Compiling dyn-clone v1.0.20
+   Compiling typed-path v0.13.0
+   Compiling loro-internal v1.18.0 (D:\a\BetterEffects\BetterEffects\vendor\loro-internal)
+   Compiling unicode-normalization v0.1.26
+   Compiling schemars v1.2.3
+   Compiling zip v9.8.0
+   Compiling windows-future v0.3.2
+   Compiling windows-collections v0.3.2
+   Compiling windows-numerics v0.3.1
+   Compiling writeable v0.6.4
+   Compiling windows v0.62.2
+   Compiling crossbeam-utils v0.8.23
+   Compiling crossbeam-epoch v0.9.21
+   Compiling rquickjs-sys v0.15.0
+   Compiling tinystr v0.8.5
+   Compiling litemap v0.8.3
+   Compiling icu_locale_core v2.4.0
+   Compiling crossbeam-deque v0.8.8
+   Compiling potential_utf v0.1.6
+   Compiling zerotrie v0.2.5
+   Compiling utf_types v1.0.0
+   Compiling utf8_iter v1.1.0
+   Compiling icu_provider v2.4.0
+   Compiling rayon-core v1.13.0
+   Compiling rquickjs-core v0.15.0
+   Compiling loro v1.18.0
+   Compiling bae-anim v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-anim)
+   Compiling font-types v0.12.7
+   Compiling rustc-hash v1.1.0
+   Compiling naga-types v30.0.2
+   Compiling read-fonts v0.46.0
+   Compiling rquickjs v0.15.0
+   Compiling rayon v1.12.0
+   Compiling icu_collections v2.3.0
+   Compiling miniz_oxide v0.8.9
+   Compiling glam v0.34.3
+   Compiling bit-vec v0.9.1
+   Compiling anstyle v1.0.14
+   Compiling utf8parse v0.2.2
+   Compiling unicode-width v0.2.3
+   Compiling once_cell_polyfill v1.70.2
+   Compiling anstyle-wincon v3.0.11
+   Compiling codespan-reporting v0.13.1
+   Compiling anstyle-parse v1.0.0
+   Compiling bit-set v0.10.0
+   Compiling anstyle-query v1.1.5
+   Compiling arc-swap v1.9.5
+   Compiling half v2.7.1
+   Compiling polycool v0.4.0
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling colorchoice v1.0.5
+   Compiling static_assertions v1.1.0
+   Compiling raw-window-handle v0.6.2
+   Compiling wgpu-types v30.0.2
+   Compiling anstream v1.0.0
+   Compiling kurbo v0.13.1
+   Compiling naga v30.0.2
+   Compiling bae-app v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-app)
+   Compiling icu_locale_fallback_data v2.3.0
+   Compiling icu_properties_data v2.3.0
+   Compiling rust-motion-cms v1.1.0
+   Compiling bae-color v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-color)
+   Compiling option-ext v0.2.0
+   Compiling lazy_static v1.5.1
+   Compiling clap_lex v1.1.2
+   Compiling presser v0.3.1
+   Compiling gpu-allocator v0.28.0
+   Compiling clap_builder v4.6.7
+   Compiling sharded-slab v0.1.7
+   Compiling dirs-sys v0.5.0
+   Compiling wgpu-naga-bridge v30.0.2
+   Compiling rust-motion-color v1.1.0
+   Compiling icu_properties v2.3.0
+   Compiling icu_locale_fallback v2.3.0
+   Compiling icu_segmenter_data v2.3.0
+   Compiling icu_normalizer_data v2.3.0
+   Compiling skrifa v0.49.0
+   Compiling tracing-log v0.2.0
+   Compiling nu-ansi-term v0.50.3
+   Compiling ordered-float v5.5.1
+   Compiling libloading v0.8.9
+   Compiling zune-core v0.5.3
+   Compiling profiling v1.0.18
+   Compiling parlance v0.1.1
+   Compiling renderdoc-sys v1.1.0
+   Compiling linebender_resource_handle v0.1.1
+   Compiling memmap2 v0.9.12
+   Compiling range-alloc v0.1.5
+   Compiling wgpu-hal v30.0.2 (D:\a\BetterEffects\BetterEffects\vendor\wgpu-hal)
+   Compiling fontique v0.13.0
+   Compiling zune-jpeg v0.5.15
+   Compiling tracing-subscriber v0.3.23
+   Compiling icu_normalizer v2.3.0
+   Compiling icu_segmenter v2.3.0
+   Compiling parley_data v0.13.0
+   Compiling rust-motion-psd v1.1.0
+   Compiling directories v6.0.0
+   Compiling clap v4.6.8
+   Compiling anyhow v1.0.104
+   Compiling linesweeper v0.5.0
+   Compiling harfrust v0.15.0
+   Compiling effectcraft-psd v0.9.2
+   Compiling bae-interop-ae v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-interop-ae)
+   Compiling parley_emoji v0.13.0
+   Compiling parley_engine v0.13.0
+   Compiling bae-interop-psd v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-interop-psd)
+   Compiling bae-vector v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-vector)
+   Compiling bae-platform v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-platform)
+   Compiling wgpu-core-deps-windows-linux-android v30.0.2
+   Compiling wgpu-core v30.0.2 (D:\a\BetterEffects\BetterEffects\vendor\wgpu-core)
+   Compiling libc v0.2.191
+   Compiling parley v0.13.0
+   Compiling uuid v1.29.3
+   Compiling fdeflate v0.3.7
+   Compiling ruzstd v0.9.1
+   Compiling pxfm v0.1.30
+   Compiling bae-interop-ai v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-interop-ai)
+   Compiling moxcms v0.8.1
+   Compiling png v0.18.1
+   Compiling bae-ipc v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-ipc)
+   Compiling wgpu v30.0.2
+   Compiling bae-text v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-text)
+   Compiling bae-vision v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-vision)
+   Compiling bae-script v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-script)
+   Compiling bae-render v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-render)
+   Compiling byteorder-lite v0.1.0
+   Compiling winnow v1.0.5
+   Compiling pollster v0.4.0
+   Compiling bae-gpu v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-gpu)
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling image v0.25.10
+   Compiling bae-motion v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-motion)
+   Compiling ufbx v0.11.8
+   Compiling bae-catalog v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-catalog)
+   Compiling bae-package v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-package)
+   Compiling bae-extendscript v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-extendscript)
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling serde_spanned v1.1.3
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling fastrand v2.5.0
+   Compiling tempfile v3.27.0
+   Compiling toml v1.2.1+spec-1.1.0
+warning: unused variable: `now`
+    --> crates\bae-render\src\export.rs:2821:33
+     |
+2821 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                 ^^^ help: if this is intentional, prefix it with an underscore: `_now`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `drawn`
+    --> crates\bae-render\src\export.rs:2821:45
+     |
+2821 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_drawn`
+
+warning: constant `STRAIGHT` is never used
+  --> crates\bae-render\src\color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INWARDS` is never used
+  --> crates\bae-render\src\color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+warning: method `for_one_frame` is never used
+   --> crates\bae-render\src\source.rs:213:19
+    |
+158 | impl GpuImage {
+    | ------------- method in this implementation
+...
+213 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+
+warning: field `revision` is never read
+  --> crates\bae-render\src\source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+
+   Compiling bae-plugin-sdk v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-plugin-sdk)
+   Compiling bae-i18n v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-i18n)
+   Compiling bae-plugin v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-plugin)
+   Compiling bae-aex-host v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-aex-host)
+warning: `bae-render` (lib) generated 6 warnings (run `cargo fix --lib -p bae-render` to apply 2 suggestions)
+   Compiling bae-aex v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-aex)
+    Finished `test` profile [unoptimized] target(s) in 4m 11s
+     Running unittests src\lib.rs (target\debug\build\bae-aex/f134af810ac06854\out\bae_aex-f134af810ac06854.exe)
+
+running 88 tests
+test catalog::dialog_test::every_installed_plugin_draws ... ignored, loads every installed effect
+test catalog::dialog_test::installed_plugin_answers_a_change ... ignored, asks the installed effect
+test catalog::dialog_test::installed_plugin_draws_its_controls ... ignored, asks the installed effect
+test catalog::dialog_test::preset_round_trip ... ignored, opens the installed effect's preset browser
+test catalog::tests::a_file_that_says_itself_what_it_is_is_asked_once ... ok
+test catalog::tests::localised_categories_read_as_their_english_names ... ok
+test catalog::tests::plug_ins_are_told_of_effects_as_in_ae ... ok
+test catalog::tests::quarantine_blocks_until_the_user_allows_it ... ok
+test catalog::tests::a_file_that_says_itself_what_it_is_says_why_it_is_not_there ... ok
+test catalog::tests::the_cause_is_known_from_what_was_said ... ok
+test catalog::tests::early_exit_saves_project_effects_and_cache_hits_register_first ... ok
+test catalog::tests::another_copy_is_used_where_one_does_not_start ... ok
+test effect::dialog::tests::a_change_asks_the_plugin_what_it_wants_to_know ... ok
+test effect::dialog::tests::an_answer_joins_the_users_change_and_yields_to_later_ones ... ok
+test effect::dialog::tests::deleted_effect_or_layer_signals_missing_target ... ok
+test effect::dialog::tests::empty_reply_reports_failed_input_but_cancel_is_not_an_error ... ok
+test effect::dialog::tests::failed_checkout_does_not_discard_edits_or_a_plugin_message ... ok
+test effect::dialog::tests::layer_locked_while_open_uses_the_command_error ... ok
+test effect::dialog::tests::other_layer_and_other_parameters_survive_dialog_and_undo ... ok
+test effect::dialog::tests::same_parameter_warns_and_undo_restores_the_concurrent_value ... ok
+test effect::drawn::tests::a_panel_gets_its_last_answer_once ... ok
+test effect::drawn::tests::a_plug_in_gets_the_colour_the_user_picks ... ok
+test effect::excess::tests::other_errors_are_no_excess ... ok
+test effect::excess::tests::what_took_too_much_memory_is_not_tried_again ... ok
+test effect::moments::tests::frames_come_with_what_the_ones_before_asked_about ... ok
+test effect::own_blur::tests::a_crash_by_chance_takes_no_blur_away ... ok
+test effect::own_blur::tests::a_plug_in_its_own_blur_ends_goes_on_without ... ok
+test effect::own_blur::tests::a_plug_in_that_crashes_anyway_is_told_as_before ... ok
+test effect::own_blur::tests::a_plug_in_that_hangs_goes_on_without_at_once ... ok
+test effect::own_blur::tests::frames_that_were_under_way_are_drawn_once_more_too ... ok
+test effect::scripts::tests::a_script_runs_on_the_thread_that_serves ... ok
+test effect::scripts::tests::the_scripts_of_a_step_are_one ... ok
+test effect::tests::a_blurred_layers_plug_in_is_told_the_shutter ... ok
+test catalog::tests::what_a_plugin_lacks_is_said_once ... ok
+test effect::tests::a_frame_ahead_gets_no_more_than_it_is_asked_for ... ok
+test effect::tests::a_frame_is_another_picture_when_the_plug_in_says_so ... ok
+test effect::tests::a_frame_is_planned_again_only_for_properties_that_exist ... ok
+test effect::tests::a_card_nearly_full_gets_room ... ok
+test effect::tests::a_full_preview_leaves_room_for_runners ... ok
+test effect::tests::a_path_parameter_is_the_chosen_mask ... ok
+test effect::tests::a_plugin_starts_only_the_runners_the_budget_leaves ... ok
+test effect::tests::a_process_without_any_of_the_card_is_told_apart ... ok
+test effect::tests::a_stretched_layers_clock_is_ae_s ... ok
+test effect::tests::an_old_projects_value_is_found_under_the_former_id ... ok
+test effect::tests::baes_glow_stands_in_for_the_installed_one ... ok
+test catalog::tests::searching_again_touches_only_what_changed ... ok
+test effect::tests::data_between_keyframes_is_drawn_at_every_time ... ok
+test effect::tests::frame_memory_for_many_layers_is_given_back ... ok
+test effect::tests::frames_given_up_are_not_crashes ... ok
+test catalog::tests::what_did_not_start_is_tried_again ... ok
+test effect::tests::keyframes_go_with_their_state ... ok
+test effect::tests::no_runner_starts_on_a_full_card ... ok
+test effect::tests::idle_runners_are_stopped_and_start_again_when_needed ... ok
+test effect::tests::of_many_runners_a_few_stay ... ok
+test effect::tests::plugins_warm_up_one_after_another_once_each ... ok
+test effect::tests::plugins_warm_up_three_at_once_with_memory_to_spare ... ok
+test effect::tests::processes_no_frame_waits_for_leave_the_card_to_others ... ok
+test effect::tests::runner_memory_is_taken_up_to_the_cap_and_given_back ... ok
+test effect::tests::runners_nothing_uses_go_first ... ok
+test effect::tests::runners_start_one_after_another ... ok
+test effect::tests::the_requested_region_is_in_the_inputs_pixels ... ok
+test effect::tests::the_runner_budget_follows_the_memory_and_the_frames ... ok
+test effect::tests::the_runner_warms_up_only_when_there_is_room_and_nothing_else_runs_it ... ok
+test effect::tests::the_same_image_at_other_times_is_known ... ok
+test effect::tests::baes_own_effect_comes_back_when_the_plugin_fails ... ok
+test effect::tests::a_frame_the_plugin_could_not_render_is_reported ... ok
+test effect::tests::there_is_room_for_as_many_runners_as_the_memory_allows ... ok
+test effect::tests::the_warm_up_ramp_is_opaque_black_to_white ... ok
+test effect::tests::time_is_counted_as_in_ae ... ok
+test effect::tests::what_runners_hold_goes_up_and_down ... ok
+test input_reuse::tests::an_input_the_plug_in_wrote_is_written_again ... ok
+test input_reuse::tests::the_same_input_is_written_once ... ok
+test learned::tests::what_is_learned_is_known_next_time ... ok
+test several::tests::a_frame_has_its_place_whenever_it_is_planned ... ok
+test several::tests::one_at_a_time ... ok
+test several::tests::other_settings_are_tried_again ... ok
+test several::tests::the_clock_says_whether_two_are_faster ... ok
+test several::tests::usual_frames_are_in_the_middle_of_their_size ... ok
+test several::tests::what_was_not_at_the_same_time_does_not_count ... ok
+test sound::tests::a_comp_without_its_sound_is_silent_the_second_time ... ok
+test sound::tests::the_next_frame_is_expected_to_ask_alike ... ok
+test stay::tests::those_that_ask_for_idle_time_are_started ... ok
+test effect::tests::values_asked_for_are_evaluated_for_the_next_frames ... ok
+test tree::tests::a_camera_s_point_of_interest_is_its_anchor ... ok
+test tree::tests::a_shape_layer_reads_as_aes_tree ... ok
+test gpu_frame::tests::frames_have_ae_s_rows ... ok
+test tests::a_folder_that_does_not_answer_is_passed_over ... ok
+test effect::tests::plugins_of_every_frame_stay_whatever_the_room ... ok
+
+test result: ok. 84 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 2.68s
+
+     Running unittests src\lib.rs (target\debug\build\bae-aex-host/cb07318fe8af14ff\out\bae_aex_host-cb07318fe8af14ff.exe)
+
+running 88 tests
+test binary::tests::a_mac_bundle_pipl_describes_the_effect ... ok
+test binary::tests::a_dll_says_which_others_it_needs ... ok
+test binary::tests::a_windows_pipl_reads_reversed_codes_and_little_endian_words ... ok
+test answers::tests::the_same_question_is_asked_once ... ok
+test binary::tests::names_are_in_the_systems_letters ... ok
+test binary::tests::windows_plugins_are_read_from_their_dll_resources ... ok
+test binary::tests::a_pipl_with_wrong_lengths_is_read_all_the_same ... ok
+test caps::tests::float_and_tracked_time_require_smartfx ... ok
+test binary::tests::windows_properties_read_the_same_padded_either_way ... ok
+test caps::tests::mfr_modes ... ok
+test caps::tests::legacy_8bit_effect_is_serial_full_frame ... ok
+test caps::tests::threading_names_match_the_c_abi_header ... ok
+test definitions::tests::endless_sliders_can_be_told ... ok
+test general::tests::the_names_of_suites_are_found_in_code ... ok
+test definitions::tests::a_runner_is_told_once ... ok
+test geometry::tests::fixed_roundtrip ... ok
+test geometry::tests::rational ... ok
+test geometry::tests::rect_ops ... ok
+test gpu::tests::routes ... ok
+test ipc::ending_tests::how_a_runner_ended_is_named ... ok
+test ipc::ending_tests::runner_lines_are_logged_by_what_they_say ... ok
+test ipc::patience_tests::a_frame_is_waited_for_while_the_runner_works_on_it ... ok
+test binary::tests::a_plug_in_says_who_made_it ... ok
+test general::tests::who_may_offer_a_suite_is_found_by_its_name ... ok
+test layers::tests::a_list_has_the_number_of_what_is_in_it ... ok
+test keys::tests::keyframes_are_sent_once ... ok
+test memory::tests::a_runner_is_stopped_when_the_memory_stays_short ... ok
+test memory::tests::only_the_largest_that_works_is_stopped_for_others ... ok
+test memory::tests::the_most_follows_the_computers_memory ... ok
+test layers::tests::both_sides_hold_the_same_lists ... ok
+test model::tests::button_flags_are_independent ... ok
+test model::tests::exact_kinds_convert_without_gaps ... ok
+test model::tests::parameters_have_ae_match_names ... ok
+test model::tests::gaps_are_reported_with_requests ... ok
+test model::tests::versions_format ... ok
+test model::tests::parameters_keep_the_type_the_plugin_declared ... ok
+test params::tests::a_number_is_a_value_of_every_numeric_parameter ... ok
+test params::tests::list_validation ... ok
+test params::tests::mapping_rules ... ok
+test model::tests::whole_effect_registers_and_checks_values ... ok
+test params::tests::popup_parsing ... ok
+test params::tests::names_are_byte_limited ... ok
+test params::tests::unset_points_are_their_default_on_the_layer ... ok
+test pipl::tests::feasibility ... ok
+test pipl::tests::match_name_validation ... ok
+test pixel::tests::argb8_exact_and_ordered ... ok
+test pixel::tests::argb16_scale_is_32768 ... ok
+test pixel::tests::f16_rounding ... ok
+test pixel::tests::argb16_through_f32_is_lossless_but_f16_is_not ... ok
+test pixel::tests::float_world_policies_and_gpu_order ... ok
+test pixel::tests::layout_and_rowbytes ... ok
+test pixel::tests::mismatched_buffers_are_rejected ... ok
+test pixel::tests::f16_roundtrip_all_values ... ok
+test process::tests::policy ... ok
+test resolve::tests::order ... ok
+test scan::cineware_tests::cinewares_files_are_known_by_their_name ... ok
+test scan::adobe_tests::a_name_like_adobes_does_not_hide_an_effect ... ok
+test scan::folder_tests::a_copy_without_support_files_has_its_plug_ins_beside_the_program ... ok
+test scan::folder_tests::a_folder_without_the_program_is_no_after_effects ... ok
+test pixel::tests::parallel_matches_sequential ... ok
+test scan::folder_tests::an_older_after_effects_adds_what_only_it_has ... ok
+test scan::folder_tests::the_folder_is_known_from_what_starts_the_program ... ok
+test scan::folder_tests::the_users_scripts_are_those_of_the_newest_version_first ... ok
+test scan::folder_tests::what_others_put_into_after_effects_is_told_from_its_own ... ok
+test scan::folder_tests::folders_are_passed_over_as_after_effects_does ... ok
+test scan::preset_tests::the_newest_after_effects_is_that_of_the_newest_year ... ok
+test scan::folder_tests::a_junction_is_followed_and_a_folder_that_is_shut_is_said ... ok
+test scan::preset_tests::the_program_is_named_without_an_after_effects ... ok
+test scan::preset_tests::the_year_is_in_the_name_of_the_folder ... ok
+test selector::tests::documented_happy_path ... ok
+test selector::tests::every_selector_has_info ... ok
+test selector::tests::hooks_match_the_c_abi_header ... ok
+test selector::tests::ordering_violations ... ok
+test sequence::tests::access_modes ... ok
+test shaders::tests::shader_declares_all_entry_points ... ok
+test smart::tests::blur_style_negotiation ... ok
+test smart::tests::preserve_rgb_propagates ... ok
+test smart::tests::rule_violations ... ok
+test suites::tests::catalog_is_unique_and_hot_paths_are_local ... ok
+test time::tests::best_for_shrinks_subdivisions_to_fit ... ok
+test time::tests::frames_roundtrip_exactly_for_common_rates ... ok
+test time::tests::negative_times_and_foreign_scales ... ok
+test time::tests::subframes_and_rounding ... ok
+test scan::preset_tests::presets_come_from_every_after_effects_that_has_them ... ok
+test ui::tests::a_drawing_travels ... ok
+test scan::preset_tests::the_users_presets_are_found_for_every_version ... ok
+test keys::tests::dragging_does_not_pile_them_up ... ok
+test turns::tests::one_has_a_turn_at_a_time_and_a_pause_after_it ... ok
+
+test result: ok. 88 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+

@@ -1,0 +1,5 @@
+0  cargo clippy -p bae-aex -p bae-aex-host --all-targets --no-deps -- -D warnings
+0  cargo test -p bae-aex -p bae-aex-host --lib --no-fail-fast
+0  cargo xtask dist
+0  mkdir -p built && cp target/dist/BAE-*.zip built/; ls -la built target/release/bae*.exe
+0  cargo xtask size --no-build
