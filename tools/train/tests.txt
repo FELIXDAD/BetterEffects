@@ -1,0 +1,5 @@
+# 0.2.11, the same code: what draws, on Windows. (Without a card kept_pictures has one red that is known.)
+a | -p bae-gpu
+a | -p bae-render --lib
+a | -p bae-render --test render --test effect_inputs --test effect_failures --test masks --test ae_golden
+b | -p bae-effects --test adjustment_edges --test adjustment_modes --test whole_layers --test kept_pictures --test generate --test cc --test matte --test old_software_card
