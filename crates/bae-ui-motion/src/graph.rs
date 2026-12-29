@@ -1050,6 +1050,7 @@ fn curve_color(p: &Prop, dim: usize) -> Color32 {
 fn unit(attr: &str) -> String {
     let u: &str = match attr {
         "transform:scale" | "transform:opacity" | "opacity" | "roundness" => "%",
+        bae_model::effect::OPACITY_ATTR => "%",
         "transform:rotation"
         | "transform:rotation_x"
         | "transform:rotation_y"

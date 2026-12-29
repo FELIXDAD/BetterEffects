@@ -2067,6 +2067,7 @@ fn property_chain(
         let id = attr.strip_prefix("param:").and_then(|i| i.parse().ok());
         match control_param_names(&e.match_name) {
             Some([name, _]) if attr == "param:0001" => name.to_owned(),
+            _ if attr == bae_model::effect::OPACITY_ATTR => "Effect Opacity".to_owned(),
             _ => id
                 .and_then(|id| crate::effect_params::effect_params()?.name(&e.match_name, id))
                 .unwrap_or_else(|| attr.to_owned()),

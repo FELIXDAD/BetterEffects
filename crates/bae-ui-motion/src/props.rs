@@ -963,6 +963,17 @@ pub(crate) fn effect_nodes(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
             if match_name == bae_motion::paint::PAINT {
                 children.extend(paint_strokes(stage, layer, &e));
             }
+            // After the parameters, as in AE.
+            let opacity = bae_model::effect::OPACITY_ATTR;
+            children.push(Node::Group {
+                id: format!("{layer}#{e}#compositing"),
+                label: tr("Compositing Options").to_owned(),
+                children: vec![Node::Prop {
+                    path: e.clone(),
+                    attr: opacity.to_owned(),
+                    label: attr_label(v.prim_type(), opacity, false),
+                }],
+            });
             Some(Node::Group {
                 id: format!("{layer}#{e}"),
                 label: crate::effects::shown_name(stage, &e),

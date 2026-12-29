@@ -9,7 +9,7 @@
   // The numbers BAE keeps in a range have it from there (`ranged`).
   var TABLE = {
     "||%|11": "Ambient Coefficient,Camera Blur Level,Diffuse Coefficient,Hole Bevel Depth,Iris Roundness," +
-      "Layer Fill Opacity2,Light Intensity,Light Shadow Darkness,Light Transmission,Mask Opacity," +
+      "Layer Fill Opacity2,Light Intensity,Light Shadow Darkness,Light Transmission,Mask Opacity,Effect Mask Opacity," +
       "Metal Coefficient,Opacity,Scale,Shininess Coefficient,Specular Coefficient,Text Anchor Point Align," +
       "Text Character Correlation,Text Expressible Amount,Text Levels Max Ease,Text Levels Min Ease," +
       "Text Selector Max Amount,Text Selector Smoothness,Text Wiggly Max Amount,Text Wiggly Min Amount," +
@@ -73,7 +73,7 @@
     "||deg|10": "Light Cone Angle,Text Fill Hue,Text Rotation,Text Rotation X,Text Rotation Y,Text Skew Axis," +
       "Text Stroke Hue,Vector Grad HiLite Angle",
     "||px|10": "Light Shadow Diffusion,Position_0,Position_1,Position_2,Text Anchor Point 3D,Text Position 3D",
-    "1|3||00": "Text Render Order,Text Variable Font Spacing,Vector Shape Direction,Vector Stroke Line Cap," +
+    "1|3||00": "Force CPU GPU,Text Render Order,Text Variable Font Spacing,Vector Shape Direction,Vector Stroke Line Cap," +
       "Vector Stroke Line Join",
     "1|4||00": "Text Anchor Point Option,Text Character Change Type,Text Range Type2,FreePin3 PosPin Type",
     "-100|100|%|11": "Text Percent End,Text Percent Offset,Text Percent Start",

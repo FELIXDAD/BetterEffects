@@ -5482,7 +5482,17 @@ fn brush_drag_in_the_layer_panel_paints_one_stroke() {
     };
     let fx = crate::props::effect_nodes(&h.stage, &solid);
     let (_, rows) = label(&fx[0]);
-    let (brush, parts) = label(rows.last().unwrap());
+    let [.., brush, compositing] = &rows[..] else {
+        panic!("{rows:?}")
+    };
+    let (compositing, options) = label(compositing);
+    assert_eq!(
+        compositing, "Compositing Options",
+        "every effect has them last"
+    );
+    let options: Vec<String> = options.iter().map(|n| label(n).0).collect();
+    assert_eq!(options, ["Effect Opacity"]);
+    let (brush, parts) = label(brush);
     assert_eq!(brush, "Brush 1");
     let names: Vec<String> = parts.iter().map(|n| label(n).0).collect();
     assert_eq!(names, ["Path", "Stroke Options", "Transform: Brush 1"]);
