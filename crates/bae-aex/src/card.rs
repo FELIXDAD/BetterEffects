@@ -21,6 +21,9 @@ pub(crate) const PICTURE: [u32; 2] = [1920, 1080];
 /// not count, the fastest of the others does.
 pub(crate) const TIMES: usize = 3;
 
+/// For how many frames it is put off while neither side renders the picture.
+pub(crate) const TRIES: u8 = 3;
+
 /// How much of the processor's time the card may take: about as fast is no reason to use it,
 /// or every computer would come to another answer.
 const WORTH: f32 = 0.8;

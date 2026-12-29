@@ -126,6 +126,8 @@ pub struct Plugin {
     own_blur: own_blur::OwnBlur,
     /// Whether it renders on the graphics card, if it can; found out before its first frame.
     card: Mutex<Option<crate::card::OnCard>>,
+    /// How many frames that has been put off for ([`crate::card::TRIES`]).
+    card_tries: std::sync::atomic::AtomicU8,
 }
 
 /// A runner's frame memory as a GPU buffer, and which memory it is.
@@ -1147,6 +1149,7 @@ impl Plugin {
             idles: Default::default(),
             own_blur: Default::default(),
             card: Default::default(),
+            card_tries: Default::default(),
         }
     }
 
@@ -3430,16 +3433,20 @@ impl AexEffect {
         }
         let plugin = &self.plugin;
         let mut known = plugin.card.lock();
-        let found = *known.get_or_insert_with(|| {
-            let with = plugin.with(gpu);
-            let kept = plugin.learned.on_card(&plugin.match_name, with);
-            kept.unwrap_or_else(|| self.find_side(with))
-        });
-        found.card()
+        if let Some(found) = *known {
+            return found.card();
+        }
+        let with = plugin.with(gpu);
+        let kept = plugin.learned.on_card(&plugin.match_name, with);
+        *known = kept.or_else(|| self.find_side(with, params));
+        known.is_some_and(|found| found.card())
     }
 
     /// Has the plug-in's runner render a picture both ways, and keeps what that says.
-    fn find_side(&self, with: &str) -> crate::card::OnCard {
+    ///
+    /// `None`: that is for the next frame. The plug-in may have asked about the comp's layers,
+    /// which a frame has only once it is known that it does.
+    fn find_side(&self, with: &str, params: &EffectParams<'_>) -> Option<crate::card::OnCard> {
         use crate::card::{PICTURE, TIMES, Tried, decide, sample};
         let began = Instant::now();
         // (The depth most projects have.)
@@ -3449,8 +3456,17 @@ impl AexEffect {
         };
         let plugin = &self.plugin;
         let on = |depth: Depth| {
-            let warm = default_warm_up(self.params.len(), PICTURE, depth);
+            let mut warm = default_warm_up(self.params.len(), PICTURE, depth);
             let input = ramp(&warm.frame);
+            // The layer is the frame's own, in its comp, but as large as the picture:
+            // ProductionCrate's ask for its source before they draw.
+            warm.at = Self::at(params);
+            warm.comp = self.comp(params, true);
+            warm.context.comp = params.comp.map(|c| comp_info(c, params.scale));
+            warm.frame.layer = LayerInfo {
+                bounds: warm.frame.layer.bounds,
+                ..Self::layer(params)
+            };
             let frame = warm.frame;
             let render = |runner: &mut Runner| -> Result<Tried, RunnerError> {
                 let (at, values) = (warm.at, &warm.values);
@@ -3487,16 +3503,19 @@ impl AexEffect {
         };
         let (processor, card) = (on(own), on(Depth::Card));
         let found = decide(&processor, &card);
+        if processor.pixels.is_none() && card.pixels.is_none() {
+            // (Neither: that says nothing of the plug-in. It is not kept for the next session.)
+            use std::sync::atomic::Ordering::Relaxed;
+            let given_up = self.plugin.card_tries.fetch_add(1, Relaxed) >= crate::card::TRIES;
+            return given_up.then_some(found);
+        }
         tracing::info!(
             "{}: renders on the {found} (found out in {:.0} ms)",
             self.def.name,
             began.elapsed().as_secs_f32() * 1000.0
         );
-        // (Neither: that says nothing of the plug-in. It is tried again in the next session.)
-        if processor.pixels.is_some() || card.pixels.is_some() {
-            (plugin.learned).learn_on_card(&plugin.match_name, with, found);
-        }
-        found
+        (plugin.learned).learn_on_card(&plugin.match_name, with, found);
+        Some(found)
     }
 
     /// The plug-in's picture: from the graphics card or from the processor, for all its frames
