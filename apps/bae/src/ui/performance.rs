@@ -75,7 +75,12 @@ pub fn about(key: &str) -> String {
     let machine = level::machine();
     match (key, Level::from_key(key)) {
         ("custom", _) => tr("Your own numbers, below under Details.").to_owned(),
-        (_, Some(level)) => format!("{} {}", is_for(level, machine), does(level)),
+        (_, Some(level)) => {
+            // (Sentences follow each other without a space in Chinese.)
+            let english = bae_ui::i18n::lang() == bae_ui::Lang::En;
+            let gap = if english { " " } else { "" };
+            format!("{}{gap}{}", is_for(level, machine), does(level))
+        }
         (_, None) => {
             tr("BAE chooses for this computer, and again when it has another card.").to_owned()
         }
@@ -178,7 +183,6 @@ impl FirstLevel {
             );
             let step = |key| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
             let last = self.keys.len() - 1;
-            let mut step = step;
             if step(Key::ArrowDown) {
                 self.chosen = (self.chosen + 1).min(last);
             }

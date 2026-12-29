@@ -86,7 +86,7 @@ fn details(limits: &Limits) -> Vec<(&'static str, serde_json::Value)> {
     vec![
         (keys::MAX_GPU_MEMORY_PERCENT, limits.percent.into()),
         (keys::PREVIEW_CACHE_MIB, (limits.drawn_least >> 20).into()),
-        (keys::PLAY_SIZE, size.map_or("full", |(key, _)| key).into()),
+        (keys::PLAY_SIZE, size.map_or("full", |size| size.0).into()),
         (keys::FRAMES_AT_ONCE, limits.frames.into()),
         (keys::PLUG_IN_PROCESSES, limits.plug_in_processes.into()),
         (keys::MOVIE_DECODERS, limits.decoders.into()),

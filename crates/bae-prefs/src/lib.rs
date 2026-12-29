@@ -254,11 +254,11 @@ impl Preferences {
     /// Before there were levels (0.2.6) only these two could be set: whoever did keeps them.
     fn keep_old_memory_settings(&mut self, data: &Map<String, Value>) {
         let old = [keys::MAX_GPU_MEMORY_PERCENT, keys::PREVIEW_CACHE_MIB];
-        let changed = |key: &&str| {
+        let changed = |key: &str| {
             let usual = schema::find(key).map(|p| p.default_value());
-            data.contains_key(**key) && self.values.get(**key) != usual.as_ref()
+            data.contains_key(key) && self.values.get(key) != usual.as_ref()
         };
-        if !data.contains_key(keys::PERFORMANCE_LEVEL) && old.iter().any(|key| changed(&key)) {
+        if !data.contains_key(keys::PERFORMANCE_LEVEL) && old.into_iter().any(changed) {
             self.values
                 .insert(keys::PERFORMANCE_LEVEL, Value::from("custom"));
         }

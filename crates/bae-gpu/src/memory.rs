@@ -49,7 +49,9 @@ pub(crate) fn begin(adapter: &wgpu::Adapter, software: bool) {
     let kind = match own_memory(adapter) {
         _ if software => Kind::Software,
         _ if cfg!(target_vendor = "apple") => Kind::Unified,
-        0 => Kind::Integrated,
+        0 if cfg!(windows) => Kind::Integrated,
+        // The system does not tell: as if it were a usual card.
+        0 => Kind::Card(8 << 30),
         card => Kind::Card(card),
     };
     let ram = bae_platform::memory::total_bytes().unwrap_or(0);
