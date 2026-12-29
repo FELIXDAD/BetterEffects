@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
-use bae_aex_host::stay::{MenuCommand, Now, Resident, Serves};
+use bae_aex_host::stay::{Keys, MenuCommand, Now, Resident, Serves, Stays};
 use install::{RUNNER, install};
 
 /// BAE for the plug-in.
@@ -87,12 +87,18 @@ impl Trial {
     }
 
     fn front(&self, front: bool) {
+        self.front_with(front, Vec::new());
+    }
+
+    /// BAE keeps the combinations of keys `kept` for itself.
+    fn front_with(&self, front: bool, kept: Vec<Keys>) {
         self.resident.tell(Now {
             front,
             active_comp: None,
             stamp: 1,
             selected: 0,
             chinese: false,
+            kept,
         });
     }
 
@@ -309,11 +315,31 @@ fn its_window_gets_the_keys() {
     let down = said.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(down, "BAE's keys were changed");
     // (As long as a finger is on them: the plug-in looks thirty times a second.)
-    key(keys::VK_CONTROL, false);
-    key(keys::VK_SPACE, false);
+    let hold = || {
+        key(keys::VK_CONTROL, false);
+        key(keys::VK_SPACE, false);
+        std::thread::sleep(Duration::from_millis(100));
+        key(keys::VK_SPACE, true);
+        key(keys::VK_CONTROL, true);
+    };
+    // What BAE keeps for itself it does not see, however often it looks; then it does again.
+    let ctrl_space = Keys {
+        ctrl: true,
+        key: "Space".into(),
+        ..Keys::default()
+    };
+    trial.front_with(true, vec![ctrl_space]);
     std::thread::sleep(Duration::from_millis(100));
-    key(keys::VK_SPACE, true);
-    key(keys::VK_CONTROL, true);
+    let calls = trial.calls();
+    for _ in 0..5 {
+        hold();
+    }
+    until("calls after the keys", || trial.calls() > calls + 20);
+    let lines = trial.lines();
+    assert!(!lines.iter().any(|line| line == "window"), "{lines:?}");
+    tell();
+    std::thread::sleep(Duration::from_millis(100));
+    hold();
     trial.waits_for("window");
     until("the plug-in's window in front", || {
         tell();

@@ -91,9 +91,10 @@ pub(super) unsafe extern "system" fn key_state(key: i32) -> i16 {
         if !bae_in_front() || in_front() {
             return own;
         }
+        let pressed = |key| GetAsyncKeyState(key) < 0;
+        let down = pressed(key) && !super::keys::are_kept(key, pressed);
         // (The lowest bit: whether Caps Lock and the like are on.)
-        let down = if GetAsyncKeyState(key) < 0 { -128 } else { 0 };
-        own & 1 | down
+        own & 1 | if down { -128 } else { 0 }
     }
 }
 
