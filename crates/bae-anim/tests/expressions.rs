@@ -966,6 +966,78 @@ fn long_dependency_chains_fit_a_small_stack() {
     on_small_stack(long_dependency_chains_in_both_directions);
 }
 
+/// The same value when a property is asked for by itself (a panel's number, a script's
+/// `value`) as in the frame, and through links that read other times (a rig's follow-through).
+#[test]
+fn long_dependency_chains_are_followed_by_one_property_too() {
+    on_small_stack(|| {
+        let n = 23;
+        let s = stage(|b| {
+            for i in 0..n {
+                let l = b.layer(MAIN, &format!("l{i}"), "null");
+                let (above, earlier) = match i {
+                    0 => ("1".to_owned(), "time * 100".to_owned()),
+                    _ => (
+                        "thisComp.layer(index - 1).rotation + 1".to_owned(),
+                        "thisComp.layer(index - 1).opacity.valueAtTime(time - 0.01)".to_owned(),
+                    ),
+                };
+                b.expr(&l, "transform:rotation", 0.0, &above).expr(
+                    &l,
+                    "transform:opacity",
+                    0.0,
+                    &earlier,
+                );
+            }
+            // A circle longer than the stack: the one that is being worked out is read without
+            // its expression (AE 26.2.1 has 7, 6, 5, 4, 3, 2, 1).
+            for i in 0..7 {
+                let l = b.layer(MAIN, &format!("c{i}"), "null");
+                let next = format!("thisComp.layer('c{}').rotation + 1", (i + 1) % 7);
+                b.expr(&l, "transform:rotation", 0.0, &next);
+            }
+        });
+        let ec = eval(&s, 0.5);
+        assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+        let mut e = Evaluator::new();
+        for i in [0, 3, 4, 5, 11, n - 1] {
+            let l = p(&format!("{MAIN}/layers/l{i}"));
+            // (Each link reads its time to a few hundred thousandths of a second.)
+            for (attr, want, frame) in [
+                (
+                    "transform:rotation",
+                    i as f64 + 1.0,
+                    ec.layers[i].transform.rotation.z,
+                ),
+                (
+                    "transform:opacity",
+                    50.0 - i as f64,
+                    ec.layers[i].transform.opacity,
+                ),
+            ] {
+                assert!(
+                    (frame - want).abs() < 0.05,
+                    "{attr} of {i} in the frame: {frame}"
+                );
+                let alone = e.evaluate_attribute(&s, &l, attr, Time::from_seconds(0.5));
+                let Ok(Value::Float(alone)) = alone else {
+                    panic!("{alone:?}");
+                };
+                assert!(
+                    (alone - want).abs() < 0.05,
+                    "{attr} of {i} by itself: {alone}"
+                );
+            }
+        }
+        for i in 0..7 {
+            assert_eq!(ec.layers[n + i].transform.rotation.z, 7.0 - i as f64);
+        }
+        let in_the_circle = p(&format!("{MAIN}/layers/c3"));
+        let alone = e.evaluate_attribute(&s, &in_the_circle, "transform:rotation", Time::ZERO);
+        assert_eq!(alone, Ok(Value::Float(7.0)));
+    });
+}
+
 #[test]
 fn runaway_recursion_is_an_error_not_a_crash() {
     on_small_stack(|| {
@@ -1641,6 +1713,51 @@ fn path_property_methods_and_create_path() {
     assert!(!shifted.closed);
 }
 
+/// Another layer's mask path in an expression: it is as far from the middle of a solid, or
+/// the origin of a text, as it is there; what `points()` gives is put where it says
+/// (AE 26.2.1, a solid as large as the comp and one of 200 by 100).
+#[test]
+fn a_path_from_another_layer_goes_by_the_middle() {
+    let s = stage(|b| {
+        let path = |b: &mut B<'_, '_>, layer: &str, source: Option<&str>| {
+            let mask = format!("{layer}/masks/m1");
+            b.prim(&format!("{layer}/masks"), PrimType::FOLDER)
+                .prim(&mask, PrimType::MASK)
+                .set(&mask, "name", "Mask 1");
+            match source {
+                Some(source) => b.expr(&mask, "path", rect_path(), source),
+                None => b.set(&mask, "path", rect_path()),
+            };
+        };
+        let solid = b.layer(MAIN, "Solid", "solid");
+        path(b, &solid, None);
+        let text = b.layer(MAIN, "Text", "text");
+        path(b, &text, None);
+        let of = |from: &str| format!(r#"thisComp.layer("{from}").mask(1).maskPath"#);
+        for (to, kind) in [("T", "text"), ("S", "solid")] {
+            for from in ["Solid", "Text"] {
+                let layer = b.layer(MAIN, &format!("{to}_of_{from}"), kind);
+                path(b, &layer, Some(&of(from)));
+            }
+        }
+        let layer = b.layer(MAIN, "points", "text");
+        let points = format!("createPath({}.points(), [], [], true)", of("Solid"));
+        path(b, &layer, Some(&points));
+    });
+    let ec = eval(&s, 0.0);
+    assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+    let first = |name: &str| {
+        let layer = ec.layers.iter().find(|l| &*l.name == name).unwrap();
+        layer.masks[0].shape.vertices[0]
+    };
+    let (w, h) = (f64::from(ec.width) / 2.0, f64::from(ec.height) / 2.0);
+    assert_eq!(first("T_of_Solid"), [100.0 - w, 100.0 - h]);
+    assert_eq!(first("T_of_Text"), [100.0, 100.0]);
+    assert_eq!(first("S_of_Solid"), [100.0, 100.0]);
+    assert_eq!(first("S_of_Text"), [100.0 + w, 100.0 + h]);
+    assert_eq!(first("points"), [100.0, 100.0]);
+}
+
 /// Shape layer contents: content(name / index) down to a path, a fill and the
 /// group's transform, with AE's property names.
 #[test]
@@ -1671,6 +1788,73 @@ fn shape_contents_in_expressions() {
     let ec = eval(&s, 0.0);
     assert!(ec.errors.is_empty(), "{:?}", ec.errors);
     assert_eq!(ec.layers[0].transform.rotation.z, 300.0 + 500.0 + 1.0 + 1.0);
+}
+
+/// What is painted does not see the fourth number an expression gives a color, which other
+/// expressions read: a color made half as bright is not half as opaque (AE 26.2.1).
+#[test]
+fn a_color_is_drawn_with_the_fourth_number_the_property_has() {
+    let s = stage(|b| {
+        let l = b.layer(MAIN, "S", "shape");
+        let (g, fx) = (format!("{l}/contents/g"), format!("{l}/effects/bucket"));
+        b.prim(&format!("{l}/contents"), PrimType::FOLDER)
+            .prim(&g, PrimType::SHAPE_GROUP)
+            .prim(&format!("{g}/contents"), PrimType::FOLDER)
+            .prim(&format!("{l}/effects"), PrimType::FOLDER)
+            .prim(&fx, PrimType::EFFECT)
+            .set(&fx, "match_name", "ADBE Paint Bucket")
+            .set(&fx, "name", "Bucket");
+        let main = Value::Color([0.9, 0.35, 0.18, 1.0]);
+        // (A file may keep an opacity there: it stays.)
+        let clear = Value::Color([0.9, 0.35, 0.18, 0.4]);
+        for (name, ty, color, source) in [
+            ("a", PrimType::FILL, &main, "value * 0.5"),
+            ("b", PrimType::STROKE, &main, "[0.8, 0.4, 0.2, 0.3]"),
+            ("c", PrimType::FILL, &clear, "value * 0.5"),
+            (
+                "d",
+                PrimType::FILL,
+                &main,
+                "linear(0.5, 0, 1, [1, 0, 0, 1], [0, 0, 1, 0])",
+            ),
+        ] {
+            let path = format!("{g}/contents/{name}");
+            b.prim(&path, ty)
+                .expr(&path, "color", color.clone(), source);
+        }
+        b.expr(&fx, "param:0008", main, "value * 0.5").expr(
+            &l,
+            "transform:position",
+            Value::Vec3([0.0; 3]),
+            "[content(1).content(1).color[3] * 100, content(1).content(2).color[3] * 100]",
+        );
+    });
+    let ec = eval(&s, 0.0);
+    assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+    let l = &ec.layers[0];
+    // (The group's own contents are in a folder.)
+    let inside = &l.contents[0].children[0].children;
+    let drawn: Vec<[f64; 4]> = (inside.iter())
+        .map(|p| match p.get("color") {
+            Some(Value::Color(c)) => c.map(|v| (v * 1e6).round() / 1e6),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let wanted = [
+        [0.45, 0.175, 0.09, 1.0],
+        [0.8, 0.4, 0.2, 1.0],
+        [0.45, 0.175, 0.09, 0.4],
+        [0.5, 0.0, 0.5, 1.0],
+    ];
+    assert_eq!(drawn, wanted);
+    let bucket = &l.effects[0].params["0008"];
+    assert_eq!(*bucket, Value::Color([0.45, 0.175, 0.09, 1.0]));
+    // Half, and 0.3.
+    let read = l.transform.position;
+    assert!(
+        (read.x - 50.0).abs() < 1e-9 && (read.y - 30.0).abs() < 1e-9,
+        "{read:?}"
+    );
 }
 
 /// A stroke's dashes by AE's names (26.2.1): `dash.offset`, the Dashes group

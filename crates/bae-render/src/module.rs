@@ -2,10 +2,11 @@
 //!
 //! ```text
 //! bae render <PROJECT> --comp <PATH|NAME> [--frame N | --time S | --frames A-B|all]
-//!            [-o FILE|PATTERN] [--format png|tiff|exr|h264|hevc|mov-h264|mov-hevc|mov-animation|prores|prores4444]
+//!            [-o FILE|PATTERN] [--format png|tiff|jpeg|tga|exr|h264|hevc|mov-h264|mov-hevc|mov-animation|prores|prores4444]
 //!            [--compression LEVEL] [--bits 8|16|32] [--threads N]
 //!            [--resolution full|half|third|quarter|N] [--depth 8|16|32]
-//!            [--alpha straight|premultiplied|background] [--roi X,Y,W,H] [--json]
+//!            [--alpha straight|premultiplied|background] [--roi X,Y,W,H]
+//!            [--motion-blur current|checked|off] [--json]
 //! ```
 //!
 //! Without a window, on the shared GPU context; for CI, agents and render farms.
@@ -29,7 +30,7 @@ use bae_model::{FrameRate, PrimPath, PrimType, Project, Stage, Time, Value};
 use bae_platform::cli::{self, CliSubcommand};
 use clap::{Arg, ArgAction, ArgMatches};
 
-use crate::anim::AnimEvaluator;
+use crate::anim::{AnimEvaluator, SwitchUse};
 use crate::assets::AssetFiles;
 use crate::eval::sample;
 use crate::export::{
@@ -95,7 +96,7 @@ impl AppModule for RenderModule {
         let registry = app.registry::<CliSubcommand>();
         let render = CliSubcommand::new(
             "render",
-            "Render a composition without a window (PNG / TIFF / EXR sequences, movies)",
+            "Render a composition without a window (PNG / TIFF / Targa / EXR sequences, movies)",
         )
         .with_args(args)
         .uses_plugins()
@@ -218,8 +219,8 @@ fn args(cmd: clap::Command) -> clap::Command {
             .value_name("FORMAT")
             .value_parser(ExportFormat::NAMES)
             .help(
-                "png | tiff | jpeg | exr image sequences, wav, h264 | hevc | mov-h264 | mov-hevc | mov-animation movies, or prores (422 HQ) | \
-                 prores4444 on macOS. Default: from the -o extension, else png",
+                "png | tiff | jpeg | tga | exr image sequences, wav, h264 | hevc | mov-h264 | mov-hevc | mov-animation | \
+                 prores-proxy | prores-lt | prores422 | prores (422 HQ) | prores4444 | prores4444-xq movies. Default: from the -o extension, else png",
             ),
     )
     .arg(
@@ -228,7 +229,7 @@ fn args(cmd: clap::Command) -> clap::Command {
             .value_name("LEVEL")
             .help(
                 "png: none | fastest | fast (default) | balanced | high | 0-9; \
-                 tiff: none (default) | lzw | deflate; jpeg: quality 1-100 (default 90); exr: none | rle | zips | zip (default) | piz",
+                 tiff: none (default) | lzw | deflate; jpeg: quality 1-100 (default 90); tga: none (default) | rle; exr: none | rle | zips | zip (default) | piz",
             ),
     )
     .arg(
@@ -312,6 +313,17 @@ fn args(cmd: clap::Command) -> clap::Command {
             .long("roi")
             .value_name("X,Y,W,H")
             .help("Render only this region (comp pixels)"),
+    )
+    .arg(
+        Arg::new("motion-blur")
+            .long("motion-blur")
+            .value_name("MODE")
+            .default_value("current")
+            .value_parser(["current", "checked", "off"])
+            .help(
+                "Motion blur for this render (and nested comps): current (default, Current \
+                 Settings), checked (On for Checked Layers), or off (Off for All Layers)",
+            ),
     )
     .arg(
         Arg::new("json")
@@ -578,6 +590,7 @@ fn run(
     wording: &Wording,
 ) -> anyhow::Result<ExitCode> {
     let entered = Instant::now();
+    let _exporting = bae_gpu::level::exporting();
     let project_path = m.get_one::<PathBuf>("project").expect("required");
     let comp_arg = m.get_one::<String>("comp").expect("required");
     let json = m.get_flag("json");
@@ -641,13 +654,13 @@ fn run(
             format.name()
         );
     }
-    let needs_avfoundation = match format {
-        ExportFormat::QuickTimeAnimation => false,
-        ExportFormat::QuickTimeH264 | ExportFormat::QuickTimeHevc => !cfg!(windows),
-        _ => format.is_quicktime(),
-    };
-    if needs_avfoundation && !cfg!(target_os = "macos") {
-        anyhow::bail!("{} export needs macOS", format.name());
+    // (Linux has no system encoder.)
+    if matches!(
+        format,
+        ExportFormat::QuickTimeH264 | ExportFormat::QuickTimeHevc
+    ) && !cfg!(any(windows, target_os = "macos"))
+    {
+        anyhow::bail!("{} export needs macOS or Windows", format.name());
     }
     let out_pattern = m.get_one::<PathBuf>("out").cloned().unwrap_or_else(|| {
         PathBuf::from(if sequence && format.is_image() {
@@ -733,6 +746,12 @@ fn run(
     // Footage on disk or inside the .baez the project was opened from.
     let assets = AssetFiles::for_project(&project)?;
     let mut evaluator = AnimEvaluator::new(None).with_assets(assets).only_seen();
+    let motion_blur = match m.get_one::<String>("motion-blur").map(String::as_str) {
+        Some("checked") => SwitchUse::Checked,
+        Some("off") => SwitchUse::Off,
+        _ => SwitchUse::Current,
+    };
+    evaluator.set_motion_blur(motion_blur);
 
     let setup = entered.elapsed();
     let ms = |d: Duration| d.as_secs_f64() * 1e3;
@@ -867,6 +886,7 @@ fn run(
                         "effect": e.shortage.name,
                         "used": e.shortage.used,
                         "asked": e.shortage.asked,
+                        "without_own_motion_blur": e.shortage.own_blur,
                         "frames": e.frames,
                     }))
                     .collect::<Vec<_>>(),
@@ -1028,6 +1048,122 @@ mod tests {
         for bad in ["0", "801", "-5", "70M", ""] {
             assert!(parse_bitrate(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn motion_blur_arg_parses_three_modes_and_defaults_to_current() {
+        let parse = |options: &[&str]| {
+            let mut line = vec!["render", "p.bae", "--comp", "main", "-o", "out.png"];
+            line.extend(options);
+            args(clap::Command::new("render")).try_get_matches_from(line)
+        };
+        let default_m = parse(&[]).unwrap();
+        assert_eq!(
+            default_m
+                .get_one::<String>("motion-blur")
+                .map(String::as_str),
+            Some("current")
+        );
+        for mode in ["current", "checked", "off"] {
+            let m = parse(&["--motion-blur", mode]).unwrap();
+            assert_eq!(
+                m.get_one::<String>("motion-blur").map(String::as_str),
+                Some(mode)
+            );
+        }
+        assert!(parse(&["--motion-blur", "invalid"]).is_err());
+    }
+
+    #[test]
+    fn motion_blur_flag_overrides_nested_comp_switch_for_this_render_only() {
+        if bae_gpu::testing::shared_context().is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = crate::fixture::SceneBuilder::new();
+        let inner = b
+            .comp("inner", 200, 40, FrameRate::FPS_30, Time::ONE_SECOND)
+            .unwrap();
+        b.set(&inner, "shutter_angle", Value::Float(180.0)).unwrap();
+        b.set(&inner, "shutter_phase", Value::Float(-90.0)).unwrap();
+        // Inner pre-comp master motion blur switch is OFF, while its moving
+        // layer has layer-level motion blur ON (#2832).
+        b.set(&inner, "motion_blur", Value::Bool(false)).unwrap();
+        let solid = b
+            .solid_layer(&inner, "mover", [1.0; 4], [20, 20], [10.0, 10.0])
+            .unwrap();
+        b.set(&solid, "motion_blur", Value::Bool(true)).unwrap();
+        for (frame, x) in [(0, 40.0), (2, 120.0)] {
+            b.key(
+                &solid,
+                "transform:position",
+                FrameRate::FPS_30.frame_to_time(frame),
+                Value::Vec3([x, 20.0, 0.0]),
+            )
+            .unwrap();
+        }
+        let outer = b
+            .comp("outer", 200, 40, FrameRate::FPS_30, Time::ONE_SECOND)
+            .unwrap();
+        b.set(&outer, "shutter_angle", Value::Float(180.0)).unwrap();
+        b.set(&outer, "shutter_phase", Value::Float(-90.0)).unwrap();
+        b.set(&outer, "motion_blur", Value::Bool(true)).unwrap();
+        let pre = b.layer(&outer, "pre", "pre_comp", Some(&inner)).unwrap();
+        b.set(&pre, "motion_blur", Value::Bool(true)).unwrap();
+
+        let project_dir = dir.path().join("mb.bae");
+        let mut project = Project::from_stage(b.into_stage());
+        project.save_as(&project_dir).unwrap();
+
+        let render_width = |mode: Option<&str>, name: &str| {
+            let out = dir.path().join(name);
+            let mut argv = vec![
+                "render".to_owned(),
+                project_dir.to_str().unwrap().to_owned(),
+                "--comp".to_owned(),
+                "outer".to_owned(),
+                "--frame".to_owned(),
+                "1".to_owned(),
+                "-o".to_owned(),
+                out.to_str().unwrap().to_owned(),
+            ];
+            if let Some(m) = mode {
+                argv.push("--motion-blur".to_owned());
+                argv.push(m.to_owned());
+            }
+            let m = args(clap::Command::new("render"))
+                .try_get_matches_from(argv)
+                .unwrap();
+            assert_eq!(
+                run(
+                    &m,
+                    test_gpu,
+                    None,
+                    None,
+                    &[],
+                    Default::default(),
+                    &Wording::default()
+                )
+                .unwrap(),
+                ExitCode::SUCCESS
+            );
+            let (w, _, data) = crate::png_out::read_rgba8(&out).unwrap();
+            let row = &data[(20 * w * 4) as usize..((21 * w) * 4) as usize];
+            row.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count()
+        };
+
+        let default_w = render_width(None, "default.png");
+        let current_w = render_width(Some("current"), "current.png");
+        let checked_w = render_width(Some("checked"), "checked.png");
+        let off_w = render_width(Some("off"), "off.png");
+
+        assert_eq!(default_w, 20, "default follows current comp switches");
+        assert_eq!(current_w, 20, "current respects inner comp switch off");
+        assert_eq!(off_w, 20, "off disables motion blur for all layers");
+        assert!(
+            checked_w > 20,
+            "checked must override inner comp switch for checked layers (got width {checked_w})"
+        );
     }
 
     #[test]

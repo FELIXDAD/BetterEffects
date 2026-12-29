@@ -1724,7 +1724,8 @@ pub fn take_effect_failures() -> Vec<EffectFailure> {
 }
 
 /// An effect that drew a frame with fewer pictures than its settings ask
-/// for, as GPU memory has no room for more ([`effect_short`]).
+/// for, as GPU memory has no room for more ([`effect_short`]), or without its own motion
+/// blur ([`effect_without_own_blur`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EffectShortage {
     /// The effect.
@@ -1735,6 +1736,8 @@ pub struct EffectShortage {
     pub used: usize,
     /// Pictures its settings ask for.
     pub asked: usize,
+    /// It is the motion blur the effect makes itself that is missing, and no pictures.
+    pub own_blur: bool,
 }
 
 thread_local! {
@@ -1762,11 +1765,26 @@ pub fn effect_short(p: &EffectParams<'_>, name: &str, used: usize, asked: usize)
             name: name.to_owned(),
             used,
             asked,
+            own_blur: false,
         });
     });
 }
 
-/// The shortages [`effect_short`] noted on this thread since the last call.
+/// The effect of `p`, `name`, draws the frame this thread renders without the motion blur
+/// it makes itself: it stops when it does.
+pub fn effect_without_own_blur(p: &EffectParams<'_>, name: &str) {
+    SHORTAGES.with(|s| {
+        s.borrow_mut().push(EffectShortage {
+            path: p.effect.path.clone(),
+            name: name.to_owned(),
+            used: 0,
+            asked: 0,
+            own_blur: true,
+        });
+    });
+}
+
+/// The shortages [`effect_short`] and [`effect_without_own_blur`] noted on this thread since the last call.
 pub fn take_effect_shortages() -> Vec<EffectShortage> {
     SHORTAGES.with(|s| std::mem::take(&mut *s.borrow_mut()))
 }
@@ -1806,8 +1824,9 @@ pub(crate) fn pictures_that_fit(bytes: u64) -> usize {
     usize::try_from(pictures_room() / bytes.max(1)).map_or(usize::MAX, |n| n.max(1))
 }
 
-/// The GPU's own memory, not what the system would give now: that changes
-/// with what else runs, and every frame of a render has to look the same.
+/// By the GPU's own memory, not by what the system would give now: that changes
+/// with what else runs, and every frame of a render has to look the same. For the same
+/// reason the performance level does not matter.
 fn pictures_room() -> u64 {
     const UNKNOWN: u64 = 1 << 30;
     #[cfg(feature = "media")]
@@ -1817,9 +1836,7 @@ fn pictures_room() -> u64 {
             let memory = bae_media::memory::gpu_memory()?;
             Some(*TOTAL.get_or_init(|| memory.total))
         });
-        total.map_or(UNKNOWN, |total| {
-            total / 400 * u64::from(bae_media::memory::max_percent())
-        })
+        total.map_or(UNKNOWN, |total| total / 400 * 80)
     }
     #[cfg(not(feature = "media"))]
     UNKNOWN
@@ -1834,6 +1851,23 @@ pub fn graphics_card_total() -> Option<u64> {
     }
     #[cfg(not(feature = "media"))]
     None
+}
+
+/// A plug-in wants `bytes` of the graphics card free for one more process of its: BAE keeps
+/// fewer pictures for later.
+pub fn leave_on_card(bytes: u64) {
+    #[cfg(feature = "media")]
+    bae_media::memory::leave_on_card(bytes);
+    #[cfg(not(feature = "media"))]
+    let _ = bytes;
+}
+
+/// Whether BAE has more of the graphics card than it may have there now, and gives it back.
+pub fn card_is_tight() -> bool {
+    #[cfg(feature = "media")]
+    return bae_media::memory::tight();
+    #[cfg(not(feature = "media"))]
+    false
 }
 
 /// The id of effect `match_name` in the app registries

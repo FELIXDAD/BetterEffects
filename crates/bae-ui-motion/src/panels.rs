@@ -58,16 +58,12 @@ fn prop_line(
         }
         let (r, _) = ui.allocate_exact_size(vec2(96.0, 18.0), Sense::hover());
         widgets::clipped_text(ui.painter(), pos2(r.left(), r.center().y), label, theme::body(), color::TEXT, r.width());
-        let value = session
-            .lock()
-            .preview_value(path, attr)
-            .cloned()
-            .or_else(|| common::current_value(eval.get(cx.stage), stage, path, attr, now));
+        let value = common::shown_value(eval.get(cx.stage), stage, session, path, attr, now);
         if let Some(v) = value {
             let id = ui.id().with(("prop", path.as_str(), attr));
-            let expression = spec.expression.as_ref().is_some_and(|e| e.enabled);
+            let under = common::under_expression(stage, path, attr, now, &v);
             let range = common::value_range(stage, path, attr);
-            let edit = common::value_editor(ui, id, attr, &v, dims, tr(label), expression, range);
+            let edit = common::value_editor(ui, id, attr, &v, dims, tr(label), under.as_ref(), range);
             common::apply_edit(cx, session, path, attr, now, edit);
         }
     });
@@ -288,13 +284,8 @@ fn prop_row(
                 common::goto(ui, left + PROP_STOPWATCH);
                 let mut on = spec.is_animated();
                 if widgets::stopwatch_for(ui, &mut on, tr(label)).clicked() {
-                    for p in std::iter::once(path).chain(also) {
-                        cx.invoke_with(
-                            "attr.set_animated",
-                            json!({"path": p, "attr": attr, "animated": !spec.is_animated(),
-                                "time": query::to_key_time(stage, p, now)}),
-                        );
-                    }
+                    let paths = std::iter::once(path).chain(also);
+                    common::set_stopwatches(cx, paths, attr, !spec.is_animated(), now);
                 }
             }
             common::goto(ui, left + PROP_NAME);
@@ -314,20 +305,17 @@ fn prop_row(
                 common::chain_switch(ui, cx, r, &paths, attr, now, tr(label));
             }
             common::goto(ui, left + PROP_VALUE);
-            let value = session
-                .lock()
-                .preview_value(path, attr)
-                .cloned()
-                .or_else(|| common::current_value(eval.get(cx.stage), stage, path, attr, now));
+            let value = common::shown_value(eval.get(cx.stage), stage, session, path, attr, now);
             if let Some(v) = value {
                 let id = ui.id().with(("prop", path.as_str(), attr));
-                let expression = spec.expression.as_ref().is_some_and(|e| e.enabled);
+                let under = common::under_expression(stage, path, attr, now, &v);
                 let style = common::NumStyle {
                     field: Some(PROP_FIELD),
                     trim: true,
                     mixed,
                     unlinked: !query::constrained(stage, path, attr),
                     range: common::value_range(stage, path, attr),
+                    ..Default::default()
                 };
                 let right = left + size.x - PROP_MARGIN;
                 let edit = match choice(ui, id, stage, path, attr, &v, label, right) {
@@ -339,7 +327,7 @@ fn prop_row(
                         &v,
                         dims,
                         tr(label),
-                        expression,
+                        under.as_ref(),
                         style,
                     ),
                 };
@@ -619,25 +607,60 @@ impl EffectControlsPanel {
         ui.spacing_mut().item_spacing.y = 0.0;
         Self::layer_header(ui, stage, &layer);
         let now = session.lock().active_time();
-        let effects = props::effect_nodes(stage, &layer);
-        if effects.is_empty() {
+        // The empty list also has a context menu for adding the first effect.
+        if crate::effects::registries(cx.resources).is_some() {
+            let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
+            if let Some(y) = self.controls.take_drag_scroll() {
+                scroll = scroll.vertical_scroll_offset(y);
+            }
+            let out = scroll.show(ui, |ui| {
+                crate::effects::controls::show(
+                    ui,
+                    cx,
+                    &session,
+                    &mut self.eval,
+                    &mut self.controls,
+                    &layer,
+                    now,
+                );
+            });
+            #[cfg(test)]
+            {
+                self.controls.last_scroll_y = out.state.offset.y;
+            }
+            // Auto-scroll when dragging an effect near the top or bottom edge
+            // of the Effect Controls scroll area (#2838).
+            if egui::DragAndDrop::payload::<crate::effects::EffectDrag>(ui.ctx()).is_some()
+                && let Some(pos) = ui.ctx().pointer_latest_pos()
+            {
+                const EDGE: f32 = 28.0;
+                const SPEED: f32 = 320.0;
+                let rect = out.inner_rect;
+                let max_y = (out.content_size.y - rect.height()).max(0.0);
+                if max_y > 0.0 && pos.x >= rect.left() && pos.x <= rect.right() {
+                    let dt = ui.input(|i| i.predicted_dt).clamp(1.0 / 120.0, 1.0 / 20.0);
+                    let delta = if pos.y >= rect.top() && pos.y < rect.top() + EDGE {
+                        let depth = ((rect.top() + EDGE - pos.y) / EDGE).clamp(0.2, 1.0);
+                        -depth * SPEED * dt
+                    } else if pos.y <= rect.bottom() && pos.y > rect.bottom() - EDGE {
+                        let depth = ((pos.y - (rect.bottom() - EDGE)) / EDGE).clamp(0.2, 1.0);
+                        depth * SPEED * dt
+                    } else {
+                        0.0
+                    };
+                    if delta != 0.0 {
+                        let next = (out.state.offset.y + delta).clamp(0.0, max_y);
+                        if (next - out.state.offset.y).abs() > 0.01 {
+                            self.controls.set_drag_scroll(next);
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                }
+            }
             return;
         }
-        // Controls from the effect definitions (07's built-ins, plugins).
-        if crate::effects::registries(cx.resources).is_some() {
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    crate::effects::controls::show(
-                        ui,
-                        cx,
-                        &session,
-                        &mut self.eval,
-                        &mut self.controls,
-                        &layer,
-                        now,
-                    );
-                });
+        let effects = props::effect_nodes(stage, &layer);
+        if effects.is_empty() {
             return;
         }
         egui::ScrollArea::vertical()
@@ -1196,6 +1219,9 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "选择一个图层以查看其属性。",
     ),
     ("Master Volume", "主音量"),
+    ("Left and Right", "左和右"),
+    // After a mask's feather and expansion.
+    (" pixels", " 像素"),
     ("Left output level", "左输出电平"),
     ("Right output level", "右输出电平"),
     // Preview panel

@@ -314,6 +314,8 @@ fn kept_out_of_ae(prim_type: &str, attr: &str) -> bool {
         ("Comp", "markers_locked" | "poster_time")
             // (A layer showing its footage's styles gets a copy, `prim_in`.)
             | ("Layer", "markers_locked" | "hide_locked_masks" | bae_model::layer_styles::USE_SOURCE)
+            // (What it says is in the mask's mode by now, `none_along_text`.)
+            | ("Layer", "text:path_mask_mode")
             // What BAE read of a PSD's layer, which AE reads from the file:
             // whether to show its styles, and a type layer's text.
             | ("Asset", "psd:ignore_styles" | "psd:text" | "psd:text_origin")
@@ -368,6 +370,9 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "solid_color",
         "loop",
         "guides",
+        // What the Footage panel's in and out point are.
+        "footage:in",
+        "footage:out",
         "file:frame_rate",
         "sequence:first_frame",
         "sequence:pattern",
@@ -382,6 +387,12 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "psd:layer",
         "psd:canvas",
         "psd:layer_name",
+        // And one of an Illustrator or PDF file (`bae_model::art_layer`).
+        "ai:layer",
+        "ai:layer_name",
+        "ai:layer_count",
+        "ai:layer_area",
+        "ai:page",
     ];
     const COMP: &[&str] = &[
         "name",
@@ -531,6 +542,35 @@ fn property_of_attr(
     }
 }
 
+/// `attr` of the prim `path` in AE's words, as the file has it
+/// (`ae:ADBE_Transform_Group:ADBE_Opacity`, a parameter by its own name);
+/// `None` where AE has no property for it.
+pub fn ae_attr(stage: &Stage, path: &PrimPath, attr: &str) -> Option<String> {
+    let view = stage.prim(path)?;
+    let ty = view.prim_type()?.as_str().to_owned();
+    if attr.starts_with(names::PREFIX) || (ty == "Effect" && attr.starts_with("param:")) {
+        return Some(attr.to_owned());
+    }
+    let mut own = PrimTree {
+        name: String::new(),
+        spec: PrimSpec::default(),
+        children: Vec::new(),
+    };
+    for name in ["kind", "mesh:shape", "selector_type", "units"] {
+        if let Some(a) = view.attr(name) {
+            own.spec.attrs.insert(name.into(), a.clone());
+        }
+    }
+    // (A camera's point of interest is its anchor point: `Exporter::prim`.)
+    let attr = match attr {
+        "transform:point_of_interest" => "transform:anchor_point",
+        attr => attr,
+    };
+    let m = property_of_attr(&ty, attr, layout_of(&own))?;
+    let segments: Vec<Segment> = m.ae.iter().map(|s| Segment::new(*s)).collect();
+    Some(names::encode(&segments))
+}
+
 /// What a Clone Stamp stroke of an earlier version of BAE samples, relative
 /// to its path: it kept where its first point does.
 fn clone_offset(stroke: &PrimTree) -> Option<[f64; 2]> {
@@ -669,6 +709,23 @@ fn exportable(prim_type: &str) -> bool {
     )
 }
 
+/// The masks texts go along where their own mode does not count (`text:path_mask_mode`,
+/// projects from before 0.2.9): None, as they are drawn. AE would cut the text by them.
+fn none_along_text(tree: &mut PrimTree) {
+    let on = static_value(tree, "text:path").and_then(Value::as_prim_ref);
+    let counts = static_value(tree, "text:path_mask_mode").and_then(Value::as_bool);
+    if let Some(mask) = on.filter(|_| counts != Some(true)).cloned() {
+        let masks = tree.children.iter_mut().filter(|c| c.name == "masks");
+        for m in masks.flat_map(|c| &mut c.children) {
+            if m.name == mask.name() {
+                let none = AttrSpec::with_value(Value::Enum("none".into()));
+                m.spec.attrs.insert("mode".into(), none);
+            }
+        }
+    }
+    tree.children.iter_mut().for_each(none_along_text);
+}
+
 impl Exporter {
     /// Pass 1: the file path of every folder, asset and comp.
     fn assign(&mut self, trees: &[PrimTree], parent: &str, folder: Option<String>) {
@@ -692,10 +749,14 @@ impl Exporter {
             let name = unique(&mut self.taken[slot], &t.name);
             let path = format!("/{group}/{name}");
             self.links.push((bae.clone(), path.clone()));
+            let mut tree = t.clone();
+            if ty == "Comp" {
+                none_along_text(&mut tree);
+            }
             self.items.push(Item {
                 path: path.clone(),
                 folder: folder.clone(),
-                tree: t.clone(),
+                tree,
             });
             if ty == "Folder" {
                 self.assign(&t.children, &bae, Some(path));
@@ -1172,8 +1233,7 @@ impl Exporter {
             expression: spec.expression.clone(),
         };
         for (t, k) in &spec.keyframes {
-            let mut k = k.clone();
-            k.value = value(self, &k.value);
+            let k = conv.key(k, value(self, &k.value));
             out.keyframes.insert(ctx.key_time(*t), k);
             self.stats[2] += 1;
         }

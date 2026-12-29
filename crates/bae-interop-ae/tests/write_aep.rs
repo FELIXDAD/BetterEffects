@@ -867,3 +867,108 @@ fn what_a_layer_parameter_reads_is_kept() {
         assert_eq!(stages(&edited), [ae], "{menu} to {next}");
     }
 }
+
+/// The in and out point set in the Footage panel are AE's too: they are in the file, a new one
+/// and the one that was opened, and the layers begin and end where they did.
+#[test]
+fn points_set_in_the_footage_panel_are_in_the_file() {
+    let set = |project: &mut bae_model::Stage, path: &PrimPath, attr: &str, seconds: f64| {
+        let value = Value::Time(Time::from_seconds(seconds));
+        let params = serde_json::json!({"path": path, "attr": attr, "value": value});
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let commands = bae_model::CommandRegistry::with_builtins();
+        commands
+            .execute(project, &author, "attr.set", params)
+            .unwrap();
+    };
+    let mut doc = example();
+    let asset = &mut doc.prims[0].children[0].spec.attrs;
+    asset.remove("solid_color");
+    for (key, value) in [
+        ("kind", Value::Enum("footage".into())),
+        ("file:original", Value::String("/tmp/movie.mp4".into())),
+        ("duration", Value::Time(Time::from_seconds(5.))),
+        ("frame_rate", Value::FrameRate(FrameRate::FPS_25)),
+    ] {
+        asset.insert(key.into(), AttrSpec::with_value(value));
+    }
+    let mut project = bae_model::Stage::new();
+    let path = std::path::Path::new("/nonexistent/points.aep");
+    bae_interop_ae::open_document_into(&doc, path, &mut project, &CONTROLS).unwrap();
+    let find = |project: &bae_model::Stage, ty: PrimType| {
+        let mut look = vec![PrimPath::root()];
+        loop {
+            let path = look.pop().expect("it was opened");
+            look.extend(project.children(&path));
+            if project.prim(&path).is_some_and(|p| p.is_a(&ty)) {
+                return path;
+            }
+        }
+    };
+    let export = |of: &bae_model::Stage| bae_interop_ae::export::export(of, &Default::default());
+    let (asset, layer) = (
+        find(&project, PrimType::ASSET),
+        find(&project, PrimType::LAYER),
+    );
+    // A layer of the file from 1 s to 3 s, at the start of the comp.
+    let times = [("start_time", -1.), ("in_point", 0.), ("out_point", 2.)];
+    for (attr, seconds) in times {
+        set(&mut project, &layer, attr, seconds);
+    }
+    let before = export(&project);
+    let bytes = aep::encode(&before, &CONTROLS).unwrap();
+    set(&mut project, &asset, "footage:in", 1.);
+    set(&mut project, &asset, "footage:out", 3.);
+    let after = export(&project);
+    let unsupported = |doc: &Interchange| -> Vec<Option<String>> {
+        let items = doc.report.unsupported.iter();
+        items.map(|item| item.attr.clone()).collect()
+    };
+    assert_eq!(unsupported(&after), unsupported(&before));
+    assert!(unsupported(&after).is_empty(), "{:?}", unsupported(&after));
+    // A new file, and the one that was opened with what changed.
+    let edited = aep::with_ids(after.clone(), Some((&before, &bytes)));
+    for bytes in [
+        aep::encode(&after, &CONTROLS).unwrap(),
+        aep::encode_edits(&bytes, &before, &edited, &CONTROLS).unwrap(),
+    ] {
+        let back = aep::read_aep(&bytes, "points.aep").unwrap();
+        let points = &back.root("assets").unwrap().children[0].spec.attrs;
+        for (attr, seconds) in [("footage:in", 1.), ("footage:out", 3.)] {
+            let point = points.get(attr).and_then(|a| a.value.clone());
+            assert_eq!(
+                point,
+                Some(Value::Time(Time::from_seconds(seconds))),
+                "{attr}"
+            );
+        }
+        let layer = &back.root("comps").unwrap().children[0].children[0].children[0];
+        for (attr, seconds) in times {
+            let value = layer.spec.attrs.get(attr).and_then(|a| a.value.clone());
+            let default = (seconds == 0.).then_some(Value::Time(Time::ZERO));
+            let expected = Some(Value::Time(Time::from_seconds(seconds)));
+            assert!(value.clone().or(default) == expected, "{attr}: {value:?}");
+        }
+    }
+}
+
+/// Points set with the `{` and `}` of AE 26.2.1's Footage panel, at frames 35 and 45 of 25 a
+/// second (the frame at the out point is in it). The two items beside it have none.
+#[test]
+fn points_set_in_aes_footage_panel_are_read() {
+    let packed = include_bytes!("aep/footage_points.aep.gz");
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&packed[..]), &mut bytes).unwrap();
+    let doc = aep::read_aep(&bytes, "footage_points.aep").unwrap();
+    let mut found = Vec::new();
+    for item in &doc.root("assets").unwrap().children {
+        let point = |attr: &str| match item.spec.attrs.get(attr)?.value {
+            Some(Value::Time(t)) => Some((t.as_seconds() * 25.).round() as i64),
+            _ => None,
+        };
+        if let Some(points) = point("footage:in").zip(point("footage:out")) {
+            found.push((item.name.clone(), points));
+        }
+    }
+    assert_eq!(found, [("Vid_mov".to_owned(), (35, 46))]);
+}

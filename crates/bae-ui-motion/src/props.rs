@@ -8,7 +8,6 @@ use bae_motion::query;
 use bae_ui::tr;
 
 use crate::common::{self, attr_label};
-use crate::session::Reveal;
 
 #[derive(Clone, Debug)]
 pub(crate) enum Node {
@@ -1251,88 +1250,6 @@ fn flatten_props(nodes: &[Node], out: &mut Vec<Node>) {
             p @ Node::Prop { .. } => out.push(p.clone()),
         }
     }
-}
-
-/// The properties a reveal filter shows directly under the layer.
-/// The masks of `layer`, in order.
-pub(crate) fn masks_of(stage: &Stage, layer: &PrimPath) -> Vec<PrimPath> {
-    layer.child("masks").map_or_else(
-        |_| Vec::new(),
-        |masks| {
-            stage
-                .children(&masks)
-                .into_iter()
-                .filter(|m| stage.prim(m).is_some_and(|v| v.is_a(&PrimType::MASK)))
-                .collect()
-        },
-    )
-}
-
-/// The mask attributes a reveal list asks for (M: Mask Path, F: Mask Feather,
-/// MM: all), as the masks' own attribute names (`*` = all).
-pub(crate) fn revealed_mask_attrs(list: &[String]) -> Vec<&'static str> {
-    list.iter()
-        .filter_map(|a| match a.as_str() {
-            "mask_path" => Some("path"),
-            "mask_feather" => Some("feather"),
-            "masks" => Some("*"),
-            _ => None,
-        })
-        .collect()
-}
-
-pub(crate) fn revealed(stage: &Stage, layer: &PrimPath, reveal: &Reveal) -> Vec<Node> {
-    // Groups the timeline opens itself (E, M, MM, F, LL): no layer property.
-    if let Reveal::Attrs(list) = reveal
-        && list.iter().all(|a| {
-            matches!(
-                a.as_str(),
-                "effects"
-                    | "missing_effects"
-                    | "masks"
-                    | "mask_path"
-                    | "mask_feather"
-                    | "audio:waveform"
-            )
-        })
-    {
-        return Vec::new();
-    }
-    // R on a 3D layer, camera or light: Orientation and X / Y / Z Rotation;
-    // A on a camera or light: Point of Interest (AE keeps it where other
-    // layers keep the anchor point).
-    let kind = query::layer_kind(stage, layer).unwrap_or_default();
-    let aims = matches!(kind.as_str(), "camera" | "light");
-    let three_d = aims || common::is_3d(stage, layer);
-    let shown_by = |a: &str, attr: &str| match a {
-        "transform:position" => bae_motion::dimensions::COMPONENTS.contains(&attr),
-        "transform:rotation" if three_d => matches!(
-            attr,
-            "transform:orientation" | "transform:rotation_x" | "transform:rotation_y"
-        ),
-        "transform:anchor_point" if aims => attr == "transform:point_of_interest",
-        _ => false,
-    };
-    let mut all = Vec::new();
-    flatten_props(&layer_tree(stage, layer), &mut all);
-    all.into_iter()
-        .filter(|n| {
-            let Node::Prop { path, attr, .. } = n else {
-                return false;
-            };
-            let spec = || query::attr_spec(stage, path, attr);
-            match reveal {
-                Reveal::Animated => {
-                    spec().is_some_and(|s| s.is_animated() || s.expression.is_some())
-                }
-                Reveal::Modified => spec().is_some_and(|s| !s.is_empty()),
-                Reveal::Props(list) => list.iter().any(|(p, a)| p == path && a == attr),
-                Reveal::Attrs(list) => {
-                    path == layer && list.iter().any(|a| a == attr || shown_by(a, attr))
-                }
-            }
-        })
-        .collect()
 }
 
 /// A data layer's Data group: Number of Rows (CSV / TSV), then Outline with

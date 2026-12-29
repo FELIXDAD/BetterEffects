@@ -167,6 +167,7 @@ pub struct Dialogs {
     pending_footage: bool,
     recent_fonts: Vec<String>,
     pub(crate) decoder_queue: std::collections::VecDeque<crate::import::DecoderDialog>,
+    pub(crate) decoder: crate::import::Decoder,
     pub(crate) photoshop_queue: std::collections::VecDeque<photoshop::PhotoshopDialog>,
     /// Files File ▸ Import asks about (unlabeled alpha, Ask User).
     pub(crate) unlabeled_queue: std::collections::VecDeque<unlabeled_alpha::UnlabeledAlpha>,
@@ -839,6 +840,7 @@ impl bae_ui::DialogHost for MotionDialogs {
             }
             cx.open_panel("render_queue");
         }
+        dialogs.lock().decoder.tell(ctx, cx);
         // Draw without holding the lock (a dialog may read the memory).
         let open = {
             let mut d = dialogs.lock();
@@ -854,6 +856,7 @@ impl bae_ui::DialogHost for MotionDialogs {
                         .pop_front()
                         .map(|d| Dialog::Decoder(Box::new(d)))
                 })
+                .or_else(|| d.decoder.next(ctx).map(Dialog::Decoder))
                 .or_else(|| {
                     d.photoshop_queue
                         .pop_front()

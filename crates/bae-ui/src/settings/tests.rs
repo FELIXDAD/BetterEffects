@@ -10,10 +10,15 @@ struct State {
 }
 
 fn harness(page: &str, prefs: &Preferences) -> Harness<'static, State> {
+    harness_in(700.0, page, prefs)
+}
+
+/// In a window `high` points high.
+fn harness_in(high: f32, page: &str, prefs: &Preferences) -> Harness<'static, State> {
     let mut dialog = SettingsDialog::default();
     dialog.open(Some(page), prefs);
     let mut h = Harness::builder()
-        .with_size(vec2(1000.0, 700.0))
+        .with_size(vec2(1000.0, high))
         .with_step_dt(1.0 / 60.0)
         .build_ui_state(
             |ui, s: &mut State| {
@@ -42,13 +47,66 @@ fn toggled(h: &Harness<'_, State>, label: &str) -> bool {
         == Toggled::True
 }
 
+/// The [`Item::Fold`]s of `items`.
+fn folds(items: &'static [Item]) -> Vec<(&'static str, &'static [Item])> {
+    let of = |item: &'static Item| match item {
+        Item::Group(_, inside) => folds(inside),
+        Item::Fold(title, inside) => vec![(*title, *inside)],
+        _ => Vec::new(),
+    };
+    items.iter().flat_map(of).collect()
+}
+
+/// A performance level fills in the details; a detail changed by hand makes it Custom, with
+/// the other details as they were; another level sets them all again.
+#[test]
+fn a_level_sets_the_details_and_a_detail_makes_it_custom() {
+    let details = |level: &str| {
+        let (frames, processes) = if level == "low" { (1, 2) } else { (3, 8) };
+        vec![
+            (keys::FRAMES_AT_ONCE, Value::from(frames)),
+            (keys::PLUG_IN_PROCESSES, Value::from(processes)),
+        ]
+    };
+    let mut dialog = SettingsDialog::default();
+    dialog.set_levels(Levels {
+        automatic: "high",
+        details,
+    });
+    dialog.open(Some("memory_cpu"), &Preferences::default());
+    let now = |dialog: &SettingsDialog| {
+        let draft = dialog.draft();
+        let number = |key| draft.int(key);
+        let level = draft.str(keys::PERFORMANCE_LEVEL).to_owned();
+        (
+            level,
+            number(keys::FRAMES_AT_ONCE),
+            number(keys::PLUG_IN_PROCESSES),
+        )
+    };
+    dialog.set(keys::PERFORMANCE_LEVEL, "low");
+    assert_eq!(now(&dialog), ("low".into(), 1, 2));
+    dialog.set(keys::FRAMES_AT_ONCE, 2);
+    assert_eq!(now(&dialog), ("custom".into(), 2, 2));
+    dialog.set(keys::PERFORMANCE_LEVEL, "auto");
+    assert_eq!(now(&dialog), ("auto".into(), 3, 8));
+}
+
 /// Every control of every page is in the dialog (by its label) and checkboxes
 /// show their AE default.
 #[test]
 fn every_page_has_its_controls_with_defaults() {
     let prefs = Preferences::default();
     for page in PAGES {
-        let h = harness(page.id, &prefs);
+        let mut h = harness(page.id, &prefs);
+        // What is shut away is not there until the user opens it.
+        for (title, inside) in folds(page.items) {
+            let mut first = "";
+            schema::visit_here(inside, &mut |p| first = p.label);
+            assert!(h.query_all_by_label(first).next().is_none(), "{first}");
+            h.get_by_label(title).click();
+            h.run();
+        }
         assert!(
             h.query_all_by_label(page.title).next().is_some(),
             "page title {}",
@@ -113,6 +171,25 @@ fn ok_returns_the_edits_cancel_drops_them() {
     assert_eq!(h.state().outcomes, [Outcome::Cancel]);
 }
 
+/// Where the list of pages has no room for all, the page shown is one of those in sight: when
+/// the dialog opens on it, and as Previous and Next go on.
+#[test]
+fn the_list_shows_the_page_that_is_open() {
+    const HIGH: f32 = 420.0;
+    let (first, last) = (PAGES[0], PAGES[PAGES.len() - 1]);
+    let mut h = harness_in(HIGH, last.id, &Preferences::default());
+    let in_sight = |h: &Harness<'_, State>, title: &str| {
+        let top = h.get_by_label("OK").rect().top();
+        let rows = h.query_all_by_label(title).map(|n| n.rect());
+        let mut rows = rows.filter(|r| r.right() < 300.0);
+        rows.any(|r| r.top() > top - 8.0 && r.bottom() < HIGH)
+    };
+    assert!(in_sight(&h, last.title) && !in_sight(&h, first.title));
+    h.get_by_label("Next").click();
+    h.run();
+    assert!(in_sight(&h, first.title) && !in_sight(&h, last.title));
+}
+
 #[test]
 fn escape_cancels() {
     let mut h = harness("startup_repair", &Preferences::default());
@@ -128,7 +205,7 @@ fn previous_next_wrap_and_page_list() {
     assert!(!h.get_by_label("Previous").accesskit_node().is_disabled());
     h.get_by_label("Previous").click();
     h.run();
-    assert_eq!(h.state().dialog.page(), "updates");
+    assert_eq!(h.state().dialog.page(), PAGES[PAGES.len() - 1].id);
     h.get_by_label("Next").click();
     h.run();
     assert_eq!(h.state().dialog.page(), "startup_repair");

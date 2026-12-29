@@ -24,12 +24,15 @@ pub struct Product {
 }
 
 /// (Others only in a program that was compiled to try it, see `keys.rs`.)
-const RELEASES: &str = match option_env!("BAE_UPDATE_RELEASES") {
-    Some(others) => others,
-    None => {
-        "https://github.com/FELIXDAD/betterAfterEffects/releases https://rimlight.studio/bae/releases"
+fn releases() -> Vec<String> {
+    use bae_platform::links::{OTHER_RELEASES, REPOSITORY};
+    if let Some(others) = option_env!("BAE_UPDATE_RELEASES") {
+        return others.split(' ').map(str::to_owned).collect();
     }
-};
+    let mut all = vec![format!("{REPOSITORY}/releases")];
+    all.extend(OTHER_RELEASES.map(str::to_owned));
+    all
+}
 
 impl Product {
     /// BAE with its window, as `version`.
@@ -41,7 +44,7 @@ impl Product {
         Product {
             name: "BAE".into(),
             version: Version::parse(version).unwrap_or(Version(0, 0, 0)),
-            releases: RELEASES.split(' ').map(str::to_owned).collect(),
+            releases: releases(),
             package,
             inside: None,
             program: "bae".into(),

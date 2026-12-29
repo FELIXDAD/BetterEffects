@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use bae_interop_ae::mapping::Conv;
 use bae_model::effect::param_attr;
 use bae_model::layer_styles;
 use bae_model::{AttrSpec, Change, PrimPath, PrimType, PrimView, Stage, Time, Transaction, Value};
@@ -63,6 +64,9 @@ pub(crate) struct RunState<'a, 'e, 't> {
     /// `app.beginUndoGroup` / `endUndoGroup` state, kept across the parts of
     /// an interactive run.
     pub undo: UndoRun,
+    /// The undo step the run is, once something of it runs outside it
+    /// ([`RunState::step`]).
+    pub(crate) step: Option<bae_model::UndoGroup>,
     /// The script file (`$.fileName`), when it runs from one.
     pub file: Option<String>,
 }
@@ -103,6 +107,20 @@ impl RunState<'_, '_, '_> {
     }
 }
 
+impl RunState<'_, '_, '_> {
+    /// The undo step of this run: what the app does for it afterwards (a menu
+    /// command) joins it, as in AE, where `app.executeCommand` between
+    /// `beginUndoGroup` and `endUndoGroup` is undone with the rest.
+    fn step(&mut self) -> bae_model::UndoGroup {
+        let tx = &mut *self.tx;
+        *self.step.get_or_insert_with(|| {
+            let step = bae_model::UndoGroup::new();
+            tx.join_undo_group(step);
+            step
+        })
+    }
+}
+
 /// A run's undo groups.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct UndoRun {
@@ -134,7 +152,9 @@ fn marker_parameters(marker: &PrimView<'_>) -> Json {
         let value = marker.value(attr)?.as_str()?;
         Some((name, json!(value)))
     });
-    Json::Object(named.collect())
+    let mut all = serde_json::Map::new();
+    all.extend(named);
+    Json::Object(all)
 }
 
 fn arg<'j>(args: &'j Json, key: &str) -> Result<&'j Json, String> {
@@ -449,11 +469,11 @@ fn path_info(stage: &Stage, path: &PrimPath) -> R {
 
 /// How a script sees a mapped attribute's values, when not as stored: AE's
 /// popup menu numbers and 0/1 checkboxes ([`bae_interop_ae::mapping`]).
-fn ae_conv(stage: &Stage, path: &PrimPath, attr: &str) -> Option<bae_interop_ae::mapping::Conv> {
-    use bae_interop_ae::mapping::{Conv, property_of_attr};
+fn ae_conv(stage: &Stage, path: &PrimPath, attr: &str) -> Option<Conv> {
+    use bae_interop_ae::mapping::property_of_attr;
     let view = stage.prim(path)?;
     let conv = property_of_attr(view.prim_type()?.as_str(), attr)?.conv;
-    matches!(conv, Conv::Menu(_) | Conv::Bool | Conv::Int).then_some(conv)
+    matches!(conv, Conv::Menu(_) | Conv::Bool | Conv::Int | Conv::Sides).then_some(conv)
 }
 
 /// AE's LAYER_INDEX of `layer`: its place in its comp, from 1.
@@ -510,8 +530,12 @@ fn marker(stage: &Stage, owner: &PrimPath, path: &PrimPath, time: Time) -> Json 
     let event = v.value(bae_motion::markers::EVENT_CUE_POINT);
     value["eventCuePoint"] = json!(event.and_then(Value::as_bool) == Some(true));
     value["parameters"] = marker_parameters(&v);
-    let time = secs(query::to_comp_time(stage, owner, time));
-    json!({"path": path, "time": time, "value": value})
+    let at = |t: Time| query::to_comp_time(stage, owner, t);
+    // (In comp time as well, however the layer is stretched: AE.)
+    if let Some(long) = v.value("duration").and_then(Value::as_time) {
+        value["duration"] = json!(secs(Time((at(time + long) - at(time)).0.abs())));
+    }
+    json!({"path": path, "time": secs(at(time)), "value": value})
 }
 
 /// AE's matchName of a shape item, text animator or selector.
@@ -932,6 +956,14 @@ impl RunState<'_, '_, '_> {
             return Json::Null;
         };
         let all: Vec<_> = spec.keyframes.iter().collect();
+        let turned = matches!(ae_conv(stage, path, attr), Some(Conv::Sides));
+        let eases = |of: &[bae_model::Ease]| {
+            let mut of = of.to_vec();
+            if turned {
+                of.reverse();
+            }
+            of
+        };
         crate::lists::some(&all, asked, |(t, k)| {
             let selected = (self.selected_keys.iter())
                 .any(|key| key.path == *path && key.attr == attr && key.time == **t);
@@ -948,7 +980,7 @@ impl RunState<'_, '_, '_> {
                 "time": secs(query::to_comp_time(stage, path, **t)),
                 "value": to_script(stage, path, attr, &k.value),
                 "interp_in": k.interp_in, "interp_out": k.interp_out,
-                "ease_in": k.ease_in, "ease_out": k.ease_out,
+                "ease_in": eases(&k.ease_in), "ease_out": eases(&k.ease_out),
                 "dimensions": query::ease_dimensions(attr, spec, &k.value),
             })
         })
@@ -1084,6 +1116,9 @@ impl RunState<'_, '_, '_> {
         } else {
             let template = self.sample(&path, &attr, t);
             let v = match ae_conv(self.stage(), &path, &attr) {
+                Some(conv @ Conv::Sides) => conv
+                    .import(&from_js(template.as_ref(), value)?)
+                    .ok_or("expected two numbers")?,
                 // AE's menu number or 0/1.
                 Some(conv) => {
                     let n = value
@@ -1199,7 +1234,8 @@ impl RunState<'_, '_, '_> {
         match field.as_str() {
             "name" => self.invoke(
                 "layer.set_name",
-                json!({ "layer": path, "name": string(args, "value")? }),
+                // (AE's scripts leave the expressions: `project.autoFixExpressions` is theirs.)
+                json!({ "layer": path, "name": string(args, "value")?, "expressions": false }),
             ),
             "comment" => self.invoke(
                 "attr.set",
@@ -1795,12 +1831,13 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
                 "folder" | "pickFile" => desktop.call(&s.scope, s.stage(), &op, &args["args"]),
                 // Menu commands, Save and Render need the app's window: they
                 // run right after this run of the session.
-                "menu" | "save" | "render" => desktop.call(
-                    &s.scope,
-                    s.stage(),
-                    "post",
-                    &json!({"op": op, "args": args["args"].clone()}),
-                ),
+                "menu" | "save" | "render" => {
+                    let mut asked = json!({"op": op, "args": args["args"].clone()});
+                    if op == "menu" {
+                        asked["step"] = json!(s.step());
+                    }
+                    desktop.call(&s.scope, s.stage(), "post", &asked)
+                }
                 // After the run too; the others would leave the script with
                 // the project that goes.
                 "replaceProject" if args["args"]["how"] == "close" => {
@@ -2314,7 +2351,11 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             if let Some(style) = style_value(&p, &attr).filter(|_| !s.stage().has_prim(&p)) {
                 return Ok(style_to_script(style, &style.initial()));
             }
-            view(s.stage(), &p)?;
+            let prim = view(s.stage(), &p)?;
+            // (A mask's as it is drawn, `bae_motion::text_path::MASK_MODE`.)
+            if attr == "mode" && prim.is_a(&PrimType::MASK) {
+                return Ok(json!(bae_motion::text_path::mask_mode(s.stage(), &p)));
+            }
             let t = seconds(args, "time").unwrap_or_else(|| s.now(&p));
             let value = if args["preExpression"].as_bool() == Some(true) {
                 s.sample(&p, &attr, t)
@@ -2455,6 +2496,13 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             let (p, attr, time) = s.key_at(args)?;
             let mut edit = arg(args, "fields")?.clone();
             edit["key"] = json!({"path": p, "attr": attr, "time": time});
+            if matches!(ae_conv(s.stage(), &p, &attr), Some(Conv::Sides)) {
+                for side in ["ease_in", "ease_out"] {
+                    if let Some(eases) = edit.get_mut(side).and_then(Json::as_array_mut) {
+                        eases.reverse();
+                    }
+                }
+            }
             s.invoke("key.edit", json!({"edits": [edit]}))
         }
         "markers" => {
@@ -2464,13 +2512,15 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
         }
         "setMarker" => {
             let owner = path(args, "path")?;
-            let t = s.key_time(&owner, seconds(args, "time").ok_or("expected marker time")?);
+            let at = seconds(args, "time").ok_or("expected marker time")?;
+            let t = s.key_time(&owner, at);
             let value = arg(args, "value")?;
             let mut params = json!({"time": t});
             for (js, attr) in MARKER_FIELDS {
                 if let Some(field) = value.get(js) {
                     params[attr] = if attr == "duration" {
-                        json!(flicks(field.as_f64().ok_or("expected marker duration")?))
+                        let long = field.as_f64().ok_or("expected marker duration")?;
+                        json!(Time((s.key_time(&owner, at + long) - t).0.abs()))
                     } else { field.clone() };
                 }
             }

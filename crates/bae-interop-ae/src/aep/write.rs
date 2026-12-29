@@ -206,9 +206,16 @@ fn number(t: &PrimTree, k: &str, d: f64) -> f64 {
 pub(super) fn flag(t: &PrimTree, k: &str, d: bool) -> bool {
     value(t, k).and_then(Value::as_bool).unwrap_or(d)
 }
-/// What AE calls the numbered sequence `t` by itself.
+/// What AE calls the sequence `t` by itself.
 fn sequence_name(t: &PrimTree) -> Option<String> {
-    let pattern = string(t, "sequence:pattern").filter(|p| p.contains('#'))?;
+    let pattern = string(t, "sequence:pattern")?;
+    if pattern.starts_with("*.") {
+        let folder = bae_model::asset::folder_name(string(t, "file:original")?);
+        return folder.map(str::to_owned);
+    }
+    if !pattern.contains('#') {
+        return None;
+    }
     let first = number(t, "sequence:first_frame", 0.) as i64;
     let last = first + (sequence_length(t) - 1).max(0);
     let part = flag(t, "sequence:part", false);
@@ -231,6 +238,14 @@ fn time(t: &PrimTree, k: &str, d: f64) -> f64 {
 fn name(t: &PrimTree) -> &str {
     string(t, "name").unwrap_or(&t.name)
 }
+/// Whether the points of `layer`'s effects are a fraction of the comp's size, not its source's.
+fn effects_in_comp_space(layer: &PrimTree) -> bool {
+    let kind = string(layer, "kind").unwrap_or("solid");
+    let collapsed = flag(layer, "collapse_transformation", false);
+    let adjustment = flag(layer, "adjustment_layer", kind == "adjustment");
+    bae_model::effect::effects_in_comp_space(kind, collapsed, adjustment)
+}
+
 pub(super) fn children<'a>(trees: &'a [PrimTree], key: &str) -> &'a [PrimTree] {
     trees
         .iter()
@@ -310,6 +325,9 @@ struct Timing {
     base: u32,
     start: f64,
     stretch: f64,
+    /// Whether it is for a preset (`.ffx`): AE takes from one what is not
+    /// hidden, and its paths are in pixels ([`streams`]).
+    preset: bool,
 }
 impl Timing {
     fn ticks(self, seconds: f64) -> Result<u32> {
@@ -345,6 +363,10 @@ struct Index<'a> {
     // owned entirely by the original RIFX tree. They need no encoder.
     /// Whether to mark what cannot be written ([`MARK`]) instead of failing.
     marks: bool,
+    /// Whether to write effect parameters at their defaults too: into a file
+    /// that has definitions of its own, with other defaults than BAE's, and
+    /// into a preset, which another layer has other defaults for.
+    defaults: bool,
     /// The id of a footage item for layers whose source is not there.
     missing: Option<u32>,
     ids: HashMap<String, u32>,
@@ -578,6 +600,7 @@ impl<'a> Index<'a> {
     ) -> Self {
         let mut index = Index {
             marks: false,
+            defaults: false,
             missing: None,
             ids: HashMap::new(),
             trees: HashMap::new(),
@@ -757,22 +780,7 @@ impl<'a> Index<'a> {
     }
     fn comp(&mut self, path: &str, t: &PrimTree, out: &mut Chunks) -> Result<()> {
         let (w, h) = size(t);
-        let rate = match value(t, "frame_rate") {
-            Some(Value::FrameRate(r)) => *r,
-            _ => FrameRate::FPS_30,
-        };
-        // AE 26 takes compositions of 1–999 fps (AE CS6 stopped at 99).
-        let rate = match rate.as_f64() {
-            fps if fps < 1. => FrameRate::from_fps(1.),
-            fps if fps > 999. => FrameRate::from_fps(999.),
-            _ => rate,
-        };
-        let factor = (32000 / rate.num).clamp(1, 1024);
-        let clock = Timing {
-            base: rate.num * factor,
-            start: 0.,
-            stretch: 100.,
-        };
+        let (rate, factor, clock) = comp_clock(t);
         // A frame at least.
         let duration = time(t, "duration", 0.).max(1. / rate.as_f64());
         let mut data = [0; 204];
@@ -1207,9 +1215,8 @@ impl<'a> Index<'a> {
             |root| root.trackers(t, timing, id, &|p| self.tracker_target(comp, p)),
         )?;
         // Effects' points are a fraction of the source's size (the comp's
-        // for text, shapes and collapsed layers).
-        let collapsed = flag(t, "collapse_transformation", false);
-        let sourced = kind != "audio" && !bae_model::effect::effects_in_comp_space(kind, collapsed);
+        // for text, shapes, collapsed and adjustment layers).
+        let sourced = kind != "audio" && !effects_in_comp_space(t);
         let fx_size = match reference(t, "source").filter(|_| sourced) {
             Some(p) => self.trees.get(p).map_or((1, 1), |t| size(t)),
             _ => comp_size,
@@ -1234,7 +1241,7 @@ impl<'a> Index<'a> {
             ),
             &layer_id,
             self.defs,
-            self.marks,
+            (self.marks, self.defaults),
         )?;
         if kind == "shape" {
             self.or_mark(
@@ -1287,10 +1294,17 @@ impl<'a> Index<'a> {
             if mn == "ADBE Orientation" {
                 transform.orientation(a, timing)?;
             } else if separate && mn == "ADBE Position" {
+                let start = transform.0.len();
                 transform.position(a, timing)?;
+                if timing.preset {
+                    transform.hide(start);
+                }
             } else {
                 let start = transform.0.len();
                 transform.property(mn, a, timing, units)?;
+                if timing.preset && !separate && mn.starts_with("ADBE Position_") {
+                    transform.hide(start);
+                }
                 if streams::unlinked(t, &key) {
                     transform.unlink(start);
                 }
@@ -1354,6 +1368,84 @@ impl<'a> Index<'a> {
         out.comment(t);
         Ok(out)
     }
+}
+
+/// The frame rate of comp `t`, how many ticks a frame is of its
+/// denominator, and its clock.
+fn comp_clock(t: &PrimTree) -> (FrameRate, u32, Timing) {
+    let rate = match value(t, "frame_rate") {
+        Some(Value::FrameRate(r)) => *r,
+        _ => FrameRate::FPS_30,
+    };
+    // AE 26 takes compositions of 1–999 fps (AE CS6 stopped at 99).
+    let rate = match rate.as_f64() {
+        fps if fps < 1. => FrameRate::from_fps(1.),
+        fps if fps > 999. => FrameRate::from_fps(999.),
+        _ => rate,
+    };
+    let factor = (32000 / rate.num).clamp(1, 1024);
+    let clock = Timing {
+        base: rate.num * factor,
+        start: 0.,
+        stretch: 100.,
+        preset: false,
+    };
+    (rate, factor, clock)
+}
+
+/// A layer as an `.aep` has it, for a preset of parts of it.
+pub(super) struct Alone {
+    /// What is in its `Layr`.
+    pub(super) chunks: Vec<u8>,
+    /// Ticks in a second, frames in a second (16.16).
+    pub(super) base: u32,
+    pub(super) rate: u32,
+    /// The size of its source (a pixel without one) and of what its effects
+    /// work on; the pixel aspect ratios of these and of the comp.
+    pub(super) source: (u16, u16),
+    pub(super) size: (u16, u16),
+    pub(super) aspects: [f64; 2],
+}
+
+/// The layer `layer` of the comp `comp` (their paths in `doc`), with every
+/// effect parameter.
+pub(super) fn alone(
+    doc: &Interchange,
+    comp: &str,
+    layer: &str,
+    defs: &dyn EffectDefs,
+) -> Result<Alone> {
+    let doc = &*param_names::numbered(doc, defs);
+    let defs = Definitions::new(doc, defs);
+    let missing = missing_footage();
+    let mut index = Index::new(doc, &defs, &missing, &HashMap::new(), 1);
+    index.defaults = true;
+    let not_there = || format_error(format!("no layer {layer}"));
+    let (c, l) = (index.trees.get(comp), index.trees.get(layer));
+    let (c, l) = c.copied().zip(l.copied()).ok_or_else(not_there)?;
+    let id = *index.ids.get(layer).ok_or_else(not_there)?;
+    let (rate, _, clock) = comp_clock(c);
+    let clock = Timing {
+        preset: true,
+        ..clock
+    };
+    let duration = time(c, "duration", 0.).max(1. / rate.as_f64());
+    let aspect = |t: &PrimTree| number(t, "pixel_aspect", 1.);
+    let comp_size = size(c);
+    let zoom = super::default_zoom(comp_size.0.into(), aspect(c));
+    let source = reference(l, "source").and_then(|p| index.trees.get(p).copied());
+    let source = source.filter(|_| string(l, "kind") != Some("audio"));
+    let sourced = !effects_in_comp_space(l);
+    Ok(Alone {
+        chunks: index
+            .layer(l, id, clock, duration, zoom, (comp, comp_size))?
+            .0,
+        base: clock.base,
+        rate: (rate.as_f64() * 65536.).round() as u32,
+        source: source.map_or((1, 1), size),
+        size: source.filter(|_| sourced).map_or(comp_size, size),
+        aspects: [source.map_or(1., aspect), aspect(c)],
+    })
 }
 
 /// What comp `t` publishes, in order, with the names if `named` (a comment is
@@ -1979,6 +2071,19 @@ fn asset(
         word(&mut ftgi, 4, 1);
         word(&mut ftgi, 8, u32::MAX);
         word(&mut ftgi, 12, 600);
+        // The Footage panel's in and out point (the end of the last frame, AE 26.2.1); as
+        // above from the first frame to the last.
+        let base = match value(t, "frame_rate") {
+            Some(Value::FrameRate(rate)) => rate.num,
+            _ => 600,
+        };
+        let (first, end) = (time(t, "footage:in", 0.), time(t, "footage:out", 0.));
+        if first > 0. {
+            time_pair(&mut ftgi, 0, first, base);
+        }
+        if end > first && end < time(t, "duration", f64::MAX) {
+            time_pair(&mut ftgi, 8, end, base);
+        }
         out.leaf(b"ftgi", &ftgi);
         out.text("");
     };
@@ -1994,6 +2099,7 @@ fn asset(
     let mut opt;
     let mut alias = None;
     let mut psd = None;
+    let mut art = None;
     if let Some(Value::Color(c)) = value(t, "solid_color") {
         put(&mut s, 22, *b"Soli");
         s[73] = 3;
@@ -2101,6 +2207,18 @@ fn asset(
             }
             fixed(&mut opt[344..600], &layer.name);
             psd = Some(layer);
+        }
+        // One of an Illustrator or PDF file, as `super::footage` reads it.
+        let of_file = bae_model::art_layer::ArtLayer::read(|key| value(t, key));
+        if let Some(layer) = of_file.filter(|_| &codec == b"TEXT") {
+            word(&mut opt, 48, layer.of.unwrap_or(layer.index + 1));
+            opt[61] = 1;
+            fixed(&mut opt[68..582], &layer.name);
+            for (i, side) in layer.area.iter().flatten().enumerate() {
+                let side = (side * 65536.0).round() as i32;
+                put(&mut opt, 16 + 4 * i, side.to_be_bytes());
+            }
+            art = Some(layer);
         }
         if importer.generic() {
             s[if sequence { 114 } else { 112 }] = 8;
@@ -2229,10 +2347,15 @@ fn asset(
         put(&mut s, 192, layer.index.to_be_bytes());
         s[199] = u8::from(layer.canvas);
     }
+    if let Some(layer) = &art {
+        word(&mut s, 192, layer.index);
+        s[199] = u8::from(layer.area.is_none());
+    }
     s[212] = 1;
     pin.leaf(b"sspc", &s);
-    // One layer of a PSD: its name, which AE finds it by with the index.
-    pin.text(psd.as_ref().map_or("", |l| l.name.as_str()));
+    // One layer of a file: its name, which AE finds it by with the index.
+    let of_psd = psd.as_ref().map(|l| l.name.as_str());
+    pin.text((of_psd.or(art.as_ref().map(|l| l.name.as_str()))).unwrap_or(""));
     if let Some((a, names)) = alias {
         pin.list(b"Als2", a);
         pin.0.extend(names.0);
@@ -2315,6 +2438,7 @@ pub fn encode_edits(
     let mut old = Index::new(before, &was, &missing, &HashMap::new(), 1);
     let mut new = Index::new(after, &is, &missing, &old.ids, free);
     (old.marks, new.marks) = (true, true);
+    (old.defaults, new.defaults) = (true, true);
     // Ids of published properties the file does not have yet. Those it has are
     // put back after (`update::patch_filled`), one for one: were they made as
     // these are, from the entries' names at an earlier save, one could stand

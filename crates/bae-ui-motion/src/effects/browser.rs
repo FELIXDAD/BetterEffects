@@ -388,9 +388,51 @@ impl Row {
     }
 }
 
+/// How far the lines about scripts keep from the edges of the panel.
+const EDGE: f32 = 6.0;
+
+/// The way to more effects and presets than there are here.
+const MARKET: &str = "Find More in the Plug-in Market...";
+
+/// The market, with what was looked for here.
+fn open_market(cx: &mut PanelContext<'_>, search: &str) {
+    let bae_ui::Invocation { id, mut params } = bae_ui::Invocation::plugin_market();
+    if !search.trim().is_empty() {
+        params["search"] = search.trim().into();
+    }
+    cx.invoke_with(&id, params);
+}
+
+/// A script or a project template of a plug-in. They are not in this list, and are looked for here
+/// all the same: a line says where they are.
+#[derive(Clone, Debug)]
+pub struct PluggedTool {
+    /// As it is shown.
+    pub name: String,
+    /// All it is found by.
+    pub find: String,
+    /// `Script: Animation > Script Tools`.
+    pub place: String,
+    /// What the button beside it is called, and does.
+    pub button: String,
+    pub does: Invocation,
+}
+
+/// Finds them in the plug-ins that are loaded (an app resource).
+pub struct PluggedTools(pub Box<dyn Fn() -> Vec<PluggedTool> + Send + Sync>);
+
 impl Panel for EffectsPanel {
     fn tab(&self, _cx: &PanelContext<'_>) -> TabInfo {
         TabInfo::new(tr("Effects & Presets"))
+    }
+
+    fn search(&mut self, text: &str) {
+        self.search = text.to_owned();
+        // (Whatever was hidden before, it is to be seen.)
+        self.options = Options {
+            grouping: self.options.grouping,
+            ..Options::default()
+        };
     }
 
     fn on_action(&mut self, action: &Invocation, cx: &mut PanelContext<'_>) -> bool {
@@ -417,13 +459,13 @@ impl Panel for EffectsPanel {
 
     fn menu(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let session = common::session(cx.resources);
-        let can_save = !crate::presets::effects_to_save(&session).is_empty();
+        let can_save = crate::presets::save::can_save(cx.stage, &session);
         if ui
             .add_enabled(can_save, egui::Button::new(save_preset_title()))
             .clicked()
         {
             ui.close();
-            crate::presets::save(cx, &session);
+            cx.invoke(actions::ids::SAVE_PRESET);
         }
         if ui.button(tr("Browse Presets...")).clicked() {
             ui.close();
@@ -484,6 +526,10 @@ impl Panel for EffectsPanel {
             super::manager::open(cx);
             ui.close();
         }
+        if ui.button(tr(MARKET)).clicked() {
+            open_market(cx, &self.search);
+            ui.close();
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
@@ -496,13 +542,18 @@ impl Panel for EffectsPanel {
             self.open.insert(PRESETS.to_owned());
         }
         ui.horizontal(|ui| {
+            // (The same field whatever becomes of the panel around it: one that begins to scroll
+            // gives what is in it other ids, and who types would lose the keyboard.)
+            let id = egui::Id::new(("effects & presets search", cx.panel.as_str()));
             ui.add(
                 egui::TextEdit::singleline(&mut self.search)
+                    .id(id)
                     .hint_text(tr("Search"))
                     .desired_width(f32::INFINITY),
             );
         });
         ui.add_space(4.0);
+        let list_area = ui.available_rect_before_wrap();
         let registries = super::registries(cx.resources);
         let implemented = |m: &str| registries.as_ref().is_some_and(|r| r.def(m).is_some());
         // AE's effects, plus registered effects AE does not have (plugins)
@@ -527,14 +578,14 @@ impl Panel for EffectsPanel {
         let query = self.search.trim().to_lowercase();
         let depth = project_depth(cx.stage);
         rows.retain(|r| r.matches(&query) && self.options.accepts(r.capabilities, depth));
-        let (presets, ae) = cx
+        let ((presets, users), ae) = cx
             .resources
             .get::<Arc<PresetIndex>>()
             .map(|index| {
                 if self.options.show_presets {
                     index.refresh(false);
                 }
-                (index.entries(), index.ae())
+                (index.listed(), index.ae())
             })
             .unwrap_or_default();
         if let Some(Selection::Preset(selected)) = &self.selection
@@ -562,6 +613,10 @@ impl Panel for EffectsPanel {
         let searching = !query.is_empty();
         let mut apply: Option<String> = None;
         let mut apply_preset = None;
+        let mut market = false;
+        let tools = cx.resources.get::<PluggedTools>();
+        let tools = tools.filter(|_| searching).map(|tools| (tools.0)());
+        let mut tool = None;
         let mut list: Rows = Vec::new();
         let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
         if browse {
@@ -585,9 +640,12 @@ impl Panel for EffectsPanel {
                             }
                         }
                         self.builtin_folders(ui, crate::presets::builtins::LIBRARY, "", &query, &mut apply_preset, &mut list);
+                        // A folder for each plug-in, called as it is.
+                        let (users, plugged) = presets.split_at(users.min(presets.len()));
+                        self.preset_files(ui, "presets/plugged", plugged, "", &query, &mut apply_preset, &mut list);
                         if self.preset_folder(ui, "presets/user", tr("User Presets"), searching) {
                             ui.indent("presets/user", |ui| {
-                                self.preset_files(ui, "presets/user", &presets, "", &query, &mut apply_preset, &mut list);
+                                self.preset_files(ui, "presets/user", users, "", &query, &mut apply_preset, &mut list);
                             });
                         }
                     });
@@ -650,8 +708,57 @@ impl Panel for EffectsPanel {
                         });
                     }
                 }
+                for found in tools.iter().flatten() {
+                    if !found.find.to_lowercase().contains(&query) {
+                        continue;
+                    }
+                    // Two lines, neither wider than the panel.
+                    let line = vec2(ui.available_width(), ui.spacing().interact_size.y);
+                    let from_right = egui::Layout::right_to_left(egui::Align::Center);
+                    ui.allocate_ui_with_layout(line, from_right, |ui| {
+                        ui.add_space(EDGE);
+                        if widgets::link(ui, &found.button).clicked() {
+                            tool = Some(found.does.clone());
+                        }
+                        let rest = egui::Layout::left_to_right(egui::Align::Center);
+                        ui.with_layout(rest, |ui| {
+                            ui.add_space(EDGE);
+                            ui.add(egui::Label::new(&found.name).truncate());
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add_space(EDGE);
+                        let place = egui::RichText::new(&found.place).weak();
+                        ui.add(egui::Label::new(place).truncate());
+                    });
+                }
+                // Not here: perhaps there.
+                if searching {
+                    ui.add_space(8.0);
+                    market = widgets::link(ui, tr(MARKET)).clicked();
+                }
             });
         self.rows = list;
+        if market {
+            open_market(cx, &self.search);
+        }
+        if let Some(Invocation { id, params }) = tool {
+            cx.invoke_with(&id, params);
+        }
+        // Properties, items and effects dragged onto the list are saved in a
+        // preset (AE: not on the search field).
+        if ui.rect_contains_pointer(list_area)
+            && let Some(parts) = crate::presets::save::dragged(ui.ctx())
+        {
+            crate::drag_feedback::accept(ui.ctx());
+            if crate::drag_feedback::released(ui.ctx()) {
+                egui::DragAndDrop::clear_payload(ui.ctx());
+                let session = common::session(cx.resources);
+                let what = crate::presets::save::dropped(cx.stage, &session, &parts);
+                session.lock().preset_to_save = what;
+                cx.invoke(actions::ids::SAVE_PRESET);
+            }
+        }
         // Double-click: onto the active composition's selected layers (one
         // undo step); without one, nothing happens (AE).
         if let Some(m) = apply {

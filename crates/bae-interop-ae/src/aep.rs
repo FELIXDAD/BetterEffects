@@ -25,6 +25,7 @@
 use bae_model::ColdSort as _;
 use std::collections::{HashMap, HashSet};
 
+use bae_model::art_layer::ArtLayer;
 use bae_model::gradient::{GradientColors, MIDPOINT_RANGE};
 use bae_model::{
     AttrSpec, BezierPath, Ease, Expression, FrameRate, Interpolation, Keyframe, KeyframeFlags,
@@ -48,6 +49,7 @@ pub(crate) mod arbitrary_map;
 mod color;
 mod default_camera;
 mod ffx;
+mod ffx_write;
 mod font_records;
 mod footage_colors;
 mod found;
@@ -73,6 +75,7 @@ pub use ffx::{
     Ffx, FfxContent, FfxEffect, FfxProperty, FfxStyle, PER_CHAR_3D, PRESET_LAYER, ffx_effect,
     is_ffx, read_ffx,
 };
+pub use ffx_write::{FfxPart, write_ffx};
 pub use font_records::{FontRecord, FontRecords, plainly_named_texts, with_font_records};
 pub use found::FoundFootage;
 pub use lumetri::place_luts;
@@ -417,6 +420,8 @@ struct Footage {
     /// (a group's two records count), its name, and whether it keeps the
     /// canvas's size (else its own, cropped).
     psd_layer: Option<(u32, String, bool)>,
+    /// One layer of an Illustrator or PDF file.
+    art_layer: Option<ArtLayer>,
     /// AE's record of a source BAE has none for ([`KEPT_SOURCE`]).
     kept: Option<Value>,
     /// Interpret Footage: the alpha where it is not what AE takes such a file
@@ -453,8 +458,8 @@ fn alpha_mode(sspc: &Fields<'_>, file: &str) -> Option<(&'static str, [f64; 3])>
 }
 
 /// The attribute that keeps AE's own record (`Pin `, deflated) of footage
-/// from a source BAE cannot name: a sequence in alphabetical order (BAE shows
-/// its first frame), a linked composition of another app.
+/// from a source BAE cannot name: the frames of a sequence in alphabetical order (BAE
+/// takes those that are in its folder), a linked composition of another app.
 const KEPT_SOURCE: &str = "ae:footage_source";
 
 #[derive(Debug, Clone)]
@@ -535,10 +540,11 @@ fn footage_file(pin: &Chunk<'_>, sspc: &Fields<'_>) -> Option<FootageFile> {
         let separator = if path.contains('\\') { '\\' } else { '/' };
         let folder = path.trim_end_matches(['/', '\\']);
         let name = std::str::from_utf8(names.data).ok()?;
+        let extension = name.rsplit_once('.').map_or("", |(_, ext)| ext);
         return Some(FootageFile {
             path: format!("{folder}{separator}{name}"),
             relative: relative.map(|folder| format!("{folder}/{name}")),
-            sequence: None,
+            sequence: Some((0, format!("*.{extension}"))),
             last: 0,
             part: false,
             alphabetical: true,
@@ -598,6 +604,7 @@ fn footage(item: &Chunk<'_>) -> Option<Footage> {
             fps: None,
             audio: false,
             psd_layer: None,
+            art_layer: None,
             kept: None,
             alpha: None,
             inverted: false,
@@ -625,6 +632,25 @@ fn footage(item: &Chunk<'_>) -> Option<Footage> {
             let index = u32::try_from(o.i32(14)?).ok()?;
             Some((index, o.cstr(344, 256), sspc.u8(199) == Some(1)))
         });
+    // One layer of an Illustrator or PDF file (AE 26.2.1, tests/aep/art_layers): its
+    // place at `sspc` 192 (-1: the whole file), its name at 68 of the importer's options,
+    // how many the file has at 48. One of its own size (`sspc` 199) shows what is within
+    // the sides at 16 (16.16), and of a file with more pages than one the second.
+    let art_layer = opti
+        .as_ref()
+        .filter(|o| o.0.get(..4) == Some(b"TEXT"))
+        .and_then(|o| {
+            let own_size = sspc.u8(199) == Some(0);
+            let side = |at| o.i32(at).map(|v| f64::from(v) / 65536.0);
+            let area = || Some([side(16)?, side(20)?, side(24)?, side(28)?]);
+            Some(ArtLayer {
+                index: u32::try_from(sspc.i32(192)?).ok()?,
+                name: o.cstr(68, 514),
+                of: o.u32(48),
+                area: own_size.then(area).flatten(),
+                page: u32::from(own_size),
+            })
+        });
     // No source tag and no file: a placeholder (its name is in `opti`).
     let placeholder = kind.iter().all(|b| *b == 0) && file.is_none();
     let alphabetical = file.as_ref().is_some_and(|f| f.alphabetical);
@@ -632,7 +658,7 @@ fn footage(item: &Chunk<'_>) -> Option<Footage> {
         .then(|| pard::deflate(pin.data).map(|b| Value::Bytes(b.into())))
         .flatten();
     // Movies: frames / rate, and the rate as 16.16 (stills: 0).
-    let duration = sspc.ratio(38, 42).filter(|d| *d > 0.0 && !alphabetical);
+    let duration = sspc.ratio(38, 42).filter(|d| *d > 0.0);
     let fps = sspc
         .u32(58)
         .map(|f| f64::from(f) / 65536.0)
@@ -668,6 +694,7 @@ fn footage(item: &Chunk<'_>) -> Option<Footage> {
         file_fps: fps.filter(|_| shown.is_some()),
         audio: sspc.f64(160).is_some_and(|rate| rate > 0.0),
         psd_layer,
+        art_layer,
         kept,
     })
 }
@@ -704,6 +731,11 @@ fn footage_name(item: &Chunk<'_>, f: &Footage) -> String {
             return o.cstr(10, 256);
         }
     }
+    // One in alphabetical order goes by its folder.
+    let ordered = f.file.as_ref().filter(|f| f.alphabetical);
+    if let Some(folder) = ordered.and_then(|f| bae_model::asset::folder_name(&f.path)) {
+        return folder.to_owned();
+    }
     if let Some(FootageFile {
         sequence: Some((first, pattern)),
         last,
@@ -721,9 +753,10 @@ fn footage_name(item: &Chunk<'_>, f: &Footage) -> String {
         .and_then(|f| f.path.rsplit(['/', '\\']).next())
         .filter(|n| !n.is_empty())
         .unwrap_or("Footage");
-    // One layer of a PSD: "layer/file.psd", as AE names it.
-    match &f.psd_layer {
-        Some((_, layer, _)) if !layer.is_empty() => format!("{layer}/{file}"),
+    // One layer of a file: "layer/file.psd", as AE names it.
+    let of_psd = f.psd_layer.as_ref().map(|(_, layer, _)| layer);
+    match of_psd.or(f.art_layer.as_ref().map(|l| &l.name)) {
+        Some(layer) if !layer.is_empty() => format!("{layer}/{file}"),
         _ => file.to_owned(),
     }
 }
@@ -1131,6 +1164,9 @@ impl<'a> Reader<'a> {
                                 set(&mut t.spec, "psd:layer_name", Value::String(name.clone()));
                             }
                         }
+                        for (k, v) in f.art_layer.iter().flat_map(ArtLayer::attributes) {
+                            set(&mut t.spec, k, v);
+                        }
                         if let Some((first, pattern)) = sequence {
                             set(
                                 &mut t.spec,
@@ -1184,6 +1220,16 @@ impl<'a> Reader<'a> {
                         }
                         for (name, setting) in &f.settings {
                             set(&mut t.spec, name, setting.clone());
+                        }
+                        // The Footage panel's in and out point, where they are set.
+                        let points = it.chunk.child(b"ftgi").map(|c| Fields(c.data));
+                        let point = |at| points.as_ref()?.ratio(at, at + 4);
+                        let (first, end) = (point(0).unwrap_or(0.0), point(8).unwrap_or(-1.0));
+                        if first > 0.0 {
+                            set(&mut t.spec, "footage:in", time(first));
+                        }
+                        if end > first {
+                            set(&mut t.spec, "footage:out", time(end));
                         }
                     }
                 }
@@ -1857,16 +1903,14 @@ impl<'a> Reader<'a> {
                 children.push(container(trackers::FOLDER, trackers));
             }
         }
-        // Effects: points are a fraction of the size of the image they work on
-        // (the source's, or the comp's: text, shapes and collapsed layers).
+        // Effects: points are a fraction of the size of the image they work on (the
+        // source's, or the comp's: text, shapes, collapsed and adjustment layers).
         if let Some(parade) = list
             .list_child(b"tdgp")
             .and_then(|root| root.group_item("ADBE Effect Parade"))
         {
             let (w, h) = source_size
-                .filter(|_| {
-                    !bae_model::effect::effects_in_comp_space(info.kind, info.flags.collapse)
-                })
+                .filter(|_| !info.effects_in_comp_space())
                 .unwrap_or(comp_size);
             let fx = Effects {
                 types: &self.param_types,
@@ -2661,8 +2705,7 @@ impl Reader<'_> {
                 .map(|f| (f.width, f.height))
                 .or(src.size)
         });
-        let own = source
-            .filter(|_| !bae_model::effect::effects_in_comp_space(info.kind, info.flags.collapse));
+        let own = source.filter(|_| !info.effects_in_comp_space());
         Some([source, own.or(it.size)])
     }
 
@@ -4375,6 +4418,16 @@ struct LayerInfo {
 }
 
 impl LayerInfo {
+    /// Whether its effects' points are a fraction of the comp's size, not its source's.
+    fn effects_in_comp_space(&self) -> bool {
+        let LayerFlags {
+            collapse,
+            adjustment,
+            ..
+        } = self.flags;
+        bae_model::effect::effects_in_comp_space(self.kind, collapse, adjustment)
+    }
+
     fn read(list: &Chunk<'_>, reader: &Reader<'_>) -> Self {
         let f = Fields(list.child(b"ldta").map_or(&[][..], |c| c.data));
         let flags = LayerFlags {

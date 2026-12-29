@@ -87,6 +87,7 @@ pub fn restore(app: &mut App, doc: &Document) {
                 opened = true;
             }
         }
+        s.times_restored();
         match saved.as_ref().and_then(|v| v.active.clone()) {
             Some(active) if opened && s.open_comps.contains(&active) => s.open_comp(&active),
             _ if opened => {}
@@ -472,9 +473,8 @@ mod tests {
         assert_eq!(s.time(&b), Time(Time::FLICKS_PER_SECOND));
     }
 
-    /// Opening a project keeps the session that the script host and the audio
-    /// warm-up hold (and with it the audio device opened at startup).
-    /// An `.aep` too, new or saved again, with comps in folders among them.
+    /// The comps that were open and their times come back from an `.aep`, too, new or saved
+    /// again, with comps in folders among them.
     #[test]
     fn an_ae_project_opens_with_the_comps_that_were_open() {
         let dir = tempfile::tempdir().unwrap();
@@ -539,6 +539,8 @@ mod tests {
         opened(&then, "C");
     }
 
+    /// Opening a project keeps the session that the script host and the audio
+    /// warm-up hold (and with it the audio device opened at startup).
     #[test]
     fn opening_a_project_keeps_the_session_and_its_audio_device() {
         let dir = tempfile::tempdir().unwrap();

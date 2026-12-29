@@ -438,6 +438,27 @@
   - `bae_platform::unseen`：不显示的桌面、在上面起进程、找那里的窗口和上面的字；`bae_aex_host::windows`：谁在等人、用户要看哪个。`Runner::start_for` 在看不见的地方，`Runner::start_for_user` 在用户的桌面上。
   - 插件上一次回答时就开着的窗口不算在等人（有的插件一直留着一个）。
   - 测试插件 `examples/opens_windows.rs`；`tests/unseen.rs` 里 `what_plugins_draw_and_open`（平时不跑）把装着的插件各画一帧，列出画出来的平均值和开过的窗口。
+- [x] 常驻的通用插件（2026-12-27，#2336 FX Console）：
+  - 量法：真的 FX Console 1.0.7（没装进 AE）放在 `bae-aex-runner` 里跑，`BAE_AEX_TRACE=calls` 记下它的每次调用。它启动时只登记空闲回调和结束回调；第一次空闲时问一遍装了哪些效果；之后每次空闲只看键盘，不调 AE 的函数。
+  - 结构见 `docs/spec/aex-compat.md` 3.14：`bae_aex_host::stay`（协议和 BAE 那边的线程）、`bae_aex::stay`（谁留下、告诉它什么、崩了怎么办）、`bae-aex-runner` 的 `stay.rs` 和 `stay/`（事件循环、最前面和键盘，Mac、Windows 各一份）。
+  - 占用（Mac mini M6，FX Console，900 个效果，每秒叫 30 次）：处理器 0.25% 个核，内存 18 MB；BAE 不在最前面时处理器 0。
+  - 空闲时的效果（`aegp/idle_effects.rs`）：句柄按“图层 + 第几个 + match name”认，删掉、移动别的效果时跟着改。参数按 AE 的序号（0 是图层本身）。
+  - 撤销组：`AEGP_StartUndoGroup` 到 `EndUndoGroup` 之间的脚本带同一个 `UndoGroup`，用户撤销一次就都没了。
+  - 测试插件 `examples/stays.rs` 做的事和 FX Console 一样（自己看键盘、开窗口、按名字加效果）。`tests/stays.rs`：叫不叫、脚本、崩溃、结束；Windows 上另有真窗口真按键的一条。
+  - BAE 放在名字很短的文件夹里（2026-12-29，Mac，真的 FX Console）：没改以前它一启动就崩（SIGABRT），改了以后正常，AE 的动画预设也找得到、加得上、撤得掉。
+  - 真的 FX Console 1.0.7 在 BAE 里走过（2026-12-29，Mac）：弹出、打字、回车加到选中的图层、一次撤消、换合成、播放中加、设置窗口、图库、随 BAE 退出，都对。按住 40 毫秒的快按 10 次都认得，所以每 33 毫秒叫一次够用。同一份插件放进 AE 26.2.1 对过：选中两个图层时它自己写“No layer is selected.”；按下快捷键后约 0.3 秒起打的字才进它的窗口，BAE 里也是。
+  - Windows 版先点“效果”菜单再数效果（2026-12-29，0.2.7 正式包、5090、真键盘）：英文界面一次加上两个，两个都叫“Apply Effect”，要撤消两次；中文界面和 Mac 正常。改法见规格 3.14“菜单里点的先做完”。
+  - 还没做：菜单命令、面板、写关键帧、`AEGP_CauseIdleRoutinesToBeCalled`。
+- [ ] 0.2.8：装好、更新、删掉插件以后，不重启 BAE，FX Console 就能搜到新的（2026-12-29 记，接在 #2944 后面）：
+  - 现在搜不到。它只在启动后第一次空闲时问一遍装了哪些效果，弹出窗口时不再问（录过它的调用，录的是没有合成时的小窗口）；插件进程里的 `every_installed` 也只向 BAE 取一次。
+  - 做法：效果名单变了，就把问过名单的常驻插件的进程重开一次。放在 `bae_aex::stay` 一处，市场（`PluginRuntime::search_again`）和首选项的“重新查找”（`Again::search`）都管到。
+  - 留神：它的窗口正开着时不重开，等它关了再开；重开不算崩溃，不计进 `crashes`，不弹提示；没有常驻插件的人什么都不多做。各要一条测试。
+  - AE 里新装的插件要重启 AE 才有，所以这是比 AE 多的一处。
+- [ ] 0.2.8：中文界面时，要不要像 AE 那样也告诉效果插件“现在是中文”（2026-12-29 记）：
+  - AE：26.2.1 中文版（Mac）对效果插件的 `PF_AppGetLanguage` 答 `zh_CN`，用自己写的效果插件量的。BAE 不管界面是什么语言，都答 `en_US`；只有常驻的通用插件听到的跟着界面走。
+  - 问过这件事的：留有调用记录的 595 个效果里有 98 个。Red Giant Universe 94 个，全部都问；另外是 Trapcode Particular、Trapcode Geo、DepthGenerator，和已经改好的 FX Console。蓝宝石、Continuum、Deep Glow 2、Stardust、Optical Flares 的记录里没有问过。只画过默认的几帧，别的操作里会不会问不知道。
+  - 不知道的：它们听到 `zh_CN` 以后有没有变化。先在 AE 中文版里看这四家的参数名和自己画的界面是不是中文；都不变就不用改，把结论写在这里。
+  - 要改的话，三样一起改：答什么语言；插件给的名字按 GB 2312 / 936 读（现在按系统的编码读，英文系统上会是乱码）；参数名变了以后，按名字找参数的表达式和脚本还能不能找到（一个人用中文、一个人用英文开同一个工程）。
 - [ ] 之后：自定义界面（PF_Cmd_EVENT）；.aep 导入时还原为插件效果；按 5090 统计的用量逐个测真实插件（Mocha、BSKLQRLHT、Deep Glow、Unmult、rg shadow）。
 
 ## 请求（其他工作流在这里留言）

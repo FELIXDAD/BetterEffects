@@ -15,6 +15,7 @@ pub(crate) mod auto_reload;
 mod decoder;
 pub(crate) mod locate;
 mod verify;
+pub(crate) use decoder::Decoder;
 pub use decoder::DecoderDialog;
 pub(crate) use verify::FrameChecks;
 
@@ -63,7 +64,7 @@ pub(crate) fn drop_presets(ui: &egui::Ui) -> bool {
 }
 
 /// Route external drops on the Composition and Timeline panels through the same
-/// import command as the Project panel, including folders and image sequences;
+/// import command as the Project panel, including folders;
 /// the files also become layers of the open comp (AE), in the same undo step.
 pub(crate) fn drop_on_panel(ui: &egui::Ui, cx: &mut PanelContext<'_>) {
     if drop_presets(ui) {
@@ -75,6 +76,8 @@ pub(crate) fn drop_on_panel(ui: &egui::Ui, cx: &mut PanelContext<'_>) {
                 .dropped_files
                 .iter()
                 .map(|f| f.path().to_owned())
+                // (Plug-ins are installed, `bae-ui-market`.)
+                .filter(|p| p.extension().is_none_or(|e| e != "baeplugin"))
                 .collect::<Vec<_>>()
         });
         if paths.is_empty() {
@@ -148,18 +151,15 @@ pub fn untaken_project_drop(ctx: &egui::Context) -> Option<PathBuf> {
     })
 }
 
+/// How files that were not chosen in the import panel are read: a picture with a number in its
+/// name (`IMG_001.jpg`) is that picture, a still, and not a film of all those it is numbered
+/// with (AE). A sequence is asked for in the panel, or comes with its folder.
+const GIVEN: SequenceMode = SequenceMode::Single;
+
 /// Import `paths` into `parent` (default the assets folder): one
 /// `item.import`; unreadable files are reported in an alert.
 pub(crate) fn import_paths(cx: &mut PanelContext<'_>, paths: &[PathBuf], parent: Option<PrimPath>) {
-    import_into(
-        cx,
-        paths,
-        parent,
-        None,
-        SequenceMode::Sequence,
-        false,
-        Default::default(),
-    );
+    import_into(cx, paths, parent, None, GIVEN, false, Default::default());
 }
 
 pub(crate) fn drop_paths(
@@ -178,7 +178,7 @@ pub(crate) fn drop_paths(
     } else {
         ImportKind::Footage
     };
-    import_into(cx, paths, parent, comp, SequenceMode::Sequence, false, kind);
+    import_into(cx, paths, parent, comp, GIVEN, false, kind);
 }
 
 fn import_into(
@@ -213,7 +213,7 @@ fn import_into(
         create_comp,
         photoshop_kind,
     };
-    if probed.needs_decoder {
+    if !probed.need_decoder.is_empty() {
         crate::dialogs::shared(cx.resources)
             .lock()
             .decoder_queue
@@ -289,6 +289,11 @@ fn finish_import(cx: &mut PanelContext<'_>, job: &decoder::ImportJob, mut probed
         cx.invoke_with("item.import", params);
     }
     verify::report(cx, tr("Import File"), probed);
+}
+
+/// The extensions of what File > Import takes beside pictures, films and sounds.
+pub fn other_extensions() -> impl Iterator<Item = &'static str> {
+    bae_import::other_extensions().chain([bae_interop_ae::AEP_EXTENSION])
 }
 
 /// Where File > Import puts the items: the folder selected in the Project
@@ -487,7 +492,7 @@ pub(crate) fn reload_footage(cx: &mut PanelContext<'_>, session: &SharedSession)
         let Some(path) = footage_file(cx.stage, &item) else {
             continue;
         };
-        if is_photoshop(&path) {
+        if is_photoshop(&path) || is_vector(&path) {
             layered.push(item);
             continue;
         }
@@ -700,7 +705,15 @@ fn replace_individual(
         return;
     }
     let mut probed = probe_selected(&[path], &defaults, sequence);
-    if let Some(file) = probed.files.pop() {
+    if let Some(mut file) = probed.files.pop() {
+        if let Some(view) = cx.stage.prim(&item)
+            && !bae_import::become_layer(&view, &mut file, &probed)
+        {
+            let why = tr("Matching layer could not be identified.");
+            let text = format!("{}\n{why}", file.path);
+            crate::dialogs::alert(cx, tr("Replace Footage File"), text);
+            return;
+        }
         auto_reload::invalidate(cx.resources, &file.path);
         let keep = crate::prefs::current(cx.resources)
             .str("import.footage_interpretation_on_replace")
@@ -787,23 +800,44 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "This media requires the optional FFmpeg decoder component.",
         "素材需要安装可选的 FFmpeg 解码组件。",
     ),
+    ("Decoder Needed", "需要解码组件"),
     (
-        "Some files require the optional FFmpeg decoder component.",
-        "部分素材需要安装可选的 FFmpeg 解码组件。",
+        "This computer has no decoder for these files:",
+        "这台电脑缺少解码器，下面的文件还读不出来：",
     ),
-    ("Download decoder component", "下载解码组件"),
-    ("Downloading the decoder component…", "正在下载解码组件…"),
+    ("and {n} more", "还有 {n} 个"),
     (
-        "Download the Windows x64 LGPL shared build from BtbN (82 MB). BAE will retry the import automatically.",
-        "从 BtbN 下载 Windows x64 LGPL 动态库（82 MB）。安装后 BAE 会自动重试导入。",
-    ),
-    (
-        "BAE could not install the decoder. Check the network or install it offline.",
-        "解码组件安装失败。请检查网络或离线安装。",
+        "Download the Decoder ({size} MB)",
+        "下载解码组件（{size} MB）",
     ),
     (
-        "For offline installation, place the FFmpeg 8.1 shared libraries in this folder, then retry.",
-        "离线安装时，请将 FFmpeg 8.1 动态库放入下方目录，再点“重试”。",
+        "Free: FFmpeg, from the FFmpeg-Builds project on GitHub. The files appear by themselves when it is there.",
+        "免费。这是 FFmpeg-Builds 编译的 FFmpeg，从 GitHub 下载。装好以后画面自己出来，不用重开工程。",
+    ),
+    (
+        "Downloading: {have} of {total} MB",
+        "正在下载：{have} / {total} MB",
+    ),
+    ("Installing…", "正在安装…"),
+    ("Stop the Download", "停止下载"),
+    ("Continue in Background", "在后台继续"),
+    ("Not Now", "以后再说"),
+    (
+        "That did not work. Try again: a download goes on where it stopped.",
+        "没有成功。可以再试一次，下载会从断开的地方接着来。",
+    ),
+    (
+        "For H.265 alone, the “HEVC Video Extensions” from the Microsoft Store work too.",
+        "只缺 H.265 的话，也可以在微软商店里装“HEVC 视频扩展”。",
+    ),
+    (
+        "Without internet: put these four files of FFmpeg 8.1 into the folder below, then click Retry. {files}",
+        "没有网络时：把 FFmpeg 8.1 的这四个文件放进下面的文件夹，再点“重试”：{files}",
+    ),
+    ("The decoder is installed.", "解码组件装好了。"),
+    (
+        "The decoder is downloading. You can go on working.",
+        "解码组件在后台下载，可以接着做别的。",
     ),
     ("Retry", "重试"),
     ("Skip unavailable files", "跳过无法读取的文件"),
@@ -876,10 +910,10 @@ mod tests {
         let result = probe(&[path], &ImportDefaults::default());
         if bae_media::component::installed() {
             assert_eq!(result.files.len(), 1);
-            assert!(!result.needs_decoder);
+            assert!(result.need_decoder.is_empty());
             return;
         }
-        assert!(result.needs_decoder);
+        assert_eq!(result.need_decoder, ["h264-422-10.mp4"]);
         let message = bae_media::MediaError::UnsupportedH264422TenBit.to_string();
         assert!(result.files.is_empty());
         assert_eq!(

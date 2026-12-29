@@ -283,6 +283,7 @@ impl RenderComp {
                 path: layer.path.clone(),
                 time: layer.time,
             });
+            let from = out.len();
             match &layer.content {
                 LayerContent::Comp(nested) => nested.collect_dependencies(out),
                 // A proxy depends on the item it stands in for (its Use Proxy
@@ -299,7 +300,16 @@ impl RenderComp {
                     path: c.prim.clone(),
                     time: layer.time,
                 }),
-                _ => {}
+                LayerContent::None
+                | LayerContent::Solid { .. }
+                | LayerContent::Custom(_)
+                | LayerContent::Mesh(_) => {}
+            }
+            // (Footage and models say better themselves which time of the item it is.)
+            if let Some(source) = &layer.source
+                && !out[from..].iter().any(|d| d.path == source.path)
+            {
+                out.push(source.clone());
             }
             for (_, nested) in &layer.read_precomps {
                 nested.collect_dependencies(out);
@@ -363,6 +373,10 @@ pub struct RenderLayer {
     /// What an effect that is set to the layer gets of one that draws nothing: a null's
     /// solid (AE 26.2.1).
     pub read_as: Option<Box<LayerContent>>,
+    /// The item of the project it shows, and at which of its times: a solid, footage of
+    /// any kind. Whatever the content makes of it, a change of the item changes the layer
+    /// ([`RenderComp::dependencies`]). `None` for a pre-comp and what has no source.
+    pub source: Option<Dependency>,
     /// Layer space → comp space (pixels). Combines anchor point, position, scale,
     /// rotation and the parent chain: `T(position) · R · S · T(-anchor)`.
     pub transform: DAffine2,
@@ -597,6 +611,7 @@ impl RenderLayer {
             out_point: Time::MAX,
             content,
             read_as: None,
+            source: None,
             transform: DAffine2::IDENTITY,
             opacity: 1.0,
             blend_mode: BlendMode::Normal,
@@ -883,6 +898,8 @@ pub struct VectorFootageRef {
     pub asset: PrimPath,
     /// The resolved file (`None` when missing; draws nothing).
     pub file: Option<PathBuf>,
+    /// The one of its layers that it is.
+    pub layer: Option<bae_model::art_layer::ArtLayer>,
     /// How its colors enter the buffers.
     pub color: Arc<FootageColor>,
 }

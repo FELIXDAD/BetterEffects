@@ -102,6 +102,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Composition Switch", "合成开关"),
     ("Crop Comp", "裁剪合成"),
     ("Delete Keyframes", "删除关键帧"),
+    // What AE calls the step (its Undo menu)
+    ("Toggle Keyframes", "切换关键帧"),
+    ("Enable Stop Watch(es)", "启用停止监视"),
+    ("Disable Stop Watch(es)", "禁用停止监视"),
     ("Move Keyframes", "移动关键帧"),
     ("Paste Keyframes", "粘贴关键帧"),
     ("Caching frames", "正在缓存帧"),
@@ -210,6 +214,7 @@ pub(crate) fn all() -> Vec<(&'static str, &'static str)> {
         crate::dialogs::photoshop_layers::ZH,
         crate::data_layers::ZH,
         crate::model_layers::ZH,
+        crate::attr_names::ZH,
         crate::dialogs::scene_edit::ZH,
         crate::dialogs::collect_files::ZH,
         crate::dialogs::package_project::ZH,

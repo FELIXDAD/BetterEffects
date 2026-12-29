@@ -2,6 +2,8 @@
 //! from, walked the way AE walks them, read without running anything.
 //!
 //! * macOS: `.plugin` and `.bundle` bundles; Windows: `.aex` files.
+//! * macOS: aliases to one of these or to a folder are followed. (Windows' shortcuts
+//!   are not: After Effects passes over them, as its guide for plug-ins says; not tried.)
 //! * Folders whose name is in parentheses or begins with `~` are skipped (AE's
 //!   convention for switching plug-ins off; [`switched_off`]).
 //! * The same match name twice: the higher effect version wins, of the same
@@ -12,9 +14,11 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::binary::{made_by_adobe, read_plugin, registers_itself};
 use crate::pipl::{CodeArch, PluginDescriptor, PluginKind};
+use bae_model::ColdSort;
 
 /// The architecture BAE runs on.
 pub const ARCH: CodeArch = if cfg!(windows) {
@@ -51,9 +55,21 @@ struct AfterEffects {
 /// the newest first (some plug-ins are installed for one version only, and an uninstalled
 /// one leaves them behind), then those for all of Adobe's programs.
 pub fn ae_folders() -> Vec<PathBuf> {
-    let own = installed_ae().into_iter().rev().map(|ae| ae.plug_ins());
+    let mut found = installed_ae();
+    if !found.iter().any(AfterEffects::is_there) {
+        // (One that was unpacked, not installed: nobody wrote down where.)
+        let disks = bae_platform::disk::fixed().into_iter();
+        let usual = disks.flat_map(|disk| USUAL.map(|folder| disk.join(folder)));
+        found.extend(usual.flat_map(|folder| ae_in(&folder)));
+        found.sort();
+        found.dedup();
+    }
+    let own = found.into_iter().rev().map(|ae| ae.plug_ins());
     own.filter(|f| f.is_dir()).chain(common_folders()).collect()
 }
+
+/// Where people put programs on a disk of Windows.
+const USUAL: [&str; 4] = ["", "Adobe", "Program Files", r"Program Files\Adobe"];
 
 /// Where the program, its plug-ins, scripts and presets are in `folder`, if that is an After
 /// Effects' (one that was copied here, which no installer wrote down): its name does not matter.
@@ -72,16 +88,16 @@ pub fn ae_in_folder(folder: &Path) -> Option<PathBuf> {
 
 /// How many plug-in files are in `folder`, as [`scan`] looks for them.
 pub fn count(folder: &Path) -> usize {
-    let mut files = Vec::new();
-    walk(folder, 0, &mut files);
-    files.len()
+    files_in(std::slice::from_ref(&folder.to_owned()), &[])
+        .files
+        .len()
 }
 
 /// Where After Effects finds scripts, the newest first: with the program, then the user's own
 /// (tried with AE 26.2.1 on macOS: next to its preferences, by version).
 pub fn ae_script_folders() -> Vec<PathBuf> {
     let with_program = installed_ae().into_iter().rev();
-    let with_program = with_program.map(|ae| ae.app.join(INNER).join("Scripts"));
+    let with_program = with_program.map(|ae| ae.program().join("Scripts"));
     let settings = if cfg!(windows) {
         std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join(r"Adobe\After Effects"))
     } else {
@@ -102,7 +118,7 @@ fn scripts_by_version(settings: &Path) -> Vec<PathBuf> {
             Some((version.collect::<Option<_>>()?, e.path().join("Scripts")))
         })
         .collect();
-    found.sort();
+    found.cold_sort();
     found.into_iter().rev().map(|(_, path)| path).collect()
 }
 
@@ -110,7 +126,10 @@ fn scripts_by_version(settings: &Path) -> Vec<PathBuf> {
 /// user's own.
 pub fn common_folders() -> Vec<PathBuf> {
     if cfg!(windows) {
-        vec![registry::common_plug_ins().unwrap_or_else(|| program_files().join(COMMON))]
+        // (Installers of plug-ins put them where most have it, wherever this one is.)
+        let usual = program_files().join(COMMON);
+        let named = registry::common_plug_ins().filter(|f| !same(f, &usual));
+        named.into_iter().chain([usual]).collect()
     } else {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         std::iter::once(PathBuf::from("/"))
@@ -121,15 +140,31 @@ pub fn common_folders() -> Vec<PathBuf> {
 }
 
 impl AfterEffects {
+    /// The one in the folder `app`, whose name may say of which year it is.
+    fn at(app: PathBuf) -> Self {
+        let name = app.file_name().map(|n| n.to_string_lossy().into_owned());
+        let year = name.and_then(|name| year_in(&name));
+        let year = year.unwrap_or(0);
+        Self { year, app }
+    }
+
+    /// What of its folder holds the program, its plug-ins and its presets.
+    fn program(&self) -> PathBuf {
+        let inner = self.app.join(INNER);
+        // (A copy may have them right in its folder.)
+        let copied = cfg!(windows) && !inner.is_dir() && self.app.join(PROGRAM).is_file();
+        if copied { self.app.clone() } else { inner }
+    }
+
     /// Its own plug-ins, and those installed for it alone.
     fn plug_ins(&self) -> PathBuf {
-        self.app.join(INNER).join("Plug-ins")
+        self.program().join("Plug-ins")
     }
 
     /// Whether the program is there: an uninstalled one can leave its folder behind.
     fn is_there(&self) -> bool {
         if cfg!(windows) {
-            return self.app.join(INNER).join("AfterFX.exe").is_file();
+            return self.program().join(PROGRAM).is_file();
         }
         let entries = std::fs::read_dir(&self.app).into_iter().flatten().flatten();
         entries
@@ -147,13 +182,51 @@ const COMMON: &str = if cfg!(windows) {
 /// What of an application folder holds the program, its plug-ins and its presets.
 const INNER: &str = if cfg!(windows) { "Support Files" } else { "" };
 
+/// After Effects itself, on Windows.
+const PROGRAM: &str = "AfterFX.exe";
+
 fn program_files() -> PathBuf {
     std::env::var_os("ProgramFiles").map_or(PathBuf::from(r"C:\Program Files"), PathBuf::from)
+}
+
+/// Whether an After Effects of this machine is open.
+pub fn ae_is_open() -> bool {
+    let program = |file: &Path| {
+        let name = file.file_stem().and_then(|n| n.to_str());
+        name.is_some_and(|n| matches!(n, "AfterFX" | "After Effects"))
+    };
+    let folders = installed_ae().into_iter().map(|ae| ae.app);
+    let mut real = folders.filter_map(|app| bae_platform::process::real_path(&app));
+    real.any(|app| {
+        let mut open = bae_platform::process::run_from(&app).into_iter();
+        open.any(|(_, file)| program(&file))
+    })
 }
 
 /// The newest After Effects' application folder.
 pub fn newest_ae() -> Option<PathBuf> {
     newest_of(installed_ae())
+}
+
+/// The file After Effects is started from: that of the newest one here, or where that of
+/// `year` would be.
+pub fn ae_program(year: u32) -> PathBuf {
+    let usual = || applications().join(format!("Adobe After Effects {year}"));
+    let app = newest_ae().unwrap_or_else(usual);
+    if cfg!(windows) {
+        return AfterEffects { year, app }.program().join(PROGRAM);
+    }
+    let mut bundle = app.file_name().unwrap_or_default().to_owned();
+    bundle.push(".app");
+    app.join(bundle).join("Contents/MacOS/After Effects")
+}
+
+/// The folder applications are installed in.
+fn applications() -> PathBuf {
+    match cfg!(windows) {
+        true => program_files().join("Adobe"),
+        false => PathBuf::from("/Applications"),
+    }
 }
 
 fn newest_of(installed: Vec<AfterEffects>) -> Option<PathBuf> {
@@ -162,18 +235,45 @@ fn newest_of(installed: Vec<AfterEffects>) -> Option<PathBuf> {
 }
 
 /// The After Effects of this machine, oldest first: in the folder applications are
-/// installed in, and, on Windows, wherever its installer says it put one.
+/// installed in, and, on Windows, wherever its installer says it put one, or Windows
+/// starts one from.
 fn installed_ae() -> Vec<AfterEffects> {
-    let apps = if cfg!(windows) {
-        program_files().join("Adobe")
-    } else {
-        PathBuf::from("/Applications")
-    };
-    let mut found = ae_in(&apps);
+    let mut found = ae_in(&applications());
     found.extend(registry::installed_ae());
-    found.sort();
+    for app in registry::started().filter_map(|command| app_of(&command)) {
+        if !found.iter().any(|ae| same(&ae.app, &app)) {
+            found.push(AfterEffects::at(app));
+        }
+    }
+    found.cold_sort();
     found.dedup();
     found
+}
+
+/// Whether two paths are of the same folder, as they are written.
+fn same(a: &Path, b: &Path) -> bool {
+    let plain = |p: &Path| {
+        let text = p.components().collect::<PathBuf>();
+        text.to_string_lossy().to_lowercase()
+    };
+    plain(a) == plain(b)
+}
+
+/// The application folder of the After Effects that `command` starts, for a program's own
+/// path or a line with one in quotes.
+fn app_of(command: &str) -> Option<PathBuf> {
+    let program = match command.trim_start().strip_prefix('"') {
+        Some(quoted) => quoted.split('"').next()?,
+        None => command.trim(),
+    };
+    let program = Path::new(program);
+    let is = |path: &Path, name: &str| {
+        path.file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case(name))
+    };
+    let folder = program.parent().filter(|_| is(program, PROGRAM))?;
+    let inner = is(folder, "Support Files");
+    Some(if inner { folder.parent()? } else { folder }.to_owned())
 }
 
 /// The After Effects in the folder `apps`, oldest first.
@@ -184,22 +284,30 @@ fn ae_in(apps: &Path) -> Vec<AfterEffects> {
         .flatten()
         .filter_map(|e| {
             let app = e.path();
-            let year = app.file_name()?.to_str()?.strip_prefix(NAMED)?;
-            let year = year.get(..4)?.parse().ok()?;
-            Some(AfterEffects { year, app })
+            year_in(app.file_name()?.to_str()?)?;
+            Some(AfterEffects::at(app))
         })
         .collect();
-    found.sort();
+    found.cold_sort();
     found
 }
 
 /// How an After Effects' application folder is named, before the year.
 const NAMED: &str = "Adobe After Effects ";
 
+/// The year in the name of an After Effects' application folder: 2019 of "Adobe After
+/// Effects CC 2019", none (0, before all others) of "Adobe After Effects (Beta)".
+fn year_in(name: &str) -> Option<u32> {
+    let mut words = name.strip_prefix(NAMED)?.split(' ');
+    let year = words.find_map(|word| word.get(..4)?.parse().ok());
+    Some(year.unwrap_or(0))
+}
+
 /// What After Effects' installer wrote down on Windows.
 mod registry {
     use std::path::PathBuf;
 
+    use bae_model::ColdSort;
     use bae_platform::registry;
 
     use super::{AfterEffects, year_of};
@@ -218,7 +326,7 @@ mod registry {
         let mut found: Vec<_> = keys
             .filter_map(|key| Some((key.split('.').next()?.parse().ok()?, key)))
             .collect();
-        found.sort();
+        found.cold_sort();
         found
     }
 
@@ -232,6 +340,21 @@ mod registry {
             })
         });
         there.collect()
+    }
+
+    /// What Windows runs for After Effects: when its name is typed, and for a project. Of a
+    /// copy that was not installed there may be no more than these.
+    pub fn started() -> impl Iterator<Item = String> {
+        const TYPED: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\AfterFX.exe";
+        // (The value of a key that has no name.)
+        let own = |key: &str| {
+            let said = [registry::text(key, ""), registry::user_text(key, "")];
+            said.into_iter().flatten()
+        };
+        let kinds = own(r"SOFTWARE\Classes\.aep");
+        let opens = kinds
+            .flat_map(move |kind| own(&format!(r"SOFTWARE\Classes\{kind}\shell\open\command")));
+        own(TYPED).chain(opens)
     }
 
     /// The folder of plug-ins for all of Adobe's programs.
@@ -276,8 +399,14 @@ pub fn ae_preset_folders() -> Vec<PresetFolder> {
 /// can leave its folder behind).
 fn presets_of(installed: Vec<AfterEffects>) -> Vec<PresetFolder> {
     let folders = installed.into_iter().rev().map(|ae| PresetFolder {
-        app: format!("After Effects {}", ae.year),
-        path: ae.app.join(INNER).join("Presets"),
+        app: match ae.year {
+            0 => {
+                let name = ae.app.file_name().unwrap_or_default();
+                name.to_string_lossy().into_owned()
+            }
+            year => format!("After Effects {year}"),
+        },
+        path: ae.program().join("Presets"),
         own: false,
     });
     folders.filter(|f| f.path.is_dir()).collect()
@@ -361,22 +490,84 @@ fn switched_off(name: &str) -> bool {
 /// Folders in folders are looked into so deep. (AE's guide says ten; AE 26.2.1 goes on.)
 const DEEPEST: usize = 20;
 
-fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+/// What is in a folder and those in it.
+struct Walked {
+    /// The plug-in files.
+    files: Vec<PathBuf>,
+    /// Folders that could not be looked into, and aliases that lead nowhere.
+    shut: Vec<Skipped>,
+    /// Where it began, and the folders aliases led to: those are not followed again.
+    followed: std::collections::HashSet<PathBuf>,
+    /// An alias was followed.
+    aliases: bool,
+    /// How long disks and servers aliases lead to may still take to answer.
+    patience: Duration,
+}
+
+impl Default for Walked {
+    fn default() -> Self {
+        Walked {
+            files: Vec::new(),
+            shut: Vec::new(),
+            followed: Default::default(),
+            aliases: false,
+            patience: Duration::from_secs(5),
+        }
+    }
+}
+
+fn walk(dir: &Path, depth: usize, out: &mut Walked) {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            if !matches!(e.kind(), NotFound | NotADirectory) {
+                out.shut.push(Skipped {
+                    path: dir.to_owned(),
+                    why: format!("{SHUT}: {e}"),
+                });
+            }
+            return;
+        }
     };
     let mut entries: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-    entries.sort();
+    entries.cold_sort();
     for path in entries {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if switched_off(name) {
             continue;
         }
         if is_plugin(&path) {
-            out.push(path);
+            out.files.push(path);
         } else if path.is_dir() && depth < DEEPEST && !leads_back(&path) {
             walk(&path, depth + 1, out);
+        } else if bae_platform::alias::is_one(&path) {
+            follow(&path, depth, out);
         }
+    }
+}
+
+/// Looks at what an alias stands for as After Effects does (tried with 26.2.1): at a plug-in, or a
+/// folder of them, aliases in it too, but not where it is another alias. The alias' own name can
+/// switch it off, the name of what it stands for does not.
+fn follow(alias: &Path, depth: usize, out: &mut Walked) {
+    /// Any has this long, however long others took.
+    const LEAST: Duration = Duration::from_millis(250);
+    let began = Instant::now();
+    let to = bae_platform::alias::leads_to(alias, out.patience.max(LEAST));
+    out.patience = out.patience.saturating_sub(began.elapsed());
+    out.aliases = true;
+    let Some(to) = to else {
+        out.shut.push(Skipped {
+            path: alias.to_owned(),
+            why: LEADS_NOWHERE.to_owned(),
+        });
+        return;
+    };
+    if is_plugin(&to) {
+        out.files.push(to);
+    } else if to.is_dir() && depth < DEEPEST && out.followed.insert(to.clone()) {
+        walk(&to, depth + 1, out);
     }
 }
 
@@ -391,13 +582,17 @@ fn leads_back(path: &Path) -> bool {
 
 /// The plug-in files in `folders`, each once, in the folders' order. Of an After Effects
 /// that is not the newest, only what the newest does not come with too.
-fn files_in(folders: &[PathBuf], installed: &[AfterEffects]) -> Vec<PathBuf> {
+fn files_in(folders: &[PathBuf], installed: &[AfterEffects]) -> Walked {
     let newest = installed.last();
     let mut seen = std::collections::HashSet::new();
-    let mut files = Vec::new();
+    let real = |path: &PathBuf| path.canonicalize().unwrap_or_else(|_| path.clone());
+    let (mut all, mut files) = (Walked::default(), Vec::new());
     for folder in folders {
-        let mut found = Vec::new();
-        walk(folder, 0, &mut found);
+        if cfg!(target_os = "macos") {
+            all.followed.insert(real(folder));
+        }
+        walk(folder, 0, &mut all);
+        let mut found = std::mem::take(&mut all.files);
         let older = installed
             .iter()
             .any(|ae| Some(ae) != newest && ae.plug_ins() == *folder);
@@ -410,8 +605,40 @@ fn files_in(folders: &[PathBuf], installed: &[AfterEffects]) -> Vec<PathBuf> {
         }
         files.extend(found.into_iter().filter(|file| seen.insert(file.clone())));
     }
-    files
+    if all.aliases {
+        // (An alias can lead to what is found without it, by another path.)
+        seen.clear();
+        files.retain(|file| seen.insert(real(file)));
+        all.shut.retain(|shut| seen.insert(real(&shut.path)));
+    }
+    Walked { files, ..all }
 }
+
+/// A plug-in file that was found and cannot be used, or a folder that cannot be looked into.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Skipped {
+    /// The file or the folder.
+    pub path: PathBuf,
+    /// The reason, for the log: one of those below, or what the system or the reader says.
+    pub why: String,
+}
+
+impl std::fmt::Display for Skipped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.path.display(), self.why)
+    }
+}
+
+/// How the reason starts that a folder could not be looked into.
+pub const SHUT: &str = "the folder cannot be opened";
+/// The reason an alias is not followed: what it stands for is not there, or its disk or server is
+/// not.
+pub const LEADS_NOWHERE: &str = "what this alias stands for is not there";
+/// The reason a file is not used that does not say what it is.
+pub const NO_EFFECT: &str = "no PiPL";
+/// The reason a plug-in for other computers is not used: Windows' of 32 bits, or a Mac's of
+/// the other kind.
+pub const NO_CODE: &str = "it has no code for this computer";
 
 /// Whether the plug-in file is one of Cineware's (`Cineware_AE_Effect.aex`,
 /// next to its exporter and others), by its name.
@@ -426,8 +653,10 @@ fn is_cineware(path: &Path) -> bool {
 pub struct Found {
     /// Every effect that BAE can offer, by its PiPL.
     pub effects: Vec<Installed>,
-    /// Why others are not offered, for the log.
-    pub skipped: Vec<String>,
+    /// The same effects in other files, the better first: for when the first does not start.
+    pub others: Vec<Installed>,
+    /// Why others are not offered.
+    pub skipped: Vec<Skipped>,
     /// Files without a PiPL that can be read, which say themselves what they are
     /// when they are asked ([`crate::binary::registers_itself`]); and whether each
     /// is in an After Effects application folder.
@@ -467,7 +696,7 @@ pub fn is_adobes(path: &Path) -> bool {
 /// The effects in `folders`, without running any.
 pub fn scan(folders: &[PathBuf]) -> Found {
     let installed = installed_ae();
-    let files = files_in(folders, &installed);
+    let Walked { files, shut, .. } = files_in(folders, &installed);
     // (One that was copied here has its plug-ins in a folder like the installed ones.)
     let copied: Vec<PathBuf> = (folders.iter())
         .filter_map(|f| ae_in_folder(f.parent()?))
@@ -481,8 +710,8 @@ pub fn scan(folders: &[PathBuf]) -> Found {
                     .starts_with("Adobe After Effects 20")
             })
     };
-    let (mut skipped, mut unread, mut general) = (Vec::new(), Vec::new(), Vec::new());
-    let mut by_name: BTreeMap<String, Installed> = BTreeMap::new();
+    let (mut skipped, mut unread, mut general) = (shut, Vec::new(), Vec::new());
+    let mut by_name: BTreeMap<String, Vec<Installed>> = BTreeMap::new();
     for path in files {
         if is_cineware(&path) {
             tracing::debug!("{}: BAE does not support Cineware", path.display());
@@ -497,7 +726,10 @@ pub fn scan(folders: &[PathBuf]) -> Found {
                         unread.push((path, in_ae));
                     }
                     None if with_adobes_own(&path) => {}
-                    None => skipped.push(format!("{}: no PiPL", path.display())),
+                    None => skipped.push(Skipped {
+                        path,
+                        why: NO_EFFECT.to_owned(),
+                    }),
                 }
                 continue;
             }
@@ -508,7 +740,9 @@ pub fn scan(folders: &[PathBuf]) -> Found {
                 continue;
             }
             Err(e) => {
-                skipped.push(e);
+                let why = e.strip_prefix(&format!("{}: ", path.display()));
+                let why = why.unwrap_or(&e).to_owned();
+                skipped.push(Skipped { path, why });
                 continue;
             }
         };
@@ -528,7 +762,10 @@ pub fn scan(folders: &[PathBuf]) -> Found {
                 continue;
             }
             if !d.entry_points.iter().any(|e| e.arch == ARCH) {
-                skipped.push(format!("{}: {name}: no {ARCH:?} code", path.display()));
+                skipped.push(Skipped {
+                    path: path.clone(),
+                    why: format!("{NO_CODE}: {name}"),
+                });
                 continue;
             }
             let found = Installed {
@@ -537,16 +774,20 @@ pub fn scan(folders: &[PathBuf]) -> Found {
                 descriptor: d,
                 in_ae: adobe(&path),
             };
-            match by_name.get(&name) {
-                Some(have) if have.descriptor.version >= found.descriptor.version => {}
-                _ => {
-                    by_name.insert(name, found);
-                }
-            }
+            by_name.entry(name).or_default().push(found);
         }
     }
+    let (mut effects, mut others) = (Vec::new(), Vec::new());
+    for mut copies in by_name.into_values() {
+        // (Of the same version they stay as they were found.)
+        copies.sort_by_key(|copy| std::cmp::Reverse(copy.descriptor.version));
+        let mut copies = copies.into_iter();
+        effects.extend(copies.next());
+        others.extend(copies);
+    }
     Found {
-        effects: by_name.into_values().collect(),
+        effects,
+        others,
         skipped,
         unread,
         general,
@@ -581,6 +822,17 @@ mod preset_tests {
         assert_eq!(found, [of("2026"), of("2025")]);
     }
 
+    /// After Effects' program is where that of the year is put, if there is none.
+    #[test]
+    fn the_program_is_named_without_an_after_effects() {
+        let program = ae_program(2026);
+        let inner = match cfg!(windows) {
+            true => r"Support Files\AfterFX.exe",
+            false => "Contents/MacOS/After Effects",
+        };
+        assert!(program.ends_with(inner), "{program:?}");
+    }
+
     /// The user's own presets are in the documents, by version, under a name
     /// in the language of the After Effects that made the folder.
     #[test]
@@ -609,6 +861,15 @@ mod preset_tests {
                 "After Effects CS6"
             ]
         );
+    }
+
+    /// Older ones have "CC" before the year; one without any comes before all others.
+    #[test]
+    fn the_year_is_in_the_name_of_the_folder() {
+        let names = ["2026", "2024 old", "CC 2019", "(Beta)", "CC", "CS6"];
+        let years = names.map(|name| year_in(&format!("Adobe After Effects {name}")));
+        assert_eq!(years, [2026, 2024, 2019, 0, 0, 0].map(Some));
+        assert_eq!(year_in("Adobe Premiere Pro 2026"), None);
     }
 
     /// Installed elsewhere its folder can have any name; the version says the year.
@@ -662,10 +923,107 @@ mod folder_tests {
         for off in ["(off)", "~tilde", "plain/(off)", "~"] {
             put(root.path().join(off).join("P"));
         }
-        let mut found = files_in(&[root.path().to_owned()], &[]);
+        let mut found = files_in(&[root.path().to_owned()], &[]).files;
         loaded.sort();
         found.sort();
         assert_eq!(found, loaded);
+    }
+
+    /// A copy that no installer wrote down is where Windows starts it from.
+    #[test]
+    fn the_folder_is_known_from_what_starts_the_program() {
+        let copy = Path::new("/d/AE copy");
+        for command in [
+            r#""/d/AE copy/Support Files/AfterFX.exe" "%1""#,
+            "/d/AE copy/Support Files/AfterFX.exe",
+            "/d/AE copy/support files/afterfx.EXE",
+            r#""/d/AE copy/AfterFX.exe""#,
+        ] {
+            assert_eq!(app_of(command).as_deref(), Some(copy), "{command}");
+        }
+        for other in ["", "\"", r#""/x/Photoshop.exe" "%1""#, "AfterFX.com"] {
+            assert_eq!(app_of(other), None, "{other}");
+        }
+        assert!(same(Path::new("/D/Adobe/"), Path::new("/d/adobe")));
+        assert!(!same(Path::new("/d/adobe"), Path::new("/d/adobe 2")));
+    }
+
+    /// The plug-ins of a copy that has them right in its folder.
+    #[cfg(windows)]
+    #[test]
+    fn a_copy_without_support_files_has_its_plug_ins_beside_the_program() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("Adobe After Effects 2024");
+        let glow = put(app.join("Plug-ins/Glow"));
+        std::fs::write(app.join("AfterFX.exe"), "").unwrap();
+        let ae = ae_in(root.path()).pop().unwrap();
+        assert!(ae.is_there());
+        assert_eq!(files_in(&[ae.plug_ins()], &[]).files, [glow]);
+    }
+
+    /// Plug-ins in a folder with a Chinese name behind a junction, as when they were moved to
+    /// another disk; and a folder this user may not look into.
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_is_followed_and_a_folder_that_is_shut_is_said() {
+        let run = |program: &str, args: &[&str]| {
+            let ran = std::process::Command::new(program).args(args).output();
+            let ran = ran.unwrap();
+            let said = String::from_utf8_lossy(&ran.stdout);
+            assert!(ran.status.success(), "{program} {args:?}: {said}");
+        };
+        let root = tempfile::tempdir().unwrap();
+        put(root.path().join("disk/辉光/Glow"));
+        let shut = put(root.path().join("plug-ins/shut/Hidden"));
+        let shut = shut.parent().unwrap();
+        let [moved, disk, closed] = [
+            &root.path().join("plug-ins/moved"),
+            &root.path().join("disk"),
+            shut,
+        ]
+        .map(|p| p.display().to_string().replace('/', "\\"));
+        run("cmd", &["/c", "mklink", "/J", &moved, &disk]);
+        // (Everybody, in any language.)
+        run("icacls", &[&closed, "/deny", "*S-1-1-0:(RX)"]);
+        let open = std::fs::read_dir(&closed).is_ok();
+        let found = files_in(&[root.path().join("plug-ins")], &[]);
+        run("icacls", &[&closed, "/remove:d", "*S-1-1-0"]);
+        let glow = Path::new(&moved).join("辉光").join("Glow.aex");
+        assert_eq!(found.files[0], glow);
+        if open {
+            // (An administrator who makes backups may look into everything.)
+            return;
+        }
+        assert_eq!(
+            (found.files.len(), found.shut.len()),
+            (1, 1),
+            "{:?}",
+            found.shut
+        );
+        assert_eq!(found.shut[0].path, Path::new(&closed));
+        assert!(
+            found.shut[0].why.contains("(os error 5)"),
+            "{:?}",
+            found.shut
+        );
+    }
+
+    /// A folder that cannot be looked into is said, one that is not there is not.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_folder_that_is_shut_is_said() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        put(root.path().join("shut/P"));
+        let shut = root.path().join("shut");
+        let allow = |mode| std::fs::set_permissions(&shut, PermissionsExt::from_mode(mode));
+        allow(0o000).unwrap();
+        let found = files_in(&[root.path().to_owned(), root.path().join("none")], &[]);
+        allow(0o755).unwrap();
+        assert!(found.files.is_empty());
+        let paths: Vec<_> = found.shut.iter().map(|s| &s.path).collect();
+        assert_eq!(paths, [&shut]);
+        assert!(found.shut[0].why.starts_with(SHUT), "{:?}", found.shut);
     }
 
     /// Of an older After Effects, what was installed for it alone; nothing twice.
@@ -684,7 +1042,7 @@ mod folder_tests {
         let mine = root.path().join("mine");
         let own = put(mine.join("Own"));
         let folders = [mine.clone(), new.plug_ins(), old.plug_ins(), mine];
-        let found = files_in(&folders, &[old, new]);
+        let found = files_in(&folders, &[old, new]).files;
         assert_eq!(found, [own, levels, alone]);
     }
 
@@ -734,6 +1092,64 @@ mod folder_tests {
         assert_eq!(newest_of(ae_in(root.path())), Some(app));
     }
 
+    /// What AE 26.2.1 loaded of plug-ins that aliases of all kinds lead to; each once, also
+    /// where there are two ways to it, and folders that lead to each other are left again.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn aliases_are_followed_as_after_effects_does() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let at = |name: &str| root.join(name);
+        let there = |name: &str| put(at("elsewhere").join(name).join("P"));
+        let found = ["a plug-in", "folder/in it", "chain", "(off)", "twice"];
+        let mut found: Vec<_> = found.map(there).into();
+        found.push(put(at("plug-ins/deeper/Own")));
+        let (off, once_more) = (there("not this"), there("behind another"));
+        std::fs::create_dir_all(at("to the chain")).unwrap();
+        std::fs::create_dir_all(at("gone")).unwrap();
+        let elsewhere = |name: &str| at("elsewhere").join(name);
+        let parent = |file: &Path| file.parent().unwrap().to_owned();
+        bae_platform::alias::make(&[
+            (at("plug-ins/P alias"), found[0].clone()),
+            (at("plug-ins/folder alias"), elsewhere("folder")),
+            (at("to the chain/next"), elsewhere("chain")),
+            (at("plug-ins/chain"), at("to the chain")),
+            (at("plug-ins/off behind it"), elsewhere("(off)")),
+            (at("plug-ins/twice"), elsewhere("twice")),
+            (at("plug-ins/twice too"), elsewhere("twice")),
+            (at("plug-ins/again"), at("plug-ins/deeper")),
+            (at("plug-ins/and again"), at("plug-ins/deeper/Own.plugin")),
+            // Back to where it is, and there and back.
+            (at("plug-ins/deeper/up"), at("plug-ins")),
+            (at("to the chain/back"), at("plug-ins")),
+            // Switched off, behind another alias, and to nothing.
+            (at("plug-ins/(off)"), parent(&off)),
+            (at("first"), parent(&once_more)),
+            (at("plug-ins/second"), at("first")),
+            (at("plug-ins/to nothing"), at("gone")),
+        ]);
+        std::fs::remove_dir(at("gone")).unwrap();
+        // (By another way than the real one, as a user may have it.)
+        std::os::unix::fs::symlink(&root, at("way")).unwrap();
+        let folders = [at("way/plug-ins"), elsewhere("chain")];
+        let walked = files_in(&folders, &[]);
+        let mut files: Vec<_> = walked
+            .files
+            .iter()
+            .map(|f| f.canonicalize().unwrap())
+            .collect();
+        files.sort();
+        found.sort();
+        assert_eq!(files, found);
+        assert_eq!(count(&folders[0]), found.len());
+        let shut: Vec<_> = walked
+            .shut
+            .iter()
+            .map(|s| (&s.path, s.why.as_str()))
+            .collect();
+        assert_eq!(shut, [(&at("way/plug-ins/to nothing"), LEADS_NOWHERE)]);
+    }
+
     /// A folder linked into itself is looked into once.
     #[cfg(target_os = "macos")]
     #[test]
@@ -741,7 +1157,7 @@ mod folder_tests {
         let root = tempfile::tempdir().unwrap();
         let file = put(root.path().join("a/P"));
         std::os::unix::fs::symlink(root.path(), root.path().join("a/back")).unwrap();
-        assert_eq!(files_in(&[root.path().to_owned()], &[]), [file]);
+        assert_eq!(files_in(&[root.path().to_owned()], &[]).files, [file]);
     }
 }
 
@@ -878,9 +1294,16 @@ mod tests {
         );
         let Found {
             effects: found,
+            others,
             skipped,
             ..
         } = scan(std::slice::from_ref(&root));
+        let others: Vec<_> = others.iter().map(|o| o.path.file_stem()).collect();
+        assert_eq!(
+            others,
+            [Some(std::ffi::OsStr::new("Glow"))],
+            "for when the newer one fails"
+        );
         let names: Vec<_> = found
             .iter()
             .map(|f| {

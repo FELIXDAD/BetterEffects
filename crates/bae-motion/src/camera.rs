@@ -296,7 +296,7 @@ fn rename(
 ) -> Result<(), CommandError> {
     match name.map(str::trim) {
         Some("") => Err(fail("the layer name cannot be empty")),
-        Some(n) => set(tx, layer, "name", Value::String(n.to_owned())),
+        Some(n) => crate::rename::rename(tx, layer, n),
         None => Ok(()),
     }
 }

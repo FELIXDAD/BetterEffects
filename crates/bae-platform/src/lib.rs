@@ -11,11 +11,13 @@
 //!   emergency-save callbacks so the user's project survives a crash.
 //! * [`single_instance`] — one GUI instance per user.
 //! * [`settings`] — versioned JSON settings files with migration and atomic writes.
+//! * [`alias`] — what Finder's aliases stand for.
 //! * [`background`] — whether work goes on that would be lost if the program ended now.
 //! * [`cli`] — the `bae` command line with an extensible subcommand registry.
 //! * [`clipboard`] — vector artwork other programs copied.
 //! * [`console`] — Windows console attachment for the GUI-subsystem binary.
 
+pub mod alias;
 mod awake;
 pub mod background;
 pub mod cli;
@@ -29,6 +31,7 @@ pub mod disk;
 pub mod links;
 pub mod logging;
 pub mod memory;
+pub mod plain_temp;
 pub mod process;
 pub mod registry;
 pub mod settings;
@@ -39,12 +42,13 @@ pub mod system;
 mod time;
 #[cfg(windows)]
 pub mod unseen;
-pub use awake::KeepAwake;
+pub use awake::{KeepAwake, at_work};
 
 pub use cli::{CliSubcommand, GlobalOptions, Invocation};
 pub use dirs::{AppDirs, OwnFolder, PluginDir, PluginScope};
 pub use settings::{SettingsFile, VersionedSettings};
 pub use single_instance::SingleInstance;
+pub use time::{day_of, today};
 
 /// Product name shown to users.
 pub const APP_NAME: &str = "BAE";
@@ -111,6 +115,10 @@ pub fn open(path: &std::path::Path) {
     if recorded(Launch::Open(path.to_owned())) {
         return;
     }
+    #[cfg(windows)]
+    if let Some(address) = path.to_str().filter(|p| p.starts_with("https://")) {
+        return open_address(address);
+    }
     let result = if cfg!(target_os = "macos") {
         std::process::Command::new("open").arg(path).spawn()
     } else if cfg!(windows) {
@@ -123,6 +131,32 @@ pub fn open(path: &std::path::Path) {
     };
     if let Err(error) = result {
         tracing::warn!("could not open {}: {error}", path.display());
+    }
+}
+
+/// A web address, in the browser. (Not by `cmd`: there `&` and `%` mean something.)
+#[cfg(windows)]
+fn open_address(address: &str) {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (what, address_w) = (wide("open"), wide(address));
+    let none = std::ptr::null();
+    // SAFETY: two texts that end with 0 and outlive the call.
+    let done = unsafe {
+        let window = std::ptr::null_mut();
+        ShellExecuteW(
+            window,
+            what.as_ptr(),
+            address_w.as_ptr(),
+            none,
+            none,
+            SW_SHOWNORMAL,
+        )
+    };
+    // (32 and less are errors.)
+    if done as usize <= 32 {
+        tracing::warn!("could not open {address}: {}", done as usize);
     }
 }
 

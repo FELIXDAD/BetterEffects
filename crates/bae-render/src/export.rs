@@ -500,6 +500,9 @@ impl ExportReadback {
     /// Converts `frame` to `format` with `alpha` on the GPU and starts copying
     /// it to the CPU. Returns without waiting; `frame` may be dropped (the GPU
     /// orders the copy before any later reuse of its texture).
+    ///
+    /// Where the graphics card has no memory for it, nothing is started: the buffer the
+    /// pixels go to may be that of an earlier frame, and would be written as this one.
     pub fn submit(
         &mut self,
         renderer: &mut Renderer,
@@ -507,8 +510,9 @@ impl ExportReadback {
         alpha: OutputAlpha,
         format: ReadbackFormat,
         tag: u64,
-    ) {
+    ) -> Result<(), RenderError> {
         let device = self.gpu.device();
+        let faults = bae_gpu::Faults::begin();
         let rendered = frame.image.texel_size();
         let resize = self
             .resize
@@ -622,6 +626,18 @@ impl ExportReadback {
             },
         );
         let submission = self.gpu.queue().submit([encoder.finish()]);
+        crate::testing::refuse_output_memory();
+        if faults.any() {
+            // None of what was made for it is kept.
+            self.target = None;
+            self.params = None;
+            self.resampler = None;
+            if let Some(color) = &mut self.color {
+                color.target = None;
+            }
+            self.free.clear();
+            return Err(crate::renderer::no_memory());
+        }
         let mapped: Arc<Mutex<Option<Result<(), String>>>> = Arc::default();
         let callback = mapped.clone();
         staging
@@ -640,6 +656,7 @@ impl ExportReadback {
             alpha,
             tag,
         });
+        Ok(())
     }
 
     /// The oldest frame if its copy has finished (polls the device without
@@ -894,6 +911,8 @@ pub enum ExportFormat {
     Tiff,
     /// JPEG sequence (8 bit, no alpha).
     Jpeg,
+    /// Targa sequence (8 bit; not compressed by default, as AE).
+    Targa,
     /// OpenEXR sequence (half or float, premultiplied).
     Exr,
     /// Stereo 48 kHz PCM WAV.
@@ -906,12 +925,18 @@ pub enum ExportFormat {
     QuickTimeH264,
     /// HEVC in a QuickTime container.
     QuickTimeHevc,
+    /// ProRes 422 Proxy movie.
+    ProResProxy,
+    /// ProRes 422 LT movie.
+    ProResLt,
     /// Standard ProRes 422 movie.
     ProRes422,
-    /// ProRes 422 HQ movie (macOS).
+    /// ProRes 422 HQ movie.
     ProRes,
-    /// ProRes 4444 movie with alpha (macOS).
+    /// ProRes 4444 movie, with alpha or without.
     ProRes4444,
+    /// ProRes 4444 XQ movie, with alpha or without.
+    ProRes4444Xq,
     /// Apple Animation in a QuickTime container (AE's "Lossless" output
     /// modules; every platform).
     QuickTimeAnimation,
@@ -923,18 +948,22 @@ const JPEG_QUALITY: u8 = 90;
 
 impl ExportFormat {
     /// Names accepted by [`Self::parse`] (`bae render --format`).
-    pub const NAMES: [&'static str; 13] = [
+    pub const NAMES: [&'static str; 17] = [
         "png",
         "tiff",
         "jpeg",
+        "tga",
         "exr",
         "h264",
         "hevc",
         "mov-h264",
         "mov-hevc",
+        "prores-proxy",
+        "prores-lt",
         "prores422",
         "prores",
         "prores4444",
+        "prores4444-xq",
         "mov-animation",
         "wav",
     ];
@@ -946,14 +975,18 @@ impl ExportFormat {
             "png" => Self::Png,
             "tiff" | "tif" => Self::Tiff,
             "jpeg" | "jpg" => Self::Jpeg,
+            "tga" => Self::Targa,
             "exr" => Self::Exr,
             "h264" | "mp4" => Self::H264,
             "hevc" => Self::Hevc,
             "mov-h264" => Self::QuickTimeH264,
             "mov-hevc" => Self::QuickTimeHevc,
+            "prores-proxy" => Self::ProResProxy,
+            "prores-lt" => Self::ProResLt,
             "prores422" => Self::ProRes422,
             "prores" | "mov" => Self::ProRes,
             "prores4444" => Self::ProRes4444,
+            "prores4444-xq" => Self::ProRes4444Xq,
             "mov-animation" => Self::QuickTimeAnimation,
             _ => return None,
         })
@@ -972,14 +1005,18 @@ impl ExportFormat {
             Self::Png => "png",
             Self::Tiff => "tiff",
             Self::Jpeg => "jpeg",
+            Self::Targa => "tga",
             Self::Exr => "exr",
             Self::H264 => "h264",
             Self::Hevc => "hevc",
             Self::QuickTimeH264 => "mov-h264",
             Self::QuickTimeHevc => "mov-hevc",
+            Self::ProResProxy => "prores-proxy",
+            Self::ProResLt => "prores-lt",
             Self::ProRes422 => "prores422",
             Self::ProRes => "prores",
             Self::ProRes4444 => "prores4444",
+            Self::ProRes4444Xq => "prores4444-xq",
             Self::QuickTimeAnimation => "mov-animation",
         }
     }
@@ -991,11 +1028,15 @@ impl ExportFormat {
             Self::Png => "png",
             Self::Tiff => "tif",
             Self::Jpeg => "jpg",
+            Self::Targa => "tga",
             Self::Exr => "exr",
             Self::H264 | Self::Hevc => "mp4",
-            Self::ProRes
+            Self::ProResProxy
+            | Self::ProResLt
             | Self::ProRes422
+            | Self::ProRes
             | Self::ProRes4444
+            | Self::ProRes4444Xq
             | Self::QuickTimeH264
             | Self::QuickTimeHevc
             | Self::QuickTimeAnimation => "mov",
@@ -1017,10 +1058,31 @@ impl ExportFormat {
             | Self::H264
             | Self::Hevc
             | Self::QuickTimeH264
+            | Self::ProResProxy
+            | Self::ProResLt
             | Self::ProRes422
             | Self::ProRes => false,
             _ => true,
         }
+    }
+
+    /// One of the ProRes profiles.
+    pub fn is_prores(self) -> bool {
+        matches!(
+            self,
+            Self::ProResProxy
+                | Self::ProResLt
+                | Self::ProRes422
+                | Self::ProRes
+                | Self::ProRes4444
+                | Self::ProRes4444Xq
+        )
+    }
+
+    /// BAE writes these movies itself, not the system: their sound is always PCM. (macOS has a
+    /// ProRes encoder.)
+    pub fn only_pcm(self) -> bool {
+        self == Self::QuickTimeAnimation || self.is_prores() && !cfg!(target_os = "macos")
     }
 
     /// The output module writes a QuickTime container.
@@ -1030,14 +1092,17 @@ impl ExportFormat {
 
     /// One file per frame.
     pub fn is_image(self) -> bool {
-        matches!(self, Self::Png | Self::Tiff | Self::Jpeg | Self::Exr)
+        matches!(
+            self,
+            Self::Png | Self::Tiff | Self::Jpeg | Self::Targa | Self::Exr
+        )
     }
 
     /// The compression used when none is given.
     pub fn default_compression(self) -> &'static str {
         match self {
             Self::Png => "fast",
-            Self::Tiff => "none",
+            Self::Tiff | Self::Targa => "none",
             Self::Jpeg => "90",
             Self::Exr => "zip",
             _ => "default",
@@ -1607,6 +1672,13 @@ fn encode_settings(
                 })
                 .ok_or_else(|| bad("jpeg (quality 1-100)"))?,
         ),
+        ExportFormat::Targa => VideoCodec::Targa {
+            rle: match level {
+                None | Some("none") => false,
+                Some("rle") => true,
+                Some(_) => return Err(bad("tga (none | rle)")),
+            },
+        },
         ExportFormat::Exr => VideoCodec::Exr(match level {
             None => ExrCompression::default(),
             Some("none") => ExrCompression::None,
@@ -1627,9 +1699,12 @@ fn encode_settings(
         }),
         ExportFormat::H264 | ExportFormat::QuickTimeH264 => VideoCodec::H264,
         ExportFormat::Hevc | ExportFormat::QuickTimeHevc => VideoCodec::Hevc,
+        ExportFormat::ProResProxy => VideoCodec::ProRes(ProResProfile::Proxy),
+        ExportFormat::ProResLt => VideoCodec::ProRes(ProResProfile::Lt),
         ExportFormat::ProRes422 => VideoCodec::ProRes(ProResProfile::Standard),
         ExportFormat::ProRes => VideoCodec::ProRes(ProResProfile::Hq),
         ExportFormat::ProRes4444 => VideoCodec::ProRes(ProResProfile::P4444),
+        ExportFormat::ProRes4444Xq => VideoCodec::ProRes(ProResProfile::P4444Xq),
         ExportFormat::QuickTimeAnimation => VideoCodec::Animation,
     };
     let mut encode = EncodeSettings::new(path, codec, size[0], size[1], rate);
@@ -1650,7 +1725,7 @@ fn encode_settings(
         }
         (format, Some(_)) if !format.is_image() => {
             return Err(RenderError::Other(
-                "compression applies to png, tiff, jpeg and exr".into(),
+                "compression applies to png, tiff, jpeg, tga and exr".into(),
             ));
         }
         _ => {}
@@ -1830,10 +1905,8 @@ impl Sink {
             };
             if audio.is_some() {
                 let format = settings.audio;
-                // Animation movies are written without a platform encoder:
-                // their sound is always PCM.
                 let pcm = (settings.pcm_audio && settings.format.is_quicktime())
-                    || settings.format == ExportFormat::QuickTimeAnimation;
+                    || settings.format.only_pcm();
                 let codec = if pcm {
                     bae_media::pcm::Pcm::from_bits(format.bits)
                         .unwrap_or(bae_media::pcm::Pcm::Int16)
@@ -2271,7 +2344,7 @@ impl FailedEffect {
 }
 
 /// An effect that drew some frames of an export with fewer pictures than its
-/// settings ask for ([`ExportReport`]).
+/// settings ask for, or without its own motion blur ([`ExportReport`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShortEffect {
     /// The effect, the fewest pictures it had in a frame and the most it
@@ -2284,8 +2357,16 @@ pub struct ShortEffect {
 impl ShortEffect {
     /// The warning that says so: `effect “Echo” used 43 of the 60
     /// pictures its settings ask for on frames 0–2: GPU memory has no room
-    /// for more`.
+    /// for more`; or that its own motion blur is missing.
     pub fn warning(&self) -> String {
+        if self.shortage.own_blur {
+            return format!(
+                "effect “{}” was drawn without the motion blur it makes itself on {}: the \
+                 plug-in stopped when it drew it",
+                self.shortage.name,
+                frames_text(&self.frames)
+            );
+        }
         format!(
             "effect “{}” used {} of the {} pictures its settings ask for on {}: GPU memory has \
              no room for more",
@@ -2486,14 +2567,27 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// Starts reading `rendered` back, `pending`'s picture.
-    fn submit(&mut self, renderer: &mut Renderer, rendered: &RenderedFrame, pending: Pending) {
+    /// Starts reading `rendered` back, `pending`'s picture. Without memory for that all that
+    /// is only kept for later goes first; then the export stops.
+    fn submit(
+        &mut self,
+        renderer: &mut Renderer,
+        rendered: &RenderedFrame,
+        pending: Pending,
+    ) -> Result<(), RenderError> {
         let sink = self.sink.as_ref().expect("created with the first frame");
         let alpha = sink.alpha().output(pending.comp.background);
         let format = sink.readback_format();
-        self.readback
-            .submit(renderer, rendered, alpha, format, pending.index as u64);
+        let tag = pending.index as u64;
+        let first = (self.readback).submit(renderer, rendered, alpha, format, tag);
+        if let Err(RenderError::NoMemory(_)) = first {
+            renderer.make_room()?;
+            (self.readback).submit(renderer, rendered, alpha, format, tag)?;
+        } else {
+            first?;
+        }
         self.pending.push_back(pending);
+        Ok(())
     }
 }
 
@@ -2576,7 +2670,7 @@ fn redraw(
         let rendered = render_frame(renderer, evaluator, job, &pending.comp, pending.index, None)?;
         let number = pending.frame.unwrap_or(pending.index as i64);
         run.note_bars(&rendered, number, job.settings)?;
-        run.submit(renderer, &rendered, pending);
+        run.submit(renderer, &rendered, pending)?;
     }
     Ok(())
 }
@@ -2721,15 +2815,21 @@ impl crate::graph::CompFrames for Ahead<'_> {
 
 /// Of `depth` frames under way, how many may be left when the next is drawn: while memory
 /// is tight and nothing else gives way (`bae_media::memory`), so many that there are two;
-/// none while Windows has some of it moved out of the graphics card.
-fn left_under_way(depth: usize) -> usize {
+/// none while Windows has some of it moved out of the graphics card, or BAE itself for want
+/// of room, and none where there is only room for one frame, with `now` under way and `drawn`
+/// done.
+fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
     #[cfg(feature = "media")]
-    if bae_media::memory::moved_away() {
+    if bae_media::memory::moved_away() || bae_media::memory::borrows_much() {
         return 0;
     }
     #[cfg(feature = "media")]
     if bae_media::memory::still_tight() {
         return (depth - 1).min(1);
+    }
+    #[cfg(feature = "media")]
+    if bae_media::memory::frames_with_room(depth, now, drawn as u64) == 1 {
+        return 0;
     }
     depth - 1
 }
@@ -2753,6 +2853,9 @@ pub fn export_frames(
     on_frame: &mut dyn FnMut(&ExportedFrame),
 ) -> Result<ExportReport, RenderError> {
     renderer.set_continuous(true);
+    let _exporting = bae_gpu::level::exporting();
+    #[cfg(feature = "media")]
+    bae_media::memory::fit_rendered();
     let mut export = || export_continuous(renderer, evaluator, job, cancel, on_frame);
     // What macOS' decoders and encoders leave with this thread goes with the
     // export: a render queue makes all of its movies on one (#1787).
@@ -2785,7 +2888,8 @@ fn export_continuous(
             && has_frame_run(&job.settings.path)
             && job.times.first().is_some_and(|(frame, _)| frame.is_some()));
     let float_work = renderer.work_format(job.request) == wgpu::TextureFormat::Rgba32Float;
-    let depth = job.settings.frames_in_flight.clamp(1, READBACK_DEPTH);
+    let most = READBACK_DEPTH.min(bae_gpu::level::now().frames);
+    let depth = job.settings.frames_in_flight.clamp(1, most);
     let mut readback = ExportReadback::new(renderer.gpu().clone(), depth);
     let float_output = job.settings.format == ExportFormat::Exr
         || (job.settings.format == ExportFormat::Tiff && job.settings.bits == Some(32));
@@ -2826,9 +2930,12 @@ fn export_continuous(
                 stopped = true;
                 break;
             }
-            let at = |error: RenderError| match frame {
-                Some(f) => RenderError::Other(format!("frame {f}: {error}")),
-                None => error,
+            let at = |error: RenderError| match (frame, error) {
+                (&Some(frame), RenderError::NoMemory(who)) => {
+                    RenderError::NoMemoryAt { frame, who }
+                }
+                (Some(f), error) => RenderError::Other(format!("frame {f}: {error}")),
+                (None, error) => error,
             };
             let t0 = Instant::now();
             let mut early_warnings = Vec::new();
@@ -2876,7 +2983,8 @@ fn export_continuous(
             let eval = t0.elapsed();
             // Back-pressure belongs before submitting the next frame. A full
             // staging ring already represents the requested in-flight limit.
-            collect(&mut run, renderer, evaluator, job, left_under_way(depth))?;
+            let left = left_under_way(depth, run.pending.len(), index);
+            collect(&mut run, renderer, evaluator, job, left)?;
             let t1 = Instant::now();
             let submissions = bae_gpu::stopped_submissions();
             let rendered = match render_frame(renderer, evaluator, job, &rc, index, cancel) {
@@ -2894,7 +3002,10 @@ fn export_continuous(
             }
             let number = frame.unwrap_or(index as i64);
             for s in &rendered.effect_shortages {
-                let known = short_effects.iter_mut().find(|e| e.shortage.path == s.path);
+                let same = |e: &&mut ShortEffect| {
+                    (&e.shortage.path, e.shortage.own_blur) == (&s.path, s.own_blur)
+                };
+                let known = short_effects.iter_mut().find(same);
                 match known {
                     Some(e) => {
                         e.shortage.used = e.shortage.used.min(s.used);
@@ -2963,7 +3074,7 @@ fn export_continuous(
                 draws: rendered.stats.draws,
                 draw_calls: rendered.stats.draw_calls,
             };
-            run.submit(renderer, &rendered, pending);
+            run.submit(renderer, &rendered, pending).map_err(at)?;
             drop(rendered);
             let left = if depth == 1 { 0 } else { depth };
             collect(&mut run, renderer, evaluator, job, left)?;

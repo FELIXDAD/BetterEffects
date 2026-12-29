@@ -54,8 +54,8 @@ impl Scene {
             let comp = PrimPath::new("/comps/first").unwrap();
             let stage = self.h.state().doc.stage();
             let (facts, stamp) = (bae_render::eval::comp_facts(stage, &comp), stage.revision());
-            bae_aex::effect::idle(facts.as_ref(), stamp, &mut |plugin, source| {
-                let said = self.script(plugin, source);
+            bae_aex::effect::idle(facts.as_ref(), stamp, &mut |plugin, asked| {
+                let said = self.script(plugin, &asked.source);
                 let said = said.map(|v| match v {
                     Json::String(text) => text,
                     Json::Null => "undefined".to_owned(),
@@ -79,6 +79,7 @@ fn the_examiner_is_answered_while_the_user_works() {
     let dirs = bae_platform::AppDirs::resolve().unwrap();
     gui.app.insert_resource(dirs);
     assert!(bae_aex::runner_exe().is_some(), "no bae-aex-runner");
+    bae_anim::set_source_bounds(bae_text::render::TextProvider::shared());
     bae_aex::load_installed(&mut gui.app, true);
     let (woken, wakes) = channel();
     let woken = std::sync::Mutex::new(woken);

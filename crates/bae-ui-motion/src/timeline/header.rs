@@ -1,5 +1,7 @@
 //! The time header (current time, ruler, work area, CTI) and the footer.
 
+use bae_model::FrameRate;
+
 use super::*;
 
 /// AE 26's Frame Render Time value.
@@ -18,9 +20,6 @@ fn render_time_color(a: theme::Appearance) -> egui::Color32 {
 }
 /// The ruler's ticks.
 const TICK: egui::Color32 = egui::Color32::from_rgb(0x5f, 0x5f, 0x5f);
-
-/// How wide the blue ends of the work area bar are.
-const WORK_AREA_CAP: f32 = 5.0;
 
 /// AE's blue half-pill handles, `w` wide, 1 pt outside both ends of `bar`.
 fn handle_caps(p: &egui::Painter, bar: Rect, w: f32) {
@@ -59,9 +58,9 @@ fn handle_caps(p: &egui::Painter, bar: Rect, w: f32) {
 const ZOOM_TRACK: egui::Color32 = egui::Color32::from_rgb(0x4b, 0x4b, 0x4b);
 
 /// Ruler step in frames so labels are at least `min_px` apart.
-pub(super) fn ruler_step(axis: &TimeAxis, info: &CompInfo, min_px: f32) -> i64 {
-    let fps = info.frame_rate.as_f64().round().max(1.0) as i64;
-    let frame_px = (info.frame_duration().0 as f64 / axis.per_point()) as f32;
+pub(crate) fn ruler_step(per_point: f64, rate: FrameRate, min_px: f32) -> i64 {
+    let fps = rate.as_f64().round().max(1.0) as i64;
+    let frame_px = (rate.frame_to_time(1).0 as f64 / per_point) as f32;
     let candidates = [
         1,
         2,
@@ -87,8 +86,8 @@ pub(super) fn ruler_step(axis: &TimeAxis, info: &CompInfo, min_px: f32) -> i64 {
 /// AE 26's ruler labels: seconds and frames ("00:15f", "01:00f") while the
 /// step is under a second, whole seconds ("05s") above; minutes in front past
 /// one ("1:05s").
-pub(super) fn ruler_label(frame: i64, info: &CompInfo, step: i64) -> String {
-    let fps = info.frame_rate.as_f64().round().max(1.0) as i64;
+pub(crate) fn ruler_label(frame: i64, rate: FrameRate, step: i64) -> String {
+    let fps = rate.as_f64().round().max(1.0) as i64;
     let (secs, f) = (frame.div_euclid(fps), frame.rem_euclid(fps));
     let (m, s) = (secs / 60, secs % 60);
     let sec = if m > 0 {
@@ -460,7 +459,7 @@ impl TimelinePanel {
         // area bar with the cache line under it.
         let ruler = Rect::from_min_max(
             pos2(axis.left, head.top()),
-            pos2(head.right(), colrow.bottom()),
+            pos2(axis.left + axis.width, colrow.bottom()),
         );
         let p = ui.painter().with_clip_rect(ruler);
         p.rect_filled(ruler, 0.0, color::PANEL);
@@ -559,19 +558,8 @@ impl TimelinePanel {
         }
         // Work area bar (15 pt between black rules).
         let wa_top = head.top() + 31.0;
-        // The marker bin lies over the end of the comp: an end of the work area there shows,
-        // and is caught, beside it.
-        let beside_bin = |x: f32| match x <= ruler.right() {
-            true => x.min(ruler.right() - super::markers::BIN_WIDTH - WORK_AREA_CAP - 1.0),
-            false => x,
-        };
-        let work_area = |start, end| {
-            let (left, right) = (axis.x(start), axis.x(end));
-            Rect::from_min_max(
-                pos2(left, wa_top),
-                pos2(beside_bin(right).max(left), wa_top + 15.0),
-            )
-        };
+        let work_area =
+            |start, end| Rect::from_x_y_ranges(axis.x(start)..=axis.x(end), wa_top..=wa_top + 15.0);
         let wa = work_area(info.work_area.start, info.work_area.end);
         let (ws, we) = self.plan_work_area(ui, cx.stage, info, axis, now);
         p.rect_filled(
@@ -589,7 +577,7 @@ impl TimelinePanel {
             wa_draw.top() + 0.5,
             Stroke::new(1.0, bae_ui::theme::brighten(color::WORK_AREA, 16)),
         );
-        handle_caps(&p, wa_draw, WORK_AREA_CAP);
+        handle_caps(&p, wa_draw, 5.0);
         for y in [wa.top() - 0.5, wa.bottom() + 0.5] {
             p.hline(ruler.x_range(), y, Stroke::new(1.0, color::APP_BG));
         }
@@ -600,7 +588,7 @@ impl TimelinePanel {
         );
         // Ticks: labels centred over them (AE).
         // AE puts labels about 50 pt apart.
-        let step = ruler_step(axis, info, 48.0);
+        let step = ruler_step(axis.per_point(), info.frame_rate, 48.0);
         let first = info.frame_rate.time_to_frame(axis.start) / step * step;
         let mut f = first;
         let tick_y = head.top() + 30.0;
@@ -624,7 +612,7 @@ impl TimelinePanel {
                 if frames_first {
                     (start_frame + f).to_string()
                 } else {
-                    ruler_label(start_frame + f, info, step)
+                    ruler_label(start_frame + f, info.frame_rate, step)
                 },
                 theme::small(),
                 color::TEXT,
@@ -664,22 +652,42 @@ impl TimelinePanel {
             Stroke::new(1.0, color::PLAYHEAD),
         );
 
-        // Interaction: the ruler (CTI), beside the work area bar too, then the bar over it.
-        let ruler_resp = ui
-            .interact(
-                Rect::from_min_max(
-                    pos2(ruler.left(), nav.bottom() + 1.0),
-                    pos2(ruler.right(), wa.bottom()),
-                ),
-                ui.id().with("ruler"),
-                Sense::click_and_drag(),
-            )
-            .labeled(egui::WidgetType::Slider, tr("Time Ruler"));
+        // Interaction: the ruler (CTI, `follow_ruler`), beside the work area bar too, then
+        // the bar over it.
+        ui.interact(
+            Rect::from_min_max(
+                pos2(ruler.left(), nav.bottom() + 1.0),
+                pos2(ruler.right(), wa.bottom()),
+            ),
+            ui.id().with("ruler"),
+            Sense::click_and_drag(),
+        )
+        .labeled(egui::WidgetType::Slider, tr("Time Ruler"));
         #[cfg(test)]
         {
             self.last_work_area = Some(wa);
         }
         self.work_area_ui(ui, cx, session, info, wa, (ws, we));
+        // Comp markers on the work area row, the marker bin right of it (AE);
+        // drawn last, so they take the clicks.
+        let strip = Rect::from_x_y_ranges(ruler.left()..=head.right(), wa.y_range());
+        self.comp_markers_ui(ui, cx, session, info, axis, strip);
+    }
+
+    /// The time indicator goes where the ruler is clicked or dragged. Called before
+    /// anything of the panel is drawn, so that it is under the hand in this picture and
+    /// not in the next.
+    pub(super) fn follow_ruler(
+        &mut self,
+        ui: &Ui,
+        cx: &PanelContext<'_>,
+        session: &SharedSession,
+        info: &CompInfo,
+        axis: &TimeAxis,
+    ) {
+        let Some(ruler_resp) = ui.ctx().read_response(ui.id().with("ruler")) else {
+            return;
+        };
         if (ruler_resp.clicked() || ruler_resp.dragged_by(egui::PointerButton::Primary))
             && let Some(pos) = ruler_resp.interact_pointer_pos()
         {
@@ -717,13 +725,6 @@ impl TimelinePanel {
             session.lock().stop();
             self.drag = None;
         }
-        // Comp markers on the work area row, the marker bin at its right end (AE);
-        // drawn last, so they take the clicks.
-        let strip = Rect::from_min_max(
-            pos2(ruler.left(), wa.top()),
-            pos2(ruler.right(), wa.bottom()),
-        );
-        self.comp_markers_ui(ui, cx, session, info, axis, strip);
     }
 
     /// AE 26's bar under the Timeline: 19 pt, a black rule on its second
@@ -862,18 +863,35 @@ impl TimelinePanel {
         // Zoom slider (AE 26): small mountain, a ring on a thin track, big
         // mountain, at the time graph's left.
         let gl = graph_left;
-        icons::paint(
-            &p,
-            Rect::from_center_size(pos2(gl + 8.0, mid), vec2(12.0, 12.0)),
-            Icon::MountainSmall,
-            color::ICON,
-        );
-        icons::paint(
-            &p,
-            Rect::from_center_size(pos2(gl + 92.0, mid), vec2(14.0, 14.0)),
-            Icon::MountainLarge,
-            color::ICON,
-        );
+        #[cfg(test)]
+        self.last_mountains.clear();
+        for (x, size, icon, times, says) in [
+            (8.0, 12.0, Icon::MountainSmall, 0.5, "Zoom Out (Time)"),
+            (92.0, 14.0, Icon::MountainLarge, 2.0, "Zoom In (Time)"),
+        ] {
+            let at = pos2(gl + x, mid);
+            let zone = Rect::from_center_size(at, vec2(16.0, 14.0));
+            let resp = ui
+                .interact(zone, ui.id().with(says), Sense::click())
+                .labeled(egui::WidgetType::Button, tr(says))
+                .on_hover_text(tr(says));
+            let shade = match resp.hovered() {
+                true => color::TEXT_STRONG,
+                false => color::ICON,
+            };
+            icons::paint(
+                &p,
+                Rect::from_center_size(at, vec2(size, size)),
+                icon,
+                shade,
+            );
+            // (Held, it still is one step, when it is let go: AE 26.2.1.)
+            if resp.clicked() {
+                self.zoom_by(times, info, now);
+            }
+            #[cfg(test)]
+            self.last_mountains.push(zone);
+        }
         let (from, to) = (gl + 25.5, gl + 75.0);
         let track = Rect::from_min_max(pos2(from, mid - 0.5), pos2(to + 4.0, mid + 1.5));
         let zone = Rect::from_min_max(pos2(from - 6.0, mid - 7.0), pos2(to + 6.0, mid + 7.0));

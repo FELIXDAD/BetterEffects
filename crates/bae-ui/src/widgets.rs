@@ -39,6 +39,8 @@ pub struct HotNumber<'a> {
     display: Option<&'a dyn Fn(f64) -> String>,
     parse: Option<ParseText<'a>>,
     edit_now: bool,
+    /// [`HotNumber::typed_from`].
+    own: Option<f64>,
 }
 
 impl<'a> HotNumber<'a> {
@@ -58,7 +60,15 @@ impl<'a> HotNumber<'a> {
             display: None,
             parse: None,
             edit_now: false,
+            own: None,
         }
+    }
+
+    /// The number the text field opens with and typing changes, where that is
+    /// not the one that is shown (AE: a value under an expression).
+    pub fn typed_from(mut self, own: Option<f64>) -> Self {
+        self.own = own;
+        self
     }
 
     /// Open the text field now with the value selected, so typing replaces it
@@ -225,20 +235,27 @@ impl Widget for HotNumber<'_> {
             } else {
                 self.format(*self.value)
             };
+            let typed = match self.own {
+                Some(own) if !self.mixed => self.format(own),
+                _ => text.clone(),
+            };
             let height = ui.spacing().interact_size.y;
             register_hot(ui, id);
             if self.edit_now && state.editing.is_none() {
-                state.editing = Some(text.clone());
+                state.editing = Some(typed.clone());
                 state.focus = true;
             }
             // Tabbed into from the previous (or next) value.
             if ui.data(|d| d.get_temp::<Id>(Id::new(HOT_NEXT))) == Some(id) {
                 ui.data_mut(|d| d.remove::<Id>(Id::new(HOT_NEXT)));
-                state.editing = Some(text.clone());
+                state.editing = Some(typed.clone());
                 state.focus = true;
             }
 
             if let Some(mut buf) = state.editing.take() {
+                if let Some(own) = self.own {
+                    *self.value = own;
+                }
                 let edit_id = id.with("edit");
                 let entering = std::mem::take(&mut state.focus);
                 if entering {
@@ -432,7 +449,8 @@ impl Widget for HotNumber<'_> {
                 };
                 let step = 10f64.powi(-(self.decimals as i32));
                 let raw = state.carry + dx * self.speed * factor;
-                let applied = (raw / step).trunc() * step;
+                // (Ten steps of 0.1 are a little less than 1 in binary.)
+                let applied = (raw / step + raw.signum() * 1e-6).trunc() * step;
                 state.carry = raw - applied;
                 if applied != 0.0 {
                     let v = without_float_noise(*self.value + applied)
@@ -448,7 +466,7 @@ impl Widget for HotNumber<'_> {
             }
             // A click or an accessibility focus opens it for typing.
             if resp.clicked() || crate::a11y::focus_requested(&resp) {
-                state.editing = Some(text.clone());
+                state.editing = Some(typed.clone());
                 state.focus = true;
                 ui.ctx().request_repaint();
             }
@@ -981,13 +999,26 @@ pub(crate) fn dropdown_with_source(
     width: f32,
     source: impl Fn(usize) -> Option<&'static str>,
 ) -> Response {
+    let id = |ui: &Ui| ui.id().with(&id_salt);
+    choice_dropdown(ui, &id, selected, items, width, &source)
+}
+
+/// What every [`dropdown`] does: one for them all.
+fn choice_dropdown(
+    ui: &mut Ui,
+    id: &dyn Fn(&Ui) -> Id,
+    selected: &mut usize,
+    items: &[&str],
+    width: f32,
+    source: &dyn Fn(usize) -> Option<&'static str>,
+) -> Response {
     crate::read_only::lockable(ui, |ui| {
         let current = items.get(*selected).copied().unwrap_or("");
         let mut resp = dropdown_field(ui, width, current, current);
         if let Some(class) = source(*selected) {
             crate::a11y::value_source(&resp, class);
         }
-        let id = ui.id().with(id_salt);
+        let id = id(ui);
         let mut picked = None;
         let below = resp.rect.left_bottom();
         egui::Popup::menu(&resp)
@@ -1175,6 +1206,24 @@ pub fn long_dropdown<S: AsRef<str>>(
     width: f32,
     label: &str,
 ) -> Option<usize> {
+    let lines = Lines {
+        count: items.len(),
+        text: &|i| items[i].as_ref().map(AsRef::as_ref),
+        enabled: &enabled,
+    };
+    line_dropdown(ui, id, current, selected, lines, width, label)
+}
+
+/// What every [`long_dropdown`] does: one for them all.
+fn line_dropdown(
+    ui: &mut Ui,
+    id: Id,
+    current: &str,
+    selected: Option<usize>,
+    items: Lines<'_>,
+    width: f32,
+    label: &str,
+) -> Option<usize> {
     crate::read_only::lockable(ui, |ui| {
         let resp = dropdown_field(ui, width, current, label);
         let mut picked = None;
@@ -1182,9 +1231,16 @@ pub fn long_dropdown<S: AsRef<str>>(
         egui::Popup::menu(&resp)
             .id(id)
             .width(width.max(DROPDOWN_MENU_WIDTH))
-            .show(|ui| picked = list_menu(ui, id, below, items, selected, enabled));
+            .show(|ui| picked = line_menu(ui, id, below, items, selected));
         picked
     })
+}
+
+/// The lines of a menu, of whatever texts; one without text is a separator.
+struct Lines<'a> {
+    count: usize,
+    text: &'a dyn Fn(usize) -> Option<&'a str>,
+    enabled: &'a dyn Fn(usize) -> bool,
 }
 
 /// What an open popup shows of a list, `popup` its name and `below` where it opens: a name on
@@ -1198,7 +1254,26 @@ pub fn list_menu<S: AsRef<str>>(
     selected: Option<usize>,
     enabled: impl Fn(usize) -> bool,
 ) -> Option<usize> {
-    let lines = || crate::native_menu::list(items, selected, &enabled);
+    let lines = Lines {
+        count: items.len(),
+        text: &|i| items[i].as_ref().map(AsRef::as_ref),
+        enabled: &enabled,
+    };
+    line_menu(ui, popup, below, lines, selected)
+}
+
+/// What every [`list_menu`] does: one for them all.
+fn line_menu(
+    ui: &mut Ui,
+    popup: Id,
+    below: Pos2,
+    items: Lines<'_>,
+    selected: Option<usize>,
+) -> Option<usize> {
+    let lines = || {
+        let texts: Vec<_> = (0..items.count).map(items.text).collect();
+        crate::native_menu::list(&texts, selected, items.enabled)
+    };
     match crate::native_menu::instead_of_popup(ui, popup, below, lines) {
         crate::native_menu::Outcome::Draw => {}
         outcome => return list_choice(ui, outcome),
@@ -1206,21 +1281,21 @@ pub fn list_menu<S: AsRef<str>>(
     let mut picked = None;
     let mut lines = |ui: &mut Ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-        for (i, item) in items.iter().enumerate() {
-            let Some(text) = item else {
+        for i in 0..items.count {
+            let Some(text) = (items.text)(i) else {
                 ui.separator();
                 continue;
             };
             let line = |ui: &mut Ui| match selected {
-                Some(at) => ui.selectable_label(at == i, text.as_ref()),
-                None => ui.button(text.as_ref()),
+                Some(at) => ui.selectable_label(at == i, text),
+                None => ui.button(text),
             };
-            if ui.add_enabled_ui(enabled(i), line).inner.clicked() {
+            if ui.add_enabled_ui((items.enabled)(i), line).inner.clicked() {
                 picked = Some(i);
             }
         }
     };
-    match items.len() > LONG_MENU {
+    match items.count > LONG_MENU {
         true => {
             let room = ui.ctx().content_rect().height() * 0.6;
             let area = egui::ScrollArea::vertical().max_height(room);

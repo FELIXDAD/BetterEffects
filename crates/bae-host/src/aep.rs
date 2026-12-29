@@ -171,6 +171,37 @@ pub fn write_aep(
     write_aep_with(what, source, without, path, effects)
 }
 
+/// An animation preset (`.ffx`) of `what`, and what of it no AE preset can have,
+/// in the UI's language.
+pub fn write_preset(
+    what: bae_motion::preset_save::ToWrite,
+) -> Result<(Vec<u8>, Vec<String>), String> {
+    let effects = AppEffects(ae_effect_lookup(&bae_app::Resources::default()));
+    let mut model = aep::with_ids(what.doc, None);
+    {
+        let fonts = bae_text::system_fonts();
+        let mut fonts = fonts.lock();
+        let fonts = fonts.get_or_insert_with(bae_text::FontSystem::new);
+        name_effects_fonts(&mut model.prims, fonts);
+        name_fonts_for_ae(&mut model, None, fonts);
+    }
+    let lines = not_writable(&aep::unwritable(&model, &effects));
+    let left_out: Vec<String> = lines.into_iter().map(|(_, what)| what).collect();
+    if !left_out.is_empty() {
+        model = aep::without_unwritable(&model, &effects);
+    }
+    let place = (what.comp.as_str(), what.layer.as_str());
+    let whole = aep::write_ffx(&model, place, &what.parts, &effects).and_then(|bytes| {
+        // Nobody should find out later that something is missing.
+        aep::read_ffx(&bytes).map(|_| bytes)
+    });
+    match whole {
+        Ok(bytes) => Ok((bytes, left_out)),
+        Err(e) if left_out.is_empty() => Err(e.to_string()),
+        Err(_) => Err(left_out.join("\n")),
+    }
+}
+
 /// Writes a copy of the project for the older After Effects `to`, as `write_aep` does one
 /// for 26; what to tell the user of it besides. What `to` has no place for is said before
 /// ([`AeRefused`]), and left out with `without`. The open project stays what it is.
