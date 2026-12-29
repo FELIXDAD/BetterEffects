@@ -1,0 +1,4 @@
+win-b: of 55499e3d986744077989629d0e4b052c90b5c1fa (tmp: train 29e of try/029-with-3022), 19:44 UTC
+ok 299s clippy
+ok 731s  -p bae-shell --lib: 597 passed, 0 failed, 15 ignored
+win-b: done, 19 minutes, 20:04 UTC
