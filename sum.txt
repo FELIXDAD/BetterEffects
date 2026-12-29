@@ -1,0 +1,3 @@
+0  cargo clippy -p bae-platform -p bae-aex -p bae-aex-runner --all-targets --no-deps -- -D warnings
+0  cargo build -p bae-aex-runner --bins --examples
+0  cargo test -p bae-aex-runner --lib --test stays --no-fail-fast
