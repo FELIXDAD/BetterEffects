@@ -6291,6 +6291,39 @@ impl Builder<'_, '_> {
         effect.keeps_opaque(instance) && effect.output_bounds(&frame.params(instance), rect) == rect
     }
 
+    /// `comp` with the file of its layer `path` as it is without its alpha: the colours it has
+    /// under its transparent pixels, which After Effects hands to an effect that looks at the
+    /// layer (26.2.1: a bump map has no edge where only the alpha has one). `None`: it hides
+    /// none.
+    fn file_without_alpha(
+        &mut self,
+        comp: &RenderComp,
+        path: &PrimPath,
+        footage: &crate::input::FootageRef,
+    ) -> Result<Option<RenderComp>, RenderError> {
+        use crate::input::FootageAlpha;
+        // (Premultiplied colours are black there.)
+        if !matches!(footage.color.alpha, None | Some(FootageAlpha::Straight)) {
+            return Ok(None);
+        }
+        let source = self.sources.footage(&with_hidden(footage, &self.hiding))?;
+        if source.is_none_or(|source| source.opaque()) {
+            return Ok(None);
+        }
+        let color = crate::FootageColor {
+            alpha: Some(FootageAlpha::Ignore),
+            ..(*footage.color).clone()
+        };
+        let mut file = comp.clone();
+        for layer in file.layers.iter_mut().filter(|l| l.path == *path) {
+            layer.content = LayerContent::Footage(crate::input::FootageRef {
+                color: Arc::new(color.clone()),
+                ..footage.clone()
+            });
+        }
+        Ok(Some(file))
+    }
+
     /// [`Self::effect_node`] of the next effect of a layer, whose input has the
     /// colours an effect before it made transparent if it reveals them.
     #[allow(clippy::too_many_arguments)]
@@ -6631,13 +6664,33 @@ impl Builder<'_, '_> {
                 if let Some(put_back) = effect.sees_colors_under()
                     && dep.stage == LayerStage::Source
                     && dep.time == comp.time
-                    && let Some(LayerContent::Comp(nested)) =
+                    && let Some(content) =
                         (comp.layers.iter().find(|l| l.path == dep.layer)).map(|l| &l.content)
                 {
-                    let nested = nested.clone();
-                    let seen = self.with_colors_under(
-                        &nested, 0, layer, put_back, frame, node, depth, false,
-                    )?;
+                    let colors = match content {
+                        LayerContent::Footage(footage) => {
+                            match self.file_without_alpha(comp, &dep.layer, footage)? {
+                                Some(file) => {
+                                    let by = Some(&layer.path);
+                                    self.layer_input(&file, &dep, by, region, scale, depth)?
+                                }
+                                None => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    let seen = match (content, colors) {
+                        (LayerContent::Comp(nested), _) => {
+                            let nested = nested.clone();
+                            self.with_colors_under(
+                                &nested, 0, layer, put_back, frame, node, depth, false,
+                            )?
+                        }
+                        (_, Some((colors, _))) => Some(
+                            self.with_colors(layer, put_back, frame, node, colors, scale, false),
+                        ),
+                        _ => None,
+                    };
                     seen.is_some().hash(&mut h);
                     node = seen.unwrap_or(node);
                 }
