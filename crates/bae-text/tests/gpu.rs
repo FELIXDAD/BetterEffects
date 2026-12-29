@@ -761,3 +761,68 @@ fn animated_characters_leave_no_copies() {
     let faded = light(&column(Some([0., 100.]))) / light(&moved);
     assert!((faded - 0.25).abs() < 0.08, "{faded}");
 }
+
+/// A text is the same to the last bit whatever is drawn with it: in the frame's atlas it is
+/// elsewhere then.
+#[test]
+fn a_text_is_the_same_among_others() {
+    use bae_model::{FrameRate, Value};
+    use bae_render::fixture::SceneBuilder;
+    use bae_render::{AnimEvaluator, CompEvaluator as _, OutputAlpha, RenderRequest, Renderer};
+    const SIZE: [u32; 2] = [600, 1200];
+    let Some(gpu) = gpu() else { return };
+    let font = |name| FontSystem::new().resolve(name) != FontMatch::Missing;
+    let Some(font) = ["ArialMT", "Helvetica", "SegoeUI"]
+        .into_iter()
+        .find(|name| font(name))
+    else {
+        eprintln!("skipping: none of the fonts");
+        return;
+    };
+    let mut frame = |others: usize| {
+        // (Nothing kept from the frame before.)
+        let mut r = Renderer::new(gpu.clone());
+        r.providers_mut().register(Arc::new(TextProvider::new()));
+        let mut b = SceneBuilder::new();
+        let comp = b
+            .comp(
+                "main",
+                SIZE[0],
+                SIZE[1],
+                FrameRate::FPS_30,
+                Time::ONE_SECOND,
+            )
+            .unwrap();
+        for i in 0..=others {
+            let layer = b.layer(&comp, &format!("t{i}"), "text", None).unwrap();
+            let size = [57.0, 83.0, 61.0, 44.0, 95.0, 70.0, 38.0][i % 7];
+            let mut text = TextDocument::new("gjQ&@ Bae 27", font, size);
+            text.style.fill_color = [1., 0.6, 0.1, 1.];
+            let values = [
+                ("text:source", Value::TextDocument(Box::new(text))),
+                (
+                    "transform:position",
+                    Value::Vec3([20.3, 90.7 + 151.3 * i as f64, 0.]),
+                ),
+                ("transform:rotation", Value::Float(3.7 + i as f64 / 7.0)),
+            ];
+            for (name, value) in values {
+                b.set(&layer, name, value).unwrap();
+            }
+        }
+        let rc = AnimEvaluator::new(None)
+            .evaluate(&b.into_stage(), &comp, Time::ZERO)
+            .unwrap();
+        let frame = r.render_frame(&rc, &RenderRequest::full()).unwrap();
+        r.read_rgba8(&frame, OutputAlpha::Straight).unwrap()
+    };
+    let alone = frame(0);
+    let first = |all: &bae_gpu::transfer::ImageData| all.data[..4 * 600 * 130].to_vec();
+    assert!(first(&alone).chunks(4).filter(|p| p[3] == 255).count() > 1500);
+    for others in 1..7 {
+        let among = frame(others);
+        let other = first(&alone);
+        let other = other.iter().zip(first(&among)).filter(|(a, b)| **a != *b);
+        assert_eq!(other.count(), 0, "values that are others among {others}");
+    }
+}

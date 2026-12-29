@@ -19,7 +19,7 @@ use rustc_hash::FxHashMap;
 use vello::peniko;
 
 use crate::load::Load;
-use crate::render::{RenderMemo, VELLO_FORMAT, VectorBackend, VectorDraw, VelloRenderer};
+use crate::render::{RenderMemo, VELLO_FORMAT, VectorBackend, VectorDraw, VelloRenderer, on_grid};
 
 /// Longest atlas side (texels): well inside every GPU's texture limit and
 /// Vello's buffers for one render.
@@ -127,7 +127,7 @@ impl VectorBatch {
 }
 
 /// Shelf packing: tallest first, left to right, a new atlas when one is full and for every
-/// group: where a raster is in its atlas is in the last bits of its pixels.
+/// group.
 /// Jobs larger than an atlas are left to render on their own.
 fn pack(jobs: &[Job]) -> Vec<Atlas> {
     let mut order: Vec<usize> = (0..jobs.len())
@@ -166,23 +166,32 @@ fn pack(jobs: &[Job]) -> Vec<Atlas> {
     atlases
 }
 
-/// Adds the rasters of `slots` to `scene`, each where it is in the atlas.
+/// Adds the rasters of `slots` to `scene`, each where it is in the atlas. Its pixels are the same
+/// to the last bit wherever that is, and as if it was drawn on its own: a layer that is drawn again
+/// later, when memory was short, is among others then. So it is written down as if it was alone,
+/// its places go on a grid ([`on_grid`]), and what moves it to its slot are whole tiles, which
+/// Vello adds last (BAE's patches of `vello_shaders` and `vello_encoding`).
 fn encode(scene: &mut vello::Scene, jobs: &[Job], slots: &[Slot]) {
+    let mut own = vello::Scene::new();
     for slot in slots {
         let job = &jobs[slot.job];
-        let viewport = slot.viewport(job);
+        let [w, h] = job.size.map(f64::from);
+        let viewport = Rect::new(0.0, 0.0, w, h);
+        own.reset();
         // Glyphs reaching past the region stay out of the next slot.
-        scene.push_clip_layer(peniko::Fill::NonZero, Affine::IDENTITY, &viewport);
-        let to_texels = Affine::translate((viewport.x0, viewport.y0))
-            * Affine::scale(job.scale)
+        own.push_clip_layer(peniko::Fill::NonZero, Affine::IDENTITY, &viewport);
+        let to_texels = Affine::scale(job.scale)
             * Affine::translate((-f64::from(job.roi.x0), -f64::from(job.roi.y0)));
-        job.draw.encode(scene, to_texels, viewport);
-        scene.pop_layer();
+        job.draw.encode(&mut own, to_texels, viewport);
+        own.pop_layer();
+        on_grid(&mut own);
+        let [x, y] = slot.at.map(f64::from);
+        scene.append(&own, Some(Affine::translate((x, y))));
     }
 }
 
-/// An atlas in as many renders as Vello has room for it, each raster where it was (that is in
-/// the last bits of its pixels). What is too much on its own is left to its layer.
+/// An atlas in as many renders as Vello has room for it, each raster where it was. What is too
+/// much on its own is left to its layer.
 fn cut(jobs: &[Job], atlas: Atlas) -> Vec<Atlas> {
     let size = atlas.size;
     let mut pieces: Vec<Atlas> = Vec::new();
@@ -985,6 +994,80 @@ pub(crate) mod tests {
             kept: None,
             uses: 1,
             group: 0,
+        }
+    }
+
+    /// Curves, straight edges and strokes with round ends, turned and between the texels.
+    struct Drawing;
+
+    impl VectorDraw for Drawing {
+        fn encode(&self, scene: &mut vello::Scene, to: Affine, _: Rect) {
+            use kurbo::{Cap, Circle, Join, Shape as _, Stroke};
+            let color = peniko::Color::from_rgba8(230, 120, 40, 255);
+            for i in 0..9 {
+                let t = f64::from(i);
+                let to = to
+                    * Affine::translate((31.37 + 17.77 * t, 40.21 + 5.13 * t))
+                    * Affine::rotate(0.37 * t + 0.11);
+                let round = Circle::new((0.0, 0.0), 11.3 + t).to_path(1e-3);
+                let square = Rect::new(-9.1, -14.7, 13.3 + t, 6.9).to_path(1e-3);
+                scene.fill(peniko::Fill::EvenOdd, to, color, None, &round);
+                scene.fill(peniko::Fill::NonZero, to, color, None, &square);
+                let pen = (Stroke::new(2.3).with_caps(Cap::Round)).with_join(Join::Round);
+                scene.stroke(&pen, to, color, None, &round);
+                scene.stroke(&pen, to, color, None, &square);
+            }
+        }
+
+        fn draw_cpu(&self, _: &mut vello_cpu::RenderContext, _: Affine) {}
+    }
+
+    /// A raster is the same to the last bit wherever it is in its atlas, and on its own: a layer
+    /// that is drawn again when memory was short is beside others then.
+    #[test]
+    fn a_raster_is_the_same_wherever_it_is_in_its_atlas() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        if VectorBackend::for_adapter(&gpu) != VectorBackend::Gpu {
+            return;
+        }
+        let renderer = VelloRenderer::shared(&gpu).unwrap();
+        let [w, h] = [230u32, 130];
+        let one = || Job {
+            draw: Arc::new(Drawing),
+            scale: 0.93,
+            size: [214, 121],
+            ..job(w, h)
+        };
+        let alone = renderer.render_region(&gpu, one().roi, one().scale, &Drawing);
+        let alone = bae_gpu::transfer::read_texture(&gpu, &alone.unwrap().texture).unwrap();
+        let places = [
+            [0, 0],
+            [240, 16],
+            [1008, 400],
+            [16, 2048],
+            [2032, 2064],
+            [3824, 0],
+            [3008, 3024],
+            [3856, 3952],
+        ];
+        let jobs: Vec<Job> = places.iter().map(|_| one()).collect();
+        let slots = (places.iter().enumerate()).map(|(job, at)| Slot { job, at: *at });
+        let mut scene = vello::Scene::new();
+        encode(&mut scene, &jobs, &slots.collect::<Vec<_>>());
+        let atlas = renderer
+            .render(&gpu, &scene, ATLAS_SIDE, ATLAS_SIDE)
+            .unwrap();
+        let atlas = bae_gpu::transfer::read_texture(&gpu, &atlas).unwrap();
+        assert!(alone.data.chunks(4).filter(|p| p[3] == 255).count() > 2000);
+        for [x, y] in places {
+            let rows = 4 * x as usize..4 * (x + 214) as usize;
+            let there = (y..y + 121).flat_map(|y| atlas.row(y)[rows.clone()].to_vec());
+            let there: Vec<u8> = there.collect();
+            let own: Vec<u8> = (0..121).flat_map(|y| alone.row(y).to_vec()).collect();
+            let other = there.iter().zip(&own).filter(|(a, b)| a != b).count();
+            assert_eq!(other, 0, "values that are others at {x}, {y}");
         }
     }
 
