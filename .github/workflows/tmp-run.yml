@@ -1,0 +1,43 @@
+name: tmp 027 real releases page, windows
+on: { push: { branches: ['tmp/hl-rcrealwin'] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: hl-windows2, cancel-in-progress: false }
+env: { PYTHONIOENCODING: utf-8 }
+jobs:
+  ask:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: What everybody downloads
+        shell: bash
+        run: |
+          curl -sSL -o new.zip https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.7/BAE-0.2.7-x86_64-windows.zip
+          python -c "import zipfile; zipfile.ZipFile('new.zip').extractall('new')"; mv "$(dirname "$(find new -name bae.exe)")" released; ls released
+          python -c "import gzip;open('eyes.aep','wb').write(gzip.open('crates/bae-interop-ae/tests/aep/eyes.aep.gz').read())"
+      - name: It is the newest one
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          python tools/windows/real_win.py newest released out eyes.aep
+          exit $LASTEXITCODE
+      - name: The same with a lower number
+        if: ${{ !cancelled() }}
+        shell: bash
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          for i in $(seq 120); do
+            id=$(gh run list -R "$GITHUB_REPOSITORY" -b tmp/hl-rcreal -L 1 --json databaseId -q '.[0].databaseId')
+            gh run download "$id" -R "$GITHUB_REPOSITORY" -n real-windows -D low 2>/dev/null && break; sleep 20
+          done
+          python -c "import zipfile; zipfile.ZipFile('low/BAE-0.2.6-x86_64-windows.zip').extractall('old')"; mv "$(dirname "$(find old -name bae.exe)")" lower
+      - name: It becomes the released one, from GitHub
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          python tools/windows/real_win.py update lower out2 eyes.aep
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: real-window, path: "out/*.png\nout/*.txt\nout2/*.png\nout2/*.txt", if-no-files-found: warn, retention-days: 14 }
