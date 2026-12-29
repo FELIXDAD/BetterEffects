@@ -1,0 +1,26 @@
+prepared after 30 s
+window -8 -8 1928 1040 in front: True
+panels: COMError(-2147220991, 'An event was unable to invoke any of the subscribers', (N
+at the side {'green': (1, 113, 321, 730), 'blue': (1603, 295, 1919, 1028)}
+CLOSE | at the side | Preferences | opened 10.1 s | closed 2.0 s | 453822 | keys before Esc: focus 'Window Class' front 'Window Class' | [(0.2, 453822), (0.4, 453822), (0.7, 453822)] … [(1.7, 453822), (2.0, 462)] | []
+CLOSE | at the side | About | opened 6.6 s | closed 2.0 s | 541009 | keys before Esc: focus 'Window Class' front 'Window Class' | [(0.2, 541009), (0.4, 541009), (0.7, 541009)] … [(1.7, 541009), (2.0, 0)] | []
+CLOSE | at the side | Composition Settings | opened 7.2 s | closed 3.0 s | 249678 | keys before Esc: focus 'Window Class' front 'Window Class' | [(0.1, 249678), (0.4, 249678), (0.6, 249678)] … [(2.8, 249678), (3.0, 2820)] | []
+CLOSE | at the side | Plug-in Market | opened 6.3 s | closed 3.4 s | 652165 | keys before Esc: focus 'Chrome_WidgetWin_1' front 'Window Class' | [(0.8, 652165), (1.1, 652165), (1.4, 652165)] … [(3.2, 652165), (3.4, 2958)] | []
+CLOSE | at the side | Context menu elsewhere | opened 2.3 s | closed 2.0 s | 16354 | keys before Esc: focus 'Window Class' front 'Window Class' | [(0.2, 16354), (0.4, 16354), (0.7, 16354)] … [(1.7, 16354), (2.0, 2342)] | []
+CLOSE | at the side | Context menu of its tab | opened 1.0 s | closed 2.0 s | 11444 | keys before Esc: focus 'Window Class' front 'Window Class' | [(0.2, 11444), (0.4, 5364), (0.7, 5364)] … [(1.7, 5364), (2.0, 2262)] | []
+CLOSE | at the side | Panel menu | opened 2.0 s | closed 2.0 s | 7424 | keys before Esc: focus 'Window Class' front 'Window Class' | [(0.2, 3376), (0.4, 3376), (0.7, 3376)] … [(1.8, 3376), (2.0, 24)] | []
+CLOSE | at the side | Workspace menu | opened 2.1 s | closed 1.8 s | 6885 | keys before Esc: focus 'Window Class' front 'Window Class' | [(0.2, 4365), (0.5, 4365), (0.7, 4365)] … [(1.5, 4365), (1.8, 113)] | []
+CLOSE | at the side | Floating panel | opened 10.1 s | closed 3.0 s | 93323 | keys before Esc: focus 'Chrome_WidgetWin_1' front 'Window Class' | [(0.9, 93323), (1.2, 70877), (1.4, 70877)] … [(2.8, 70877), (3.0, 1247)] | []
+CLOSE | at the side | Context menu elsewhere | opened 2.4 s | closed 2.1 s | 16354 | keys before Esc: focus 'Window Class' front 'Window Class' | [(0.2, 16354), (0.4, 16354), (0.7, 16354)] … [(1.8, 16354), (2.1, 2342)] | []
+CLOSE | at the side | Context menu of its tab | opened 1.0 s | closed 2.0 s | 11444 | keys before Esc: focus 'Window Class' front 'Window Class' | [(0.2, 5364), (0.4, 5364), (0.7, 5364)] … [(1.7, 5364), (2.0, 2262)] | []
+CLOSE | at the side | Panel menu | opened 2.1 s | closed 2.0 s | 7424 | keys before Esc: focus 'Window Class' front 'Window Class' | [(0.2, 7424), (0.4, 3376), (0.7, 3376)] … [(1.8, 3376), (2.0, 24)] | []
+CLOSE | at the side | Context menu elsewhere | opened 3.2 s | closed 2.0 s | 16298 | keys before Esc: focus 'Window Class' front 'Window Class' | [(0.2, 16298), (0.4, 16298), (0.7, 16298)] … [(1.7, 16298), (2.0, 2286)] | []
+CLOSE | at the side | Context menu of its tab | opened 1.0 s | closed 1.8 s | 11444 | keys before Esc: focus 'Window Class' front 'Window Class' | [(0.2, 5364), (0.5, 5364), (0.7, 5364)] … [(1.6, 5364), (1.8, 2262)] | []
+CLOSE | at the side | Panel menu | opened 2.1 s | closed 2.0 s | 7424 | keys before Esc: focus 'Window Class' front 'Window Class' | [(0.1, 7424), (0.4, 3376), (0.7, 3376)] … [(1.7, 3376), (2.0, 24)] | []
+CLOSE | at the side | Context menu elsewhere | opened 3.1 s | closed 2.0 s | 16298 | keys before Esc: focus 'Window Class' front 'Window Class' | [(0.2, 16298), (0.4, 16298), (0.7, 16298)] … [(1.7, 16298), (2.0, 2286)] | []
+CLOSE | at the side | Context menu of its tab | opened 1.0 s | closed 2.0 s | 11444 | keys before Esc: focus 'Window Class' front 'Window Class' | [(0.2, 5364), (0.4, 5364), (0.7, 5364)] … [(1.7, 5364), (2.0, 2262)] | []
+CLOSE | at the side | Panel menu | opened 2.1 s | closed 2.0 s | 7424 | keys before Esc: focus 'Window Class' front 'Window Class' | [(0.2, 3376), (0.4, 3376), (0.7, 3376)] … [(1.7, 3376), (2.0, 24)] | []
+CLOSE | at the side | Context menu elsewhere | opened 3.0 s | closed 1.9 s | 16298 | keys before Esc: focus 'Window Class' front 'Window Class' | [(0.1, 16298), (0.4, 16298), (0.6, 16298)] … [(1.7, 16298), (1.9, 2286)] | []
+CLOSE | at the side | Context menu of its tab | opened 1.0 s | closed 1.9 s | 11444 | keys before Esc: focus 'Window Class' front 'Window Class' | [(0.1, 11444), (0.4, 5364), (0.7, 5364)] … [(1.7, 5364), (1.9, 2262)] | []
+CLOSE | at the side | Panel menu | opened 2.0 s | closed 2.0 s | 7424 | keys before Esc: focus 'Window Class' front 'Window Class' | [(0.2, 3376), (0.5, 3376), (0.7, 3376)] … [(1.7, 3376), (2.0, 24)] | []
+RESULT failed: 0
