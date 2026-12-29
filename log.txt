@@ -1,0 +1,25 @@
+OF ae728247a3a16cf0b8377c9533025242b518db93
+### cargo test --locked -p bae-effects --features bae-gpu/vulkan --test covered -- --nocapture
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4m 17s
+     Running tests/covered.rs (target/debug/build/bae-effects/c79bc99ac8c1b847/out/covered-c79bc99ac8c1b847)
+
+running 1 test
+GPU tests on software/virtual adapter "llvmpipe (LLVM 22.1.2, 256 bits)" (Cpu): tolerances x4
+left out [[46, 51, 39, 59, 37, 0, 39, 0], [0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0]] of [[46, 51, 39, 59, 37, 49, 39, 60], [48, 53, 62, 60, 51, 45, 37, 61], [44, 59, 44, 55, 42, 48, 48, 63]]
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.95s
+
+### EXIT 0
+### cargo clippy --locked -p bae-effects -p bae-render --all-targets --features bae-gpu/vulkan -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 00s
+### EXIT 0
+### cargo test --locked -p bae-render --features bae-gpu/vulkan --test render
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 20s
+     Running tests/render.rs (target/debug/build/bae-render/687417869ae31ce4/out/render-687417869ae31ce4)
+
+running 31 tests
+
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.68s
+
+### EXIT 0
+DONE
