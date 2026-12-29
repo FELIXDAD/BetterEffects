@@ -169,6 +169,8 @@ impl Emergency {
         if let Some(copy) = self.kept.take() {
             self.leave(doc, prefs);
             crate::autosave::own::remove(&copy);
+            // (The folder too, if it was made for it: one that holds anything stays.)
+            let _ = copy.parent().map(std::fs::remove_dir);
         }
     }
 
