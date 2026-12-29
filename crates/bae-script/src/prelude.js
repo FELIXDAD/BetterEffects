@@ -1780,19 +1780,14 @@
   // BAE one), how much of its result shows, and what draws it.
   var EFFECT_MASK = "compositing:mask", BUILT_IN = "ae:ADBE_Effect_Built_In_Params:";
   function compositingOptions(layer, path, effect) {
-    function mask() { return H("sample", { path: path, attr: EFFECT_MASK }) || null; }
+    // By its place among the layer's masks from 1; 0 is none.
+    function mask() { return H("sample", { path: path, attr: EFFECT_MASK }) || 0; }
     function reference() {
       var one = group("Mask Reference 1", "ADBE Effect Mask", masks, function () {
         var p = keyless(new Property(path, EFFECT_MASK, "Mask Reference", "ADBE Effect Path Stream Ref", one));
-        // By its place among the layer's masks from 1; 0 is none.
-        var place = function () {
-          var on = mask(), all = layer.property("ADBE Mask Parade");
-          for (var i = 1; on && i <= all.numProperties; i++) if (all.property(i)._path === on) return i;
-          return 0;
-        };
         return [Object.defineProperties(p, {
-          value: { get: place }, valueAtTime: { value: place }, numKeys: { value: 0 },
-          isModified: { get: function () { return place() > 0; } },
+          value: { get: mask }, valueAtTime: { value: mask }, numKeys: { value: 0 },
+          isModified: { get: function () { return mask() > 0; } },
           propertyValueType: { get: function () { return g.PropertyValueType.MASK_INDEX; } },
           setValue: { value: function (v) {
             var all = layer.property("ADBE Mask Parade"), count = all.numProperties;
