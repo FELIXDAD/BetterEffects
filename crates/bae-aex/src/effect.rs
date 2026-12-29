@@ -2047,6 +2047,9 @@ impl AexEffect {
                 .iter()
                 .map(|m| self.moment(params, m))
                 .collect(),
+            all: (params.input_all)
+                .filter(|_| params.layer_adjustment && self.goes_by_all())
+                .map(|all| [all.x0, all.y0, all.x1, all.y1]),
         }
     }
 
@@ -4372,6 +4375,11 @@ impl Effect for AexEffect {
     /// Pixel Sorter sorts and S_FilmEffect grains just what it is asked for.
     fn beyond_seen(&self) -> f64 {
         0.1
+    }
+
+    /// A SmartFX plug-in is told how large the layer is and gets what it asked for of it.
+    fn goes_by_all(&self) -> bool {
+        self.caps.smart_render
     }
 
     /// Plug-ins may ask where their layer is (AEGP_GetLayerToWorldXform):

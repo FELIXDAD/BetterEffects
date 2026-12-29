@@ -6,10 +6,12 @@
 
 mod common;
 
-use bae_model::{BezierPath, PrimPath, Value};
+use std::sync::{Arc, Mutex};
+
+use bae_model::{BezierPath, EffectDef, PrimPath, Value};
 use bae_render::{
-    BitDepth, LayerContent, MaskMode, RenderComp, RenderEffect, RenderLayer, RenderMask,
-    RenderRequest,
+    BitDepth, Effect, EffectParams, EncodeContext, GpuImage, IRect, LayerContent, MaskMode,
+    RenderComp, RenderEffect, RenderError, RenderLayer, RenderMask, RenderRequest,
 };
 use common::{Pixels, context, instance};
 use glam::{DAffine2, DVec2};
@@ -324,4 +326,126 @@ fn what_is_drawn_beyond_the_comp_is_there_for_the_next_effect() {
             assert!(near, "{what}: {got:?} at {x}, {y}, AE {r} {g} {b}");
         }
     }
+}
+
+/// What a [`Told`] was told that there is, what it got of that and what it was to draw.
+type Noted = Arc<Mutex<Vec<[IRect; 3]>>>;
+
+/// Notes that. Like a SmartFX plug-in it gets what it needs and is told of all there is, or it
+/// `draws_whole` pictures.
+struct Told {
+    def: EffectDef,
+    draws_whole: bool,
+    noted: Noted,
+}
+
+impl Effect for Told {
+    fn def(&self) -> &EffectDef {
+        &self.def
+    }
+
+    fn goes_by_all(&self) -> bool {
+        !self.draws_whole
+    }
+
+    fn full_surface(&self) -> bool {
+        self.draws_whole
+    }
+
+    fn render(
+        &self,
+        _ctx: &mut EncodeContext<'_>,
+        params: &EffectParams<'_>,
+        input: &GpuImage,
+        output_roi: IRect,
+    ) -> Result<GpuImage, RenderError> {
+        let all = params.input_all.unwrap();
+        (self.noted.lock().unwrap()).push([all, input.rect, output_roi]);
+        Ok(input.clone())
+    }
+}
+
+/// Tiles around the picture, an effect, and the picture shaken: how much of the tiles is made
+/// goes by how far it is shaken, and what the effect makes of the picture does not. A plug-in
+/// that lays its dots out from the corner of its input would have them jump about.
+#[test]
+fn what_an_effect_makes_of_a_picture_does_not_go_by_how_it_is_moved_after_it() {
+    let Some(gpu) = context() else { return };
+    let mut renderer = bae_render::Renderer::new(gpu.clone());
+    let mut definitions = bae_model::EffectRegistry::new();
+    bae_effects::register(&mut definitions, renderer.effects_mut());
+    let noted = Noted::default();
+    for (name, draws_whole) in [("test.told", false), ("test.whole", true)] {
+        let def = EffectDef {
+            match_name: name.into(),
+            name: name.into(),
+            category: String::new(),
+            plugin: None,
+            params: Vec::new(),
+            thread_safe: true,
+            gpu: true,
+        };
+        renderer.effects_mut().register(Arc::new(Told {
+            def,
+            draws_whole,
+            noted: noted.clone(),
+        }));
+    }
+    let mut draw = |effect: &str, tiles: f64, [x, y]: [f64; 2]| {
+        let mut layer = solid("a", [1.0; 4], [320, 180], [0.0; 2]);
+        layer.adjustment = true;
+        let around = vec![(4, Value::Float(tiles)), (5, Value::Float(tiles))];
+        let to = Value::Vec2([160.0 + x, 90.0 + y]);
+        layer.effects = vec![
+            instance("ADBE Tile", around),
+            instance(effect, Vec::new()),
+            instance("ADBE Geometry2", vec![(2, to)]),
+        ];
+        let mut comp = RenderComp::new(PrimPath::new("/comps/main").unwrap(), 320, 180);
+        comp.layers = vec![
+            layer,
+            solid("b", [1.0, 0.5, 0.0, 1.0], [70, 40], [60.0, 50.0]),
+            solid("c", [0.0, 0.8, 0.3, 1.0], [40, 70], [200.0, 80.0]),
+            solid("ground", [0.1, 0.2, 0.6, 1.0], [320, 180], [0.0; 2]),
+        ];
+        let frame = renderer
+            .render_frame(&comp, &RenderRequest::full())
+            .unwrap();
+        Pixels::download(&gpu, &frame.image)
+    };
+    for effect in ["ADBE OFMotionBlur", "ADBE Rolling Shutter", "CC Lens"] {
+        let [a, b] = [[8, 4], [40, 20]].map(|by| (by, draw(effect, 150.0, by.map(f64::from))));
+        let off = |x: i32, y: i32| {
+            let [a, b] = [&a, &b].map(|([by_x, by_y], drawn)| drawn.get(x + by_x, y + by_y));
+            a.iter().zip(b).any(|(a, b)| (a - b).abs() > 0.02)
+        };
+        let off = (0..156)
+            .flat_map(|y| (0..276).map(move |x| (x, y)))
+            .filter(|(x, y)| off(*x, *y));
+        assert_eq!(off.count(), 0, "{effect}: pixels that are others");
+    }
+    for (tiles, by, all) in [
+        (150.0, [8.0, 4.0], [-80, -45, 400, 225]),
+        (150.0, [40.0, 20.0], [-80, -45, 400, 225]),
+        (1000.0, [40.0, 20.0], [-1440, -810, 1760, 990]),
+    ] {
+        draw("test.told", tiles, by);
+        let [said, got, _] = noted.lock().unwrap().pop().unwrap();
+        let [x0, y0, x1, y1] = all;
+        assert_eq!(
+            said,
+            IRect::new(x0, y0, x1, y1),
+            "{tiles} % moved by {by:?}"
+        );
+        // The comp and what comes into it, not ten times that.
+        assert!(got.width() < 480 && got.x0 <= -by[0] as i32, "{got:?}");
+    }
+    // One that draws whole pictures gets and draws the same part of them, however little of it
+    // comes into the comp.
+    let whole = [[8.0, 4.0], [40.0, 20.0], [-30.0, 10.0]].map(|by| {
+        draw("test.whole", 1000.0, by);
+        noted.lock().unwrap().pop().unwrap()
+    });
+    let part = IRect::new(-80, -45, 400, 225);
+    assert_eq!(whole, [[part; 3]; 3]);
 }
