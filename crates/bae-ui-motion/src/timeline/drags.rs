@@ -105,11 +105,15 @@ impl TimelinePanel {
                     // Keyframes of a locked layer cannot be selected (AE).
                     let mut keys: Vec<KeyRef> = Vec::new();
                     let mut found: HashSet<&KeyRef> = HashSet::new();
+                    let mut unlocked_path: HashMap<&PrimPath, bool> = HashMap::new();
                     for (kr, k) in key_rects {
-                        if hit.intersects(*kr)
-                            && query::locked_layer_of(stage, &k.path).is_none()
-                            && found.insert(k)
-                        {
+                        if !hit.intersects(*kr) {
+                            continue;
+                        }
+                        let ok = *unlocked_path
+                            .entry(&k.path)
+                            .or_insert_with(|| query::locked_layer_of(stage, &k.path).is_none());
+                        if ok && found.insert(k) {
                             keys.push(k.clone());
                         }
                     }
@@ -130,7 +134,7 @@ impl TimelinePanel {
                     let before = MarqueeBase::of(&s);
                     base.apply_graph(&mut s, stage, mode, keys, layers);
                     // The rows were drawn already: show the change next frame.
-                    if MarqueeBase::of(&s) != before {
+                    if !before.same_as(&s) {
                         ui.ctx().request_repaint();
                     }
                 }
@@ -193,7 +197,7 @@ impl TimelinePanel {
                     let mut s = session.lock();
                     let before = MarqueeBase::of(&s);
                     base.apply_outline(&mut s, stage, mode, layers, owners, props, groups);
-                    if MarqueeBase::of(&s) != before {
+                    if !before.same_as(&s) {
                         ui.ctx().request_repaint();
                     }
                 }
