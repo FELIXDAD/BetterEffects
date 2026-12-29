@@ -145,7 +145,10 @@ impl GpuFrames {
                 Ok(made)
             }
             Gpu::Own(own) => {
-                if own.is_lost() {
+                // Not Windows' own device, the processor: one that a scene took away is
+                // taken away again, and a device beside or after another can hang there.
+                let stays = cfg!(windows) && own.is_software();
+                if own.is_lost() && !stays {
                     let info = own.lost_info().map(|i| i.message).unwrap_or_default();
                     tracing::warn!("GPU device lost ({info}); making another");
                     *own = own

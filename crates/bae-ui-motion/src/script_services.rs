@@ -618,8 +618,13 @@ impl Desktop {
         if gpu.as_ref().is_none_or(|gpu| gpu.is_lost())
             && let Some(make) = self.0.gpu_source.lock().unwrap().clone()
         {
-            *gpu = Some(make()?);
-            *self.0.sampler.lock().unwrap() = None;
+            let new = make()?;
+            // (The source may keep the lost one.)
+            let same = gpu.as_ref().is_some_and(|gpu| Arc::ptr_eq(gpu, &new));
+            *gpu = Some(new);
+            if !same {
+                *self.0.sampler.lock().unwrap() = None;
+            }
         }
         gpu.clone()
             .ok_or_else(|| "rendering needs the GPU".to_owned())
