@@ -61,3 +61,102 @@ fn a_damaged_font_is_not_used() {
     let layout = layout_text(&mut fonts, &doc);
     assert!(layout.chars.iter().all(|c| c.advance.is_finite()));
 }
+
+/// Skia (macOS) counts its weight from 1, 0.48 to 3.2. The Chinese it lacks is drawn with a font that
+/// counts from 100 to 900, and was the thinnest there is. As in After Effects 26.2.1 (Heiti SC Light for
+/// all of them) it is regular, whatever Skia is, by itself or beside Skia's own characters.
+#[test]
+fn what_skia_lacks_is_regular() {
+    let mut fonts = FontSystem::new();
+    if fonts.resolve("Skia-Regular") == FontMatch::Missing {
+        return;
+    }
+    let mut ink = |text: &str, font: &str| {
+        let mut doc = TextDocument::new(text, "Skia-Regular", 200.);
+        doc.edit_styles(0..text.chars().count(), |s| s.font = font.into());
+        let layout = layout_text(&mut fonts, &doc);
+        let (_, image) = preview_image(&layout, 1.).unwrap();
+        let pixels = image.data_as_u8_slice().as_chunks::<4>().0.iter();
+        pixels.map(|p| f64::from(p[3])).sum::<f64>() / 255.
+    };
+    let own = ink("\u{5b57}", "PingFangSC-Regular");
+    for font in [
+        "Skia-Regular",
+        "Skia_2.700wght_1.000wdth",
+        "Skia_0.500wght_1.000wdth",
+    ] {
+        let alone = ink("\u{5b57}", font);
+        let beside = ink("A\u{5b57}", font) - ink("A", font);
+        assert!(
+            (alone / own - 1.).abs() < 0.05,
+            "{font}: {alone}, not {own}"
+        );
+        assert!(
+            (beside / own - 1.).abs() < 0.05,
+            "{font}: {beside}, not {own}"
+        );
+    }
+}
+
+/// Faux Bold and Faux Italic as After Effects 26.2.1 draws them: on an installed font without axes, not
+/// on what is drawn for a missing one, whose box is that of the text without them. The stroke stays and
+/// so do the document's ticks.
+#[test]
+fn a_missing_font_gets_no_faux_styles() {
+    let mut fonts = FontSystem::without_system_fonts();
+    let faces = fonts.register_font_data(include_bytes!("fonts/mixed.ttc").to_vec());
+    let installed = faces[0].postscript_name.clone();
+    let missing = "BAEFixtureMissing-Regular";
+    let mut of = |font: &str, faux: bool, second: Option<&str>| {
+        let mut doc = TextDocument::new("AA\u{4e2d}", font, 48.);
+        (doc.style.faux_bold, doc.style.faux_italic) = (faux, faux);
+        doc.style.stroke_color = Some([1.; 4]);
+        doc.style.stroke_width = 3.;
+        if let Some(second) = second {
+            doc.edit_styles(1..3, |s| s.font = second.into());
+        }
+        let before = doc.clone();
+        let layout = layout_text(&mut fonts, &doc);
+        assert_eq!(doc, before);
+        layout
+    };
+    let faux = |layout: &bae_text::TextLayout| -> Vec<bool> {
+        let mut drawn = vec![false; 3];
+        for run in &layout.runs {
+            assert_eq!(run.embolden != 0., run.skew_degrees != 0.);
+            for glyph in &run.glyphs {
+                drawn[glyph.char_index] = run.embolden != 0.;
+            }
+        }
+        drawn
+    };
+    let plain = of(missing, false, None);
+    let ticked = of(missing, true, None);
+    assert_eq!(faux(&ticked), [false; 3]);
+    assert_eq!(ticked.source_rect(), plain.source_rect());
+    assert_eq!(faux(&of(&installed, true, None)), [true; 3]);
+    let both = of(missing, true, Some(&installed));
+    assert_eq!(faux(&both), [false, true, true]);
+    let both = of(&installed, true, Some(missing));
+    assert_eq!(faux(&both), [true, false, false]);
+}
+
+/// A variable font (Skia, on macOS) gets none either, and the Chinese it lacks, from a font without
+/// axes, does.
+#[test]
+fn a_variable_font_gets_no_faux_styles() {
+    let mut fonts = FontSystem::new();
+    if fonts.resolve("Skia-Regular") == FontMatch::Missing {
+        return;
+    }
+    let mut doc = TextDocument::new("A\u{5b57}\u{5b57}B", "Skia-Regular", 200.);
+    (doc.style.faux_bold, doc.style.faux_italic) = (true, true);
+    let layout = layout_text(&mut fonts, &doc);
+    let mut drawn = [false; 4];
+    for run in &layout.runs {
+        for glyph in &run.glyphs {
+            drawn[glyph.char_index] = run.embolden != 0. && run.skew_degrees != 0.;
+        }
+    }
+    assert_eq!(drawn, [false, true, true, false]);
+}

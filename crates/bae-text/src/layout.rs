@@ -14,6 +14,7 @@
 //! * tracking (1/1000 em) is added after every character and left out of the
 //!   measured line width; baseline shift moves glyphs up.
 
+use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
@@ -1238,6 +1239,8 @@ pub(crate) fn shape_text_varied(
     individual_chars: bool,
     variations: &[Vec<parley::FontVariation>],
 ) -> TextLayout {
+    let drawn = with_faux_as_drawn(fonts, doc);
+    let doc = &*drawn;
     let out = shape_as_styled(fonts, doc, individual_chars, variations);
     if out.faux.is_empty() {
         return out;
@@ -1255,6 +1258,57 @@ pub(crate) fn shape_text_varied(
         faux: out.faux,
         ..shape_as_styled(fonts, &doc, individual_chars, variations)
     }
+}
+
+/// `doc` without the faux styles After Effects 26.2 does not draw, though they
+/// are ticked: on characters whose font is missing (its substitute is drawn as
+/// it is) and on those of a variable font. A character the variable font lacks
+/// comes from another font, which does get them. Strokes are drawn everywhere.
+fn with_faux_as_drawn<'a>(fonts: &mut FontSystem, doc: &'a TextDocument) -> Cow<'a, TextDocument> {
+    let mut styles = std::iter::once(&doc.style).chain(doc.runs.iter().map(|r| &r.style));
+    if !styles.any(|s| s.faux_bold || s.faux_italic) {
+        return Cow::Borrowed(doc);
+    }
+    let chars: Vec<char> = doc.text.chars().collect();
+    let starts = std::iter::once(0).chain(doc.runs.iter().map(|r| r.start));
+    let ends = doc.runs.iter().map(|r| r.start).chain([chars.len()]);
+    let mut plain: Vec<Range<usize>> = Vec::new();
+    for (start, end) in starts.zip(ends) {
+        let end = end.min(chars.len());
+        if start >= end {
+            continue;
+        }
+        let style = doc.style_at(start);
+        if !(style.faux_bold || style.faux_italic) {
+            continue;
+        }
+        match fonts.resolve(&style.font) {
+            FontMatch::Missing => plain.push(start..end),
+            FontMatch::Found(face) if face.instance.is_some() => {
+                let text: String = chars[start..end].iter().collect();
+                let lacked = fonts.lacked(&face, &text);
+                let at = |byte: usize| start + text[..byte].chars().count();
+                let mut from = start;
+                for other in lacked {
+                    plain.push(from..at(other.start));
+                    from = at(other.end);
+                }
+                plain.push(from..end);
+            }
+            FontMatch::Found(_) => {}
+        }
+    }
+    plain.retain(|r| !r.is_empty());
+    if plain.is_empty() {
+        return Cow::Borrowed(doc);
+    }
+    let mut drawn = doc.clone();
+    for range in plain {
+        drawn.edit_styles(range, |style| {
+            (style.faux_bold, style.faux_italic) = (false, false);
+        });
+    }
+    Cow::Owned(drawn)
 }
 
 fn shape_as_styled(
@@ -1780,6 +1834,17 @@ fn shape_paragraph(
             names
         })
         .collect();
+    // What a font lacks that counts its weight from 1: its substitutes do not.
+    let mut foreign = Vec::new();
+    for (i, (_, _, face)) in faces.iter().enumerate() {
+        if let FontMatch::Found(face) = face
+            && face.weight_from_one()
+        {
+            let start = range_of(i).start;
+            let lacked = fonts.lacked(face, &display.text[range_of(i)]);
+            foreign.extend(lacked.into_iter().map(|r| start + r.start..start + r.end));
+        }
+    }
     // What is known to be a box in its font is drawn with another one at once.
     let mut lent = Vec::new();
     for (i, (_, style, _)) in faces.iter().enumerate() {
@@ -1958,6 +2023,15 @@ fn shape_paragraph(
                 );
             }
             i = j;
+        }
+        // (On their scale Skia's 2.7, a bold, is the thinnest there is. In After Effects they are
+        // regular, whatever Skia is.)
+        for at in &foreign {
+            let own = [
+                StyleProperty::FontWeight(FontWeight::NORMAL),
+                StyleProperty::FontVariations(parley::FontVariations::List(Vec::new().into())),
+            ];
+            own.into_iter().for_each(|p| builder.push(p, at.clone()));
         }
         for (at, family) in lent {
             let families = vec![
