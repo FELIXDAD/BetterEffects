@@ -530,18 +530,28 @@ fn walk(dir: &Path, depth: usize, out: &mut Walked) {
             return;
         }
     };
-    let mut entries: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    // Whether each is a folder, the listing says too (not of a link: that has to be followed).
+    let with_kind = |entry: std::fs::DirEntry| {
+        let path = entry.path();
+        let is_dir = match entry.file_type() {
+            Ok(kind) if !kind.is_symlink() => kind.is_dir(),
+            _ => path.is_dir(),
+        };
+        (path, is_dir)
+    };
+    let mut entries: Vec<(PathBuf, bool)> = entries.flatten().map(with_kind).collect();
     entries.cold_sort();
-    for path in entries {
+    let aliases = bae_platform::alias::Aliases::of(dir);
+    for (path, is_dir) in entries {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if switched_off(name) {
             continue;
         }
         if is_plugin(&path) {
             out.files.push(path);
-        } else if path.is_dir() && depth < DEEPEST && !leads_back(&path) {
+        } else if is_dir && depth < DEEPEST && !leads_back(&path) {
             walk(&path, depth + 1, out);
-        } else if bae_platform::alias::is_one(&path) {
+        } else if aliases.has(&path) {
             follow(&path, depth, out);
         }
     }
