@@ -133,39 +133,43 @@ fn snap_to_grid_reaches_subdivisions() {
     assert!(!lines.contains(&(true, 10.0)));
 }
 
-/// View ▸ Export / Import Guides use AE's guide file: orientationType 0
-/// horizontal / 1 vertical, positionType 0 pixels / 1 percent.
+/// View ▸ Export / Import Guides: the files of After Effects 26.2.1 (this one is its own, of a guide at
+/// 320 and one at 151), and those of BAE up to 0.2.8, which it did not read.
 #[test]
-fn guide_files_round_trip_like_ae() {
-    use crate::viewer::guides::{Guide, guides_json, parse_guides};
-    let h = H::new();
-    let comp = h.session().lock().active_comp.clone().unwrap();
-    let info = bae_motion::query::comp_info(&h.stage, &comp).unwrap();
-    let guides = vec![
-        Guide {
-            vertical: true,
-            at: 100.0,
-            color: None,
-        },
-        Guide {
-            vertical: false,
-            at: 50.5,
-            color: Some([1.0, 0.0, 0.0]),
-        },
-    ];
-    let text = guides_json(&guides).to_string();
-    assert_eq!(parse_guides(&text, [info.width, info.height]), Some(guides));
-    let percent = r#"{"guides":[{"orientationType":1,"positionType":1,"position":50}]}"#;
-    let half = f64::from(info.width) / 2.0;
-    assert_eq!(
-        parse_guides(percent, [info.width, info.height]),
-        Some(vec![Guide {
-            vertical: true,
-            at: half,
-            color: None,
-        }])
-    );
-    assert_eq!(parse_guides("not json", [info.width, info.height]), None);
+fn guide_files_are_those_of_ae() {
+    use crate::viewer::guides::{guides_json, parse_guides};
+    // Its color of Preferences > Grids & Guides: as BAE's.
+    const USUAL: [f64; 3] = [32.0 / 255.0, 224.0 / 255.0, 1.0];
+    let size = [1280, 720];
+    let read = |text: &str| parse_guides(text, size, USUAL);
+    let ae = r#"{"guideTemplates":[{"guides":[{"color:blue":1,"color:green":0.8784313797950745,"color:red":0.125490203499794,"orientationType":1,"pinToOpposite":false,"position":320,"positionType":0},{"color:blue":1,"color:green":0.8784313797950745,"color:red":0.125490203499794,"orientationType":0,"pinToOpposite":false,"position":151,"positionType":0}],"name":""}],"version":1}"#;
+    let both = vec![guide(true, 320.0, None), guide(false, 151.0, None)];
+    assert_eq!(read(ae), Some(both.clone()));
+    // What BAE writes of the same guides has the same words, and nothing else.
+    let words = |file: &serde_json::Value| {
+        let one = &file["guideTemplates"][0]["guides"][0];
+        let keys = |v: &serde_json::Value| v.as_object().unwrap().keys().cloned().collect();
+        let all: [std::collections::BTreeSet<String>; 3] =
+            [keys(file), keys(&file["guideTemplates"][0]), keys(one)];
+        all
+    };
+    let ours = guides_json(&both, USUAL);
+    assert_eq!(words(&ours), words(&serde_json::from_str(ae).unwrap()));
+    assert_eq!(read(&ours.to_string()), Some(both));
+    let red = vec![guide(false, 50.5, Some([1.0, 0.0, 0.0]))];
+    assert_eq!(read(&guides_json(&red, USUAL).to_string()), Some(red));
+    // In percent, and counted from the right.
+    let one = |more: &str| {
+        let one = format!(r#"{{"orientationType":1,"position":25,{more}}}"#);
+        let file = format!(r#"{{"guideTemplates":[{{"guides":[{one}]}}],"version":1}}"#);
+        read(&file).unwrap()[0].at
+    };
+    assert_eq!(one(r#""positionType":1"#), 320.0);
+    assert_eq!(one(r#""positionType":0,"pinToOpposite":true"#), 1255.0);
+    // BAE up to 0.2.8.
+    let old = r#"{"guides":[{"orientationType":1,"positionType":1,"position":50}]}"#;
+    assert_eq!(read(old), Some(vec![guide(true, 640.0, None)]));
+    assert_eq!(read("not json"), None);
 }
 
 /// View ▸ Use Display Color Management (on by default) and View ▸ Simulate
@@ -258,7 +262,9 @@ fn export_guides_writes_a_guides_file() {
     let comp = h.session().lock().active_comp.clone().unwrap();
     let info = bae_motion::query::comp_info(&h.stage, &comp).unwrap();
     let text = std::fs::read_to_string(&file).unwrap();
-    assert!(crate::viewer::guides::parse_guides(&text, [info.width, info.height]).is_some());
+    assert!(
+        crate::viewer::guides::parse_guides(&text, [info.width, info.height], [0.0; 3]).is_some()
+    );
 }
 
 /// AE: with Snap to Guides on, a dragged mask vertex snaps to a guide too.

@@ -10,7 +10,7 @@ use egui::{Id, Ui};
 
 use super::{Dialog, fields};
 use crate::viewer::guide_menu;
-use crate::viewer::guides::{Guide, guides_of, set_guides, size_of};
+use crate::viewer::guides::{Guide, guides_of, set_guides, size_of, usual_color};
 
 /// Edit Guide.
 #[derive(Clone, Debug)]
@@ -36,8 +36,6 @@ pub struct GuideTemplate {
 }
 
 pub(crate) fn edit(cx: &PanelContext<'_>, item: &PrimPath, guide: Guide) {
-    let usual = bae_ui::settings::GridGuides::current(cx.resources).guide_color;
-    let part = |v: u8| f64::from(v) / 255.0;
     open(
         cx,
         Dialog::EditGuide(Box::new(EditGuide {
@@ -46,7 +44,7 @@ pub(crate) fn edit(cx: &PanelContext<'_>, item: &PrimPath, guide: Guide) {
             was: guide,
             guide,
             percent: false,
-            usual: [usual.r(), usual.g(), usual.b()].map(part),
+            usual: usual_color(cx.resources),
             first: true,
         })),
     );

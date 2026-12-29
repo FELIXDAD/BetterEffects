@@ -191,61 +191,87 @@ pub(crate) fn simulate_checked(resources: &bae_app::Resources, profile: &str) ->
     }
 }
 
-/// The guides as AE's guide files write them: `{"guides": [{"orientationType":
-/// 0 horizontal / 1 vertical, "positionType": 0 pixels, "position": …}]}`.
-pub(crate) fn guides_json(guides: &[Guide]) -> serde_json::Value {
-    json!({"guides": guides
-        .iter()
-        .map(|g| one_json(g, 0, g.at))
-        .collect::<Vec<_>>()})
+/// The guides as After Effects 26.2.1 writes them with Export Guides: `{"version": 1,
+/// "guideTemplates": [{"name", "guides": [{"orientationType": 0 horizontal / 1 vertical,
+/// "positionType": 0 pixels / 1 percent, "position", "pinToOpposite", "color:red" …}]}]}`. All of
+/// its guides have the color of the preferences there (`usual`): it has no others.
+pub(crate) fn guides_json(guides: &[Guide], usual: [f64; 3]) -> serde_json::Value {
+    let one = |g: &Guide| one_json(g, 0, g.at, Some(g.color.unwrap_or(usual)));
+    file_json("", guides.iter().map(one).collect())
 }
 
-fn one_json(g: &Guide, position_type: u8, position: f64) -> serde_json::Value {
+/// The guides of an item of `size` as shares of it, so that they are in the same place in one
+/// of another size, in the same form. One that has the usual color has none here.
+pub(super) fn shares_json(name: &str, guides: &[Guide], size: [u32; 2]) -> serde_json::Value {
+    let share = |g: &Guide| one_json(g, 1, g.at * 100.0 / g.side(size), g.color);
+    file_json(name, guides.iter().map(share).collect())
+}
+
+fn file_json(name: &str, guides: Vec<serde_json::Value>) -> serde_json::Value {
+    json!({"guideTemplates": [{"guides": guides, "name": name}], "version": 1})
+}
+
+fn one_json(
+    g: &Guide,
+    position_type: u8,
+    position: f64,
+    color: Option<[f64; 3]>,
+) -> serde_json::Value {
     let mut one = json!({
         "orientationType": u8::from(g.vertical),
         "positionType": position_type,
         "position": position,
+        "pinToOpposite": false,
     });
-    // (Not one of AE's words: only where there is one.)
-    if let Some(color) = g.color {
-        one["color"] = json!(format!("#{}", color_picker::to_hex(color)));
+    for (name, value) in COLOR.iter().zip(color.into_iter().flatten()) {
+        one[*name] = json!(value);
     }
     one
 }
 
-/// The guides of an item of `size` as shares of it, so that they are in the same place in one
-/// of another size. AE's guide files have these, too.
-pub(super) fn shares_json(guides: &[Guide], size: [u32; 2]) -> serde_json::Value {
-    let share = |g: &Guide| one_json(g, 1, g.at * 100.0 / g.side(size));
-    json!({ "guides": guides.iter().map(share).collect::<Vec<_>>() })
+const COLOR: [&str; 3] = ["color:red", "color:green", "color:blue"];
+
+/// Guides read from an AE guide file, also from one of BAE up to 0.2.8 (`{"guides": […]}`, which
+/// After Effects does not read). `positionType` 1 is a percentage of the item's width (vertical
+/// guides) or height (`size`), `pinToOpposite` counts from the right or the bottom. A guide of
+/// the `usual` color has none of its own.
+pub(crate) fn parse_guides(text: &str, size: [u32; 2], usual: [f64; 3]) -> Option<Vec<Guide>> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let file = v.get("guideTemplates").and_then(|t| t.get(0)).unwrap_or(&v);
+    let list = file.get("guides").unwrap_or(file).as_array()?;
+    let read = |g: &serde_json::Value| {
+        let number = |name: &str| g.get(name)?.as_f64().filter(|v| v.is_finite());
+        let part = |name| number(name).map(|v| v.clamp(0.0, 1.0));
+        let own = COLOR.map(part);
+        let color = own[0].zip(own[1]).zip(own[2]).map(|((r, g), b)| [r, g, b]);
+        // (Written in 32 bits, kept in 8.)
+        let same = |c: &[f64; 3]| {
+            c.iter()
+                .zip(usual)
+                .all(|(a, b)| (a - b).abs() < 0.5 / 255.0)
+        };
+        let mut guide = Guide {
+            vertical: g.get("orientationType")?.as_i64()? == 1,
+            at: number("position")?,
+            color: color.filter(|c| !same(c)),
+        };
+        let side = guide.side(size);
+        if g.get("positionType").and_then(|t| t.as_i64()) == Some(1) {
+            // (A share of a side is no whole number: 100 px of 1920 come back as 100.)
+            guide.at = (guide.at * side / 100.0 * 1e4).round() / 1e4;
+        }
+        if g.get("pinToOpposite").and_then(|p| p.as_bool()) == Some(true) {
+            guide.at = side - guide.at;
+        }
+        Some(guide)
+    };
+    Some(list.iter().filter_map(read).collect())
 }
 
-/// Guides read from an AE guide file; `positionType` 1 is a percentage of the
-/// item's width (vertical guides) or height (`size`).
-pub(crate) fn parse_guides(text: &str, size: [u32; 2]) -> Option<Vec<Guide>> {
-    let v: serde_json::Value = serde_json::from_str(text).ok()?;
-    let list = v.get("guides").unwrap_or(&v).as_array()?;
-    Some(
-        list.iter()
-            .filter_map(|g| {
-                let vertical = g.get("orientationType")?.as_i64()? == 1;
-                let mut at = g.get("position")?.as_f64()?;
-                let color = (g.get("color").and_then(|c| c.as_str()))
-                    .and_then(|c| color_picker::parse_hex(c.trim_start_matches('#')));
-                let mut guide = Guide {
-                    vertical,
-                    at,
-                    color,
-                };
-                if g.get("positionType").and_then(|t| t.as_i64()) == Some(1) {
-                    at *= guide.side(size) / 100.0;
-                    // (A share of a side is no whole number: 100 px of 1920 come back as 100.)
-                    guide.at = (at * 1e4).round() / 1e4;
-                }
-                at.is_finite().then_some(guide)
-            })
-            .collect(),
-    )
+/// The color of a guide that has none of its own (Preferences > Grids & Guides).
+pub(crate) fn usual_color(resources: &bae_app::Resources) -> [f64; 3] {
+    let color = bae_ui::settings::GridGuides::current(resources).guide_color;
+    [color.r(), color.g(), color.b()].map(|v| f64::from(v) / 255.0)
 }
 
 /// AE's guide files: JSON in a `.guides` file (older exports may be `.json`).
@@ -263,8 +289,11 @@ fn export_guides(cx: &PanelContext<'_>, item: &PrimPath) {
     let Some(path) = bae_ui::files::SharedFilePicker::save(cx.resources, &request) else {
         return;
     };
-    let text =
-        serde_json::to_string_pretty(&guides_json(&guides_of(cx.stage, item))).unwrap_or_default();
+    let text = serde_json::to_string_pretty(&guides_json(
+        &guides_of(cx.stage, item),
+        usual_color(cx.resources),
+    ))
+    .unwrap_or_default();
     if let Err(error) = std::fs::write(&path, text) {
         let (actions, id) = (cx.resources.get(), "motion.view.export_guides");
         why::tell(actions, id, why::NOT_WRITTEN, &error.to_string());
@@ -291,7 +320,7 @@ fn import_guides(cx: &mut PanelContext<'_>, item: &PrimPath) {
     };
     let Some(read) = std::fs::read_to_string(&path)
         .ok()
-        .and_then(|t| parse_guides(&t, size))
+        .and_then(|t| parse_guides(&t, size, usual_color(cx.resources)))
     else {
         why::say(cx, "motion.view.import_guides", why::NO_GUIDES);
         return;
