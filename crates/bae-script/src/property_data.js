@@ -174,7 +174,7 @@
     if (v !== v) refuse(call, parameter, "NaN is not a number.");
     // (A script's own array: no `map`, no `forEach`.)
     for (var i = 0; Array.isArray(v) && i < v.length; i++)
-      if (v[i] !== v[i] || typeof v[i] === "boolean" || typeof v[i] === "string" && Number(v[i]) !== Number(v[i]))
+      if (v[i] !== v[i] || v[i] === undefined || typeof v[i] === "boolean" || typeof v[i] === "string" && Number(v[i]) !== Number(v[i]))
         refuse(call, parameter, wrongKind(p, v) || "Value \u201c" + v[i] + "\u201d of element " + i + " in the array is not a valid float.");
     if (i && (i < 2 || i > 3) && SPATIAL.test(p._a))
       refuse(call, parameter, "Value array does not have between 2 and 3 elements.");
@@ -193,8 +193,9 @@
     if (v !== null && typeof v === "object" && !Array.isArray(v)) return v;
     // Text that is a number, true and false, a list of one.
     var text = Array.isArray(v) ? (v.length ? v[0] : 0) : v, n = text === "" ? NaN : Number(text);
-    if (n !== n) refuse(call, parameter, text + " is not a number.");
+    if (n !== n) refuse(call, parameter, Array.isArray(p.value) ? wrongKind(p, v) : text + " is not a number.");
     if (single(n) < single(least) || single(n) > single(most)) {
+      if (Array.isArray(p.value)) refuse(call, parameter, wrongKind(p, v));
       if (call === "setValue" && p.numKeys)
         throw new Error("After Effects error: Can not call setValue() on a property with keyframes. " +
           "Use setValueAtTime() or setValueAtKey() instead.");
