@@ -8,12 +8,13 @@ mod common;
 use std::path::Path;
 use std::sync::Arc;
 
-use bae_model::{PrimPath, Time, Value};
+use bae_model::{EffectDef, PrimPath, Time, Value};
 use bae_render::input::TrackMatte;
 use bae_render::testing::{read_pixels, with_pictures_kept_whole};
 use bae_render::{
-    BitDepth, FootageRef, LayerContent, RenderComp, RenderEffect, RenderLayer, RenderPurpose,
-    RenderRequest, Renderer, RendererConfig, Resolution, TrackMatteMode,
+    BitDepth, Effect, EffectParams, EncodeContext, FootageRef, GpuImage, IRect, ImageAlpha,
+    LayerContent, RenderComp, RenderEffect, RenderError, RenderLayer, RenderPurpose, RenderRequest,
+    Renderer, RendererConfig, Resolution, TrackMatteMode,
 };
 use common::instance;
 use glam::{DAffine2, DVec2};
@@ -308,10 +309,36 @@ fn a_ball_needs_every_pixel_of_its_middle() {
     assert_eq!(row, [true, false, true, true]);
 }
 
+/// Like an AE plug-in: it is handed the colours under transparent pixels without asking for
+/// them, and shows them all.
+struct Reveals(EffectDef);
+
+impl Effect for Reveals {
+    fn def(&self) -> &EffectDef {
+        &self.0
+    }
+
+    fn takes_file_colors(&self) -> bool {
+        true
+    }
+
+    fn render(
+        &self,
+        _: &mut EncodeContext<'_>,
+        _: &EffectParams<'_>,
+        input: &GpuImage,
+        _: IRect,
+    ) -> Result<GpuImage, RenderError> {
+        let mut out = input.clone();
+        out.alpha = ImageAlpha::Opaque;
+        Ok(out)
+    }
+}
+
 /// An effect that makes a picture opaque shows the colours its file has under transparent
 /// pixels (Shift Channels, AE 26.2.1): on the picture, on a comp with it, after an effect that
 /// changes the colours, and on an adjustment layer. A blur before it, or a scaled layer in the
-/// comp, leaves black there.
+/// comp, leaves black there. A plug-in gets the same.
 #[test]
 fn what_a_file_hides_comes_up_with_its_alpha() {
     let Some(gpu) = common::context() else {
@@ -351,13 +378,20 @@ fn what_a_file_hides_comes_up_with_its_alpha() {
             ..instance(name, params)
         }
     };
-    let opaque = |layer: &RenderLayer| {
-        effect(
+    let plug_in = std::cell::Cell::new(false);
+    let opaque = |layer: &RenderLayer| match plug_in.get() {
+        true => RenderEffect {
+            path: layer.path.child("opaque").unwrap(),
+            effect: "test.reveals".into(),
+            enabled: true,
+            params: Vec::new(),
+        },
+        false => effect(
             layer,
             "opaque",
             "ADBE Shift Channels",
             vec![(1, Value::Int(9))],
-        )
+        ),
     };
     let with = |mut layer: RenderLayer, before: &[(&str, Vec<(u32, Value)>)]| {
         layer.effects = before
@@ -388,34 +422,64 @@ fn what_a_file_hides_comes_up_with_its_alpha() {
     let blur = ("ADBE Gaussian Blur 2", vec![(1, Value::Float(6.0))]);
     let (green, black) = ([0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]);
     let small = |l: &mut RenderLayer| l.transform = DAffine2::from_scale(DVec2::splat(0.7));
-    let cases = [
-        ("a picture", vec![with(picture("a", &file), &[])], green),
-        ("a comp", vec![with(nested(&|_| {}), &[])], green),
-        (
-            "after Invert",
-            vec![with(picture("a", &file), &[("ADBE Invert", Vec::new())])],
-            [1.0, 0.0, 1.0, 1.0],
-        ),
-        ("an adjustment layer", adjustment(), green),
-        (
-            "after a blur",
-            vec![with(picture("a", &file), &[blur])],
-            black,
-        ),
-        ("a scaled layer", vec![with(nested(&small), &[])], black),
-    ];
-    for (what, layers, expected) in cases {
-        let request = RenderRequest {
-            purpose: RenderPurpose::Final,
-            ..RenderRequest::full()
-        };
-        let frame = renderer(&gpu)
-            .render_frame(&comp("main", layers), &request)
-            .unwrap();
-        assert!(frame.warnings.is_empty(), "{what}: {:?}", frame.warnings);
-        let got = read_pixels(&gpu, &frame.image).unwrap()[(155 * w + 235) as usize];
-        let off = got.iter().zip(expected).map(|(a, b)| (a - b).abs());
-        let most = off.fold(0.0, f32::max);
-        assert!(most < 0.02, "{what}: {got:?} for {expected:?}");
+    let cases = || {
+        [
+            ("a picture", vec![with(picture("a", &file), &[])], green),
+            ("a comp", vec![with(nested(&|_| {}), &[])], green),
+            (
+                "a comp after Invert",
+                vec![with(nested(&|_| {}), &[("ADBE Invert", Vec::new())])],
+                [1.0, 0.0, 1.0, 1.0],
+            ),
+            (
+                "after Invert",
+                vec![with(picture("a", &file), &[("ADBE Invert", Vec::new())])],
+                [1.0, 0.0, 1.0, 1.0],
+            ),
+            ("an adjustment layer", adjustment(), green),
+            (
+                "after a blur",
+                vec![with(picture("a", &file), &[blur.clone()])],
+                black,
+            ),
+            ("a scaled layer", vec![with(nested(&small), &[])], black),
+        ]
+    };
+    let drawer = || {
+        let mut renderer = renderer(&gpu);
+        renderer.effects_mut().register(Arc::new(Reveals(EffectDef {
+            match_name: "test.reveals".into(),
+            name: "Reveals".into(),
+            category: String::new(),
+            plugin: None,
+            params: Vec::new(),
+            thread_safe: true,
+            gpu: true,
+        })));
+        renderer
+    };
+    for by_a_plug_in in [false, true] {
+        plug_in.set(by_a_plug_in);
+        for (what, layers, expected) in cases() {
+            // (What one on an adjustment layer gets in AE is not measured.)
+            if by_a_plug_in && what == "an adjustment layer" {
+                continue;
+            }
+            let request = RenderRequest {
+                purpose: RenderPurpose::Final,
+                ..RenderRequest::full()
+            };
+            let frame = drawer()
+                .render_frame(&comp("main", layers), &request)
+                .unwrap();
+            assert!(frame.warnings.is_empty(), "{what}: {:?}", frame.warnings);
+            let got = read_pixels(&gpu, &frame.image).unwrap()[(155 * w + 235) as usize];
+            let off = got.iter().zip(expected).map(|(a, b)| (a - b).abs());
+            let most = off.fold(0.0, f32::max);
+            assert!(
+                most < 0.02,
+                "{what} ({by_a_plug_in}): {got:?} for {expected:?}"
+            );
+        }
     }
 }
