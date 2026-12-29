@@ -43,6 +43,10 @@ pub enum MediaError {
         /// The file, without its end.
         path: PathBuf,
     },
+    /// The system's video decoder does not answer, as a rule until the computer is restarted
+    /// ([`crate::system_decoder_is_silent`]).
+    #[error("The system's video decoder does not answer. Restart the computer.")]
+    SystemDecoder,
     /// The system's encoder failed on frames of a size it may not take.
     #[error(
         "{codec} could not be encoded at {width}×{height}; choose another codec or a smaller size"
@@ -499,6 +503,7 @@ impl MediaFormats {
                 Err(MediaError::UnsupportedH264422TenBit
                     | MediaError::DecoderComponentRequired
                     | MediaError::HevcDecoderUnavailable
+                    | MediaError::SystemDecoder
                     | MediaError::Unsupported(_)
                     | MediaError::Platform { .. }
                     | MediaError::Decode { .. })
