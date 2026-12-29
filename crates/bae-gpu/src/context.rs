@@ -595,8 +595,7 @@ impl GpuContext {
             // Native `request_device` is ready at once; blocking here keeps the guard
             // out of this future, so `new_headless_async` stays `Send`.
             let _creating = DEVICE_CREATION.lock();
-            #[cfg(windows)]
-            crate::memory::begin(&adapter);
+            crate::memory::begin(&adapter, is_software(&info));
             let (device, queue) = request_device(&adapter, &device_desc)?;
             if info.backend == wgpu::Backend::Dx12 {
                 warm_up_shader_conversion(&device);
@@ -771,9 +770,7 @@ impl GpuContext {
     /// Whether the processor draws: there is no graphics card, or none that can be used. (Windows'
     /// own does not always say so.)
     pub fn is_software(&self) -> bool {
-        self.info.device_type == wgpu::DeviceType::Cpu
-            || self.info.name.contains("Microsoft Basic Render Driver")
-            || self.info.name.contains("WARP")
+        is_software(&self.info)
     }
 
     /// The descriptor the context was created with.
@@ -1033,6 +1030,12 @@ fn no_adapter(desc: &GpuContextDescriptor, adapters: &[wgpu::AdapterInfo]) -> Gp
 }
 
 /// Orders adapters best-first for `selection`.
+fn is_software(info: &wgpu::AdapterInfo) -> bool {
+    info.device_type == wgpu::DeviceType::Cpu
+        || info.name.contains("Microsoft Basic Render Driver")
+        || info.name.contains("WARP")
+}
+
 fn sort_adapters(adapters: &mut [wgpu::Adapter], selection: &AdapterSelection) {
     adapters.sort_by_cached_key(|adapter| {
         let info = adapter.get_info();

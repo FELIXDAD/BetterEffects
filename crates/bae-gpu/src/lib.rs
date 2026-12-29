@@ -30,6 +30,7 @@ mod context;
 mod display;
 pub mod draws;
 pub mod external;
+pub mod level;
 mod memory;
 mod module;
 pub mod native;

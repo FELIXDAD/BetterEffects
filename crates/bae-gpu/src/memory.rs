@@ -43,9 +43,28 @@ pub fn small_card() -> bool {
     IS_SMALL.load(Ordering::Relaxed)
 }
 
-/// Before the device is made: whether `adapter` is a [`small_card`].
+/// Before the device is made on `adapter`: what kind of computer that is ([`crate::level`]).
+pub(crate) fn begin(adapter: &wgpu::Adapter, software: bool) {
+    use crate::level::{Kind, Machine, on};
+    let kind = match own_memory(adapter) {
+        _ if software => Kind::Software,
+        _ if cfg!(target_vendor = "apple") => Kind::Unified,
+        0 => Kind::Integrated,
+        card => Kind::Card(card),
+    };
+    let ram = bae_platform::memory::total_bytes().unwrap_or(0);
+    on(Machine { kind, ram });
+}
+
+/// The memory of its own a graphics card has, where the system tells; 0: none.
+#[cfg(not(windows))]
+fn own_memory(_adapter: &wgpu::Adapter) -> u64 {
+    0
+}
+
+/// The memory of its own a graphics card has; 0: none. Whether it is a [`small_card`].
 #[cfg(windows)]
-pub(crate) fn begin(adapter: &wgpu::Adapter) {
+fn own_memory(adapter: &wgpu::Adapter) -> u64 {
     /// Less is set aside of the computer's memory for a GPU that has none of its own.
     const OWN: u64 = 512 << 20;
     // SAFETY: only asks the adapter, which `adapter` keeps alive, what it is.
@@ -58,6 +77,7 @@ pub(crate) fn begin(adapter: &wgpu::Adapter) {
     if (OWN..SMALL_CARD).contains(&card) {
         be_small();
     }
+    if card < OWN { 0 } else { card }
 }
 
 /// (With large blocks BAE had 480 MB of the card as soon as its window was open, and used
