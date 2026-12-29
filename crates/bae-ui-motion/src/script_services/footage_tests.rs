@@ -271,11 +271,19 @@ fn footage_is_replaced_and_stays_the_same_item() {
         ]),
     );
     // A layer's source: it ends with a shorter one, and where it did before with the longer one
-    // again (AE 26.2.1; so it does when the comp itself is made shorter and longer).
+    // again (AE 26.2.1; for comps, footage, and image sequences alike, #2779).
     let got = app.run(&format!(
         r#"{names} var d = app.project.items.addComp("Short", 99, 88, 1, 1, 24), e = app.project.items.addComp("Long", 60, 88, 1, 3, 24), l = c.layers.add(e), r = [];
            function now() {{ return [l.source.name, l.name, l.width, l.startTime, l.inPoint, l.outPoint]; }}
            l.startTime = 1; l.outPoint = 3; l.replaceSource(d, false); r.push(now()); l.replaceSource(e, true); r.push(now());
+           var pl = app.project.importPlaceholder("LongMov", 64, 48, 30, 3), ps = app.project.importPlaceholder("ShortMov", 64, 48, 30, 1);
+           var fl = c.layers.add(pl); fl.startTime = 1; fl.outPoint = 3;
+           fl.replaceSource(ps, false); r.push(fl.outPoint); fl.replaceSource(pl, false); r.push(fl.outPoint);
+           var seq = imp("f_0003.png", true), sl = c.layers.add(pl); sl.startTime = 1; sl.outPoint = 3;
+           sl.replaceSource(seq, false); r.push(Math.round(sl.outPoint * 30)); sl.replaceSource(pl, false); r.push(sl.outPoint);
+           var rep = app.project.importPlaceholder("Rep", 64, 48, 30, 3), rl = c.layers.add(rep); rl.startTime = 1; rl.outPoint = 3;
+           rep.replaceWithSequence(f("f_0003.png"), false); r.push(Math.round(rl.outPoint * 30));
+           rep.replaceWithPlaceholder("Rep", 64, 48, 30, 3); r.push(rl.outPoint);
            r.push(no(function () {{ l.replaceSource(d); }}), no(function () {{ l.replaceSource(null, false); }}),
                no(function () {{ c.layers.addText("x").replaceSource(d, false); }}), no(function () {{ l.replaceSource(c, false); }}) !== "taken");
            r"#
@@ -285,6 +293,12 @@ fn footage_is_replaced_and_stays_the_same_item() {
         &json!([
             ["Short", "Short", 99, 1, 1, 2],
             ["Long", "Long", 60, 1, 1, 3],
+            2,
+            3,
+            35,
+            3,
+            35,
+            3,
             "Unable to call “replaceSource” because 2 parameters are required.",
             "Unable to call “replaceSource” because of parameter 1. null is not of the correct type.",
             "The layer has no source.",

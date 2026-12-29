@@ -983,17 +983,20 @@ pub fn layer_timing(view: &PrimView<'_>, comp_duration: Time) -> LayerTiming {
     }
 }
 
-/// Where layer `layer` ends at the latest without Time Remap: with the comp it
-/// shows, or where [`assumed_end`] says. One of a comp that was made shorter
-/// keeps its in and out points and has them again when the comp is as long
-/// as that (AE 26.2.1).
+/// Where layer `layer` ends at the latest without Time Remap: with the comp or
+/// time-based footage (movie, image sequence, audio, timed placeholder) it
+/// shows. Stills and solids have no end. Layers keep their stored in and out
+/// points and get them back when their source becomes longer again (AE 26.2.1).
 pub fn shown_end(layer: &PrimView<'_>) -> Option<Time> {
     let source = layer.value(l::SOURCE)?.as_prim_ref()?;
     let item = layer.stage().prim(source)?;
-    match item.is_a(&PrimType::COMP) {
-        true => Some(comp_duration(&item)).filter(|end| *end > Time::ZERO),
-        false => bae_model::asset::interpreted_end(&item),
+    if item.is_a(&PrimType::COMP) {
+        return Some(comp_duration(&item)).filter(|end| *end > Time::ZERO);
     }
+    if bae_model::asset::is_still(&item) {
+        return None;
+    }
+    bae_model::asset::item_duration(&item).filter(|end| *end > Time::ZERO)
 }
 
 /// Where the source of `layer` ends, if it is footage whose interpretation (an

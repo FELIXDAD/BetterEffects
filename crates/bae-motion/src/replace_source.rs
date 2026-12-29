@@ -137,7 +137,6 @@ fn replace_sources(
             set(tx, layer, NAMED, Value::Bool(true))?;
         }
         crate::data::add_streams(tx, layer, source)?;
-        end_at_source(tx, layer)?;
         changed.push(layer.clone());
     }
     Ok(changed)
@@ -207,29 +206,6 @@ fn usages(stage: &Stage, item: &PrimPath) -> Vec<PrimPath> {
         .flat_map(|c| query::comp_layers(stage, c))
         .filter(|l| source_of(stage, l).as_ref() == Some(item))
         .collect()
-}
-
-/// A layer that now shows a shorter source ends where the source ends, its
-/// start time kept: a pre-render of the work area only starts at the
-/// layer's start, not offset (AE 26.2.1). Time-remapped layers keep their
-/// out point. One that shows a comp keeps its own beside that
-/// ([`query::stored_timing`]) and has it again with a longer source, as in
-/// AE. (Footage does too there, and loses it here.)
-fn end_at_source(tx: &mut Transaction<'_>, layer: &PrimPath) -> Result<(), CommandError> {
-    let remapped = tx
-        .stage()
-        .prim(layer)
-        .and_then(|v| query::static_value(&v, "time_remap_enabled"))
-        .and_then(|v| v.as_bool())
-        == Some(true);
-    let Some((_, end)) = query::source_span(tx.stage(), layer).filter(|_| !remapped) else {
-        return Ok(());
-    };
-    let timing = query::layer_timing(tx.stage(), layer);
-    if end < timing.out_point && end > timing.in_point {
-        set(tx, layer, "out_point", Value::Time(end))?;
-    }
-    Ok(())
 }
 
 /// `item.import_replace_usage`: the Render Queue's Post-Render Action ▸
