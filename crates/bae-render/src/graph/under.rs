@@ -3,7 +3,8 @@
 //! After Effects works with straight colours: what a mask, a matte or the opacity takes away
 //! keeps its colour, and an effect on the comp's layer that makes it visible again, or looks
 //! at the colours alone, sees it. In AE 26.2.1 these are the colours of the lowest layer that
-//! is drawn, where it lies on whole pixels as it is. Scaled, turned and 3D layers, text and
+//! is drawn, those its file has under transparent pixels too, where it lies on whole pixels as
+//! it is. Scaled, turned and 3D layers, text and
 //! shapes leave black, and so does a layer above that blends in another mode than Normal.
 
 use super::*;
@@ -76,11 +77,14 @@ fn under(
         ..lowest.clone()
     };
     let mut layers = vec![alone(lowest.content.clone())];
-    if let LayerContent::Comp(nested) = &lowest.content
-        && let Some(below) = under(nested, 0, effects, depth + 1)
-    {
-        layers.push(alone(LayerContent::Comp(Arc::new(below))));
-    }
+    layers.extend(match &lowest.content {
+        LayerContent::Comp(nested) => under(nested, 0, effects, depth + 1)
+            .map(|below| alone(LayerContent::Comp(Arc::new(below)))),
+        LayerContent::Footage(file) => {
+            without_alpha(file).map(|whole| alone(LayerContent::Footage(whole)))
+        }
+        _ => None,
+    });
     Some(RenderComp {
         layers,
         camera: None,

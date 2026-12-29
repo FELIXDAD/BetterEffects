@@ -2398,6 +2398,23 @@ fn with_hidden<'a>(
     })
 }
 
+/// `footage` without its alpha; `None` where that hides no colours (premultiplied ones are
+/// black there).
+fn without_alpha(footage: &crate::input::FootageRef) -> Option<crate::input::FootageRef> {
+    use crate::input::FootageAlpha;
+    if !matches!(footage.color.alpha, None | Some(FootageAlpha::Straight)) {
+        return None;
+    }
+    let color = crate::FootageColor {
+        alpha: Some(FootageAlpha::Ignore),
+        ..(*footage.color).clone()
+    };
+    Some(crate::input::FootageRef {
+        color: Arc::new(color),
+        ..footage.clone()
+    })
+}
+
 /// Whether a layer's effect input includes its placement in the composition.
 /// A collapsed pre-comp with effects is already placed (`crate::collapse`), and
 /// what an adjustment layer's effects see is planned apart from its own pixels
@@ -5024,6 +5041,18 @@ impl Builder<'_, '_> {
                     None => None,
                 }
             }
+            // Of a file what is transparent in it.
+            (LayerContent::Footage(footage), OpInput::Image(_), Some(_)) => {
+                match self.file_without_alpha(comp, &layer.path, footage)? {
+                    Some(file) => {
+                        let source = LayerDependency::source(layer.path.clone(), comp.time);
+                        let by = Some(&layer.path);
+                        self.layer_input(&file, &source, by, None, scale, depth)?
+                            .map(|(colors, _)| colors)
+                    }
+                    None => None,
+                }
+            }
             _ => None,
         };
         kept.masked(masked_first || under.is_some());
@@ -6307,33 +6336,24 @@ impl Builder<'_, '_> {
 
     /// `comp` with the file of its layer `path` as it is without its alpha: the colours it has
     /// under its transparent pixels, which After Effects hands to an effect that looks at the
-    /// layer (26.2.1: a bump map has no edge where only the alpha has one). `None`: it hides
-    /// none.
+    /// layer (26.2.1: a bump map has no edge where only the alpha has one), and which an
+    /// effect that makes it opaque shows. `None`: it hides none.
     fn file_without_alpha(
         &mut self,
         comp: &RenderComp,
         path: &PrimPath,
         footage: &crate::input::FootageRef,
     ) -> Result<Option<RenderComp>, RenderError> {
-        use crate::input::FootageAlpha;
-        // (Premultiplied colours are black there.)
-        if !matches!(footage.color.alpha, None | Some(FootageAlpha::Straight)) {
+        let Some(whole) = without_alpha(footage) else {
             return Ok(None);
-        }
+        };
         let source = self.sources.footage(&with_hidden(footage, &self.hiding))?;
         if source.is_none_or(|source| source.opaque()) {
             return Ok(None);
         }
-        let color = crate::FootageColor {
-            alpha: Some(FootageAlpha::Ignore),
-            ..(*footage.color).clone()
-        };
         let mut file = comp.clone();
         for layer in file.layers.iter_mut().filter(|l| l.path == *path) {
-            layer.content = LayerContent::Footage(crate::input::FootageRef {
-                color: Arc::new(color.clone()),
-                ..footage.clone()
-            });
+            layer.content = LayerContent::Footage(whole.clone());
         }
         Ok(Some(file))
     }
