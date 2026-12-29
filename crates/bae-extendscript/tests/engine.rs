@@ -1618,3 +1618,29 @@ fn our_own_scripts_read_the_same_either_way() {
     }
     assert!(read > 30, "{read}");
 }
+
+/// A script of BAE's own that goes the way the user's do is read by the standard; one that only
+/// has the mark somewhere else is not.
+#[test]
+fn a_script_of_our_own_is_read_by_the_standard() {
+    let own = |src: &str| run(&format!("{}{src}", bae_extendscript::OWN));
+    for (src, standard, after_effects) in [
+        ("true ? 'a' : true ? 'b' : 'c'", "a", "b"),
+        ("true || false && false", "true", "false"),
+        ("1 | 2 & 0", "1", "0"),
+        (
+            "(function () { return 1 == 1 ? 'x' : 2 == 2 ? 'y' : 'z'; })()",
+            "x",
+            "y",
+        ),
+    ] {
+        assert_eq!(own(src), standard, "{src}");
+        assert_eq!(run(src), after_effects, "{src}");
+        assert_eq!(
+            run(&format!(" {}{src}", bae_extendscript::OWN)),
+            after_effects
+        );
+        let marked = format!("{}{src}", bae_extendscript::OWN);
+        assert_eq!(bae_extendscript::read_otherwise(&marked), []);
+    }
+}
