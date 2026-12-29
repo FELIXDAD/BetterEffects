@@ -969,10 +969,16 @@ fn header(
             };
             bae_ui::icons::paint(ui.painter(), fx.shrink(1.0), bae_ui::icons::Icon::Fx, ink);
         }
+        // AE: with several effects selected, all of them get what this one has now.
         if resp.clicked() {
+            let effects = if selected {
+                session.lock().selected_effects.clone()
+            } else {
+                vec![effect.clone()]
+            };
             cx.invoke_with(
                 "effect.set_enabled",
-                json!({"effects": [effect], "enabled": !enabled}),
+                json!({"effects": effects, "enabled": !enabled}),
             );
         }
         // AE's GPU badge: 12 x 11 pt, two points below the fx box's top;
