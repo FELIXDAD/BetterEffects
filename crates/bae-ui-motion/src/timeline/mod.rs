@@ -1951,6 +1951,24 @@ impl TimelinePanel {
             .and_then(|pos| {
                 egui::DragAndDrop::payload::<ItemDrag>(ui.ctx()).map(|item| (item, pos))
             });
+        let reorder_pointer = if matches!(self.drag, Some(Drag::Reorder { .. })) {
+            if ui.input(|i| i.key_pressed(egui::Key::Escape) || !i.focused) {
+                self.drag = None;
+                None
+            } else {
+                ui.ctx()
+                    .pointer_interact_pos()
+                    .filter(|p| body.contains(*p))
+            }
+        } else {
+            None
+        };
+        if let Some(p) = reorder_pointer
+            && ui.input(|i| i.pointer.primary_down())
+        {
+            self.scroll_reorder(ui, body, p, rows.len());
+        }
+        let drop_pointer = project_drop.as_ref().map(|(_, p)| *p).or(reorder_pointer);
         let mut drop_slot = None;
         let mut last_row_bottom = body.top();
         let mut key_rects: Vec<(Rect, KeyRef)> = Vec::new();
@@ -2009,7 +2027,7 @@ impl TimelinePanel {
                     RowKind::Waveform { .. } => clip,
                     _ => clip.intersect(rect),
                 });
-                if let Some((_, pointer)) = &project_drop {
+                if let Some(pointer) = drop_pointer {
                     last_row_bottom = rect.bottom();
                     if drop_slot.is_none() && pointer.y <= rect.bottom() {
                         let number = row.layer_index + 1;
@@ -2171,6 +2189,8 @@ impl TimelinePanel {
             &info,
             graph_body,
             drags::Hits {
+                reorder_slot: reorder_pointer
+                    .map(|_| drop_slot.unwrap_or((comp_layers.len(), last_row_bottom))),
                 keys: &key_rects,
                 bars: &bars,
                 layer_rows: &layer_rows,

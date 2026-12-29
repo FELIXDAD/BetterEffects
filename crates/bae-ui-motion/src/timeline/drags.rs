@@ -4,6 +4,8 @@ use super::*;
 
 /// What this frame drew where, for drags that end over it.
 pub(super) struct Hits<'a> {
+    /// Index in the full layer stack before removing the dragged layers, and line height.
+    pub(super) reorder_slot: Option<(usize, f32)>,
     /// Keyframes in the time graph.
     pub(super) keys: &'a [(Rect, KeyRef)],
     /// Layer duration bars.
@@ -19,6 +21,26 @@ pub(super) struct Hits<'a> {
 }
 
 impl TimelinePanel {
+    /// Keep scrolling while the pointer rests near an edge. A wheel turn wins over the edge.
+    pub(super) fn scroll_reorder(&mut self, ui: &Ui, body: Rect, p: Pos2, rows: usize) {
+        let edge = (2.0 * ROW_H).min(body.height() / 2.0);
+        let (wheel, dt) =
+            ui.input_mut(|i| (std::mem::take(&mut i.smooth_scroll_delta.y), i.stable_dt));
+        let delta = if wheel != 0.0 {
+            -wheel
+        } else {
+            let down = (edge - (body.bottom() - p.y)).max(0.0);
+            let up = (edge - (p.y - body.top())).max(0.0);
+            (down - up) * 18.0 * dt.min(0.05)
+        };
+        let end = (rows as f32 * ROW_H - body.height()).max(0.0);
+        let y = (self.rows_offset + delta).clamp(0.0, end);
+        if y != self.rows_offset {
+            self.pan_rows = Some(y);
+            ui.ctx().request_repaint();
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn finish_drags(
         &mut self,
@@ -31,6 +53,7 @@ impl TimelinePanel {
         comp_layers: &[PrimPath],
     ) {
         let Hits {
+            reorder_slot,
             keys: key_rects,
             bars,
             layer_rows,
@@ -293,48 +316,29 @@ impl TimelinePanel {
                 }
             }
             Some(Drag::Reorder { layers }) => {
-                if let Some(p) = pointer {
-                    let target = layer_rows
-                        .iter()
-                        .position(|(r, _)| p.y < r.center().y)
-                        .unwrap_or(layer_rows.len());
-                    let y = layer_rows.get(target).map_or_else(
-                        || {
-                            layer_rows
-                                .last()
-                                .map_or(graph_body.top(), |(r, _)| r.bottom())
-                        },
-                        |(r, _)| r.top(),
-                    );
-                    ui.painter().hline(
-                        graph_body.left() - 400.0..=graph_body.right(),
+                if released {
+                    self.drag = None;
+                }
+                if let Some((slot, y)) = reorder_slot {
+                    ui.painter().with_clip_rect(rows_area).hline(
+                        rows_area.x_range(),
                         y,
                         Stroke::new(2.0, color::ACCENT),
                     );
                     if released {
-                        self.drag = None;
-                        // Index among the comp's layers excluding the moved ones.
-                        let target_layer = layer_rows.get(target).map(|(_, l)| l.clone());
-                        let rest: Vec<&PrimPath> =
-                            comp_layers.iter().filter(|l| !layers.contains(l)).collect();
-                        let index = match target_layer {
-                            Some(t) => rest.iter().position(|l| **l == t).unwrap_or(rest.len()),
-                            None => rest.len(),
-                        };
-                        let current: Vec<usize> = layers
+                        // Only the rows on screen have rectangles. Use the absolute slot even
+                        // when the next layer is just off screen or the pointer is over a property.
+                        let index = comp_layers[..slot]
                             .iter()
-                            .filter_map(|l| comp_layers.iter().position(|x| x == l))
-                            .collect();
-                        let first = current.iter().min().copied().unwrap_or(0);
-                        if index != first {
+                            .filter(|l| !layers.contains(l))
+                            .count();
+                        if !comp_layers[index..].starts_with(&layers) {
                             cx.invoke_with(
                                 "layer.reorder",
                                 json!({"layers": layers, "index": index}),
                             );
                         }
                     }
-                } else if released {
-                    self.drag = None;
                 }
             }
             // Bar and work-area drags finish in their own widgets; if the row
