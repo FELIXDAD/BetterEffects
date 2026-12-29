@@ -1,0 +1,31 @@
+name: tmp macOS 12
+on: { push: { branches: ['tmp/oldmac-*'] } }
+permissions: { contents: write }
+concurrency: { group: tmp-oldmac, cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aarch64-apple-darwin-build, save-if: false }
+      - name: ProRes is written as before
+        run: |
+          sw_vers
+          cargo test --locked -p bae-media --lib apple::encode
+          cargo test --locked -p bae-media --test encode
+      - name: The package (quickly compiled), and what the checks say of it
+        run: |
+          cargo xtask dist; dmg=$(ls target/dist/*.dmg); hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/v" "$dmg"
+          python3 tools/ci/system_libraries.py "$RUNNER_TEMP"/v/BAE.app/Contents/MacOS/*
+          python3 tools/ci/oldest_macos.py "$RUNNER_TEMP"/v/BAE.app
+          "$RUNNER_TEMP"/v/BAE.app/Contents/MacOS/bae --headless --smoke-test 30
+          echo "--- and of 0.2.6:"; gh release download v0.2.6 -p '*.dmg' -D old; hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/o" old/*.dmg
+          ! python3 tools/ci/oldest_macos.py "$RUNNER_TEMP"/o/BAE.app
+        env: { GH_TOKEN: '${{ github.token }}', CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16' }
+      - uses: actions/upload-artifact@v4
+        with: { name: bae-mac-try, path: target/dist/*.dmg, retention-days: 7 }
