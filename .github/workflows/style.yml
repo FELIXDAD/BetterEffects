@@ -1,0 +1,21 @@
+name: style on three packages
+on: { push: { branches: ['tmp/train-style'] } }
+permissions: { contents: read, actions: read }
+defaults: { run: { shell: bash } }
+jobs:
+  style:
+    name: style / ${{ matrix.v }}
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy: { fail-fast: false, matrix: { include: [
+      { v: '0.2.7', run: '' },
+      { v: 'trial', run: '52551755609:bae-x86_64-pc-windows-msvc' },
+      { v: 'sealed', run: '52555382687:bae-x86_64-pc-windows-msvc-2' } ] } }
+    steps:
+      - uses: actions/checkout@v4
+      - env: { GH_TOKEN: '${{ github.token }}', ONE: '${{ matrix.run }}' }
+        run: |
+          if [ -n "$ONE" ]; then gh run download "${ONE%:*}" --repo "$GITHUB_REPOSITORY" -n "${ONE#*:}" -D package; else gh release download v0.2.7 --repo "$GITHUB_REPOSITORY" -p '*x86_64-windows.zip' -D package; fi
+          python -c "import glob,zipfile; zipfile.ZipFile([z for z in glob.glob('package/**/*.zip',recursive=True) if 'from' not in z][0]).extractall('now')"; pip install pillow --quiet
+          B=$(find now -name bae.exe | head -1); "$B" --version; powershell -c "(Get-Item C:\Windows\System32\d3d10warp.dll).VersionInfo.FileVersion; (Get-CimInstance Win32_OperatingSystem).BuildNumber; (Get-CimInstance Win32_Processor).Name"
+          for k in "style drop shadow" "3D style" "style outer glow"; do for d in 0 1; do echo "== $k WGPU_DEBUG=$d"; done; date +%T; timeout 240 python tools/windows/shipped_shaders.py "$B" "out/${k// /_}" --own --scenes tools/windows/shipped_scenes.jsx --only "$k" 2>&1 | tail -4; echo "exit ${PIPESTATUS[0]}"; date +%T; find "out/${k// /_}" -name '0*.png'; taskkill //F //IM bae.exe > /dev/null 2>&1 || true; done
