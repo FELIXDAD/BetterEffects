@@ -25,6 +25,7 @@ mod ae_import;
 mod ae_moves;
 mod ae_pictures;
 mod aex_examiner;
+mod aex_give_up;
 mod another_project;
 mod appearance_colors;
 mod appearance_preferences;
