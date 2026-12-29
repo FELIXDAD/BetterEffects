@@ -39,6 +39,17 @@ mod write;
 /// The number of the animation a layer of a 3D model plays (1 is the first),
 /// in the interchange.
 pub(crate) const MODEL_ANIMATION: &str = "ae:modelAnimation";
+/// What a layer of a 3D model does with shadows, lights and reflections in AE
+/// ([`MODEL_SWITCHES`]), where that is not as AE adds one: all on.
+const MODEL_OPTIONS: &str = "ae:modelOptions";
+/// Those switches in the layer's Compositing Options, and what one is that AE's
+/// file does not name (AE 26.2.1).
+const MODEL_SWITCHES: [(&str, f64); 4] = [
+    ("ADBE Casts Shadows", 0.),
+    ("ADBE Accepts Shadows", 1.),
+    ("ADBE Accepts Lights", 1.),
+    ("ADBE Appears in Reflections", 1.),
+];
 
 pub(crate) use write::is_model;
 pub use write::{
@@ -400,6 +411,14 @@ struct Item<'a> {
     footage: Option<Footage>,
     /// Comps: width, height (anchor point default of pre-comp layers).
     size: Option<(u32, u32)>,
+}
+
+impl Item<'_> {
+    /// Whether it is the file of a 3D model.
+    fn is_model(&self) -> bool {
+        let file = self.footage.as_ref().and_then(|f| f.file.as_ref());
+        file.is_some_and(|f| is_model(f.path.rsplit(['/', '\\']).next().unwrap_or_default()))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1673,6 +1692,7 @@ impl<'a> Reader<'a> {
         if let Some(number) = animation.map(|b| u32::from_le_bytes(*b)).filter(|n| *n > 0) {
             set(s, "model:clip", Value::String(format!("#{number}")));
         }
+        let model = source.is_some_and(Item::is_model);
         let shape = (info.kind == "mesh").then(|| usize::from(info.light));
         if let Some(shape) = shape.and_then(|s| mesh::SHAPES.get(s)) {
             set(s, "mesh:shape", Value::Enum((*shape).into()));
@@ -1740,6 +1760,26 @@ impl<'a> Reader<'a> {
                 }
                 // A mesh layer's without a displacement map.
                 "ADBE Displacement Options" if hidden(c) => {}
+                mesh::COMPOSITING if model => {
+                    let own = items(c);
+                    let still = |p: &Chunk<'_>| {
+                        let raw = raw_prop(p);
+                        let still = raw.keys.is_none() && raw.expression.is_none();
+                        doubles(raw.cdat.filter(|_| still)?, 1).first().copied()
+                    };
+                    let switches = MODEL_SWITCHES.map(|(mn, unsaid)| {
+                        let said = own.iter().find(|(m, _)| m == mn);
+                        said.map_or(unsaid, |(_, p)| still(p).unwrap_or(1.))
+                    });
+                    if switches != [1.; 4] {
+                        set(s, MODEL_OPTIONS, Value::FloatList(switches.to_vec()));
+                    }
+                    // (Its shadow's color, and keys.)
+                    let known = |m: &str| MODEL_SWITCHES.iter().any(|(mn, _)| *mn == m);
+                    if own.iter().any(|(m, p)| !known(m) || still(p).is_none()) {
+                        unsupported(report, layer_path, Some(&mn), NOT_READ_YET);
+                    }
+                }
                 // Every 3D model's: nothing to lose while it is as AE adds it.
                 mesh::COMPOSITING | "ADBE3D Material Parade" if all_on(c) => {}
                 // Anything else, when it holds a value.
@@ -1783,8 +1823,8 @@ impl<'a> Reader<'a> {
         // The anchor point of a layer with a source (a null's is a solid) is
         // stored as a fraction of the source's size (x of the width, y and z
         // of the height); text, shapes, cameras and lights have none and keep
-        // it in pixels.
-        let source_size = source.and_then(|src| {
+        // it in pixels, as 3D models do.
+        let source_size = source.filter(|_| !model).and_then(|src| {
             src.footage
                 .as_ref()
                 .map(|f| (f.width, f.height))
@@ -2707,7 +2747,9 @@ impl Reader<'_> {
                 .or(src.size)
         });
         let own = source.filter(|_| !info.effects_in_comp_space());
-        Some([source, own.or(it.size)])
+        let model = info.source.and_then(|id| self.item(id));
+        let model = model.is_some_and(Item::is_model);
+        Some([source.filter(|_| !model), own.or(it.size)])
     }
 
     /// A pre-comp layer's values for its comp's published properties
@@ -2757,7 +2799,12 @@ impl Reader<'_> {
                 .or_else(|| c.list_child(b"tdbs").and_then(|t| t.child(b"tdsb")))
                 .and_then(|f| Fields(f.data).u32(0))
                 .unwrap_or(0);
-            if flags & 1 == 0 {
+            // (AE 26.2.1 plays keys and expressions without the flag too.)
+            let moves = || {
+                let own = raw_prop(c.list_child(b"tdbs").unwrap_or(c));
+                own.keys.is_some() || own.expression.is_some()
+            };
+            if flags & 1 == 0 && !moves() {
                 continue;
             }
             let attr = format!("{}{}", bae_model::essential::OVERRIDE_PREFIX, ctrl.entry);
@@ -4283,7 +4330,7 @@ fn default_transform(
     }
     Some(match mn {
         "ADBE Anchor Point" => match (info.kind, source) {
-            ("solid" | "adjustment" | "footage" | "pre_comp", Some(src)) => {
+            ("solid" | "adjustment" | "footage" | "pre_comp", Some(src)) if !src.is_model() => {
                 let size = src
                     .footage
                     .as_ref()
@@ -4292,7 +4339,8 @@ fn default_transform(
                     .unwrap_or((0, 0));
                 center(size)
             }
-            // A null's default is its corner, unlike its solid's.
+            // A null's default is its corner, unlike its solid's; a 3D model's
+            // its own middle.
             _ => Value::Vec3([0.0; 3]),
         },
         "ADBE Position" => center(comp),
