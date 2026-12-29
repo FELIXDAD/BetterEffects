@@ -1139,6 +1139,11 @@ fn comp_in_front(h: &Ui) -> bool {
 fn a_comp_a_script_opens_comes_to_the_front() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = desktop(dir.path());
+    // (As the window does when it is made.)
+    let app = &h.state().app;
+    let actions = app.resource::<bae_ui::Actions>().unwrap().clone();
+    let desktop = app.resource::<bae_ui_motion::script_services::Desktop>();
+    desktop.unwrap().use_actions(move |inv| actions.send(inv));
     let open = "var c = app.project.items.addComp('Film', 100, 100, 1, 5, 25); c.openInViewer();";
     run(&mut h, open);
     settle(&mut h);
