@@ -1,0 +1,16 @@
+    Updating crates.io index
+error: unused return value of `std::array::<impl [T; N]>::map` that must be used
+    --> crates/bae-aex/src/catalog.rs:1618:9
+     |
+1618 |         ["Fine", "Stuck"].map(put);
+     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `-D unused-must-use` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(unused_must_use)]`
+help: use `let _ = ...` to ignore the resulting value
+     |
+1618 |         let _ = ["Fine", "Stuck"].map(put);
+     |         +++++++
+
+error: could not compile `bae-aex` (lib test) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
