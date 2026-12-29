@@ -769,6 +769,18 @@ impl Chunks {
         self.subgroup(mesh::MATERIALS, all);
         Ok(())
     }
+    /// The name of the font axis `a`, after it: without one After Effects 26.2.1 says that the whole
+    /// file is damaged. (Its second number is the axis' four letters.)
+    fn font_axis_name(&mut self, a: &AttrSpec) {
+        let value = a.value.iter().chain(a.keyframes.values().map(|k| &k.value));
+        let axis = value.into_iter().find_map(|v| match v {
+            Value::Vec2([_, axis]) => String::from_utf8((*axis as u32).to_be_bytes().into()).ok(),
+            _ => None,
+        });
+        let mut name = Self::default();
+        name.text(&format!("Font Axis {}", axis.unwrap_or_default()));
+        self.leaf(b"vfdn", &name.0);
+    }
 
     pub(super) fn attributes(
         &mut self,
@@ -819,6 +831,9 @@ impl Chunks {
                 }
                 let start = self.0.len();
                 self.property(mn, a, timing, [1.; 3])?;
+                if mn.starts_with(property::FONT_AXIS) {
+                    self.font_axis_name(a);
+                }
                 if unlinked(t, k) {
                     self.unlink(start);
                 }

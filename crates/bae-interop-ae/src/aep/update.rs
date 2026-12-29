@@ -179,6 +179,7 @@ fn controllers_as_theirs(out: &mut [u8], files: Files<'_>) {
 /// ends at Colorama's. A light does not look at its point of interest, as it
 /// does in BAE, and a layer parameter that starts on the effect's own layer is
 /// without it: AE has none then ([`with_its_layers`]).
+/// Until 0.2.9 a Roto Brush that was changed is without the text before it.
 /// `None` when there is nothing to mend, as in every file of AE's.
 pub fn mended(file: &[u8]) -> Option<Vec<u8>> {
     let chunks = body(file).ok()?;
@@ -236,8 +237,8 @@ fn mend(raw: &[u8], out: &mut Vec<u8>, sliders: &[&[u8]], depth: usize, defines:
     let (mut at, mut mended, mut name) = (0, false, &[][..]);
     // The text last written to `out`: AE knows it by the numbers after it.
     let mut text = 0..0;
-    // Where the last name (`tdmn`) is in `out`.
-    let mut named = 0;
+    // Where the last name (`tdmn`) is in `out`, and whether it was just said.
+    let (mut named, mut just_named) = (0, false);
     while depth <= super::DEEPEST
         && let Some(len) = Fields(raw).u32(at + 4)
         && let start = at + 8
@@ -245,6 +246,17 @@ fn mend(raw: &[u8], out: &mut Vec<u8>, sliders: &[&[u8]], depth: usize, defines:
         && let Some(data) = raw.get(start..end)
     {
         let id = &raw[at..at + 4];
+        if id == b"LIST"
+            && just_named
+            && !defines
+            && data.starts_with(b"sspc")
+            && Fields(name).cstr(0, name.len()) == super::ROTO
+        {
+            // The text After Effects has to find there ([`super::ROTO`]).
+            out.extend_from_slice(b"Utf8\0\0\0\0");
+            mended = true;
+        }
+        just_named = id == b"tdmn";
         let from = out.len();
         out.extend_from_slice(&raw[at..start]);
         if id == b"LIST"
