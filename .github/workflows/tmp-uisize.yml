@@ -1,0 +1,119 @@
+name: tmp uisize windows
+on: { push: { branches: ['tmp/uisize-win'] } }
+permissions: { contents: read }
+concurrency: { group: 'uisize-win', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  run:
+    runs-on: windows-latest
+    timeout-minutes: 355
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: tmp/uisize-win-src, fetch-depth: 1, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: 'uisize-win3', save-if: true, cache-on-failure: true }
+      - run: |
+          pip install pillow comtypes --quiet
+          powershell -c 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+      - name: batch
+        id: batch
+        timeout-minutes: 75
+        run: python uisize/job.py batch
+      - name: small
+        id: small
+        timeout-minutes: 22
+        if: ${{ !cancelled() && steps.batch.outcome == 'success' }}
+        run: python ../uisize/job.py small
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.batch.outcome == 'success' }}
+        with:
+          name: small
+          retention-days: 3
+          if-no-files-found: ignore
+          path: |
+            keep/close/*.*
+            keep/covered/*.*
+      - name: shell
+        id: shell
+        timeout-minutes: 75
+        if: ${{ !cancelled() && steps.batch.outcome == 'success' }}
+        run: python ../uisize/job.py shell
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.batch.outcome == 'success' }}
+        with:
+          name: shell
+          retention-days: 3
+          if-no-files-found: ignore
+          path: |
+            keep/shell/*.*
+      - name: pixels
+        id: pixels
+        timeout-minutes: 50
+        if: ${{ !cancelled() && steps.batch.outcome == 'success' }}
+        run: python ../uisize/job.py pixels
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.batch.outcome == 'success' }}
+        with:
+          name: pixels
+          retention-days: 3
+          if-no-files-found: ignore
+          path: |
+            keep/pixels/*.*
+      - name: sizes
+        id: sizes
+        timeout-minutes: 30
+        if: ${{ !cancelled() && steps.batch.outcome == 'success' }}
+        run: python ../uisize/job.py sizes
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.batch.outcome == 'success' }}
+        with:
+          name: sizes
+          retention-days: 3
+          if-no-files-found: ignore
+          path: |
+            keep/size/*.*
+            keep/pictures/*.*
+      - name: floating
+        id: floating
+        timeout-minutes: 60
+        if: ${{ !cancelled() && steps.batch.outcome == 'success' }}
+        run: python ../uisize/job.py floating
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.batch.outcome == 'success' }}
+        with:
+          name: floating
+          retention-days: 3
+          if-no-files-found: ignore
+          path: |
+            keep/closing/*.*
+            keep/covered2/*.*
+      - name: walk
+        id: walk
+        timeout-minutes: 66
+        if: ${{ !cancelled() && steps.floating.outcome == 'success' }}
+        run: python ../uisize/job.py walk
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.batch.outcome == 'success' }}
+        with:
+          name: walk
+          retention-days: 3
+          if-no-files-found: ignore
+          path: |
+            keep/walk/*.*
+      - name: turned
+        id: turned
+        timeout-minutes: 40
+        if: ${{ !cancelled() && steps.floating.outcome == 'success' }}
+        run: python ../uisize/job.py turned
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.batch.outcome == 'success' }}
+        with:
+          name: turned
+          retention-days: 3
+          if-no-files-found: ignore
+          path: |
+            keep/turned/*.*
+            keep/large/*.*
+            keep/two/*.*
