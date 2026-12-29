@@ -25,7 +25,7 @@ TESTS = [
     ("use_mouse", "eyes", 15, ["--often"]),
     ("change_scale", "eyes", 5, []),
     ("fetch_ahead", "eyes", 5, []),
-    ("presets", "eyes", 10, []),
+    ("presets", "eyes", 20, []),
     ("quiet_scripts", "eyes", 10, []),
     ("own_folders", "eyes", 15, []),
     ("import_from_ae", "eyes", 15, []),

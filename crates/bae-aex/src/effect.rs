@@ -3425,18 +3425,36 @@ impl AexEffect {
     fn world(&self, params: &EffectParams<'_>, image: &GpuImage) -> ([i32; 2], [u32; 2]) {
         let (origin, size) = (Self::origin(image), image.texel_size());
         let on_grid = (image.pixel_scale * params.scale - 1.0).abs() < 1e-9;
-        let whole = params.input_rect.filter(|_| on_grid);
-        let Some(whole) = whole.filter(|_| self.draws_beyond_masks()) else {
-            return (origin, size);
-        };
         let [w, h] = size.map(|v| v as i32);
-        let all = whole.union(&IRect::new(
-            origin[0],
-            origin[1],
-            origin[0] + w,
-            origin[1] + h,
-        ));
+        let there = IRect::new(origin[0], origin[1], origin[0] + w, origin[1] + h);
+        let whole = params.input_rect.filter(|_| self.draws_beyond_masks());
+        let all = match whole {
+            _ if !on_grid => return (origin, size),
+            Some(whole) => whole.union(&there),
+            None => self.with_layer(params, there),
+        };
         ([all.x0, all.y0], all.size())
+    }
+
+    /// What a plug-in without SmartFX gets where its input covers `input`, both in the layer's
+    /// pixels at the render scale: AE 26.2.1 hands it all of the layer, too, where an effect
+    /// before moved the picture away from it (Transform; a shadow alone), and it draws on that.
+    /// (After Basic 3D it gets just what that draws; here the same as after the others.)
+    fn with_layer(&self, params: &EffectParams<'_>, input: IRect) -> IRect {
+        // (Of a shape or text it gets the comp, and what masks leave of a layer in all of it:
+        // the runner sees to that.)
+        let layer = match params.layer_kind {
+            bae_render::effect::LayerKind::Av if !self.caps.smart_render => params.layer_bounds,
+            _ => return input,
+        };
+        let at = |v: i32| f64::from(v) * params.scale;
+        let layer = IRect::new(
+            at(layer.x0).floor() as i32,
+            at(layer.y0).floor() as i32,
+            at(layer.x1).ceil() as i32,
+            at(layer.y1).ceil() as i32,
+        );
+        with_layer(layer, input)
     }
 
     /// Where `image` starts in AE's layer pixels.
@@ -4416,6 +4434,17 @@ fn asked_more(e: &str, layers: &[bae_render::effect::SceneLayer]) -> bool {
         || asked_for_layers(e, layers)
 }
 
+/// `input` and `layer`; `input` alone where it lies in the layer, or so far from it that there
+/// would be little but emptiness.
+fn with_layer(layer: IRect, input: IRect) -> IRect {
+    let all = input.union(&layer);
+    let empty = input.is_empty() || layer.is_empty();
+    if empty || all == layer || all.area() > 4 * (input.area() + layer.area()) {
+        return input;
+    }
+    all
+}
+
 /// The texel of `image` that is the first of a world which starts at `origin`.
 fn from_texel(origin: [i32; 2], image: &GpuImage) -> [i32; 2] {
     let at = AexEffect::origin(image);
@@ -4651,6 +4680,7 @@ impl Effect for AexEffect {
     /// Effects say what they cover (SMART_PRE_RENDER, or FRAME_SETUP), in the same
     /// layer pixels at the render scale as BAE's bounds.
     fn output_bounds(&self, params: &EffectParams<'_>, input: IRect) -> IRect {
+        let input = self.with_layer(params, input);
         if !self.says_size() || input.is_empty() {
             return input;
         }
@@ -4938,6 +4968,27 @@ impl Effect for AexEffect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What AE 26.2.1 hands a plug-in without SmartFX of a layer of 640 x 360, by where the
+    /// effect before it draws: Transform, a shadow alone, Motion Tile beyond the layer.
+    #[test]
+    fn a_picture_moved_off_its_layer_comes_with_the_layer() {
+        let r = |[x0, y0, x1, y1]: [i32; 4]| IRect::new(x0, y0, x1, y1);
+        let given = |drawn| with_layer(r([0, 0, 640, 360]), r(drawn));
+        assert_eq!(given([98, 48, 742, 412]), r([0, 0, 742, 412]));
+        assert_eq!(given([36, 36, 717, 437]), r([0, 0, 717, 437]));
+        assert_eq!(given([-160, -90, 800, 450]), r([-160, -90, 800, 450]));
+        // Transform again: larger, turned, half as large and moved, and all of it off the layer.
+        assert_eq!(given([-163, -93, 803, 453]), r([-163, -93, 803, 453]));
+        assert_eq!(given([-50, -139, 690, 499]), r([-50, -139, 690, 499]));
+        assert_eq!(given([339, 169, 661, 351]), r([0, 0, 661, 360]));
+        assert_eq!(given([778, -2, 1422, 362]), r([0, -2, 1422, 362]));
+        // What masks leave stays (the runner says that the rest is empty), and so does what is
+        // far away, for the memory it would take.
+        for alone in [[100, 50, 300, 200], [9000, 0, 9640, 360], [0; 4]] {
+            assert_eq!(given(alone), r(alone));
+        }
+    }
 
     /// The first frame a plug-in reads layers' properties in is rendered again
     /// with them, once: never without end when there are none to send.
