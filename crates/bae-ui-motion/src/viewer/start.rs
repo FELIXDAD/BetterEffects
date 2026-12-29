@@ -64,7 +64,7 @@ pub(crate) fn show(ui: &Ui, body: Rect, cx: &mut PanelContext<'_>, session: &Sha
     )
     .clicked()
     {
-        crate::import::new_comp_from_footage(cx, session);
+        crate::import::new_comp_from_footage(cx);
     }
     if crate::prefs::current(cx.resources).bool("startup_repair.show_tip_of_the_day") {
         tip_of_the_day(ui.painter(), min.x, new.bottom(), width);
