@@ -37,11 +37,15 @@ pub struct Now {
 /// A combination of keys, the key by the name it has in BAE's shortcuts (`Space`, `A`, `F5`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Keys {
+    /// Ctrl is held.
     pub ctrl: bool,
+    /// Shift is held.
     pub shift: bool,
+    /// Alt, or Option, is held.
     pub alt: bool,
-    /// Cmd, or the Windows key.
+    /// Cmd, or the Windows key, is held.
     pub command: bool,
+    /// The key itself, by its name.
     pub key: String,
 }
 
