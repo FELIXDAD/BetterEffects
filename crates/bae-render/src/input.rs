@@ -316,6 +316,32 @@ impl RenderComp {
             }
         }
     }
+
+    /// The layers in the picture that lack styles ([`RenderLayer::styles_lack`]), as a frame says
+    /// it; the window is told as well ([`crate::effect::styles_lacked`]).
+    pub(crate) fn lacking_styles(&self) -> Vec<crate::effect::EffectFailure> {
+        fn look(comp: &RenderComp, out: &mut Vec<crate::effect::EffectFailure>) {
+            for layer in comp.layers.iter().filter(|l| l.active && l.visible) {
+                if layer.styles_lack {
+                    out.push(crate::effect::EffectFailure {
+                        effect: layer.path.as_str().to_owned(),
+                        message: crate::error::STYLES_NEED_A_CARD.to_owned(),
+                    });
+                }
+                if let LayerContent::Comp(nested) = &layer.content {
+                    look(nested, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        if bae_gpu::software_card::is_old() {
+            look(self, &mut out);
+            if !out.is_empty() {
+                crate::effect::STYLES_LACK.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        out
+    }
 }
 
 /// A prim a rendered frame depends on, and the time it was sampled at.
@@ -438,6 +464,9 @@ pub struct RenderLayer {
     pub effect_masks: Vec<(PrimPath, RenderMask)>,
     /// Photoshop styles applied in composition space before the matte and blend.
     pub layer_styles: Option<RenderEffect>,
+    /// Some of them are not in it, as this computer has no graphics card
+    /// ([`bae_gpu::software_card`]).
+    pub styles_lack: bool,
     /// 3D layer (AE-CMP-400): layer space → comp space as a 4×4 matrix (anchor,
     /// scale, X/Y/Z rotation, orientation, position, parents). The layer is a
     /// plane seen through [`RenderComp::camera`] and depth sorted with the
@@ -633,6 +662,7 @@ impl RenderLayer {
             effects_off: false,
             effect_masks: Vec::new(),
             layer_styles: None,
+            styles_lack: false,
             matrix_3d: None,
             world_3d: None,
             motion_samples: Arc::new([]),
@@ -641,6 +671,23 @@ impl RenderLayer {
             material: Material::default(),
             continuous: false,
             read_precomps: Vec::new(),
+        }
+    }
+
+    /// Leaves out the styles that are not drawn where there is no graphics card
+    /// ([`bae_model::layer_styles::without_a_card`]).
+    pub(crate) fn leave_styles_out(&mut self) {
+        let Some(styles) = &mut self.layer_styles else {
+            return;
+        };
+        let among = self.track_matte.is_some() || self.preserve_transparency;
+        let left = bae_model::layer_styles::without_a_card(|id| styles.param(id), among);
+        self.styles_lack = left.lacks;
+        match left.off {
+            Some(off) => (styles.params.iter_mut())
+                .filter(|(id, _)| off.contains(id))
+                .for_each(|(_, value)| *value = Value::Bool(false)),
+            None => self.layer_styles = None,
         }
     }
 

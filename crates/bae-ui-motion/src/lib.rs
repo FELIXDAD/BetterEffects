@@ -77,6 +77,7 @@ mod pick;
 mod playback;
 mod prefs;
 mod presets;
+mod styles_lacking;
 mod vision_bake;
 pub use presets::{
     FindPlugged, PluggedPreset, RecentPresets, WritePreset, presets_changed, register_preset_index,
