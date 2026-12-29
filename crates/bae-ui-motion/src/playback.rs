@@ -555,7 +555,7 @@ impl DisplayCache {
     /// Keeps the cached frames within these bytes.
     fn fit(&mut self, gpu_budget: u64, ram_budget: u64, order: Option<PlayOrder>) {
         // GPU Preview Cache is what all viewers' frames share together.
-        bae_media::memory::rendered().set_budget(gpu_budget);
+        bae_media::memory::set_rendered(gpu_budget);
         self.ram_budget.set_budget(ram_budget);
         self.kept.make_room(0);
         let old_budget = self.ram.stats().budget;
