@@ -5281,7 +5281,7 @@ impl ApplicationHandler<UserEvent> for Shell {
         {
             self.pressed_in = state.is_pressed().then_some(id);
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if let WindowEvent::MouseInput {
             state: winit::event::ElementState::Pressed,
             ..

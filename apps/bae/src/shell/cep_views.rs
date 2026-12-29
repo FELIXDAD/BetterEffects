@@ -338,9 +338,10 @@ impl CepViews {
 
     /// The user pressed the mouse in the window `viewport`, outside its
     /// pages: the keyboard is BAE's again. Windows leaves it with the page
-    /// clicked last (a child window of its own), and what was typed went on
-    /// going there.
-    #[cfg(windows)]
+    /// clicked last (a child window of its own), macOS after a click with the
+    /// right button, and what was typed went on going there: Esc did not close
+    /// the menu that click had opened.
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn give_back_keyboard(&self, viewport: egui::ViewportId) {
         if let Some(view) = self.views.values().find(|v| v.parent == viewport)
             && let Err(error) = view.webview.focus_parent()
