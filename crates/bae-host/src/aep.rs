@@ -471,11 +471,11 @@ fn made(
             // the project is not there when it is read again, the whole
             // project anew: without what BAE does not know of the file, but
             // saved.
-            let edited = source.and_then(|prev| {
-                let edited = aep::encode_edits(&prev.bytes, &prev.model, &model, effects);
+            let put_in = |prev: &AepSource, model: &Interchange| {
+                let edited = aep::encode_edits(&prev.bytes, &prev.model, model, effects);
                 let whole = edited.map_err(|e| e.to_string()).and_then(|bytes| {
                     let read = aep::ReadBack::of(&bytes);
-                    let read = read.and_then(|back| match back.missing(&model, true) {
+                    let read = read.and_then(|back| match back.missing(model, true) {
                         Some(missing) => Err(missing),
                         None => Ok(back),
                     });
@@ -483,10 +483,24 @@ fn made(
                     Ok((bytes, read))
                 });
                 whole
-                    .inspect_err(|e| {
-                        tracing::warn!("not put into the AE file, written anew: {e}");
-                    })
+                    .inspect_err(|e| tracing::warn!("not put into the AE file: {e}"))
                     .ok()
+            };
+            // Before all is written anew for an effect BAE cannot write as it is now, the
+            // effect stays what it is in the file.
+            let edited = source.and_then(|prev| {
+                put_in(prev, &model).or_else(|| {
+                    let as_before = aep::unwritable_as_before(&prev.model, &model, effects);
+                    let (kept, stayed) = as_before?;
+                    let done = put_in(prev, &kept)?;
+                    let effects = grouped_lines(stayed, REFUSED_LINES, REFUSED_PLACES);
+                    notes.push(
+                        tr("Saved. What was changed in the settings of these effects is not in the AE file; they are in it as they were: {effects}")
+                            .replace("{effects}", &effects.join("; ")),
+                    );
+                    written = Some(kept);
+                    Some(done)
+                })
             });
             // What no AE file can have; a new file more than a changed one.
             if !without {
@@ -866,6 +880,12 @@ fn refused(lines: Vec<(String, String)>) -> AeRefused {
     }
 }
 
+/// What [`aep::UNREAD`] says, in words: After Effects has a name for a Roto Brush's strokes
+/// that nobody sees.
+fn not_read(what: &str) -> String {
+    what.replace(aep::roto::STROKES, tr("the strokes drawn in After Effects"))
+}
+
 /// What BAE did not read of the AE project `stage` was opened from: where and
 /// what.
 fn unread(stage: &bae_model::Stage) -> Vec<(String, String)> {
@@ -874,7 +894,7 @@ fn unread(stage: &bae_model::Stage) -> Vec<(String, String)> {
         let prim = stage.prim(prim);
         let noted = prim.as_ref().and_then(|p| p.value(aep::UNREAD)?.as_str());
         let noted = noted.unwrap_or_default().lines();
-        lines.extend(noted.map(|what| (place.clone(), format!("“{what}”"))));
+        lines.extend(noted.map(|what| (place.clone(), format!("“{}”", not_read(what)))));
     };
     for comp in bae_motion::query::comps(stage) {
         let name = bae_motion::query::display_name_of(stage, &comp);
@@ -1007,7 +1027,7 @@ fn unwritable_text(what: &aep::Unwritable) -> String {
         Unwritable::LayerContent(g) => tr("content of kind {kind}").replace("{kind}", g),
         Unwritable::NotRead(p) => {
             tr("“{what}”, which BAE did not read from the AE project it is from")
-                .replace("{what}", p)
+                .replace("{what}", &not_read(p))
         }
     }
 }
@@ -1959,5 +1979,47 @@ mod tests {
             .map(|c| bae_motion::query::display_name_of(&project.stage, c));
         let names: Vec<_> = names.collect();
         assert!(names.iter().any(|n| n == "Again"), "{names:?}");
+    }
+
+    /// A parameter that cannot be written does not cost the project what BAE does not know of
+    /// the file: the effect stays there as it was, nothing is written anew, and the user hears it.
+    #[test]
+    fn an_effect_that_cannot_be_written_stays_in_the_ae_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let aep = dir.path().join("Roto.aep");
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../crates/bae-interop-ae/tests/aep/roto.aep.gz"
+        );
+        let mut bytes = Vec::new();
+        let mut packed = flate2::read::GzDecoder::new(std::fs::File::open(fixture).unwrap());
+        std::io::Read::read_to_end(&mut packed, &mut bytes).unwrap();
+        std::fs::write(&aep, &bytes).unwrap();
+        let defs = |m: &str| bae_effects::get(m).map(|b| b.registered_def());
+        let (opened, (source, _)) = load_ae(&aep, &defs).unwrap();
+        let (mut project, mut source) = (opened.project, Some(source));
+        let user = bae_model::AuthorId::new("user:test").unwrap();
+        let comp = bae_motion::query::comps(&project.stage)[0].clone();
+        let layer = bae_motion::query::comp_layers(&project.stage, &comp).remove(0);
+        let effects = layer.child("effects").unwrap();
+        let odd = bae_model::Op::SetValue {
+            path: project.stage.children(&effects).remove(0),
+            attr: bae_model::effect::param_attr(15),
+            value: Some(bae_model::Value::String("soft".into())),
+        };
+        project
+            .stage
+            .transact(&user, "test", |tx| tx.apply(odd))
+            .unwrap();
+        let notes = save_ae(&project, &mut source, &aep).unwrap();
+        let [note] = &notes[..] else {
+            panic!("one note: {notes:?}")
+        };
+        assert!(note.contains("Roto › solid"), "{note}");
+        // Nothing of it is lost: the list of definitions, which BAE does not write, is there.
+        let saved = std::fs::read(&aep).unwrap();
+        assert!(saved.windows(4).any(|w| w == b"EfdG"));
+        // Said once.
+        assert!(save_ae(&project, &mut source, &aep).unwrap().is_empty());
     }
 }
