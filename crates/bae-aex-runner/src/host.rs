@@ -7349,6 +7349,11 @@ fn chinese(text: &str) -> Option<Vec<u8>> {
 
 #[cfg(target_os = "macos")]
 fn chinese(text: &str) -> Option<Vec<u8>> {
+    #[repr(C)]
+    struct Range {
+        location: isize,
+        length: isize,
+    }
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
         fn CFStringCreateWithBytes(
@@ -7360,7 +7365,7 @@ fn chinese(text: &str) -> Option<Vec<u8>> {
         ) -> *const c_void;
         fn CFStringGetBytes(
             text: *const c_void,
-            range: [isize; 2],
+            range: Range,
             encoding: u32,
             instead: u8,
             external: u8,
@@ -7384,8 +7389,9 @@ fn chinese(text: &str) -> Option<Vec<u8>> {
             return None;
         }
         let (length, room) = (CFStringGetLength(made), out.len() as isize);
-        let at = out.as_mut_ptr();
-        let written = CFStringGetBytes(made, [0, length], SIMPLIFIED, 0, 0, at, room, &mut used);
+        let location = 0;
+        let (all, at) = (Range { location, length }, out.as_mut_ptr());
+        let written = CFStringGetBytes(made, all, SIMPLIFIED, 0, 0, at, room, &mut used);
         CFRelease(made);
         written == length
     };
