@@ -294,3 +294,10 @@ fn its_window_gets_the_keys() {
         front() as usize == main
     });
 }
+
+#[test]
+#[ignore = "installs the plug-in for a trial by hand"]
+fn installed() {
+    let folder = PathBuf::from(std::env::var_os("BAE_TEST_INTO").unwrap());
+    install(&folder, "stays", true);
+}
