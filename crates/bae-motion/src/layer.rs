@@ -1901,7 +1901,10 @@ impl Command for SetLayerAttr {
             if i < given || was.as_ref() != Some(&p.value) {
                 set(tx, l, &p.attr, p.value.clone())?;
             }
-            if p.attr == "collapse_transformation" {
+            if matches!(
+                p.attr.as_str(),
+                "collapse_transformation" | "adjustment_layer"
+            ) {
                 crate::source_size::collapsed(tx, l, in_comp)?;
             }
             if matches!(p.attr.as_str(), "enabled" | "audio_enabled") && on == Some(false) {

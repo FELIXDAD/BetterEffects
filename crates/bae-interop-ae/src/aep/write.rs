@@ -238,6 +238,14 @@ fn time(t: &PrimTree, k: &str, d: f64) -> f64 {
 fn name(t: &PrimTree) -> &str {
     string(t, "name").unwrap_or(&t.name)
 }
+/// Whether the points of `layer`'s effects are a fraction of the comp's size, not its source's.
+fn effects_in_comp_space(layer: &PrimTree) -> bool {
+    let kind = string(layer, "kind").unwrap_or("solid");
+    let collapsed = flag(layer, "collapse_transformation", false);
+    let adjustment = flag(layer, "adjustment_layer", kind == "adjustment");
+    bae_model::effect::effects_in_comp_space(kind, collapsed, adjustment)
+}
+
 pub(super) fn children<'a>(trees: &'a [PrimTree], key: &str) -> &'a [PrimTree] {
     trees
         .iter()
@@ -1207,9 +1215,8 @@ impl<'a> Index<'a> {
             |root| root.trackers(t, timing, id, &|p| self.tracker_target(comp, p)),
         )?;
         // Effects' points are a fraction of the source's size (the comp's
-        // for text, shapes and collapsed layers).
-        let collapsed = flag(t, "collapse_transformation", false);
-        let sourced = kind != "audio" && !bae_model::effect::effects_in_comp_space(kind, collapsed);
+        // for text, shapes, collapsed and adjustment layers).
+        let sourced = kind != "audio" && !effects_in_comp_space(t);
         let fx_size = match reference(t, "source").filter(|_| sourced) {
             Some(p) => self.trees.get(p).map_or((1, 1), |t| size(t)),
             _ => comp_size,
@@ -1428,10 +1435,7 @@ pub(super) fn alone(
     let zoom = super::default_zoom(comp_size.0.into(), aspect(c));
     let source = reference(l, "source").and_then(|p| index.trees.get(p).copied());
     let source = source.filter(|_| string(l, "kind") != Some("audio"));
-    let sourced = !bae_model::effect::effects_in_comp_space(
-        string(l, "kind").unwrap_or("solid"),
-        flag(l, "collapse_transformation", false),
-    );
+    let sourced = !effects_in_comp_space(l);
     Ok(Alone {
         chunks: index
             .layer(l, id, clock, duration, zoom, (comp, comp_size))?

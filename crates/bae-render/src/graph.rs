@@ -2385,12 +2385,14 @@ fn with_hidden<'a>(
 }
 
 /// Whether a layer's effect input includes its placement in the composition.
-/// A collapsed pre-comp with effects is already placed (`crate::collapse`).
+/// A collapsed pre-comp with effects is already placed (`crate::collapse`), and
+/// what an adjustment layer's effects see is planned apart from its own pixels
+/// ([`Builder::adjustment`]).
 pub fn comp_space_effects(layer: &RenderLayer) -> bool {
     let vector = matches!(&layer.content, LayerContent::Custom(c)
         if c.provider == crate::input::VECTOR_FOOTAGE_PROVIDER);
     let kind = crate::effect::LayerKind::of(&layer.content);
-    bae_model::effect::effects_in_comp_space(kind.as_str(), vector && layer.continuous)
+    bae_model::effect::effects_in_comp_space(kind.as_str(), vector && layer.continuous, false)
 }
 
 /// The content of a layer, planned: its bounds (in layer texel units) and how
@@ -5841,8 +5843,8 @@ impl Builder<'_, '_> {
     }
 
     /// What each effect of adjustment layer `layer` has to cover for the pixels
-    /// of `canvas`: `[i]` is the input of effect `i`, the last one `canvas`. And all that
-    /// effect `i` sees where that is less than the comp
+    /// of `canvas`: `[i]` is the input of effect `i`, the last one `canvas`. And all there is
+    /// for effect `i`, with whether it sees no more than what is drawn of it
     /// ([`Effect::sees_only_what_it_draws`]).
     fn adjustment_regions(
         &mut self,
@@ -5851,7 +5853,7 @@ impl Builder<'_, '_> {
         effects: &[(Arc<dyn Effect>, RenderEffect)],
         canvas: IRect,
         scale: f64,
-    ) -> (EffectFrame, Vec<IRect>, Vec<Option<IRect>>) {
+    ) -> (EffectFrame, Vec<IRect>, Vec<(IRect, bool)>) {
         let comp_px = comp.rect();
         let domain = units(&comp_px, scale);
         let frame = EffectFrame {
@@ -5890,6 +5892,51 @@ impl Builder<'_, '_> {
             shutter: comp.shutter,
             motion_blur: !layer.motion_samples.is_empty(),
         };
+        // What each effect is told, but for its input.
+        let mut told = Vec::with_capacity(effects.len());
+        for (effect, instance) in effects {
+            let table = effect
+                .uses_comp_layers()
+                .then(|| self.scene_for(comp, effect.as_ref()));
+            let (keys, document) = self.effect_keys(&**effect, instance);
+            let facts = self.comp_facts(&**effect, &comp.path);
+            let params = EffectParams {
+                comp_layers: table.as_deref().unwrap_or(&[]),
+                comp_table: table.as_ref(),
+                parameter_keys: &keys,
+                document,
+                comp: facts.as_deref(),
+                input_all: Some(domain),
+                ..frame.params(instance)
+            };
+            let paths = effect_paths(&**effect, &params, comp, layer);
+            // Transform's motion blur reaches wherever its shutter samples go.
+            let samples = self.parameter_samples(&**effect, instance, &frame, &params);
+            told.push((table, keys, document, facts, paths, samples));
+        }
+        let params = |i: usize, all: IRect| {
+            let (table, keys, document, facts, paths, samples) = &told[i];
+            EffectParams {
+                comp_layers: table.as_deref().unwrap_or(&[]),
+                comp_table: table.as_ref(),
+                parameter_keys: keys,
+                document: *document,
+                comp: facts.as_deref(),
+                input_all: Some(all),
+                mask_paths: paths,
+                parameter_samples: samples,
+                ..frame.params(&effects[i].1)
+            }
+        };
+        // What there is for each of them: of the backdrop as much as the comp, and what one
+        // draws beyond that is there for the next (AE 26.2.1: tiles put around the picture
+        // and then moved). It is never less than the comp: a picture that was moved has
+        // transparent pixels beside it, not an edge.
+        let mut alls = vec![domain];
+        for (i, (effect, _)) in effects.iter().enumerate() {
+            let all = alls[i];
+            alls.push(all.union(&effect.output_bounds(&params(i, all), all)));
+        }
         // Needed regions, backwards from the canvas through the effects.
         let mut rois = vec![canvas; effects.len() + 1];
         let only = |i: usize| effects[i].0.sees_only_what_it_draws(&effects[i].1);
@@ -5897,38 +5944,20 @@ impl Builder<'_, '_> {
             true => self.adjusted_box(layer, domain, scale),
             false => domain,
         };
-        let mut sees = vec![None; effects.len()];
         for i in (0..effects.len()).rev() {
             let effect = &effects[i].0;
-            sees[i] = only(i).then_some(asked);
-            let all = sees[i].unwrap_or(domain);
-            let table = effect
-                .uses_comp_layers()
-                .then(|| self.scene_for(comp, effect.as_ref()));
-            let (keys, document) = self.effect_keys(&*effects[i].0, &effects[i].1);
-            let facts = self.comp_facts(&*effects[i].0, &comp.path);
-            let params = EffectParams {
-                comp_layers: table.as_deref().unwrap_or(&[]),
-                comp_table: table.as_ref(),
-                parameter_keys: &keys,
-                document,
-                comp: facts.as_deref(),
-                input_all: Some(all),
-                ..frame.params(&effects[i].1)
-            };
-            let paths = effect_paths(&*effects[i].0, &params, comp, layer);
-            let params = EffectParams {
-                mask_paths: &paths,
-                ..params
-            };
-            if effects[i].0.full_surface() {
-                rois[i + 1] = domain;
+            if effect.full_surface() {
+                rois[i + 1] = alls[i + 1];
             }
-            rois[i] = effects[i].0.required_input(&params, rois[i + 1], all);
-            if sees[i].is_none() && asked != domain {
-                asked = effects[i].0.required_input(&params, asked, domain);
+            let all = if only(i) { asked } else { alls[i] };
+            rois[i] = effect.required_input(&params(i, all), rois[i + 1], all);
+            if only(i) {
+                alls[i] = asked;
+            } else if asked != domain {
+                asked = effect.required_input(&params(i, all), asked, domain);
             }
         }
+        let sees = (0..effects.len()).map(|i| (alls[i], only(i))).collect();
         (frame, rois, sees)
     }
 
@@ -6011,7 +6040,7 @@ impl Builder<'_, '_> {
                 let drawn = drawn.inflate(1).intersect(&domain);
                 let less = !self.entire && !self.measured && !drawn.is_empty();
                 let ink = less.then_some(drawn);
-                let inputs: Vec<IRect> = sees.iter().map(|s| s.unwrap_or(domain)).collect();
+                let inputs: Vec<IRect> = sees.iter().map(|(all, _)| *all).collect();
                 let inputs = [&inputs[..]; 2];
                 let (ink, _) = self.cut_effects(
                     comp, layer, &effects, &frame, inputs, needed, ink, &mut rois,
@@ -6069,13 +6098,14 @@ impl Builder<'_, '_> {
             layer.effect_masks.iter().any(|(on, _)| on == e)
         });
         for (i, (effect, instance)) in effects.into_iter().enumerate() {
-            if let Some(all) = sees[i] {
+            let (all, only) = sees[i];
+            if only {
                 over = self.cut_out(layer, over, all, scale);
                 opaque = opaque && all == domain;
             }
             let frame = EffectFrame {
                 input_opaque: opaque,
-                input_all: Some(sees[i].unwrap_or(domain)),
+                input_all: Some(all),
                 ..frames[i]
             };
             opaque = opaque && self.still_opaque(&*effect, &instance, &frame, over);
