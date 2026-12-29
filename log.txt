@@ -1,0 +1,19 @@
+OF 8871d3212193da2a97901ae117a956b90d986c2f
+### cargo clippy --locked -p bae-platform -p bae-ui-motion --all-targets --features bae-gpu/vulkan -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 11s
+### EXIT 0
+### cargo test --locked -p bae-platform --lib
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 20.53s
+     Running unittests src/lib.rs (target/debug/build/bae-platform/ca1fc16679610626/out/bae_platform-ca1fc16679610626)
+
+running 54 tests
+test memory::tests::a_look_at_the_memory_is_cheap ... ignored, timing
+
+test result: ok. 53 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.70s
+
+### EXIT 0
+### for t in aarch64_apple_darwin; do for v in CC CXX AR RANLIB; do export "${v}_$t=$PWD/tools/ci/no_cc.sh"; done; done; rustup target add aarch64-apple-darwin; mkdir -p /tmp/no-sdk; export SDKROOT=/tmp/no-sdk MACOSX_DEPLOYMENT_TARGET=11.0; cargo clippy --keep-going --locked --target aarch64-apple-darwin -p bae-platform --no-deps -- -D warnings
+info: component rust-std for target aarch64-apple-darwin is up to date
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.72s
+### EXIT 0
+DONE
