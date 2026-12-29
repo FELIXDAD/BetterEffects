@@ -788,7 +788,7 @@ impl HdrOutput {
         screen: &egui_wgpu::ScreenDescriptor,
         white: Option<f32>,
     ) -> Vec<Arc<HdrMesh>> {
-        use wgpu::util::DeviceExt;
+        use bae_gpu::BufferInit as _;
         let ppp = screen.pixels_per_point;
         let [w, h] = screen.size_in_pixels;
         let mut screen_uniform = None;
@@ -809,7 +809,7 @@ impl HdrOutput {
             }
             let indices: Vec<u8> = mesh.indices.iter().flat_map(|i| i.to_ne_bytes()).collect();
             let uniform = screen_uniform.get_or_insert_with(|| {
-                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                device.buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("bae.ui.hdr.screen"),
                     contents: &[w as f32, h as f32, white.unwrap_or(1.0), 0.0]
                         .iter()
@@ -841,12 +841,12 @@ impl HdrOutput {
             let (x0, y0) = (px(clip.min.x, w), px(clip.min.y, h));
             let (x1, y1) = (px(clip.max.x, w), px(clip.max.y, h));
             let hdr = Arc::new(HdrMesh {
-                vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                vertices: device.buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("bae.ui.hdr.mesh"),
                     contents: &vertices,
                     usage: wgpu::BufferUsages::VERTEX,
                 }),
-                indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                indices: device.buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("bae.ui.hdr.mesh"),
                     contents: &indices,
                     usage: wgpu::BufferUsages::INDEX,

@@ -388,6 +388,14 @@ impl Row {
     }
 }
 
+/// The way to more effects and presets than there are here.
+const MARKET: &str = "Find More in the Plug-in Market...";
+
+fn open_market(cx: &mut PanelContext<'_>) {
+    let bae_ui::Invocation { id, params } = bae_ui::Invocation::plugin_market();
+    cx.invoke_with(&id, params);
+}
+
 impl Panel for EffectsPanel {
     fn tab(&self, _cx: &PanelContext<'_>) -> TabInfo {
         TabInfo::new(tr("Effects & Presets"))
@@ -417,13 +425,13 @@ impl Panel for EffectsPanel {
 
     fn menu(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let session = common::session(cx.resources);
-        let can_save = !crate::presets::effects_to_save(&session).is_empty();
+        let can_save = crate::presets::save::can_save(cx.stage, &session);
         if ui
             .add_enabled(can_save, egui::Button::new(save_preset_title()))
             .clicked()
         {
             ui.close();
-            crate::presets::save(cx, &session);
+            cx.invoke(actions::ids::SAVE_PRESET);
         }
         if ui.button(tr("Browse Presets...")).clicked() {
             ui.close();
@@ -484,6 +492,10 @@ impl Panel for EffectsPanel {
             super::manager::open(cx);
             ui.close();
         }
+        if ui.button(tr(MARKET)).clicked() {
+            open_market(cx);
+            ui.close();
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
@@ -503,6 +515,7 @@ impl Panel for EffectsPanel {
             );
         });
         ui.add_space(4.0);
+        let list_area = ui.available_rect_before_wrap();
         let registries = super::registries(cx.resources);
         let implemented = |m: &str| registries.as_ref().is_some_and(|r| r.def(m).is_some());
         // AE's effects, plus registered effects AE does not have (plugins)
@@ -562,6 +575,7 @@ impl Panel for EffectsPanel {
         let searching = !query.is_empty();
         let mut apply: Option<String> = None;
         let mut apply_preset = None;
+        let mut market = false;
         let mut list: Rows = Vec::new();
         let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
         if browse {
@@ -650,8 +664,30 @@ impl Panel for EffectsPanel {
                         });
                     }
                 }
+                // Not here: perhaps there.
+                if searching {
+                    ui.add_space(8.0);
+                    market = widgets::link(ui, tr(MARKET)).clicked();
+                }
             });
         self.rows = list;
+        if market {
+            open_market(cx);
+        }
+        // Properties, items and effects dragged onto the list are saved in a
+        // preset (AE: not on the search field).
+        if ui.rect_contains_pointer(list_area)
+            && let Some(parts) = crate::presets::save::dragged(ui.ctx())
+        {
+            crate::drag_feedback::accept(ui.ctx());
+            if crate::drag_feedback::released(ui.ctx()) {
+                egui::DragAndDrop::clear_payload(ui.ctx());
+                let session = common::session(cx.resources);
+                let what = crate::presets::save::dropped(cx.stage, &session, &parts);
+                session.lock().preset_to_save = what;
+                cx.invoke(actions::ids::SAVE_PRESET);
+            }
+        }
         // Double-click: onto the active composition's selected layers (one
         // undo step); without one, nothing happens (AE).
         if let Some(m) = apply {

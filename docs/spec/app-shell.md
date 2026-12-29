@@ -62,11 +62,15 @@ bae render | mcp …          其他工作流实现
 
 - 一个 winit 窗口；`GpuContext::new_with_surface` 选择能向这个窗口呈现的适配器（默认高性能优先），创建的 `Arc<GpuContext>` 作为资源放进 `App`，界面、渲染、插件共用它的 device / queue。
 - **事件驱动重绘**：`ControlFlow::Wait`。只有输入事件、egui 的重绘请求（通过 `set_request_repaint_callback` 投递到事件循环，支持延迟重绘）、窗口变化才会产生一帧。空闲时 CPU 占用接近 0。
+- **没人看见就不画**（`shell/seen.rs`，#2658）：窗口最小化、在别的桌面上、或者被别的窗口整个盖住时，不渲染也不呈现。界面还照走，一秒最多十遍，所以播放、脚本的定时任务、填预览缓存都不停；播放改按时钟走，不等画面上屏（`Session::set_window_seen`）。macOS 问 `occlusionState`；Windows 不说窗口有没有被盖住，按 Chrome 的规则看前面的窗口：半透明的、鼠标穿得过去的、工具窗口都不算挡住。浮动面板只要有一个看得见，就照常画。欠着的那一帧，露出来时马上补（Windows 上每 100 毫秒看一次）。
+- **谁要重画**（`shell/redraws.rs`）：`BAE_LOG=info,bae_why=debug` 每一帧写一行，说是哪个文件的哪一行要的。一分钟里没人动手却画了 120 帧以上，平常的日志里也会有一行。整体占用用 `tools/perf/idle_use.py` 量。
 - 呈现：默认 `PresentModePreference::Vsync`（FifoRelaxed / Fifo），帧延迟 2；表面格式默认 8 位非 sRGB（egui 在 gamma 空间混合）。最小化时暂停呈现；`Outdated` 自动重配；`Lost` 从窗口重建表面。
+- **鼠标指针（`bae_ui::cursor`）：**工具的指针做成图交给系统，由系统移动，画面再慢也跟手。形状用 `bae_ui::cursor::set` 设，和 `set_cursor_icon` 一样，一帧里最后设的算数；`cursor::fits` 说太大的（画笔直径超过 256 像素）才在窗口里画。大小跟显示缩放和系统里设的指针大小走，不跟界面字号；画笔的圆圈和它画的范围一样大。macOS 上 winit 的指针图没有 Retina 版，由 `shell::mac_cursor` 直接交给系统。
 - DPI：由 egui-winit 跟随窗口缩放；表面按物理像素配置。
 - 窗口位置、大小、最大化、全屏保存在 `<state>/window.json`（版本化设置文件），只有仍在某个显示器上的位置才会恢复；`--smoke-test` 不写入。
 - 单实例：界面模式在 `<state>/bae-gui.lock` 上加锁，第二个实例提示后退出（以后改为把参数转给已运行的实例）。`--smoke-test` 和 `--headless` 不加锁。
 - 原生菜单栏：muda。菜单项 id 就是命令 id（`file.open_project`、`app.quit` …）。"文件"菜单的项和各模块的菜单一样注册在 `Registry<MenuItemSpec>`（`shell::menu::file_items`），菜单上显示当前键位表绑定的快捷键；编辑菜单不设置原生快捷键，避免在 macOS 上抢走 egui 的 Cmd+Z / Cmd+C，快捷键由 11 的快捷键系统处理。
+- **菜单栏的核对（`shell::upkeep`）：**每一项能不能点要去问工程，几百项，选中的图层越多越久。点击、按键、执行命令之后的三帧里照核对；其余时候按自己上次的耗时放慢，最多占界面线程的二十分之一，手停下来再补一次。启动时插件一批批找到，菜单栏重建也按同样的规则。
 - egui 的根视口命令（自绘标题栏的拖动、最小化、最大化、关闭）通过 `egui_winit::process_viewport_commands` 执行；`ViewportCommand::Close` 会关闭应用（除非同一帧有 `CancelClose`）。
 - 额外视口（浮动面板）：暂时 `ctx.set_embed_viewports(true)`，egui 把它们画成主窗口内的浮动窗。原生多窗口（每个视口一个 winit 窗口 + 一个 surface，共用同一设备）是后续工作。
 

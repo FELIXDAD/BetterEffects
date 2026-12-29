@@ -16,7 +16,7 @@
 
 use bae_anim::glam::{DMat4, DVec2, DVec3};
 use bae_anim::{EvaluatedComp, EvaluatedLayer};
-use bae_model::{BezierPath, PrimPath};
+use bae_model::{BezierPath, ColdSort, PrimPath};
 use bae_motion::query::{self, CompInfo};
 use bae_ui::PanelContext;
 use bae_ui::theme;
@@ -110,6 +110,29 @@ pub(crate) struct SelectState {
 }
 
 impl SelectState {
+    /// What is dragged goes where the hand is now. Called before the picture and its
+    /// handles are made of it: [`frame`] comes after them, and they would be where the
+    /// hand was a picture ago.
+    pub(super) fn follow(&mut self, ui: &Ui, resp: &Response, snapping: bool, view: &View) {
+        let Some(pos) = resp.interact_pointer_pos().or(resp.hover_pos()) else {
+            return;
+        };
+        let (shift, command) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
+        let p = view.to_comp(pos);
+        if let Some(d) = &mut self.drag {
+            d.update(p, shift, snap_reach(snapping != command, view));
+        }
+        if let Some((lead, others)) = self.group_drags.split_first_mut() {
+            lead.update(p, shift);
+            for d in others {
+                d.follow(lead, p, shift);
+            }
+        }
+        if let Some(d) = &mut self.path_drag {
+            d.update(p, shift);
+        }
+    }
+
     /// The masks or shape paths a vertex drag or free transform is changing,
     /// and their previewed values.
     pub(super) fn path_previews(&self) -> Vec<(PrimPath, BezierPath)> {
@@ -634,6 +657,11 @@ fn handle_cursor(h: transform::Handle) -> CursorIcon {
     }
 }
 
+/// How near a drag snaps, in comp pixels, where it does.
+fn snap_reach(on: bool, view: &View) -> Option<f64> {
+    on.then(|| f64::from(transform::SNAP_DISTANCE / view.scale.max(1e-6)))
+}
+
 /// Input of the Selection, Rotation and Pan Behind tools for one viewer frame.
 /// Returns a cursor to show instead of the tool's own.
 #[allow(clippy::too_many_arguments)]
@@ -648,7 +676,6 @@ pub(super) fn frame(
     view: &View,
     tool: Tool,
     painter: &Painter,
-    eval: &mut crate::common::EvalCache,
 ) -> Option<CursorIcon> {
     if !matches!(tool, Tool::Selection | Tool::Rotation | Tool::PanBehind) {
         state.press = None;
@@ -853,7 +880,6 @@ pub(super) fn frame(
                         layer,
                         ui.input(|i| i.modifiers.alt),
                         tool,
-                        eval,
                     );
                 }
                 None => {}
@@ -1449,8 +1475,7 @@ pub(super) fn frame(
     }
 
     // Drags follow the pointer.
-    let snap = (options.snapping != command)
-        .then(|| f64::from(transform::SNAP_DISTANCE / view.scale.max(1e-6)));
+    let snap = snap_reach(options.snapping != command, view);
     if let Some(d) = state.drag.as_mut()
         && let Some(pos) = pointer
     {
@@ -1563,7 +1588,7 @@ pub(super) fn frame(
         }
         // Keep the comp's stacking order.
         let order = query::comp_layers(stage, &info.path);
-        sel.sort_by_key(|l| order.iter().position(|x| x == l));
+        sel.cold_sort_by_cached_key(|l| order.iter().position(|x| x == l));
         m.hits = sel;
         transform::paint_marquee(painter, r);
     }

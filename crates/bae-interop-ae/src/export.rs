@@ -537,6 +537,35 @@ fn property_of_attr(
     }
 }
 
+/// `attr` of the prim `path` in AE's words, as the file has it
+/// (`ae:ADBE_Transform_Group:ADBE_Opacity`, a parameter by its own name);
+/// `None` where AE has no property for it.
+pub fn ae_attr(stage: &Stage, path: &PrimPath, attr: &str) -> Option<String> {
+    let view = stage.prim(path)?;
+    let ty = view.prim_type()?.as_str().to_owned();
+    if attr.starts_with(names::PREFIX) || (ty == "Effect" && attr.starts_with("param:")) {
+        return Some(attr.to_owned());
+    }
+    let mut own = PrimTree {
+        name: String::new(),
+        spec: PrimSpec::default(),
+        children: Vec::new(),
+    };
+    for name in ["kind", "mesh:shape", "selector_type", "units"] {
+        if let Some(a) = view.attr(name) {
+            own.spec.attrs.insert(name.into(), a.clone());
+        }
+    }
+    // (A camera's point of interest is its anchor point: `Exporter::prim`.)
+    let attr = match attr {
+        "transform:point_of_interest" => "transform:anchor_point",
+        attr => attr,
+    };
+    let m = property_of_attr(&ty, attr, layout_of(&own))?;
+    let segments: Vec<Segment> = m.ae.iter().map(|s| Segment::new(*s)).collect();
+    Some(names::encode(&segments))
+}
+
 /// What a Clone Stamp stroke of an earlier version of BAE samples, relative
 /// to its path: it kept where its first point does.
 fn clone_offset(stroke: &PrimTree) -> Option<[f64; 2]> {
@@ -1178,8 +1207,7 @@ impl Exporter {
             expression: spec.expression.clone(),
         };
         for (t, k) in &spec.keyframes {
-            let mut k = k.clone();
-            k.value = value(self, &k.value);
+            let k = conv.key(k, value(self, &k.value));
             out.keyframes.insert(ctx.key_time(*t), k);
             self.stats[2] += 1;
         }

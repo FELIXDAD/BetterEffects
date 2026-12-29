@@ -30,6 +30,8 @@ mod font_changes;
 #[cfg(any(target_os = "macos", windows, test))]
 mod import_options;
 #[cfg(target_os = "macos")]
+mod mac_cursor;
+#[cfg(target_os = "macos")]
 mod mac_panels;
 #[cfg(target_os = "macos")]
 mod mac_quit;
@@ -39,11 +41,15 @@ mod numpad;
 #[cfg(target_os = "macos")]
 mod open_documents;
 mod play_report;
+mod pointer_size;
 mod project_read;
+mod redraws;
 #[cfg(any(windows, test))]
 mod save_guard;
 mod script_bindings;
+mod seen;
 pub(crate) mod system_color;
+mod upkeep;
 #[cfg(windows)]
 mod win_dpi;
 #[cfg(windows)]
@@ -54,6 +60,8 @@ mod win_keys;
 mod win_menu_colors;
 #[cfg(windows)]
 mod win_save;
+#[cfg(windows)]
+mod win_stuck;
 mod window_state;
 
 // The menu acceptance tests check the same labels as the native menu.
@@ -69,8 +77,8 @@ use anyhow::Context as _;
 use bae_app::{App, AppBuilder, AppModule};
 use bae_gpu::viewport::{ViewportTextureId, ViewportTextureRegistry};
 use bae_gpu::{
-    DeviceLostSubscription, GpuContext, GpuContextDescriptor, GpuError, PresentModePreference,
-    SurfaceColorPreference, SurfaceOptions, WindowSurface, wgpu,
+    AdapterSelection, DeviceLostSubscription, GpuContext, GpuContextDescriptor, GpuError,
+    PresentModePreference, SurfaceColorPreference, SurfaceOptions, WindowSurface, wgpu,
 };
 use bae_platform::single_instance::SingleInstanceError;
 use bae_platform::{AppDirs, GlobalOptions, SettingsFile, SingleInstance, clipboard, crash};
@@ -96,9 +104,24 @@ pub(crate) const GPU_LOST_NOTICE: &str = "The graphics card stopped responding. 
 pub(crate) const CROWDED_NOTICE: &str = "Other programs have {others} of the graphics card's {total} of memory. BAE takes less for now and is slower.";
 /// The same, where the program that has most is known.
 pub(crate) const CROWDED_BY_NOTICE: &str = "Other programs have {others} of the graphics card's {total} of memory, {program} the most ({most}). BAE takes less for now and is slower.";
-pub(crate) const GPU_MEMORY_NOTICE: &str = "BAE ran out of GPU memory. Cached frames were dropped so you can keep working. If this happens again, lower Maximum GPU Memory Usage in Preferences > Memory & CPU, or quit other applications that use the GPU.";
+/// The card chosen in Preferences was given up (`graphics_card`).
+pub(crate) const CARD_NOTICE: &str = "BAE could not start with the graphics card “{card}” and has gone back to Automatic (Preferences > Memory & CPU).";
+pub(crate) const GPU_MEMORY_NOTICE: &str = "Not enough graphics memory: BAE draws with less at a time, which is slower, and leaves out what it cannot draw. Your project is safe and can be saved.";
+/// Part of what BAE draws with is in the computer's memory ([`bae_media::memory::take_borrowed`]).
+pub(crate) const BORROWED_NOTICE: &str = "The graphics card's memory is not enough: BAE uses the computer's memory as well, which is slower.";
 use bae_ui::history::HistoryLog;
 use window_state::{WindowState, WorkbenchSettings};
+
+/// Environment variable: the window of the first start shows although BAE has a home of its
+/// own ([`starts_for_its_user`]).
+const FIRST_START_ENV: &str = "BAE_FIRST_START";
+
+/// Whether the user starts BAE, not a script or a test: those give it a home of its own.
+fn starts_for_its_user() -> bool {
+    let set = |name| std::env::var_os(name).is_some();
+    let measures = set("BAE_PLAY_REPORT");
+    set(FIRST_START_ENV) || !set(bae_platform::dirs::HOME_ENV) && !measures
+}
 
 /// [`CROWDED_NOTICE`] with its numbers.
 fn crowded_notice(crowded: &bae_media::memory::Crowded) -> String {
@@ -654,6 +677,9 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     if startup.is_none() && global.smoke_test.is_none() && !global.safe_mode {
         workspace.start_without_project();
     }
+    if global.smoke_test.is_none() && !global.safe_mode && starts_for_its_user() {
+        workspace.offer_performance_level();
+    }
 
     let folders = crate::folders::Searcher::new(&app, {
         let proxy = Proxy::new(proxy.clone());
@@ -696,7 +722,12 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         native_menus: Vec::new(),
         native_menu_shown: None,
         repaint_at: None,
+        heard: None,
         last_present: None,
+        redraws: Default::default(),
+        hidden: None,
+        passed: None,
+        owed: false,
         to_show: None,
         last_resize: None,
         recoveries: 0,
@@ -712,6 +743,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         prefs,
         menu_lang: bae_ui::i18n::lang(),
         menu_registry_generation: 0,
+        menu_items: Default::default(),
+        menu_made: Default::default(),
         autosave: crate::autosave::AutoSave::default(),
         ask_about_left: false,
         saving: None,
@@ -734,6 +767,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         agent_pointers: crate::collab::AgentPointers::default(),
         editing_told: crate::collab::EditingTold::default(),
         editing_notice_at: None,
+        lower_level_offered: false,
+        step_notice: Default::default(),
         plugin_failures: Default::default(),
         misplaced: None,
         unlike_illustrator: Default::default(),
@@ -748,7 +783,10 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         cep_sessions: Default::default(),
     };
     shell.pending.extend(startup_ae.flatten());
-    shell.workspace.updates = updates;
+    shell.workspace.updates = updates.map(|mut updates| {
+        updates.plug_ins = shell.app.resource::<Arc<bae_ui_market::Service>>().cloned();
+        updates
+    });
     if let Some(discovery) = shell.app.resource::<Arc<crate::cep::Discovery>>() {
         discovery.log();
     }
@@ -942,6 +980,10 @@ struct Shell {
     /// When the notice became “… is editing …”: a change right after it
     /// (the drag that started it ending) does not clear it.
     editing_notice_at: Option<Instant>,
+    /// The notice of too little graphics memory offered a lower performance level.
+    lower_level_offered: bool,
+    /// What of the last thing the user did could not be done.
+    step_notice: ui::step_notice::StepNotice,
     /// Plug-ins that could not be loaded and the user has not looked at.
     plugin_failures: crate::plugin_failures::PluginFailures,
     /// Plug-ins and scripts in the wrong place that the user was not told of yet.
@@ -973,6 +1015,9 @@ struct Shell {
     /// The UI language the menu bar was built in.
     menu_lang: bae_ui::Lang,
     menu_registry_generation: u64,
+    /// When the menu bar's items are looked over, and when it is made anew.
+    menu_items: upkeep::Upkeep,
+    menu_made: upkeep::Upkeep,
     workspace: Workspace,
     workbench_file: Option<SettingsFile<WorkbenchSettings>>,
     document: Document,
@@ -1003,6 +1048,16 @@ struct Shell {
     repaint_at: Option<Instant>,
     /// When the last frame reached the surface (paces idle repaints).
     last_present: Option<Instant>,
+    /// When the oldest pointer event no frame has shown yet came.
+    heard: Option<Instant>,
+    /// Who asks for the pictures.
+    redraws: redraws::Redraws,
+    /// Whether nobody sees any of the windows, and when they were looked at.
+    hidden: Option<(Instant, bool)>,
+    /// When the interface's last pass was.
+    passed: Option<Instant>,
+    /// The windows have not shown the last pass: nobody saw them.
+    owed: bool,
     /// When others' edits were taken in that no frame has shown yet, and how
     /// long this thread was busy with them after.
     to_show: Option<(Instant, Duration)>,
@@ -1134,12 +1189,23 @@ impl Shell {
 
     /// Creates the GPU context, surface, egui state and renderer for `window`.
     fn create_view(&mut self, window: Arc<Window>) -> anyhow::Result<WindowView> {
-        let desc = self
+        let mut desc = self
             .app
             .resource::<GpuContextDescriptor>()
             .cloned()
             .unwrap_or_default();
-        let (gpu, surface) = GpuContext::new_with_surface(desc, window.clone())?;
+        let (gpu, surface) = match GpuContext::new_with_surface(desc.clone(), window.clone()) {
+            // The card the user chose does not work.
+            Err(_) if matches!(desc.adapter, AdapterSelection::Named(_)) => {
+                if let AdapterSelection::Named(card) = std::mem::take(&mut desc.adapter) {
+                    crate::graphics_card::gave_up(&self.prefs, card);
+                }
+                self.app.insert_resource(desc.clone());
+                GpuContext::new_with_surface(desc, window.clone())?
+            }
+            made => made?,
+        };
+        self.workspace.set_graphics_cards(&gpu);
         let size = window.inner_size();
         let options = SurfaceOptions {
             present_mode: if self.smoke.is_some() {
@@ -1229,6 +1295,7 @@ impl Shell {
         bae_ui::clicks::configure(&egui_ctx, double_click_distance());
         // A click shorter than a pass still is a press, then a release.
         bae_ui::clicks::split_passes(&egui_ctx);
+        pointer_size::read();
         // Floating panels: OS windows of their own (`floating`), or drawn in
         // the main window.
         let native_floating = floating::enabled() && self.smoke.is_none();
@@ -1378,6 +1445,7 @@ impl Shell {
     /// panel and the workbench first, then the shell's own actions, then the
     /// document (undo/redo and `bae-model` commands).
     fn dispatch(&mut self, event_loop: &ActiveEventLoop, inv: Invocation) {
+        self.menu_items.asked();
         // No key of the user's, which the viewer keeps to itself during a drag.
         if inv.id == bae_aex::effect::dialog::ACTION {
             self.open_aex_dialog(inv.params);
@@ -1509,6 +1577,7 @@ impl Shell {
                         taken.record(&notes);
                     }
                     let text = crate::ui::edit_notice(self.document.stage(), &notes);
+                    let text = self.step_notice.after(&inv, None).unwrap_or(text);
                     // The drag that started “… is editing …” ending does not
                     // clear it.
                     let editing_notice = self
@@ -1537,7 +1606,9 @@ impl Shell {
                 ),
                 Outcome::Failed(error) => {
                     tracing::warn!("command `{}` failed: {error}", inv.id);
-                    self.set_notice(ui::failure_notice(&error));
+                    let failure = Some(ui::failure_notice(&error));
+                    let text = self.step_notice.after(&inv, failure);
+                    self.set_notice(text.unwrap_or_default());
                 }
             },
         }
@@ -2619,10 +2690,22 @@ impl Shell {
             return;
         }
         let language_changed = self.menu_lang != lang;
+        // (Made anew when somebody sees it, before the first picture: `about_to_wait`.)
+        if !language_changed && self.hidden.is_some_and(|(_, hidden)| hidden) {
+            return;
+        }
+        let now = Instant::now();
+        // (Plug-ins are found a few at a time: not a new menu bar for each.)
+        if !language_changed && let Some(at) = self.menu_made.later(now) {
+            self.repaint_at = Some(self.repaint_at.map_or(at, |other| other.min(at)));
+            return;
+        }
         self.menu_lang = lang;
         bae_motion::names::set_chinese(lang == bae_ui::Lang::Zh);
         if self.menu.is_some() {
             self.build_menu(language_changed);
+            self.menu_made.done(now);
+            self.menu_items.asked();
         }
         // CEP pages: the host environment (its UI locale) changed, with
         // AE's theme event.
@@ -2783,6 +2866,15 @@ impl Shell {
                 }
             } else if request == bae_ui::settings::IMPORT_SKIN {
                 self.import_skin();
+            } else if request == crate::ae_import::CHOOSE_FOLDER {
+                let mut dialog = rfd::FileDialog::new();
+                if let Some(view) = &self.view {
+                    dialog = dialog.set_parent(&*view.window);
+                }
+                if let Some(folder) = dialog.pick_folder() {
+                    self.workspace.add_ae_folder(&folder);
+                }
+                self.request_redraw();
             } else if request == bae_ui::settings::EXPORT_SKIN {
                 self.export_skin();
             } else if let Some(key) = request.strip_prefix("choose:") {
@@ -2977,6 +3069,13 @@ impl Shell {
             return;
         };
         let mut notices = runtime.take_notices();
+        // (It is off now: the market shows that, and it is not loaded any more.)
+        let off = |n: &bae_plugin::Notice| n.kind == bae_plugin::NoticeKind::TooSlow;
+        if notices.iter().any(off)
+            && let Some(market) = self.app.resource::<Arc<bae_ui_market::Service>>()
+        {
+            market.read_again();
+        }
         if self.plugin_failures.collect(&mut notices) {
             let (text, action) = self.plugin_failures.notice();
             self.set_notice(text);
@@ -3022,13 +3121,26 @@ impl Shell {
     }
 
     /// A GPU allocation failed (once per run): caches already gave memory
-    /// back, BAE goes on; the user learns why frames may have gone missing.
+    /// back, BAE goes on with the last picture; the user learns why.
     fn show_gpu_memory_notice(&mut self) {
-        if bae_media::memory::take_notice() {
-            self.workspace.alert(PendingAlert::new(Alert::ok(
-                AlertKind::Warning,
-                tr(GPU_MEMORY_NOTICE),
-            )));
+        let out = bae_media::memory::take_notice();
+        let borrowed = bae_media::memory::take_borrowed();
+        if out {
+            self.set_notice(tr(GPU_MEMORY_NOTICE).to_owned());
+        }
+        if borrowed {
+            self.set_notice(tr(BORROWED_NOTICE).to_owned());
+        }
+        // Offered once.
+        if (out || borrowed)
+            && !std::mem::replace(&mut self.lower_level_offered, true)
+            && bae_gpu::level::level().lower().is_some()
+            && let Some(view) = &mut self.view
+        {
+            view.status.notice_action = Some(ui::NoticeAction {
+                label: tr("Use a Lower Performance Level").to_owned(),
+                invocation: Invocation::new(ui::performance::LOWER),
+            });
         }
         if let Some(crowded) = bae_media::memory::take_crowded() {
             self.set_notice(crowded_notice(&crowded));
@@ -3103,7 +3215,9 @@ impl Shell {
         (last + interval).saturating_duration_since(Instant::now())
     }
 
+    #[track_caller]
     fn request_redraw(&self) {
+        self.redraws.asked(std::panic::Location::caller());
         if let Some(view) = &self.view {
             view.window.request_redraw();
             // Floating windows on: a covered or minimized window may not be
@@ -3276,6 +3390,14 @@ impl Shell {
             &pages,
             &wake,
         );
+        #[cfg(windows)]
+        {
+            let ended = self.cep.take_ended();
+            if !ended.is_empty() {
+                view.window.request_redraw();
+            }
+            frame.set_ended(ended, &open);
+        }
         self.cep.flyouts(drawn.menus, drawn.chosen);
         if self.cep.waiting() {
             view.egui_ctx
@@ -3327,7 +3449,8 @@ impl Shell {
             .clone()
     }
 
-    /// Idle time for AE plug-ins that asked for it (AEGP idle hooks), with
+    /// What the AE plug-ins that stay go by ([`bae_aex::stay`]), and
+    /// idle time for effects that asked for it (AEGP idle hooks), with
     /// the active comp and the project's revision; the scripts they run
     /// (AEGP_ExecuteScript) run in ExtendScript's main engine, as in AE.
     /// A plug-in busy rendering gets it on a later tick.
@@ -3341,12 +3464,30 @@ impl Shell {
         let facts = active
             .as_ref()
             .and_then(|c| bae_render::eval::comp_facts(self.document.stage(), c));
+        if self.smoke.is_none()
+            && let Some(view) = &self.view
+            && let Some(owner) = self.owner_window()
+        {
+            let front = view.window.has_focus()
+                || self.floats.borrow().any_focused()
+                || bae_platform::process::is_in_front();
+            bae_aex::stay::tell(owner, front, facts.as_ref(), stamp);
+        }
         let mut changed = false;
-        bae_aex::effect::idle(facts.as_ref(), stamp, &mut |plugin, source| {
-            let inv = Invocation::with_params(
-                bae_script::RUN_SCRIPT,
-                serde_json::json!({ "session": "main", "source": source, "name": plugin }),
-            );
+        bae_aex::effect::idle(facts.as_ref(), stamp, &mut |plugin, asked| {
+            let mut source = asked.source.clone();
+            if let Some(step) = asked.step.as_ref().filter(|step| !step.name.is_empty()) {
+                // (It names the step the user undoes.)
+                let name = serde_json::json!(step.name);
+                source.insert_str(0, &format!("app.beginUndoGroup({name}); "));
+            }
+            let mut params =
+                serde_json::json!({ "session": "main", "source": source, "name": plugin });
+            if let Some(step) = &asked.step {
+                let group = bae_aex::effect::scripts::undo_group(plugin, step);
+                params[bae_model::UNDO_GROUP] = serde_json::json!(group);
+            }
+            let inv = Invocation::with_params(bae_script::RUN_SCRIPT, params);
             let (outcome, output) = self.document.run_with_output(&inv);
             changed |= matches!(outcome, Outcome::Changed);
             let stamp = self.document.stage().revision();
@@ -3937,6 +4078,33 @@ impl Shell {
         false
     }
 
+    /// Whether nobody sees any of BAE's windows ([`seen`]): then they are not drawn.
+    fn is_hidden(&mut self, now: Instant) -> bool {
+        // (Those count the pictures that come to the screen.)
+        let Some(view) = &self.view else {
+            return false;
+        };
+        // (Windows shows a window empty that has not been drawn yet.)
+        let empty = cfg!(windows) && self.last_present.is_none();
+        if self.smoke.is_some() || self.play_report.is_some() || empty {
+            return false;
+        }
+        let fresh = |at: Instant| now.saturating_duration_since(at) < seen::LOOK;
+        if self.hidden.is_none_or(|(at, _)| !fresh(at)) {
+            let hidden = seen::hidden(&view.window)
+                && self.floats.borrow().windows().all(|w| seen::hidden(w));
+            tracing::debug!(target: "bae_why", hidden, looked_us = now.elapsed().as_micros());
+            self.hidden = Some((now, hidden));
+        }
+        self.hidden.is_some_and(|(_, hidden)| hidden)
+    }
+
+    /// Where nobody sees the windows: the interface has no other pass before this.
+    fn next_hidden_pass(&self) -> Option<Instant> {
+        self.hidden.filter(|(_, hidden)| *hidden)?;
+        Some(self.passed? + seen::PACE)
+    }
+
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         // Floating windows on: every window asking draws one frame (it draws
         // them all).
@@ -3944,6 +4112,25 @@ impl Shell {
             && std::mem::replace(&mut self.redrawn, true)
         {
             return;
+        }
+        // Nobody sees it: what goes on in the interface goes on, a few times a second and
+        // without a picture. (A command may wait for the pass, `CommitGate`.)
+        let now = Instant::now();
+        let hidden = self.is_hidden(now);
+        if hidden
+            && !self.gate.is_waiting()
+            && let Some(at) = self.next_hidden_pass().filter(|at| now < *at)
+        {
+            self.repaint_at = Some(self.repaint_at.map_or(at, |other| other.min(at)));
+            return;
+        }
+        if self.owed && !hidden {
+            // The first picture after a while that nobody saw has the menu bar as it is now.
+            self.menu_items.asked();
+        }
+        (self.passed, self.owed) = (Some(now), hidden);
+        if let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>() {
+            session.lock().set_window_seen(!hidden);
         }
         if let Some(locks) = self.app.resource::<bae_ui::keylocks::KeyLocks>() {
             locks.set_caps_lock(caps_lock::on());
@@ -4038,6 +4225,21 @@ impl Shell {
         let resources = self.app.resources();
         let mut invocations = Vec::new();
         let opening = self.reading.as_ref().map(|job| job.path.as_path());
+        let events = input.events.len();
+        // What a command can be done to changes with a click or a key, not with a move.
+        let only_moves = |e: &egui::Event| {
+            use egui::Event::{MouseMoved, MouseWheel, PointerGone, PointerMoved, Zoom};
+            matches!(
+                e,
+                PointerMoved(_) | PointerGone | MouseMoved(_) | MouseWheel { .. } | Zoom(_)
+            )
+        };
+        if !input.events.iter().all(only_moves) {
+            self.menu_items.asked();
+        }
+        let heard = self.heard.take();
+        let before_ui = Instant::now();
+        bae_ui::keymap::note_presses(&view.egui_ctx, &input.events);
         let output = view.egui_ctx.run_ui(input, |ui| {
             invocations = workspace.ui(ui, status, document, resources);
             // A project dropped where no panel took it opens (#866).
@@ -4049,6 +4251,17 @@ impl Shell {
             }
         });
         self.ui_passes += 1;
+        let ui_took = before_ui.elapsed();
+        let causes = view.egui_ctx.repaint_causes();
+        let session = self.app.resource::<bae_ui_motion::SharedSession>();
+        // (A pass nobody sees is no picture.)
+        let works = hidden
+            || session.is_some_and(|s| s.lock().is_playing())
+            || crate::view_state::rendering(&self.app).is_some();
+        let now = Instant::now();
+        if let Some(told) = self.redraws.drawn(now, &causes, events, works) {
+            tracing::info!("{told}");
+        }
         // The floating windows' passes (run inside the main one).
         let (float_passes, float_textures) = {
             let mut floats = self.floats.borrow_mut();
@@ -4087,7 +4300,20 @@ impl Shell {
                     .is_some_and(|w| self.cep.page_takes_edit_keys(&w));
             #[cfg(not(target_os = "macos"))]
             let text_focus = view.egui_ctx.text_edit_focused() || float_typing;
-            menu.sync(workspace.keymap(), &cx, text_focus);
+            let now = Instant::now();
+            // Where nobody sees the windows it waits until they are seen again, but for what
+            // a command changed: macOS shows the menu bar of a minimized window too.
+            let waits = hidden && !self.menu_items.is_asked();
+            match self.menu_items.later(now) {
+                _ if waits => {}
+                None => {
+                    menu.sync(workspace.keymap(), &cx, text_focus);
+                    self.menu_items.done(now);
+                }
+                Some(at) => {
+                    self.repaint_at = Some(self.repaint_at.map_or(at, |other| other.min(at)));
+                }
+            }
             #[cfg(windows)]
             win_keys::follow(workspace.keymap());
             menu.sync_recent_presets(resources);
@@ -4103,11 +4329,10 @@ impl Shell {
             menu.sync_preview_visibility(&view.window, resources);
         }
         let alone = copies(&output.platform_output).then(clipboard::alone);
-        view.egui_state.handle_platform_output_with_event_loop(
-            &view.window,
-            event_loop,
-            output.platform_output,
-        );
+        let mut platform = output.platform_output;
+        settle_cursor(&view.window, &mut platform);
+        view.egui_state
+            .handle_platform_output_with_event_loop(&view.window, event_loop, platform);
         drop(alone);
 
         // Root-viewport commands from the UI (custom title bar: drag, minimize,
@@ -4166,9 +4391,10 @@ impl Shell {
                 ..SurfaceOptions::default()
             };
             let mut floats = self.floats.borrow_mut();
-            for pass in float_passes {
+            for mut pass in float_passes {
                 if let Some(f) = floats.get_mut(pass.id) {
                     f.typing = pass.platform.ime.is_some();
+                    settle_cursor(&f.window, &mut pass.platform);
                     let _alone = copies(&pass.platform).then(clipboard::alone);
                     f.state.handle_platform_output_with_event_loop(
                         &f.window,
@@ -4219,16 +4445,22 @@ impl Shell {
 
         let mut presented = false;
         let mut device_lost = false;
+        let mut drew = Duration::ZERO;
         // While the window is covered there is no frame to draw in: the
         // surface asks the window itself each time. The last `Occluded` event
         // is not relied on: if the one that ends it did not come, the old
         // picture would stay for good (#1160).
         let before = Instant::now();
-        let frame = view.surface.acquire();
+        let frame = if hidden {
+            Ok(None)
+        } else {
+            view.surface.acquire()
+        };
         let waited = before.elapsed();
         match frame {
             Ok(Some(frame)) => {
                 view.renderer.set_white(view.surface.white());
+                let before = Instant::now();
                 view.renderer.render(
                     &view.gpu,
                     &view.egui_ctx,
@@ -4240,6 +4472,7 @@ impl Shell {
                 view.window.pre_present_notify();
                 let suboptimal = frame.is_suboptimal();
                 frame.present();
+                drew = before.elapsed();
                 if let Some(session) = session {
                     session.lock().frame_presented(Instant::now());
                 }
@@ -4260,7 +4493,7 @@ impl Shell {
                     Err(GpuError::DeviceLost(_)) => device_lost = true,
                     Err(error) => tracing::warn!("frame skipped: {error}"),
                     // (macOS says the same of a window it does not show.)
-                    Ok(_) if cfg!(windows) && view.surface.behind() => {
+                    Ok(_) if cfg!(windows) && !hidden && view.surface.behind() => {
                         tracing::debug!("the GPU is behind: this frame is left out");
                         view.window.request_redraw();
                     }
@@ -4289,7 +4522,7 @@ impl Shell {
             }
         }
         if native_floating {
-            if !device_lost {
+            if !device_lost && !hidden {
                 device_lost = self.present_floats(float_frames, background);
                 // Nothing presented to a hidden main window paces the frames:
                 // count this one as shown, so idle repaints wait a refresh.
@@ -4316,6 +4549,7 @@ impl Shell {
         view.gpu.poll();
         if let Some(shapes) = screenshot_shapes
             && (presented || view.surface.behind())
+            && !hidden
             && !device_lost
         {
             let ppp = output.pixels_per_point;
@@ -4333,6 +4567,12 @@ impl Shell {
         }
 
         if presented {
+            if self.last_present.is_none()
+                && let Some(card) = crate::graphics_card::started()
+            {
+                self.editing_notice_at = None;
+                (view.status).say(tr(CARD_NOTICE).replace("{card}", &card));
+            }
             self.last_present = Some(Instant::now());
             if let Some(updates) = &mut self.workspace.updates {
                 updates.window_shown(Instant::now());
@@ -4350,7 +4590,12 @@ impl Shell {
             // that the UI never stalls, and how much of it was waiting for
             // the screen or the GPU.
             let waited = waited.as_secs_f32() * 1000.0;
-            tracing::debug!(target: "bae_frame", ms, waited);
+            // `ui`: the panels; `draw`: their picture given to the GPU; `age`: since the
+            // oldest move or click it shows.
+            let ui = ui_took.as_secs_f32() * 1000.0;
+            let draw = drew.as_secs_f32() * 1000.0;
+            let age = heard.map_or(0.0, |at| at.elapsed().as_secs_f32() * 1000.0);
+            tracing::debug!(target: "bae_frame", ms, waited, ui, draw, age, events);
             let status = &mut view.status;
             status.frame_ms = if status.frames == 0 {
                 ms
@@ -4585,6 +4830,23 @@ fn copies(output: &egui::PlatformOutput) -> bool {
     commands.any(|c| matches!(c, CopyText(_) | CopyImage(_)))
 }
 
+/// The pointer of a pass, for the system to show: one of BAE's own
+/// ([`bae_ui::cursor`]) or one of the system's.
+fn settle_cursor(window: &Window, output: &mut egui::PlatformOutput) {
+    bae_ui::cursor::settle(output);
+    #[cfg(target_os = "macos")]
+    {
+        let own = output.cursor_image.take();
+        if own.is_some() {
+            // (What is under it: `None` would hide the pointer.)
+            output.cursor_icon = egui::CursorIcon::Default;
+        }
+        mac_cursor::show(window, own.as_ref(), window.scale_factor() as f32);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
+}
+
 /// Where the pointer is at an event that comes without its moves: while the Finder or the
 /// Explorer drags files over a window, the window hears of the files and not of the pointer,
 /// and the panel under it is the one that takes them. (Nor does macOS say where a trackpad's
@@ -4729,7 +4991,7 @@ fn feed_event(
     // Numpad keys are their own keys in AE's shortcuts (#261).
     if let WindowEvent::KeyboardInput { event: key, .. } = event
         && let winit::keyboard::PhysicalKey::Code(code) = key.physical_key
-        && let Some(pad) = numpad::key(code, &key.logical_key)
+        && let Some(pad) = numpad::key(code, &key.logical_key, numpad::insert_is_the_pads(held))
     {
         // egui-winit sends no event for numpad `*`: the modifiers held now.
         numpad::rewrite(
@@ -4740,6 +5002,14 @@ fn feed_event(
             key.repeat,
             held.now,
         );
+    }
+    // egui-winit leaves this to egui (`bae_ui::keymap::note_presses`).
+    if let WindowEvent::KeyboardInput { event: key, .. } = event {
+        for event in state.egui_input_mut().events.iter_mut().skip(before) {
+            if let egui::Event::Key { repeat, .. } = event {
+                *repeat = key.repeat;
+            }
+        }
     }
     (response, before)
 }
@@ -4974,7 +5244,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                         .current()
                         .bool("startup_repair.show_system_compatibility_issues")
                 {
-                    self.set_notice(tr("BAE is using software rendering. Check that a hardware GPU driver is available.").to_owned());
+                    self.set_notice(tr("BAE found no graphics card it can use: the processor draws, which is much slower. If this computer has one, update its driver.").to_owned());
                 }
                 if self.menu.is_none() {
                     self.menu_lang = bae_ui::i18n::lang();
@@ -5004,6 +5274,9 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if matches!(event, WindowEvent::Focused(true)) {
+            pointer_size::read();
+        }
         if let WindowEvent::Focused(front) = event
             && let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>()
         {
@@ -5016,6 +5289,15 @@ impl ApplicationHandler<UserEvent> for Shell {
         if matches!(event, WindowEvent::Resized(_)) {
             self.redrawn = false;
         }
+        if matches!(
+            event,
+            WindowEvent::Focused(_)
+                | WindowEvent::Occluded(_)
+                | WindowEvent::Resized(_)
+                | WindowEvent::Moved(_)
+        ) {
+            self.hidden = None;
+        }
         // The user is at work: a shared folder's large compaction waits
         // (#1110).
         if matches!(
@@ -5026,6 +5308,12 @@ impl ApplicationHandler<UserEvent> for Shell {
                 | WindowEvent::CursorMoved { .. }
         ) {
             self.document.note_activity();
+        }
+        if matches!(
+            event,
+            WindowEvent::MouseInput { .. } | WindowEvent::CursorMoved { .. }
+        ) {
+            self.heard.get_or_insert_with(Instant::now);
         }
         // Moving the pointer alone holds nothing back.
         match &event {
@@ -5047,7 +5335,7 @@ impl ApplicationHandler<UserEvent> for Shell {
         {
             self.pressed_in = state.is_pressed().then_some(id);
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if let WindowEvent::MouseInput {
             state: winit::event::ElementState::Pressed,
             ..
@@ -5148,8 +5436,8 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.request_redraw();
                 }
             }
-            UserEvent::Folders(crate::folders::Told::List(folders)) => {
-                self.workspace.set_folders(&folders);
+            UserEvent::Folders(crate::folders::Told::List(folders, unused)) => {
+                self.workspace.set_folders(&folders, &unused);
                 self.request_redraw();
             }
             UserEvent::Folders(crate::folders::Told::Searched(text)) => {
@@ -5480,6 +5768,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             .resource::<bae_ui_motion::SharedSession>()
             .and_then(|s| s.lock().playback_deadline())
         {
+            let at = self.next_hidden_pass().map_or(at, |next| at.max(next));
             if at <= now {
                 self.request_redraw();
             } else {
@@ -5492,6 +5781,16 @@ impl ApplicationHandler<UserEvent> for Shell {
                 self.request_redraw();
             } else {
                 deadline = Some(deadline.map_or(at, |d| d.min(at)));
+            }
+        }
+        // Not every system says that a window is seen again.
+        if self.owed {
+            if self.is_hidden(now) {
+                let at = now + seen::LOOK_AGAIN;
+                deadline = Some(deadline.map_or(at, |d| d.min(at)));
+            } else {
+                self.sync_menus();
+                self.request_redraw();
             }
         }
         event_loop.set_control_flow(deadline.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));

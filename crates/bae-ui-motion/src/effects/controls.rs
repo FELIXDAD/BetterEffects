@@ -697,6 +697,14 @@ pub(crate) fn show(
                         index.entries()
                     })
                     .unwrap_or_default();
+                let session = crate::common::session(cx.resources);
+                let can_save = crate::presets::save::can_save(cx.stage, &session);
+                let save = format!("{}...", tr("Save Selection as Animation Preset"));
+                if ui.add_enabled(can_save, egui::Button::new(save)).clicked() {
+                    cx.invoke(crate::actions::ids::SAVE_PRESET);
+                    ui.close();
+                }
+                ui.separator();
                 let mut available = false;
                 for preset in indexed.iter() {
                     if preset.effect.as_ref() != Some(&match_name) {
@@ -704,15 +712,7 @@ pub(crate) fn show(
                     }
                     available = true;
                     if ui.button(&preset.name).clicked() {
-                        let time = query::to_key_time(cx.stage, effect, now);
-                        let parts = preset.parts();
-                        let values = parts.content.effects.iter().flat_map(|e| &e.values);
-                        let edits: Vec<_> = values.map(|(attr,value)| {
-                            json!({"path":effect,"time":time,"attr":attr,"value":value})
-                        }).collect();
-                        if !edits.is_empty() {
-                            cx.invoke_with("attr.set_many", json!({"edits":edits}));
-                        }
+                        crate::presets::apply_onto(cx, effect, &preset.source());
                         ui.close();
                     }
                 }
@@ -733,6 +733,14 @@ pub(crate) fn show(
                     };
                     ui.colored_label(color::TEXT_DISABLED, text);
                 });
+                if bae_model::effect::left_out(&match_name).is_none() {
+                    ui.horizontal(|ui| {
+                        ui.add_space(24.0);
+                        let hint = tr("Why: see Preferences > Plug-in & Script Folders");
+                        let text = egui::RichText::new(hint).color(color::TEXT_DISABLED);
+                        ui.add(egui::Label::new(text).truncate());
+                    });
+                }
             }
         }
     }
@@ -1356,16 +1364,16 @@ fn param_row(
                     .iter()
                     .map(|(id, value)| json!({"path": effect, "attr": param_attr(*id), "time": t, "value": value}))
                     .collect();
-                if !spec.is_animated() && !sync.is_empty() {
-                    cx.invoke_with("attr.set_many", json!({"edits": sync}));
-                }
-                cx.invoke_with(
-                    "attr.set_animated",
-                    json!({"path": effect, "attr": attr, "animated": !spec.is_animated(), "time": t}),
-                );
-                if spec.is_animated() && !sync.is_empty() {
-                    cx.invoke_with("attr.set_many", json!({"edits": sync}));
-                }
+                let on = !spec.is_animated();
+                cx.one_step_named(common::stopwatch_step(on), |cx| {
+                    if on && !sync.is_empty() {
+                        cx.invoke_with("attr.set_many", json!({"edits": sync}));
+                    }
+                    common::set_stopwatches(cx, [effect], &attr, on, now);
+                    if !on && !sync.is_empty() {
+                        cx.invoke_with("attr.set_many", json!({"edits": sync}));
+                    }
+                });
             }
         }
         // A name without a stopwatch starts where the stopwatch would be.

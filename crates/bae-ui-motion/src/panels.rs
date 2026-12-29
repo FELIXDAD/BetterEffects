@@ -288,13 +288,8 @@ fn prop_row(
                 common::goto(ui, left + PROP_STOPWATCH);
                 let mut on = spec.is_animated();
                 if widgets::stopwatch_for(ui, &mut on, tr(label)).clicked() {
-                    for p in std::iter::once(path).chain(also) {
-                        cx.invoke_with(
-                            "attr.set_animated",
-                            json!({"path": p, "attr": attr, "animated": !spec.is_animated(),
-                                "time": query::to_key_time(stage, p, now)}),
-                        );
-                    }
+                    let paths = std::iter::once(path).chain(also);
+                    common::set_stopwatches(cx, paths, attr, !spec.is_animated(), now);
                 }
             }
             common::goto(ui, left + PROP_NAME);
@@ -328,6 +323,7 @@ fn prop_row(
                     mixed,
                     unlinked: !query::constrained(stage, path, attr),
                     range: common::value_range(stage, path, attr),
+                    ..Default::default()
                 };
                 let right = left + size.x - PROP_MARGIN;
                 let edit = match choice(ui, id, stage, path, attr, &v, label, right) {
@@ -1196,6 +1192,9 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "选择一个图层以查看其属性。",
     ),
     ("Master Volume", "主音量"),
+    ("Left and Right", "左和右"),
+    // After a mask's feather and expansion.
+    (" pixels", " 像素"),
     ("Left output level", "左输出电平"),
     ("Right output level", "右输出电平"),
     // Preview panel

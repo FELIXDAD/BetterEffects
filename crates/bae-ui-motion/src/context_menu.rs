@@ -9,7 +9,7 @@ use egui::Ui;
 
 use crate::catalog::{self, Node};
 use crate::common;
-use crate::timeline::{catalog_node, catalog_nodes};
+use crate::timeline::{catalog_node, catalog_nodes, room_for_marks};
 
 /// One line of a context menu.
 #[derive(Clone, Copy, Debug)]
@@ -403,6 +403,16 @@ fn native_catalog_item(
     });
 }
 
+/// What of the catalog `entry` puts into its menu.
+fn from_catalog(entry: &Entry) -> &'static [Node] {
+    match *entry {
+        Menu(path) => find(path).map_or(&[], std::slice::from_ref),
+        Items(path) => children(path),
+        Only(_, entry) => from_catalog(entry),
+        _ => &[],
+    }
+}
+
 fn show_entries(
     ui: &mut Ui,
     cx: &mut PanelContext<'_>,
@@ -412,6 +422,7 @@ fn show_entries(
     kind: u8,
 ) -> Option<&'static str> {
     let mut chosen = None;
+    room_for_marks(ui, cx, entries.iter().flat_map(from_catalog));
     for e in entries {
         match *e {
             Only(kinds, entry) => {

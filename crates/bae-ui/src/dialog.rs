@@ -209,6 +209,11 @@ fn show_window<R>(
     out.filter(|_| keep)
 }
 
+/// The dialog `id` is in the middle of the app's window again, wherever it was moved.
+pub fn center_again(ctx: &egui::Context, id: Id) {
+    ctx.data_mut(|d| d.remove::<Pos2>(id.with("center")));
+}
+
 /// [`show_window`]'s body, compiled once for every dialog (not once per
 /// contents closure). Whether the contents' result counts: not when the title
 /// bar closed the window or the window was not shown.
@@ -1119,6 +1124,18 @@ pub fn dropdown_sized(
     choices: &[Choice<'_>],
     size: Vec2,
 ) -> egui::Response {
+    let id = ui.id().with(id_salt);
+    choice_dropdown(ui, id, selected, choices, size)
+}
+
+/// What every [`dropdown_sized`] does: one for them all.
+fn choice_dropdown(
+    ui: &mut Ui,
+    id: egui::Id,
+    selected: &mut usize,
+    choices: &[Choice<'_>],
+    size: Vec2,
+) -> egui::Response {
     let width = size.x;
     let entries: Vec<(&str, bool)> = choices
         .iter()
@@ -1128,7 +1145,6 @@ pub fn dropdown_sized(
             Choice::Separator => None,
         })
         .collect();
-    let id = ui.id().with(id_salt);
     let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
     let current = entries.get(*selected).map_or("", |e| e.0);
     resp = resp.labeled_value(egui::WidgetType::ComboBox, current, current);

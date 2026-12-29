@@ -46,15 +46,17 @@ mod sublayer;
 mod text;
 mod time;
 mod value;
+mod whole;
 
 pub use asset::{AssetFile, AssetResolver, PathMapping, Resolution};
 pub use attr::{AttrSpec, Ease, Expression, Interpolation, Keyframe, KeyframeFlags};
 pub use attr_map::{AttrMap, AttrName};
 pub use child_order::Place;
-pub use cold_sort::ColdSort;
+pub use cold_sort::{ColdCollect, ColdSort};
 pub use command::{
     BY_ITSELF, Command, CommandError, CommandInfo, CommandOutput, CommandRegistry, DynCommand,
-    PREVIEW, ParamsSchema, UNDO_GROUP, schema_in, take_by_itself, take_preview, take_undo_group,
+    PREVIEW, ParamsSchema, UNDO_GROUP, UNDO_LABEL, schema_in, take_by_itself, take_preview,
+    take_undo_group, take_undo_label,
 };
 pub use compose::{Opinion, PrimView};
 pub use effect::{

@@ -47,7 +47,9 @@ pub(crate) fn property_menu_entries(
             .is_some_and(|v| bae_model::schema::is_animatable(v.prim_type(), attr));
     let slider = crate::effects::param_of(stage, path, attr)
         .is_some_and(|(_, p)| matches!(p.kind, bae_model::effect::ParamKind::Slider { .. }));
-    let edit_value = on_layer && crate::dialogs::TransformKind::of_attr(attr).is_some() || slider;
+    let edit_value = on_layer
+        && (attr == common::LEVELS || crate::dialogs::TransformKind::of_attr(attr).is_some())
+        || slider;
     let separable = on_layer
         && matches!(
             attr,
@@ -256,6 +258,8 @@ fn run_property_entry(
                 crate::dialogs::slider_value(cx, path, &param, title, now);
             }
         }
+        // (AE 26.2.1; as a double click on one of its keyframes.)
+        "Edit Value..." if attr == common::LEVELS => cx.open_panel("audio"),
         "Edit Value..." => {
             if let (Some(kind), Some(info)) = (
                 crate::dialogs::TransformKind::of_attr(attr),
@@ -404,9 +408,30 @@ pub(crate) fn menu_title(title: &'static str) -> &'static str {
     }
 }
 
+/// Points before the text of a line, in a menu that has switches: those that are on have a mark
+/// there.
+const MARK_ROOM: f32 = 17.0;
+
+/// The lines of the menu `ui` have room for a mark if one of `nodes` is a switch (as in the menu
+/// bar, and in AE).
+pub(crate) fn room_for_marks(
+    ui: &mut Ui,
+    cx: &PanelContext<'_>,
+    nodes: impl IntoIterator<Item = &'static Node>,
+) {
+    let switch = |node: &'static Node| match node {
+        Node::Item(it) => crate::menus::is_checked(cx.stage, cx.resources, it).is_some(),
+        _ => false,
+    };
+    if nodes.into_iter().any(switch) {
+        ui.spacing_mut().button_padding.x = MARK_ROOM;
+    }
+}
+
 /// Catalog entries as menu entries. AE sorts the marked items of a group by their
 /// localized title.
 pub(crate) fn catalog_nodes(ui: &mut Ui, cx: &mut PanelContext<'_>, nodes: &'static [Node]) {
+    room_for_marks(ui, cx, nodes);
     let mut i = 0;
     while i < nodes.len() {
         if matches!(&nodes[i], Node::Item(it) if it.sorted) {
@@ -461,12 +486,11 @@ fn catalog_item(ui: &mut Ui, cx: &mut PanelContext<'_>, it: &'static catalog::It
     let enabled = crate::context_menu::runs(cx, it);
     let title = tr(menu_title(it.title));
     let mut line = ui.add_enabled(enabled, egui::Button::new(title));
-    // A switch that is on has a mark, as in the menu bar (AE). There is room for it before
-    // every line.
+    // A switch that is on has a mark, as in the menu bar (AE), in [`MARK_ROOM`].
     if let Some(on) = crate::menus::is_checked(cx.stage, cx.resources, it) {
         line = line.labeled_toggle(egui::WidgetType::Button, title, on);
         if on {
-            let center = line.rect.left_center() + egui::vec2(1.0, 0.0);
+            let center = line.rect.left_center() + egui::vec2(MARK_ROOM / 2.0, 0.0);
             let mark = egui::Rect::from_center_size(center, egui::vec2(12.0, 12.0));
             let color = ui.visuals().text_color();
             bae_ui::widgets::paint_check(ui.painter(), mark, color);
