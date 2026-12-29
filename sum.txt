@@ -1,0 +1,6 @@
+0  cargo build --release --locked -p bae-aex-runner; mkdir -p built; cp target/release/bae-aex-runner.exe built/; ls -la target/release/bae-aex-runner.exe
+0  python -c "import ctypes as C; k=C.WinDLL('kernel32'); k.LoadLibraryExW.restype=C.c_void_p; k.GetProcAddress.restype=C.c_void_p; k.GetProcAddress.argtypes=[C.c_void_p,C.c_char_p]; m=k.LoadLibraryExW(r'target\release\bae-aex-runner.exe',None,1); print('release file:',{n:C.c_uint32.from_address(k.GetProcAddress(m,n.encode())).value for n in ('NvOptimusEnablement','AmdPowerXpressRequestHighPerformance')})"
+0  cargo clippy -p bae-aex-runner --all-targets --no-deps -- -D warnings
+0  cargo build -p bae-aex-runner --bins --examples
+0  cargo test -p bae-aex-runner --test fast_card --test suites --test unseen --test unseen_idle --test idle --no-fail-fast
+0  cargo test -p bae-aex-runner --lib --no-fail-fast

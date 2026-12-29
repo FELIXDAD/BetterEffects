@@ -1,0 +1,1 @@
+release file: {'NvOptimusEnablement': 1, 'AmdPowerXpressRequestHighPerformance': 1}

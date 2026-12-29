@@ -1,0 +1,76 @@
+warning: constant `STRAIGHT` is never used
+  --> crates\bae-render\src\color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INWARDS` is never used
+  --> crates\bae-render\src\color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+warning: method `for_one_frame` is never used
+   --> crates\bae-render\src\source.rs:213:19
+    |
+158 | impl GpuImage {
+    | ------------- method in this implementation
+...
+213 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+
+warning: field `revision` is never read
+  --> crates\bae-render\src\source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+
+warning: `bae-render` (lib) generated 4 warnings
+   Compiling bae-aex-runner v0.2.5 (D:\a\BetterEffects\BetterEffects\crates\bae-aex-runner)
+    Finished `test` profile [unoptimized] target(s) in 3.22s
+     Running tests\fast_card.rs (target\debug\build\bae-aex-runner/5f6c56a2fb58f51e\out\fast_card-5f6c56a2fb58f51e.exe)
+
+running 1 test
+test the_runner_asks_for_the_fast_graphics_card ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\idle.rs (target\debug\build\bae-aex-runner/2acb9edb877e0bb7\out\idle-2acb9edb877e0bb7.exe)
+
+running 1 test
+test bae_goes_on_while_an_idle_hook_takes_long ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.48s
+
+     Running tests\suites.rs (target\debug\build\bae-aex-runner/e1702060c5c0444f\out\suites-e1702060c5c0444f.exe)
+
+running 4 tests
+test what_suites_nobody_has_cost ... ignored, a measurement; needs After Effects
+test a_plugin_calls_the_other_effects_on_its_layer ... ok
+test a_plugin_gets_the_suite_another_offers ... ok
+test layers_told_once_are_the_ones_told_whole ... ok
+
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.46s
+
+     Running tests\unseen.rs (target\debug\build\bae-aex-runner/bb4246d2fdc5aad7\out\unseen-bb4246d2fdc5aad7.exe)
+
+running 4 tests
+test what_plugins_draw_and_open ... ignored, a list; needs After Effects' plug-ins
+test it_waits_and_bae_ends ... ok
+test a_plugin_that_waits_unseen_ends_with_bae ... ok
+test only_windows_the_user_asked_for_are_seen ... ok
+
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 12.82s
+
+     Running tests\unseen_idle.rs (target\debug\build\bae-aex-runner/f5c2f3cc93dbfbd5\out\unseen_idle-f5c2f3cc93dbfbd5.exe)
+
+running 1 test
+test what_is_asked_in_idle_time_waits_for_the_user ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.14s
+
