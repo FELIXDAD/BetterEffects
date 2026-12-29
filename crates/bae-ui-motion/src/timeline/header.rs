@@ -21,6 +21,24 @@ fn render_time_color(a: theme::Appearance) -> egui::Color32 {
 /// The ruler's ticks.
 const TICK: egui::Color32 = egui::Color32::from_rgb(0x5f, 0x5f, 0x5f);
 
+/// Where the time navigator goes from the start of the comp to its end.
+pub(super) fn navigator_span(ruler: Rect) -> Rect {
+    let y = ruler.top() + 2.0;
+    Rect::from_x_y_ranges(ruler.left() + PAD..=ruler.right() - PAD, y..=y + 8.0)
+}
+
+/// The time navigator, with AE's blue half-pills just outside its ends.
+pub(super) fn paint_navigator(p: &egui::Painter, nav: Rect) {
+    p.rect_filled(nav, 0.0, color::NAVIGATOR);
+    p.rect_stroke(
+        nav,
+        0.0,
+        Stroke::new(1.0, color::APP_BG),
+        egui::StrokeKind::Outside,
+    );
+    handle_caps(p, nav, 6.0);
+}
+
 /// AE's blue half-pill handles, `w` wide, 1 pt outside both ends of `bar`.
 fn handle_caps(p: &egui::Painter, bar: Rect, w: f32) {
     let r = (w as u8).min((bar.height() / 2.0) as u8);
@@ -52,6 +70,13 @@ fn handle_caps(p: &egui::Painter, bar: Rect, w: f32) {
         },
         color::ACCENT,
     );
+}
+
+/// The `nth` button of the comp from the right in the header `head`: the Graph Editor's 21.5 pt
+/// left of the time ruler, the others 24 pt apart.
+pub(super) fn comp_switch(head: Rect, cols: &Cols, nth: usize) -> Rect {
+    let x = head.left() + cols.viewport - 21.5 - 24.0 * nth as f32;
+    Rect::from_center_size(pos2(x, head.top() + 13.0), vec2(20.0, 20.0))
 }
 
 /// The zoom slider's track.
@@ -203,21 +228,10 @@ impl TimelinePanel {
 
         // Search field, between the current time and the comp switches
         // (AE 26: from 100 pt to 374 pt, 18 pt high).
-        let left = head.left() + 100.0;
-        let right = (head.left() + 374.0).min(head.left() + cols.viewport - 6.5 * 24.0);
-        if right - left > 60.0 {
-            self.search_ui(
-                ui,
-                Rect::from_min_max(pos2(left, head.top() + 4.0), pos2(right, head.top() + 22.0)),
-            );
-        }
+        self.search_ui(ui, head, cols);
 
-        // Graph Editor switch (AE's comp button; Shift+F3), 21.5 pt left of
-        // the time ruler; the other switches 24 pt apart.
-        let ge = Rect::from_center_size(
-            pos2(head.left() + cols.viewport - 21.5, head.top() + 13.0),
-            vec2(20.0, 20.0),
-        );
+        // Graph Editor switch (AE's comp button; Shift+F3).
+        let ge = comp_switch(head, cols, 0);
         let gresp = ui.interact(ge, ui.id().with("graph_editor_switch"), Sense::click());
         if gresp.clicked() {
             self.graph_mode = !self.graph_mode;
@@ -244,7 +258,7 @@ impl TimelinePanel {
 
         // AE's order: Draft 3D, the Mini-Flowchart, Hide Shy Layers, Frame
         // Blending, Motion Blur, Graph Editor.
-        let flow = ge.translate(vec2(-4.0 * 24.0, 0.0));
+        let flow = comp_switch(head, cols, 4);
         let title = tr("Composition Mini-Flowchart");
         let button = ui
             .interact(flow, ui.id().with("mini_flow"), Sense::click())
@@ -290,8 +304,7 @@ impl TimelinePanel {
         .enumerate()
         {
             // Draft 3D sits left of the Mini-Flowchart.
-            let slot = if i == 3 { 5.0 } else { i as f32 + 1.0 };
-            let r = ge.translate(vec2(-24.0 * slot, 0.0));
+            let r = comp_switch(head, cols, if i == 3 { 5 } else { i + 1 });
             let on = enabled && bool_attr(cx.stage, &info.path, attr);
             let mut cell = ui.new_child(
                 egui::UiBuilder::new()
@@ -323,10 +336,23 @@ impl TimelinePanel {
             resp.on_hover_text(tr(tip));
         }
 
+        self.column_titles(ui, colrow, cols, axis.left);
+        let numbers = (start_frame, frames_first);
+        self.ruler(ui, cx, session, info, head, colrow, axis, now, numbers);
+    }
+
+    /// The titles of the columns in `colrow`, left of the time graph.
+    pub(super) fn column_titles(
+        &mut self,
+        ui: &mut Ui,
+        colrow: Rect,
+        cols: &Cols,
+        graph_left: f32,
+    ) {
         // Column headers (right-click: AE's Hide This / Columns ▸ menu).
         let clip = ui.clip_rect();
         let mut outline_clip = clip;
-        outline_clip.max.x = outline_clip.max.x.min(axis.left - 2.0);
+        outline_clip.max.x = outline_clip.max.x.min(graph_left - 2.0);
         ui.set_clip_rect(outline_clip);
         let p = ui.painter();
         p.rect_filled(colrow, 0.0, color::PANEL);
@@ -453,7 +479,23 @@ impl TimelinePanel {
         self.columns.header_controls(ui, colrow, cols);
 
         ui.set_clip_rect(clip);
+    }
 
+    /// The time navigator, the ruler and the work area bar, `numbers`: the comp's first frame,
+    /// and whether the labels are frames.
+    #[allow(clippy::too_many_arguments)]
+    fn ruler(
+        &mut self,
+        ui: &Ui,
+        cx: &mut PanelContext<'_>,
+        session: &SharedSession,
+        info: &CompInfo,
+        head: Rect,
+        colrow: Rect,
+        axis: &TimeAxis,
+        now: Time,
+        (start_frame, frames_first): (i64, bool),
+    ) {
         // AE's time graph header, top to bottom: the time navigator, the ruler
         // (labels over ticks, CTI handle), and in the column-title row the work
         // area bar with the cache line under it.
@@ -466,12 +508,8 @@ impl TimelinePanel {
         // AE 26's ruler, from the head's top: the time navigator (8 pt in
         // a black outline, 1 pt down), labels centered 18.5 pt down, ticks
         // ending 30 pt down over a black rule, then the work area bar.
-        let nav_y = head.top() + 2.0;
         let total = info.duration.0.max(1) as f32;
-        let span = Rect::from_min_max(
-            pos2(axis.left + PAD, nav_y),
-            pos2(axis.left + axis.width - PAD, nav_y + 8.0),
-        );
+        let span = navigator_span(ruler);
         let nav = Rect::from_min_max(
             pos2(
                 span.left() + span.width() * (axis.start.0 as f32 / total).clamp(0.0, 1.0),
@@ -483,15 +521,7 @@ impl TimelinePanel {
                 span.bottom(),
             ),
         );
-        p.rect_filled(nav, 0.0, color::NAVIGATOR);
-        p.rect_stroke(
-            nav,
-            0.0,
-            Stroke::new(1.0, color::APP_BG),
-            egui::StrokeKind::Outside,
-        );
-        // AE: blue half-pills just outside the bar's ends.
-        handle_caps(&p, nav, 6.0);
+        paint_navigator(&p, nav);
         // Dragging the navigator's middle scrolls, its ends zoom; a
         // double-click zooms to frames and back, Shift-double-click toggles
         // the whole comp (AE).
@@ -730,15 +760,13 @@ impl TimelinePanel {
     /// AE 26's bar under the Timeline: 19 pt, a black rule on its second
     /// row under the outline and the zoom slider; the pane buttons, Frame
     /// Render Time, Toggle Switches / Modes (under the switch columns,
-    /// `switches_x`) and the zoom slider at the time graph's left.
-    #[allow(clippy::too_many_arguments)]
+    /// `switches_x`) and the zoom slider at the time graph's left. Without a `comp` (and what
+    /// is shown of it, and its current time) there is nothing to zoom.
     pub(super) fn footer(
         &mut self,
         ui: &Ui,
         foot: Rect,
-        info: &CompInfo,
-        axis: &TimeAxis,
-        now: Time,
+        comp: Option<(&CompInfo, &TimeAxis, Time)>,
         graph_left: f32,
         switches_x: Option<f32>,
         render_time: Option<std::time::Duration>,
@@ -828,11 +856,11 @@ impl TimelinePanel {
             format!("{ms}{}", tr("ms")),
             theme::body(),
             // A light skin needs the dark green as much as the Light theme.
-            render_time_color(if theme::is_light() {
-                theme::Appearance::Light
-            } else {
-                theme::appearance()
-            }),
+            match comp {
+                None => color::TEXT_DIM,
+                Some(_) if theme::is_light() => render_time_color(theme::Appearance::Light),
+                Some(_) => render_time_color(theme::appearance()),
+            },
         );
         // Toggle Switches / Modes (AE's button under the switch columns; F4).
         let text = tr("Toggle Switches / Modes");
@@ -875,9 +903,10 @@ impl TimelinePanel {
                 .interact(zone, ui.id().with(says), Sense::click())
                 .labeled(egui::WidgetType::Button, tr(says))
                 .on_hover_text(tr(says));
-            let shade = match resp.hovered() {
-                true => color::TEXT_STRONG,
-                false => color::ICON,
+            let shade = match comp {
+                None => color::ICON_DIM,
+                Some(_) if resp.hovered() => color::TEXT_STRONG,
+                Some(_) => color::ICON,
             };
             icons::paint(
                 &p,
@@ -886,7 +915,9 @@ impl TimelinePanel {
                 shade,
             );
             // (Held, it still is one step, when it is let go: AE 26.2.1.)
-            if resp.clicked() {
+            if let Some((info, _, now)) = comp
+                && resp.clicked()
+            {
                 self.zoom_by(times, info, now);
             }
             #[cfg(test)]
@@ -902,7 +933,8 @@ impl TimelinePanel {
                 tr("Zoom"),
                 &format!("{:.0}%", self.zoom * 100.0),
             );
-        if (resp.dragged_by(egui::PointerButton::Primary) || resp.clicked())
+        if let Some((info, _, now)) = comp
+            && (resp.dragged_by(egui::PointerButton::Primary) || resp.clicked())
             && let Some(at) = resp.interact_pointer_pos()
         {
             let z = ((at.x - from) / (to - from)).clamp(0.0, 1.0);
@@ -928,7 +960,8 @@ impl TimelinePanel {
             ),
         );
         // Horizontal scroll when zoomed: shift+wheel / trackpad.
-        if self.zoom > 0.0
+        if let Some((_, axis, _)) = comp
+            && self.zoom > 0.0
             && ui.rect_contains_pointer(Rect::from_min_max(pos2(graph_left, 0.0), foot.max))
         {
             let dx = ui.input(|i| i.smooth_scroll_delta.x);

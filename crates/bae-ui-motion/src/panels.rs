@@ -950,7 +950,6 @@ fn preview_form(ui: &mut Ui, session: &SharedSession, info: Option<&query::CompI
         preview_toggle(ui, Icon::Loop, "Loop", &mut o.repeat);
     });
     widgets::checkbox(ui, &mut o.cache_before, tr("Cache Before Playback"));
-    widgets::checkbox(ui, &mut o.cache_from_current, tr("Cache From Current Time"));
     ui.add_space(2.0);
     heading(ui, "Range");
     let names = [
@@ -1051,7 +1050,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("On ({shortcut}) Stop:", "点击 ({shortcut}) 停止："),
     ("Numpad 0", "数字小键盘 0"),
     ("Shift + Numpad 0", "Shift + 数字小键盘 0"),
-    ("Cache From Current Time", "从当前时间缓存"),
     (
         "Reset this shortcut's preview options",
         "将这个快捷键的预览选项重置为默认值",
