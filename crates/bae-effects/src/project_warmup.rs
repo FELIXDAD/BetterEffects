@@ -112,6 +112,7 @@ fn prepare_projects(rx: mpsc::Receiver<Project>) {
                 Some("PEDG2") => add(crate::effects::deep_glow::prewarm),
                 Some("PC_CratesLongShadow") => add(crate::effects::long_shadow::prewarm),
                 Some("BCC_MAGICSHARP") => add(crate::effects::magic_sharp::prewarm),
+                Some("BCC3Median") => add(crate::effects::bcc_median::prewarm),
                 _ => {}
             }
             let Some(fx) = name.and_then(crate::get) else {

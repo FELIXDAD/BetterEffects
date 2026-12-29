@@ -1192,6 +1192,12 @@ pub const REPLACEMENTS: &[Replacement] = &[
         by: bae_render::effect::MAGIC_SHARP_ID,
         setting: "previews.bcc_by_bae",
     },
+    Replacement {
+        name: "BCC Median",
+        is: |effect| effect.match_name == "BCC3Median",
+        by: bae_render::effect::BCC_MEDIAN_ID,
+        setting: "previews.bcc_by_bae",
+    },
 ];
 
 /// One of [`REPLACEMENTS`].

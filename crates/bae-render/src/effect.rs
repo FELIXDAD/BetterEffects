@@ -1935,6 +1935,10 @@ pub const LONG_SHADOW_ID: &str = "bae.effects/long-shadow";
 
 /// The same for BorisFX BCC+ Magic Sharp.
 pub const MAGIC_SHARP_ID: &str = "bae.effects/magic-sharp";
+
+/// The same for BorisFX BCC Median.
+pub const BCC_MEDIAN_ID: &str = "bae.effects/bcc-median";
+
 /// Effect implementations by effect ID (match name).
 #[derive(Default)]
 pub struct EffectLibrary {
