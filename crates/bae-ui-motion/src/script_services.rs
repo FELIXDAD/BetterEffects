@@ -1498,7 +1498,8 @@ mod file_tests {
         for (encoding, before, after, says_so) in cases {
             std::fs::write(&file, before).unwrap();
             let source = source.replace("@@", &named).replace("ENCODING", encoding);
-            assert_eq!(says(desktop(true).0, &source), says_so, "{encoding}");
+            let (d, _prefs) = desktop(true);
+            assert_eq!(says(d, &source), says_so, "{encoding}");
             assert_eq!(std::fs::read(&file).unwrap(), after, "{encoding}");
         }
     }
