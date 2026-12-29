@@ -850,6 +850,19 @@ def _(d):
     d.hand.click(d.middle("Fill · Effect$"))
 
 
+@case("effects", "the fx switch of one of two selected effects clicked in the timeline", "both are off, and selected as before", "project", select=picked("Red"))
+def _(d):
+    row = d.show("Red", "E", "Fill · Effect$")[0]
+    d.hand.click(d.middle("“Red” · Brightness & Contrast · Select$", TIMELINE))
+    d.hand.click(d.middle("“Red” · Fill · Select$", TIMELINE), keys=("Ctrl",))
+    d.settle(3)
+    d.hand.click(((row[0] + row[2]) / 2, (row[1] + row[3]) / 2))
+    d.settle(3)
+    layer = 'app.project.activeItem.layer("Red").property("Effects")'
+    said = d.script(f'var e = {layer}, s = []; for (var i = 1; i <= e.numProperties; i++) s.push(e.property(i).enabled + "/" + e.property(i).selected); s.join(" ")')
+    assert "false/true false/true" in said, said
+
+
 # ---- The Composition panel
 
 

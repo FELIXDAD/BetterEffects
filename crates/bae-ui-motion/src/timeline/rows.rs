@@ -781,6 +781,12 @@ impl TimelinePanel {
                     let title = bae_ui::a11y::context(&[&layer_ctx, tr(label)]);
                     self.eye(ui, cx, cols, rect, base, &title, &prim);
                 }
+                let effect = crate::session::group_prim(id)
+                    .filter(|p| bae_motion::effect::layer_of_effect(p).is_some());
+                if let Some(effect) = &effect {
+                    let title = bae_ui::a11y::context(&[&layer_ctx, tr(label)]);
+                    self.fx_switch(ui, cx, session, cols, rect, base, &title, effect);
+                }
                 // A paint stroke's eye, blend mode and duration bar (AE).
                 let stroke = crate::session::group_prim(id).filter(|p| {
                     let view = stage.prim(p);
@@ -863,8 +869,6 @@ impl TimelinePanel {
                     }
                 }
                 let selected = session.lock().selected_groups.contains(id);
-                let effect = crate::session::group_prim(id)
-                    .filter(|p| bae_motion::effect::layer_of_effect(p).is_some());
                 let name = ui
                     .interact(
                         Rect::from_min_max(
