@@ -1,0 +1,3 @@
+0  cargo clippy -p bae-aex-host -p bae-aex --all-targets --no-deps -- -D warnings
+0  cargo test -p bae-aex-host --lib --no-fail-fast
+0  cargo test -p bae-aex --lib --no-fail-fast
