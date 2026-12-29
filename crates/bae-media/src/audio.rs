@@ -14,6 +14,8 @@ use std::io::{Read, Seek, SeekFrom};
 
 use parking_lot::Mutex;
 
+mod bare;
+
 use crate::meta::AudioInfo;
 use crate::source::MediaError;
 use crate::time::Time;
@@ -465,8 +467,15 @@ impl FileAudio {
                     .then(|| crate::component::Sound::open(path));
                 match (component, native) {
                     (Some(Ok(reader)), _) => Reader::Component(Box::new(reader)),
-                    (_, Ok(reader)) => Reader::Native(Box::new(reader)),
+                    // In a stream of MPEG's own there are only some bytes too many between the
+                    // packets. In another file it is not sound at all, but noise.
+                    (_, Ok(reader)) if !reader.searched || in_mpeg_stream(path) => {
+                        Reader::Native(Box::new(reader))
+                    }
                     (Some(Err(error)), _) | (None, Err(error)) => return Err(error),
+                    (None, Ok(_)) => {
+                        return Err(MediaError::decode(path, "no sound that can be read"));
+                    }
                 }
             }
         };
@@ -505,6 +514,12 @@ impl AudioSource for FileAudio {
     }
 }
 
+fn in_mpeg_stream(path: &std::path::Path) -> bool {
+    let streams = ["ts", "mts", "m2ts", "m2t", "mpg", "mpeg", "vob"];
+    let ext = path.extension().unwrap_or_default();
+    streams.iter().any(|s| ext.eq_ignore_ascii_case(s))
+}
+
 /// An audio file decoded with symphonia: the first audio stream, random
 /// access by sample frame. Reading forward continues decoding; a jump back or
 /// far ahead seeks (sample accurate).
@@ -522,9 +537,7 @@ struct NativeAudio {
     at_end: bool,
     /// Encoder delay to drop (decoded frame `priming` is frame `delay`).
     priming: u64,
-    /// A movie of a kind Symphonia does not know (a transport stream), in which it searched for
-    /// a bare stream of AAC or MP3 and found one with the container's own bytes in it: only for
-    /// when nobody else can read it.
+    /// Not what it seems ([`bare`]): only for when nobody else can read it.
     searched: bool,
     /// Silence before the sound, which begins later than the picture.
     delay: u64,
@@ -579,7 +592,7 @@ impl NativeAudio {
         // begin with (AE leaves it out too).
         let kind = format.format_info().short_name;
         let stream = kind == "aac";
-        let searched = matches!(kind, "aac" | "mp1" | "mp2" | "mp3") && !is_audio_file(path);
+        let searched = !bare::is_what_it_seems(path, kind);
         let trim = mp4_trim(path, info.sample_rate).unwrap_or(crate::mp4::AudioTrim {
             priming: if stream { AAC_PACKET } else { 0 },
             ..Default::default()
