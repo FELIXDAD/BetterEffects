@@ -1,0 +1,27 @@
+name: tmp 028 what comes with BAE, in the window
+on: { push: { branches: ['tmp/hl-builtin28'] } }
+permissions: { contents: read, actions: read }
+env: { PYTHONIOENCODING: utf-8, GH_TOKEN: '${{ github.token }}' }
+jobs:
+  builtin:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: The package that was signed, and 0.2.7
+        shell: bash
+        run: |
+          set -e; pip install pillow comtypes --quiet; Z=BAE-0.2.8-x86_64-windows.zip
+          c=$(git ls-remote origin refs/heads/tmp/hl-go28 | cut -f1); git fetch -q --depth 1 origin "$c"; git show "$c:go/for.txt"; want=$(git show "$c:go/$Z.sig" | sed -n 's/^sha256 //p' | tr -d '\r')
+          for n in 1 2 3; do gh run download 52569217007 -R "$GITHUB_REPOSITORY" -n "bae-x86_64-pc-windows-msvc-$n" -D "cand/$n" || continue; f=$(find "cand/$n" -name "$Z" | head -1); [ -n "$f" ] && [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$want" ] && { echo "SIGNED is $n"; cp "$f" new.zip; break; }; done
+          [ -s new.zip ]; gh release download v0.2.7 -R "$GITHUB_REPOSITORY" -p BAE-0.2.7-x86_64-windows.zip -D .
+          python -c "import zipfile; zipfile.ZipFile('new.zip').extractall('new'); zipfile.ZipFile('BAE-0.2.7-x86_64-windows.zip').extractall('old')"
+          echo "NEW=$(cygpath -w "$(find new -name bae.exe | head -1)")" >> $GITHUB_ENV
+      - name: In the window, with the mouse
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python tools/windows/market_built_in.py $env:NEW out; exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: builtin, path: "out/**/*.png\nout/**/*.txt", if-no-files-found: warn, retention-days: 5 }
