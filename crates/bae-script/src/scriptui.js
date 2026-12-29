@@ -60,6 +60,69 @@
     return [Number(c[0]) || 0, Number(c[1]) || 0, Number(c[2]) || 0, c.length > 3 ? Number(c[3]) : 1];
   }
 
+  // What a control's `onDraw` draws is kept as a list, which the host draws in the control: areas
+  // and lines ({path, fill} and {path, line, width}), {text}, {image} and {os}, the control as it
+  // is without. Outside of `onDraw` nothing is drawn.
+  function ScriptUIPath() { this._steps = []; }
+  var THEME = [0.29, 0.29, 0.29, 1];
+  function paint(p) { return p ? solid(p) || THEME : null; }
+  function step(name, count) {
+    ScriptUIGraphics.prototype[name] = function () {
+      var at = Array.prototype.slice.call(arguments, 0, count).map(function (n) { return Number(n) || 0; });
+      (this.currentPath || this.newPath())._steps.push([name].concat(at));
+      return this.currentPath;
+    };
+  }
+  ScriptUIGraphics.prototype.newPath = function () { return this.currentPath = new ScriptUIPath(); };
+  step("moveTo", 2);
+  step("lineTo", 2);
+  step("rectPath", 4);
+  step("ellipsePath", 4);
+  step("closePath", 0);
+  function draws(gr, what) { if (gr._drawn && gr._drawn.length < 2000) gr._drawn.push(what); }
+  function steps(gr, path) { return ((path || gr.currentPath || {})._steps || []).slice(); }
+  ScriptUIGraphics.prototype.fillPath = function (brush, path) { draws(this, { path: steps(this, path), fill: paint(brush) }); };
+  ScriptUIGraphics.prototype.strokePath = function (pen, path) {
+    draws(this, { path: steps(this, path), line: paint(pen), width: pen && Number(pen.lineWidth) || 1 });
+  };
+  // A font's size, 12 unless it says; and whether it is bold or italic, by number or by name.
+  function fontSize(font) { return font && Number(font.size) || 12; }
+  function styled(font, number, name) {
+    return !!font && (font.style === number || font.style === 3 || name.test(String(font.style)) || name.test(String(font.name)));
+  }
+  ScriptUIGraphics.prototype.drawString = function (text, pen, x, y, font) {
+    font = font || this.font;
+    draws(this, { text: String(text), color: paint(pen), at: [Number(x) || 0, Number(y) || 0], font: fontSize(font),
+      bold: styled(font, 1, /bold/i) });
+  };
+  ScriptUIGraphics.prototype.measureString = function (text, font, width) {
+    var size = fontSize(font || this.font) / 12, w = textWidth(text) * size;
+    return new Dimension(Math.round(width > 0 ? Math.min(w, width) : w), Math.round(16 * size * lines(text, width > 0 ? width / size : Infinity)));
+  };
+  ScriptUIGraphics.prototype.drawImage = function (image, x, y, width, height) {
+    var normal = image instanceof ScriptUIImage ? image.normal : image;
+    draws(this, { image: imageId(normal), at: [Number(x) || 0, Number(y) || 0], size: width > 0 && height > 0 ? [Number(width), Number(height)] : null });
+  };
+  ScriptUIGraphics.prototype.drawOSControl = function () { draws(this, { os: true }); };
+  ScriptUIGraphics.prototype.drawFocusRing = function () {};
+  // What `c.onDraw` makes of it now; null for a control that has none, or whose own failed.
+  function drawn(c, box) {
+    if (typeof c.onDraw !== "function" || !box || c._drawFails) return null;
+    var gr = c.graphics, keys = g.ScriptUI.environment.keyboardState;
+    gr._drawn = [];
+    gr.currentPath = null;
+    try {
+      c.onDraw({ mouseOver: !!c._over, leftButtonPressed: !!c._pressed, middleButtonPressed: false, rightButtonPressed: false,
+        hasFocus: false, altKeyPressed: keys.altKey, cmdKeyPressed: keys.metaKey, ctrlKeyPressed: keys.ctrlKey,
+        shiftKeyPressed: keys.shiftKey, capsLockKeyPressed: false, numLockKeyPressed: false });
+      return gr._drawn;
+    } catch (e) {
+      c._drawFails = true;
+      __lib.host("log", { text: "onDraw: " + describe(e) });
+      return null;
+    } finally { gr._drawn = null; }
+  }
+
   // A width and a height, by these names and by number.
   function Dimension(width, height) {
     this.width = width;
@@ -403,7 +466,12 @@
   }
   // [width, height] of a control by itself.
   function natural(c) {
-    var w = textWidth(c.text);
+    // (A larger font makes the text larger, not what is around it.)
+    var large = fontSize(c._graphics && c._graphics.font) / 12, w = Math.round(textWidth(c.text) * large), more = Math.max(0, Math.round((large - 1) * 15));
+    var size = usual(c, w);
+    return more && c.text !== "" ? [size[0], size[1] + more] : size;
+  }
+  function usual(c, w) {
     switch (c.type) {
       case "button": return [Math.max(80, w + 28), 31];
       case "iconbutton": return [37, 37];
@@ -640,10 +708,26 @@
     __lib.named(Class.prototype, name);
   }
   Window.prototype.center = function () {};
+  // `onClose` is asked first, whoever closes it: false keeps the window (AE).
   Window.prototype.close = Panel.prototype.close = function (result) {
+    if (this.visible && !this._closing && typeof this.onClose === "function") {
+      this._closing = true;
+      try { if (this.onClose() === false) return; }
+      catch (e) { __lib.host("log", { text: "onClose: " + describe(e) }); }
+      finally { this._closing = false; }
+    }
     this._result = result === undefined ? 0 : Number(result);
     this.visible = false;
   };
+  // The control that has the keys. `_focus` counts how often a script gave them to one.
+  Object.defineProperty(Control.prototype, "active", {
+    get: function () { return this.window._active === this; },
+    set: function (value) {
+      var w = this.window;
+      if (value) { w._active = this; w._focus = (w._focus || 0) + 1; }
+      else if (w._active === this) w._active = null;
+    }
+  });
   // [left, top, width, height] of bounds: [l, t, r, b], {x, y, width, height}
   // or {left, top, right, bottom}.
   function rect(b) {
@@ -669,7 +753,13 @@
     var tabs = node.type === "tabbedpanel", tree = node.type === "treeview";
     var items = tabs ? node.children : tree ? rows(node, true) : node.items;
     var selection = node.selection;
-    return {id: node.id, type: node.type, text: String(node.text), enabled: !!node.enabled,
+    var draw = drawn(node, box);
+    // A list with more than one column: how wide they are, and their titles where they show.
+    var columns = !tree && props.numberOfColumns > 1 ? { widths: node.columnWidths || props.columnWidths || null,
+      titles: props.showHeaders ? [].concat(props.columnTitles || []).map(String) : null } : null;
+    function asks(name) { return typeof node[name] === "function"; }
+    function heard(type) { return !!(listeners[type] && listeners[type].length); }
+    return {id: node.id, type: node.type, text: String(node.text), enabled: !!node.enabled, draw: draw,
       value: node.value, min: node.minvalue, max: node.maxvalue,
       items: items.map(function (i) {
         if (i.type === "separator") return null;
@@ -678,8 +768,8 @@
           for (var p = i.parent; p !== node; p = p.parent) depth++;
           return {text: i.text, depth: depth, expanded: i.expanded};
         }
-        return i.subItems ? [i.text].concat(i.subItems.map(function (cell) { return cell.text; })).join("  ") : i.text;
-      }),
+        return columns ? [i.text].concat(i.subItems.map(function (cell) { return String(cell.text); })) : i.text;
+      }), columns: columns,
       selection: Array.isArray(selection) ? selection.map(function (i) { return items.indexOf(i); })
         : selection && items.indexOf(selection),
       multiline: !!props.multiline, readonly: !!props.readonly, password: !!props.noecho,
@@ -691,7 +781,11 @@
       justify: node.justify || props.justify || null, characters: node.characters || props.characters || null,
       flat: props.style === "toolbutton", toggle: !!props.toggle,
       background: gr ? solid(gr.backgroundColor) : null, foreground: gr ? solid(gr.foregroundColor) : null,
-      hover: !!((listeners.mouseover && listeners.mouseover.length) || (listeners.mouseout && listeners.mouseout.length)),
+      font: gr && gr.font ? { size: fontSize(gr.font), bold: styled(gr.font, 1, /bold/i), italic: styled(gr.font, 2, /italic/i) } : null,
+      hover: !!draw || heard("mouseover") || heard("mouseout"),
+      presses: !!draw || heard("mousedown") || heard("mouseup"),
+      keys: heard("keydown") || heard("keyup"), focus: node.active && node.window._focus || null,
+      activates: asks("onActivate") || asks("onDeactivate"), enters: asks("onEnterKey"), doubles: asks("onDoubleClick"),
       children: node.children.filter(function (c) { return c.visible && (tabs ? c === node.selection : c._box || c._bounds); })
         .map(function (c) { return snapshot(c, nodes); })
     };
@@ -702,11 +796,14 @@
     for (; imagesSent < imageList.length; imagesSent++) out[imagesSent] = imageList[imagesSent];
     return out;
   }
-  function listen(c, type, event) {
+  function listen(c, type, event, at) {
     var list = c._listeners && c._listeners[type];
     if (!list) return;
     var e = { type: type, target: c, currentTarget: c, shiftKey: event.shiftKey, altKey: event.altKey,
       ctrlKey: event.ctrlKey, metaKey: event.metaKey, button: 0, detail: 1, eventPhase: 2 };
+    if (at) { e.clientX = at[0]; e.clientY = at[1]; }
+    if (event.keyName) e.keyName = e.keyIdentifier = event.keyName;
+    e.preventDefault = e.stopPropagation = function () {};
     list.slice().forEach(function (h) { h.call(c, e); });
   }
   function describe(e) {
@@ -745,18 +842,33 @@
       }
       var keys = event.modifiers || {};
       g.ScriptUI.environment.keyboardState = { shiftKey: !!keys.shift, altKey: !!keys.alt,
-        ctrlKey: !!keys.ctrl, metaKey: !!keys.meta, keyName: null };
+        ctrlKey: !!keys.ctrl, metaKey: !!keys.meta, keyName: /^key/.test(event.kind) ? String(event.value) : null };
       var c = nodes[event.id];
       if (!c || !c.enabled) continue;
-      if (event.kind === "mouseover" || event.kind === "mouseout") {
+      if (event.kind === "onActivate") c.window._active = c;
+      else if (event.kind === "onDeactivate" && c.active) c.window._active = null;
+      if (/^key/.test(event.kind)) {
         try { listen(c, event.kind, g.ScriptUI.environment.keyboardState); } catch (e) {
           if (!open()) throw e;
           error = describe(e);
         }
         continue;
       }
+      if (/^mouse/.test(event.kind)) {
+        if (event.kind === "mouseover" || event.kind === "mouseout") c._over = event.kind === "mouseover";
+        else c._pressed = event.kind === "mousedown";
+        try { listen(c, event.kind, g.ScriptUI.environment.keyboardState, event.value); } catch (e) {
+          if (!open()) throw e;
+          error = describe(e);
+        }
+        continue;
+      }
+      if (event.kind === "onClick" && c._pressed) {
+        c._pressed = false;
+        try { listen(c, "mouseup", g.ScriptUI.environment.keyboardState); } catch (e) { error = describe(e); }
+      }
       if (c.type === "iconbutton" && c.properties && c.properties.toggle) c.value = !c.value;
-      if (c.type === "edittext") {
+      if (c.type === "edittext" && typeof event.value === "string") {
         // Typing is onChanging; onChange comes on Enter or focus loss after an edit.
         c.text = event.value;
         if (event.kind === "onChanging") c._edited = true;
@@ -834,7 +946,13 @@
     newImage: function (normal, disabled, pressed, rollover) {
       return new ScriptUIImage(normal, disabled, pressed, rollover);
     },
-    newFont: function (name, style, size) { return { name: String(name), style: style, size: size }; },
+    // Also newFont("Arial-Bold:14") and newFont("Arial", 14).
+    newFont: function (name, style, size) {
+      var parts = /^(.*):(\d+(?:\.\d+)?)$/.exec(String(name));
+      if (parts && size === undefined) { name = parts[1]; size = Number(parts[2]); }
+      else if (size === undefined && typeof style === "number" && style > 3) { size = style; style = 0; }
+      return { name: String(name), family: String(name), style: style, size: size === undefined ? 12 : size };
+    },
     environment: { keyboardState: { shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, keyName: null } },
     FontStyle: { REGULAR: 0, BOLD: 1, ITALIC: 2, BOLDITALIC: 3 }
   };
