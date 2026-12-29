@@ -26,6 +26,14 @@ from press_keys import Panels  # noqa: E402
 
 SWITCH = "BAE_DEBUG_LOSE_CARD"
 COMP = 'var c = app.project.items.addComp("%s", 640, 360, 1, 5, 25); c.layers.addSolid([1, 0, 0], "red", 90, 90, 1); c.openInViewer(); c.name;'
+# A layer beside the middle with an outer glow, solid and cyan: styles have to come back, too.
+STYLE = (
+    'var w = c.layers.addSolid([1, 1, 1], "glow", 100, 100, 1); w.position.setValue([110, 110]); '
+    'var s = w.property("ADBE Layer Styles").property("outerGlow/enabled"); s.enabled = true; '
+    's.property("outerGlow/color").setValue([0, 1, 1, 1]); s.property("outerGlow/mode2").setValue(1); '
+    's.property("outerGlow/opacity").setValue(100); s.property("outerGlow/blur").setValue(40); '
+    's.property("outerGlow/chokeMatte").setValue(100); '
+)
 SAMPLE = os.path.join(HERE, "..", "..", "crates", "bae-interop-ae", "tests", "aep", "ae18.aep.gz")
 
 
@@ -139,8 +147,9 @@ def comes_back(exe, out, r):
     copies = lambda: glob.glob(os.path.join(out, "**", "*crash recovery*.bae"), recursive=True)  # noqa: E731
     made_file(exe, project)
     open_project(bae, project)
-    paint = 'var c = app.project.items.addComp("%s", 640, 360, 1, 5, 25); c.layers.addSolid(%s, "all", 640, 360, 1); c.openInViewer(); "made";'
+    paint = 'var c = app.project.items.addComp("%s", 640, 360, 1, 5, 25); c.layers.addSolid(%s, "all", 640, 360, 1); ' + STYLE + 'c.openInViewer(); "made";'
     colors = {"BLUE": (0, 0, 255), "GREEN": (0, 255, 0), "RED": (255, 0, 0), "BLACK": None}
+    shone = 0
     for times, (name, color) in enumerate(colors.items()):
         if times:
             with open(switch, "w", encoding="utf-8") as file:
@@ -159,6 +168,8 @@ def comes_back(exe, out, r):
             seen = until(lambda c=color: shows(bae, c), 30, None)
             bae.shot(name)
             r.add(bool(seen), f"comes_back: and the composition is drawn, in {name}")
+            shone = shone or glow(bae)
+            r.add(shone > 1 and abs(glow(bae) - shone) < shone / 10, f"comes_back: with the glow of its layer: {glow(bae):.1f}, at first {shone:.1f}")
             r.add(bae.process.poll() is None and not copies(), f"comes_back: BAE runs, no copy stays: {copies()}")
     window = Message(bae.process).wait(60)
     bae.shot("message")
@@ -168,6 +179,13 @@ def comes_back(exe, out, r):
     if until(lambda: bae.process.poll() is not None, 40, None) is None:
         bae.process.kill()
     r.add(len(copies()) == 1 and all(holds(exe, copies()[0], n) for n in ("BLUE", "GREEN", "RED")), "comes_back: all of it is in the copy")
+
+
+def glow(bae):
+    """How much of the screen has the colour of the layer style, in thousandths."""
+    from PIL import ImageGrab
+    points = ImageGrab.grab().convert("RGB").resize((960, 540)).getdata()
+    return 1000 * sum(r < 60 and g > 195 and b > 195 for r, g, b in points) / len(points)
 
 
 def shows(bae, color):
