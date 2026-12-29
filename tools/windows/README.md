@@ -13,7 +13,7 @@ python tools/windows/run_all.py path/to/bae.exe out paste_keys # 只跑一个
 
 要 `pip install pillow` 才有截图；`press_keys.py` 和 `use_mouse.py` 还要 `comtypes`（用系统的辅助功能接口读面板上显示了什么）。每个测试的输出、BAE 的日志和截图在 `out/<名字>/`。有一项不对，退出码是 1。
 
-发布包（`ci.yml` 的 `packages_only` 和版本标签）出来以后，CI 自动拿包里的 `bae.exe` 跑一遍，每个测试一台机器，同时跑，约 10 分钟。加了测试，也要加进 `ci.yml` 里 `window` 的 `matrix`。
+发布包（`ci.yml` 的 `packages_only` 和版本标签）出来以后，CI 自动拿包里的 `bae.exe` 跑一遍，每个测试一台机器，同时跑，约 10 分钟。其中 `shaders`、`shader_scenes`、`shader_variants_1`～`4` 不开窗口，拿正式包的着色器画所有效果和场景，和测试用的比（`shipped_shaders.py`、`effect_variants.py`）：只有打好的包里才有优化过的着色器，编译时跑的测试看不到它画错。加了测试，也要加进 `ci.yml` 里 `window` 的 `matrix`。
 
 | 文件 | 测什么 |
 | --- | --- |
@@ -27,7 +27,11 @@ python tools/windows/run_all.py path/to/bae.exe out paste_keys # 只跑一个
 | `quiet_scripts.py` | 脚本向系统查东西时桌面上不冒出黑窗口（BAE 开着、最小化各一遍），浮动面板四边有线 |
 | `own_folders.py` | 没装 AE 的电脑：插件、脚本、面板放进 `bae.exe` 旁边的文件夹，菜单里有、用得上；放错地方的有提示，点一下打开文件夹；同一个包再解压覆盖一次，放的东西都在。然后装上两个假的 AE（2025、2026），两个版本的插件和脚本都找得到，2026 卸载剩下空文件夹时 2025 的照样找到。要 `rustc`（用 `test_plug_in.rs` 现编插件），会在 `C:\Program Files\Adobe` 里建文件夹，跑完删掉；那里已经有 AE 的电脑上不建，这一段跳过。安装包用环境变量 `BAE_PACKAGE` 给，不给就跳过再解压一次 |
 | `found_not_used.py` | 插件找到了却用不上：缺一个 DLL 的插件，左下角点“查看原因”写着缺哪个，首选项“插件和脚本文件夹”那一页也列着；把 DLL 放回去，点“重新查找”，菜单里就有了，用得上。没有登记过的 AE（放在硬盘的常用位置）、只登记了 `.aep` 用它打开的 AE，里面的插件都找得到。最后用中文界面再看一遍那一页。要 `rustc`；会在 D 盘（没有就用 C 盘）根目录建 `Adobe After Effects 2023`，在当前用户的注册表里登记 `.aep`，跑完都去掉；装着 AE 的电脑上不跑 |
+| `without_runtime.py` | 没装微软运行库的 Windows：把系统里的运行库拿走，BAE 照样能开；放一个自己要运行库的插件，首选项“插件和脚本文件夹”那一页说得清是哪个插件、缺什么、装什么（中英文各看一遍）；把运行库放回去，点“重新查找”，插件能用。会改 `C:\Windows\System32`，**只在用完就扔的机器上跑**，所以不在总入口和 `ci.yml` 里，发布前直接运行这个文件。要 `rustc` |
 | `auto_save.py` | 自动保存会不会丢工作：没存过的工程自动保存以后，把 BAE 强行结束；再打开时会问，不回答就一直留着那份副本，做多少新工程都顶不掉；从副本打开、按 Ctrl+S 会问存哪里，存好的文件以后不会被 BAE 删。间隔设成 1 分钟，约 10 分钟。这两种丢法用 0.2.6 的 Mac 正式包重现过；这个脚本没有在 0.2.6 上跑过 |
+| `shipped_shaders.py` | 每个自带效果、市场的效果各画一帧，着色器按发出去的样子（开优化）和测试以前用的样子（不开优化）各一遍，两边不一样或者画不出来的列成表，写明哪边是空的；看不出来的小差别只列出来，不算错。不开窗口，都是小图，显卡上约 2 分钟。`--own` 只画 `bae.exe` 里自带的，装着 AE 插件的电脑上用；`--scenes 文件.jsx` 画脚本自己建的合成，按合成名比（混合模式、图层样式、灯光）；`--part 1/4` 分给几台电脑。要 Pillow |
+| `effect_variants.py` | 自带的每个效果画很多遍，正式包的着色器和测试用的着色器各画一张来比：默认、数值全部调动、每个菜单的每一项和每个开关，再加曲线、液化、画笔、操控。不开窗口。`--part 1/4` 分几台一起跑。差得看不出来的（平均不到 1 级，差 32 级以上的像素不到千分之五）只列出来，不算错 |
+| `shipped_scenes.jsx` | 给 `shipped_shaders.py --scenes` 用：混合模式、图层样式、蒙版、遮罩、调整图层、三维灯光和投影，一共 195 个场景 |
 | `import_from_ae.py` | 从 After Effects 导入：在 `%APPDATA%` 造一套 AE 的设置，从欢迎页的那一行点进去；导入以后面板的位置和 AE 里一样，没搬的写明；“还原”以后 BAE 的设置和导入前一字不差，AE 的文件没有动过。电脑上有 AE 的设置就什么也不做。`BAE_LANG=zh-CN` 用中文界面跑同样的 |
 | `presets.py` | 动画预设：AE 存在“文档”里的 `.ffx` 搜得到，双击、拖到图层上、从资源管理器拖到图层上都套得上；属性拖进“效果和预设”面板、“动画 ▸ 保存动画预设”都出保存窗口，存完马上列出来，再套给别的图层是一样的。存出来的留在 `out/presets/saved`，拿去给 AE 打开。会在“文档”的 `Adobe\After Effects 2026\User Presets` 里放文件，跑完删掉 |
 | `solid_color.py` | 图层 ▸ 纯色设置里只改颜色：合成画面马上变，Ctrl+Z 马上回来；外面套着的合成、agent 改的也一样 |
@@ -50,7 +54,7 @@ python tools/windows/run_all.py path/to/bae.exe out paste_keys # 只跑一个
 
 1. 新文件 `tools/windows/<名字>.py`，参数是 `bae.exe 输出文件夹 工程.aep`。
 2. 从 `bae_window` 引用：`start` 开 BAE，`open_project` 打开工程，`press`、`click`、`write` 操作，`Clipboard` 放剪贴板，`bae.tool(...)` 问工程，`bae.shot(...)` 截图，`Results` 记结果。
-3. 在 `run_all.py` 的 `TESTS` 里加一行。
+3. 在 `run_all.py` 的 `TESTS` 里加一行。不开窗口、只画图的加进 `PICTURES`：脚本参数是 `bae.exe 输出文件夹`，后面跟着写在那一行里的参数。
 
 写的时候注意：
 

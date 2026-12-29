@@ -5,6 +5,9 @@
 Only for a computer nobody uses: they take the keyboard, the pointer and the clipboard. Each has a
 folder of its own in `out_folder`, with what it printed (`out.txt`), BAE's log and screenshots. Ends
 with 1 where one of them found something. A new test is a line in TESTS (README.md).
+
+Those of PICTURES open no window and leave the keyboard alone: they draw with the package's shaders,
+which no test does that is compiled (Windows' compiler optimizes only what is shipped).
 """
 
 import gzip
@@ -37,6 +40,14 @@ TESTS = [
     ("behind_others", "eyes", 8, []),
     ("plugin_market", "eyes", 15, []),
 ]
+# Without a graphics card one picture of these takes longer than a script may run: look at them on a computer with one.
+TOO_SLOW = ["CC Drizzle", "CC Particle Systems II"]
+# Its name, the script with its arguments, how many minutes it may take.
+PICTURES = [
+    ("shaders", ["shipped_shaders.py"], 15),
+    ("shader_scenes", ["shipped_shaders.py", "--scenes", os.path.join(HERE, "shipped_scenes.jsx")], 15),
+    *((f"shader_variants_{part}", ["effect_variants.py", "--part", f"{part}/4", "--minutes", "30", "--skip", *TOO_SLOW], 40) for part in range(1, 5)),
+]
 
 
 def main():
@@ -44,21 +55,25 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     exe, out = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
     wanted = sys.argv[3:]
-    unknown = set(wanted) - {name for name, *_ in TESTS}
+    unknown = set(wanted) - {name for name, *_ in TESTS + PICTURES}
     if unknown:
         sys.exit(f"no such test: {', '.join(sorted(unknown))}")
     found = []
-    for name, sample, minutes, more in TESTS:
+    jobs = [(name, minutes, [f"{name}.py"], sample, more) for name, sample, minutes, more in TESTS]
+    jobs += [(name, minutes, script, None, []) for name, script, minutes in PICTURES]
+    for name, minutes, (script, *first), sample, more in jobs:
         if wanted and name not in wanted:
             continue
         folder = os.path.join(out, name)
         os.makedirs(folder, exist_ok=True)
-        project = os.path.join(folder, f"{sample}.aep")
-        with gzip.open(os.path.join(SAMPLES, f"{sample}.aep.gz")) as packed, open(project, "wb") as unpacked:
-            unpacked.write(packed.read())
+        projects = []
+        if sample:
+            projects = [os.path.join(folder, f"{sample}.aep")]
+            with gzip.open(os.path.join(SAMPLES, f"{sample}.aep.gz")) as packed, open(projects[0], "wb") as unpacked:
+                unpacked.write(packed.read())
         log = os.path.join(folder, "out.txt")
         with open(log, "wb") as said:
-            command = [sys.executable, os.path.join(HERE, f"{name}.py"), exe, folder, project, *more]
+            command = [sys.executable, os.path.join(HERE, script), exe, folder, *projects, *first, *more]
             run = subprocess.Popen(command, stdout=said, stderr=subprocess.STDOUT,
                                    env={**os.environ, "PYTHONIOENCODING": "utf-8"})
             try:
