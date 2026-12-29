@@ -9,6 +9,7 @@ took a Ctrl+Z for each layer. What After Effects does: docs/reference/ae/interac
 bae_window.py: only for a computer nobody uses.
 """
 
+import json
 import os
 import re
 import sys
@@ -61,7 +62,11 @@ def main():
         return lines[0].split("\t")[0] if lines else "no such line"
 
     def once(what, do, ask, called):
-        d.ready(SELECT, 1.2)
+        # (Mouse.ready looks for the comp of use_mouse.py.)
+        d.script(FIND + f"c.openInViewer(); none(); c.time = 1.2; {SELECT}; 'set';")
+        chosen = until(lambda: len(json.loads(d.selection())["layers"]) == 3, 20, None)
+        results.add(bool(chosen), f"{what}: three layers are selected to begin with")
+        d.settle()
         # (The keys belong to the Timeline; a click on its tab changes nothing else.)
         d.hand.click(d.tab("timeline"))
         d.settle()
