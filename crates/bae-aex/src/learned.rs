@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use bae_aex_host::ipc::LayerDetail;
+
+use crate::card::OnCard;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +27,16 @@ struct Stored {
     calls_effects: BTreeSet<String>,
     #[serde(default)]
     several: BTreeMap<String, Several>,
+    #[serde(default)]
+    on_card: BTreeMap<String, WithCard>,
+}
+
+/// Whether a plug-in renders on the graphics card ([`crate::card`]).
+#[derive(Serialize, Deserialize)]
+struct WithCard {
+    /// The plug-in file and graphics card it was found with.
+    with: String,
+    found: OnCard,
 }
 
 /// In how many processes at once a plug-in's frames are soonest there.
@@ -115,6 +127,23 @@ impl Learned {
         }
     }
 
+    /// Whether effect `match_name` renders on the graphics card, `with` this plug-in file and
+    /// card.
+    pub(crate) fn on_card(&self, match_name: &str, with: &str) -> Option<OnCard> {
+        let stored = self.stored.lock();
+        let known = stored.on_card.get(match_name)?;
+        (known.with == with).then_some(known.found)
+    }
+
+    /// Notes it.
+    pub(crate) fn learn_on_card(&self, match_name: &str, with: &str, found: OnCard) {
+        let mut stored = self.stored.lock();
+        let with = with.to_owned();
+        let known = WithCard { with, found };
+        stored.on_card.insert(match_name.to_owned(), known);
+        self.save(&stored);
+    }
+
     /// What was found out about several processes for effect `match_name`'s frames
     /// of `size`, `with` this plug-in file and graphics card.
     pub(crate) fn several(&self, match_name: &str, with: &str, size: u32) -> Option<Found> {
@@ -183,6 +212,19 @@ mod tests {
         assert!(!next.whole("PEDG2"));
         next.learn_whole("PEDG2");
         assert!(next.whole("PEDG2") && Learned::load(path.clone()).whole("PEDG2"));
+        // Whether it renders on the card: until the plug-in or the card is another one.
+        let on = OnCard {
+            card: true,
+            apart: 0.06,
+            ms: [2.0, 800.0],
+        };
+        assert_eq!(next.on_card("BSKLQRLHT", "1.0, M6"), None);
+        next.learn_on_card("BSKLQRLHT", "1.0, M6", on);
+        assert_eq!(
+            Learned::load(path.clone()).on_card("BSKLQRLHT", "1.0, M6"),
+            Some(on)
+        );
+        assert_eq!(next.on_card("BSKLQRLHT", "1.1, M6"), None);
         // Several processes: until the plug-in or the card is another one.
         let found = Found {
             at_once: AtOnce::One,

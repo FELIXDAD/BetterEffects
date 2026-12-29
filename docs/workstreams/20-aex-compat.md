@@ -193,6 +193,13 @@
     - 每个 runner 多占约 614 MiB 显存。
   - 在 GPU 上渲染的插件不再提前渲染，只用一个 runner：每个 runner 会各开一个设备上下文（CUDA 下约 600 MiB），GPU 本来就是忙的。
   - 本机测试插件（Metal 计算着色器把 B 设成 1）：32 bpc 走 GPU，结果和 CPU 一样；插件的 GPU 渲染报错时退回 CPU，结果相同。
+- [x] 插件在 GPU 上渲染，第 2 步（2026-12-29）：不看工程位数，默认由 BAE 自己试出来。
+  - AE 26.0 实测：16 位工程里 AI Relight 拿得到显卡；同一帧在 BAE 里（处理器）它写“cannot render using CPU only”。插件没有办法在标志里说自己只会用显卡，也不报错，所以 BAE 比画面：头几帧处理器和显卡各画一遍，平均差超过 5 级（满分 255）就用显卡；差不多就量 5 帧（前 2 帧不算），显卡至少快一成才用显卡。结果按插件文件和显卡型号记在 `aex-learned.json`（`crates/bae-aex/src/card.rs`）。
+  - 帧用 `Depth::Card`（BGRA，32 位浮点）：BAE 的着色器直接写成这个样子。苹果芯片上插件用的 MTLBuffer 就是帧内存本身，不拷贝；Windows 用 CUDA 各拷一次。8 位、16 位工程的结果按工程位数取整。
+  - 插件不肯在显卡上画这一帧（`GPU_RENDER_POSSIBLE` 没有、`GPU_DEVICE_SETUP` 不接、出错）时用处理器画，这个效果先歇 16 帧再问，每次加倍，最多 1024 帧。
+  - `BAE_AEX_GPU=1` 一律用显卡，`=0` 一律用处理器。
+  - 去掉拷贝以前量过（0.2.7，M6，4K，减掉读回和存图的约 180 毫秒）：VHS Master 32 位处理器 306、显卡 118、16 位处理器 79 毫秒；Star Flare 689、555、512；Glass 3016、2902、2870；Aurora 345、338、297。画面两边一样。
+  - 还没做：DirectX 12；工程选“仅 Mercury 软件”时不给显卡。
 - [x] 插件查找和渲染合成里的其他图层（2026-12-09；FMT Liquid Glass 取背景就是这样做的，Element 3D 一类插件也用）：
   - BAE 随每帧发送合成的图层表：从上到下，包括 id、入出点、伸缩、调整图层、3D、类型、位置，以及效果的 match name。只有 AE 插件效果会要这张表（`Effect::uses_comp_layers`）。
   - Layer suite 新增 GetCompNumLayers、GetCompLayerByIndex、GetLayerIndex（0 是最上面）和 GetLayerFromLayerID。Effect suite 新增 GetLayerNumEffects 和 GetLayerEffectByIndex。其他图层的边界目前不知道，问到时报“不支持”。

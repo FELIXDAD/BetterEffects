@@ -124,6 +124,8 @@ pub struct Plugin {
     idles: idle::Idles,
     /// Whether it is told of motion blur.
     own_blur: own_blur::OwnBlur,
+    /// Whether it renders on the graphics card, if it can.
+    card: Mutex<Option<crate::card::Finding>>,
 }
 
 /// A runner's frame memory as a GPU buffer, and which memory it is.
@@ -395,7 +397,8 @@ fn ramp(frame: &Frame) -> Vec<u8> {
                     row.extend_from_slice(&p.to_ne_bytes());
                 }
             }
-            Depth::Float => {
+            // (All the same: one order is as good as the other.)
+            Depth::Float | Depth::Card => {
                 for p in [1.0, v, v, v] {
                     row.extend_from_slice(&f32::to_ne_bytes(p));
                 }
@@ -1144,6 +1147,7 @@ impl Plugin {
             excess: Default::default(),
             idles: Default::default(),
             own_blur: Default::default(),
+            card: Default::default(),
         }
     }
 
@@ -1292,6 +1296,11 @@ impl Plugin {
             }
             // Nor is this one: its runner knows of them now.
             Err(e @ (RunnerError::NeedsTimes | RunnerError::NeedsSounds(_))) => Err(e.to_string()),
+            // It is rendered on the processor then.
+            Err(e @ RunnerError::NotOnCard(_)) => {
+                tracing::debug!("{}: {e}", self.name);
+                Err(e.to_string())
+            }
             // No fault: FMT Metallic Paint does until its idle hook has made
             // the layer it needs. The frame is without the effect all the same.
             Err(e @ RunnerError::Cancelled) => Err(e.to_string()),
@@ -1309,6 +1318,16 @@ impl Plugin {
                 Err(e.to_string())
             }
         }
+    }
+
+    /// The plug-in file and `gpu`, with which goes what is found out about where and how it
+    /// renders best.
+    fn with(&self, gpu: &bae_gpu::GpuContext) -> &str {
+        self.with.get_or_init(|| {
+            let (len, modified) = crate::catalog::stamp(&self.path);
+            let card = gpu.adapter_info();
+            format!("{len} {modified} {} {}", card.name, card.driver_info)
+        })
     }
 
     /// Looks at what its own runner holds.
@@ -2313,6 +2332,17 @@ impl AexEffect {
         }
     }
 
+    /// What is white in the project's depth where a frame at `depth` is not in it (0: it is, or
+    /// nothing is the whitest).
+    fn white(&self, params: &EffectParams<'_>, depth: Depth) -> u32 {
+        match depth {
+            Depth::Card if params.float => 0,
+            Depth::Card if params.sixteen_bpc => 32768,
+            Depth::Card => 255,
+            _ => 0,
+        }
+    }
+
     /// Where the effect's layer is in its comp.
     fn layer(params: &EffectParams<'_>) -> LayerInfo {
         let stretch = params.layer_time_scale;
@@ -2838,11 +2868,7 @@ impl AexEffect {
         let took = span.1 - span.0;
         let cheap = (took.as_micros() / CHEAP.as_micros()).min(100);
         plugin.took.fetch_add(cheap as u32, Relaxed);
-        let with = plugin.with.get_or_init(|| {
-            let (len, modified) = crate::catalog::stamp(&plugin.path);
-            let card = gpu.adapter_info();
-            format!("{len} {modified} {} {}", card.name, card.driver_info)
-        });
+        let with = plugin.with(gpu);
         if params.aside || !self.can_render_ahead(params) {
             return;
         }
@@ -2896,11 +2922,8 @@ impl AexEffect {
         // A plug-in on the GPU renders in one runner: each runner would hold
         // a device context of its own (600 MiB under CUDA) for a GPU that is
         // busy anyway.
-        let on_gpu = self.caps.gpu_render_f32
-            && self.depth(params) == Depth::Float
-            && bae_aex_host::gpu_enabled();
         self.caps.threaded_rendering
-            && !on_gpu
+            && !self.may_be_on_card()
             && !self.listening.lock().any(&params.effect.path)
             && !params.ahead.is_empty()
             && params.translated_values.is_none()
@@ -3268,7 +3291,7 @@ impl AexEffect {
                     &frames,
                     frame_memory,
                     f.at,
-                    frame.depth,
+                    (frame.depth, 0),
                     f.output,
                     f.frame,
                 );
@@ -3354,7 +3377,7 @@ impl AexEffect {
         frames: &FrameBuffers,
         memory: FrameMemory,
         at: u64,
-        depth: Depth,
+        (depth, white): (Depth, u32),
         out: IRect,
         frame: Frame,
     ) -> Result<GpuImage, String> {
@@ -3376,7 +3399,7 @@ impl AexEffect {
             frames.target(),
             at,
             size,
-            depth,
+            (depth, white),
             &image.texture,
             [0, 0],
         );
@@ -3384,21 +3407,141 @@ impl AexEffect {
         Ok(image)
     }
 
-    fn render_cpu(
+    /// Whether it renders on the graphics card, or that is being found out.
+    fn may_be_on_card(&self) -> bool {
+        self.goes_on_card()
+            && bae_aex_host::on_card() != Some(false)
+            && (self.plugin.card.lock().as_ref())
+                .and_then(|finding| finding.found)
+                .is_none_or(|found| found.card)
+    }
+
+    /// Whether the plug-in can render on the graphics card.
+    fn goes_on_card(&self) -> bool {
+        self.caps.smart_render && self.caps.gpu_render_f32
+    }
+
+    /// The plug-in's picture: from the graphics card or the processor, whichever it is for
+    /// this plug-in ([`crate::card`]).
+    fn render_plugin(
         &self,
         ctx: &mut EncodeContext<'_>,
         params: &EffectParams<'_>,
         input: &GpuImage,
         output_roi: IRect,
     ) -> Result<GpuImage, String> {
+        use crate::card::{Finding, Side};
+        let depth = self.depth(params);
+        let effect = &params.effect.path;
+        let [w, h] = input.texel_size().map(u64::from);
+        let pixels = w * h;
+        let side = match self.goes_on_card() {
+            false => Side::Processor,
+            true => {
+                let plugin = &self.plugin;
+                let known = || {
+                    plugin
+                        .learned
+                        .on_card(&plugin.match_name, plugin.with(ctx.gpu))
+                };
+                let mut card = plugin.card.lock();
+                card.get_or_insert_with(|| Finding::new(known())).side(
+                    effect,
+                    pixels,
+                    bae_aex_host::on_card(),
+                )
+            }
+        };
+        // Whether it came to nothing on the card (not for want of what BAE did not say, nor
+        // because nobody wants the frame any more): the processor renders it then.
+        let off = |e: &str| {
+            let given_up = [RunnerError::Cancelled, RunnerError::Abandoned];
+            let off = !asked_more(e, params.comp_layers)
+                && !given_up.iter().any(|given_up| e == given_up.to_string());
+            if off && let Some(card) = self.plugin.card.lock().as_mut() {
+                card.refused(effect);
+            }
+            off
+        };
+        let mut at = |depth, looked: Option<&mut Looked>| {
+            self.render_at(ctx, params, input, output_roi, depth, looked)
+        };
+        match side {
+            Side::Processor => return at(depth, None),
+            Side::Card => {
+                return match at(Depth::Card, None) {
+                    Err(e) if off(&e) => at(depth, None),
+                    rendered => rendered,
+                };
+            }
+            Side::Both => {}
+        }
+        let mut looked = [Looked::default(), Looked::default()];
+        let [on_processor, on_card] = &mut looked;
+        let own = at(depth, Some(on_processor));
+        if let Err(e) = &own
+            && asked_more(e, params.comp_layers)
+        {
+            return own;
+        }
+        let card = match at(Depth::Card, Some(on_card)) {
+            Err(e) if off(&e) => return own,
+            rendered => rendered?,
+        };
+        let [on_processor, on_card] = looked;
+        if on_card.pixels.is_empty() {
+            return own;
+        }
+        let apart = match own {
+            Ok(_) => crate::card::apart(&on_processor.pixels, &on_card.pixels),
+            Err(_) => 1.0,
+        };
+        let plugin = &self.plugin;
+        let found = (plugin.card.lock().as_mut())
+            .and_then(|finding| finding.tried([on_processor.ms, on_card.ms], apart, pixels));
+        if let Some(found) = found {
+            tracing::info!(
+                "{}: renders on the {} from now on: the two pictures are {:.1} levels of 255 \
+                 apart, a frame takes {:.1} ms on the processor and {:.1} ms on the graphics card",
+                self.def.name,
+                match found.card {
+                    true => "graphics card",
+                    false => "processor",
+                },
+                found.apart * 255.0,
+                found.ms[0],
+                found.ms[1],
+            );
+            let with = plugin.with(ctx.gpu);
+            (plugin.learned).learn_on_card(&plugin.match_name, with, found);
+        }
+        match (found, own) {
+            (Some(found), _) if found.card => Ok(card),
+            (_, Ok(own)) => Ok(own),
+            _ => Ok(card),
+        }
+    }
+
+    /// The plug-in's picture of a frame at `depth`; `looked` gets how long it took and some of
+    /// its pixels.
+    fn render_at(
+        &self,
+        ctx: &mut EncodeContext<'_>,
+        params: &EffectParams<'_>,
+        input: &GpuImage,
+        output_roi: IRect,
+        depth: Depth,
+        looked: Option<&mut Looked>,
+    ) -> Result<GpuImage, String> {
         let texels = input.texel_size();
         if texels.contains(&0) || output_roi.is_empty() {
             return Ok(input.clone());
         }
         let (origin, [w, h]) = self.world(params, input);
-        let depth = self.depth(params);
         let began = Instant::now();
-        if let Err(e) = self.render_ahead(ctx, params, depth, output_roi) {
+        if depth != Depth::Card
+            && let Err(e) = self.render_ahead(ctx, params, depth, output_roi)
+        {
             tracing::debug!("{}: rendering ahead: {e}", self.def.name);
         }
         let ahead_done = Instant::now();
@@ -3443,7 +3586,10 @@ impl AexEffect {
             asked: Self::asked(params, s),
         };
         let values = self.values(params, s);
-        if let Some(image) = self.take_ahead(ctx, params, &values, &frame, out)? {
+        if depth != Depth::Card
+            && looked.is_none()
+            && let Some(image) = self.take_ahead(ctx, params, &values, &frame, out)?
+        {
             timing!(
                 "{}: frame at {} s rendered ahead: starting frames ahead {}, waiting for it {}",
                 self.def.name,
@@ -3647,9 +3793,20 @@ impl AexEffect {
             }
             self.plugin.weigh(runner, layout.len);
             steps[2] = Instant::now();
+            if let Some(looked) = looked {
+                looked.ms = steps[2].duration_since(steps[1]).as_secs_f32() * 1000.0;
+                // SAFETY: the output's rows in the frame memory, which is BAE's until the
+                // next request.
+                looked.pixels = unsafe {
+                    let at = frame_memory.ptr.add(layout.output.start);
+                    crate::card::sample(at, depth, frame.output)
+                };
+            }
             Ok((frames, frame_memory, (asked, runner.take_moments())))
         })?;
-        self.note_own(ctx.gpu, params, (steps[1], steps[2]));
+        if depth != Depth::Card {
+            self.note_own(ctx.gpu, params, (steps[1], steps[2]));
+        }
         if self.plugin.own_blur.drew() {
             let detail = "it is not told of the composition's motion blur";
             self.plugin.notice(NoticeKind::NoOwnBlur, detail.into());
@@ -3664,7 +3821,7 @@ impl AexEffect {
             &frames,
             frame_memory,
             layout.output.start as u64,
-            depth,
+            (depth, self.white(params, depth)),
             out,
             frame,
         );
@@ -3693,6 +3850,15 @@ impl AexEffect {
         );
         image
     }
+}
+
+/// How a frame was rendered, for [`AexEffect::render_plugin`].
+#[derive(Default)]
+struct Looked {
+    /// Milliseconds in the plug-in's runner.
+    ms: f32,
+    /// Some of its pixels ([`crate::card::sample`]).
+    pixels: Vec<[f32; 4]>,
 }
 
 /// What makes a list of layers another one than the table it is of: whose effects are known in
@@ -4614,7 +4780,7 @@ impl Effect for AexEffect {
         }
         let excess = &self.plugin.excess;
         match excess.keep_from(params, input.rect, || {
-            self.render_cpu(ctx, params, input, output_roi)
+            self.render_plugin(ctx, params, input, output_roi)
         }) {
             Ok(image) => {
                 if params.motion_blur && self.plugin.own_blur.withholds() {
