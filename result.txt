@@ -1,0 +1,10 @@
+linux: of 91cce23a0cac7cd17427060230b1a1333ff0d123 (tmp: train 29d of try/029-with-3022), 19:31 UTC
+ok fmt
+ok tools/ci: Ran 25 tests in 0.077s
+ok tools/git: Ran 8 tests in 2.654s
+ok tools/merge-train: Ran 70 tests in 9.265s
+ok tools/progress-web: Ran 15 tests in 6.173s
+ok 218s clippy
+ok 125s  -p bae-agent: 92 passed, 0 failed, 0 ignored
+ok 79s  -p bae-aex-host --lib: 93 passed, 0 failed, 1 ignored
+linux: done, 7 minutes, 19:38 UTC
