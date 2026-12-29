@@ -1877,7 +1877,7 @@
     function effects() { return partsOf("effects", layer._p); }
     function make(e) { return effectGroup(layer, e, eg); }
     var eg = listGroup("Effects", "ADBE Effect Parade", layer, effects, make, {
-      canAddProperty: function () { return true; },
+      canAddProperty: function (matchName) { return H("knowsEffect", { matchName: String(matchName) }); },
       addProperty: function (matchName) {
         var path = H("applyEffect", { layer: layer._p, matchName: String(matchName) });
         return make(memberAt(effects(), path));

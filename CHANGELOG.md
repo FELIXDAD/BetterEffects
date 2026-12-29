@@ -24,7 +24,7 @@
 - **预合成时，合成上的标记也进新合成**，和 AE 一样（选“保留所有属性”时没有）。以前新合成里是空的。
 - **脚本把合成换个文件夹，播放头和选择不丢了**，和 AE 一样。以前换完就回到 0 秒，选中的图层、属性和关键帧也没了，整理工程的脚本后半段会找不到东西。
 - **AE 脚本里，数组能直接加减乘除，和 AE 一样。**`位置 + [10, 0]`、`缩放 / 100` 这种写法很多脚本都在用，以前在 BAE 里得到的是 NaN 或一串文字，图层跑到奇怪的地方，或者直接报错。规则照 AE 26.2.1 量的：短的补零，乘除要有一边是单个数。只有一处比 AE 宽：和文字相加还是文字，AE 会报错。
-- **更多脚本面板能打开了（#2870 的 Duik Bassel.2 就卡在这里）。**对象和控件说得出自己是哪一类（`x.reflect.name`、`Object.prototype.toString.call(x)`、`instanceof LayerCollection`、`Group` 等）；控件有 `maximumSize`，尺寸按名字、按序号都读得到；图层标记的 `value`、`valueAtTime()` 有值了，以前一直是空的；`app.themeColor()`、`$.screens` 也有了。
+- **更多脚本面板能打开了（#2870 的 Duik Bassel.2 就卡在这里）。**对象和控件说得出自己是哪一类（`x.reflect.name`、`Object.prototype.toString.call(x)`、`instanceof LayerCollection`、`Group` 等）；控件有 `maximumSize`，尺寸按名字、按序号都读得到；图层标记的 `value`、`valueAtTime()` 有值了，以前一直是空的；`isValid()`、`app.themeColor()`、`$.screens` 也有了；脚本自带的控件（伪效果）套过一次预设以后，能按名字再加，新版 Duik（Ángela）绑骨骼就靠它。
 
 ## [0.2.9] - 2026-12-29
 
