@@ -1,0 +1,47 @@
+OF 04f23be78abec7689361e3bba296a20c5111534a
+must 27933e917710c3e022850db55dc7711653fa8579
+mac tests EXIT 0
+total 919588
+drwxr-xr-x 2 runner runner      4096 Dec 29 22:04 .
+drwxr-xr-x 3 runner runner      4096 Dec 29 22:04 ..
+-rwxr-xr-x 1 runner runner  74323584 Dec 29 22:04 adjustment_edges
+-rwxr-xr-x 1 runner runner  96028544 Dec 29 22:04 adjustment_modes
+-rwxr-xr-x 1 runner runner  20658864 Dec 29 22:04 bae_aex_runner
+-rwxr-xr-x 1 runner runner  76818768 Dec 29 22:04 bae_effects
+-rwxr-xr-x 1 runner runner  76205904 Dec 29 22:04 bae_render
+-rwxr-xr-x 1 runner runner 240023840 Dec 29 22:04 bae_ui_motion
+-rwxr-xr-x 1 runner runner  66678720 Dec 29 22:04 effect_failures
+-rwxr-xr-x 1 runner runner  37847328 Dec 29 22:04 effect_inputs
+-rwxr-xr-x 1 runner runner  74282896 Dec 29 22:04 kept_pictures
+-rwxr-xr-x 1 runner runner  39763376 Dec 29 22:04 kept_pictures-2
+-rwxr-xr-x 1 runner runner  41911824 Dec 29 22:04 render
+-rwxr-xr-x 1 runner runner  97083744 Dec 29 22:04 whole_layers
+total 171496
+drwxr-xr-x 2 runner runner     4096 Dec 29 22:05 .
+drwxr-xr-x 3 runner runner     4096 Dec 29 22:04 ..
+-rwxr-xr-x 1 runner runner 14250936 Dec 29 22:04 adjustment_edges.xz
+-rwxr-xr-x 1 runner runner 18232996 Dec 29 22:04 adjustment_modes.xz
+-rwxr-xr-x 1 runner runner  3056272 Dec 29 22:04 bae_aex_runner.xz
+-rwxr-xr-x 1 runner runner 14503176 Dec 29 22:04 bae_effects.xz
+-rwxr-xr-x 1 runner runner 14335628 Dec 29 22:04 bae_render.xz
+-rwxr-xr-x 1 runner runner 42821840 Dec 29 22:04 bae_ui_motion.xz
+-rwxr-xr-x 1 runner runner 12685468 Dec 29 22:04 effect_failures.xz
+-rwxr-xr-x 1 runner runner  7295068 Dec 29 22:04 effect_inputs.xz
+-rwxr-xr-x 1 runner runner  7629008 Dec 29 22:04 kept_pictures-2.xz
+-rwxr-xr-x 1 runner runner 14256292 Dec 29 22:04 kept_pictures.xz
+-rwxr-xr-x 1 runner runner  8037572 Dec 29 22:04 render.xz
+-rwxr-xr-x 1 runner runner 18470144 Dec 29 22:04 whole_layers.xz
+   Compiling pretty_assertions v1.4.1
+   Compiling imbl v7.0.2
+   Compiling loro_fractional_index v1.18.0
+--
+   Compiling static_assertions v1.1.0
+   Compiling dyn-clone v1.0.20
+   Compiling tinyvec v1.13.3
+--
+test tests::playback_worker::edits_that_are_only_heard_leave_what_is_drawn ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1153 filtered out; finished in 3.54s
+
+linux only_heard EXIT 0
+DONE
