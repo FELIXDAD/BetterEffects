@@ -1,0 +1,33 @@
+name: size host linux
+on: { push: { branches: ['tmp/linux-host'] } }
+concurrency: { group: size-host-linux, cancel-in-progress: true }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0', RUST_BACKTRACE: 1 }
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: tmp/src-plugin-host }
+      - uses: actions/checkout@v4
+        with: { path: tmp-tools }
+      - run: mv tmp-tools ../tmp-tools && git status --short | head
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: tmp-slow-lin, save-if: false }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev mesa-vulkan-drivers valgrind > /dev/null
+      - name: clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked --no-deps -p bae-plugin -p bae-plugin-pixels --all-targets --features bae-gpu/vulkan -- -D warnings
+      - name: how fast the host is
+        if: ${{ !cancelled() }}
+        env: { CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_DEBUG: '0' }
+        run: |
+          mkdir -p crates/bae-plugin/examples ../two; cp ../tmp-tools/host_speed.rs crates/bae-plugin/examples/
+          for level in 3 '"s"'; do
+            cargo build --release --locked -p bae-plugin --example host_speed --features bae-gpu/vulkan --config "profile.release.package.bae-plugin.opt-level=$level"
+            n=${level//\"/}; cp target/release/examples/host_speed ../two/at-$n; ls -l ../two/at-$n
+          done
+          python3 -u ../tmp-tools/host_speed.py "$PWD/../two/at-3" "$PWD/../two/at-s"
