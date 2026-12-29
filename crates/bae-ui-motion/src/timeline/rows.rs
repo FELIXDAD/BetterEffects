@@ -1181,11 +1181,34 @@ impl TimelinePanel {
         let stage = cx.stage;
         let l = rect.left();
         let cy = rect.center().y;
-        let spec = query::attr_spec(stage, path, attr)
-            .cloned()
-            .unwrap_or_default();
-        let animated = spec.is_animated();
         let key_now = query::to_key_time(stage, path, now);
+        let (animated, has_expr, expr_enabled, prev_key, next_key, on_key) =
+            match query::attr_spec(stage, path, attr) {
+                Some(spec) => {
+                    let animated = spec.is_animated();
+                    let (prev_key, next_key, on_key) = if animated {
+                        (
+                            spec.keyframes.range(..key_now).next_back().map(|(t, _)| *t),
+                            spec.keyframes
+                                .range(key_now + Time(1)..)
+                                .next()
+                                .map(|(t, _)| *t),
+                            spec.keyframes.contains_key(&key_now),
+                        )
+                    } else {
+                        (None, None, false)
+                    };
+                    (
+                        animated,
+                        spec.expression.is_some(),
+                        spec.expression.as_ref().is_some_and(|e| e.enabled),
+                        prev_key,
+                        next_key,
+                        on_key,
+                    )
+                }
+                None => (false, false, false, None, None, false),
+            };
         let id = ui.id().with(("prop", path.as_str(), attr));
         // What screen readers call this property: layer, shape group (when the
         // property is not on the layer itself), property (issue #128).
@@ -1208,24 +1231,27 @@ impl TimelinePanel {
                 ),
                 vec2(3.0 * 13.0, ROW_H - 2.0),
             );
-            let has_prev = spec.keyframes.range(..key_now).next_back().is_some();
-            let has_next = spec.keyframes.range(key_now + Time(1)..).next().is_some();
-            let on_key = spec.keyframes.contains_key(&key_now);
             let mut child =
                 ui.new_child(egui::UiBuilder::new().max_rect(nav).id_salt(id.with("nav")));
-            match widgets::keyframe_nav_for(&mut child, has_prev, on_key, has_next, &prop_name) {
+            match widgets::keyframe_nav_for(
+                &mut child,
+                prev_key.is_some(),
+                on_key,
+                next_key.is_some(),
+                &prop_name,
+            ) {
                 Some(KeyNav::Prev) => {
-                    if let Some((t, _)) = spec.keyframes.range(..key_now).next_back() {
+                    if let Some(t) = prev_key {
                         session
                             .lock()
-                            .set_time(info, query::to_comp_time(stage, path, *t));
+                            .set_time(info, query::to_comp_time(stage, path, t));
                     }
                 }
                 Some(KeyNav::Next) => {
-                    if let Some((t, _)) = spec.keyframes.range(key_now + Time(1)..).next() {
+                    if let Some(t) = next_key {
                         session
                             .lock()
-                            .set_time(info, query::to_comp_time(stage, path, *t));
+                            .set_time(info, query::to_comp_time(stage, path, t));
                     }
                 }
                 Some(KeyNav::Toggle) => {
@@ -1267,7 +1293,7 @@ impl TimelinePanel {
         if animatable && widgets::stopwatch_for(&mut child, &mut on, &prop_name).clicked() {
             if ui.input(|i| i.modifiers.alt) {
                 // Alt+click: add (or remove) an expression.
-                let source = if spec.expression.is_some() {
+                let source = if has_expr {
                     None
                 } else {
                     Some(crate::expr::default_expression(stage, path, attr))
@@ -1286,7 +1312,7 @@ impl TimelinePanel {
                 common::set_stopwatches(cx, paths, attr, !animated, now);
             }
         }
-        let name_color = if spec.expression.is_some() {
+        let name_color = if has_expr {
             color::TEXT_STRONG
         } else {
             color::TEXT
@@ -1298,7 +1324,7 @@ impl TimelinePanel {
         };
         // The arrow of an expression, left of the stopwatch: its text (AE).
         let id_pair = (path.clone(), attr.to_owned());
-        if spec.expression.is_some() {
+        if has_expr {
             let open = session.lock().open_expressions.contains(&id_pair);
             let tw = Rect::from_center_size(pos2(x - 8.0, cy), vec2(12.0, 12.0));
             icons::paint(
@@ -1423,11 +1449,14 @@ impl TimelinePanel {
                 .insert(crate::session::hidden_prop_key(path, attr));
         } else if nresp.clicked() && query::locked_layer_of(stage, path).is_none() {
             let mods = ui.input(|i| i.modifiers);
-            let keys: Vec<KeyRef> = spec
-                .keyframes
-                .keys()
-                .map(|t| KeyRef::new(path.clone(), attr, *t))
-                .collect();
+            let keys: Vec<KeyRef> = query::attr_spec(stage, path, attr)
+                .map(|spec| {
+                    spec.keyframes
+                        .keys()
+                        .map(|t| KeyRef::new(path.clone(), attr, *t))
+                        .collect()
+                })
+                .unwrap_or_default();
             let mut s = session.lock();
             if mods.shift || mods.command {
                 if let Some(i) = s.selected_props.iter().position(|p| *p == id_pair) {
@@ -1436,11 +1465,9 @@ impl TimelinePanel {
                         .retain(|k| !(k.path == *path && k.attr == attr));
                 } else {
                     s.selected_props.push(id_pair.clone());
-                    for k in keys {
-                        if !s.selected_keys.contains(&k) {
-                            s.selected_keys.push(k);
-                        }
-                    }
+                    let existing: HashSet<KeyRef> = s.selected_keys.iter().cloned().collect();
+                    s.selected_keys
+                        .extend(keys.into_iter().filter(|k| !existing.contains(k)));
                 }
             } else {
                 s.selected_props = vec![id_pair.clone()];
@@ -1577,7 +1604,7 @@ impl TimelinePanel {
                     .unwrap_or_default(),
                 _ => &[],
             };
-            let expression = spec.expression.as_ref().is_some_and(|e| e.enabled);
+            let expression = expr_enabled;
             let style_edit = crate::layer_styles::edit(&mut child, id, path, attr, &value);
             let edit = if let Some(edit) = style_edit {
                 edit
@@ -1798,9 +1825,9 @@ impl TimelinePanel {
             }
         }
         // Keyframes (layer bar mode; the Graph Editor draws its own).
-        if !self.graph_mode {
+        if !self.graph_mode && animated {
             self.key_track(
-                graph_ui, cx, session, info, axis, rect, path, attr, &spec, &prop_name, key_rects,
+                graph_ui, cx, session, info, axis, rect, path, attr, &prop_name, key_rects,
             );
         }
     }

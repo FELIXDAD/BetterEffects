@@ -310,22 +310,43 @@ impl MarqueeMode {
     }
 
     /// `base` with `inside` applied.
-    pub(crate) fn apply<T: Clone + PartialEq>(self, base: &[T], inside: Vec<T>) -> Vec<T> {
+    pub(crate) fn apply<T: Clone + Eq + std::hash::Hash>(
+        self,
+        base: &[T],
+        inside: Vec<T>,
+    ) -> Vec<T> {
         match self {
             MarqueeMode::Replace => inside,
             MarqueeMode::Add => {
                 let mut out = base.to_vec();
-                out.extend(inside.into_iter().filter(|x| !base.contains(x)));
+                if base.len() + inside.len() > 32 {
+                    let seen: HashSet<&T> = base.iter().collect();
+                    out.extend(inside.into_iter().filter(|x| !seen.contains(x)));
+                } else {
+                    out.extend(inside.into_iter().filter(|x| !base.contains(x)));
+                }
                 out
             }
             MarqueeMode::Toggle => {
-                let mut out: Vec<T> = base
-                    .iter()
-                    .filter(|x| !inside.contains(x))
-                    .cloned()
-                    .collect();
-                out.extend(inside.into_iter().filter(|x| !base.contains(x)));
-                out
+                if base.len() + inside.len() > 32 {
+                    let in_set: HashSet<&T> = inside.iter().collect();
+                    let base_set: HashSet<&T> = base.iter().collect();
+                    let mut out: Vec<T> = base
+                        .iter()
+                        .filter(|x| !in_set.contains(x))
+                        .cloned()
+                        .collect();
+                    out.extend(inside.into_iter().filter(|x| !base_set.contains(x)));
+                    out
+                } else {
+                    let mut out: Vec<T> = base
+                        .iter()
+                        .filter(|x| !inside.contains(x))
+                        .cloned()
+                        .collect();
+                    out.extend(inside.into_iter().filter(|x| !base.contains(x)));
+                    out
+                }
             }
         }
     }
@@ -351,6 +372,14 @@ impl MarqueeBase {
             groups: s.selected_groups.clone(),
             effects: s.selected_effects.clone(),
         }
+    }
+
+    fn same_as(&self, s: &Session) -> bool {
+        self.keys == s.selected_keys
+            && self.layers == s.selected_layers
+            && self.props == s.selected_props
+            && self.groups == s.selected_groups
+            && self.effects == s.selected_effects
     }
 
     /// The layer contents selected when the marquee started stay with Shift
@@ -392,16 +421,19 @@ impl MarqueeBase {
             }
         } else {
             let mut owners: Vec<PrimPath> = Vec::new();
+            let mut seen_paths: HashSet<&PrimPath> = HashSet::new();
+            let mut seen_owners: HashSet<PrimPath> = HashSet::new();
             let mut props: Vec<(PrimPath, String)> = Vec::new();
+            let mut seen_props: HashSet<(&PrimPath, &str)> = HashSet::new();
             for k in &keys {
-                if let Some(l) = query::owning_layer(stage, &k.path)
-                    && !owners.contains(&l)
+                if seen_paths.insert(&k.path)
+                    && let Some(l) = query::owning_layer(stage, &k.path)
+                    && seen_owners.insert(l.clone())
                 {
                     owners.push(l);
                 }
-                let prop = (k.path.clone(), k.attr.clone());
-                if !props.contains(&prop) {
-                    props.push(prop);
+                if seen_props.insert((&k.path, k.attr.as_str())) {
+                    props.push((k.path.clone(), k.attr.clone()));
                 }
             }
             let key_mode = match mode {
@@ -464,12 +496,13 @@ impl MarqueeBase {
                 .cloned()
                 .collect()
         };
+        let mut seen_keys: HashSet<KeyRef> = keys.iter().cloned().collect();
         for p in props
             .iter()
             .filter(|p| !self.props.contains(p) || mode == MarqueeMode::Replace)
         {
             for k in keys_of(p) {
-                if !keys.contains(&k) {
+                if seen_keys.insert(k.clone()) {
                     keys.push(k);
                 }
             }

@@ -951,4 +951,51 @@ fn a_keyframe_every_frame_stays_fast_and_selectable() {
     }
     let each = start.elapsed() / 5;
     assert!(each.as_millis() < 250, "{each:?} a frame");
+
+    // MarqueeMode::Add and Toggle stay linear on 10,800+ selected keyframes (#2542).
+    let other: Vec<KeyRef> = (0..10_800)
+        .map(|i| KeyRef::new(layer.clone(), "transform:opacity", at(i)))
+        .collect();
+    let merge_start = std::time::Instant::now();
+    let combined =
+        crate::timeline::MarqueeMode::Add.apply(&h.session().lock().selected_keys, other.clone());
+    assert_eq!(combined.len(), 21_600);
+    let toggled = crate::timeline::MarqueeMode::Toggle.apply(&combined, other);
+    assert_eq!(toggled.len(), 10_800);
+    assert!(
+        merge_start.elapsed().as_millis() < 500,
+        "dense key selection ops took {:?}",
+        merge_start.elapsed()
+    );
+
+    // Zoomed key_track slices to the visible window, including on negative-stretch layers.
+    tl.zoom = 0.9;
+    tl.scroll = Time::from_seconds(60.0);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    assert!(
+        !tl.last_keys.is_empty(),
+        "zoomed positive stretch draws visible keys"
+    );
+    let stretch_layer = layer.clone();
+    h.stage
+        .transact(&author, "neg_stretch", |tx| {
+            tx.apply(bae_model::Op::SetAttr {
+                path: stretch_layer.clone(),
+                attr: "stretch".into(),
+                spec: Some(bae_model::AttrSpec::with_value(Value::Float(-100.0))),
+            })?;
+            tx.apply(bae_model::Op::SetAttr {
+                path: stretch_layer,
+                attr: "start_time".into(),
+                spec: Some(bae_model::AttrSpec::with_value(Value::Time(
+                    Time::from_seconds(180.0),
+                ))),
+            })
+        })
+        .unwrap();
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    assert!(
+        !tl.last_keys.is_empty(),
+        "zoomed negative stretch draws visible keys"
+    );
 }

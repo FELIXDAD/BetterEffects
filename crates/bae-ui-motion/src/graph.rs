@@ -368,31 +368,31 @@ pub(crate) fn shown_props(
         )
     };
     let mut wanted: Vec<(PrimPath, String)> = Vec::new();
-    let mut add = |id: (PrimPath, String)| {
-        if !wanted.contains(&id) {
-            wanted.push(id);
+    let mut add = |path: &PrimPath, attr: &str| {
+        if !wanted.iter().any(|(p, a)| p == path && a == attr) {
+            wanted.push((path.clone(), attr.to_owned()));
         }
     };
     if settings.show_selected {
-        for p in &props {
-            add(p.clone());
+        for (p, a) in &props {
+            add(p, a);
         }
         for k in &keys {
-            add((k.path.clone(), k.attr.clone()));
+            add(&k.path, &k.attr);
         }
     }
     if settings.show_animated {
         for l in &layers {
             let mut v = Vec::new();
             animated_props(stage, l, &mut v);
-            for id in v {
-                add(id);
+            for (p, a) in &v {
+                add(p, a);
             }
         }
     }
     if settings.show_set {
-        for id in &set {
-            add(id.clone());
+        for (p, a) in &set {
+            add(p, a);
         }
     }
     // Timeline order: by layer, then as gathered.

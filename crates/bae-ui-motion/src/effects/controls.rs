@@ -1252,9 +1252,13 @@ fn param_row(
             })
         })
         .unwrap_or_else(|| super::param_label(&def.match_name, param));
-    let spec = query::attr_spec(stage, effect, &attr)
-        .cloned()
-        .unwrap_or_default();
+    let (animated, expression) =
+        query::attr_spec(stage, effect, &attr).map_or((false, false), |spec| {
+            (
+                spec.is_animated(),
+                spec.expression.as_ref().is_some_and(|e| e.enabled),
+            )
+        });
     let value = preview(session, effect, &attr)
         .or_else(|| {
             stored_shown(session, eval, stage, effect, def, param.id, now)
@@ -1341,7 +1345,6 @@ fn param_row(
         return;
     }
     let mut edit = Edit::None;
-    let expression = spec.expression.as_ref().is_some_and(|e| e.enabled);
     let row = ae_row(ui, |ui, left| {
         let x = left + STEP * depth.saturating_sub(1) as f32;
         if twirl.is_some() {
@@ -1357,14 +1360,14 @@ fn param_row(
             && !matches!(param.kind, ParamKind::Layer | ParamKind::Path);
         if animatable {
             goto(ui, x + 32.5);
-            let mut on = spec.is_animated();
+            let mut on = animated;
             if widgets::stopwatch_for(ui, &mut on, &label).clicked() {
                 let t = query::to_key_time(stage, effect, now);
                 let sync: Vec<_> = stopwatch_sync
                     .iter()
                     .map(|(id, value)| json!({"path": effect, "attr": param_attr(*id), "time": t, "value": value}))
                     .collect();
-                let on = !spec.is_animated();
+                let on = !animated;
                 cx.one_step_named(common::stopwatch_step(on), |cx| {
                     if on && !sync.is_empty() {
                         cx.invoke_with("attr.set_many", json!({"edits": sync}));

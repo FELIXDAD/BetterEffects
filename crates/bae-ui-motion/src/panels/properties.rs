@@ -419,13 +419,12 @@ impl PropertiesPanel {
             |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.set_min_size(size);
-                let spec = query::attr_spec(stage, first, attr)
-                    .cloned()
-                    .unwrap_or_default();
+                let animated = query::attr_spec(stage, first, attr)
+                    .is_some_and(bae_model::AttrSpec::is_animated);
                 common::goto(ui, left + PROP_STOPWATCH);
-                let mut on = spec.is_animated();
+                let mut on = animated;
                 if widgets::stopwatch_for(ui, &mut on, label).clicked() {
-                    common::set_stopwatches(cx, targets, attr, !spec.is_animated(), now);
+                    common::set_stopwatches(cx, targets, attr, !animated, now);
                 }
                 common::goto(ui, left + PROP_NAME);
                 name(ui, label, left + PROP_LINK - 4.0, cx, first, attr);

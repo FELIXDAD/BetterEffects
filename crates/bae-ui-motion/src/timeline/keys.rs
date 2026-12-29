@@ -6,7 +6,6 @@
 
 use std::collections::HashSet;
 
-use bae_model::AttrSpec;
 use bae_motion::KeyEdit;
 
 use super::*;
@@ -242,11 +241,16 @@ impl TimelinePanel {
         rect: Rect,
         path: &PrimPath,
         attr: &str,
-        spec: &AttrSpec,
         prop_name: &str,
         key_rects: &mut Vec<(Rect, KeyRef)>,
     ) {
         let stage = cx.stage;
+        let Some(spec) = query::attr_spec(stage, path, attr) else {
+            return;
+        };
+        if spec.keyframes.is_empty() {
+            return;
+        }
         let cy = rect.center().y;
         let graph = Rect::from_min_max(pos2(axis.left, rect.top()), rect.max);
         let p = ui.painter().with_clip_rect(graph);
@@ -268,8 +272,8 @@ impl TimelinePanel {
         let menus = many && egui::Popup::is_any_open(ui.ctx());
         // Where the last one was drawn, not selected and selected.
         let mut drawn = [None; 2];
-        let mut shown: Vec<(usize, KeyRef, &Keyframe, Time, Pos2)> = Vec::new();
-        for (index, (t, k)) in spec.keyframes.iter().enumerate() {
+        let mut shown: Vec<(usize, KeyRef, Keyframe, Time, Pos2)> = Vec::new();
+        let mut visit = |index: usize, t: &Time, k: &Keyframe| {
             let selected = selected_times.contains(t);
             let mut ct = timing.comp_time(*t);
             if let (Some(plan), Some(moving)) = (&self.key_plan, &moving)
@@ -279,19 +283,36 @@ impl TimelinePanel {
             }
             let c = pos2(axis.x(ct), cy);
             if !graph.expand(6.0).contains(c) {
-                continue;
+                return;
             }
             let shows = !many || apart(&mut drawn[usize::from(selected)], c.x);
             if !shows && !boxed {
-                continue;
+                return;
             }
             let kr = KeyRef::new(path.clone(), attr, *t);
-            if boxed {
+            if boxed && !locked {
                 let hit = Rect::from_center_size(c, vec2(11.0, 13.0));
-                key_rects.push((hit, kr.clone()));
+                if shows {
+                    key_rects.push((hit, kr.clone()));
+                } else {
+                    key_rects.push((hit, kr));
+                    return;
+                }
             }
             if shows {
-                shown.push((index, kr, k, ct, c));
+                shown.push((index, kr, k.clone(), ct, c));
+            }
+        };
+        if self.key_plan.is_none() && !self.display.indices && timing.stretch.abs() >= 1e-6 {
+            let a = timing.layer_time(axis.t(graph.left() - 8.0));
+            let b = timing.layer_time(axis.t(graph.right() + 8.0));
+            let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+            for (t, k) in spec.keyframes.range(lo..=hi) {
+                visit(0, t, k);
+            }
+        } else {
+            for (index, (t, k)) in spec.keyframes.iter().enumerate() {
+                visit(index, t, k);
             }
         }
         for (i, (index, kr, k, ct, c)) in shown.iter().enumerate() {
