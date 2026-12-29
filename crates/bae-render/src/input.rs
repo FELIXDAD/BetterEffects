@@ -1039,6 +1039,9 @@ pub struct FootageColor {
     /// ([`crate::Effect::takes_hidden_colors`]): its pictures are not multiplied with
     /// their alpha.
     pub hidden: bool,
+    /// With [`Self::hidden`]: all of those pictures is shown, as if they had no alpha. (The
+    /// file is read once for both.)
+    pub bare: bool,
 }
 
 /// Interpret Footage ▸ Alpha (AE): ignore it, straight (unmatted), or
@@ -1103,6 +1106,7 @@ impl FootageColor {
             matte,
             whole: false,
             hidden: false,
+            bare: false,
         })
     }
 

@@ -1919,7 +1919,7 @@ pub const LONG_SHADOW_ID: &str = "bae.effects/long-shadow";
 pub const KEPT_COLORS_ID: &str = "bae.effects/kept-colors";
 
 /// Effect implementations by effect ID (match name).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct EffectLibrary {
     effects: FxHashMap<String, Arc<dyn Effect>>,
     /// Frame interpolation for Pixel Motion frame blending (not a listed
