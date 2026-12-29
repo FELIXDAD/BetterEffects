@@ -1,4 +1,5 @@
 use super::playback_4k::scene;
+use crate::display_color::testing::stay_as_in;
 use crate::playback::PlaybackPreview;
 use bae_gpu::{GpuContext, GpuContextDescriptor, viewport::ViewportTextureRegistry};
 use bae_model::{FrameRate, Time, TimeRange};
@@ -660,6 +661,7 @@ fn a_smaller_ram_budget_while_playing_keeps_the_frames_ahead() {
         return;
     };
     let mut h = super::Harness::new();
+    let _colors = stay_as_in(&h.stage);
     let (comp, solid, _) = h.comp_with_layers();
     h.run(
         "attr.set_expression",
@@ -1166,6 +1168,7 @@ fn plug_ins_registered_while_playing_do_not_hold_up_frames() {
         return;
     };
     let mut h = super::Harness::new();
+    let _colors = stay_as_in(&h.stage);
     let mut b = bae_app::AppBuilder::new();
     b.add_module(bae_render::RenderModule)
         .add_module(bae_effects::EffectsModule);
@@ -1348,6 +1351,7 @@ fn a_solid_in_another_color_is_drawn_again() {
         return;
     };
     let mut h = super::Harness::new();
+    let _colors = stay_as_in(&h.stage);
     let (comp, solid, _) = h.comp_with_layers();
     let (_, other, _) = h.comp_with_layers();
     let rate = FrameRate::FPS_60;
@@ -1416,6 +1420,7 @@ fn remote_edit_keeps_unrelated_hidden_and_trimmed_frames_on_the_gpu() {
         return;
     };
     let mut h = super::Harness::new();
+    let _colors = stay_as_in(&h.stage);
     let (comp, solid, _) = h.comp_with_layers();
     let hidden: PrimPath = serde_json::from_value(
         h.run(
@@ -2047,6 +2052,7 @@ fn frames_passed_over_do_not_hold_up_the_lanes() {
     };
     const FRAMES: i64 = 4000;
     let mut p = Playing::new(&gpu, FrameRate::FPS_120, FRAMES);
+    let _colors = stay_as_in(&p.h.stage);
     p.worker.slow_down_cpu(Duration::from_millis(20));
     let start = Instant::now();
     let at = |start: Instant| (start.elapsed().as_secs_f64() * 480.0) as i64;
@@ -2118,6 +2124,7 @@ fn frames_in_ram_do_not_wait_behind_the_ones_being_drawn() {
     };
     const CACHED: i64 = 20;
     let mut p = Playing::new(&gpu, FrameRate::FPS_60, 600);
+    let _colors = stay_as_in(&p.h.stage);
     p.worker.slow_down(Duration::from_millis(5));
     let start = Instant::now();
     while p.worker.cached_runs().0 < CACHED as usize {

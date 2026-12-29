@@ -1,4 +1,5 @@
 //! A second editor and the actual GPU playback pipeline (including RAM hits).
+use crate::display_color::testing::stay_as_in;
 use crate::playback::PlaybackPreview;
 use bae_gpu::viewport::ViewportTextureRegistry;
 use bae_model::{
@@ -8,15 +9,6 @@ use serde_json::json;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// The colors viewers show are everybody's, and every frame goes when another test changes
-/// them: they stay while a test looks which frames are kept. (Those of a new project, which
-/// the viewers of other tests show, too.)
-fn colors_stay(h: &super::Harness) -> crate::display_color::testing::Stay {
-    let colors = crate::display_color::testing::stay();
-    crate::display_color::update(&h.stage, true, Default::default());
-    colors
-}
-
 #[test]
 fn common_expressions_and_random_remote_edits_match_a_fresh_render() {
     let Some(gpu) = bae_gpu::testing::shared_context() else {
@@ -24,7 +16,7 @@ fn common_expressions_and_random_remote_edits_match_a_fresh_render() {
     };
     let rate = FrameRate::FPS_30;
     let mut h = super::Harness::new();
-    let _colors = colors_stay(&h);
+    let _colors = stay_as_in(&h.stage);
     let mut modules = bae_app::AppBuilder::new();
     modules.add_module(bae_effects::EffectsModule);
     let mut app = modules.build();
@@ -260,7 +252,7 @@ fn nested_remapped_motion_blur_keeps_only_unaffected_frames() {
         return;
     };
     let mut h = super::Harness::new();
-    let _colors = colors_stay(&h);
+    let _colors = stay_as_in(&h.stage);
     let mut comps = Vec::new();
     for i in 0..4 {
         let path: PrimPath = serde_json::from_value(
@@ -415,7 +407,7 @@ fn a_comp_switch_drops_only_the_frames_that_show_it() {
         return;
     };
     let mut h = super::Harness::new();
-    let _colors = colors_stay(&h);
+    let _colors = stay_as_in(&h.stage);
     let made = |h: &mut super::Harness, id: &str, params| -> PrimPath {
         serde_json::from_value(h.run(id, params)["path"].clone()).unwrap()
     };
