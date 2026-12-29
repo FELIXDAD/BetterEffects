@@ -1917,9 +1917,15 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
         "scriptText" => Ok(json!(crate::engine::script_text(&string(args, "source")?)?)),
         "clearOutput" => {
             s.report.log.clear();
+            if let Some(view) = s.env.view {
+                view.set_info("");
+            }
             Ok(Json::Null)
         }
         "log" | "alert" => {
+            if let (Some(view), Some(lines)) = (s.env.view, args["info"].as_str()) {
+                view.set_info(lines);
+            }
             const MAX_ENTRIES: usize = 256;
             const MAX_BYTES: usize = 64 * 1024;
             if s.report.log.len() + s.report.alerts.len() < MAX_ENTRIES && s.output_bytes < MAX_BYTES {

@@ -734,6 +734,26 @@
     runTasks(error);
     return true;
   };
+  // `$.colorPicker(color)`: the Color Picker on 0xRRGGBB (-1: on none); the color chosen, or -1.
+  g.$.colorPicker = function (color) {
+    if (typeof __uiWait !== "function" || g.__unattended) return -1;
+    var rgb = Number(color) >= 0 ? Number(color) : 0;
+    rgb = [16, 8, 0].map(function (bits) { return (rgb >> bits & 255) / 255; });
+    for (;;) {
+      var tree = { type: "dialog", text: "Color Picker", translate: true, color: rgb, images: newImages() };
+      var others = palettes.concat(docked ? [docked] : []).filter(function (w) { return w.visible; });
+      if (others.length) tree.others = others.map(function (w) { return snapshot(w, {}, 0); });
+      var event;
+      // (A page's session has no windows.)
+      try { event = JSON.parse(__uiWait(JSON.stringify(tree))); } catch (e) { return -1; }
+      if (event.color) {
+        var c = event.color.map(function (v) { return Math.round(v * 255); });
+        return (c[0] * 256 + c[1]) * 256 + c[2];
+      }
+      if (event.close && event.id === undefined) return -1;
+      if (event.task !== undefined) try { (0, eval)(event.task); } catch (e) { __lib.host("log", { text: String(e) }); }
+    }
+  };
   // confirm/prompt windows; the host translates the default title and the buttons.
   g.__scriptQuestion = function (type, message, initial, title) {
     var dialog = new Window("dialog", title ? String(title) : type === "prompt" ? "Prompt" : "Confirm");

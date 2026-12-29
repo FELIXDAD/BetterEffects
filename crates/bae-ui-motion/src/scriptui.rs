@@ -1,6 +1,7 @@
 //! egui presentation of live ExtendScript windows and docked panels.
 use bae_app::{AppBuilder, Resources};
 use bae_script::{RUN_SCRIPT, ScriptWindow, ScriptWindows};
+use bae_ui::color_picker::{self, ColorEdit};
 use bae_ui::{Panel, PanelContext, PanelKind, tr};
 use serde_json::{Value, json};
 
@@ -118,7 +119,11 @@ pub(crate) fn register_panel(
     let _ = panels.replace(owner.clone(), key, Arc::new(kind));
 }
 
-pub(crate) const ZH: &[(&str, &str)] = &[("Confirm", "确认"), ("Prompt", "输入")];
+pub(crate) const ZH: &[(&str, &str)] = &[
+    ("Confirm", "确认"),
+    ("Prompt", "输入"),
+    ("Color Picker", "拾色器"),
+];
 
 /// Text of a control; the default titles and buttons of confirm/prompt are translated.
 fn label(node: &Value) -> &str {
@@ -252,6 +257,20 @@ impl bae_ui::DialogHost for Host {
             let title = label(root);
             let id = window_id(&window, root);
             match root["type"].as_str() {
+                // `$.colorPicker()`
+                Some("dialog") if root["color"].is_array() => {
+                    let part = |i: usize| root["color"][i].as_f64().unwrap_or(0.0);
+                    let color = [part(0), part(1), part(2), 1.0];
+                    if !waits {
+                        match color_picker::picker(ctx, id, title, color) {
+                            ColorEdit::Commit([r, g, b, _]) => {
+                                send(cx, &window, json!({"color": [r, g, b]}));
+                            }
+                            ColorEdit::Cancel => send(cx, &window, json!({"close": true})),
+                            ColorEdit::None | ColorEdit::Live(_) => {}
+                        }
+                    }
+                }
                 Some("dialog") => {
                     let result = bae_ui::dialog::window(ctx, id, title, |ui| {
                         draw_window(ui, cx, &window, root);

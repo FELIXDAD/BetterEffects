@@ -34,6 +34,7 @@
   - `b[i] = a[i++]` 先算右边，`if`、`else` 里各写一个同名函数时用走到的那一个，`arguments[0]` 和参数是同一个值，有 `eval` 的脚本里函数也能用自己的名字调用自己。
   - `replace("a", "b", "g")` 全部替换；`函数.toSource() + "()"` 能直接执行；日期的 `toLocaleString()` 写法一样。
   - 能读三个引号的跨行文字（`"""…"""`，不少脚本用它装表达式）；`else` 前面少一个或多一个分号、`条件 && x = 1` 这几种写法不再让整个脚本停下。拿 GitHub 上七百个公开的 AE 脚本试读，AE 能读的 BAE 都能读（写了 XML 的除外）。
+- **补上脚本里常用、BAE 一直没有的几个函数**：`write()`、`writeLn()` 把字写到信息面板（以前一叫就报错停下）；`timeToCurrentFormat()`、`currentFormatToTime()` 照工程的时间显示方式换算时间；`$.colorPicker()` 打开取色窗口，脚本面板上的颜色块靠它；还有 `generateRandomNumber()`。
 
 ## [0.2.10] - 2026-12-29
 
