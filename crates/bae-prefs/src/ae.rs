@@ -650,6 +650,8 @@ fn value_of(p: &Pref, v: &Values) -> Option<Value> {
             Kind::Text | Kind::Path | Kind::Timecode | Kind::AudioOutput => {
                 Is::Text(Cow::Borrowed(text()?))
             }
+            // After Effects has no such setting.
+            Kind::GraphicsCard => return None,
             Kind::Label => Is::Whole(number()? as i64),
             Kind::Int { .. } | Kind::Float { .. } | Kind::Slider { .. } => Is::Number(number()?),
         },
