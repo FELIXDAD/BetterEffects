@@ -408,6 +408,10 @@ pub struct FrameContext {
     /// The comp at other times the plug-in asked about before ([`PreRendered::moments_at`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moments: Vec<Moment>,
+    /// All that there is of the input (left, top, right, bottom, in its pixels), where the
+    /// frame has only the part of it that is needed. `None`: the frame has all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all: Option<[i32; 4]>,
 }
 
 /// The layers of the effect's comp and the masks of its layer at another time.
@@ -465,6 +469,7 @@ impl FrameContext {
             ocio: self.ocio.clone(),
             masks_move: self.masks_move,
             moments: self.moments.clone(),
+            all: self.all,
         }
     }
 }
