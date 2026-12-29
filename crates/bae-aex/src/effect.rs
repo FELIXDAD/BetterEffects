@@ -860,6 +860,18 @@ fn pool_size(frame_bytes: usize) -> usize {
     cores.min(by_memory).min(by_frames).clamp(1, 8)
 }
 
+/// The processes plug-ins draw in now.
+pub fn processes() -> Vec<u32> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let own = plugins_open().into_iter().map(|p| p.pid.load(Relaxed));
+    let ahead = AHEAD_RUNNERS.lock();
+    let ahead = ahead.iter().map(|runner| runner.pid.load(Relaxed));
+    let all = own
+        .chain(ahead)
+        .filter(|pid| ![0, NO_PROCESS].contains(pid));
+    all.collect()
+}
+
 /// Memory the runners of all effects hold that are not for rendering ahead.
 fn own_runners_hold() -> u64 {
     let plugins = PLUGINS.lock();

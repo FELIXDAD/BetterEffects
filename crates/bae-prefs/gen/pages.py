@@ -176,6 +176,12 @@ BAE_GROUPS = {
         '.unit("%")), '
         'Item::Info("GPU Memory Available for BAE:", "<GpuMemoryForBAE> GB"), '
         'Item::Info("GPU Memory on This Graphics Card:", "<GpuMemoryTotal> GB"), '
+        'Item::Info("In Use by BAE Itself:", "<GpuMemoryOfBAE>"), '
+        'Item::Info("Of That, Rendered Layers:", "<GpuMemoryRendered>"), '
+        'Item::Info("Of That, Decoded Footage:", "<GpuMemoryFootage>"), '
+        'Item::Only(Os::Windows, &Item::Info("In Use by Plug-ins:", "<GpuMemoryPlugins>")), '
+        'Item::Only(Os::Windows, &Item::Info("In Use by Other Programs:", "<GpuMemoryOthers>")), '
+        'Item::Only(Os::Windows, &Item::Info("GPU Memory Free:", "<GpuMemoryFree>")), '
         'Item::Info("When BAE nears this limit, cached frames are dropped and idle movie '
         'decoders are closed.", "")])',
         {
@@ -183,6 +189,12 @@ BAE_GROUPS = {
             "Maximum GPU Memory Usage:": "最大显存占用:",
             "GPU Memory Available for BAE:": "BAE 可用的显存:",
             "GPU Memory on This Graphics Card:": "此显卡的显存:",
+            "In Use by BAE Itself:": "BAE 自己占用:",
+            "Of That, Rendered Layers:": "其中画好的图层:",
+            "Of That, Decoded Footage:": "其中解码好的素材:",
+            "In Use by Plug-ins:": "插件占用:",
+            "In Use by Other Programs:": "其他程序占用:",
+            "GPU Memory Free:": "空闲的显存:",
             "When BAE nears this limit, cached frames are dropped and idle movie decoders are closed.":
                 "BAE 接近此上限时，会丢弃缓存的帧并关闭闲置的影片解码器。",
         },

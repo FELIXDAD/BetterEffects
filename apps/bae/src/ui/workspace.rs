@@ -457,6 +457,8 @@ pub struct Workspace {
     aep_query: bool,
     /// The page Preferences showed last.
     settings_page: Option<&'static str>,
+    /// Who has the graphics card's memory, on Preferences' page of it.
+    card_memory: super::card_memory::CardMemory,
     /// AE-style alerts in turn (the first shows), over everything else.
     alerts: std::collections::VecDeque<PendingAlert>,
     /// New versions of BAE; none in tests and where nobody looks.
@@ -527,6 +529,7 @@ impl Workspace {
             host_requests: Vec::new(),
             aep_query: false,
             settings_page: None,
+            card_memory: Default::default(),
             alerts: std::collections::VecDeque::new(),
             updates: None,
             busy: None,
@@ -1049,6 +1052,14 @@ impl Workspace {
             for (placeholder, value) in updates.infos() {
                 self.settings.set_info(placeholder, value);
             }
+        }
+        if self.settings.is_open() && self.settings.page() == super::card_memory::PAGE {
+            let media = resources.get::<Arc<bae_media::MediaLibrary>>();
+            for (placeholder, value) in self.card_memory.lines(ui.ctx(), media.map(|m| &**m)) {
+                self.settings.set_info(placeholder, value);
+            }
+        } else {
+            self.card_memory.closed();
         }
         let mut out = self.frame_ui(ui, status, doc, resources);
         out.extend(answered);
