@@ -579,7 +579,9 @@
     var args = {id:Number(id)};
     var done = typeof __hostValue === "function" ? __hostValue("scriptCommand", args)
       : JSON.parse(__host("scriptCommand", JSON.stringify(args)));
-    if (!done) desktop("menu", args);
+    // (AE does nothing for a number it does not know.)
+    if (done === null) g.$.writeln("app.executeCommand(" + id + "): BAE has no such command, nothing was done");
+    else if (!done) desktop("menu", args);
   };
   g.CompItem.prototype.saveFrameToPng = function (time, file) {
     host("saveFrameToPng", {comp:this._p, time:Number(time), path:file.fsName || String(file)});

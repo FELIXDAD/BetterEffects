@@ -56,7 +56,7 @@ BAE 可以运行 After Effects 风格的脚本：用 JavaScript 写，对象模�
 |---|---|
 | `app.project` | 当前工程 |
 | `app.activeItem` | 当前活动项目 |
-| `app.findMenuCommandId(name)`、`app.executeCommand(id)` | 按菜单标题查询 AE 脚本命令编号，或用已知编号执行 BAE 对应菜单动作 |
+| `app.findMenuCommandId(name)`、`app.executeCommand(id)` | 按菜单标题查询 AE 脚本命令编号，或用已知编号执行 BAE 对应菜单动作。老脚本常用的编号也认：2359（首选项，打开“脚本和表达式”页）、2104（帧另存为）、9000–9008（九种图层样式）、3744（移除全部图层样式）。不认得的编号什么也不做，在日志里写一行 |
 | `app.setTimeout(函数, 毫秒)`、`app.cancelTimeout(编号)`、`app.scheduleTask(代码, 毫秒, 重复)`、`app.cancelTask(编号)` | 过一会儿再运行：前者跑一次函数，后者跑一段代码，可以重复。脚本结束后照样运行；对话框开着、渲染队列在渲染时先等着 |
 | `app.settings.haveSetting(section, key)`、`getSetting`、`saveSetting` | 按分组读写字符串；设置随当前用户保存。单个值最多 1 MiB，全部设置合计最多 4 MiB；设置文件损坏时改名为 `jsx-settings.json.corrupt` 保留，脚本从空设置开始 |
 | `app.version`、`app.buildName` | BAE 版本 |

@@ -265,6 +265,41 @@ fn scripts_save_frames_sample_past_the_layer_and_quit() {
     assert!(quit.load(std::sync::atomic::Ordering::Relaxed));
 }
 
+/// The numbers older scripts call menu commands by: the nine layer styles, read right after,
+/// Remove All, the settings page they send the user to; and one there is not stops no script.
+#[test]
+fn scripts_run_menu_commands_by_their_older_numbers() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop_with(dir.path(), false);
+    run(
+        &mut h,
+        r#"
+        var c = app.project.items.addComp("S", 200, 200, 1, 2, 25), l = c.layers.addSolid([1, 0, 0], "s", 50, 50, 1);
+        c.openInViewer(); l.selected = true;
+        function on() {
+            for (var g = l.property("ADBE Layer Styles"), o = [], i = 2; i <= g.numProperties; i++) if (g.property(i).enabled) o.push(g.property(i).matchName.split("/")[0]);
+            return o;
+        }
+        for (var id = 9000; id <= 9008; id++) {
+            app.executeCommand(id);
+            if (on().length !== id - 8999) throw Error(id + ": " + on());
+            if (id === 9000 && on()[0] !== "dropShadow") throw Error("the first: " + on());
+        }
+        app.executeCommand(3744);
+        if (on().length) throw Error("left: " + on());
+        app.executeCommand(123456789);
+        l.name = "still running";
+        app.executeCommand(2359);
+        "#,
+    );
+    let names = |h: &Ui| {
+        let stage = h.state().doc.stage();
+        let layers = query::comp_layers(stage, &query::comps(stage)[0]);
+        query::display_name(&stage.prim(&layers[0]).unwrap())
+    };
+    assert_eq!(names(&h), "still running");
+}
+
 /// FMT's shape merge: `executeCommand` Copy and Paste of selected shape
 /// groups inside the run (the result read at once); a shape layer's pixels
 /// for `sampleImage`; `project.close(DO_NOT_SAVE_CHANGES)` closes at once, so
