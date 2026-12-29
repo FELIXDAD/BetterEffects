@@ -1,0 +1,63 @@
+name: small cards measure
+on: { push: { branches: ['tmp/small-cards-m*'] } }
+permissions: { contents: read }
+concurrency: { group: 'small-cards-${{ github.ref }}', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0' }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 6 }
+      - run: rustup toolchain install || rustup show; rustup target add x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: small-cards-wincheck, cache-all-crates: true }
+      - run: cargo fmt --all --check
+      - run: |
+          cat > "$RUNNER_TEMP/stubcc" <<'S'
+          #!/bin/bash
+          # stubcc: stands in for a C compiler and librarian while Windows code is only checked on this Mac: every output it is
+          # asked for is made, empty (an archive without members for .lib and .a).
+          make() { [ -n "$1" ] || return 0; mkdir -p "$(dirname "$1")" 2>/dev/null; case $1 in *.lib|*.a) printf '!<arch>\n' > "$1";; *) : > "$1";; esac; }
+          prev=
+          for a in "$@"; do
+            case $prev in -o|/Fo|-Fo) make "$a"; prev=; continue;; esac
+            case $a in
+              -o|/Fo|-Fo) prev=$a; continue;;
+              /Fo*|-Fo*) make "${a:3}";;
+              /out:*|-out:*|/OUT:*|-OUT:*) make "${a:5}";;
+              *.lib|*.a) [ -e "$a" ] || make "$a";;
+            esac
+            prev=
+          done
+          exit 0
+          S
+          sed -i 's/^          //' "$RUNNER_TEMP/stubcc"; chmod +x "$RUNNER_TEMP/stubcc"; S="$RUNNER_TEMP/stubcc"; T=x86_64_pc_windows_msvc
+          export CC_$T=$S CXX_$T=$S AR_$T=$S
+          C="cargo clippy --locked --no-deps --keep-going --all-targets --target x86_64-pc-windows-msvc"
+          $C -p bae-platform -p bae-gpu -p bae-media -p bae-aex -- -D warnings
+          git checkout -q c2facf34ca4f802162b8e555c888da3d1923be65 && $C -p bae-gpu -- -D warnings
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 6 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - run: cargo build -p bae -p bae-aex-runner --locked --release --config profile.release.lto=false --config profile.release.codegen-units=16 --config profile.release.debug=0
+      - run: mkdir up && cp target/release/bae*.exe up/
+      - uses: actions/upload-artifact@v4
+        with: { name: bae-measure, path: up, compression-level: 6, retention-days: 3 }
+      - if: '!cancelled()'
+        run: cargo test --locked -p bae-aex --lib -- processes_no_frame_waits_for
+      - if: '!cancelled()'
+        run: |
+          git checkout -q c2facf34ca4f802162b8e555c888da3d1923be65
+          cargo test --locked --no-fail-fast -p bae-gpu --test large_textures --test waits
+          cargo test --locked --no-fail-fast -p bae-render --test export_without_memory
