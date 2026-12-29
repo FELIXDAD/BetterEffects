@@ -523,6 +523,67 @@ fn conditions_and_logic_go_from_left_to_right() {
     assert_eq!(run("return new Function(\"return 1 || 0 && 'x'\")()"), "x");
 }
 
+/// Some 900 answers of AE 26.2.1, each in a function whose names are in registers and in one that
+/// looks them up (it has an `eval`).
+#[test]
+fn scripts_say_what_they_say_in_after_effects() {
+    const SAY: &str = r#"
+        function say(f) {
+            var r, t;
+            try { r = f() } catch (e) { return "ERR " + (typeof e === "string" ? e : e.toString()) }
+            if (r === undefined) return "undefined";
+            if (r === null) return "null";
+            if (r === 0 && 1 / r < 0) return "number -0";
+            t = typeof r;
+            return t + " " + r.toString().replace(/\n/g, "\\n").replace(/\r/g, "\\r");
+        }
+    "#;
+    let table = include_str!("after_effects.txt");
+    let mut wrong = Vec::new();
+    for line in table.lines().filter(|l| !l.starts_with('#')) {
+        let (answer, body) = line.split_once('\t').unwrap();
+        let body = body.replace('\u{2028}', "\n");
+        for start in ["", "eval(''); "] {
+            let mut e = Engine::new();
+            let said = match e.run(
+                &format!("{SAY} return say(function () {{ {start}{body} }})"),
+                "t.jsx",
+            ) {
+                Ok(v) => e.display(&v),
+                Err(err) => err.to_string(),
+            };
+            if said != answer {
+                wrong.push(format!("{start}{body}\n   AE  {answer}\n   BAE {said}"));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{}\n{} wrong",
+        wrong.join("\n"),
+        wrong.len()
+    );
+}
+
+/// BAE's own code in JavaScript has it as the standard says (QuickJS runs it, too).
+#[test]
+fn host_code_is_as_the_standard_says() {
+    let mut e = Engine::new();
+    let v = e
+        .run_host(
+            r#"(function () {
+                var r = /a/g, i = 0, b = [];
+                r.test("aa");
+                b[i++] = i;
+                return [r.lastIndex, "aXbX".split(/X/).length, "x".replace("x", "$&$&"), "a".replace(/(z)?a/, "[$1]"),
+                    "ab".replace(/(?:)/g, "-"), b[0], true || false && false, true ? 1 : true ? 2 : 3, isNaN(Number("5 px"))].join();
+            })()"#,
+            "host.js",
+        )
+        .unwrap();
+    assert_eq!(e.display(&v), "1,3,xx,[],-a-b-,1,true,1,true");
+}
+
 #[test]
 fn strings_numbers_and_math() {
     assert_eq!(
@@ -545,7 +606,7 @@ fn strings_numbers_and_math() {
         run(
             "return 'a-b'.replace('-', '[$&]') + 'x'.replace('x', function (m) { return m.toUpperCase() })"
         ),
-        "a[-]bX"
+        "a[$&]bX"
     );
     assert_eq!(
         run("return 'ABC'.toLowerCase() + 'def'.toUpperCase() + String.fromCharCode(72, 105)"),
@@ -615,7 +676,7 @@ fn regular_expressions() {
         ),
         (
             "return 'aaa'.replace(/a/g, 'b') + 'aaa'.replace('a', 'b') + 'x'.replace('x', '$&$&$$')",
-            "bbbbaaxx$",
+            "bbbbaa$&$&$$",
         ),
         (
             "return 'a-b'.replace(/(\\w)/g, function (m, p1, off, s) { return p1.toUpperCase() + off + s.length })",
@@ -623,7 +684,7 @@ fn regular_expressions() {
         ),
         (
             "return 'abc'.replace(/b/, \"$'$`\") + 'a'.replace(/(x)?a/, '[$1]') + 'ab'.replace(/(?:)/g, '-')",
-            "acac[]-a-b-",
+            "acac[undefined]-a-b",
         ),
         (
             "return ['a1b2c'.split(/\\d/), 'a1b2c'.split(/(\\d)/), 'abc'.split(/(?:)/), 'a,b,c'.split(',', 2)].join('|')",
@@ -631,7 +692,7 @@ fn regular_expressions() {
         ),
         (
             "return [''.split(/x/).length, ''.split(/(?:)/).length, 'ab'.split().length]",
-            "1,0,1",
+            "0,1,1",
         ),
         (
             "/(b)(c)/.exec('abcd'); return [RegExp.$1, RegExp.$2, RegExp.lastMatch, RegExp.leftContext, RegExp.rightContext, RegExp.lastParen, RegExp['$&'], RegExp.$3 === ''].join()",
@@ -867,11 +928,11 @@ fn to_source_and_uneval() {
         ),
         (
             "return [uneval(null), uneval(undefined), uneval(1 / 3), uneval(true)].join(' ')",
-            "null (void 0) 0.33333333333333 true",
+            "null undefined 0.33333333333333 true",
         ),
         (
             "return [[1, , 3].toSource(), ({}).toSource(), [].toSource(), ({a: {b: [{}]}}).toSource()].join(' ')",
-            "[1, , 3] ({}) [] ({a:{b:[{}]}})",
+            "[1, undefined, 3] ({}) [] ({a:{b:[({})]}})",
         ),
         (
             "var o = {x: 1}; o.o = o; return o.toSource()",
@@ -879,7 +940,7 @@ fn to_source_and_uneval() {
         ),
         (
             "return [new Date(0).toSource(), /x/g.toSource(), (5).toSource(), 's'.toSource(), true.toSource()].join(' ')",
-            "(new Date(0)) /x/g (new Number(5)) (new String(\"s\")) (new Boolean(true))",
+            "(new Date(0)) (new RegExp(/x/g)) (new Number(5)) (new String(\"s\")) (new Boolean(true))",
         ),
         (
             "return ({'a b': 1, 2: 3, 'if': 4, $x: 5}).toSource()",
@@ -899,7 +960,7 @@ fn to_source_and_uneval() {
         ),
         (
             "return [String(Math.max), Math.max.toSource()].join('|')",
-            "function max() {\n    [native code]\n}|function max() {\n    [native code]\n}",
+            "function max() {\n    [native code]\n}|(function max() {\n    [native code]\n})",
         ),
         (
             "function f(a, b) { return a+b; /* c */ } return f.toString()",
@@ -907,7 +968,7 @@ fn to_source_and_uneval() {
         ),
         (
             "var g = function (x) { return x }; return g.toSource()",
-            "function (x) { return x }",
+            "(function (x) { return x })",
         ),
     ] {
         assert_eq!(run(src), result, "{src}");

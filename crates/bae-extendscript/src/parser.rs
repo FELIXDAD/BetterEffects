@@ -114,6 +114,8 @@ struct Parser<'s> {
     host: bool,
     /// See [`read_otherwise`].
     otherwise: Vec<(Mixed, u32)>,
+    /// The statement being read has a function expression.
+    has_function: bool,
 }
 
 impl<'s> Parser<'s> {
@@ -127,6 +129,7 @@ impl<'s> Parser<'s> {
             deepest: 0,
             host: false,
             otherwise: Vec::new(),
+            has_function: false,
         })
     }
 
@@ -223,8 +226,20 @@ impl<'s> Parser<'s> {
     }
 
     /// `;`, or an automatic one before `}`, the end or a line break.
+    /// The end of a statement. AE does without the semicolon before `else`, `case` and the like,
+    /// and after a statement that has a function expression in it.
     fn semicolon(&mut self) -> R<()> {
-        if self.eat(";")? || self.is("}") || self.cur.tok == Tok::Eof || self.cur.newline_before {
+        let goes_on = self.has_function
+            || matches!(
+                self.cur.tok,
+                Tok::Keyword("else" | "case" | "default" | "while" | "break")
+            );
+        if self.eat(";")?
+            || self.is("}")
+            || self.cur.tok == Tok::Eof
+            || self.cur.newline_before
+            || goes_on
+        {
             Ok(())
         } else {
             self.error("Expected: ;")
@@ -261,6 +276,7 @@ impl<'s> Parser<'s> {
 
     fn statement_inner(&mut self) -> R<Stmt> {
         let line = self.cur.line;
+        self.has_function = false;
         let stmt = |kind| Stmt { line, kind };
         let kind = match &self.cur.tok {
             Tok::Punct("{") => StmtKind::Block(self.block()?),
@@ -287,6 +303,8 @@ impl<'s> Parser<'s> {
                 let test = self.expression(false)?;
                 self.expect(")")?;
                 let then = Box::new(self.statement()?);
+                // (`if (a) { … }; else { … }`: AE goes over the semicolon.)
+                while self.eat(";")? {}
                 let otherwise = if self.eat_kw("else")? {
                     Some(Box::new(self.statement()?))
                 } else {
@@ -312,6 +330,7 @@ impl<'s> Parser<'s> {
             Tok::Keyword("do") => {
                 self.advance()?;
                 let body = Box::new(self.statement()?);
+                while self.eat(";")? {}
                 if !self.eat_kw("while")? {
                     return self.error("Expected: while");
                 }
@@ -357,9 +376,6 @@ impl<'s> Parser<'s> {
             }
             Tok::Keyword("throw") => {
                 self.advance()?;
-                if self.cur.newline_before {
-                    return self.error("Syntax error: line break after throw");
-                }
                 let value = self.expression(false)?;
                 self.semicolon()?;
                 StmtKind::Throw(value)
@@ -627,7 +643,8 @@ impl<'s> Parser<'s> {
         self.assigned(target, no_in)
     }
 
-    /// `target`, or what is assigned to it.
+    /// `target`, or what is assigned to it. After an operator it goes to the last operand:
+    /// `a && b = c` is `a && (b = c)` to AE.
     fn assigned(&mut self, target: Expr, no_in: bool) -> R<Expr> {
         let op = match &self.cur.tok {
             Tok::Punct("=") => None,
@@ -640,19 +657,26 @@ impl<'s> Parser<'s> {
             }
             _ => return Ok(target),
         };
+        let mut last = &target;
+        while let Expr::Logical(_, _, right) | Expr::Binary(_, _, right) = last {
+            last = right;
+        }
         if !matches!(
-            target,
+            last,
             Expr::Name(_) | Expr::Member(..) | Expr::Index(..) | Expr::Call(..)
         ) {
             return self.error("Syntax error: bad assignment target");
         }
         self.advance()?;
-        let value = self.assignment(no_in)?;
-        Ok(Expr::Assign {
-            op,
-            target: Box::new(target),
-            value: Box::new(value),
-        })
+        let value = Box::new(self.assignment(no_in)?);
+        let mut whole = target;
+        let mut last = &mut whole;
+        while let Expr::Logical(_, _, right) | Expr::Binary(_, _, right) = last {
+            last = right;
+        }
+        let target = Box::new(std::mem::replace(last, Expr::This));
+        *last = Expr::Assign { op, target, value };
+        Ok(whole)
     }
 
     /// AE reads `a ? b : c ? d : e` as `(a ? b : c) ? d : e`.
@@ -900,11 +924,9 @@ impl<'s> Parser<'s> {
                     }
                     _ => None,
                 };
-                Ok(Expr::Function(self.function(
-                    name,
-                    token.line,
-                    token.start,
-                )?))
+                let function = self.function(name, token.line, token.start)?;
+                self.has_function = true;
+                Ok(Expr::Function(function))
             }
             Tok::Punct("(") => {
                 self.advance()?;
