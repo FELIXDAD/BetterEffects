@@ -1,0 +1,9 @@
+# 0.2.8, first train (next/0.2.8, closes 12-30 12:00): Deep Glow at an exposure of 0; what a level says of exports; scripts; #2966 every released version's projects
+l a m | -p bae-model --test every_released_version
+# the outside ones (small fixes): #2842 #2843 #2844 #2848 #2852 #2854 #2855 #2856 #2857 #2879
+# #2950 the activity log says what the interface says (reviewed; small fixes)
+l a m | -p bae-sync --lib -- activity
+l a m | -p bae-sync --test identity
+# #2976 the first frame after a change to OCIO is converted; clicks on a dialog do not reach the panel behind it (macOS 27)
+l | -p bae-ui-motion --lib -- gpu_preview display_color project
+l | -p bae-render --test render -- display
