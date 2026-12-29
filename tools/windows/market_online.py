@@ -117,10 +117,10 @@ def walk(d, exe, out, results):
         d.top()
         d.push(f"^Install {name}$")
         if plugin == "org.bae.stagger":
-            asked = until(lambda: d.rects("^Allow and Install$"), 30)
+            asked = until(lambda: d.rects("^Allow and Install$"), 30) and until(lambda: d.lit("^Allow and Install$"), 30)
             d.settle()
             d.shot("what the script could do")
-            add(bool(asked) and not there(plugin), "a script says what it could do, and is not installed before somebody agrees")
+            add(bool(asked) and not there(plugin), "a script says what it could do, to be seen, and is not installed before somebody agrees")
             d.push("^Allow and Install$")
         done = until(lambda: there(plugin) and not d.rects(f"^(Install|Stop) {name}$"), 60)
         add(bool(done), f"{name} is installed: {version(plugin)}")
@@ -200,7 +200,7 @@ def walk(d, exe, out, results):
     d.push("^Installed$")
     d.settle()
     d.shot("installed")
-    d.push("^New Project from It$")
+    d.push("^New Project from It Lower Thirds$")
     comps = lambda: str(d.ask("var o = []; for (var i = 1; i <= app.project.numItems; i++) if (app.project.item(i) instanceof CompItem) o.push(app.project.item(i).name); o.join('|')"))  # noqa: E731
     made = until(lambda: "MOUSE" not in comps() and comps(), 60)
     d.close_market()
@@ -444,7 +444,7 @@ def repository(d, exe, out, results, good=None):
     # What carries a script asks first: who says no has nothing.
     d.search("Stagger")
     d.click("^Install Stagger Layers$")
-    asked = until(lambda: d.rects("^Allow and Install$"), 30)
+    asked = until(lambda: d.rects("^Allow and Install$"), 30) and until(lambda: d.lit("^Allow and Install$"), 30)
     d.shot("what the script could do")
     d.click("^Cancel$")
     time.sleep(3)
@@ -496,6 +496,13 @@ def windows(exe, out, project, does=walk):
             """Something outside the market."""
             self.hand.click(self.middle(pattern))
             self.settle()
+
+        def lit(self, pattern):
+            """Whether the blue button named so is to be seen on the screen. (Its name is there one picture before.)"""
+            for left, top, right, bottom in self.rects(pattern)[:1]:
+                r, g, b = ImageGrab.grab().convert("RGB").getpixel((int(left + 12), int((top + bottom) / 2 + (bottom - top) / 4)))
+                return b > 180 and b > r + 100 and b > g + 60
+            return False
 
         def net(self, on):
             return connection(on)

@@ -111,7 +111,9 @@ class Market(Mouse):
         """The first thing named so that can be clicked: of the cards some are above or below what is seen."""
         left, right = self.rect(ALL), self.rect(FILE)
         for box in self.rects(pattern):
-            card = box[0] > left[2] and box[1] > right[3]
+            # Right of the categories there are only cards below the two buttons. One that is above
+            # what is seen has a place, too: behind the search field, or outside of the window.
+            card = box[0] > left[2] and box != right
             # (The market is 720 points high.)
             if not card or box[1] > right[3] + 50 and box[3] < left[1] + 690:
                 return box
