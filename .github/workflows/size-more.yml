@@ -1,0 +1,22 @@
+name: size more
+on:
+  push:
+    branches: ['tmp/more-*']
+permissions: { contents: read, actions: read }
+env: { ROUNDS: '18', LONGEST: '2100', PYTHONUTF8: '1', GH_TOKEN: '${{ github.token }}' }
+jobs:
+  more:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          W="$(cygpath -m "$RUNNER_TEMP")/work"; echo "W=$W" >> "$GITHUB_ENV"; mkdir -p $W; cp tools/tmp/speed.py $W/
+          gh run download 52201718543 -R $GITHUB_REPOSITORY -n exes -D $W/exes; find $W/exes -name '*.exe' | xargs ls -l
+      - run: |
+          cd $W; all=""; for n in k0 k2 k4; do all="$all $n=$(find exes -name $n.exe | head -1)"; done; echo "$all"
+          PARTS=start,open,edit,save,drag python -u speed.py out $all
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: speed, path: "${{ runner.temp }}/work/out/speed.json", retention-days: 7 }
