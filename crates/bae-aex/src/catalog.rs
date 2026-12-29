@@ -1615,7 +1615,9 @@ mod tests {
             let (file, effect) = (format!("{name}.plugin"), format!("Vendor {name}"));
             bae_aex_host::testing::effect_bundle(&folder.join(file), &effect, name, 1);
         };
-        ["Fine", "Stuck"].map(put);
+        for name in ["Fine", "Stuck"] {
+            put(name);
+        }
         let runner = root.join("runner");
         std::fs::write(&runner, "1").unwrap();
         // What a start read, and what of it was there before the one that hangs was done.
