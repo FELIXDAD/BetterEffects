@@ -449,7 +449,21 @@
   function arrange(node, mode) {
     var size = wanted(node, mode), b = rect(node._bounds) || node._box || [0, 0];
     if (mode === 1 && b.length === 4) size = [b[2], b[3]];
+    // (A panel is as large as its place among the others, whatever its controls want.)
+    if (node._given) size = node._given;
     place(node, b[0], b[1], size[0], size[1], mode);
+    node._placed = !!node._given;
+  }
+  // The user made a window, or the place of a docked panel, this large. AE tells the script,
+  // which lays the controls out again (`this.layout.resize()`), or does not.
+  function resized(node, size) {
+    var b = boxOf(node) || [0, 0];
+    node._given = [Number(size[0]), Number(size[1])];
+    node._box = [b[0] || 0, b[1] || 0].concat(node._given);
+    if (node._bounds) node._bounds = [node._box[0], node._box[1], node._box[0] + node._box[2], node._box[1] + node._box[3]];
+    [node.onResizing, node.onResize].forEach(function (tell, i, all) {
+      if (typeof tell === "function" && all.indexOf(tell) === i) tell.call(node);
+    });
   }
   // `size`, `location` and `bounds`: numbers by name and by place, which change the control when
   // they are set.
@@ -551,11 +565,14 @@
   var CONTAINERS = /^(dialog|palette|window|panel|tabbedpanel|tab|group)$/;
   // `mode` is the layout that reached this node (see LayoutManager). Without
   // one, children sit at their bounds and those without bounds are not shown.
-  function snapshot(node, nodes, mode) {
+  // `placed`: laid out for the size the user gave: everything is where that put it.
+  function snapshot(node, nodes, mode, placed) {
     nodes[node.id] = node;
+    placed = !!(placed || node._placed) && !!node._box;
     mode = Math.max(mode, node._layout || 0);
     var box = rect(node._bounds), container = CONTAINERS.test(node.type);
-    var flow = container && (mode === 2 || mode === 1 && (!box || !node.parent));
+    var flow = container && !placed && (mode === 2 || mode === 1 && (!box || !node.parent));
+    if (placed) box = node._box;
     var margins = Array.isArray(node.margins) ? node.margins : Array(4).fill(node.margins);
     var listeners = node._listeners || {}, gr = node._graphics;
     var props = node.properties || {};
@@ -579,15 +596,16 @@
       multiline: !!props.multiline, readonly: !!props.readonly, password: !!props.noecho,
       translate: !!node._translate,
       icon: imageStates(node.image), tip: String(node.helpTip || ""),
-      size: node._size || preferred(node) || (box && !(flow && mode === 2) ? [box[2], box[3]] : null),
-      at: box && [box[0], box[1]], flow: flow,
+      size: placed ? [box[2], box[3]] : node._size || preferred(node) || (box && !(flow && mode === 2) ? [box[2], box[3]] : null),
+      at: box && [box[0], box[1]], flow: flow, placed: placed,
+      resizes: typeof node.onResize === "function" || typeof node.onResizing === "function",
       border: node.type === "panel" && !!node.parent && props.borderStyle !== "none",
       justify: node.justify || props.justify || null, characters: node.characters || props.characters || null,
       flat: props.style === "toolbutton", toggle: !!props.toggle,
       background: gr ? solid(gr.backgroundColor) : null, foreground: gr ? solid(gr.foregroundColor) : null,
       hover: !!((listeners.mouseover && listeners.mouseover.length) || (listeners.mouseout && listeners.mouseout.length)),
-      children: node.children.filter(function (c) { return c.visible && (tabs ? c === node.selection : flow || rect(c._bounds)); })
-        .map(function (c) { return snapshot(c, nodes, flow ? mode : 0); })
+      children: node.children.filter(function (c) { return c.visible && (tabs ? c === node.selection : placed ? c._box : flow || rect(c._bounds)); })
+        .map(function (c) { return snapshot(c, nodes, flow ? mode : 0, placed); })
     };
   }
   // The image sources the host has not had yet ({number: source}).
@@ -665,6 +683,7 @@
       if (event.kind === "onExpand" || event.kind === "onCollapse") {
         fn = function () { rows(c, true)[event.value].expanded = event.kind === "onExpand"; };
       }
+      if (event.kind === "onResize" && event.value) fn = function () { resized(c, event.value); };
       if (event.kind === "onChange" && LISTS.test(c.type)) {
         fn = function () { if (c.type === "dropdownlist") c.selection = event.value; else choose(c, event.value, keys); };
       }
