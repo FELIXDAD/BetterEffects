@@ -44,6 +44,25 @@ for (const kind of [5, 1, 2]) { // moved, down, up
 }
 """
 
+# Where a picture of the screen says a text, in points of the screen.
+FIND = """
+ObjC.import("Vision"); ObjC.import("AppKit");
+function run([file, text]) {
+    const request = $.VNRecognizeTextRequest.alloc.init;
+    request.recognitionLevel = 0; request.usesLanguageCorrection = false;
+    const picture = $.VNImageRequestHandler.alloc.initWithURLOptions($.NSURL.fileURLWithPath(file), $({}));
+    picture.performRequestsError($([request]), null);
+    const size = $.NSScreen.screens.objectAtIndex(0).frame.size, found = [];
+    for (let i = 0; i < request.results.count; i++) {
+        const one = request.results.objectAtIndex(i), box = one.boundingBox;
+        if (!ObjC.unwrap(one.topCandidates(1).objectAtIndex(0).string).startsWith(text)) continue;
+        const middle = [box.origin.x + box.size.width / 2, 1 - box.origin.y - box.size.height / 2];
+        found.push([middle[0] * size.width, middle[1] * size.height]);
+    }
+    return JSON.stringify(found);
+}
+"""
+
 
 def until(there, seconds, every=0.5):
     end = time.time() + seconds
@@ -109,12 +128,25 @@ class Test:
         end = f"$.NSRunningApplication.runningApplicationWithProcessIdentifier({running()[0]}).terminate"
         script('ObjC.import("AppKit"); ' + end)
 
+    def find(self, text):
+        """Where the screen says `text`, in points."""
+        picture = os.path.join(self.out, "look.png")
+        subprocess.run(["screencapture", "-x", "-m", picture])
+        done = subprocess.run(["osascript", "-l", "JavaScript", "-e", FIND, picture, text], capture_output=True, text=True)
+        print("found:", done.stdout.strip() or done.stderr.strip()[-300:], flush=True)
+        try:
+            return tuple(json.loads(done.stdout)[-1])
+        except (ValueError, IndexError):
+            return None
+
     def restart(self):
         """The button of the box at the lower right."""
         before = running()
         left, top, width, height = window(before)
-        # (Above the line with the two download pages.)
-        script(CLICK % (left + width - 300, top + height - 90))
+        # (Above the line with the download page, where the text is not found.)
+        place = self.find("Restart and Update") or (left + width - 300, top + height - 90)
+        print("the button is at", place, flush=True)
+        script(CLICK % place)
         clicked = time.time()
         gone = until(lambda: not set(before) & set(running()), 30, 0.02)
         ended = time.time() - clicked
