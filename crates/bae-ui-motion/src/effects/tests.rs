@@ -2047,6 +2047,8 @@ fn presets_of_plug_ins_are_listed_in_a_folder_with_their_name() {
 #[test]
 fn who_searches_for_a_script_goes_on_typing() {
     const WIDTH: f32 = 260.0;
+    // (So high that all is drawn: a single letter finds a good deal, and the scripts are below it.)
+    const HEIGHT: f32 = 20_000.0;
     let mut fx = Fx::new();
     let tool = |name: &str, find: &str| browser::PluggedTool {
         name: name.into(),
@@ -2069,7 +2071,7 @@ fn who_searches_for_a_script_goes_on_typing() {
         let mut requests = PanelRequests::default();
         let id = PanelId::new("effects");
         let raw = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, 700.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, HEIGHT))),
             events,
             ..Default::default()
         };
