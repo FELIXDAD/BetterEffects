@@ -729,7 +729,7 @@ mod tests {
         let item = actions.menu.get(&format!("menu.window.{key}")).unwrap();
         assert_eq!(
             (item.path.as_slice(), item.title.as_str()),
-            (&["Window".to_owned()][..], "hello.jsx")
+            (&["Window".to_owned(), "Scripts".to_owned()][..], "hello.jsx")
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

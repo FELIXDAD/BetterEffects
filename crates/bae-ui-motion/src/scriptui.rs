@@ -46,9 +46,16 @@ pub(crate) fn register_panel(
     let panel = key.clone();
     let program = Arc::new(bae_script::PanelProgram::new(path.to_owned()));
     windows.register_panel(key.clone(), program.clone());
-    let item = bae_ui::MenuItemSpec::new(&["Window"], &name, bae_ui::action::ids::OPEN_PANEL)
-        .params(json!({"id": key}))
-        .workspace(crate::menus::WORKSPACE);
+    // Installed ScriptUI panels go in Window ▸ Scripts, just under Extensions,
+    // so many scripts do not fill the top-level Window menu (#2917).
+    let item =
+        bae_ui::MenuItemSpec::new(&["Window", "Scripts"], &name, bae_ui::action::ids::OPEN_PANEL)
+            .params(json!({"id": key}))
+            .workspace(crate::menus::WORKSPACE)
+            .at(vec![
+                bae_ui::menu::MenuPos::new(3, 8),
+                bae_ui::menu::MenuPos::new(0, 0).sorted(),
+            ]);
     let _ = menu.replace(owner.clone(), format!("menu.window.{key}"), Arc::new(item));
     let windows = windows.clone();
     let file = path.to_owned();
