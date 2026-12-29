@@ -1,0 +1,3 @@
+mac-intel: of b846f1d023165e78997f4cafa58236f50822a818 (acceptance: the test of the idle cache has the memory for frames to itself, and ), 21:41 UTC
+ok 2706s  -p bae-shell --lib: 734 passed, 0 failed, 20 ignored
+mac-intel: done, 45 minutes, 22:26 UTC
