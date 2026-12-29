@@ -44,6 +44,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Effect", "效果"),
     ("Effects & Presets", "效果和预设"),
     ("Search", "搜索"),
+    ("Scanning…", "正在扫描…"),
+    (
+        "Scanning plug-ins. More effects may appear.",
+        "正在扫描插件，更多效果会陆续显示。",
+    ),
     (
         "Show Effects for All Color Depths",
         "显示所有颜色深度的效果",

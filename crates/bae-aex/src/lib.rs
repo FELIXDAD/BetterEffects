@@ -229,10 +229,28 @@ pub struct Again {
 }
 
 impl Again {
+    /// Both the initial registration and searches from Preferences hold
+    /// this lock. The panel must never wait for the scanner.
+    pub fn scanning(&self) -> bool {
+        self.turn.is_locked()
+    }
+
+    fn while_scanning<T>(&self, scan: impl FnOnce() -> T) -> T {
+        let turn = self.turn.lock();
+        bae_gpu::warm_up::request_redraw();
+        let result = scan();
+        drop(turn);
+        bae_gpu::warm_up::request_redraw();
+        result
+    }
+
     /// Registers what is new or another version and takes away what is gone; the rest is left as
     /// it is, the open project goes on with it. Reads new plug-ins: off the UI thread.
     pub fn search(&self) -> catalog::Changes {
-        let _turn = self.turn.lock();
+        self.while_scanning(|| self.search_again())
+    }
+
+    fn search_again(&self) -> catalog::Changes {
         let (found, gone) = (self.packages).search_again(&bae_plugin::plugin_dirs(&self.dirs));
         let cache = catalog::CacheFile::new(self.dirs.cache.join("aex-plugins.json"));
         let folders = searched(&self.dirs);
@@ -304,18 +322,19 @@ pub fn load_installed(app: &mut bae_app::App, wait: bool) {
     }
     let (pending, registering) = bae_app::PendingRegistrations::start();
     let register = move || {
-        let _turn = again.turn.lock();
-        let folders = searched(&dirs);
-        let done = catalog::register_first(
-            &registries,
-            &notices,
-            &runner,
-            &cache,
-            &folders,
-            registering,
-            !wait,
-            &again.known,
-        );
+        let done = again.while_scanning(|| {
+            let folders = searched(&dirs);
+            catalog::register_first(
+                &registries,
+                &notices,
+                &runner,
+                &cache,
+                &folders,
+                registering,
+                !wait,
+                &again.known,
+            )
+        });
         for p in &done.problems {
             tracing::info!("AE plug-in not loaded: {p}");
         }
