@@ -312,6 +312,87 @@ fn a_window_hears_keys_and_is_asked_before_it_closes() {
     assert!(desk.windows.windows().is_empty());
 }
 
+/// A panel whose controls fill it hears how large its place is and lays them out for that, larger
+/// and smaller, as in AE; rows it adds later go into the same place. One that does not listen
+/// stays as it was.
+#[test]
+fn a_panel_lays_itself_out_for_the_place_it_has() {
+    let _turn = COLLECTING.read().unwrap_or_else(|e| e.into_inner());
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("Fill.jsx");
+    let source = |listens: bool| {
+        let listens = match listens {
+            true => "w.onResizing = w.onResize = function () { heard++; this.layout.resize(); };",
+            false => "",
+        };
+        format!(
+            r#"(function (w) {{
+                var heard = 0;
+                w.orientation = "column"; w.alignChildren = ["fill", "top"];
+                var more = w.add("button", undefined, "More");
+                var text = w.add("edittext", undefined, "", {{multiline: true}}); text.alignment = ["fill", "fill"];
+                var row = w.add("group"); row.alignment = ["fill", "bottom"]; row.alignChildren = ["fill", "center"];
+                row.add("checkbox", undefined, "A"); row.add("slider", undefined, 0, 0, 9);
+                more.onClick = function () {{ w.add("progressbar"); w.layout.layout(true); more.text = String(heard); }};
+                {listens}
+                w.layout.layout(true);
+            }})(this);"#
+        )
+    };
+    let place = |node: &Json| -> [f64; 4] {
+        let n = |v: &Json| v.as_f64().unwrap_or(-1.0);
+        let (at, size) = (&node["at"], &node["size"]);
+        [n(&at[0]), n(&at[1]), n(&size[0]), n(&size[1])]
+    };
+    for listens in [true, false] {
+        std::fs::write(&file, source(listens)).unwrap();
+        let mut desk = Desk::new(false);
+        let program = Arc::new(PanelProgram::new(file.clone()));
+        desk.windows.register_panel("fill".into(), program);
+        let opened = desk.run(json!({"source": "", "panel": "fill", "interactive": true}));
+        assert_eq!(opened.error, None);
+        let root = desk.windows.windows().remove(0).tree.clone();
+        if !listens {
+            let before = place(&desk.control("button"));
+            desk.event(&root["id"], "onResize", json!([420.0, 300.0]));
+            assert_eq!(place(&desk.control("button")), before);
+            continue;
+        }
+        for [width, height] in [[420.0, 300.0], [200.0, 180.0]] {
+            desk.event(&root["id"], "onResize", json!([width, height]));
+            let now = desk.windows.windows().remove(0).tree.clone();
+            assert_eq!(place(&now), [0.0, 0.0, width, height]);
+            let [x, y, w, h] = place(&desk.control("button"));
+            assert_eq!((x, y, w), (5.0, 5.0, width - 10.0), "from edge to edge");
+            let text = place(&desk.control("edittext"));
+            assert_eq!(
+                (text[0], text[1], text[2]),
+                (5.0, y + h + 10.0, width - 10.0)
+            );
+            let row = place(&desk.control("group"));
+            assert_eq!(row[1] + row[3], height - 5.0, "at the lower edge");
+            assert_eq!(text[1] + text[3] + 10.0, row[1], "the text has the rest");
+            let (a, b) = (
+                place(&desk.control("checkbox")),
+                place(&desk.control("slider")),
+            );
+            assert_eq!(b[0] + b[2], row[2], "both share the row");
+            assert_eq!(b[0], a[0] + a[2] + 10.0);
+        }
+        let more = desk.control("button")["id"].clone();
+        desk.event(&more, "onClick", Json::Null);
+        assert_eq!(desk.control("button")["text"], "2", "once for each size");
+        let now = desk.windows.windows().remove(0).tree.clone();
+        assert_eq!(
+            place(&now),
+            [0.0, 0.0, 200.0, 180.0],
+            "the place is as large as before"
+        );
+        let [_, y, w, h] = place(&desk.control("progressbar"));
+        assert!(w == 190.0 && y + h <= 175.0, "in it: {y} {w} {h}");
+    }
+}
+
 /// A task calls the functions of the script that scheduled it, as in AE, where
 /// all of them are in one engine: with a window or a panel, after it was
 /// closed, and without one.

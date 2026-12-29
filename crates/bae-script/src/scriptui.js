@@ -556,9 +556,16 @@
       if (!stack) at += size[main] + node.spacing;
     });
   }
+  // Tells a window or panel that it has another size.
+  function resized() {
+    if (typeof this.onResizing === "function" && this.onResizing !== this.onResize) this.onResizing();
+    if (typeof this.onResize === "function") this.onResize();
+  }
   function arrange(node, mode) {
     var b = rect(node._bounds) || node._box || [0, 0], size = wanted(node, mode);
     if (mode === 1 && b.length === 4) size = [b[2], b[3]];
+    // (A docked panel is as large as its place, whatever its controls want.)
+    if (node._given) size = node._given;
     place(node, b[0], b[1], size[0], size[1], mode);
   }
   // `size`, `location` and `bounds`: numbers by name and by place, which change the control when
@@ -883,8 +890,9 @@
       if (event.kind === "onResize" && event.value) {
         move(c, "width", event.value[0]);
         move(c, "height", event.value[1]);
+        if (c.type === "panel" && !c.parent) c._given = [Number(event.value[0]), Number(event.value[1])];
       }
-      var fn = event.kind === "onResize" ? c.onResize || c.onResizing : c[event.kind];
+      var fn = event.kind === "onResize" ? resized : c[event.kind];
       // (The choice, or the branch, itself tells the script.)
       if (event.kind === "onExpand" || event.kind === "onCollapse") {
         fn = function () { rows(c, true)[event.value].expanded = event.kind === "onExpand"; };
