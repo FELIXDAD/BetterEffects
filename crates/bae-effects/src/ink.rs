@@ -224,6 +224,9 @@ fn keeps_transparency(def: &EffectDef, params: &EffectParams<'_>) -> bool {
         // The channel is Alpha.
         "ADBE Invert" => p.popup(1) != 16,
         "CC Threshold" => p.popup(2) != 4,
+        // Alpha comes from itself, or is none at all: from Full On it is there everywhere (AE
+        // 26.2.1 fills all of a comp that holds a smaller picture).
+        "ADBE Shift Channels" => matches!(p.popup(1), 1 | 10),
         // It draws the bump map.
         "CC Ripple Pulse" => !p.b(5),
         _ => true,

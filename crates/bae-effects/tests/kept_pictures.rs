@@ -8,7 +8,7 @@ mod common;
 use std::path::Path;
 use std::sync::Arc;
 
-use bae_model::{PrimPath, Time, Value};
+use bae_model::{ParamKind, PrimPath, Time, Value};
 use bae_render::input::TrackMatte;
 use bae_render::testing::{read_pixels, with_pictures_kept_whole};
 use bae_render::{
@@ -230,9 +230,13 @@ fn bump_maps_are_made_of_all_the_colours_of_a_file() {
     let draw = |name: &str, file: &Path| {
         let mut comp = RenderComp::new(PrimPath::new("/comps/main").unwrap(), 240, 160);
         let mut layer = picture("a", file);
+        // The bump map is the layer itself, as when the effect is put on.
+        let own = Value::PrimRef(layer.path.clone());
+        let def = common::builtin(name).registered_def();
+        let maps = (def.params.iter()).filter(|p| matches!(p.kind, ParamKind::Layer));
         layer.effects = vec![RenderEffect {
             path: layer.path.child("fx").unwrap(),
-            ..instance(name, Vec::new())
+            ..instance(name, maps.map(|p| (p.id, own.clone())).collect())
         }];
         comp.layers = vec![layer];
         let request = RenderRequest {
