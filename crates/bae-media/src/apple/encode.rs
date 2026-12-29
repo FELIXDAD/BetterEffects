@@ -160,7 +160,8 @@ fn movie_codec(settings: &EncodeSettings) -> bool {
         | VideoCodec::Exr(_)
         | VideoCodec::Tiff(_)
         | VideoCodec::Jpeg(_)
-        | VideoCodec::Targa { .. } => false,
+        | VideoCodec::Targa { .. }
+        | VideoCodec::Still(_) => false,
     }
 }
 
@@ -889,7 +890,8 @@ fn video_settings(
             | VideoCodec::Exr(_)
             | VideoCodec::Tiff(_)
             | VideoCodec::Jpeg(_)
-            | VideoCodec::Targa { .. } => None,
+            | VideoCodec::Targa { .. }
+            | VideoCodec::Still(_) => None,
         }
         .expect("AVFoundation codec type");
         let width = NSNumber::new_u32(settings.width);

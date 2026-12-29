@@ -150,6 +150,23 @@ pub enum VideoCodec {
     Jpeg(u8),
     /// Targa image sequence (24 bits, or 32 with alpha), run-length coded or not.
     Targa { rle: bool },
+    /// An image sequence of a rarer kind.
+    Still(StillKind),
+}
+
+/// The still formats beside PNG, TIFF, JPEG, Targa and OpenEXR.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StillKind {
+    /// DPX with 8, 10, 12 or 16 bits for each colour.
+    Dpx(u8),
+    /// Photoshop, merged (8 or 16 bit, or 32-bit float).
+    Photoshop,
+    /// Silicon Graphics (8 or 16 bit).
+    Sgi,
+    /// Maya IFF (8 or 16 bit).
+    Iff,
+    /// Radiance (float, no alpha).
+    Radiance,
 }
 
 impl VideoCodec {
@@ -157,7 +174,12 @@ impl VideoCodec {
     pub fn is_image_sequence(self) -> bool {
         matches!(
             self,
-            Self::Png | Self::Exr(_) | Self::Tiff(_) | Self::Jpeg(_) | Self::Targa { .. }
+            Self::Png
+                | Self::Exr(_)
+                | Self::Tiff(_)
+                | Self::Jpeg(_)
+                | Self::Targa { .. }
+                | Self::Still(_)
         )
     }
 
@@ -170,9 +192,14 @@ impl VideoCodec {
     /// Whether the codec can carry alpha.
     pub fn supports_alpha(self) -> bool {
         match self {
-            Self::H264 | Self::Jpeg(_) => false,
+            Self::H264 | Self::Jpeg(_) | Self::Still(StillKind::Radiance) => false,
             Self::Hevc => cfg!(target_vendor = "apple"),
-            Self::Png | Self::Animation | Self::Exr(_) | Self::Tiff(_) | Self::Targa { .. } => true,
+            Self::Png
+            | Self::Animation
+            | Self::Exr(_)
+            | Self::Tiff(_)
+            | Self::Targa { .. }
+            | Self::Still(_) => true,
             Self::ProRes(profile) => profile.supports_alpha(),
         }
     }
@@ -324,12 +351,15 @@ impl EncodeSettings {
         frame_rate: FrameRate,
     ) -> Self {
         let color = match codec {
-            VideoCodec::Exr(_) => ColorInfo::linear_bt709(),
+            VideoCodec::Exr(_) | VideoCodec::Still(StillKind::Radiance) => {
+                ColorInfo::linear_bt709()
+            }
             VideoCodec::Png
             | VideoCodec::Animation
             | VideoCodec::Tiff(_)
             | VideoCodec::Jpeg(_)
-            | VideoCodec::Targa { .. } => ColorInfo::srgb(),
+            | VideoCodec::Targa { .. }
+            | VideoCodec::Still(_) => ColorInfo::srgb(),
             // Same tags as AE's H.264 / QuickTime output (checked against AE
             // 2026 renders): BT.709 for HD and larger, SMPTE-C primaries with
             // the BT.601 matrix below 720 lines; BT.709 transfer either way.
@@ -353,10 +383,10 @@ impl EncodeSettings {
             pixel_aspect: PixelAspect::SQUARE,
             frame_rate,
             alpha: AlphaMode::Opaque,
-            bit_depth: if matches!(codec, VideoCodec::Exr(_)) {
-                16
-            } else {
-                8
+            bit_depth: match codec {
+                VideoCodec::Exr(_) | VideoCodec::Still(StillKind::Dpx(_)) => 16,
+                VideoCodec::Still(StillKind::Radiance) => 32,
+                _ => 8,
             },
             color,
             quality: None,
@@ -406,6 +436,12 @@ impl EncodeSettings {
                 self.bit_depth == 8
             }
             VideoCodec::Exr(_) => matches!(self.bit_depth, 16 | 32),
+            VideoCodec::Still(kind) => match kind {
+                StillKind::Dpx(bits) => self.bit_depth == 16 && matches!(bits, 8 | 10 | 12 | 16),
+                StillKind::Photoshop => matches!(self.bit_depth, 8 | 16 | 32),
+                StillKind::Sgi | StillKind::Iff => matches!(self.bit_depth, 8 | 16),
+                StillKind::Radiance => self.bit_depth == 32,
+            },
             VideoCodec::Hevc => matches!(self.bit_depth, 8 | 10),
             // The H.264 encoders write 8 bits whatever is asked.
             VideoCodec::H264 => self.bit_depth == 8,
@@ -892,7 +928,8 @@ pub(crate) fn sequence_threads(requested: Option<usize>, frame_bytes: u64) -> us
 /// [`write_image_file`]) takes without converting: read back in this layout.
 pub fn sequence_input_format(s: &EncodeSettings) -> (PixelFormat, AlphaMode) {
     let format = match (s.codec, s.bit_depth) {
-        (VideoCodec::Png | VideoCodec::Tiff(_), 16) => PixelFormat::Rgba16,
+        (VideoCodec::Still(_), 8) => PixelFormat::Rgba8,
+        (VideoCodec::Png | VideoCodec::Tiff(_) | VideoCodec::Still(_), 16) => PixelFormat::Rgba16,
         (VideoCodec::Tiff(_), 32) => PixelFormat::Rgba32Float,
         (
             VideoCodec::Png | VideoCodec::Tiff(_) | VideoCodec::Jpeg(_) | VideoCodec::Targa { .. },
@@ -1063,6 +1100,7 @@ impl SequenceWriter {
             VideoCodec::Tiff(compression) => self.encode_tiff(path, frame, compression)?,
             VideoCodec::Jpeg(quality) => self.encode_jpeg(path, frame, quality)?,
             VideoCodec::Targa { rle } => self.encode_targa(path, frame, rle)?,
+            VideoCodec::Still(kind) => self.encode_still(path, frame, kind, index)?,
             other => unreachable!("checked in ImageSequenceEncoder::new: {other:?}"),
         };
         let encoded = Instant::now();
@@ -1111,6 +1149,53 @@ impl SequenceWriter {
         };
         let alpha = self.settings.has_alpha();
         Ok(crate::still::tga::encode(&frame.data, [w, h], alpha, rle))
+    }
+
+    fn encode_still(
+        &self,
+        path: &Path,
+        frame: &CpuFrame,
+        kind: StillKind,
+        index: u64,
+    ) -> Result<Vec<u8>, MediaError> {
+        use crate::still::sequences::{self, Picture, Samples};
+        let s = &self.settings;
+        let (format, samples) = match s.bit_depth {
+            8 => (PixelFormat::Rgba8, Samples::U8),
+            16 => (PixelFormat::Rgba16, Samples::U16),
+            _ => (PixelFormat::Rgba32Float, Samples::F32),
+        };
+        let frame = convert_frame_cow(frame, format, s.alpha);
+        let most = match kind {
+            StillKind::Photoshop => 30_000,
+            _ => u32::from(u16::MAX),
+        };
+        if frame.width.max(frame.height) > most {
+            return Err(MediaError::decode(path, "too large for this kind of file"));
+        }
+        let picture = Picture {
+            pixels: &frame.data,
+            width: frame.width,
+            height: frame.height,
+            samples,
+            alpha: s.has_alpha(),
+        };
+        Ok(match kind {
+            StillKind::Dpx(bits) => {
+                let number = s.start_number.saturating_add_unsigned(index);
+                let rate = s.frame_rate.as_f64() as f32;
+                sequences::dpx(
+                    &picture,
+                    bits,
+                    rate,
+                    number.clamp(0, i64::from(u32::MAX)) as u32,
+                )
+            }
+            StillKind::Photoshop => sequences::photoshop(&picture),
+            StillKind::Sgi => sequences::sgi(&picture),
+            StillKind::Iff => sequences::iff(&picture),
+            StillKind::Radiance => sequences::radiance(&picture),
+        })
     }
 
     fn encode_png(&self, path: &Path, frame: &CpuFrame) -> Result<Vec<u8>, MediaError> {

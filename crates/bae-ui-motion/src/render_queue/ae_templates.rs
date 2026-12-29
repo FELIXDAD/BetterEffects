@@ -177,6 +177,11 @@ fn output(t: &OutputTemplate) -> Result<Output, &'static str> {
         ("JPEG", _) => ExportFormat::Jpeg,
         ("TPIC", _) => ExportFormat::Targa,
         ("AIFF", _) => ExportFormat::Aiff,
+        ("sDPX", _) => ExportFormat::Dpx,
+        ("8BPS", _) => ExportFormat::Photoshop,
+        ("SGI ", _) => ExportFormat::Sgi,
+        ("IFF ", _) => ExportFormat::Iff,
+        ("RHDR", _) => ExportFormat::Radiance,
         ("oEXR", _) => ExportFormat::Exr,
         ("H264", _) => ExportFormat::H264,
         ("MooV", Some("rle ")) => ExportFormat::QuickTimeAnimation,
@@ -279,7 +284,9 @@ mod tests {
         assert_eq!(made.format, ExportFormat::Targa);
         output(&module("AIFF", None)).unwrap().apply(&mut made);
         assert_eq!(made.format, ExportFormat::Aiff);
-        assert!(output(&module("8BPS", None)).is_err());
+        output(&module("8BPS", None)).unwrap().apply(&mut made);
+        assert_eq!(made.format, ExportFormat::Photoshop);
+        assert!(output(&module("MP3 ", None)).is_err());
         assert!(output(&module("MooV", Some("DXD3"))).is_err());
     }
 

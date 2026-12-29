@@ -51,6 +51,11 @@ pub const FORMATS: &[ExportFormat] = &[
     ExportFormat::Tiff,
     ExportFormat::Jpeg,
     ExportFormat::Targa,
+    ExportFormat::Dpx,
+    ExportFormat::Photoshop,
+    ExportFormat::Sgi,
+    ExportFormat::Iff,
+    ExportFormat::Radiance,
     ExportFormat::Exr,
     ExportFormat::H264,
     ExportFormat::Hevc,
@@ -145,7 +150,14 @@ type OmSettings = (ExportFormat, Channels, f64);
 /// AE 26's Output Module templates in its menu order and what BAE writes for
 /// them (`None`: greyed, a format BAE does not write).
 const OM_TEMPLATES: [(&str, Option<OmSettings>); 12] = [
-    ("Multi-Machine Sequence", None),
+    (
+        "Multi-Machine Sequence",
+        Some((
+            ExportFormat::Photoshop,
+            Channels::RgbAlpha,
+            DEFAULT_BIT_RATE_MBPS,
+        )),
+    ),
     (
         "TIFF Sequence with Alpha",
         Some((
@@ -170,7 +182,14 @@ const OM_TEMPLATES: [(&str, Option<OmSettings>); 12] = [
         "H.264 - Match Render Settings - 5 Mbps",
         Some((ExportFormat::H264, Channels::Rgb, 5.0)),
     ),
-    ("Photoshop", None),
+    (
+        "Photoshop",
+        Some((
+            ExportFormat::Photoshop,
+            Channels::RgbAlpha,
+            DEFAULT_BIT_RATE_MBPS,
+        )),
+    ),
     (
         "High Quality with Alpha",
         Some((
@@ -449,7 +468,11 @@ pub enum Channels {
 /// Bits per channel a new output module of `format` writes: 8 (Millions of
 /// Colors), EXR half float (its 32-bit float option off, as in AE).
 pub fn default_bits(format: ExportFormat) -> u8 {
-    if format == ExportFormat::Exr { 16 } else { 8 }
+    match format {
+        ExportFormat::Exr | ExportFormat::Dpx => 16,
+        ExportFormat::Radiance => 32,
+        _ => 8,
+    }
 }
 
 /// The depths AE offers for `format` (bits per channel; EXR's Floating
@@ -459,7 +482,10 @@ pub fn default_bits(format: ExportFormat) -> u8 {
 pub fn depths(format: ExportFormat) -> &'static [u8] {
     match format {
         ExportFormat::Png => &[8, 16],
-        ExportFormat::Tiff => &[8, 16, 32],
+        ExportFormat::Tiff | ExportFormat::Photoshop => &[8, 16, 32],
+        ExportFormat::Sgi | ExportFormat::Iff => &[8, 16],
+        ExportFormat::Dpx => &[16],
+        ExportFormat::Radiance => &[32],
         ExportFormat::Exr => &[16, 32],
         ExportFormat::Hevc | ExportFormat::QuickTimeHevc => &[8, 10],
         f if f.is_sound() => &[],
@@ -4181,6 +4207,11 @@ pub(crate) fn format_label(format: ExportFormat) -> &'static str {
         ExportFormat::Tiff => "TIFF Sequence",
         ExportFormat::Jpeg => "JPEG Sequence",
         ExportFormat::Targa => "Targa Sequence",
+        ExportFormat::Dpx => "DPX/Cineon Sequence",
+        ExportFormat::Photoshop => "Photoshop Sequence",
+        ExportFormat::Sgi => "SGI Sequence",
+        ExportFormat::Iff => "IFF Sequence",
+        ExportFormat::Radiance => "Radiance Sequence",
         ExportFormat::Wav => "Waveform Audio (WAV)",
         ExportFormat::Aiff => "AIFF",
         ExportFormat::Exr => "OpenEXR Sequence",

@@ -154,6 +154,11 @@ fn format_number(format: ExportFormat) -> i64 {
         ExportFormat::Tiff => 12,
         ExportFormat::Targa => 13,
         ExportFormat::Aiff => 0,
+        ExportFormat::Dpx => 1,
+        ExportFormat::Iff => 3,
+        ExportFormat::Photoshop => 8,
+        ExportFormat::Radiance => 10,
+        ExportFormat::Sgi => 11,
         ExportFormat::Wav => 14,
         _ => 9,
     }

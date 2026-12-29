@@ -120,7 +120,7 @@ pub use audio::{
 pub use audio_fx::eq_band_response_db;
 pub use export::{
     EncodeOutput, EncodeSettings, EncodeStats, Encoder, EncoderFormat, ExrCompression,
-    MediaEncoders, PngCompression, ProResProfile, TiffCompression, VideoCodec,
+    MediaEncoders, PngCompression, ProResProfile, StillKind, TiffCompression, VideoCodec,
 };
 pub use trim::{TimeRange, TrimMode, TrimPlan, TrimRequest, TrimResult, Trimmer, plan_trim};
 pub use yuv::YuvLayout;

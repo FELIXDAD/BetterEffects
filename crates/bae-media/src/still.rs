@@ -22,6 +22,7 @@ mod dpx;
 pub(crate) mod finite;
 mod hdr;
 mod openexr;
+pub(crate) mod sequences;
 pub mod tga;
 
 pub use bmp::BmpFormat;

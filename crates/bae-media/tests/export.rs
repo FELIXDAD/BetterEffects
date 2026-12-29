@@ -282,6 +282,60 @@ fn targa_sequences_round_trip() {
     assert!(deep.validate().is_err());
 }
 
+/// The rarer kinds that can be read again: what comes back is what went in, as near as the file
+/// can have it.
+#[test]
+fn dpx_photoshop_and_radiance_are_read_back() {
+    use bae_media::StillKind;
+    let dir = tempfile::tempdir().unwrap();
+    let frame = rgba8_frame(3, 33, 9);
+    let kinds = [
+        ("dpx", StillKind::Dpx(8), 16, 1.0 / 255.0),
+        ("dpx", StillKind::Dpx(10), 16, 1.0 / 1023.0),
+        ("dpx", StillKind::Dpx(12), 16, 1.0 / 4095.0),
+        ("dpx", StillKind::Dpx(16), 16, 1.0 / 65535.0),
+        ("psd", StillKind::Photoshop, 8, 0.0),
+        ("psd", StillKind::Photoshop, 16, 1.0 / 65535.0),
+        ("psd", StillKind::Photoshop, 32, 1e-6),
+        ("hdr", StillKind::Radiance, 32, 1.0 / 128.0),
+    ];
+    for (i, (ext, kind, bits, near)) in kinds.into_iter().enumerate() {
+        for alpha in [AlphaMode::Opaque, AlphaMode::Straight] {
+            if alpha.has_alpha() && kind == StillKind::Radiance {
+                continue;
+            }
+            let path = dir.path().join(format!("{i}{alpha:?}.{ext}"));
+            let codec = VideoCodec::Still(kind);
+            let mut settings = EncodeSettings::new(&path, codec, 33, 9, FrameRate::FPS_24);
+            (settings.alpha, settings.bit_depth) = (alpha, bits);
+            bae_media::export::write_image_file(&settings, &path, &frame).unwrap();
+            let formats = MediaFormats::builtin();
+            let mut source = formats.open(&path, &OpenOptions::default()).unwrap();
+            let video = source.info().video.clone().unwrap();
+            assert_eq!((video.width, video.height), (33, 9), "{kind:?}");
+            let read = source.decode_cpu(&FrameRequest::new(0)).unwrap();
+            for (x, y) in [(0, 0), (1, 0), (32, 0), (7, 4), (31, 8), (32, 8)] {
+                let mut want = frame.pixel_f32(x, y);
+                if !alpha.has_alpha() {
+                    want[3] = 1.0;
+                }
+                let got = read.pixel_f32(x, y);
+                for (got, want) in got
+                    .iter()
+                    .zip(want)
+                    .take(if alpha.has_alpha() { 4 } else { 3 })
+                {
+                    let far = (got - want).abs();
+                    assert!(
+                        far <= near + 1e-6,
+                        "{kind:?} {bits} {alpha:?} {x} {y}: {far}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn png_compression_levels_are_lossless() {
     use bae_media::PngCompression;

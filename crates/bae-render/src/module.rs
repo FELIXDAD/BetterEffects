@@ -218,7 +218,7 @@ fn args(cmd: clap::Command) -> clap::Command {
             .value_name("FORMAT")
             .value_parser(ExportFormat::NAMES)
             .help(
-                "png | tiff | jpeg | tga | exr image sequences, wav | aiff sound, h264 | hevc | mov-h264 | mov-hevc | mov-animation | \
+                "png | tiff | jpeg | tga | dpx | psd | sgi | iff | hdr | exr image sequences, wav | aiff sound, h264 | hevc | mov-h264 | mov-hevc | mov-animation | \
                  prores-proxy | prores-lt | prores422 | prores (422 HQ) | prores4444 | prores4444-xq movies. Default: from the -o extension, else png",
             ),
     )
@@ -228,7 +228,7 @@ fn args(cmd: clap::Command) -> clap::Command {
             .value_name("LEVEL")
             .help(
                 "png: none | fastest | fast (default) | balanced | high | 0-9; \
-                 tiff: none (default) | lzw | deflate; jpeg: quality 1-100 (default 90); tga: none (default) | rle; exr: none | rle | zips | zip (default) | piz",
+                 tiff: none (default) | lzw | deflate; jpeg: quality 1-100 (default 90); tga: none (default) | rle; dpx: 8 | 10 (default) | 12 | 16 bits; exr: none | rle | zips | zip (default) | piz",
             ),
     )
     .arg(

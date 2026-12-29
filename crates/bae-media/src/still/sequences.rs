@@ -264,7 +264,7 @@ pub(crate) fn iff(picture: &Picture<'_>) -> Vec<u8> {
                         plane.extend(row.chunks_exact(4 * size).map(|pixel| pixel[at]));
                     }
                     packets(&plane, 1, 128, |n, run, values| {
-                        tile.push(n as u8 - 1 | if run { 0x80 } else { 0 });
+                        tile.push((n as u8 - 1) | if run { 0x80 } else { 0 });
                         tile.extend(values);
                     });
                 }
@@ -374,4 +374,154 @@ pub(crate) fn dpx(picture: &Picture<'_>, bits: u8, rate: f32, number: u32) -> Ve
         out.resize(start + row, 0);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIZE: [usize; 2] = [131, 70];
+
+    /// Runs of many lengths and noise between them; 16 bits, and the high bytes of them.
+    fn pixels() -> [Vec<u8>; 2] {
+        let mut state = 7_u32;
+        let mut next = || {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            state >> 16
+        };
+        let (mut deep, mut run) = (Vec::new(), ([0_u16; 4], 0));
+        for _ in 0..SIZE[0] * SIZE[1] {
+            if run.1 == 0 {
+                run.0 = std::array::from_fn(|_| (next() as u16) << 1 | 1);
+                run.1 = [1, 1, 2, 3, 9, 70, 140][next() as usize % 7];
+            }
+            run.1 -= 1;
+            deep.extend(run.0);
+        }
+        let bytes = deep.iter().map(|v| (v >> 8) as u8).collect();
+        [bytes, deep.iter().flat_map(|v| v.to_ne_bytes()).collect()]
+    }
+
+    fn picture(pixels: &[Vec<u8>; 2], deep: bool, alpha: bool) -> Picture<'_> {
+        Picture {
+            pixels: &pixels[usize::from(deep)],
+            width: SIZE[0] as u32,
+            height: SIZE[1] as u32,
+            samples: if deep { Samples::U16 } else { Samples::U8 },
+            alpha,
+        }
+    }
+
+    /// What the file should have for `channel` of the pixel at `x`, `y`, the high byte first.
+    fn wanted(p: &Picture<'_>, x: usize, y: usize, channel: usize) -> Vec<u8> {
+        let mut plane = Vec::new();
+        p.plane(y, channel, &mut plane);
+        let size = p.samples.bytes();
+        plane[x * size..][..size].to_vec()
+    }
+
+    fn be(bytes: &[u8]) -> usize {
+        bytes.iter().fold(0, |n, b| n << 8 | usize::from(*b))
+    }
+
+    fn each(check: impl Fn(&Picture<'_>)) {
+        let pixels = pixels();
+        for (deep, alpha) in [(false, false), (false, true), (true, false), (true, true)] {
+            check(&picture(&pixels, deep, alpha));
+        }
+    }
+
+    #[test]
+    fn sgi_rows_are_unpacked_again() {
+        each(|p| {
+            let (file, size) = (sgi(p), p.samples.bytes());
+            assert_eq!(file[..4], [1, 0xda, 1, size as u8]);
+            let dimensions = [4, 6, 8, 10].map(|at| be(&file[at..at + 2]));
+            assert_eq!(dimensions, [3, SIZE[0], SIZE[1], p.channels()]);
+            let rows = SIZE[1] * p.channels();
+            for row in 0..rows {
+                let entry = |table: usize| be(&file[512 + (table + row) * 4..][..4]);
+                let mut packed = &file[entry(0)..][..entry(rows)];
+                let mut line = Vec::new();
+                loop {
+                    let head = packed[size - 1];
+                    packed = &packed[size..];
+                    let n = usize::from(head & 127) * size;
+                    if n == 0 {
+                        break;
+                    }
+                    if head & 128 == 0 {
+                        line.extend(packed[..size].repeat(n / size));
+                        packed = &packed[size..];
+                    } else {
+                        line.extend(&packed[..n]);
+                        packed = &packed[n..];
+                    }
+                }
+                assert!(packed.is_empty());
+                let mut plane = Vec::new();
+                p.plane(SIZE[1] - 1 - row % SIZE[1], row / SIZE[1], &mut plane);
+                assert!(line == plane, "row {row}");
+            }
+        });
+    }
+
+    #[test]
+    fn iff_tiles_are_unpacked_again() {
+        each(|p| {
+            let (file, size, channels) = (iff(p), p.samples.bytes(), p.channels());
+            assert_eq!(&file[8..16], b"CIMGTBHD");
+            assert_eq!(be(&file[4..8]), file.len() - 8);
+            assert_eq!([be(&file[20..24]), be(&file[24..28])], SIZE);
+            let tiles = be(&file[38..40]);
+            assert_eq!(tiles, 3 * 2);
+            let mut rest = &file[64..];
+            let mut seen = 0;
+            for _ in 0..tiles {
+                assert_eq!(&rest[..4], b"RGBA");
+                let length = be(&rest[4..8]);
+                let tile = &rest[8..8 + length];
+                rest = &rest[8 + length.next_multiple_of(4)..];
+                let edge = |i: usize| be(&tile[i * 2..i * 2 + 2]);
+                let (width, height) = (edge(2) + 1 - edge(0), edge(3) + 1 - edge(1));
+                let area = width * height;
+                let mut data = tile[8..].to_vec();
+                let raw = data.len() == area * channels * size;
+                if !raw {
+                    let (mut packed, mut out) = (&data[..], Vec::new());
+                    while let Some((head, more)) = packed.split_first() {
+                        let n = usize::from(head & 127) + 1;
+                        let used = if head & 128 == 0 { n } else { 1 };
+                        out.extend(more[..used].repeat(n / used));
+                        packed = &more[used..];
+                    }
+                    data = out;
+                }
+                assert_eq!(data.len(), area * channels * size);
+                for i in 0..area {
+                    let at = (edge(0) + i % width, SIZE[1] - 1 - edge(1) - i / width);
+                    for channel in 0..channels {
+                        let back = channels - 1 - channel;
+                        let byte = |k: usize| match raw {
+                            true => data[(i * channels + back) * size + k],
+                            false => data[(k * channels + back) * area + i],
+                        };
+                        let found: Vec<u8> = (0..size).map(byte).collect();
+                        assert_eq!(found, wanted(p, at.0, at.1, channel));
+                    }
+                }
+                seen += area;
+            }
+            assert!(rest.is_empty() && seen == SIZE[0] * SIZE[1]);
+        });
+    }
+
+    #[test]
+    fn a_photoshop_file_of_floats_says_how_it_is_shown() {
+        let shown = shown_as_it_is();
+        assert_eq!(
+            (shown.len(), &shown[..4], &shown[72..76]),
+            (110, &b"hdrt"[..], &b"hdra"[..])
+        );
+    }
 }

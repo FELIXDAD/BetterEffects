@@ -918,6 +918,16 @@ pub enum ExportFormat {
     Jpeg,
     /// Targa sequence (8 bit; not compressed by default, as AE).
     Targa,
+    /// DPX sequence (16 bit, of which the file keeps 10 unless told otherwise).
+    Dpx,
+    /// Photoshop sequence, merged (8, 16 or 32 bit).
+    Photoshop,
+    /// Silicon Graphics sequence (8 or 16 bit).
+    Sgi,
+    /// Maya IFF sequence (8 or 16 bit).
+    Iff,
+    /// Radiance sequence (float, no alpha).
+    Radiance,
     /// OpenEXR sequence (half or float, premultiplied).
     Exr,
     /// Stereo 48 kHz PCM WAV.
@@ -955,11 +965,16 @@ const JPEG_QUALITY: u8 = 90;
 
 impl ExportFormat {
     /// Names accepted by [`Self::parse`] (`bae render --format`).
-    pub const NAMES: [&'static str; 18] = [
+    pub const NAMES: [&'static str; 23] = [
         "png",
         "tiff",
         "jpeg",
         "tga",
+        "dpx",
+        "psd",
+        "sgi",
+        "iff",
+        "hdr",
         "exr",
         "h264",
         "hevc",
@@ -985,6 +1000,11 @@ impl ExportFormat {
             "tiff" | "tif" => Self::Tiff,
             "jpeg" | "jpg" => Self::Jpeg,
             "tga" => Self::Targa,
+            "dpx" => Self::Dpx,
+            "psd" => Self::Photoshop,
+            "sgi" => Self::Sgi,
+            "iff" => Self::Iff,
+            "hdr" => Self::Radiance,
             "exr" => Self::Exr,
             "h264" | "mp4" => Self::H264,
             "hevc" => Self::Hevc,
@@ -1016,6 +1036,11 @@ impl ExportFormat {
             Self::Tiff => "tiff",
             Self::Jpeg => "jpeg",
             Self::Targa => "tga",
+            Self::Dpx => "dpx",
+            Self::Photoshop => "psd",
+            Self::Sgi => "sgi",
+            Self::Iff => "iff",
+            Self::Radiance => "hdr",
             Self::Exr => "exr",
             Self::H264 => "h264",
             Self::Hevc => "hevc",
@@ -1040,6 +1065,11 @@ impl ExportFormat {
             Self::Tiff => "tif",
             Self::Jpeg => "jpg",
             Self::Targa => "tga",
+            Self::Dpx => "dpx",
+            Self::Photoshop => "psd",
+            Self::Sgi => "sgi",
+            Self::Iff => "iff",
+            Self::Radiance => "hdr",
             Self::Exr => "exr",
             Self::H264 | Self::Hevc => "mp4",
             Self::ProResProxy
@@ -1067,6 +1097,7 @@ impl ExportFormat {
             Self::Wav
             | Self::Aiff
             | Self::Jpeg
+            | Self::Radiance
             | Self::H264
             | Self::Hevc
             | Self::QuickTimeH264
@@ -1111,7 +1142,16 @@ impl ExportFormat {
     pub fn is_image(self) -> bool {
         matches!(
             self,
-            Self::Png | Self::Tiff | Self::Jpeg | Self::Targa | Self::Exr
+            Self::Png
+                | Self::Tiff
+                | Self::Jpeg
+                | Self::Targa
+                | Self::Dpx
+                | Self::Photoshop
+                | Self::Sgi
+                | Self::Iff
+                | Self::Radiance
+                | Self::Exr
         )
     }
 
@@ -1121,6 +1161,7 @@ impl ExportFormat {
             Self::Png => "fast",
             Self::Tiff | Self::Targa => "none",
             Self::Jpeg => "90",
+            Self::Dpx => "10",
             Self::Exr => "zip",
             _ => "default",
         }
@@ -1662,8 +1703,8 @@ fn encode_settings(
     start_number: i64,
 ) -> Result<bae_media::EncodeSettings, RenderError> {
     use bae_media::{
-        AlphaMode, EncodeSettings, ExrCompression, PngCompression, ProResProfile, TiffCompression,
-        VideoCodec,
+        AlphaMode, EncodeSettings, ExrCompression, PngCompression, ProResProfile, StillKind,
+        TiffCompression, VideoCodec,
     };
     let level = settings.compression.as_deref();
     let bad = |what: &str| {
@@ -1700,6 +1741,16 @@ fn encode_settings(
                 Some(_) => return Err(bad("tga (none | rle)")),
             },
         },
+        ExportFormat::Dpx => VideoCodec::Still(StillKind::Dpx(match level {
+            None => 10,
+            Some(bits) => (bits.parse().ok())
+                .filter(|bits| matches!(bits, 8 | 10 | 12 | 16))
+                .ok_or_else(|| bad("dpx (8 | 10 | 12 | 16 bits)"))?,
+        })),
+        ExportFormat::Photoshop => VideoCodec::Still(StillKind::Photoshop),
+        ExportFormat::Sgi => VideoCodec::Still(StillKind::Sgi),
+        ExportFormat::Iff => VideoCodec::Still(StillKind::Iff),
+        ExportFormat::Radiance => VideoCodec::Still(StillKind::Radiance),
         ExportFormat::Exr => VideoCodec::Exr(match level {
             None => ExrCompression::default(),
             Some("none") => ExrCompression::None,
@@ -2902,8 +2953,11 @@ fn export_continuous(
     let float_work = renderer.work_format(job.request) == wgpu::TextureFormat::Rgba32Float;
     let depth = job.settings.frames_in_flight.clamp(1, READBACK_DEPTH);
     let mut readback = ExportReadback::new(renderer.gpu().clone(), depth);
-    let float_output = job.settings.format == ExportFormat::Exr
-        || (job.settings.format == ExportFormat::Tiff && job.settings.bits == Some(32));
+    let float_output = match job.settings.format {
+        ExportFormat::Exr | ExportFormat::Radiance => true,
+        ExportFormat::Tiff | ExportFormat::Photoshop => job.settings.bits == Some(32),
+        _ => false,
+    };
     let space = &job.settings.color_space;
     readback.set_output_color(output_color_in(job.stage, float_output, space).as_ref());
     let mut run = Run {
