@@ -510,6 +510,14 @@ fn reorder_scrolls_with_the_wheel_and_edges_and_drops_at_the_visible_slot() {
     }
     let original = query::comp_layers(&h.stage, &h.comp);
     let mut tl = h.bars();
+    // Additional property rows must not count as layer slots.
+    for layer in &original[4..8] {
+        h.session().lock().reveal.insert(
+            layer.clone(),
+            crate::session::Reveal::Attrs(vec![POS.into(), ROT.into()]),
+        );
+    }
+    h.frame(&mut tl, vec![], Modifiers::NONE);
     let from = pos2(182.0, bar_rect(&tl, &original[1]).center().y);
     let bottom = pos2(from.x, 800.0 - crate::timeline::FOOT_H - 2.0);
     let top = pos2(from.x, bar_rect(&tl, &original[0]).top() + 2.0);
