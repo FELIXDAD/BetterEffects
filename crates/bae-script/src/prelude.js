@@ -2274,7 +2274,7 @@
   ];
   function animatorsGroup(layer, parent) {
     var folder = layer._p + "/animators";
-    function make(it) { return animatorGroup(folder, it, ag); }
+    function make(it) { return animatorGroup(layer, folder, it, ag); }
     var ag = listGroup("Animators", "ADBE Text Animators", parent, function () { return aeItems(folder); }, make, {
       canAddProperty: function (name) { return name === "ADBE Text Animator"; },
       addProperty: function (name) {
@@ -2284,9 +2284,9 @@
     });
     return ag;
   }
-  function animatorGroup(folder, it, parent) {
+  function animatorGroup(layer, folder, it, parent) {
     var an = group(it.name, "ADBE Text Animator", parent, function () {
-      return [selectorsGroup(it.path, an), animatorProperties(folder, it.path, an)];
+      return [selectorsGroup(it.path, an), animatorProperties(layer, folder, it.path, an)];
     }, {
       get propertyType() { return g.PropertyType.NAMED_GROUP; },
       get name() { return aeItem(folder, it.path).name; },
@@ -2300,14 +2300,15 @@
     hide(an, "_path", it.path);
     return an;
   }
-  function animatorProperties(folder, animator, parent) {
+  function animatorProperties(layer, folder, animator, parent) {
+    function make(d) {
+      var p = new Property(animator, d[1], d[3], d[0], ap);
+      if (d[1] !== "animator:rotation") return p;
+      return Object.defineProperty(p, "name", { get: function () { return layer.threeDPerChar ? "Z Rotation" : p._n; } });
+    }
     var ap = group("Properties", "ADBE Text Animator Properties", parent, function () {
       var has = aeItem(folder, animator).attrs;
-      // (Characters in 3D have all three.)
-      var deep = has.indexOf("animator:rotation_x") >= 0;
-      return ANIMATOR_PROPS.filter(function (d) { return has.indexOf(d[1]) >= 0; }).map(function (d) {
-        return new Property(animator, d[1], deep && d[1] === "animator:rotation" ? "Z Rotation" : d[3], d[0], ap);
-      });
+      return ANIMATOR_PROPS.filter(function (d) { return has.indexOf(d[1]) >= 0; }).map(make);
     }, {
       get propertyType() { return g.PropertyType.NAMED_GROUP; },
       canAddProperty: function (name) { return ANIMATOR_PROPS.some(function (d) { return d[0] === name && d[2]; }); },
@@ -2315,7 +2316,7 @@
         var d = ANIMATOR_PROPS.filter(function (d) { return d[0] === name && d[2]; })[0];
         if (!d) throw new Error("unknown text animator property " + name);
         H("invoke", { id: "text.animate", params: { animator: animator, property: d[2] } });
-        return new Property(animator, d[1], d[3], d[0], ap);
+        return make(d);
       },
     });
     return ap;

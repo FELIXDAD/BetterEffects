@@ -798,6 +798,18 @@ mod tests {
         assert_eq!(turns(&fx, &two), [None, None, Some(25.0)]);
         switch(&mut fx, true);
         assert_eq!(turns(&fx, &two), [Some(0.0), Some(0.0), Some(25.0)]);
+        // A value of one of them turns the switch on, 0 as well; of the third it does not.
+        switch(&mut fx, false);
+        let set_at = |fx: &mut Fx, animator: &PrimPath, attr: &str| {
+            let value = json!({"type": "float", "value": 0.0});
+            let params = json!({"path": animator, "attr": attr, "time": 0, "value": value});
+            fx.run("attr.set_at", params);
+            per_character_3d(&fx.stage, &text)
+        };
+        assert!(!set_at(&mut fx, &two, "animator:rotation"));
+        let three = add(&mut fx, "layers", &text, "rotation_y");
+        assert!(!per_character_3d(&fx.stage, &text));
+        assert!(set_at(&mut fx, &three, "animator:rotation_y"));
         // The menu's Rotation is all three there, `rotation_z` that one.
         let three = add(&mut fx, "layers", &text, "rotation");
         assert_eq!(turns(&fx, &three), [Some(0.0); 3]);
