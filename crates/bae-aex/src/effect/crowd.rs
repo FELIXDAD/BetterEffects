@@ -176,8 +176,10 @@ pub(super) fn gpu_is_done() {
     DONE.fetch_add(1, Ordering::Release);
 }
 
-/// The processes that were told to end and are still there.
+/// The processes that were told to end and are still there. No more are than [`AT_ONCE`] when
+/// another one starts.
 static ENDING: AtomicU64 = AtomicU64::new(0);
+const AT_ONCE: u64 = 4;
 
 impl State {
     fn candidate(&self, now: Instant, bytes: u64) -> Option<Candidate> {
@@ -202,7 +204,7 @@ fn held(p: &Plugin) -> Option<u64> {
     }
 }
 
-/// The processes there are, one an effect. (Those that render frames ahead are no more than
+/// The processes there are, one an effect, but for those that end. (Those that render frames ahead are no more than
 /// their share of the memory allows, an eighth of it.)
 fn there(plugins: &[std::sync::Arc<Plugin>]) -> There {
     let all: Vec<u64> = plugins.iter().filter_map(|p| held(p)).collect();
@@ -240,11 +242,6 @@ pub(super) fn make_way(starts: &Plugin) {
         bytes: there.bytes + mean,
         ..there
     };
-    // (Those that end are counted until they are gone, and are not waited for: some take two
-    // seconds.)
-    let ending = (ENDING.load(Ordering::Acquire) as usize).min(there.count);
-    there.count -= ending;
-    there.bytes -= (mean * ending as u64).min(there.bytes);
     let mut gone = 0;
     while let Some(over) = limit.over(there, total) {
         // (One at a time where it is the others that use the memory up: with none of its
@@ -267,6 +264,12 @@ pub(super) fn make_way(starts: &Plugin) {
             there.count + gone
         );
     }
+    // (Setting a plug-in down takes some of them two seconds. They are not waited for, but
+    // while many are at it.)
+    let latest = Instant::now() + Duration::from_secs(3);
+    while ENDING.load(Ordering::Acquire) > AT_ONCE && Instant::now() < latest {
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// Some go if there are too many by now: other programs need the memory.
@@ -274,7 +277,6 @@ pub(super) fn shrink() {
     let plugins = plugins_open();
     let (limit, total) = (Limit::now(), total());
     let mut there = there(&plugins);
-    there.count -= (ENDING.load(Ordering::Acquire) as usize).min(there.count);
     // (Not those that a frame uses now: it would start them again at once.)
     while let Some(over) = limit.over(there, total)
         && let Some(bytes) = let_go_unused(&plugins, over)
