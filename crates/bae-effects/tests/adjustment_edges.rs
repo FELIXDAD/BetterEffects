@@ -328,16 +328,28 @@ fn what_is_drawn_beyond_the_comp_is_there_for_the_next_effect() {
     }
 }
 
-/// Like a SmartFX plug-in: gets what it needs and is told of all there is. Notes both.
-struct Told(EffectDef, Arc<Mutex<Vec<[IRect; 2]>>>);
+/// What a [`Told`] was told that there is, what it got of that and what it was to draw.
+type Noted = Arc<Mutex<Vec<[IRect; 3]>>>;
+
+/// Notes that. Like a SmartFX plug-in it gets what it needs and is told of all there is, or it
+/// `draws_whole` pictures.
+struct Told {
+    def: EffectDef,
+    draws_whole: bool,
+    noted: Noted,
+}
 
 impl Effect for Told {
     fn def(&self) -> &EffectDef {
-        &self.0
+        &self.def
     }
 
     fn goes_by_all(&self) -> bool {
-        true
+        !self.draws_whole
+    }
+
+    fn full_surface(&self) -> bool {
+        self.draws_whole
     }
 
     fn render(
@@ -345,10 +357,10 @@ impl Effect for Told {
         _ctx: &mut EncodeContext<'_>,
         params: &EffectParams<'_>,
         input: &GpuImage,
-        _output_roi: IRect,
+        output_roi: IRect,
     ) -> Result<GpuImage, RenderError> {
         let all = params.input_all.unwrap();
-        self.1.lock().unwrap().push([all, input.rect]);
+        (self.noted.lock().unwrap()).push([all, input.rect, output_roi]);
         Ok(input.clone())
     }
 }
@@ -362,17 +374,23 @@ fn what_an_effect_makes_of_a_picture_does_not_go_by_how_it_is_moved_after_it() {
     let mut renderer = bae_render::Renderer::new(gpu.clone());
     let mut definitions = bae_model::EffectRegistry::new();
     bae_effects::register(&mut definitions, renderer.effects_mut());
-    let told = Arc::new(Mutex::new(Vec::new()));
-    let def = EffectDef {
-        match_name: "test.told".into(),
-        name: "Told".into(),
-        category: String::new(),
-        plugin: None,
-        params: Vec::new(),
-        thread_safe: true,
-        gpu: true,
-    };
-    (renderer.effects_mut()).register(Arc::new(Told(def, told.clone())));
+    let noted = Noted::default();
+    for (name, draws_whole) in [("test.told", false), ("test.whole", true)] {
+        let def = EffectDef {
+            match_name: name.into(),
+            name: name.into(),
+            category: String::new(),
+            plugin: None,
+            params: Vec::new(),
+            thread_safe: true,
+            gpu: true,
+        };
+        renderer.effects_mut().register(Arc::new(Told {
+            def,
+            draws_whole,
+            noted: noted.clone(),
+        }));
+    }
     let mut draw = |effect: &str, tiles: f64, [x, y]: [f64; 2]| {
         let mut layer = solid("a", [1.0; 4], [320, 180], [0.0; 2]);
         layer.adjustment = true;
@@ -412,7 +430,7 @@ fn what_an_effect_makes_of_a_picture_does_not_go_by_how_it_is_moved_after_it() {
         (1000.0, [40.0, 20.0], [-1440, -810, 1760, 990]),
     ] {
         draw("test.told", tiles, by);
-        let [said, got] = told.lock().unwrap().pop().unwrap();
+        let [said, got, _] = noted.lock().unwrap().pop().unwrap();
         let [x0, y0, x1, y1] = all;
         assert_eq!(
             said,
@@ -422,4 +440,12 @@ fn what_an_effect_makes_of_a_picture_does_not_go_by_how_it_is_moved_after_it() {
         // The comp and what comes into it, not ten times that.
         assert!(got.width() < 480 && got.x0 <= -by[0] as i32, "{got:?}");
     }
+    // One that draws whole pictures gets and draws the same part of them, however little of it
+    // comes into the comp.
+    let whole = [[8.0, 4.0], [40.0, 20.0], [-30.0, 10.0]].map(|by| {
+        draw("test.whole", 1000.0, by);
+        noted.lock().unwrap().pop().unwrap()
+    });
+    let part = IRect::new(-80, -45, 400, 225);
+    assert_eq!(whole, [[part; 3]; 3]);
 }

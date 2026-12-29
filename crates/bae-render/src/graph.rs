@@ -5954,6 +5954,7 @@ impl Builder<'_, '_> {
         if let Some(last) = alls.last_mut() {
             *last = domain;
         }
+        let there = alls.clone();
         let mut told = alls.clone();
         // What the effects after one need of it for the whole comp, whatever part is drawn now.
         let mut reach = domain;
@@ -5965,7 +5966,7 @@ impl Builder<'_, '_> {
             let steady = |all: IRect| domain.union(&around(4).intersect(&all));
             if effect.full_surface() {
                 if alls[i + 1] != domain {
-                    alls[i + 1] = steady(told[i + 1]);
+                    alls[i + 1] = steady(there[i + 1]);
                 }
                 rois[i + 1] = alls[i + 1];
             }
