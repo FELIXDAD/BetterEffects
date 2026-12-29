@@ -17,10 +17,14 @@
 //!    distance passes the shape's inner radius). The resolve applies the fill
 //!    rule, on the mask's whole area: also what lies outside the layer, so that
 //!    a feather softens the mask's edges only (AE-CMP-041).
+//!    With motion blur every time the shutter is open counts its share (AE-CMP-046): the
+//!    windings of all paths are added up; of a path that keeps still G is the mean over the
+//!    expansions, and of one that moves the sum of what each time's expansion adds or takes.
 //! 2. **Feather.** A separable bell ([`feather_sigma`]),
 //!    separately in x and y. Large feathers are rasterised and blurred at a
 //!    reduced resolution (the result is smooth, so a bilinear upsample is
-//!    indistinguishable) – the cost does not grow with the feather.
+//!    indistinguishable) – the cost does not grow with the feather. While the shutter is open
+//!    it may change: the kernel is the mean of theirs.
 //! 3. **Combine.** `m = inverted ? 1 − cov : cov`, times the mask opacity, merged
 //!    top to bottom into an accumulator with fixed-function blending: Add
 //!    `acc + m − acc·m`, Subtract `acc·(1 − m)`, Intersect `acc·m`, Lighten
@@ -731,10 +735,11 @@ pub fn feather_contours(m: &RenderMask) -> Vec<Vec<Point>> {
 
 /// The paths a mask's coverage averages: its motion-blur samples, or its path.
 fn shapes(m: &RenderMask) -> Vec<&BezierPath> {
-    if m.motion.is_empty() {
-        vec![&m.shape]
-    } else {
-        m.motion.iter().collect()
+    let samples = m.motion.iter();
+    let moving: Vec<_> = samples.filter_map(|at| at.shape.as_ref()).collect();
+    match moving.is_empty() {
+        true => vec![&m.shape],
+        false => moving,
     }
 }
 
@@ -763,6 +768,8 @@ pub enum Expansion {
     Grow,
     /// Minus the outline (expansion < 0).
     Shrink,
+    /// Plus the outlines: what the mask has more or less at each time of a path that moves.
+    Moving,
 }
 
 /// Mask Expansion's outline: the raster's texels within `distance` of the
@@ -774,6 +781,12 @@ pub enum Expansion {
 pub struct Outline {
     /// The Mask Expansion in layer pixels.
     pub distance: f32,
+    /// The expansions while the shutter is open, when it changes: the outline is the mean of
+    /// theirs (then `distance` is the farthest).
+    pub distances: Vec<f32>,
+    /// In [`Expansion::Moving`], how much this time counts. The path's own coverage is taken
+    /// off, and each segment has the inside on its left.
+    pub share: Option<f32>,
     /// The tiles within reach of the distance.
     pub tiles: Vec<OutlineTile>,
     /// Path segments `[x0, y0, x1, y1]` in layer pixels from the raster's
@@ -788,6 +801,8 @@ pub struct OutlineTile {
     pub texels: [u32; 4],
     /// First of its segments and how many (none: wholly within the distance).
     pub segments: [u32; 2],
+    /// It is inside the path, and all of it is taken off ([`Expansion::Moving`]).
+    pub taken: bool,
 }
 
 /// Largest side (texels) of an outline tile on the boundary.
@@ -802,14 +817,15 @@ fn point_segment(p: [f64; 2], s: &[f64; 4]) -> f64 {
     } else {
         0.0
     };
-    (p[0] - s[0] - t * dx).hypot(p[1] - s[1] - t * dy)
+    let (x, y) = (p[0] - s[0] - t * dx, p[1] - s[1] - t * dy);
+    (x * x + y * y).sqrt()
 }
 
 /// Distance from `p` to the rectangle `r` (`[x0, y0, x1, y1]`).
 fn point_rect(p: [f64; 2], r: &[f64; 4]) -> f64 {
     let dx = (r[0] - p[0]).max(p[0] - r[2]).max(0.0);
     let dy = (r[1] - p[1]).max(p[1] - r[3]).max(0.0);
-    dx.hypot(dy)
+    (dx * dx + dy * dy).sqrt()
 }
 
 fn corners(r: &[f64; 4]) -> [[f64; 2]; 4] {
@@ -851,31 +867,58 @@ fn rect_segment(r: &[f64; 4], s: &[f64; 4]) -> (f64, f64) {
 }
 
 /// The [`Outline`] of the path `segments` (layer pixels from the raster's
-/// origin) at `distance` on a raster of `texels` at `pixel_scale`: a quadtree
+/// origin) at `distances` on a raster of `texels` at `pixel_scale`: a quadtree
 /// over the texel centres, keeping per node only the segments that can be
-/// nearest to one of them within reach of the distance.
+/// nearest to one of them within reach of the distances. With a `share`, see
+/// [`Outline::share`]: `segments` have the inside on their left.
 fn outline(
     segments: &[[f64; 4]],
-    distance: f64,
+    distances: &[f64],
+    share: Option<f32>,
     pixel_scale: [f64; 2],
     texels: [u32; 2],
 ) -> Outline {
+    let least = distances.iter().copied().fold(f64::INFINITY, f64::min);
+    let most = distances.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let farthest = if most > -least { most } else { least };
     let mut out = Outline {
-        distance: distance as f32,
+        distance: farthest as f32,
+        share,
         ..Outline::default()
     };
+    if least < most || share.is_some() {
+        // (Grown by nothing it still is the path, and shrunk by nothing it takes nothing off:
+        // the shader goes by the sign.)
+        let grown_from = if most > 0.0 { 1e-6 } else { 0.0 };
+        let own = |d: f64| if d == 0.0 { grown_from } else { d as f32 };
+        out.distances = distances.iter().map(|d| own(*d)).collect();
+    }
     // Coverage ramps over one texel across the distance, and counts the cells
     // it touches (see `mask.wgsl`).
     let margin = (0.5 + 1.0 / 16.0) * pixel_scale[0].max(pixel_scale[1]);
-    let (lo, hi) = (distance - margin, distance + margin);
-    let mut stack: Vec<([u32; 4], Vec<u32>)> = Vec::new();
+    // As far from the path as `lo` all is of it, from `hi` on nothing: outside of the path and
+    // inside, which are the same without a share.
+    let (lo, hi) = match share {
+        None => (
+            [least.abs().min(most.abs()) - margin; 2],
+            [farthest.abs() + margin; 2],
+        ),
+        Some(_) => (
+            [least - margin, -most - margin],
+            [most.max(0.0) + margin, (-least).max(0.0) + margin],
+        ),
+    };
+    let reaches = hi[0].max(hi[1]);
+    // Tiles still to be looked at, each with its part of `among`: the segments that can be
+    // nearest to one of its texels. (What comes after that part was of tiles done by now.)
+    let mut among: Vec<u32> = (0..segments.len() as u32).collect();
+    let mut stack: Vec<([u32; 4], [usize; 2])> = Vec::new();
     if texels[0] > 0 && texels[1] > 0 && !segments.is_empty() {
-        stack.push((
-            [0, 0, texels[0], texels[1]],
-            (0..segments.len() as u32).collect(),
-        ));
+        stack.push(([0, 0, texels[0], texels[1]], [0, among.len()]));
     }
-    while let Some((t, candidates)) = stack.pop() {
+    let mut reach: Vec<(f64, f64)> = Vec::new();
+    while let Some((t, [first, end])) = stack.pop() {
+        among.truncate(end);
         // The texel centres' bounds, in layer pixels.
         let centres = [
             (f64::from(t[0]) + 0.5) * pixel_scale[0],
@@ -883,38 +926,70 @@ fn outline(
             (f64::from(t[2]) - 0.5) * pixel_scale[0],
             (f64::from(t[3]) - 0.5) * pixel_scale[1],
         ];
-        let reach: Vec<(f64, f64)> = candidates
-            .iter()
-            .map(|&i| rect_segment(&centres, &segments[i as usize]))
-            .collect();
+        let middle = [
+            0.5 * (centres[0] + centres[2]),
+            0.5 * (centres[1] + centres[3]),
+        ];
+        let (w, h) = (t[2] - t[0], t[3] - t[1]);
+        let small = w <= OUTLINE_TILE && h <= OUTLINE_TILE;
+        // How near a segment is to the centres and how far at most: of a large tile by its
+        // middle, which is quicker and never too little.
+        let half = 0.5 * (centres[2] - centres[0]).hypot(centres[3] - centres[1]) + 1e-9;
+        reach.clear();
+        reach.extend(among[first..].iter().map(|&i| {
+            let segment = &segments[i as usize];
+            match small {
+                true => rect_segment(&centres, segment),
+                false => {
+                    let d = point_segment(middle, segment);
+                    (d - half, d + half)
+                }
+            }
+        }));
         let near = reach.iter().map(|r| r.0).fold(f64::INFINITY, f64::min);
         // Every centre has a segment at most this far.
         let far = reach.iter().map(|r| r.1).fold(f64::INFINITY, f64::min);
-        if near >= hi {
+        if near >= reaches {
             continue;
         }
-        if far <= lo {
+        // Beside the path, all of it is on one side.
+        let beside = share.is_none() || near > margin;
+        let mut inside = false;
+        if share.is_some() && beside {
+            inside = is_inside(middle, &among[first..], segments);
+            if near >= hi[usize::from(inside)] {
+                continue;
+            }
+        }
+        if beside && far <= lo[usize::from(inside)] {
             out.tiles.push(OutlineTile {
                 texels: t,
                 segments: [0, 0],
+                taken: inside,
             });
             continue;
         }
-        // A segment farther than `far` from every centre is nobody's nearest.
-        let keep: Vec<u32> = candidates
-            .iter()
-            .zip(&reach)
-            .filter(|(_, r)| r.0 <= far.min(hi))
-            .map(|(i, _)| *i)
-            .collect();
-        let (w, h) = (t[2] - t[0], t[3] - t[1]);
-        if w <= OUTLINE_TILE && h <= OUTLINE_TILE {
+        // A segment farther than `far` from every centre is nobody's nearest. (Those out of
+        // reach still tell the sides apart.)
+        let within = if share.is_some() {
+            far
+        } else {
+            far.min(reaches)
+        };
+        let kept = among.len();
+        for (i, r) in (first..kept).zip(&reach) {
+            if r.0 <= within {
+                among.push(among[i]);
+            }
+        }
+        if small {
             out.tiles.push(OutlineTile {
                 texels: t,
-                segments: [out.segments.len() as u32, keep.len() as u32],
+                segments: [out.segments.len() as u32, (among.len() - kept) as u32],
+                taken: false,
             });
-            out.segments
-                .extend(keep.iter().map(|&i| segments[i as usize].map(|v| v as f32)));
+            let line = |i: &u32| segments[*i as usize].map(|v| v as f32);
+            out.segments.extend(among[kept..].iter().map(line));
             continue;
         }
         let xm = if w > OUTLINE_TILE { t[0] + w / 2 } else { t[2] };
@@ -922,12 +997,90 @@ fn outline(
         for (x0, x1) in [(t[0], xm), (xm, t[2])] {
             for (y0, y1) in [(t[1], ym), (ym, t[3])] {
                 if x0 < x1 && y0 < y1 {
-                    stack.push(([x0, y0, x1, y1], keep.clone()));
+                    stack.push(([x0, y0, x1, y1], [kept, among.len()]));
                 }
             }
         }
     }
     out
+}
+
+/// Whether `p` is on the left of the nearest of `segments` (those of `among`), where the inside
+/// is. Nearest to a corner of the path, both of its segments count.
+fn is_inside(p: [f64; 2], among: &[u32], segments: &[[f64; 4]]) -> bool {
+    let (mut best, mut left) = (f64::INFINITY, 0.0);
+    for s in among.iter().map(|&i| &segments[i as usize]) {
+        let d = point_segment(p, s);
+        let same = 1e-9 * (1.0 + d);
+        if d > best + same {
+            continue;
+        }
+        if d < best - same {
+            left = 0.0;
+        }
+        best = best.min(d);
+        let (x, y) = (s[2] - s[0], s[3] - s[1]);
+        left += (y * (p[0] - s[0]) - x * (p[1] - s[1])) / x.hypot(y).max(1e-12);
+    }
+    left > 0.0
+}
+
+/// The `segments` of a closed path, one after the other, each turned to have the inside on its
+/// left (y is down). Where the path goes through itself, they are cut: beyond it the inside is
+/// on the other side.
+fn insides_left(segments: &mut Vec<[f64; 4]>) {
+    use std::f64::consts::{PI, TAU};
+    let turn = |s: &mut [f64; 4]| *s = [s[2], s[3], s[0], s[1]];
+    // How often the path turns around: once, unless it goes through itself.
+    let along = |s: &[f64; 4]| (s[3] - s[1]).atan2(s[2] - s[0]);
+    let next = segments.iter().cycle().skip(1);
+    let turns = segments.iter().zip(next);
+    let turned: f64 = turns
+        .map(|(a, b)| (along(b) - along(a) + 3.0 * PI).rem_euclid(TAU) - PI)
+        .sum();
+    if (turned.abs() - TAU).abs() < 1.0 {
+        // Clockwise on the screen, the inside is on the right.
+        if turned > 0.0 {
+            segments.iter_mut().for_each(turn);
+        }
+        return;
+    }
+    let all = std::mem::take(segments);
+    for s in &all {
+        let (x, y) = (s[2] - s[0], s[3] - s[1]);
+        // Where the others cross it, by how far along it is.
+        let mut cuts: Vec<f64> = (all.iter())
+            .filter_map(|o| {
+                let (ox, oy) = (o[2] - o[0], o[3] - o[1]);
+                let across = x * oy - y * ox;
+                let (dx, dy) = (o[0] - s[0], o[1] - s[1]);
+                let (t, u) = ((dx * oy - dy * ox) / across, (dx * y - dy * x) / across);
+                let inner = 1e-9..1.0 - 1e-9;
+                (inner.contains(&t) && inner.contains(&u)).then_some(t)
+            })
+            .collect();
+        cuts.sort_unstable_by(f64::total_cmp);
+        cuts.push(1.0);
+        let mut from = [s[0], s[1]];
+        for t in cuts {
+            let to = [s[0] + t * x, s[1] + t * y];
+            segments.push([from[0], from[1], to[0], to[1]]);
+            from = to;
+        }
+    }
+    // What it goes around twice is outside ([`MASK_EVEN_ODD`]).
+    for s in segments {
+        let (x, y) = (s[2] - s[0], s[3] - s[1]);
+        let off = 1e-3 / x.hypot(y).max(1e-12);
+        let left = [0.5 * (s[0] + s[2]) + y * off, 0.5 * (s[1] + s[3]) - x * off];
+        let crossed = |o: &&[f64; 4]| {
+            (o[1] > left[1]) != (o[3] > left[1])
+                && left[0] < o[0] + (left[1] - o[1]) / (o[3] - o[1]) * (o[2] - o[0])
+        };
+        if all.iter().filter(crossed).count() % 2 == 0 {
+            turn(s);
+        }
+    }
 }
 
 /// One mask, rasterised and feathered on its own buffer.
@@ -939,8 +1092,8 @@ pub struct MaskRaster {
     pub value: [f32; 2],
     /// Expansion outline usage.
     pub expansion: Expansion,
-    /// The expansion outline (empty without expansion).
-    pub outline: Outline,
+    /// The expansion outline: none without expansion, one for each time of a path that moves.
+    pub outlines: Vec<Outline>,
     /// Edges in raster texels.
     pub edges: Vec<MaskEdge>,
     /// Right bound of all edges (texels, at most the raster width): the edge
@@ -953,6 +1106,9 @@ pub struct MaskRaster {
     pub pixel_scale: [f64; 2],
     /// Gaussian sigma in raster texels (x, y); 0 = no feather on that axis.
     pub sigma: [f32; 2],
+    /// When the feather changes while the shutter is open: the mean of its kernels (x, y), from
+    /// the middle to one end (`sigma` is the widest).
+    pub kernels: Option<[Vec<f32>; 2]>,
     /// The texels drawn (x0, y0, x1, y1 of the raster's texels): all of them
     /// for a layer shown whole; for a layer the view cuts off, the part it
     /// shows plus the blur's reach, snapped out to [`WINDOW_GRID`] texels.
@@ -1202,19 +1358,67 @@ fn mask_value(m: &RenderMask) -> [f32; 2] {
     }
 }
 
-/// Feather sigmas in layer pixels, `unit` of them to a pixel of AE's raster.
+/// Feather sigmas in layer pixels, `unit` of them to a pixel of AE's raster: the widest while
+/// the shutter is open.
 fn sigma_px(m: &RenderMask, unit: f64) -> [f64; 2] {
+    let wider = |a: [f64; 2], b: [f64; 2]| [a[0].max(b[0]), a[1].max(b[1])];
+    sigmas(m, unit).into_iter().fold([0.0; 2], wider)
+}
+
+/// What a mask has at each time the shutter is open; once, when that does not change.
+fn at_each_time<T: PartialEq>(m: &RenderMask, of: impl Fn([f32; 2], f32) -> T) -> Vec<T> {
+    let mut all: Vec<T> = (m.motion.iter())
+        .map(|at| of(at.feather, at.expansion))
+        .collect();
+    if all.is_empty() {
+        all.push(of(m.feather, m.expansion));
+    }
+    if all.iter().all(|v| *v == all[0]) {
+        all.truncate(1);
+    }
+    all
+}
+
+/// The feather sigmas of [`sigma_px`] at each time.
+fn sigmas(m: &RenderMask, unit: f64) -> Vec<[f64; 2]> {
     // Variable-width feather: at least enough blur to smooth its contour steps.
     let (out, inn) = feather_reach(m);
     let steps = 0.5 * (out + inn) / FEATHER_STEPS as f64;
     // (Out of an expression or a damaged project it may be anything: what is
     // added to it still has to be a pixel's coordinate.)
     const FAR: f64 = 1e7;
-    m.feather.map(|f| {
+    let of = |f: f32| {
         (feather_sigma(f64::from(f) / unit) * unit)
             .max(steps)
             .min(FAR)
+    };
+    at_each_time(m, |feather, _| feather.map(of))
+}
+
+/// The Mask Expansion at each time, in pixels.
+fn expansions(m: &RenderMask) -> Vec<f64> {
+    at_each_time(m, |_, expansion| match expansion.abs() > 1e-6 {
+        true => f64::from(expansion),
+        false => 0.0,
     })
+}
+
+/// The mean of the kernels of `sigmas` (texels), from the middle to the widest one's end.
+fn mean_kernel(sigmas: &[f32]) -> Vec<f32> {
+    let widest = sigmas.iter().copied().fold(0.0, f32::max);
+    let mut mean = vec![0.0; kernel_radius(widest) as usize + 1];
+    let share = 1.0 / sigmas.len().max(1) as f32;
+    for &sigma in sigmas {
+        let radius = kernel_radius(sigma);
+        if radius == 0 {
+            mean[0] += share;
+            continue;
+        }
+        for i in 0..=radius {
+            mean[i as usize] += share * kernel_norm(sigma) * bell(i as f32 / (2.0 * sigma));
+        }
+    }
+    mean
 }
 
 /// Bounds where one mask's value can be non-zero (`None`: anywhere).
@@ -1237,7 +1441,8 @@ fn geometry_support(m: &RenderMask, unit: f64) -> Option<Rect> {
         .reduce(|a, b| union(&a, &b))?;
     let s = sigma_px(m, unit);
     // (Between feather points the band can be a little wider than at both.)
-    let grow = f64::from(m.expansion).max(0.0) + 1.25 * feather_reach(m).0 + unit.max(1.0);
+    let widest = expansions(m).into_iter().fold(0.0, f64::max);
+    let grow = widest + 1.25 * feather_reach(m).0 + unit.max(1.0);
     Some(Rect::new(
         b.x0 - grow - 3.0 * s[0],
         b.y0 - grow - 3.0 * s[1],
@@ -1507,6 +1712,67 @@ fn plan_raster(m: &RenderMask, region: IRect, pixel_scale: f64, unit: f64) -> (M
     (raster, resized)
 }
 
+/// The times of a path that moves in fewer steps, no farther apart than a texel: the means of
+/// `samples` that follow each other, with the mean of their expansions (`grown`, or one for all).
+/// Drawn over a texel, an edge that goes on by one is as if it had gone on by less at a time.
+fn steps<'a>(
+    samples: &[&'a BezierPath],
+    grown: &[f64],
+    texel: f64,
+) -> Vec<(Cow<'a, BezierPath>, Vec<f64>)> {
+    let at = |k: usize| grown[k.min(grown.len() - 1)];
+    let farthest = |a: &[[f64; 2]], b: &[[f64; 2]]| {
+        let apart = a
+            .iter()
+            .zip(b)
+            .map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]));
+        apart.fold(0.0, f64::max)
+    };
+    let alike = |p: &&BezierPath| {
+        let points = |p: &BezierPath| [&p.vertices, &p.in_tangents, &p.out_tangents].map(Vec::len);
+        points(p) == points(samples[0])
+    };
+    let mut goes = 0.0;
+    for (k, pair) in samples.windows(2).enumerate() {
+        goes += farthest(&pair[0].vertices, &pair[1].vertices)
+            + farthest(&pair[0].in_tangents, &pair[1].in_tangents)
+                .max(farthest(&pair[0].out_tangents, &pair[1].out_tangents))
+            + (at(k + 1) - at(k)).abs();
+    }
+    let n = samples.len();
+    let steps = (goes / texel).ceil().clamp(1.0, n as f64) as usize;
+    if steps == n || !samples.iter().all(alike) {
+        let each = samples.iter().enumerate();
+        return each
+            .map(|(k, p)| (Cow::Borrowed(*p), vec![at(k)]))
+            .collect();
+    }
+    let step = |i: usize| {
+        let of = i * n / steps..(i + 1) * n / steps;
+        let share = 1.0 / of.len() as f64;
+        let mean = |points: fn(&BezierPath) -> &Vec<[f64; 2]>| {
+            let mut mean = vec![[0.0; 2]; points(samples[0]).len()];
+            for sample in &samples[of.clone()] {
+                for (m, p) in mean.iter_mut().zip(points(sample)) {
+                    m[0] += p[0] * share;
+                    m[1] += p[1] * share;
+                }
+            }
+            mean
+        };
+        let path = BezierPath {
+            vertices: mean(|p| &p.vertices),
+            in_tangents: mean(|p| &p.in_tangents),
+            out_tangents: mean(|p| &p.out_tangents),
+            closed: samples[0].closed,
+            feather: Vec::new(),
+        };
+        let expansion = of.clone().map(at).sum::<f64>() * share;
+        (Cow::Owned(path), vec![expansion])
+    };
+    (0..steps).map(step).collect()
+}
+
 /// The last rasters of masks with feather points: their outlines take a while, and mostly they
 /// are the same in the next frame.
 static LAST_RASTERS: Mutex<LastRasters> = Mutex::new(LastRasters(VecDeque::new()));
@@ -1538,9 +1804,15 @@ impl LastRasters {
 
 fn make_raster(m: &RenderMask, region: IRect, pixel_scale: f64, unit: f64) -> (MaskRaster, bool) {
     let sigma = sigma_px(m, unit);
+    let all_sigmas = sigmas(m, unit);
     // Reduce each axis so its sigma keeps 3–6 texels: the blur costs at most
     // 37 taps per pass whatever the feather, on a buffer a fraction of the size.
-    let mut reduce = sigma.map(|s| (s / pixel_scale / 3.0).floor().max(1.0));
+    // (While the feather changes, its narrowest, at up to twice the taps.)
+    let mut reduce = [0, 1].map(|i| {
+        let narrowest = all_sigmas.iter().map(|s| s[i]).fold(sigma[i], f64::min);
+        let keeps = narrowest.max(0.5 * sigma[i]);
+        (keeps / pixel_scale / 3.0).floor().max(1.0)
+    });
     // Coverage needed: the output region plus the blur's reach, clipped to where
     // this mask can be non-zero.
     let support = geometry_support(m, unit);
@@ -1581,13 +1853,27 @@ fn make_raster(m: &RenderMask, region: IRect, pixel_scale: f64, unit: f64) -> (M
     let to_texel = |p: Point| [((p.x - ox) / ps[0]) as f32, ((p.y - oy) / ps[1]) as f32];
 
     let mut edges = Vec::new();
-    let mut expansion_outline = Outline::default();
+    let grown = expansions(m);
+    let mut outlines = Vec::new();
     let mut xmax = f32::NEG_INFINITY;
     // Motion blur: every sample's path at 1/N of the winding, so the coverage
     // is their average.
     let samples = shapes(m);
     let share = 1.0 / samples.len().max(1) as f32;
-    for (k, shape) in samples.into_iter().enumerate() {
+    let expansion = {
+        let (grows, shrinks) = (
+            grown.iter().any(|e| *e > 0.0),
+            grown.iter().any(|e| *e < 0.0),
+        );
+        match (grows, shrinks) {
+            _ if empty => Expansion::None,
+            (false, false) => Expansion::None,
+            (true, false) if samples.len() == 1 => Expansion::Grow,
+            (false, true) if samples.len() == 1 => Expansion::Shrink,
+            _ => Expansion::Moving,
+        }
+    };
+    for &shape in &samples {
         let mut contours = if empty {
             Vec::new()
         } else {
@@ -1625,61 +1911,70 @@ fn make_raster(m: &RenderMask, region: IRect, pixel_scale: f64, unit: f64) -> (M
             for points in contours.iter().filter(|points| points.len() > 1) {
                 touched(points, unit, &mut edge);
             }
-            // The expansion outline: of the frame's path only.
-            if m.expansion.abs() > 1e-6 && k == 0 {
-                let mut segments: Vec<[f64; 4]> = Vec::new();
-                let (mut start, mut last) = (Point::ZERO, Point::ZERO);
-                let mut segment = |a: Point, b: Point| {
-                    if a != b {
-                        segments.push([a.x - ox, a.y - oy, b.x - ox, b.y - oy]);
-                    }
-                };
-                // In few lines: every texel near it looks for the nearest, and
-                // AE's own outline is no closer to the curve (AE-CMP-044).
-                let tolerance = (0.05 * ps[0].min(ps[1])).max(1e-4);
-                flatten(path.iter(), tolerance, |el| match el {
-                    PathEl::MoveTo(p) => {
-                        segment(last, start);
-                        (start, last) = (p, p);
-                    }
-                    PathEl::LineTo(p) => {
-                        segment(last, p);
-                        last = p;
-                    }
-                    PathEl::ClosePath => {
-                        segment(last, start);
-                        last = start;
-                    }
-                    PathEl::QuadTo(..) | PathEl::CurveTo(..) => {}
-                });
-                // The fill closes open sub-paths: so does the outline.
-                segment(last, start);
-                expansion_outline = outline(&segments, f64::from(m.expansion.abs()), ps, [tw, th]);
-                if m.expansion < 0.0 {
-                    // Taken away: its cells are the ones the rest leaves.
-                    expansion_outline.distance *= -1.0;
-                }
-            }
         }
     }
-    let expansion = if empty || m.expansion.abs() <= 1e-6 {
-        Expansion::None
-    } else if m.expansion > 0.0 {
-        Expansion::Grow
-    } else {
-        Expansion::Shrink
+    // The expansion outline: of every time when the path moves, in as many steps as it goes
+    // texels.
+    let times = match expansion {
+        Expansion::None => Vec::new(),
+        _ if samples.len() == 1 => vec![(Cow::Borrowed(samples[0]), grown)],
+        _ => steps(&samples, &grown, ps[0].min(ps[1])),
     };
+    let share = 1.0 / times.len().max(1) as f32;
+    for (shape, distances) in &times {
+        if distances.iter().all(|d| *d == 0.0) {
+            continue;
+        }
+        let mut segments: Vec<[f64; 4]> = Vec::new();
+        let (mut start, mut last) = (Point::ZERO, Point::ZERO);
+        let mut segment = |a: Point, b: Point| {
+            if a != b {
+                segments.push([a.x - ox, a.y - oy, b.x - ox, b.y - oy]);
+            }
+        };
+        // In few lines: every texel near it looks for the nearest, and
+        // AE's own outline is no closer to the curve (AE-CMP-044).
+        let tolerance = (0.05 * ps[0].min(ps[1])).max(1e-4);
+        flatten(to_bez_path(shape).iter(), tolerance, |el| match el {
+            PathEl::MoveTo(p) => {
+                segment(last, start);
+                (start, last) = (p, p);
+            }
+            PathEl::LineTo(p) => {
+                segment(last, p);
+                last = p;
+            }
+            PathEl::ClosePath => {
+                segment(last, start);
+                last = start;
+            }
+            PathEl::QuadTo(..) | PathEl::CurveTo(..) => {}
+        });
+        // The fill closes open sub-paths: so does the outline.
+        segment(last, start);
+        let share = (expansion == Expansion::Moving).then_some(share);
+        if share.is_some() || distances.len() > 1 {
+            insides_left(&mut segments);
+        }
+        outlines.push(outline(&segments, distances, share, ps, [tw, th]));
+    }
+    let texel_sigmas = |i: usize| -> Vec<f32> {
+        let of = |s: &[f64; 2]| (s[i] / ps[i]) as f32;
+        all_sigmas.iter().map(of).collect()
+    };
+    let kernels = (all_sigmas.len() > 1).then(|| [0, 1].map(|i| mean_kernel(&texel_sigmas(i))));
     (
         MaskRaster {
             mode: m.mode,
             value: mask_value(m),
             expansion,
-            outline: expansion_outline,
+            outlines,
             edges,
             xmax: xmax.clamp(-1.0, tw as f32),
             rect,
             pixel_scale: ps,
             sigma: [(sigma[0] / ps[0]) as f32, (sigma[1] / ps[1]) as f32],
+            kernels,
             window: [0, 0, tw, th],
         },
         resized,
@@ -2064,10 +2359,17 @@ mod tests {
         same(&m, region, 1.0);
         m.shape.vertices[2][0] += 0.25;
         same(&m, region, 1.0);
-        m.motion = vec![
-            m.shape.clone(),
-            some_path(5, [300.0, 200.0], 1, 30.0, 0.5, 4),
-        ];
+        let other = some_path(5, [300.0, 200.0], 1, 30.0, 0.5, 4);
+        let sample = |shape: &BezierPath| crate::MaskSample {
+            shape: Some(shape.clone()),
+            feather: m.feather,
+            expansion: m.expansion,
+        };
+        m.motion = [&m.shape, &other].map(sample).to_vec();
+        same(&m, region, 1.0);
+        m.motion[1].expansion = 2.0;
+        same(&m, region, 1.0);
+        m.motion[1].feather = [9.0, 9.0];
         same(&m, region, 1.0);
     }
 
@@ -2283,8 +2585,8 @@ mod tests {
         );
         let r = &node.rasters[0];
         assert_eq!(r.expansion, Expansion::Grow);
-        assert!(r.outline.tiles.len() > 1);
-        assert_eq!(r.outline.distance, 4.0);
+        assert!(r.outlines[0].tiles.len() > 1);
+        assert_eq!((r.outlines.len(), r.outlines[0].distance), (1, 4.0));
         // Out to 4 px from the edges, rounded at the corners.
         let at = |x: f64, y: f64| outline_at(r, [x, y]);
         assert_eq!(at(6.5, 20.5), 1.0);
@@ -2303,22 +2605,21 @@ mod tests {
     fn outline_at(r: &MaskRaster, p: [f64; 2]) -> f64 {
         let o = [f64::from(r.rect.x0), f64::from(r.rect.y0)];
         let t = [0, 1].map(|i| ((p[i] - o[i]) / r.pixel_scale[i]).floor() as u32);
-        r.outline
-            .tiles
-            .iter()
+        let outline = &r.outlines[0];
+        (outline.tiles.iter())
             .find(|tile| {
                 (tile.texels[0]..tile.texels[2]).contains(&t[0])
                     && (tile.texels[1]..tile.texels[3]).contains(&t[1])
             })
             .map_or(0.0, |tile| {
                 let [first, n] = tile.segments.map(|v| v as usize);
-                let segments: Vec<[f64; 4]> = r.outline.segments[first..first + n]
+                let segments: Vec<[f64; 4]> = outline.segments[first..first + n]
                     .iter()
                     .map(|s| s.map(f64::from))
                     .collect();
                 outline_cov(
                     &segments,
-                    f64::from(r.outline.distance),
+                    f64::from(outline.distance),
                     r.pixel_scale,
                     t,
                     n == 0,
@@ -2400,17 +2701,18 @@ mod tests {
             (60.0, [1.0, 1.0]),
         ] {
             let texels = [(200.0 / ps[0]) as u32, (180.0 / ps[1]) as u32];
-            let o = outline(&segments, distance, ps, texels);
+            let o = outline(&segments, &[distance], None, ps, texels);
             let r = MaskRaster {
                 mode: MaskMode::Add,
                 value: [0.0, 1.0],
                 expansion: Expansion::Grow,
-                outline: o,
+                outlines: vec![o],
                 edges: Vec::new(),
                 xmax: 0.0,
                 rect: IRect::new(0, 0, 200, 180),
                 pixel_scale: ps,
                 sigma: [0.0, 0.0],
+                kernels: None,
                 window: [0, 0, texels[0], texels[1]],
             };
             let mut partial = 0;
@@ -2427,8 +2729,7 @@ mod tests {
                 }
             }
             // Only the boundary tiles test segments.
-            let tested: u32 = r
-                .outline
+            let tested: u32 = r.outlines[0]
                 .tiles
                 .iter()
                 .filter(|t| t.segments[1] > 0)
@@ -2447,7 +2748,7 @@ mod tests {
                 [961.0 + 129.0 * a.cos(), 540.0 + 129.0 * a.sin()]
             })
             .collect();
-        let o = outline(&polygon(&circle), 2000.0, [1.0, 1.0], [1920, 1080]);
+        let o = outline(&polygon(&circle), &[2000.0], None, [1.0, 1.0], [1920, 1080]);
         assert_eq!(o.tiles.len(), 1);
         assert_eq!(o.tiles[0].segments, [0, 0]);
         assert!(o.segments.is_empty());
@@ -2462,5 +2763,71 @@ mod tests {
             assert!((sum - 1.0).abs() < 1e-5);
         }
         assert_eq!(kernel_radius(0.0), 0);
+        // The mean of several, as wide as the widest.
+        let mean = mean_kernel(&[0.0, 0.5, 7.9]);
+        assert_eq!(mean.len(), kernel_radius(7.9) as usize + 1);
+        let sum: f32 = mean[0] + 2.0 * mean[1..].iter().sum::<f32>();
+        assert!((sum - 1.0).abs() < 1e-5);
+        assert_eq!(mean_kernel(&[0.0]), [1.0]);
+    }
+
+    /// The segments of a path get the inside on their left, whichever way it goes around and
+    /// also where it goes through itself; what lies nearest tells the sides apart, at corners
+    /// too.
+    #[test]
+    fn the_inside_of_a_path_is_on_the_left() {
+        let square = [[10.0, 10.0], [50.0, 10.0], [50.0, 50.0], [10.0, 50.0]];
+        let mut back = square;
+        back.reverse();
+        let eight = [[10.0, 10.0], [90.0, 60.0], [90.0, 10.0], [10.0, 60.0]];
+        // A spike, whose tip is nearest to what is around it.
+        let spike = [[10.0, 40.0], [90.0, 50.0], [10.0, 60.0]];
+        for (points, inside, outside) in [
+            (
+                &square[..],
+                vec![[30.0, 30.0], [11.0, 11.0]],
+                vec![[30.0, 5.0], [5.0, 5.0], [53.0, 54.0]],
+            ),
+            (
+                &back[..],
+                vec![[30.0, 30.0], [11.0, 49.0]],
+                vec![[30.0, 5.0], [5.0, 5.0], [53.0, 54.0]],
+            ),
+            (
+                &eight[..],
+                vec![
+                    [20.0, 35.0],
+                    [80.0, 35.0],
+                    [20.0, 20.0],
+                    [80.0, 20.0],
+                    [20.0, 50.0],
+                    [80.0, 50.0],
+                ],
+                vec![
+                    [50.0, 20.0],
+                    [50.0, 50.0],
+                    [95.0, 5.0],
+                    [5.0, 5.0],
+                    [20.0, 12.0],
+                    [80.0, 12.0],
+                    [20.0, 58.0],
+                    [80.0, 58.0],
+                ],
+            ),
+            (
+                &spike[..],
+                vec![[20.0, 50.0], [80.0, 50.0]],
+                vec![[95.0, 50.0], [91.0, 47.0], [91.0, 53.0], [89.0, 40.0]],
+            ),
+        ] {
+            let mut segments = polygon(points);
+            insides_left(&mut segments);
+            let all: Vec<u32> = (0..segments.len() as u32).collect();
+            for (at, is) in [(inside, true), (outside, false)] {
+                for p in at {
+                    assert_eq!(is_inside(p, &all, &segments), is, "{p:?} of {points:?}");
+                }
+            }
+        }
     }
 }

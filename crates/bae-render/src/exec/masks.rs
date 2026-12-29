@@ -49,6 +49,33 @@ pub(super) struct MaskOut {
     pub window: [f64; 2],
 }
 
+/// [`EdgeData::chan`]: an outline tile, what is only read, an outline tile of several distances,
+/// and one that adds to the path's coverage or takes from it (`mask.wgsl`). A path's edge is 0.
+const OUTLINE: u32 = 2;
+const LISTED: u32 = 3;
+const OUTLINES: u32 = 4;
+const OUTLINES_ADDED: u32 = 5;
+
+/// `values` as a list the shader reads (`listed`), eight to a record, and where it begins;
+/// `None` when there are none.
+fn list(records: &mut Vec<EdgeData>, values: &[f32], share: f32) -> Option<u32> {
+    let at = records.len() as u32;
+    records.extend(values.chunks(8).map(|eight| {
+        let v = |i: usize| eight.get(i).copied().unwrap_or_default();
+        EdgeData {
+            p0: [v(0), v(1)],
+            p1: [v(2), v(3)],
+            origin: [v(4), v(5)],
+            size: [v(6), v(7)],
+            xmax: values.len() as f32,
+            chan: LISTED,
+            weight: share,
+            _pad: 0.0,
+        }
+    }));
+    (!values.is_empty()).then_some(at)
+}
+
 /// A region of an atlas page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Place {
@@ -380,25 +407,41 @@ pub(super) fn encode(
             _pad: 0.0,
         }));
         let ps = r.pixel_scale.map(|v| v as f32);
-        let base = segments.len() as u32;
-        edges.extend(r.outline.tiles.iter().map(|t| EdgeData {
-            p0: [t.texels[0] as f32, t.texels[1] as f32],
-            p1: [t.texels[2] as f32, t.texels[3] as f32],
-            origin: [ox - lo[0], oy - lo[1]],
-            size,
-            xmax: r.outline.distance,
-            chan: 2,
-            // Made absolute below.
-            weight: (base + t.segments[0]) as f32,
-            _pad: t.segments[1] as f32,
-        }));
-        segments.extend(r.outline.segments.iter().map(|s| EdgeData {
-            p0: [s[0], s[1]],
-            p1: [s[2], s[3]],
-            origin: ps,
-            chan: 3,
-            ..EdgeData::default()
-        }));
+        for o in &r.outlines {
+            // What several distances are, before the segments.
+            let listed = list(&mut segments, &o.distances, o.share.unwrap_or(1.0));
+            let base = segments.len() as u32;
+            let (chan, xmax) = match (listed, o.share) {
+                (None, _) => (OUTLINE, o.distance),
+                (Some(at), None) => (OUTLINES, at as f32),
+                (Some(at), Some(_)) => (OUTLINES_ADDED, at as f32),
+            };
+            edges.extend(o.tiles.iter().map(|t| EdgeData {
+                p0: [t.texels[0] as f32, t.texels[1] as f32],
+                p1: [t.texels[2] as f32, t.texels[3] as f32],
+                origin: [ox - lo[0], oy - lo[1]],
+                size,
+                xmax,
+                chan,
+                // (Both made absolute below.)
+                weight: (base + t.segments[0]) as f32,
+                _pad: match t.taken {
+                    true => -1.0,
+                    false => t.segments[1] as f32,
+                },
+            }));
+            segments.extend(o.segments.iter().map(|s| EdgeData {
+                p0: [s[0], s[1]],
+                p1: [s[2], s[3]],
+                origin: ps,
+                chan: LISTED,
+                ..EdgeData::default()
+            }));
+        }
+        let kernels = [0, 1].map(|i| {
+            let kernels = r.kernels.as_ref()?;
+            list(&mut segments, &kernels[i], 1.0)
+        });
         let count = (edges.len() as u32) - first;
         if count > 0 {
             edge_draws[place.page].push(Draw {
@@ -414,7 +457,10 @@ pub(super) fn encode(
             Expansion::None => 0,
             Expansion::Grow => 1,
             Expansion::Shrink => 2,
+            Expansion::Moving => 3,
         };
+        // (0: none; made absolute below.)
+        let kernel = |i: usize| kernels[i].map_or(0.0, |at: u32| (at + 1) as f32);
         let map = [1.0, 1.0, 0.0, 0.0];
         let origin = [ox, oy, 0.0, 0.0];
         let window = [lo[0], lo[1], lo[0], lo[1]];
@@ -430,7 +476,7 @@ pub(super) fn encode(
             origin,
             window,
             blur: [1.0, 0.0, sx, kernel_radius(sx) as f32],
-            value: [0.0, 1.0, kernel_norm(sx), 0.0],
+            value: [0.0, 1.0, kernel_norm(sx), kernel(0)],
             mode: [0, rule, expansion, 0],
             src_rect: rect_of(place),
         });
@@ -446,7 +492,7 @@ pub(super) fn encode(
             origin,
             window,
             blur: [0.0, 1.0, sy, kernel_radius(sy) as f32],
-            value: [0.0, 1.0, kernel_norm(sy), 0.0],
+            value: [0.0, 1.0, kernel_norm(sy), kernel(1)],
             mode: [1, 0, 0, 0],
             src_rect: rect_of(place),
         });
@@ -583,8 +629,16 @@ pub(super) fn encode(
     }
 
     let drawn = edges.len() as u32;
-    for e in edges.iter_mut().filter(|e| e.chan == 2) {
-        e.weight += drawn as f32;
+    for e in &mut edges {
+        if [OUTLINE, OUTLINES, OUTLINES_ADDED].contains(&e.chan) {
+            e.weight += drawn as f32;
+        }
+        if [OUTLINES, OUTLINES_ADDED].contains(&e.chan) {
+            e.xmax += drawn as f32;
+        }
+    }
+    for record in records.iter_mut().filter(|r| r.value[3] > 0.0) {
+        record.value[3] += drawn as f32;
     }
     edges.append(&mut segments);
 
@@ -969,8 +1023,12 @@ impl Kept {
 struct RasterInputs {
     /// Edges as `[p0, p1, weight]` bits.
     edges: Vec<[u32; 5]>,
-    /// The expansion outline: distance and pixel scale bits, tiles, segments.
-    outline: ([u32; 3], Vec<OutlineTile>, Vec<[u32; 4]>),
+    /// The expansion outlines.
+    outlines: Vec<OutlineInputs>,
+    /// Pixel scale bits.
+    pixel_scale: [u32; 2],
+    /// Bits of the feather's mean kernels.
+    kernels: Option<[Vec<u32>; 2]>,
     xmax: u32,
     texels: [u32; 2],
     /// The window's first texel (the texels are the whole raster's there).
@@ -980,6 +1038,9 @@ struct RasterInputs {
     hash: u64,
 }
 
+/// Distance and share bits, the bits of its distances, tiles, segments.
+type OutlineInputs = ([u32; 2], Vec<u32>, Vec<OutlineTile>, Vec<[u32; 4]>);
+
 impl RasterInputs {
     fn of(r: &MaskRaster, texels: [u32; 2]) -> Self {
         let edges: Vec<[u32; 5]> = r
@@ -987,24 +1048,30 @@ impl RasterInputs {
             .iter()
             .map(|e| [e.p0[0], e.p0[1], e.p1[0], e.p1[1], e.weight].map(f32::to_bits))
             .collect();
-        let o = &r.outline;
-        let outline = (
-            [
-                o.distance.to_bits(),
-                (r.pixel_scale[0] as f32).to_bits(),
-                (r.pixel_scale[1] as f32).to_bits(),
-            ],
-            o.tiles.clone(),
-            o.segments.iter().map(|s| s.map(f32::to_bits)).collect(),
-        );
+        let bits = |values: &Vec<f32>| -> Vec<u32> { values.iter().map(|v| v.to_bits()).collect() };
+        let outlines = (r.outlines.iter())
+            .map(|o| {
+                (
+                    [o.distance.to_bits(), o.share.unwrap_or(0.0).to_bits()],
+                    bits(&o.distances),
+                    o.tiles.clone(),
+                    o.segments.iter().map(|s| s.map(f32::to_bits)).collect(),
+                )
+            })
+            .collect::<Vec<OutlineInputs>>();
+        let pixel_scale = r.pixel_scale.map(|s| (s as f32).to_bits());
+        let kernels = r.kernels.as_ref().map(|k| k.each_ref().map(bits));
         let xmax = r.xmax.to_bits();
         let sigma = r.sigma.map(f32::to_bits);
         let window = [r.window[0], r.window[1]];
         let mut h = rustc_hash::FxHasher::default();
-        (&edges, &outline, xmax, texels, window, sigma, r.expansion).hash(&mut h);
+        (&edges, &outlines, pixel_scale, &kernels, xmax).hash(&mut h);
+        (texels, window, sigma, r.expansion).hash(&mut h);
         Self {
             edges,
-            outline,
+            outlines,
+            pixel_scale,
+            kernels,
             xmax,
             texels,
             window,
@@ -1024,7 +1091,9 @@ impl PartialEq for RasterInputs {
             && self.xmax == other.xmax
             && self.sigma == other.sigma
             && self.edges == other.edges
-            && self.outline == other.outline
+            && self.pixel_scale == other.pixel_scale
+            && self.kernels == other.kernels
+            && self.outlines == other.outlines
     }
 }
 

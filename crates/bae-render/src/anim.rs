@@ -632,11 +632,11 @@ impl AnimEvaluator {
                     _ => out.content_samples = drawn.into(),
                 }
             }
-            // Layer > Mask > Motion Blur: the mask paths across the shutter.
+            // Layer > Mask > Motion Blur: the masks across the shutter.
             if let Some(masks) = mask_motion.get_mut(i) {
-                for (path, shapes) in masks.drain(..) {
+                for (path, at) in masks.drain(..) {
                     if let Some(m) = out.masks.iter_mut().find(|m| m.path == path) {
-                        m.motion = shapes;
+                        blur_mask(m, at);
                     }
                 }
             }
@@ -713,7 +713,7 @@ impl AnimEvaluator {
             return Ok(Moving::default());
         }
         let mut inside: Vec<Vec<Time>> = vec![Vec::new(); ec.layers.len()];
-        let mut mask_paths: Vec<Vec<(PrimPath, Vec<bae_model::BezierPath>)>> = ec
+        let mut masks: Vec<Vec<(PrimPath, Vec<MaskAt>)>> = ec
             .layers
             .iter()
             .map(|l| {
@@ -751,7 +751,7 @@ impl AnimEvaluator {
                 for (i, l) in ec.layers.iter().enumerate() {
                     if !blurred(l)
                         && !opens[i]
-                        && mask_paths[i].is_empty()
+                        && masks[i].is_empty()
                         && !matches!(l.kind, LayerKind::Camera | LayerKind::Light)
                     {
                         continue;
@@ -767,10 +767,10 @@ impl AnimEvaluator {
                     }
                 }
             }
-            for (i, wanted) in mask_paths.iter_mut().enumerate() {
-                for (path, shapes) in wanted.iter_mut() {
+            for (i, wanted) in masks.iter_mut().enumerate() {
+                for (path, times) in wanted.iter_mut() {
                     if let Some(m) = at.layers[i].masks.iter().find(|m| &m.path == path) {
-                        shapes.push(m.shape.clone());
+                        times.push(MaskAt::of(m));
                     }
                 }
             }
@@ -813,9 +813,9 @@ impl AnimEvaluator {
                 }
             }
         }
-        // Masks that do not move within the shutter draw once.
-        for wanted in &mut mask_paths {
-            wanted.retain(|(_, shapes)| shapes.len() > 1 && shapes.iter().any(|p| p != &shapes[0]));
+        // Masks that do not change within the shutter draw once.
+        for wanted in &mut masks {
+            wanted.retain(|(_, at)| at.iter().any(|m| m != &at[0]));
         }
         let blur = any_layer.then_some((
             CompMotionBlur {
@@ -840,7 +840,7 @@ impl AnimEvaluator {
             .collect();
         Ok(Moving {
             blur,
-            masks: mask_paths,
+            masks,
             inside,
             contents,
         })
@@ -1739,9 +1739,9 @@ struct Moving {
     /// The comp's samples and, per layer, its placement at each time (empty
     /// for layers that are not blurred).
     blur: Option<(CompMotionBlur, Vec<Vec<LayerSample>>)>,
-    /// Per layer, the paths of its masks whose own animation is blurred at
-    /// those times, for masks that move in the shutter.
-    masks: Vec<Vec<(PrimPath, Vec<bae_model::BezierPath>)>>,
+    /// Per layer, its masks whose own animation is blurred at those times,
+    /// for masks that change in the shutter.
+    masks: Vec<Vec<(PrimPath, Vec<MaskAt>)>>,
     /// Per collapsed pre-comp layer with something blurred in it, its comp's
     /// times.
     inside: Vec<Vec<Time>>,
@@ -1772,6 +1772,44 @@ fn blurs_mask(l: &EvaluatedLayer, m: &bae_anim::EvaluatedMask) -> bool {
         bae_anim::MaskMotionBlur::SameAsLayer => blurred(l),
         bae_anim::MaskMotionBlur::On => can_blur(l),
         bae_anim::MaskMotionBlur::Off => false,
+    }
+}
+
+/// What of a mask is blurred, at a sample time.
+#[derive(PartialEq)]
+struct MaskAt {
+    shape: bae_model::BezierPath,
+    feather: [f32; 2],
+    expansion: f32,
+    opacity: f32,
+}
+
+impl MaskAt {
+    fn of(m: &bae_anim::EvaluatedMask) -> Self {
+        Self {
+            shape: m.shape.clone(),
+            feather: m.feather.map(|v| v as f32),
+            expansion: m.expansion as f32,
+            opacity: m.opacity.clamp(0.0, 1.0) as f32,
+        }
+    }
+}
+
+/// `mask` as it is `at` the times the shutter is open, one after the other (AE 26.2.1: all of
+/// it is blurred, not its path only).
+fn blur_mask(mask: &mut RenderMask, at: Vec<MaskAt>) {
+    let changes = |differ: fn(&MaskAt, &MaskAt) -> bool| at.iter().any(|m| differ(m, &at[0]));
+    if changes(|a, b| a.opacity != b.opacity) {
+        mask.opacity = at.iter().map(|m| m.opacity).sum::<f32>() / at.len() as f32;
+    }
+    let moves = changes(|a, b| a.shape != b.shape);
+    if moves || changes(|a, b| (a.feather, a.expansion) != (b.feather, b.expansion)) {
+        let sample = |m: MaskAt| crate::MaskSample {
+            shape: moves.then_some(m.shape),
+            feather: m.feather,
+            expansion: m.expansion,
+        };
+        mask.motion = at.into_iter().map(sample).collect();
     }
 }
 

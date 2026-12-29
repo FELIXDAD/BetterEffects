@@ -818,12 +818,13 @@
 
 ### AE-CMP-046 · Mask motion blur (蒙版运动模糊)
 
-- **What it does:** Controls whether a mask's own path animation is motion-blurred.
+- **What it does:** Controls whether a mask's own animation is motion-blurred.
 - **Exact semantics:**
   - Values (scripting `MaskMotionBlur`): Same As Layer (与图层相同, `SAME_AS_LAYER`, default), On (打开（译名待核）, `ON`), Off (关闭（译名待核）, `OFF`).
   - Same As Layer: the mask is evaluated at each motion-blur sub-sample time when the layer's Motion Blur switch and the comp's Motion Blur enable are on.
   - On: mask path is sampled at the sub-sample times even if the layer's Motion Blur switch is off (Adobe help: "regardless of the setting of the Enable Motion Blur switch for the layer"); the comp-level Enable Motion Blur / Render Settings motion blur still gate it (UNVERIFIED for the comp-level gate).
   - Off: mask evaluated at the frame time only, while the layer's transform is still blurred.
+  - Not the path only (measured, AE 26.2.1, Mac, 2026-12-29): Mask Expansion, Mask Feather and Mask Opacity are taken at each sub-sample time as well, and the mask is the average of all. A round mask that grows by its expansion is blurred to the pixel (3 of 255) like one that grows by its path; with a path that moves, a fixed expansion moves with it. A path that grows as fast as its expansion shrinks has sharp edges.
   - Sub-sample times and weighting come from the comp's Shutter Angle / Phase / Samples Per Frame (see transform-keyframes-expressions.md, motion-blur sampling; AE-CMP-064 Motion blur rendering).
 - **Priority:** P1
 - **Owner:** bae-render (+ bae-anim)

@@ -7,7 +7,9 @@
 // its winding number, fractional along edges (anti-aliasing). R: path.
 // G: the expansion outline's coverage, drawn by tile instances (chan 2) that
 // do not overlap: 1 for a tile wholly within the distance, else per texel from
-// the distance to the tile's path segments (src/mask.rs, Outline).
+// the distance to the tile's path segments (src/mask.rs, Outline). While the shutter is
+// open the expansion can change (chan 4: the mean over all), and the path can move (chan 5: what
+// each time has more or less than the path alone, added to its coverage).
 //
 // vs_full/fs_pass: resolve (fill rule, expansion), separable
 // feather, and the combine pass (bilinear upsample, inversion and
@@ -24,7 +26,10 @@
 // chan 0: a path edge. chan 2: an outline tile, p0..p1 its texels, xmax the
 // distance (layer px), weight the index of its first segment, pad how many
 // (0: wholly within the distance). chan 3: a segment (never drawn), p0 and p1
-// in layer px from the raster's origin, origin the layer px per texel.
+// in layer px from the raster's origin, origin the layer px per texel; or eight numbers of a
+// list, p0 to size, xmax how many it has. chan 4 and 5: an outline tile of several distances,
+// xmax the index of their list; in 5 the list's weight is what the tile counts, and pad -1 is a
+// tile inside the path that is taken off.
 struct Edge {
     // Ends in region texels.
     p0: vec2<f32>,
@@ -52,11 +57,12 @@ struct Pass {
     window: vec4<f32>,
     // Blur direction (x, y), sigma (source texels), radius (taps each side).
     blur: vec4<f32>,
-    // Output = a + b * coverage (x, y); kernel normalisation (z).
+    // Output = a + b * coverage (x, y); kernel normalisation (z), or the list of the kernel's
+    // weights (w, 1 more than its index; 0: none).
     value: vec4<f32>,
     // Source kind (0 winding, 1 coverage texels, 2 coverage bilinear, 3 the
     // same, its difference from t_under), fill rule (0 nonzero, 1 even-odd),
-    // expansion (0 none, 1 grow, 2 shrink).
+    // expansion (0 none, 1 grow, 2 shrink, 3 add).
     mode: vec4<u32>,
     // The source region in its atlas page: origin (x, y), size (w, h) in texels.
     src_rect: vec4<f32>,
@@ -81,7 +87,7 @@ fn vs_edge(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     var x1 = max(floor(e.xmax) + 1.0, x0 + 1.0);
     var y0 = floor(min(e.p0.y, e.p1.y));
     var y1 = max(ceil(max(e.p0.y, e.p1.y)), y0 + 1.0);
-    if e.chan == 2u {
+    if e.chan >= 2u {
         x0 = e.p0.x;
         y0 = e.p0.y;
         x1 = e.p1.x;
@@ -108,57 +114,136 @@ fn area_g(t: f32) -> f32 {
     return t - 0.5 * t * t;
 }
 
-// Coverage of texel `cell` by the outline tile `e`: the texels within the
-// distance of the path, ramping over one texel across it, counted in the 16 x
-// 16 cells of it the mask touches (src/mask.rs, `touched`): the grown mask's
-// (a positive distance), or what is left of a shrunk one's.
-fn outline_cov(e: Edge, cell: vec2<f32>) -> f32 {
-    let count = u32(e.pad);
-    if count == 0u {
-        return 1.0;
-    }
+// Number `i` of the list that begins at `first`.
+fn listed(first: u32, i: u32) -> f32 {
+    let e = edges[first + i / 8u];
+    let four = select(vec4<f32>(e.p0, e.p1), vec4<f32>(e.origin, e.size), (i & 4u) != 0u);
+    return four[i & 3u];
+}
+
+struct Near {
+    // How far the path is, and the side: positive inside.
+    d: f32,
+    side: f32,
+    // Layer px per texel across the boundary, and which way that is.
+    step: f32,
+    n: vec2<f32>,
+}
+
+// The path as texel `cell` of the outline tile `e` sees it.
+fn nearest(e: Edge, cell: vec2<f32>) -> Near {
     let first = u32(e.weight);
     let ps = edges[first].origin;
     let q = (cell + 0.5) * ps;
     var best = 3.0e38;
     var dir = vec2<f32>(0.0);
-    for (var i = 0u; i < count; i++) {
+    var side = 0.0;
+    for (var i = 0u; i < u32(e.pad); i++) {
         let s = edges[first + i];
         let ab = s.p1 - s.p0;
         let t = clamp(dot(q - s.p0, ab) / max(dot(ab, ab), 1e-20), 0.0, 1.0);
         let v = q - (s.p0 + ab * t);
         let d2 = dot(v, v);
+        // (At a corner of the path both of its segments count for the side.)
+        let same = 1e-4 * best + 1e-6;
+        if d2 <= best + same {
+            if d2 < best - same {
+                side = 0.0;
+            }
+            side += (ab.y * v.x - ab.x * v.y) / max(length(ab), 1e-10);
+        }
         if d2 < best {
             best = d2;
             dir = v;
         }
     }
     let d = sqrt(best);
-    // Layer px per texel across the boundary.
     var step = max(ps.x, ps.y);
     var n = vec2<f32>(0.0);
     if d > 1e-6 {
         step = length(ps * dir) / d;
         n = abs(dir) / d;
     }
-    let grown = e.xmax > 0.0;
-    var c = clamp((abs(e.xmax) - d) / step + 0.5, 0.0, 1.0);
-    if min(n.x, n.y) < 1e-4 {
+    return Near(d, side, step, n);
+}
+
+// Coverage of a texel whose middle is `within` the boundary (layer px): ramping over one texel
+// across it, counted in the 16 x 16 cells of it the mask touches (src/mask.rs, `touched`): the
+// `grown` mask's, or what is left of a shrunk one's.
+fn ramp(within: f32, near: Near, grown: bool) -> f32 {
+    var c = clamp(within / near.step + 0.5, 0.0, 1.0);
+    if min(near.n.x, near.n.y) < 1e-4 {
         // Along the texels: on a line between cells.
         return select(floor(c * 16.0 + 1e-3), ceil(c * 16.0 - 1e-3), grown) / 16.0;
     }
     if c > 0.0 && c < 1.0 {
-        c += select(-1.0, 1.0, grown) * (n.x + n.y) / 32.0;
+        c += select(-1.0, 1.0, grown) * (near.n.x + near.n.y) / 32.0;
     }
     return clamp(c, 0.0, 1.0);
+}
+
+// Coverage of texel `cell` by the outline tile `e`: the texels within the distance of the path.
+fn outline_cov(e: Edge, cell: vec2<f32>) -> f32 {
+    if e.pad == 0.0 {
+        return 1.0;
+    }
+    let near = nearest(e, cell);
+    return ramp(abs(e.xmax) - near.d, near, e.xmax > 0.0);
+}
+
+// The same while the distance changes: the mean over the list.
+fn outlines_cov(e: Edge, cell: vec2<f32>) -> f32 {
+    if e.pad == 0.0 {
+        return 1.0;
+    }
+    let near = nearest(e, cell);
+    let at = u32(e.xmax);
+    let count = u32(edges[at].xmax);
+    // (Not less than the path's own, which these are joined with.)
+    let own = ramp(select(-near.d, near.d, near.side > 0.0), near, true);
+    var sum = 0.0;
+    for (var i = 0u; i < count; i++) {
+        let distance = listed(at, i);
+        if distance > 0.0 {
+            sum += max(ramp(distance - near.d, near, true), own);
+        } else if distance < 0.0 {
+            sum += ramp(-distance - near.d, near, false);
+        }
+    }
+    return sum / f32(count);
+}
+
+// What texel `cell` has more or less than the path covers of it: the mean over the list.
+fn outlines_added(e: Edge, cell: vec2<f32>) -> f32 {
+    let at = u32(e.xmax);
+    let share = edges[at].weight;
+    if e.pad <= 0.0 {
+        return select(share, -share, e.pad < 0.0);
+    }
+    let near = nearest(e, cell);
+    let within = select(-near.d, near.d, near.side > 0.0);
+    let count = u32(edges[at].xmax);
+    var sum = 0.0;
+    for (var i = 0u; i < count; i++) {
+        sum += ramp(listed(at, i) + within, near, true);
+    }
+    return share * (sum / f32(count) - ramp(within, near, true));
 }
 
 @fragment
 fn fs_edge(in: EdgeOut) -> @location(0) vec4<f32> {
     let e = edges[in.edge];
     let cell = floor(in.pos.xy) - e.origin;
-    if e.chan == 2u {
-        return vec4<f32>(0.0, outline_cov(e, cell), 0.0, 0.0);
+    if e.chan >= 2u {
+        var c = 0.0;
+        if e.chan == 2u {
+            c = outline_cov(e, cell);
+        } else if e.chan == 4u {
+            c = outlines_cov(e, cell);
+        } else {
+            c = outlines_added(e, cell);
+        }
+        return vec4<f32>(0.0, c, 0.0, 0.0);
     }
     let ya = max(min(e.p0.y, e.p1.y), cell.y);
     let yb = min(max(e.p0.y, e.p1.y), cell.y + 1.0);
@@ -218,6 +303,8 @@ fn load_cov(pd: Pass, cell: vec2<i32>) -> f32 {
         c = max(c, min(abs(t.y), 1.0));
     } else if pd.mode.z == 2u {
         c = c * (1.0 - min(abs(t.y), 1.0));
+    } else if pd.mode.z == 3u {
+        c = clamp(c + t.y, 0.0, 1.0);
     }
     return c;
 }
@@ -264,12 +351,20 @@ fn fs_pass(in: FullOut) -> @location(0) vec4<f32> {
             c = load_cov(pd, base);
         } else {
             let dir = vec2<i32>(pd.blur.xy);
-            let k = 0.5 / pd.blur.z;
             var acc = 0.0;
-            for (var i = -r; i <= r; i++) {
-                acc += bell(f32(i) * k) * load_cov(pd, base + dir * i);
+            if pd.value.w > 0.0 {
+                let weights = u32(pd.value.w) - 1u;
+                for (var i = -r; i <= r; i++) {
+                    acc += listed(weights, u32(abs(i))) * load_cov(pd, base + dir * i);
+                }
+                c = acc;
+            } else {
+                let k = 0.5 / pd.blur.z;
+                for (var i = -r; i <= r; i++) {
+                    acc += bell(f32(i) * k) * load_cov(pd, base + dir * i);
+                }
+                c = acc * pd.value.z;
             }
-            c = acc * pd.value.z;
         }
     }
     var v = clamp(pd.value.x + pd.value.y * c, 0.0, 1.0);

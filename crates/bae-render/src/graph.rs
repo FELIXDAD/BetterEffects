@@ -1061,11 +1061,17 @@ pub(crate) fn project_masks<'a>(map: &Homography, masks: impl Iterator<Item = &'
         let center = mask.shape.vertices.first().copied().unwrap_or_default();
         let scale = map.axis_scales_at(center.into());
         if scale.is_finite() {
-            mask.expansion *= scale.x as f32;
-            mask.feather[0] *= scale.x as f32;
-            mask.feather[1] *= scale.y as f32;
+            let scale = scale.to_array().map(|s| s as f32);
+            let samples = (mask.motion.iter_mut()).map(|at| (&mut at.feather, &mut at.expansion));
+            let frame = (&mut mask.feather, &mut mask.expansion);
+            for (feather, expansion) in std::iter::once(frame).chain(samples) {
+                *expansion *= scale[0];
+                feather[0] *= scale[0];
+                feather[1] *= scale[1];
+            }
         }
-        for path in std::iter::once(&mut mask.shape).chain(&mut mask.motion) {
+        let samples = mask.motion.iter_mut().filter_map(|at| at.shape.as_mut());
+        for path in std::iter::once(&mut mask.shape).chain(samples) {
             for (i, vertex) in path.vertices.iter_mut().enumerate() {
                 let point = DVec2::from(*vertex);
                 let Some(placed) = map.map(point) else {

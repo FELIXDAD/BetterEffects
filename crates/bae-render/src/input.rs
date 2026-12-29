@@ -1212,10 +1212,21 @@ pub struct RenderMask {
     /// Feather Falloff Linear (AE-CMP-042); `false`: Smooth, AE's default. Only
     /// variable-width feather points use it (checked in AE 26.2.1).
     pub linear_falloff: bool,
-    /// The path at each motion-blur sample time (Layer > Mask > Motion Blur,
-    /// AE-CMP-046): the coverage is their average. Empty: the path at the
-    /// frame time.
-    pub motion: Vec<BezierPath>,
+    /// The mask at each motion-blur sample time (Layer > Mask > Motion Blur,
+    /// AE-CMP-046), when its path, feather or expansion changes: the coverage is their
+    /// average. Empty: as at the frame time. (Of its opacity, the mean is [`Self::opacity`].)
+    pub motion: Vec<MaskSample>,
+}
+
+/// A mask at a motion-blur sample time.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MaskSample {
+    /// Its path; `None` while that does not move: [`RenderMask::shape`].
+    pub shape: Option<BezierPath>,
+    /// [`RenderMask::feather`] then.
+    pub feather: [f32; 2],
+    /// [`RenderMask::expansion`] then.
+    pub expansion: f32,
 }
 
 impl RenderMask {
@@ -1234,8 +1245,11 @@ impl RenderMask {
         self.expansion.to_bits().hash(h);
         self.linear_falloff.hash(h);
         self.motion.len().hash(h);
-        for p in &self.motion {
-            hash_bezier(p, h);
+        for at in &self.motion {
+            at.feather.map(f32::to_bits).hash(h);
+            at.expansion.to_bits().hash(h);
+            at.shape.is_some().hash(h);
+            at.shape.iter().for_each(|p| hash_bezier(p, h));
         }
     }
 }
