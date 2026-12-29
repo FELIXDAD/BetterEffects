@@ -4571,18 +4571,31 @@ impl Effect for AexEffect {
     /// (SMART_PRE_RENDER): only that is rendered for it. Others get their
     /// whole input, as in AE.
     fn required_input(&self, params: &EffectParams<'_>, output: IRect, available: IRect) -> IRect {
+        // On an adjustment layer, non-SmartFX plug-ins (and SmartFX plug-ins
+        // that do not check out the layer) stay within the comp bounds and
+        // requested output rather than pulling expanded offscreen backdrops.
+        let fallback = if params.layer_adjustment {
+            let whole = Self::whole_input(params);
+            let capped = whole.union(&output).intersect(&available);
+            if capped.is_empty() { available } else { capped }
+        } else {
+            available
+        };
+        if !self.caps.smart_render {
+            return fallback;
+        }
         // An output over all the input needs all of it: no need to ask.
-        if !self.caps.smart_render || output.is_empty() || output.contains(&available) {
+        if output.is_empty() || output.contains(&available) {
             return available;
         }
         match self.pre_render(params, available, Some(output)) {
             Ok(PreRendered { input: Some(r), .. }) => {
                 IRect::new(r.left, r.top, r.right, r.bottom).intersect(&available)
             }
-            Ok(_) => available,
+            Ok(_) => fallback,
             Err(e) => {
                 self.without_answer(&e);
-                available
+                fallback
             }
         }
     }
