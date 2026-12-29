@@ -20,7 +20,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_NOACTIVATE,
 };
 
-use super::{EVERY, NEW, Next, bae_in_front, tick};
+use super::{every, has, note, NEW, Next, bae_in_front, tick};
 use crate::general;
 use crate::host::dialog;
 
@@ -79,6 +79,7 @@ pub(super) fn in_front() -> bool {
 /// there are; here BAE's windows get them, so what is down is filled in before the plug-in
 /// looks. (Found by GrushTom, #2839: FX Console asks this function for its keys.)
 pub(super) fn keys() {
+    static WAS: AtomicBool = AtomicBool::new(false);
     static FILLED: AtomicBool = AtomicBool::new(false);
     let baes = !in_front();
     // (Once more when the front is the plug-in's: what was let go on the way there.)
@@ -93,10 +94,13 @@ pub(super) fn keys() {
         }
         for (key, state) in (0..).zip(&mut keys).skip(1) {
             // (The lowest bit is whether Caps Lock and the like are on.)
-            let down = u8::from(GetAsyncKeyState(key) < 0) << 7;
+            let now = GetAsyncKeyState(key);
+            let down = u8::from(now < 0 || has("tap") && baes && WAS.load(Ordering::Relaxed) && now & 1 != 0) << 7;
+            if matches!(key, 0x10 | 0x11 | 0x20) && (*state ^ down) & 0x80 != 0 { note(&format!("key {key:x} {}", down != 0)); }
             *state = *state & 0x7f | down;
         }
         SetKeyboardState(keys.as_ptr());
+        WAS.store(baes, Ordering::Relaxed);
     }
 }
 
@@ -122,6 +126,7 @@ fn has_window() -> bool {
 
 /// The plug-in's window comes to the front, and BAE's once it is gone.
 pub(super) fn hand_over() {
+    { static F: AtomicU32 = AtomicU32::new(9); let is = u32::from(in_front()) + 2 * u32::from(has_window()) + 4 * u32::from(bae_in_front()); if F.swap(is, Ordering::Relaxed) != is { note(&format!("plug-in in front {}, has a window {}, BAE in front {}", is & 1, is >> 1 & 1, is >> 2)); } }
     if in_front() {
         TOOK.store(true, Ordering::Relaxed);
         if !has_window() {
@@ -134,6 +139,7 @@ pub(super) fn hand_over() {
     // SAFETY: as above.
     let seen = !active.is_null() && is_own(active) && unsafe { IsWindowVisible(active) } != 0;
     if seen && bae_in_front() {
+        note(&format!("asks for the front: {active:?}"));
         general::turn().say(&Reply::InFront(active as usize));
         return;
     }
@@ -146,6 +152,7 @@ pub(super) fn hand_over() {
 
 /// BAE's window is in front again.
 fn back() {
+    note("gives the front back");
     TOOK.store(false, Ordering::Relaxed);
     if let Some(bae) = dialog::owner() {
         // SAFETY: BAE's window; what this process may do while it was in front last.
@@ -174,7 +181,7 @@ pub(super) fn run() {
                 SetTimer(
                     std::ptr::null_mut(),
                     0,
-                    EVERY.as_millis() as u32,
+                    every().as_millis() as u32,
                     Some(fires),
                 )
             };

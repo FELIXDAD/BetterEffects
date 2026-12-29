@@ -112,6 +112,11 @@ pub fn tell(owner: usize, front: bool, active_comp: Option<&CompFacts>, stamp: u
         SAID.store(true, Ordering::Relaxed);
         THERE.notify_all();
     }
+    #[cfg(windows)]
+    if front && std::env::var("BAE_FXC").is_ok_and(|v| v.contains("grant")) {
+        #[link(name = "user32")] unsafe extern "system" { fn AllowSetForegroundWindow(p: u32) -> i32; }
+        for (_, r) in &bae.residents { unsafe { AllowSetForegroundWindow(r.process()) }; }
+    }
     let of = Some((front, active_comp.map(|c| c.ae_id), stamp));
     if bae.of == of {
         return;

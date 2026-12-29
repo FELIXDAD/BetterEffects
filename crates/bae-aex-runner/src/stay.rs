@@ -29,7 +29,10 @@ mod app;
 pub(crate) mod program;
 
 /// Between two calls of the idle hooks: AE's come 20 to 50 times a second.
-const EVERY: Duration = Duration::from_millis(33);
+fn every() -> Duration { static E: OnceLock<Duration> = OnceLock::new(); *E.get_or_init(|| Duration::from_millis(fxc().split(',').find_map(|p| p.strip_prefix("every=")?.parse().ok()).unwrap_or(33))) }
+pub(crate) fn fxc() -> &'static str { static E: OnceLock<String> = OnceLock::new(); E.get_or_init(|| std::env::var("BAE_FXC").unwrap_or_default()) }
+pub(crate) fn has(what: &str) -> bool { fxc().split(',').any(|p| p == what) }
+pub(crate) fn note(what: &str) { use std::io::Write as _; static F: OnceLock<Option<(Instant, Mutex<File>)>> = OnceLock::new(); if let Some((t, f)) = F.get_or_init(|| { let p = std::env::var_os("BAE_FXC_LOG")?; Some((Instant::now(), Mutex::new(File::options().create(true).append(true).open(p).ok()?))) }) { let _ = writeln!(f.lock().unwrap(), "{:9.3} {what}", t.elapsed().as_secs_f64()); } }
 
 /// How long neither BAE nor the plug-in is in front before the hooks rest: the front changes
 /// hands in between.
@@ -132,6 +135,7 @@ fn tick() -> Next {
     static QUIET: Mutex<Option<Instant>> = Mutex::new(None);
     // A hook that shows a window and waits for it is in here again and again meanwhile.
     if RUNS.swap(true, Ordering::Relaxed) {
+        if has("nested") { app::hand_over(); }
         return Next::Again;
     }
     if OVER.load(Ordering::Relaxed) {
@@ -163,7 +167,7 @@ fn tick() -> Next {
     drop(quiet);
     if front {
         #[cfg(windows)]
-        app::keys();
+        if !has("nokeys") { app::keys(); }
         aegp::hooks();
         app::hand_over();
     }

@@ -621,7 +621,7 @@ fn started_as(plugin: &Path, guest: bool) -> Result<(), String> {
         let entry =
             *unsafe { library.get::<Entry>(entry.symbol.as_bytes()) }.map_err(|e| e.to_string())?;
         #[cfg(any(windows, target_os = "macos"))]
-        if !guest {
+        if !guest && !crate::stay::has("nopath") {
             let aes = bae_aex_host::scan::ae_program(YEAR);
             // SAFETY: the plug-in is never unloaded, and does nothing yet.
             unsafe { crate::stay::program::says(&aes, entry as *const c_void) };

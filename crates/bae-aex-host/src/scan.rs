@@ -188,6 +188,7 @@ fn program_files() -> PathBuf {
 
 /// The newest After Effects' application folder.
 pub fn newest_ae() -> Option<PathBuf> {
+    if std::env::var("BAE_FXC").is_ok_and(|v| v.contains("noae")) { return None; }
     newest_of(installed_ae())
 }
 
