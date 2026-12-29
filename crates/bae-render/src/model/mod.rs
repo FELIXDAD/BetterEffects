@@ -744,6 +744,7 @@ fn decode_texture(bytes: &[u8]) -> Result<Texture, String> {
         Ok(ImageFormat::Png) => {
             codecs::png::PngDecoder::new(input).and_then(DynamicImage::from_decoder)
         }
+        #[cfg(not(feature = "media"))]
         Ok(ImageFormat::Bmp) => {
             codecs::bmp::BmpDecoder::new(input).and_then(DynamicImage::from_decoder)
         }
