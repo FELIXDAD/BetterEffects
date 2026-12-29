@@ -454,6 +454,10 @@ fn rendered_budget(least: u64, room: u64) -> u64 {
 
 /// Looks how much room there is for [`rendered`]: takes some milliseconds.
 fn look_for_rendered() {
+    // Tests only: 512 MiB as before.
+    if std::env::var_os("BAE_OLD_RENDERED").is_some() {
+        return;
+    }
     let held = RENDERED.bytes();
     let room = lately().filter(|m| m.budget > 0).map_or(0, |card| {
         #[cfg(windows)]
