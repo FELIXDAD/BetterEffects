@@ -1,0 +1,119 @@
+linux: of c5489c96ada51c0c4204948520cb0e7c0195d32c (tmp: train 29a of try/029-with-3022), 19:06 UTC
+ok fmt
+ok tools/ci: Ran 25 tests in 0.082s
+ok tools/git: Ran 8 tests in 1.813s
+ok tools/merge-train: Ran 70 tests in 9.808s
+ok tools/progress-web: Ran 15 tests in 7.547s
+RED 101 266s clippy
+error[E0308]: `match` arms have incompatible types
+    --> crates/bae-ui-motion/src/common.rs:1202:14
+     |
+1200 |       ui.data_mut(|d| match &out {
+     |  _____________________-
+1201 | |         Edit::Live(_) if linked => d.insert_temp(begun, start),
+     | |                                    --------------------------- this is found to be of type `egui::util::id_type_map::RawKey`
+1202 | |         _ => d.remove::<[f64; 3]>(begun),
+     | |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `RawKey`, found `()`
+1203 | |     });
+--
+error: could not compile `bae-ui-motion` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `bae-ui-motion` (lib test) due to 1 previous error
+ok 136s  -p bae-model: 232 passed, 0 failed, 1 ignored
+ok 73s  -p bae-sync: 397 passed, 0 failed, 4 ignored
+RED 101 146s  -p bae-agent: 91 passed, 1 failed, 0 ignored
+test the_text_says_what_the_types_say ... FAILED
+
+failures:
+
+thread 'the_text_says_what_the_types_say' (20427) panicked at crates/bae-agent/tests/command_schemas.rs:102:5:
+crates/bae-model/command-schemas.txt is not what the commands take: ["attr.set_at", "attr.set_many"].
+Run this and commit the file:
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+error: test failed, to rerun pass `-p bae-agent --test command_schemas`
+     Running tests/half_said.rs (target/debug/build/bae-agent/5876ff036b5a5f87/out/half_said-5876ff036b5a5f87)
+
+running 4 tests
+error: 1 target failed:
+    `-p bae-agent --test command_schemas`
+RED 101 173s  -p bae-motion: 271 passed, 1 failed, 1 ignored
+test convert_orientation_preserves_source_text_keys_and_undo ... FAILED
+
+failures:
+
+thread 'convert_orientation_preserves_source_text_keys_and_undo' (23124) panicked at crates/bae-motion/tests/text.rs:406:5:
+assertion `left == right` failed
+  left: 1
+ right: 2
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+error: test failed, to rerun pass `-p bae-motion --test text`
+     Running tests/time.rs (target/debug/build/bae-motion/82bc8e7bdc91b492/out/time-82bc8e7bdc91b492)
+
+running 5 tests
+error: 1 target failed:
+    `-p bae-motion --test text`
+ok 77s  -p bae-script: 122 passed, 0 failed, 1 ignored
+ok 133s  -p bae-interop-ae: 332 passed, 0 failed, 0 ignored
+ok 33s  -p bae-platform: 53 passed, 0 failed, 1 ignored
+RED 101 0s   -p bae-aex-host --lib  --features bae-gpu/vulkan: 0 passed, 0 failed, 0 ignored
+error: the package 'bae-aex-host' does not contain this feature: bae-gpu/vulkan
+ok 195s   -p bae-aex --lib  --features bae-gpu/vulkan: 84 passed, 0 failed, 4 ignored
+RED 101 29s   -p bae-aex-runner --lib  --features bae-gpu/vulkan: 0 passed, 0 failed, 0 ignored
+error[E0433]: cannot find module or crate `system` in this scope
+  --> crates/bae-aex-runner/src/stay/program.rs:32:28
+   |
+32 |     PROGRAM.get_or_init(|| system::program(is));
+error[E0433]: cannot find module or crate `system` in this scope
+  --> crates/bae-aex-runner/src/stay/program.rs:34:14
+   |
+34 |     unsafe { system::lead(code) };
+error[E0433]: cannot find module or crate `app` in this scope
+  --> crates/bae-aex-runner/src/stay.rs:64:5
+   |
+64 |     app::begin(owner);
+error[E0433]: cannot find module or crate `app` in this scope
+  --> crates/bae-aex-runner/src/stay.rs:71:21
+   |
+71 |                     app::wake();
+error[E0433]: cannot find module or crate `app` in this scope
+  --> crates/bae-aex-runner/src/stay.rs:81:9
+   |
+81 |         app::wake();
+error[E0433]: cannot find module or crate `app` in this scope
+   --> crates/bae-aex-runner/src/stay.rs:108:43
+    |
+108 |     aegp::with_idle(None, 0, &mut script, app::run);
+error[E0433]: cannot find module or crate `app` in this scope
+   --> crates/bae-aex-runner/src/stay.rs:147:35
+    |
+147 |     let front = bae_in_front() || app::in_front();
+error[E0433]: cannot find module or crate `app` in this scope
+   --> crates/bae-aex-runner/src/stay.rs:167:9
+    |
+167 |         app::hand_over();
+error[E0004]: non-exhaustive patterns: type `&Backend` is non-empty
+  --> crates/bae-aex-runner/src/gpu.rs:86:15
+   |
+86 |         match &self.backend {
+error[E0004]: non-exhaustive patterns: type `&Backend` is non-empty
+   --> crates/bae-aex-runner/src/gpu.rs:105:15
+    |
+105 |         match &self.backend {
+error[E0004]: non-exhaustive patterns: type `&Backend` is non-empty
+   --> crates/bae-aex-runner/src/gpu.rs:114:15
+    |
+114 |         match &self.backend {
+error[E0004]: non-exhaustive patterns: type `&Backend` is non-empty
+   --> crates/bae-aex-runner/src/gpu.rs:124:15
+    |
+124 |         match &self.backend {
+error[E0004]: non-exhaustive patterns: type `&Backend` is non-empty
+   --> crates/bae-aex-runner/src/gpu.rs:135:15
+    |
+135 |         match &self.backend {
+error: could not compile `bae-aex-runner` (lib test) due to 13 previous errors; 1 warning emitted
+ok 57s  -p bae-anim: 222 passed, 0 failed, 1 ignored
+linux: done, 22 minutes, 19:28 UTC

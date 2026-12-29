@@ -1,0 +1,517 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.58s
+     Running unittests src/lib.rs (target/debug/build/bae-sync/95d986c53d5af9aa/out/bae_sync-95d986c53d5af9aa)
+
+running 162 tests
+test activity::tests::a_prim_goes_by_the_text_of_its_name ... ok
+test activity::tests::going_back_to_before_the_first_entry_empties_the_project ... ok
+test activity::tests::going_back_to_before_an_entry_takes_back_it_and_everything_after ... ok
+test activity::tests::a_deleted_layer_comes_back_and_a_made_one_goes ... ok
+test activity::tests::what_an_agent_did_in_the_users_name_is_the_agents ... ok
+test activity::tests::edits_are_listed_newest_first_with_a_drag_as_one_entry ... ok
+test activity::tests::runs_end_where_someone_else_edits_and_one_edit_is_one_entry ... ok
+test client::tests::validation ... ok
+test activity::tests::one_entry_is_taken_back_alone ... ok
+test activity::tests::what_holds_the_first_one_was_not_added ... ok
+test connection::tests::a_full_pump_wakes_from_another_thread ... ok
+test connection::tests::a_document_that_does_not_fit_stays_unsynced_and_closing_lists_it ... ok
+test connection::tests::a_link_nobody_adopted_is_dropped_off_the_calling_thread ... ok
+test connection::tests::a_new_link_clears_the_old_links_notes ... ok
+test connection::tests::a_presence_that_does_not_fit_keeps_the_link_and_is_shown ... ok
+test connection::tests::a_denied_lock_in_a_writable_folder_is_retried_not_read_only ... ok
+test connection::tests::a_connect_that_hangs_on_the_nas_is_reported ... ok
+test connection::tests::a_read_only_folder_link_becomes_writable_once_it_can_write ... ok
+test connection::tests::access_parsing ... ok
+test connection::tests::an_update_too_large_for_a_folder_is_not_exported_on_every_link ... ok
+test connection::tests::backoff_doubles_up_to_the_cap ... ok
+test connection::tests::close_answers_every_waiting_snapshot_request ... ok
+test connection::tests::close_lists_edits_a_lost_link_reported_before_any_pump_saw_it ... ok
+test connection::tests::closing_lists_only_edited_branches_a_remote_too_old_for_them_never_got ... ok
+test connection::tests::closing_sends_what_flow_control_held_back_as_the_link_takes_it ... ok
+test connection::tests::closing_tells_the_link_the_documents_it_holds_first ... ok
+test connection::tests::documents_the_remote_has_more_of_are_listed_while_online ... ok
+test connection::tests::a_stall_that_reaches_io_stall_during_a_pump_wakes_the_app ... ok
+test connection::tests::jitter_only_shortens_and_stays_in_range ... ok
+test connection::tests::link_notes_list_only_documents_the_doc_set_holds ... ok
+test connection::tests::permanent_failures ... ok
+test connection::tests::a_remote_too_old_for_branches_sets_branches_withheld_and_only_edits_stay_unsynced ... ok
+test connection::tests::snapshot_requests_left_for_later_wake_the_next_pump ... ok
+test connection::tests::edits_waiting_on_a_stuck_link_are_unsynced ... ok
+test connection::tests::a_lock_file_denied_for_good_joins_read_only ... ok
+test connection::tests::the_alarm_wakes_at_the_earliest_deadline ... ok
+test connection::tests::the_alarm_keeps_a_later_deadline_merged_into_an_earlier_one ... ok
+test connection::tests::the_token_is_not_printed ... ok
+test dir::live::tests::heartbeats_do_not_count_as_doing_something ... ok
+test dir::live::tests::slots_precede_publication_even_on_reconnect_and_grow_for_a_thousand_layers ... ok
+test dir::live::tests::torn_or_stale_slots_cannot_rewind_a_peer_or_impersonate_another ... ok
+test dir::live::tests::updates_go_along_numbered_and_large_ones_leave_a_gap ... ok
+test dir::read::tests::a_folder_never_shared_has_nothing_to_merge ... ok
+test dir::read::tests::a_folder_that_keeps_changing_is_busy ... ok
+test dir::read::tests::a_log_taken_over_while_it_is_read_is_read_from_where_its_edits_went ... ok
+test dir::read::tests::a_newer_log_of_a_document_read_is_an_error ... ok
+test dir::read::tests::damaged_files_are_skipped_and_the_rest_is_read ... ok
+test dir::read::tests::edits_no_file_holds_leave_the_document_incomplete ... ok
+test dir::tests::a_chunked_summary_ends_at_a_corrupt_record_or_header ... ok
+test dir::tests::a_compaction_snapshot_over_the_record_limit_is_not_written ... ok
+test dir::tests::a_container_is_checked_on_disk_right_before_the_deletion ... ok
+test dir::tests::a_corrupt_departed_log_does_not_stall_the_cleanup ... ok
+test dir::tests::a_deferred_compaction_waits_no_longer_than_the_delay ... ok
+test dir::tests::a_departed_log_is_not_taken_over_with_a_snapshot_over_the_limit ... ok
+test dir::tests::a_departed_log_of_a_too_large_document_is_not_taken_over ... ok
+test dir::tests::a_departed_log_skipped_during_a_rewrite_is_asked_for_later ... ok
+test dir::tests::a_document_is_listed_for_one_reason_at_a_time ... ok
+test dir::tests::a_document_whose_log_would_be_another_documents_is_not_written ... ok
+test dir::tests::a_first_log_after_the_folder_went_away_creates_nothing ... ok
+test dir::tests::a_folder_made_again_is_not_the_one_we_had ... ok
+test dir::tests::a_heartbeat_does_not_make_the_presence_folder ... ok
+test dir::tests::a_large_compaction_waits_until_the_app_is_quiet ... ok
+test dir::tests::a_large_takeover_waits_until_the_app_is_quiet ... ok
+test dir::tests::a_log_being_rewritten_asks_to_take_no_departed_log_over ... ok
+test dir::tests::a_log_being_rewritten_leaves_the_takeover_to_the_next_document ... ok
+test connection::tests::the_alarm_arms_again_after_an_earlier_wake ... ok
+test dir::tests::a_log_is_only_replaced_by_one_that_holds_it ... ok
+test dir::tests::a_log_is_started_when_the_project_opens ... ok
+test dir::tests::a_log_listed_under_another_spelling_of_its_document_is_read_and_kept ... ok
+test dir::tests::a_lost_compaction_request_is_asked_again_once_the_log_doubled ... ok
+test dir::tests::a_new_log_is_read_from_the_path_its_owners_presence_names ... ok
+test dir::tests::a_newcomer_is_seen_without_a_scan ... ok
+test dir::tests::a_newer_log_a_write_finds_is_not_a_failed_write ... ok
+test dir::tests::a_newer_log_that_appears_underneath_us_is_not_replaced ... ok
+test dir::tests::a_newer_log_the_first_update_finds_is_not_a_failed_write ... ok
+test connection::tests::the_end_of_a_stall_wakes_the_app ... ok
+test dir::tests::a_pass_over_many_documents_is_split ... ok
+test dir::tests::a_read_only_link_needs_the_updates_it_found ... ok
+test dir::tests::a_record_lost_to_a_log_deleted_while_appending_is_noticed ... ok
+test dir::tests::a_rejoin_does_not_take_an_empty_directory_for_the_folder ... ok
+test dir::tests::a_not_compacted_log_that_falls_behind_is_not_asked_for_again_soon ... ok
+test dir::tests::a_repair_is_asked_for_at_once_while_busy ... ok
+test dir::tests::a_repair_is_asked_for_until_a_snapshot_arrives ... ok
+test dir::tests::a_repair_snapshot_over_the_limit_still_finds_a_newer_log ... ok
+test connection::tests::sharing_again_waits_until_our_old_link_let_go ... ok
+test dir::tests::a_small_log_or_no_activity_asks_at_once ... ok
+test dir::tests::a_snapshot_after_the_folder_went_away_creates_nothing ... ok
+test dir::tests::a_snapshot_at_the_record_limit_is_one_record_as_before ... ok
+test dir::tests::a_snapshot_over_the_limit_with_edits_in_no_file_rewrites_the_log ... ok
+test dir::tests::a_snapshot_replaces_the_own_log_only_if_it_holds_all_of_it ... ok
+test dir::tests::a_tail_read_as_zeros_is_read_again_once_the_data_is_there ... ok
+test dir::tests::an_edit_after_the_folder_went_away_fails_and_creates_nothing ... ok
+test dir::tests::an_edit_reaches_the_others_without_a_scan ... ok
+test dir::tests::an_own_log_of_a_newer_format_is_left_alone ... ok
+test dir::tests::an_own_log_the_first_scan_missed_is_read_back_before_writing ... ok
+test dir::tests::an_update_over_the_limit_before_a_snapshot_answer_asks_for_no_other ... ok
+test dir::tests::an_update_over_the_limit_before_a_takeover_answer_asks_for_no_other ... ok
+test dir::tests::an_update_over_the_limit_the_log_already_holds_is_not_rewritten ... ok
+test dir::tests::a_repair_snapshot_over_the_record_limit_is_reported_too_large ... ok
+test dir::tests::closing_fails_only_for_documents_the_session_holds ... ok
+test dir::tests::departed_logs_are_taken_over_one_document_per_pass ... ok
+test dir::tests::departed_logs_of_a_newer_format_are_kept ... ok
+test dir::tests::edits_missing_from_a_log_found_newer_still_fail_the_close ... ok
+test dir::tests::encode_record_refuses_instead_of_panicking ... ok
+test dir::tests::our_leftover_probe_files_are_removed_on_open ... ok
+test dir::tests::own_records_this_build_cannot_read_are_not_compacted_away ... ok
+test dir::tests::presence_after_the_folder_went_away_creates_nothing ... ok
+test dir::tests::presence_files_are_collected_by_the_file_servers_clock ... ok
+test dir::tests::records_stop_at_torn_or_corrupt_data ... ok
+test dir::tests::summaries_are_read_a_chunk_at_a_time ... ok
+test dir::tests::summaries_bound_what_a_log_holds ... ok
+test dir::tests::summaries_go_on_where_the_last_read_stopped ... ok
+test dir::tests::the_first_link_shares_a_project_folder_only ... ok
+test dir::tests::a_repair_after_a_record_too_large_is_not_asked_for_again_soon ... ok
+test dir::tests::the_update_sent_before_a_snapshot_answer_asks_for_no_other ... ok
+test dir::tests::an_update_over_the_record_limit_makes_the_document_too_large_at_once ... ok
+test dir::tests::two_cleaners_at_once_remove_only_one_of_two_equal_logs ... ok
+test docs::tests::a_published_layout_places_and_orders_sublayers ... ok
+test docs::tests::a_recorded_place_puts_the_sublayer_where_its_creator_has_it ... ok
+test docs::tests::a_sublayer_whose_place_comes_later_moves_there ... ok
+test docs::tests::proposal_layers_arrive_on_top_by_id_others_below ... ok
+test docs::tests::sublayers_made_at_once_end_in_the_same_order_everywhere ... ok
+test history::auto::tests::concurrent_pruners_never_delete_into_nothing ... ok
+test history::auto::tests::duplicates_need_the_same_prev_a_newer_one_and_an_included_version ... ok
+test history::auto::tests::each_snapshot_is_aged_by_its_own_clock_and_the_ones_written_after_it ... ok
+test history::auto::tests::names_use_the_given_offset ... ok
+test history::auto::tests::thinning_keeps_each_branch_until_a_later_snapshot_includes_it ... ok
+test history::prepared_tests::a_prepared_revert_replays_nothing_and_keeps_later_edits ... ok
+test history::prepared_tests::restoring_a_layer_to_a_version_made_ahead_replays_nothing ... ok
+test protocol::tests::doc_keys ... ok
+test protocol::tests::round_trip ... ok
+test session::tests::a_document_replaced_under_the_same_key_is_sent ... ok
+test session::tests::a_document_that_cannot_be_exported_is_not_tried_again ... ok
+test session::tests::a_document_that_does_not_fit_is_skipped_and_reported_once ... ok
+test session::tests::a_failed_update_before_a_snapshot_answer_is_returned_without_the_snapshot ... ok
+test session::tests::a_hello_that_does_not_fit_fails_the_pump_and_presence_is_skipped ... ok
+test dir::tests::the_folder_is_not_scanned_while_we_drag ... ok
+test session::tests::a_remote_too_old_for_branches_counts_only_edits_on_them_as_unsynced ... ok
+test session::tests::a_session_without_send_data_only_receives ... ok
+test session::tests::a_snapshot_answer_goes_after_the_documents_unsent_ops ... ok
+test session::tests::a_snapshot_that_cannot_be_exported_is_not_tried_again ... ok
+test session::tests::all_updates_of_a_document_are_one_import_without_a_budget ... ok
+test session::tests::document_data_waits_while_the_transport_lags ... ok
+test session::tests::documents_held_back_are_not_on_their_way ... ok
+test session::tests::exports_that_do_not_fit_count_against_flow_control ... ok
+test session::tests::flush_answers_every_waiting_snapshot_request ... ok
+test session::tests::a_large_update_is_imported_over_several_pumps ... ok
+test session::tests::snapshot_requests_are_answered_a_few_per_pump ... ok
+test session::tests::snapshot_requests_that_would_not_be_answered_are_not_kept ... ok
+test session::tests::the_import_step_follows_the_speed_and_the_budget ... ok
+test threaded::tests::a_message_over_the_limit_fails_at_once_and_the_link_goes_on ... ok
+test threaded::tests::a_session_held_back_by_the_queue_is_woken_when_it_drained ... ok
+test threaded::tests::a_snapshot_is_exported_on_the_worker_in_its_turn ... ok
+test threaded::tests::a_snapshot_of_a_document_that_has_something_comes_as_an_update ... ok
+test threaded::tests::changed_notes_wake_the_stage_thread ... ok
+test threaded::tests::held_docs_reach_the_inner_transport_in_order_with_the_messages ... ok
+test threaded::tests::notes_changed_in_a_receive_wake_once_and_the_same_notes_never ... ok
+test session::tests::many_documents_that_do_not_fit_do_not_make_pumps_quadratic ... ok
+test threaded::tests::the_backlog_is_what_waits_in_the_queue_and_below ... ok
+test threaded::tests::what_the_sends_changed_wakes_before_the_next_read ... ok
+test dir::tests::a_log_is_followed_again_once_its_owner_drags ... ok
+test dir::tests::those_who_are_followed_need_few_scans ... ok
+
+test result: ok. 162 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.97s
+
+     Running tests/at_end.rs (target/debug/build/bae-sync/6c8c34f6d2e2fece/out/at_end-6c8c34f6d2e2fece)
+
+running 16 tests
+test single_file::a_file_renamed_while_it_is_open_is_followed ... ok
+test single_file::a_file_moved_away_takes_the_link_down ... ok
+test single_file::a_long_name_and_an_empty_folder_left_over ... ok
+test single_file::a_link_to_a_folder_goes_on_with_the_file_it_became ... ok
+test single_file::an_older_copy_put_back_is_what_opens ... ok
+test single_file::closing_a_saved_file_after_a_move_leaves_no_team_folder ... ok
+test single_file::a_team_folder_that_is_deleted_comes_back ... ok
+test single_file::edits_left_by_a_crash_come_back_only_to_their_project ... ok
+test single_file::edits_given_up_are_gone_unless_they_are_others_too ... ok
+test single_file::edits_left_under_the_old_name_are_found ... ok
+test single_file::someone_offline_while_the_others_close_the_project_loses_nothing ... ok
+test single_file::the_last_one_to_close_the_project_leaves_just_its_file ... ok
+test single_file::versions_made_meanwhile_are_in_the_file ... ok
+test single_file::a_team_folder_that_somebody_made_again_gets_the_edits_since ... ok
+test single_file::a_folder_with_something_unread_stays ... ok
+test single_file::the_low_latency_threads_end_before_the_folder_goes ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.85s
+
+     Running tests/auto_snapshots.rs (target/debug/build/bae-sync/7c1b15759579252e/out/auto_snapshots-7c1b15759579252e)
+
+running 24 tests
+test a_new_snapshot_thins_its_period_at_once ... ok
+test a_named_version_counts_as_a_snapshot ... ok
+test a_note_from_an_older_client_keeps_a_snapshot ... ok
+test a_project_nobody_changes_gets_no_snapshot ... ok
+test a_snapshot_is_made_after_the_interval_when_the_project_changed ... ok
+test a_snapshot_that_only_looks_newer_does_not_replace_a_later_one ... ok
+test a_wrong_clock_neither_stops_nor_floods_snapshots ... ok
+test collaborators_make_one_snapshot_per_interval_and_agree_on_pruning ... ok
+test concurrent_snapshots_are_deduplicated_but_never_both_dropped ... ok
+test deleting_many_snapshots_at_once_does_not_bring_the_newest_back ... ok
+test deleting_the_newest_snapshot_does_not_bring_it_back ... ok
+test idle_ticks_read_neither_the_history_nor_the_project ... ok
+test a_departed_collaborators_snapshots_still_expire ... ok
+test layer_stack_changes_are_snapshotted ... ok
+test older_clients_see_automatic_snapshots_as_named_versions ... ok
+test keeping_a_snapshot_survives_a_concurrent_prune ... ok
+test renaming_a_snapshot_an_older_client_renamed_keeps_its_id ... ok
+test another_clients_layer_stack_is_not_a_change ... ok
+test reverting_to_an_automatic_snapshot_names_it_in_the_undo_label ... ok
+test a_clock_that_runs_ahead_does_not_prune_other_peoples_snapshots_early ... ok
+test versions_include_sublayers_they_do_not_list_only_when_empty ... ok
+test thinning_keeps_each_persons_offline_work ... ok
+test random_collaborators_keep_every_snapshot_until_it_expires ... ok
+test retention_keeps_recent_hourly_and_daily_snapshots_and_never_named_ones ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.14s
+
+     Running tests/auto_snapshots_sim.rs (target/debug/build/bae-sync/342f9e4500e810be/out/auto_snapshots_sim-342f9e4500e810be)
+
+running 1 test
+test simulated_collaborators_keep_snapshots_until_they_expire ... ignored, a few minutes; run with --ignored --nocapture (see the module doc)
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/branches.rs (target/debug/build/bae-sync/de31f4ba847886a3/out/branches-de31f4ba847886a3)
+
+running 25 tests
+test a_branch_is_edited_apart_from_the_main_line ... ok
+test a_branch_made_while_its_base_is_not_here_yet_is_filled_by_the_sync ... ok
+test a_branch_deleted_through_a_hub_leaves_it ... ok
+test a_collaborator_not_on_the_branch_gets_it ... ok
+test a_deleted_branch_is_told_from_one_not_heard_of ... ok
+test a_deleted_branch_stops_syncing ... ok
+test a_branch_goes_out_with_its_whole_history_and_may_not_fit_where_main_does ... ok
+test a_prim_inside_a_folder_the_target_deleted_comes_back_with_the_folder ... ok
+test a_relays_folder_drops_a_deleted_branch ... ok
+test a_prim_deleted_on_one_side_and_changed_on_the_other ... ok
+test a_deleted_branch_leaves_the_shared_folder ... ok
+test a_sublayer_new_on_the_branch_joins_the_target ... ok
+test automatic_snapshots_stay_on_their_line ... ok
+test an_older_peer_is_never_offered_branches ... ok
+test branches_save_on_a_share_without_a_full_sync ... ok
+test branches_are_saved_and_loaded ... ok
+test keyframes_conflict_only_at_the_same_time_and_expressions_apart_from_values ... ok
+test each_conflict_can_keep_its_own_side ... ok
+test merging_again_brings_only_what_is_new ... ok
+test merging_brings_the_branch_changes_with_their_authors ... ok
+test the_main_line_merged_into_the_branch_and_back_has_no_conflicts ... ok
+test undo_takes_the_merge_back_and_redo_brings_it_again ... ok
+test where_both_moved_a_prim_the_preferred_place_wins ... ok
+test where_both_changed_a_value_the_preferred_side_wins_whatever_the_order ... ok
+test a_deleted_branch_no_longer_fails_closing_the_shared_folder ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.62s
+
+     Running tests/conflicts.rs (target/debug/build/bae-sync/0e952e62184a6ee2/out/conflicts-0e952e62184a6ee2)
+
+running 34 tests
+test a_change_made_after_seeing_ours_is_not_concurrent ... ok
+test a_failed_transaction_of_ours_is_not_remembered ... ok
+test a_delivered_edit_changed_later_by_someone_who_saw_it_is_not_reported_on_reconnect ... ok
+test a_folder_catch_up_spanning_several_pumps_is_not_cut_short ... ok
+test a_layer_added_offline_does_not_start_the_catch_up_timeout ... ok
+test a_folder_reconnect_rereads_the_folder_before_it_is_caught_up ... ok
+test a_local_edit_observed_after_a_same_frame_import_is_still_checked ... ok
+test a_reconnect_with_nothing_new_on_either_side_is_empty ... ok
+test a_removal_another_author_undid_by_moving_the_prim ... ok
+test a_prim_we_removed_ourselves_is_not_reported_as_removed_by_another ... ok
+test a_rollback_that_overwrote_ours_is_reported_and_a_losing_one_is_not ... ok
+test an_edit_the_dropped_link_never_delivered_is_reported_after_reconnecting ... ok
+test an_interrupted_catch_up_restarts_the_timeout ... ok
+test bulk_edits_are_not_remembered ... ok
+test cancel_offline_resumes_online_notices ... ok
+test is_caught_up_waits_for_the_updates_after_the_hello ... ok
+test keyframes_conflict_only_at_the_same_time ... ok
+test nothing_is_reported_outside_the_window ... ok
+test offline_edits_are_summarized_after_catching_up ... ok
+test a_shared_drag_is_reported_once_not_every_frame ... ok
+test others_changes_imported_before_an_edit_during_catch_up_are_merged ... ok
+test offline_summary_through_a_shared_folder ... ok
+test remote_changes_of_what_we_did_not_touch_are_quiet ... ok
+test removing_a_prim_someone_is_editing_is_reported ... ok
+test remembered_edits_are_bounded ... ok
+test the_catch_up_checks_what_arrived_before_summarizing ... ok
+test the_overridden_side_is_told_and_the_winner_gets_a_hint ... ok
+test the_catch_up_timeout_starts_when_the_catch_up_begins ... ok
+test the_same_value_set_by_both_is_not_reported ... ok
+test undo_and_redo_count_as_our_edits ... ok
+test the_summary_can_be_computed_on_another_thread ... ok
+test value_and_expression_are_separate_elements ... ok
+test an_idle_check_costs_neither_per_remembered_edit_nor_per_peer ... ok
+test a_large_import_is_only_read_where_we_edited ... ok
+
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.57s
+
+     Running tests/connection.rs (target/debug/build/bae-sync/7b2cc4f118b39f5c/out/connection-7b2cc4f118b39f5c)
+
+running 19 tests
+test a_folder_that_goes_away_is_offline_until_it_is_back ... ok
+test a_document_the_folder_does_not_write_is_reported ... ok
+test a_folder_that_is_not_there_yet_is_retried_with_backoff ... ok
+test a_folder_we_cannot_write_is_joined_read_only ... ok
+test a_log_that_cannot_be_written_yet_is_unsynced ... ok
+test a_client_id_in_use_needs_attention_and_no_retry_loop ... ok
+test a_viewer_sends_no_edits_where_it_could ... ok
+test a_document_that_cannot_be_written_does_not_keep_waking_the_app ... ok
+test an_app_that_pumps_only_when_woken_retries_and_sends_held_back_edits ... ok
+test closed_while_connecting_it_lets_go_of_the_folder_first ... ok
+test closing_writes_the_last_edits_to_the_folder ... ok
+test live_folder_converges_during_pointer_motion_and_publishes_the_final_state ... ok
+test an_edit_right_after_the_folder_goes_away_is_not_written_locally ... ok
+test sharing_the_same_folder_again_at_once_is_no_conflict ... ok
+test only_the_first_link_shares_a_project_folder ... ok
+test wake_is_called_when_a_connect_attempt_finishes ... ok
+test two_apps_converge_through_a_shared_folder ... ok
+test an_empty_mount_point_is_not_joined_again ... ok
+test a_lock_file_we_cannot_open_joins_read_only ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.62s
+
+     Running tests/convergence.rs (target/debug/build/bae-sync/7b9b4f08f15afe25/out/convergence-7b9b4f08f15afe25)
+
+running 17 tests
+test a_new_document_filled_right_after_it_was_created_is_sent_once ... ok
+test a_peer_with_its_own_session_settings ... ok
+test a_read_only_session_receives_but_never_sends_edits ... ok
+test closing_a_threaded_peer_reports_its_last_writes ... ok
+test edits_received_just_before_a_link_fails_are_kept ... ok
+test edits_received_just_before_a_link_fails_are_kept_when_a_hello_is_due ... ok
+test a_large_transfer_over_a_slow_link_is_sent_once ... ok
+test a_lost_update_is_sent_again_while_the_document_keeps_changing ... ok
+test nothing_is_sent_before_the_remote_says_hello ... ok
+test peers_converge_without_a_hub ... ok
+test hub_restart_and_late_joiner ... ok
+test snapshot_requests_taken_before_a_failure_are_answered ... ok
+test sublayer_created_by_a_collaborator ... ok
+test the_notes_of_a_closed_threaded_peer_include_its_last_writes ... ok
+test a_large_paste_during_a_drag_over_a_slow_link_is_sent_once ... ok
+test hub_clients_converge_over_lossy_links ... ok
+test random_schedules_converge_while_edits_go_on ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.58s
+
+     Running tests/history.rs (target/debug/build/bae-sync/5d0709ac83d709b1/out/history-5d0709ac83d709b1)
+
+running 12 tests
+test a_published_layout_is_read_back_everywhere ... ok
+test checkpoints_sync_with_the_project ... ok
+test a_checkpoint_view_shows_the_project_as_it_was ... ok
+test agents_revert_through_the_command_registry ... ok
+test history_saves_on_a_share_without_a_full_sync ... ok
+test names_are_written_by_their_authors_and_reach_the_others ... ok
+test placements_are_recorded_once_and_read_back_everywhere ... ok
+test diff_lists_prims_with_authors ... ok
+test revert_can_be_limited_to_one_prim ... ok
+test revert_to_a_named_version_is_a_new_undoable_step ... ok
+test checkpoints_are_listed_renamed_saved_and_deleted ... ok
+test checkpoints_travel_through_the_shared_folder ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s
+
+     Running tests/hub.rs (target/debug/build/bae-sync/3bbf43c754be6e47/out/hub-3bbf43c754be6e47)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/id_collisions.rs (target/debug/build/bae-sync/acdf8464d8dec301/out/id_collisions-acdf8464d8dec301)
+
+running 2 tests
+test client_ids_named_like_windows_devices_are_refused ... ok
+test sublayers_named_alike_on_two_machines_keep_their_logs ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/identity.rs (target/debug/build/bae-sync/cf82848e05008d4f/out/identity-cf82848e05008d4f)
+
+running 21 tests
+test a_manual_re_creation_with_the_same_name_and_type_is_a_modification ... ok
+test a_name_that_only_looks_like_a_collision_suffix_is_kept ... ok
+test diff_ignores_collision_suffixes_between_clients ... ok
+test ambiguous_or_retyped_re_creations_are_new_prims ... ok
+test diff_ignores_collision_suffixes_between_versions ... ok
+test restored_siblings_keep_their_order ... ok
+test real_moves_and_renames_are_still_reported ... ok
+test revert_gives_the_same_result_on_every_client ... ok
+test revert_restores_the_deleted_prim_and_leaves_its_namesake_alone ... ok
+test reverting_a_deleted_folder_with_a_collided_pair ... ok
+test reverting_one_prim_follows_it_across_a_rename ... ok
+test reverting_one_prim_means_the_prim_this_client_shows_there ... ok
+test reverting_one_prim_under_a_renamed_ancestor ... ok
+test reverting_one_prim_puts_back_what_it_had_to_delete ... ok
+test reverting_one_prim_whose_parent_was_replaced ... ok
+test reverting_one_prim_whose_ancestors_are_gone_names_what_to_revert_first ... ok
+test undo_of_delete_still_diffs_as_modified ... ok
+test undoing_the_delete_of_a_folder_with_a_collided_pair_changes_nothing ... ok
+test undoing_the_delete_of_a_suffixed_prim_changes_nothing ... ok
+test revert_is_the_same_on_every_client_with_colliding_names ... ok
+test diff_is_the_same_on_every_client_with_colliding_names ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.85s
+
+     Running tests/multiprocess_dir.rs (target/debug/build/bae-sync/ee18826064971fcf/out/multiprocess_dir-ee18826064971fcf)
+
+running 3 tests
+test soak_random_kills_and_restarts ... ignored, soak test (a minute or more): run with --ignored, see its doc comment
+test mp_child ... ok
+test processes_share_a_folder_through_kills_and_restarts ... ok
+
+test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 5.09s
+
+     Running tests/presence.rs (target/debug/build/bae-sync/c9018687c1fa21e9/out/presence-c9018687c1fa21e9)
+
+running 7 tests
+test pointers_go_out_and_old_and_new_states_read ... ok
+test open_comps_property_and_panel_read_back ... ok
+test editing_properties_read_back_and_older_clients_pass_them_on ... ok
+test stale_or_garbled_presence_is_ignored ... ok
+test a_reconnected_client_is_seen_again_at_once ... ok
+test presence_through_the_hub ... ok
+test presence_through_the_shared_folder ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.13s
+
+     Running tests/read_with_logs.rs (target/debug/build/bae-sync/cc5bac3e4b2003fc/out/read_with_logs-cc5bac3e4b2003fc)
+
+running 4 tests
+test mp_child ... ok
+test a_proposal_layer_only_the_logs_have_is_read_on_top ... ok
+test a_reader_has_what_someone_sharing_the_folder_has ... ok
+test a_reader_in_another_process_than_the_writer_sees_what_it_wrote ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.04s
+
+     Running tests/shared_dir.rs (target/debug/build/bae-sync/9d28a09d7248ab9a/out/shared_dir-9d28a09d7248ab9a)
+
+running 34 tests
+test a_departed_log_nobody_holds_is_taken_over ... ok
+test a_failed_append_does_not_hold_back_other_documents ... ok
+test a_departed_clients_logs_are_removed_once_another_log_holds_them ... ok
+test a_failed_append_leaves_no_gap_for_the_next_session ... ok
+test a_failed_snapshot_answer_does_not_hold_back_other_documents ... ok
+test a_client_whose_logs_were_removed_comes_back ... ok
+test a_folder_opened_read_only_is_read_but_never_written ... ok
+test a_log_that_grew_under_our_header_is_cut_back_before_the_next_append ... ok
+test a_folder_opened_read_only_cleans_nothing_up ... ok
+test a_failed_append_is_repaired_with_a_snapshot ... ok
+test a_repair_whose_snapshot_never_comes_claims_nothing ... ok
+test a_running_client_repairs_its_log_deleted_underneath ... ok
+test a_restarted_client_keeps_what_only_its_own_log_holds ... ok
+test a_sublayer_added_later_is_redelivered ... ok
+test an_own_log_the_first_scan_missed_is_not_replaced ... ok
+test a_share_without_a_full_sync_compacts_the_log ... ok
+test clients_converge_through_a_shared_folder ... ok
+test clients_coming_and_going_lose_nothing ... ok
+test a_stalled_log_is_not_snapshotted_on_every_pump ... ok
+test edits_made_before_a_compaction_snapshot_over_the_limit_are_not_lost ... ok
+test leftover_temporary_and_lock_files_are_removed ... ok
+test logs_of_clients_that_may_still_be_running_are_kept ... ok
+test logs_that_no_other_log_holds_are_kept ... ok
+test a_client_id_can_only_be_used_once_at_a_time ... ok
+test of_two_logs_holding_the_same_only_one_is_removed ... ok
+test restart_recovers_unsaved_edits_and_repairs_a_torn_log ... ok
+test smb_latency_real_time ... ignored, slow: real 1-3 s latency (run with --ignored)
+test concurrent_compaction_does_not_lose_data ... ok
+test the_cleanup_is_off_unless_asked_for ... ok
+test threaded_transport_moves_io_off_the_caller ... ok
+test what_a_threaded_folder_link_does_not_write_reaches_its_notes ... ok
+test converges_under_smb_like_latency ... ok
+test own_log_is_compacted_and_growth_stays_bounded ... ok
+test temporary_files_of_a_dead_session_are_removed ... ok
+
+test result: ok. 33 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 4.08s
+
+     Running tests/single_file.rs (target/debug/build/bae-sync/27556dae1f01aee7/out/single_file-27556dae1f01aee7)
+
+running 16 tests
+test a_file_renamed_while_it_is_open_is_followed ... ok
+test a_file_moved_away_takes_the_link_down ... ok
+test a_long_name_and_an_empty_folder_left_over ... ok
+test a_link_to_a_folder_goes_on_with_the_file_it_became ... ok
+test an_older_copy_put_back_is_what_opens ... ok
+test closing_a_saved_file_after_a_move_leaves_no_team_folder ... ok
+test a_team_folder_that_is_deleted_comes_back ... ok
+test edits_left_by_a_crash_come_back_only_to_their_project ... ok
+test edits_given_up_are_gone_unless_they_are_others_too ... ok
+test edits_left_under_the_old_name_are_found ... ok
+test someone_offline_while_the_others_close_the_project_loses_nothing ... ok
+test the_last_one_to_close_the_project_leaves_just_its_file ... ok
+test versions_made_meanwhile_are_in_the_file ... ok
+test a_team_folder_that_somebody_made_again_gets_the_edits_since ... ok
+test a_folder_with_something_unread_stays ... ok
+test the_low_latency_threads_end_before_the_folder_goes ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.85s
+
+     Running tests/too_large.rs (target/debug/build/bae-sync/d81fffc865588507/out/too_large-d81fffc865588507)
+
+running 3 tests
+test an_oversized_snapshot_is_not_exported_on_every_request ... ok
+test an_oversized_update_is_not_exported_again_while_the_remote_edits ... ok
+test a_presence_that_does_not_fit_is_skipped_by_the_relay ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+   Doc-tests bae_sync
+
+running 1 test
+test crates/bae-sync/src/history.rs - history::prepare_revert (line 1441) ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+all doctests ran in 0.10s; merged doctests compilation took 0.10s
