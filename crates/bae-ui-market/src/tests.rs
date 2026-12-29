@@ -487,6 +487,18 @@ fn a_repository_that_is_not_in_the_market_is_installed_from() {
         h.query_by_label_contains("hang the graphics card")
             .is_some()
     );
+    // One that is not there: what went wrong is said of that address, and of no other.
+    h.state_mut().panel.search = "someone/tidy@9.9.9".into();
+    h.step();
+    click(&mut h, "Install someone/tidy@9.9.9");
+    let gone = "GitHub has no someone/tidy@9.9.9";
+    until(&mut h, "what went wrong", |h| {
+        h.query_by_label_contains(gone).is_some()
+    });
+    assert!(h.query_by_label_contains(whose).is_some());
+    h.state_mut().panel.search = "https://github.com/someone/tidy".into();
+    h.step();
+    assert!(h.query_by_label_contains(gone).is_none());
     click(&mut h, "Install someone/tidy");
     until(&mut h, "the question", |h| {
         h.query_by_label("Allow and Install").is_some()

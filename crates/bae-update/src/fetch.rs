@@ -273,6 +273,19 @@ pub fn leads_to(url: &str) -> Result<String, Problem> {
     }
 }
 
+/// Whether `url` itself says that there is nothing (404). Somewhere else it may lead to is not asked,
+/// as from there may come no answer for long: GitHub sends on to another of its hosts for a file
+/// that is there. Whatever else is said is no, and so is no answer within seconds.
+pub fn is_missing(url: &str) -> bool {
+    let answer = curl(url)
+        .args(["--head", "--output", NOWHERE])
+        .args(["--connect-timeout", QUICK[0], "--max-time", QUICK[1]])
+        .args(["--write-out", "%{http_code}"])
+        .arg(url)
+        .output();
+    answer.is_ok_and(|answer| answer.stdout == b"404")
+}
+
 /// The file at `url` as text, of at most `limit` bytes. For something small: it has a minute.
 pub fn text(url: &str, limit: u64) -> Result<String, Problem> {
     let answer = curl(url)
