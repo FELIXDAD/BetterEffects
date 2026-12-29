@@ -103,6 +103,8 @@ pub struct Plugin {
     rests: Arc<std::sync::atomic::AtomicU64>,
     /// That runner's process (0: none yet).
     pid: std::sync::atomic::AtomicU32,
+    /// [`Self::draws_off_the_card`] when it was last looked at.
+    off_card: std::sync::atomic::AtomicBool,
     /// The most any runner of its held.
     peak: Arc<std::sync::atomic::AtomicU64>,
     /// The most a runner of its held in a frame, with the frame's pixels, which
@@ -541,7 +543,8 @@ fn card_is_full() -> bool {
 /// Runners that render ahead are started one after another, whichever plug-in's, each only
 /// while the graphics card has room ([`card_has_room`]), not all at once. Many plug-ins use the card
 /// without a word to BAE (Sapphire with CUDA), so every one of them is taken for such a
-/// plug-in. On Windows: the driver of a card of 24 GB, of which a renderer held 20, was
+/// plug-in, unless its own process has nothing of the card after a frame
+/// ([`Plugin::draws_off_the_card`]). On Windows: the driver of a card of 24 GB, of which a renderer held 20, was
 /// reset when seven started at the same moment, and the computer stood still. (A Mac's
 /// graphics memory is the system's, which is looked at for each.)
 const ONE_BY_ONE: bool = cfg!(windows);
@@ -563,11 +566,29 @@ fn card_has_room() -> bool {
 }
 
 /// The same for a card of `total` bytes of which so many are `used`: a quarter of it stays
-/// free, and at least 4 GiB. One that has no memory of its own to speak of uses the
+/// free, and at least [`LEAST_LEFT`]. One that has no memory of its own to speak of uses the
 /// system's; of a real one nobody can say anything about, none.
 fn room_on_card(total: u64, used: Option<u64>) -> bool {
     let left = |used| total.saturating_sub(used);
-    total < 2 << 30 || used.is_some_and(|used| left(used) >= (total / 4).max(4 << 30))
+    total < 2 << 30 || used.is_some_and(|used| left(used) >= (total / 4).max(LEAST_LEFT))
+}
+
+/// With so much left, what one more runner takes does not bring the card below
+/// [`CARD_ROOM`], where they are stopped again. (It was 4 GiB. A card of 8 with a desktop,
+/// a browser and BAE on it never has that left: every plug-in drew one frame after another
+/// there, all the time.)
+const LEAST_LEFT: u64 = CARD_ROOM + (1 << 29);
+
+/// Less of the graphics card than this has a process that draws without it: Windows counts
+/// a few MB for one that only has a window.
+const OFF_THE_CARD: u64 = 32 << 20;
+
+/// Whether the process `pid` has nothing of the graphics card, of whose memory `users` have
+/// so much each. Nobody at all: Windows does not tell.
+fn is_off_the_card(users: &[(u32, u64)], pid: u32) -> bool {
+    let holds = |&(user, bytes): &(u32, u64)| (user == pid).then_some(bytes);
+    let holds = users.iter().find_map(holds).unwrap_or(0);
+    pid != 0 && !users.is_empty() && holds < OFF_THE_CARD
 }
 
 /// Whose turn it is to start a runner rendering ahead ([`ONE_BY_ONE`]).
@@ -1010,6 +1031,23 @@ fn few_runners() -> usize {
 }
 
 impl Plugin {
+    /// Whether it draws with the processor alone: how full the graphics card is does not
+    /// matter for its runners then. Asked once its own has rendered a frame. Takes Windows
+    /// tens of milliseconds: not for the render thread.
+    fn draws_off_the_card(&self) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        let users = bae_platform::memory::graphics_card_users();
+        let off = is_off_the_card(&users, self.pid.load(Relaxed));
+        self.off_card.store(off, Relaxed);
+        off
+    }
+
+    /// Whether its runners that render ahead have to go because the card is full.
+    fn card_is_too_full(&self) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        CARD_FULL.load(Relaxed) && !self.off_card.load(Relaxed)
+    }
+
     /// Looks at what its `runner` held in the frame of `frame_bytes` it rendered.
     fn weigh(&self, runner: &Runner, frame_bytes: usize) {
         let held = runner.measure(bae_platform::process::most_memory);
@@ -1037,7 +1075,7 @@ impl Plugin {
         let others = ahead.runners.saturating_sub(ahead.leaving.len());
         let too_much = held > ahead_budget() && others > few_runners();
         let short = |free| free < LEAVE_FREE || free < taken_again();
-        let card = CARD_FULL.load(std::sync::atomic::Ordering::Relaxed);
+        let card = self.card_is_too_full();
         if too_much || card || free.is_some_and(short) {
             tracing::debug!("{}: a runner leaves, memory is short", self.name);
             let (pid, order) = (runner.0.pid(), std::sync::atomic::Ordering::Relaxed);
@@ -1083,6 +1121,7 @@ impl Plugin {
             holds: Default::default(),
             rests: Default::default(),
             pid: Default::default(),
+            off_card: Default::default(),
             peak: Default::default(),
             weighs: Default::default(),
             with: Default::default(),
@@ -1478,7 +1517,7 @@ impl Plugin {
             (_, true) => OWN_IDLE,
             _ => OWN_IDLE_SHORT,
         };
-        let card = CARD_FULL.load(std::sync::atomic::Ordering::Relaxed);
+        let card = self.card_is_too_full();
         let ahead_idle = match room && !card {
             true => AHEAD_IDLE,
             false => AHEAD_IDLE_SHORT,
@@ -1613,7 +1652,7 @@ impl Plugin {
                 .spawn({
                     let turn = turn.take();
                     move || {
-                        let room = || !ONE_BY_ONE || card_has_room();
+                        let room = || !ONE_BY_ONE || plugin.draws_off_the_card() || card_has_room();
                         plugin.start_ahead_runner(&warm, &process, room, turn);
                     }
                 });
@@ -4896,12 +4935,26 @@ mod tests {
             [20., 18.5, 10., 3.].map(|u| room(24., u)),
             [false, false, true, true]
         );
-        assert_eq!([5., 3.].map(|u| room(8., u)), [false, true]);
-        assert_eq!([1., 0.5].map(|u| room(4., u)), [false, false]);
+        // A card of 8 GB with a desktop, a browser and BAE on it has 3 left.
+        assert_eq!([6.5, 5., 3.].map(|u| room(8., u)), [false, true, true]);
+        assert_eq!([10., 9.5, 8.5].map(|u| room(12., u)), [false, false, true]);
+        assert_eq!([3., 2.5, 1.5].map(|u| room(4., u)), [false, false, true]);
         // Windows does not say.
         assert!(!room_on_card(gb(24.), None));
         // Graphics in the processor use the system's memory, which is looked at too.
         assert!(room_on_card(128 << 20, Some(100 << 20)) && room_on_card(128 << 20, None));
+    }
+
+    /// A plug-in that draws with the processor alone does not wait for the card.
+    #[test]
+    fn a_process_without_any_of_the_card_is_told_apart() {
+        let users = [(7, 900 << 20), (8, 3 << 20)];
+        assert_eq!(
+            [7, 8, 9].map(|pid| is_off_the_card(&users, pid)),
+            [false, true, true]
+        );
+        // It has not started, or Windows does not say who has what.
+        assert!(!is_off_the_card(&users, 0) && !is_off_the_card(&[], 9));
     }
 
     /// One start at a time, whichever plug-in's, and a pause after it.
