@@ -184,6 +184,8 @@ pub struct Workbench {
     save_requested: bool,
     /// Folder of the Keyboard Shortcuts presets (`None`: kept in memory).
     shortcut_presets_dir: Option<std::path::PathBuf>,
+    /// The panel that was opened to look for something, and what ([`Panel::search`]).
+    search: Option<(PanelId, String)>,
 }
 
 impl Workbench {
@@ -376,6 +378,7 @@ impl Workbench {
             menus: Arc::new(Registry::new()),
             save_requested: false,
             shortcut_presets_dir: None,
+            search: None,
         };
         wb.refresh_registries();
         let active = wb
@@ -852,6 +855,9 @@ impl Workbench {
             requests: &mut self.requests,
             focused,
         };
+        if let Some((panel, text)) = self.search.take() {
+            host.with_panel(&panel, |p, _| p.search(&text));
+        }
         self.dock.show(&mut child, &mut host);
         self.apply_panel_requests(cx);
         self.module_dialogs(ui.ctx(), cx);
@@ -1354,7 +1360,10 @@ impl Workbench {
                         self.dock.open_floating(id.clone(), egui::vec2(w, h));
                         self.dock.focus_panel(&id);
                     } else {
-                        self.open_panel(id);
+                        self.open_panel(id.clone());
+                    }
+                    if let Some(text) = inv.params.get("search").and_then(|v| v.as_str()) {
+                        self.search = Some((id, text.to_owned()));
                     }
                 }
                 true

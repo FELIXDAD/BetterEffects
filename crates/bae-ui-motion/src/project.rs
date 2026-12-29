@@ -18,16 +18,21 @@ use serde_json::json;
 
 use crate::common;
 use crate::panel_columns::{Column, Columns};
-use crate::session::SharedSession;
+use crate::session::{Pending, SharedSession};
 
-/// Drag payload: project items (the selected ones, in list order) dragged into
-/// a comp or onto a folder.
+/// Drag payload: project items (the selected ones, in the order they were selected in) dragged
+/// into a comp or onto a folder.
 #[derive(Clone, Debug)]
 pub(crate) struct ItemDrag(pub Vec<PrimPath>);
 
 pub(crate) enum DropPlacement {
     Viewer(Option<DVec2>),
-    Timeline { index: usize, start: Option<Time> },
+    Timeline {
+        index: usize,
+        start: Option<Time>,
+    },
+    /// On the comp in the Project panel; which of the items it is.
+    Item(usize),
 }
 
 impl ItemDrag {
@@ -52,29 +57,50 @@ impl ItemDrag {
         session: &SharedSession,
         placement: DropPlacement,
     ) {
-        let Some(active) = session.lock().active_comp.clone() else {
+        let active = session.lock().active_comp.clone();
+        if let Some(active) = active {
+            self.add_to(cx, session, &active, placement);
+        }
+    }
+
+    /// Add the items to `comp`, which comes to the front with all of them selected (AE 26.2.1).
+    fn add_to(
+        &self,
+        cx: &mut PanelContext<'_>,
+        session: &SharedSession,
+        comp: &PrimPath,
+        placement: DropPlacement,
+    ) {
+        let items = self.layer_items(cx.stage, comp);
+        if items.is_empty() {
             return;
-        };
-        let items = self.layer_items(cx.stage, &active);
+        }
+        let before = query::comp_layers(cx.stage, comp);
         cx.one_step(|cx| {
             for (k, item) in items.iter().enumerate() {
                 let placement = match &placement {
+                    DropPlacement::Item(_) => DropPlacement::Item(k),
                     DropPlacement::Viewer(p) => DropPlacement::Viewer(*p),
                     DropPlacement::Timeline { index, start } => DropPlacement::Timeline {
                         index: index + k,
                         start: *start,
                     },
                 };
-                add_item_layer(cx, session, item, placement);
+                add_item_layer(cx, session, comp, item, placement);
             }
         });
+        let comp = comp.clone();
+        let mut s = session.lock();
+        s.expect(Pending::Comp(comp.clone()));
+        s.expect(Pending::NewLayers { comp, before });
     }
 }
 
-/// Add one project item to the active comp as a layer.
+/// Add one project item to `comp` as a layer.
 fn add_item_layer(
     cx: &mut PanelContext<'_>,
     session: &SharedSession,
+    comp: &PrimPath,
     item: &PrimPath,
     placement: DropPlacement,
 ) {
@@ -97,10 +123,13 @@ fn add_item_layer(
             _ => LayerKind::Footage,
         }
     };
+    let mut index = common::above_selected(stage, session, comp);
     let mut extra = json!({"source": item, "name": query::display_name_of(stage, item)});
     match placement {
         DropPlacement::Viewer(Some(p)) => extra["position"] = json!([p.x, p.y]),
         DropPlacement::Viewer(None) => {}
+        // On top of all, whatever is selected (AE 26.2.1).
+        DropPlacement::Item(k) => index = k,
         DropPlacement::Timeline { index, start } => {
             extra["index"] = json!(index);
             if let Some(start) = start {
@@ -108,7 +137,7 @@ fn add_item_layer(
             }
         }
     }
-    common::new_layer(cx, session, kind, extra);
+    common::new_layer_in(cx, session, comp.clone(), index, kind, extra);
 }
 
 /// The size (pixels) of a project item that has one: a comp, footage, a solid.
@@ -151,6 +180,9 @@ pub struct ProjectPanel {
     /// Where the New Composition button was drawn (tests drop items on it).
     #[cfg(test)]
     pub(crate) new_comp_button: Option<Rect>,
+    /// Where the comps were drawn (tests drop items on them).
+    #[cfg(test)]
+    pub(crate) comp_rows: Vec<(Rect, PrimPath)>,
     /// The last rows and what they were built from: the panel draws every
     /// frame, and walking every item (a heavy project has hundreds) took a
     /// tenth of the UI thread while scrubbing.
@@ -1185,6 +1217,7 @@ impl Panel for ProjectPanel {
         let mut delete: Vec<PrimPath> = Vec::new();
         // Folder rows, for files dropped from Finder / Explorer.
         let mut folder_rows: Vec<(Rect, PrimPath)> = Vec::new();
+        let mut comp_rows: Vec<(Rect, PrimPath)> = Vec::new();
         let scroll = egui::ScrollArea::horizontal().id_salt("project_columns").auto_shrink([false, true]).show(ui, |ui| {
         // The header touches the list (AE).
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -1390,8 +1423,10 @@ impl Panel for ProjectPanel {
                         continue;
                     }
                     let resp = ui.interact(visible, id, Sense::click_and_drag());
-                    if row.kind == ItemKind::Folder {
-                        folder_rows.push((rect, row.path.clone()));
+                    match row.kind {
+                        ItemKind::Folder => folder_rows.push((rect, row.path.clone())),
+                        ItemKind::Comp => comp_rows.push((rect, row.path.clone())),
+                        _ => {}
                     }
                     let selected = session.lock().selected_items.contains(&row.path);
                     let resp =
@@ -1574,11 +1609,9 @@ impl Panel for ProjectPanel {
                         }
                     }
                     let dragged = || {
-                        let selected = session.lock().selected_items.clone();
-                        rows.iter()
-                            .filter(|r| selected.contains(&r.path))
-                            .map(|r| r.path.clone())
-                            .collect::<Vec<_>>()
+                        let mut selected = session.lock().selected_items.clone();
+                        selected.retain(|item| rows.iter().any(|r| r.path == *item));
+                        selected
                     };
                     crate::drag_feedback::source(
                         &resp,
@@ -1810,10 +1843,33 @@ impl Panel for ProjectPanel {
                 crate::actions::new_comp_from_items(cx, &session, &drag.0);
             }
         }
+        #[cfg(test)]
+        self.comp_rows.clone_from(&comp_rows);
+        // Onto a comp: they become its layers (AE). A comp does not go into itself, nor into
+        // one that is in it.
+        let onto_comp = pointer
+            .filter(|p| panel_rect.contains(*p) && !on_new_comp)
+            .and_then(|p| comp_rows.iter().find(|(r, _)| r.contains(p)));
+        if let Some((row, comp)) = onto_comp
+            && let Some(drag) = egui::DragAndDrop::payload::<ItemDrag>(ui.ctx())
+            && !drag.layer_items(stage, comp).is_empty()
+        {
+            crate::drag_feedback::accept(ui.ctx());
+            ui.painter().rect_stroke(
+                row.shrink(1.0),
+                2.0,
+                egui::Stroke::new(2.0, color::ACCENT),
+                egui::StrokeKind::Inside,
+            );
+            if ui.input(|i| i.pointer.primary_released()) {
+                drag.add_to(cx, &session, comp, DropPlacement::Item(0));
+            }
+        }
         // Project items dragged onto a folder go into it (the folder lights
         // up); onto the rest of the panel, to the top of the project (AE).
         if let Some(drag) = egui::DragAndDrop::payload::<ItemDrag>(ui.ctx())
-            && let Some(p) = pointer.filter(|p| panel_rect.contains(*p) && !on_new_comp)
+            && let Some(p) =
+                pointer.filter(|p| panel_rect.contains(*p) && !on_new_comp && onto_comp.is_none())
         {
             let target = folder_rows
                 .iter()

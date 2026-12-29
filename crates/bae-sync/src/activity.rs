@@ -52,6 +52,7 @@ struct Commit {
     lamport: Lamport,
     at: i64,
     author: Option<AuthorId>,
+    agent: Option<String>,
     label: Option<String>,
     what: What,
 }
@@ -113,6 +114,8 @@ pub struct Entry {
     pub sublayer: SublayerId,
     /// `None`: the commit names nobody (an older build, or bookkeeping).
     pub author: Option<AuthorId>,
+    /// The agent that made it in the author's name (an agent connected to the window).
+    pub agent: Option<String>,
     /// Unix seconds of the first and the last edit.
     pub first_at: i64,
     pub last_at: i64,
@@ -275,6 +278,7 @@ impl Activity {
             out.push(Entry {
                 sublayer: c.sublayer.clone(),
                 author: c.author.clone(),
+                agent: c.agent.clone(),
                 first_at: c.at,
                 last_at: c.at,
                 label: c.label.clone(),
@@ -306,6 +310,7 @@ fn same_run(e: &Entry, c: &Commit) -> bool {
         && !is_going_back(c.label.as_deref())
         && e.sublayer == c.sublayer
         && e.author == c.author
+        && e.agent == c.agent
         && a == b
         && x == y
         && c.at - e.last_at <= RUN_GAP
@@ -364,11 +369,10 @@ fn read_span(
         let Some(what) = what_of(&touches, &|node| is_scope(doc, node)) else {
             continue;
         };
-        let label = change
-            .message
-            .as_deref()
+        let message = (change.message.as_deref())
             .and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok())
-            .and_then(|v| v.get("label")?.as_str().map(str::to_owned));
+            .unwrap_or_default();
+        let label = (message.get("label")).and_then(|l| l.as_str().map(str::to_owned));
         out.push(Commit {
             sublayer: id.clone(),
             id: ID::new(peer, start),
@@ -376,6 +380,7 @@ fn read_span(
             lamport: change.lamport,
             at: change.timestamp,
             author,
+            agent: crate::ops::agent_of(&message).map(str::to_owned),
             label,
             what,
         });

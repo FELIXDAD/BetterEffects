@@ -7,6 +7,7 @@ mod cards;
 mod details;
 mod installed;
 mod panel;
+mod place;
 mod service;
 #[cfg(test)]
 mod tests;
@@ -73,6 +74,11 @@ impl DialogHost for Host {
         let Some(service) = cx.resources.get::<Arc<Service>>().cloned() else {
             return;
         };
+        // (Said in the main window, whether or not the market is still open.)
+        let said = service.state().said.take();
+        if let Some(said) = said {
+            cx.notice(said);
+        }
         // A `.baeplugin` dropped anywhere onto the window is installed.
         let dropped = ctx.input(|i| {
             let paths = i.raw.dropped_files.iter().map(|f| f.path().to_owned());

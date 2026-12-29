@@ -614,10 +614,12 @@ impl Desktop {
 
     fn gpu(&self) -> Result<Arc<bae_gpu::GpuContext>> {
         let mut gpu = self.0.gpu.lock().unwrap();
-        if gpu.is_none()
+        // Lost: the window gives another (`use_gpu`), or without one the source does.
+        if gpu.as_ref().is_none_or(|gpu| gpu.is_lost())
             && let Some(make) = self.0.gpu_source.lock().unwrap().clone()
         {
             *gpu = Some(make()?);
+            *self.0.sampler.lock().unwrap() = None;
         }
         gpu.clone()
             .ok_or_else(|| "rendering needs the GPU".to_owned())

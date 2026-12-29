@@ -23,7 +23,7 @@ const EDITS: &[&str] = &[
     "at('T1').opacity.setValueAtTime(1, 90)",
     "at('T1').rotation.expression = 'time * 10'",
     "c.layer('T1').property('ADBE Text Properties').property('ADBE Text Document').setValue('T2')",
-    "c.layer('T1').name = 'T1'",
+    "c.layer('T2').name = 'T1'",
     "fx('ADBE Gaussian Blur 2')",
     "fx('ADBE Fill')",
     "c.layer('S1').property('ADBE Effect Parade').property(1).property(1).setValue(12)",

@@ -103,6 +103,15 @@ impl Problem {
         }
     }
 
+    /// What is wrong with a package that does not load.
+    pub(crate) fn unloadable(all: Vec<Diagnostic>) -> Self {
+        match all.iter().find_map(|d| d.newer.clone()) {
+            Some(needs) if needs.is_empty() => Problem::NewerPackage,
+            Some(needs) => Problem::Misfit(Misfit::Version(needs)),
+            None => Problem::Invalid(all),
+        }
+    }
+
     /// For programs and agents.
     pub fn code(&self) -> &'static str {
         match self {
@@ -181,8 +190,13 @@ impl Problem {
                 with("Not installed: an effect of it could go round and round without end, and take the graphics card with it. For its author: {what}", &first)
             }
             Problem::Misfit(Misfit::Version(needs)) => {
-                with("Not installed: it is for BAE {what}.", needs)
-                    + &with(" This is {what}.", bae_platform::VERSION)
+                // (`>=0.3.0`, and nothing else, is what nearly all of them say.)
+                let least = needs.strip_prefix(">=").map(str::trim).filter(|v| !v.contains(','));
+                let needs = match least {
+                    Some(least) => with("Not installed: it needs BAE {what} or newer.", least),
+                    None => with("Not installed: it is for BAE {what}.", needs),
+                };
+                needs + &with(" This is {what}.", bae_platform::VERSION)
             }
             Problem::Misfit(Misfit::Platform(needs)) => with("Not installed: it is only for {what}.", needs),
             Problem::Reserved(id) => with("Not installed: “{what}” is an id of BAE's own.", id),

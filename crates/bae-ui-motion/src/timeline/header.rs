@@ -861,18 +861,35 @@ impl TimelinePanel {
         // Zoom slider (AE 26): small mountain, a ring on a thin track, big
         // mountain, at the time graph's left.
         let gl = graph_left;
-        icons::paint(
-            &p,
-            Rect::from_center_size(pos2(gl + 8.0, mid), vec2(12.0, 12.0)),
-            Icon::MountainSmall,
-            color::ICON,
-        );
-        icons::paint(
-            &p,
-            Rect::from_center_size(pos2(gl + 92.0, mid), vec2(14.0, 14.0)),
-            Icon::MountainLarge,
-            color::ICON,
-        );
+        #[cfg(test)]
+        self.last_mountains.clear();
+        for (x, size, icon, times, says) in [
+            (8.0, 12.0, Icon::MountainSmall, 0.5, "Zoom Out (Time)"),
+            (92.0, 14.0, Icon::MountainLarge, 2.0, "Zoom In (Time)"),
+        ] {
+            let at = pos2(gl + x, mid);
+            let zone = Rect::from_center_size(at, vec2(16.0, 14.0));
+            let resp = ui
+                .interact(zone, ui.id().with(says), Sense::click())
+                .labeled(egui::WidgetType::Button, tr(says))
+                .on_hover_text(tr(says));
+            let shade = match resp.hovered() {
+                true => color::TEXT_STRONG,
+                false => color::ICON,
+            };
+            icons::paint(
+                &p,
+                Rect::from_center_size(at, vec2(size, size)),
+                icon,
+                shade,
+            );
+            // (Held, it still is one step, when it is let go: AE 26.2.1.)
+            if resp.clicked() {
+                self.zoom_by(times, info, now);
+            }
+            #[cfg(test)]
+            self.last_mountains.push(zone);
+        }
         let (from, to) = (gl + 25.5, gl + 75.0);
         let track = Rect::from_min_max(pos2(from, mid - 0.5), pos2(to + 4.0, mid + 1.5));
         let zone = Rect::from_min_max(pos2(from - 6.0, mid - 7.0), pos2(to + 6.0, mid + 7.0));

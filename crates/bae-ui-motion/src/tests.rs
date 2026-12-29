@@ -3895,6 +3895,86 @@ fn double_clicking_the_empty_project_panel_opens_import_file() {
     assert_eq!(ids, [crate::actions::ids::IMPORT_FILE]);
 }
 
+/// Items dropped on a comp in the Project panel become its layers, on top of what it has and all
+/// selected, the first one selected first; it comes to the front, also one that was not open
+/// (AE 26.2.1). It takes neither itself, nor a comp it is in, nor a folder.
+#[test]
+fn items_dropped_on_a_comp_become_its_layers() {
+    use crate::project::ItemDrag;
+    let mut h = Harness::new();
+    let mut made = |id: &str, params: serde_json::Value| {
+        let out = h.run(id, params);
+        let path = out["path"].as_str().or_else(|| out["item"].as_str());
+        PrimPath::new(path.expect("a path")).unwrap()
+    };
+    let size = |name: &str| json!({"name": name, "width": 64, "height": 36, "fps": 25});
+    let film = made("comp.create", size("Film"));
+    let shot = made("comp.create", size("Shot"));
+    let folder = made("folder.create", json!({"name": "Folder"}));
+    let plate = json!({"kind": "solid", "name": "Plate", "width": 8, "height": 8});
+    let plate = made("item.new", plate);
+    let open = json!({"comp": shot, "kind": "null", "name": "Below"});
+    made("layer.create", open);
+    h.session().lock().open_comp(&shot);
+    let mut project = ProjectPanel::default();
+    crate::drag_feedback::install(&h.ctx);
+    h.frame("project", &mut project, Vec::new());
+    let drop = |h: &mut Harness, project: &mut ProjectPanel, items: &[&PrimPath], on: &PrimPath| {
+        let row = project.comp_rows.iter().find(|(_, comp)| comp == on);
+        let at = row.expect("drawn").0.center();
+        let items = items.iter().map(|&item| item.clone()).collect();
+        egui::DragAndDrop::set_payload(&h.ctx, ItemDrag(items));
+        let mut events = Vec::new();
+        pointer(&mut events, at, None);
+        h.frame("project", project, events);
+        let taken = crate::drag_feedback::accepted(&h.ctx);
+        let mut events = Vec::new();
+        pointer(&mut events, at, Some(false));
+        let r = h.frame("project", project, events);
+        assert_eq!(taken, !r.invocations.is_empty());
+        h.apply(r);
+        h.frame("project", project, Vec::new());
+        taken
+    };
+    let layers = |h: &Harness, comp: &PrimPath| -> Vec<String> {
+        let layers = query::comp_layers(&h.stage, comp);
+        let name = |l: &PrimPath| query::display_name_of(&h.stage, l);
+        layers.iter().map(name).collect()
+    };
+    let selected = |h: &Harness| -> Vec<String> {
+        let layers = h.session().lock().selected_layers.clone();
+        let name = |l: &PrimPath| query::display_name_of(&h.stage, l);
+        layers.iter().map(name).collect()
+    };
+    // One that is not open.
+    assert!(drop(&mut h, &mut project, &[&shot, &plate], &film));
+    assert_eq!(layers(&h, &film), ["Shot", "Plate"]);
+    assert_eq!(selected(&h), ["Shot", "Plate"]);
+    assert_eq!(h.session().lock().active_comp.as_ref(), Some(&film));
+    // One with a layer that is selected: not above that one, but on top of all.
+    let below = query::comp_layers(&h.stage, &shot);
+    let above = json!({"comp": shot, "kind": "null", "name": "Above"});
+    h.run("layer.create", above);
+    h.session().lock().open_comp(&shot);
+    h.session().lock().selected_layers = below;
+    assert!(drop(&mut h, &mut project, &[&plate], &shot));
+    assert_eq!(layers(&h, &shot), ["Plate", "Above", "Below"]);
+    assert_eq!(selected(&h), ["Plate"]);
+    for (items, on, why) in [
+        (vec![&film], &film, "itself"),
+        (vec![&film], &shot, "it is in there"),
+        (vec![&folder], &shot, "a folder"),
+    ] {
+        assert!(!drop(&mut h, &mut project, &items, on), "{why}");
+    }
+    assert_eq!(layers(&h, &shot), ["Plate", "Above", "Below"]);
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(layers(&h, &shot), ["Above", "Below"]);
+    h.stage.undo(&h.author).unwrap();
+    h.stage.undo(&h.author).unwrap();
+    assert!(layers(&h, &film).is_empty(), "both in one step");
+}
+
 /// AE: a comp or footage item dropped on the Project panel's New Composition
 /// button makes a comp from it at once (its settings, the item as its layer)
 /// and opens it; a folder is not taken; several items open the New Comp from

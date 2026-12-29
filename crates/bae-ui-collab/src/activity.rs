@@ -134,7 +134,7 @@ impl ActivityLog {
             if !later.is_empty() {
                 let list: Vec<String> = later
                     .iter()
-                    .map(|e| format!("{} {}", person(e.author.as_ref(), me, names), when(e)))
+                    .map(|e| format!("{} {}", by(e, me, names).0, when(e)))
                     .collect();
                 let text = if matches!(entry.what, What::Created { .. }) {
                     tr("Later edits of what it made go with it: {list}.")
@@ -158,8 +158,8 @@ impl ActivityLog {
             });
             let mut others: Vec<String> = Vec::new();
             for e in &self.entries[..=at] {
-                if e.author.as_ref() != Some(me) {
-                    let name = person(e.author.as_ref(), me, names);
+                if e.author.as_ref() != Some(me) || e.agent.is_some() {
+                    let name = by(e, me, names).0;
                     if !others.contains(&name) {
                         others.push(name);
                     }
@@ -202,7 +202,9 @@ impl ActivityLog {
             .iter()
             .filter(|e| match &self.show {
                 Show::Everyone => true,
-                Show::Agents => e.author.as_ref().is_some_and(AuthorId::is_agent),
+                Show::Agents => {
+                    e.agent.is_some() || e.author.as_ref().is_some_and(AuthorId::is_agent)
+                }
                 Show::Person(a) => e.author.as_ref() == Some(a),
             })
             .collect()
@@ -337,12 +339,13 @@ impl ActivityLog {
                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
                 for i in rows {
                     let e = &shown[i];
-                    let (who, mut ink) =
-                        bae_ui::history::author_label_named(e.author.as_ref(), &me, Some(&names));
-                    if let Some(c) = online.as_ref().and_then(|list| {
-                        list.iter()
-                            .find(|c| c.author.is_some() && c.author == e.author)
-                    }) {
+                    let (who, mut ink) = by(e, &me, &names);
+                    if e.agent.is_none()
+                        && let Some(c) = online.as_ref().and_then(|list| {
+                            list.iter()
+                                .find(|c| c.author.is_some() && c.author == e.author)
+                        })
+                    {
                         ink = c.color;
                     }
                     let what = sentence(cx.stage, e);
@@ -452,6 +455,21 @@ fn person(
     names: &bae_ui::history::AuthorNames,
 ) -> String {
     bae_ui::history::author_label_named(author, me, Some(names)).0
+}
+
+/// Who made an entry, and in which color: of an agent its name, after that of the person it
+/// worked for where that is somebody else.
+fn by(e: &Entry, me: &AuthorId, names: &bae_ui::history::AuthorNames) -> (String, egui::Color32) {
+    let label = |a: Option<&AuthorId>| bae_ui::history::author_label_named(a, me, Some(names));
+    let agent = e.agent.as_ref();
+    let Some(agent) = agent.and_then(|a| AuthorId::new(&format!("agent:{a}")).ok()) else {
+        return label(e.author.as_ref());
+    };
+    let (name, ink) = label(Some(&agent));
+    if e.author.as_ref() == Some(me) {
+        return (name, ink);
+    }
+    (format!("{}, {name}", label(e.author.as_ref()).0), ink)
 }
 
 /// When an entry happened (its last edit), in local time.
