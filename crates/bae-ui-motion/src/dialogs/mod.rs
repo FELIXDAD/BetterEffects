@@ -36,6 +36,7 @@ pub(crate) mod scene_edit;
 pub(crate) mod simulate_output;
 mod slider_value;
 mod solid_settings;
+pub(crate) mod styles_lacking;
 mod transform_value;
 pub(crate) mod unlabeled_alpha;
 
@@ -144,6 +145,8 @@ pub enum Dialog {
     PhotoshopLayers(photoshop_layers::PhotoshopLayersDialog),
     /// Render's question for files that are already there.
     ReplaceFiles(replace_files::ReplaceFiles),
+    /// Render's question for layer styles that will not be in the files.
+    StylesLacking(styles_lacking::StylesLacking),
     /// Delete's question for project items in use (Project panel, Flowchart).
     DeleteItems(Box<delete_items::DeleteItems>),
     /// AE's warning after a paint or Roto Brush drag in the Composition panel
@@ -930,6 +933,7 @@ impl bae_ui::DialogHost for MotionDialogs {
             Dialog::PhotoshopLayers(d) => d.ui(ctx, cx),
             Dialog::DeleteItems(d) => d.ui(ctx, cx),
             Dialog::ReplaceFiles(d) => d.ui(ctx, cx),
+            Dialog::StylesLacking(d) => d.ui(ctx, cx),
             Dialog::LayerPanelTools { never, layer } => {
                 layer_panel_tools_ui(ctx, cx, never, layer.as_ref(), &dialogs)
             }
@@ -954,6 +958,7 @@ pub(crate) fn register(_app: &mut bae_app::AppBuilder) {
     bae_ui::i18n::register(package_project::ZH);
     bae_ui::i18n::register(delete_items::ZH);
     bae_ui::i18n::register(replace_files::ZH);
+    bae_ui::i18n::register(styles_lacking::ZH);
 }
 
 #[cfg(test)]

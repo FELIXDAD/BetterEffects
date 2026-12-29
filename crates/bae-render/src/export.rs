@@ -2337,6 +2337,13 @@ impl FailedEffect {
                 self.effect, self.message
             );
         }
+        if self.message == crate::error::STYLES_NEED_A_CARD {
+            let frames = frames_text(&self.frames);
+            return format!(
+                "layer {} lacks styles in {frames}: {}",
+                self.effect, self.message
+            );
+        }
         format!(
             "effect “{}” could not render {} and was left out of them: {}",
             self.effect,
