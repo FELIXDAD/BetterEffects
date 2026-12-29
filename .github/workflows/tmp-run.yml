@@ -1,0 +1,29 @@
+name: tmp 027 update windows again
+on: { push: { branches: ['tmp/hl-rcwinagain'] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: hl-windows2, cancel-in-progress: false }
+env: { PYTHONIOENCODING: utf-8 }
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: update-kit, path: kit, run-id: 52507973325, github-token: '${{ github.token }}' }
+      - name: In the window, with the mouse
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          python tools/windows/update_itself.py kit/old kit/packages/BAE-0.9.1-x86_64-windows.zip kit/packages/BAE-0.9.2-x86_64-windows.zip out kit/eyes.aep
+          exit $LASTEXITCODE
+      - name: On a desktop nobody sees
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          python tools/windows/update_unseen.py kit/old kit/packages/BAE-0.9.1-x86_64-windows.zip kit/packages/BAE-0.9.2-x86_64-windows.zip unseen kit/eyes.aep
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: update-window, path: "out/*.png\nout/*.txt\nout/*.log\nunseen/*.txt\nunseen/*.log\nunseen.txt", if-no-files-found: warn, retention-days: 14 }
