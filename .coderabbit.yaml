@@ -1,0 +1,79 @@
+# CodeRabbit configuration for FELIXDAD/BetterEffects.
+# Schema: https://www.coderabbit.ai/integrations/schema.v2.json
+# Docs: https://docs.coderabbit.ai/reference/configuration
+
+language: zh-CN
+early_access: false
+tone_instructions: 高信号、可验证；先指出会导致错误行为、回归、数据损坏或安全问题的地方，不做纯风格挑刺。
+
+reviews:
+  profile: chill
+  high_level_summary: true
+  collapse_walkthrough: true
+  changed_files_summary: true
+  sequence_diagrams: false
+  estimate_code_review_effort: true
+  assess_linked_issues: true
+  related_issues: false
+  related_prs: false
+  suggested_labels: false
+  suggested_reviewers: false
+  poem: false
+  in_progress_fortune: false
+  review_status: true
+
+  auto_review:
+    enabled: true
+    drafts: false
+    auto_incremental_review: true
+    # 同一个 PR 自动审太多轮会很吵；3 次后暂停，等作者评论 @coderabbitai review 再继续。
+    auto_pause_after_reviewed_commits: 3
+    # 默认分支之外的审查目标；BAE 的 PR 合入 dev。
+    base_branches:
+      - dev
+    ignore_title_keywords:
+      - WIP
+      - DO NOT MERGE
+
+  path_filters:
+    - "!**/Cargo.lock"
+    - "!vendor/**"
+    - "!assets/**"
+    - "!target/**"
+    - "!**/*.png"
+    - "!**/*.jpg"
+    - "!**/*.jpeg"
+    - "!**/*.gif"
+    - "!**/*.webp"
+    - "!**/*.ico"
+    - "!**/*.icns"
+    - "!**/*.woff"
+    - "!**/*.woff2"
+    - "!**/*.ttf"
+    - "!**/*.otf"
+
+  path_instructions:
+    - path: "crates/**/*.rs"
+      instructions: |
+        - 只报可证实的缺陷或明显回归：错误行为、崩溃、死锁、竞态、资源泄漏、数据或工程文件损坏、序列化/API 兼容、跨平台边界和性能回退。不要给纯风格、命名或“可以更优雅”的建议。
+        - 遵守 #2712 的分层约定：低层不新增依赖高层。已登记在白名单里的 5 条现有越界（bae-motion → bae-color / bae-interop-ae / bae-interop-ai / bae-text / bae-vector）属于已知问题，不重复报。
+        - 涉及并发、取消、存盘、撤销/重做和工程格式时，检查失败路径与恢复路径；新增公共行为应带能复现原问题的回归测试。
+    - path: "apps/**/*.rs"
+      instructions: |
+        - 重点检查 UI 状态生命周期、事件和快捷键接线、焦点、撤销/重做、渲染线程、自动保存与退出路径。
+        - 尊重 BAE 有意复现的 After Effects 行为；只报能从 diff 证明的回归或错误，不按通用编辑器偏好重写交互。
+    - path: ".github/workflows/**"
+      instructions: |
+        - 检查 GitHub Actions 权限是否最小化、是否可能执行 PR 可控的不可信代码、是否可能向 fork PR 泄露 secrets，以及跳过/失败时会不会误报成功。
+    - path: "tools/ci/**"
+      instructions: |
+        - tools/ci 的检查脚本应保持只读、低依赖和可复现；PR 明确说明“先手动运行”时，不要要求擅自接入 CI 或改变退出策略。
+    - path: "docs/**"
+      instructions: |
+        - 只核对事实、命令、路径和交叉引用是否与代码一致，不做语言润色。
+    - path: "README*.md"
+      instructions: |
+        - 只核对事实、命令、路径和交叉引用是否与代码一致，不做语言润色。
+
+chat:
+  art: false
