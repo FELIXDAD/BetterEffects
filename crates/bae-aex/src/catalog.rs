@@ -756,6 +756,26 @@ fn register_known(
     (std::mem::take(&mut *scan.done.lock()), gone)
 }
 
+/// BAE's own effect `own` as AE says it to plug-ins, in AE's Chinese version if `chinese`
+/// (26.2.1 says 双向模糊, 模糊和锐化). The old ones AE keeps for old projects are in a category
+/// that is in no menu; FX Console leaves them out by it.
+fn as_in_ae(own: &bae_model::EffectDef, chinese: bool) -> InstalledEffect {
+    let mut aes = bae_catalog::ae_effects().iter();
+    let known = aes.find(|e| e.match_name == own.match_name);
+    let old = known.is_none() && own.category == "Obsolete";
+    let category = match old {
+        true => bae_model::effect::UNLISTED,
+        false => &own.category,
+    };
+    let chinese_name = known.map(|e| e.name_zh).filter(|_| chinese);
+    let chinese_category = bae_i18n::translation(category).filter(|_| chinese);
+    InstalledEffect {
+        match_name: own.match_name.clone(),
+        name: chinese_name.unwrap_or(&own.name).to_owned(),
+        category: chinese_category.unwrap_or(category).to_owned(),
+    }
+}
+
 /// Lists the effects there are for a plug-in that asks for all: BAE's own and those of the
 /// plug-ins found, which AE has all before it starts any.
 fn installed_effects(
@@ -771,13 +791,9 @@ fn installed_effects(
             category: category(&f.descriptor.category).to_owned(),
         })
         .collect();
-    Box::new(move || {
+    Box::new(move |chinese| {
         let own = registries.definitions.snapshot();
-        let own = own.iter().map(|entry| InstalledEffect {
-            match_name: entry.item().match_name.clone(),
-            name: entry.item().name.clone(),
-            category: entry.item().category.clone(),
-        });
+        let own = own.iter().map(|entry| as_in_ae(entry.item(), chinese));
         let mut all: BTreeMap<String, InstalledEffect> = of_files
             .iter()
             .cloned()
@@ -1244,6 +1260,40 @@ mod dialog_test;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// AE's own effects as its Chinese version says them, others as they are; the old ones it
+    /// hides in the category it hides them in.
+    #[test]
+    fn plug_ins_are_told_of_effects_as_in_ae() {
+        let told = |match_name: &str, name: &str, category: &str, chinese| {
+            let own = bae_model::EffectDef {
+                match_name: match_name.into(),
+                name: name.into(),
+                category: category.into(),
+                plugin: None,
+                params: Vec::new(),
+                thread_safe: true,
+                gpu: true,
+            };
+            let said = as_in_ae(&own, chinese);
+            assert_eq!(said.match_name, match_name);
+            (said.name, said.category)
+        };
+        let is = |name: &str, category: &str| (name.to_owned(), category.to_owned());
+        let blur = |chinese| {
+            told(
+                "ADBE Bilateral",
+                "Bilateral Blur",
+                "Blur & Sharpen",
+                chinese,
+            )
+        };
+        assert_eq!(blur(true).0, "\u{53cc}\u{5411}\u{6a21}\u{7cca}");
+        assert_eq!(blur(false), is("Bilateral Blur", "Blur & Sharpen"));
+        let old = told("ADBE Box Blur", "Box Blur", "Obsolete", true);
+        assert_eq!(old, is("Box Blur", "_Obsolete"));
+        assert_eq!(told("Vendor", "Glow", "Vendor", true), is("Glow", "Vendor"));
+    }
 
     /// A first search, with `describe` instead of a runner.
     fn first_with(
