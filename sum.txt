@@ -1,0 +1,4 @@
+0  cargo clippy -p bae-platform -p bae-aex -p bae-aex-runner -p bae-ui-motion --all-targets --no-deps -- -D warnings
+0  cargo test -p bae-aex-runner --lib --no-fail-fast
+0  cargo test -p bae-aex --lib --no-fail-fast
+0  cargo build --release --locked -p bae-aex-runner && mkdir -p built && cp target/release/bae-aex-runner.exe built/; ls -la built
