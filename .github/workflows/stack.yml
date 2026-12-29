@@ -1,0 +1,18 @@
+name: where it stands
+on: { push: { branches: ['tmp/train-stack'] } }
+permissions: { contents: read, actions: read }
+defaults: { run: { shell: bash } }
+jobs:
+  stack:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh run download 52555382687 --repo "$GITHUB_REPOSITORY" -n bae-x86_64-pc-windows-msvc-2 -D package & gh run download 52555382687 --repo "$GITHUB_REPOSITORY" -n bae-symbols-x86_64-pc-windows-msvc-2 -D symbols & pip install pillow --quiet & wait
+          python -c "import glob,zipfile; zipfile.ZipFile([z for z in glob.glob('package/**/*.zip',recursive=True)][0]).extractall('now')"
+          B=$(find now -name bae.exe | head -1); ls -la symbols; C="/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe"; ls -la "$C" || find "/c/Program Files (x86)/Windows Kits" -name cdb.exe
+          (timeout 200 python tools/windows/shipped_shaders.py "$B" out --own --scenes tools/windows/shipped_scenes.jsx --only "3D style" > said.txt 2>&1; echo "exit $?" >> said.txt) &
+          for wait in 45 40; do sleep $wait; date +%T; for p in $(powershell -c "Get-Process bae | ForEach-Object { \$_.Id }" | tr -d '\r'); do echo "#### process $p"; powershell -c "Get-CimInstance Win32_Process -Filter 'ProcessId=$p' | ForEach-Object { \$_.CommandLine }; (Get-Process -Id $p).CPU"; "$C" -p $p -pv -y "$(cygpath -w "$PWD/symbols")" -lines -c ".lines; ~*kc 40; q" 2>&1 | tr -d '\r' | grep -vE '^(\*|$|Symbol|ModLoad|NatVis|Path|Deferred|Response|OK )' | cut -c1-170 | head -330; done; done
+          find out -name '0.png'; cat said.txt | tail -5
