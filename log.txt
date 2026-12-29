@@ -1,0 +1,8 @@
+OF 09269314b0f0a683f6fb46a35532871c7f218752
+edge 03d7fa474eb0e1d06865efcfbfd3fc52cccfe667 EXIT 0
+total 19356
+drwxr-xr-x 2 runner runner     4096 Dec 29 10:06 .
+drwxr-xr-x 3 runner runner     4096 Dec 29 10:06 ..
+-rwxr-xr-x 1 runner runner   988668 Dec 29 10:06 bae-aex-runner.xz
+-rwxr-xr-x 1 runner runner 18818016 Dec 29 10:06 bae.xz
+DONE
