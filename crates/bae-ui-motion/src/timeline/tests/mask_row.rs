@@ -167,6 +167,89 @@ fn the_command_is_for_the_selected_row() {
     );
 }
 
+/// Reset Mask takes back everything but the mode, in one step (AE 26.2.1).
+#[test]
+fn reset_leaves_only_the_mode() {
+    let mut m = Masks::new();
+    let mask = m.masks[1].clone();
+    let values = |m: &Masks| {
+        let view = m.h.stage.prim(&mask).unwrap();
+        ["feather", "opacity", "expansion", "inverted", "mode"]
+            .map(|attr| bae_motion::query::static_value(&view, attr))
+    };
+    for (attr, value) in [
+        ("feather", Value::Vec2([10.0, 4.0])),
+        ("opacity", Value::Float(50.0)),
+        ("expansion", Value::Float(5.0)),
+        ("inverted", Value::Bool(true)),
+        ("mode", Value::Enum("subtract".into())),
+    ] {
+        let set = json!({"path": mask, "attr": attr, "value": value});
+        m.h.run("attr.set", set);
+    }
+    let before = values(&m);
+    m.select(&[1]);
+    m.command(ids::RESET_MASK);
+    let expected = [
+        Value::Vec2([0.0; 2]),
+        Value::Float(100.0),
+        Value::Float(0.0),
+        Value::Bool(false),
+        Value::Enum("subtract".into()),
+    ];
+    assert_eq!(values(&m), expected.map(Some));
+    m.undo();
+    assert_eq!(values(&m), before);
+}
+
+/// So are the ones that come by Duplicate and Paste, for the next command to be theirs.
+#[test]
+fn a_copied_mask_is_selected() {
+    use crate::actions::ids as edit;
+    let mut m = Masks::new();
+    let selected = |m: &Masks| m.h.session().lock().selected_groups.clone();
+    let row = |m: &Masks, i: usize| {
+        let all = masks::masks_of(&m.h.stage, &m.h.layer);
+        format!("{}#{}", m.h.layer, all[i])
+    };
+    m.select(&[0]);
+    m.command(edit::DUPLICATE);
+    m.h.frame(&mut m.tl, Vec::new(), Modifiers::NONE);
+    assert_eq!(selected(&m), [row(&m, 1)], "the second of four");
+    m.select(&[2]);
+    m.command(edit::COPY);
+    m.select(&[]);
+    m.command(edit::PASTE);
+    m.h.frame(&mut m.tl, Vec::new(), Modifiers::NONE);
+    assert_eq!(masks::masks_of(&m.h.stage, &m.h.layer).len(), 5);
+    assert_eq!(selected(&m), [row(&m, 4)], "the last of five");
+}
+
+/// New Mask on a paragraph goes around its letters, not around its box (AE 26.2.1).
+#[test]
+fn a_new_mask_fits_the_letters_of_a_paragraph() {
+    bae_anim::set_source_bounds(bae_text::render::TextProvider::shared());
+    let mut m = Masks::new();
+    let text = m.h.run(
+        "text.create",
+        json!({"comp": m.h.comp, "text": "Hi", "position": [100.0, 100.0], "box_size": [400.0, 300.0]}),
+    );
+    let text = PrimPath::new(text["path"].as_str().unwrap()).unwrap();
+    m.h.session().lock().selected_layers = vec![text.clone()];
+    m.command(ids::NEW_MASK);
+    let made = masks::masks_of(&m.h.stage, &text);
+    let view = m.h.stage.prim(&made[0]).unwrap();
+    let Some(Value::Bezier(path)) = bae_motion::query::static_value(&view, "path") else {
+        panic!("no path");
+    };
+    let wide = |i: usize| {
+        let at = path.vertices.iter().map(|v| v[i]);
+        at.clone().fold(f64::MIN, f64::max) - at.fold(f64::MAX, f64::min)
+    };
+    let (w, h) = (wide(0), wide(1));
+    assert!(w > 5.0 && w < 200.0 && h > 5.0 && h < 150.0, "{w} by {h}");
+}
+
 /// A mask that was just made is the selected one.
 #[test]
 fn a_new_mask_is_selected() {

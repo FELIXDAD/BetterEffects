@@ -14,7 +14,9 @@ use bae_aex_host::ipc::{CLOSED, EffectInfo, NO_RUNNER, Runner, RunnerError, TOO_
 pub use bae_aex_host::ipc::{NOT_HERE, NOT_PROVIDED};
 use bae_aex_host::model::effect_def;
 use bae_aex_host::pipl::{MatchName, PluginDescriptor};
-use bae_aex_host::scan::{Found, Installed, NO_CODE, NO_EFFECT, SHUT, is_adobes, scan};
+use bae_aex_host::scan::{
+    Found, Installed, LEADS_NOWHERE, NO_CODE, NO_EFFECT, SHUT, is_adobes, scan,
+};
 use bae_app::Owner;
 use bae_model::ColdCollect;
 use bae_plugin::{AppEffectRegistries, Notice, NoticeKind, Notices};
@@ -183,6 +185,8 @@ pub enum NotLoaded<'a> {
     Forbidden,
     /// It may not be read, or its folder.
     NoAccess,
+    /// It is an alias to what is not there now.
+    LeadsNowhere,
     /// The user closed the window it asked something in: to sign in, for its licence.
     Closed,
     /// There is no effect in it, as far as it can be read.
@@ -228,6 +232,7 @@ impl<'a> NotLoaded<'a> {
             (NO_RUNNER, NotLoaded::Runner),
             (NO_CODE, NotLoaded::OtherComputer),
             (NO_EFFECT, NotLoaded::NoEffect),
+            (LEADS_NOWHERE, NotLoaded::LeadsNowhere),
             (CLOSED, NotLoaded::Closed),
         ];
         known
@@ -756,6 +761,32 @@ fn register_known(
     (std::mem::take(&mut *scan.done.lock()), gone)
 }
 
+/// BAE's own effect `own` as AE says it to plug-ins, in AE's Chinese version if `chinese`
+/// (26.2.1 says 双向模糊, 模糊和锐化). Those AE has in no menu (the old ones it keeps for old
+/// projects, Paint, Puppet) are in a category that says so; FX Console leaves them out by it.
+/// The controls that come with presets have no category.
+fn as_in_ae(own: &bae_model::EffectDef, chinese: bool) -> InstalledEffect {
+    /// Layer ▸ Camera ▸ Create Stereo 3D Rig brings it.
+    const STEREO: &str = "ADBE Stereo 3D Controls";
+    let mut aes = bae_catalog::ae_effects().iter();
+    let known = aes.find(|e| e.match_name == own.match_name);
+    let category = match own.category.as_str() {
+        category if known.is_some() || own.plugin.is_some() => category,
+        _ if own.match_name == STEREO => "",
+        "" => "",
+        _ => bae_model::effect::UNLISTED,
+    };
+    let own_chinese = || Some(bae_effects::get(&own.match_name)?.info.name_zh.as_str());
+    let chinese_name = chinese.then(|| known.map(|e| e.name_zh).or_else(own_chinese));
+    let chinese_name = chinese_name.flatten().filter(|name| !name.is_empty());
+    let chinese_category = bae_i18n::translation(category).filter(|_| chinese);
+    InstalledEffect {
+        match_name: own.match_name.clone(),
+        name: chinese_name.unwrap_or(&own.name).to_owned(),
+        category: chinese_category.unwrap_or(category).to_owned(),
+    }
+}
+
 /// Lists the effects there are for a plug-in that asks for all: BAE's own and those of the
 /// plug-ins found, which AE has all before it starts any.
 fn installed_effects(
@@ -771,13 +802,9 @@ fn installed_effects(
             category: category(&f.descriptor.category).to_owned(),
         })
         .collect();
-    Box::new(move || {
+    Box::new(move |chinese| {
         let own = registries.definitions.snapshot();
-        let own = own.iter().map(|entry| InstalledEffect {
-            match_name: entry.item().match_name.clone(),
-            name: entry.item().name.clone(),
-            category: entry.item().category.clone(),
-        });
+        let own = own.iter().map(|entry| as_in_ae(entry.item(), chinese));
         let mut all: BTreeMap<String, InstalledEffect> = of_files
             .iter()
             .cloned()
@@ -1244,6 +1271,80 @@ mod dialog_test;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// AE's own effects as its Chinese version says them, others as they are; the old ones it
+    /// hides in the category it hides them in.
+    #[test]
+    fn plug_ins_are_told_of_effects_as_in_ae() {
+        let told_of =
+            |plugin: Option<&str>, match_name: &str, name: &str, category: &str, chinese| {
+                let own = bae_model::EffectDef {
+                    match_name: match_name.into(),
+                    name: name.into(),
+                    category: category.into(),
+                    plugin: plugin.map(|id| bae_model::effect::PluginRef {
+                        id: id.into(),
+                        version: String::new(),
+                    }),
+                    params: Vec::new(),
+                    thread_safe: true,
+                    gpu: true,
+                };
+                let said = as_in_ae(&own, chinese);
+                assert_eq!(said.match_name, match_name);
+                (said.name, said.category)
+            };
+        let told = |match_name: &str, name: &str, category: &str, chinese| {
+            told_of(None, match_name, name, category, chinese)
+        };
+        let is = |name: &str, category: &str| (name.to_owned(), category.to_owned());
+        let blur = |chinese| {
+            told(
+                "ADBE Bilateral",
+                "Bilateral Blur",
+                "Blur & Sharpen",
+                chinese,
+            )
+        };
+        assert_eq!(blur(true).0, "\u{53cc}\u{5411}\u{6a21}\u{7cca}");
+        assert_eq!(blur(false), is("Bilateral Blur", "Blur & Sharpen"));
+        let old = |chinese| told("ADBE Box Blur", "Box Blur", "Obsolete", chinese);
+        assert_eq!(old(false), is("Box Blur", "_Obsolete"));
+        assert_eq!(old(true).0, "\u{65b9}\u{6846}\u{6a21}\u{7cca}");
+        // Others' are as they say themselves.
+        let other = told_of(Some("vendor"), "Vendor", "Glow", "Vendor", true);
+        assert_eq!(other, is("Glow", "Vendor"));
+        // All of BAE's own, as AE 26.2.1 lists them (Chinese version, `app.effects`): those of
+        // its menu in their categories, the presets' controls in none, the rest hidden.
+        let menu: std::collections::HashSet<&str> = bae_catalog::ae_effects()
+            .iter()
+            .map(|e| e.match_name)
+            .collect();
+        let mut controls = 0;
+        for own in bae_effects::builtins().iter().map(|own| &own.info) {
+            let said = told(&own.match_name, &own.name, &own.category, true);
+            assert!(!said.0.is_empty(), "{}", own.match_name);
+            let hidden = said.1 == bae_model::effect::UNLISTED;
+            if menu.contains(own.match_name.as_str()) {
+                assert!(!hidden && !said.1.is_empty(), "{}", own.match_name);
+            } else {
+                assert!(hidden || said.1.is_empty(), "{}", own.match_name);
+            }
+            if said.1.is_empty() {
+                controls += 1;
+                assert!(!said.0.is_ascii(), "{}: {}", own.match_name, said.0);
+            }
+        }
+        assert!(controls > 40, "{controls}");
+        assert_eq!(
+            told("ADBE FreePin3", "Puppet", "Distort", false).1,
+            "_Obsolete"
+        );
+        assert_eq!(
+            told("ADBE Paint", "Paint", "Generate", false).1,
+            "_Obsolete"
+        );
+    }
 
     /// A first search, with `describe` instead of a runner.
     fn first_with(
@@ -1775,6 +1876,7 @@ mod tests {
                 Some(N::Runner),
             ),
             (format!("X.aex: {NO_CODE}: Glow"), Some(N::OtherComputer)),
+            (LEADS_NOWHERE.into(), Some(N::LeadsNowhere)),
             ("X.aex: GLOBAL_SETUP failed (512)".into(), Some(N::Closed)),
             (
                 "X.aex: GLOBAL_SETUP failed (513): No licence.".into(),

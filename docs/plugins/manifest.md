@@ -45,7 +45,7 @@ icon = "icons/vignette.svg"         # 可选，只用自己绘制的 SVG
 [[effect]]
 id = "vignette"                     # 必需
 name = "Vignette"                   # 必需
-category = "Stylize"                # "效果和预设"里的分类（英文键）
+category = "Stylize"                # “效果”菜单里的分类，写英文，只能从下面的单子里选
 description = "..."                 # 提示文字，也给 Agent 看
 class = "filter"                    # filter（默认）| generator | transition
 implementation = "wgsl"             # 必需：wgsl（声明式）| native（原生）
@@ -66,6 +66,8 @@ entry = "vignette"                  # 像素式：像素函数名，默认 = id 
 identity_when = "params.amount == 0"  # 成立时跳过效果
 cost = "2 * params.samples"           # 只有很重的效果要写：每个 pass 每像素在 Apple M4 上约多少纳秒，宿主据此分条提交
 ```
+
+`category` 只能写这些，前后不要多空格（界面上按 Adobe 的中文译名显示）：3D Channel（3D 通道）、Audio（音频）、Blur & Sharpen（模糊和锐化）、Channel（通道）、Color Correction（颜色校正）、Distort（扭曲）、Expression Controls（表达式控制）、Generate（生成）、Immersive Video（沉浸式视频）、Keying（抠像）、Matte（遮罩）、Noise & Grain（杂色和颗粒）、Perspective（透视）、Simulation（模拟）、Stylize（风格化）、Text（文本）、Time（时间）、Transition（过渡）、Utility（实用工具）。写了别的也能装，但菜单里会单独多出一个分类，用户找不到；检查工具会提醒，上不了架。
 
 效果的完整 ID（工程里的 `match_name`）是 `<插件 ID>/<效果 ID>`。
 

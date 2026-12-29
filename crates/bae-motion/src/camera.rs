@@ -283,6 +283,7 @@ fn write_at(
                 attr: attr.to_owned(),
                 time: key_time,
                 value,
+                exact: false,
             },
         )?;
     }

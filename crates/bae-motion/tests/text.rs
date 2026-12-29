@@ -259,6 +259,9 @@ fn text_follows_a_mask_path() {
         .clone();
     fx.run("text.set_path", json!({"layer": layer, "mask": mask}));
     assert_eq!(fx.v3(&layer, "text:path"), Some(Value::PrimRef(p(&mask))));
+    // Its mode is None from then on, also once the text is off the path (AE 26.2.1).
+    let none = Some(Value::Enum("none".into()));
+    assert_eq!(fx.v3(&p(&mask), "mode"), none);
     // Another mask keeps the other Path Options; off its path the text has none
     // (AE 26.2.1).
     let margin = json!({"path": layer, "attr": "text:first_margin", "value": Value::Float(9.0)});
@@ -267,6 +270,7 @@ fn text_follows_a_mask_path() {
     assert_eq!(fx.v3(&layer, "text:first_margin"), Some(Value::Float(9.0)));
     fx.run("text.set_path", json!({"layer": layer, "mask": null}));
     assert_eq!(fx.v3(&layer, "text:path"), None);
+    assert_eq!(fx.v3(&p(&mask), "mode"), none);
     let left = query::attr_spec(&fx.stage, &layer, "text:first_margin");
     assert!(left.is_none());
     // Only the layer's own masks.
@@ -280,10 +284,106 @@ fn text_follows_a_mask_path() {
     );
 }
 
+/// A text on `mask` as projects from before 0.2.9 have it: nothing says that the mode counts.
+fn on_a_path_as_before(fx: &mut Fx) -> (PrimPath, PrimPath) {
+    let comp = fx.comp();
+    let text = json!({"comp": comp, "text": "Hi", "position": [10.0, 10.0]});
+    let layer = p(&fx.run("text.create", text)["path"]);
+    let mask =
+        json!({"layer": layer, "kind": "ellipse", "position": [0.0, 0.0], "size": [100.0, 100.0]});
+    let mask = p(&fx.run("mask.create", mask)["mask"]);
+    let author = fx.author.clone();
+    let on = [("text:path", Value::PrimRef(mask.clone()))];
+    fx.stage
+        .transact(&author, "as before", |tx| {
+            for (attr, value) in on {
+                tx.apply(bae_model::Op::SetValue {
+                    path: layer.clone(),
+                    attr: attr.into(),
+                    value: Some(value),
+                })?;
+            }
+            Ok::<_, bae_model::ModelError>(())
+        })
+        .unwrap();
+    (layer, mask)
+}
+
+/// In a project from before 0.2.9 the mask a text goes along is None, whatever its mode says,
+/// and is said to be. Whoever changes that mode, by whatever command, makes it count, in the
+/// one step that undo takes back. (To what is written there already, too.)
+#[test]
+fn the_mode_of_a_texts_path_counts_from_its_next_change_on() {
+    use bae_motion::text_path::{MASK_MODE, mask_mode};
+    let add = Value::Enum("add".into());
+    let set = json!({"attr": "mode", "value": add});
+    let changes: [(&str, &str); 3] = [
+        ("attr.set", ""),
+        ("attr.set_at", "time"),
+        ("attr.set_many", "edits"),
+    ];
+    for (command, kind) in changes {
+        let mut fx = Fx::new();
+        let (layer, mask) = on_a_path_as_before(&mut fx);
+        assert_eq!(fx.v3(&mask, "mode"), Some(add.clone()));
+        assert_eq!(mask_mode(&fx.stage, &mask), "none", "{command}");
+        let mut params = set.clone();
+        params["path"] = json!(mask);
+        if !kind.is_empty() {
+            params["time"] = json!(0);
+        }
+        if kind == "edits" {
+            params = json!({"edits": [params]});
+        }
+        fx.run(command, params);
+        assert_eq!(mask_mode(&fx.stage, &mask), "add", "{command}");
+        let author = fx.author.clone();
+        fx.stage.undo(&author).unwrap();
+        assert_eq!(mask_mode(&fx.stage, &mask), "none", "{command}");
+        let off = Some(Value::Bool(false));
+        assert_eq!(fx.v3(&layer, MASK_MODE), off, "{command}");
+    }
+}
+
+/// Chosen now, by `text.set_path` or by writing the attribute, the mask goes to None and its
+/// mode counts; another one chosen, the one before stays None. All in one step.
+#[test]
+fn a_mask_chosen_as_a_texts_path_goes_to_none() {
+    use bae_motion::text_path::{MASK_MODE, mask_mode};
+    let mut fx = Fx::new();
+    let (layer, first) = on_a_path_as_before(&mut fx);
+    let mask =
+        json!({"layer": layer, "kind": "rect", "position": [0.0, 0.0], "size": [50.0, 50.0]});
+    let second = p(&fx.run("mask.create", mask)["mask"]);
+    fx.run("text.set_path", json!({"layer": layer, "mask": second}));
+    let none = Some(Value::Enum("none".into()));
+    assert_eq!(fx.v3(&first, "mode"), none, "as it was drawn all the time");
+    assert_eq!(fx.v3(&second, "mode"), none);
+    assert_eq!(fx.v3(&layer, MASK_MODE), Some(Value::Bool(true)));
+    let to = |fx: &mut Fx, path: &PrimPath, attr: &str, value: Value| {
+        fx.run(
+            "attr.set",
+            json!({"path": path, "attr": attr, "value": value}),
+        );
+    };
+    to(&mut fx, &second, "mode", Value::Enum("subtract".into()));
+    assert_eq!(mask_mode(&fx.stage, &second), "subtract");
+    // An agent writes the attribute itself.
+    to(&mut fx, &first, "mode", Value::Enum("add".into()));
+    to(&mut fx, &layer, "text:path", Value::PrimRef(first.clone()));
+    assert_eq!(fx.v3(&first, "mode"), none);
+    let author = fx.author.clone();
+    fx.stage.undo(&author).unwrap();
+    assert_eq!(mask_mode(&fx.stage, &first), "add");
+    assert_eq!(fx.v3(&layer, "text:path"), Some(Value::PrimRef(second)));
+}
+
 #[test]
 fn convert_orientation_preserves_source_text_keys_and_undo() {
     let mut fx = Fx::new();
     let comp = fx.comp();
+    // (Less than half a frame away, it would be the same keyframe.)
+    let later = bae_model::Time::ONE_SECOND;
     let layer = p(&fx.run(
         "text.create",
         json!({"comp":comp,"text":"中12","position":[0,0]}),
@@ -294,9 +394,9 @@ fn convert_orientation_preserves_source_text_keys_and_undo() {
     );
     fx.run(
         "text.set_text",
-        json!({"layer":layer,"text":"日12","time":100}),
+        json!({"layer":layer,"text":"日12","time":later}),
     );
-    fx.run("text.set_style",json!({"layers":[layer],"time":100,"range":{"start":1,"end":3},"style":{"baseline_direction":"tate_chu_yoko"}}));
+    fx.run("text.set_style",json!({"layers":[layer],"time":later,"range":{"start":1,"end":3},"style":{"baseline_direction":"tate_chu_yoko"}}));
     let before = query::attr_spec(&fx.stage, &layer, "text:source")
         .unwrap()
         .clone();

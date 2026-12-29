@@ -7347,9 +7347,133 @@ pub(crate) fn to_platform_text(text: &str) -> Vec<u8> {
 /// As much of `text` in the platform's encoding as goes into `room` bytes with its NUL: no part
 /// of a character.
 pub(crate) fn platform_text_in(text: &str, room: usize) -> Vec<u8> {
+    text_in(text, room, to_platform_text)
+}
+
+/// [`platform_text_in`] in what AE's Chinese version writes effects' names in: GB 2312 (AE
+/// 26.2.1 on macOS, asked with a plug-in of our own: all 358 names that are not ASCII are, few
+/// are UTF-8), which is part of code page 936. All of AE's 299 names can be written in it;
+/// `None` for a text that cannot (a plug-in's with a trade mark, say).
+pub(crate) fn chinese_text_in(text: &str, room: usize) -> Option<Vec<u8>> {
+    chinese(text)?;
+    Some(text_in(text, room, |text| {
+        chinese(text).unwrap_or_default()
+    }))
+}
+
+/// The name (`which` 1) or category (2) of the effect `names` for a plug-in that reads AE's
+/// Chinese version. Never with a question mark: a name with a letter that cannot be written is the
+/// match name instead, as a whole; a category, and a match name that cannot be written either, is
+/// what it has of ASCII (the match name would be a category of its own for each effect).
+pub(crate) fn chinese_name(names: &[String; 3], which: usize, room: usize) -> Vec<u8> {
+    let match_name = (which == 1).then_some(&names[0]);
+    let mut whole = std::iter::once(&names[which]).chain(match_name);
+    let written = whole.find_map(|name| chinese_text_in(name, room));
+    written.unwrap_or_else(|| {
+        let ascii = |c: &char| c.is_ascii() && *c != '?';
+        let plain: String = names[which].chars().filter(ascii).collect();
+        text_in(plain.trim(), room, |text| text.as_bytes().to_vec())
+    })
+}
+
+#[cfg(windows)]
+fn chinese(text: &str) -> Option<Vec<u8>> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn WideCharToMultiByte(
+            code_page: u32,
+            flags: u32,
+            wide: *const u16,
+            wide_len: i32,
+            text: *mut u8,
+            len: i32,
+            default: *const u8,
+            used_default: *mut i32,
+        ) -> i32;
+    }
+    const SIMPLIFIED: u32 = 936;
+    /// No letter that only looks alike.
+    const NO_BEST_FIT: u32 = 0x400;
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    let (mut out, mut lost) = (vec![0u8; wide.len() * 2], 0);
+    // SAFETY: as many units and bytes as is said; no default letter, and an out value.
+    let used = unsafe {
+        WideCharToMultiByte(
+            SIMPLIFIED,
+            NO_BEST_FIT,
+            wide.as_ptr(),
+            wide.len() as i32,
+            out.as_mut_ptr(),
+            out.len() as i32,
+            std::ptr::null(),
+            &mut lost,
+        )
+    };
+    out.truncate(usize::try_from(used).ok()?);
+    (lost == 0 && (used > 0 || text.is_empty())).then_some(out)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn chinese(text: &str) -> Option<Vec<u8>> {
+    text.is_ascii().then(|| text.as_bytes().to_vec())
+}
+
+#[cfg(target_os = "macos")]
+fn chinese(text: &str) -> Option<Vec<u8>> {
+    #[repr(C)]
+    struct Range {
+        location: isize,
+        length: isize,
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFStringCreateWithBytes(
+            allocator: *const c_void,
+            bytes: *const u8,
+            length: isize,
+            encoding: u32,
+            external: u8,
+        ) -> *const c_void;
+        fn CFStringGetBytes(
+            text: *const c_void,
+            range: Range,
+            encoding: u32,
+            instead: u8,
+            external: u8,
+            out: *mut u8,
+            room: isize,
+            used: *mut isize,
+        ) -> isize;
+        fn CFStringGetLength(text: *const c_void) -> isize;
+        fn CFRelease(what: *const c_void);
+    }
+    const UTF8: u32 = 0x0800_0100;
+    /// Apple's own: GB 2312 and a few letters. FX Console reads the names as this.
+    const SIMPLIFIED: u32 = 25;
+    let (mut out, mut used) = (vec![0; text.len() * 2], 0);
+    // SAFETY: a string of these bytes, asked for as many as `out` has room for, let go. With no
+    // letter to put instead it stops at the first that cannot be written.
+    let whole = unsafe {
+        let length = text.len() as isize;
+        let made = CFStringCreateWithBytes(std::ptr::null(), text.as_ptr(), length, UTF8, 0);
+        if made.is_null() {
+            return None;
+        }
+        let (length, room) = (CFStringGetLength(made), out.len() as isize);
+        let location = 0;
+        let (all, at) = (Range { location, length }, out.as_mut_ptr());
+        let written = CFStringGetBytes(made, all, SIMPLIFIED, 0, 0, at, room, &mut used);
+        CFRelease(made);
+        written == length
+    };
+    out.truncate(usize::try_from(used).ok()?);
+    whole.then_some(out)
+}
+
+fn text_in(text: &str, room: usize, encode: fn(&str) -> Vec<u8>) -> Vec<u8> {
     let mut bytes = Vec::new();
     for c in text.chars() {
-        let c = to_platform_text(c.encode_utf8(&mut [0; 4]));
+        let c = encode(c.encode_utf8(&mut [0; 4]));
         if bytes.len() + c.len() >= room {
             break;
         }
@@ -10987,11 +11111,37 @@ pub(crate) mod tests {
     fn text_that_is_too_long_ends_with_a_whole_character() {
         assert_eq!(platform_text_in("Glow", 5), b"Glow\0");
         assert_eq!(platform_text_in("Glow", 4), b"Glo\0");
+        // (模糊 as AE's Chinese version has it.)
+        #[cfg(any(windows, target_os = "macos"))]
+        {
+            let said = |text, room| chinese_text_in(text, room).unwrap();
+            assert_eq!(said("CC \u{6a21}\u{7cca}", 48), b"CC \xc4\xa3\xba\xfd\0");
+            assert_eq!(said("\u{6a21}\u{7cca}", 4), b"\xc4\xa3\0");
+            // (Never with a question mark.)
+            assert_eq!(chinese_text_in("Gl\u{f6}w", 48), None);
+        }
         let name = "é".repeat(20);
         let said = platform_text_in(&name, 32);
         let kept = from_platform_text(&said[..said.len() - 1]);
         assert!(said.len() <= 32 && kept.len() >= 2 * 10, "{kept}");
         assert!(name.starts_with(&kept));
+    }
+
+    /// What a plug-in is told for names that cannot be written in Chinese: something whole.
+    #[test]
+    #[cfg(any(windows, target_os = "macos"))]
+    fn names_that_cannot_be_written_have_no_question_mark() {
+        let names = |of: [&str; 3]| of.map(str::to_owned);
+        let said = |of, which| chinese_name(&names(of), which, 48);
+        let blur = ["ADBE Blur", "\u{6a21}\u{7cca}", "\u{6a21}\u{7cca}"];
+        assert_eq!(said(blur, 1), b"\xc4\xa3\xba\xfd\0");
+        assert_eq!(said(blur, 2), b"\xc4\xa3\xba\xfd\0");
+        let glow = ["MKR Glow", "Gl\u{f6}w\u{2122}", "M\u{f6}ker FX"];
+        assert_eq!(said(glow, 1), b"MKR Glow\0");
+        assert_eq!(said(glow, 2), b"Mker FX\0");
+        let none = ["MKR Gl\u{f6}w", "Gl\u{f6}w 2", ""];
+        assert_eq!(said(none, 1), b"Glw 2\0");
+        assert_eq!(said(none, 2), b"\0");
     }
 
     /// A handle of nothing has no address, and grows and goes like others.

@@ -39,6 +39,10 @@ def window(pid):
 
 def start(exe, home, log):
     env = {**os.environ, "BAE_HOME": home, "NO_COLOR": "1"}
+    if os.name != "nt":
+        # (It looks for After Effects' presets in the user's documents: macOS would ask the user about that.)
+        env["HOME"] = os.path.join(home, "user")
+        os.makedirs(os.path.join(env["HOME"], "Documents"), exist_ok=True)
     with open(log, "wb") as said:
         begun = time.perf_counter()
         process = subprocess.Popen([exe, "--log", "info"], stdout=said, stderr=subprocess.STDOUT, env=env)
