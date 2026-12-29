@@ -1030,6 +1030,7 @@ pub(crate) mod tests {
             return;
         };
         if VectorBackend::for_adapter(&gpu) != VectorBackend::Gpu {
+            eprintln!("skipping: this adapter is not one that Vello draws on");
             return;
         }
         let renderer = VelloRenderer::shared(&gpu).unwrap();
