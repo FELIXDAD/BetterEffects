@@ -1,0 +1,19 @@
+name: tmp slow win as released
+on: { push: { branches: ['tmp/slow-win-2934'] } }
+permissions: { contents: read }
+concurrency: { group: '${{ github.ref }}', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: tmp-slow-win-release, save-if: false }
+      - run: cargo xtask dist
+      - uses: actions/upload-artifact@v4
+        with: { name: bae-x86_64-pc-windows-msvc, path: 'target/dist/BAE-*-x86_64-windows.zip', retention-days: 3 }
+      - run: cargo test --release -p bae-aex-runner --lib -- an_effect_is_told || true
