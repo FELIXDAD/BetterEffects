@@ -2239,6 +2239,8 @@ mod search_filter_tests {
             panel.shown_items(stage, None).len()
         };
         let layers = bae_motion::query::comp_layers(&h.stage, &comp);
+        // (What changes is only written down from the first look at what is kept.)
+        assert_eq!(panel.shown_items(&h.stage, None), used_after);
         let at = json!({"type": "vec3", "value": [1.0, 2.0, 0.0]});
         let moved = json!({"path": layers[0], "attr": "transform:position", "value": at});
         h.run("attr.set", moved);

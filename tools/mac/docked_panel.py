@@ -4,8 +4,8 @@
 
 What tools/windows/docked_panel.py does on Windows, as far as a script gets on a Mac: one extension panel is docked on
 the left, one on the right, then the left one in the middle, where dialogs come. While a window is open a page misses
-what lies over it and nothing else; afterwards it is as it was, takes a click and what is typed. Needs Pillow. Takes
-the keyboard and the pointer, and quits BAE: only for a computer nobody uses.
+what lies over it and nothing else, and no click reaches it; afterwards it is as it was, takes a click and what is
+typed. Needs Pillow. Takes the keyboard and the pointer, and quits BAE: only for a computer nobody uses.
 """
 
 import argparse
@@ -47,13 +47,21 @@ def osa(text, language="JavaScript"):
     return done.stdout.strip()
 
 
+def ours():
+    """What is sent goes to whatever is in front: that has to be the BAE of this test, or it ends here."""
+    front = osa('ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier')
+    assert front == str(ours.pid), f"the program in front is {front}, not BAE ({ours.pid}): nothing was sent"
+
+
 def click(x, y, right=False):
+    ours()
     down, up, button = (3, 4, 1) if right else (1, 2, 0)
     osa(EVENTS + f"mouse(5, {x}, {y}); mouse({down}, {x}, {y}, {button}); mouse({up}, {x}, {y}, {button});")
     time.sleep(0.4)
 
 
 def key(name, command=False):
+    ours()
     osa(EVENTS + f"key({KEYS[name]}, {0x100000 if command else 0});")
     time.sleep(0.4)
 
@@ -93,6 +101,7 @@ class Test:
         log = open(os.path.join(self.out, "bae.txt"), "ab")
         program = os.path.join(self.app, "Contents", "MacOS", "bae")
         self.bae = subprocess.Popen([program, "--log", "info"], stdout=log, stderr=log, env={**os.environ, "BAE_HOME": self.home})
+        ours.pid = self.bae.pid
         self.width, self.height = [int(v) for v in osa('ObjC.import("AppKit"); const f = $.NSScreen.mainScreen.frame.size; f.width + " " + f.height').split()]
         time.sleep(25)
         size = (int(self.width * 0.9), int(self.height * 0.8)) if self.restored else (self.width, self.height - 30)
@@ -197,6 +206,7 @@ class Test:
         now = self.grab()
         self.shot(f"{side} {name}")
         everything = (0, 30, self.width, self.height)
+        spots = []
         if changed(before, now, everything)[1] < 2000:
             self.add(False, f"{side}, {name}: it did not open")
             return
@@ -204,11 +214,24 @@ class Test:
         for page, box in at.items():
             hole, count, whole = changed(before, now, box)
             of = (hole[2] - hole[0]) * (hole[3] - hole[1]) if hole else 0
+            if hole:
+                # On the window that is over the page, and on what is left of the page beside it.
+                left, top, right, bottom = (n + box[i % 2] + 2 for i, n in enumerate(hole))
+                spots.append((left + 30, top + 12))
+                corners = [(x, y) for x in (box[0] + 8, box[2] - 8) for y in (box[1] + 60, box[3] - 8)]
+                spots += [(x, y) for x, y in corners if not (left <= x < right and top <= y < bottom)][:1]
             fine = count == 0 or count >= of * 0.85 and (
                 # (The system's window darkens all of BAE's.)
                 count < whole * 0.98 or "system" in name or reaches_past(before, now, box, (0, 30, *self.size[:1], 30 + self.size[1])))
             row[page] = "untouched" if not count else f"{100 * count / whole:.0f} % covered" + ("" if fine else ", MORE than what is over it")
             good &= fine
+        if name == "Composition Settings" and spots:
+            # (The others close or do something where they are clicked.)
+            pressed = {page: self.said(page)[0] for page in at}
+            for spot in spots:
+                click(*spot)
+            row["clicks"] = "its own" if pressed == {page: self.said(page)[0] for page in at} else "THE PAGE'S, too"
+            good &= row["clicks"] == "its own"
         closes()
         back = until(lambda: all(changed(before, self.grab(), b)[1] == 0 for b in at.values()), 12)
         row["back"] = "yes" if back else "NO"
@@ -268,7 +291,7 @@ def main():
     finally:
         test.bae.kill()
     for row in test.table:
-        print("TABLE", "Mac", "restored" if a.restored else "whole screen", *(row.get(k, "") for k in ("side", "window", "green", "blue", "back", "keys", "green takes", "blue takes")), sep=" | ")
+        print("TABLE", "Mac", "restored" if a.restored else "whole screen", *(row.get(k, "") for k in ("side", "window", "green", "blue", "clicks", "back", "keys", "green takes", "blue takes")), sep=" | ")
     print("RESULT failed:", test.failed)
     sys.exit(1 if test.failed else 0)
 

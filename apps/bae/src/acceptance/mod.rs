@@ -21,6 +21,7 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
 mod a11y_focus;
+mod activity_log;
 mod ae_import;
 mod ae_moves;
 mod ae_pictures;

@@ -184,16 +184,21 @@ pub(crate) fn instance_name(stage: &bae_model::Stage, effect: &bae_model::PrimPa
         .and_then(|v| bae_motion::query::static_value(&v, "match_name"))
         .and_then(|v| v.as_str().map(str::to_owned))
         .unwrap_or_default();
-    let def = global().and_then(|r| r.def(&match_name));
+    named(&match_name, &name)
+}
+
+/// [`instance_name`] of an effect stored as `name`, which may be gone.
+pub(crate) fn named(match_name: &str, name: &str) -> String {
+    let def = global().and_then(|r| r.def(match_name));
     let english = directory()
         .iter()
         .find(|e| e.match_name == match_name)
         .map(|e| e.name.to_owned())
         .or_else(|| def.as_ref().map(|d| d.name.clone()));
     let Some(english) = english else {
-        return name;
+        return name.to_owned();
     };
-    let shown = effect_name(&match_name, def.as_deref());
+    let shown = effect_name(match_name, def.as_deref());
     if name == english {
         return shown;
     }
@@ -202,7 +207,7 @@ pub(crate) fn instance_name(stage: &bae_model::Stage, effect: &bae_model::PrimPa
         .and_then(|r| r.strip_prefix(' '))
     {
         Some(n) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => format!("{shown} {n}"),
-        _ => name,
+        _ => name.to_owned(),
     }
 }
 

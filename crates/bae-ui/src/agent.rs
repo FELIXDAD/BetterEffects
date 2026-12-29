@@ -45,9 +45,11 @@ pub struct AgentActivity {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProposedPrim {
     pub path: String,
+    /// Where it is, by the names people see ([`crate::names::place`]).
+    pub place: String,
     /// The agent created it (rather than overriding an existing prim).
     pub created: bool,
-    /// Attributes with proposed values.
+    /// The attributes with proposed values, as the Timeline names them.
     pub attrs: Vec<String>,
 }
 
@@ -56,6 +58,8 @@ pub struct ProposedPrim {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TakenOver {
     pub path: String,
+    /// Where it is, by the names people see.
+    pub place: String,
     /// The attribute's name as the Timeline shows it.
     pub label: String,
 }
@@ -66,6 +70,8 @@ pub struct TakenOver {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Kept {
     pub path: String,
+    /// Where it is, by the names people see.
+    pub place: String,
     pub attr: String,
     /// The attribute's name as the Timeline shows it.
     pub label: String,
@@ -285,7 +291,7 @@ impl ProposalsPanel {
             }
             ui.label(RichText::new(&p.agent).color(color::ACCENT));
             ui.label(
-                RichText::new(format!("{} {}", p.prims.len(), tr("prims")))
+                RichText::new(format!("{} {}", p.prims.len(), tr("items")))
                     .size(10.5)
                     .color(color::TEXT_DIM),
             );
@@ -313,10 +319,10 @@ impl ProposalsPanel {
                     tr("Changed")
                 };
                 ui.label(RichText::new(badge).size(10.0).color(color::TEXT_DIM));
-                ui.label(RichText::new(&prim.path).color(color::TEXT_STRONG));
+                ui.label(RichText::new(&prim.place).color(color::TEXT_STRONG));
                 if !prim.attrs.is_empty() {
                     ui.label(
-                        RichText::new(prim.attrs.join(", "))
+                        RichText::new(prim.attrs.join(tr(", ")))
                             .size(10.5)
                             .color(color::TEXT_DIM),
                     );
@@ -340,7 +346,7 @@ impl ProposalsPanel {
                         .size(10.0)
                         .color(color::TEXT_DIM),
                 );
-                ui.label(RichText::new(&k.path).color(color::TEXT_STRONG));
+                ui.label(RichText::new(&k.place).color(color::TEXT_STRONG));
                 ui.label(RichText::new(&k.label).size(10.5).color(color::TEXT_DIM));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let params = serde_json::json!({
@@ -363,7 +369,7 @@ impl ProposalsPanel {
                         .size(10.0)
                         .color(color::TEXT_DIM),
                 );
-                ui.label(RichText::new(&t.path).color(color::TEXT_DIM));
+                ui.label(RichText::new(&t.place).color(color::TEXT_DIM));
                 ui.label(RichText::new(&t.label).size(10.5).color(color::TEXT_DIM));
             });
         }
@@ -404,6 +410,7 @@ mod tests {
                 agent: "claude".into(),
                 prims: vec![ProposedPrim {
                     path: "/Comp1".into(),
+                    place: "Comp 1".into(),
                     created: true,
                     attrs: vec![],
                 }],
@@ -466,10 +473,12 @@ mod tests {
                 prims: vec![],
                 taken_over: vec![TakenOver {
                     path: "/comps/c/layers/title".into(),
+                    place: "Comp 1 ▸ Title".into(),
                     label: "Position".into(),
                 }],
                 kept: vec![Kept {
                     path: "/comps/c/layers/title".into(),
+                    place: "Comp 1 ▸ Title".into(),
                     attr: "transform:scale".into(),
                     label: "Scale".into(),
                 }],
@@ -513,6 +522,9 @@ mod tests {
             "{shown:?}"
         );
         assert!(shown.iter().any(|t| t == "Position"), "{shown:?}");
+        // By the names people see, not by the path.
+        assert!(shown.iter().any(|t| t == "Comp 1 ▸ Title"), "{shown:?}");
+        assert!(!shown.iter().any(|t| t.contains('/')), "{shown:?}");
         for text in [
             tr("Changed After Proposal"),
             "Scale",

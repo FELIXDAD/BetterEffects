@@ -276,6 +276,9 @@ fn escape_gives_a_dragged_column_back() {
     let (rate, kind) = drag(&mut panel, false);
     assert!(rate < kind, "{kind} {rate}");
     let saved = panel.save_state().unwrap();
-    assert_eq!(saved["order"][0], "Frame Rate");
+    // (Label, which is before both, moves as well.)
+    let order = saved["order"].as_array().unwrap();
+    let nth = |title| order.iter().position(|t| t == title).unwrap();
+    assert!(nth("Frame Rate") < nth("Type"), "{order:?}");
     assert!(saved["widths"].is_object(), "{saved}");
 }

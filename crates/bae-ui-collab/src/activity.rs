@@ -23,7 +23,8 @@ use bae_ui::theme::{self, color};
 use bae_ui::{Panel, PanelContext, tr};
 use egui::{Align2, Rect, Sense, Ui, pos2, vec2};
 
-use crate::panel::{Ask, ask, attr_name};
+use crate::conflicts::stored_name;
+use crate::panel::{Ask, ask, listed};
 
 /// The button and menu item going back to before an entry.
 pub(crate) const GO_BACK: &str = "Go Back to Before This...";
@@ -372,9 +373,10 @@ impl ActivityLog {
                         }
                     });
                     let label = e.label.as_deref().filter(|l| !is_going_back(Some(l)));
-                    resp.on_hover_text(
-                        label.map_or_else(|| what.clone(), |l| format!("{what}\n{}", tr(l))),
-                    );
+                    resp.on_hover_text(label.map_or_else(
+                        || what.clone(),
+                        |l| format!("{what}\n{}", tr(&crate::shown_label(l))),
+                    ));
                 }
             });
         if let Some((path, attr)) = go {
@@ -475,21 +477,9 @@ fn place(stage: &Stage, sublayer: &SublayerId, node: bae_model::loro::TreeID) ->
     let Some(info) = node_info(stage, sublayer, node) else {
         return tr("an item").to_owned();
     };
-    let Some(path) = info.path.filter(|p| stage.prim(p).is_some()) else {
-        return info.name;
-    };
-    let name = |p: &bae_model::PrimPath| bae_motion::query::display_name_of(stage, p);
-    let comp = bae_motion::query::owning_comp(stage, &path);
-    let layer = bae_motion::query::owning_layer(stage, &path);
-    let mut parts: Vec<String> = Vec::new();
-    let mut last: Option<bae_model::PrimPath> = None;
-    for p in [comp, layer, Some(path)].into_iter().flatten() {
-        if last.as_ref() != Some(&p) {
-            parts.push(name(&p));
-            last = Some(p);
-        }
-    }
-    parts.join(" ▸ ")
+    (info.path.as_ref())
+        .and_then(|p| bae_ui::names::place(stage, p))
+        .unwrap_or_else(|| stored_name(&info))
 }
 
 /// What an entry did, in a sentence.
@@ -504,7 +494,21 @@ pub(crate) fn sentence(stage: &Stage, e: &Entry) -> String {
     }
     let at = |node| place(stage, &e.sublayer, node);
     let named = |node| {
-        node_info(stage, &e.sublayer, node).map_or_else(|| tr("an item").to_owned(), |i| i.name)
+        node_info(stage, &e.sublayer, node)
+            .map_or_else(|| tr("an item").to_owned(), |i| stored_name(&i))
+    };
+    // What attributes of it are called; an effect that is gone is asked by its match name.
+    let property = |node, attr: &str| {
+        let info = node_info(stage, &e.sublayer, node);
+        let info = info.as_ref();
+        match info.and_then(|i| i.path.as_ref()) {
+            Some(path) => bae_ui::names::property(stage, path, attr),
+            None => bae_ui::names::property_of(
+                info.and_then(|i| i.kind.as_deref()),
+                info.and_then(|i| i.match_name.as_deref()),
+                attr,
+            ),
+        }
     };
     let kind = |node| node_info(stage, &e.sublayer, node).and_then(|i| i.kind);
     let more = |text: String, n: usize| {
@@ -529,16 +533,13 @@ pub(crate) fn sentence(stage: &Stage, e: &Entry) -> String {
                 "Changed {attr} on {target}"
             };
             tr(key)
-                .replace("{attr}", &attr_name(attr))
+                .replace("{attr}", &property(*node, attr))
                 .replace("{target}", &at(*node))
         }
         What::ChangedSeveral { node, attrs } => {
-            let mut names: Vec<String> = attrs.iter().take(3).map(|a| attr_name(a)).collect();
-            if attrs.len() > 3 {
-                names.push("…".to_owned());
-            }
+            let names = listed(attrs.iter().map(|a| property(*node, a)), 3);
             tr("Changed {attr} on {target}")
-                .replace("{attr}", &names.join(tr(", ")))
+                .replace("{attr}", &names)
                 .replace("{target}", &at(*node))
         }
         What::Created { node, more: n } => {

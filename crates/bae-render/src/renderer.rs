@@ -325,6 +325,8 @@ pub(crate) struct DisplayOutput {
     uniform: wgpu::Buffer,
     /// Viewer display colour management ([`Renderer::set_display_transform`]).
     color: Option<Arc<crate::display_color::DisplayColor>>,
+    /// That is still being compiled (on the UI thread): the frame is incomplete.
+    waits: bool,
 }
 
 impl DisplayOutput {
@@ -339,7 +341,9 @@ impl DisplayOutput {
         image: &GpuImage,
         incomplete: bool,
     ) -> OutputTarget {
-        if incomplete && let Some(target) = self.available {
+        if (incomplete || self.waits)
+            && let Some(target) = self.available
+        {
             return target;
         }
         let [w, h] = self.grid.map_or_else(|| image.texel_size(), |g| g.size);
@@ -1299,9 +1303,15 @@ impl Renderer {
             let only_on_the_card = crate::strain::only_on_the_card(squeezed - 1);
             let failed = bae_gpu::out_of_memory_errors();
             let faults = bae_gpu::Faults::begin();
-            let look = output
-                .as_ref()
-                .map(|o| (o.grid, o.format, o.uniform.clone(), o.color.clone()));
+            let look = output.as_ref().map(|o| {
+                (
+                    o.grid,
+                    o.format,
+                    o.uniform.clone(),
+                    o.color.clone(),
+                    o.waits,
+                )
+            });
             let once = built.is_some();
             let done = if let Some(built) = built.take() {
                 self.render_until_done(comp, request, built, output.take(), shown)
@@ -1337,12 +1347,13 @@ impl Renderer {
             }
             self.gpu.wait_idle()?;
             crate::exec::squeeze(squeezed);
-            output = look.map(|(grid, format, uniform, color)| DisplayOutput {
+            output = look.map(|(grid, format, uniform, color, waits)| DisplayOutput {
                 grid,
                 available: None,
                 format,
                 uniform,
                 color,
+                waits,
             });
         }
         crate::exec::squeeze(0);
@@ -1417,9 +1428,15 @@ impl Renderer {
         let mut output = output;
         loop {
             // For another turn.
-            let look = output
-                .as_ref()
-                .map(|o| (o.grid, o.format, o.uniform.clone(), o.color.clone()));
+            let look = output.as_ref().map(|o| {
+                (
+                    o.grid,
+                    o.format,
+                    o.uniform.clone(),
+                    o.color.clone(),
+                    o.waits,
+                )
+            });
             let plan = Plan::Build(Some(&mut *frames));
             let (frame, target) = self.render_once(comp, request, plan, output, shown)?;
             if !self.unfinished
@@ -1428,12 +1445,13 @@ impl Renderer {
             {
                 return Ok((frame, target));
             }
-            output = look.map(|(grid, format, uniform, color)| DisplayOutput {
+            output = look.map(|(grid, format, uniform, color, waits)| DisplayOutput {
                 grid,
                 available: target,
                 format,
                 uniform,
                 color,
+                waits,
             });
         }
     }
@@ -1447,6 +1465,7 @@ impl Renderer {
         shown: Option<u64>,
     ) -> Result<(RenderedFrame, Option<OutputTarget>), RenderError> {
         self.unfinished = false;
+        let waits = output.as_ref().is_some_and(|output| output.waits);
         (self.pipelines).begin_frame(request.purpose == crate::RenderPurpose::Final);
         self.forget_stopped();
         self.follow_gpu_memory();
@@ -1481,10 +1500,10 @@ impl Renderer {
                     warnings: Vec::new(),
                     effect_shortages: Vec::new(),
                     footage_failures: Vec::new(),
-                    incomplete: false,
+                    incomplete: waits,
                     layer_times: Vec::new(),
                     layer_gpu_times: Vec::new(),
-                    content_key: self.roots.get(key).copied(),
+                    content_key: self.roots.get(key).copied().filter(|_| !waits),
                 },
                 output,
             ));
@@ -1581,10 +1600,10 @@ impl Renderer {
                     warnings,
                     effect_shortages: Vec::new(),
                     footage_failures: Vec::new(),
-                    incomplete: false,
+                    incomplete: waits,
                     layer_times: Vec::new(),
                     layer_gpu_times: Vec::new(),
-                    content_key: Some(root),
+                    content_key: (!waits).then_some(root),
                 },
                 output,
             ));
@@ -1721,10 +1740,10 @@ impl Renderer {
                 effect_failures,
                 effect_shortages,
                 footage_failures,
-                incomplete,
+                incomplete: incomplete || waits,
                 layer_times: layer_times(&graph, &executed.node_times),
                 layer_gpu_times: self.gpu_times.clone(),
-                content_key: root.filter(|_| !incomplete),
+                content_key: root.filter(|_| !incomplete && !waits),
             },
             output,
         ))
@@ -1997,6 +2016,12 @@ impl Renderer {
         });
     }
 
+    /// The transform of [`Self::set_display_transform`] is still being compiled for the UI
+    /// thread: what was converted last has not gone through it.
+    pub fn display_waits(&self) -> bool {
+        (self.display_color.as_ref()).is_some_and(|state| state.prepared.is_none())
+    }
+
     /// Converts to RGBA8. Return the display target here only after its consumers have released it.
     pub fn output_texture(
         &mut self,
@@ -2093,7 +2118,7 @@ impl Renderer {
             *previous = params;
         }
         // Display colour management (its pipeline may still compile: the
-        // frame is shown unconverted until then).
+        // frame is incomplete until then).
         let color = match &mut self.display_color {
             Some(state) => {
                 if state.prepared.is_none() {
@@ -2118,6 +2143,7 @@ impl Renderer {
             available,
             format,
             uniform: uniform.clone(),
+            waits: self.display_color.is_some() && color.is_none(),
             color,
         }
     }
