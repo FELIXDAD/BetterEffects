@@ -1,0 +1,20 @@
+OF ace2d977c2fd506d80ef1292a73eec4f6612890a
+### cargo clippy --locked -p bae-vector -p bae-text -p bae-render --all-targets --features bae-gpu/vulkan -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 38.40s
+### EXIT 0
+### cargo test --locked -p bae-render --features bae-gpu/vulkan,media --test ae_golden --test masks
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 26s
+     Running tests/ae_golden.rs (target/debug/build/bae-render/5ee0d439fbbdd919/out/ae_golden-5ee0d439fbbdd919)
+
+running 1 test
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.43s
+
+     Running tests/masks.rs (target/debug/build/bae-render/b611fa04b67bb0f1/out/masks-b611fa04b67bb0f1)
+
+running 30 tests
+
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.22s
+
+### EXIT 0
+DONE
