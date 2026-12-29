@@ -2889,6 +2889,71 @@ fn layers_of_3d_models_round_trip() {
         file[at + 8 + 131]
     };
     assert_eq!((kind(&fixture_bytes("model_layer")), kind(&ours)), (5, 5));
+    // Its anchor point is the middle of the model, and in pixels in AE's file
+    // too, not a fraction of a picture; AE has its shadows on.
+    let layers = PrimPath::new(&format!("{}/layers", report.comps[0])).unwrap();
+    let layer = r.stage.children(&layers)[0].clone();
+    let place = r.value(layer.as_str(), "transform:anchor_point");
+    assert!(
+        place.is_none() || place == Some(Value::Vec3([0.; 3])),
+        "{place:?}"
+    );
+    // (What follows the name `what` of the group `group`.)
+    let after = |file: &[u8], group: &str, what: &str| -> Option<Vec<u8>> {
+        let find = |from: usize, name: &str| {
+            let at = file[from..]
+                .windows(name.len())
+                .position(|w| w == name.as_bytes());
+            at.map(|at| from + at)
+        };
+        let from = find(0, "Layr")?;
+        let from = find(from, group)?;
+        let end = find(from, "ADBE Appears in Reflections")?;
+        let at = find(from, what).filter(|at| *at < end)?;
+        let value = find(at, "cdat")? + 8;
+        Some(file[value..value + 24].to_vec())
+    };
+    let shadows = |file: &[u8]| {
+        after(file, "ADBE Compositing Options Group", "ADBE Casts Shadows")
+            .map(|v| v[..8] == 1f64.to_be_bytes())
+    };
+    assert_eq!(shadows(&fixture_bytes("model_layer")), Some(true));
+    assert_eq!(shadows(&ours), Some(true));
+    for (attr, value) in [
+        ("transform:anchor_point", Value::Vec3([10., 20., 30.])),
+        ("ae:modelShadows", Value::Bool(false)),
+    ] {
+        let op = bae_model::Op::SetValue {
+            path: layer.clone(),
+            attr: attr.into(),
+            value: Some(value),
+        };
+        r.stage
+            .transact(&author, "test", |tx| tx.apply(op))
+            .unwrap();
+    }
+    let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
+    let moved = bae_interop_ae::aep::encode(&doc, &defs).unwrap();
+    assert_eq!(shadows(&moved), None);
+    let place = after(&moved, "ADBE Transform Group", "ADBE Anchor Point");
+    let pixels = [10f64, 20., 30.].map(f64::to_be_bytes).concat();
+    assert_eq!(place, Some(pixels));
+    let dir = tempdir();
+    let file = dir.join("moved.aep");
+    std::fs::write(&file, &moved).unwrap();
+    let mut back = Run::new();
+    let again = back.import(&file);
+    std::fs::remove_dir_all(&dir).ok();
+    let layers = PrimPath::new(&format!("{}/layers", again.comps[0])).unwrap();
+    let there = back.stage.children(&layers)[0].clone();
+    assert_eq!(
+        back.value(there.as_str(), "transform:anchor_point"),
+        Some(Value::Vec3([10., 20., 30.]))
+    );
+    assert_eq!(
+        back.value(there.as_str(), "ae:modelShadows"),
+        Some(Value::Bool(false))
+    );
     // The animation a layer plays goes there and back by its number.
     let layers = PrimPath::new(&format!("{}/layers", report.comps[0])).unwrap();
     let layer = r.stage.children(&layers)[0].clone();
@@ -3206,6 +3271,42 @@ fn properties_of_comps_further_in_are_published() {
     };
     assert_eq!(text.text, "other");
     assert_fresh_aep_round_trip("essential_nested");
+}
+
+/// AE plays the keys a layer has for its comp's published property also where it
+/// does not say that the value is the layer's own (AE 26.2.1; bit 0 of `tdsb`).
+#[test]
+fn keys_of_a_published_property_count_without_its_flag() {
+    let mut bytes = fixture_bytes("essential_nested");
+    let find = |bytes: &[u8], from: usize, name: &[u8]| {
+        let at = bytes[from..].windows(name.len()).position(|w| w == name);
+        at.map(|at| from + at)
+    };
+    let (mut at, mut taken) = (0, 0);
+    while let Some(list) = find(&bytes, at, b"ADBE Layer Overrides\0") {
+        at = list + 20;
+        let end = find(&bytes, at, b"ADBE Group End").unwrap();
+        let Some(name) = find(&bytes, at, b"ADBE Slider Control-0001").filter(|n| *n < end) else {
+            continue;
+        };
+        let flags = find(&bytes, name, b"tdsb\0\0\0\x04").unwrap() + 8;
+        bytes[flags + 3] &= !1;
+        taken += 1;
+    }
+    assert_eq!(taken, 2);
+    let dir = tempdir();
+    let file = dir.join("essential_nested.aep");
+    std::fs::write(&file, &bytes).unwrap();
+    let mut r = Run::new();
+    let report = r.import(&file);
+    std::fs::remove_dir_all(&dir).ok();
+    let folder = report.comps[0].parent().unwrap();
+    for layer in ["Middle/layers/inner_layer", "Outer/layers/middle_layer"] {
+        let layer = PrimPath::new(&format!("{folder}/{layer}")).unwrap();
+        let view = r.stage.prim(&layer).unwrap();
+        let level = view.attr("essential:Property_1").expect("its keys");
+        assert_eq!(level.keyframes.len(), 2, "{layer}");
+    }
 }
 
 /// Groups (with what is in them) and comments of the list go into AE's own
@@ -8025,5 +8126,33 @@ fn what_the_controls_of_levels_and_hue_saturation_show_is_in_their_data() {
         assert!(!aep::unwritable(&after, &defs).is_empty(), "{mn}");
         let rest = aep::without_unwritable(&after, &defs);
         aep::encode(&rest, &defs).unwrap();
+    }
+}
+
+/// A text animator's font axis (AE 26, `tests/aep/build_font_axis.jsx`), which BAE keeps: a project that
+/// is written anew has After Effects' name of the property after it. Without that After Effects 26.2.1
+/// says that the file is damaged, and opens nothing of it.
+#[test]
+fn a_kept_font_axis_does_not_damage_the_aep() {
+    use bae_interop_ae::{aep, export};
+    let bytes = fixture_bytes("font_axis");
+    let doc = aep::read_aep(&bytes, "p.aep").unwrap();
+    let mut stage = Stage::new();
+    bae_interop_ae::open_document_into(&doc, Path::new("p.aep"), &mut stage, &effects).unwrap();
+    let now = export::export(&stage, &Default::default());
+    let anew = aep::encode(&now, &ae_defs(&bytes)).unwrap();
+    // From the property's name to the next one.
+    let after = |bytes: &[u8]| -> Vec<u8> {
+        let name = b"ADBE Text VF Axis 1";
+        let at = bytes.windows(name.len()).position(|w| w == name).unwrap();
+        let rest = &bytes[at..];
+        let end = rest.windows(4).position(|w| w == b"tdmn").unwrap();
+        rest[..end].to_vec()
+    };
+    for (bytes, name) in [(&bytes, "字体轴 Weight"), (&anew, "Font Axis wght")] {
+        let property = after(bytes);
+        let has = |what: &[u8]| property.windows(what.len()).any(|w| w == what);
+        assert!(has(b"vfdn") && has(name.as_bytes()), "{name}");
+        assert!(has(b"value+50"), "with its expression");
     }
 }
