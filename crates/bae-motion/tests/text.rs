@@ -284,6 +284,8 @@ fn text_follows_a_mask_path() {
 fn convert_orientation_preserves_source_text_keys_and_undo() {
     let mut fx = Fx::new();
     let comp = fx.comp();
+    // (Less than half a frame away, it would be the same keyframe.)
+    let later = bae_model::Time::ONE_SECOND;
     let layer = p(&fx.run(
         "text.create",
         json!({"comp":comp,"text":"中12","position":[0,0]}),
@@ -294,9 +296,9 @@ fn convert_orientation_preserves_source_text_keys_and_undo() {
     );
     fx.run(
         "text.set_text",
-        json!({"layer":layer,"text":"日12","time":100}),
+        json!({"layer":layer,"text":"日12","time":later}),
     );
-    fx.run("text.set_style",json!({"layers":[layer],"time":100,"range":{"start":1,"end":3},"style":{"baseline_direction":"tate_chu_yoko"}}));
+    fx.run("text.set_style",json!({"layers":[layer],"time":later,"range":{"start":1,"end":3},"style":{"baseline_direction":"tate_chu_yoko"}}));
     let before = query::attr_spec(&fx.stage, &layer, "text:source")
         .unwrap()
         .clone();
