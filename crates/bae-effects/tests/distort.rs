@@ -710,3 +710,143 @@ fn a_displacement_map_of_floats_moves_no_further_than_set() {
     );
     assert_eq!((moved(-0.1), moved(60.0)), (black, white));
 }
+
+#[test]
+fn transform_and_turbulent_shown_input_match_full_input_and_bound_huge_motion_tile() {
+    let Some(gpu) = context() else { return };
+    let full = IRect::new(-128, -128, 384, 384);
+    let layer = IRect::from_size(128, 96);
+    let input = Pixels::new(full, |x, y| {
+        let r = ((x + 128) as f32 / 512.0).clamp(0.0, 1.0);
+        let g = ((y + 128) as f32 / 512.0).clamp(0.0, 1.0);
+        let b = if ((x >> 3) + (y >> 3)) & 1 == 0 {
+            0.8
+        } else {
+            0.2
+        };
+        [r, g, b, 1.0]
+    });
+    let run_with_layer =
+        |fx: &bae_effects::Builtin, params: Vec<(u32, Value)>, src: &Pixels, out: IRect| {
+            let inst = instance(&fx.info.match_name, params);
+            let p = EffectParams {
+                layer_bounds: layer,
+                ..EffectParams::new(&inst)
+            };
+            let mut target = bae_effects::Standalone::new(gpu.clone(), F32);
+            let image = src.upload(&gpu, F32);
+            let res = fx.render(&mut target, &p, &image, out).unwrap();
+            target.finish().unwrap();
+            Pixels::download(&gpu, &res)
+        };
+    let default_roi = IRect::new(10, 8, 118, 88);
+    let cases = [
+        ("ADBE Geometry2", default_roi, vec![(7, Value::Float(17.5))]),
+        (
+            "ADBE Geometry2",
+            default_roi,
+            vec![(7, Value::Float(-12.0)), (12, Value::Int(2))],
+        ),
+        (
+            "ADBE Geometry2",
+            default_roi,
+            vec![(3, Value::Float(35.0)), (7, Value::Float(23.0))],
+        ),
+        // Scale = 4% (25x reduction -> coarse pyramid block = 2): an 8x8 output
+        // covers ~200x200 of input, strictly inside the 512x512 source.
+        (
+            "ADBE Geometry2",
+            IRect::new(60, 44, 68, 52),
+            vec![(3, Value::Float(4.0)), (7, Value::Float(9.0))],
+        ),
+        (
+            "ADBE Geometry2",
+            default_roi,
+            vec![
+                (11, Value::Bool(false)),
+                (3, Value::Float(80.0)),
+                (4, Value::Float(-75.0)),
+                (5, Value::Float(25.0)),
+                (6, Value::Float(30.0)),
+            ],
+        ),
+        (
+            "ADBE Turbulent Displace",
+            default_roi,
+            vec![
+                (2, Value::Float(40.0)),
+                (3, Value::Float(60.0)),
+                (5, Value::Float(3.0)),
+                (14, Value::Int(2)),
+            ],
+        ),
+        (
+            "ADBE Turbulent Displace",
+            default_roi,
+            vec![
+                (1, Value::Int(3)),
+                (2, Value::Float(35.0)),
+                (3, Value::Float(50.0)),
+                (5, Value::Float(4.0)),
+            ],
+        ),
+    ];
+    for (name, roi, params) in cases {
+        let fx = builtin(name);
+        let inst = instance(name, params.clone());
+        let p = EffectParams {
+            layer_bounds: layer,
+            ..EffectParams::new(&inst)
+        };
+        let shown = fx.effect().shown_input(&p, roi).expect(name);
+        let req = shown.intersect(&full);
+        assert!(
+            req.width() < full.width() && req.height() < full.height(),
+            "{name} {params:?}: expected a tight part, got {req:?}"
+        );
+        let cropped = Pixels::new(req, |x, y| input.get(x, y));
+        let want = run_with_layer(fx, params.clone(), &input, roi);
+        let got = run_with_layer(fx, params.clone(), &cropped, roi);
+        assert_close(&got, &want, roi, 0.001, &format!("{name} {params:?}"));
+    }
+
+    // Extreme Motion Tile output (10000% > GPU texture dimension limit) before
+    // Transform must stay within the inverse-mapped ROI instead of failing with
+    // RenderError::TooLarge and exposing black edges.
+    let mut renderer = bae_render::Renderer::new(gpu.clone());
+    let mut defs = bae_model::EffectRegistry::new();
+    bae_effects::register(&mut defs, renderer.effects_mut());
+    let main = bae_model::PrimPath::new("/comps/main").unwrap();
+    let mut layer = bae_render::RenderLayer::new(
+        main.child("solid").unwrap(),
+        bae_render::LayerContent::Solid {
+            color: [0.9, 0.4, 0.2, 1.0],
+            width: 200,
+            height: 120,
+        },
+    );
+    layer.effects = vec![
+        instance(
+            "ADBE Tile",
+            vec![
+                (4, Value::Float(10000.0)),
+                (5, Value::Float(10000.0)),
+                (6, Value::Bool(true)),
+            ],
+        ),
+        instance("ADBE Geometry2", vec![(7, Value::Float(15.0))]),
+    ];
+    let mut comp = bae_render::RenderComp::new(main, 200, 120);
+    comp.layers = vec![layer];
+    let frame = renderer
+        .render_frame(&comp, &bae_render::RenderRequest::full())
+        .unwrap();
+    let out = Pixels::download(&gpu, &frame.image);
+    for (x, y) in [(0, 0), (199, 0), (0, 119), (199, 119)] {
+        let px = out.get(x, y);
+        assert!(
+            px[3] > 0.99 && px[0] > 0.85,
+            "black edge at ({x}, {y}): {px:?}"
+        );
+    }
+}

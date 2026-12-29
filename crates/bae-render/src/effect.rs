@@ -1450,6 +1450,13 @@ pub trait Effect: Send + Sync {
         false
     }
 
+    /// As the first effect of an adjustment layer it gets what the layers below draw beyond the
+    /// comp, too, as far as it needs that. AE 26.2.1, measured effect by effect: Transform, blurs
+    /// and a glow do, and SmartFX plug-ins; the others see the comp alone.
+    fn reads_beyond_comp(&self) -> bool {
+        false
+    }
+
     /// How much more than the comp shows of its layer the effect is asked to
     /// draw, on each side, as a part of the comp's size: for an effect whose
     /// picture depends on what of the layer it is asked for.
