@@ -1,0 +1,34 @@
+linux: of 8a0224dae7f2c716db94a3f0f98fa1bc72736f9c (tmp: train 28q of next/0.2.8), 14:40 UTC
+ok fmt
+ok tools/ci: Ran 25 tests in 0.070s
+ok tools/git: Ran 8 tests in 1.452s
+ok tools/merge-train: Ran 70 tests in 7.994s
+ok tools/progress-web: Ran 15 tests in 4.581s
+ok 190s clippy
+ok 60s  -p bae-model --test every_released_version: 2 passed, 0 failed, 0 ignored
+ok 5s  -p bae-sync --lib -- activity: 9 passed, 0 failed, 0 ignored
+ok 10s  -p bae-sync --test identity: 21 passed, 0 failed, 0 ignored
+RED 101 246s   -p bae-ui-motion --lib --features bae-gpu/vulkan -- gpu_preview display_color project : 67 passed, 2 failed, 1 ignored
+test tests::followed_frames::another_project_does_not_show_the_picture_of_the_last_one ... FAILED
+test gpu_preview::hdr_tests::successive_frames_render_continuously_until_they_stop ... ok
+test dialogs::photoshop_layers::tests::deep_projects_write_deep_files ... ok
+test tests::gpu_preview_renders_a_value_drag_in_the_background ... ok
+test tests::viewer_frames::another_comp_or_project_does_not_show_the_picture_of_the_last_one ... FAILED
+test timeline::layer_list_tests::parent_choices_follow_edits_and_project_replacement ... ok
+test timeline::tests::graph::reveal_comp_in_project_and_flowchart ... ok
+test timeline::tests::layers::a_project_item_dropped_on_a_media_property_is_shown_there ... ok
+thread 'tests::followed_frames::another_project_does_not_show_the_picture_of_the_last_one' (19142) panicked at crates/bae-ui-motion/src/tests/frame_rates.rs:30:10:
+called `Result::unwrap()` on an `Err` value: Unsupported("no encoder for H264")
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+thread 'tests::viewer_frames::another_comp_or_project_does_not_show_the_picture_of_the_last_one' (19243) panicked at crates/bae-ui-motion/src/tests/frame_rates.rs:30:10:
+called `Result::unwrap()` on an `Err` value: Unsupported("no encoder for H264")
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+test result: FAILED. 67 passed; 2 failed; 1 ignored; 0 measured; 1034 filtered out; finished in 2.84s
+
+error: test failed, to rerun pass `-p bae-ui-motion --lib`
+error: 1 target failed:
+    `-p bae-ui-motion --lib`
+ok 83s   -p bae-render --test render --features bae-gpu/vulkan -- display : 2 passed, 0 failed, 0 ignored
+linux: done, 10 minutes, 14:50 UTC

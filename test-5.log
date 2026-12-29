@@ -1,0 +1,9 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 22s
+     Running tests/render.rs (target/debug/build/bae-render/7970b293e6972389/out/render-7970b293e6972389)
+
+running 2 tests
+test viewers_apply_the_display_transform ... ok
+test the_first_frame_for_a_display_has_its_colours ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 30 filtered out; finished in 0.27s
+

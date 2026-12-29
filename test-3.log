@@ -1,0 +1,28 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.97s
+     Running tests/identity.rs (target/debug/build/bae-sync/8c547adfddc73c1a/out/identity-8c547adfddc73c1a)
+
+running 21 tests
+test a_manual_re_creation_with_the_same_name_and_type_is_a_modification ... ok
+test a_name_that_only_looks_like_a_collision_suffix_is_kept ... ok
+test diff_ignores_collision_suffixes_between_clients ... ok
+test ambiguous_or_retyped_re_creations_are_new_prims ... ok
+test diff_ignores_collision_suffixes_between_versions ... ok
+test restored_siblings_keep_their_order ... ok
+test real_moves_and_renames_are_still_reported ... ok
+test revert_gives_the_same_result_on_every_client ... ok
+test revert_restores_the_deleted_prim_and_leaves_its_namesake_alone ... ok
+test reverting_a_deleted_folder_with_a_collided_pair ... ok
+test reverting_one_prim_follows_it_across_a_rename ... ok
+test reverting_one_prim_means_the_prim_this_client_shows_there ... ok
+test reverting_one_prim_under_a_renamed_ancestor ... ok
+test reverting_one_prim_puts_back_what_it_had_to_delete ... ok
+test reverting_one_prim_whose_parent_was_replaced ... ok
+test reverting_one_prim_whose_ancestors_are_gone_names_what_to_revert_first ... ok
+test undo_of_delete_still_diffs_as_modified ... ok
+test undoing_the_delete_of_a_suffixed_prim_changes_nothing ... ok
+test undoing_the_delete_of_a_folder_with_a_collided_pair_changes_nothing ... ok
+test revert_is_the_same_on_every_client_with_colliding_names ... ok
+test diff_is_the_same_on_every_client_with_colliding_names ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.23s
+

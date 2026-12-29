@@ -1,0 +1,9 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 59.94s
+     Running tests/every_released_version.rs (target/debug/build/bae-model/a19db8270ba4a965/out/every_released_version-a19db8270ba4a965)
+
+running 2 tests
+test what_a_later_version_put_in_stays ... ok
+test projects_of_every_released_version_open_and_lose_nothing ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+

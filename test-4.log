@@ -1,0 +1,165 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4m 03s
+     Running unittests src/lib.rs (target/debug/build/bae-ui-motion/42d80f923878cc66/out/bae_ui_motion-42d80f923878cc66)
+
+running 70 tests
+test artwork::pictures::tests::pictures_are_beside_the_project ... ok
+test dialogs::ae_import::open_project_resolves_an_installed_effect_before_the_scan_finishes ... ok
+test dialogs::package_project::tests::choices_map_to_pack_options ... ok
+test context_menu::tests::project_item_menu_greys_by_kind ... ok
+test catalog::tests::menus_mark_what_changes_the_project ... ok
+test dialogs::collect_files::tests::collects_the_project_and_writes_the_report ... ok
+test dialogs::package_project::tests::packages_on_the_worker ... ok
+test display_color::tests::a_custom_output_is_simulated ... ok
+test display_color::tests::hdr_frames_end_in_the_windows_extended_space ... ok
+test display_color::tests::managed_projects_convert_to_the_display ... ok
+test display_color::tests::unmanaged_or_off_shows_the_numbers ... ok
+test dialogs::project_settings::tests::menus_of_aces_12_are_after_effects ... ok
+test effects::renumber::tests::an_old_project_is_brought_up_to_date_once_the_plug_in_is_known ... ok
+test display_color::tests::ocio_projects_are_seen_through_their_view ... ok
+test footage_status::tests::footage_next_to_any_project_file_is_found ... ok
+test gpu_preview::frames_tests::the_viewer_says_all_of_the_layers ... ok
+test gpu_preview::hdr_tests::float_frames_read_as_display_values ... ok
+test effects::controls::tests::levels_levels_show_in_the_projects_units ... ok
+test effects::tests::eight_bpc_effects_are_marked_in_deeper_projects ... ok
+test gpu_preview::hdr_tests::viewer_republishes_after_leaving_hdr_at_the_same_size ... ok
+test gpu_preview::hdr_tests::viewer_republishes_after_an_incomplete_first_frame ... ok
+test project::search_filter_tests::project_search_filters_used_and_unused_items_live ... ok
+test project::search_filter_tests::typing_missing_shows_filter_suggestions_and_clicking_applies_filter ... ok
+test render_queue::tests::clearing_for_another_project_stops_and_empties ... ok
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test session::tests::a_replaced_project_keeps_the_audio_device_and_play_opens_a_missing_one ... ok
+test session::tests::another_project_keeps_what_is_not_the_last_ones ... ok
+test session::tests::another_project_shows_its_own_output_and_pastes_what_there_is ... ok
+test tests::composition_settings_follows_the_project_panel_selection ... ok
+test tests::demo_project_builds_and_renders ... ok
+test tests::double_clicking_the_empty_project_panel_opens_import_file ... ok
+test tests::dropped_aep_imports_into_the_project_panel_and_opens_elsewhere ... ok
+test tests::dropped_bae_project_opens_wherever_it_lands ... ok
+test tests::effects_in_use::only_effects_the_project_uses_count ... ok
+test tests::enter_on_a_focused_button_does_not_rename_in_the_project_panel ... ok
+test tests::followed_frames::another_project_does_not_show_the_picture_of_the_last_one ... FAILED
+test gpu_preview::hdr_tests::successive_frames_render_continuously_until_they_stop ... ok
+test dialogs::photoshop_layers::tests::deep_projects_write_deep_files ... ok
+test tests::gpu_preview_renders_a_value_drag_in_the_background ... ok
+test import::auto_reload::tests::changed_footage_of_an_opened_project_is_read_again ... ok
+test tests::import_file_and_files_dropped_on_the_project_panel ... ok
+test tests::model_placement::models_of_older_projects_stay_as_they_were ... ok
+test tests::panels_render_a_project ... ok
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test tests::panels_that_change_the_project_are_marked ... ok
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test tests::playback_after_opening_a_project_uses_the_audio_clock ... ok
+test tests::playback_survey::vector_effects::projection_masks_and_shutter_precede_vector_effects ... ok
+test tests::gpu_preview_renders_viewer_edits_in_the_background ... ok
+test tests::gpu_preview_publishes_the_rendered_comp ... ok
+test tests::project_columns::a_column_is_dragged_in_a_slow_frame ... ok
+test tests::project_columns::column_headers_can_be_dragged_to_reorder ... ok
+test tests::project_columns::escape_gives_a_dragged_column_back ... ok
+test tests::gpu_preview_keeps_blurred_solids_in_their_box ... ok
+test tests::project_delete_asks_for_items_in_use ... ok
+test tests::project_panel_renames_the_item_another_panel_asks_for ... ok
+test tests::project_render_settings_button_opens_project_settings ... ok
+test tests::project_rows::a_thousand_rows_go_by ... ignored, a measurement
+test tests::playback_worker::view_changes_and_edits_keep_the_restored_project ... ok
+test tests::project_rows::files_that_change_meanwhile_have_their_pictures ... ok
+test tests::replace_source_project_flowchart_and_last_comp ... ok
+test tests::reveal_in_project_and_remember_interpretation ... ok
+test tests::timeline_and_project_rename_commit_on_enter_and_click_away ... ok
+test tests::viewer_frames::another_comp_or_project_does_not_show_the_picture_of_the_last_one ... FAILED
+test timeline::layer_list_tests::parent_choices_follow_edits_and_project_replacement ... ok
+test timeline::tests::graph::reveal_comp_in_project_and_flowchart ... ok
+test timeline::tests::layers::a_project_item_dropped_on_a_media_property_is_shown_there ... ok
+test timeline::tests::layers::timeline_blank_rename_asks_the_project_panel ... ok
+test timeline::tests::nested_times::the_times_a_project_was_left_with_stay ... ok
+test viewer::tests::guides::display_color_management_and_simulate_output ... ok
+test tests::project_columns::names_deep_in_folders_stay_in_their_column ... ok
+test tests::playback_worker::a_project_setting_changes_the_frames_in_memory ... ok
+test tests::project_rows::the_rows_that_are_seen_have_their_pictures ... ok
+
+failures:
+
+---- tests::followed_frames::another_project_does_not_show_the_picture_of_the_last_one stdout ----
+
+thread 'tests::followed_frames::another_project_does_not_show_the_picture_of_the_last_one' (19142) panicked at crates/bae-ui-motion/src/tests/frame_rates.rs:30:10:
+called `Result::unwrap()` on an `Err` value: Unsupported("no encoder for H264")
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: core::result::unwrap_failed
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/result.rs:1870:5
+   3: unwrap<alloc::boxed::Box<dyn bae_media::export::Encoder, alloc::alloc::Global>, bae_media::source::MediaError>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/result.rs:1232:23
+   4: movie
+             at ./src/tests/frame_rates.rs:30:10
+   5: scenes
+             at ./src/tests/followed_frames.rs:24:5
+   6: another_project_does_not_show_the_picture_of_the_last_one
+             at ./src/tests/followed_frames.rs:256:32
+   7: bae_ui_motion::tests::followed_frames::another_project_does_not_show_the_picture_of_the_last_one::{closure#0}
+             at ./src/tests/followed_frames.rs:254:63
+   8: <bae_ui_motion::tests::followed_frames::another_project_does_not_show_the_picture_of_the_last_one::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+   9: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- tests::viewer_frames::another_comp_or_project_does_not_show_the_picture_of_the_last_one stdout ----
+
+thread 'tests::viewer_frames::another_comp_or_project_does_not_show_the_picture_of_the_last_one' (19243) panicked at crates/bae-ui-motion/src/tests/frame_rates.rs:30:10:
+called `Result::unwrap()` on an `Err` value: Unsupported("no encoder for H264")
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: core::result::unwrap_failed
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/result.rs:1870:5
+   3: unwrap<alloc::boxed::Box<dyn bae_media::export::Encoder, alloc::alloc::Global>, bae_media::source::MediaError>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/result.rs:1232:23
+   4: movie
+             at ./src/tests/frame_rates.rs:30:10
+   5: scenes
+             at ./src/tests/followed_frames.rs:24:5
+   6: another_comp_or_project_does_not_show_the_picture_of_the_last_one
+             at ./src/tests/viewer_frames.rs:132:32
+   7: bae_ui_motion::tests::viewer_frames::another_comp_or_project_does_not_show_the_picture_of_the_last_one::{closure#0}
+             at ./src/tests/viewer_frames.rs:130:71
+   8: <bae_ui_motion::tests::viewer_frames::another_comp_or_project_does_not_show_the_picture_of_the_last_one::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+   9: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    tests::followed_frames::another_project_does_not_show_the_picture_of_the_last_one
+    tests::viewer_frames::another_comp_or_project_does_not_show_the_picture_of_the_last_one
+
+test result: FAILED. 67 passed; 2 failed; 1 ignored; 0 measured; 1034 filtered out; finished in 2.84s
+
+error: test failed, to rerun pass `-p bae-ui-motion --lib`
+error: 1 target failed:
+    `-p bae-ui-motion --lib`
