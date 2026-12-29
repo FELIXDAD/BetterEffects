@@ -571,6 +571,7 @@ mod first_drag;
 mod free_transform;
 mod guides;
 mod masks;
+mod mesh_points;
 mod motion_sketch;
 mod navigation;
 mod navigator;
