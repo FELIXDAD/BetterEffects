@@ -598,7 +598,7 @@ impl FootagePanel {
                 ))
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        crate::viewer::guides::options_button(&mut grid, opts, false);
+        crate::viewer::guides::options_button(&mut grid, opts, None);
         let font = theme::body();
         let y = r.center().y;
         let zoom = zoom.map_or_else(

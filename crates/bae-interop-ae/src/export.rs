@@ -371,6 +371,7 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "solid_color",
         "loop",
         "guides",
+        "guide_colors",
         "file:frame_rate",
         "sequence:first_frame",
         "sequence:pattern",
@@ -412,6 +413,7 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "preserve_frame_rate",
         "preserve_resolution",
         "guides",
+        "guide_colors",
     ];
     const LAYER: &[&str] = &[
         "kind",

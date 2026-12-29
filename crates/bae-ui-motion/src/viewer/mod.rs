@@ -37,6 +37,7 @@ pub(crate) use follow::merged;
 mod free_transform;
 mod gizmo3d;
 mod group_edit;
+pub(crate) mod guide_menu;
 pub(crate) mod guides;
 pub(crate) mod layer_masks;
 mod layout;
