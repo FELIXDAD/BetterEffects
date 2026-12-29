@@ -12,8 +12,10 @@
 //! drawn disabled.
 
 mod expression_preview;
+mod memory_bar;
 mod skins;
 
+pub use memory_bar::MemoryBar;
 pub use skins::{EXPORT_SKIN, IMPORT_SKIN};
 
 use bae_prefs::schema::{self, Item, Kind, PAGES, Pref, Style};
@@ -42,6 +44,8 @@ const CONTENT_GAP: f32 = 8.0;
 /// Width of OK, Cancel, Previous and Next (wider for longer texts).
 const BUTTON_W: f32 = 62.0;
 const BUTTON_GAP: f32 = 8.0;
+/// The dropdowns of Memory & CPU ▸ Performance.
+const CHOICE_W: f32 = 240.0;
 
 /// Several AE 26 group titles stay in English in the Chinese Preferences dialog.
 fn tr(en: &str) -> &str {
@@ -55,6 +59,11 @@ fn tr(en: &str) -> &str {
         return en;
     }
     crate::i18n::tr(en)
+}
+
+/// A label of the dialog in the UI language.
+pub fn text(en: &str) -> &str {
+    tr(en)
 }
 
 /// Window title: "Preferences" on both platforms. On macOS the app menu item reads
@@ -329,24 +338,58 @@ pub enum Outcome {
 /// `choose:<key>` for Choose…).
 pub type Request = String;
 
+/// A row of a table the host fills ([`SettingsDialog::set_table`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TableRow {
+    pub cells: Vec<String>,
+    /// Which of [`SettingsDialog::with_row_buttons`] do something for this row.
+    pub buttons: &'static [&'static str],
+}
+
+/// A note of those the host fills in ([`SettingsDialog::set_notes`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Note {
+    /// What it is about.
+    pub name: String,
+    pub text: String,
+    /// Where that is; also shown when the pointer is on it.
+    pub path: String,
+}
+
+/// Memory & CPU ▸ Performance Level.
+#[derive(Clone, Copy)]
+pub struct Levels {
+    /// The level Automatic is on this computer, as the preference has it.
+    pub automatic: &'static str,
+    /// What a level decides here ([`bae_prefs::keys::LEVEL_DETAILS`]).
+    pub details: fn(&str) -> Vec<(&'static str, Value)>,
+}
+
 /// The Preferences window.
 #[derive(Default)]
 pub struct SettingsDialog {
     installed_ram: Option<u64>,
-    /// The GPU memory budget the system gives BAE and the card's own memory
-    /// (Memory & CPU ▸ GPU Memory).
-    gpu_memory: Option<(u64, u64)>,
+    /// Memory & CPU ▸ GPU Memory.
+    memory_bar: MemoryBar,
+    /// The [`Item::Fold`]s that are open, by title.
+    open_folds: Vec<&'static str>,
     cache_root: Option<std::path::PathBuf>,
     open: bool,
     confirm_reset: bool,
     save_theme_name: Option<String>,
     display_changed: bool,
     page: usize,
+    /// The page the list was last scrolled to.
+    listed: Option<usize>,
     draft: Preferences,
     requests: Vec<Request>,
     audio_device: String,
     system_output: String,
     audio_outputs: std::sync::Arc<[(String, String)]>,
+    levels: Option<Levels>,
+    /// The graphics cards of this computer, and the one in use.
+    graphics_cards: Vec<String>,
+    graphics_card: String,
     audio_channels: u16,
     audio_rate: u32,
     audio_buffer_ms: Option<f64>,
@@ -355,8 +398,18 @@ pub struct SettingsDialog {
     host_buttons: Vec<String>,
     /// Host buttons the host greys for now ([`Self::set_button_enabled`]).
     greyed_buttons: Vec<String>,
+    /// Buttons that are not drawn.
+    left_out: Vec<String>,
     /// Values the host fills in for `<…>` placeholders ([`Self::set_info`]).
     infos: Vec<(String, String)>,
+    /// The rows of the tables the host fills, by the table's label; and which row of which
+    /// is chosen.
+    tables: Vec<(&'static str, Vec<TableRow>)>,
+    chosen: Option<(&'static str, usize)>,
+    /// The notes the host fills in, each a name with a text, by their title.
+    notes: Vec<(&'static str, Vec<Note>)>,
+    /// Host buttons for the row chosen.
+    row_buttons: &'static [&'static str],
     /// The UI language when the window opened and the Language value shown: a
     /// new choice switches the UI at once, Cancel switches it back.
     lang_at_open: Option<(crate::i18n::Lang, String)>,
@@ -372,7 +425,12 @@ pub struct SettingsDialog {
     color_before: Option<(&'static str, String)>,
     /// A custom skin's color being picked: the skin before, for Cancel.
     skin_edit: Option<skins::SkinEdit>,
+    /// Draws the page called About ([`Self::with_about`]).
+    about: Option<HostPage>,
 }
+
+/// A page only the host can draw; what was pressed on it that the host has to run.
+pub type HostPage = Box<dyn FnMut(&mut Ui) -> Option<&'static str> + Send>;
 
 impl SettingsDialog {
     /// Update the Audio page from the already-open preview stream.
@@ -396,10 +454,29 @@ impl SettingsDialog {
         self.audio_buffer_ms = buffer_ms;
     }
 
+    /// The page called About: it has pictures and links of the program's own.
+    pub fn with_about(mut self, page: HostPage) -> Self {
+        self.about = Some(page);
+        self
+    }
+
+    /// The names of this computer's graphics cards, and that of the one BAE draws with (set
+    /// before [`Self::open`]).
+    pub fn set_graphics_cards(&mut self, cards: Vec<String>, used: &str) {
+        self.graphics_cards = cards;
+        used.clone_into(&mut self.graphics_card);
+    }
+
     /// Buttons the host handles from [`Self::take_requests`]; every other button
     /// is drawn disabled.
     pub fn with_host_buttons(mut self, ids: &[&str]) -> Self {
         self.host_buttons = ids.iter().map(|s| (*s).to_owned()).collect();
+        self
+    }
+
+    /// Buttons of the pages that this host has no use for: they are not drawn.
+    pub fn without_buttons(mut self, ids: &[&str]) -> Self {
+        self.left_out = ids.iter().map(|s| (*s).to_owned()).collect();
         self
     }
 
@@ -421,6 +498,37 @@ impl SettingsDialog {
         }
     }
 
+    /// Fills the table called `label`; the row that was chosen stays so if it is still there.
+    pub fn set_table(&mut self, label: &'static str, rows: Vec<TableRow>) {
+        let chosen = self.chosen_row(label).cloned();
+        self.chosen = self.chosen.take().filter(|(of, _)| *of != label);
+        if let Some(at) = chosen.and_then(|c| rows.iter().position(|r| r.cells == c.cells)) {
+            self.chosen = Some((label, at));
+        }
+        self.tables.retain(|(of, _)| *of != label);
+        self.tables.push((label, rows));
+    }
+
+    /// Fills the notes called `title`.
+    pub fn set_notes(&mut self, title: &'static str, notes: Vec<Note>) {
+        self.notes.retain(|(of, _)| *of != title);
+        self.notes.push((title, notes));
+    }
+
+    /// The row chosen in the table called `label`.
+    pub fn chosen_row(&self, label: &str) -> Option<&TableRow> {
+        let (of, at) = self.chosen.filter(|(of, _)| *of == label)?;
+        let (_, rows) = self.tables.iter().find(|(l, _)| *l == of)?;
+        rows.get(at)
+    }
+
+    /// Host buttons that are for the row chosen in a table: greyed while it is none they do
+    /// something for ([`TableRow::buttons`]).
+    pub fn with_row_buttons(mut self, ids: &'static [&'static str]) -> Self {
+        self.row_buttons = ids;
+        self
+    }
+
     pub fn with_cache_root(mut self, root: Option<std::path::PathBuf>) -> Self {
         self.cache_root = root;
         self
@@ -431,11 +539,25 @@ impl SettingsDialog {
         self
     }
 
-    /// The GPU memory budget the system gives BAE and the graphics card's
-    /// own memory, in bytes (known once the GPU is in use; set before
-    /// [`Self::open`]).
-    pub fn set_gpu_memory(&mut self, budget_and_total: Option<(u64, u64)>) {
-        self.gpu_memory = budget_and_total;
+    /// Known once the GPU is in use; set before [`Self::open`].
+    pub fn set_levels(&mut self, levels: Levels) {
+        self.levels = Some(levels);
+    }
+
+    /// The details show what the level stands for, not what somebody once set.
+    fn show_level(&mut self) {
+        let level = self.draft.str(bae_prefs::keys::PERFORMANCE_LEVEL);
+        if let Some(levels) = self.levels
+            && level != "custom"
+        {
+            let details = (levels.details)(level);
+            self.draft.show_level(&details);
+        }
+    }
+
+    /// Who has the graphics memory now.
+    pub fn set_memory_bar(&mut self, bar: MemoryBar) {
+        self.memory_bar = bar;
     }
 
     /// Opens on `page` (an id like `grids_guides`; unknown or `None`: the first
@@ -444,10 +566,12 @@ impl SettingsDialog {
         self.page = page
             .and_then(|id| PAGES.iter().position(|p| p.id == id))
             .unwrap_or(0);
+        self.listed = None;
         self.draft = current.clone();
         if let Some(total) = self.installed_ram {
             self.draft.set_installed_ram(total);
         }
+        self.show_level();
         self.open = true;
         self.confirm_reset = false;
         self.save_theme_name = None;
@@ -479,6 +603,9 @@ impl SettingsDialog {
             self.display_changed |= visual_setting(key);
             if key == "disk.disk_cache_folder" {
                 self.request_disk_measurement();
+            }
+            if key == bae_prefs::keys::PERFORMANCE_LEVEL {
+                self.show_level();
             }
         }
     }
@@ -516,7 +643,9 @@ impl SettingsDialog {
         let mut outcome = Outcome::None;
         // Clicks outside the window do nothing (modal), without dimming the app.
         let screen = ctx.content_rect();
-        egui::Area::new(egui::Id::new("bae-settings-blocker"))
+        let blocker = egui::Id::new("bae-settings-blocker");
+        crate::panel::set_see_through(ctx, blocker);
+        egui::Area::new(blocker)
             .order(egui::Order::Middle)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -695,6 +824,11 @@ impl SettingsDialog {
                     color::TEXT
                 },
             );
+            // In a low window the list is longer than its room.
+            if selected && self.listed != Some(i) {
+                self.listed = Some(i);
+                ui.scroll_to_rect_animation(rect, None, egui::style::ScrollAnimation::none());
+            }
             if resp.clicked() {
                 self.page = i;
             }
@@ -704,7 +838,12 @@ impl SettingsDialog {
     /// `items` with the labels of their fields right-aligned in one column.
     fn aligned(&mut self, ui: &mut Ui, items: &'static [Item]) {
         let widest = |ui: &Ui, label: fn(&'static Item) -> Option<&'static str>| {
-            items.iter().filter_map(label).fold(0.0_f32, |width, text| {
+            // (What is shut away lines up with the rest once it is open.)
+            let all = items.iter().flat_map(|item| match item {
+                Item::Fold(_, inside) => inside.iter(),
+                item => std::slice::from_ref(item).iter(),
+            });
+            all.filter_map(label).fold(0.0_f32, |width, text| {
                 let font = crate::theme::body();
                 let galley = ui
                     .painter()
@@ -766,7 +905,13 @@ impl SettingsDialog {
                             dialog::at_x(ui, half);
                             self.column = self.second;
                         }
-                        self.item(ui, item);
+                        match item {
+                            // A word on what is before it.
+                            Item::Info(note, "") if i > 0 => {
+                                ui.label(RichText::new(tr(note)).color(color::TEXT_DIM));
+                            }
+                            item => self.item(ui, item),
+                        }
                         // Only the row's first label is in the column.
                         self.column = 0.0;
                         ui.add_space(10.0);
@@ -788,6 +933,25 @@ impl SettingsDialog {
                 });
                 ui.add_space(8.0);
             }
+            Item::Fold(title, list) => {
+                let mut open = self.open_folds.contains(title);
+                let shut = !open;
+                ui.horizontal(|ui| {
+                    let text = crate::form::label_to(ui, self.column, tr(title));
+                    let text = ui.interact(text.rect, text.id.with("open"), egui::Sense::click());
+                    widgets::disclosure(ui, &mut open);
+                    open ^= text.clicked();
+                });
+                match (shut, open) {
+                    (true, true) => self.open_folds.push(*title),
+                    (false, false) => self.open_folds.retain(|open| open != title),
+                    _ => {}
+                }
+                if open {
+                    self.items(ui, list);
+                }
+            }
+            Item::Button(id, _) if self.left_out.iter().any(|out| out == id) => {}
             Item::Button(id, label) => {
                 if *id == "scripting_expressions.expr_save_theme" {
                     if dialog::button(ui, tr(label), 0.0).clicked() {
@@ -836,11 +1000,6 @@ impl SettingsDialog {
                                     << 30,
                             )
                         }),
-                        "<GpuMemoryForBAE> GB" => self.gpu_memory.map(|(budget, _)| {
-                            budget / 100
-                                * self.draft.int("memory_cpu.max_gpu_memory_percent").max(0) as u64
-                        }),
-                        "<GpuMemoryTotal> GB" => self.gpu_memory.map(|(_, total)| total),
                         _ => None,
                     };
                     let formatted;
@@ -860,6 +1019,10 @@ impl SettingsDialog {
                     }
                 });
             }
+            Item::Table(label, columns) if self.tables.iter().any(|(l, _)| l == label) => {
+                ui.label(tr(label));
+                self.table(ui, label, columns);
+            }
             Item::Table(label, columns) => {
                 ui.label(tr(label));
                 egui::Frame::new()
@@ -876,6 +1039,31 @@ impl SettingsDialog {
                         ui.add_space(40.0);
                     });
             }
+            Item::Notes(title) => {
+                let notes = self.notes.iter().find(|(of, _)| of == title);
+                let notes = notes.map(|(_, notes)| &notes[..]).unwrap_or_default();
+                if notes.is_empty() {
+                    return;
+                }
+                ui.label(tr(title));
+                for note in notes {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&note.name).color(color::TEXT_STRONG));
+                        let path = RichText::new(&note.path).color(color::TEXT_DIM);
+                        let shown = ui.add(egui::Label::new(path).truncate());
+                        shown.on_hover_text(&note.path);
+                    });
+                    ui.add(egui::Label::new(&note.text).wrap());
+                }
+                ui.add_space(8.0);
+            }
+            Item::Preview("about") => {
+                let pressed = self.about.as_mut().and_then(|draw| draw(ui));
+                self.requests.extend(pressed.map(str::to_owned));
+            }
+            Item::Preview("graphics_memory") => {
+                memory_bar::row(ui, self.column, &self.memory_bar);
+            }
             Item::Preview(_) => expression_preview::show(ui, &self.draft),
             Item::When(w, item) => {
                 let on = self.draft.holds(w);
@@ -889,8 +1077,94 @@ impl SettingsDialog {
         }
     }
 
+    /// A table with the host's rows; a click chooses one. The first column takes what the
+    /// others leave.
+    fn table(&mut self, ui: &mut Ui, label: &'static str, columns: &[&str]) {
+        const ROW: f32 = 20.0;
+        const LINES: f32 = 13.0;
+        let font = crate::theme::body();
+        let rows = self.tables.iter().find(|(l, _)| *l == label);
+        let rows = rows.map(|(_, rows)| rows.clone()).unwrap_or_default();
+        let wide = |ui: &Ui, text: &str| {
+            let galley = (ui.painter()).layout_no_wrap(text.to_owned(), font.clone(), color::TEXT);
+            galley.size().x.ceil()
+        };
+        let others: Vec<f32> = (1..columns.len())
+            .map(|c| {
+                let cells = rows.iter().filter_map(|r| r.cells.get(c));
+                let widest = cells.fold(0.0_f32, |w, cell| w.max(wide(ui, cell)));
+                widest.max(wide(ui, tr(columns[c]))) + 16.0
+            })
+            .collect();
+        egui::Frame::new()
+            .fill(color::FIELD)
+            .inner_margin(4)
+            .show(ui, |ui| {
+                let width = ui.available_width() - 4.0;
+                let first = (width - others.iter().sum::<f32>()).max(80.0);
+                // Each cell's text in its column, cut where that ends.
+                let line =
+                    |ui: &Ui, rect: egui::Rect, cells: &mut dyn Iterator<Item = &str>, color| {
+                        let mut x = rect.left() + 4.0;
+                        for (cell, width) in cells.zip(std::iter::once(&first).chain(&others)) {
+                            let mut job = egui::text::LayoutJob::simple_singleline(
+                                cell.to_owned(),
+                                font.clone(),
+                                color,
+                            );
+                            job.wrap = egui::text::TextWrapping::truncate_at_width(width - 12.0);
+                            let galley = ui.painter().layout_job(job);
+                            let y = rect.center().y - galley.size().y / 2.0;
+                            ui.painter().galley(egui::pos2(x, y), galley, color);
+                            x += width;
+                        }
+                    };
+                let (head, _) = ui.allocate_exact_size(vec2(width, ROW), egui::Sense::hover());
+                line(
+                    ui,
+                    head,
+                    &mut columns.iter().map(|c| tr(c)),
+                    color::TEXT_DIM,
+                );
+                let list = egui::ScrollArea::vertical().id_salt(label);
+                list.max_height(ROW * LINES)
+                    .min_scrolled_height(ROW * LINES)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for (i, row) in rows.iter().enumerate() {
+                            let size = vec2(width, ROW);
+                            let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+                            let on = self.chosen == Some((label, i));
+                            let name = row.cells.join(", ");
+                            let kind = egui::WidgetType::SelectableLabel;
+                            let resp = resp.labeled_toggle(kind, &name, on);
+                            if on || resp.hovered() {
+                                let fill = if on { color::HOVER } else { color::PANEL };
+                                ui.painter().rect_filled(rect, 0.0, fill);
+                            }
+                            line(
+                                ui,
+                                rect,
+                                &mut row.cells.iter().map(String::as_str),
+                                color::TEXT,
+                            );
+                            if resp.clicked() {
+                                self.chosen = Some((label, i));
+                            }
+                            if let Some(whole) = row.cells.first() {
+                                resp.on_hover_text(whole);
+                            }
+                        }
+                    });
+            });
+    }
+
     /// Whether the host runs a button (others are drawn disabled).
     fn handles(&self, id: &str) -> bool {
+        if self.row_buttons.contains(&id) {
+            let row = self.chosen.and_then(|(label, _)| self.chosen_row(label));
+            return row.is_some_and(|row| row.buttons.contains(&id));
+        }
         let id = if id.starts_with("choose:") {
             "choose"
         } else {
@@ -908,14 +1182,19 @@ impl SettingsDialog {
         let adobe = p.key != bae_prefs::keys::COLOR_THEME
             || self.draft.str(bae_prefs::keys::SKIN) == crate::skin::ADOBE;
         let enabled = !p.unsupported && self.draft.enabled(p) && adobe;
-        dialog::enabled_ui(ui, enabled, |ui| {
-            line(ui, tall_kind(&p.kind), |ui| {
-                if p.indent {
-                    ui.add_space(18.0);
-                }
-                self.control(ui, p)
+        let row = ui.scope(|ui| {
+            dialog::enabled_ui(ui, enabled, |ui| {
+                line(ui, tall_kind(&p.kind), |ui| {
+                    if p.indent {
+                        ui.add_space(18.0);
+                    }
+                    self.control(ui, p)
+                });
             });
         });
+        if !p.hint.is_empty() {
+            row.response.on_hover_text(tr(p.hint));
+        }
     }
 
     fn control(&mut self, ui: &mut Ui, p: &'static Pref) {
@@ -1030,6 +1309,35 @@ impl SettingsDialog {
                     self.set(p.key, choices[selected].0.to_owned());
                 }
             }
+            Kind::GraphicsCard => {
+                self.label(ui, shown);
+                let current = draft.str(p.key);
+                let automatic = match current.is_empty() {
+                    true => format!("{} - {}", tr("Automatic"), self.graphics_card),
+                    false => tr("Automatic").to_owned(),
+                };
+                let mut names = vec![""];
+                names.extend(self.graphics_cards.iter().map(String::as_str));
+                // (One that is not in the computer now.)
+                if !names.contains(&current) {
+                    names.push(current);
+                }
+                let mut selected = names.iter().position(|n| *n == current).unwrap_or(0);
+                let mut labels = names.clone();
+                labels[0] = &automatic;
+                if tall(ui, |ui| {
+                    // (As wide as the level above it, unless a name is longer.)
+                    let width = crate::form::dropdown_width(ui, &labels);
+                    let width = width.clamp(CHOICE_W, CHOICE_W + 120.0);
+                    widgets::dropdown_with_source(ui, p.key, &mut selected, &labels, width, |_| {
+                        Some(crate::a11y::VERBATIM_VALUE)
+                    })
+                })
+                .changed()
+                {
+                    self.set(p.key, names[selected].to_owned());
+                }
+            }
             Kind::Choice { options, style } => {
                 let current = draft.str(p.key).to_owned();
                 match style {
@@ -1054,6 +1362,39 @@ impl SettingsDialog {
                                 let name = names[selected].to_owned();
                                 self.draft.select_expression_theme(&name);
                             }
+                        }
+                    }
+                    Style::Dropdown if p.key == bae_prefs::keys::PERFORMANCE_LEVEL => {
+                        self.label(ui, shown);
+                        let name = |key: &str| {
+                            let option = options.iter().find(|option| option.value == key);
+                            option.map_or("", |option| tr(option.label))
+                        };
+                        let automatic = match self.levels {
+                            Some(levels) => format!(
+                                "{} ({})",
+                                name("auto"),
+                                tr("now: {level}").replace("{level}", name(levels.automatic))
+                            ),
+                            None => name("auto").to_owned(),
+                        };
+                        // (Custom is what it becomes, not what one chooses.)
+                        let shown: Vec<_> = (options.iter())
+                            .filter(|option| option.value != "custom" || current == "custom")
+                            .collect();
+                        let names: Vec<_> = (shown.iter())
+                            .map(|option| match option.value {
+                                "auto" => automatic.as_str(),
+                                _ => tr(option.label),
+                            })
+                            .collect();
+                        let selected = shown.iter().position(|option| option.value == current);
+                        let mut selected = selected.unwrap_or(0);
+                        let r = tall(ui, |ui| {
+                            widgets::dropdown(ui, p.key, &mut selected, &names, CHOICE_W)
+                        });
+                        if r.changed() {
+                            self.set(p.key, shown[selected].value);
                         }
                     }
                     Style::Dropdown => {
@@ -1289,6 +1630,7 @@ fn second_label(item: &'static Item) -> Option<&'static str> {
 fn tall_kind(kind: &Kind) -> bool {
     match kind {
         Kind::AudioOutput
+        | Kind::GraphicsCard
         | Kind::Label
         | Kind::Color
         | Kind::Text

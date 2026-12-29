@@ -1,5 +1,5 @@
 use crate::import::ImportDefaults;
-use bae_interop_psd::import::Document;
+use bae_interop_psd::import::{Document, Was};
 use bae_model::{
     PrimPath,
     psd::{LayerImage, LayerKey},
@@ -27,6 +27,8 @@ pub struct PhotoshopDialog {
     folder: Option<String>,
     defaults: ImportDefaults,
     replace: Option<(PrimPath, Option<LayerImage>, Option<String>)>,
+    /// `replace` gives way to a composition of the file's layers.
+    layered: bool,
     loaded: Option<Arc<OnceLock<Result<Prepared, String>>>>,
     kind: ImportKind,
     single: bool,
@@ -50,6 +52,7 @@ impl PhotoshopDialog {
             folder,
             defaults,
             replace: None,
+            layered: false,
             loaded: None,
             kind,
             single: false,
@@ -71,6 +74,13 @@ impl PhotoshopDialog {
                 .map(str::to_owned),
         ));
     }
+    /// Replace Footage ▸ With Layered Comp: `item` gives way to a composition of the file,
+    /// its layers as large as what is in them (AE 26.2.1).
+    pub(crate) fn replace_with_comp(&mut self, item: PrimPath) {
+        self.kind = ImportKind::RetainSize;
+        self.layered = true;
+        self.replace = Some((item, None, None));
+    }
     pub(crate) fn ui(&mut self, ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
         let slot = self
             .loaded
@@ -78,7 +88,7 @@ impl PhotoshopDialog {
                 let slot = Arc::new(OnceLock::new());
                 let result = slot.clone();
                 let path = self.path.clone();
-                let refresh = self.replace.is_some();
+                let refresh = self.replace.is_some() && !self.layered;
                 let redraw = ctx.clone();
                 if let Err(e) =
                     std::thread::Builder::new()
@@ -125,9 +135,15 @@ impl PhotoshopDialog {
         };
         let doc = &prepared.document;
         if let Some((item, sel, name)) = &self.replace {
+            if self.layered && doc.layers.is_empty() {
+                let file = self.path.display();
+                let text = format!("{file}\n{}", tr("The file has no layers."));
+                super::alert(cx, tr("Replace Footage File"), text);
+                return false;
+            }
             let mut selected = *sel;
             if let Some(s) = &mut selected {
-                let Some(key) = doc.replacement(s.key, name.as_deref()) else {
+                let Some(key) = doc.replacement(&Was::new(s.key, name.as_deref())) else {
                     super::alert(
                         cx,
                         tr("Replace Footage File"),
@@ -262,51 +278,6 @@ impl PhotoshopDialog {
     }
 }
 
-/// The layered file at `path`, read here and now.
-fn read(path: &std::path::Path) -> Result<Document, String> {
-    let file = bae_media::psd::prepare(path, false).map_err(|e| e.to_string())?;
-    let document = bae_interop_psd::import::describe(&file).map_err(|e| e.to_string())?;
-    bae_media::psd::keep_for_open(file);
-    Ok(document)
-}
-
-/// A script's import of the file at `path` as one picture, its layers merged.
-pub(crate) fn merged_footage(path: &std::path::Path) -> Result<bae_motion::ImportFile, String> {
-    use bae_model::Value;
-    let document = read(path)?;
-    if !document.merged {
-        return Err(format!("{} has no saved composite", path.display()));
-    }
-    let [width, height] = document.size;
-    Ok(bae_motion::ImportFile {
-        path: path.to_string_lossy().into_owned(),
-        name: None,
-        attrs: std::collections::BTreeMap::from([
-            ("width".into(), Value::Int(width.into())),
-            ("height".into(), Value::Int(height.into())),
-            ("has_video".into(), Value::Bool(true)),
-            ("has_audio".into(), Value::Bool(false)),
-            ("alpha_mode".into(), Value::Enum("straight".into())),
-        ]),
-        folder: None,
-        markers: Vec::new(),
-    })
-}
-
-/// A script's import of the layered file at `path` as a composition: what
-/// `item.import_photoshop` takes, its layer styles editable.
-pub(crate) fn script_photoshop(
-    path: &std::path::Path,
-    kind: ImportKind,
-) -> Result<serde_json::Value, String> {
-    let document = read(path)?;
-    let defaults = ImportDefaults::default();
-    Ok(serde_json::json!({
-        "file": path, "document": document, "kind": kind, "editable": true, "ignore_styles": false,
-        "fps": defaults.sequence_fps, "duration": defaults.still_duration, "parent": "/",
-    }))
-}
-
 fn label(kind: ImportKind) -> &'static str {
     match kind {
         ImportKind::Footage => "Footage",
@@ -317,6 +288,7 @@ fn label(kind: ImportKind) -> &'static str {
 pub(crate) const ZH: &[(&str, &str)] = &[
     ("Import Photoshop File", "导入 Photoshop 文件"),
     ("Reading layers...", "正在读取图层…"),
+    ("The file has no layers.", "这个文件没有图层。"),
     ("Import Kind", "导入种类"),
     ("Footage", "素材"),
     ("Composition", "合成"),

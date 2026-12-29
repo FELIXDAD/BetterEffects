@@ -13,7 +13,7 @@ use bae_gpu::GpuContext;
 use bae_model::{FillAndStroke, TextDocument, Time};
 use bae_render::{
     ContentPlane, CustomContent, EncodeContext, FrameBatches, GpuImage, IRect, LayerSource,
-    RenderError, SourceProvider, SourceRequest,
+    MovingContent, RenderError, SourceProvider, SourceRequest,
 };
 use bae_vector::batch::VectorBatch;
 use bae_vector::render::{
@@ -66,20 +66,25 @@ pub fn font_menu_sample(fonts: &mut FontSystem, family: &str, width: u16, height
 /// the font. `None` with per-character styles or a colour or bitmap font
 /// (Vello bakes the transform into those glyphs' paths).
 fn glyph_fragment(text: &TextLayout) -> Option<vello::Scene> {
-    use skrifa::MetadataProvider as _;
-    use skrifa::raw::TableProvider as _;
-    if !text.styles.is_empty() {
+    if !text.styles.is_empty() || text.runs.iter().any(has_own_colors) {
         return None;
-    }
-    for run in &text.runs {
-        let font = skrifa::FontRef::from_index(run.font.data.as_ref(), run.font.index).ok()?;
-        if (font.colr().is_ok() && font.cpal().is_ok()) || !font.bitmap_strikes().is_empty() {
-            return None;
-        }
     }
     let mut scene = vello::Scene::new();
     encode_clipped(&mut scene, text, Affine::IDENTITY, None);
     Some(scene)
+}
+
+/// Whether the run's font may draw its glyphs in colours of its own, or as pictures: they are
+/// larger than their outlines (or it does not parse).
+fn has_own_colors(run: &GlyphRun) -> bool {
+    use skrifa::MetadataProvider as _;
+    use skrifa::raw::TableProvider as _;
+    match skrifa::FontRef::from_index(run.font.data.as_ref(), run.font.index) {
+        Ok(font) => {
+            (font.colr().is_ok() && font.cpal().is_ok()) || !font.bitmap_strikes().is_empty()
+        }
+        Err(_) => true,
+    }
 }
 
 fn encode_clipped(
@@ -589,6 +594,11 @@ impl VectorDraw for TextLayout {
         encode_clipped(scene, self, transform, Some(viewport));
     }
 
+    fn encode_part(&self, scene: &mut vello::Scene, transform: Affine, viewport: Rect) {
+        let part = self.shown_in(transform, viewport, has_own_colors);
+        encode_clipped(scene, &part, transform, Some(viewport));
+    }
+
     fn draw_cpu(&self, ctx: &mut vello_cpu::RenderContext, transform: Affine) {
         draw_cpu(ctx, self, transform);
     }
@@ -709,6 +719,10 @@ impl VectorDraw for PlacedText {
             Some(fragment) => scene.append(fragment, Some(transform)),
             None => self.layout.encode(scene, transform, viewport),
         }
+    }
+
+    fn encode_part(&self, scene: &mut vello::Scene, to_texels: Affine, viewport: Rect) {
+        (self.layout).encode_part(scene, to_texels * self.transform, viewport);
     }
 
     fn draw_cpu(&self, ctx: &mut vello_cpu::RenderContext, to_texels: Affine) {
@@ -1094,6 +1108,36 @@ impl SourceProvider for TextProvider {
             })
             .clone()
     }
+
+    /// Animated characters that only move while the shutter is open.
+    fn moving(&self, contents: &[CustomContent]) -> Option<Vec<MovingContent>> {
+        let source = |c: &CustomContent| {
+            c.data.downcast_ref::<EvaluatedLayer>()?;
+            self.text_source(c).ok()
+        };
+        let sources = contents.iter().map(source).collect::<Option<Vec<_>>>()?;
+        let layouts: Vec<&TextLayout> = sources.iter().map(|s| &*s.layout).collect();
+        let first = contents.first()?;
+        let of = |part: crate::layout::Moving| MovingContent {
+            opacity: part.opacity,
+            places: (part.places.iter())
+                .map(|p| bae_anim::glam::DAffine2::from_cols_array(&p.as_coeffs()))
+                .collect(),
+            content: CustomContent {
+                provider: first.provider.clone(),
+                prim: first.prim.clone(),
+                size: None,
+                hash: part.layout.content_hash(),
+                data: Arc::new(part.layout),
+            },
+        };
+        Some(
+            crate::layout::moving(&layouts)?
+                .into_iter()
+                .map(of)
+                .collect(),
+        )
+    }
 }
 
 impl TextProvider {
@@ -1205,7 +1249,15 @@ fn text_outlines(text: &TextLayout) -> bae_render::source::Outlines {
                 }
                 let contours = &mut out.fills.last_mut().expect("pushed").contours;
                 for path in batch {
-                    bae_render::mask::flatten(matrix * path, 0.25, |el| match el {
+                    // Drawn flat each character is filled by itself. Here they are filled as
+                    // one: where a character of another font lies over it, both have to run the
+                    // same way round.
+                    let path = matrix * path;
+                    let path = match kurbo::Shape::area(&path) < 0. {
+                        true => path.reverse_subpaths(),
+                        false => path,
+                    };
+                    bae_render::mask::flatten(path, 0.25, |el| match el {
                         kurbo::PathEl::MoveTo(p) => contours.push(vec![[p.x, p.y]]),
                         kurbo::PathEl::LineTo(p) => {
                             if let Some(c) = contours.last_mut() {
@@ -1267,6 +1319,11 @@ mod outline_tests {
         let out = text_outlines(&layout);
         let contours: Vec<&Vec<[f64; 2]>> = out.fills.iter().flat_map(|f| &f.contours).collect();
         assert_eq!(contours.len(), 2, "outside and hole");
+        let area = |c: &&Vec<[f64; 2]>| bae_render::model::area::signed_area(c);
+        assert!(
+            contours.iter().map(area).sum::<f64>() > 0.,
+            "whatever way the font's outlines run"
+        );
         let ys: Vec<f64> = contours
             .iter()
             .flat_map(|c| c.iter().map(|p| p[1]))

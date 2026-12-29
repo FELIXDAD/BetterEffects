@@ -26,17 +26,21 @@ pub(super) fn matrix_at(frame: &mut FrameCall, id: u32, t: f64) -> Option<[[f64;
     let layers = frame
         .nested_around(id)
         .map_or(&frame.comp[..], |n| &n.layers);
-    let found = place(layers, id, t);
-    if found.is_none() {
-        if layers.iter().all(|l| l.keys.is_some()) {
-            // An expression, a layer that turns along its path, pixels that are not square.
-            crate::gaps::as_now("a moving layer's transform");
-        } else {
-            // The frame is drawn again with the keyframes.
-            frame.want_layers(LayerDetail::Keys);
-        }
+    if let Some(found) = place(layers, id, t) {
+        return Some(found);
     }
-    found
+    const WHAT: &str = "a moving layer's transform";
+    if layers.iter().any(|l| l.keys.is_none()) {
+        // The frame is drawn again with the keyframes.
+        frame.want_layers(LayerDetail::Keys);
+    } else if frame.nested_around(id).is_none() {
+        // An expression, a layer that turns along its path, pixels that are not square: as
+        // BAE has it then.
+        return frame.then_at(t, WHAT)?.slot(id)?.when.layer.to_world;
+    } else {
+        crate::gaps::as_now(WHAT);
+    }
+    None
 }
 
 /// Layer stream `which` of `slot` at comp second `t`, if BAE sent what it takes.
@@ -64,6 +68,12 @@ fn place(layers: &[CompSlot], id: u32, t: f64) -> Option<[[f64; 4]; 4]> {
             .0
             .to_cols_array_2d(),
     )
+}
+
+/// The matrix of layer `id` of the comp of `layers` if it and its parents were 2D layers, if
+/// BAE sent what it takes.
+pub(super) fn flat(layers: &[CompSlot], id: u32) -> Option<[[f64; 4]; 4]> {
+    Some(world(layers, id, None, layers.len())?.1.to_cols_array_2d())
 }
 
 /// The matrix of layer `id` at comp second `t` (`None`: the frame's), and the one a 2D
@@ -251,6 +261,43 @@ mod tests {
             { all }.all(|(a, b)| (a - b).abs() <= by),
             "{m:?}, not {to:?}"
         );
+    }
+
+    /// Where a 3D text's outlines are (AE 26.2.1): its X and Y rotation, orientation
+    /// and distance do not count, nor its parent's; its Z rotation and scale do.
+    #[test]
+    fn a_3d_layer_is_also_somewhere_in_2d() {
+        let still = |which: i32, v: [f64; 3]| (which, v, v);
+        let mut child = layer(
+            1,
+            LayerKind::Text,
+            [0.0; 3],
+            &[
+                still(POSITION, [30.0, 0.0, 500.0]),
+                still(ROTATE_Y, [40.0, 0.0, 0.0]),
+                still(ORIENTATION, [0.0, 0.0, 25.0]),
+                still(SCALE, [50.0, 200.0, 100.0]),
+            ],
+        );
+        child.facts.as_mut().unwrap().parent = Some(2);
+        let parent = layer(
+            2,
+            LayerKind::Av,
+            [0.0; 3],
+            &[
+                still(POSITION, [100.0, 60.0, 0.0]),
+                still(ROTATE_X, [70.0, 0.0, 0.0]),
+                still(ROTATION, [90.0, 0.0, 0.0]),
+            ],
+        );
+        in_frame(&[child, parent], |call| {
+            let m = flat(&call.frame.as_ref().unwrap().comp, 1).unwrap();
+            let expected = [[0.0, 0.5], [-2.0, 0.0], [100.0, 90.0]];
+            for (row, want) in [m[0], m[1], m[3]].iter().zip(expected) {
+                let near = |k: usize| (row[k] - want[k]).abs() < 1e-9;
+                assert!(near(0) && near(1), "{m:?}");
+            }
+        });
     }
 
     /// Its parent turns a quarter in a second while the layer goes 40 pixels away from it.

@@ -22,7 +22,7 @@
 <p align="center"><sub>BAE is short for BetterEffects. Works with After Effects projects. BAE is an independent program and is not affiliated with Adobe. After Effects is a trademark of Adobe.</sub></p>
 
 <!-- Point "See how it works" at the film once it is out. -->
-<h3 align="center"><a href="https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.6"><ins>Download BAE</ins></a> &nbsp;·&nbsp; <a href="#what-it-does"><ins>See how it works →</ins></a> &nbsp;·&nbsp; <a href="https://github.com/FELIXDAD/bae-promo-film"><ins>Promo film project</ins></a></h3>
+<h3 align="center"><a href="https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.7"><ins>Download BAE</ins></a> &nbsp;·&nbsp; <a href="#what-it-does"><ins>See how it works →</ins></a> &nbsp;·&nbsp; <a href="https://github.com/FELIXDAD/bae-promo-film"><ins>Promo film project</ins></a></h3>
 
 <p align="center">
   <img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/bae-hero.jpg" alt="BAE with the blue motion project: composition, timeline and Properties panel; bottom right, the real record of Claude's MCP calls that built this project" width="960">
@@ -201,17 +201,17 @@ Besides the AE look there are BAE, VS Code, Codex, Claude Code, Dracula and Nord
 - Scripts and extensions　`.jsx` `.jsxbin`　CEP panels
 - Plug-ins　`.aex` (Windows)　`.plugin` (Mac)
 - Video　`.mov` `.mp4` `.m4v` (ProRes, H.264, HEVC, QuickTime Animation); with the optional decoder component also AV1, VP9, CineForm, DNxHD, MXF, WMV and GIF
-- Images　`.png` `.jpg` `.tif` `.exr` `.dpx` `.psd` `.psb` `.webp`
+- Images　`.png` `.jpg` `.tif` `.exr` `.dpx` `.psd` `.psb` `.webp` `.bmp` `.tga`
 - Vector　`.ai` `.pdf`
 - 3D models　`.gltf` `.glb` `.obj` `.fbx`
 - Audio　`.wav` `.aif` `.mp3` `.m4a` `.aac` `.flac`
 - Data　`.json` `.csv`
 
-Export: MP4 and MOV (H.264, HEVC, plus ProRes on the Mac), PNG / JPEG / TIFF / EXR sequences, WAV, and AE scripts (`.jsx`) and Lottie (`.json`).
+Export: MP4 and MOV (H.264, HEVC, plus ProRes on the Mac), PNG / JPEG / TIFF / TGA / EXR sequences, WAV, and AE scripts (`.jsx`) and Lottie (`.json`).
 
 ## Install
 
-Download the file for your system from the [0.2.6 release page](https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.6).
+Download the file for your system from the [0.2.7 release page](https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.7).
 
 - **Mac**: `aarch64-macos.dmg`, Apple silicon, macOS 12 or later. Drag BAE into Applications.
 - **Windows**: `x86_64-windows.zip`, Windows 10 / 11, 64-bit. Unzip everything and run `bae.exe`.
@@ -231,7 +231,7 @@ On Windows, if you see "Windows protected your PC", click More info, then Run an
 
 ## Not there yet
 
-- Saving `.aep` has only been checked with AE 2026: 159 real projects written again by BAE all open in it. Only a few things cannot be written yet: the effects Numbers, Apply Color LUT and Object Matte when they were added in BAE, OCIO colour spaces, film and log colour profiles, and `.spi1d` and `.spi3d` LUTs. BAE lists them before it saves.
+- Saving `.aep` has only been checked with AE 2026: 159 real projects written again by BAE all open in it. Only a few things cannot be written yet: the effects Numbers, Apply Color LUT and Object Matte when they were added in BAE, film and log colour profiles, and `.spi1d` and `.spi3d` LUTs. BAE lists them before it saves.
 - Cineware and mocha shape are not supported; other third-party plug-ins are being checked one by one.
 - Some CC effects match AE only when AE is installed, because BAE then renders them with AE's own plug-ins. Without AE, BAE's own versions look noticeably different.
 - `wiggle()` and `random()` move by the same amount and at the same pace as in AE, but the exact value on a given frame differs.

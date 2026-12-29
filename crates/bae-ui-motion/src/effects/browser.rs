@@ -9,12 +9,12 @@ use crate::presets::{IndexedPreset, PresetIndex, PresetSource};
 use bae_model::ColdSort as _;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 use bae_ui::theme::color;
 use bae_ui::widgets;
 use bae_ui::{Invocation, Panel, PanelContext, TabInfo, tr};
-use egui::{Sense, Ui};
+use egui::{Sense, Ui, vec2};
 
 use super::EffectDrag;
 use crate::actions;
@@ -44,7 +44,7 @@ type Rows = Vec<(Selection, Option<String>)>;
 #[derive(Clone, PartialEq, Eq)]
 enum Selection {
     Effect(String),
-    Preset(PathBuf),
+    Preset(Arc<std::path::Path>),
     Builtin(&'static str),
 }
 
@@ -235,7 +235,33 @@ impl EffectsPanel {
                 });
             }
         }
-        for entry in files.iter().filter(|e| preset_matches(e, query)) {
+        let files: Vec<_> = files.iter().filter(|e| preset_matches(e, query)).collect();
+        // Rows out of sight only take their room: there can be thousands.
+        let (height, gap) = (ui.spacing().interact_size.y, ui.spacing().item_spacing.y);
+        let (top, seen) = (ui.cursor().top(), ui.clip_rect());
+        let at = |y: f32| (((y - top) / (height + gap)).max(0.0) as usize).min(files.len());
+        let shown = match self.reveal {
+            true => 0..files.len(),
+            false => at(seen.top())..(at(seen.bottom()) + 1).min(files.len()),
+        };
+        let room = |ui: &mut Ui, rows: usize| {
+            if rows > 0 {
+                ui.allocate_space(vec2(1.0, (height + gap) * rows as f32 - gap));
+                // (The rows in sight are the same ones wherever the list is.)
+                ui.skip_ahead_auto_ids(rows - 1);
+            }
+        };
+        for (i, entry) in files.iter().enumerate() {
+            if i == 0 {
+                room(ui, shown.start);
+            }
+            if i == shown.end {
+                room(ui, files.len() - shown.end);
+            }
+            if !shown.contains(&i) {
+                rows.push((Selection::Preset(entry.path.clone()), None));
+                continue;
+            }
             let selected =
                 matches!(&self.selection, Some(Selection::Preset(p)) if *p == entry.path);
             let resp = ui
@@ -304,9 +330,7 @@ impl EffectsPanel {
 
 /// Whether a search finds `preset`: by its name or a folder it is in.
 fn preset_matches(preset: &IndexedPreset, query: &str) -> bool {
-    query.is_empty()
-        || preset.name.to_lowercase().contains(query)
-        || preset.folder.to_lowercase().contains(query)
+    query.is_empty() || preset.find.contains(query)
 }
 
 /// Category key of the user presets (AE lists it first).
@@ -364,6 +388,14 @@ impl Row {
     }
 }
 
+/// The way to more effects and presets than there are here.
+const MARKET: &str = "Find More in the Plug-in Market...";
+
+fn open_market(cx: &mut PanelContext<'_>) {
+    let bae_ui::Invocation { id, params } = bae_ui::Invocation::plugin_market();
+    cx.invoke_with(&id, params);
+}
+
 impl Panel for EffectsPanel {
     fn tab(&self, _cx: &PanelContext<'_>) -> TabInfo {
         TabInfo::new(tr("Effects & Presets"))
@@ -393,13 +425,13 @@ impl Panel for EffectsPanel {
 
     fn menu(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let session = common::session(cx.resources);
-        let can_save = !crate::presets::effects_to_save(&session).is_empty();
+        let can_save = crate::presets::save::can_save(cx.stage, &session);
         if ui
             .add_enabled(can_save, egui::Button::new(save_preset_title()))
             .clicked()
         {
             ui.close();
-            crate::presets::save(cx, &session);
+            cx.invoke(actions::ids::SAVE_PRESET);
         }
         if ui.button(tr("Browse Presets...")).clicked() {
             ui.close();
@@ -460,6 +492,10 @@ impl Panel for EffectsPanel {
             super::manager::open(cx);
             ui.close();
         }
+        if ui.button(tr(MARKET)).clicked() {
+            open_market(cx);
+            ui.close();
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
@@ -479,6 +515,7 @@ impl Panel for EffectsPanel {
             );
         });
         ui.add_space(4.0);
+        let list_area = ui.available_rect_before_wrap();
         let registries = super::registries(cx.resources);
         let implemented = |m: &str| registries.as_ref().is_some_and(|r| r.def(m).is_some());
         // AE's effects, plus registered effects AE does not have (plugins)
@@ -538,6 +575,7 @@ impl Panel for EffectsPanel {
         let searching = !query.is_empty();
         let mut apply: Option<String> = None;
         let mut apply_preset = None;
+        let mut market = false;
         let mut list: Rows = Vec::new();
         let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
         if browse {
@@ -550,13 +588,15 @@ impl Panel for EffectsPanel {
                     ui.indent(PRESETS, |ui| {
                         // The presets that come with the After Effects
                         // installed here, in its folders.
-                        if let Some(ae) = &ae
-                            && ae.entries.iter().any(|e| preset_matches(e, &query))
-                            && self.preset_folder(ui, "presets/ae", &ae.app, searching)
-                        {
-                            ui.indent("presets/ae", |ui| {
-                                self.preset_files(ui, "presets/ae", &ae.entries, "", &query, &mut apply_preset, &mut list);
-                            });
+                        for ae in ae.iter() {
+                            let key = format!("presets/ae/{}", ae.app);
+                            if ae.entries.iter().any(|e| preset_matches(e, &query))
+                                && self.preset_folder(ui, &key, &ae.app, searching)
+                            {
+                                ui.indent(&key, |ui| {
+                                    self.preset_files(ui, &key, &ae.entries, "", &query, &mut apply_preset, &mut list);
+                                });
+                            }
                         }
                         self.builtin_folders(ui, crate::presets::builtins::LIBRARY, "", &query, &mut apply_preset, &mut list);
                         if self.preset_folder(ui, "presets/user", tr("User Presets"), searching) {
@@ -624,8 +664,30 @@ impl Panel for EffectsPanel {
                         });
                     }
                 }
+                // Not here: perhaps there.
+                if searching {
+                    ui.add_space(8.0);
+                    market = widgets::link(ui, tr(MARKET)).clicked();
+                }
             });
         self.rows = list;
+        if market {
+            open_market(cx);
+        }
+        // Properties, items and effects dragged onto the list are saved in a
+        // preset (AE: not on the search field).
+        if ui.rect_contains_pointer(list_area)
+            && let Some(parts) = crate::presets::save::dragged(ui.ctx())
+        {
+            crate::drag_feedback::accept(ui.ctx());
+            if crate::drag_feedback::released(ui.ctx()) {
+                egui::DragAndDrop::clear_payload(ui.ctx());
+                let session = common::session(cx.resources);
+                let what = crate::presets::save::dropped(cx.stage, &session, &parts);
+                session.lock().preset_to_save = what;
+                cx.invoke(actions::ids::SAVE_PRESET);
+            }
+        }
         // Double-click: onto the active composition's selected layers (one
         // undo step); without one, nothing happens (AE).
         if let Some(m) = apply {
@@ -633,22 +695,8 @@ impl Panel for EffectsPanel {
             super::apply(cx, &layers, &m);
         }
         if let Some((source, parts)) = apply_preset {
-            let audio = !parts.effects.is_empty()
-                && parts
-                    .effects
-                    .iter()
-                    .all(|e| super::is_audio(cx, &e.match_name));
             let selected = super::selected_layers(cx);
-            let (layers, refused) = super::applicable(cx, &selected, audio);
-            if selected.is_empty() {
-                crate::presets::apply_to_new_layer(cx, &source, &parts);
-            } else if layers.is_empty() {
-                if refused {
-                    super::refuse_lights_and_cameras(cx);
-                }
-            } else {
-                crate::presets::apply_to_layers(cx, &layers, &source, &parts);
-            }
+            crate::presets::apply_to_selection(cx, &selected, &source, &parts);
         }
     }
 }

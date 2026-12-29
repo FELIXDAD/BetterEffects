@@ -432,7 +432,8 @@ impl Widget for HotNumber<'_> {
                 };
                 let step = 10f64.powi(-(self.decimals as i32));
                 let raw = state.carry + dx * self.speed * factor;
-                let applied = (raw / step).trunc() * step;
+                // (Ten steps of 0.1 are a little less than 1 in binary.)
+                let applied = (raw / step + raw.signum() * 1e-6).trunc() * step;
                 state.carry = raw - applied;
                 if applied != 0.0 {
                     let v = without_float_noise(*self.value + applied)
@@ -714,13 +715,25 @@ pub fn checkbox_width(ui: &Ui, label: &str) -> f32 {
 /// [`checkbox`] with its label `gap` pt after the box (AE's Effect Controls
 /// puts a checkbox parameter's name 4 pt after it).
 pub fn checkbox_spaced(ui: &mut Ui, checked: &mut bool, label: &str, gap: f32) -> Response {
+    checkbox_named(ui, checked, label, label, gap)
+}
+
+/// [`checkbox_spaced`] with `label` after the box and `name` for assistive
+/// technology: a box with its name before it has nothing after it.
+pub fn checkbox_named(
+    ui: &mut Ui,
+    checked: &mut bool,
+    label: &str,
+    name: &str,
+    gap: f32,
+) -> Response {
     crate::read_only::lockable(ui, |ui| {
         let (layout, mut resp) = Toggle::allocate(ui, label, gap);
         if resp.clicked() {
             *checked = !*checked;
             resp.mark_changed();
         }
-        let resp = resp.labeled_toggle(egui::WidgetType::Checkbox, label, *checked);
+        let resp = resp.labeled_toggle(egui::WidgetType::Checkbox, name, *checked);
         let on = *checked;
         layout.paint(ui, &resp, |p, b, ink| {
             if on {
@@ -969,13 +982,26 @@ pub(crate) fn dropdown_with_source(
     width: f32,
     source: impl Fn(usize) -> Option<&'static str>,
 ) -> Response {
+    let id = |ui: &Ui| ui.id().with(&id_salt);
+    choice_dropdown(ui, &id, selected, items, width, &source)
+}
+
+/// What every [`dropdown`] does: one for them all.
+fn choice_dropdown(
+    ui: &mut Ui,
+    id: &dyn Fn(&Ui) -> Id,
+    selected: &mut usize,
+    items: &[&str],
+    width: f32,
+    source: &dyn Fn(usize) -> Option<&'static str>,
+) -> Response {
     crate::read_only::lockable(ui, |ui| {
         let current = items.get(*selected).copied().unwrap_or("");
         let mut resp = dropdown_field(ui, width, current, current);
         if let Some(class) = source(*selected) {
             crate::a11y::value_source(&resp, class);
         }
-        let id = ui.id().with(id_salt);
+        let id = id(ui);
         let mut picked = None;
         let below = resp.rect.left_bottom();
         egui::Popup::menu(&resp)
@@ -987,7 +1013,7 @@ pub(crate) fn dropdown_with_source(
                         .iter()
                         .map(|i| (!i.starts_with("(-")).then_some(*i))
                         .collect();
-                    crate::native_menu::list(&lines, Some(*selected))
+                    crate::native_menu::list(&lines, Some(*selected), |_| true)
                 };
                 match crate::native_menu::instead_of_popup(ui, id, below, lines) {
                     crate::native_menu::Outcome::Draw => {}
@@ -1145,6 +1171,42 @@ pub fn list_dropdown<S: AsRef<str>>(
     width: f32,
     label: &str,
 ) -> Option<usize> {
+    long_dropdown(ui, id, current, selected, items, |_| true, width, label)
+}
+
+/// More items than this scroll.
+const LONG_MENU: usize = 24;
+
+/// [`list_dropdown`] of any length (it scrolls), its items greyed where not `enabled`.
+#[allow(clippy::too_many_arguments)]
+pub fn long_dropdown<S: AsRef<str>>(
+    ui: &mut Ui,
+    id: Id,
+    current: &str,
+    selected: Option<usize>,
+    items: &[Option<S>],
+    enabled: impl Fn(usize) -> bool,
+    width: f32,
+    label: &str,
+) -> Option<usize> {
+    let lines = Lines {
+        count: items.len(),
+        text: &|i| items[i].as_ref().map(AsRef::as_ref),
+        enabled: &enabled,
+    };
+    line_dropdown(ui, id, current, selected, lines, width, label)
+}
+
+/// What every [`long_dropdown`] does: one for them all.
+fn line_dropdown(
+    ui: &mut Ui,
+    id: Id,
+    current: &str,
+    selected: Option<usize>,
+    items: Lines<'_>,
+    width: f32,
+    label: &str,
+) -> Option<usize> {
     crate::read_only::lockable(ui, |ui| {
         let resp = dropdown_field(ui, width, current, label);
         let mut picked = None;
@@ -1152,35 +1214,79 @@ pub fn list_dropdown<S: AsRef<str>>(
         egui::Popup::menu(&resp)
             .id(id)
             .width(width.max(DROPDOWN_MENU_WIDTH))
-            .show(|ui| {
-                let lines = || crate::native_menu::list(items, selected);
-                match crate::native_menu::instead_of_popup(ui, id, below, lines) {
-                    crate::native_menu::Outcome::Draw => {}
-                    outcome => {
-                        picked = list_choice(ui, outcome);
-                        return;
-                    }
-                }
-                for (i, item) in items.iter().enumerate() {
-                    match item {
-                        Some(text) => {
-                            let clicked = if selected.is_some() {
-                                ui.selectable_label(selected == Some(i), text.as_ref())
-                            } else {
-                                ui.button(text.as_ref())
-                            };
-                            if clicked.clicked() {
-                                picked = Some(i);
-                            }
-                        }
-                        None => {
-                            ui.separator();
-                        }
-                    }
-                }
-            });
+            .show(|ui| picked = line_menu(ui, id, below, items, selected));
         picked
     })
+}
+
+/// The lines of a menu, of whatever texts; one without text is a separator.
+struct Lines<'a> {
+    count: usize,
+    text: &'a dyn Fn(usize) -> Option<&'a str>,
+    enabled: &'a dyn Fn(usize) -> bool,
+}
+
+/// What an open popup shows of a list, `popup` its name and `below` where it opens: a name on
+/// each line, however long, scrolling where there are many (or as a system menu,
+/// [`crate::native_menu::instead_of_popup`]). The one picked.
+pub fn list_menu<S: AsRef<str>>(
+    ui: &mut Ui,
+    popup: Id,
+    below: Pos2,
+    items: &[Option<S>],
+    selected: Option<usize>,
+    enabled: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    let lines = Lines {
+        count: items.len(),
+        text: &|i| items[i].as_ref().map(AsRef::as_ref),
+        enabled: &enabled,
+    };
+    line_menu(ui, popup, below, lines, selected)
+}
+
+/// What every [`list_menu`] does: one for them all.
+fn line_menu(
+    ui: &mut Ui,
+    popup: Id,
+    below: Pos2,
+    items: Lines<'_>,
+    selected: Option<usize>,
+) -> Option<usize> {
+    let lines = || {
+        let texts: Vec<_> = (0..items.count).map(items.text).collect();
+        crate::native_menu::list(&texts, selected, items.enabled)
+    };
+    match crate::native_menu::instead_of_popup(ui, popup, below, lines) {
+        crate::native_menu::Outcome::Draw => {}
+        outcome => return list_choice(ui, outcome),
+    }
+    let mut picked = None;
+    let mut lines = |ui: &mut Ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        for i in 0..items.count {
+            let Some(text) = (items.text)(i) else {
+                ui.separator();
+                continue;
+            };
+            let line = |ui: &mut Ui| match selected {
+                Some(at) => ui.selectable_label(at == i, text),
+                None => ui.button(text),
+            };
+            if ui.add_enabled_ui((items.enabled)(i), line).inner.clicked() {
+                picked = Some(i);
+            }
+        }
+    };
+    match items.count > LONG_MENU {
+        true => {
+            let room = ui.ctx().content_rect().height() * 0.6;
+            let area = egui::ScrollArea::vertical().max_height(room);
+            area.show(ui, lines);
+        }
+        false => lines(ui),
+    }
+    picked
 }
 
 /// AE's closed dropdown: the field box with `text` and a chevron, 18 points
@@ -1606,6 +1712,12 @@ pub fn timecode(frame: i64, fps: f64) -> String {
     TimeFormat::timecode(fps).format(frame)
 }
 
+/// A painter for the part `column` of a row: what is longer, or further in, ends at the column's
+/// edge and is not over the next one.
+pub fn in_column(p: &egui::Painter, column: Rect) -> egui::Painter {
+    p.with_clip_rect(p.clip_rect().intersect(column))
+}
+
 /// Paint text whose width is clipped with an ellipsis, e.g. column headers.
 pub fn clipped_text(
     p: &egui::Painter,
@@ -1624,9 +1736,63 @@ pub fn clipped_text(
     p.galley(pos - vec2(0.0, galley.size().y / 2.0), galley, color);
 }
 
+/// Paint a name beside its value in no more than `max_w`: what does not fit goes for an
+/// ellipsis, before the number it ends in, if any (AE: "Rectangle Path 1", "Rect…1", "…1").
+/// Where it is.
+pub fn clipped_name(
+    p: &egui::Painter,
+    pos: Pos2,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    max_w: f32,
+) -> Rect {
+    let layout = |text: &str| p.layout_no_wrap(text.to_owned(), font.clone(), color);
+    let mut galley = layout(text);
+    if galley.size().x > max_w {
+        galley = layout(&shortened(text, |text| layout(text).size().x <= max_w));
+    }
+    let at = pos - vec2(0.0, galley.size().y / 2.0);
+    let rect = Rect::from_min_size(at, galley.size());
+    p.galley(at, galley, color);
+    rect
+}
+
+/// `text`, which does not fit, as [`clipped_name`] has it.
+fn shortened(text: &str, fits: impl Fn(&str) -> bool) -> String {
+    let words = text.trim_end_matches(|c: char| c.is_ascii_digit());
+    let (head, number) = match words.len() {
+        0 => (text, ""),
+        n => (words.trim_end(), &text[n..]),
+    };
+    let ends = head.char_indices().rev().map(|(end, _)| end);
+    ends.map(|end| format!("{}…{number}", head[..end].trim_end()))
+        .chain(["…".to_owned()])
+        .find(|text| fits(text))
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name gives way to its value from its middle: the number at its end stays longest.
+    #[test]
+    fn names_are_shortened_before_their_number() {
+        let at_most = |n: usize| move |text: &str| text.chars().count() <= n;
+        for (name, room, shown) in [
+            ("Rectangle Path 1", 8, "Rectan…1"),
+            ("Rectangle Path 12", 4, "R…12"),
+            ("矩形路径 1", 2, "…1"),
+            ("矩形路径 1", 1, "…"),
+            ("Opacity", 4, "Opa…"),
+            ("Gradient Fill", 10, "Gradient…"),
+            ("2024", 2, "2…"),
+            ("Size", 0, ""),
+        ] {
+            assert_eq!(shortened(name, at_most(room)), shown, "{name} in {room}");
+        }
+    }
 
     /// AE counts the dividers of its popups: the choice after one keeps its
     /// number, and the divider itself is no choice.

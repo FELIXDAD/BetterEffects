@@ -59,6 +59,10 @@ pub struct EvaluatedComp {
     /// Index of the active camera: the topmost camera layer that is visible (switched
     /// on, active at this time, not hidden by another camera's solo). `None` = AE's default comp camera.
     pub camera: Option<usize>,
+    /// The default camera the comp keeps, for when there is none; `None`: AE's
+    /// own for its size ([`crate::default_camera`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_camera: Option<CameraState>,
     /// Attribute evaluation problems (expression errors, type mismatches), shown on the
     /// offending property in the UI like AE's expression error bar.
     pub errors: Vec<AttrError>,
@@ -66,6 +70,10 @@ pub struct EvaluatedComp {
     /// further in than theirs a value. Motion blur's samples have it too.
     #[serde(skip)]
     pub outer: Vec<OuterLayer>,
+    /// It was left out, as nobody sees it and nothing uses it ([`crate::OnlySeen`]): it has
+    /// its settings and no layers.
+    #[serde(skip)]
+    pub unseen: bool,
 }
 
 /// A pre-comp layer some comps further out, with values for properties its comp
@@ -230,7 +238,8 @@ impl EvaluatedLayer {
                 LayerSource::Asset { info, .. } => info.kind == "vector",
                 LayerSource::None => false,
             };
-        bae_model::effect::effects_in_comp_space(self.kind.as_str(), collapsed)
+        let adjustment = self.switches.adjustment || self.kind == LayerKind::Adjustment;
+        bae_model::effect::effects_in_comp_space(self.kind.as_str(), collapsed, adjustment)
     }
 
     /// Effect points to composition pixels. A shape or text raster has

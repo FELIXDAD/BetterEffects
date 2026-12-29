@@ -39,6 +39,7 @@ impl CacheFolders {
         let entry: Entry = serde_json::from_reader(File::open(self.entry(id)).ok()?).ok()?;
         let audio = self.audio(id);
         (entry.source == path
+            && entry.reading == READING
             && fs::metadata(&audio).is_ok_and(|m| m.is_file() && m.len() == entry.bytes))
         .then_some(audio)
     }
@@ -62,6 +63,7 @@ impl CacheFolders {
             &Entry {
                 source: path.to_owned(),
                 bytes,
+                reading: READING,
             },
         )?;
         audio.persist(self.audio(id))?;
@@ -114,7 +116,15 @@ impl CacheFolders {
 struct Entry {
     source: PathBuf,
     bytes: u64,
+    /// The [`READING`] it was made with.
+    #[serde(default)]
+    reading: u32,
 }
+
+/// Goes up when files are read differently: what was kept before is made again.
+/// 1: HE-AAC as a whole, not its core alone. 2: where a movie has it that begins apart from
+/// the picture, and all of an MP3 without a length.
+const READING: u32 = 2;
 
 /// IEEE float WAV, preserving the decoder's native channel count, sample rate and headroom.
 fn write_pcm(source: &mut FileAudio, file: &mut File) -> io::Result<u64> {
@@ -301,5 +311,23 @@ mod tests {
         assert!(!audio.exists());
         assert!(!folders.entry(id).exists());
         assert!(folders.media.join("notes.wav").is_file());
+    }
+
+    /// Sound kept by a version that read files differently is made again.
+    #[test]
+    fn sound_read_differently_is_made_again() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/late-sound.mp4");
+        let dir = tempfile::tempdir().unwrap();
+        let folders = CacheFolders::new(&dir.path().join("index"), &dir.path().join("pcm"));
+        let id = source_id_for(&source);
+        folders.conform(&source).unwrap();
+        assert!(folders.ready(&source, id).is_some());
+        let entry = fs::read_to_string(folders.entry(id)).unwrap();
+        let now = format!(",\"reading\":{READING}");
+        assert!(entry.contains(&now), "{entry}");
+        for before in ["", ",\"reading\":1"] {
+            fs::write(folders.entry(id), entry.replace(&now, before)).unwrap();
+            assert!(folders.ready(&source, id).is_none(), "{before}");
+        }
     }
 }

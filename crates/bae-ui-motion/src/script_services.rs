@@ -12,6 +12,7 @@ use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 
+use bae_catalog::script::{menu_command, menu_item, script_id};
 use bae_model::{PrimPath, Stage};
 use serde_json::{Value, json};
 
@@ -480,14 +481,22 @@ impl Desktop {
     }
 
     /// `comp.saveFrameToPng(time, file)`: the frame's working values as an
-    /// 8-bit PNG, without the output module's colour conversion (AE).
+    /// 8-bit PNG, without the output module's colour conversion (AE). Into a
+    /// file `.rgba` its bytes, then its width and height (for AE plug-ins'
+    /// processes, `comp_frame.rs` of bae-aex-runner).
     fn save_frame(&self, stage: &Stage, args: &Value) -> Result<Value> {
         bae_text::read_font_names();
         let comp = PrimPath::new(args["comp"].as_str().ok_or("expected a composition")?)
             .map_err(|e| e.to_string())?;
         let time = bae_model::Time::from_seconds(args["time"].as_f64().ok_or("expected a time")?);
         let path = self.output(Path::new(args["path"].as_str().ok_or("expected a file")?));
-        let image = self.frame(stage, &comp, time)?;
+        let mut image = self.frame(stage, &comp, time)?;
+        if path.extension().is_some_and(|e| e == "rgba") {
+            let size = [image.width, image.height].map(u32::to_le_bytes);
+            image.data.extend(size.concat());
+            std::fs::write(&path, &image.data).map_err(|e| e.to_string())?;
+            return Ok(Value::Null);
+        }
         bae_render::png_out::write_rgba8(&path, &image).map_err(|e| e.to_string())?;
         Ok(Value::Null)
     }
@@ -759,7 +768,7 @@ impl Desktop {
                     let name = path.as_str().ok_or("expected a file")?;
                     *path = json!(self.output(Path::new(name)));
                 }
-                let project = self.0.project.get();
+                let project = self.0.project.named();
                 let item = (id, module);
                 scripting::set(
                     &mut queue,
@@ -972,76 +981,6 @@ impl Desktop {
     }
 }
 
-fn script_id(item: &crate::catalog::Item) -> u32 {
-    if item.action == "app.settings" {
-        const PAGES: &[(&str, u32)] = include!(concat!(env!("OUT_DIR"), "/settings_ids.rs"));
-        return PAGES
-            .iter()
-            .find(|(name, _)| *name == item.title)
-            .map_or(0, |(_, id)| *id);
-    }
-    let native = item.ae;
-    const IDS: &[(u32, u32)] = include!(concat!(env!("OUT_DIR"), "/script_ids.rs"));
-    IDS.binary_search_by_key(&native, |&(key, _)| key)
-        .map_or(0, |index| IDS[index].1)
-}
-
-fn menu_command(id: u64) -> Option<crate::catalog::Item> {
-    // AE 26 executes both IDs for Scripting & Expressions. Menu lookup
-    // returns 3216, even when a script invokes the page via 3131.
-    let command = if id == 3131 { 3216 } else { id };
-    menu_item(&|item| u64::from(script_id(item)) == command)
-}
-
-pub(crate) fn menu_item(
-    check: &impl Fn(&crate::catalog::Item) -> bool,
-) -> Option<crate::catalog::Item> {
-    fn visit(
-        nodes: &[crate::catalog::Node],
-        check: &impl Fn(&crate::catalog::Item) -> bool,
-    ) -> Option<crate::catalog::Item> {
-        for node in nodes {
-            match node {
-                crate::catalog::Node::Item(i)
-                    if script_id(i) != 0 && i.platform.current() && check(i) =>
-                {
-                    return Some(*i);
-                }
-                crate::catalog::Node::Submenu(s) if s.platform.current() => {
-                    if let Some(i) = visit(s.children, check) {
-                        return Some(i);
-                    }
-                }
-                _ => {}
-            }
-        }
-        None
-    }
-    crate::catalog::menus()
-        .iter()
-        .find_map(|(_, nodes)| visit(nodes, check))
-        .or_else(|| {
-            cfg!(target_os = "macos")
-                .then(|| visit(crate::catalog::mac_app_menu(), check))
-                .flatten()
-        })
-}
-
-#[test]
-fn script_commands_open_the_named_preference_page() {
-    for id in [3131, 3216] {
-        let item = menu_command(id).unwrap();
-        assert_eq!(item.action, "app.settings");
-        assert_eq!(item.params, r#"{"page":"scripting_expressions"}"#);
-        assert_eq!(script_id(&item), 3216);
-    }
-    assert_eq!(
-        menu_command(3203).unwrap().params,
-        r#"{"page":"composition"}"#
-    );
-    assert!(menu_command(0).is_none());
-}
-
 impl bae_script::ScriptApplication for Desktop {
     fn locale(&self) -> &'static str {
         bae_ui::i18n::lang().locale()
@@ -1055,6 +994,17 @@ impl bae_script::ScriptApplication for Desktop {
     fn serves_projects(&self) -> bool {
         let serves = &self.0.serves_projects;
         serves.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn parameter_set(
+        &self,
+        stage: &Stage,
+        effect: &PrimPath,
+        attr: &str,
+        time: bae_model::Time,
+    ) -> Result<Vec<Value>> {
+        let folder = || Some(self.0.project.get()?.parent()?.to_owned());
+        bae_aex::effect::dialog::answer_script(stage, effect, attr, time, folder)
     }
 
     fn render_samples(
@@ -1132,7 +1082,12 @@ impl bae_script::ScriptApplication for Desktop {
                     } else {
                         serde_json::from_str(item.params).map_err(|e| e.to_string())?
                     };
-                    self.post(bae_ui::Invocation::with_params(item.action, params))
+                    let menu = bae_ui::Invocation::with_params(item.action, params);
+                    let step = serde_json::from_value(args["step"].clone());
+                    self.post(match step {
+                        Ok(step) => bae_ui::action::part_of(menu, step),
+                        Err(_) => menu,
+                    })
                 }
                 Some("save") => {
                     let path = self.save_target(&args["args"])?;
@@ -1213,7 +1168,7 @@ impl bae_script::ScriptApplication for Desktop {
             }
             "guessAlpha" => {
                 let (_, found) = self.asset_file(stage, args)?;
-                let library = crate::media_library::own();
+                let library = bae_import::own_library();
                 let alpha = found.and_then(|path| crate::import::guess_alpha(&library, &path));
                 Ok(match alpha {
                     Some(bae_media::AlphaMode::Premultiplied) => json!("premultiplied"),
@@ -1224,7 +1179,7 @@ impl bae_script::ScriptApplication for Desktop {
             "photoshop" => {
                 let kind =
                     serde_json::from_value(args["kind"].clone()).map_err(|e| e.to_string())?;
-                crate::dialogs::photoshop::script_photoshop(&self.path(args)?, kind)
+                bae_import::photoshop::script_photoshop(&self.path(args)?, kind)
             }
             "import" => {
                 let layer = bae_model::psd::LayerImage::KEY;

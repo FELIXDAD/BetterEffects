@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! bae render <PROJECT> --comp <PATH|NAME> [--frame N | --time S | --frames A-B|all]
-//!            [-o FILE|PATTERN] [--format png|tiff|exr|h264|hevc|mov-h264|mov-hevc|mov-animation|prores|prores4444]
+//!            [-o FILE|PATTERN] [--format png|tiff|jpeg|tga|exr|h264|hevc|mov-h264|mov-hevc|mov-animation|prores|prores4444]
 //!            [--compression LEVEL] [--bits 8|16|32] [--threads N]
 //!            [--resolution full|half|third|quarter|N] [--depth 8|16|32]
 //!            [--alpha straight|premultiplied|background] [--roi X,Y,W,H] [--json]
@@ -95,7 +95,7 @@ impl AppModule for RenderModule {
         let registry = app.registry::<CliSubcommand>();
         let render = CliSubcommand::new(
             "render",
-            "Render a composition without a window (PNG / TIFF / EXR sequences, movies)",
+            "Render a composition without a window (PNG / TIFF / Targa / EXR sequences, movies)",
         )
         .with_args(args)
         .uses_plugins()
@@ -136,6 +136,7 @@ impl AppModule for RenderModule {
             let wording = Wording {
                 open_error: ctx.app.resource::<cli::ProjectOpenError>().cloned(),
                 opener: ctx.app.resource::<ProjectOpener>().cloned(),
+                fonts: ctx.app.resource::<FontCheck>().cloned(),
                 translate: ctx
                     .app
                     .resource::<cli::Translator>()
@@ -217,8 +218,8 @@ fn args(cmd: clap::Command) -> clap::Command {
             .value_name("FORMAT")
             .value_parser(ExportFormat::NAMES)
             .help(
-                "png | tiff | jpeg | exr image sequences, wav, h264 | hevc | mov-h264 | mov-hevc | mov-animation movies, or prores (422 HQ) | \
-                 prores4444 on macOS. Default: from the -o extension, else png",
+                "png | tiff | jpeg | tga | exr image sequences, wav, h264 | hevc | mov-h264 | mov-hevc | mov-animation | \
+                 prores-proxy | prores-lt | prores422 | prores (422 HQ) | prores4444 | prores4444-xq movies. Default: from the -o extension, else png",
             ),
     )
     .arg(
@@ -227,7 +228,7 @@ fn args(cmd: clap::Command) -> clap::Command {
             .value_name("LEVEL")
             .help(
                 "png: none | fastest | fast (default) | balanced | high | 0-9; \
-                 tiff: none (default) | lzw | deflate; jpeg: quality 1-100 (default 90); exr: none | rle | zips | zip (default) | piz",
+                 tiff: none (default) | lzw | deflate; jpeg: quality 1-100 (default 90); tga: none (default) | rle; exr: none | rle | zips | zip (default) | piz",
             ),
     )
     .arg(
@@ -251,11 +252,32 @@ fn args(cmd: clap::Command) -> clap::Command {
             ),
     )
     .arg(
+        Arg::new("bitrate-mode")
+            .long("bitrate-mode")
+            .value_name("MODE")
+            .value_parser(["vbr", "cbr"])
+            .requires("bitrate")
+            .help(
+                "With --bitrate: vbr (default), the rate on average, or cbr, the rate held all \
+                 the time",
+            ),
+    )
+    .arg(
         Arg::new("threads")
             .long("threads")
             .value_name("N")
             .value_parser(clap::value_parser!(u32).range(1..))
             .help("Encoder threads for image sequences (default: one per core)"),
+    )
+    .arg(
+        Arg::new("memory")
+            .long("memory")
+            .value_name("SIZE")
+            .value_parser(parse_memory)
+            .help(
+                "The most memory to take, such as 3G or 800M (default: what Preferences leave \
+                 BAE). A frame that needs more is rendered all the same",
+            ),
     )
     .arg(
         Arg::new("resolution")
@@ -299,7 +321,8 @@ fn args(cmd: clap::Command) -> clap::Command {
                 "Print a machine-readable JSON report (with per-stage timings). The exit \
                  code is 2 when an effect could not render some frames (they show the layer \
                  without it; `failed_effects` lists them) or footage could not be read \
-                 (colour bars were drawn; `failed_footage` lists it)",
+                 (colour bars were drawn; `failed_footage` lists it). `missing_fonts` lists \
+                 fonts this computer does not have (text was drawn in others)",
             ),
     )
 }
@@ -320,7 +343,23 @@ fn project_depth(stage: &Stage) -> Option<String> {
 struct Wording {
     open_error: Option<cli::ProjectOpenError>,
     opener: Option<ProjectOpener>,
+    fonts: Option<FontCheck>,
     translate: cli::Translator,
+}
+
+/// Which fonts of a comp this computer does not have, installed by the app as a
+/// resource: it knows the fonts.
+#[derive(Clone)]
+pub struct FontCheck(pub FindMissingFonts);
+
+/// The fonts missing in a comp, with their layers: [`FontCheck`]'s function.
+pub type FindMissingFonts =
+    Arc<dyn Fn(&Stage, &PrimPath) -> Vec<bae_package::FontUse> + Send + Sync>;
+
+impl std::fmt::Debug for FontCheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FontCheck")
+    }
 }
 
 /// How `bae render` opens its project, installed by the app as a resource:
@@ -360,6 +399,11 @@ pub const ZH: &[(&str, &str)] = &[
     // One composition of a list, and the list joined one item at a time.
     ("\"{name}\" ({path})", "“{name}”（{path}）"),
     ("{list}, {item}", "{list}、{item}"),
+    // `--bitrate-mode cbr` on an encoder without it.
+    (
+        crate::NO_CONSTANT_BIT_RATE,
+        "这台电脑的编码器没有固定码率，已按 VBR 导出",
+    ),
 ];
 
 /// `template` with each `{placeholder}` replaced by its value, left to right in
@@ -472,6 +516,21 @@ fn parse_bitrate(s: &str) -> Result<u64, String> {
     }
 }
 
+/// `--memory`: `3G`, `2.5GB`, `800M` in bytes.
+fn parse_memory(s: &str) -> Result<u64, String> {
+    let wrong = || format!("`{s}`: a size such as 3G or 800M, from 512M on");
+    let size = s.trim().to_ascii_uppercase();
+    let size = size.strip_suffix('B').unwrap_or(&size);
+    let (number, unit) = match (size.strip_suffix('G'), size.strip_suffix('M')) {
+        (Some(number), _) => (number, 30),
+        (_, Some(number)) => (number, 20),
+        _ => return Err(wrong()),
+    };
+    let number: f64 = number.trim().parse().map_err(|_| wrong())?;
+    let bytes = (number * f64::from(1 << unit)) as u64;
+    (bytes >= 512 << 20).then_some(bytes).ok_or_else(wrong)
+}
+
 fn parse_roi(s: &str) -> anyhow::Result<IRect> {
     let v: Vec<i32> = s
         .split(',')
@@ -519,6 +578,7 @@ fn run(
     wording: &Wording,
 ) -> anyhow::Result<ExitCode> {
     let entered = Instant::now();
+    let _exporting = bae_gpu::level::exporting();
     let project_path = m.get_one::<PathBuf>("project").expect("required");
     let comp_arg = m.get_one::<String>("comp").expect("required");
     let json = m.get_flag("json");
@@ -582,13 +642,13 @@ fn run(
             format.name()
         );
     }
-    let needs_avfoundation = match format {
-        ExportFormat::QuickTimeAnimation => false,
-        ExportFormat::QuickTimeH264 | ExportFormat::QuickTimeHevc => !cfg!(windows),
-        _ => format.is_quicktime(),
-    };
-    if needs_avfoundation && !cfg!(target_os = "macos") {
-        anyhow::bail!("{} export needs macOS", format.name());
+    // (Linux has no system encoder.)
+    if matches!(
+        format,
+        ExportFormat::QuickTimeH264 | ExportFormat::QuickTimeHevc
+    ) && !cfg!(any(windows, target_os = "macos"))
+    {
+        anyhow::bail!("{} export needs macOS or Windows", format.name());
     }
     let out_pattern = m.get_one::<PathBuf>("out").cloned().unwrap_or_else(|| {
         PathBuf::from(if sequence && format.is_image() {
@@ -621,6 +681,9 @@ fn run(
             .get_one::<String>("bits")
             .map(|b| b.parse().expect("checked by clap")),
         bit_rate: m.get_one::<u64>("bitrate").copied(),
+        constant_bit_rate: m
+            .get_one::<String>("bitrate-mode")
+            .is_some_and(|m| m == "cbr"),
         threads: m.get_one::<u32>("threads").map(|n| *n as usize),
         alpha: match m.get_one::<String>("alpha").map(String::as_str) {
             Some("premultiplied") => ExportAlpha::Premultiplied,
@@ -643,6 +706,11 @@ fn run(
     );
     settings.validate(rate, &request)?;
 
+    #[cfg(feature = "media")]
+    if let Some(bytes) = m.get_one::<u64>("memory") {
+        bae_media::memory::set_most(*bytes);
+        bae_media::memory::watch();
+    }
     let gpu = gpu()?;
     let mut renderer = Renderer::with_config(
         gpu.clone(),
@@ -665,7 +733,7 @@ fn run(
     }
     // Footage on disk or inside the .baez the project was opened from.
     let assets = AssetFiles::for_project(&project)?;
-    let mut evaluator = AnimEvaluator::new(None).with_assets(assets);
+    let mut evaluator = AnimEvaluator::new(None).with_assets(assets).only_seen();
 
     let setup = entered.elapsed();
     let ms = |d: Duration| d.as_secs_f64() * 1e3;
@@ -687,7 +755,11 @@ fn run(
         }
     };
     let _awake = bae_platform::KeepAwake::new("BAE renders a composition");
-    let report = export_frames(
+    let missing_fonts = match &wording.fonts {
+        Some(check) => (check.0)(stage, &comp),
+        None => Vec::new(),
+    };
+    let mut report = export_frames(
         &mut renderer,
         &mut evaluator,
         &ExportJob {
@@ -703,6 +775,15 @@ fn run(
         None,
         &mut print_frame,
     )?;
+    // (Not a failed render, as in AE: the text is there, in another font.)
+    report.warnings.extend(missing_fonts.iter().map(|font| {
+        let layers: Vec<&str> = font.users.iter().map(PrimPath::as_str).collect();
+        format!(
+            "the font \u{201c}{}\u{201d} (layer {}) is not on this computer: another one was drawn",
+            font.name,
+            layers.join(", ")
+        )
+    }));
     let s = report.stats;
     let fps = s.frames as f64 / s.wall.as_secs_f64().max(1e-9);
     let compression = settings
@@ -737,6 +818,10 @@ fn run(
                     "compression": compression,
                     "bits": settings.bits,
                     "bit_rate": settings.bit_rate,
+                    // What was written (the warnings say when it is not what
+                    // was asked for).
+                    "constant_bit_rate": settings.constant_bit_rate
+                        && !report.no_constant_bit_rate,
                     "pattern": out_pattern.to_string_lossy(),
                     "files": s.files,
                     "bytes": s.bytes,
@@ -760,6 +845,13 @@ fn run(
                 },
                 "total_ms": ms(s.wall),
                 "warnings": report.warnings,
+                "missing_fonts": missing_fonts
+                    .iter()
+                    .map(|f| serde_json::json!({
+                        "font": f.name,
+                        "layers": f.users.iter().map(PrimPath::as_str).collect::<Vec<_>>(),
+                    }))
+                    .collect::<Vec<_>>(),
                 "failed_effects": report
                     .failed_effects
                     .iter()
@@ -776,6 +868,7 @@ fn run(
                         "effect": e.shortage.name,
                         "used": e.shortage.used,
                         "asked": e.shortage.asked,
+                        "without_own_motion_blur": e.shortage.own_blur,
                         "frames": e.frames,
                     }))
                     .collect::<Vec<_>>(),
@@ -793,7 +886,7 @@ fn run(
         );
     } else {
         for w in &report.warnings {
-            eprintln!("warning: {w}");
+            eprintln!("warning: {}", wording.translate.tr(w));
         }
         if sequence {
             println!(
@@ -892,6 +985,41 @@ mod tests {
             lookup_error(&stage, "{list} {name}", &chinese()),
             "找不到合成“{list} {name}”。项目中的合成：“v”（/comps/v）、“片头 ✨”（/comps/Opening）"
         );
+    }
+
+    #[test]
+    fn memory_is_a_size() {
+        assert_eq!(parse_memory("3G"), Ok(3 << 30));
+        assert_eq!(parse_memory(" 2.5 gb"), Ok(5 << 29));
+        assert_eq!(parse_memory("800M"), Ok(800 << 20));
+        for wrong in ["3", "G", "100M", "-3G", "3T", "nanG"] {
+            assert!(parse_memory(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_movie_that_is_not_cbr_is_said_in_chinese() {
+        assert_eq!(
+            chinese().tr(crate::NO_CONSTANT_BIT_RATE),
+            "这台电脑的编码器没有固定码率，已按 VBR 导出"
+        );
+    }
+
+    #[test]
+    fn bitrate_mode_goes_with_a_bitrate() {
+        let parse = |options: &[&str]| {
+            let mut line = vec!["render", "p.bae", "--comp", "main", "-o", "out.mp4"];
+            line.extend(options);
+            args(clap::Command::new("render")).try_get_matches_from(line)
+        };
+        let m = parse(&["--bitrate", "8", "--bitrate-mode", "cbr"]).unwrap();
+        assert_eq!(
+            m.get_one::<String>("bitrate-mode").map(String::as_str),
+            Some("cbr")
+        );
+        assert!(parse(&["--bitrate", "8"]).is_ok());
+        assert!(parse(&["--bitrate-mode", "cbr"]).is_err());
+        assert!(parse(&["--bitrate", "8", "--bitrate-mode", "2pass"]).is_err());
     }
 
     #[test]

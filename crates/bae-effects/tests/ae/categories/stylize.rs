@@ -9,6 +9,7 @@ pub(super) const SUITE: Suite = Suite {
         ("rgb-grid", rgb_grid),
         ("bars", bars),
         ("rectangle", rectangle),
+        ("rectangle-clear", rectangle_clear),
     ],
     ..Suite::EMPTY
 };
@@ -48,4 +49,10 @@ fn bars(x: u32, y: u32) -> [f64; 4] {
 fn rectangle(x: u32, y: u32) -> [f64; 4] {
     let a = f64::from((80..176).contains(&x) && (30..98).contains(&y));
     [0.8, 0.4, 0.2, a]
+}
+
+/// [`rectangle`], black where it is transparent, as `soft-clear` is.
+fn rectangle_clear(x: u32, y: u32) -> [f64; 4] {
+    let c = rectangle(x, y);
+    if c[3] > 0. { c } else { [0.; 4] }
 }

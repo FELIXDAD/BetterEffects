@@ -473,7 +473,7 @@ Conventions used below: "AE" means the current After Effects release (26.x/27.0,
 ### AE-PRJ-033 · Convert merged footage to layered comp (转换为分层合成)
 
 - **What it does:** Replaces a merged layered-file footage item (or one layer's use of it) with an equivalent layered composition.
-- **Exact semantics:** File > Replace Footage > With Layered Comp (图层合成): creates the layered comp (as Import As Composition) and replaces every use of the footage item with the new comp; Layer > Convert to Layered Comp: same, for the selected layer only. The layer keeps its transforms, effects and timing; the new precomp layer's source is the new comp. UNVERIFIED: which Import As variant (document size vs retain sizes) is used.
+- **Exact semantics:** File > Replace Footage > With Layered Comp (图层合成): creates the layered comp as Import As Composition – Retain Layer Sizes does (no dialog; layers as large as what is in them, a group's comp as large as the document), in the item's folder with the folder of its layers beside it, makes every layer that shows the item show the comp and removes the item. A layer keeps its transforms, effects and timing, and its name if it has one of its own; one longer than the comp ends with it. An item that is one layer of a file, or of a file without layers, stays as it is (AE 26.2.1). AE 26.2.1 has no Layer > Convert to Layered Comp.
 - **Priority:** P2
 - **Owner:** bae-motion (+ bae-media)
 - **Notes:** —
@@ -925,6 +925,17 @@ Conventions used below: "AE" means the current After Effects release (26.x/27.0,
     nominal_rate = most common frame interval of the stream (fallback: frame_count / duration)
     frame_at(t) = the last frame whose PTS <= t + half_frame_epsilon   (PTS relative to first frame)
   ```
+  - **GIF** has a time for each picture and is not treated so (verified in AE 26.2.1 on macOS, 2026-12-27, about 80 files): every picture is shown equally long.
+    ```
+    seconds   = delay_1 * 0.01 + delay_2 * 0.01 + ...      (added up in double precision)
+    all       = floor(seconds * 100)
+    each      = floor(all / pictures);  0 (no times): 33
+    rate      = 100 / each                                 (6 pictures of 0.1 s: 10 fps; no times: 3.03 fps)
+    frames    = floor(all / each);      without times: the number of pictures
+    ```
+    What the sum lacks to a whole number is lost: 50 pictures of 0.05 s play at 25 fps, 6 of them at 20. When there are more frames than pictures the last one stays. One picture: a still. The loop count in the file does nothing (`loop` is 1); the pixel aspect in it neither (square). Alpha is always there, straight.
+    Pictures are drawn by the GIF standard: a place that is cleared is transparent, whatever background colour the file names; before the first picture with a transparent colour, black is where nothing is.
+    At some rates (0.03, 0.06, 0.07, 0.11, 0.12, 0.15, 0.4 s) AE shows the pictures one or two frames late, so that the first stays longer and the last never comes. BAE shows picture `n` in frame `n`.
 - **Priority:** P1 — very common source today; wrong handling causes A/V drift.
 - **Owner:** bae-media
 - **Notes:** UNVERIFIED: AE version that started detecting VFR and warning about it. Implementation hint: build a PTS index at import (keyframe scan) so random access is O(log n).

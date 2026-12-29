@@ -58,6 +58,15 @@ pub fn with_reading<T>(reading: Reading, render: impl FnOnce() -> T) -> T {
     render()
 }
 
+/// What the bits per channel of a project mean for its footage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct Depth {
+    /// 8 or 16: it is clipped to 0–1 once converted.
+    pub clips: bool,
+    /// The buffers have 32-bit floats: files with those come as they are.
+    pub full_floats: bool,
+}
+
 pub(crate) use imp::{Coming, FootageCache};
 
 /// Footage drawn as colour bars (or another placeholder) instead of its
@@ -170,7 +179,7 @@ mod imp {
             &self,
             path: &Path,
             _footage: &crate::input::FootageRef,
-            _clips: bool,
+            _depth: super::Depth,
         ) -> Result<Option<Arc<dyn LayerSource>>, String> {
             Err(format!(
                 "footage {}: bae-render was built without the `media` feature",
@@ -185,7 +194,7 @@ mod imp {
             None
         }
 
-        pub fn coming(&self, _: f64, _: bae_model::Time) -> Coming {
+        pub fn coming(&self, _: f64, _: bool, _: bae_model::Time) -> Coming {
             Coming
         }
 
@@ -292,7 +301,8 @@ mod imp {
                 interpretation: bae_color::Interpretation::auto().preserving_rgb(),
                 ..Default::default()
             };
-            Self::from_info(library, gpu, path, open, (Arc::new(color), false), info)
+            let depth = super::Depth::default();
+            Self::from_info(library, gpu, path, open, (Arc::new(color), depth), info)
         }
 
         fn from_info(
@@ -300,7 +310,7 @@ mod imp {
             gpu: Arc<MediaGpu>,
             path: &Path,
             open: OpenOptions,
-            (color, clips): (Arc<FootageColor>, bool),
+            (color, depth): (Arc<FootageColor>, super::Depth),
             source: bae_media::SourceInfo,
         ) -> Result<Self, RenderError> {
             let info = &source.info;
@@ -309,13 +319,19 @@ mod imp {
                 message: "no video stream".into(),
             })?;
             let still = info.kind == bae_media::MediaKind::Still;
+            let mut request = request_of(&color, still, depth.full_floats);
+            if color.hidden && request.alpha_override.unwrap_or(video.alpha) == AlphaMode::Straight
+            {
+                request.alpha_output = bae_media::AlphaOutput::Straight;
+                request.compact = false;
+            }
             Ok(Self {
                 size: [video.width, video.height],
                 float: video.sample_type != bae_media::SampleType::UInt,
                 opaque: video.alpha == AlphaMode::Opaque,
                 image: info.kind != bae_media::MediaKind::Movie,
                 format: info.format.clone(),
-                clips,
+                clips: depth.clips,
                 rate: video
                     .frame_rate
                     .filter(|_| info.kind != bae_media::MediaKind::Still),
@@ -329,9 +345,9 @@ mod imp {
                 gpu,
                 path: path.to_path_buf(),
                 open,
-                request: request_of(&color, still),
+                request,
                 bars: std::sync::OnceLock::new(),
-                color_hash: rustc_hash::FxBuildHasher.hash_one((&color, clips)),
+                color_hash: rustc_hash::FxBuildHasher.hash_one((&color, depth.clips)),
                 color,
                 kept: false.into(),
                 prepared: Mutex::new(None),
@@ -457,7 +473,8 @@ mod imp {
         /// Of a picture that does not move. (Every frame of a sequence or a movie would be
         /// planned otherwise once it is decoded, and drawn a second time for that.)
         fn ink(&self, _: &SourceRequest) -> Ink {
-            if self.opaque || !self.still || self.bars.get().is_some() {
+            let hides = self.request.alpha_output == bae_media::AlphaOutput::Straight;
+            if self.opaque || hides || !self.still || self.bars.get().is_some() {
                 return Ink::Unknown;
             }
             match self.library.picture_ink(&self.source, &self.request) {
@@ -648,8 +665,8 @@ mod imp {
     }
 
     /// How a frame of footage of this interpretation is delivered. `still`: a picture
-    /// that stays while its layer shows.
-    fn request_of(color: &FootageColor, still: bool) -> FrameRequest {
+    /// that stays while its layer shows. `full_floats`: [`super::Depth::full_floats`].
+    fn request_of(color: &FootageColor, still: bool, full_floats: bool) -> FrameRequest {
         FrameRequest {
             alpha_override: color.alpha.map(|a| match a {
                 crate::input::FootageAlpha::Ignore => AlphaMode::Ignore,
@@ -659,15 +676,17 @@ mod imp {
             invert_alpha: color.invert_alpha,
             matte: color.matte,
             compact: still && !crate::testing::pictures_kept_whole(),
+            full_floats,
             ..FrameRequest::new(0)
         }
     }
 
-    /// The footage `comp` shows, and the comps in it, drawn at `resolution` (1: full);
-    /// `since`: how long it was shown by then at most, in the comp's time, if that is known.
+    /// The footage `comp` shows, and the comps in it, drawn at `resolution` (1: full)
+    /// (and whether in buffers of 32-bit floats); `since`: how long it was shown by then
+    /// at most, in the comp's time, if that is known.
     fn shown(
         comp: &crate::RenderComp,
-        resolution: f64,
+        (resolution, full_floats): (f64, bool),
         since: Option<Time>,
         found: &mut Vec<Soon>,
     ) {
@@ -681,7 +700,7 @@ mod imp {
                 Comp(inner) => {
                     // (Remapped: nobody knows what it showed first.)
                     let since = since.filter(|_| inner.time == layer.time);
-                    shown(inner, resolution, since, found);
+                    shown(inner, (resolution, full_floats), since, found);
                 }
                 Footage(footage) => {
                     let Some(file) = &footage.file else {
@@ -701,7 +720,7 @@ mod imp {
                         options: options_of(footage),
                         request: FrameRequest {
                             downscale: downscale_for(density),
-                            ..request_of(&footage.color, true)
+                            ..request_of(&footage.color, true, full_floats)
                         },
                         first: since.map(|since| footage.source_time - since),
                     };
@@ -723,6 +742,7 @@ mod imp {
         library: Arc<MediaLibrary>,
         gpu: Arc<MediaGpu>,
         resolution: f64,
+        full_floats: bool,
         start: Time,
         frames: Mutex<Frames>,
     }
@@ -743,7 +763,7 @@ mod imp {
             let mut shows = Vec::new();
             shown(
                 comp,
-                self.resolution,
+                (self.resolution, self.full_floats),
                 Some(comp.time - self.start),
                 &mut shows,
             );
@@ -803,8 +823,8 @@ mod imp {
     }
 
     /// A footage file opened with options, how its frames enter the buffers and
-    /// whether they are clipped to 0–1.
-    type SourceKey = (PathBuf, OpenOptions, Arc<FootageColor>, bool);
+    /// of what depth those are.
+    type SourceKey = (PathBuf, OpenOptions, Arc<FootageColor>, super::Depth);
 
     /// Footage sources by path, over one [`MediaLibrary`].
     pub(crate) struct FootageCache {
@@ -813,6 +833,8 @@ mod imp {
         gpu: Arc<MediaGpu>,
         revisions: FxHashMap<bae_model::PrimPath, i64>,
         sources: FxHashMap<SourceKey, Result<Arc<FootageSource>, String>>,
+        /// [`MediaLibrary::generation`] when `sources` were made.
+        generation: u64,
     }
 
     type Shared = (Weak<GpuContext>, Weak<MediaLibrary>, Weak<MediaGpu>);
@@ -883,12 +905,14 @@ mod imp {
     impl FootageCache {
         pub fn new(gpu: Arc<GpuContext>) -> Self {
             let (library, gpu) = shared_library(&gpu);
+            let generation = library.generation();
             Self {
                 background: false,
                 library,
                 gpu,
                 revisions: FxHashMap::default(),
                 sources: FxHashMap::default(),
+                generation,
             }
         }
 
@@ -898,19 +922,20 @@ mod imp {
             self.sources.clear();
         }
 
-        /// `comp` shows `within` that time of playback, at `resolution` (1: full).
-        pub fn ahead(&self, comp: &crate::RenderComp, resolution: f64, within: Option<Time>) {
+        /// `comp` shows `within` that time of playback, at `drawn` ([`shown`]).
+        pub fn ahead(&self, comp: &crate::RenderComp, drawn: (f64, bool), within: Option<Time>) {
             let mut pictures = Vec::new();
-            shown(comp, resolution, within, &mut pictures);
+            shown(comp, drawn, within, &mut pictures);
             self.library.prepare_pictures(&self.gpu, pictures);
         }
 
-        /// For an export from `start` on, at `resolution`.
-        pub fn coming(&self, resolution: f64, start: Time) -> Coming {
+        /// For an export from `start` on, at `resolution` ([`shown`]).
+        pub fn coming(&self, resolution: f64, full_floats: bool, start: Time) -> Coming {
             Coming {
                 library: self.library.clone(),
                 gpu: self.gpu.clone(),
                 resolution,
+                full_floats,
                 start,
                 frames: Mutex::default(),
             }
@@ -922,19 +947,31 @@ mod imp {
             self.sources.clear();
         }
 
+        /// Whether the library has forgotten files since this was asked last: they changed, or
+        /// can be read now. What is known of them here is, too, then. (A viewer is told of
+        /// it: [`Self::refresh_preview`].)
+        pub fn outdated(&mut self) -> bool {
+            let generation = self.library.generation();
+            let outdated = std::mem::replace(&mut self.generation, generation) != generation;
+            if self.background || !outdated {
+                return false;
+            }
+            self.sources.clear();
+            true
+        }
+
         /// The library footage is decoded through.
         pub fn library(&self) -> &Arc<MediaLibrary> {
             &self.library
         }
 
         /// The source for `path` (opened once; failures are remembered and
-        /// reported as warnings by the caller). `clips`: the project has 8 or
-        /// 16 bits per channel.
+        /// reported as warnings by the caller).
         pub fn get(
             &mut self,
             path: &Path,
             footage: &crate::input::FootageRef,
-            clips: bool,
+            depth: super::Depth,
         ) -> Result<Option<Arc<dyn LayerSource>>, String> {
             let revision = footage.file_revision;
             if self
@@ -950,7 +987,7 @@ mod imp {
             if footage.pass.is_some() {
                 self.library.looped(path, &options);
             }
-            let key = (path.to_path_buf(), options, footage.color.clone(), clips);
+            let key = (path.to_path_buf(), options, footage.color.clone(), depth);
             if let Some(entry) = self.sources.get(&key) {
                 return entry.clone().map(|s| Some(s as Arc<dyn LayerSource>));
             }
@@ -975,7 +1012,7 @@ mod imp {
                 self.gpu.clone(),
                 path,
                 options,
-                (footage.color.clone(), clips),
+                (footage.color.clone(), depth),
                 source,
             )
             .map(Arc::new)
@@ -990,11 +1027,12 @@ mod imp {
         ) -> Option<Arc<bae_gpu::channels::ChannelInfo>> {
             let path = footage.file.as_ref()?;
             let open = options_of(footage);
-            let source = [false, true]
+            let depth = |(clips, full_floats)| super::Depth { clips, full_floats };
+            let source = [(false, false), (true, false), (false, true), (true, true)]
                 .into_iter()
-                .find_map(|clips| {
+                .find_map(|of| {
                     self.sources
-                        .get(&(path.clone(), open, footage.color.clone(), clips))
+                        .get(&(path.clone(), open, footage.color.clone(), depth(of)))
                 })?
                 .as_ref()
                 .ok()?;

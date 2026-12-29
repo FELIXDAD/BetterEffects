@@ -243,7 +243,7 @@ impl CreateLayerParams {
     }
 }
 
-pub(crate) fn source_size_and_duration(
+pub fn source_size_and_duration(
     stage: &Stage,
     source: &PrimPath,
 ) -> Option<([f64; 2], Option<Time>)> {
@@ -333,6 +333,8 @@ impl Command for CreateLayer {
             &query::unique_child_name(tx.stage(), &folder, &name),
         )?;
         let index = p.index.unwrap_or(0);
+        let count = query::comp_layers(tx.stage(), &p.comp).len();
+        tx.within(&p.comp, "index", index as f64, [0.0, count as f64]);
         let siblings = tx
             .stage()
             .sublayer(tx.target())
@@ -346,9 +348,13 @@ impl Command for CreateLayer {
             set(tx, &path, "solo", Value::Bool(true))?;
         }
         set(tx, &path, "name", Value::String(name.clone()))?;
-        let label = p
-            .defaults
-            .label
+        // A layer has its item's color (AE 26.2.1), where the item was given one.
+        let items = || {
+            let label = tx.stage().prim(p.source.as_ref()?)?.value("label").cloned();
+            label?.as_f64().map(|l| l as i64)
+        };
+        let label = items()
+            .or(p.defaults.label)
             .filter(|l| (0..=16).contains(l))
             .unwrap_or(default_label(kind));
         set(tx, &path, "label", Value::Int(label))?;
@@ -399,6 +405,7 @@ impl Command for CreateLayer {
                 }
                 let folder = (p.solids_folder_name.as_deref(), p.solids_folder_label);
                 let asset = add_solid(tx, folder, &name, [sw, sh], color, par)?;
+                set(tx, &asset, "label", Value::Int(label))?;
                 set(tx, &path, "source", Value::PrimRef(asset))?;
                 anchor = [f64::from(sw) / 2.0, f64::from(sh) / 2.0];
                 if kind == LayerKind::Adjustment {
@@ -486,6 +493,7 @@ impl Command for CreateLayer {
                     p.color.unwrap_or([1.0; 4]),
                     info.pixel_aspect,
                 )?;
+                set(tx, &asset, "label", Value::Int(label))?;
                 set(tx, &path, "source", Value::PrimRef(asset))?;
             }
             LayerKind::Text => {
@@ -934,6 +942,18 @@ pub(crate) fn place(
     Ok(())
 }
 
+/// Moves a layer in its comp. The out point moves too, past the comp's end if
+/// need be (AE); a layer that ended with the comp gets an out point of its own.
+fn move_in_time(
+    tx: &mut Transaction<'_>,
+    layer: &PrimPath,
+    delta: Time,
+) -> Result<(), CommandError> {
+    let t = query::stored_timing(tx.stage(), layer);
+    let [start, from, to] = [t.start_time, t.in_point, t.out_point].map(|t| t + delta);
+    place(tx, layer, start, from, to)
+}
+
 fn source_of(stage: &Stage, layer: &PrimPath) -> Option<PrimPath> {
     stage
         .prim(layer)
@@ -1132,16 +1152,7 @@ impl Command for PasteLayers {
         {
             let delta = at - first;
             for l in &paths {
-                let t = query::layer_timing(tx.stage(), l);
-                let has_out = tx
-                    .stage()
-                    .prim(l)
-                    .is_some_and(|v| v.value("out_point").is_some());
-                set(tx, l, "start_time", Value::Time(t.start_time + delta))?;
-                set(tx, l, "in_point", Value::Time(t.in_point + delta))?;
-                if has_out {
-                    set(tx, l, "out_point", Value::Time(t.out_point + delta))?;
-                }
+                move_in_time(tx, l, delta)?;
             }
         }
         Ok(LayersOutput { paths })
@@ -1483,13 +1494,8 @@ impl Command for ShiftLayers {
         if p.delta == Time::ZERO {
             return Ok(());
         }
-        // The out point moves too, past the comp's end if need be (AE); a
-        // layer that ended with the comp gets an out point of its own.
         for l in &p.layers {
-            let t = query::layer_timing(tx.stage(), l);
-            set(tx, l, "start_time", Value::Time(t.start_time + p.delta))?;
-            set(tx, l, "in_point", Value::Time(t.in_point + p.delta))?;
-            set(tx, l, "out_point", Value::Time(t.out_point + p.delta))?;
+            move_in_time(tx, l, p.delta)?;
         }
         Ok(())
     }
@@ -1536,6 +1542,10 @@ impl Command for SequenceLayers {
         ensure_unlocked(tx.stage(), &p.layers)?;
         same_comp(tx.stage(), &p.layers)?;
         let overlap = p.overlap.max(Time::ZERO);
+        if let Some(first) = p.layers.first() {
+            let given = p.overlap.as_seconds();
+            tx.within(first, "overlap (seconds)", given, [0.0, f64::INFINITY]);
+        }
         let stack = p
             .layers
             .first()
@@ -1553,16 +1563,7 @@ impl Command for SequenceLayers {
             let (start, _) = span(tx, next);
             let delta = end - overlap - start;
             if delta != Time::ZERO {
-                let t = query::layer_timing(tx.stage(), next);
-                let has_out = tx
-                    .stage()
-                    .prim(next)
-                    .is_some_and(|v| v.value("out_point").is_some());
-                set(tx, next, "start_time", Value::Time(t.start_time + delta))?;
-                set(tx, next, "in_point", Value::Time(t.in_point + delta))?;
-                if has_out {
-                    set(tx, next, "out_point", Value::Time(t.out_point + delta))?;
-                }
+                move_in_time(tx, next, delta)?;
             }
             if overlap == Time::ZERO || p.transition == SequenceTransition::Off {
                 continue;
@@ -1659,6 +1660,16 @@ impl Command for SlipLayers {
         }
         for l in &p.layers {
             let d = slip_limit(tx.stage(), l, p.delta);
+            if d != p.delta {
+                // (It reaches an end of its source.)
+                let d = d.as_seconds();
+                tx.within(
+                    l,
+                    "delta (seconds)",
+                    p.delta.as_seconds(),
+                    [d.min(0.0), d.max(0.0)],
+                );
+            }
             if d == Time::ZERO {
                 continue;
             }
@@ -1879,7 +1890,10 @@ impl Command for SetLayerAttr {
             if i < given || was.as_ref() != Some(&p.value) {
                 set(tx, l, &p.attr, p.value.clone())?;
             }
-            if p.attr == "collapse_transformation" {
+            if matches!(
+                p.attr.as_str(),
+                "collapse_transformation" | "adjustment_layer"
+            ) {
                 crate::source_size::collapsed(tx, l, in_comp)?;
             }
             if matches!(p.attr.as_str(), "enabled" | "audio_enabled") && on == Some(false) {

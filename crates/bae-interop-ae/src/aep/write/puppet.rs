@@ -99,7 +99,9 @@ pub(super) fn group(
     };
     let legacy = read::legacy(&effect.spec);
     let stiffens = |k: &str| legacy && k == "starch";
-    let deforming = pins(&|k| KINDS.contains(&k) && !stiffens(k));
+    let mut deforming = pins(&|k| KINDS.contains(&k) && !stiffens(k));
+    // (One a script made is on no mesh: AE ignores it, and reading leaves it out.)
+    deforming.retain(|t| t.spec.attrs.contains_key("rest"));
     let overlaps = pins(&|k| k == "overlap");
     let starch = pins(&stiffens);
     let kept = match value(effect, MESHES) {
@@ -108,7 +110,7 @@ pub(super) fn group(
     };
     let outlines = outlines(value(effect, OUTLINES), size);
     let fpol = match value(effect, OUTLINES) {
-        Some(Value::Bytes(b)) => b.clone(),
+        Some(Value::Bytes(b)) => b.to_vec(),
         _ => {
             let mut out = (outlines.len() as u32).to_be_bytes().to_vec();
             outlines

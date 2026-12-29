@@ -23,7 +23,7 @@
 <p align="center"><sub>BAE 是 BetterEffects 的简称。兼容 After Effects 工程。BAE 是独立的软件，与 Adobe 没有关系；After Effects 是 Adobe 的商标。</sub></p>
 
 <!-- 宣传片上线后，“看看它怎么工作”换成视频链接。 -->
-<h3 align="center"><a href="https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.6"><ins>下载 BAE</ins></a> &nbsp;·&nbsp; <a href="#能做什么"><ins>看看它怎么工作 →</ins></a> &nbsp;·&nbsp; <a href="https://github.com/FELIXDAD/bae-promo-film"><ins>宣传片工程</ins></a></h3>
+<h3 align="center"><a href="https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.7"><ins>下载 BAE</ins></a> &nbsp;·&nbsp; <a href="#能做什么"><ins>看看它怎么工作 →</ins></a> &nbsp;·&nbsp; <a href="https://github.com/FELIXDAD/bae-promo-film"><ins>宣传片工程</ins></a></h3>
 
 <p align="center">
   <img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/bae-hero.jpg" alt="BAE 的主界面：蓝色动效工程的合成、时间轴和属性面板；右下是 Claude 通过 MCP 搭这个工程时的真实调用记录" width="960">
@@ -201,18 +201,18 @@ BAE 自带 MCP 接口。动图是 Claude 写的 MCP 调用从空工程一步步�
 - 工程　`.aep` `.bae` `.baez`，还有 AE 做的动态图形模板 `.mogrt`
 - 脚本和扩展　`.jsx` `.jsxbin`　CEP 扩展面板
 - 插件　`.aex`（Windows）　`.plugin`（Mac）
-- 视频　`.mov` `.mp4` `.m4v`（ProRes、H.264、HEVC、QuickTime Animation）；装上解码组件还能读 AV1、VP9、CineForm、DNxHD、MXF、WMV、GIF
-- 图片　`.png` `.jpg` `.tif` `.exr` `.dpx` `.psd` `.psb` `.webp`
+- 视频　`.mov` `.mp4` `.m4v`（ProRes、H.264、HEVC、QuickTime Animation）；装上解码组件还能读 AV1、VP9、CineForm、DNxHD、MXF、WMV。Windows 上读 H.265（HEVC）也要它，BAE 会提示，点一下就下载，见[说明](docs/user/h265.md)
+- 图片　`.png` `.jpg` `.tif` `.exr` `.dpx` `.psd` `.psb` `.webp` `.bmp` `.tga` `.gif`（动画也行）
 - 矢量　`.ai` `.pdf`
 - 三维模型　`.gltf` `.glb` `.obj` `.fbx`
 - 声音　`.wav` `.aif` `.mp3` `.m4a` `.aac` `.flac`
 - 数据　`.json` `.csv`
 
-导出：MP4 和 MOV（H.264、HEVC，Mac 上还有 ProRes）、PNG / JPEG / TIFF / EXR 序列、WAV，另外能导出 AE 脚本 `.jsx` 和 Lottie `.json`。
+导出：MP4 和 MOV（H.264、HEVC、ProRes）、PNG / JPEG / TIFF / TGA / EXR 序列、WAV，另外能导出 AE 脚本 `.jsx` 和 Lottie `.json`。
 
 ## 安装
 
-到 [0.2.6 发布页](https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.6) 下载和你的系统对应的文件。
+到 [0.2.7 发布页](https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.7) 下载和你的系统对应的文件。
 
 - **Mac**：`aarch64-macos.dmg`，Apple 芯片，macOS 12 及以上。打开后把 BAE 拖进“应用程序”。
 - **Windows**：`x86_64-windows.zip`，Windows 10 / 11，64 位。完整解压后双击 `bae.exe`。
@@ -230,11 +230,11 @@ Windows 上如果出现“Windows 已保护你的电脑”，点“更多信息�
 
 </details>
 
-详细步骤见 [安装和第一次打开](docs/user/install.md)；改了什么见 [0.2.6](docs/releases/0.2.6.md)、[0.2.5](docs/releases/0.2.5.md)、[0.2.4](docs/releases/0.2.4.md)、[0.2.3](docs/releases/0.2.3.md)、[0.2.2](docs/releases/0.2.2.md)、[0.2.1](docs/releases/0.2.1.md)、[0.2.0](docs/releases/0.2.0.md) 的发布说明和[更新记录](CHANGELOG.md)。
+详细步骤见 [安装和第一次打开](docs/user/install.md)；改了什么见 [0.2.7](docs/releases/0.2.7.md)、[0.2.6](docs/releases/0.2.6.md)、[0.2.5](docs/releases/0.2.5.md)、[0.2.4](docs/releases/0.2.4.md)、[0.2.3](docs/releases/0.2.3.md)、[0.2.2](docs/releases/0.2.2.md)、[0.2.1](docs/releases/0.2.1.md)、[0.2.0](docs/releases/0.2.0.md) 的发布说明和[更新记录](CHANGELOG.md)。
 
 ## 还不行的
 
-- 存回 `.aep` 只在 AE 2026 上验证过：159 个真实工程由 BAE 重新写出，全部能打开。还写不进去的不多：在 BAE 里新加的编号、应用颜色 LUT、旧版对象遮罩这三个效果，OCIO 的颜色空间，胶片和对数的颜色配置文件，`.spi1d`、`.spi3d` 格式的 LUT。保存之前会列出来。
+- 存回 `.aep` 只在 AE 2026 上验证过：159 个真实工程由 BAE 重新写出，全部能打开。还写不进去的不多：在 BAE 里新加的编号、应用颜色 LUT、旧版对象遮罩这三个效果，胶片和对数的颜色配置文件，`.spi1d`、`.spi3d` 格式的 LUT。保存之前会列出来。
 - 不支持 Cineware 和 mocha shape，其他第三方插件还在一款一款地试。
 - `wiggle()` 和 `random()` 晃动的幅度、快慢和 AE 一样，但同一帧的具体数值不同。
 - 浮动面板在 Windows 上还画在主窗口里，独立窗口目前只有 Mac 版。
@@ -242,7 +242,7 @@ Windows 上如果出现“Windows 已保护你的电脑”，点“更多信息�
 
 ## 遇到问题
 
-到 [Issues](https://github.com/FELIXDAD/BetterEffects/issues/new) 提一个，附上：系统和 BAE 的版本（“关于 BAE”里有）、怎么做会出问题、截图或录屏、日志（Mac 在 `~/Library/Logs/BAE/`，Windows 在 `%LOCALAPPDATA%\BAE\Logs\`），能的话再附一个能复现问题的小工程。
+点“帮助 ▸ 报告问题...”，会打开新建问题的网页，BAE 版本、系统和显卡已经填好；也可以自己到 [Issues](https://github.com/FELIXDAD/BetterEffects/issues/new) 提。再写上：怎么做会出问题、截图或录屏、日志（Mac 在 `~/Library/Logs/BAE/`，Windows 在 `%LOCALAPPDATA%\BAE\Logs\`），能的话再附一个能复现问题的小工程。
 
 ## 给开发者
 

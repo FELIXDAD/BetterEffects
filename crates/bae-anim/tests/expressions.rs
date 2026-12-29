@@ -437,6 +437,20 @@ fn loops_cover_each_mode_in_both_directions() {
         ("offset", -25.0, 125.0),
         ("continue", -25.0, 125.0),
     ];
+    let evaluated = |call: String, time: f64| {
+        let s = stage(|b| {
+            let l = b.layer(MAIN, "Animated", "null");
+            let mut rotation = AttrSpec::default();
+            let mut key = |t: f64, v: f64| {
+                rotation.keyframes.insert(secs(t), Keyframe::linear(v));
+            };
+            key(1.0, 0.0);
+            key(3.0, 100.0);
+            rotation.expression = Some(Expression::new(call));
+            b.spec(&l, "transform:rotation", rotation);
+        });
+        eval(&s, time)
+    };
     for (mode, before, after) in modes {
         for (method, arg, time, expected) in [
             ("loopIn", 1, 0.5, before),
@@ -444,17 +458,16 @@ fn loops_cover_each_mode_in_both_directions() {
             ("loopOut", 1, 3.5, after),
             ("loopOutDuration", 2, 3.5, after),
         ] {
-            let s = stage(|b| {
-                let l = b.layer(MAIN, "Animated", "null");
-                let mut rotation = AttrSpec::default();
-                rotation.keyframes.insert(secs(1.0), Keyframe::linear(0.0));
-                rotation
-                    .keyframes
-                    .insert(secs(3.0), Keyframe::linear(100.0));
-                rotation.expression = Some(Expression::new(format!("{method}('{mode}',{arg})")));
-                b.spec(&l, "transform:rotation", rotation);
-            });
-            let comp = eval(&s, time);
+            // AE 26.2.1: "continue" takes no second argument, and the expression is off with one.
+            let two = format!("{method}('{mode}',{arg})");
+            let comp = match mode {
+                "continue" => {
+                    let errors = evaluated(two, time).errors;
+                    assert!(errors[0].message.contains("second argument"), "{errors:?}");
+                    evaluated(format!("{method}('{mode}')"), time)
+                }
+                _ => evaluated(two, time),
+            };
             assert!(comp.errors.is_empty(), "{:?}", comp.errors);
             assert!(
                 (comp.layers[0].transform.rotation.z - expected).abs() < 0.01,
@@ -1068,6 +1081,55 @@ fn to_comp_projects_3d_layers_through_the_default_camera() {
     assert_eq!(ec.layers[0].transform.opacity, 30.0);
 }
 
+/// The default camera a comp keeps is a camera like a layer's: AE 26.2.1's `toComp` of a 3D
+/// solid through one that is turned, with a point of interest and without, and through one that
+/// only has the zoom of another size, which is its distance as well.
+#[test]
+fn to_comp_looks_through_the_default_camera_the_comp_keeps() {
+    let shown = |camera: &[(&str, bae_model::Value)]| {
+        let s = stage(|b| {
+            b.set(MAIN, "width", 1000_i64).set(MAIN, "height", 800_i64);
+            for (attr, v) in camera {
+                b.set(MAIN, &format!("default_camera:{attr}"), v.clone());
+            }
+            let l = b.layer(MAIN, "far", "null");
+            b.set(&l, "three_d", true)
+                .set(&l, "transform:position", [300.0, 300.0, 400.0])
+                .set(&l, "transform:anchor_point", [100.0, 100.0, 0.0]);
+            let probe = b.layer(MAIN, "probe", "null");
+            let to_comp = "thisComp.layer('far').toComp([0, 0, 0])";
+            b.set(&probe, "three_d", true)
+                .expr(&probe, "transform:position", [0.0; 3], to_comp);
+        });
+        let ec = eval(&s, 0.0);
+        assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+        let probe = ec.layers.iter().find(|l| &*l.name == "probe").unwrap();
+        probe.transform.position.truncate().to_array()
+    };
+    use bae_model::Value::{Enum, Float, Vec3};
+    let mut turned = vec![
+        ("position", Vec3([700.0, 200.0, -1100.0])),
+        ("point_of_interest", Vec3([450.0, 420.0, 50.0])),
+        ("orientation", Vec3([5.0, 10.0, 15.0])),
+        ("rotation_x", Float(3.0)),
+        ("rotation_y", Float(-7.0)),
+        ("rotation", Float(11.0)),
+        ("zoom", Float(900.0)),
+    ];
+    let near = |got: [f64; 2], want: [f64; 2]| {
+        let off = (got[0] - want[0]).abs().max((got[1] - want[1]).abs());
+        assert!(off < 1e-6, "{got:?}, AE {want:?}");
+    };
+    near(shown(&turned), [348.20928903832714, 455.95825147803265]);
+    turned.push(("type", Enum("one_node".into())));
+    near(shown(&turned), [227.39957443066737, 703.1076372401347]);
+    let k = 500.0 / (500.0 + 400.0);
+    near(
+        shown(&[("zoom", Float(500.0))]),
+        [500.0 - 300.0 * k, 400.0 - 200.0 * k],
+    );
+}
+
 /// fromComp on a 3D layer: a point given at depth 0 (or behind the camera)
 /// is taken at the comp plane, like a 2D point (no projection from the eye).
 #[test]
@@ -1204,6 +1266,47 @@ fn property_index_and_length_read_its_value() {
     let ec = eval(&s, 0.0);
     assert!(ec.errors.is_empty(), "{:?}", ec.errors);
     assert_eq!(ec.layers[0].transform.rotation.z, 122.0);
+}
+
+/// A property of one number has one component (AE 26.2.1): `transform.rotation[0]`, a slider's, a
+/// key's. Its value is a plain number, which has none.
+#[test]
+fn a_number_property_has_one_component() {
+    let s = stage(|b| {
+        let l = b.layer(MAIN, "A", "solid");
+        b.set(&l, "transform:opacity", 80.0);
+        let mut keyed = AttrSpec::default();
+        for (t, x) in [(0.0, 3.0), (2.0, 7.0)] {
+            let at = Keyframe::linear(Value::Vec3([x, 9.0, 0.0]));
+            keyed.keyframes.insert(secs(t), at);
+        }
+        b.spec(&l, "transform:position", keyed);
+        for (name, source) in [
+            ("one", "thisComp.layer('A').transform.opacity[0] + 1"),
+            (
+                "keys",
+                "thisComp.layer('A').transform.position.key(2)[0] * 10 + thisComp.layer('A').transform.position.key(1)[1]",
+            ),
+            ("own", "[transform.rotation[0] + thisProperty[0]]"),
+            (
+                "value",
+                "thisComp.layer('A').transform.opacity.value[0] === undefined ? 1 : 2",
+            ),
+        ] {
+            let reader = b.layer(MAIN, name, "null");
+            b.expr(&reader, "transform:rotation", 5.0, source);
+        }
+    });
+    let ec = eval(&s, 1.0);
+    assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+    let z = |name: &str| {
+        let layer = ec.layers.iter().find(|l| &*l.name == name).unwrap();
+        layer.transform.rotation.z
+    };
+    assert_eq!(
+        [z("one"), z("keys"), z("own"), z("value")],
+        [81.0, 79.0, 10.0, 1.0]
+    );
 }
 
 fn doc(text: &str) -> Value {
@@ -1568,6 +1671,73 @@ fn shape_contents_in_expressions() {
     let ec = eval(&s, 0.0);
     assert!(ec.errors.is_empty(), "{:?}", ec.errors);
     assert_eq!(ec.layers[0].transform.rotation.z, 300.0 + 500.0 + 1.0 + 1.0);
+}
+
+/// What is painted does not see the fourth number an expression gives a color, which other
+/// expressions read: a color made half as bright is not half as opaque (AE 26.2.1).
+#[test]
+fn a_color_is_drawn_with_the_fourth_number_the_property_has() {
+    let s = stage(|b| {
+        let l = b.layer(MAIN, "S", "shape");
+        let (g, fx) = (format!("{l}/contents/g"), format!("{l}/effects/bucket"));
+        b.prim(&format!("{l}/contents"), PrimType::FOLDER)
+            .prim(&g, PrimType::SHAPE_GROUP)
+            .prim(&format!("{g}/contents"), PrimType::FOLDER)
+            .prim(&format!("{l}/effects"), PrimType::FOLDER)
+            .prim(&fx, PrimType::EFFECT)
+            .set(&fx, "match_name", "ADBE Paint Bucket")
+            .set(&fx, "name", "Bucket");
+        let main = Value::Color([0.9, 0.35, 0.18, 1.0]);
+        // (A file may keep an opacity there: it stays.)
+        let clear = Value::Color([0.9, 0.35, 0.18, 0.4]);
+        for (name, ty, color, source) in [
+            ("a", PrimType::FILL, &main, "value * 0.5"),
+            ("b", PrimType::STROKE, &main, "[0.8, 0.4, 0.2, 0.3]"),
+            ("c", PrimType::FILL, &clear, "value * 0.5"),
+            (
+                "d",
+                PrimType::FILL,
+                &main,
+                "linear(0.5, 0, 1, [1, 0, 0, 1], [0, 0, 1, 0])",
+            ),
+        ] {
+            let path = format!("{g}/contents/{name}");
+            b.prim(&path, ty)
+                .expr(&path, "color", color.clone(), source);
+        }
+        b.expr(&fx, "param:0008", main, "value * 0.5").expr(
+            &l,
+            "transform:position",
+            Value::Vec3([0.0; 3]),
+            "[content(1).content(1).color[3] * 100, content(1).content(2).color[3] * 100]",
+        );
+    });
+    let ec = eval(&s, 0.0);
+    assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+    let l = &ec.layers[0];
+    // (The group's own contents are in a folder.)
+    let inside = &l.contents[0].children[0].children;
+    let drawn: Vec<[f64; 4]> = (inside.iter())
+        .map(|p| match p.get("color") {
+            Some(Value::Color(c)) => c.map(|v| (v * 1e6).round() / 1e6),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let wanted = [
+        [0.45, 0.175, 0.09, 1.0],
+        [0.8, 0.4, 0.2, 1.0],
+        [0.45, 0.175, 0.09, 0.4],
+        [0.5, 0.0, 0.5, 1.0],
+    ];
+    assert_eq!(drawn, wanted);
+    let bucket = &l.effects[0].params["0008"];
+    assert_eq!(*bucket, Value::Color([0.45, 0.175, 0.09, 1.0]));
+    // Half, and 0.3.
+    let read = l.transform.position;
+    assert!(
+        (read.x - 50.0).abs() < 1e-9 && (read.y - 30.0).abs() < 1e-9,
+        "{read:?}"
+    );
 }
 
 /// A stroke's dashes by AE's names (26.2.1): `dash.offset`, the Dashes group
@@ -4444,4 +4614,134 @@ fn layers_tell_whether_they_are_still() {
     );
     assert_eq!(paces(&s, within)["shows"], Pace::Unknown);
     assert_eq!(paces(&s, Vec::new())["shows"], Pace::Still);
+}
+
+/// One keyframe of another layer's property is found without going through all of them
+/// (#2542: sound turned into keyframes has one for every frame), and it is the one that
+/// counting through them finds. They count in the layer's order, which is the comp's from its
+/// end where the layer runs backwards (AE 26.2.1).
+#[test]
+fn a_keyframe_is_found_as_counting_finds_it() {
+    let times = [0.5, 1.0, 1.25, 2.0, 3.5, 3.75];
+    for stretch in [100.0, 50.0, -100.0] {
+        let s = stage(|b| {
+            let a = b.layer(MAIN, "Amplitude", "null");
+            b.set(&a, "stretch", stretch);
+            if stretch < 0.0 {
+                b.set(&a, "start_time", Value::Time(secs(4.0)));
+            }
+            let mut keyed = AttrSpec::default();
+            for (i, t) in times.iter().enumerate() {
+                let value = Value::Float(10.0 + i as f64);
+                keyed.keyframes.insert(secs(*t), Keyframe::linear(value));
+            }
+            b.spec(&a, "transform:opacity", keyed.clone());
+            let found = "[p.numKeys, near(time), near(time + 0.125), near(-9), near(99),
+                p.key(1).time, p.key(1).value, p.key(p.numKeys).value,
+                p.key(near(time)).time, p.nearestKey(time).value].join('|')";
+            for (name, near) in [
+                ("Found", "p.nearestKey(t).index"),
+                (
+                    "Counted",
+                    "(function () { var best = 0, d = 1e9;
+                    for (var i = 1; i <= p.numKeys; i++) {
+                        var e = Math.abs(p.key(i).time - t); if (e < d) { d = e; best = i; }
+                    } return best; })()",
+                ),
+            ] {
+                let text = b.layer(MAIN, name, "text");
+                let source = format!(
+                    "var p = thisComp.layer('Amplitude').transform.opacity;
+                    function near(t) {{ return {near}; }} {found}"
+                );
+                b.expr(&text, "text:source", doc(""), &source);
+            }
+            // The property's own keyframes, which BAE's own evaluator reads.
+            keyed.expression = Some(Expression::new(
+                "nearestKey(time).index + key(2).value * 10 + numKeys * 1000",
+            ));
+            let own = b.layer(MAIN, "Own", "null");
+            b.set(&own, "stretch", stretch);
+            b.spec(&own, "transform:rotation", keyed);
+        });
+        for i in 0..40 {
+            let comp = eval(&s, f64::from(i) * 0.125);
+            assert!(comp.errors.is_empty(), "{:?}", comp.errors);
+            let text = |i: usize| comp.layers[i].text.as_ref().unwrap().text.clone();
+            assert_eq!(text(1), text(2), "stretch {stretch}, {i}");
+            assert!(text(1).starts_with("6|"), "{}", text(1));
+            let first = if stretch < 0.0 {
+                "|3.5|10|15|"
+            } else {
+                "|10|15|"
+            };
+            assert!(text(1).contains(first), "{}", text(1));
+            let own = comp.layers[3].transform.rotation.z;
+            assert!((6111.0..6147.0).contains(&own), "{own}");
+        }
+    }
+}
+
+/// Without any, `numKeys` is 0 and there is none to find.
+#[test]
+fn a_property_without_keyframes_has_none_to_find() {
+    let s = stage(|b| {
+        b.layer(MAIN, "Still", "null");
+        let text = b.layer(MAIN, "Info", "text");
+        b.expr(
+            &text,
+            "text:source",
+            doc(""),
+            "var p = thisComp.layer('Still').transform.opacity, s = p.numKeys;
+            try { p.nearestKey(1); s += ' found'; } catch (e) { s += ' none'; }
+            try { p.key(1); s += ' found'; } catch (e) { s += ' none'; } s",
+        );
+    });
+    let comp = eval(&s, 1.0);
+    assert!(comp.errors.is_empty(), "{:?}", comp.errors);
+    assert_eq!(comp.layers[1].text.as_ref().unwrap().text, "0 none none");
+}
+
+/// Three minutes at 60 fps, ten properties asking for the nearest one: 16 ms a frame when
+/// each made objects of them all.
+#[test]
+fn one_of_ten_thousand_keyframes_takes_no_longer() {
+    let scene = |keys: i64| {
+        stage(|b| {
+            let a = b.layer(MAIN, "Amplitude", "null");
+            let mut keyed = AttrSpec::default();
+            for i in 0..keys {
+                let at = Time(secs(1.0).0 / 60 * i);
+                let value = Value::Float((i % 100) as f64);
+                keyed.keyframes.insert(at, Keyframe::linear(value));
+            }
+            b.spec(&a, "transform:opacity", keyed);
+            for i in 0..10 {
+                let layer = b.layer(MAIN, &format!("L{i}"), "null");
+                b.expr(
+                    &layer,
+                    "transform:rotation",
+                    0.0,
+                    "var p = thisComp.layer('Amplitude').transform.opacity;
+                    var k = p.nearestKey(time); p.key(k.index).value + p.numKeys * 0",
+                );
+            }
+        })
+    };
+    let took = |s: &Stage| {
+        let mut evaluator = Evaluator::new();
+        let mut at = |t: f64| evaluator.evaluate_comp(s, &p(MAIN), secs(t)).unwrap();
+        at(1.0);
+        let start = std::time::Instant::now();
+        for i in 0..60 {
+            at(1.0 + f64::from(i) / 60.0);
+        }
+        start.elapsed()
+    };
+    let (few, many) = (took(&scene(100)), took(&scene(10_800)));
+    // (A thousand times as long before; the machine may be busy.)
+    assert!(
+        many < few * 20 + std::time::Duration::from_millis(50),
+        "{few:?}, {many:?}"
+    );
 }

@@ -23,7 +23,6 @@ from bae_window import CTRL, ESC, Results, U, W, click, press, start, until, wri
 
 COMP = """var c = app.project.items.addComp("Film", 320, 180, 1, 5, 25), l = c.layers.addSolid([1, 0, 0], "Red", 320, 180, 1);
 l.property("ADBE Effect Parade").addProperty("BAE Opens Windows"); c.openInViewer(); l.selected = true; "made";"""
-CHANGE = """var p = app.project.activeItem.layer(1).property("ADBE Effect Parade").property(1).property(2); p.setValue(p.value ? 0 : 1); "set";"""
 NAME = """app.project.activeItem.comment = "another"; "changed";"""
 STATE = """var n = 0, said = ""; for (var i = 1; i <= app.project.numItems; i++) { var c = app.project.item(i); said += c.comment;
 if (c instanceof CompItem) for (var k = 1; k <= c.numLayers; k++) n += c.layer(k).property("ADBE Effect Parade").numProperties; } "effects " + n + " " + said;"""
@@ -252,36 +251,64 @@ def asked_later(results, front, bae, names, said, ours, asks):
     results.add(bool(found), f"change: the question is in front: {about(U.GetForegroundWindow())}")
     if found:
         answered("change")
+        goes_away(results, bae, said, seen, asks, box[1])
 
-    # It asks when it only updates its controls (a script changed one): that is said in the corner first.
-    with open(asks, "w") as file:
-        file.write("update")
-    since = max(0, len(front.seen) - 1)
-    print(bae.tool("script_run", source=CHANGE)[:200])
-    line = until(lambda: names.find("Is it all right?"), 60, None)
-    results.add(bool(line), f"update: the line says what it asks: {line}")
-    others = front.others(since, pid)
-    results.add(not others, f"update: nothing came before BAE by itself: {others}")
-    link = line and (names.find("Open Window") or names.find("打开窗口"))
-    if link:
+    # What it asks when it only updates its controls, which show one more effect of its, or in its idle time, is said in the corner first.
+    for what, script in (("update", COMP), ("idle", NAME)):
+        starts = len([line for line in said() if line.startswith("starts")])
+        with open(asks, "w") as file:
+            file.write(what)
+        since = max(0, len(front.seen) - 1)
+        print(bae.tool("script_run", source=script)[:200])
+        line = until(lambda: names.find("Is it all right?"), 60, None)
+        results.add(bool(line), f"{what}: the line says what it asks: {line}")
+        others = front.others(since, pid)
+        results.add(not others, f"{what}: nothing came before BAE by itself: {others}")
+        link = line and (names.find("Open Window") or names.find("打开窗口"))
+        if not link:
+            continue
         click(*link[1])
         found = until(seen, 60, None)
-        results.add(bool(found), f"update: the question is in front: {about(U.GetForegroundWindow())}")
-        if found:
-            answered("update")
+        results.add(bool(found), f"{what}: the question is in front: {about(U.GetForegroundWindow())}")
+        if not found:
+            print("still said:", names.find("Is it all right?"), said()[-3:])
+            bae.shot(f"{what}_not_seen")
+            continue
+        if what == "update":
+            answered(what)
+        else:
+            # (Longer than an idle hook without a question may take.)
+            answered(what, 12)
+            time.sleep(5)
+            now = len([line for line in said() if line.startswith("starts")])
+            results.add(now == starts + 1, f"{what}: it started once more: {starts}, then {now}")
 
-    # In its idle time BAE stands still and can say nothing: the question comes by itself, once.
-    starts = len([line for line in said() if line.startswith("starts")])
+
+def goes_away(results, bae, said, seen, asks, checkbox):
+    """The plug-in ends, or hangs, while its question keeps BAE's window from taking anything."""
+    def takes():
+        return U.IsWindowEnabled(bae.window)
+
+    click(*checkbox)
+    window = until(seen, 60, None)
+    results.add(bool(window and not takes()), "ends: BAE takes nothing while the plug-in asks")
+    if window:
+        os.kill(about(window)[0], 9)
+        results.add(bool(until(takes, 20, None)), "ends: it takes everything again once the plug-in is gone")
     with open(asks, "w") as file:
-        file.write("idle")
-    print(bae.tool("script_run", source=NAME)[:200])
-    found = until(seen, 90, None)
-    results.add(bool(found), f"idle: the question is in front: {about(U.GetForegroundWindow())}")
-    if found:
-        answered("idle", 12)
-        time.sleep(5)
-        now = len([line for line in said() if line.startswith("starts")])
-        results.add(now == starts + 1, f"idle: it started once more: {starts}, then {now}")
+        file.write("stuck")
+    time.sleep(2)
+    click(*checkbox)
+    stuck = until(lambda: "is stuck" in said(), 60, None)
+    began = time.time()
+    box = until(lambda: about(U.GetForegroundWindow()) == (bae.process.pid, "BAE"), 60, None)
+    bae.shot("stuck")
+    results.add(bool(stuck and box), f"stuck: BAE asks whether to end the plug-in, after {time.time() - began:.0f} s: {about(U.GetForegroundWindow())}")
+    if box:
+        press(ord("Y"))
+        results.add(bool(until(takes, 20, None)), "stuck: it takes everything again once the plug-in was ended")
+        time.sleep(2)
+        bae.shot("after_stuck")
 
 
 if __name__ == "__main__":

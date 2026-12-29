@@ -77,6 +77,15 @@ pub struct PluginDir {
     pub scope: PluginScope,
 }
 
+/// A folder BAE has for what the user adds ([`AppDirs::own_folders`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnFolder {
+    /// Plug-ins, those made for BAE and those made for After Effects.
+    PlugIns,
+    /// Scripts, with `ScriptUI Panels` in it.
+    Scripts,
+}
+
 /// Errors resolving directories.
 #[derive(Debug, thiserror::Error)]
 pub enum DirsError {
@@ -212,6 +221,7 @@ impl AppDirs {
             &self.logs,
             &self.crash_reports,
             &self.user_plugins,
+            &self.data.join("Scripts"),
         ] {
             std::fs::create_dir_all(dir)?;
         }
@@ -249,6 +259,40 @@ impl AppDirs {
             });
         }
         dirs
+    }
+
+    /// Where BAE looks for what the user adds, whether the folders are there or not: beside
+    /// the program (not in a Mac application, which nothing may be put into), the user's own,
+    /// and the one for everybody on this computer.
+    pub fn own_folders(&self, what: OwnFolder) -> Vec<PathBuf> {
+        let beside = self.bundled_plugins.as_ref();
+        let beside = beside.filter(|p| !p.ends_with("Contents/PlugIns"));
+        let all = [
+            beside,
+            Some(&self.user_plugins),
+            self.system_plugins.as_ref(),
+        ];
+        let all = all.into_iter().flatten();
+        match what {
+            OwnFolder::PlugIns => all.cloned().collect(),
+            OwnFolder::Scripts => all
+                .map(|p| match *p == self.user_plugins {
+                    true => self.data.join("Scripts"),
+                    false => p.with_file_name("Scripts"),
+                })
+                .collect(),
+        }
+    }
+
+    /// What came with BAE under `name`: in `Contents/Resources` of a Mac application, else beside
+    /// the program. It need not be there.
+    pub fn shipped(&self, name: &str) -> Option<PathBuf> {
+        let plug_ins = self.bundled_plugins.as_ref()?;
+        let folder = plug_ins.parent()?;
+        Some(match plug_ins.ends_with("Contents/PlugIns") {
+            true => folder.join("Resources").join(name),
+            false => folder.join(name),
+        })
     }
 
     /// Path of a settings file in [`Self::config`].
@@ -383,6 +427,32 @@ mod tests {
         assert!(folder.join(name).is_symlink() && elsewhere.join(name).exists());
     }
 
+    /// Beside the program, the user's, everybody's; a Mac application has none in it.
+    #[test]
+    fn what_the_user_adds_has_folders_of_its_own() {
+        let mut dirs = AppDirs::under_root("/root");
+        dirs.system_plugins = Some("/all/BAE/Plug-ins".into());
+        let folders = |dirs: &AppDirs, what| {
+            let folders = dirs.own_folders(what);
+            folders
+                .iter()
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .collect::<Vec<_>>()
+        };
+        dirs.bundled_plugins = Some(Path::new("/app/Plug-ins").to_owned());
+        assert_eq!(
+            folders(&dirs, OwnFolder::PlugIns),
+            ["/app/Plug-ins", "/root/plugins", "/all/BAE/Plug-ins"]
+        );
+        assert_eq!(
+            folders(&dirs, OwnFolder::Scripts),
+            ["/app/Scripts", "/root/data/Scripts", "/all/BAE/Scripts"]
+        );
+        dirs.bundled_plugins = Some(Path::new("/BAE.app/Contents/PlugIns").to_owned());
+        assert_eq!(folders(&dirs, OwnFolder::Scripts).len(), 2);
+        assert_eq!(folders(&dirs, OwnFolder::PlugIns)[0], "/root/plugins");
+    }
+
     #[test]
     fn under_root_is_self_contained() {
         let root = tempfile::tempdir().unwrap();
@@ -400,6 +470,11 @@ mod tests {
         dirs.create_all().unwrap();
         assert!(dirs.crash_reports.is_dir());
         assert!(dirs.user_plugins.is_dir());
+        assert!(
+            dirs.own_folders(OwnFolder::Scripts)
+                .iter()
+                .any(|f| f.is_dir())
+        );
         assert_eq!(dirs.plugin_dirs()[0].scope, PluginScope::User);
         assert_eq!(
             dirs.config_file("settings.json"),
@@ -427,6 +502,17 @@ mod tests {
         if cfg!(target_os = "macos") {
             assert_eq!(dir, Path::new("/Applications/BAE.app/Contents/PlugIns"));
         }
+        let app = AppDirs {
+            bundled_plugins: Some("/Applications/BAE.app/Contents/PlugIns".into()),
+            ..AppDirs::under_root("/tmp/x")
+        };
+        let resources = "/Applications/BAE.app/Contents/Resources/market";
+        assert_eq!(app.shipped("market"), Some(PathBuf::from(resources)));
+        let folder = AppDirs {
+            bundled_plugins: Some("/apps/BAE/Plug-ins".into()),
+            ..app
+        };
+        assert_eq!(folder.shipped("market"), Some("/apps/BAE/market".into()));
         let plain = bundled_plugins_for(Path::new("/opt/bae/bin"));
         assert!(plain.starts_with("/opt/bae/bin"));
     }

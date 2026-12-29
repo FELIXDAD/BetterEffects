@@ -20,6 +20,7 @@ mod footage_loops;
 mod frame_rates;
 mod layer_cache;
 mod layer_panel;
+mod menu_dialogs;
 mod model_layers;
 mod model_placement;
 mod playback_4k;
@@ -27,9 +28,13 @@ mod playback_expressions;
 mod playback_movies;
 mod playback_sequence;
 mod playback_survey;
+mod playback_views;
 mod playback_worker;
+mod project_columns;
+mod project_rows;
 mod says_why;
 mod track_survey;
+mod unread_sounds;
 mod viewer_frames;
 
 /// When a test gives up waiting for a picture: it only ends a hang. On a
@@ -300,11 +305,14 @@ impl Harness {
             &mut requests,
         );
         cx.focused = true;
-        assert!(panel.on_action(&inv, &mut cx), "{} not handled", inv.id);
+        // As the workbench does.
+        let done = cx.one_step_of(&inv, |cx| panel.on_action(&inv, cx));
+        assert!(done, "{} not handled", inv.id);
         requests
     }
 
     fn apply(&mut self, requests: PanelRequests) {
+        bae_ui::testing::assert_one_undo_step(&requests.invocations);
         for inv in &requests.invocations {
             self.exec(inv);
         }
@@ -1158,7 +1166,7 @@ fn menu_lines(tree: &bae_ui::MenuTree) -> Vec<String> {
 /// entries AE sorts by name are in English alphabetical order (the catalog
 /// lists them in the order of AE's Chinese menu).
 fn catalog_lines() -> Vec<String> {
-    use crate::catalog::{EFFECT_CATEGORIES, MAC_APP_MENU, MENUS, Node, Status};
+    use crate::catalog::{Node, Status, effect_categories, mac_app_menu, menus};
     fn walk(prefix: &str, nodes: &[Node], out: &mut Vec<String>) {
         let mut level: Vec<String> = Vec::new();
         // Start of the current run of sorted items in `level`.
@@ -1222,7 +1230,7 @@ fn catalog_lines() -> Vec<String> {
                 }
                 Node::Effects => {
                     // Each category lists AE's effects by name (crate::effects).
-                    for c in EFFECT_CATEGORIES {
+                    for c in effect_categories() {
                         level.push(format!("{prefix} > {c} ▸"));
                         let mut names: Vec<&str> = crate::effects::directory()
                             .iter()
@@ -1260,8 +1268,8 @@ fn catalog_lines() -> Vec<String> {
         out.extend(folded);
     }
     let mut out = Vec::new();
-    let app = cfg!(target_os = "macos").then_some(("App", MAC_APP_MENU));
-    for (top, nodes) in app.into_iter().chain(MENUS.iter().copied()) {
+    let app = cfg!(target_os = "macos").then_some(("App", mac_app_menu()));
+    for (top, nodes) in app.into_iter().chain(menus().iter().copied()) {
         out.push(format!("{top} ▸"));
         walk(top, nodes, &mut out);
     }
@@ -1516,7 +1524,7 @@ impl Panel for NoopPanel {
 #[test]
 fn every_menu_title_has_chinese() {
     bae_ui::i18n::register(&crate::i18n::all());
-    bae_ui::i18n::register(crate::catalog::MENU_ZH);
+    bae_ui::i18n::register(crate::catalog::menu_zh());
     let mut missing = std::collections::BTreeSet::new();
     let mut check = |t: &str| {
         if bae_ui::i18n::translation(t).is_none() {
@@ -1531,10 +1539,10 @@ fn every_menu_title_has_chinese() {
             check(item.title);
         }
     }
-    for (top, _) in crate::catalog::MENUS {
+    for (top, _) in crate::catalog::menus() {
         check(top);
     }
-    for c in crate::catalog::EFFECT_CATEGORIES {
+    for c in crate::catalog::effect_categories() {
         check(c);
     }
     assert!(missing.is_empty(), "missing Chinese for {missing:?}");
@@ -1917,6 +1925,16 @@ fn create_proxy_queues_a_draft_png_and_sets_it_when_rendered() {
             crate::render_queue::Channels::RgbAlpha
         );
         assert_eq!((item.start, item.end), (0, info.frame_count() - 1));
+    }
+    // A still is at Best Settings.
+    {
+        let mut q = queue.lock();
+        let id = q.add_proxy(&info, &dir.path().join("still.png"), Some(4));
+        let item = q.item_mut(id).unwrap();
+        assert_eq!(item.resolution, crate::render_queue::QueueResolution::Full);
+        assert_eq!(item.proxy_use, bae_render::ProxyUse::None);
+        assert_eq!((item.start, item.end), (4, 4));
+        item.render = false;
     }
     let file = dir.path().join("p_0000.png");
     // A 1×1 PNG.
@@ -2788,6 +2806,8 @@ fn gradient_editor_previews_and_commits_in_one_step() {
 
 #[test]
 fn dialog_strings_have_chinese() {
+    // (Dialogs use the menus' words too: no test before this one has to add them.)
+    bae_ui::i18n::register(crate::catalog::menu_zh());
     let missing: Vec<_> = crate::dialogs::strings()
         .into_iter()
         .filter(|s| {
@@ -3601,6 +3621,93 @@ fn import_file_and_files_dropped_on_the_project_panel() {
         Some(crate::dialogs::Dialog::Alert { .. })
     ));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Pictures with numbers in their names, dropped on the Project panel and on a comp: each is
+/// a still, as long as the comp or as Preferences ▸ Import says, and its layer goes on for as
+/// long as one likes (AE). Two of them were a film of two frames.
+#[test]
+fn dropped_numbered_pictures_are_stills() {
+    let (dir, alone) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let both = ["图1.png", "图2.png"].map(|name| dir.path().join(name));
+    // One picture with a number and none beside it: a film of one frame before.
+    let one = [alone.path().join("图7.png")];
+    for picture in both.iter().chain(&one) {
+        std::fs::write(picture, PNG_1X1).unwrap();
+    }
+    let fixed = [
+        ("import.still_footage_duration_mode", "fixed_duration"),
+        ("import.still_footage_duration_timecode", "0:00:03:00"),
+    ];
+    for (pictures, fixed_length) in [
+        (&one[..], false),
+        (&both[..1], false),
+        (&both[..], false),
+        (&both[..], true),
+    ] {
+        let dropped = pictures.len();
+        let mut h = Harness::new();
+        let (comp, _, _) = h.comp_with_layers();
+        let mut prefs = bae_prefs::Preferences::default();
+        for (key, value) in fixed.into_iter().filter(|_| fixed_length) {
+            assert!(prefs.set(key, value));
+        }
+        let store = bae_prefs::PrefsStore::new(prefs);
+        h.resources.insert(std::sync::Arc::new(store));
+        let info = query::comp_info(&h.stage, &comp).unwrap();
+        let length = match fixed_length {
+            true => Time::from_seconds(3.0),
+            false => info.duration,
+        };
+        let before = query::comp_layers(&h.stage, &comp).len();
+        for panel in ["project", "composition"] {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+                dropped_files: (pictures.iter())
+                    .map(|p| std::sync::Arc::new(Dropped(p.clone())) as _)
+                    .collect(),
+                events: vec![egui::Event::PointerMoved(pos2(200.0, 200.0))],
+                ..Default::default()
+            };
+            let id = PanelId::new(panel);
+            let mut project = ProjectPanel::default();
+            let mut requests = PanelRequests::default();
+            let (stage, author, resources) = (&h.stage, &h.author, &h.resources);
+            let mut out = h.ctx.run_ui(raw, |ui| {
+                let mut cx = PanelContext::new(&id, panel, stage, author, resources, &mut requests);
+                match panel {
+                    "project" => project.ui(ui, &mut cx),
+                    _ => crate::import::drop_on_panel(ui, &mut cx),
+                }
+            });
+            out.textures_delta.clear();
+            h.apply(requests);
+        }
+        let items = h
+            .stage
+            .children(&PrimPath::new(query::ASSETS_FOLDER).unwrap());
+        let items: Vec<_> = items.iter().filter_map(|i| h.stage.prim(i)).collect();
+        let came: Vec<_> = (items.iter())
+            .filter(|i| bae_model::asset::AssetFile::from_prim(i).is_some())
+            .collect();
+        assert_eq!(came.len(), 2 * dropped);
+        for item in came {
+            assert!(bae_model::asset::is_still(item));
+            assert!(query::display_name(item).starts_with('图'));
+        }
+        let layers = query::comp_layers(&h.stage, &comp);
+        assert_eq!(layers.len(), before + dropped);
+        let layer = layers[0].clone();
+        let timing = query::layer_timing(&h.stage, &layer);
+        assert_eq!(timing.out_point - timing.in_point, length);
+        // Longer than it came, and than the comp.
+        let end = info.duration + Time::from_seconds(5.0);
+        h.run(
+            "layer.trim",
+            json!({"layers": [layer], "in_point": Time::ZERO, "out_point": end}),
+        );
+        assert_eq!(query::layer_timing(&h.stage, &layer).out_point, end);
+    }
 }
 
 /// AE 26: the rocket after New Composition opens Project Settings (its
@@ -4789,10 +4896,14 @@ fn expression_errors_reach_the_session_banner_and_timeline() {
         "{text}"
     );
     // The timeline draws the row with its warning (no invocations).
-    h.session()
-        .lock()
-        .reveal
-        .insert(shape.clone(), crate::session::Reveal::Animated);
+    {
+        let session = h.session();
+        let mut s = session.lock();
+        s.reveal
+            .insert(shape.clone(), crate::session::Reveal::Animated);
+        s.open_expressions
+            .insert((shape.clone(), "transform:rotation".to_owned()));
+    }
     assert!(
         h.frame("timeline", &mut tl, Vec::new())
             .invocations
@@ -5002,7 +5113,7 @@ fn properties_tab_follows_the_selection() {
 }
 
 /// File ▸ Replace Footage ▸ File… and Reload Footage: the item takes the new
-/// file (and its name, unless it is reloaded); its layers stay.
+/// file (and its name, unless it is reloaded or was renamed); its layers stay.
 #[test]
 fn replace_footage_keeps_the_item_and_its_layers() {
     let mut h = Harness::new();
@@ -5052,6 +5163,13 @@ fn replace_footage_keeps_the_item_and_its_layers() {
         json!({"item":item,"file":{"path":other,"name":"shot_0001.png"},"keep_name":true}),
     );
     assert_eq!(query::display_name_of(&h.stage, &item), "Plate");
+    // And another file: a name of the user's is not the file's (AE 26.2.1).
+    h.run(
+        "item.replace_file",
+        json!({"item":item,"file":{"path":logo,"name":"logo.png"}}),
+    );
+    assert_eq!(query::display_name_of(&h.stage, &item), "Plate");
+    assert!(original(&h).ends_with("logo.png"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -5104,7 +5222,7 @@ fn transform_value_dialogs_set_every_selected_layer() {
 }
 
 /// Layer ▸ Mask: New Mask fills the layer, Mask Feather… and Inverted change
-/// the masks of the selected layer, Remove All Masks deletes them.
+/// that mask, which is selected then, Remove All Masks deletes the layer's.
 #[test]
 fn layer_mask_menu() {
     use crate::masks::ids;
@@ -5118,6 +5236,8 @@ fn layer_mask_menu() {
     h.apply(r);
     let masks = crate::masks::masks_of(&h.stage, &solid);
     assert_eq!(masks.len(), 1);
+    // (The new mask is selected once it is drawn.)
+    h.frame("composition", &mut viewer, Vec::new());
     h.action(&mut viewer, Invocation::new(ids::MASK_FEATHER));
     assert!(h.dialogs().is_open(), "Mask Feather… opened no dialog");
     let r = h.answer_dialog(egui::Key::Enter);
@@ -5535,6 +5655,40 @@ fn project_panel_renames_the_item_another_panel_asks_for() {
     out.textures_delta.clear();
     assert!(project.is_renaming());
     assert!(h.session().lock().rename_item.is_none());
+}
+
+/// A new folder is the item selected, and what is typed right after is its name (AE 26.2.1: by
+/// its key, the button and the menu, which are one action here). Made in a folder that is
+/// closed, it is seen.
+#[test]
+fn a_new_folder_waits_for_its_name() {
+    let mut h = Harness::new();
+    let outer = h.run("folder.create", json!({"name": "Shots"}))["path"].clone();
+    let outer = PrimPath::new(outer.as_str().unwrap()).unwrap();
+    for (parent, name) in [(None, "Plates"), (Some(outer.clone()), "Takes")] {
+        h.session().lock().selected_items = parent.iter().cloned().collect();
+        let mut project = ProjectPanel::default();
+        h.action(
+            &mut project,
+            Invocation::new(crate::render_queue::keys::TWIRL_CLOSED),
+        );
+        let asked = h.action(
+            &mut project,
+            Invocation::new(crate::actions::ids::NEW_FOLDER),
+        );
+        h.apply(asked);
+        h.frame("project", &mut project, Vec::new());
+        h.frame("project", &mut project, Vec::new());
+        assert!(project.is_renaming());
+        h.frame("project", &mut project, vec![Event::Text(name.into())]);
+        let named = h.frame("project", &mut project, vec![key(egui::Key::Enter)]);
+        assert_eq!(renamed_to(&named).as_deref(), Some(name));
+        h.apply(named);
+        let made = h.session().lock().selected_items.clone();
+        assert_eq!(made.len(), 1);
+        assert_eq!(query::display_name_of(&h.stage, &made[0]), name);
+        assert_eq!(made[0].parent().filter(|p| !p.is_root()), parent);
+    }
 }
 
 /// File ▸ New ▸ New Folder goes into the selected folder; Layer ▸ Open Layer
@@ -6632,12 +6786,20 @@ fn help_items_open_their_pages_without_launching_in_tests() {
     let mut viewer = CompositionViewer::new(None);
     let mut items: Vec<(&str, String)> = crate::actions::HELP_DOC_PAGES
         .iter()
-        .map(|(id, page)| (*id, format!("{}{page}", crate::actions::DOCS_URL)))
+        .map(|(id, page)| (*id, bae_platform::links::docs(page)))
         .collect();
     items.push((
         crate::actions::ids::FEEDBACK,
-        crate::actions::FEEDBACK_URL.to_owned(),
+        crate::actions::problem_report(&h.resources),
     ));
+    // (A report says these three, and nothing of who and where.)
+    let report = &items.last().unwrap().1;
+    for part in ["/issues/new?body=", bae_platform::VERSION] {
+        assert!(report.contains(part), "{report}");
+    }
+    let home = bae_platform::dirs::home_dir().unwrap();
+    let user = home.file_name().unwrap().to_string_lossy();
+    assert!(!report.contains(&*user), "{report}");
     for (id, url) in items {
         h.action(&mut viewer, Invocation::new(id));
         let launched = bae_platform::take_launches();
@@ -7157,6 +7319,59 @@ fn backslash_switches_viewer_and_timeline_and_close_all_closes_the_comps() {
     let s = h.session();
     let s = s.lock();
     assert!(s.open_comps.is_empty() && s.active_comp.is_none());
+}
+
+/// File ▸ Close (Cmd/Ctrl+W) as AE 26.2.1 has it: with the Timeline or the Composition
+/// panel in front the comp shown there closes and not the panel with all of them; the tab
+/// that takes its place comes to the front, else the one before it. Cmd/Ctrl+Shift+W closes
+/// them all. With none open the panel itself closes (the workbench).
+#[test]
+fn close_closes_the_comp_in_front_and_not_every_timeline() {
+    use bae_ui::action::ids::{CLOSE_PANEL, CLOSE_SAME_KIND};
+    let mut timeline = TimelinePanel::default();
+    let mut viewer = CompositionViewer::new(None);
+    let panels: [&mut dyn Panel; 2] = [&mut timeline, &mut viewer];
+    for panel in panels {
+        let mut h = Harness::new();
+        let mut comps = Vec::new();
+        for name in ["A", "B", "C", "D"] {
+            let made = h.run("comp.create", json!({ "name": name }));
+            comps.push(PrimPath::new(made["path"].as_str().unwrap()).unwrap());
+            h.session().lock().open_comp(&comps[comps.len() - 1]);
+        }
+        let shown = |h: &Harness| {
+            let s = h.session();
+            let s = s.lock();
+            let at = |c: &PrimPath| comps.iter().position(|p| p == c).unwrap();
+            let front = s.active_comp.as_ref().map(at);
+            (s.open_comps.iter().map(at).collect::<Vec<_>>(), front)
+        };
+        h.session().lock().open_comp(&comps[1]);
+        for left in [
+            (vec![0, 2, 3], Some(2)),
+            (vec![0, 3], Some(3)),
+            (vec![0], Some(0)),
+            (vec![], None),
+        ] {
+            h.action(panel, Invocation::new(CLOSE_PANEL));
+            assert_eq!(shown(&h), left);
+        }
+        // Nothing left to close in it.
+        let id = PanelId::new("timeline");
+        let mut requests = PanelRequests::default();
+        let (stage, author, resources) = (&h.stage, &h.author, &h.resources);
+        let mut cx = PanelContext::new(&id, "", stage, author, resources, &mut requests);
+        assert!(!panel.on_action(&Invocation::new(CLOSE_PANEL), &mut cx));
+        for comp in &comps {
+            h.session().lock().open_comp(comp);
+        }
+        h.action(panel, Invocation::new(CLOSE_SAME_KIND));
+        assert_eq!(shown(&h), (vec![], None));
+    }
+    // With the Project panel in front it is the project that closes.
+    let asked = Harness::new().action(&mut ProjectPanel::default(), Invocation::new(CLOSE_PANEL));
+    let ids: Vec<_> = asked.invocations.iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(ids, [bae_ui::action::ids::CLOSE_PROJECT]);
 }
 
 /// Enter in the Composition panel opens a layer in the Layer panel and a

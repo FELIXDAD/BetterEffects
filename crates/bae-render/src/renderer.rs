@@ -464,12 +464,12 @@ pub struct PreparedFrame {
 
 /// How much of the GPU's memory an image an effect asks for may take: a third of what BAE
 /// may use of the card's own, a gigabyte at least. (Not of what the system lets it use
-/// now, which gets less as other programs take theirs.)
+/// now, which gets less as other programs take theirs; nor does the performance level
+/// matter: it shows in the picture.)
 fn largest_image() -> Option<u64> {
     #[cfg(feature = "media")]
     {
-        use bae_media::memory::{gpu_memory, max_percent};
-        gpu_memory().map(|m| (m.total / 300 * u64::from(max_percent())).max(1 << 30))
+        bae_media::memory::gpu_memory().map(|m| (m.total / 300 * 80).max(1 << 30))
     }
     #[cfg(not(feature = "media"))]
     None
@@ -491,13 +491,22 @@ fn working_budget() -> u64 {
     UNKNOWN
 }
 
+/// [`RenderError::NoMemory`], and who has it.
+pub(crate) fn no_memory() -> RenderError {
+    RenderError::NoMemory(who_has_it())
+}
+
 /// Which other programs have the card's memory, for an error; empty if none stands out.
 fn who_has_it() -> String {
+    let computer = match bae_gpu::small_card() {
+        true => ", and the computer has too little free memory to help out",
+        false => "",
+    };
     #[cfg(feature = "media")]
     if let Some(crowded) = bae_media::memory::crowded_now() {
-        return format!(": {}", crowded.who());
+        return format!("{computer}: {}", crowded.who());
     }
-    String::new()
+    computer.to_owned()
 }
 
 struct Built {
@@ -515,8 +524,8 @@ enum Plan<'a> {
 
 struct Resolver<'a> {
     footage: &'a mut FootageCache,
-    /// The frame's project has 8 or 16 bits per channel: footage is clipped.
-    clips: bool,
+    /// The bits per channel of the frame's project.
+    depth: crate::footage::Depth,
     placeholders: &'a mut Placeholders,
     providers: &'a SourceProviders,
     warnings: Vec<String>,
@@ -581,8 +590,11 @@ impl SourceResolver for Resolver<'_> {
             crate::footage::footage_missing(&footage.name, FILE_IS_MISSING);
             return self.placeholder(footage).map(Some);
         };
-        let clips = self.clips && !footage.color.whole;
-        match self.footage.get(file, footage, clips) {
+        let depth = crate::footage::Depth {
+            clips: self.depth.clips && !footage.color.whole,
+            ..self.depth
+        };
+        match self.footage.get(file, footage, depth) {
             Ok(Some(source)) => Ok(Some(source)),
             Ok(None) => Err(crate::warming_up("a footage decoder")),
             // Not silently transparent (a codec the system lacks): AE's bars.
@@ -616,6 +628,14 @@ impl SourceResolver for Resolver<'_> {
 
     fn planes(&mut self, content: &CustomContent) -> Option<Arc<[crate::source::ContentPlane]>> {
         self.providers.get(&content.provider)?.planes(content)
+    }
+
+    fn moving(&mut self, contents: &[CustomContent]) -> Option<Vec<crate::MovingContent>> {
+        let provider = &contents.first()?.provider;
+        if contents.iter().any(|c| c.provider != *provider) {
+            return None;
+        }
+        self.providers.get(provider)?.moving(contents)
     }
 
     fn is_still(&mut self, layer: &PrimPath, content: u64, shown: crate::IRect) -> bool {
@@ -804,26 +824,24 @@ impl Renderer {
     }
 
     /// `comp` is what playback shows `within` a second or less (`None`: it goes backwards),
-    /// drawn at `resolution`: its files are opened, and its still pictures and the first
+    /// drawn as `request` says: its files are opened, and its still pictures and the first
     /// frames of the movies that begin by then decoded, in the background.
     #[cfg(feature = "media")]
-    pub fn footage_ahead(
-        &self,
-        comp: &RenderComp,
-        resolution: crate::Resolution,
-        within: Option<Time>,
-    ) {
-        self.footage.ahead(comp, resolution.scale(), within);
+    pub fn footage_ahead(&self, comp: &RenderComp, request: &RenderRequest, within: Option<Time>) {
+        let full_floats = self.footage_depth(request).full_floats;
+        let drawn = (request.resolution.scale(), full_floats);
+        self.footage.ahead(comp, drawn, within);
     }
 
     /// Has the footage of an export's frames, the first at `start`, ready before they are
     /// drawn.
     pub(crate) fn coming_footage(
         &self,
-        resolution: crate::Resolution,
+        request: &RenderRequest,
         start: Time,
     ) -> crate::footage::Coming {
-        self.footage.coming(resolution.scale(), start)
+        let full_floats = self.footage_depth(request).full_floats;
+        (self.footage).coming(request.resolution.scale(), full_floats, start)
     }
 
     /// Shares a media library so footage frames are decoded and cached once for every consumer.
@@ -904,6 +922,14 @@ impl Renderer {
             wgpu::TextureFormat::Rgba32Float
         } else {
             wgpu::TextureFormat::Rgba16Float
+        }
+    }
+
+    /// What that means for footage.
+    fn footage_depth(&self, request: &RenderRequest) -> crate::footage::Depth {
+        crate::footage::Depth {
+            clips: request.depth.clamps(),
+            full_floats: self.work_format(request) == wgpu::TextureFormat::Rgba32Float,
         }
     }
 
@@ -988,9 +1014,10 @@ impl Renderer {
         request: &RenderRequest,
         frames: Option<&mut dyn crate::graph::CompFrames>,
     ) -> Result<Option<u64>, RenderError> {
+        let depth = self.footage_depth(request);
         let mut resolver = Resolver {
             footage: &mut self.footage,
-            clips: request.depth.clamps(),
+            depth,
             placeholders: &mut self.placeholders,
             providers: &self.providers,
             warnings: Vec::new(),
@@ -1089,6 +1116,15 @@ impl Renderer {
         }
     }
 
+    /// Nothing drawn before is used where files are other ones now.
+    #[cfg(feature = "media")]
+    fn follow_footage(&mut self) {
+        if self.footage.outdated() {
+            self.frames.clear();
+            self.clear_layers();
+        }
+    }
+
     fn build_graph(
         &mut self,
         comp: &RenderComp,
@@ -1099,9 +1135,10 @@ impl Renderer {
         self.stills.next_frame();
         // Failures of this frame's footage only.
         let _ = crate::footage::take_footage_failures();
+        let depth = self.footage_depth(request);
         let mut resolver = Resolver {
             footage: &mut self.footage,
-            clips: request.depth.clamps(),
+            depth,
             placeholders: &mut self.placeholders,
             providers: &self.providers,
             warnings: Vec::new(),
@@ -1134,9 +1171,10 @@ impl Renderer {
     ) -> Result<Option<RenderedFrame>, RenderError> {
         let started = Instant::now();
         let _ = crate::footage::take_footage_failures();
+        let depth = self.footage_depth(request);
         let mut resolver = Resolver {
             footage: &mut self.footage,
-            clips: request.depth.clamps(),
+            depth,
             placeholders: &mut self.placeholders,
             providers: &self.providers,
             warnings: Vec::new(),
@@ -1251,9 +1289,16 @@ impl Renderer {
             Plan::Build(frames) => (frames, None),
             built => (None, Some(built)),
         };
-        for squeezed in 1..=TRIES {
+        // (On a small card what the last frame did without: 0 on any other.)
+        let first = crate::strain::level();
+        if first > 0 {
+            crate::exec::squeeze(first);
+        }
+        for squeezed in first + 1..=TRIES {
             self.hold_back()?;
+            let only_on_the_card = crate::strain::only_on_the_card(squeezed - 1);
             let failed = bae_gpu::out_of_memory_errors();
+            let faults = bae_gpu::Faults::begin();
             let look = output
                 .as_ref()
                 .map(|o| (o.grid, o.format, o.uniform.clone(), o.color.clone()));
@@ -1267,7 +1312,9 @@ impl Renderer {
                 };
                 self.render_until_done(comp, request, again, output.take(), shown)
             };
-            if bae_gpu::out_of_memory_errors() == failed {
+            drop(only_on_the_card);
+            if bae_gpu::out_of_memory_errors() == failed && !faults.any() {
+                crate::strain::drawn(squeezed - 1);
                 if squeezed > 1 {
                     crate::exec::squeeze(0);
                 }
@@ -1278,7 +1325,10 @@ impl Renderer {
                 comp.path,
                 comp.time.as_seconds()
             );
+            // (What it holds is not free, and would be drawn into again.)
+            drop(done);
             self.give_all_back();
+            crate::strain::failed(squeezed - 1, !crate::is_interactive_thread());
             if crate::is_interactive_thread() {
                 return Err(RenderError::Unfinished("graphics memory".into()));
             }
@@ -1296,7 +1346,7 @@ impl Renderer {
             });
         }
         crate::exec::squeeze(0);
-        Err(RenderError::NoMemory(who_has_it()))
+        Err(no_memory())
     }
 
     /// Before a frame is drawn: what BAE gave back of the card's memory is free only when
@@ -1324,11 +1374,21 @@ impl Renderer {
                 self.gpu.wait_idle()?;
                 self.give_all_back();
                 self.gpu.wait_idle()?;
+            } else if bae_media::memory::borrows_much() {
+                self.gpu.wait_idle()?;
             } else if bae_media::memory::gpu_memory().is_some_and(|m| m.used > m.limit()) {
                 let began = Instant::now();
                 (self.gpu).wait_until_or_idle(|idle| idle || began.elapsed() > LONGEST)?;
             }
         }
+        Ok(())
+    }
+
+    /// [`Self::give_all_back`], once the GPU is done with it.
+    pub(crate) fn make_room(&mut self) -> Result<(), RenderError> {
+        self.gpu.wait_idle()?;
+        self.give_all_back();
+        self.gpu.wait_idle()?;
         Ok(())
     }
 
@@ -1390,6 +1450,8 @@ impl Renderer {
         (self.pipelines).begin_frame(request.purpose == crate::RenderPurpose::Final);
         self.forget_stopped();
         self.follow_gpu_memory();
+        #[cfg(feature = "media")]
+        self.follow_footage();
         let lookup =
             (!matches!(plan, Plan::Layer(_)) && self.frames.stats().budget > 0).then(|| {
                 (
@@ -1410,13 +1472,13 @@ impl Renderer {
             let output = output.map(|out| self.submit_output(&image, out, false));
             return Ok((
                 RenderedFrame {
+                    effect_failures: image.failures(),
                     image,
                     comp: comp.path.clone(),
                     time: comp.time,
                     from_cache: true,
                     stats: FrameStats::default(),
                     warnings: Vec::new(),
-                    effect_failures: Vec::new(),
                     effect_shortages: Vec::new(),
                     footage_failures: Vec::new(),
                     incomplete: false,
@@ -1506,6 +1568,7 @@ impl Renderer {
             });
             return Ok((
                 RenderedFrame {
+                    effect_failures: image.failures(),
                     image,
                     comp: comp.path.clone(),
                     time: comp.time,
@@ -1516,7 +1579,6 @@ impl Renderer {
                         ..FrameStats::default()
                     },
                     warnings,
-                    effect_failures: Vec::new(),
                     effect_shortages: Vec::new(),
                     footage_failures: Vec::new(),
                     incomplete: false,
@@ -1547,6 +1609,9 @@ impl Renderer {
             .fingerprint(),
             comp,
         });
+        let again = (images.as_deref())
+            .map(|keys| crate::layer_cache::read_again(&graph, keys))
+            .unwrap_or_default();
         // Failures of this frame's effects only.
         let _ = crate::effect::take_effect_failures();
         let _ = crate::effect::take_effect_shortages();
@@ -1569,6 +1634,7 @@ impl Renderer {
                     // The frame cache keeps the frame itself.
                     keep_output: lookup.is_none(),
                     only: self.drawn_before.as_ref(),
+                    again: &again,
                     overwritten_before: &self.overwritten_before,
                 }),
             &mut self.shadow_maps,
@@ -1581,7 +1647,8 @@ impl Renderer {
             output,
             probe.and_then(|(node, _)| Some((node, self.probe_pass.ready(self.gpu.device())?))),
         )?;
-        let effect_failures = crate::effect::take_effect_failures();
+        let mut effect_failures = crate::effect::take_effect_failures();
+        effect_failures.extend(executed.image.failures());
         let effect_shortages = crate::effect::take_effect_shortages();
         footage_failures.extend(crate::footage::take_footage_failures());
         // (What is missing from the frame may be missing from the effect's input.)
@@ -1796,9 +1863,10 @@ impl Renderer {
             };
             let graph = match at {
                 Some(at) => {
+                    let depth = self.footage_depth(request);
                     let mut resolver = Resolver {
                         footage: &mut self.footage,
-                        clips: request.depth.clamps(),
+                        depth,
                         placeholders: &mut self.placeholders,
                         providers: &self.providers,
                         warnings: Vec::new(),
@@ -1886,8 +1954,12 @@ impl Renderer {
         alpha: OutputAlpha,
     ) -> Result<ImageData, RenderError> {
         let available = self.readback_target.take();
+        let faults = bae_gpu::Faults::begin();
         let target = self.output_texture(frame, alpha, available);
         let pixels = bae_gpu::transfer::read_texture(&self.gpu, target.view().texture());
+        if faults.any() {
+            return Err(no_memory());
+        }
         self.readback_target = Some(target);
         Ok(pixels?)
     }
@@ -2006,10 +2078,10 @@ impl Renderer {
         };
         let device = self.gpu.device();
         let (previous, uniform) = self.output_uniform.get_or_insert_with(|| {
-            use wgpu::util::DeviceExt;
+            use bae_gpu::BufferInit as _;
             (
                 params,
-                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                device.buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("bae-render.output"),
                     contents: &params,
                     usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,

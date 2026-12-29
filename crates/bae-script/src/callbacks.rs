@@ -577,6 +577,56 @@ fn a_window_outlives_what_was_stopped() {
     assert_eq!(desk.control("statictext")["text"], "2");
 }
 
+/// A palette opens another, and both are there: each answers, a dialog shows over them, and the
+/// one that is closed first leaves the other (AE 26.2.1).
+#[test]
+fn a_script_has_several_windows() {
+    let source = r#"
+        var a = new Window("palette", "A"), told = a.add("statictext", undefined, "-"), b = new Window("palette", "B");
+        b.add("checkbox", undefined, "On").onClick = function () { told.text = "b " + this.value; };
+        a.add("button", undefined, "Go").onClick = function () { b.show(); told.text = String(Window.find("palette", "B") === b); };
+        b.add("slider", undefined, 0, 0, 10).onChange = function () { told.text = String(confirm("Sure?")); };
+        a.show();"#;
+    let mut desk = Desk::new(false);
+    let opened = desk.run(json!({"source": source, "interactive": true}));
+    assert_eq!(opened.error, None);
+    let tree = |desk: &Desk| desk.windows.windows().remove(0).tree;
+    let titles = |tree: &Json| {
+        let others = tree["others"].as_array().cloned().unwrap_or_default();
+        let all = std::iter::once(tree.clone()).chain(others);
+        all.map(|w| w["text"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let of = |tree: &Json, kind: &str| {
+        let children = tree["others"][0]["children"].as_array().unwrap();
+        children.iter().find(|c| c["type"] == kind).unwrap()["id"].clone()
+    };
+    assert_eq!(titles(&tree(&desk)), ["A"]);
+    let go = desk.control("button")["id"].clone();
+    desk.event(&go, "onClick", Json::Null);
+    let both = tree(&desk);
+    assert_eq!(titles(&both), ["A", "B"]);
+    assert_eq!(desk.control("statictext")["text"], "true");
+    desk.event(&of(&both, "checkbox"), "onClick", json!(true));
+    assert_eq!(desk.control("statictext")["text"], "b true");
+    // A question: over both.
+    desk.event(&of(&both, "slider"), "onChange", json!(3));
+    assert_eq!(titles(&tree(&desk)), ["Confirm", "A", "B"]);
+    let ok = desk.control("button")["id"].clone();
+    desk.event(&ok, "onClick", Json::Null);
+    assert_eq!(titles(&tree(&desk)), ["A", "B"]);
+    assert_eq!(desk.control("statictext")["text"], "true");
+    // The first is closed, the other goes on until it is, too.
+    let window = desk.windows.windows().remove(0).id;
+    let mut close = |of: &Json| {
+        let event = json!({"close": true, "id": of["id"]});
+        desk.run(json!({"window": window, "event": event}))
+    };
+    assert_eq!(close(&both).error, None);
+    assert_eq!(close(&both["others"][0]).error, None);
+    assert!(desk.windows.windows().is_empty());
+}
+
 /// After Effects lets scripts use hundreds of megabytes.
 #[test]
 fn a_script_may_use_much_memory() {
@@ -587,4 +637,37 @@ fn a_script_may_use_much_memory() {
         all.length + "|" + all[159].length"#;
     let report = Desk::new(false).run(json!({"source": source, "interactive": true}));
     assert_eq!((report.error, report.result), (None, json!("160|1048579")));
+}
+
+/// What a script gives a command, and its result, the host has as a copy: that
+/// counts, too. A list of the same list again and again takes no memory in the
+/// script and any amount as a copy, and one in itself had ended the program.
+#[test]
+fn what_a_script_hands_over_is_limited() {
+    let give = |list: &str| format!("{list} bae.commands.invoke('comp.create', {{name: a}}); 1");
+    let shared = "var a = [1, 2, 3, 4]; for (var i = 0; i < 20; i++) a = [a, a, a, a];";
+    let sparse = "var a = new Array(4294967295);";
+    let inside = "var a = []; a[0] = {of: a};";
+    let deep = "var a = 1; for (var i = 0; i < 100000; i++) a = [a];";
+    for (list, why) in [
+        (shared, "Out of memory"),
+        (sparse, "Out of memory"),
+        (inside, "is in itself"),
+        (deep, "too deep"),
+    ] {
+        for source in [give(list), format!("{list} a")] {
+            let report = Desk::new(false).run(json!({"source": source}));
+            let error = report.error.unwrap_or_default();
+            assert!(error.contains(why), "{source}: {error}");
+        }
+    }
+    // A large ordinary one: as many values as a million points have.
+    let points = "var a = []; for (var i = 0; i < 1000000; i++) a.push([i, i / 2]);";
+    let report = Desk::new(false).run(json!({"source": give(points)}));
+    let error = report.error.unwrap();
+    assert!(error.contains("expected a string"), "{error}");
+    let report = Desk::new(false).run(json!({"source": format!("{points} a")}));
+    assert_eq!(report.error, None);
+    assert_eq!(report.result.as_array().map(Vec::len), Some(1_000_000));
+    assert_eq!(report.result[3], json!([3, 1.5]));
 }

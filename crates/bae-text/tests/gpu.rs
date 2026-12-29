@@ -640,3 +640,124 @@ fn enormous_text_casts_its_shadow() {
         "lit {lit}, in the shadow {shaded}"
     );
 }
+
+/// Text with more characters than Vello has room for in one render is drawn in parts, each with
+/// the characters that show there: all of them come out, as each is where it stands alone.
+#[test]
+fn text_that_is_too_much_for_one_render_is_all_there() {
+    let Some(gpu) = gpu() else { return };
+    let line = "Many small letters, @&%$ and more of them 0123456789 ".repeat(8);
+    let text = |lines: usize| {
+        let mut doc = TextDocument::new(vec![line.trim(); lines].join("\r"), "ArialMT", 9.0);
+        doc.style.fill_color = [1., 0., 0., 1.];
+        doc.style.stroke_color = Some([0., 0., 1., 1.]);
+        doc.style.stroke_width = 0.5;
+        doc.style.leading = Some(9.0);
+        TextSource::new(Arc::new(layout_text(&mut FontSystem::new(), &doc)))
+    };
+    let (few, many) = (text(20), text(230));
+    let rows = |source: &TextSource, from: i32| {
+        let b = source.bounds();
+        let roi = IRect::new(b.x0, from, b.x1, from + 9 * 12);
+        render(&gpu, source, roi).0
+    };
+    let whole = many.bounds();
+    let request = SourceRequest {
+        roi: whole,
+        scale: 1.0,
+        time: Time::ZERO,
+    };
+    let image = testing::render_source(&gpu, &many, &request).expect("drawn in parts");
+    let pixels = testing::read_pixels(&gpu, &image).unwrap();
+    let wide = image.texel_size()[0] as usize;
+    // Twelve lines of a text that fits, and the same lines further down in the one that does not.
+    let from = few.bounds().y0;
+    let alone = rows(&few, from + 9);
+    for line in [1, 100, 210] {
+        let at = (from + 9 * line - whole.y0) as usize * wide;
+        let there = &pixels[at..at + alone.len()];
+        let shown = |p: &[f32; 4]| [p[0] * p[3], p[1] * p[3], p[2] * p[3], p[3]];
+        let off = there.iter().zip(&alone).filter(|(a, b)| {
+            let (a, b) = (shown(a), shown(b));
+            (0..4).any(|i| (a[i] - b[i]).abs() > 0.02)
+        });
+        assert_eq!(off.count(), 0, "from line {line}");
+    }
+}
+
+/// Animated characters are blurred like layers that go as far, by up to 128 places, not by the
+/// comp's 16 samples: no copies of them can be told apart (AE 26.2.1). Their opacity is the one
+/// they have as the shutter opens.
+#[test]
+fn animated_characters_leave_no_copies() {
+    use bae_model::{FrameRate, Keyframe, Value};
+    use bae_render::fixture::SceneBuilder;
+    use bae_render::{AnimEvaluator, CompEvaluator as _, OutputAlpha, RenderRequest, Renderer};
+    let Some(gpu) = gpu() else { return };
+    if FontSystem::new().resolve("ArialMT") == FontMatch::Missing {
+        eprintln!("skipping: no Arial");
+        return;
+    }
+    let mut r = Renderer::new(gpu);
+    r.providers_mut().register(Arc::new(TextProvider::new()));
+    let mut column = |opacity: Option<[f64; 2]>| -> Vec<u8> {
+        let mut b = SceneBuilder::new();
+        let second = Time::ONE_SECOND;
+        let comp = (b.comp("main", 200, 700, FrameRate::FPS_25, second)).unwrap();
+        b.set(&comp, "motion_blur", Value::Bool(true)).unwrap();
+        let layer = b.layer(&comp, "title", "text", None).unwrap();
+        b.set(&layer, "motion_blur", Value::Bool(true)).unwrap();
+        let mut text = TextDocument::new("—", "ArialMT", 100.0);
+        text.style.fill_color = [1.; 4];
+        b.set(&layer, "text:source", Value::TextDocument(Box::new(text)))
+            .unwrap();
+        b.set(&layer, "transform:position", Value::Vec3([50., 350., 0.]))
+            .unwrap();
+        let mut stage = b.into_stage();
+        let registry = bae_model::CommandRegistry::with_builtins();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let mut run = |id: &str, params: serde_json::Value| {
+            registry
+                .execute(&mut stage, &author, id, params)
+                .unwrap()
+                .output
+        };
+        let new = serde_json::json!({"layer": layer, "name": "move"});
+        let animator = run("text.create_animator", new)["path"].clone();
+        let mut key = |attr: &str, time: Time, value: Value| {
+            let keyframe = serde_json::to_value(Keyframe::linear(value)).unwrap();
+            let params = serde_json::json!({"path": animator, "attr": attr,
+                "time": time.flicks(), "keyframe": keyframe});
+            run("key.set", params);
+        };
+        // 400 px while the shutter is open: 20 000 px a second, half way in the middle.
+        for (time, y) in [(Time::ZERO, -10_000.), (second, 10_000.)] {
+            key("animator:position", time, Value::Vec3([0., y, 0.]));
+        }
+        for (frame, value) in [12, 13].into_iter().zip(opacity.into_iter().flatten()) {
+            let time = FrameRate::FPS_25.frame_to_time(frame);
+            key("animator:opacity", time, Value::Float(value));
+        }
+        // Between two frames: the character is in the middle of the comp.
+        let middle = Time::from_flicks(second.flicks() / 2);
+        let rc = AnimEvaluator::new(None)
+            .evaluate(&stage, &comp, middle)
+            .unwrap();
+        let frame = r.render_frame(&rc, &RenderRequest::full()).unwrap();
+        let picture = r.read_rgba8(&frame, OutputAlpha::Premultiplied).unwrap();
+        let alpha = |y: usize| picture.data[(y * 200 + 100) * 4 + 3];
+        (0..700).map(alpha).collect()
+    };
+    let light = |column: &[u8]| column.iter().map(|a| f64::from(*a)).sum::<f64>();
+    let moved = column(None);
+    let lit: Vec<usize> = (0..700).filter(|y| moved[*y] > 0).collect();
+    let (first, last) = (lit[0], lit[lit.len() - 1]);
+    assert!((395..420).contains(&(last - first)), "{first} to {last}");
+    // Sixteen copies of a dash 7 px high would leave gaps of 18 px.
+    let inside = &moved[first + 12..last - 12];
+    let (least, most) = (inside.iter().min().unwrap(), inside.iter().max().unwrap());
+    assert!(*least > 0 && most - least <= 3, "{least} to {most}");
+    // Fading in from the frame before to the one after: 25 % as the shutter opens.
+    let faded = light(&column(Some([0., 100.]))) / light(&moved);
+    assert!((faded - 0.25).abs() < 0.08, "{faded}");
+}

@@ -618,6 +618,183 @@ fn roughen_edges_follow_the_measured_curve() {
     }
 }
 
+/// Cut and Photocopy without the noise, over even alphas (from 0 up, 0.05 apart) and across
+/// an edge (from 40 pixels before it on, every second), as read in AE 26.2.1. Spiky's edge
+/// is Roughen's then, and Rusty has no pits.
+#[test]
+fn rough_edge_types_without_noise_are_after_effects() {
+    let Some(gpu) = context() else { return };
+    let fx = builtin("ADBE Roughen Edges");
+    let alphas = |kind: i64, border: f64, sharpness: f64, input: &Pixels| {
+        let params = vec![
+            (1, Value::Int(kind)),
+            (2, Value::Float(border)),
+            (3, Value::Float(sharpness)),
+            (4, Value::Float(0.)),
+            (10, common::color([0., 0., 1., 1.])),
+        ];
+        run(&gpu, F32, fx, params, input, input.rect, 1.)
+    };
+    let even = Pixels::new(IRect::from_size(420, 40), |x, _| {
+        let a = (x / 20) as f32 * 0.05;
+        [0.8 * a, 0.4 * a, 0.2 * a, a]
+    });
+    let edge = Pixels::new(IRect::from_size(400, 200), |x, _| match x {
+        200.. => [0.8, 0.4, 0.2, 1.],
+        _ => [0.; 4],
+    });
+    #[rustfmt::skip]
+    let cases: [(i64, f64, bool, &[f32]); 6] = [
+        (3, 1., true, &[0., 0., 0., 0., 0., 0., 0., 0., 0., 0.0225, 0.25, 0.5225, 0.84, 1., 1., 1., 1., 1., 1., 1., 1.]),
+        (3, 0., true, &[0., 0., 0., 0., 0., 0., 0., 0.0175, 0.08, 0.1575, 0.25, 0.3575, 0.48, 0.6175, 0.77, 0.9375, 1., 1., 1., 1., 1.]),
+        (7, 1., true, &[0., 0.05, 0.1, 0.15, 0.2, 0.2466, 0.2772, 0.3015, 0.3196, 0.3314, 0.337, 0.3363, 0.3294, 0.3162, 0.2968, 0.2711, 0.2392, 0.201, 0.1566, 0.1059, 0.049]),
+        (7, 0., true, &[0., 0.0495, 0.0939, 0.1334, 0.1678, 0.1973, 0.2218, 0.2412, 0.2557, 0.2651, 0.2696, 0.2691, 0.2635, 0.253, 0.2375, 0.2169, 0.1914, 0.1608, 0.1253, 0.0848, 0.0392]),
+        (3, 0., false, &[0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.5486, 0.7419, 0.9303, 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1.]),
+        (7, 0., false, &[0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 1., 0.8831, 0.7613, 0.6447, 0.5358, 0.4369, 0.3503, 0.277, 0.2163, 0.1669, 0.1277, 0.0974, 0.075, 0.0593, 0.049, 0.0431, 0.0402, 0.0393, 0.0392, 0.0392, 0.0392, 0.0392, 0.0392, 0.0392, 0.0392, 0.0392, 0.0392, 0.0392, 0.0392, 0.0392]),
+    ];
+    for (kind, sharpness, of_even, want) in cases {
+        let got = match of_even {
+            true => alphas(kind, 0.5, sharpness, &even),
+            false => alphas(kind, 30., sharpness, &edge),
+        };
+        for (i, want) in want.iter().enumerate() {
+            let i = i as i32;
+            let [x, y] = if of_even {
+                [20 * i + 10, 20]
+            } else {
+                [160 + 2 * i, 100]
+            };
+            // (Photocopy across an edge: AE's blur is a little wider than Roughen's.)
+            let tolerance = if of_even { 0.002 } else { 0.025 };
+            let a = got.get(x, y)[3];
+            assert!(
+                (a - want).abs() < tolerance,
+                "{kind} {sharpness} at {i}: {a}, AE {want}"
+            );
+        }
+    }
+    let [rough, spiky] = [1, 4].map(|kind| alphas(kind, 30., 1., &edge));
+    assert_close(&spiky, &rough, edge.rect, 0.0005, "Spiky");
+    assert_close(
+        &alphas(5, 30., 1., &edge),
+        &edge,
+        edge.rect,
+        0.0005,
+        "Rusty",
+    );
+    // Photocopy Color: the ink over the edge's colour.
+    let copy = alphas(8, 0.5, 1., &even);
+    let [r, _, b, a] = copy.get(410, 20);
+    assert!(
+        (r - 0.0392).abs() < 0.002 && (b - 0.961).abs() < 0.002 && a == 1.,
+        "{r} {b} {a}"
+    );
+}
+
+/// Near an edge Roughen Edges lets the colours run into each other: the green of red with a
+/// band of white along its edge (10 pixels from x = 100 on), as read in AE 26.2.1, opaque and
+/// half as much. Of the other types only Roughen Color and Spiky do.
+#[test]
+fn rough_edges_blur_the_colors_near_them() {
+    let Some(gpu) = context() else { return };
+    let fx = builtin("ADBE Roughen Edges");
+    let greens = |kind: i64, alpha: f32| {
+        let input = Pixels::new(IRect::from_size(400, 120), |x, _| match x {
+            110.. => [alpha, 0., 0., alpha],
+            100.. => [alpha; 4],
+            _ => [0.; 4],
+        });
+        let params = vec![
+            (1, Value::Int(kind)),
+            (2, Value::Float(37.)),
+            (4, Value::Float(0.)),
+            (10, common::color([0., 0., 0., 1.])),
+        ];
+        let got = run(&gpu, F32, fx, params, &input, input.rect, 1.);
+        move |x: i32| {
+            let [_, green, _, alpha] = got.get(x, 60);
+            green / alpha
+        }
+    };
+    let opaque = [
+        (99, 0.5091),
+        (100, 0.7524),
+        (105, 0.788),
+        (109, 0.8281),
+        (110, 0.0778),
+        (115, 0.0358),
+        (120, 0.0136),
+        (130, 0.0008),
+    ];
+    type At = (i32, f32);
+    #[rustfmt::skip]
+    let cases: [(i64, f32, &[At]); 5] = [
+        (1, 1., &opaque),
+        (4, 1., &opaque),
+        // (Black is the edge's colour: where the edge is, and less and less of it inwards.)
+        (2, 1., &[(100, 0.), (103, 0.), (104, 0.0855), (105, 0.2638), (106, 0.4539), (107, 0.6551), (108, 0.8175), (109, 0.828), (110, 0.0778), (115, 0.0358)]),
+        (1, 0.5, &[(120, 0.1343), (130, 0.0498)]),
+        (3, 1., &[(101, 1.), (109, 1.), (110, 0.), (120, 0.)]),
+    ];
+    for (kind, alpha, want) in cases {
+        let green = greens(kind, alpha);
+        // (The edge's colour goes within four pixels.)
+        let near = if kind == 2 { 0.008 } else { 0.004 };
+        for (x, want) in want {
+            let got = green(*x);
+            assert!(
+                (got - want).abs() < near,
+                "{kind} {alpha} at {x}: {got}, AE {want}"
+            );
+        }
+    }
+}
+
+/// Roughen Edges grows an edge outwards as far as its input goes: over all of a composition
+/// or footage, and in the box of a shape or text (AE 26.2.1).
+#[test]
+fn rough_edges_grow_within_the_input() {
+    let Some(gpu) = context() else { return };
+    let fx = builtin("ADBE Roughen Edges");
+    let params = vec![
+        (2, Value::Float(20.)),
+        (3, Value::Float(0.3)),
+        (4, Value::Float(0.)),
+    ];
+    let at = |rect: IRect| {
+        let input = Pixels::new(rect, |x, y| {
+            let on = (60..140).contains(&x) && (10..70).contains(&y);
+            if on { [0.8, 0.4, 0.2, 1.] } else { [0.; 4] }
+        });
+        run(
+            &gpu,
+            F32,
+            fx,
+            params.clone(),
+            &input,
+            IRect::from_size(160, 80),
+            1.,
+        )
+    };
+    let all = at(IRect::from_size(160, 80));
+    for (x, want) in [
+        (56, 0.),
+        (57, 0.0116),
+        (58, 0.0928),
+        (59, 0.1929),
+        (60, 0.3116),
+        (62, 0.5986),
+        (65, 1.),
+    ] {
+        let a = all.get(x, 40)[3];
+        assert!((a - want).abs() < 0.004, "{x}: {a}, AE {want}");
+    }
+    let own = at(IRect::new(60, 10, 140, 70));
+    assert_eq!(own.rect, IRect::new(60, 10, 140, 70));
+    assert!((own.get(60, 40)[3] - 0.3116).abs() < 0.004);
+    assert!(fx.effect().gets_only_ink());
+}
+
 #[test]
 fn strobe_respects_layer_time_and_scales_premultiplied_pixels() {
     let Some(gpu) = context() else { return };
@@ -641,29 +818,81 @@ fn strobe_respects_layer_time_and_scales_premultiplied_pixels() {
         let want = input.map(|c| c.map(|v| v * factor));
         assert_close(&got, &want, rect, 0.004, "strobe phase");
     }
+}
 
-    let random = instance(
-        "ADBE Strobe",
-        vec![
-            (3, Value::Float(0.25)),
-            (5, Value::Float(100.)),
-            (6, Value::Int(2)),
-        ],
-    );
-    let mut count = 0;
-    for frame in 0..30 {
-        let params = EffectParams {
-            time: bae_model::FrameRate::FPS_30.frame_to_time(frame),
-            ..EffectParams::new(&random)
-        };
-        let output = fx.render(&mut target, &params, &image, rect).unwrap();
-        target.finish().unwrap();
-        count += usize::from(Pixels::download(&gpu, &output).get(0, 0)[3] == 0.0);
+/// Strobe Light as AE 26.2.1 has it, 25 frames a second: the strobe is on until Strobe
+/// Duration before the end of each period, and Random Strobe Probability is how likely a
+/// frame is the other way round.
+#[test]
+fn strobe_is_on_for_the_rest_of_the_period() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(2, 2);
+    let image = Pixels::new(rect, |_, _| [1.; 4]).upload(&gpu, F32);
+    let fx = builtin("ADBE Strobe");
+    let mut target = bae_effects::Standalone::new(gpu.clone(), F32);
+    let mut frames = |duration: f64, period: f64, probability: f64, count: i64| -> String {
+        let params = vec![
+            (1, common::color([1., 0., 0., 1.])),
+            (3, Value::Float(duration)),
+            (4, Value::Float(period)),
+            (5, Value::Float(probability)),
+        ];
+        let inst = instance("ADBE Strobe", params);
+        let mut out = String::new();
+        for frame in 0..count {
+            let params = EffectParams {
+                time: bae_model::FrameRate::new(25, 1).frame_to_time(frame),
+                ..EffectParams::new(&inst)
+            };
+            let output = fx.render(&mut target, &params, &image, rect).unwrap();
+            target.finish().unwrap();
+            let green = Pixels::download(&gpu, &output).get(0, 0)[1];
+            out.push(if green > 0.5 { '1' } else { '0' });
+        }
+        out
+    };
+    // (What AE does with a frame right at the change depends on the last bit.)
+    for (duration, period, want) in [
+        (
+            0.1,
+            1.,
+            "000000000000000000000001100000000000000000000000110000000000",
+        ),
+        (
+            0.5,
+            1.,
+            "000000000000011111111111100000000000001111111111110000000000",
+        ),
+        (
+            0.3,
+            2.,
+            "000000000000000000000000000000000000000000011111110000000000",
+        ),
+        (
+            1.,
+            1.,
+            "111111111111111111111111111111111111111111111111111111111111",
+        ),
+    ] {
+        assert_eq!(
+            frames(duration, period, 0., 60),
+            want,
+            "{duration} of {period}"
+        );
     }
-    assert!(
-        (1..30).contains(&count),
-        "phase jitter should vary between frames"
+    assert_eq!(
+        frames(0.1, 1., 100., 60),
+        "111111111111111111111110011111111111111111111111001111111111"
     );
+    let turned = |probability: f64, frames: String| {
+        let share = frames.matches('1').count() as f64 / 400.;
+        assert!(
+            (share - probability / 100.).abs() < 0.08,
+            "{probability}: {share}"
+        );
+    };
+    turned(20., frames(0., 1., 20., 400));
+    turned(60., frames(0., 1., 60., 400));
 }
 
 #[test]

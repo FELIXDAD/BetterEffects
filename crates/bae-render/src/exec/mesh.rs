@@ -7,6 +7,7 @@
 
 use std::sync::{Arc, Weak};
 
+use bae_gpu::BufferInit as _;
 use bae_gpu::wgpu;
 use bae_gpu::wgpu::util::DeviceExt;
 use glam::{DMat4, DVec3};
@@ -993,7 +994,7 @@ impl MeshPipelines {
                         resource: wgpu::BindingResource::TextureView(view),
                     });
                 }
-                let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                let uniform = device.buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("bae-render.mesh.material"),
                     contents: bytemuck::cast_slice(&data),
                     usage: wgpu::BufferUsages::UNIFORM,
@@ -1030,13 +1031,13 @@ impl MeshPipelines {
                     fixed.extend(p.colors.get(i).copied().unwrap_or([1.; 4]));
                 }
                 let vertices = |data: &[f32]| {
-                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    device.buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("bae-render.mesh.vertices"),
                         contents: bytemuck::cast_slice(data),
                         usage: wgpu::BufferUsages::VERTEX,
                     })
                 };
-                let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                let ib = device.buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("bae-render.mesh.indices"),
                     contents: bytemuck::cast_slice(&p.indices),
                     usage: wgpu::BufferUsages::INDEX,
@@ -1427,8 +1428,9 @@ pub(crate) fn encode(
             environments.get(i).and_then(Option::as_ref),
         ) {
             (Some(e), Some((key, image))) => {
+                let image = image.as_ref();
                 p.env
-                    .map(device, encoder, *key, image.as_ref(), e.width, node.linear)
+                    .map(device, encoder, owner, *key, image, e.width, node.linear)
             }
             _ => None,
         };
@@ -1475,7 +1477,7 @@ pub(crate) fn encode(
             ],
         });
         let levels = map.as_ref().map_or(0, |m| m.levels);
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let uniform = device.buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("bae-render.mesh.frame"),
             contents: &frame_uniform(node, model, target, node.linear, levels, &shadows),
             usage: wgpu::BufferUsages::UNIFORM,
@@ -1587,6 +1589,7 @@ pub(crate) fn encode_sky(
     pipelines: &mut Option<MeshPipelines>,
     device: &wgpu::Device,
     encoder: &mut wgpu::CommandEncoder,
+    owner: u64,
     format: wgpu::TextureFormat,
     node: &SkyNode,
     key: u64,
@@ -1595,23 +1598,28 @@ pub(crate) fn encode_sky(
 ) {
     let p = pipelines.get_or_insert_with(|| MeshPipelines::new(device));
     let e = &node.environment;
-    let map = p.env.map(device, encoder, key, image, e.width, node.linear);
+    let map = (p.env).map(device, encoder, owner, key, image, e.width, node.linear);
     p.env
         .sky(device, encoder, format, node, map.as_ref(), target);
 }
 
 impl MeshPipelines {
-    /// Starts a frame for the environment maps.
-    pub(crate) fn begin_frame(&mut self) {
-        self.env.begin_frame();
+    /// Starts a frame of the renderer `owner` for the environment maps.
+    pub(crate) fn begin_frame(&mut self, owner: u64) {
+        self.env.begin_frame(owner);
         self.frame += 1;
         let frame = self.frame;
         self.poses.retain(|p| p.used + 2 > frame);
     }
 
+    /// The frame of `owner` is submitted.
+    pub(crate) fn end_frame(&mut self, owner: u64) {
+        self.env.end_frame(owner);
+    }
+
     /// Whether the maps of environment picture node `key` are built.
-    pub(crate) fn has_env(&mut self, key: u64, width: u32, linear: bool) -> bool {
-        self.env.has(key, width, linear)
+    pub(crate) fn has_env(&mut self, owner: u64, key: u64, width: u32, linear: bool) -> bool {
+        self.env.has(owner, key, width, linear)
     }
 }
 
@@ -1657,7 +1665,7 @@ pub(crate) fn encode_shadows(
                 .shadow_color
                 .map(|c| 1.0 - darkness * m.opacity * (1.0 - c));
             data.extend([r, g, b, m.metal / 100.]);
-            let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            let uniform = device.buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("bae-render.mesh.shadow"),
                 contents: bytemuck::cast_slice(&data),
                 usage: wgpu::BufferUsages::UNIFORM,
@@ -1868,7 +1876,7 @@ fn draw_light_maps(
                 data.extend(caster.matrix.to_cols_array().map(|v| v as f32));
                 data.extend([0.0; 4]);
                 data.extend([caster.opacity, 0., 0., caster.material.metal / 100.]);
-                let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                let uniform = device.buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("bae-render.mesh.caster"),
                     contents: bytemuck::cast_slice(&data),
                     usage: wgpu::BufferUsages::UNIFORM,
@@ -1912,7 +1920,7 @@ fn draw_light_maps(
                     }
                     None => [0.0; 4],
                 });
-                let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                let uniform = device.buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("bae-render.mesh.plane-caster"),
                     contents: bytemuck::cast_slice(&data),
                     usage: wgpu::BufferUsages::UNIFORM,

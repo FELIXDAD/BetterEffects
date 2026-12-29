@@ -28,6 +28,7 @@ use rquickjs::{
     Array, CatchResultExt, CaughtError, Context, Ctx, Function, IntoJs, Object, Runtime,
 };
 
+use crate::curve::Curve;
 use crate::eval::{CompiledComp, Cx, ExprProp, Prop, num};
 use crate::evaluated::AttrError;
 use crate::reads::{ExprRead, ReadKind};
@@ -899,9 +900,57 @@ impl FastEnv<'_, '_, '_> {
         (t / self.tick).round() * self.tick
     }
 
+    fn keys(&self) -> Option<CompKeys<'_>> {
+        let curve = self.e.base.curve()?;
+        let timing = &self.layer.timing;
+        Some(CompKeys { curve, timing })
+    }
+
     /// The property read its own value (at `ct`) or keyframes (`None`).
     fn note(&self, ct: Option<Time>) {
         note_read(|| ExprRead::attr(self.e.prim.clone(), &self.e.attr, ct));
+    }
+}
+
+/// The keyframes of a layer's property as an expression counts them: in the layer's
+/// order, which on one with a negative stretch is the comp's from its end (AE 26.2.1).
+/// One is found without the others: sound turned into keyframes has one for every frame.
+struct CompKeys<'a> {
+    curve: &'a Curve,
+    timing: &'a crate::LayerTiming,
+}
+
+impl<'a> CompKeys<'a> {
+    fn get(&self, index: usize) -> Option<(Time, &'a Value)> {
+        let (t, v) = self.curve.key(index)?;
+        Some((self.timing.comp_time(t), v))
+    }
+
+    /// The first of those nearest to `t` seconds; `None` for a time that is none.
+    fn nearest(&self, t: f64) -> Option<usize> {
+        if !t.is_finite() {
+            return None;
+        }
+        let at = |i: usize| self.get(i).map_or(f64::INFINITY, |(t, _)| t.as_seconds());
+        let (mut from, mut to) = (0, self.curve.len());
+        while from < to {
+            let middle = from + (to - from) / 2;
+            let passed = match self.timing.stretch < 0.0 {
+                true => at(middle) > t,
+                false => at(middle) < t,
+            };
+            if passed {
+                from = middle + 1;
+            } else {
+                to = middle;
+            }
+        }
+        // `from` is the first that does not come before `t` in the layer.
+        let off = |i: usize| (at(i) - t).abs();
+        match from.checked_sub(1) {
+            Some(before) if off(before) <= off(from) => Some(before),
+            _ => Some(from),
+        }
     }
 }
 
@@ -921,24 +970,24 @@ impl fast::Env for FastEnv<'_, '_, '_> {
         (a.min(b), a.max(b))
     }
 
-    fn keys(&self) -> Vec<(f64, fast::Nums)> {
+    fn key_count(&self) -> usize {
         self.note(None);
-        self.e.base.curve().map_or_else(Vec::new, |c| {
-            let mut keys: Vec<_> = c
-                .keys()
-                .map(|(t, v)| {
-                    let mut v = nums(v);
-                    if self.flat {
-                        v.truncate(2);
-                    }
-                    (self.layer.timing.comp_time(t).as_seconds(), v)
-                })
-                .collect();
-            if self.layer.timing.stretch < 0.0 {
-                keys.reverse();
-            }
-            keys
-        })
+        self.keys().map_or(0, |keys| keys.curve.len())
+    }
+
+    fn key(&self, index: usize) -> Option<(f64, fast::Nums)> {
+        self.note(None);
+        let (t, v) = self.keys()?.get(index)?;
+        let mut v = nums(v);
+        if self.flat {
+            v.truncate(2);
+        }
+        Some((t.as_seconds(), v))
+    }
+
+    fn nearest_key(&self, t: f64) -> Option<usize> {
+        self.note(None);
+        self.keys()?.nearest(t)
     }
 
     fn pre_velocity(&self, t: f64) -> fast::Nums {
@@ -1040,7 +1089,9 @@ impl fast::Env for FastEnv<'_, '_, '_> {
             .effects
             .iter()
             .find(|e| e.path == *effect)?;
-        e.names.attr(which, || param_attr(e, which))
+        let attr = e.names.attr(which, || param_attr(e, which))?;
+        // (One that is a layer is no property: the engine makes the layer of it.)
+        layer_param(e, attr.as_str()).is_none().then_some(attr)
     }
 
     fn seed_of(&self, p: &fast::PropRef) -> u32 {
@@ -2170,6 +2221,42 @@ fn path_to_js<'js>(ctx: &Ctx<'js>, p: &bae_model::BezierPath) -> rquickjs::Resul
     Ok(o)
 }
 
+/// What `what` makes of the keyframes of a property (comp, layer, prim, attribute)
+/// that an expression reads; `None`: it has none.
+fn with_keys<'js, T>(
+    ctx: &Ctx<'js>,
+    (c, l, prim, attr): (i32, i32, &str, &str),
+    what: impl FnOnce(&crate::eval::CompiledLayer, CompKeys<'_>) -> Result<T, rquickjs::Error>,
+) -> Result<Option<T>, rquickjs::Error> {
+    let comp = comp_or_throw(ctx, c)?;
+    let layer = &comp.layers[layer_or_throw(ctx, &comp, l)?];
+    note_read(|| ExprRead::attr(prim_path(prim, layer), attr, None));
+    let prop = layer.find_prop(own(prim, layer), attr);
+    let Some(curve) = prop.and_then(|p| p.curve()) else {
+        return Ok(None);
+    };
+    let timing = &layer.timing;
+    what(layer, CompKeys { curve, timing }).map(Some)
+}
+
+/// A keyframe (AE's Key) at comp time `t`.
+fn key_object<'js>(
+    ctx: &Ctx<'js>,
+    layer: &crate::eval::CompiledLayer,
+    (path, attr): (&str, &str),
+    t: Time,
+    v: &Value,
+) -> Result<Object<'js>, rquickjs::Error> {
+    let key = Object::new(ctx.clone())?;
+    key.set("time", t.as_seconds())?;
+    let value = property_value(ctx, layer, path, attr, v)?;
+    match value.as_array().filter(|a| a.len() == 1) {
+        Some(a) => key.set("value", a.get::<rquickjs::Value<'_>>(0)?)?,
+        None => key.set("value", value)?,
+    }
+    Ok(key)
+}
+
 /// Whether `prop` holds a path.
 fn holds_path(prop: &Prop) -> bool {
     match prop {
@@ -2907,13 +2994,20 @@ fn param_attr(e: &crate::eval::CompiledEffect, which: fast::Which<'_>) -> Option
             }
         }
     };
-    if e.match_name == "ADBE Layer Control" && id == "0001" {
-        return Some(("param:0001".to_owned(), sure));
+    if e.layers.iter().any(|(i, _)| *i == id) {
+        return Some((format!("param:{id}"), sure));
     }
     e.params
         .iter()
         .find(|(i, _)| *i == id)
         .map(|(i, _)| (format!("param:{i}"), sure))
+}
+
+/// Whether the parameter `attr` of `e` is a layer, and then whether it is the effect's own one
+/// while the effect stores none.
+fn layer_param(e: &crate::eval::CompiledEffect, attr: &str) -> Option<bool> {
+    let id = attr.strip_prefix(crate::schema::effect::PARAM_PREFIX)?;
+    Some(e.layers.iter().find(|(i, _)| *i == id)?.1)
 }
 
 /// An item of the layer's Contents (`parent` empty) or of a group's
@@ -3547,27 +3641,56 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
                     .filter(|p| !matches!(p, crate::eval::Prop::Expr(_)))
                     .and_then(|_| layer.share(path, &attr));
                 if let Some(curve) = prop.and_then(|p| p.curve()) {
-                    let mut samples: Vec<_> = curve
-                        .keys()
-                        .map(|(t, v)| {
-                            let v = share.map_or_else(|| v.clone(), |s| s.shown(v.clone()));
-                            (layer.timing.comp_time(t), v)
-                        })
-                        .collect();
-                    samples.sort_by_key(|(t, _)| *t);
-                    for (i, (t, v)) in samples.into_iter().enumerate() {
-                        let key = Object::new(ctx.clone())?;
-                        key.set("time", t.as_seconds())?;
-                        let value = property_value(&ctx, layer, path, &attr, &v)?;
-                        if let Some(a) = value.as_array().filter(|a| a.len() == 1) {
-                            key.set("value", a.get::<rquickjs::Value<'_>>(0)?)?;
-                        } else {
-                            key.set("value", value)?;
-                        }
-                        keys.set(i, key)?;
+                    for (i, (t, v)) in curve.keys().enumerate() {
+                        let v = share.map_or_else(|| v.clone(), |s| s.shown(v.clone()));
+                        let t = layer.timing.comp_time(t);
+                        keys.set(i, key_object(&ctx, layer, (path, &attr), t, &v)?)?;
                     }
                 }
                 Ok::<_, rquickjs::Error>(keys)
+            },
+        )?,
+    )?;
+
+    // One of them: how many there are, the nearest to a time, and one by its place.
+    h.set(
+        "keyCount",
+        Function::new(
+            ctx.clone(),
+            |ctx: Ctx<'js>, c: i32, l: i32, prim: String, attr: String| {
+                with_keys(&ctx, (c, l, &prim, &attr), |_, keys| Ok(keys.curve.len()))
+                    .map(|n| n.unwrap_or(0) as u32)
+            },
+        )?,
+    )?;
+    h.set(
+        "nearestKey",
+        Function::new(
+            ctx.clone(),
+            |ctx: Ctx<'js>, c: i32, l: i32, prim: String, attr: String, t: f64| {
+                with_keys(&ctx, (c, l, &prim, &attr), |_, keys| Ok(keys.nearest(t)))
+                    .map(|i| i.flatten().map_or(-1, |i| i as i32))
+            },
+        )?,
+    )?;
+    h.set(
+        "oneKey",
+        Function::new(
+            ctx.clone(),
+            |ctx: Ctx<'js>, c: i32, l: i32, prim: String, attr: String, i: u32| {
+                with_keys(&ctx, (c, l, &prim, &attr), |layer, keys| {
+                    let Some((t, v)) = keys.get(i as usize) else {
+                        return Ok(None);
+                    };
+                    let path = own(&prim, layer);
+                    let expression = layer
+                        .find_prop(path, &attr)
+                        .is_some_and(|p| matches!(p, crate::eval::Prop::Expr(_)));
+                    let share = (!expression).then(|| layer.share(path, &attr)).flatten();
+                    let v = share.map_or_else(|| v.clone(), |s| s.shown(v.clone()));
+                    key_object(&ctx, layer, (path, &attr), t, &v).map(Some)
+                })
+                .map(Option::flatten)
             },
         )?,
     )?;
@@ -3707,7 +3830,10 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
                 )?;
                 info.set("name", e.name.as_str())?;
                 info.set("active", e.enabled)?;
-                info.set("layerControl", e.match_name == "ADBE Layer Control")?;
+                if !e.layers.is_empty() {
+                    let attr = |(id, _): &(String, bool)| format!("param:{id}");
+                    info.set("layers", e.layers.iter().map(attr).collect::<Vec<_>>())?;
+                }
                 info.set("puppet", e.match_name == PUPPET)?;
                 // Its parameters plus Compositing Options and Masks (AE).
                 let params = if control_param_names(&e.match_name).is_some() {
@@ -3806,7 +3932,9 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
                 let layer = &comp.layers[li];
                 note_dependency(c as usize, li);
                 let Some(prop) = layer.find_prop(&prim, &attr) else {
-                    return Ok::<_, rquickjs::Error>(li as i32);
+                    let e = layer.effects.iter().find(|e| e.path.as_str() == prim);
+                    let own = e.and_then(|e| layer_param(e, &attr)).unwrap_or(true);
+                    return Ok::<_, rquickjs::Error>(if own { li as i32 } else { -1 });
                 };
                 let ct = Time::from_seconds(t);
                 note_read(|| ExprRead::attr(prim_path(&prim, layer), &attr, Some(ct)));

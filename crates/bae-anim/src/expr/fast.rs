@@ -1006,8 +1006,12 @@ pub(crate) trait Env {
     fn bounds(&self) -> (f64, f64);
     /// The pre-expression value at comp time `t` (seconds), as JS sees it.
     fn pre(&self, t: f64) -> Nums;
-    /// Keyframes: comp time (seconds) and value, in order.
-    fn keys(&self) -> Vec<(f64, Nums)>;
+    /// How many keyframes there are.
+    fn key_count(&self) -> usize;
+    /// One of them, from 0: comp time (seconds) and value.
+    fn key(&self, index: usize) -> Option<(f64, Nums)>;
+    /// The one nearest to comp time `t`, the first of two as near.
+    fn nearest_key(&self, t: f64) -> Option<usize>;
     /// Pre-expression velocity at `t` (AE's forward difference).
     fn pre_velocity(&self, t: f64) -> Nums;
     /// The property's random seed (`wiggle`).
@@ -3793,26 +3797,21 @@ impl Run<'_> {
                     return None;
                 };
                 // The first of equally near keys; none is AE's error.
-                let nearest = |times: &mut dyn Iterator<Item = f64>| {
-                    let mut best = None;
-                    let mut distance = f64::INFINITY;
-                    for (i, k) in times.enumerate() {
-                        if (k - t).abs() < distance {
-                            distance = (k - t).abs();
-                            best = Some(i);
-                        }
-                    }
-                    best
-                };
                 match obj {
                     V::Markers(m) => {
-                        let i = nearest(&mut (0..m.list.len()).map(|i| m.time(i)))?;
-                        V::Marker(m, i)
+                        let mut best = None;
+                        let mut distance = f64::INFINITY;
+                        for i in 0..m.list.len() {
+                            let d = (m.time(i) - t).abs();
+                            if d < distance {
+                                (best, distance) = (Some(i), d);
+                            }
+                        }
+                        V::Marker(m, best?)
                     }
                     _ => {
-                        let keys = env.keys();
-                        let i = nearest(&mut keys.iter().map(|k| k.0))?;
-                        let (time, value) = keys.into_iter().nth(i)?;
+                        let i = env.nearest_key(t)?;
+                        let (time, value) = env.key(i)?;
                         V::Key(time, value, i + 1)
                     }
                 }
@@ -3826,7 +3825,7 @@ impl Run<'_> {
                     return None;
                 }
                 let i = *n as usize;
-                let (t, value) = env.keys().into_iter().nth(i - 1)?;
+                let (t, value) = env.key(i - 1)?;
                 V::Key(t, value, i)
             }
             (Method::Content, V::Layer(c, l)) => {
@@ -4802,6 +4801,7 @@ impl Run<'_> {
                     }
                     return l.0.borrow().get(i as usize).cloned();
                 }
+                let property = matches!(&a, V::Prop(_));
                 let (a, V::N(i)) = (self.val(a)?, i) else {
                     return None;
                 };
@@ -4813,6 +4813,8 @@ impl Run<'_> {
                     V::A(a) => V::N(*a.get(i as usize)?),
                     V::Strings(a) => V::S(a.get(i as usize)?.clone()),
                     V::Args(a) => a.get(i as usize)?.clone(),
+                    // A property of one number has one component.
+                    V::N(n) if property && i == 0.0 => V::N(n),
                     _ => return None,
                 }
             }
@@ -4829,7 +4831,7 @@ impl Run<'_> {
                     let args = self.args(args)?;
                     self.call(&f, args)?
                 }
-                // A Layer Control's parameter is a layer (or null).
+                // A Layer Control's parameter is a layer (or undefined).
                 V::Effect(c, l, path, false) => {
                     let attr = env.param(c, l, &path, self.which(args)?.as_ref())?;
                     V::Prop(PropRef {
@@ -5176,7 +5178,7 @@ impl Run<'_> {
                     _ => f.size?[1],
                 })
             }
-            (V::Own, Member::NumKeys) => V::N(env.keys().len() as f64),
+            (V::Own, Member::NumKeys) => V::N(env.key_count() as f64),
             (V::Key(t, _, _), Member::Time) => V::N(t),
             (V::Key(_, value, _), Member::Value) => unwrap(value),
             (V::Key(_, _, i), Member::Index) => V::N(i as f64),
@@ -6025,7 +6027,7 @@ fn wiggle(env: &dyn Env, t: f64, seed: u32, args: &[f64]) -> Option<V> {
 }
 
 /// `__loop` of the prelude.
-fn looped(env: &dyn Env, t: f64, out: bool, by_duration: bool, args: &[V]) -> Option<V> {
+fn looped(env: &dyn Env, t: f64, mut out: bool, by_duration: bool, args: &[V]) -> Option<V> {
     let kind = match args.first() {
         None => "cycle".to_owned(),
         Some(V::S(s)) => s.to_string(),
@@ -6039,35 +6041,50 @@ fn looped(env: &dyn Env, t: f64, out: bool, by_duration: bool, args: &[V]) -> Op
     if !matches!(kind.as_str(), "cycle" | "continue" | "offset" | "pingpong") {
         return None;
     }
-    let (num_keys, duration) = if by_duration {
+    // An error, which JavaScript words.
+    if kind == "continue" && args.len() > 1 {
+        return None;
+    }
+    let (num_keys, mut duration) = if by_duration {
         (0.0, Some(n))
     } else {
         (n, None)
     };
-    let ks = env.keys();
+    let keys = env.key_count();
+    // The last keyframe of a layer that runs backwards is the comp's first: after it is before
+    // that, and a number of seconds back from it is ahead of it (AE 26.2.1).
+    let backwards = keys > 1 && env.key(0)?.0 > env.key(keys - 1)?.0;
+    if backwards {
+        out = !out;
+        duration = duration.map(|d| -d);
+    }
+    let at = |i: usize| {
+        let i = if backwards { keys - 1 - i } else { i };
+        env.key(i).map(|(t, _)| t)
+    };
     let pre = |t: f64| unwrap(env.pre(t));
-    if ks.len() < 2 {
+    if keys < 2 {
         return Some(pre(t));
     }
-    let count = ks.len() as f64;
+    let count = keys as f64;
     let pick = |k: f64| (k > 0.0 && k < count).then_some(k as usize);
     let (first, last);
     if out {
-        last = ks[ks.len() - 1].0;
+        last = at(keys - 1)?;
         first = match duration {
             Some(0.0) => env.bounds().0,
-            Some(d) if d > 0.0 => last - d,
-            _ => ks[pick(num_keys).map_or(0, |k| ks.len() - 1 - k)].0,
+            Some(d) => last - d,
+            _ => at(pick(num_keys).map_or(0, |k| keys - 1 - k))?,
         };
         if t <= last {
             return Some(pre(t));
         }
     } else {
-        first = ks[0].0;
+        first = at(0)?;
         last = match duration {
             Some(0.0) => env.bounds().1,
-            Some(d) if d > 0.0 => first + d,
-            _ => ks[pick(num_keys).unwrap_or(ks.len() - 1)].0,
+            Some(d) => first + d,
+            _ => at(pick(num_keys).unwrap_or(keys - 1))?,
         };
         if t >= first {
             return Some(pre(t));
@@ -6280,6 +6297,86 @@ mod tests {
                     && close(x.opacity, y.opacity);
                 assert!(same, "{} at {t}: js {x:?} fast {y:?}", a.path);
             }
+        }
+    }
+
+    /// Loops on a layer that runs backwards (keyframes at 4, 5 and 6 seconds of the comp, the
+    /// last one first; AE starts it a third of a millisecond off), as AE 26.2.1 gives them every 1.25 seconds, compiled and in JavaScript.
+    #[test]
+    fn a_layer_that_runs_backwards_loops_the_other_way() {
+        const ROT: &str = "transform:rotation";
+        let hold = [10.0, 10.0, 10.0, 10.0, 50.0, 20.0, 20.0, 20.0, 20.0];
+        let before = |v: [f64; 4]| [v[0], v[1], v[2], v[3], 50.0, 20.0, 20.0, 20.0, 20.0];
+        let cases = [
+            ("loopOut('continue')", before([-150.0, -100.0, -50.0, 0.0])),
+            ("loopOut('cycle', 5)", before([10.0, 42.5, 30.0, 27.5])),
+            // Seconds back from the last keyframe are ahead of it here.
+            ("loopOutDuration('cycle', 0.7)", hold),
+            ("loopOutDuration('offset', 0.7)", hold),
+            ("loopInDuration('cycle', 0.7)", hold),
+            (
+                "loopOutDuration('cycle', -1)",
+                before([10.0, 20.0, 30.0, 40.0]),
+            ),
+        ];
+        let start = 9.0 - 1.0 / 3000.0;
+        let mut stage = bae_model::Stage::new();
+        stage
+            .transact(&AuthorId::new("user:test").unwrap(), "build", |tx| {
+                let mut create = |path: &str, ty, attrs: Vec<(&str, AttrSpec)>| {
+                    tx.apply(Op::CreatePrim {
+                        path: p(path),
+                        specifier: Default::default(),
+                        prim_type: Some(ty),
+                        index: None,
+                    })?;
+                    for (attr, spec) in attrs {
+                        tx.apply(Op::SetAttr {
+                            path: p(path),
+                            attr: attr.into(),
+                            spec: Some(spec),
+                        })?;
+                    }
+                    Ok::<_, bae_model::ModelError>(())
+                };
+                let is = |v: Value| AttrSpec::with_value(v);
+                let seconds = |s: f64| is(Value::Time(Time::from_seconds(s)));
+                create("/main", PrimType::COMP, vec![("duration", seconds(11.0))])?;
+                create("/main/layers", PrimType::FOLDER, Vec::new())?;
+                for (i, (src, _)) in cases.iter().enumerate() {
+                    let mut rotation = AttrSpec::default();
+                    // (Layer times.)
+                    for (t, v) in [(5.0, 10.0), (4.0, 50.0), (3.0, 20.0)] {
+                        let t = Time::from_seconds(t);
+                        rotation.keyframes.insert(t, Keyframe::linear(v));
+                    }
+                    rotation.expression = Some(Expression::new(*src));
+                    let attrs = vec![
+                        ("kind", is(Value::Enum("null".into()))),
+                        ("stretch", is(Value::Float(-100.0))),
+                        ("start_time", seconds(start)),
+                        ("in_point", seconds(start)),
+                        ("out_point", seconds(start - 10.0)),
+                        (ROT, rotation),
+                    ];
+                    create(&format!("/main/layers/l{i}"), PrimType::LAYER, attrs)?;
+                }
+                Ok::<_, bae_model::ModelError>(())
+            })
+            .unwrap();
+        for compiled in [true, false] {
+            super::super::set_compiled_expressions(compiled);
+            for k in 0..9 {
+                let t = 1.25 * k as f64;
+                let ec = crate::evaluate_comp(&stage, &p("/main"), Time::from_seconds(t)).unwrap();
+                assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+                for (l, (src, ae)) in ec.layers.iter().zip(&cases) {
+                    let got = l.transform.rotation.z;
+                    let same = (got - ae[k]).abs() < 0.02;
+                    assert!(same, "{src} at {t} ({compiled}): {got}, AE {}", ae[k]);
+                }
+            }
+            super::super::set_compiled_expressions(true);
         }
     }
 }

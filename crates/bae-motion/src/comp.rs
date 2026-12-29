@@ -1,6 +1,7 @@
 //! Comp and project-panel commands: `comp.create`, `comp.set_settings`, `comp.set_switch`,
 //! `comp.set_work_area`, `comp.trim_to_work_area`, `folder.create`.
 
+use bae_model::schema::default_camera_attr;
 use bae_model::{
     AttrSpec, Command, CommandError, FrameRate, PrimPath, PrimType, Stage, Time, Transaction, Value,
 };
@@ -369,6 +370,40 @@ fn move_top_layers(
     })
 }
 
+/// The default camera of `comp`, which was as `was` says before its size
+/// changed: its zoom stays, as in AE (26.2.1), or everything in front of and
+/// behind the comp's plane would move. It stays where the comp's middle is.
+fn keep_default_camera(
+    tx: &mut Transaction<'_>,
+    comp: &PrimPath,
+    was: &query::CompInfo,
+) -> Result<(), CommandError> {
+    let Some(now) = query::comp_info(tx.stage(), comp) else {
+        return Ok(());
+    };
+    let kept = |tx: &Transaction<'_>, attr: &str| {
+        let view = tx.stage().prim(comp)?;
+        view.value(&default_camera_attr(attr)?).cloned()
+    };
+    let name = |attr: &str| default_camera_attr(attr).unwrap_or_default();
+    // (It is focused as far as its zoom.)
+    for attr in ["camera:zoom", "camera:focus_distance"] {
+        if kept(tx, attr).is_none() {
+            let zoom = bae_anim::default_camera_zoom(was.width, was.pixel_aspect);
+            set(tx, comp, &name(attr), Value::Float(zoom))?;
+        }
+    }
+    let moved = |now: u32, was: u32| (f64::from(now) - f64::from(was)) / 2.0;
+    let [x, y] = [moved(now.width, was.width), moved(now.height, was.height)];
+    for attr in ["transform:position", "transform:point_of_interest"] {
+        if let Some(Value::Vec3(v)) = kept(tx, attr) {
+            let v = Value::Vec3([v[0] + x, v[1] + y, v[2]]);
+            set(tx, comp, &name(attr), v)?;
+        }
+    }
+    Ok(())
+}
+
 impl Command for SetCompSettings {
     type Params = CompSettingsParams;
     type Output = ();
@@ -407,6 +442,10 @@ impl Command for SetCompSettings {
                 return Err(fail("pixel aspect ratio must be between 0.01 and 100"));
             }
             set(tx, &p.comp, "pixel_aspect", Value::Float(a))?;
+        }
+        let aspect = p.pixel_aspect.unwrap_or(info.pixel_aspect);
+        if (width, height, aspect) != (info.width, info.height, info.pixel_aspect) {
+            keep_default_camera(tx, &p.comp, &info)?;
         }
         if let Some(fps) = p.fps {
             if !FRAME_RATE_RANGE.contains(&fps) {
@@ -465,36 +504,16 @@ impl Command for SetCompSettings {
             set(tx, &p.comp, "bg_color", Value::Color(c))?;
         }
         if let Some(a) = p.shutter_angle {
-            set(
-                tx,
-                &p.comp,
-                "shutter_angle",
-                Value::Float(a.clamp(0.0, 720.0)),
-            )?;
+            set(tx, &p.comp, "shutter_angle", Value::Float(a))?;
         }
         if let Some(a) = p.shutter_phase {
-            set(
-                tx,
-                &p.comp,
-                "shutter_phase",
-                Value::Float(a.clamp(-360.0, 360.0)),
-            )?;
+            set(tx, &p.comp, "shutter_phase", Value::Float(a))?;
         }
         if let Some(n) = p.samples_per_frame {
-            set(
-                tx,
-                &p.comp,
-                "motion_blur_samples",
-                Value::Int(n.clamp(2, 64)),
-            )?;
+            set(tx, &p.comp, "motion_blur_samples", Value::Int(n))?;
         }
         if let Some(n) = p.adaptive_sample_limit {
-            set(
-                tx,
-                &p.comp,
-                "motion_blur_adaptive_limit",
-                Value::Int(n.clamp(16, 256)),
-            )?;
+            set(tx, &p.comp, "motion_blur_adaptive_limit", Value::Int(n))?;
         }
         if let Some(b) = p.preserve_frame_rate {
             set(tx, &p.comp, "preserve_frame_rate", Value::Bool(b))?;
@@ -618,8 +637,16 @@ impl Command for SetWorkArea {
         let snap = |t: Time| rate.frame_to_time(rate.time_to_frame(t + Time(frame.0 / 2)));
         let mut start = p.start.map_or(info.work_area.start, snap);
         let mut end = p.end.map_or(info.work_area.end, snap);
-        start = start.clamp(Time::ZERO, info.duration);
-        end = end.clamp(Time::ZERO, info.duration);
+        let inside = [0.0, info.duration.as_seconds()];
+        for (given, what, time) in [
+            (p.start, "start (seconds)", &mut start),
+            (p.end, "end (seconds)", &mut end),
+        ] {
+            if given.is_some() {
+                tx.within(&p.comp, what, time.as_seconds(), inside);
+            }
+            *time = (*time).clamp(Time::ZERO, info.duration);
+        }
         // AE 26.2.1 (B, N): a start at the end or after it takes everything up to the
         // comp's end, an end at the start or before it everything from 0.
         if end <= start {

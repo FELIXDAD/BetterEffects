@@ -28,6 +28,10 @@ struct H {
     /// Tessellate each frame too (the perf probe measures the full CPU cost).
     tessellate: bool,
     painted_text: Option<Vec<(String, Rect)>>,
+    /// The lines painted down, if [`Self::painted_text`] is wanted.
+    painted_lines: Vec<(Rect, egui::Color32)>,
+    /// The meshes painted, and what each is clipped to, if wanted.
+    painted_meshes: Option<Vec<(Rect, egui::Mesh)>>,
 }
 
 impl H {
@@ -49,6 +53,8 @@ impl H {
             layer: PrimPath::new("/x").unwrap(),
             tessellate: false,
             painted_text: None,
+            painted_lines: Vec::new(),
+            painted_meshes: None,
         };
         h.comp = path(
             &h.run(
@@ -98,12 +104,7 @@ impl H {
     }
 
     /// One frame of the timeline with `events` and modifiers held.
-    fn frame(
-        &mut self,
-        tl: &mut TimelinePanel,
-        events: Vec<Event>,
-        mods: Modifiers,
-    ) -> PanelRequests {
+    fn frame(&mut self, tl: &mut dyn Panel, events: Vec<Event>, mods: Modifiers) -> PanelRequests {
         let mut requests = PanelRequests::default();
         let id = PanelId::new("timeline");
         // Modifiers first, as egui-winit sends them.
@@ -137,9 +138,27 @@ impl H {
                     _ => {}
                 }
             }
+            fn down(shape: &egui::Shape, lines: &mut Vec<(Rect, egui::Color32)>) {
+                match shape {
+                    egui::Shape::LineSegment { points, stroke } if points[0].x == points[1].x => {
+                        lines.push((Rect::from_two_pos(points[0], points[1]), stroke.color));
+                    }
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| down(s, lines)),
+                    _ => {}
+                }
+            }
+            self.painted_lines.clear();
+            (out.shapes.iter()).for_each(|s| down(&s.shape, &mut self.painted_lines));
             text.clear();
             for s in &out.shapes {
                 collect(&s.shape, text);
+            }
+        }
+        if let Some(meshes) = &mut self.painted_meshes {
+            for s in &out.shapes {
+                if let egui::Shape::Mesh(mesh) = &s.shape {
+                    meshes.push((s.clip_rect, (**mesh).clone()));
+                }
             }
         }
         out.textures_delta.clear();
@@ -186,6 +205,7 @@ impl H {
     }
 
     fn apply(&mut self, r: &PanelRequests) {
+        bae_ui::testing::assert_one_undo_step(&r.invocations);
         for inv in &r.invocations {
             let params = if inv.params.is_null() {
                 json!({})
@@ -210,7 +230,9 @@ impl H {
             &mut requests,
         );
         cx.focused = true;
-        assert!(tl.on_action(&inv, &mut cx), "{} not handled", inv.id);
+        // As the workbench does.
+        let done = cx.one_step_of(&inv, |cx| tl.on_action(&inv, cx));
+        assert!(done, "{} not handled", inv.id);
         requests
     }
 
@@ -220,7 +242,7 @@ impl H {
 
     /// Press at `a`, drag to `b` in steps and release; asserts that nothing is
     /// committed before the release and returns the release frame's requests.
-    fn drag(&mut self, tl: &mut TimelinePanel, a: Pos2, b: Pos2, mods: Modifiers) -> PanelRequests {
+    fn drag(&mut self, tl: &mut dyn Panel, a: Pos2, b: Pos2, mods: Modifiers) -> PanelRequests {
         self.frame(tl, vec![Event::PointerMoved(a)], mods);
         self.frame(tl, vec![button(a, true, mods)], mods);
         for i in 1..=6 {
@@ -235,7 +257,7 @@ impl H {
         self.frame(tl, vec![button(b, false, mods)], mods)
     }
 
-    fn click(&mut self, tl: &mut TimelinePanel, p: Pos2, mods: Modifiers) -> PanelRequests {
+    fn click(&mut self, tl: &mut dyn Panel, p: Pos2, mods: Modifiers) -> PanelRequests {
         self.frame(tl, vec![Event::PointerMoved(p)], mods);
         self.frame(tl, vec![button(p, true, mods)], mods);
         self.frame(tl, vec![button(p, false, mods)], mods)
@@ -450,6 +472,7 @@ impl H {
 }
 
 mod columns;
+mod empty_places;
 mod expressions;
 mod graph;
 mod input;
@@ -458,9 +481,15 @@ mod layer_bars;
 mod layers;
 mod markers;
 mod marquee;
+mod mask_row;
 mod multi_edit;
+mod nested_times;
+mod numbers;
 mod outline;
+mod preview;
+mod reveal;
 mod search;
+mod sound;
 mod switches;
 mod system_menus;
 mod work_area;

@@ -36,7 +36,7 @@
 | 8 | Keylight (1.2) | `Keylight 906` | 258 (6) | 本机 AE 26.2.1 对照 29 组（`cases-keylight.json`，见[抠像](../../crates/bae-effects/tests/ae/categories/keying.md#keylight)）。屏幕遮罩的拐点量出来了：alpha 至少等于原像素减去去溢色屏幕量 × 键色后的另两个通道（五种键色、平衡 0–100、两种偏差 16 bpc 差 ≤ 2）；颜色按去溢色偏差减键色、除以处理前且不含源 alpha 的遮罩（原来半透明输入被除两次 alpha）；柔化、收缩、去斑点加出来的 alpha 用替换色补；预模糊只模糊线性遮罩。默认、偏差、半透明、“校正后的源”、色扫最大差 0–2，柔化 5–6，预模糊 23（原来 62、66–76、129–134、13–255、106、150）。收缩/扩展/去斑点是圆形抗锯齿（单个像素到 r = 300 精确），半径大于 8 用分层跳跃泛洪，4K 耗时与半径基本无关 | 多个像素的抗锯齿边缘重叠时 AE 有时按滤色合并（规律没找出），收缩/扩展/去斑点最大差 25–115；裁剪回滚（AE 在边缘附近恢复没裁过的遮罩，这里按模糊估计）；绿色很亮的蓝幕 |
 | 9 | 伪效果（`Pseudo/…`） | — | 240 (16) | 导入保留参数 | 只有参数，没有像素 |
 | 10 | Unmult（Universe） | `Universe_Utilities_Unmult_Premi` | 230 (9) | 别名（参数 Unmult、反转、容差），用 BAE 的 Unmult 渲染 | 插件本身的算法没法对照，按文档的含义对应 |
-| 11 | Lumetri Color | `ADBE Lumetri` | — | 39 组，平均差最大的原来是 HSL 辅助蒙版的模糊（模糊 30 平均差 4.09）。照 AE 实测改：蒙版模糊是 σ = 1.05 × 模糊值、只到 2.25σ 就截断的高斯（AE 的模糊蒙版在那之外是 0），模糊 10 / 30 最大差 28 / 30 → 21 / 10，平均差 1.57 / 4.09 → 0.88 / 1.26。淡化胶片的表格把满幅通道算成 0.99 左右，AE 在 32 时保持 1（84 时白色降到 212），后面的晕影把满幅通道当作剪切的白色（-1.2 时 255 → 238，0.99 却会降到 143）：现在表格结果离 1 不到 0.02 时保持 1，淡化胶片加晕影 90 → 20，淡化胶片单独 5 → 4。单项都一致；组合里还差的（都量过）：曝光加黑色 12（单独都一致：AE 对中间通道只加大约六成的黑色偏移，几种管线模型都对不上）；羽化 0 时 AE 的边从椭圆起往外 3/4 像素过渡，BAE 原来在椭圆两侧各半像素：改后羽化 0 的晕影 +1.2 / -1.2 / -2.5 最大差 107 / 74 / 105 → 31 / 41 / 39（剩下的在边上一圈像素里），加了两组参考图；负的晕影对少数高饱和色 AE 最低通道留 30–40、BAE 是 0：量下来绝大多数像素两边都是 0，例外只有 32 / 16883 个像素（-1.2），是 AE 的饱和度斜率比上限低 1–2%（线性值差约 0.007，编码后在暗通道放大），不再追；groups 36（晕影对已经去饱和、低于 1 的通道仍按白色处理）；all_six 64 来自 HSL 辅助和其他调整的组合（去掉辅助后 17） | 已知差异，不再追：曝光和黑色的组合、groups、all_six |
+| 11 | Lumetri Color | `ADBE Lumetri` | — | 39 组，平均差最大的原来是 HSL 辅助蒙版的模糊（模糊 30 平均差 4.09）。照 AE 实测改：蒙版模糊是 σ = 1.05 × 模糊值、只到 2.25σ 就截断的高斯（AE 的模糊蒙版在那之外是 0），模糊 10 / 30 最大差 28 / 30 → 21 / 10，平均差 1.57 / 4.09 → 0.88 / 1.26。淡化胶片的表格把满幅通道算成 0.99 左右，AE 在 32 时保持 1（84 时白色降到 212），后面的晕影把满幅通道当作剪切的白色（-1.2 时 255 → 238，0.99 却会降到 143）：现在表格结果离 1 不到 0.02 时保持 1，淡化胶片加晕影 90 → 20，淡化胶片单独 5 → 4。单项都一致。组合原来差的三处（曝光加黑色 12、groups 36、all_six 64）按 AE 修了，规律是量出来的：曝光加亮时不动黑色压到 0 以下的部分；饱和度超过 100 时，离色域边多近按收到 0–1 的颜色算，超过白色的部分照样带着；基本校正的结果不低于 0；自然饱和度对超过白色的通道按同一斜率延长；晕影先按亮度变暗或变亮，颜色再乘 1 + 0.415 × 量^0.8（变暗）或 1 − 0.243 × 量^0.7（变亮）；HSL 辅助的键颜色先过基本校正和创意。改后 basic_mix 1、groups 16、all_six 19，另加 6 组平常的组合，其中三组以前差 56、121、159，现在 3、121（几个正好满幅的像素，99.9% 的像素差 13 以内）、12。Premiere 26.0.2 的 Lumetri 和 AE 是同一张图（25 组，最大差 2–9）。羽化 0 的晕影剩下的差在边上一圈像素里 | 基本一致 |
 | 12 | Cryptomatte | `Cryptomatte` | 207 (10) | 一致（见文末） | — |
 | 13 | Advanced Spill Suppressor | `ADBE Spill2` | 192 (6) | 一致。标准（默认）按整层绿、蓝哪个多决定压哪个。极致：保持 Rec.709 亮度，按颜色离主色的距离去饱和、往外推，亮度校正只作用在半透明的像素上 | — |
 | 14 | Change Color | `ADBE Change Color` | 174 (6) | 实际输出（校正的图层）12 组最大差 1–4。255 只出现在“颜色校正遮罩”视图的 Alpha：遮罩 > 0 时不透明，柔和度边缘上遮罩约 0.0003 的像素 AE 和 BAE 各有翻转（每组 7–83 个，色相/色度模式方向相反），是 AE 整数度量的精度，不是公式错 | 不追（遮罩视图是预览用） |
@@ -189,12 +189,12 @@ BAE 没有的 4 个：Mocha AE、mocha shape 走插件路线；Cineware 暂缓�
 | Leave Color | `ADBE Leave Color` | 声明式（逐像素） | 有对照 8 组，最大差 5 / 平均差 0.88（有偏差） |
 | Levels | `ADBE Easy Levels2` | 声明式（逐像素） | 有对照 3 组，最大差 2 / 平均差 0.50（一致） |
 | Levels (Individual Controls) | `ADBE Pro Levels2` | 声明式（逐像素） | 有对照 1 组，最大差 2 / 平均差 0.50（一致） |
-| Lumetri Color | `ADBE Lumetri` | Rust | 有对照 39 组，最大差 64 / 平均差 1.68（有偏差） |
+| Lumetri Color | `ADBE Lumetri` | Rust | 有对照 47 组，最大差 121 / 平均差 1.33（有偏差；多数组合 3 以内） |
 | OCIO CDL Transform | `ADBE OCIO CDL Transform` | Rust | 有实现，没对照 |
-| OCIO Color Space Transform | `ADBE OCIO Color Space Transform` | Rust | 没有 OCIO 配置、没选过色彩空间时和 AE 一样不改画面；其余没对照 |
-| OCIO Display Transform | `ADBE OCIO Display Transform` | Rust | 在 BAE 里新加、没选过色彩空间时不改画面；从 .aep 打开时平均差 3.0（AE 默认存第 3 个色彩空间，但没有 OCIO 配置就不转换） |
+| OCIO Color Space Transform | `ADBE OCIO Color Space Transform` | Rust | 用 OCIO 的工程：菜单照工程的配置，次序和 AE 一样，没选过就是工作空间；换算用 AE 量过的素材和显示同一套，差 0.0002 以内。没有 OCIO 配置时和 AE 一样不改画面 |
+| OCIO Display Transform | `ADBE OCIO Display Transform` | Rust | 用 OCIO 的工程：三套配置的 56 种显示和 AE 差 0.00005 以内（一种颜色，32 位）。没有 OCIO 配置时不改画面 |
 | OCIO File Transform | `ADBE OCIO FILE Transform` | Rust | 有实现，没对照 |
-| OCIO Look Transform | `ADBE OCIO Look Transform` | Rust | 没有 OCIO 配置、没选过色彩空间时和 AE 一样不改画面；其余没对照 |
+| OCIO Look Transform | `ADBE OCIO Look Transform` | Rust | 用 OCIO 的工程：菜单照配置；“参考色域压缩”按公开的公式做，没和 AE 比过。没有 OCIO 配置时和 AE 一样不改画面 |
 | PS Arbitrary Map | `ADBE PS Arbitrary Map` | Rust | 有对照 29 组（相位、五张映射表、是否带上 Alpha），每组 256 个色阶都比：8 位逐像素一致；16 位工程里 AE 降到 8 位时加了杂色，千分之四的像素差 1 到 3。素材里本来全透明的像素被 Alpha 的表变得看得见时，AE 有它的颜色，BAE 是黑的 |
 | Photo Filter | `ADBE PhotoFilterPS` | 声明式（逐像素） | 有对照 3 组，最大差 8 / 平均差 0.85（有偏差） |
 | Selective Color | `ADBE SelectiveColor` | 声明式（逐像素） | 有对照 22 组，最大差 2 / 平均差 0.45（一致） |
@@ -420,7 +420,7 @@ BAE 没有的 4 个：Mocha AE、mocha shape 走插件路线；Cineware 暂缓�
 | CC Threshold | `CC Threshold` | 声明式（逐像素） | 12 组参数和 AE 的插件比，平均差 0.6 级以内。每帧 1080p 2.7 毫秒（插件 8.6），4K 6.3 毫秒（插件 13.7）（M6）。以前差 3.6 到 95 级 |
 | CC Threshold RGB | `CC Threshold RGB` | 声明式（逐像素） | 两组参数各比一帧：平均差 1.4，0.6% 的像素差超过 16 级 |
 | CC Vignette | `CS Vignette` | Rust | 按 AE 插件读到的位置重写（2026-12-22）：两组参数各比一帧，平均差 1.08，0.0% 的像素差超过 16 级；AE 的插件在 BAE 里画是 0.78，0.0%。1080p 每帧约 1 毫秒，插件约 16 毫秒 |
-| Cartoon | `ADBE Cartoonify` | Rust | 有对照 10 组，最大差 255 / 平均差 4.04（有偏差） |
+| Cartoon | `ADBE Cartoonify` | Rust | 有对照 10 组，最大差 2 / 平均差 0.05 以内（一致）；另有 16 组设置逐个浮点数对过，差 0.002 以内 |
 | Color Emboss | `ADBE Color Emboss` | Rust | 有对照 5 组，最大差 2 / 平均差 0.39（一致） |
 | Emboss | `ADBE Emboss` | Rust | 有对照 6 组，最大差 2 / 平均差 0.91（一致） |
 | Find Edges | `ADBE Find Edges` | 声明式（计算） | 有对照 6 组，最大差 1 / 平均差 0.09（一致） |
@@ -428,9 +428,9 @@ BAE 没有的 4 个：Mocha AE、mocha shape 走插件路线；Cineware 暂缓�
 | Mosaic | `ADBE Mosaic` | Rust | 有对照 7 组，最大差 2 / 平均差 0.50（一致） |
 | Motion Tile | `ADBE Tile` | Rust | 有对照 15 组，最大差 2 / 平均差 0.56（一致） |
 | Posterize | `ADBE Posterize` | 声明式（逐像素） | 有对照 7 组，最大差 1 / 平均差 0.06（一致） |
-| Roughen Edges | `ADBE Roughen Edges` | Rust | “粗糙化”和“粗糙色”按 AE 实测重写（12-22）：不加分形时最大差 5（对照 clean1）；分形的颗粒大小、强度、八度和 AE 一致，图案不同（随机数不公开）。其余六种边缘类型只是看着像 |
+| Roughen Edges | `ADBE Roughen Edges` | Rust | “粗糙化”和“粗糙色”按 AE 实测重写（12-22）：不加分形时最大差 5（对照 clean1）；分形的颗粒大小、强度、八度和 AE 一致，图案不同（随机数不公开）。其余六种（12-27）：不加分形时曲线和 AE 一致（剪切、尖刺、生锈差 0.002 以内，影印的边缘差 0.025 以内）；加分形比的是离边缘每个距离上的平均和起伏 |
 | Scatter | `ADBE Scatter` | 声明式（计算） | 有实现，没对照 |
-| Strobe Light | `ADBE Strobe` | 声明式（逐像素） | 有对照 21 组，最大差 2 / 平均差 1.15（一致） |
+| Strobe Light | `ADBE Strobe` | 声明式（逐像素） | 有对照 21 组，最大差 2 / 平均差 1.15（一致）；12-27 改对两处：“闪光持续时间”是一个周期里露出原图的时间，“随机闪光概率”是每一帧反过来的可能 |
 | Texturize | `ADBE Texturize` | Rust | 有对照 5 组，最大差 0 / 平均差 0.00（一致） |
 | Threshold | `ADBE Threshold2` | 声明式（逐像素） | 有对照 8 组，最大差 2 / 平均差 0.05（一致） |
 
@@ -715,8 +715,10 @@ AE 26.2.1 量出来的（16 位 coords 输入，四边形一个梯形、一个�
   - 每秒 187.5 × Birth Rate 个，线是 6000 ×；老的画在上面。D 是图层对角线。发射点附近的椭圆里均匀出生，半径 0.005 × Radius × D；粒子半径 = 大小 × D / 30，大小从 Birth Size 直线变到 Death Size，再乘 1 ± Size Variation。
   - 速度的单位是每秒 0.517 × Velocity × D：Explosive 在圆盘里均匀；Direction 是方向 ± 90° × Extra，Direction Normalized 都一样快；Twirl 转 11.6 × 秒 /（1 + 1.9 × Extra × 秒）弧度，Twirly 每个转得多少不同；Jet Sideways 是四分之一 × Extra。Fire 是一个小圆盘的速度往上飘，再左右摆：Extra × (0.075 到 0.125) × D × 秒 × sin(5.74 × 秒 + 随机)，和速度、重力都无关，重力向上。Vortex 匀速往上，左右是 0.98 × Gravity^0.9 × D × 秒² / (1 + 0.33 × 秒) × cos，转法同 Twirl。落下 0.45 × Gravity × D × 秒²。
   - 线和 Motion Polygon 是一帧里走过的那一段，Motion Polygon 的宽是 0.4 × 大小 × 这一段的长度。不透明度：Fade Out Sharp 是 3(1 − a) 到 1 为止，Fade In and Out 前四分之一升、后面直线降。
+  - 从第 3 帧（第 2 号）起才有粒子，那时最老的已经两帧大；前两帧是空的。
   - 粒子的样子（t 是离中心的距离 / 半径）：Shaded 的颜色 × (1 − t²)；Faded 的透明度 (1 − t²)/(1 + 4.1t²)；Bubble 是 t²；透镜把周围的画面倒过来，凸的 1.1(1 − t²) 倍，凹的 1.09 + 0.8t^2.6 倍。
 - **CC Particle World**（和 CC Particle Systems II 不同的地方）
+  - 第一帧（第 0 号）就有粒子：图层开始之前已经喷了一帧，最多 1/30 秒（10、24、30、60 帧每秒都量过）。
   - 谁盖住谁：不按远近排。离眼睛比焦距（合成摄像机的“缩放”，或效果镜头的 W / 2 / tan(FOV / 2)）远的、正好一样远的先画，新的盖住旧的；比它近的后画，盖在那些上面，旧的盖住新的。CC Particle Systems II 和两个 CC PS Classic 一律旧的盖住新的。
   - 每秒 125 × Birth Rate 个，线是 4000 ×。W 是图层宽，D 是对角线：位置和半径的单位是 W，速度的单位是每秒 D；椭球里均匀出生。镜头离发射点 W / 2 / tan(FOV / 2) +（Distance − 1）× W；先绕 Y 转，再绕 X，最后绕 Z。合成里有摄像机时不用这个镜头，用合成的：图层的中心当作合成的中心，图层放在哪里都一样。没有摄像机时，三维图层用 AE 的默认摄像机，二维图层用效果自己的镜头。
   - 每秒走多远（× Velocity × D）：Explosive 0.53 × u^0.22；Cone Axis 0.52，张开 90° × Extra × u；Direction Axis 1.04，和轴垂直；Vortex 沿轴 1.565，横着一圈 0.505；Jet Sideways 是横着一圈 0.523，另加 0.15 × Extra 的乱跑，和速度无关；Fractal 两种的快慢由方向决定，是一个凹凸不平的球（Uni 是往上的半个，再加 0.53）。
@@ -737,8 +739,9 @@ AE 26.2.1 量出来的（16 位 coords 输入，四边形一个梯形、一个�
   - Filter Environment 只管 Spherical：贴图的第 j 行先缩短到 n = 宽 × cos(((j + 0.5) /（高 − 1）− 0.5) × π) 四舍五入个像素（至少 1 个），再按 n / 宽 拉回来（两个之间直线过渡）；缩短时每个新像素取两边各宽 / n 以内的，权重是 1 − 3t² + 2t³。
   - 合成里没有摄像机时：三维图层用 AE 的默认摄像机；二维图层插件只在信息面板里写一句提示，画面全透明，连贴图都不去取。
 - **CC PS LE Classic、CC PS Classic**
+  - 从第 3 帧（第 2 号）起才有粒子，那时最老的一帧大。
   - CC Particle Systems II 的前身，两个是同一套动画；前者从 Producer 出生，后者铺满整个图层，落得也快。每秒 Birth Rate × 7600（7500）条线，或 × 103（187.5）个别的粒子（Rain Drops 5，Star Light 80）；老的盖在上面，不透明度从 Max Opacity 直线降到 0；取图层颜色的几种不看 Max Opacity。D 是图层对角线。
-  - 前 13 种动画画线（一帧里走过的那一段），后面的各有各的样子：球、圆盘、泡、星、水滴、透镜，半径随年龄正比变大，也乘 Turbulence；Star Light 和 Rain Drops 乘的是 Velocity，和 Turbulence 无关，Velocity 是 0 时什么都没有。
+  - 前 13 种动画画线（一帧里走过的那一段），后面的各有各的样子：球、圆盘、泡、星、水滴、透镜，半径随年龄正比变大，也乘 Turbulence；Star Light 的星星从一个点长起，头四分之一的寿命里长得最快（CC PS Classic 上量的）。Star Light 和 Rain Drops 乘的是 Velocity，和 Turbulence 无关，Velocity 是 0 时什么都没有。
   - Turbulence 在每种动画里意思不同：Fire 是左右摆多宽（0.027 × D），Twirl 是每秒转 3.1 弧度，Fountain 是往上冲多快（0.48 × D），Viscouse 是阻力，Fractal 是各个方向差多少，Jet 是速度。
   - 落下 0.12 × Gravity × D × 秒²，Fire、Bonfire、Bally、Smokish、Bubbly 往上。
 - **CC Glue Gun**

@@ -385,6 +385,7 @@ pub(crate) fn run(
                 "color".into(),
                 json!(outline.to_array().map(|v| f64::from(v) / 255.0)),
             );
+            crate::masks::select_new(stage, session, layer);
             cx.invoke_with("mask.create", params);
             Some(layer.clone())
         }
@@ -614,7 +615,8 @@ pub(super) fn preview_color(
 const SHAPE_LABEL: usize = 8;
 
 /// Shape-tool input for one viewer frame: start a drag with a shape tool, follow
-/// the pointer, modifiers and keys, commit on release, cancel with Esc.
+/// the pointer, modifiers and keys, commit on release, cancel with Esc. `on`: the
+/// layer of a Layer panel, where every shape is a mask of it.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn frame(
     slot: &mut Option<ShapeDrag>,
@@ -627,6 +629,7 @@ pub(super) fn frame(
     view: &View,
     tool: Tool,
     start_color: Option<[u8; 4]>,
+    on: Option<&PrimPath>,
 ) {
     let tools = crate::tools::shared(cx.resources);
     if slot.is_none() && tool.is_shape() && resp.drag_started_by(PointerButton::Primary) {
@@ -636,7 +639,10 @@ pub(super) fn frame(
         if let Some(pos) = origin {
             let options = tools.lock().options.clone();
             let selected = session.lock().selected_layers.clone();
-            let target = Target::of(cx.stage, &info.path, &selected, options.creates_mask);
+            let target = match on {
+                Some(layer) => Target::Mask(layer.clone()),
+                None => Target::of(cx.stage, &info.path, &selected, options.creates_mask),
+            };
             let to_comp = target_matrix(info, comp, &target, view);
             let alt = ui.input(|i| i.modifiers.alt);
             let color = preview_color(cx, &target, info, start_color);

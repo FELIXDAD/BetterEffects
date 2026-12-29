@@ -475,7 +475,7 @@ fn setting_time(view: &PrimView<'_>, prim_type: &PrimType, attr: &str) -> Option
 }
 
 /// A comp's width and height.
-fn comp_size(comp: &PrimView<'_>) -> (u32, u32) {
+pub(crate) fn comp_size(comp: &PrimView<'_>) -> (u32, u32) {
     let int = |attr, default| {
         setting_f64(comp, &PrimType::COMP, attr)
             .unwrap_or(default)
@@ -525,6 +525,8 @@ pub(crate) struct CompiledComp {
     pub(crate) motion_blur: MotionBlur,
     pub(crate) frame_blending: bool,
     pub(crate) advanced_3d: bool,
+    /// The default camera it keeps ([`crate::kept_camera()`]).
+    pub(crate) default_camera: Option<CameraState>,
     /// Those that did not change are the next compilation's, too.
     pub(crate) layers: Vec<Arc<CompiledLayer>>,
     /// Where each layer is in `layers`.
@@ -623,15 +625,23 @@ pub(crate) enum CompiledSource {
 /// pixels are wider than the comp's is squeezed about its anchor point, and
 /// one turned out of the comp's plane turns as it looks.
 #[derive(Clone, Copy)]
-struct SquarePixels {
+pub(crate) struct SquarePixels {
     parent: f64,
     own: f64,
 }
 
 impl SquarePixels {
+    /// Of what a comp of `pixel_aspect` has itself.
+    pub(crate) fn of_comp(pixel_aspect: f64) -> Self {
+        SquarePixels {
+            parent: pixel_aspect,
+            own: pixel_aspect,
+        }
+    }
+
     /// `local`, built from `tf` as if every pixel were square, in pixels
     /// (cameras and lights have no anchor point: `camera`).
-    fn matrix(self, tf: &Transform, local: DMat4, camera: bool) -> DMat4 {
+    pub(crate) fn matrix(self, tf: &Transform, local: DMat4, camera: bool) -> DMat4 {
         if self.parent == 1.0 && self.own == 1.0 {
             return local;
         }
@@ -648,7 +658,7 @@ impl SquarePixels {
     }
 
     /// A direction in the parent's pixels, in square pixels.
-    fn dir(self, d: DVec3) -> DVec3 {
+    pub(crate) fn dir(self, d: DVec3) -> DVec3 {
         DVec3::new(d.x * self.parent, d.y, d.z)
     }
 }
@@ -678,6 +688,10 @@ pub(crate) struct CompiledEffect {
     pub(crate) names: crate::expr::ParamNames,
     /// Its sliders of percentages, by `param:<id>`.
     pub(crate) shares: Vec<(String, Share)>,
+    /// A plug-in renders it ([`crate::EffectParams::is_plugin`]).
+    pub(crate) plugin: bool,
+    /// Its parameters that are a layer, by id ([`crate::EffectParams::layers`]).
+    pub(crate) layers: Vec<(String, bool)>,
     /// The evaluated parameters when none animates: every frame shares them
     /// (1000 layers' effects used to rebuild every parameter map each frame).
     pub(crate) fixed_params: Option<Arc<BTreeMap<String, Value>>>,
@@ -967,9 +981,22 @@ pub fn layer_timing(view: &PrimView<'_>, comp_duration: Time) -> LayerTiming {
         in_point: setting_time(view, t, l::IN_POINT).unwrap_or(Time::ZERO),
         out_point: setting_time(view, t, l::OUT_POINT).unwrap_or(comp_duration),
     };
-    match assumed_end(view) {
+    match shown_end(view) {
         Some(end) if !setting_bool(view, t, l::TIME_REMAP_ENABLED) => timing.ending_at(end),
         _ => timing,
+    }
+}
+
+/// Where layer `layer` ends at the latest without Time Remap: with the comp it
+/// shows, or where [`assumed_end`] says. One of a comp that was made shorter
+/// keeps its in and out points and has them again when the comp is as long
+/// as that (AE 26.2.1).
+pub fn shown_end(layer: &PrimView<'_>) -> Option<Time> {
+    let source = layer.value(l::SOURCE)?.as_prim_ref()?;
+    let item = layer.stage().prim(source)?;
+    match item.is_a(&PrimType::COMP) {
+        true => Some(comp_duration(&item)).filter(|end| *end > Time::ZERO),
+        false => bae_model::asset::interpreted_end(&item),
     }
 }
 
@@ -1000,6 +1027,22 @@ fn comp_duration(view: &PrimView<'_>) -> Time {
 }
 
 fn compile_comp(stage: &Stage, path: &PrimPath) -> Result<CompiledComp, EvalError> {
+    let mut comp = compile_settings(stage, path)?;
+    let paths = comp_layers(stage, path);
+    comp.places = Arc::new(places(&paths));
+    comp.layers.reserve(paths.len());
+    for path in &paths {
+        let layer = compile_layer_at(stage, path, &comp.places, comp.duration, None)?;
+        comp.layers.push(layer);
+    }
+    comp.deps = comp_deps(path, &comp.layers);
+    (comp.has_expressions, comp.has_js_expressions) = expression_flags(&comp.layers);
+    comp.markers = compile_markers(stage, path);
+    Ok(comp)
+}
+
+/// The comp at `path` without its layers and markers.
+fn compile_settings(stage: &Stage, path: &PrimPath) -> Result<CompiledComp, EvalError> {
     let view = stage
         .prim(path)
         .ok_or_else(|| EvalError::NoSuchPrim(path.clone()))?;
@@ -1028,28 +1071,20 @@ fn compile_comp(stage: &Stage, path: &PrimPath) -> Result<CompiledComp, EvalErro
     };
 
     let (width, height) = comp_size(&view);
-    let paths = comp_layers(stage, path);
-    let places = Arc::new(places(&paths));
-    let mut layers = Vec::with_capacity(paths.len());
-    for path in &paths {
-        layers.push(compile_layer_at(stage, path, &places, duration, None)?);
-    }
-    let deps = comp_deps(path, &layers);
-    let (has_expressions, has_js_expressions) = expression_flags(&layers);
     Ok(CompiledComp {
         name: view
             .value(schema::layer::NAME)
             .and_then(Value::as_str)
             .unwrap_or(view.name())
             .to_owned(),
-        has_expressions,
-        has_js_expressions,
+        has_expressions: false,
+        has_js_expressions: false,
         layer_names: Default::default(),
         epoch: next_epoch(),
         compiled_at: stage.revision(),
         right_at: stage.revision().into(),
         path: path.clone(),
-        places,
+        places: Default::default(),
         width,
         height,
         pixel_aspect: int(c::PIXEL_ASPECT, 1.0),
@@ -1067,9 +1102,10 @@ fn compile_comp(stage: &Stage, path: &PrimPath) -> Result<CompiledComp, EvalErro
         motion_blur,
         frame_blending: setting_bool(&view, ct, c::FRAME_BLENDING),
         advanced_3d: setting_str(&view, ct, "renderer").as_deref() == Some("advanced_3d"),
-        markers: compile_markers(stage, path),
-        layers,
-        deps,
+        default_camera: crate::kept_camera(&view),
+        markers: Arc::new([]),
+        layers: Vec::new(),
+        deps: Deps::default(),
     })
 }
 
@@ -1621,6 +1657,7 @@ fn compile_layer(
         if !ev.is_a(&PrimType::EFFECT) {
             return None;
         }
+        crate::effect_params::meet_effect(&ev);
         let et = &PrimType::EFFECT;
         let mut names: Vec<String> = ev.attr_names().into_iter().map(str::to_owned).collect();
         for n in override_names(&ep) {
@@ -1634,6 +1671,16 @@ fn compile_layer(
             .into_iter()
             .map(|(id, range)| (bae_model::effect::param_attr(id), Share::new(range)))
             .collect();
+        let plugin =
+            crate::effect_params::effect_params().is_some_and(|defs| defs.is_plugin(&match_name));
+        let mut layers: Vec<(String, bool)> = crate::effect_params::effect_params()
+            .map_or_else(Vec::new, |defs| defs.layers(&match_name))
+            .into_iter()
+            .map(|(id, own)| (format!("{id:04}"), own))
+            .collect();
+        if layers.is_empty() && match_name == "ADBE Layer Control" {
+            layers.push(("0001".to_owned(), true));
+        }
         let share = |name: &str| Some(shares.iter().find(|(attr, _)| attr == name)?.1);
         let mut params: Vec<(String, Prop)> = names
             .iter()
@@ -1663,7 +1710,7 @@ fn compile_layer(
                 }
             }
             if let Some(state) = ev.value(bae_model::effect::STATE_ATTR)
-                && defs.is_plugin(&match_name)
+                && plugin
             {
                 params.push((
                     bae_model::effect::STATE_PARAM.to_string(),
@@ -1683,6 +1730,8 @@ fn compile_layer(
             fixed_params,
             names: Default::default(),
             shares,
+            plugin,
+            layers,
             name: ev
                 .value(fx::NAME)
                 .and_then(Value::as_str)
@@ -2620,8 +2669,10 @@ impl CompiledComp {
             advanced_3d: self.advanced_3d,
             layers: out,
             camera,
+            default_camera: self.default_camera,
             errors: Vec::new(),
             outer: Vec::new(),
+            unseen: false,
         }
     }
 
@@ -2652,7 +2703,9 @@ impl CompiledComp {
         look_along_in_comp(away * square, parent)
     }
 
-    /// World matrix of layer `i` (memoised in `world`; parent cycles are cut).
+    /// World matrix of layer `i` (memoised in `world`; parent cycles are cut). A parent can
+    /// have a parent, and so on through thousands of layers (`chain`: room to list them):
+    /// the farthest one comes first, nothing here calls itself.
     #[allow(clippy::too_many_arguments)]
     fn world_matrix(
         &self,
@@ -2660,21 +2713,44 @@ impl CompiledComp {
         out: &mut [EvaluatedLayer],
         world: &mut [Option<DMat4>],
         camera: Option<usize>,
-        visiting: &mut Vec<usize>,
+        chain: &mut Vec<usize>,
         comp_id: usize,
         js: Option<&Ctx<'_>>,
     ) -> DMat4 {
         if let Some(m) = world[i] {
             return m;
         }
-        visiting.push(i);
-        let layer = &self.layers[i];
-        let parent_world = match layer.parent {
-            Some(p) if !visiting.contains(&p) => {
-                Some(self.world_matrix(p, out, world, camera, visiting, comp_id, js))
+        chain.clear();
+        chain.push(i);
+        let mut above = self.layers[i].parent;
+        while let Some(p) = above.filter(|&p| world[p].is_none()) {
+            if chain.contains(&p) {
+                above = None;
+                break;
             }
-            _ => None,
-        };
+            chain.push(p);
+            above = self.layers[p].parent;
+        }
+        let mut m = above.and_then(|p| world[p]);
+        while let Some(i) = chain.pop() {
+            m = Some(self.placed_in(i, m, out, world, camera, comp_id, js));
+        }
+        m.expect("the layer itself is in the chain")
+    }
+
+    /// World matrix of layer `i` in its parent, which is at `parent_world`.
+    #[allow(clippy::too_many_arguments)]
+    fn placed_in(
+        &self,
+        i: usize,
+        parent_world: Option<DMat4>,
+        out: &mut [EvaluatedLayer],
+        world: &mut [Option<DMat4>],
+        camera: Option<usize>,
+        comp_id: usize,
+        js: Option<&Ctx<'_>>,
+    ) -> DMat4 {
+        let layer = &self.layers[i];
         let cx = Cx {
             comp: comp_id,
             layer: i,
@@ -2692,8 +2768,7 @@ impl CompiledComp {
                 look_along(square.dir(layer.transform.point_of_interest.vec3(&cx) - tf.position))
             }
             (AutoOrient::Towards, _) if three_d => {
-                let default =
-                    || crate::default_camera(self.width, self.height, self.pixel_aspect).0;
+                let default = || self.default_camera().0;
                 let eye = camera.and_then(|c| world[c]).unwrap_or_else(default);
                 self.towards_camera(i, tf.position, parent_world, eye.w_axis.truncate())
             }
@@ -2735,7 +2810,6 @@ impl CompiledComp {
         };
         out[i].flat_matrix = flat;
         world[i] = Some(m);
-        visiting.pop();
         m
     }
 }
@@ -2949,7 +3023,15 @@ fn sample_effect(e: &CompiledEffect, cx: &Cx<'_, '_>) -> EvaluatedEffect {
         None => Arc::new(
             e.params
                 .iter()
-                .map(|(id, p)| (id.clone(), p.sample(cx)))
+                .map(|(id, p)| {
+                    // (A plug-in gets what the expression gives, and does with it what it does.)
+                    let value = if e.plugin {
+                        p.sample(cx)
+                    } else {
+                        sample_drawn(p, cx)
+                    };
+                    (id.clone(), value)
+                })
                 .collect(),
         ),
     };
@@ -2963,6 +3045,23 @@ fn sample_effect(e: &CompiledEffect, cx: &Cx<'_, '_>) -> EvaluatedEffect {
     }
 }
 
+/// `prop` as it is drawn. AE paints with a color as if it had no fourth number (AE 26.2.1: the
+/// fill and stroke of a shape, layer styles, its own effects), and an expression that makes a
+/// color darker makes that one less as well: it stays what the property has without the
+/// expression. Other expressions read all four the expression gives, as in AE.
+fn sample_drawn(prop: &Prop, cx: &Cx<'_, '_>) -> Value {
+    match (prop.sample(cx), prop) {
+        (Value::Color([r, g, b, _]), Prop::Expr(e)) => {
+            let own = match e.base.sample(cx) {
+                Value::Color(own) => own[3],
+                _ => 1.0,
+            };
+            Value::Color([r, g, b, own])
+        }
+        (value, _) => value,
+    }
+}
+
 fn sample_generic(p: &CompiledPrim, cx: &Cx<'_, '_>) -> EvaluatedPrim {
     if let Some(fixed) = &p.fixed {
         return fixed.clone();
@@ -2973,7 +3072,7 @@ fn sample_generic(p: &CompiledPrim, cx: &Cx<'_, '_>) -> EvaluatedPrim {
         attrs: Attrs::new(
             p.attrs
                 .iter()
-                .map(|(n, v)| (n.clone(), v.sample(cx)))
+                .map(|(n, v)| (n.clone(), sample_drawn(v, cx)))
                 .collect(),
         ),
         children: p.children.iter().map(|c| sample_generic(c, cx)).collect(),
@@ -2995,9 +3094,9 @@ struct Instance {
     held: Option<Vec<Time>>,
 }
 
-/// Pre-comp nesting deeper than this is not evaluated (deeper nesting in practice
-/// means a reference loop through several comps).
-const MAX_NESTING: usize = 64;
+/// So many comps can be in each other, the outermost counted: one further in is not
+/// evaluated (deeper nesting in practice means a reference loop through several comps).
+pub const MAX_NESTING: usize = 64;
 
 /// The comps the evaluators of this process have compiled: the viewer, playback on its threads, a
 /// drag and the panels all look at the same comp, and each would compile it again and keep its
@@ -3069,6 +3168,24 @@ pub struct Evaluator {
     /// [`KEPT_EVALUATIONS`], the latest last): switching between a few comps
     /// does not evaluate each of them again.
     last: Vec<Last>,
+    /// [`Evaluator::set_only_seen`].
+    only_seen: Option<OnlySeen>,
+    /// [`Evaluator::set_seen_too`].
+    seen_too: Vec<PrimPath>,
+}
+
+/// What a frame leaves out ([`Evaluator::set_only_seen`]): the pre-comps nobody sees in it, and
+/// that nothing in it uses. Their layers, however many, cost as little as if they were deleted.
+#[derive(Clone, Copy, Debug)]
+pub struct OnlySeen {
+    /// What only another layer's solo hides counts as hidden.
+    pub solo: bool,
+    /// Whether an effect of this match name may look at layers that none of its parameters
+    /// names: then nothing of its comp is left out.
+    pub looks_around: fn(&str) -> bool,
+    /// How many effects that is said of. It is found out while they are used: a frame kept from
+    /// when there were fewer is not used again.
+    pub known: fn() -> usize,
 }
 
 /// Evaluations [`Evaluator::evaluate_comp_shared`] keeps, one per comp.
@@ -3090,6 +3207,8 @@ struct Last {
     edited: bool,
     /// `sampleImage` was still waiting for pixels after it.
     waiting: bool,
+    /// [`OnlySeen::known`] before it.
+    known: Option<usize>,
 }
 
 impl Evaluator {
@@ -3102,6 +3221,75 @@ impl Evaluator {
     pub fn set_image_samples(&mut self, samples: Option<Arc<crate::ImageSamples>>) {
         self.samples = samples;
         self.last.clear();
+    }
+
+    /// From now on pre-comps nobody sees are not evaluated: [`EvaluatedComp::unseen`]. For
+    /// whoever draws the frame, or shows what is in it; `None` (as it is without a word)
+    /// evaluates everything, for whoever wants to know of hidden layers, too.
+    pub fn set_only_seen(&mut self, only: Option<OnlySeen>) {
+        let solo = |only: &Option<OnlySeen>| only.map(|o| o.solo);
+        if solo(&self.only_seen) != solo(&only) {
+            self.last.clear();
+        }
+        self.only_seen = only;
+    }
+
+    /// `layers` count as seen, hidden or not: somebody asks for what is in them.
+    pub fn set_seen_too(&mut self, layers: Vec<PrimPath>) {
+        if self.seen_too != layers {
+            self.seen_too = layers;
+            self.last.clear();
+        }
+    }
+
+    /// Which layers of `out`, whose pre-comps are not evaluated yet, are pre-comps to leave
+    /// out; empty: none. Everything the layers that show use is followed: mattes, what effects
+    /// name, the pictures of lights, what `sampleImage` reads. (Parents give their place and
+    /// expressions read values: neither needs the picture.)
+    fn unseen(&self, out: &EvaluatedComp) -> Vec<bool> {
+        let Some(only) = self.only_seen else {
+            return Vec::new();
+        };
+        let is_comp = |l: &EvaluatedLayer| matches!(l.source, LayerSource::Comp { .. });
+        let shows = |l: &EvaluatedLayer| {
+            l.visible
+                || !only.solo && l.active && l.switches.enabled
+                || self.seen_too.contains(&l.path)
+        };
+        if out.layers.iter().all(|l| !is_comp(l) || shows(l)) {
+            return Vec::new();
+        }
+        let sampled = |l: &EvaluatedLayer| self.samples.as_ref().is_some_and(|s| s.reads(&l.path));
+        let mut used: Vec<bool> = (out.layers.iter())
+            .map(|l| shows(l) || sampled(l))
+            .collect();
+        let mut next: Vec<usize> = (0..used.len()).filter(|i| used[*i]).collect();
+        let mut places = None;
+        while let Some(i) = next.pop() {
+            let layer = &out.layers[i];
+            let light = layer.light.as_ref().and_then(|l| l.source);
+            let mut uses: Vec<usize> = layer.track_matte_layer.into_iter().chain(light).collect();
+            // (One that is off, too: a render may switch them all on.)
+            for effect in layer.effects.iter().chain(&layer.layer_styles) {
+                if (only.looks_around)(&effect.match_name) {
+                    return Vec::new();
+                }
+                for named in effect.params.values().filter_map(Value::as_prim_ref) {
+                    let places = places.get_or_insert_with(|| {
+                        let at = out.layers.iter().enumerate();
+                        at.map(|(i, l)| (&l.path, i)).collect::<FxHashMap<_, _>>()
+                    });
+                    uses.extend(places.get(named));
+                }
+            }
+            for j in uses {
+                if !std::mem::replace(&mut used[j], true) {
+                    next.push(j);
+                }
+            }
+        }
+        let layers = out.layers.iter().zip(used);
+        layers.map(|(l, used)| is_comp(l) && !used).collect()
     }
 
     /// The cache set by [`Evaluator::set_image_samples`].
@@ -3201,6 +3389,21 @@ impl Evaluator {
         time: Time,
     ) -> Result<EvaluatedComp, EvalError> {
         self.evaluate_nested(stage, comp, time, &mut Vec::new(), &[], &[])
+    }
+
+    /// Like [`Self::evaluate_comp`], with `layer` as if it were seen: somebody asks for what is
+    /// in it, once ([`Self::set_only_seen`]).
+    pub fn evaluate_comp_seeing(
+        &mut self,
+        stage: &Stage,
+        comp: &PrimPath,
+        time: Time,
+        layer: &PrimPath,
+    ) -> Result<EvaluatedComp, EvalError> {
+        self.seen_too.push(layer.clone());
+        let out = self.evaluate_comp(stage, comp, time);
+        self.seen_too.pop();
+        out
     }
 
     /// Like [Self::evaluate_comp], with the inputs actually read this frame.
@@ -3369,6 +3572,7 @@ impl Evaluator {
         comp: &PrimPath,
         time: Time,
     ) -> Result<Arc<EvaluatedComp>, EvalError> {
+        let known = self.only_seen.map(|only| (only.known)());
         let last = self
             .last
             .iter()
@@ -3378,6 +3582,7 @@ impl Evaluator {
         if let Some(l) = last.as_ref()
             && !l.edited
             && !l.waiting
+            && l.known == known
             && l.dirty.as_ref().is_some_and(Vec::is_empty)
         {
             let out = l.out.clone();
@@ -3435,6 +3640,7 @@ impl Evaluator {
             dirty: Some(Vec::new()),
             edited: false,
             waiting: self.samples.as_ref().is_some_and(|s| s.is_waiting()),
+            known,
         });
         Ok(out)
     }
@@ -3467,12 +3673,22 @@ impl Evaluator {
         outer: &[OuterLayer],
     ) {
         stack.push(comp.clone());
-        for layer in &mut out.layers {
+        let unseen = self.unseen(out);
+        let unseen = |i: usize| unseen.get(i) == Some(&true);
+        for (i, layer) in out.layers.iter_mut().enumerate() {
             let (path, layer_time) = (layer.path.clone(), layer.layer_time);
             if let LayerSource::Comp { comp, time, nested } = &mut layer.source
                 && !stack.contains(comp)
                 && stack.len() < MAX_NESTING
             {
+                if unseen(i) {
+                    *nested = compile_settings(stage, comp).ok().map(|comp| {
+                        let mut empty = comp.evaluate(*time, *time, 0, None, None);
+                        empty.unseen = true;
+                        Box::new(empty)
+                    });
+                    continue;
+                }
                 *nested = self
                     .evaluate_nested(stage, comp, *time, stack, &[(&path, layer_time)], outer)
                     .ok()
@@ -3488,7 +3704,8 @@ impl Evaluator {
         let mut layers = out.layers.iter();
         if layers.any(|l| l.pace == Pace::Playing && l.active && l.visible) {
             out.pace = Pace::Playing;
-        } else if !out.layers.iter().all(|l| l.pace == Pace::Still) {
+        } else if !(out.layers.iter().enumerate()).all(|(i, l)| unseen(i) || l.pace == Pace::Still)
+        {
             out.pace = Pace::Unknown;
         }
         self.evaluate_read_precomps(stage, out, stack, outer);
@@ -3509,10 +3726,10 @@ impl Evaluator {
     ) {
         let mut wanted: Vec<(usize, PrimPath, PrimPath, Time, Time)> = Vec::new();
         for (i, layer) in out.layers.iter().enumerate() {
-            let LayerSource::Comp { comp, .. } = &layer.source else {
+            let LayerSource::Comp { comp, nested, .. } = &layer.source else {
                 continue;
             };
-            if !layer.switches.effects {
+            if !layer.switches.effects || nested.as_ref().is_some_and(|n| n.unseen) {
                 continue;
             }
             let from = wanted.len();
@@ -4519,9 +4736,18 @@ impl CompiledComp {
         Time(((self.frame_rate.frame_duration().0 as f64) / 1024.0).round() as i64)
     }
 
+    /// The default camera (camera space → comp space) and its zoom: the one it
+    /// keeps, else AE's own for its size.
+    fn default_camera(&self) -> (DMat4, f64) {
+        match &self.default_camera {
+            Some(kept) => (kept.world_matrix, kept.zoom),
+            None => crate::default_camera(self.width, self.height, self.pixel_aspect),
+        }
+    }
+
     /// View matrix (comp space → camera space, camera looking along +z) and zoom of the
     /// active camera at comp time `ct`: the topmost enabled camera layer that is active,
-    /// else AE's default camera at (w/2, h/2, −zoom), zoom = width·50/36.
+    /// else the comp's default camera.
     pub(crate) fn camera_at(&self, ct: Time, comp_id: usize, js: Option<&Ctx<'_>>) -> (DMat4, f64) {
         let cam = self.layers.iter().position(|l| {
             l.kind == LayerKind::Camera && l.switches.enabled && l.timing.is_active(ct)
@@ -4547,8 +4773,7 @@ impl CompiledComp {
                 (self.world_at(i, ct, comp_id, js).inverse(), zoom)
             }
             None => {
-                let (world, zoom) =
-                    crate::default_camera(self.width, self.height, self.pixel_aspect);
+                let (world, zoom) = self.default_camera();
                 (world.inverse(), zoom)
             }
         }
@@ -4563,67 +4788,67 @@ impl CompiledComp {
         comp_id: usize,
         js: Option<&Ctx<'_>>,
     ) -> DMat4 {
-        let mut visiting = Vec::new();
-        self.world_at_inner(i, ct, comp_id, js, false, &mut visiting)
-    }
-
-    /// `flat`: evaluate this layer as a 2D transform (it is an ancestor of a 2D layer).
-    #[allow(clippy::too_many_arguments)]
-    fn world_at_inner(
-        &self,
-        i: usize,
-        ct: Time,
-        comp_id: usize,
-        js: Option<&Ctx<'_>>,
-        flat: bool,
-        visiting: &mut Vec<usize>,
-    ) -> DMat4 {
-        visiting.push(i);
-        let layer = &self.layers[i];
-        crate::expr::note_read(|| {
-            crate::reads::ExprRead::prim(layer.path.clone(), crate::reads::ReadKind::Prim, Some(ct))
-        });
-        let cx = Cx {
-            comp: comp_id,
-            layer: i,
-            ct,
-            lt: layer.timing.layer_time(ct),
-            js,
-        };
-        let three_d = layer.switches.three_d;
-        let mut tf = sample_transform(layer, &cx);
-        let square = self.square_pixels(i);
-        let parent = layer.parent.filter(|p| !visiting.contains(p));
-        let parent =
-            parent.map(|p| self.world_at_inner(p, ct, comp_id, js, flat || !three_d, visiting));
-        tf.auto_orient = match (layer.auto_orient, layer.kind) {
-            (AutoOrient::AlongPath, _) => along_path(layer, &cx, three_d, self.tick()),
-            (AutoOrient::Towards, LayerKind::Camera | LayerKind::Light) => {
-                look_along(square.dir(layer.transform.point_of_interest.vec3(&cx) - tf.position))
-            }
-            // (Not on the way to the camera itself, when it is parented to this.)
-            (AutoOrient::Towards, _)
-                if three_d
-                    && !flat
-                    && visiting
-                        .iter()
-                        .all(|v| self.layers[*v].kind != LayerKind::Camera) =>
-            {
-                let eye = self.camera_at(ct, comp_id, js).0.inverse().w_axis;
-                self.towards_camera(i, tf.position, parent, eye.truncate())
-            }
-            _ => AutoOrientRotation::None,
-        };
-        let camera = !flat && matches!(layer.kind, LayerKind::Camera | LayerKind::Light);
-        let local = match layer.kind {
-            _ if flat => tf.matrix(false),
-            _ if camera => tf.camera_matrix(),
-            _ => tf.matrix(three_d),
-        };
-        let local = square.matrix(&tf, local, camera);
-        let m = parent.map_or(local, |p| p * local);
-        visiting.pop();
-        m
+        // The layer, its parent, the parent of that and so on (thousands, maybe), each with its
+        // transform; and whether it counts as a 2D one, as an ancestor of a 2D layer.
+        let mut chain = Vec::new();
+        let (mut next, mut flat) = (Some(i), false);
+        while let Some(i) = next {
+            let layer = &self.layers[i];
+            crate::expr::note_read(|| {
+                let kind = crate::reads::ReadKind::Prim;
+                crate::reads::ExprRead::prim(layer.path.clone(), kind, Some(ct))
+            });
+            let cx = Cx {
+                comp: comp_id,
+                layer: i,
+                ct,
+                lt: layer.timing.layer_time(ct),
+                js,
+            };
+            chain.push((i, flat, sample_transform(layer, &cx)));
+            flat |= !layer.switches.three_d;
+            next = (layer.parent).filter(|p| chain.iter().all(|(on, ..)| on != p));
+        }
+        let mut world = None;
+        while let Some((i, flat, mut tf)) = chain.pop() {
+            let layer = &self.layers[i];
+            let cx = Cx {
+                comp: comp_id,
+                layer: i,
+                ct,
+                lt: layer.timing.layer_time(ct),
+                js,
+            };
+            let three_d = layer.switches.three_d;
+            let square = self.square_pixels(i);
+            // On the way to the camera itself, when it is parented to this.
+            let to_camera = || {
+                let below = chain.iter().map(|(on, ..)| *on).chain([i]);
+                below
+                    .into_iter()
+                    .any(|on| self.layers[on].kind == LayerKind::Camera)
+            };
+            tf.auto_orient = match (layer.auto_orient, layer.kind) {
+                (AutoOrient::AlongPath, _) => along_path(layer, &cx, three_d, self.tick()),
+                (AutoOrient::Towards, LayerKind::Camera | LayerKind::Light) => look_along(
+                    square.dir(layer.transform.point_of_interest.vec3(&cx) - tf.position),
+                ),
+                (AutoOrient::Towards, _) if three_d && !flat && !to_camera() => {
+                    let eye = self.camera_at(ct, comp_id, js).0.inverse().w_axis;
+                    self.towards_camera(i, tf.position, world, eye.truncate())
+                }
+                _ => AutoOrientRotation::None,
+            };
+            let camera = !flat && matches!(layer.kind, LayerKind::Camera | LayerKind::Light);
+            let local = match layer.kind {
+                _ if flat => tf.matrix(false),
+                _ if camera => tf.camera_matrix(),
+                _ => tf.matrix(three_d),
+            };
+            let local = square.matrix(&tf, local, camera);
+            world = Some(world.map_or(local, |p: DMat4| p * local));
+        }
+        world.expect("the layer itself is in the chain")
     }
 }
 

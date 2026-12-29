@@ -11,6 +11,219 @@ use bae_ui::i18n::{self, Lang};
 pub const LANG_ENV: &str = "BAE_LANG";
 
 const ZH: &[(&str, &str)] = &[
+    ("Import from After Effects", "从 After Effects 导入"),
+    ("Settings of:", "从:"),
+    (
+        "The folder of an After Effects' settings, copied from another computer",
+        "从别的电脑拷来的 After Effects 设置文件夹",
+    ),
+    (
+        "After Effects is open. What was changed in it just now is written when it quits; this is what it wrote last.",
+        "After Effects 正开着：刚改的设置要等它退出才写进文件，这里读到的是上次存下来的。",
+    ),
+    ("Reading...", "正在读取..."),
+    ("To Import", "要搬的"),
+    ("In Use Already", "已经在用，不用搬"),
+    ("Workspaces", "工作区"),
+    ("Where Script Panels Are", "脚本面板的位置"),
+    ("Render Templates", "渲染设置和输出模块模板"),
+    ("Recent Projects", "最近的项目"),
+    ("{n} added", "加了 {n} 个"),
+    ("{n} .aep", "{n} 个 .aep"),
+    (
+        "These After Effects projects are added to the recent projects on the Home screen and in File ▸ Open Recent. The files stay where they are.",
+        "这些 AE 项目会加到主页和“文件 ▸ 打开最近的文件”里。文件还在原处，不动。",
+    ),
+    ("Only After Effects' own", "只有 AE 自带的"),
+    (
+        "You have made no Render Settings or Output Module templates in After Effects.",
+        "你在 AE 里没有自己存过渲染设置或输出模块模板。",
+    ),
+    ("The render template “{name}”", "渲染模板“{name}”"),
+    ("BAE does not have this resolution.", "BAE 没有这种分辨率"),
+    ("BAE does not write this format.", "BAE 还不能输出这种格式"),
+    ("The same as BAE's", "和 BAE 一样"),
+    ("You changed none", "你没改过"),
+    ("You changed {n}", "你改过 {n} 项"),
+    (
+        "You changed {n}; {others} defaults are different",
+        "你改过 {n} 项，另有 {others} 项默认值不同",
+    ),
+    ("Label {n}: Color", "标签 {n} 的颜色"),
+    ("Label {n}: Name", "标签 {n} 的名字"),
+    ("Project Template", "项目模板"),
+    ("Not in the Dialog", "不在首选项窗口里的"),
+    (
+        "Changed by You in After Effects ({n})",
+        "你在 AE 里改过的（{n}）",
+    ),
+    (
+        "After Effects' Defaults, Not Changed by You ({n})",
+        "AE 的默认值，你没改过（{n}）",
+    ),
+    (
+        "Not chosen from the start. Choose them to have BAE just as After Effects.",
+        "默认不勾。想和 AE 完全一样，自己勾上。",
+    ),
+    (
+        "For the Computer They Are From ({n})",
+        "只适合原来那台电脑的（{n}）",
+    ),
+    (
+        "Folders that are not there, and what fits another computer's disk.",
+        "这台电脑上没有的文件夹，和按那台电脑的硬盘定的大小。",
+    ),
+    ("Setting", "设置"),
+    ("The Same in Both ({n})", "一样的（{n}）"),
+    ("In After Effects, Not in BAE", "AE 里有、BAE 没有的"),
+    (
+        "Mercury Transmit; buffer, sample rate and clock of the sound hardware; switching to the Advanced 3D renderer; what plug-ins and scripts keep for themselves, as licenses can be in it",
+        "Mercury Transmit、声音硬件的缓冲区、采样率和时钟源、自动切换到高级 3D 渲染器，还有插件和脚本自己存的（里面可能有授权信息，不读）",
+    ),
+    ("Automatic", "自动"),
+    ("{n} changed", "改了 {n} 项"),
+    ("Favorite fonts", "收藏的字体"),
+    (
+        "BAE's font menu has no favorites yet.",
+        "BAE 的字体菜单还没有收藏",
+    ),
+    (
+        "What scripts and plug-ins keep for themselves",
+        "脚本和插件自己存的设置",
+    ),
+    (
+        "Licenses can be in it, so it is not read.",
+        "里面可能有授权信息，不读",
+    ),
+    ("AE's own, none were changed", "AE 自带的，没有改过"),
+    (
+        "“{name}”, {n} commands changed",
+        "“{name}”，改了 {n} 个命令",
+    ),
+    (
+        "After Effects uses its own keyboard shortcuts, which are BAE's too.",
+        "After Effects 用的是自带的快捷键，BAE 本来就一样。",
+    ),
+    (
+        "They become a preset of their own in Edit ▸ Keyboard Shortcuts, where BAE's are still there.",
+        "导入后在“编辑 ▸ 键盘快捷键”里是单独的一个预设，BAE 自带的还在。",
+    ),
+    ("Changed in After Effects", "你在 AE 里改过的"),
+    ("Command", "命令"),
+    ("In BAE Now", "现在"),
+    ("After the Import", "导入后"),
+    ("Shortcut: {command}", "快捷键：{command}"),
+    ("{name} (After Effects)", "{name}（After Effects）"),
+    ("{n} commands, as “{name}”", "{n} 个命令，存成“{name}”"),
+    (
+        "BAE cannot have this key as a shortcut.",
+        "BAE 还不能用这个键做快捷键",
+    ),
+    ("BAE does not have this command.", "BAE 没有这个命令"),
+    (
+        "Put back, except what was changed again since the import: {what}.",
+        "已还原。导入后你又改过的没有动：{what}。",
+    ),
+    ("Import: {name}", "导入：{name}"),
+    ("None were changed or made", "没有改过或新建的"),
+    ("None were open", "上次没有开着的"),
+    ("{on} of {n}", "{n} 个里选了 {on} 个"),
+    (
+        "{on} of {n}, then “{name}” in front",
+        "{n} 个里选了 {on} 个，导入后用“{name}”",
+    ),
+    ("{n} open: {panels}", "上次开着 {n} 个：{panels}"),
+    (
+        "{n}, from After Effects' folders",
+        "{n} 个，直接用 AE 文件夹里的",
+    ),
+    (
+        "{n}, in File ▸ Scripts and Window",
+        "{n} 个，在“文件 ▸ 脚本”和“窗口”里",
+    ),
+    ("What", "什么"),
+    ("Why", "为什么"),
+    (
+        "There are no settings of an After Effects on this computer. To take over those of another computer, copy this folder here and choose it:",
+        "这台电脑上没有 After Effects 的设置。要搬别的电脑上的，把那边的这个文件夹拷过来，再点“选择文件夹...”：",
+    ),
+    ("{file} could not be read: {why}", "{file} 读不了：{why}"),
+    (
+        "BAE uses the plug-ins that are in After Effects' folders where they are.",
+        "After Effects 文件夹里的插件，BAE 直接在原处使用，不用搬。",
+    ),
+    (
+        "The scripts in After Effects' folders are in File ▸ Scripts, their panels in the Window menu.",
+        "After Effects 文件夹里的脚本已经在“文件 ▸ 脚本”里，脚本面板在“窗口”菜单里。",
+    ),
+    (
+        "Preferences ▸ Plug-in & Script Folders shows the folders; others can be added there.",
+        "在“首选项 ▸ 插件和脚本文件夹”里能看到是哪些文件夹，也能添加别的。",
+    ),
+    (
+        "After Effects keeps the workspaces that were made or changed; there are none.",
+        "After Effects 只存改过的和自己新建的工作区，这里没有。",
+    ),
+    ("In use when After Effects quit", "AE 上次用的"),
+    ("Made by you", "你自己存的"),
+    ("After Effects' own, changed", "AE 自带，你改过"),
+    (
+        "They come into Window ▸ Workspace beside BAE's own, which stay as they are.",
+        "导入后在“窗口 ▸ 工作区”里，BAE 原来的工作区不变。",
+    ),
+    (
+        "BAE does not have these panels, their places go to the others: {panels}.",
+        "这些面板 BAE 里没有，位置让给旁边的：{panels}。",
+    ),
+    (
+        "No script panel was open in the workspace After Effects used last.",
+        "After Effects 上次用的工作区里没有开着的脚本面板。",
+    ),
+    ("Open When After Effects Quit", "AE 退出时开着的"),
+    ("BAE does not find this script.", "BAE 没找到这个脚本。"),
+    (
+        "They open beside the same panels as in After Effects.",
+        "导入后打开，和 After Effects 里一样，跟同样的面板放在一起。",
+    ),
+    ("Imported from {name}", "已从 {name} 导入"),
+    ("Put Back", "还原"),
+    (
+        "It can be put back later too: open this window again.",
+        "以后也能还原：再打开这个窗口，下面有“还原”。",
+    ),
+    (
+        "Goes back to how BAE was before the import from {name}.",
+        "回到从 {name} 导入之前的样子。",
+    ),
+    ("Everything was imported.", "都搬过来了。"),
+    ("Not Imported", "没搬的"),
+    ("{n}; “{name}” is in front", "{n} 个，正在用“{name}”"),
+    ("{panels}: where they were", "{panels}，在原来的位置"),
+    ("Workspaces: the panel “{panel}”", "工作区里的“{panel}”面板"),
+    (
+        "BAE does not have this panel; its place went to the others.",
+        "BAE 没有这个面板，位置让给了旁边的",
+    ),
+    ("The script panel “{panel}”", "脚本面板“{panel}”"),
+    ("The way back to before the import", "还原用的记录"),
+    ("BAE is as it was before the import.", "已还原到导入前。"),
+    (
+        "Put Back deletes the {n} workspaces that were imported, also what you changed in them since: {names}.",
+        "还原会删掉导入的 {n} 个工作区，包括你后来改过的：{names}。",
+    ),
+    (
+        "Not everything could be put back: {why}",
+        "没能全部还原：{why}",
+    ),
+    (
+        "There are no settings of After Effects in this folder. The right one has files like “Adobe After Effects 26.2 Prefs.txt” in it, or folders named for versions.",
+        "这个文件夹里没有 After Effects 的设置。要选的文件夹里有“Adobe After Effects 26.2 设置.txt”这样的文件，或者有用版本号命名的文件夹。",
+    ),
+    ("Do Not Offer This Again", "不再提示"),
+    (
+        "{name} is on this computer. Its preferences, keyboard shortcuts and workspaces can be taken over.",
+        "这台电脑上有 {name}。可以把它的首选项、快捷键和工作区搬过来。",
+    ),
     (
         "The effect or its layer was deleted. Plug-in changes were not applied.",
         "效果或所在图层已删除，未写入插件窗口里的修改。",
@@ -20,8 +233,16 @@ const ZH: &[(&str, &str)] = &[
         "“{parameter}”同时被别人改过，已用插件窗口里的值。",
     ),
     (
+        crate::mcp_cli::NOT_LESS,
+        "连到打开着的窗口的 AI 和你一样直接改工程，不能限制成只提方案或只读。要限制，就不开窗口，用 bae mcp 工程文件；要连窗口，就去掉 --permission。",
+    ),
+    (
         crate::mcp_cli::LOST,
         "工程里还有没存的改动，随这次运行一起丢掉了。脚本可以存盘：app.project.save(new File(路径))。",
+    ),
+    (
+        crate::cep::ENDED,
+        "这个面板的网页自己退出了好几次，不再打开。关掉面板再打开，可以重试。",
     ),
     ("Plug-in dialog failed.", "插件对话框调用失败。"),
     ("Opening plug-in dialog…", "正在打开插件窗口…"),
@@ -34,7 +255,27 @@ const ZH: &[(&str, &str)] = &[
         "无法获取插件对话框的父窗口。",
     ),
     ("The plug-in returned no changes.", "插件未返回修改。"),
+    (
+        "The window of the plug-in “{name}” does not respond, and BAE cannot be used while it is open.\n\nEnd the plug-in? What you changed in its window is lost. Your project stays as it is and can be saved.",
+        "插件“{name}”的窗口没有响应，它开着的时候 BAE 也用不了。\n\n要结束这个插件吗？在它窗口里改的会丢掉，工程不受影响，可以接着保存。",
+    ),
+    (
+        "“{layer}” has too many shapes to be drawn: it is missing in the picture.",
+        "“{layer}”的图形太多，画不出来，画面里没有这一层。",
+    ),
+    ("Plug-ins", "插件"),
+    ("Added by You", "自己添加"),
+    (
+        "Effects: {found} new, {gone} gone. Scripts in the menus: {scripts}.",
+        "效果：新增 {found} 个，去掉 {gone} 个。菜单里的脚本：{scripts} 个。",
+    ),
     // A user's edit of what an agent proposed (`EditNote`, status bar).
+    (
+        crate::ui::STAYED[0],
+        "有 {count} 个合成里有你做的东西，留下来了",
+    ),
+    (crate::ui::STAYED[1], "有 {count} 个图层你改过，留下来了"),
+    (crate::ui::STAYED[2], "有 {count} 样东西你正在用，留下来了"),
     (
         "Took over {agent}’s proposal for “{property}”",
         "已接手 {agent} 对“{property}”的提议",
@@ -79,17 +320,50 @@ const ZH: &[(&str, &str)] = &[
         "Restart BAE with installed plugins disabled for this session?",
         "重新启动 BAE，并在本次运行中停用已安装的插件？",
     ),
+    ("Choose a Performance Level", "选一个性能档位"),
+    ("Start Using BAE", "开始使用"),
+    ("Automatic (recommended)", "自动（推荐）"),
+    ("This computer: {level}", "这台电脑用“{level}”"),
+    ("Keep my settings", "保留我现在的设置"),
     (
-        "BAE is using software rendering. Check that a hardware GPU driver is available.",
-        "BAE 正在使用软件渲染。请检查显卡驱动是否可用。",
+        "Exports are the same. You can change it in Preferences.",
+        "导出都一样，以后在首选项里能改",
+    ),
+    (
+        "No graphics card, or less than {b} GB",
+        "没有独立显卡，或显存不到 {b} GB",
+    ),
+    ("Less than {b} GB of memory", "内存不到 {b} GB"),
+    ("{a} to {b} GB", "{a} 到 {b} GB"),
+    ("{a} GB and more", "{a} GB 以上"),
+    ("No graphics card was found", "没有找到显卡"),
+    ("{card}, {n} GB", "{card}，{n} GB"),
+    ("{card}, {n} GB of memory", "{card}，{n} GB 内存"),
+    ("Drawn layers", "画好的图层"),
+    ("Decoded footage", "解码好的素材"),
+    ("Most: {program}", "最多的是 {program}"),
+    ("Other programs", "其他程序"),
+    ("Free", "空闲"),
+    ("Use a Lower Performance Level", "换成低一档"),
+    (
+        "BAE found no graphics card it can use: the processor draws, which is much slower. If this computer has one, update its driver.",
+        "没有能用的显卡，BAE 让处理器来画，会慢很多。电脑上有显卡的话，请更新显卡驱动。",
     ),
     (
         "The graphics card stopped responding. BAE reconnected to it; your project is unchanged and cached frames were dropped.",
         "显卡停止了响应。BAE 已重新连接显卡；工程没有改动，缓存的帧已清空。",
     ),
     (
-        "BAE ran out of GPU memory. Cached frames were dropped so you can keep working. If this happens again, lower Maximum GPU Memory Usage in Preferences > Memory & CPU, or quit other applications that use the GPU.",
-        "BAE 的显存已用完。已丢弃缓存的帧，以便继续工作。如果再次出现，请在“首选项 > 内存和 CPU”中调低“最大显存占用”，或退出其他使用显卡的应用程序。",
+        "Not enough graphics memory: BAE draws with less at a time, which is slower, and leaves out what it cannot draw. Your project is safe and can be saved.",
+        "显存不足：分几次画，会慢一些；画不出来的停在上一帧。工程没有受影响，可以照常保存。",
+    ),
+    (
+        "The graphics card's memory is not enough: BAE uses the computer's memory as well, which is slower.",
+        "显存不够，用了内存，会慢一些。",
+    ),
+    (
+        "BAE could not start with the graphics card “{card}” and has gone back to Automatic (Preferences > Memory & CPU).",
+        "用显卡“{card}”启动不了，BAE 已改回“自动”（首选项 > 内存和 CPU）。",
     ),
     (
         "Other programs have {others} of the graphics card's {total} of memory. BAE takes less for now and is slower.",
@@ -113,12 +387,22 @@ const ZH: &[(&str, &str)] = &[
     (crate::autosave::SILENT, "项目所在的文件夹没有响应。"),
     (
         crate::autosave::ON_THIS_COMPUTER,
-        "无法访问项目所在的文件夹。自动保存已把副本存到这台电脑：{path}",
+        "{error}自动保存已把副本存到这台电脑：{path}",
     ),
     (
         crate::autosave::LEFT_COPY,
-        "上次无法访问这个项目所在的文件夹时，那段时间的改动存在这台电脑的一份副本里：\n\n{path}\n\n要打开这份副本吗？项目本身不会改变。",
+        "上次写不进这个项目所在的文件夹，那段时间的改动存在这台电脑的一份副本里：\n\n{path}\n\n要打开这份副本吗？项目本身不会改变。",
     ),
+    (
+        crate::autosave::UNSAVED_COPY,
+        "BAE 上次没有正常退出。没保存的修改在 {time} 存的一份副本里：\n\n{path}\n\n要打开这份副本吗？打开后是一个还没保存过的项目，不会覆盖任何文件。",
+    ),
+    (
+        crate::autosave::UNSAVED_PROJECT,
+        "BAE 上次没有正常退出，“{name}”还有没保存的修改：\n\n{path}\n\n打开这个项目就能恢复，现在打开吗？",
+    ),
+    (crate::autosave::NOT_NEEDED, "不用了"),
+    ("{name} (recovered)", "{name}（恢复）"),
     ("Open Copy", "打开副本"),
     ("Not Now", "以后再说"),
     (
@@ -185,14 +469,6 @@ const ZH: &[(&str, &str)] = &[
         "The template’s project was unpacked to “{folder}”.",
         "模板里的项目已解开到“{folder}”。",
     ),
-    (
-        "The file changed on disk. Save as a different file to keep both versions.",
-        "磁盘上的文件已被修改。请另存为其他文件以保留两个版本。",
-    ),
-    (
-        "This edit cannot be saved in an After Effects project. Save as a BAE project to keep it.",
-        "无法把这项改动写入 After Effects 项目。请另存为 BAE 项目以保留改动。",
-    ),
     // Home screen (AE 26's com.adobe.ccx.start strings, zh_CN).
     ("New project", "新建项目"),
     ("Open project", "打开项目"),
@@ -245,10 +521,6 @@ const ZH: &[(&str, &str)] = &[
         "已有的项目会被替换，无法撤消。",
     ),
     ("Replace", "替换"),
-    (
-        "“{file}” is a folder but not a BAE project. Choose another name.",
-        "“{file}”是一个文件夹，但不是 BAE 项目。请换一个名字。",
-    ),
     // Edit > Purge > All Cache... / All 3D Cache... (AE 26's Clear Disk Cache
     // and Clear 3D Cache dialogs).
     ("Clear Disk Cache", "清除磁盘缓存"),
@@ -269,43 +541,19 @@ const ZH: &[(&str, &str)] = &[
         "Clear 3D cache for all versions.",
         "清除所有版本的 3D 缓存。",
     ),
-    ("Could not open the project.", "无法打开项目。"),
     ("Saving project...", "正在保存项目…"),
     (
         "Saving project: {percent}% of {size}...",
         "正在保存项目：已完成 {percent}%，共 {size}…",
     ),
     ("Saving project ({size})...", "正在保存项目（{size}）…"),
-    (
-        "“{file}” is saved, but these are not in it. It may look different on another computer.",
-        "“{file}”已保存，但下面这些没能放进去，在别的电脑上打开可能不一样。",
-    ),
-    ("and {n} more", "另外还有 {n} 个"),
-    ("Footage that is missing:", "找不到的素材："),
-    (
-        "Fonts that are not installed on this computer:",
-        "这台电脑上没有的字体：",
-    ),
-    (
-        "Fonts of the system, or whose license does not allow it:",
-        "系统自带，或许可证不允许打包的字体：",
-    ),
-    ("Other projects it refers to:", "引用的其他项目："),
     ("Save canceled.", "已取消保存。"),
     (
         "There is nothing here for “{name}” to do.",
         "“{name}”在这里没有可以做的。",
     ),
     ("BAE cannot do “{name}” yet.", "BAE 还不能执行“{name}”。"),
-    (
-        crate::files::FILES_GONE,
-        "“{file}”被移走或删除了，里面有这个项目的素材。请把它放回原处再保存，或者用“另存为”保存一份没有这些素材的项目。",
-    ),
     ("Project saved.", "项目已保存。"),
-    (
-        crate::files::REPLACED_MEANWHILE,
-        "“{file}”打开以后被换成了另一个项目。请把当前项目另存为别的名字。",
-    ),
     ("RAM Available for BAE:", "BAE 可用内存："),
     ("Memory Usage Details", "内存使用情况详细信息"),
     ("Resident Memory:", "驻留内存："),
@@ -317,103 +565,6 @@ const ZH: &[(&str, &str)] = &[
     (
         "Revert the project to the last saved version? All changes will be lost.",
         "是否将项目恢复到上次保存的版本？所有更改都将丢失。",
-    ),
-    // Why a project did not open (open_error)
-    ("“{file}” does not exist.", "“{file}”不存在。"),
-    (
-        "“{file}” is a folder but not a BAE project: it has no project.json.",
-        "“{file}”是一个文件夹，但不是 BAE 项目：里面没有 project.json。",
-    ),
-    (
-        "“{file}” is not a BAE project. Open a .bae or .baez file.",
-        "“{file}”不是 BAE 项目。请打开 .bae 或 .baez 文件。",
-    ),
-    (
-        "“{file}” is damaged or was not saved by BAE.",
-        "“{file}”已损坏，或者不是 BAE 保存的。",
-    ),
-    (
-        "“{file}” is shared, and some of its edits were saved by a newer version of BAE. Update BAE to open it.",
-        "“{file}”是共享的项目，其中一些修改是新版 BAE 保存的。请更新 BAE 后再打开。",
-    ),
-    (
-        "“{file}” is shared, and it kept changing while it was read. Try again in a moment.",
-        "“{file}”是共享的项目，读取时它一直在变。请稍后再试。",
-    ),
-    (
-        "The project description (project.json) in “{file}” is damaged.",
-        "“{file}”里的项目描述（project.json）已损坏。",
-    ),
-    (
-        "“{file}” was saved by a newer version of BAE (format {found}; this version reads up to {supported}). Update BAE to open it.",
-        "“{file}”是用更新版本的 BAE 保存的（格式 {found}，当前版本最高支持 {supported}）。请更新 BAE 后再打开。",
-    ),
-    (
-        "“{file}” is incomplete: the data of sublayer “{id}” is missing.",
-        "“{file}”不完整：工程层“{id}”的数据缺失。",
-    ),
-    (
-        "The sublayer data in “{file}” is damaged.",
-        "“{file}”里的工程层数据已损坏。",
-    ),
-    (
-        "You don't have permission to open “{file}”.",
-        "没有权限打开“{file}”。",
-    ),
-    ("“{file}” cannot be read.", "无法读取“{file}”。"),
-    (
-        "“{file}” was made in Premiere Pro. There is no After Effects project in it.",
-        "“{file}”是用 Premiere Pro 做的，里面没有 After Effects 项目。",
-    ),
-    (
-        "There is no After Effects project in “{file}”.",
-        "“{file}”里没有 After Effects 项目。",
-    ),
-    (
-        "“{file}” is damaged or is not a Motion Graphics template.",
-        "“{file}”已损坏，或者不是动态图形模板。",
-    ),
-    (
-        "The project in “{file}” is unpacked into a folder next to it, but the disk is full.",
-        "“{file}”里的项目要解开到它旁边的文件夹，但磁盘已满。",
-    ),
-    (
-        "The project in “{file}” is unpacked into a folder next to it, but nothing can be written there. Copy the template somewhere else and open the copy.",
-        "“{file}”里的项目要解开到它旁边的文件夹，但那里不能写入。请把模板复制到别的地方，再打开副本。",
-    ),
-    (
-        "You don't have permission to save in “{folder}”.",
-        "没有权限保存到“{folder}”。",
-    ),
-    (
-        "The folder “{folder}” does not exist.",
-        "文件夹“{folder}”不存在。",
-    ),
-    (
-        "You don't have permission to change “{file}”.",
-        "没有权限修改“{file}”。",
-    ),
-    (
-        "There is not enough space to save “{file}”.",
-        "空间不足，无法保存“{file}”。",
-    ),
-    ("“{file}” could not be saved.", "无法保存“{file}”。"),
-    (
-        "“{file}” is in use by another program. Close it there, then save again.",
-        "“{file}”正被别的程序占用。请在那个程序里关掉它，再保存一次。",
-    ),
-    (
-        "The name “{name}” is too long. Save the project under a shorter name.",
-        "“{name}”这个名字太长，请换一个短一些的名字再保存。",
-    ),
-    (
-        "The path “{file}” is too long. Save it in a shorter folder or under a shorter name.",
-        "路径“{file}”太长。请存到短一些的文件夹里，或者换一个短一些的名字。",
-    ),
-    ("“{file}” could not be opened.", "无法打开“{file}”。"),
-    (
-        "The latest auto-saved copy of it is “{copy}”.",
-        "最近一次自动保存的副本在“{copy}”。",
     ),
     // bae pack
     ("packed", "已打包"),
@@ -432,7 +583,6 @@ const ZH: &[(&str, &str)] = &[
         "{n} asset file(s) are missing; nothing was written.",
         "缺少 {n} 个素材文件，没有写出任何文件。",
     ),
-    ("Could not save the project.", "无法保存项目。"),
     // A shared project (`files`): before it goes away, and Save As onto one.
     (
         crate::files::UNSENT_QUESTION,
@@ -448,15 +598,7 @@ const ZH: &[(&str, &str)] = &[
         "BAE 还在渲染“{}”。继续的话，渲染会停止。已经渲染好的部分会保留。",
     ),
     (crate::files::STOP_RENDERING, "停止渲染"),
-    (
-        crate::files::SHARED_TARGET,
-        "“{file}”是共享项目。替换它会删除协作者保存在其中的更改和版本。请换一个名称。",
-    ),
     ("copy", "副本"),
-    (
-        "“{file}” already exists. Choose another name.",
-        "“{file}”已存在。请选择其他名称。",
-    ),
     // Status bar: the kind of GPU
     ("Discrete GPU", "独立显卡"),
     ("Integrated GPU", "集成显卡"),
@@ -468,6 +610,28 @@ const ZH: &[(&str, &str)] = &[
         "The last action failed: {reason}",
         "上一个操作失败：{reason}",
     ),
+    (
+        crate::ui::step_notice::MORE_LEFT,
+        "{first}另外还有 {count} 个没有改。",
+    ),
+    // Plug-ins and scripts where BAE does not look for them
+    (
+        crate::misplaced::BESIDE_PLUG_INS,
+        "找到 {n} 个插件放在 BAE 程序旁边，请移到旁边的 Plug-ins 文件夹。",
+    ),
+    (
+        crate::misplaced::BESIDE_SCRIPTS,
+        "找到 {n} 个脚本放在 BAE 程序旁边，请移到旁边的 Scripts 文件夹。",
+    ),
+    (
+        crate::misplaced::PLUG_INS_WITH_SCRIPTS,
+        "找到 {n} 个插件放在 Scripts 文件夹里，请移到 Plug-ins 文件夹。",
+    ),
+    (
+        crate::misplaced::SCRIPTS_WITH_PLUG_INS,
+        "找到 {n} 个脚本放在 Plug-ins 文件夹里，请移到 Scripts 文件夹。",
+    ),
+    (crate::misplaced::OPEN, "打开文件夹"),
     // Plug-ins that could not be loaded: the line and the box behind it
     (crate::plugin_failures::ONE, "1 个插件没能载入"),
     (crate::plugin_failures::MANY, "{n} 个插件没能载入"),
@@ -486,13 +650,60 @@ const ZH: &[(&str, &str)] = &[
     ),
     (
         crate::plugin_failures::GAVE_UP,
-        "BAE 每次读取它的效果时它都崩溃，所以不再载入。更新这个插件或更新 BAE 后会再试。",
+        "BAE 每次读取它的效果时它都崩溃，所以不再载入。更新这个插件或更新 BAE 后会再试；也可以到“首选项 > 插件和脚本文件夹”里点“重新查找”。",
     ),
     (
         crate::plugin_failures::LACKS,
         "它没能启动。它要用 After Effects 的这些接口，BAE 还没有：{suites}。更新这个插件或更新 BAE 后会再试。",
     ),
-    (crate::plugin_failures::MORE, "另外还有 {n} 个。"),
+    (
+        crate::plugin_failures::RUNNER,
+        "BAE 自己用来运行插件的程序（bae-aex-runner）没能启动，可能被杀毒软件删掉或拦住了。请在杀毒软件里允许它，重新解压一次 BAE，再打开。",
+    ),
+    (
+        crate::plugin_failures::RUNTIME,
+        "这台电脑上没有它要用的微软运行库：{files}。请到微软网站下载安装“Microsoft Visual C++ Redistributable”（x64），然后到“首选项 > 插件和脚本文件夹”里点“重新查找”，或者重新打开 BAE。",
+    ),
+    (
+        crate::plugin_failures::FILES,
+        "它要用的这些文件不在：{files}。如果插件是拷过来的，把原来和它放在一起的文件也拷过来，或者用它的安装程序装。然后到“首选项 > 插件和脚本文件夹”里点“重新查找”，或者重新打开 BAE。",
+    ),
+    (
+        crate::plugin_failures::OUTDATED,
+        "它要用的一个运行库太旧。请安装最新的“Microsoft Visual C++ Redistributable”（x64），并更新 Windows，然后重新打开 BAE。",
+    ),
+    (
+        crate::plugin_failures::OTHER_COMPUTER,
+        "它是给别的电脑用的：32 位系统，或者另一种处理器。请安装适合这台电脑的版本。",
+    ),
+    (
+        crate::plugin_failures::FORBIDDEN,
+        "Windows 或杀毒软件不让它运行。请在那里允许它（Windows 11 还要看“智能应用控制”），然后到“首选项 > 插件和脚本文件夹”里点“重新查找”，或者重新打开 BAE。",
+    ),
+    (
+        crate::plugin_failures::NO_ACCESS,
+        "BAE 没有权限读取它。请给你的账户读取这个文件或文件夹的权限，然后到“首选项 > 插件和脚本文件夹”里点“重新查找”。",
+    ),
+    (
+        crate::plugin_failures::CLOSED,
+        "它自己的窗口（例如登录、授权）还没完成就关掉了。想让它再问一次，到“首选项 > 插件和脚本文件夹”里点“重新查找”。",
+    ),
+    (
+        crate::plugin_failures::REFUSED,
+        "它没能启动，说的是：{says}。请看它在 After Effects 里能不能用、有没有激活，或者用它的安装程序重新装一次。然后到“首选项 > 插件和脚本文件夹”里点“重新查找”，或者重新打开 BAE。",
+    ),
+    (
+        crate::plugin_failures::REFUSED_WITH,
+        "它没能启动，也没说原因（错误 {says}）。请看它在 After Effects 里能不能用、有没有激活，或者用它的安装程序重新装一次。然后到“首选项 > 插件和脚本文件夹”里点“重新查找”，或者重新打开 BAE。",
+    ),
+    (
+        crate::plugin_failures::NO_EFFECT,
+        "里面没有 BAE 能用的效果：可能是作别的用途的，或者文件坏了。",
+    ),
+    (
+        crate::plugin_failures::MORE,
+        "另外还有 {n} 个，全部列在“首选项 > 插件和脚本文件夹”里。",
+    ),
     (
         crate::plugin_waits::ASKS,
         "插件 {plugin} 在等你回答：{says}",
@@ -618,109 +829,20 @@ const ZH: &[(&str, &str)] = &[
         "Plugin {plugin} stopped working and was disabled for this session: {detail}",
         "插件 {plugin} 多次出错，本次运行中已停用：{detail}",
     ),
+    ("{plugin} says: {detail}", "{plugin} 说：{detail}"),
+    (
+        "{plugin} stopped while it drew the motion blur it makes itself. It is drawn without that blur until BAE is started again; how the layer moves is blurred as before.",
+        "{plugin} 画自己的运动模糊时出错停了。这次运行里不画这层模糊，图层移动的模糊照旧。",
+    ),
     (
         "{plugin} took {detail} of memory and was stopped before the computer ran out: try smaller settings.",
         "{plugin} 占了 {detail} 内存，为了不拖垮电脑已被结束。请把参数改小再试。",
     ),
     (
-        "GPU-first motion graphics and compositing.",
-        "以 GPU 为基础的动态图形与合成应用。",
-    ),
-    // "Save as AE project": what a new .aep cannot carry yet.
-    (
-        "This project cannot be saved as an AE project yet. Not supported:",
-        "这个项目暂时不能另存为 AE 项目。以下内容还不支持：",
-    ),
-    (
-        "Saved. An AE project has no place for these, they are only in the open project:",
-        "已保存。AE 项目里没有地方放以下内容，它们只在打开的项目里：",
-    ),
-    ("a layer of kind {kind}", "{kind} 类型的图层"),
-    (
-        "Not all of the project would be in the AE file, so it was not saved ({what}). Save it as a .bae project.",
-        "AE 项目文件里会缺少内容，所以没有保存（{what}）。请存成 .bae 项目。",
-    ),
-    (
-        "Saved, but some keyframes are not in the AE file ({what}). Save a .bae project too, to keep them.",
-        "已保存，但 AE 文件里少了关键帧（{what}）。请再存一份 .bae 项目保留它们。",
-    ),
-    (
-        "Saved. These fonts are not on this computer; their names are in the AE file as they were: {fonts}. After Effects may show others.",
-        "已保存。这台电脑上没有这些字体，字体名照原样写进了 AE 文件：{fonts}。AE 里可能显示成别的字体。",
-    ),
-    (
-        "Saved. The AE project was written anew this time: what BAE does not know of the old file is only in “{file}”.",
-        "已保存。这次是整份重写的：原来文件里 BAE 不认识的内容只在“{file}”里。",
-    ),
-    (
-        crate::files::WITHOUT_QUESTION,
-        "仍然保存（这些内容不写进去）吗？关闭项目之前，它们还在打开的项目里。",
+        "“{detail}” takes too long on this graphics card and could hang the computer. Its plug-in was switched off: Window > Plug-in Market > Installed.",
+        "“{detail}”在这块显卡上太慢，可能卡住电脑，它的插件已停用。在“窗口 > 插件市场 > 已安装”里能看到。",
     ),
     ("Save Anyway", "仍然保存"),
-    (
-        "BAE did not read these from the AE project. They will not be in the saved project, only in the .aep file:",
-        "以下内容 BAE 没能从 AE 项目里读出来。存下来的项目里不会有，只在原来的 .aep 文件里：",
-    ),
-    (
-        "Saved. BAE did not read these from the AE project, they are only in the .aep file:",
-        "已保存。以下内容 BAE 没能从 AE 项目里读出来，只在原来的 .aep 文件里：",
-    ),
-    (
-        "“{what}”, which BAE did not read from the AE project it is from",
-        "“{what}”（从原来的 AE 项目里没能读出来）",
-    ),
-    (
-        crate::files::UNREAD_QUESTION,
-        "仍然保存（不包含这些内容）吗？",
-    ),
-    ("comps", "合成"),
-    ("layers", "图层"),
-    ("effects", "效果"),
-    ("masks", "蒙版"),
-    ("shapes", "形状"),
-    ("text animators", "文字动画"),
-    ("keyframes", "关键帧"),
-    ("the file cannot be read again", "写出的文件读不回来"),
-    (
-        "“{parameter}” of the effect “{effect}”",
-        "效果“{effect}”的“{parameter}”",
-    ),
-    (
-        "a working gamma other than 2.2 and 2.4",
-        "2.2 和 2.4 以外的工作伽马",
-    ),
-    ("the working space {name}", "工作空间“{name}”"),
-    ("content of kind {kind}", "{kind} 类型的内容"),
-    (
-        "layer styles read from an AE project (BAE does not take them over yet)",
-        "从 AE 项目读进来的图层样式（BAE 还不能转成自己的）",
-    ),
-    (
-        "the Blend If ranges of the layer styles (from a PSD file)",
-        "图层样式的混合颜色带（来自 PSD 文件）",
-    ),
-    (
-        "a parameter of the layer style “{style}”",
-        "图层样式“{style}”的一个参数",
-    ),
-    (
-        "“{what}”, which an AE project has no place for",
-        "“{what}”（AE 项目里没有对应的设置）",
-    ),
-    (
-        "the effect “{effect}”, which BAE does not know yet",
-        "BAE 还不认识的效果“{effect}”",
-    ),
-    (
-        "the effect “{effect}” (After Effects keeps it in a form BAE cannot write yet)",
-        "效果“{effect}”（AE 存它的方式 BAE 还写不了）",
-    ),
-    (
-        "the effect “{effect}” (its plug-in is not on this computer, so its parameters cannot be saved)",
-        "效果“{effect}”（这台电脑上没有装它的插件，参数存不进去）",
-    ),
-    ("{places} and {n} more", "{places}，另有 {n} 处"),
-    ("{n} more places", "还有 {n} 处"),
 ];
 
 /// Adds the shell strings to the translation table (without changing the
@@ -729,7 +851,12 @@ pub fn register_tables() {
     i18n::register(ZH);
     // `bae render`'s messages (bae-render cannot reach the UI's table).
     i18n::register(bae_render::ZH);
+    bae_host::register_words();
     i18n::register(crate::collab::ZH);
+    i18n::register(crate::updates::ZH);
+    i18n::register(crate::ui::about::ZH);
+    i18n::register(crate::ui::downloads::ZH);
+    bae_update::register_words();
     i18n::register(bae_ui_collab::ZH);
 }
 
@@ -821,12 +948,17 @@ mod tests {
                 "Untitled Project",
                 "Layer “{name}” is locked. Unlock it first.",
                 "The last action failed: {reason}",
+                crate::ui::step_notice::MORE_LEFT,
                 crate::autosave::FAILED,
                 crate::autosave::FAILED_AGAIN,
                 crate::autosave::WORKS_AGAIN,
                 crate::autosave::SILENT,
                 crate::autosave::ON_THIS_COMPUTER,
                 crate::autosave::LEFT_COPY,
+                crate::autosave::UNSAVED_COPY,
+                crate::autosave::UNSAVED_PROJECT,
+                crate::autosave::NOT_NEEDED,
+                "{name} (recovered)",
                 "Open Copy",
                 "Not Now",
                 crate::autosave::IN_USE,
@@ -863,6 +995,9 @@ mod tests {
                 bae_plugin::NoticeKind::Crashed,
                 bae_plugin::NoticeKind::Disabled,
                 bae_plugin::NoticeKind::TooMuchMemory,
+                bae_plugin::NoticeKind::TooSlow,
+                bae_plugin::NoticeKind::Says,
+                bae_plugin::NoticeKind::NoOwnBlur,
             ]
             .map(|kind| crate::ui::plugin_notice_template(kind).to_owned()),
         );
@@ -877,6 +1012,17 @@ mod tests {
                 p::CRASHED,
                 p::GAVE_UP,
                 p::LACKS,
+                p::RUNNER,
+                p::RUNTIME,
+                p::FILES,
+                p::OUTDATED,
+                p::OTHER_COMPUTER,
+                p::FORBIDDEN,
+                p::NO_ACCESS,
+                p::CLOSED,
+                p::REFUSED,
+                p::REFUSED_WITH,
+                p::NO_EFFECT,
                 p::MORE,
             ];
             strings.extend(texts.map(String::from));
@@ -978,6 +1124,22 @@ mod tests {
         );
         assert!(two.contains("and 1 more"), "{two}");
         assert!(crate::ui::edit_notice(&stage, &[]).is_empty());
+        let stayed = |holds: &[&PrimPath], used: &[&PrimPath]| EditNote::Stayed {
+            proposal: SublayerId::new("agent/claude").unwrap(),
+            holds: holds.iter().map(|p| (*p).clone()).collect(),
+            used: used.iter().map(|p| (*p).clone()).collect(),
+        };
+        let said = |holds: &[&PrimPath], used: &[&PrimPath]| {
+            crate::ui::edit_notice(&stage, &[stayed(holds, used)])
+        };
+        assert_eq!(
+            said(&[&path, &path], &[]),
+            "Layers kept, since you changed them: 2"
+        );
+        assert_eq!(said(&[], &[&path]), "Items kept, since you use them: 1");
+        for key in crate::ui::STAYED {
+            assert!(ZH.iter().any(|(k, _)| *k == key), "{key}");
+        }
         for key in [
             "Took over {agent}’s proposal for “{property}”",
             "Took over {agent}’s proposal for “{property}” and {count} more",

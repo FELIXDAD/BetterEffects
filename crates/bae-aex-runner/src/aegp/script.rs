@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use after_effects_sys as ae;
 use bae_aex_host::ipc::CompInfo;
 
-use super::{STUB_SLOTS, Stub, bad, ok, stubs_of, table};
+use super::{STUB_SLOTS, Stub, bad, fresh, ok, stubs_of, table};
 use crate::host::{running, unsupported};
 
 /// Runs a script in BAE: its result as text, or its error.
@@ -58,6 +58,8 @@ thread_local! {
     /// How the scripts of the running idle hooks, or of a command that is not of a
     /// frame, reach BAE.
     static SCRIPT: RefCell<Option<*mut Script<'static>>> = const { RefCell::new(None) };
+    /// The project's timestamp after the last script of the command that runs.
+    static AFTER: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
 /// Whether the plug-in asked for idle time.
@@ -68,29 +70,41 @@ pub fn has_idle_hooks() -> bool {
 /// Runs the idle hooks once, `active_comp` the active item and `stamp` the
 /// project's timestamp; `script` runs the scripts they ask for.
 pub fn idle(active_comp: Option<CompInfo>, stamp: u64, script: &mut Script<'_>) {
+    with_idle(active_comp, stamp, script, hooks);
+}
+
+/// Runs the idle hooks once, in [`with_idle`].
+pub(crate) fn hooks() {
     let hooks = HOOKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    with_idle(active_comp, stamp, script, || {
-        let _doing = crate::crash::doing("an idle hook");
-        for (plugin, hook, hook_refcon) in hooks {
-            let refcon = crate::general::refcon(plugin);
-            // SAFETY: a hook the plug-in registered, with the refcons it gave.
-            let hook: ae::AEGP_IdleHook = unsafe { std::mem::transmute(hook) };
-            let mut sleep: ae::A_long = 0;
-            if let Some(hook) = hook {
-                // SAFETY: as above; `sleep` is the hook's out value.
-                let err = unsafe { hook(refcon as _, hook_refcon as _, &mut sleep) };
-                if err != ok() {
-                    eprintln!("bae-aex-runner: an idle hook failed ({err})");
-                }
+    let _doing = crate::crash::doing("an idle hook");
+    for (plugin, hook, hook_refcon) in hooks {
+        let refcon = crate::general::refcon(plugin);
+        // SAFETY: a hook the plug-in registered, with the refcons it gave.
+        let hook: ae::AEGP_IdleHook = unsafe { std::mem::transmute(hook) };
+        let mut sleep: ae::A_long = 0;
+        if let Some(hook) = hook {
+            // SAFETY: as above; `sleep` is the hook's out value.
+            let err = unsafe { hook(refcon as _, hook_refcon as _, &mut sleep) };
+            if err != ok() {
+                eprintln!("bae-aex-runner: an idle hook failed ({err})");
             }
         }
-    });
+    }
+}
+
+/// In [`with_idle`]: the active comp is another, or the project is at `stamp`.
+pub(crate) fn now(active_comp: Option<CompInfo>, stamp: u64) {
+    if let Some(idle) = IDLE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        idle.active_comp = active_comp;
+        idle.given = stamp;
+        idle.stamp = stamp;
+    }
 }
 
 /// Runs `f` in idle time: AE's answers are about `active_comp` and the
 /// project at `stamp`, and `script` runs the scripts asked for. One idle
 /// time at once.
-pub(super) fn with_idle<R>(
+pub(crate) fn with_idle<R>(
     active_comp: Option<CompInfo>,
     stamp: u64,
     script: &mut Script<'_>,
@@ -118,14 +132,19 @@ pub fn with_scripts<R>(script: &mut Script<'_>, f: impl FnOnce() -> R) -> R {
     // SAFETY: only the lifetime is erased; the pointer is taken away below, before
     // `script` goes.
     let erased: *mut Script<'static> = unsafe { std::mem::transmute(script as *mut Script<'_>) };
-    let outer = SCRIPT.replace(Some(erased));
+    let outer = (SCRIPT.replace(Some(erased)), AFTER.replace(None));
     let r = f();
-    SCRIPT.set(outer);
+    SCRIPT.set(outer.0);
+    AFTER.set(outer.1);
     r
 }
 
-/// The project's timestamp now (after a script the hooks ran changed it).
+/// The project's timestamp now (after a script changed it; 0: no script ran).
 pub fn set_idle_stamp(stamp: u64) {
+    if stamp == 0 {
+        return;
+    }
+    AFTER.set(Some(stamp));
     if let Some(idle) = IDLE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         idle.stamp = stamp;
     }
@@ -193,6 +212,15 @@ unsafe fn block<'a>(handle: ae::AEGP_MemHandle) -> Option<&'a mut Block> {
     there.then(|| unsafe { &mut *handle.cast::<Block>() })
 }
 
+/// A copy of what is in `handle`; `None`: it is no handle.
+///
+/// # Safety
+/// As [`block`].
+pub(super) unsafe fn bytes_of(handle: ae::AEGP_MemHandle) -> Option<Vec<u8>> {
+    // SAFETY: as the caller accepts.
+    unsafe { block(handle) }.map(|b| b.bytes.clone())
+}
+
 /// The bytes of `handle`, which is freed.
 ///
 /// # Safety
@@ -213,7 +241,7 @@ unsafe extern "C" fn new_mem(
     out: *mut ae::AEGP_MemHandle,
 ) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
-    match unsafe { out.as_mut() } {
+    match unsafe { fresh(out) } {
         Some(out) => {
             *out = new_block(vec![0; size as usize]);
             ok()
@@ -236,7 +264,7 @@ unsafe extern "C" fn free_mem(handle: ae::AEGP_MemHandle) -> ae::A_Err {
 /// resized).
 unsafe extern "C" fn lock_mem(handle: ae::AEGP_MemHandle, at: *mut *mut c_void) -> ae::A_Err {
     // SAFETY: a block; `at` is the plug-in's out value.
-    match unsafe { (block(handle), at.as_mut()) } {
+    match unsafe { (block(handle), fresh(at)) } {
         (Some(b), Some(out)) => {
             *out = b.bytes.as_mut_ptr().cast();
             ok()
@@ -256,7 +284,7 @@ unsafe extern "C" fn mem_size(
     size: *mut ae::AEGP_MemSize,
 ) -> ae::A_Err {
     // SAFETY: a block; `size` is the plug-in's out value.
-    match unsafe { (block(handle), size.as_mut()) } {
+    match unsafe { (block(handle), fresh(size)) } {
         (Some(b), Some(out)) => {
             *out = b.bytes.len() as ae::AEGP_MemSize;
             ok()
@@ -293,7 +321,7 @@ unsafe extern "C" fn mem_stats(
     size: *mut ae::A_long,
 ) -> ae::A_Err {
     // SAFETY: the plug-in's out values.
-    match unsafe { (count.as_mut(), size.as_mut()) } {
+    match unsafe { (fresh(count), fresh(size)) } {
         (Some(c), Some(s)) => {
             (*c, *s) = (0, 0);
             ok()
@@ -358,6 +386,8 @@ pub(super) unsafe extern "C" fn execute_script(
     result: *mut ae::AEGP_MemHandle,
     error: *mut ae::AEGP_MemHandle,
 ) -> ae::A_Err {
+    // SAFETY: the plug-in's out value.
+    let _ = unsafe { (fresh(result), fresh(error)) };
     if source.is_null() {
         return bad();
     }
@@ -383,10 +413,10 @@ pub(super) unsafe extern "C" fn execute_script(
     };
     // SAFETY: the plug-in's optional out values.
     unsafe {
-        if let Some(out) = result.as_mut() {
+        if let Some(out) = fresh(result) {
             *out = text_handle(text, platform != 0);
         }
-        if let Some(out) = error.as_mut() {
+        if let Some(out) = fresh(error) {
             *out = text_handle(failed, platform != 0);
         }
     }
@@ -406,15 +436,29 @@ pub(super) fn idle_comp() -> Option<CompInfo> {
         .and_then(|i| i.active_comp.clone())
 }
 
-/// The project's timestamps, in idle time.
+/// The project's timestamps, in idle time and while the user works with the plug-in.
 pub(super) fn idle_stamp() -> Option<Stamps> {
-    IDLE.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .map(|i| Stamps {
-            given: i.given,
-            now: i.stamp,
+    let idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
+    let idle = idle.as_ref().map(|i| Stamps {
+        given: i.given,
+        now: i.stamp,
+    });
+    idle.or_else(|| {
+        SCRIPT.with(|s| *s.borrow())?;
+        // SAFETY: called while the plug-in runs a command.
+        let frame = unsafe { running() }.and_then(|call| call.frame.as_ref());
+        let given = frame.map_or(0, |frame| frame.document());
+        Some(Stamps {
+            given,
+            now: AFTER.get().unwrap_or(given),
         })
+    })
+}
+
+/// Whether the project is another than the one of the frame that is open: what the plug-in
+/// had changed while the user works with it is there for it at once, as in AE.
+pub(super) fn moved_on() -> bool {
+    SCRIPT.with(|s| s.borrow().is_some()) && idle_stamp().is_some_and(|s| s.given != s.now)
 }
 
 /// The handle of item `id`, with what BAE said of it when it is a layer's
@@ -477,7 +521,7 @@ pub(super) fn run_script(source: &str) -> Option<Result<String, String>> {
 /// project the frame is of).
 pub(super) unsafe extern "C" fn current_timestamp(stamp: *mut ae::AEGP_TimeStamp) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
-    let Some(out) = (unsafe { stamp.as_mut() }) else {
+    let Some(out) = (unsafe { fresh(stamp) }) else {
         return bad();
     };
     let s = IDLE

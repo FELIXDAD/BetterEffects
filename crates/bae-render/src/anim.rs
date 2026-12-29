@@ -28,8 +28,8 @@ use crate::error::RenderError;
 use crate::eval::CompEvaluator;
 use crate::graph::MAX_DEPTH;
 use crate::input::{
-    CustomContent, FootageRef, FrameBlend, LayerContent, RenderComp, RenderEffect, RenderLayer,
-    RenderMask, TrackMatte, hash_value,
+    CustomContent, Dependency, FootageRef, FrameBlend, LayerContent, RenderComp, RenderEffect,
+    RenderLayer, RenderMask, TrackMatte, hash_value,
 };
 use crate::light::{Falloff, Light, LightKind, Material, ShadowMode};
 use crate::motion::{CompMotionBlur, LayerSample};
@@ -170,6 +170,37 @@ pub struct AnimEvaluator {
     /// The layer that goes on outside its in and out points
     /// ([`CompEvaluator::evaluate_beyond`]).
     beyond: Option<PrimPath>,
+    /// [`AnimEvaluator::only_seen`].
+    only_seen: bool,
+    /// Then only the layers of the comp that are marked are converted, the others keep their
+    /// places without anything in them.
+    needed: Option<Vec<bool>>,
+    /// With everything but their pictures ([`AnimEvaluator::evaluate_around`]).
+    told: bool,
+    /// The layer that is converted gets no picture: that costs.
+    bare: bool,
+}
+
+/// Which layers of `comp` an effect needs that reads its layer `path`: that one, its matte, those
+/// its own effects read, and so on; of an adjustment layer all that are below it.
+fn needed_for(comp: &EvaluatedComp, path: &PrimPath) -> Vec<bool> {
+    let place = |path: &PrimPath| comp.layers.iter().position(|l| l.path == *path);
+    let mut needed = vec![false; comp.layers.len()];
+    let mut next: Vec<usize> = place(path).into_iter().collect();
+    while let Some(i) = next.pop() {
+        if std::mem::replace(&mut needed[i], true) {
+            continue;
+        }
+        let layer = &comp.layers[i];
+        if layer.switches.adjustment || layer.kind == LayerKind::Adjustment {
+            next.extend(i + 1..comp.layers.len());
+        }
+        next.extend(layer.track_matte_layer);
+        let values = layer.effects.iter().flat_map(|e| e.params.values());
+        let read = values.filter_map(bae_model::Value::as_prim_ref);
+        next.extend(read.filter_map(place));
+    }
+    needed
 }
 
 /// Bumped when the fonts text can use change ([`fonts_changed`]).
@@ -221,7 +252,27 @@ impl AnimEvaluator {
             customs: rustc_hash::FxHashMap::default(),
             fonts: font_revision(),
             beyond: None,
+            only_seen: false,
+            needed: None,
+            told: false,
+            bare: false,
         }
+    }
+
+    /// [`CompEvaluator::evaluate_beyond`], where the layers `layer` does not need have no
+    /// picture and are not active, but are as they are otherwise: an effect of `layer` may
+    /// ask about them.
+    pub fn evaluate_around(
+        &mut self,
+        stage: &Stage,
+        comp: &PrimPath,
+        time: Time,
+        layer: &PrimPath,
+    ) -> Result<RenderComp, RenderError> {
+        self.told = true;
+        let out = self.evaluate_beyond(stage, comp, time, layer);
+        self.told = false;
+        out
     }
 
     /// Uses `assets` to find footage files.
@@ -270,6 +321,24 @@ impl AnimEvaluator {
     /// Render Settings ▸ Quality, Effects, Solo Switches and Guide Layers.
     pub fn set_layer_switches(&mut self, layers: LayerSwitchUse) {
         self.layers = Some(layers);
+        if self.only_seen {
+            self.leave_out();
+        }
+    }
+
+    /// For frames that are looked at: pre-comps nobody sees in them, and nothing uses, are left
+    /// out ([`bae_anim::OnlySeen`]).
+    #[must_use]
+    pub fn only_seen(mut self) -> Self {
+        self.only_seen = true;
+        self.leave_out();
+        self
+    }
+
+    fn leave_out(&mut self) {
+        let solo = self.layer_switches().solo;
+        self.inner
+            .set_only_seen(Some(crate::effect::only_seen(solo)));
     }
 
     fn layer_switches(&self) -> LayerSwitchUse {
@@ -421,10 +490,12 @@ impl AnimEvaluator {
                 max: MAX_DEPTH,
             });
         }
-        let ec = self
-            .inner
-            .evaluate_comp(stage, comp, time)
-            .map_err(|e| RenderError::Other(format!("{comp}: {e}")))?;
+        // (Kept for [`CompEvaluator::evaluate_beyond`], which asks for the same frame again.)
+        let ec = match depth {
+            0 => self.inner.evaluate_comp_shared(stage, comp, time),
+            _ => self.inner.evaluate_comp(stage, comp, time).map(Arc::new),
+        };
+        let ec = ec.map_err(|e| RenderError::Other(format!("{comp}: {e}")))?;
         self.convert(stage, &ec, depth)
     }
 
@@ -465,8 +536,10 @@ impl AnimEvaluator {
         instance: &[(&PrimPath, Time)],
         joined: Option<CompSwitches>,
     ) -> Result<RenderComp, RenderError> {
+        let needed = self.needed.take().filter(|_| depth == 0);
         #[cfg(feature = "media")]
         if depth == 0
+            && needed.is_none()
             && let Some(preview) = &mut self.preview_audio
         {
             preview.begin(stage, ec);
@@ -489,6 +562,7 @@ impl AnimEvaluator {
             shutter: [ec.motion_blur.shutter_angle, ec.motion_blur.shutter_phase],
             layers: Vec::with_capacity(ec.layers.len()),
             camera: active_camera(ec, self.layer_switches()),
+            default_camera: ec.default_camera.map(|c| camera_of(ec, &c)),
             lights: comp_lights(ec, self.layer_switches()).to_vec(),
             motion_blur: None,
             working_space: crate::input::project_working_space(stage),
@@ -498,7 +572,17 @@ impl AnimEvaluator {
         };
         let is_joined = joined.is_some();
         let switches = joined.unwrap_or_else(|| self.switches_of(ec));
-        let moving = self.motion_samples(stage, ec, instance, switches.shutter.as_deref())?;
+        // One layer that keeps still needs no shutter.
+        let still = needed.as_ref().is_some_and(|needed| {
+            let moves = |l: &EvaluatedLayer| {
+                blurred(l) || carries_blur(l) || collapsed(l).is_some_and(blurs_masks)
+            };
+            let masks = |l: &EvaluatedLayer| l.masks.iter().any(|m| blurs_mask(l, m));
+            let mut read = ec.layers.iter().zip(needed);
+            !read.any(|(l, needed)| *needed && (moves(l) || masks(l)))
+        });
+        let shutter = switches.shutter.as_deref().filter(|_| !still);
+        let moving = self.motion_samples(stage, ec, instance, shutter)?;
         let (blur, mut mask_motion, mut inside) = (moving.blur, moving.masks, moving.inside);
         let mut contents = moving.contents;
         let mut samples = match blur {
@@ -521,12 +605,32 @@ impl AnimEvaluator {
                     .filter(|times| !times.is_empty())
                     .map(Into::into),
             };
+            if needed.as_ref().is_some_and(|needed| !needed[i]) {
+                let mut out = RenderLayer::new(layer.path.clone(), LayerContent::None);
+                if self.told {
+                    self.bare = true;
+                    let told = self.layer(stage, ec, layer, depth, passed);
+                    self.bare = false;
+                    out = told?;
+                }
+                out.active = false;
+                rc.layers.push(out);
+                continue;
+            }
             let mut out = self.layer(stage, ec, layer, depth, passed)?;
             if let Some(s) = samples.get_mut(i) {
                 out.motion_samples = std::mem::take(s).into();
             }
             if let Some(drawn) = contents.get_mut(i) {
-                out.content_samples = std::mem::take(drawn).into();
+                let drawn = std::mem::take(drawn);
+                // Text that says something else than at the frame's time and does not change
+                // while the shutter is open is a layer like any other.
+                match drawn.first() {
+                    Some(first) if drawn.iter().all(|c| same_content(first, c)) => {
+                        out.content = first.clone();
+                    }
+                    _ => out.content_samples = drawn.into(),
+                }
             }
             // Layer > Mask > Motion Blur: the mask paths across the shutter.
             if let Some(masks) = mask_motion.get_mut(i) {
@@ -578,7 +682,8 @@ impl AnimEvaluator {
                 },
             );
         }
-        if depth == 0 {
+        // (One layer's conversion is part of its frame's.)
+        if depth == 0 && needed.is_none() {
             self.customs.retain(|_, (_, used)| std::mem::take(used));
         }
         Ok(rc)
@@ -622,6 +727,8 @@ impl AnimEvaluator {
         let mut layers: Vec<Vec<LayerSample>> = vec![Vec::new(); ec.layers.len()];
         // (`None`: as in the frame.)
         let mut contents: Vec<Vec<Option<LayerContent>>> = vec![Vec::new(); ec.layers.len()];
+        // What the text layers say as the shutter opens.
+        let mut said = vec![None; ec.layers.len()];
         let mut cameras = Vec::with_capacity(times.len());
         let mut lights = Vec::with_capacity(times.len());
         for &t in times {
@@ -688,6 +795,20 @@ impl AnimEvaluator {
                     && matches!(l.kind, LayerKind::Shape | LayerKind::Text)
                 {
                     let s = &at.layers[i];
+                    let mut changed = None;
+                    if l.kind == LayerKind::Text {
+                        // It says what it says as the shutter opens: a counter shows one
+                        // number (AE 26.2.1, issue 2832).
+                        let first = said[i].get_or_insert_with(|| s.text.clone());
+                        if let (Some(text), Some(first)) = (&s.text, &*first)
+                            && text != first
+                        {
+                            let mut then = s.clone();
+                            then.text = Some(Box::new(text.saying(first)));
+                            changed = Some(then);
+                        }
+                    }
+                    let s = changed.as_ref().unwrap_or(s);
                     contents[i].push((!same_drawing(l, s)).then(|| drawn(s)));
                 }
             }
@@ -799,7 +920,8 @@ impl AnimEvaluator {
         out.time_scale = l.timing.stretch_percent() / 100.;
         out.in_point = l.timing.in_point.min(l.timing.out_point);
         out.out_point = l.timing.out_point;
-        out.active = (l.active || self.beyond.as_ref() == Some(&l.path)) && guide_ok;
+        let goes_on = self.beyond.as_ref() == Some(&l.path);
+        out.active = (l.active || goes_on) && guide_ok && !self.bare;
         out.visible = switches.shows(l);
         out.adjustment = l.switches.adjustment || l.kind == LayerKind::Adjustment;
         out.transform = transform_2d(l);
@@ -824,6 +946,17 @@ impl AnimEvaluator {
             .and_then(|mode| l.track_matte_layer.map(|layer| TrackMatte { layer, mode }));
         if out.active {
             out.content = self.content(stage, l, depth, passed)?;
+            if let LayerSource::Asset { asset, time, .. } = &l.source {
+                out.source = Some(Dependency {
+                    path: asset.clone(),
+                    time: *time,
+                });
+            }
+            out.unseen = matches!(&out.content, LayerContent::Comp(_))
+                && matches!(&l.source, LayerSource::Comp { nested: Some(n), .. } if n.unseen);
+            if let (LayerKind::Null, LayerSource::Asset { info, .. }) = (&l.kind, &l.source) {
+                out.read_as = (info.kind == "solid").then(|| Box::new(solid(info)));
+            }
             for read in &l.read_precomps {
                 let Some(r) = ec.layers.iter().find(|r| r.path == read.layer) else {
                     continue;
@@ -893,6 +1026,7 @@ impl AnimEvaluator {
             // The fx switch turns the whole effect stack off; All On turns even
             // the effects on that are off themselves (AE 26.2.1).
             let all_on = switches.effects == SwitchUse::Checked;
+            out.effects_off = !l.effects.is_empty() && !switches.effects.of(l.switches.effects);
             out.effects = l
                 .effects
                 .iter()
@@ -996,7 +1130,8 @@ impl AnimEvaluator {
         else {
             return;
         };
-        if asset.value("has_audio").and_then(Value::as_bool) != Some(true) {
+        let comp = asset.prim_type() == Some(&bae_model::PrimType::COMP);
+        if !comp && asset.value("has_audio").and_then(Value::as_bool) != Some(true) {
             return;
         }
         let comp_duration = stage
@@ -1005,6 +1140,12 @@ impl AnimEvaluator {
             .and_then(Value::as_time)
             .unwrap_or(Time::MAX);
         let timing = bae_anim::layer_timing(&view, comp_duration);
+        if timing.stretch_percent() < 0.0 {
+            // No sound at all, not even a line for silence.
+            let none = Value::FloatList(Vec::new());
+            fx.params.push((crate::effect::AUDIO_VISUAL_VALUES, none));
+            return;
+        }
         let sound = bae_media::ItemSound::of(&asset);
         // AE's waveform reads the whole samples within the duration.
         let count = if spectrum {
@@ -1013,7 +1154,23 @@ impl AnimEvaluator {
             (duration * f64::from(RATE)).floor()
         }
         .max(1.0) as usize;
-        let samples = if let Some(preview) = &mut self.preview_audio {
+        let samples = if comp {
+            // Mixed as it is heard: its layers' own places, levels and switches count.
+            let layer = layer.clone();
+            let frames = crate::eval::EvaluatorFrames {
+                stage,
+                evaluator: self,
+            };
+            let Some(sound) = crate::graph::comp_sound(&frames, &layer) else {
+                return;
+            };
+            let rate = f64::from(RATE);
+            let place = (timing, start, count, channel);
+            visual_audio::window(rate, 2, place, |first, count, hear| {
+                hear(&sound.read(first as f64 / rate, count as usize, RATE)?);
+                Ok(())
+            })
+        } else if let Some(preview) = &mut self.preview_audio {
             let at = bae_model::asset::sound_time(&asset, timing.layer_time(ec.time));
             match preview.source(&asset, at, &mut self.spectrum_plans) {
                 Ok(Some(source)) => visual_audio::AudioWindows::read_source(
@@ -1124,19 +1281,16 @@ impl AnimEvaluator {
                     Ok(LayerContent::Comp(Arc::new(rc)))
                 }
                 None => {
-                    self.warn(format!("{}: pre-comp {comp} is missing or cyclic", l.path));
+                    let why = match depth + 1 >= bae_anim::MAX_NESTING {
+                        true => format!("inside {} others, more than can be drawn", depth + 1),
+                        false => "missing or cyclic".to_owned(),
+                    };
+                    self.warn(format!("{}: pre-comp {comp} is {why}", l.path));
                     Ok(LayerContent::None)
                 }
             },
             LayerSource::Asset { asset, time, info } => Ok(match info.kind.as_str() {
-                "solid" => LayerContent::Solid {
-                    color: info
-                        .solid_color
-                        .unwrap_or([0.5, 0.5, 0.5, 1.0])
-                        .map(|v| v as f32),
-                    width: info.width,
-                    height: info.height,
-                },
+                "solid" => solid(info),
                 "footage" | "sequence" | "placeholder"
                     if let Some((proxy, file)) = self.proxy_for(stage, asset, false) =>
                 {
@@ -1213,6 +1367,10 @@ impl AnimEvaluator {
                         .prim(asset)
                         .map_or(0, |v| bae_model::asset::file_revision(&v))
                         .hash(&mut h);
+                    let layer = stage
+                        .prim(asset)
+                        .and_then(|v| bae_model::art_layer::ArtLayer::from_asset(&v));
+                    layer.hash(&mut h);
                     let color = crate::input::FootageColor::of(stage, asset);
                     color.hash(&mut h);
                     LayerContent::Custom(CustomContent {
@@ -1224,6 +1382,7 @@ impl AnimEvaluator {
                         data: Arc::new(crate::input::VectorFootageRef {
                             asset: asset.clone(),
                             file,
+                            layer,
                             color,
                         }),
                     })
@@ -1244,6 +1403,18 @@ impl AnimEvaluator {
                 _ => LayerContent::None,
             }),
         }
+    }
+}
+
+/// A solid's colour and size.
+fn solid(info: &bae_anim::AssetInfo) -> LayerContent {
+    LayerContent::Solid {
+        color: info
+            .solid_color
+            .unwrap_or([0.5, 0.5, 0.5, 1.0])
+            .map(|v| v as f32),
+        width: info.width,
+        height: info.height,
     }
 }
 
@@ -1276,11 +1447,18 @@ impl CompEvaluator for AnimEvaluator {
         worker.set_motion_blur(self.motion_blur);
         worker.set_frame_blending(self.frame_blending);
         worker.layers = self.layers;
+        if self.only_seen {
+            worker = worker.only_seen();
+        }
         Some(Box::new(worker))
     }
 
     fn solo_counts(&self) -> bool {
         self.layer_switches().solo
+    }
+
+    fn guides_count(&self) -> bool {
+        self.layer_switches().guides
     }
 
     fn footage_file(&self, asset: &bae_model::PrimView<'_>) -> Option<std::path::PathBuf> {
@@ -1306,9 +1484,19 @@ impl CompEvaluator for AnimEvaluator {
         time: Time,
         layer: &PrimPath,
     ) -> Result<RenderComp, RenderError> {
+        let error = |e| RenderError::Other(format!("{comp}: {e}"));
+        let mut ec = (self.inner.evaluate_comp_shared(stage, comp, time)).map_err(error)?;
+        let needed = needed_for(&ec, layer);
+        // Left out, as nobody sees it, and here is somebody who does.
+        let unseen = |l: &EvaluatedLayer| matches!(&l.source, LayerSource::Comp { nested: Some(nested), .. } if nested.unseen);
+        if ec.layers.iter().zip(&needed).any(|(l, n)| *n && unseen(l)) {
+            let whole = (self.inner).evaluate_comp_seeing(stage, comp, time, layer);
+            ec = Arc::new(whole.map_err(error)?);
+        }
         self.beyond = Some(layer.clone());
-        let out = self.eval(stage, comp, time, 0);
-        self.beyond = None;
+        self.needed = Some(needed);
+        let out = self.convert(stage, &ec, 0);
+        (self.beyond, self.needed) = (None, None);
         out
     }
 
@@ -1425,6 +1613,16 @@ fn custom(provider: &str, l: &EvaluatedLayer, hash: impl FnOnce(&mut FxHasher)) 
         hash: h.finish(),
         data: Arc::new(l.clone()),
     })
+}
+
+/// Whether two contents of [`custom`] are drawn the same.
+fn same_content(a: &LayerContent, b: &LayerContent) -> bool {
+    match (a, b) {
+        (LayerContent::Custom(a), LayerContent::Custom(b)) => {
+            (a.hash, &a.provider, &a.prim) == (b.hash, &b.provider, &b.prim)
+        }
+        _ => false,
+    }
 }
 
 /// What shape or text layer `l` draws.
@@ -1606,6 +1804,7 @@ fn draw_as_draft(comp: &mut RenderComp) {
     };
     dark(&mut comp.lights);
     sharp(&mut comp.camera);
+    sharp(&mut comp.default_camera);
     if let Some(blur) = &mut comp.motion_blur {
         let blur = Arc::make_mut(blur);
         blur.cameras.iter_mut().for_each(sharp);
@@ -1656,8 +1855,12 @@ fn active_camera(ec: &EvaluatedComp, switches: LayerSwitchUse) -> Option<Camera>
             cameras.find(|l| switches.shows(l))?
         }
     };
-    let c: &CameraState = layer.camera.as_ref()?;
-    Some(Camera {
+    Some(camera_of(ec, layer.camera.as_ref()?))
+}
+
+/// The camera `c` of `ec`, as it is drawn through.
+fn camera_of(ec: &EvaluatedComp, c: &CameraState) -> Camera {
+    Camera {
         world: c.world_matrix,
         zoom: c.zoom,
         // Advanced 3D draws none (AE 26.2.1).
@@ -1667,7 +1870,7 @@ fn active_camera(ec: &EvaluatedComp, switches: LayerSwitchUse) -> Option<Camera>
         blur_level: c.blur_level,
         iris: c.iris,
         projection: crate::camera::Projection::Perspective,
-    })
+    }
 }
 
 /// Leaves of a layer at Wireframe quality what AE 26.2.1 draws of it: a white
