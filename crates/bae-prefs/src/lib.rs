@@ -462,6 +462,9 @@ pub mod keys {
     pub const PERFORMANCE_LEVEL: &str = "memory_cpu.performance_level";
     /// BAE: the level was asked for when BAE started for the first time (no control).
     pub const LEVEL_ASKED: &str = "memory_cpu.performance_level_asked";
+    /// BAE: Microsoft's current software graphics card was offered, and the answer was no (no
+    /// control).
+    pub const SOFTWARE_CARD_DECLINED: &str = "memory_cpu.software_card_declined";
     /// BAE: how large a frame is while it plays: `full`, `hd` or `half_hd` at most.
     pub const PLAY_SIZE: &str = "memory_cpu.play_size";
     /// BAE: frames of an export under way at once.

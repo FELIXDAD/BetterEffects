@@ -1080,6 +1080,34 @@ fn crash_repair_options_come_before_home() {
     assert!(welcome_open(&h), "Home after Continue");
 }
 
+/// Without a graphics card, and with an old software one in Windows: the current one is offered
+/// over Home, with Microsoft's terms; a "no" is kept, and the way back opens the window again.
+#[test]
+fn the_software_graphics_card_is_offered_once() {
+    use crate::ui::software_card as card;
+    let mut g = Gui::new();
+    g.workspace.start_without_project();
+    g.workspace.offer_software_card();
+    let mut h = gui_with(g);
+    settle(&mut h);
+    let asks = |h: &Ui| find_texts(h, |t| t == card::WHY).len();
+    assert_eq!((asks(&h), welcome_open(&h)), (1, true));
+    assert!(find_text(&h, card::TERMS).is_some());
+    let no = button(&h, "Not Now").expect("Not Now");
+    let above = h.ctx.layer_id_at(no.center()).expect("a layer");
+    assert_eq!(above.id, egui::Id::new("bae.software-card"));
+    let declined =
+        |h: &Ui| (h.state().prefs.current()).bool(bae_prefs::keys::SOFTWARE_CARD_DECLINED);
+    assert!(!declined(&h));
+    click_at(&mut h, no.center());
+    settle(&mut h);
+    assert_eq!((asks(&h), declined(&h)), (0, true));
+    assert!(h.state_mut().workspace.take_settings_requests().is_empty());
+    h.state_mut().dispatch(Invocation::new(card::FETCH));
+    settle(&mut h);
+    assert_eq!(asks(&h), 1);
+}
+
 /// What the last session left is asked about as BAE starts, in the frame Home first comes in: the
 /// question is over Home, and its buttons work (a person saw only Home, while a screen reader
 /// heard the question).

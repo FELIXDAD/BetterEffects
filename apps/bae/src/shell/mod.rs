@@ -2936,6 +2936,9 @@ impl Shell {
             } else if request == crate::ui::crash_repair::START_IN_SAFE_MODE {
                 // Crash Repair Options: the user chose it, no second question.
                 self.quit(event_loop, &restart_in_safe_mode());
+            } else if request == ui::software_card::RESTART {
+                let params = serde_json::json!({ "restart": true });
+                self.quit(event_loop, &Invocation::with_params(ids::QUIT, params));
             } else if request == "startup_repair.start_in_safe_mode" {
                 self.workspace.alert(PendingAlert {
                     alert: Alert::new(
@@ -3258,6 +3261,7 @@ impl Shell {
             && !std::mem::replace(&mut self.styles_lack_told, true)
         {
             self.set_notice(tr(STYLES_LACK).to_owned());
+            self.link_to_software_card();
         }
     }
 
@@ -3272,6 +3276,33 @@ impl Shell {
                 | crate::document::StorageNotice::Recovered(text),
             ) => self.set_notice(text),
             None => {}
+        }
+    }
+
+    /// Without a graphics card and with an old software one in Windows: offers the current one,
+    /// once; after a "no" says at every start what that means, with a way to it.
+    fn offer_software_card(&mut self) {
+        let declined = self
+            .prefs
+            .current()
+            .bool(bae_prefs::keys::SOFTWARE_CARD_DECLINED);
+        if !declined && starts_for_its_user() {
+            self.workspace.offer_software_card();
+            return;
+        }
+        self.set_notice(tr(ui::software_card::LEFT).to_owned());
+        self.link_to_software_card();
+    }
+
+    /// The notice has a way to the current software card, where there is one to have.
+    fn link_to_software_card(&mut self) {
+        if bae_gpu::software_card::is_wanted()
+            && let Some(view) = &mut self.view
+        {
+            view.status.notice_action = Some(ui::NoticeAction {
+                label: tr("Download...").to_owned(),
+                invocation: Invocation::new(ui::software_card::FETCH),
+            });
         }
     }
 
@@ -5440,8 +5471,11 @@ impl ApplicationHandler<UserEvent> for Shell {
                     win_dpi::watch(hwnd);
                 }
                 let software = view.gpu.capabilities().software;
+                let old = bae_gpu::software_card::is_wanted();
                 self.view = Some(view);
-                if software
+                if old && self.smoke.is_none() {
+                    self.offer_software_card();
+                } else if software
                     && self.smoke.is_none()
                     && self
                         .prefs

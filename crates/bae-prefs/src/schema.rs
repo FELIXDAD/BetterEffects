@@ -386,6 +386,12 @@ pub static HIDDEN: &[Pref] = &[
         "The Performance Level Was Asked For",
         false,
     ),
+    // BAE: no graphics card, and the current software one is not wanted: asked no more.
+    b(
+        crate::keys::SOFTWARE_CARD_DECLINED,
+        "The Software Graphics Card Was Declined",
+        false,
+    ),
     // BAE: the folders added on the page Plug-in & Script Folders, one on each line.
     text(crate::keys::ADDED_FOLDERS, "Added Folders", ""),
 ];

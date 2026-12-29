@@ -33,6 +33,7 @@ TESTS = [
     ("auto_save", "eyes", 25, []),
     ("card_gone", "eyes", 20, []),
     ("no_card_styles", "eyes", 10, []),
+    ("software_card", "eyes", 20, []),
     ("h265", "eyes", 25, []),
     ("panel_checks", "eyes", 5, []),
     ("covered_panel", "eyes", 10, []),

@@ -1022,6 +1022,8 @@ impl GpuContext {
 const MOST_OF_THE_BUDGET: u8 = 95;
 
 fn create_instance(desc: &GpuContextDescriptor) -> wgpu::Instance {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    crate::software_card::load();
     let mut flags = wgpu::InstanceFlags::from_build_config();
     // With this flag, which builds with debug assertions have, Windows' shader compiler does
     // not optimize: tests drew what a package did not (#2246). WGPU_DEBUG=1 still asks for it.
