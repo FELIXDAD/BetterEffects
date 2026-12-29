@@ -80,7 +80,7 @@ impl Builder<'_, '_> {
                     continue;
                 }
                 let mut covered: Vec<_> = (users.iter())
-                    .filter_map(|(_, i)| self.covers(comp, &comp.layers[*i], region, scale))
+                    .filter_map(|(_, i)| self.matte_part(comp, &comp.layers[*i], region, scale))
                     .collect();
                 parts.extend(joined(&mut covered).map(|part| (matte, part)));
             }
@@ -90,7 +90,7 @@ impl Builder<'_, '_> {
 
     /// The texels of `region` that `layer` covers, as far as is known before it is planned:
     /// a plain picture that is not turned, whose effects draw nothing around it.
-    fn covers(
+    fn matte_part(
         &mut self,
         comp: &RenderComp,
         layer: &RenderLayer,

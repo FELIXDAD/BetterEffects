@@ -2256,7 +2256,8 @@ struct Builder<'a, 'f> {
     cut: Option<Cut>,
     /// Of the comp whose layers are planned.
     readers: shown::Readers,
-    shared: shared::Shared,
+    /// Of the same comp.
+    mattes: shared::Shared,
     /// How the layer is drawn whose effects are planned.
     drawing: Option<Drawing>,
     /// Plan up to this effect only: what it gets.
@@ -2482,7 +2483,7 @@ impl<'a, 'f> Builder<'a, 'f> {
             soon: None,
             cut: None,
             readers: Default::default(),
-            shared: Default::default(),
+            mattes: Default::default(),
             drawing: None,
             until: None,
             ready: Vec::new(),
@@ -2791,10 +2792,10 @@ impl Builder<'_, '_> {
         let (entire, reach, measured) = (self.entire, self.reach, self.measured);
         (self.entire, self.reach, self.measured) = (false, IRect::EMPTY, drawn_only);
         let readers = std::mem::take(&mut self.readers);
-        let shared = std::mem::take(&mut self.shared);
+        let mattes = std::mem::take(&mut self.mattes);
         let node =
             self.plan_composite(comp, first_layer, rect, scale, depth, cacheable, drawn_only);
-        (self.readers, self.shared) = (readers, shared);
+        (self.readers, self.mattes) = (readers, mattes);
         (self.entire, self.reach, self.measured) = (entire, reach, measured);
         node
     }
@@ -2921,7 +2922,7 @@ impl Builder<'_, '_> {
         let gentle = |index: usize| split_hairs.is_none_or(|top| index <= top);
         let cover = self.cover(comp, first_layer, region, scale);
         self.readers = self.readers(comp, &cover.hidden, region, scale);
-        self.shared = self.shared_mattes(comp, &cover.hidden, region, scale);
+        self.mattes = self.shared_mattes(comp, &cover.hidden, region, scale);
         if cover.all.is_none()
             && let Some(sky) = self.sky_op(comp, region, scale, depth)?
         {
@@ -5675,7 +5676,7 @@ impl Builder<'_, '_> {
             return Ok(None);
         }
         // For several layers at once, where that is less to draw.
-        let part = self.shared.part(comp, index, needed);
+        let part = self.mattes.part(comp, index, needed);
         let needed = part.unwrap_or(needed);
         visiting.push(index);
         let before = std::mem::replace(&mut self.reach, IRect::EMPTY);
