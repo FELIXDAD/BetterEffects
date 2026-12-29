@@ -104,7 +104,7 @@ class Market(Mouse):
     def cards(self):
         """The middle of where the cards are, or what is installed: right of the categories, below the field."""
         left = self.rect(ALL)
-        right = self.rect(rFILE)
+        right = self.rect(FILE)
         return ((left[2] + right[2]) / 2, right[3] + 260)
 
     def shown(self, pattern):
