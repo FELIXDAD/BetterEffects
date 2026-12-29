@@ -16,6 +16,8 @@ pub struct UiOutput {
     pub textures_delta: egui::TexturesDelta,
     /// Scale of the pass.
     pub pixels_per_point: f32,
+    /// `shapes` as they are drawn, once somebody looked ([`UiRenderer::looks_new`]).
+    pub drawn: Option<Vec<egui::ClippedPrimitive>>,
 }
 
 /// Draws egui output into any texture view of the configured format, on the
@@ -59,6 +61,19 @@ struct Kept {
     pieces: Vec<Piece>,
     ppp: f32,
     ground: egui::Color32,
+}
+
+impl UiOutput {
+    /// Its shapes as they are drawn, in the colors of Preferences > Appearance > Skin and
+    /// Color Theme.
+    fn take_drawn(&mut self, ctx: &egui::Context) -> Vec<egui::ClippedPrimitive> {
+        self.drawn.take().unwrap_or_else(|| {
+            let shapes = std::mem::take(&mut self.shapes);
+            let mut jobs = ctx.tessellate(shapes, self.pixels_per_point);
+            bae_ui::theme::apply_appearance(&mut jobs);
+            jobs
+        })
+    }
 }
 
 impl UiRenderer {
@@ -330,10 +345,8 @@ impl UiRenderer {
         let device = gpu.device();
         let queue = gpu.queue();
         self.upload_textures(gpu, &mut output.textures_delta);
-        let mut paint_jobs = egui_ctx.tessellate(output.shapes, output.pixels_per_point);
-        // Preferences > Appearance > Skin and Color Theme, the window behind
-        // the panels included.
-        bae_ui::theme::apply_appearance(&mut paint_jobs);
+        let mut paint_jobs = output.take_drawn(egui_ctx);
+        // (The window behind the panels has the theme's color, too.)
         let clear = bae_ui::theme::shade(clear);
         let screen = egui_wgpu::ScreenDescriptor {
             size_in_pixels,
@@ -405,6 +418,32 @@ impl UiRenderer {
         self.free_textures(&mut output.textures_delta);
     }
 
+    /// Whether a window of `size` that shows the last picture of that size looks other than
+    /// `output`. Always, where its pictures do not stay.
+    pub fn looks_new(
+        &mut self,
+        gpu: &GpuContext,
+        egui_ctx: &egui::Context,
+        output: &mut UiOutput,
+        size: [u32; 2],
+        ground: egui::Color32,
+    ) -> bool {
+        if self.kept.is_none() || self.hdr.is_some() {
+            return true;
+        }
+        self.upload_textures(gpu, &mut output.textures_delta);
+        let ppp = output.pixels_per_point;
+        let jobs = output.take_drawn(egui_ctx);
+        let ground = bae_ui::theme::shade(ground);
+        let pieces = kept::pieces(&jobs, ppp, size, &self.images);
+        output.drawn = Some(jobs);
+        let last = self.kept.iter().flatten().rfind(|k| {
+            let of = [k.texture.width(), k.texture.height()];
+            of == size && k.ppp == ppp && k.ground == ground
+        });
+        last.is_none_or(|k| k.pieces != pieces)
+    }
+
     /// Whether what is drawn into `target` is put together from the picture there was.
     fn keeps(&self, target: &wgpu::TextureView, size: [u32; 2], extended: bool) -> bool {
         let to = target.texture();
@@ -469,6 +508,11 @@ impl UiRenderer {
                 jobs
             }
         };
+        let share = parts
+            .as_ref()
+            .map_or(whole, |p| p.iter().map(|p| kept::size(*p)).sum());
+        let share = share as f64 / whole as f64;
+        tracing::debug!(target: "bae_frame", share, pieces = jobs.len(), "what changed is drawn");
         let (device, queue) = (gpu.device(), gpu.queue());
         let mut commands = Vec::new();
         if !jobs.is_empty() || parts.is_none() {
@@ -1176,6 +1220,7 @@ mod tests {
             shapes: Vec::new(),
             textures_delta: first.textures_delta,
             pixels_per_point: 1.0,
+            drawn: None,
         };
         renderer.render(
             gpu,
@@ -1292,6 +1337,7 @@ mod tests {
                         shapes: out.shapes.clone(),
                         textures_delta: out.textures_delta.clone(),
                         pixels_per_point: out.pixels_per_point,
+                        drawn: None,
                     };
                     let view = target.create_view(&Default::default());
                     let ground = egui::Color32::from_gray(30);
@@ -1350,6 +1396,7 @@ mod tests {
                     shapes: Vec::new(),
                     textures_delta: first.take().unwrap_or_default(),
                     pixels_per_point: 1.0,
+                    drawn: None,
                 };
                 renderer.render(
                     &gpu,
@@ -1449,6 +1496,7 @@ mod tests {
                     shapes: Vec::new(),
                     textures_delta: first.take().unwrap_or_default(),
                     pixels_per_point: 1.0,
+                    drawn: None,
                 };
                 let view = texture.create_view(&Default::default());
                 // (A pipeline of another format panics here.)
@@ -1584,6 +1632,7 @@ mod tests {
                     shapes: Vec::clone(&shapes),
                     textures_delta: textures.take().unwrap_or_default(),
                     pixels_per_point: 1.0,
+                    drawn: None,
                 },
                 &target.create_view(&Default::default()),
                 [8, 8],
@@ -1640,6 +1689,7 @@ mod tests {
                     shapes: shapes.clone(),
                     textures_delta: first.take().unwrap_or_default(),
                     pixels_per_point: 1.0,
+                    drawn: None,
                 };
                 let view = target.create_view(&Default::default());
                 renderer.render(&gpu, &ctx, output, &view, [8, 8], egui::Color32::BLACK);

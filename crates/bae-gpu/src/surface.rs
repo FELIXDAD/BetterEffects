@@ -279,6 +279,8 @@ pub struct WindowSurface {
     /// To be configured before the next frame: the last configure failed (see
     /// [`WindowSurface::reconfigure`]), or the frames have another format from now on.
     unconfigured: bool,
+    /// [`Self::made`].
+    made: u64,
     /// The window edge is being dragged (see [`WindowSurface::set_live_resize`]).
     live_resize: bool,
     /// Since when there is no frame to draw in ([`WindowSurface::behind`]).
@@ -354,6 +356,7 @@ impl WindowSurface {
             sdr_format,
             configured: false,
             unconfigured: false,
+            made: 0,
             behind: None,
             live_resize: false,
             #[cfg(windows)]
@@ -538,6 +541,12 @@ impl WindowSurface {
         }
         self.configured = true;
         self.unconfigured = error.is_some();
+        self.made += 1;
+    }
+
+    /// Another number each time the window has new images, with nothing in them.
+    pub fn made(&self) -> u64 {
+        self.made
     }
 
     /// Acquires the next frame. Returns `Ok(None)` when this frame should be

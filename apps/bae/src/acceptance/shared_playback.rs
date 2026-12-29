@@ -281,6 +281,7 @@ fn shared_playback_panels() {
                     shapes: out.shapes,
                     textures_delta: out.textures_delta,
                     pixels_per_point: out.pixels_per_point,
+                    drawn: None,
                 },
                 &view,
                 size,
