@@ -267,7 +267,6 @@ impl FootageStatus {
     pub fn try_again(&self) {
         let mut state = self.state.lock().unwrap();
         state.again = true;
-        state.tried.files.lock().unwrap().clear();
     }
 
     /// A new set of references needs its first scan before the viewer can
@@ -344,6 +343,9 @@ impl FootageStatus {
                         // they are only unreadable.)
                         let files = previous.files_that(|why| *why != Unavailable::Missing);
                         files.iter().for_each(|path| library.invalidate(path));
+                        // (Not before that: somebody still at it would find it as it was, and
+                        // nobody would try it again.)
+                        tried.files.lock().unwrap().clear();
                     }
                     let mut next = check(&inputs, library.as_deref(), &mut look.lock().unwrap());
                     let (due, retry) = match &library {

@@ -36,10 +36,20 @@ const AT_ONCE: usize = 8;
 #[derive(Default)]
 pub(super) struct Rows {
     wanted: Mutex<Vec<Job>>,
-    made: Mutex<Vec<(PrimPath, u64, Option<Small>)>>,
+    made: Mutex<Vec<Made>>,
+}
+
+struct Made {
+    /// [`Job::project`]
+    project: u64,
+    item: PrimPath,
+    key: u64,
+    small: Option<Small>,
 }
 
 struct Job {
+    /// [`crate::session::Session::project`]: what comes when another one is open is not taken.
+    project: u64,
     item: PrimPath,
     /// What of ([`key_of`]).
     key: u64,
@@ -59,7 +69,12 @@ impl Rows {
             return true;
         }
         let small = make(&job);
-        self.made.lock().unwrap().push((job.item, job.key, small));
+        self.made.lock().unwrap().push(Made {
+            project: job.project,
+            item: job.item,
+            key: job.key,
+            small,
+        });
         job.ctx.request_repaint();
         true
     }
@@ -131,8 +146,8 @@ impl RowPictures {
         let now: Vec<_> = made.drain(..now).collect();
         let more = !made.is_empty();
         drop(made);
-        for (item, key, small) in now {
-            self.put(ctx, item, key, small);
+        for made in now.into_iter().filter(|made| made.project == project) {
+            self.put(ctx, made.item, made.key, made.small);
         }
         if more {
             ctx.request_repaint();
@@ -231,6 +246,7 @@ impl RowPictures {
             let file = files.files.get(item)?;
             let layer = LayerImage::from_asset(&cx.stage.prim(item)?);
             Some(Job {
+                project: self.project,
                 item: item.clone(),
                 key: key_of(files, file, layer.as_ref()),
                 file: file.clone(),
