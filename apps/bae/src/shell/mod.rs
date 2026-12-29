@@ -1874,6 +1874,17 @@ impl Shell {
                             files::left_out_text(&done.target, &left_out),
                         )));
                     }
+                    if let Some(seen) = self.document.take_seen() {
+                        let (text, more) = files::seen_text(&done.target, &seen);
+                        if more {
+                            let alert = Alert::ok(AlertKind::Warning, text);
+                            self.workspace.alert(PendingAlert::new(alert));
+                        } else {
+                            // (Not that the project is saved.)
+                            self.saving = None;
+                            self.set_notice(text);
+                        }
+                    }
                     self.pending.extend(after);
                 }
                 Err(error) if error.is::<crate::document::SaveCanceled>() => {

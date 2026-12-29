@@ -54,7 +54,8 @@ pub use error::{NOT_KEPT, PackageError};
 pub use fonts::{Embedding, FontFile, FontFinder, install_font_finder, installed_font_finder};
 pub use pack::{
     FontPolicy, OpenedProject, PackOptions, PackSource, TrimMode, TrimOptions, UnpackReport,
-    WriteOptions, collect_files, open_project, pack, read_manifest, scan, unpack,
+    WriteOptions, collect_files, open_project, pack, read_manifest, save_without_history, scan,
+    unpack,
 };
 pub use report::{
     AssetReport, AssetStatus, FontReport, FontStatus, PackageReport, PackageStats, ReportKind,

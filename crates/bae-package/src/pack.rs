@@ -4,6 +4,8 @@
 //!   file stored uncompressed under `assets/` (zip64 for large media);
 //! - [`collect_files`] writes a `.bae` with the footage in a folder next to
 //!   it (AE *Collect Files*);
+//! - [`save_without_history`] writes either of the two kinds of project file
+//!   as a package has it, a `.bae` without the footage (*Save As*);
 //! - [`scan`] reports what either would do without writing anything;
 //! - [`unpack`] turns a `.baez` back into a `.bae` and its footage.
 //!
@@ -28,9 +30,9 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use bae_model::asset::{is_absolute, name_of, to_slash};
+use bae_model::asset::{Place, is_absolute, join_relative, name_of, to_slash};
 use bae_model::{
-    AssetFile, AuthorId, Command as _, CommandRegistry, OpenOptions, PrimPath, PrimTree, Project,
+    AssetFile, AuthorId, CommandRegistry, OpenOptions, PrimPath, PrimTree, Project,
     ProjectManifest, Stage, Sublayer, Time, Value, WriteJob,
 };
 use schemars::JsonSchema;
@@ -38,7 +40,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clean;
 use crate::collect::{AssetEntry, AssetKind, CollectOptions, Inventory, collect};
-use crate::commands::{SetAssetFiles, write_stored_file};
+use crate::commands::write_stored_file;
 use crate::container::{ASSETS_DIR, PackageReader};
 use crate::error::{PackageError, io_err};
 use crate::fonts::{self, Embedding, FONTS_DIR, FontFinder, installed_font_finder};
@@ -341,6 +343,31 @@ pub(crate) struct Plan {
     /// One per `inventory.fonts`.
     pub(crate) fonts: Vec<PlannedFont>,
     warnings: Vec<Warning>,
+    /// The footage stays where it is.
+    stays: Option<Stays>,
+}
+
+/// How a project says where its footage is that does not go with it.
+#[derive(Debug)]
+struct Stays {
+    /// Where the project goes.
+    to: Place,
+    /// What its relative paths start at now.
+    from: Option<PathBuf>,
+}
+
+impl Stays {
+    fn named(&self, file: &AssetFile) -> AssetFile {
+        let mut file = file.clone();
+        // Known only from where the project is.
+        if !file.is_embedded()
+            && !is_absolute(&file.original)
+            && let (Some(base), Some(relative)) = (&self.from, &file.relative)
+        {
+            file.original = to_slash(&join_relative(base, relative));
+        }
+        file.alone_at(&self.to)
+    }
 }
 
 /// What happens to a font.
@@ -370,6 +397,7 @@ impl Plan {
             movies: Vec::new(),
             fonts: Vec::new(),
             warnings: Vec::new(),
+            stays: None,
         };
         let options = PackOptions {
             fonts: FontPolicy::Embed,
@@ -380,6 +408,14 @@ impl Plan {
     }
 
     fn build(source: &PackSource<'_>, options: &PackOptions) -> Result<Self, PackageError> {
+        Self::build_as(source, options, None)
+    }
+
+    fn build_as(
+        source: &PackSource<'_>,
+        options: &PackOptions,
+        stays: Option<Stays>,
+    ) -> Result<Self, PackageError> {
         let mut mappings = source
             .manifest
             .map(|m| m.path_mappings.clone())
@@ -412,6 +448,7 @@ impl Plan {
                 continue;
             };
             if options.project_only
+                || (stays.is_some() && !file.is_embedded())
                 || (!entry.is_used() && (!options.include_unused || options.reduce))
             {
                 item.status = AssetStatus::Excluded;
@@ -476,6 +513,7 @@ impl Plan {
             movies: Vec::new(),
             fonts: Vec::new(),
             warnings: Vec::new(),
+            stays,
         };
         plan.plan_fonts(source.font_finder, source.location, options);
         plan.warn(options);
@@ -558,7 +596,10 @@ impl Plan {
         options: &PackOptions,
     ) {
         let installed = installed_font_finder();
-        let finder = finder.or(installed.as_deref());
+        // (Those that are in the project's file go along.)
+        let finder = finder
+            .or(installed.as_deref())
+            .filter(|_| self.stays.is_none());
         let embed = options.fonts == FontPolicy::Embed && !options.project_only;
         let packaged = self.package_fonts(location);
         let wanted: Vec<String> = self
@@ -1013,6 +1054,12 @@ impl Plan {
             .iter()
             .filter_map(|i| {
                 let file = i.entry.file.clone()?;
+                if let Some(stays) = self.stays.as_ref().filter(|_| i.packaged_as.is_none()) {
+                    return Some(Relink {
+                        path: i.entry.path.clone(),
+                        file: stays.named(&file),
+                    });
+                }
                 let file = AssetFile {
                     original: name_of(&file.original).to_owned(),
                     ..file
@@ -1124,6 +1171,7 @@ impl Plan {
             external_projects: self.inventory.external_projects.clone(),
             warnings: self.warnings.clone(),
             says_folders: Vec::new(),
+            far_footage: 0,
             stats,
         }
     }
@@ -1137,17 +1185,16 @@ impl Plan {
         from: &str,
     ) -> Result<Project, PackageError> {
         let mut stage = copy_stage(source.stage)?;
-        let mut registry = CommandRegistry::with_builtins();
-        registry.register(SetAssetFiles)?;
+        let registry = CommandRegistry::with_builtins();
         let author = packer();
         let relinks = self.relinks(from);
         if !relinks.is_empty() {
-            registry.execute(
-                &mut stage,
-                &author,
-                SetAssetFiles::ID,
-                serde_json::json!({ "assets": relinks }),
-            )?;
+            stage.transact(&author, "package", |tx| {
+                for asset in &relinks {
+                    write_stored_file(tx, &asset.path, &asset.file)?;
+                }
+                Ok::<_, bae_model::CommandError>(())
+            })?;
         }
         if options.reduce && !options.project_only {
             let unused_assets = self
@@ -1180,13 +1227,22 @@ impl Plan {
             let prim = PrimPath::new(text).is_ok_and(|p| stage.has_prim(&p));
             (!prim).then(|| file_name_of(text)).flatten()
         };
-        let stage = stage.without_history(&author, &mut |tree| drop_paths(tree, &file_name))?;
+        let stage = stage.without_history(&author, &mut |tree| {
+            if self.stays.is_none() {
+                drop_paths(tree, &file_name);
+            }
+        })?;
         let mut project = Project::from_stage(stage);
         // Of the manifest only what is known: where a team's footage is, the user's workspace
         // and what another version notes there stay here.
         let view = source.manifest.and_then(|m| m.extra.get(VIEW));
         if let Some(view) = view.map(|view| view_of(view, &project.stage)) {
             project.manifest.extra.insert(VIEW.to_owned(), view);
+        }
+        if let Some(m) = source.manifest.filter(|_| self.stays.is_some())
+            && !crate::embed::outside(&project.stage).is_empty()
+        {
+            project.manifest.path_mappings.clone_from(&m.path_mappings);
         }
         let note = PackageNote {
             tool: format!("bae-package {}", env!("CARGO_PKG_VERSION")),
@@ -1224,11 +1280,13 @@ fn write_out(
     project: &mut Project,
     output: &Path,
     files: &[bae_model::BaezAsset],
+    stays: bool,
+    job: WriteJob<'_>,
 ) -> Result<(), PackageError> {
-    let look = |file: &Path| clean::look(file, &packer(), files);
+    let look = |file: &Path| clean::look(file, &packer(), files, stays);
     let job = WriteJob {
         look: Some(&look),
-        ..WriteJob::default()
+        ..job
     };
     project.write_package(output, files, job)?;
     Ok(())
@@ -1579,7 +1637,44 @@ pub fn pack(
     options: &PackOptions,
     write: WriteOptions,
 ) -> Result<PackageReport, PackageError> {
-    let mut plan = Plan::build(source, options)?;
+    pack_as(source, output, options, write, None, WriteJob::default())
+}
+
+/// *Save As* without the edit history: the project as [`pack`] writes it, at `output` as a
+/// `.baez` with its footage, or alone as a `.bae`. Of a `.bae` the footage stays where it is,
+/// and is found there on this computer: from the project where it is near, else by its whole
+/// path ([`PackageReport::far_footage`]). What is in the project's own file goes along. The open
+/// project stays as it is.
+pub fn save_without_history(
+    source: &PackSource<'_>,
+    output: &Path,
+    job: WriteJob<'_>,
+) -> Result<PackageReport, PackageError> {
+    let options = PackOptions {
+        fonts: FontPolicy::Embed,
+        ..PackOptions::default()
+    };
+    let write = WriteOptions { overwrite: true };
+    let stays = (!is_baez(output)).then(|| Stays {
+        to: Place::of(output),
+        from: source
+            .location
+            .and_then(bae_model::project::base_dir)
+            .map(Path::to_owned),
+    });
+    pack_as(source, output, &options, write, stays, job)
+}
+
+fn pack_as(
+    source: &PackSource<'_>,
+    output: &Path,
+    options: &PackOptions,
+    write: WriteOptions,
+    stays: Option<Stays>,
+    job: WriteJob<'_>,
+) -> Result<PackageReport, PackageError> {
+    let mut plan = Plan::build_as(source, options, stays)?;
+    let stays = plan.stays.is_some();
     if output.is_dir() {
         return Err(PackageError::OutputExists(output.to_owned()));
     }
@@ -1615,10 +1710,15 @@ pub fn pack(
     }
     source.check()?;
     source.report(assets.len(), assets.len(), "");
-    write_out(&mut project, output, &assets)?;
+    write_out(&mut project, output, &assets, stays, job)?;
     drop(staging);
 
-    let mut report = plan.report(ReportKind::Baez, Some(output), bytes);
+    let kind = match stays {
+        true => ReportKind::Alone,
+        false => ReportKind::Baez,
+    };
+    let mut report = plan.report(kind, Some(output), bytes);
+    report.far_footage = crate::embed::outside(&project.stage).len();
     report.stats.output_bytes = fs::metadata(output).ok().map(|m| m.len());
     report.tell_folders(clean::says_folders(&project.stage));
     Ok(report)
@@ -1680,7 +1780,7 @@ pub fn collect_files(
     }
     source.check()?;
     // Last: the project is there only with everything it needs.
-    write_out(&mut project, output, &fonts)?;
+    write_out(&mut project, output, &fonts, false, WriteJob::default())?;
     drop(staging);
     let mut report = plan.report(ReportKind::Folder, Some(output), bytes);
     report.stats.output_bytes = Some(collected.finish());

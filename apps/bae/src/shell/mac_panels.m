@@ -1,5 +1,6 @@
 // AppKit runs these modal interactions on the shell's main thread.
 #import <AppKit/AppKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <UserNotifications/UserNotifications.h>
 
 @interface BAEImportOptions : NSObject <NSOpenSavePanelDelegate>
@@ -103,6 +104,65 @@ NSArray<NSURL *> *bae_import_panel(NSView *owner, bool multiple, NSArray<NSStrin
     *createComp = create.state == NSControlStateValueOn;
     *importKind = kind.indexOfSelectedItem;
     return panel.URLs;
+}
+
+/// The file types of the Save As panel, and its check box.
+@interface BAESaveOptions : NSObject
+@property(weak) NSSavePanel *panel;
+@property(strong) NSArray<NSString *> *extensions;
+@property(strong) NSButton *check;
+@end
+
+@implementation BAESaveOptions
+- (void)typeChanged:(NSPopUpButton *)types {
+    NSInteger at = types.indexOfSelectedItem;
+    if (at < 0) return;
+    NSString *extension = self.extensions[at];
+    UTType *type = [UTType typeWithFilenameExtension:extension];
+    if (type) self.panel.allowedContentTypes = @[type];
+    self.check.enabled = ![extension isEqualToString:@"aep"];
+}
+@end
+
+/// labels: the panel's, the file types', the check box's and its tool tip.
+NSURL *bae_save_panel(NSView *owner, NSArray<NSString *> *labels, NSArray<NSString *> *types,
+                      NSArray<NSString *> *extensions, NSString *folder, NSString *name,
+                      bool *checked) NS_RETURNS_RETAINED;
+NSURL *bae_save_panel(NSView *owner, NSArray<NSString *> *labels, NSArray<NSString *> *types,
+                      NSArray<NSString *> *extensions, NSString *folder, NSString *name,
+                      bool *checked) {
+    NSSavePanel *panel = NSSavePanel.savePanel;
+    panel.message = labels[0];
+    panel.nameFieldStringValue = name;
+    if (folder.length) panel.directoryURL = [NSURL fileURLWithPath:folder isDirectory:YES];
+    NSPopUpButton *kind = [NSPopUpButton new];
+    [kind addItemsWithTitles:types];
+    NSUInteger at = [extensions indexOfObject:name.pathExtension.lowercaseString];
+    [kind selectItemAtIndex:at == NSNotFound ? 0 : (NSInteger)at];
+    NSButton *check = [NSButton checkboxWithTitle:labels[2] target:nil action:nil];
+    check.toolTip = labels[3];
+    __attribute__((objc_precise_lifetime)) BAESaveOptions *follow = [BAESaveOptions new];
+    follow.panel = panel;
+    follow.extensions = extensions;
+    follow.check = check;
+    kind.target = follow;
+    kind.action = @selector(typeChanged:);
+    [follow typeChanged:kind];
+    NSStackView *kindRow = [NSStackView stackViewWithViews:@[[NSTextField labelWithString:labels[1]], kind]];
+    NSStackView *options = [NSStackView stackViewWithViews:@[kindRow, check]];
+    options.orientation = NSUserInterfaceLayoutOrientationVertical;
+    options.alignment = NSLayoutAttributeLeading;
+    options.edgeInsets = NSEdgeInsetsMake(8, 12, 8, 12);
+    panel.accessoryView = options;
+    if (owner.window) {
+        [panel beginSheetModalForWindow:owner.window completionHandler:^(NSModalResponse result) { (void)result; }];
+    }
+    NSModalResponse result = [panel runModal];
+    kind.target = nil;
+    (void)follow;
+    if (result != NSModalResponseOK) return nil;
+    *checked = check.enabled && check.state == NSControlStateValueOn;
+    return panel.URL;
 }
 
 void bae_dock_progress(int percent) {

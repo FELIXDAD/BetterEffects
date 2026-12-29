@@ -119,6 +119,7 @@ use bae_ui::{ActionHandler, ActionInfo, KeymapBindings, MenuItemSpec, PanelKind,
 pub use ae_panels::character::installed_fonts_changed;
 pub use bae_effects::registries::ae_effect_lookup;
 pub use dialogs::ae_import::text as ae_import_text;
+pub use dialogs::package_project::{SAYS_FOLDERS, said_at};
 pub use dialogs::{MotionDialogs, SharedDialogs};
 pub use display_color::{ExtendedDisplay, set_extended_display};
 pub use gpu_preview::{PreviewEffects, PreviewSources};

@@ -36,12 +36,14 @@ mod package_tests;
 pub mod put_away;
 mod saving;
 use saving::Kind;
-pub use saving::SaveCanceled;
+pub use saving::{SaveCanceled, SeenSaved};
 #[cfg(test)]
 mod single_file_tests;
 pub(crate) mod stored;
 #[cfg(all(test, feature = "profile-sync"))]
 mod sync_perf;
+#[cfg(test)]
+mod without_history_tests;
 pub use aep::{AeRead, AepSource, save_ae};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -2233,6 +2235,14 @@ impl Document {
         }
         self.leave_ae()?;
         self.begin_save(path, Kind::Copy)
+    }
+
+    /// Save As without the edit history: what is seen now is written to `path`, a BAE project,
+    /// in new documents. The open project stays as and where it is
+    /// ([`Document::take_seen`]).
+    pub fn save_without_history(&mut self, path: &Path) -> anyhow::Result<()> {
+        self.leave_ae()?;
+        self.begin_save(path, Kind::Seen)
     }
 
     /// Save a Copy As 25.x, 24.x, 23.x: an AE project the older After Effects `to`

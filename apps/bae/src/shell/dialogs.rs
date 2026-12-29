@@ -95,6 +95,33 @@ impl FileDialogs for Native {
                     (tr("After Effects Project (.aep)"), "aep"),
                 ],
                 parent: self.parent.as_deref().and_then(hwnd),
+                check: None,
+            })
+            .map(|(path, _)| path)
+        }
+    }
+
+    fn pick_save_as(&mut self, name: &str, dir: Option<&Path>) -> Option<(PathBuf, bool)> {
+        let types = [
+            (tr("BAE Project"), "bae"),
+            (tr("BAE Package"), "baez"),
+            (tr("After Effects Project (.aep)"), "aep"),
+        ];
+        let check = tr(crate::files::WITHOUT_HISTORY);
+        #[cfg(target_os = "macos")]
+        {
+            let tip = tr(crate::files::WITHOUT_HISTORY_TIP);
+            super::mac_panels::save_as(self.parent.as_deref(), name, dir, &types, [check, tip])
+        }
+        #[cfg(windows)]
+        {
+            super::win_save::pick(&super::win_save::SaveRequest {
+                title: tr("Save As"),
+                name,
+                dir,
+                types: &types,
+                parent: self.parent.as_deref().and_then(hwnd),
+                check: Some(check),
             })
         }
     }

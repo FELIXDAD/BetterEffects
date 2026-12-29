@@ -26,7 +26,7 @@ use crate::container::ASSETS_DIR;
 use crate::error::PackageError;
 use crate::fonts::{FONTS_DIR, FontFinder};
 use crate::pack::{Names, PackSource, Plan, sanitize};
-use crate::report::FontStatus;
+use crate::report::{FontStatus, PackageReport};
 use crate::resolve::{AssetLocator, FileSource, is_baez};
 
 /// What is not in the project's file after a save.
@@ -43,6 +43,29 @@ pub struct LeftOut {
 }
 
 impl LeftOut {
+    /// What the package of `report` went without.
+    pub fn of(report: &PackageReport) -> Self {
+        let mut out = LeftOut {
+            projects: report.external_projects.clone(),
+            ..LeftOut::default()
+        };
+        for asset in report.missing() {
+            let name = asset.name.clone();
+            let name = name.unwrap_or_else(|| asset.path.name().to_owned());
+            let place = shown(asset.original.as_deref().unwrap_or_default()).into_owned();
+            if !out.missing.contains(&(name.clone(), place.clone())) {
+                out.missing.push((name, place));
+            }
+        }
+        for font in report.fonts.iter().filter(|font| !font.embedded) {
+            match font.status {
+                FontStatus::Missing => out.missing_fonts.push(font.name.clone()),
+                _ => out.fonts.push(font.name.clone()),
+            }
+        }
+        out
+    }
+
     pub fn is_empty(&self) -> bool {
         self == &LeftOut::default()
     }

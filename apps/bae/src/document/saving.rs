@@ -20,7 +20,7 @@ use bae_model::loro::VersionVector;
 use bae_model::project::{Saved, sublayer_file};
 use bae_model::{ProjectContents, ProjectError, ProjectManifest, Stage, WriteJob};
 use bae_package::embed::{self, Carried, Footage, Preparation};
-use bae_package::{AssetLocator, LeftOut, PackSource};
+use bae_package::{AssetLocator, LeftOut, PackSource, PackageReport};
 use bae_sync::{DocKey, Line, ProjectDocs};
 
 use super::{
@@ -38,6 +38,9 @@ pub(super) enum Kind {
     Project,
     /// Save a Copy: the open project stays where it is, and unsaved.
     Copy,
+    /// Save As without the edit history: a copy of what is seen now
+    /// ([`bae_package::save_without_history`]).
+    Seen,
     /// The named versions and branches only ([`Document::save_versions`]).
     /// `asked`: the user hears if they are not written.
     Versions { asked: bool },
@@ -62,6 +65,44 @@ pub(super) struct Job {
     /// What is not in the file of a project that carries its footage.
     left_out: Option<LeftOut>,
     progress: Arc<Progress>,
+    /// Of [`Kind::Seen`] instead of all that.
+    seen: Option<Seen>,
+}
+
+/// The project as it is seen, read on the save thread.
+struct Seen {
+    read: Box<dyn FnOnce() -> bae_model::Result<Stage> + Send>,
+    manifest: ProjectManifest,
+    /// Where the files embedded in it are.
+    location: Option<PathBuf>,
+}
+
+impl Seen {
+    fn write(self, target: &Path, progress: &Progress) -> anyhow::Result<PackageReport> {
+        let stage = (self.read)()?;
+        let source = PackSource {
+            manifest: Some(&self.manifest),
+            ..PackSource::stage(&stage, self.location.as_deref())
+        };
+        let copied = |copied: u64, total: u64, _: &str| progress.report(copied, total);
+        let job = WriteJob {
+            progress: Some(&copied),
+            cancel: Some(&progress.cancel),
+            ..WriteJob::default()
+        };
+        Ok(bae_package::save_without_history(&source, target, job)?)
+    }
+}
+
+/// What the user is told of a copy without the edit history ([`Document::take_seen`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SeenSaved {
+    /// What is not in one that carries its footage.
+    pub left_out: LeftOut,
+    /// How much footage says where it is on this computer.
+    pub far: usize,
+    /// Where else a folder of this computer is named, as the user finds it.
+    pub says: Vec<String>,
 }
 
 /// The open project, to list its footage on the save thread: that takes
@@ -126,6 +167,8 @@ pub(super) enum Step {
     /// before it is written.
     Found(Box<(Preparation, Job)>),
     Written(Box<Written>),
+    /// [`Kind::Seen`].
+    Seen(Box<PackageReport>),
     /// The folder's project is written as one file next to it, which may have
     /// taken long. Our link to the folder has to let go before the file takes
     /// its place: [`Upgrading::finish`].
@@ -147,6 +190,10 @@ impl Job {
     }
 
     fn write(mut self) -> anyhow::Result<Step> {
+        if let Some(seen) = self.seen.take() {
+            let report = seen.write(&self.target, &self.progress)?;
+            return Ok(Step::Seen(Box::new(report)));
+        }
         if let Some((shown, carried)) = self.footage.take() {
             let cancel = Some(&self.progress.cancel);
             let footage = shown.footage();
@@ -339,6 +386,8 @@ pub(super) struct Saves {
     left_out: Option<LeftOut>,
     /// What was said about this project so far.
     said: LeftOut,
+    /// A copy without the edit history was written ([`Document::take_seen`]).
+    seen: Option<SeenSaved>,
 }
 
 impl Document {
@@ -388,6 +437,26 @@ impl Document {
     /// (`.baez`), once: again only when others are missing.
     pub fn take_left_out(&mut self) -> Option<LeftOut> {
         self.saves.left_out.take()
+    }
+
+    /// A copy without the edit history was written: what to tell of it, once.
+    pub fn take_seen(&mut self) -> Option<SeenSaved> {
+        self.saves.seen.take()
+    }
+
+    fn note_seen(&mut self, begun: &Begun, report: &PackageReport) {
+        let says = report.says_folders.iter();
+        self.saves.seen = Some(SeenSaved {
+            // (A `.bae` is without its footage and fonts as ever.)
+            left_out: match is_baez(&begun.target) {
+                true => LeftOut::of(report),
+                false => LeftOut::default(),
+            },
+            far: report.far_footage,
+            says: says
+                .map(|said| bae_ui_motion::said_at(self.stage(), said))
+                .collect(),
+        });
     }
 
     /// The project carries its footage, and has some since it was opened or
@@ -483,6 +552,15 @@ impl Document {
                     result: Err(error),
                 });
             }
+            Ok(Step::Seen(report)) => {
+                let begun = self.saves.running.take().expect("just polled").begun;
+                self.note_seen(&begun, &report);
+                return Some(self.begin_waiting().unwrap_or(SaveDone {
+                    target: begun.target,
+                    copy: true,
+                    result: Ok(()),
+                }));
+            }
             Ok(Step::Versions(_)) => unreachable!("handled above"),
             Ok(Step::Upgrade(upgrading)) => match self.finish_upgrade(upgrading) {
                 Ok(()) => return None,
@@ -492,7 +570,7 @@ impl Document {
             Err(error) => Err(error),
         };
         let begun = self.saves.running.take().expect("just polled").begun;
-        let (old, copy) = (begun.target.clone(), begun.kind == Kind::Copy);
+        let (old, copy) = (begun.target.clone(), begun.kind != Kind::Project);
         // (Renamed while it was open.)
         let written = result.as_ref().map(|written| written.saved.path.clone());
         let target = written.unwrap_or_else(|_| old.clone());
@@ -578,13 +656,18 @@ impl Document {
         self.run_save(job, begun)
     }
 
-    fn shown(&self) -> Shown {
+    /// Where the files embedded in the project are.
+    fn files_at(&self) -> Option<PathBuf> {
         // An untitled project may have some from its template.
         let package = self.assets.package().map(bae_package::PackageReader::path);
+        package.or(self.project.location()).map(Path::to_owned)
+    }
+
+    fn shown(&self) -> Shown {
         Shown {
             stage: self.main_stage().whole_copy(),
             manifest: self.project.manifest.clone(),
-            location: package.or(self.project.location()).map(Path::to_owned),
+            location: self.files_at(),
         }
     }
 
@@ -625,11 +708,17 @@ impl Document {
                     let (found, job) = *found;
                     return self.write_found(found, job, begun);
                 }
+                Ok(Step::Seen(report)) => {
+                    self.note_seen(&begun, &report);
+                    return Ok(());
+                }
                 step => step,
             };
             let result = step.and_then(|step| match step {
                 Step::Written(written) => Ok(*written),
-                Step::Found(_) | Step::Versions(_) => unreachable!("handled above"),
+                Step::Found(_) | Step::Seen(_) | Step::Versions(_) => {
+                    unreachable!("handled above")
+                }
                 Step::Upgrade(upgrading) => {
                     let (link, alone) = self.let_go_to_upgrade(&mut begun);
                     upgrading.finish(link, alone)
@@ -783,11 +872,17 @@ impl Document {
             in_place,
             copy: kind == Kind::Copy,
             upgrade,
-            footage: (is_baez(target) || !in_place)
+            footage: (kind != Kind::Seen && (is_baez(target) || !in_place))
                 .then(|| (self.shown(), self.saves.carried.clone())),
             found: Preparation::default(),
             left_out: None,
             progress: Arc::default(),
+            seen: (kind == Kind::Seen).then(|| Seen {
+                // (Of the branch that is edited, not of the main line: it is what is seen.)
+                read: self.stage().snapshot_reader(),
+                manifest: self.project.manifest.clone(),
+                location: self.files_at(),
+            }),
         };
         let begun = Begun {
             kind,
@@ -841,7 +936,7 @@ impl Document {
         {
             self.say_left_out(left_out, begun.in_place && begun.kind == Kind::Project);
         }
-        if begun.generation != self.generation || begun.kind == Kind::Copy {
+        if begun.generation != self.generation || begun.kind != Kind::Project {
             // Another project is open by now, or it was a copy.
             return result.map(|written| {
                 if written.saved.lost_files {

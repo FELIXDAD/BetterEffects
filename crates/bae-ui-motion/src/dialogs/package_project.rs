@@ -57,7 +57,8 @@ const OTHER_PROJECTS: &str = "Other projects it refers to, not included:";
 const NOT_TRIMMED: &str = "Movies that cannot be trimmed, included whole:";
 const TRIM_FAILED: &str = "Movies whose trimming failed, included whole:";
 const NOT_SMALLER: &str = "Movies that trimming does not make smaller, included whole:";
-const SAYS_FOLDERS: &str = "These still name folders of this computer, as they were written:";
+/// Before the places where a folder is named ([`said_at`]).
+pub const SAYS_FOLDERS: &str = "These still name folders of this computer, as they were written:";
 /// Missing files the warnings name before the rest is only counted.
 const NAMED: usize = 10;
 
@@ -657,7 +658,7 @@ pub(super) fn reason(error: &PackageError) -> String {
 }
 
 /// Where the user finds what names a folder: "Film ▸ Title ▸ Blur: Radius".
-fn said_at(stage: &Stage, said: &SaysFolder) -> String {
+pub fn said_at(stage: &Stage, said: &SaysFolder) -> String {
     let mut names = Vec::new();
     let mut at = Some(said.path.clone());
     while let Some(path) = at {

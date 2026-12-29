@@ -19,6 +19,8 @@ pub enum ReportKind {
     Baez,
     /// A project folder was written ("collect files").
     Folder,
+    /// The project was written alone, its footage stays where it is.
+    Alone,
 }
 
 /// What happened to one asset.
@@ -171,7 +173,15 @@ pub struct PackageReport {
     /// as they are: another expression could give another picture.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub says_folders: Vec<SaysFolder>,
+    /// Footage that stays where it is, too far from the project for it to say how to get there
+    /// from itself: it says the whole path.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub far_footage: usize,
     pub stats: PackageStats,
+}
+
+fn is_none(n: &usize) -> bool {
+    *n == 0
 }
 
 /// One of [`PackageReport::says_folders`].

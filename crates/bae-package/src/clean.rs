@@ -18,11 +18,13 @@ use crate::report::SaysFolder;
 const MANIFEST: &str = "project.json";
 
 /// Reads the project written at `file` by `author` again: in it is what is to be in it, with
-/// `files`, and nothing else.
+/// `files`, and nothing else. `stays`: its footage stays where it is, so where that is may be
+/// said.
 pub(crate) fn look(
     file: &Path,
     author: &AuthorId,
     files: &[BaezAsset],
+    stays: bool,
 ) -> Result<(), ProjectError> {
     let wrong = |what: &str| Err(ProjectError::NotKept(what.to_owned()));
     let opened = fs::File::open(file).map_err(|source| ProjectError::Io {
@@ -53,15 +55,15 @@ pub(crate) fn look(
             })?;
         Ok::<_, ProjectError>(bytes)
     };
-    let json = read(MANIFEST)?;
-    let manifest = parse_manifest(&json)?;
-    let extra = manifest
-        .extra
-        .keys()
-        .find(|k| ![MANIFEST_KEY, VIEW].contains(&k.as_str()));
+    let mut manifest = parse_manifest(&read(MANIFEST)?)?;
+    if stays {
+        manifest.path_mappings.clear();
+    }
+    let known = |key: &String| [MANIFEST_KEY, VIEW].contains(&key.as_str());
+    let json = serde_json::to_vec(&manifest).map_err(|e| ProjectError::Manifest(e.to_string()))?;
     if manifest.layer_stack != [root.clone()]
         || !manifest.path_mappings.is_empty()
-        || extra.is_some()
+        || !manifest.extra.keys().all(known)
         || names_folder(&json)
     {
         return wrong(MANIFEST);
@@ -70,7 +72,7 @@ pub(crate) fn look(
     if project.authors().iter().any(|who| who != author.as_str()) {
         return wrong(&format!("{layer}, authors"));
     }
-    for path in project.paths() {
+    for path in project.paths().filter(|_| !stays) {
         let spec = project.spec(path).expect("listed");
         let places = [attrs::ORIGINAL, attrs::RELATIVE].iter();
         let places = places.filter_map(|attr| spec.attrs.get(*attr)?.value.as_ref()?.as_str());
@@ -215,7 +217,7 @@ mod tests {
         let file = dir.path().join("a.bae");
         let packer = AuthorId::new("system:package").unwrap();
         let looked = |project: &Project| {
-            let look = |file: &Path| look(file, &packer, &[]);
+            let look = |file: &Path| look(file, &packer, &[], false);
             let job = bae_model::WriteJob {
                 look: Some(&look),
                 ..Default::default()
