@@ -1,0 +1,23 @@
+name: tmp market timing
+on: { push: { branches: ['tmp/market-timing'] } }
+permissions: { contents: read }
+jobs:
+  timing:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          for v in 0.2.7 0.2.8 0.2.9 0.2.10; do gh release download v$v --repo ${{ github.repository }} -p "BAE-$v-x86_64-windows.zip" -D zip; mkdir -p versions/$v; (cd versions/$v && 7z x -y ../../zip/BAE-$v-x86_64-windows.zip > /dev/null); ls versions/$v | head -3; done
+      - shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes psutil --quiet
+          New-Item -ItemType Directory -Force out | Out-Null
+          $env:PYTHONIOENCODING = 'utf-8'
+          python tools/windows/extra_walk.py versions out 2>&1 | Tee-Object out/said.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: timing, path: "out/**/*.png\nout/**/*.txt", retention-days: 5 }
