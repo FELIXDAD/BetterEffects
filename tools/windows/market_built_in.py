@@ -12,6 +12,7 @@ import glob
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 
@@ -104,15 +105,13 @@ def again(bae, exe, out, comp=True):
     return new, Chinese(new, os.path.join(out, "picture.png")).ready_for(comp)
 
 
-def picture(d, project, to):
-    """What the first frame of the project's composition looks like."""
-    to = to.replace("\\", "/")
-    d.script(f'var p = app.project; for (var i = 1; i <= p.numItems; i++) if (p.item(i).name == "C") p.item(i).saveFrameToPng(0, new File("{to}")); 1')
-    from PIL import Image
-
-    until(lambda: os.path.isfile(to) and os.path.getsize(to) > 0, 90, "the picture of " + project)
-    time.sleep(1)
-    return Image.open(to).convert("RGBA").tobytes()
+def drawn(exe, home, project, to):
+    """What `bae render` makes of the project's composition."""
+    done = subprocess.run([exe, "render", project, "--comp", "C", "-o", to], env={**os.environ, "BAE_HOME": home}, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
+    assert done.returncode == 0, done.stderr[-600:]
+    with open(to, "rb") as file:
+        return file.read()
 
 
 def new_user(exe, out, results):
@@ -213,7 +212,6 @@ def from_before(old, exe, out, results):
         film = os.path.join(out, "before.bae").replace("\\", "/")
         d.script(f'app.project.save(new File("{film}")); 1')
         until(lambda: os.path.isfile(film), 30, "project")
-        old_picture = picture(d, "before", os.path.join(out, "before.png"))
         bae.shot("before")
 
         # (Without a composition: the old project is opened, and there is nothing to save.)
@@ -226,12 +224,10 @@ def from_before(old, exe, out, results):
         results.add(good, f"what was never installed is there now: {found}")
         good, found = d.finds("像素抖动", "^像素抖动$")
         results.add(good and found.count("像素抖动") == 1, f"what was removed is there again, once: {found}")
-        d.script(f'app.open(new File("{film}")); 1')
-        d.settle()
-        new_picture = picture(d, "after", os.path.join(out, "after.png"))
-        bae.shot("the old project")
-        results.add(new_picture == old_picture, "the old project draws the same picture, to the bit")
+        bae.shot("found after the update")
         bae.process.kill()
+        before, after = (drawn(e, bae.home, film, os.path.join(out, n)) for e, n in ((old, "before.png"), (exe, "after.png")))
+        results.add(before == after, "the old project draws the same picture in both, to the byte")
     except BaseException:
         bae.shot("stopped")
         bae.process.kill()
