@@ -227,7 +227,7 @@ fn bump_maps_are_made_of_all_the_colours_of_a_file() {
         file("green.png", true, false),
     );
     let whole = file("whole.png", false, true);
-    let mut draw = |name: &str, file: &Path| {
+    let draw = |name: &str, file: &Path| {
         let mut comp = RenderComp::new(PrimPath::new("/comps/main").unwrap(), 240, 160);
         let mut layer = picture("a", file);
         layer.effects = vec![RenderEffect {
