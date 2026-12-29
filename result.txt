@@ -1,0 +1,23 @@
+win-a: of 5e4fc61b2d3c3b65280cdb5e1aabe8cf6d269c2a (tmp: train 311 of try/0211), 23:24 UTC
+RED 101 279s  -p bae-model: 230 passed, 1 failed, 1 ignored
+test project::tail::tests::people_who_save_at_once_lose_nothing ... FAILED
+test project::tests::a_path_built_with_slashes_is_the_one_a_listing_gives ... ok
+test project::tests::a_share_without_a_full_sync_saves_and_a_disk_error_still_fails ... ok
+test project::tail::tests::a_new_file_in_the_making_is_waited_for ... ok
+thread '<unnamed>' (9548) panicked at crates\bae-model\src\project\tail.rs:2065:21:
+assertion failed: has(&now, "/A") && !now.had_unfinished_save()
+stack backtrace:
+   0: std::panicking::panic_handler
+thread 'project::tail::tests::people_who_save_at_once_lose_nothing' (8996) panicked at crates\bae-model\src\project\tail.rs:2073:27:
+called `Result::unwrap()` on an `Err` value: Any { .. }
+stack backtrace:
+   0: std::panicking::panic_handler
+test result: FAILED. 105 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.19s
+
+error: test failed, to rerun pass `-p bae-model --lib`
+     Running tests\at_end.rs (target\debug\build\bae-model/af289daddb909f1a\out\at_end-af289daddb909f1a.exe)
+
+running 20 tests
+error: 1 target failed:
+    `-p bae-model --lib`
+ok 332s  -p bae-agent: 92 passed, 0 failed, 0 ignored
