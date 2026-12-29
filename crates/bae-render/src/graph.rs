@@ -4898,7 +4898,28 @@ impl Builder<'_, '_> {
                 roi = bounds_chain[i + 1];
                 rois[i + 1] = roi;
             }
-            roi = effect.required_input(&params, roi, bounds_chain[i]);
+            // Those before it may have made far more than shows (tiles of ten times the
+            // layer): then only what it needs of that is drawn, as on an adjustment layer. A
+            // plug-in is told how large all of it is, and gets the part around what shows. Up
+            // to three times the layer nothing is cut, wherever that lies: the same bits then.
+            let own = units(&content_rect, scale);
+            let near = nearby(roi, own);
+            let fits = |all: &IRect| near.contains(all) || nearby(own, own).contains(all);
+            let far = i > 0 && !fits(&bounds_chain[i]);
+            let there = match far && effect.goes_by_all() {
+                true => bounds_chain[i].intersect(&near),
+                false => bounds_chain[i],
+            };
+            let shows = far.then(|| effect.shown_input(&params, roi)).flatten();
+            roi = effect.required_input(&params, roi, there);
+            if let Some(shows) = shows {
+                let part = roi.intersect(&shows);
+                // (Of nothing a corner, for an effect before it that draws all the same.)
+                roi = match part.is_empty() {
+                    true => IRect::new(roi.x0, roi.y0, roi.x0 + 1, roi.y0 + 1).intersect(&roi),
+                    false => part,
+                };
+            }
             rois[i] = roi;
         }
         let has_effects = !effects.is_empty();
@@ -8099,6 +8120,13 @@ fn on_grid(rect: IRect, cell: i32) -> IRect {
         |v: i32| -(-v).div_euclid(cell) * cell,
     );
     IRect::new(down(rect.x0), down(rect.y0), up(rect.x1), up(rect.y1))
+}
+
+/// `shown` and as much on each side as that, or `own`, is large.
+fn nearby(shown: IRect, own: IRect) -> IRect {
+    let x = shown.width().max(own.width()) as i32;
+    let y = shown.height().max(own.height()) as i32;
+    IRect::new(shown.x0 - x, shown.y0 - y, shown.x1 + x, shown.y1 + y)
 }
 
 /// How many texels `transform` moves by, when it moves by whole ones and does nothing
