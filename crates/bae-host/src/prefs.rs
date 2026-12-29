@@ -43,6 +43,9 @@ pub fn apply(prefs: &Arc<PrefsStore>) {
     };
     draw(&prefs.current());
     prefs.subscribe(draw);
+    let on_card = |p: &Preferences| bae_aex::card::let_on_card(p.bool("previews.plugins_on_card"));
+    on_card(&prefs.current());
+    prefs.subscribe(on_card);
     // (At the start only.)
     #[cfg(windows)]
     bae_media::media_foundation::set_hardware_decoding(

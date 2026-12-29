@@ -7,6 +7,7 @@
 //! the Effects menu, their parameters in Effect Controls. Each frame renders
 //! in the runner process (docs/spec/aex-compat.md).
 
+pub mod card;
 pub mod catalog;
 pub mod effect;
 pub mod gpu_frame;

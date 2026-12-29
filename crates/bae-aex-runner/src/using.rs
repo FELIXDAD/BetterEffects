@@ -226,7 +226,7 @@ fn drawn([w, h]: [u32; 2], depth: Depth, time: f64, other: bool) -> Vec<u8> {
                         let v = ((v * 32768.0).round() as u16).to_ne_bytes();
                         out[at + 2 * k..at + 2 * k + 2].copy_from_slice(&v);
                     }
-                    Depth::Float => {
+                    Depth::Float | Depth::Card => {
                         out[at + 4 * k..at + 4 * k + 4].copy_from_slice(&(v as f32).to_ne_bytes());
                     }
                 }

@@ -1,7 +1,7 @@
 //! The GPU plug-ins render on through AE's PF GPU Device Suite: a device of
 //! the runner's own on the platform's framework (Metal on macOS, CUDA on
-//! Windows), with frames uploaded from and read back to the frame memory.
-//! Only when `BAE_AEX_GPU=1` (until it is measured faster than the CPU).
+//! Windows). On Apple silicon the frame memory is the card's memory as well; elsewhere
+//! frames are copied to the card and back.
 
 use std::ffi::c_void;
 use std::sync::{Mutex, OnceLock};
@@ -9,8 +9,6 @@ use std::sync::{Mutex, OnceLock};
 use after_effects_sys as ae;
 
 use crate::trace::trace;
-
-pub(crate) use bae_aex_host::gpu_enabled as enabled;
 
 /// The runner's GPU device, opened on first use; `None` without one (the
 /// reason is logged once).
@@ -140,6 +138,57 @@ impl Device {
         }
     }
 
+    /// Clears the first `bytes` of device memory `memory`.
+    fn clear(&self, memory: *mut c_void, bytes: usize) -> Result<(), String> {
+        match &self.backend {
+            #[cfg(target_os = "macos")]
+            Backend::Metal(m) => m.clear(memory, bytes),
+            #[cfg(windows)]
+            Backend::Cuda(c) => c.clear(memory, bytes),
+        }
+    }
+
+    /// Host memory `at` as device memory, where the card can use it as it is.
+    ///
+    /// # Safety
+    /// `at` has `bytes` bytes, in pages of their own when it is where one begins, until the
+    /// memory is freed.
+    unsafe fn wrap(&self, at: *mut u8, bytes: usize) -> Option<*mut c_void> {
+        match &self.backend {
+            #[cfg(target_os = "macos")]
+            // SAFETY: as the caller says.
+            Backend::Metal(m) => unsafe { m.wrap(at, bytes) },
+            #[cfg(windows)]
+            Backend::Cuda(_) => {
+                let _ = (at, bytes);
+                None
+            }
+        }
+    }
+
+    /// Whether device memory `memory` is host memory `at`.
+    fn is_at(&self, memory: *mut c_void, at: *mut u8) -> bool {
+        match &self.backend {
+            #[cfg(target_os = "macos")]
+            Backend::Metal(m) => m.contents(memory).is_ok_and(|(p, _)| p == at),
+            #[cfg(windows)]
+            Backend::Cuda(_) => {
+                let _ = (memory, at);
+                false
+            }
+        }
+    }
+
+    /// Waits for the work queued so far.
+    fn finish(&self) -> Result<(), String> {
+        match &self.backend {
+            #[cfg(target_os = "macos")]
+            Backend::Metal(m) => m.finish(),
+            #[cfg(windows)]
+            Backend::Cuda(c) => c.finish(),
+        }
+    }
+
     /// Host memory for transfers.
     fn alloc_host(&self, bytes: usize) -> *mut c_void {
         let block = vec![0u8; bytes.max(1)].into_boxed_slice();
@@ -188,6 +237,79 @@ pub(crate) fn new_world(
     w.data = memory.cast();
     w.reserved_long1 = ae::PF_PixelFormat_GPU_BGRA128 as _;
     Ok(w)
+}
+
+/// The bytes from the first pixel of `world`, 16 bytes each, to the last.
+fn bytes_of(world: &ae::PF_EffectWorld) -> usize {
+    let (w, h) = (world.width.max(0) as usize, world.height.max(0) as usize);
+    match w * h {
+        0 => 0,
+        _ => world.rowbytes as usize * (h - 1) + w * GPU_PIXEL_BYTES,
+    }
+}
+
+/// `host`, a world whose pixels are BGRA float already, as a GPU world on `device`: with
+/// those pixels when `filled`, else cleared.
+///
+/// # Safety
+/// `host` has its rows, which nothing else uses, until the GPU world is freed.
+pub(crate) unsafe fn world_of(
+    device: &Device,
+    host: &ae::PF_EffectWorld,
+    filled: bool,
+) -> Result<ae::PF_EffectWorld, String> {
+    let bytes = bytes_of(host);
+    let at = host.data.cast::<u8>();
+    // SAFETY: as the caller says.
+    let memory = match unsafe { device.wrap(at, bytes) } {
+        Some(memory) => {
+            if !filled {
+                // SAFETY: as above.
+                unsafe { at.write_bytes(0, bytes) };
+            }
+            memory
+        }
+        None => {
+            let memory = device.alloc(bytes)?;
+            let there = match filled {
+                _ if bytes == 0 => Ok(()),
+                // SAFETY: as above.
+                true => device.write(memory, unsafe { std::slice::from_raw_parts(at, bytes) }),
+                false => device.clear(memory, bytes),
+            };
+            if let Err(e) = there {
+                device.free(memory);
+                return Err(e);
+            }
+            memory
+        }
+    };
+    // SAFETY: all-zero is a valid PF_EffectWorld.
+    let mut w: ae::PF_EffectWorld = unsafe { std::mem::zeroed() };
+    w.width = host.width;
+    w.height = host.height;
+    w.rowbytes = host.rowbytes;
+    w.data = memory.cast();
+    w.reserved_long1 = ae::PF_PixelFormat_GPU_BGRA128 as _;
+    Ok(w)
+}
+
+/// The pixels of `world`, which [`world_of`] made of `host`, in `host`.
+///
+/// # Safety
+/// As [`world_of`].
+pub(crate) unsafe fn take_back(
+    device: &Device,
+    world: &ae::PF_EffectWorld,
+    host: &ae::PF_EffectWorld,
+) -> Result<(), String> {
+    let (memory, at) = (world.data.cast(), host.data.cast::<u8>());
+    match bytes_of(host) {
+        0 => Ok(()),
+        _ if device.is_at(memory, at) => device.finish(),
+        // SAFETY: as the caller says.
+        bytes => device.read(memory, unsafe { std::slice::from_raw_parts_mut(at, bytes) }),
+    }
 }
 
 /// Whether `world` is a GPU world.
@@ -512,8 +634,41 @@ mod metal {
                 .retain(|b| Retained::as_ptr(b).cast::<c_void>() != memory.cast_const());
         }
 
+        /// The pages from `at` as a buffer, without a copy.
+        ///
+        /// # Safety
+        /// As [`super::Device::wrap`].
+        pub(super) unsafe fn wrap(&self, at: *mut u8, bytes: usize) -> Option<*mut c_void> {
+            use bae_aex_host::ipc::REGION_ALIGN;
+            let first = std::ptr::NonNull::new(at.cast::<c_void>())?;
+            if bytes == 0 || !at.addr().is_multiple_of(REGION_ALIGN) {
+                return None;
+            }
+            // SAFETY: whole pages the caller has there; not the buffer's to free.
+            let buffer = unsafe {
+                self.device
+                    .newBufferWithBytesNoCopy_length_options_deallocator(
+                        first,
+                        bytes.next_multiple_of(REGION_ALIGN),
+                        MTLResourceOptions::StorageModeShared,
+                        None,
+                    )
+            }?;
+            let p = Retained::as_ptr(&buffer).cast_mut().cast();
+            let mut buffers = self.buffers.lock().unwrap_or_else(|e| e.into_inner());
+            buffers.push(buffer);
+            Some(p)
+        }
+
+        pub(super) fn clear(&self, memory: *mut c_void, bytes: usize) -> Result<(), String> {
+            let (p, len) = self.contents(memory)?;
+            // SAFETY: the buffer's contents hold `len` bytes.
+            unsafe { p.write_bytes(0, bytes.min(len)) };
+            Ok(())
+        }
+
         /// The CPU address of buffer `memory` and its length.
-        fn contents(&self, memory: *mut c_void) -> Result<(*mut u8, usize), String> {
+        pub(super) fn contents(&self, memory: *mut c_void) -> Result<(*mut u8, usize), String> {
             let buffers = self.buffers.lock().unwrap_or_else(|e| e.into_inner());
             let b = buffers
                 .iter()
@@ -523,7 +678,7 @@ mod metal {
         }
 
         /// Waits for the work queued so far.
-        fn finish(&self) -> Result<(), String> {
+        pub(super) fn finish(&self) -> Result<(), String> {
             let done = self
                 .queue
                 .commandBuffer()
@@ -583,6 +738,7 @@ mod cuda {
         to_device: unsafe extern "system" fn(DevicePtr, *const c_void, usize) -> Result_,
         to_host: unsafe extern "system" fn(*mut c_void, DevicePtr, usize) -> Result_,
         sync: unsafe extern "system" fn(Stream) -> Result_,
+        fill: unsafe extern "system" fn(DevicePtr, u8, usize) -> Result_,
     }
 
     // SAFETY: CUDA contexts and streams may be used from any thread with the
@@ -646,6 +802,7 @@ mod cuda {
                     to_device: get!("cuMemcpyHtoD_v2"),
                     to_host: get!("cuMemcpyDtoH_v2"),
                     sync: get!("cuStreamSynchronize"),
+                    fill: get!("cuMemsetD8_v2"),
                     _library: library,
                 })
             }
@@ -675,6 +832,21 @@ mod cuda {
         pub(super) fn free(&self, memory: *mut c_void) {
             // SAFETY: memory `alloc` made.
             self.with(|| unsafe { (self.mem_free)(memory as usize as DevicePtr) });
+        }
+
+        pub(super) fn clear(&self, memory: *mut c_void, bytes: usize) -> Result<(), String> {
+            // SAFETY: device memory `alloc` made, at least that long.
+            self.with(|| unsafe {
+                check(
+                    "cuMemsetD8",
+                    (self.fill)(memory as usize as DevicePtr, 0, bytes),
+                )
+            })
+        }
+
+        pub(super) fn finish(&self) -> Result<(), String> {
+            // SAFETY: the device's own stream.
+            self.with(|| unsafe { check("cuStreamSynchronize", (self.sync)(self.stream)) })
         }
 
         pub(super) fn write(&self, memory: *mut c_void, bytes: &[u8]) -> Result<(), String> {

@@ -79,6 +79,9 @@ pub enum Error {
     NeedsTimes,
     /// The plug-in asked for sounds BAE did not send.
     NeedsSounds(Vec<SoundAsk>),
+    /// The frame was to be rendered on the graphics card ([`Depth::Card`]): the plug-in
+    /// renders it on the processor, or failed there, and how.
+    NotOnCard(Option<String>),
 }
 
 impl fmt::Display for Error {
@@ -99,6 +102,8 @@ impl fmt::Display for Error {
             Error::Lacks { why, suites } => write!(f, "{why}; {NOT_PROVIDED}{suites}"),
             Error::NeedsLayers(_) => write!(f, "the plug-in asks about the comp's layers"),
             Error::NeedsTimes => write!(f, "the plug-in asks for a layer at another time"),
+            Error::NotOnCard(None) => write!(f, "the plug-in renders this on the processor"),
+            Error::NotOnCard(Some(why)) => write!(f, "failed on the graphics card: {why}"),
             Error::NeedsSounds(_) => write!(f, "the plug-in asks what a layer sounds like"),
         }
     }
@@ -2533,7 +2538,7 @@ fn bitdepth(depth: Depth) -> i16 {
     match depth {
         Depth::Eight => 8,
         Depth::Sixteen => 16,
-        Depth::Float => 32,
+        Depth::Float | Depth::Card => 32,
     }
 }
 
@@ -2652,58 +2657,6 @@ const NO_DEVICE: ae::A_u_long = ae::A_u_long::MAX;
 struct GpuSetup {
     data: usize,
     framework: ae::PF_GPU_Framework,
-}
-
-/// A float world (ARGB) as tightly packed GPU rows (BGRA float).
-///
-/// # Safety
-/// `world` is a valid float world.
-unsafe fn to_bgra(world: &ae::PF_EffectWorld) -> Vec<u8> {
-    let (w, h) = (world.width.max(0) as usize, world.height.max(0) as usize);
-    let mut out = vec![0u8; w * h * 16];
-    let rows = out.as_mut_ptr() as usize;
-    let world_at = Shared(std::ptr::from_ref(world));
-    in_bands(0, h as i32, &|y0, y1| {
-        // SAFETY: the world outlives the call; each band writes its rows.
-        let world = unsafe { &*world_at.get() };
-        for y in y0..y1 {
-            for x in 0..w as i32 {
-                // SAFETY: (x, y) is inside the world and the rows.
-                unsafe {
-                    let [a, r, g, b] = load_pixel(world, x, y);
-                    let at = (rows as *mut f32).add((y as usize * w + x as usize) * 4);
-                    for (k, v) in [b, g, r, a].into_iter().enumerate() {
-                        at.add(k).write_unaligned(v);
-                    }
-                }
-            }
-        }
-    });
-    out
-}
-
-/// GPU rows (BGRA float) into a float world (ARGB).
-///
-/// # Safety
-/// `world` is a valid float world as big as the rows.
-unsafe fn from_bgra(bytes: &[u8], world: &ae::PF_EffectWorld) {
-    let w = world.width.max(0) as usize;
-    let rows = bytes.as_ptr() as usize;
-    let world_at = Shared(std::ptr::from_ref(world));
-    in_bands(0, world.height, &|y0, y1| {
-        // SAFETY: the world outlives the call; each band writes its rows.
-        let world = unsafe { &*world_at.get() };
-        for y in y0..y1 {
-            for x in 0..w as i32 {
-                // SAFETY: (x, y) is inside the rows and the world.
-                unsafe {
-                    let at = (rows as *const f32).add((y as usize * w + x as usize) * 4);
-                    let [b, g, r, a] = std::array::from_fn(|k| at.add(k).read_unaligned());
-                    store_pixel(world, x, y, [a, r, g, b]);
-                }
-            }
-        }
-    });
 }
 
 /// A command's result, with what the plug-in asked for that BAE does not
@@ -6603,15 +6556,10 @@ impl Module {
         // SAFETY: the frame was set above; `call` outlives every command.
         let frame = unsafe { (*call).frame.as_mut().unwrap() as *mut FrameCall };
         let rendered = if self.smart() {
-            // AE's GPU worlds are 32-bit float: only float frames.
-            let gpu = (input.depth == Depth::Float).then(|| self.gpu()).flatten();
+            let card = input.depth == Depth::Card;
+            let gpu = card.then(|| self.gpu()).flatten();
             match self.smart_render(&mut in_data, frame, input.depth, gpu, kept) {
-                Err(e) if gpu.is_some() => {
-                    eprintln!("bae-aex-runner: the GPU render failed ({e}); rendering on the CPU");
-                    // SAFETY: `frame` is the live call's frame.
-                    unsafe { (*frame).checkouts.clear() };
-                    self.smart_render(&mut in_data, frame, input.depth, None, None)
-                }
+                Err(e @ Error::Plugin { .. }) if card => Err(Error::NotOnCard(Some(e.to_string()))),
                 rendered => rendered,
             }
         } else {
@@ -7007,6 +6955,16 @@ impl Module {
         // It renders on the GPU when it says it can.
         let gpu = gpu
             .filter(|_| pre.flags as u32 & ae::PF_RenderOutputFlag_GPU_RENDER_POSSIBLE as u32 != 0);
+        if depth == Depth::Card && gpu.is_none() {
+            let why = match self.gpu() {
+                Some(_) => None,
+                None => Some("it did not take the graphics card".to_owned()),
+            };
+            let outer = now_running(resolve(in_data.effect_ref));
+            delete_pre_render(&pre);
+            now_running(outer);
+            return Err(Error::NotOnCard(why));
+        }
         let result = rendered_rect(&pre, wanted);
         let rendered = drawn_at(frame, result, || {
             self.run_smart_render(in_data, frame, &pre, wanted, depth, gpu)
@@ -7072,14 +7030,11 @@ impl Module {
     }
 
     /// The plug-in's GPU, set up on first use (GPU_DEVICE_SETUP): only
-    /// when GPUs are on, the plug-in renders on one, and it takes the
-    /// runner's device.
+    /// when the plug-in renders on one, and it takes the runner's device.
     fn gpu(&self) -> Option<&GpuSetup> {
         self.gpu
             .get_or_init(|| {
-                if !crate::gpu::enabled()
-                    || self.out_flags2 & ae::PF_OutFlag2_SUPPORTS_GPU_RENDER_F32 as u32 == 0
-                {
+                if self.out_flags2 & ae::PF_OutFlag2_SUPPORTS_GPU_RENDER_F32 as u32 == 0 {
                     return None;
                 }
                 let device = crate::gpu::device()?;
@@ -7133,11 +7088,11 @@ impl Module {
             .as_ref()
     }
 
-    /// SMART_RENDER_GPU: the frame's worlds as GPU worlds (BGRA float)
-    /// while it runs, the output read back into the frame's own.
+    /// SMART_RENDER_GPU: the frame's worlds as GPU worlds while it runs, which is what
+    /// they hold already ([`Depth::Card`]), the output read back into the frame's own.
     ///
     /// # Safety
-    /// `frame` is the live call's frame, its worlds float.
+    /// `frame` is the live call's frame, its worlds those of [`Depth::Card`].
     unsafe fn render_on_gpu(
         &self,
         in_data: &mut ae::PF_InData,
@@ -7156,14 +7111,11 @@ impl Module {
         let mut made: Vec<ae::PF_EffectWorld> = Vec::new();
         let mut upload =
             |cpu: &ae::PF_EffectWorld, copy: bool| -> Result<ae::PF_EffectWorld, String> {
-                let mut w = crate::gpu::new_world(device, cpu.width, cpu.height, !copy)?;
+                // SAFETY: the frame's worlds have their rows until the frame is over.
+                let mut w = unsafe { crate::gpu::world_of(device, cpu, copy)? };
                 w.origin_x = cpu.origin_x;
                 w.origin_y = cpu.origin_y;
                 made.push(w);
-                if copy {
-                    // SAFETY: a float CPU world.
-                    device.write(w.data.cast(), &unsafe { to_bgra(cpu) })?;
-                }
                 Ok(w)
             };
         let cpu_input = frame.input;
@@ -7212,14 +7164,9 @@ impl Module {
                     (extra as *mut ae::PF_SmartRenderExtra).cast(),
                 )
                 .and_then(|_| {
-                    let mut bytes =
-                        vec![0u8; gpu_output.rowbytes as usize * gpu_output.height.max(0) as usize];
-                    device
-                        .read(gpu_output.data.cast(), &mut bytes)
-                        .map_err(gpu_error)?;
-                    // SAFETY: the frame's float output world.
-                    unsafe { from_bgra(&bytes, &cpu_output) };
-                    Ok(())
+                    // SAFETY: the frame's output world and the one made for it.
+                    unsafe { crate::gpu::take_back(device, &gpu_output, &cpu_output) }
+                        .map_err(gpu_error)
                 })
             }
             Err(e) => Err(gpu_error(e)),
@@ -7577,7 +7524,8 @@ impl World<'_> {
         let format = match self.depth {
             Depth::Eight => ARGB32,
             Depth::Sixteen => ARGB64,
-            Depth::Float => ARGB128,
+            // (Those for the card are as large; the card gets worlds of its own.)
+            Depth::Float | Depth::Card => ARGB128,
         };
         l.world_flags = world_flags(format);
         l.reserved_long1 = format as _;

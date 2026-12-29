@@ -107,6 +107,8 @@ pub struct RenderGraph {
     pub time: Time,
     /// Project depth for blend functions with depth-specific arithmetic.
     pub depth: crate::request::BitDepth,
+    /// [`RenderComp::software`].
+    pub software: bool,
     /// Blend Colors Using 1.0 Gamma on encoded buffers: layers blend in linear
     /// light, straight colour raised to this power and the result back
     /// ([`bae_color::WorkingSpace::blend_gamma`]).
@@ -2342,18 +2344,32 @@ fn plane(layer: &RenderLayer, part: &crate::source::ContentPlane) -> RenderLayer
     }
 }
 
-/// The footage in `comp` and the comps in it whose hidden colours an effect wants: the first
-/// of a layer, which gets its pictures as they are.
+/// The footage in `comp` and the comps in it whose hidden colours an effect takes: the first
+/// of a layer, which gets its pictures as they are, or one that names the layer.
 fn hiding(comp: &RenderComp, effects: &EffectLibrary) -> FxHashSet<PrimPath> {
     fn look(comp: &RenderComp, effects: &EffectLibrary, found: &mut FxHashSet<PrimPath>) {
         for layer in &comp.layers {
+            for instance in layer.effects.iter().filter(|e| e.enabled) {
+                let takes = |e: &Arc<dyn Effect>| e.takes_file_colors();
+                if !effects.get(&instance.effect).is_some_and(takes) {
+                    continue;
+                }
+                for named in instance.params.iter().filter_map(|(_, v)| v.as_prim_ref()) {
+                    let of = |l: &&RenderLayer| l.path == *named;
+                    if let Some(LayerContent::Footage(footage)) =
+                        comp.layers.iter().find(of).map(|l| &l.content)
+                    {
+                        found.insert(footage.asset.clone());
+                    }
+                }
+            }
             match &layer.content {
                 LayerContent::Comp(nested) => look(nested, effects, found),
                 LayerContent::Footage(footage) => {
                     let of = |e: &RenderEffect| effects.get(&e.effect);
                     let mut all = layer.effects.iter().filter(|e| e.enabled).filter_map(of);
                     let first = all.find(|effect| effect.renders_pixels());
-                    if first.is_some_and(|effect| effect.takes_hidden_colors()) {
+                    if first.is_some_and(|effect| effect.takes_file_colors()) {
                         found.insert(footage.asset.clone());
                     }
                 }
@@ -2482,6 +2498,7 @@ impl<'a, 'f> Builder<'a, 'f> {
         RenderGraph {
             time: self.time,
             depth: request.depth,
+            software: self.software,
             blend_gamma: self.blend_gamma,
             nodes: self.nodes,
             output,
@@ -6291,6 +6308,39 @@ impl Builder<'_, '_> {
         effect.keeps_opaque(instance) && effect.output_bounds(&frame.params(instance), rect) == rect
     }
 
+    /// `comp` with the file of its layer `path` as it is without its alpha: the colours it has
+    /// under its transparent pixels, which After Effects hands to an effect that looks at the
+    /// layer (26.2.1: a bump map has no edge where only the alpha has one). `None`: it hides
+    /// none.
+    fn file_without_alpha(
+        &mut self,
+        comp: &RenderComp,
+        path: &PrimPath,
+        footage: &crate::input::FootageRef,
+    ) -> Result<Option<RenderComp>, RenderError> {
+        use crate::input::FootageAlpha;
+        // (Premultiplied colours are black there.)
+        if !matches!(footage.color.alpha, None | Some(FootageAlpha::Straight)) {
+            return Ok(None);
+        }
+        let source = self.sources.footage(&with_hidden(footage, &self.hiding))?;
+        if source.is_none_or(|source| source.opaque()) {
+            return Ok(None);
+        }
+        let color = crate::FootageColor {
+            alpha: Some(FootageAlpha::Ignore),
+            ..(*footage.color).clone()
+        };
+        let mut file = comp.clone();
+        for layer in file.layers.iter_mut().filter(|l| l.path == *path) {
+            layer.content = LayerContent::Footage(crate::input::FootageRef {
+                color: Arc::new(color.clone()),
+                ..footage.clone()
+            });
+        }
+        Ok(Some(file))
+    }
+
     /// [`Self::effect_node`] of the next effect of a layer, whose input has the
     /// colours an effect before it made transparent if it reveals them.
     #[allow(clippy::too_many_arguments)]
@@ -6631,13 +6681,33 @@ impl Builder<'_, '_> {
                 if let Some(put_back) = effect.sees_colors_under()
                     && dep.stage == LayerStage::Source
                     && dep.time == comp.time
-                    && let Some(LayerContent::Comp(nested)) =
+                    && let Some(content) =
                         (comp.layers.iter().find(|l| l.path == dep.layer)).map(|l| &l.content)
                 {
-                    let nested = nested.clone();
-                    let seen = self.with_colors_under(
-                        &nested, 0, layer, put_back, frame, node, depth, false,
-                    )?;
+                    let colors = match content {
+                        LayerContent::Footage(footage) => {
+                            match self.file_without_alpha(comp, &dep.layer, footage)? {
+                                Some(file) => {
+                                    let by = Some(&layer.path);
+                                    self.layer_input(&file, &dep, by, region, scale, depth)?
+                                }
+                                None => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    let seen = match (content, colors) {
+                        (LayerContent::Comp(nested), _) => {
+                            let nested = nested.clone();
+                            self.with_colors_under(
+                                &nested, 0, layer, put_back, frame, node, depth, false,
+                            )?
+                        }
+                        (_, Some((colors, _))) => Some(
+                            self.with_colors(layer, put_back, frame, node, colors, scale, false),
+                        ),
+                        _ => None,
+                    };
                     seen.is_some().hash(&mut h);
                     node = seen.unwrap_or(node);
                 }

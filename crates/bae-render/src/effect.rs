@@ -855,6 +855,9 @@ pub struct EffectParams<'a> {
     pub whole: bool,
     /// 16-bpc integer project (AE uses 32768 for white).
     pub sixteen_bpc: bool,
+    /// The project does without the graphics card ([`crate::RenderComp::software`]): AE does
+    /// not give it to plug-ins then.
+    pub software: bool,
     /// Comp shutter angle in degrees (AE default 180).
     pub shutter_angle: f64,
     /// Comp shutter phase in degrees (AE default −90).
@@ -976,6 +979,7 @@ impl<'a> EffectParams<'a> {
             input: Store::Cut,
             whole: false,
             sixteen_bpc: false,
+            software: false,
             shutter_angle: 180.0,
             shutter_phase: -90.0,
             motion_blur: false,
@@ -1402,6 +1406,13 @@ pub trait Effect: Send + Sync {
     /// says so.
     fn takes_hidden_colors(&self) -> bool {
         false
+    }
+
+    /// It takes the colours a file has under its transparent pixels: every AE plug-in gets
+    /// them, also one that does not ask (AE 26.0, with another colour there), of its own layer
+    /// before any other effect and of the layers its parameters name.
+    fn takes_file_colors(&self) -> bool {
+        self.takes_hidden_colors()
     }
 
     /// [`Self::ink_output`] of an effect that goes by where its input ends, for one that
