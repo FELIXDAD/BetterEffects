@@ -5170,6 +5170,13 @@ fn layer_time_menu() {
         &pre,
         "time_remap_enabled"
     ));
+    assert!(
+        matches!(
+            h.session().lock().reveal.get(&pre),
+            Some(crate::session::Reveal::Attrs(v)) if v.iter().any(|a| a == "time_remap")
+        ),
+        "Ctrl+Alt+T reveals the Time Remap keyframes in the timeline"
+    );
     let r = h.action(&mut viewer, Invocation::new(ids::TIME_REMAP));
     assert_eq!(r.invocations[0].params["enabled"], false, "a toggle");
     let r = h.action(&mut viewer, Invocation::new(ids::FREEZE_FRAME));
