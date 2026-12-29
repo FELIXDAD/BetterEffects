@@ -616,6 +616,8 @@ pub struct Session {
     /// Directory of the AEP opened as this untitled project.
     pub footage_project_dir: Option<std::path::PathBuf>,
     pub(crate) locating: Option<crate::import::locate::Pending>,
+    /// Files being read for this project.
+    pub(crate) reading: Vec<crate::import::Reading>,
     pub(crate) loading_lut: Option<crate::effects::lut::Load>,
     /// Automatically key animatable UI value edits.
     pub auto_key: bool,
@@ -966,6 +968,7 @@ impl Session {
             // The project's.
             footage_project_dir: _,
             locating: _,
+            reading: _,
             loading_lut: _,
             auto_key: _,
             held_viewer_time: _,

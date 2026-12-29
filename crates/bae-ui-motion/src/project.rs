@@ -213,6 +213,9 @@ pub struct ProjectPanel {
     /// Where the comps were drawn (tests drop items on them).
     #[cfg(test)]
     pub(crate) comp_rows: Vec<(Rect, PrimPath)>,
+    /// How many files that are being read were drawn.
+    #[cfg(test)]
+    pub(crate) reading_rows: usize,
     /// The last rows and what they were built from: the panel draws every
     /// frame, and walking every item (a heavy project has hundreds) took a
     /// tenth of the UI thread while scrubbing.
@@ -1680,6 +1683,22 @@ impl Panel for ProjectPanel {
                             self.rename = Some((row.path.clone(), name.clone()));
                         }
                     });
+                }
+                // Files that are being read: not in the project yet.
+                let reading = crate::import::reading_rows(&session.lock().reading);
+                #[cfg(test)]
+                {
+                    self.reading_rows = reading.len();
+                }
+                for name in reading {
+                    let (_, rect) = ui.allocate_space(vec2(width, ROW_H));
+                    let room = if small { crate::thumbnails::ROOM.x + 6.0 } else { ICON_ROOM };
+                    let x = rect.left() + 16.0;
+                    let icon = pos2(x + room / 2.0 - 1.0, rect.center().y);
+                    crate::footage_status::paint_icon(ui.painter(), Rect::from_center_size(icon, vec2(15.0, 15.0)));
+                    let line = format!("{name}  {}", tr("Reading…"));
+                    let right = rect.left() + name_right - 4.0;
+                    name_text(ui.painter(), pos2(x + room, rect.center().y), &line, color::TEXT_DIM, right - x - room, true);
                 }
                 // Empty area: deselect / context menu; a double-click opens
                 // Import File, as AE does. A point short of the bottom:
