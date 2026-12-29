@@ -303,6 +303,7 @@ impl Panel for Dock {
                 let root = shown(&w);
                 let mut all = std::iter::once(root).chain(others(root));
                 if let Some(panel) = all.find(|w| w["type"] == "panel") {
+                    tell_size(ui, cx, &w, panel, true);
                     draw_window(ui, cx, &w, panel);
                 }
             }
@@ -354,7 +355,10 @@ fn palette(ctx: &egui::Context, cx: &mut PanelContext<'_>, window: &ScriptWindow
     if let Some(size) = size {
         frame = frame.default_size(size);
     }
-    frame.show(ctx, |ui| draw_window(ui, cx, window, root));
+    frame.show(ctx, |ui| {
+        tell_size(ui, cx, window, root, false);
+        draw_window(ui, cx, window, root);
+    });
     if !open && !is_away(window) {
         send(cx, window, json!({"close": true, "id": root["id"]}));
     }
@@ -374,6 +378,52 @@ fn draw_window(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, w: &ScriptWindow, r
         }
         draw(ui, cx, w, root);
     });
+}
+
+/// How long the script has for one size before it hears of the next, while an edge is dragged.
+const BETWEEN_SIZES: f64 = 0.08;
+
+/// Tells the script how large the user made `root`, where it wants to hear that (`onResizing`,
+/// `onResize`): it lays its controls out again. A `docked` panel hears at once how large its
+/// place is; a window has the size the script gave it until the user changes it.
+fn tell_size(
+    ui: &egui::Ui,
+    cx: &mut PanelContext<'_>,
+    w: &ScriptWindow,
+    root: &Value,
+    docked: bool,
+) {
+    if is_away(w) || root["resizes"] != true {
+        return;
+    }
+    let size = ui.available_size().round();
+    let id = window_id(w, root).with("size");
+    let now = ui.input(|i| i.time);
+    let told = ui.data(|d| d.get_temp::<(egui::Vec2, f64)>(id));
+    let before = match told {
+        None if docked => (egui::Vec2::ZERO, f64::NEG_INFINITY),
+        None => {
+            ui.data_mut(|d| d.insert_temp(id, (size, now)));
+            return;
+        }
+        Some(told) => told,
+    };
+    if size == before.0 || size.x < 1.0 || size.y < 1.0 {
+        return;
+    }
+    let wait = before.1 + BETWEEN_SIZES - now;
+    if wait > 0.0 {
+        let wait = std::time::Duration::from_secs_f64(wait);
+        return ui.ctx().request_repaint_after(wait);
+    }
+    ui.data_mut(|d| d.insert_temp(id, (size, now)));
+    let value = [size.x, size.y];
+    let event = json!({"id": root["id"], "kind": "onResize", "value": value});
+    cx.invoke_with(
+        RUN_SCRIPT,
+        json!({"window": w.id, "event": event, "name": w.tree["text"]}),
+    );
+    cx.invoke(super::scripts::REPORT);
 }
 
 fn send(cx: &mut PanelContext<'_>, w: &ScriptWindow, event: Value) {
@@ -631,6 +681,10 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                         let framed = node["border"] == true;
                         let top = if titled { TITLE } else { 0. };
                         let inside = match framed {
+                            // (Laid out for the size it has: the title is in the upper margin.)
+                            true if node["placed"] == true => {
+                                egui::vec2(0., if titled { TITLE / 2. + 1. } else { 0. })
+                            }
                             true => egui::vec2(INSIDE, if titled { TITLE + 1. } else { INSIDE }),
                             false => egui::vec2(0., top),
                         };
