@@ -23,6 +23,8 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::stamp;
 use crate::effect::comp_info;
 
+mod fx_console;
+
 /// What is known of a general plug-in's file from when it was started.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Known {
@@ -82,7 +84,8 @@ struct Bae {
     /// What `now` was made of: in front, the active comp's id, the project's stamp, in Chinese.
     of: Option<(bool, Option<u32>, u64, bool)>,
     now: Now,
-    residents: Vec<(u64, Resident)>,
+    /// With the number and the name each was started with.
+    residents: Vec<(u64, String, Resident)>,
 }
 
 static BAE: Mutex<Bae> = Mutex::new(Bae {
@@ -128,7 +131,7 @@ pub fn tell(owner: usize, front: bool, active_comp: Option<&CompFacts>, stamp: u
         chinese,
         kept: std::mem::take(&mut bae.now.kept),
     };
-    for (_, resident) in &bae.residents {
+    for (.., resident) in &bae.residents {
         resident.tell(bae.now.clone());
     }
 }
@@ -143,7 +146,7 @@ pub fn keep_keys(keys: Vec<Keys>) {
         return;
     }
     bae.now.kept = keys;
-    for (_, resident) in &bae.residents {
+    for (.., resident) in &bae.residents {
         resident.tell(bae.now.clone());
     }
 }
@@ -153,10 +156,19 @@ pub fn is_there() -> bool {
     !BAE.lock().residents.is_empty()
 }
 
+/// The keys FX Console opens its window with, if it is there: BAE's own window is to open with
+/// them, too ([`keep_keys`]). The user can change them in After Effects meanwhile: asked each
+/// time BAE comes to the front, it reads a small file.
+pub fn console_keys() -> Option<Keys> {
+    let there = |(_, name, _): &(u64, String, Resident)| fx_console::is_it(name);
+    let there = BAE.lock().residents.iter().any(there);
+    there.then(fx_console::window_keys)
+}
+
 /// The processes of the plug-ins that stay.
 pub fn processes() -> Vec<u32> {
     let bae = BAE.lock();
-    bae.residents.iter().map(|(_, r)| r.process()).collect()
+    bae.residents.iter().map(|(.., r)| r.process()).collect()
 }
 
 /// Starts those of the general plug-ins in `files` that stay, once BAE's window is there;
@@ -254,12 +266,13 @@ pub(crate) fn start(files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, notices
             kept: kept.clone(),
             notices: notices.clone(),
         };
+        let name = host.name.clone();
         // (Under the lock: what BAE says from here on reaches it, and its end finds it.)
         let mut bae = BAE.lock();
         match Resident::new(left, host) {
             Ok(resident) => {
                 resident.tell(bae.now.clone());
-                bae.residents.push((number, resident));
+                bae.residents.push((number, name, resident));
             }
             Err(e) => tracing::warn!("an AE plug-in cannot stay: {e}"),
         }
@@ -322,7 +335,7 @@ impl Serves for Host {
     fn ended(self, why: RunnerError) {
         let owner = {
             let mut bae = BAE.lock();
-            bae.residents.retain(|(n, _)| *n != self.number);
+            bae.residents.retain(|(n, ..)| *n != self.number);
             bae.owner
         };
         // (It may have had a window open that BAE's waited for.)

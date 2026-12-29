@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::ipc::{CompInfo, PluginScript, Reply, Request, Runner, RunnerError, ScriptOutcome};
 use crate::memory::Watch;
 
+pub mod keys;
+
 /// What a plug-in that stays is told of BAE.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Now {

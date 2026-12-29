@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use bae_aex_host::stay::Keys;
+use bae_aex_host::stay::{Keys, keys::number};
 
 /// One of them: Ctrl, Shift, Alt and Cmd (the Windows key), and the system's number of the key.
 struct Kept {
@@ -52,82 +52,6 @@ const MODIFIERS: [&[i32]; 4] = [&[0x11], &[0x10], &[0x12], &[0x5b, 0x5c]];
 #[cfg(not(windows))]
 const MODIFIERS: [&[i32]; 4] = [&[59, 62], &[56, 60], &[58, 61], &[55, 54]];
 
-/// The system's number of the key BAE's shortcuts call `name`.
-fn number(name: &str) -> Option<i32> {
-    let named = NAMED.iter().find(|(n, _)| *n == name);
-    named.map(|(_, number)| *number).or_else(|| other(name))
-}
-
-#[cfg(windows)]
-const NAMED: &[(&str, i32)] = &[
-    ("Space", 0x20),
-    ("Enter", 0x0d),
-    ("Tab", 0x09),
-    ("Escape", 0x1b),
-    ("Backspace", 0x08),
-    ("Insert", 0x2d),
-    ("Delete", 0x2e),
-    ("Home", 0x24),
-    ("End", 0x23),
-    ("PageUp", 0x21),
-    ("PageDown", 0x22),
-    ("Left", 0x25),
-    ("Up", 0x26),
-    ("Right", 0x27),
-    ("Down", 0x28),
-];
-
-/// Letters and digits have their own number, the function keys follow one another.
-#[cfg(windows)]
-fn other(name: &str) -> Option<i32> {
-    match name.as_bytes() {
-        [c] if c.is_ascii_alphanumeric() => Some(i32::from(c.to_ascii_uppercase())),
-        [b'F', number @ ..] => {
-            let number: i32 = std::str::from_utf8(number).ok()?.parse().ok()?;
-            (1..=24).contains(&number).then_some(0x6f + number)
-        }
-        _ => None,
-    }
-}
-
-#[cfg(not(windows))]
-const NAMED: &[(&str, i32)] = &[
-    ("Space", 49),
-    ("Enter", 36),
-    ("Tab", 48),
-    ("Escape", 53),
-    ("Backspace", 51),
-    ("Delete", 117),
-    ("Home", 115),
-    ("End", 119),
-    ("PageUp", 116),
-    ("PageDown", 121),
-    ("Left", 123),
-    ("Right", 124),
-    ("Down", 125),
-    ("Up", 126),
-];
-
-/// A key has a number for its place: letters and digits as they are on an American keyboard.
-#[cfg(not(windows))]
-fn other(name: &str) -> Option<i32> {
-    const PLACES: &str = "ASDFHGZXCV-BQWERYT123465-97-80-OU-IP-LJ-K----NM";
-    const FUNCTIONS: [i32; 20] = [
-        122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90,
-    ];
-    match name.as_bytes() {
-        [c] if c.is_ascii_alphanumeric() => {
-            let place = PLACES.find(char::from(c.to_ascii_uppercase()))?;
-            Some(place as i32)
-        }
-        [b'F', number @ ..] => {
-            let number: usize = std::str::from_utf8(number).ok()?.parse().ok()?;
-            FUNCTIONS.get(number.checked_sub(1)?).copied()
-        }
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,17 +76,5 @@ mod tests {
         assert!(!kept(&[ctrl, shift, space], space) && !kept(&[command, space], space));
         keep(&[]);
         assert!(!kept(&[ctrl, space], space));
-    }
-
-    #[test]
-    fn keys_have_the_systems_numbers() {
-        let numbers = |names: &[&str]| -> Vec<_> { names.iter().map(|n| number(n)).collect() };
-        let names = ["A", "E", "M", "5", "0", "F1", "F12", "F99", "Ctrl", "É"];
-        #[cfg(windows)]
-        let is = [0x41, 0x45, 0x4d, 0x35, 0x30, 0x70, 0x7b];
-        #[cfg(not(windows))]
-        let is = [0, 14, 46, 23, 29, 122, 111];
-        let is = is.map(Some).into_iter().chain([None; 3]);
-        assert_eq!(numbers(&names), is.collect::<Vec<_>>());
     }
 }
