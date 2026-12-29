@@ -1,0 +1,95 @@
+name: tmp slow heard
+on: { push: { branches: ['tmp/slow-heard'] } }
+permissions: { contents: write, actions: read }
+concurrency: { group: 'tmp/slow-heard', cancel-in-progress: true }
+jobs:
+  window:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: run
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release download v0.2.9 -p 'BAE-0.2.9-aarch64-macos.dmg' -D package
+          hdiutil attach -nobrowse -quiet -mountpoint /tmp/dmg package/*.dmg && cp -R /tmp/dmg/BAE.app /tmp/BAE.app; xattr -dr com.apple.quarantine /tmp/BAE.app || true
+          git fetch -q --depth 1 origin tmp/result-slow-edgemac
+          mkdir -p /tmp/old && cp -R /tmp/BAE.app /tmp/old/BAE.app
+          for f in bae bae-aex-runner; do git show "FETCH_HEAD:must/$f.xz" | python3 -c "import lzma,sys,shutil; shutil.copyfileobj(lzma.open(sys.stdin.buffer), sys.stdout.buffer)" > /tmp/BAE.app/Contents/MacOS/$f; done
+          codesign --force --deep -s - /tmp/BAE.app
+          python3 -m venv /tmp/v && /tmp/v/bin/pip install --quiet pillow; mkdir -p out
+          mkdir -p /tmp/plug; echo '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' | base64 -d | tar xz -C /tmp/plug; codesign --force -s - /tmp/plug/BAEOlder.plugin
+          cat > /tmp/heard.py <<'PY'
+          """heard.py <BAE.app> <out>: in the real window: a comp is played until all of it is there (the green bar), then the sound layer is moved,
+          trimmed, turned down and switched off, by the mouse and by script: the green stays. Then it plays on, and a real change takes the green away."""
+          import glob, json, math, os, struct, subprocess, sys, time, urllib.request, wave
+          sys.path.insert(0, os.path.join(os.getcwd(), "tools", "mac"))
+          from docked_panel import KEYS, EVENTS, osa, ours, until
+          from PIL import Image
+          NEW = "new" in sys.argv[2]; app, out = map(os.path.abspath, sys.argv[1:3]); home = out + "/home"; os.makedirs(home + "/config", exist_ok=True)
+          json.dump({"kind": "bae-preferences", "version": 1, "data": {"startup_repair.enable_home_screen": False, "previews.cache_frames_when_idle": False}}, open(home + "/config/preferences.json", "w"))
+          w = wave.open(out + "/tone.wav", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(b"".join(struct.pack("<hh", *(2 * [int(6000 * math.sin(i * math.pi * 440 / 24000))])) for i in range(96000))); w.close()
+          log = open(out + "/bae.txt", "ab"); bae = subprocess.Popen([app + "/Contents/MacOS/bae", "--log", "info,bae_ui_motion::viewer=debug"], stdout=log, stderr=log, env={**os.environ, "BAE_HOME": home, "NO_PROXY": "127.0.0.1", "BAE_AEX_PLUGIN_PATH": "/tmp/plug", "BAE_AEX_ONLY_PLUGIN_PATH": "1", "BAE_AEX_RUNNERS": "1"}); ours.pid = bae.pid
+          bad = 0
+          def add(good, text):
+              global bad; bad += not good; print("ok  " if good else "BAD ", text, flush=True)
+          S = {}
+          def ask(m, p, **i):
+              at = until(lambda: next((json.load(open(f)) for f in glob.glob(home + "/**/mcp-endpoint.json", recursive=True)), None), 60)
+              h = {"Authorization": "Bearer " + at["token"], "Content-Type": "application/json", "Accept": "application/json, text/event-stream", **S}
+              with urllib.request.urlopen(urllib.request.Request(at["url"], json.dumps({"jsonrpc": "2.0", "method": m, "params": p, **i}).encode(), h), timeout=60) as r:
+                  if r.headers.get("Mcp-Session-Id"): S["Mcp-Session-Id"] = r.headers["Mcp-Session-Id"]
+                  return r.read().decode()
+          def js(s):
+              if not S: ask("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "walk", "version": "1"}}, id=1); ask("notifications/initialized", {})
+              r = json.loads(ask("tools/call", {"name": "script_run", "arguments": {"source": s}}, id=2)); t = "".join(c.get("text", "") for c in r["result"]["content"])
+              try: return json.loads(t)["output"]["result"]
+              except (ValueError, KeyError, TypeError): return t[:300]
+          W, H = [int(v) for v in osa('ObjC.import("AppKit"); const f = $.NSScreen.mainScreen.frame.size; f.width + " " + f.height').split()]; time.sleep(22)
+          osa(f'tell application "System Events" to tell (first process whose name is "bae" or name is "BAE")\nset frontmost to true\nset position of window 1 to {{0, 30}}\nset size of window 1 to {{{W}, {H - 30}}}\nend tell', "AppleScript"); time.sleep(3)
+          n = 0
+          def grab(name=None):
+              global n; f = out + "/now.png"; subprocess.run(["screencapture", "-x", f], check=True); p = Image.open(f).convert("RGB"); p = p if p.width == W else p.resize((W, H), Image.NEAREST)
+              if name: n += 1; p.save(f"{out}/{n:02}_{name}.png")
+              return p
+          def green(p):
+              """The longest row of pixels as green as the bar of frames that are there: from where to where, and in which row."""
+              best = (0, 0, 0); px = p.load()
+              for y in range(int(H * .45), H - 4):
+                  x = 0
+                  while x < W:
+                      r, g, b = px[x, y]
+                      if g > 130 and g > r + 50 and g > b + 20:
+                          x0 = x
+                          while x < W and px[x, y][1] > 130 and px[x, y][1] > px[x, y][0] + 50 and px[x, y][1] > px[x, y][2] + 20: x += 1
+                          if x - x0 > best[0]: best = (x - x0, x0, y)
+                      x += 1
+              return best
+          def drawn():
+              """How many frames were rendered up to now, by BAE's own log."""
+              time.sleep(.2); log.flush(); return open(out + "/bae.txt", errors="replace").read().count("viewer: rendered ")
+          def space(): ours(); osa(EVENTS + "key(49, 0);"); time.sleep(.3)
+          def drag(a, b):
+              ours(); osa(EVENTS + f"mouse(5, {a[0]}, {a[1]}); mouse(1, {a[0]}, {a[1]}); for (let i = 1; i <= 8; i++) mouse(6, {a[0]} + ({b[0]} - {a[0]}) * i / 8, {a[1]} + ({b[1]} - {a[1]}) * i / 8); mouse(2, {b[0]}, {b[1]});"); time.sleep(.4)
+          try:
+              print(js("""var s = app.project.importFile(new ImportOptions(new File("%s"))); var c = app.project.items.addComp("Main", 1280, 720, 1, 2, 24); c.layers.addSolid([0.1, 0.2, 0.5], "ground", 1280, 720, 1);
+          for (var i = 0; i < 3; i++) { var l = c.layers.addSolid([1 - i / 5, 0.3, 0.2 + i / 8], "box" + i, 300, 240, 1); l.position.setValueAtTime(0, [200 + 200 * i, 200]); l.position.setValueAtTime(2, [1000 - 150 * i, 520]); l.property("ADBE Effect Parade").addProperty("ADBE Gaussian Blur 2").property(1).setValue(40); } c.layer("box2").property("ADBE Effect Parade").addProperty("BAE Older");
+          c.layers.add(s); c.openInViewer(); "made " + c.numLayers + ", the sound is layer " + c.layer("tone.wav").index;""" % (out + "/tone.wav"))); time.sleep(2); grab("comp")
+              space(); full = until(lambda: (lambda g: g if g[0] > 60 else None)(green(grab())), 40, .5); time.sleep(6); space(); time.sleep(.5)
+              before = green(grab("played_once")); n0 = drawn(); add(before[0] > 60 and n0 >= 48, f"all of it is there after it played: green {before}, {n0} frames rendered")
+              same = lambda what: (lambda g: add(g[0] > 60 and drawn() == n0, f"{what}: green {g}, {drawn() - n0} frames rendered again"))(green(grab(what.replace(" ", "_"))))
+              # The sound is the uppermost layer: its bar is dragged by the mouse, from under the green bar downwards.
+              y = before[2] + 13; start = js('app.project.activeItem.layer("tone.wav").startTime'); drag((before[1] + 60, y), (before[1] + 90, y)); moved = js('app.project.activeItem.layer("tone.wav").startTime')
+              print("dragged by the mouse:", start, "to", moved); add(str(moved) != str(start), "the mouse moved the sound layer"); space(); time.sleep(4); space(); time.sleep(.3); same("sound moved by the mouse, played after it"); n0 = drawn()
+              for what, do in (("sound trimmed at its start", "l.inPoint = 0.5"), ("sound trimmed at its end", "l.outPoint = 1.5"), ("sound turned down", 'l.property("ADBE Audio Group").property("ADBE Audio Levels").setValue([-12, -12])'), ("sound switched off", "l.audioEnabled = false"), ("sound soloed", "l.audioEnabled = true; l.solo = true"), ("sound labelled", "l.solo = false; l.label = 5")):
+                  js(f'var l = app.project.activeItem.layer("tone.wav"); {do}; 1'); time.sleep(.3); space(); time.sleep(4); space(); time.sleep(.3); same(what + ", played after it"); n0 = drawn()
+              a = grab("before_it_plays_on"); space(); time.sleep(.7); b = grab("plays_on"); time.sleep(.4); c = grab("plays_on"); space(); time.sleep(3); add(drawn() == n0 and green(b)[0] >= before[0] - 30 and b.tobytes() != a.tobytes() and c.tobytes() != b.tobytes(), f"it plays on, all green: {green(b)}, {drawn() - n0} frames rendered again")
+              js('app.project.activeItem.layer("box0").opacity.setValue(40); 1'); time.sleep(.3); g = green(grab("a_picture_changed")); print(f"note  a picture changed: green {g}, {drawn() - n0} frames rendered again"); space(); time.sleep(5); space(); add(drawn() >= n0 + 48, f"and when it plays then: {drawn() - n0} frames rendered again")
+          finally:
+              bae.terminate(); time.sleep(1); print("RESULT", "ok" if not bad else f"{bad} BAD", flush=True)
+          PY
+          for which in new old; do mkdir -p out/$which; echo "== $which" >> out/log.txt; app=/tmp/BAE.app; [ $which = old ] && app=/tmp/old/BAE.app; $app/Contents/MacOS/bae --version >> out/log.txt; /tmp/v/bin/python /tmp/heard.py $app out/$which 2>&1 | tee -a out/log.txt; done; echo DONE >> out/log.txt; exit 0
+      - if: always()
+        run: |
+          mkdir -p r && cp out/*.txt r/; for w in new old; do mkdir -p r/$w; cp out/$w/*.png out/$w/*.txt r/$w/ 2>/dev/null || true; done
+          cd r && git init -q && git config user.email r@example.invalid && git config user.name result && git add . && git commit -qm result && git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git HEAD:refs/heads/tmp/result-slow-heard
