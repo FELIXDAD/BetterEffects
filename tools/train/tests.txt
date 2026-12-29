@@ -1,0 +1,36 @@
+# train 8 (branch next/0.2.7-train-8, closes 16:00): #2939 an agent's edit keeps the value and the keyframes; #2947 rejecting a proposal leaves what a person made; #2948 --attach says no to own-layer and read-only
+l a m | -p bae-model
+l a m | -p bae-agent
+l a m | -p bae-motion --test agents_edit_parts --test take_over --test two_people
+b m | -p bae-shell --lib -- edit_notices hidden_edit menu_bar_is_ae i18n
+b m | -p bae --test acceptance_cli -- mcp_ proposal_
+# #2935 "Plug-in Market…" higher up in the Window menu (menu_bar_is_ae)
+# #2945 only words in docs/agent-guide and skills; python3 skills/sync-references.py --check
+# #2949 layers in sequence when what is pasted or selected ends one after the other
+l a m | -p bae-motion --test commands -- layers_that_end paste sequence
+# #2937 memory given back while BAE is behind other programs
+l b m | -p bae-platform --lib
+b m | -p bae-ui-motion --lib -- timeline::tests::layers timeline::tests::layer_bars playback
+# performance levels (#2918 with #2717 #2776 #2913 #2911, layers kept by the card's size, 8 GB cards do not overshoot)
+a | -p bae-media --lib -- memory without_graphics_memory library::
+l a | -p bae-gpu --lib
+a | -p bae-gpu --test waits
+a | -p bae-render --test small_card --test export_without_memory --test stopped_submissions
+a | -p bae-render --lib -- strain pool effect cover export
+a | -p bae-aex --lib -- card ahead
+l a m | -p bae-prefs
+a | -p bae-host --lib -- prefs
+b m | -p bae-ui --lib -- settings
+b | -p bae-effects --lib -- temporal
+b | -p bae-ui-motion --lib -- resolution playback view_options
+b m | -p bae-shell --lib -- memory preference startup performance graphics_card i18n card
+l b m | -p bae-ui-motion --lib -- timeline::tests::layers
+b m | -p bae-shell --lib -- new_ui_has_no_english_in_chinese chinese_ui_has_no_english_words
+# (what the Mac did not get to on train 7)
+m | -p bae-ui-motion --lib
+m | -p bae-shell --lib
+m | -p bae-interop-ae
+m | -p bae-text
+m | -p bae-motion
+m | -p bae-render --test parallel_export
+a | -p bae-render --test parallel_export
