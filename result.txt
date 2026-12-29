@@ -1,0 +1,4 @@
+win-a: of 0791b32252a206cc3fd797ae470eb4c4aafeaa30 (tmp: train 28d2 of tmp/try-names-and-chains), 15:51 UTC
+ok 328s  -p bae-anim: 220 passed, 0 failed, 1 ignored
+ok 267s  -p bae-motion --test rename_expressions --test two_people: 14 passed, 0 failed, 0 ignored
+win-a: done, 9 minutes, 16:01 UTC
