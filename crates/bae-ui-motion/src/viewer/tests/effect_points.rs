@@ -372,6 +372,24 @@ fn cryptomatte_click_commits_one_stable_object_id() {
         assert_eq!(sel.objects.into_iter().collect::<Vec<_>>(), ids);
         assert_eq!(sel.layer, "Object");
     }
+    // Set to a pass this footage has not, as from another project: a click chooses anew.
+    let gone = exr_controls::value(&CryptoSelection {
+        layer: "Gone".into(),
+        objects: [7].into(),
+    });
+    let attr = bae_model::effect::param_attr(1);
+    h.run(
+        "attr.set",
+        json!({"path": effect, "attr": attr, "value": gone}),
+    );
+    h.frame(Vec::new(), Modifiers::NONE);
+    let result = h.click(400., 125., Modifiers::SHIFT);
+    h.apply(&result);
+    let sel: CryptoSelection = exr_controls::read(h.value(&effect, &attr).as_ref());
+    assert_eq!(
+        (sel.layer.as_str(), sel.objects),
+        ("Object", [99_u32].into())
+    );
 }
 
 pub(super) fn point_viewer() -> (H, std::sync::Arc<bae_app::Registry<dyn bae_render::Effect>>) {

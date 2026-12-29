@@ -342,6 +342,8 @@ fn place_point(
 
 /// Pick the first-ranked ID from the displayed frame, then store that ID in
 /// the effect. A moving object keeps its matte when the playhead advances.
+/// Where the pass the effect is set to is not in the footage, a click chooses anew, in
+/// the first there is.
 #[allow(clippy::too_many_arguments)]
 fn crypto_pick(
     ui: &Ui,
@@ -369,11 +371,10 @@ fn crypto_pick(
             continue;
         };
         let mut sel: CryptoSelection = exr_controls::read(effect.param(1));
-        let group = if sel.layer.is_empty() {
-            info.crypto.first()
-        } else {
-            info.crypto.iter().find(|l| l.name == sel.layer)
-        }?;
+        let kept = info.crypto_pass(&sel.layer);
+        let Some(group) = kept.or(info.crypto.first()) else {
+            continue;
+        };
         if ui.input(|i| i.pointer.primary_pressed()) {
             let Some(q) = Plane::of(layer).under(view, pos, 0.0) else {
                 continue;
@@ -381,6 +382,9 @@ fn crypto_pick(
             if q.is_finite()
                 && let Some(id) = info.pick(group, [q.x.floor() as i32, q.y.floor() as i32])
             {
+                if kept.is_none() {
+                    sel.objects.clear();
+                }
                 sel.layer = group.name.clone();
                 let modifiers = ui.input(|i| i.modifiers);
                 if modifiers.alt {
