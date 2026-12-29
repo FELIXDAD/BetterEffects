@@ -1,0 +1,8 @@
+OF 2957e06bdfe89a698e20059e52a3f55bff917e14
+gc d7baf8431857e78d9a774d53ebbe3e6b248f1850 tests EXIT 0
+total 21464
+drwxr-xr-x 2 runner runner     4096 Dec 29 10:43 .
+drwxr-xr-x 3 runner runner     4096 Dec 29 10:43 ..
+-rwxr-xr-x 1 runner runner 14038736 Dec 29 10:43 covered.xz
+-rwxr-xr-x 1 runner runner  7928956 Dec 29 10:43 render.xz
+DONE
