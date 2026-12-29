@@ -16,7 +16,7 @@ use crate::ast::{BinaryOp, UnaryOp};
 use crate::compile::PropCache;
 use crate::compile::{Code, Op, Reg, Slot};
 use crate::heap::*;
-use crate::number::{number_to_string, string_to_number};
+use crate::number::{number_to_string, script_number, string_to_number};
 use crate::regexp::{Captures, Failed, Flags, Regex, Regexps};
 
 /// A native function: `this`, the arguments, whether called with `new`.
@@ -442,13 +442,18 @@ impl Vm {
         let o = self
             .heap
             .alloc(Object::new(Some(proto), Class::Error, Kind::Ordinary));
-        let m = self.names.message;
-        self.heap
-            .get_mut(o)
-            .props
-            .set(Key::Atom(m), str_value(message), DONT_ENUM);
+        self.set_message(o, str_value(message));
         self.stamp_error(o);
         Value::Object(o)
+    }
+
+    /// The message of an error, which is its `description` too.
+    pub fn set_message(&mut self, error: Obj, message: Value) {
+        let d = self.atoms.intern_str("description");
+        let m = self.names.message;
+        let props = &mut self.heap.get_mut(error).props;
+        props.set(Key::Atom(m), message.clone(), DONT_ENUM);
+        props.set(Key::Atom(d), message, DONT_ENUM);
     }
 
     /// Gives an error object the current line and file (`e.line`).
@@ -557,6 +562,12 @@ impl Vm {
             })
     }
 
+    /// Whether it is a script that runs, not BAE's host code. Where AE is not as the standard, only
+    /// scripts have it AE's way.
+    pub fn in_script(&self) -> bool {
+        self.frames.last().is_some_and(|f| !f.code.host)
+    }
+
     // ------------------------------------------------------------ conversions
 
     pub fn type_of(&self, v: &Value) -> &'static str {
@@ -640,7 +651,10 @@ impl Vm {
             Value::Null => 0.0,
             Value::Bool(b) => f64::from(u8::from(*b)),
             Value::Number(n) => *n,
-            Value::String(s) => string_to_number(&s.units),
+            Value::String(s) => match string_to_number(&s.units) {
+                n if n.is_nan() && self.in_script() => script_number(&s.units),
+                n => n,
+            },
             Value::Object(_) => {
                 let p = self.to_primitive(v, false)?;
                 self.to_number(&p)?
@@ -1046,9 +1060,11 @@ impl Vm {
                 && object.props.get(key).is_some() =>
             {
                 let slot = mapped[i as usize].unwrap();
-                if let Kind::Env { slots, .. } = &self.heap.get(*env).kind {
-                    return Some(slots[slot as usize].clone());
-                }
+                let env = self.heap.get(*env);
+                return match &env.kind {
+                    Kind::Env { slots, .. } => Some(slots[slot as usize].clone()),
+                    _ => Some(env.props.get(Key::Atom(Atom(slot)))?.value.clone()),
+                };
             }
             _ => {}
         }
@@ -1221,8 +1237,10 @@ impl Vm {
                 let slot = mapped[i as usize].unwrap();
                 let env = *env;
                 object.props.set(key, v.clone(), 0);
-                if let Kind::Env { slots, .. } = &mut self.heap.get_mut(env).kind {
-                    slots[slot as usize] = v;
+                let env = self.heap.get_mut(env);
+                match &mut env.kind {
+                    Kind::Env { slots, .. } => slots[slot as usize] = v,
+                    _ => env.props.set(Key::Atom(Atom(slot)), v, DONT_DELETE),
                 }
                 return Ok(());
             }
@@ -1424,6 +1442,9 @@ impl Vm {
 
     pub fn instance_of(&mut self, v: &Value, f: &Value) -> Result<bool, Value> {
         if !self.is_callable(f) {
+            if self.in_script() {
+                return Ok(false);
+            }
             return self.throw(ErrorKind::Type, "instanceof needs a function");
         }
         let Value::Object(mut o) = v.clone() else {
@@ -1977,6 +1998,7 @@ impl Vm {
                 .take(args.len())
                 .map(|s| match s {
                     Slot::Env { index, .. } => Some(u32::from(*index)),
+                    Slot::Dynamic(name) => Some(name.0),
                     _ => None,
                 })
                 .collect();
@@ -1985,7 +2007,7 @@ impl Vm {
                 Some(proto),
                 Class::Arguments,
                 Kind::Arguments {
-                    env: own_env,
+                    env: own_env.or(code.dynamic.then_some(variables)),
                     mapped,
                 },
             ));
@@ -2934,6 +2956,8 @@ impl Vm {
                     let target = v.as_object();
                     let keys = match &v {
                         Value::Undefined | Value::Null | Value::Hole => Vec::new(),
+                        // (AE goes through no characters.)
+                        Value::String(_) if self.in_script() => Vec::new(),
                         other => {
                             let obj = self.to_object(other)?;
                             self.enumerable_keys(obj)
