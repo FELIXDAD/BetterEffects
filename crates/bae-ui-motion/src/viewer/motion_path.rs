@@ -124,6 +124,19 @@ struct Keyed {
 }
 
 impl MotionPathState {
+    /// Clears transient interaction and test-drawn geometry when motion paths
+    /// are suppressed (e.g. while editing mask/path points).
+    pub(super) fn clear(&mut self) {
+        self.drag = None;
+        self.pressed = None;
+        self.on_screen.clear();
+        self.dots.clear();
+        #[cfg(test)]
+        {
+            self.last = Drawn::default();
+        }
+    }
+
     /// Those of `selected` whose Position is keyed (not separated).
     fn keyed_layers(&mut self, stage: &bae_model::Stage, selected: &[PrimPath]) -> Arc<Keyed> {
         if let Some((revision, of, keyed)) = &self.keyed
