@@ -135,6 +135,36 @@ fn room_beside(used: u64, card: OnTheCard, kept: u64) -> u64 {
 #[cfg_attr(not(windows), allow(dead_code))]
 const LEAST_ON_CARD: u64 = 1 << 30;
 
+/// What plug-ins' processes want free of the graphics card, and when they last said so.
+static WANTED: parking_lot::Mutex<Option<(Instant, u64)>> = parking_lot::Mutex::new(None);
+
+/// How long BAE keeps less for them after that.
+#[cfg_attr(not(windows), allow(dead_code))]
+const WANTED_FOR: Duration = Duration::from_secs(30);
+
+/// A plug-in could draw several frames at once with `bytes` of the graphics card free for
+/// another process of its. BAE makes that room by keeping fewer pictures it only might need
+/// again, where that is enough: one more process brings more than they do.
+pub fn leave_on_card(bytes: u64) {
+    *WANTED.lock() = Some((Instant::now(), bytes));
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn wanted_on_card() -> u64 {
+    let wanted = *WANTED.lock();
+    let wanted = wanted.filter(|(at, _)| at.elapsed() < WANTED_FOR);
+    wanted.map_or(0, |(_, bytes)| bytes)
+}
+
+/// Of the `room` BAE has on a card of `total` bytes, of which a fifth stays free
+/// ([`room_on_card`]), what it has with `wanted` free. All of it where others leave so
+/// little that BAE could not make that room.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn room_with_plug_ins(wanted: u64, room: u64, total: u64) -> u64 {
+    let less = room.saturating_sub(wanted.saturating_sub(total / 5));
+    if less < LEAST_ON_CARD { room } else { less }
+}
+
 /// In how many of the watcher's looks in a row Windows had memory of BAE's moved away.
 static AWAY: AtomicU32 = AtomicU32::new(0);
 
@@ -202,10 +232,11 @@ pub(crate) fn look_at_the_card() {
                     "Windows moved GPU memory of BAE into the computer's"
                 );
             }
-            match bae_gpu::small_card() {
+            let room = match bae_gpu::small_card() {
                 true => room_on_small_card(used, card),
                 false => room_on_card(used, card),
-            }
+            };
+            room_with_plug_ins(wanted_on_card(), room, card.total)
         });
         if card.is_none() {
             AWAY.store(0, Ordering::Relaxed);
@@ -1042,6 +1073,23 @@ mod tests {
         let used = limit(12 * gib) + gib;
         assert_eq!(share_for_pictures(card(used, 12 * gib), 3 * gib), 2 * gib);
         assert_eq!(share_for_pictures(card(20 * gib, 12 * gib), 3 * gib), 0);
+    }
+
+    #[test]
+    fn plug_ins_get_room_where_it_is_bae_that_has_it() {
+        let gib = 1 << 30;
+        // A card of 8 GB, of which others have 2.5: BAE has 3.9 for itself, and 3.25 with
+        // 2.25 free.
+        let room = room_with_plug_ins(9 * gib / 4, 39 * gib / 10, 8 * gib);
+        assert!((3 * gib..7 * gib / 2).contains(&room), "{room}");
+        // Nobody asks, or less than is free anyway.
+        assert_eq!(room_with_plug_ins(0, 4 * gib, 8 * gib), 4 * gib);
+        assert_eq!(room_with_plug_ins(gib, 4 * gib, 8 * gib), 4 * gib);
+        // Others have nearly all of it: nothing BAE gives back would do.
+        assert_eq!(
+            room_with_plug_ins(9 * gib / 4, 3 * gib / 2, 8 * gib),
+            3 * gib / 2
+        );
     }
 
     /// The numbers of 2026-12-26, a card of 24 GB: with 12 GB of others' BAE has to stay
