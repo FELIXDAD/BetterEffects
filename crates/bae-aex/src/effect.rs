@@ -575,7 +575,11 @@ const IN_VAIN_FOR: Duration = Duration::from_secs(60);
 /// does not draw on. (The first time Windows takes 0.1 s to answer: BAE asked it before.)
 fn make_room_on_card(but: &Plugin, wait: bool) {
     static IN_VAIN: Mutex<Option<Instant>> = Mutex::new(None);
-    let Some(needed) = card_is_short().filter(|_| !but.draws_off_the_card()) else {
+    // (One that was seen to draw without the card needs none of it.)
+    if but.off_card.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let Some(needed) = card_is_short() else {
         return;
     };
     if others_run(&plugins_open(), but) {
