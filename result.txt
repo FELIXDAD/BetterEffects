@@ -1,0 +1,18 @@
+linux: of 7348ac4b88ae3d8234bcf04d1e308313814efe7a (tmp: train 28r of 4c11ddb254d0c30c92653b2fa8b7ebdd7775eefe), 16:17 UTC
+ok fmt
+ok tools/ci: Ran 25 tests in 0.128s
+ok tools/git: Ran 8 tests in 2.372s
+ok tools/merge-train: Ran 70 tests in 10.484s
+ok tools/progress-web: Ran 15 tests in 6.765s
+ok 269s clippy
+ok 139s  -p bae-model: 231 passed, 0 failed, 1 ignored
+ok 102s  -p bae-anim: 220 passed, 0 failed, 1 ignored
+ok 179s  -p bae-motion: 266 passed, 0 failed, 1 ignored
+ok 69s  -p bae-script: 121 passed, 0 failed, 1 ignored
+ok 80s  -p bae-interop-ae: 331 passed, 0 failed, 0 ignored
+ok 156s  -p bae-market: 36 passed, 0 failed, 1 ignored
+ok 59s   -p bae-plugin  --features bae-gpu/vulkan: 76 passed, 0 failed, 2 ignored
+ok 29s  -p bae-platform: 53 passed, 0 failed, 1 ignored
+ok 8s  -p bae-sync --lib -- activity: 10 passed, 0 failed, 0 ignored
+ok 16s  -p bae-sync --test identity: 21 passed, 0 failed, 0 ignored
+linux: done, 19 minutes, 16:36 UTC
