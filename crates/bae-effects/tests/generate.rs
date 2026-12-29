@@ -106,16 +106,21 @@ fn four_color_gradient_jitters_each_channel_by_itself() {
             .collect();
         let n = levels.len() as f32;
         let together = |a: usize, b: usize| levels.iter().map(|l| l[a] * l[b]).sum::<f32>() / n;
+        // (Without a jitter the card may still be off by the last bit of a float.)
+        let bit = 1e-3;
         for a in 0..3 {
             let far = levels.iter().fold(0f32, |m, l| m.max(l[a].abs()));
             assert!(far <= most + 0.01 && far >= most * 0.99, "{jitter}: {far}");
             let mean = levels.iter().map(|l| l[a]).sum::<f32>() / n;
-            assert!(mean.abs() <= most * 0.03, "{jitter}: {mean}");
+            assert!(mean.abs() <= most * 0.03 + bit, "{jitter}: {mean}");
             // (Of an even spread, a third of the square.)
             let square = most * most / 3.;
-            assert!((together(a, a) - square).abs() <= square * 0.05, "{jitter}");
+            assert!(
+                (together(a, a) - square).abs() <= square * 0.05 + bit,
+                "{jitter}"
+            );
             let other = together(a, (a + 1) % 3);
-            assert!(other.abs() <= square * 0.05, "{jitter}: {other}");
+            assert!(other.abs() <= square * 0.05 + bit, "{jitter}: {other}");
         }
     }
 }
