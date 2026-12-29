@@ -1,0 +1,1986 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6m 56s
+     Running unittests src\lib.rs (target\debug\build\bae-effects/897c86e8a3217dfb\out\bae_effects-897c86e8a3217dfb.exe)
+
+running 108 tests
+test ae_static::tests::registered_defs_have_no_stopwatch_where_ae_has_none ... ok
+test ae_start::tests::registered_defs_say_where_references_start ... ok
+test ae_sliders::tests::sliders_show_as_in_ae ... ok
+test ae_sliders::tests::the_table_is_sorted_and_names_sliders ... ok
+test blur::fit::tests::taps_halve_again_and_again ... ok
+test ae_twirl::tests::the_table_is_sorted_and_names_real_rows ... ok
+test ae_twirl::tests::rows_start_twirled_as_in_ae ... ok
+test blur::tests::levels ... ok
+test blur::tests::levels_hold_no_more_than_the_picture ... ok
+test blur::tests::plan_regions_cover_reads ... ok
+test categories::color::ocio::tests::menus_are_the_projects_configuration ... ok
+test blur::tests::a_shadow_of_the_alpha_alone_is_the_same ... ok
+test categories::color::ocio::tests::selected_cdl_grade_round_trips ... ok
+test blur::tests::convolutions_fit_their_cache ... ok
+test categories::generate::native::bucket::tests::scratch_buffers_grow_individually_and_are_reused ... ok
+test categories::generate::native::waves::tests::a_keyed_frequency_adds_up ... ok
+test categories::generate::strokes::paint_strokes::tests::a_brush_reaches_as_far_as_it_is_stretched ... ok
+test categories::generate::strokes::paint_strokes::tests::a_dab_ends_within_its_reach ... ok
+test categories::keying::inner_outer::field::tests::a_path_holds_the_pixels_it_does_in_ae ... ok
+test categories::color::ocio::tests::projects_of_ocio_are_after_effects ... ok
+test categories::keying::inner_outer::field::tests::what_is_not_needed_changes_nothing ... ok
+test blur::fit::tests::a_blurred_level_makes_the_shape ... ok
+test categories::generate::strokes::paint_strokes::tests::heavy_paintings_take_several_passes ... ok
+test categories::layer_styles::native::tests::skipped_even_tiles_have_the_same_bits ... ok
+test categories::layer_styles::native::tests::backdrops_the_layer_cache_keeps_are_not_overwritten ... ok
+test categories::layer_styles::native::tests::styled_layers_in_a_row_are_written_in_place ... ok
+test categories::layer_styles::native::tests::styles_written_into_their_backdrop_match_a_copy ... ok
+test categories::layer_styles::native::tests::blurred_coverage_alone_has_the_same_bits has been running for over 60 seconds
+test categories::layer_styles::native::tests::near_and_far_outlines_draw_the_same_stroke_and_glow has been running for over 60 seconds
+test categories::layer_styles::native::tests::styles_use_only_kernels_that_are_shipped has been running for over 60 seconds
+test categories::layer_styles::native::tests::the_few_kernels_draw_the_same has been running for over 60 seconds
+test categories::layer_styles::native::tests::styles_use_only_kernels_that_are_shipped ... ok
+test categories::layer_styles::native::tests::the_light_kernel_draws_the_same has been running for over 60 seconds
+test categories::layer_styles::native::tests::near_and_far_outlines_draw_the_same_stroke_and_glow ... ok
+test categories::matte::roto::chain::tests::milestones_of_a_long_span_stay ... ok
+test categories::simulation::particles::bubbles::tests::bubbles_are_the_same_whichever_way_a_time_is_reached ... ok
+test categories::simulation::particles::bubbles::tests::crowds_spread_as_in_ae ... ok
+test categories::simulation::particles::bubbles::tests::two_bubbles_push_and_stick_as_in_ae ... ok
+test categories::simulation::particles::bubbles::tests::weak_bubbles_pop_in_a_crowd ... ok
+test categories::simulation::particles::custom::tests::patches_cover_the_picture_once_and_have_straight_edges ... ok
+test categories::simulation::particles::emission::tests::packed_intervals_preserve_slots_and_birth_ids_across_draws ... ok
+test categories::layer_styles::native::tests::the_few_kernels_draw_the_same ... ok
+test categories::simulation::particles::glue::tests::blobs_are_where_ae_has_them ... ok
+test categories::simulation::particles::near::tests::every_pair_is_there_once_unless_there_are_too_many ... ok
+test categories::simulation::particles::near::tests::very_many_in_one_place_take_no_longer ... ok
+test categories::simulation::particles::patterns::tests::a_triangle_is_lopsided ... ok
+test categories::simulation::particles::patterns::tests::every_pattern_covers_the_layer_once ... ok
+test categories::simulation::particles::play::tests::friction_and_mass_are_as_in_ae ... ok
+test categories::simulation::particles::play::tests::maps_are_read_as_in_ae ... ok
+test categories::simulation::particles::play::tests::particles_are_the_same_whichever_way_a_time_is_reached ... ok
+test categories::simulation::particles::play::tests::particles_burst_as_in_ae ... ok
+test categories::simulation::particles::play::tests::particles_repel_as_in_ae ... ok
+test categories::simulation::particles::play::tests::the_cannon_shoots_as_in_ae ... ok
+test categories::simulation::particles::play::tests::walls_turn_particles_back_as_in_ae ... ok
+test categories::layer_styles::native::tests::blurred_coverage_alone_has_the_same_bits ... ok
+test categories::simulation::particles::waves::tests::nothing_blows_up ... ok
+test categories::simulation::particles::waves::tests::water_is_the_same_whichever_way_a_time_is_reached ... ok
+test categories::simulation::particles::waves::tests::waves_run_as_in_ae ... ok
+test categories::text::glyphs::format::drop_frame_skips_two_labels_except_at_ten_minutes ... ok
+test categories::transition::block_dissolve::tests::blocks_go_in_the_order_of_ae ... ok
+test categories::utility::aliases::tests::project_profile_and_grown_bounds ... ok
+test categories::utility::profiles::tests::a_menu_entry_is_a_profile_or_says_that_it_is_not ... ok
+test categories::utility::profiles::tests::every_profile_goes_both_ways ... ok
+test categories::utility::profiles::tests::mid_grey_is_where_the_makers_put_it ... ok
+test categories::utility::profiles::tests::primaries_give_the_published_matrices ... ok
+test categories::utility::profiles::tests::profiles_as_ae ... ok
+test categories::utility::profiles::tests::white_is_one ... ok
+test effects::color::arbitrary_map::tests::levels_turn_and_change_as_in_ae ... ok
+test effects::color::colorama::tests::a_custom_palette_is_read_from_the_data_ae_keeps ... ok
+test effects::color::curve_settings::tests::acv_files_read_and_write_as_ae_does ... ok
+test effects::color::curve_settings::tests::amp_files_hold_five_maps_or_photoshops_three ... ok
+test effects::color::curve_settings::tests::auto_stretches_the_input_levels ... ok
+test effects::color::curve_settings::tests::pencil_maps_are_aes_spline_tables ... ok
+test effects::color::curve_settings::tests::smooth_matches_ae ... ok
+test effects::color::curve_settings::tests::the_parameter_round_trips_both_modes ... ok
+test effects::color::curves::tests::in_32_bpc_a_curve_goes_on_past_its_ends ... ok
+test effects::color::curves::tests::spline_interpolates_knots_and_preserves_endpoints ... ok
+test effects::color::hue_saturation::tests::interpolated_numbers_read_as_ae_reads_them ... ok
+test effects::color::hue_saturation::tests::range_points_keep_their_order ... ok
+test effects::color::hue_saturation::tests::switching_ranges_keeps_each_slot ... ok
+test effects::color::levels::tests::a_channel_is_written_where_it_is_read ... ok
+test effects::deep_glow::controls::tests::a_switch_that_does_nothing_in_an_older_version_is_the_plug_ins ... ok
+test effects::deep_glow::controls::tests::a_translated_plug_in_has_the_same_controls ... ok
+test effects::deep_glow::controls::tests::controls_are_found_by_name_and_menus_by_text ... ok
+test effects::deep_glow::controls::tests::other_numbers_are_not_taken_for_those_known ... ok
+test effects::deep_glow::controls::tests::the_plug_in_draws_what_only_it_knows ... ok
+test effects::distort::warps::style::tests::patches_are_after_effects ... ok
+test effects::morphology::tests::a_usual_radius_takes_two_images_in_one_place ... ok
+test effects::morphology::tests::huge_radii_take_no_more_room_than_the_picture ... ok
+test effects::morphology::tests::steps_cover_every_integer_in_the_radius ... ok
+test categories::simulation::particles::waves::tests::waves_leave_or_come_back ... ok
+test effects::puppet::tests::a_bend_pin_turns_the_mesh_around_it ... ok
+test effects::puppet::tests::effects_in_turn_are_posed_once_each ... ok
+test effects::puppet::tests::one_pin_moves_the_mesh_and_two_pins_stretch_it_rigidly ... ok
+test effects::puppet::tests::the_engine_is_the_one_chosen ... ok
+test effects::puppet::tests::tiles_hold_the_triangles_over_them ... ok
+test effects::sampled::lights::tests::scene_lights_reach_the_uniforms_in_layer_coordinates ... ok
+test categories::layer_styles::native::tests::the_light_kernel_draws_the_same ... ok
+test effects::temporal::tests::echo_asks_for_what_there_is_to_see ... ok
+test effects::temporal::tests::time_displacement_shares_the_frames_that_fit ... ok
+test effects::spatial::spread::tests::every_pixel_has_the_giver_a_walk_there_and_back_finds ... ok
+test ink::tests::what_wraps_an_effect_passes_every_method_on ... ok
+test module::tests::registers_every_builtin ... ok
+test obsolete::tests::legacy_levels_borrows_the_instance_and_unchanged_values ... ok
+test obsolete::weather::tests::weather_keeps_signed_speed_opacity_and_source_depth ... ok
+test plugin_controls::tests::a_control_is_known_by_its_number_and_else_by_its_name ... ok
+test plugin_controls::tests::a_translated_menu_is_known_by_its_places ... ok
+test stored_tests::stored_slots_move_into_numbers ... ok
+test stored_tests::what_ae_keeps_another_way ... ok
+test target_tests::work_recorded_after_dispatches_follows_them ... ok
+test effects::morphology::tests::the_picture_is_the_same_however_far_it_is_worth_to_reach ... ok
+test gpu::tests::commands_not_submitted_yet_keep_their_parameters ... ok
+test categories::simulation::particles::engine::tests::unified_warmup_prepares_particles_before_the_first_frame has been running for over 60 seconds
+test categories::simulation::particles::engine::tests::unified_warmup_prepares_particles_before_the_first_frame ... ok
+
+test result: ok. 108 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 295.01s
+
+     Running tests\adjustment_edges.rs (target\debug\build\bae-effects/044c2b1ff7f3c656\out\adjustment_edges-044c2b1ff7f3c656.exe)
+
+running 1 test
+test a_blur_that_repeats_edges_sees_the_adjustment_layer_alone ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.66s
+
+     Running tests\adjustment_modes.rs (target\debug\build\bae-effects/cbef8c375c033028\out\adjustment_modes-cbef8c375c033028.exe)
+
+running 3 tests
+test an_adjustment_layer_dissolves_pixel_by_pixel ... ok
+test modes_of_adjustment_layers_reach_out_of_a_collapsed_pre_comp ... ok
+test adjustment_layers_blend_as_in_after_effects ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.82s
+
+     Running tests\ae_golden.rs (target\debug\build\bae-effects/b91197341289d134\out\ae_golden-b91197341289d134.exe)
+
+running 7 tests
+test block_dissolve_blocks_go_in_order ... ok
+Rendering cc_curves_default
+Rendering cc_curves_contrast
+test fractal_noise_contrast_pivots_match_ae ... ok
+Rendering cc_curves_contrast_soft
+Rendering cc_curves_contrast_16
+Rendering cc_curves_contrast_32
+Rendering cc_curves_channels
+Rendering cc_curves_channels_soft
+Rendering cc_curves_channels_16
+Rendering cc_curves_channels_32
+Rendering cc_curves_gray4
+Rendering cc_hls_hue
+Rendering cc_hls_light
+Rendering cc_hls_sat
+Rendering cc_hls_satplus
+Rendering cc_hls_all
+Rendering cc_mixer_swap
+Rendering cc_mixer_matrix
+Rendering cc_mixer_mono
+Rendering cc_mixer_soft
+Rendering cc_change_1_hard
+Rendering cc_change_1_soft
+Rendering cc_change_1_corrected
+Rendering cc_change_2_hard
+Rendering cc_change_2_soft
+Rendering cc_change_2_corrected
+test noise_amplitude_matches_ae ... ok
+Rendering cc_change_3_hard
+Rendering cc_change_3_soft
+test block_dissolve_structure_matches_ae ... ok
+Rendering cc_change_3_corrected
+Rendering cc_change_invert
+Rendering cc_to_1_1
+Rendering cc_to_1_2
+Rendering cc_to_2_1
+test roughen_edges_leaves_as_much_as_ae ... ok
+Rendering cc_to_2_2
+Rendering cc_to_3_1
+Rendering cc_to_3_2
+Rendering cc_to_4_1
+Rendering cc_to_4_2
+Rendering cc_to_matte_0
+Rendering cc_to_matte_0_16
+Rendering cc_to_matte_0_32
+Rendering cc_to_matte_1
+Rendering cc_to_matte_2
+Rendering cc_to_matte_3
+Rendering cc_to_matte_soft
+Rendering cc_shadow_auto
+Rendering cc_shadow_auto_ramp
+Rendering cc_shadow_manual
+Rendering cc_shadow_ramp
+Rendering cc_shadow_highlight
+Rendering cc_shadow_widths
+Rendering cc_shadow_clip
+Rendering cc_shadow_midtone
+Rendering cc_shadow_gray_edge
+Rendering cc_shadow_gray_steps
+Rendering cc_shadow_soft
+Rendering cc_curves_16
+Rendering cc_hls_16
+Rendering cc_mixer_16
+Rendering cc_change_16
+Rendering cc_to_16
+Rendering cc_shadow_16
+Rendering cc_curves_32
+Rendering cc_hls_32
+Rendering cc_mixer_32
+Rendering cc_change_32
+Rendering cc_to_32
+Rendering cc_shadow_32
+Rendering gauss_5
+Rendering gauss_25_repeat
+Rendering gauss_60
+Rendering gauss_150_h
+Rendering gauss_20_soft
+Rendering gauss_legacy_20
+Rendering box_4
+Rendering box_10_x3
+Rendering box_3_5_x2_repeat
+Rendering box_8_soft
+Rendering tint_default
+Rendering tint_colors_50
+Rendering tritone_default
+Rendering levels_gamma
+Rendering levels_red
+Rendering levels_alpha
+Rendering pro_levels_red_gamma
+Rendering huesat_master
+Rendering huesat_desaturate
+Rendering huesat_colorize
+Rendering bc_modern
+Rendering bc_modern_dark
+Rendering bc_modern_ramp_dark
+Rendering bc_modern_ramp_contrast
+Rendering bc_legacy
+Rendering exposure_1
+Rendering exposure_offset_gamma
+Rendering exposure_bypass
+Rendering bs_box
+Rendering bs_direction
+Rendering bs_direction_oblique
+Rendering bs_spin
+Rendering bs_spin_5
+Rendering bs_zoom
+Rendering bs_sharpen
+Rendering bs_unsharp
+Rendering bs_unsharp_color
+Rendering bs_shadow
+Rendering bs_bevel
+Rendering bs_motion0
+Rendering bs_motion1
+Rendering bs_motion2
+Rendering bs_motion4
+Rendering bs_motion8
+Rendering bs_motion10
+Rendering bs_motion20
+Rendering bs_motion50
+Rendering bs_sharp25
+Rendering bs_sharp50
+Rendering bs_sharp100
+Rendering bs_sharp200
+Rendering bs_usm1
+Rendering bs_usm3
+Rendering bs_usm10
+Rendering bs_usm_color_10
+Rendering bs_usm_color_3
+Rendering bs_usm_color_50
+Rendering bs_soft_bevel_alpha
+Rendering bs_soft_drop_shadow
+Rendering bs_soft_radial_blur
+Rendering fill_soft
+Rendering fill_mix
+Rendering fill_invert
+Rendering fill_feather
+Rendering ramp_linear
+Rendering ramp_radial
+Rendering four_default
+Rendering four_blend_25
+Rendering four_blend_50
+Rendering four_blend_200
+Rendering grid_corner
+Rendering grid_feather
+Rendering linear
+Rendering linear_diag
+Rendering radial
+Rendering radial_both
+Rendering blinds
+Rendering blinds_angle
+Rendering linear_feather2
+Rendering linear_feather50
+Rendering blinds_feather10
+Rendering radial_ccw16
+Rendering radial_feather64
+Rendering cc_radial_fast_a20
+Rendering cc_radial_fast_a50
+Rendering cc_radial_fast_a90
+Rendering cc_radial_fast_bright
+Rendering cc_radial_fast_dark
+Rendering cc_radial_fast_off
+Rendering block
+Rendering gradwipe
+Rendering gradwipe_soft
+Rendering noise_color
+Rendering noise_mono
+Rendering fractal_basic
+Rendering fractal_seed
+Rendering fractal_evolution
+Rendering fractal_fraction
+Rendering fractal_cycle_start
+Rendering fractal_cycle_end
+Rendering fractal_block
+Rendering fractal_block_seed
+Rendering fractal_block_zoom
+Rendering fractal_linear_zoom
+Rendering fractal_block_turn
+Rendering fractal_block_half
+Rendering grain_preview
+Rendering grain_final
+Rendering grain_seed
+Rendering grain_stock_3
+Rendering grain_stock_4
+Rendering grain_stock_5
+Rendering grain_stock_6
+Rendering grain_stock_7
+Rendering grain_stock_8
+Rendering grain_stock_9
+Rendering grain_stock_10
+Rendering grain_stock_11
+Rendering grain_stock_12
+Rendering grain_stock_13
+Rendering grain_stock_14
+Rendering grain_stock_15
+Rendering distort_transform
+test fractal_noise_statistics_match_ae ... ok
+Rendering distort_transform_chart
+Rendering distort_skew
+Rendering distort_rotate
+Rendering distort_bicubic
+Rendering distort_corner
+Rendering distort_corner_chart
+Rendering distort_corner_soft
+Rendering distort_offset
+Rendering distort_offset_chart
+Rendering distort_offset_soft
+Rendering distort_mirror
+Rendering distort_mirror_chart
+Rendering distort_mirror90
+Rendering distort_bulge1
+Rendering distort_bulgeneg1
+Rendering distort_bulge2
+Rendering distort_bulge4
+Rendering distort_bulge_taper
+Rendering distort_bulge_chart
+Rendering distort_bulge_pin
+Rendering distort_twirl30
+Rendering distort_twirl30_chart
+Rendering distort_twirl80
+Rendering distort_twirl80_chart
+Rendering distort_polar1_50
+Rendering distort_polar1_50_chart
+Rendering distort_polar1_100
+Rendering distort_polar1_100_chart
+Rendering distort_polar2_50
+Rendering distort_polar2_50_chart
+Rendering distort_polar2_100
+Rendering distort_polar2_100_chart
+Rendering distort_sphere
+Rendering distort_sphere_chart
+Rendering distort_sphere_soft
+Rendering distort_wave1
+Rendering distort_wave2
+Rendering distort_wave3
+Rendering distort_wave4
+Rendering distort_wave5
+Rendering distort_wave6
+Rendering distort_wave7
+Rendering distort_wave8
+Rendering distort_wave9
+Rendering distort_wave_angle
+Rendering distort_wave_angle_chart
+Rendering distort_wave_time
+Rendering distort_wave_pin
+Rendering distort_wave_high
+Rendering distort_ripple1_30
+Rendering distort_ripple1_80
+Rendering distort_ripple2_30
+Rendering distort_ripple2_80
+Rendering distort_ripple_phase
+Rendering distort_ripple_time
+Rendering distort_ripple_chart
+Rendering distort_optic0_35
+Rendering distort_optic0_80
+Rendering distort_optic0_110
+Rendering distort_optic_optimal0
+Rendering distort_optic1_35
+Rendering distort_optic1_80
+Rendering distort_optic1_110
+Rendering distort_optic_optimal1
+Rendering distort_optic_chart
+Rendering distort_optic_vertical
+Rendering distort_turb1
+Rendering distort_turb2
+Rendering distort_turb3
+Rendering distort_turb5
+Rendering distort_turb6
+Rendering distort_turb7
+Rendering distort_turb9
+Rendering distort_turb10
+Rendering distort_turb11
+Rendering distort_turb_default
+Rendering distort_turb_seed
+Rendering distort_turb_chart
+Rendering distort_transform_fine
+Rendering distort_skew_fine
+Rendering distort_rotate_fine
+Rendering distort_corner_fine
+Rendering distort_offset_fine
+Rendering distort_mirror_fine
+Rendering distort_mirror90_fine
+Rendering distort_bulge1_fine
+Rendering distort_bulgeneg1_fine
+Rendering distort_bulge2_fine
+Rendering distort_bulge4_fine
+Rendering distort_bulge_taper_fine
+Rendering distort_bulge_pin_fine
+Rendering distort_twirl30_fine
+Rendering distort_twirl80_fine
+Rendering distort_polar1_50_fine
+Rendering distort_polar1_100_fine
+Rendering distort_polar2_50_fine
+Rendering distort_polar2_100_fine
+Rendering distort_sphere_fine
+Rendering distort_wave1_fine
+Rendering distort_wave2_fine
+Rendering distort_wave3_fine
+Rendering distort_wave4_fine
+Rendering distort_wave5_fine
+Rendering distort_wave6_fine
+Rendering distort_wave7_fine
+Rendering distort_wave8_fine
+Rendering distort_wave9_fine
+Rendering distort_wave_angle_fine
+Rendering distort_wave_time_fine
+Rendering distort_wave_pin_fine
+Rendering distort_wave_pin_center_fine
+Rendering distort_twirl720_fine
+Rendering distort_transform_shutter_bicubic
+Rendering distort_transform_shutter_opacity
+Rendering distort_transform_smaller_bicubic
+Rendering distort_ripple1_30_fine
+Rendering distort_ripple1_80_fine
+Rendering distort_ripple2_30_fine
+Rendering distort_ripple2_80_fine
+Rendering distort_ripple_phase_fine
+Rendering distort_ripple_time_fine
+Rendering distort_optic0_35_fine
+Rendering distort_optic0_80_fine
+Rendering distort_optic0_110_fine
+Rendering distort_optic_optimal0_fine
+Rendering distort_optic1_35_fine
+Rendering distort_optic1_80_fine
+Rendering distort_optic1_110_fine
+Rendering distort_optic_optimal1_fine
+Rendering distort_optic_vertical_fine
+Rendering cal_twirl_comb_180
+Rendering cal_twirl_shift_negative
+Rendering cal_bulge_pin_high
+Rendering cal_bulge_boundary_33
+Rendering cal_bulge_boundary_37
+Rendering cal_bulge_boundary_90
+Rendering cal_ripple_short_symmetric
+Rendering cal_ripple_fractional_center
+Rendering cal_ripple_animated
+Rendering cal_ripple_max_height
+Rendering cal_optics_vertical_crop
+Rendering cal_optics_optimal_vertical
+Rendering cal_optics_wide_off_axis
+Rendering cal_optics_wide_reverse
+Rendering pp_gen_p0
+Rendering pp_gen_p50
+Rendering pp_trap_p25
+Rendering pp_gen_p50_unstretch
+Rendering distort_magnify_normal
+Rendering distort_magnify_feather
+Rendering distort_magnify_feather_none
+Rendering distort_magnify_corner
+Rendering distort_magnify_square_multiply
+Rendering distort_magnify_opacity_none
+Rendering stroke_soft_spaced
+Rendering stroke_opacity
+Rendering stroke_hard_brush
+Rendering stroke_all_parallel
+Rendering stroke_all_sequential
+Rendering stroke_reversed_trim
+Rendering stroke_no_mask
+Rendering stroke_diagonal_dense
+Rendering stroke_curve_reveal
+Rendering write_on_static
+Rendering write_on_permanent
+Rendering write_on_window
+Rendering write_on_current_dynamics
+Rendering write_on_opacity_size_hardness
+Rendering write_on_color_size
+Rendering scribble_inside_horizontal
+Rendering scribble_inside_oblique
+Rendering scribble_centered_edge
+Rendering scribble_outside_edge
+Rendering vegas_mask_soft
+Rendering vegas_mask_hard
+Rendering vegas_bunched_rotation
+Rendering vegas_open_mask
+Rendering vegas_image_contour
+Rendering vegas_image_contour_rotated
+Rendering stroke_subpixel_dabs
+Rendering write_on_subpixel_dab
+Rendering stroke_start_end_closed
+Rendering stroke_on_original
+Rendering stroke_reveal
+Rendering stroke_opacity_orig
+Rendering stroke_closed_soft
+Rendering bs_glow
+Rendering bs_glow_32
+Rendering bs_glow_ramp_32
+Rendering bs_glow_alpha
+Rendering bs_edges
+Rendering bs_edges_invert
+Rendering bs_mosaic
+Rendering bs_mosaic_sharp
+Rendering bs_posterize
+Rendering bs_glow0_0
+Rendering bs_glow0_10
+Rendering bs_glow100_0
+Rendering bs_glow100_10
+Rendering bs_glow153_0
+Rendering bs_glow153_10
+Rendering bs_glow245_0
+Rendering bs_glow245_10
+Rendering bs_glowline1
+Rendering bs_glowline5
+Rendering bs_glowline10
+Rendering bs_glowline25
+Rendering bs_poster2
+Rendering bs_poster3
+Rendering bs_poster4
+Rendering bs_poster7
+Rendering bs_poster255
+Rendering bs_findline0
+Rendering bs_findline1
+Rendering bs_findramp
+Rendering bs_mosaicline
+Rendering bs_mosaicsharp
+Rendering bs_soft_posterize
+Rendering bs_soft_find_edges
+Rendering bs_soft_mosaic
+Rendering bs_soft_glo2
+Rendering cal_mosaic_outer_coverage
+Rendering cal_mosaic_fractional_blocks
+Rendering glow_int3
+Rendering glow_op_normal
+Rendering glow_op_overlay
+Rendering glow_ab_default
+Rendering glow_ab_loops2_phase90
+Rendering glow_ab_mid30_colors
+Rendering glow_alpha_r20
+Rendering glow_soft_ab
+Rendering glow_alone_alpha
+Rendering glow_alone_ab_saw
+Rendering glow_alone_ab_r0
+Rendering glow_op13
+Rendering glow_op15
+Rendering glow_op5
+Rendering glow_soft_op21
+Rendering glow_soft_c3_op2
+Rendering cc_slider
+Rendering cc_point
+Rendering cc_point3d
+Rendering cc_angle
+Rendering cc_checkbox
+Rendering cc_color
+Rendering cc_layer
+Rendering cc_dropdown
+Rendering cc_invert_rgb
+Rendering cc_invert_red
+Rendering cc_invert_hls
+Rendering cc_invert_hue
+Rendering cc_invert_lightness
+Rendering cc_invert_saturation
+Rendering cc_invert_yiq
+Rendering cc_invert_luminance
+Rendering cc_invert_i
+Rendering cc_invert_q
+Rendering cc_invert_alpha
+Rendering cc_shift_color
+Rendering cc_shift_alpha
+Rendering cc_shift_hsl
+Rendering cc_set_matte
+Rendering cc_set_matte_red
+Rendering cc_minimax_min
+Rendering cc_minimax_max
+Rendering cc_minimax_open
+Rendering cc_choke
+Rendering cc_spread
+Rendering cc_choke_matte
+Rendering cc_choke_soft_10
+Rendering cc_choke_soft_20
+Rendering cc_black_white
+Rendering cc_black_white_tint
+Rendering cc_vibrance
+Rendering cc_vibrance_saturation
+Rendering cc_photo_filter
+Rendering cc_photo_filter_cooling
+Rendering cc_photo_filter_cooling_preserve
+Rendering cc_color_balance
+Rendering cc_color_balance_preserve
+Rendering cc_color_balance_strong
+Rendering cc_color_balance_strong_16bpc
+Rendering cc_color_balance_mids
+Rendering cc_color_balance_strong_preserve
+Rendering cc_solid_dodge
+Rendering cc_solid_burn
+Rendering cc_solid_difference
+Rendering cc_solid_hue
+Rendering cc_solid_saturation
+Rendering cc_solid_color
+Rendering cc_solid_luminosity
+Rendering cc_solid_soft_burn
+Rendering inputs_matte_alpha
+Rendering inputs_matte_luma
+Rendering inputs_matte_invert
+Rendering inputs_wipe_ramp
+Rendering inputs_wipe_soft
+Rendering inputs_wipe_16
+Rendering inputs_wipe_32
+Rendering inputs_displace_full
+Rendering inputs_displace_wrap
+Rendering inputs_displace_half
+Rendering inputs_displace_gradient
+Rendering inputs_displace_alpha
+Rendering inputs_displace_colors
+Rendering inputs_compound_white
+Rendering inputs_compound_black
+Rendering inputs_compound_step
+Rendering inputs_compound_ramp
+Rendering inputs_compound_invert
+Rendering inputs_compound_large
+Rendering inputs_texture_flat
+Rendering inputs_texture_x
+Rendering inputs_texture_y
+Rendering inputs_texture_diag
+Rendering inputs_texture_edge
+Rendering inputs_fill_one
+Rendering inputs_fill_all
+Rendering inputs_fill_invert
+Rendering inputs_fill_feather_x
+Rendering inputs_fill_feather_y
+Rendering fill_feather_both
+Rendering fill_feather_invert
+Rendering fill_all_feather
+Rendering grain_mask
+Rendering grain_mask_alpha
+Rendering grain_mask_blur
+test matches_after_effects has been running for over 60 seconds
+Rendering grain_mask_blur_wide
+Rendering grain_match
+Rendering grain_match_luma
+Rendering grain_match_screen
+Rendering grain_match_16
+Rendering grain_match_32
+Rendering grain_remove_matte
+Rendering grain_duplicate_matte
+Rendering c3_gamma_identity
+Rendering c3_gamma_gamma
+Rendering c3_gamma_pedestal
+Rendering c3_gamma_gain
+Rendering c3_gamma_stretch
+Rendering c3_gamma_mixed
+Rendering c3_leave_default
+Rendering c3_leave_gray
+Rendering c3_leave_rgb
+Rendering c3_leave_soft
+Rendering c3_leave_hue
+Rendering c3_leave_hue_soft
+Rendering c3_broadcast_1_1
+Rendering c3_broadcast_1_2
+Rendering c3_broadcast_1_4
+Rendering c3_broadcast_1_5
+Rendering c3_broadcast_1_ire90
+Rendering c3_broadcast_1_ire100
+Rendering c3_broadcast_1_ire120
+Rendering c3_broadcast_2_1
+Rendering c3_broadcast_2_2
+Rendering c3_broadcast_2_4
+Rendering c3_broadcast_2_5
+Rendering c3_broadcast_2_ire90
+Rendering c3_broadcast_2_ire100
+Rendering c3_broadcast_2_ire120
+Rendering c3_select_1_1
+Rendering c3_select_1_2
+Rendering c3_select_1_3
+Rendering c3_select_1_4
+Rendering c3_select_1_5
+Rendering c3_select_1_6
+Rendering c3_select_1_7
+Rendering c3_select_1_8
+Rendering c3_select_1_9
+Rendering c3_select_2_1
+Rendering c3_select_2_2
+Rendering c3_select_2_3
+Rendering c3_select_2_4
+Rendering c3_select_2_5
+Rendering c3_select_2_6
+Rendering c3_select_2_7
+Rendering c3_select_2_8
+Rendering c3_select_2_9
+Rendering c3_select_default
+Rendering c3_select_panel
+Rendering c3_levels_default
+Rendering c3_levels_zero
+Rendering c3_levels_clip
+Rendering c3_levels_blend
+Rendering c3_levels_alpha
+Rendering c3_contrast_default
+Rendering c3_contrast_zero
+Rendering c3_contrast_clip
+Rendering c3_contrast_blend
+Rendering c3_contrast_alpha
+Rendering c3_color_default
+Rendering c3_color_zero
+Rendering c3_color_clip
+Rendering c3_color_blend
+Rendering c3_color_alpha
+Rendering c3_color_neutral
+Rendering c3_equal_1_cast
+Rendering c3_equal_1_ramp
+Rendering c3_equal_2_cast
+Rendering c3_equal_2_ramp
+Rendering c3_equal_3_cast
+Rendering c3_equal_3_ramp
+Rendering c3_equal_blend
+Rendering c3_wheel_default
+Rendering c3_wheel_shift
+Rendering c3_wheel_steps
+Rendering c3_wheel_alpha
+Rendering c3_wheel_match
+Rendering c3_wheel_match_hue
+Rendering c3_wheel_match_chroma
+Rendering c3_wheel_fire
+Rendering c3_wheel_earthenware
+Rendering c3_wheel_golden
+Rendering c3_wheel_copper
+Rendering c3_wheel_original_alpha
+Rendering c3_wheel_empty
+Rendering c3_wheel_phase_2
+Rendering c3_wheel_phase_5
+Rendering c3_wheel_phase_6
+Rendering c3_wheel_phase_9
+Rendering c3_wheel_modify_8
+Rendering c3_wheel_modify_10
+Rendering c3_wheel_modify_14
+Rendering c3_gamma_16
+Rendering c3_leave_16
+Rendering c3_select_16
+Rendering c3_broadcast_16
+Rendering c3_wheel_16
+Rendering c3_levels_16
+Rendering c3_contrast_16
+Rendering c3_color_16
+Rendering c3_equal_16
+Rendering c3_gamma_32
+Rendering c3_leave_32
+Rendering c3_select_32
+Rendering c3_broadcast_32
+Rendering c3_wheel_32
+Rendering c3_levels_32
+Rendering c3_contrast_32
+Rendering c3_color_32
+Rendering c3_equal_32
+Rendering c3_lut_8
+Rendering c3_lut_16
+Rendering c3_lut_32
+Rendering c3_color_midtones_off
+Rendering c3_color_midtones_on
+Rendering c3_wheel_selected_alpha
+Rendering c3_snap_cast_2_0
+Rendering c3_snap_cast_2_1
+Rendering c3_snap_cast_3_0
+Rendering c3_snap_cast_3_1
+Rendering c3_snap_flip_0_0
+Rendering c3_snap_flip_0_1
+Rendering c3_snap_flip_3_0
+Rendering c3_snap_flip_3_1
+Rendering c3_snap_cool_0_0
+Rendering c3_snap_cool_0_1
+Rendering c3_snap_cool_2_0
+Rendering c3_snap_cool_2_1
+Rendering c3_snap_warm_1_0
+Rendering c3_snap_warm_1_1
+Rendering c3_snap_warm_3_0
+Rendering c3_snap_warm_3_1
+Rendering c3_snap_patch_0_0
+Rendering c3_snap_patch_0_1
+Rendering c3_snap_patch_2_0
+Rendering c3_snap_patch_2_1
+Rendering sh_cube_shadows
+Rendering sh_cube_highlights
+Rendering sh_cube_colour
+Rendering sh_cube_pale
+Rendering sh_cube_contrast
+Rendering sh_cube_clips
+Rendering sh_cube_auto
+Rendering sh_radius_8
+Rendering sh_radius_100
+Rendering sh_two_radii
+Rendering sh_cast_auto
+Rendering sh_bars_auto
+Rendering sh_soft
+Rendering sh_radius_16
+Rendering sh_radius_32
+Rendering sh_blend
+Rendering lumetri_temperature
+Rendering lumetri_tint
+Rendering lumetri_exposure
+Rendering lumetri_contrast
+Rendering lumetri_highlights
+Rendering lumetri_shadows
+Rendering lumetri_whites
+Rendering lumetri_blacks
+Rendering lumetri_saturation
+Rendering lumetri_film
+Rendering lumetri_vibrance
+Rendering lumetri_soften
+Rendering lumetri_sharpen
+Rendering lumetri_vignette
+Rendering lumetri_vignette_shape
+Rendering lumetri_vignette_hard
+Rendering lumetri_vignette_hard_dark
+Rendering lumetri_mask
+Rendering lumetri_secondary
+Rendering lumetri_basic_mix
+Rendering lumetri_creative_mix
+Rendering lumetri_groups
+Rendering lumetri_bypass
+Rendering lumetri_16
+Rendering lumetri_32
+Rendering lumetri_master
+Rendering lumetri_red
+Rendering lumetri_hue_sat
+Rendering lumetri_lift
+Rendering lumetri_midtones
+Rendering lumetri_gain
+Rendering lumetri_split
+Rendering lumetri_secondary_contrast
+Rendering lumetri_secondary_soften
+Rendering lumetri_secondary_sharpen
+Rendering lumetri_secondary_saturation
+Rendering lumetri_mask_denoise
+Rendering lumetri_mask_blur10
+Rendering lumetri_mask_blur30
+Rendering lumetri_all_six
+Rendering lumetri_alpha
+Rendering lumetri_exposure_blacks
+Rendering lumetri_over_white
+Rendering lumetri_graded
+Rendering lumetri_dark_mix
+Rendering lumetri_vignette_dark4
+Rendering lumetri_vignette_bright3
+Rendering km_linear_1_default
+Rendering km_linear_1_soft
+Rendering km_linear_2_default
+Rendering km_linear_2_soft
+Rendering km_linear_3_default
+Rendering km_linear_3_soft
+Rendering km_linear_keep
+Rendering km_linear_alpha
+Rendering km_difference_view_1
+Rendering km_difference_view_2
+Rendering km_difference_view_3
+Rendering km_difference_view_4
+Rendering km_difference_view_5
+Rendering km_difference_view_6
+Rendering km_difference_view_7
+Rendering km_difference_view_8
+Rendering km_difference_view_10
+Rendering km_difference_corrected
+Rendering km_range_1
+Rendering km_range_2
+Rendering km_range_3
+Rendering km_range_default
+Rendering km_spill_standard
+Rendering km_spill_ultra
+Rendering km_spill_ultra_blue
+Rendering km_median_1
+Rendering km_median_2
+Rendering km_median_3
+Rendering km_median_8
+Rendering km_median_alpha
+Rendering km_dust_0
+Rendering km_dust_15
+Rendering km_dust_70
+Rendering km_dust_alpha
+Rendering km_choker_default
+Rendering km_choker_blur
+Rendering km_choker_spread
+Rendering km_choker_iter
+Rendering km_checker_default
+Rendering km_checker_corner
+Rendering km_checker_feather
+Rendering km_checker_composite
+Rendering km_circle_1
+Rendering km_circle_2
+Rendering km_circle_3
+Rendering km_circle_4
+Rendering km_circle_5
+Rendering km_circle_default
+Rendering km_circle_stencil
+Rendering km_ellipse_default
+Rendering km_ellipse_hard
+Rendering km_ellipse_over
+Rendering km_cell_5
+Rendering km_cell_11
+Rendering km_cell_seed
+Rendering km_linear_16bpc
+Rendering km_difference_16bpc
+Rendering km_range_16bpc
+Rendering km_spill_16bpc
+Rendering km_median_16bpc
+Rendering km_dust_16bpc
+Rendering km_choker_16bpc
+Rendering km_checker_16bpc
+Rendering km_circle_16bpc
+Rendering km_ellipse_16bpc
+Rendering km_linear_32bpc
+Rendering km_difference_32bpc
+Rendering km_range_32bpc
+Rendering km_spill_32bpc
+Rendering km_median_32bpc
+Rendering km_dust_32bpc
+Rendering km_choker_32bpc
+Rendering km_checker_32bpc
+Rendering km_circle_32bpc
+Rendering km_ellipse_32bpc
+Rendering kl_default
+Rendering kl_matte
+Rendering kl_soft_4
+Rendering kl_soft_10
+Rendering kl_shrink_2_5
+Rendering kl_shrink_9
+Rendering kl_grow_3
+Rendering kl_grow_12_5
+Rendering kl_despot_black_3
+Rendering kl_despot_black_8
+Rendering kl_despot_white_2
+Rendering kl_despot_white_6
+Rendering kl_alpha_bias
+Rendering kl_despill_bias
+Rendering kl_unpremult_off
+Rendering kl_soft_unpremult_off
+Rendering kl_soft_grow
+Rendering kl_corrected
+Rendering kl_corrected_off
+Rendering kl_semi
+Rendering kl_semi_unpremult_off
+Rendering kl_semi_corrected
+Rendering kl_semi_add_inside
+Rendering kl_semi_ignore
+Rendering kl_semi_grow
+Rendering kl_sweep
+Rendering kl_sweep_matte
+Rendering kl_sweep_alpha_bias
+Rendering kl_preblur
+Rendering usage1_ds_soft0
+Rendering usage1_ds_soft3
+Rendering usage1_ds_soft20
+Rendering usage1_ds_soft60
+Rendering usage1_ds_frac
+Rendering usage1_ds_dir45_op
+Rendering usage1_ds_color
+Rendering usage1_ds_only
+Rendering usage1_ds_line
+Rendering usage1_ds_chart
+Rendering usage1_ls_50
+Rendering usage1_ls_dir45
+Rendering usage1_ls_thick
+Rendering usage1_ls_slant0
+Rendering usage1_ls_flip
+Rendering usage1_ls_soft
+Rendering usage1_ls_100
+Rendering usage1_ls_frac
+Rendering ls_band_linear
+Rendering ls_band_smooth
+Rendering ls_band_sharp_30
+Rendering ls_edges_default
+Rendering ls_edges_rect_30
+Rendering median_r10
+Rendering median_fine_r2
+Rendering usage1_hs_reds
+Rendering usage1_hs_greens
+Rendering usage1_hs_blues
+Rendering usage1_hs_sat60_32
+Rendering usage1_hs_hue_m45
+Rendering usage1_lv_red_white
+Rendering usage1_lv_green_out
+Rendering usage1_lv_float_noclip
+Rendering usage1_lv_out_inverted
+Rendering usage1_cct_tri
+Rendering usage1_cct_penta_ramp
+Rendering usage1_cct_colors
+Rendering usage1_cct_blend
+Rendering usage1_tri_colors
+Rendering usage1_tri_blend
+Rendering ls_soft_default
+Rendering ls_soft_edges_th8
+Rendering ls_alpha_edges
+Rendering ls_matte_edges
+Rendering ls_rect_edges_th10
+Rendering ls_chart_edges_135
+Rendering ls_soft_comp
+Rendering ls_alpha_cut_edges
+Rendering ls_chart_comp_strong
+Rendering tint_16
+Rendering tint_32
+Rendering tint_soft
+Rendering ramp_colors_diag
+Rendering ramp_radial_soft
+Rendering ramp_32
+Rendering s2_threshold_zero
+Rendering s2_threshold_low
+Rendering s2_threshold_default
+Rendering s2_threshold_quantized
+Rendering s2_threshold_white
+Rendering s2_threshold_alpha
+Rendering s2_threshold_legacy
+Rendering s2_threshold_16
+Rendering s2_threshold_32
+Rendering s2_emboss_bars
+Rendering s2_emboss_alpha
+Rendering s2_emboss_rectangle
+Rendering s2_emboss_kernel7
+Rendering s2_emboss_kernel8
+Rendering s2_emboss_blend
+Rendering s2_color_emboss_bars
+Rendering s2_color_emboss_alpha
+Rendering s2_color_emboss_rectangle
+Rendering s2_color_emboss_kernel11
+Rendering s2_color_emboss_blend
+Rendering s2_cartoon_default
+Rendering s2_cartoon_fill
+Rendering s2_cartoon_edges
+Rendering s2_cartoon_soft_edges
+Rendering s2_cartoon_gradient_steps
+Rendering s2_cartoon_chart
+Rendering s2_cartoon_alpha
+Rendering s2_cartoon_rectangle
+Rendering s2_cartoon_hdr
+Rendering s2_cartoon_color_steps
+Rendering s2_roughen_none
+Rendering s2_roughen_type1
+Rendering s2_roughen_clean1
+Rendering s2_roughen_type2
+Rendering s2_roughen_type3
+Rendering s2_roughen_type4
+Rendering s2_roughen_type5
+Rendering s2_roughen_clean5
+Rendering s2_roughen_type6
+Rendering s2_roughen_type7
+Rendering s2_roughen_type8
+Rendering s2_roughen_alpha
+Rendering s2_roughen_border
+Rendering s2_roughen_cycle
+Rendering s2_tile_default
+Rendering s2_tile_small
+Rendering s2_tile_int_tiles
+Rendering s2_tile_mirror
+Rendering s2_tile_offset
+Rendering s2_tile_phase_v
+Rendering s2_tile_phase_h
+Rendering s2_tile_phase_mirror
+Rendering s2_tile_phase_mirror_h
+Rendering s2_tile_crop
+Rendering s2_tile_expanded
+Rendering s2_tile_zero
+Rendering s2_tile_alpha
+Rendering s2_tile_fractional_pan
+Rendering s2_tile_tiny_pan
+Rendering s2_strobe_op1
+Rendering s2_strobe_op2
+Rendering s2_strobe_op3
+Rendering s2_strobe_op4
+Rendering s2_strobe_op5
+Rendering s2_strobe_op6
+Rendering s2_strobe_op7
+Rendering s2_strobe_op8
+Rendering s2_strobe_op9
+Rendering s2_strobe_op10
+Rendering s2_strobe_op11
+Rendering s2_strobe_op12
+Rendering s2_strobe_op13
+Rendering s2_strobe_alpha
+Rendering s2_strobe_blend
+Rendering s2_strobe_transparent
+Rendering s2_strobe_time14
+Rendering s2_strobe_time15
+Rendering s2_strobe_period_reset
+Rendering s2_strobe_zero_period
+Rendering s2_strobe_zero_duration
+Rendering s2_radial_distance0
+Rendering s2_radial_distance10
+Rendering s2_radial_distance50
+Rendering s2_radial_distance100
+Rendering s2_radial_default
+Rendering s2_radial_soft1
+Rendering s2_radial_soft10
+Rendering s2_radial_soft100
+Rendering s2_radial_glass_half
+Rendering s2_radial_glass1
+Rendering s2_radial_glass2
+Rendering s2_radial_resize
+Rendering time_echo_1
+Rendering time_echo_2
+Rendering time_echo_3
+Rendering time_echo_4
+Rendering time_echo_5
+Rendering time_echo_6
+Rendering time_echo_7
+Rendering time_echo_next
+Rendering time_echo_start
+Rendering time_echo_zero
+Rendering time_posterize_5
+Rendering time_posterize_12
+Rendering time_posterize_15
+Rendering time_posterize_24
+Rendering time_displace_0
+Rendering time_displace_1
+Rendering time_displace_2
+Rendering time_displace_3
+Rendering time_levels_scene0
+Rendering time_levels_scene1
+Rendering time_contrast_scene0
+Rendering time_contrast_scene1
+Rendering time_color_scene0
+Rendering time_color_scene1
+Rendering time_shadow_scene0
+Rendering time_shadow_scene1
+Rendering time_echo_blend_16
+Rendering time_echo_add_32
+Rendering time_echo_first_frame
+Rendering time_echo_first_frame_blend
+Rendering time_posterize_32
+Rendering time_displace_24
+Rendering time_displace_16
+Rendering time_displace_no_stretch
+Rendering time_displace_aligned5
+Rendering time_displace_subframe5
+Rendering time_displace_60
+Rendering time_levels_16
+Rendering time_color_snap
+Rendering time_shadow_single
+test matches_after_effects ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 111.53s
+
+     Running tests\blur.rs (target\debug\build\bae-effects/c0bde1f3a29822d3\out\blur-c0bde1f3a29822d3.exe)
+
+running 8 tests
+test fast_box_blur_that_repeats_the_edges_leaves_out_what_is_beside_the_layer ... ok
+test a_tile_is_the_same_as_in_the_whole ... ok
+test gaussian_direct ... ok
+test gaussian_half_resolution ... ok
+test zero_blur_is_identity ... ok
+test wide_blurs_are_the_same_as_with_the_surroundings_drawn ... ok
+test fast_box_blur has been running for over 60 seconds
+test gaussian_pyramid has been running for over 60 seconds
+test gaussian_pyramid ... ok
+test fast_box_blur ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 186.94s
+
+     Running tests\blur_sharpen.rs (target\debug\build\bae-effects/aa00596cbf5f5507\out\blur_sharpen-aa00596cbf5f5507.exe)
+
+running 7 tests
+test a_picture_without_room_leaves_the_effect_out ... ok
+test lens_map_at_the_focal_distance_keeps_detail ... ok
+test cross_blur_lays_one_blur_over_the_other_as_in_ae ... ok
+test smart_blur_edge_only_keeps_full_resolution_edges_at_wide_radii ... ok
+test wide_optics_preserve_focus_foreground_scatter_and_repeated_edges ... ok
+test channel_blur_matches_independent_gaussians_with_partial_coverage ... ok
+test optics_render_an_offset_tile_and_channel_blur_preserves_other_channels ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.46s
+
+     Running tests\cartoon.rs (target\debug\build\bae-effects/9815c7281e559165\out\cartoon-9815c7281e559165.exe)
+
+running 2 tests
+test cartoon_reads_as_far_as_it_says ... ok
+test cartoon_is_after_effects_number_by_number ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.93s
+
+     Running tests\cc.rs (target\debug\build\bae-effects/ca01986734e51a65\out\cc-ca01986734e51a65.exe)
+
+running 18 tests
+test a_pulse_goes_out_as_in_ae ... ok
+test every_tiling_repeats_as_in_ae ... ok
+test bends_splits_and_tiles_read_where_ae_does ... ok
+test every_kaleidoscope_mirrors_as_in_ae ... ok
+test glass_smears_what_it_moves_as_in_ae ... ok
+test flo_motion_reads_where_ae_does ... ok
+test lens_and_smear_read_where_ae_does ... ok
+test hexagons_fold_as_in_ae ... ok
+test a_long_light_burst_is_as_a_short_one ... ok
+test plastic_leaves_out_what_its_cuts_say ... ok
+test smoothie_follows_a_flow_of_any_size ... ok
+test light_and_vignette_shade_as_in_ae ... ok
+test spheres_and_cylinders_show_what_ae_does ... ok
+test surfaces_end_where_ae_cuts_them ... ok
+test smoothie_takes_the_mean_of_four_steps ... ok
+test threshold_offset_and_tiler_draw_what_ae_does ... ok
+test light_burst_draws_what_ae_does ... ok
+test extreme_controls_draw_finite_pixels ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.21s
+
+     Running tests\cc_exact.rs (target\debug\build\bae-effects/4b01adf7d1b7dfb0\out\cc_exact-4b01adf7d1b7dfb0.exe)
+
+running 2 tests
+test a_step_below_opaque_is_opaque ... ok
+test pixels_are_what_the_plug_ins_draw ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.81s
+
+     Running tests\channel.rs (target\debug\build\bae-effects/23e072928f1cfd69\out\channel-23e072928f1cfd69.exe)
+
+running 3 tests
+test input_region_matches_the_sampling_operation ... ok
+test solid_composite_blends_as_in_after_effects ... ok
+test channel_aliases_preserve_alpha_and_share_blend_operations ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.88s
+
+     Running tests\channel_3d.rs (target\debug\build\bae-effects/1ddd8fc9a44c932e\out\channel_3d-1ddd8fc9a44c932e.exe)
+
+running 3 tests
+test multipart_depth_reaches_registered_effects_without_half_quantization ... ok
+test ranked_mattes_and_integer_ids_survive_the_import_path ... ok
+test source_channel_edges_match_ae_32bpc ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.15s
+
+     Running tests\color.rs (target\debug\build\bae-effects/05ebd806f46f0606\out\color-05ebd806f46f0606.exe)
+
+running 16 tests
+test a_picked_color_is_three_sliders ... ok
+test color_stabilizer_restores_the_pivot_frame_levels ... ok
+test color_neutralizer_draws_what_ae_does ... ok
+test eight_bpc_clamps ... ok
+test effects_in_light_follow_the_working_gamma ... ok
+test brightness_contrast ... ok
+test exposure ... ok
+test identity_skips_the_pass ... ok
+test levels_numbers_keep_the_other_channels ... ok
+test hue_saturation ... ok
+test levels ... ok
+test linked_channel_average_and_neutralizer_preserve_alpha ... ok
+test pro_levels ... ok
+test tint ... ok
+test tritone ... ok
+test bright_pixels_stay_finite ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.33s
+
+     Running tests\color_3.rs (target\debug\build\bae-effects/858e6a5a3e8f2710\out\color_3-858e6a5a3e8f2710.exe)
+
+running 23 tests
+test ae_disk_ids_and_nested_groups ... ok
+test colorama_reads_phase_and_mask_from_a_hidden_layer ... ok
+test cineon_reuses_the_pass_with_the_current_white_point ... ok
+test cineon_converts_as_ae ... ok
+test embedded_luts_use_the_same_transform_as_bae_color ... ok
+test full_layer_histogram_is_stable_across_tiles ... ok
+test legacy_corrections_clip_straight_hdr_before_premultiplying ... ok
+test cineon_stays_a_number_at_the_smallest_gamma ... ok
+test lumetri_input_and_creative_look_use_straight_color_in_order ... ok
+test lumetri_hdr_white_separates_diffuse_and_specular_and_scales_rgb_curves ... ok
+test lumetri_add_and_remove_update_the_rendered_key_across_red ... ok
+test lumetri_sampled_white_uses_editable_sliders_and_preserves_alpha ... ok
+test lumetri_secondary_curves_change_only_enabled_channels ... ok
+test lumetri_secondary_curves_sample_before_hue_and_luma_adjustments ... ok
+test lumetri_secondary_curves_are_aes ... ok
+test ocio_file_and_cdl_apply_embedded_grades_on_gpu ... ok
+test ps_arbitrary_map_turns_and_changes_levels_as_ae_does ... ok
+test sampled_lumetri_ranges_preserve_knots_and_grade_the_picked_hue ... ok
+test three_way_preserves_alpha_and_limits_saturation_to_the_selected_range ... ok
+test wheel_uses_custom_stops_and_phase_wraps ... ok
+test lumetri_mask_refinement_and_sharpen_match_full_frame_on_a_tile ... ok
+test snap_neutral_uses_the_bottom_right_of_complete_areas ... ok
+test every_colour_profile_is_drawn_and_goes_back ... ok
+
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.82s
+
+     Running tests\color_correction.rs (target\debug\build\bae-effects/a4baa03269be30f4\out\color_correction-a4baa03269be30f4.exe)
+
+running 6 tests
+test curves_and_tolerance_follow_ae_disk_ids ... ok
+test curves_compose_channels_in_straight_color_and_remap_alpha ... ok
+test channel_mixer_preserves_hdr_and_clips_integer_channels_before_premultiplying ... ok
+test primary_color_changes_preserve_premultiplication ... ok
+test shadow_histogram_and_blur_are_tile_independent ... ok
+test shadow_highlight_keeps_what_is_above_white ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.34s
+
+     Running tests\controls_channel.rs (target\debug\build\bae-effects/9c5fa270078186db\out\controls_channel-9c5fa270078186db.exe)
+
+running 12 tests
+test choker_spreads_fractional_pixels_and_has_an_opaque_matte_view ... ok
+test compound_blur_centers_or_stretches_a_smaller_control_layer ... ok
+test color_effects_preserve_alpha ... ok
+test channel_remapping_uses_straight_color_and_premultiplies_once ... ok
+test minimax_and_the_choker_grow_past_the_layer ... ok
+test pixel_effects_cover_the_render_roi_at_half_resolution ... ok
+test photo_filter_restores_luminosity_after_gamut_clipping ... ok
+test fill_uses_one_mask_or_both_through_the_render_graph ... ok
+test set_matte_reuses_a_matching_precomp_tile_only_for_the_source ... ok
+test minimax_matches_a_direct_extremum_and_is_roi_invariant ... ok
+test set_matte_checks_out_the_source_of_a_hidden_layer_in_layer_space ... ok
+test revealed_pixels_have_the_colours_they_had ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.64s
+
+     Running tests\covered.rs (target\debug\build\bae-effects/a95eb86b6b52a5d8\out\covered-a95eb86b6b52a5d8.exe)
+
+running 1 test
+test what_a_scene_hides_changes_no_pixel ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.88s
+
+     Running tests\deep_glow.rs (target\debug\build\bae-effects/f6b95de7891fc8d3\out\deep_glow-f6b95de7891fc8d3.exe)
+
+running 5 tests
+test half_floats_are_enough ... ok
+test values_above_white_glow_more ... ok
+test what_is_around_an_image_does_not_show ... ok
+test a_moving_point_does_not_flicker ... ok
+test light_falls_off_with_the_square_of_the_distance ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.63s
+
+     Running tests\distort.rs (target\debug\build\bae-effects/d67d33617631218c\out\distort-d67d33617631218c.exe)
+
+running 20 tests
+test blobbylize_requests_scene_data_only_for_comp_lights ... ok
+test blobbylize_draws_a_square_in_from_its_edges ... ok
+test a_displacement_map_of_floats_moves_no_further_than_set ... ok
+test definitions_follow_the_ae26_dump ... ok
+test collapsed_transform_has_zero_coverage_and_integer_output_is_premultiplied ... ok
+test magnify_feathers_both_ways_and_goes_over_the_layer ... ok
+test editable_mesh_translates_pixels_and_other_warps_dispatch ... ok
+test mirror_trims_grown_bounds_without_clipping_reflected_texels ... ok
+test measured_translation_cancels_camera_pan_in_every_warp_method ... ok
+test ripple_pulse_reads_the_level_history_it_asks_for ... ok
+test calibrated_warps_filter_premultiplied_color_and_alpha_together ... ok
+test transform_blurs_over_its_own_shutter ... ok
+test transform_uses_the_comp_shutter_only_on_a_blurred_layer ... ok
+test translated_corners_and_transform_bounds ... ok
+test split_can_open_each_side_independently ... ok
+test rolling_shutter_reverses_readout_for_opposite_scan_directions ... ok
+test turbulence_locks_motion_to_the_selected_axis_and_cycles ... ok
+test wrap_reflection_and_hdr_opacity ... ok
+test warps_sample_the_same_source_for_tiles ... ok
+test distortions_reach_past_the_layer_as_far_as_in_after_effects ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.02s
+
+     Running tests\edge_texels.rs (target\debug\build\bae-effects/dc96335afd92c345\out\edge_texels-dc96335afd92c345.exe)
+
+running 1 test
+test both_ways_of_reading_an_edge_draw_the_same ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.61s
+
+     Running tests\elastic.rs (target\debug\build\bae-effects/17aa17fa17496c5d\out\elastic-17aa17fa17496c5d.exe)
+
+running 2 tests
+test without_masks_or_percent_nothing_moves ... ok
+test the_layer_goes_where_ae_moves_it ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.50s
+
+     Running tests\endless_values.rs (target\debug\build\bae-effects/884dc12bfec2bcaf\out\endless_values-884dc12bfec2bcaf.exe)
+
+running 1 test
+test no_number_keeps_an_effect_going ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.93s
+
+     Running tests\frame_parts.rs (target\debug\build\bae-effects/ba79b22216e4b318\out\frame_parts-ba79b22216e4b318.exe)
+
+running 7 tests
+test many_layers_with_pixels_cast_shadows_on_each_other ... ok
+test masked_layers_with_inverted_alpha ... ok
+test every_blend_mode_goes_on_over_the_part_before ... ok
+test masks_have_the_same_bits_in_parts ... ok
+test parts_only_where_they_save_memory ... ok
+test random_scenes_have_the_same_bits_in_parts ... ok
+test more_layers_do_not_take_more_memory ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.58s
+
+     Running tests\generate.rs (target\debug\build\bae-effects/a0d7f16ccbfeb999\out\generate-a0d7f16ccbfeb999.exe)
+
+running 21 tests
+test audio_effects_draw_silence ... ok
+test a_picture_drawn_in_bands_is_the_same ... ok
+test eyedropper_reduces_to_one_texel_at_supersampled_resolution ... ok
+test eyedropper_fills_a_distant_tile_with_the_sample_disk_mean ... ok
+test fill_respects_project_depth ... ok
+test beam_is_after_effects_capsule ... ok
+test gradient_points_stay_with_layer_across_tiles ... ok
+test layer_and_mask_controls_are_enabled ... ok
+test a_circle_without_a_hole_is_still_feathered_inside ... ok
+test generated_sets_weave_and_brush_respond_to_controls ... ok
+test paint_bucket_connectivity_and_jump_flood_stroke ... ok
+test glue_gun_follows_its_brush_as_in_ae ... ok
+test radio_waves_batches_birth_controls_without_evaluating_other_frames ... ok
+test many_audio_effects_in_one_submission_keep_their_lines ... ok
+test stroke_reaches_past_the_layers_pixels ... ok
+test vegas_selects_connected_image_contours_in_scan_order ... ok
+test write_on_evaluates_subframe_history_from_the_layer_in_point ... ok
+test write_on_over_hours_takes_every_so_many_moments ... ok
+test radio_waves_match_ae ... ok
+test lens_flare_is_after_effects_flare ... ok
+test paths_out_of_all_bounds_are_drawn_where_they_are_seen has been running for over 60 seconds
+test paths_out_of_all_bounds_are_drawn_where_they_are_seen ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 153.58s
+
+     Running tests\huge_controls.rs (target\debug\build\bae-effects/daa889d57fccd5c7\out\huge_controls-daa889d57fccd5c7.exe)
+
+running 6 tests
+test a_radius_of_32000_takes_a_few_times_the_picture ... ok
+test what_grows_past_the_layer_takes_no_more_room_than_it_needs ... ok
+test what_grows_past_the_layer_takes_no_more_room_than_it_needs_2 ... ok
+test what_grows_past_the_layer_takes_no_more_room_than_it_needs_3 ... ok
+test layer_styles_take_no_more_room_than_they_need ... ok
+test a_shadow_far_away_is_the_same_moved has been running for over 60 seconds
+test a_shadow_far_away_is_the_same_moved ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 94.97s
+
+     Running tests\immersive.rs (target\debug\build\bae-effects/3ccec768184073ba\out\immersive-3ccec768184073ba.exe)
+
+running 8 tests
+test converter_reads_the_whole_panorama_for_a_cube_tile ... ok
+test filters::denoise_removes_impulses_and_sharpen_increases_edge_contrast ... ok
+test filters::blur_and_glow_cross_the_seam_without_leaking_to_the_other_eye ... ok
+test filters::wide_blur_and_glow_spread_a_small_highlight_smoothly ... ok
+test rotation_wraps_each_eye_independently ... ok
+test generators::spherical_generators_render_the_same_field_to_both_eyes ... ok
+test plane_projection_and_viewer_share_the_forward_direction ... ok
+test generators::chromatic_aberration_separates_channels_and_glitch_is_repeatable ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.01s
+
+     Running tests\ink.rs (target\debug\build\bae-effects/407ec029da33a278\out\ink-407ec029da33a278.exe)
+
+running 9 tests
+test a_part_of_folded_glass_is_that_of_the_whole ... ok
+test a_part_of_turned_tiles_and_blended_borders_is_that_of_the_whole ... ok
+test a_part_is_that_part_of_the_whole has been running for over 60 seconds
+test a_part_is_that_part_of_the_whole_2 has been running for over 60 seconds
+test a_part_is_that_part_of_the_whole_3 has been running for over 60 seconds
+test an_input_cropped_to_the_ink_draws_the_same has been running for over 60 seconds
+test a_part_is_that_part_of_the_whole_2 ... ok
+test a_part_is_that_part_of_the_whole_3 ... ok
+test a_part_is_that_part_of_the_whole ... ok
+test an_input_cropped_to_the_ink_draws_the_same ... ok
+test what_repeats_the_edges_draws_the_same_from_a_part ... ok
+test an_input_cropped_to_the_ink_draws_the_same_3 ... ok
+test an_input_cropped_to_the_ink_draws_the_same_2 ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 246.30s
+
+     Running tests\inner_outer.rs (target\debug\build\bae-effects/431323cd96303bef\out\inner_outer-431323cd96303bef.exe)
+
+running 2 tests
+test without_an_edge_to_find_nothing_changes ... ok
+test it_keys_as_ae_does ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.28s
+
+     Running tests\integer_range.rs (target\debug\build\bae-effects/4228864cd56b0be7\out\integer_range-4228864cd56b0be7.exe)
+
+running 3 tests
+test levels_are_rounded_where_after_effects_rounds_them ... ok
+test values_above_white_pass_between_the_effects_they_do_in_after_effects ... ok
+test effects_cut_off_what_8_and_16_bpc_cannot_hold has been running for over 60 seconds
+test effects_cut_off_what_8_and_16_bpc_cannot_hold ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 533.19s
+
+     Running tests\kept_pictures.rs (target\debug\build\bae-effects/42e16dc8169d92da\out\kept_pictures-42e16dc8169d92da.exe)
+
+running 1 test
+test effects_get_all_of_a_picture has been running for over 60 seconds
+test effects_get_all_of_a_picture ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 67.31s
+
+     Running tests\keying_matte.rs (target\debug\build\bae-effects/91d004e03b463e17\out\keying_matte-91d004e03b463e17.exe)
+
+running 28 tests
+test blue_key_and_standard_spill_preserve_premultiplication ... ok
+test choker_full_gray_softness_preserves_the_alpha_whatever_the_choke ... ok
+test cell_pattern_tiling_and_contrast ... ok
+test a_wide_median_in_bands_is_the_same ... ok
+test choker_tile_and_cell_evolution_are_repeatable ... ok
+test color_range_counts_in_whole_levels ... ok
+test colour_guidance_preserves_an_equal_luminance_edge ... ok
+test color_difference_turns_the_key_to_blue ... ok
+test keying_definitions_match_the_ae_disk_ids ... ok
+test keying_gpu_paths_accept_partial_layer_regions ... ok
+test difference_matte_goes_by_the_square_of_the_distance ... ok
+test cell_pattern_statistics_match_ae has been running for over 60 seconds
+test matching_plate_clears_alpha_and_fade_only_cuts_along_the_wire ... ok
+test extract_softens_outside_of_its_points ... ok
+test matte_choker_softens_twice_then_sets_the_levels ... ok
+test keylight_corrects_and_replaces_as_ae_does ... ok
+test median_selects_each_channel_across_workgroups ... ok
+test screen_colour_removes_green_and_preserves_red ... ok
+test screen_morphology_fills_neighbourhoods_and_removes_isolated_spots ... ok
+test screen_balance_goes_to_the_keys_greater_channel ... ok
+test spill_suppressor_lowers_one_channel ... ok
+test standard_spill_goes_by_the_whole_layer ... ok
+test plates_are_sharper_the_higher_the_slider ... ok
+test ultra_spill_goes_by_the_distance_to_the_key ... ok
+test universe_unmult_renders_through_unmult ... ok
+test wire_displace_horizontal_clears_a_thick_slanted_wire ... ok
+test screen_morphology_matches_the_disc_formula ... ok
+test cell_pattern_statistics_match_ae ... ok
+test wide_medians_match_sorting_the_window ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 92.74s
+
+     Running tests\layer_styles.rs (target\debug\build\bae-effects/93eb8dcda49396e6\out\layer_styles-93eb8dcda49396e6.exe)
+
+running 10 tests
+test an_overlay_leaves_no_rim_of_the_layers_own_colour ... ok
+test channels_switched_off_keep_what_is_below ... ok
+test gradient_stops_and_precise_glow_use_the_original_shape ... ok
+test a_part_of_a_wide_stroke_is_that_part ... ok
+test native_stroke_and_overlay_follow_the_transformed_silhouette ... ok
+test a_pattern_repeats_as_in_ae ... ok
+test photoshop_styles_follow_the_alpha_edge ... ok
+test styles_fall_off_from_the_outline_as_in_ae ... ok
+test styles_blend_as_in_ae ... ok
+test gradients_span_what_is_there_as_in_ae has been running for over 60 seconds
+test gradients_span_what_is_there_as_in_ae ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 153.72s
+
+     Running tests\liquify.rs (target\debug\build\bae-effects/235694fc4f3ccc93\out\liquify-235694fc4f3ccc93.exe)
+
+running 3 tests
+test the_mesh_moves_where_pixels_are_read ... ok
+test view_mesh_draws_its_lines ... ok
+test brushes_deform_the_gpu_mesh_and_leave_frozen_vertices_in_place ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.99s
+
+     Running tests\long_shadow.rs (target\debug\build\bae-effects/9502382b86240110\out\long_shadow-9502382b86240110.exe)
+
+running 5 tests
+test how_long_a_frame_takes ... ignored, a measurement
+test the_picture_grows_by_parts_of_the_layer ... ok
+test what_it_does_not_know_is_the_plug_ins ... ok
+test it_is_known_by_the_plug_ins_numbers ... ok
+test a_pixels_shadow_is_all_its_samples_together ... ok
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.84s
+
+     Running tests\loops_end.rs (target\debug\build\bae-effects/5b8ca7a777284cd2\out\loops_end-5b8ca7a777284cd2.exe)
+
+running 1 test
+test every_loop_has_a_limit_that_is_found ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.66s
+
+     Running tests\matte.rs (target\debug\build\bae-effects/9870bba369b51efa\out\matte-9870bba369b51efa.exe)
+
+running 16 tests
+test fill_uses_visible_temporal_samples_or_spatial_boundaries_and_keeps_the_exterior_clear ... ok
+test reference_frame_screenshots ... ok
+test reference_frames_are_whole_and_guide_the_fill ... ok
+test roto_bake_without_strokes_keeps_the_whole_layer ... ok
+test refine_edge_brush_recovers_partial_coverage_on_a_colour_ramp ... ok
+test roto_connects_a_multicolour_subject_without_selecting_the_backdrop ... ok
+test roto_foreground_and_background_propagate_on_both_sides_of_a_seed ... ok
+test roto_corrections_follow_each_arrow_and_stop_at_the_next_span ... ok
+test roto_frames_before_the_first_stroke_render_again ... ok
+test roto_view_screenshots ... ok
+test roto_takes_a_person_out_of_a_rough_place ... ok
+test roto_without_its_seed_frame_still_renders ... ok
+test roto_waits_for_the_picture_it_selects_on ... ok
+test roto_views_show_the_whole_layer_with_the_boundary_or_an_overlay ... ok
+test the_refine_edge_brush_brings_loose_hair_back ... ok
+test roto_follows_a_moving_subject_from_frame_to_frame ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.47s
+
+     Running tests\noise_grain.rs (target\debug\build\bae-effects/67739b9abbcbbf2b\out\noise_grain-67739b9abbcbbf2b.exe)
+
+running 14 tests
+test add_grain_fades_by_its_mask_layer ... ok
+test fractal_loop_seed_and_fractional_octaves ... ok
+test grain_goes_on_where_a_blur_spreads ... ok
+test match_grain_uses_the_selected_reference_on_the_gpu ... ok
+test nested_grain_end_markers_and_fractal_disk_ids ... ok
+test invert_comes_after_contrast_and_before_brightness ... ok
+test noise_ends_at_black_and_white ... ok
+test noise_alpha_spreads_as_in_ae ... ok
+test noise_variants_share_the_hls_phase_and_legacy_median ... ok
+test remove_grain_preserves_channels_and_filters_the_blend_mask ... ok
+test turbulent_noise_is_gradient_noise ... ok
+test fractal_noise_means_follow_the_lattice_distribution ... ok
+test noise_hls_spreads_as_in_ae ... ok
+test fractal_noise_is_the_same_in_part_as_in_whole ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.82s
+
+     Running tests\obsolete.rs (target\debug\build\bae-effects/e5d298c0f682e5c8\out\obsolete-e5d298c0f682e5c8.exe)
+
+running 13 tests
+test color_aliases_match_the_legacy_reference ... ok
+test legacy_composite_reads_its_own_source ... ok
+test fast_blur_maps_direction_and_edges_to_box_blur ... ok
+test alpha_levels_converts_8bit_controls_and_brightness_selects_legacy_mode ... ok
+test cineon_legacy_modes_use_the_modern_conversion_directions ... ok
+test noise_and_utility_aliases_and_targets_are_registered ... ok
+test legacy_keys_thin_and_feather_the_modern_matte ... ok
+test legacy_lightning_uses_the_advanced_core_and_preserves_its_background ... ok
+test spatial_aliases_match_the_legacy_reference ... ok
+test the_planner_resolves_an_alias_to_its_target_once ... ok
+test old_colour_effects_give_the_levels_of_ae ... ok
+test old_keys_soften_their_edges_as_ae_does ... ok
+test old_keys_take_all_or_nothing ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.10s
+
+     Running tests\paint.rs (target\debug\build\bae-effects/5f68fa6cad1b15be\out\paint-5f68fa6cad1b15be.exe)
+
+running 5 tests
+test clone_stamp_reads_another_layer ... ok
+test brush_strokes_paint_and_the_eraser_removes ... ok
+test clone_stamp_and_the_eraser_modes ... ok
+test the_brush_has_ae_shape ... ok
+test strokes_mix_as_in_ae ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.54s
+
+     Running tests\perspective.rs (target\debug\build\bae-effects/12ae842bed6f530a\out\perspective-12ae842bed6f530a.exe)
+
+running 12 tests
+test basic_3d_back_face_mirrors_the_layer_without_losing_alpha ... ok
+test bevel_edges_light_angle_zero_is_up_and_turns_clockwise ... ok
+test camera_points_over_each_other_keep_their_order ... ok
+test camera_points_render_the_selected_observations_into_the_image ... ok
+test environment_filter_is_as_wide_as_in_ae ... ok
+test basic_3d_turns_a_layer_as_ae_does ... ok
+test cylinders_and_balls_are_seen_by_the_comp_s_camera ... ok
+test input_region_matches_the_sampling_operation ... ok
+test glasses_combine_the_views ... ok
+test projection_silhouettes_and_spotlight ... ok
+test environment_tracks_the_comp_camera_and_needs_one ... ok
+test environment_looks_where_ae_does ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.41s
+
+     Running tests\pool_reuse.rs (target\debug\build\bae-effects/5bb4218afb6e7c93\out\pool_reuse-5bb4218afb6e7c93.exe)
+
+running 6 tests
+test a_turned_layers_corner_at_the_comps_edge ... ok
+test gaussian_blur_repeating_edge_pixels ... ok
+test glow_after_a_blur ... ok
+test fast_box_blur_repeating_edge_pixels ... ok
+test motion_tile_mirroring_edges ... ok
+test no_effect_shows_what_textures_held has been running for over 60 seconds
+test no_effect_shows_what_textures_held ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 581.91s
+
+     Running tests\pseudo_names.rs (target\debug\build\bae-effects/4cfb3872b854c0fb\out\pseudo_names-4cfb3872b854c0fb.exe)
+
+running 1 test
+test a_pseudo_effect_is_known_by_the_definition_it_brings ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\puppet.rs (target\debug\build\bae-effects/a3132b6e53bffb8a\out\puppet-a3132b6e53bffb8a.exe)
+
+running 3 tests
+test moving_meshes_cost ... ignored, a measurement
+test one_pin_moves_the_layer_with_it ... ok
+test the_layer_alpha_is_traced_in_the_background ... ok
+
+test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.55s
+
+     Running tests\reduced_resolution.rs (target\debug\build\bae-effects/6ae93f973527201d\out\reduced_resolution-6ae93f973527201d.exe)
+
+running 2 tests
+test cc_softness_is_the_same_at_half_resolution ... ok
+test every_effect_covers_the_layer_at_half_resolution has been running for over 60 seconds
+test every_effect_covers_the_layer_at_half_resolution ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 549.22s
+
+     Running tests\registries.rs (target\debug\build\bae-effects/042da929f9a532a9\out\registries-042da929f9a532a9.exe)
+
+running 1 test
+test effects_are_found_by_name_without_an_interface ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+
+     Running tests\registry.rs (target\debug\build\bae-effects/ac3ff2d2fdcbb0d4\out\registry-ac3ff2d2fdcbb0d4.exe)
+
+running 4 tests
+test ae_parameter_ids_and_defaults ... ok
+test builtins_register_through_the_plugin_registries ... ok
+test builtin_defs_follow_the_ae_26_reference ... ok
+test prewarm_compiles_every_pipeline has been running for over 60 seconds
+test prewarm_compiles_every_pipeline ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 147.42s
+
+     Running tests\simulation.rs (target\debug\build\bae-effects/039ed845ace549dd\out\simulation-039ed845ace549dd.exe)
+
+running 35 tests
+test a_force_that_grows_lets_the_pieces_go_one_after_the_other ... ok
+test cards_close_up_and_show_what_is_behind_them ... ok
+test bubbles_look_as_in_ae ... ok
+test a_card_turns_in_the_order_of_the_menu ... ok
+test caustics_refracts_the_wave_world_height_map ... ok
+test cards_and_pieces_are_seen_by_the_comps_camera ... ok
+test caustics_are_as_in_ae ... ok
+test classic_emitters_render_births_with_the_selected_animation_and_opacity ... ok
+test cards_dance_as_far_as_in_ae ... ok
+test copies_of_a_layer_shatter_the_same_way ... ok
+test foam_draft_shows_the_selected_flow_map_before_emission ... ok
+test lights_on_water_are_as_in_ae ... ok
+test long_lived_floor_particles_match_after_a_backward_seek ... ok
+test foam_spreads_as_in_ae ... ok
+test particle_world_is_seen_by_the_comps_camera_as_in_ae ... ok
+test copies_of_a_layer_have_the_same_particles ... ok
+test classic_particles_grow_with_velocity_or_turbulence ... ok
+test particle_texture_clocks_match_in_playback_and_after_a_seek ... ok
+test particle_world_takes_its_opacity_map_from_the_plug_ins_data ... ok
+test particle_world_solids_light_and_fog_are_as_in_ae ... ok
+test particle_world_puts_new_ones_on_top_behind_and_old_ones_in_front has been running for over 60 seconds
+test particle_world_seek_reproduces_pixels_and_cropped_tiles has been running for over 60 seconds
+test particles_begin_with_the_frame_they_begin_with_in_ae has been running for over 60 seconds
+test particles_left_out_are_told ... ok
+test pieces_fly_fall_and_turn_as_far_as_in_ae ... ok
+test particle_world_puts_new_ones_on_top_behind_and_old_ones_in_front ... ok
+test pieces_show_what_is_behind_them_and_follow_a_map ... ok
+test playground_grid_emits_with_the_cannon_off ... ok
+test settings_tell_how_many_they_ask_for ... ok
+test shallow_water_is_clear_as_in_ae ... ok
+test particle_world_seek_reproduces_pixels_and_cropped_tiles ... ok
+test playground_draws_as_in_ae ... ok
+test the_wire_frame_is_as_in_ae ... ok
+test waves_look_as_in_ae ... ok
+test what_stays_the_same_says_so ... ok
+test simulation_presets_render_finite_pixels_in_both_working_formats ... ok
+test particles_begin_with_the_frame_they_begin_with_in_ae ... ok
+test strips_of_a_large_shatter_fit_together ... ok
+
+test result: ok. 35 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 214.81s
+
+     Running tests\spatial.rs (target\debug\build\bae-effects/07bc83f44cb331ec\out\spatial-07bc83f44cb331ec.exe)
+
+running 19 tests
+test catalog_matches_ae_dump ... ok
+test motion_tile_can_repeat_mirror_and_extend_around_layer_center ... ok
+test radial_shadow_resize_preserves_projection_outside_the_layer ... ok
+test mosaic_averages_premultiplied_rgba_and_posterize_preserves_alpha ... ok
+test a_shadow_ends_where_ae_s_does ... ok
+test rough_edges_grow_within_the_input ... ok
+test rough_edges_blur_the_colors_near_them ... ok
+test roughen_cycle_and_cartoon_use_the_same_pixels_in_cropped_roi ... ok
+test all_spatial_filters_render_consistent_tiles ... ok
+test shadow_bounds_and_shifted_alpha ... ok
+test rough_edge_types_without_noise_are_after_effects ... ok
+test roughen_edges_follow_the_measured_curve ... ok
+test strobe_respects_layer_time_and_scales_premultiplied_pixels ... ok
+test threshold_and_emboss_preserve_premultiplied_alpha ... ok
+test unsharp_of_an_opaque_picture_has_the_same_bits ... ok
+test unsharp_retains_hdr_only_in_float_projects ... ok
+test sampled_blurs_are_the_same_in_part_as_in_whole ... ok
+test strobe_is_on_for_the_rest_of_the_period ... ok
+test shadow_of_an_opaque_picture_is_the_blurred_one ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.06s
+
+     Running tests\stack\main.rs (target\debug\build\bae-effects/b7c7e3878b6f2b09\out\stack-b7c7e3878b6f2b09.exe)
+
+running 29 tests
+test apply_writes_defaults_and_names_like_ae ... ok
+test adjustment_layer_coverage_and_opacity ... ok
+test adjustment_layer_changes_layers_below_only ... ok
+test audio_spectrum_reads_the_selected_layer_and_changes_pixels ... ok
+test audio_waveform_reads_the_selected_layer_and_changes_pixels ... ok
+test blur_sharpen::point_defaults_follow_source_size_on_apply_and_reset ... ok
+test blur_sharpen::transformed_glyph_blur_and_shadow_follow_the_composition_grid ... ok
+test distort::parented_text_keeps_its_extent_and_transform_pivot_across_preview_sizes ... ok
+test distort::point_defaults_follow_source_size_on_apply_and_reset ... ok
+test effects_and_fx_switch_survive_save_and_reopen ... ok
+test effects_render_top_to_bottom ... ok
+test blur_sharpen::gaussian_blur_keeps_layer_bounds_at_reduced_preview_resolutions ... ok
+test blur_sharpen::box_blur_of_a_mask_stays_on_the_layer_across_preview_steps ... ok
+test generate::stroke_reads_a_mask_in_none_mode ... ok
+test essential::layer_params_see_a_precomp_with_the_readers_essential_properties ... ok
+test generate::write_on_defaults_to_the_layer_center_on_apply_and_reset ... ok
+test adjustment_blur_matches_layer_blur ... ok
+test keyed_levels_data_drives_the_render ... ok
+test noise_grain::point_defaults_follow_source_size_on_apply_and_reset ... ok
+test perspective::point_defaults_follow_source_size_on_apply_and_reset ... ok
+test parameters_follow_keyframes_and_expressions ... ok
+test relative_points::relative_point_defaults_follow_the_layer_on_apply_and_reset ... ok
+test simulation::producer_point_follows_layer_size_on_apply_and_reset ... ok
+test simulation::playground_particles_stay_where_a_moving_cannon_fired_them ... ok
+test simulation::playground_keeps_fired_particles_after_the_rate_is_keyed_to_zero ... ok
+test simulation::stopped_emitter_keeps_birth_position_and_lifespan_on_seek ... ok
+test stylize::point_defaults_follow_source_size_on_apply_and_reset ... ok
+test switches_turn_effects_off ... ok
+test every_builtin_applies_animates_renders_and_undoes has been running for over 60 seconds
+test every_builtin_applies_animates_renders_and_undoes ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 127.11s
+
+     Running tests\straight_inputs.rs (target\debug\build\bae-effects/c0ee82dc52b596bd\out\straight_inputs-c0ee82dc52b596bd.exe)
+
+running 3 tests
+test effects_that_keep_a_picture_opaque_do ... ignored, the shaders are the same everywhere
+test every_effect_reads_straight_pictures ... ignored, compiles every effect for 25 minutes
+test drawn_effects_have_the_bits_of_computed_ones ... ok
+
+test result: ok. 1 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+     Running tests\stylize.rs (target\debug\build\bae-effects/2e30037a31a3555b\out\stylize-2e30037a31a3555b.exe)
+
+running 8 tests
+test input_region_matches_the_sampling_operation ... ok
+test plastic_requests_scene_data_only_for_comp_lights ... ok
+test burn_and_progressive_scans_reach_their_endpoints ... ok
+test scatter_changes_from_frame_to_frame_when_asked_to ... ok
+test brush_strokes_run_along_their_angle ... ok
+test honeycomb_relief_and_flow_use_their_sample_coordinates ... ok
+test stylize_repeat_and_rgb_threshold ... ok
+test scatter_takes_whole_pixels_as_far_away_as_in_ae ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.29s
+
+     Running tests\text.rs (target\debug\build\bae-effects/3aa8e53dadb0e4c3\out\text-3aa8e53dadb0e4c3.exe)
+
+running 6 tests
+test changing_numbers_changes_only_the_stamp ... ok
+test characters_in_3d_around_the_comp_are_blurred_into_it ... ok
+test editable_text_and_paths_draw_shaped_glyphs_on_the_layer ... ok
+test characters_in_3d_stay_there_with_effects_and_mattes ... ok
+test letters_that_grow_are_blurred ... ok
+test the_obsolete_texts_stand_where_aes_do ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.26s
+
+     Running tests\time.rs (target\debug\build\bae-effects/05ae7a8fcdf30d23\out\time-05ae7a8fcdf30d23.exe)
+
+running 13 tests
+test echo_and_time_displacement_sample_separate_frames ... ok
+test force_motion_blur_samples_the_backdrop_on_an_adjustment_layer ... ok
+test cc_time_effects_respect_nested_motion_blur_on_the_current_sample ... ok
+test footage_pixel_motion_uses_the_app_interpolator ... ok
+test echo_draws_any_number_of_echoes ... ok
+test pixel_motion_tweens_and_blurs_along_the_optical_flow ... ok
+test time_blend_starts_every_frame_afresh ... ok
+test timewarp_reads_the_matte_at_source_time_and_repeats_the_crop_edge ... ok
+test timewarp_reuses_vectors_on_a_seek_and_recomputes_after_source_edits ... ok
+test wide_time_averages_frames_and_time_difference_compares_them ... ok
+test posterize_freezes_earlier_effects_in_layer_time ... ok
+test smoothing_stops_at_a_cut_in_both_directions ... ok
+test thousands_of_passes_are_drawn_while_parts_wait ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.25s
+
+     Running tests\time_reads.rs (target\debug\build\bae-effects/1019d4a45d314c11\out\time_reads-1019d4a45d314c11.exe)
+
+running 2 tests
+test every_effect_reading_the_time_is_accounted_for ... ok
+test shader_effects_vary_when_their_shaders_read_the_time ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+
+     Running tests\transition.rs (target\debug\build\bae-effects/c11a9f8f9a220cdf\out\transition-c11a9f8f9a220cdf.exe)
+
+running 19 tests
+test all_wipes_have_exact_endpoints ... ok
+test blinds_repeat_the_same_edge_coverage_on_both_sides_of_the_center ... ok
+test card_camera_projects_the_grid_and_flips_to_the_back_layer ... ok
+test an_image_wipe_goes_by_the_gradient ... ok
+test an_iris_has_half_as_many_corners_as_points ... ok
+test cards_turn_by_their_place_in_the_order ... ok
+test cards_jitter_as_far_as_in_after_effects ... ok
+test gradient_wipe_thresholds_follow_project_depth ... ok
+test cc_wipes_have_exact_source_and_reveal_endpoints ... ok
+test an_iris_is_feathered_as_ae_does ... ok
+test layer_and_mask_controls_are_enabled ... ok
+test line_sweep_default_direction_sweeps_left_to_right ... ok
+test glass_refracts_between_two_distinct_layers ... ok
+test grid_wipe_grows_the_lines_of_its_grid ... ok
+test radial_scalewipe_pulls_the_layer_through_its_edge ... ok
+test jaws_open_along_their_teeth ... ok
+test warpomatic_flows_along_the_slope_of_brightness ... ok
+test twister_turns_from_one_end_of_its_axis_to_the_other ... ok
+test slats_drift_and_slant_as_in_after_effects ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.11s
+
+     Running tests\unset_points.rs (target\debug\build\bae-effects/c7550d3b0bc5f117\out\unset_points-c7550d3b0bc5f117.exe)
+
+running 4 tests
+test an_unset_center_of_radial_blur_is_the_middle_in_parts_too ... ok
+test an_unset_point_is_where_its_default_is_on_the_layer ... ok
+test an_unset_point_is_where_its_default_is_on_the_layer_2 ... ok
+test an_unset_point_is_where_its_default_is_on_the_layer_3 ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 54.36s
+
+     Running tests\utility.rs (target\debug\build\bae-effects/61f205abbb5b9ebc\out\utility-61f205abbb5b9ebc.exe)
+
+running 3 tests
+test overbrights_respects_channel_and_clip_color_in_hdr ... ok
+test hdr_compander_as_ae ... ok
+test hdr_highlight_compression_as_ae ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.13s
+
+     Running tests\whole_layers.rs (target\debug\build\bae-effects/5f26bd20f33064a3\out\whole_layers-5f26bd20f33064a3.exe)
+
+running 23 tests
+test a_comp_keeps_the_colours_under_its_transparent_pixels ... ok
+test a_blur_that_repeats_edges_needs_only_where_a_shape_is ... ok
+test a_still_comp_of_a_project_is_kept_while_it_leaves_the_frame ... ok
+test a_picture_with_margins_is_worked_on_where_it_has_anything ... ok
+test a_still_picture_is_kept_while_its_matte_moves ... ok
+test a_blur_that_repeats_edges_draws_where_it_gets_to ... ok
+test a_masked_layer_is_worked_on_where_the_masks_leave_it ... ok
+test around_a_small_picture_handed_back_is_nothing ... ok
+test behind_a_matte_an_effect_draws_what_shows ... ok
+test an_effect_on_a_masked_layer_draws_beyond_the_mask ... ok
+test an_inverted_matte_cuts_nothing_away ... ok
+test comps_in_comps_differ_by_no_more_than_one ... ok
+test random_comps_are_the_same_as_drawn_whole ... ok
+test an_adjustment_layer_is_worked_on_where_something_is_below has been running for over 60 seconds
+test an_adjustment_layer_is_worked_on_where_something_is_below ... ok
+test blurs_leave_nothing_unwritten ... ok
+test what_is_not_drawn_is_not_read ... ok
+test what_is_still_is_not_drawn_again ... ignored, timing
+test what_it_saves ... ignored, timing
+test what_goes_by_the_edges_of_its_input_gets_all_of_it ... ok
+test what_the_usual_blurs_save ... ignored, timing
+test what_counts_the_colours_a_mask_hides ... ok
+test what_never_changes_is_kept_while_it_leaves_the_frame ... ok
+test smaller_copies_of_a_part_have_the_cells_of_the_whole has been running for over 60 seconds
+test smaller_copies_of_a_part_have_the_cells_of_the_whole ... ok
+
+test result: ok. 20 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 105.93s
+
+   Doc-tests bae_effects
+WARNING: No rustdoc doctest environment variable provided so doctests will be run in the same process
+
+running 1 test
+test crates\bae-effects\src\lib.rs - (line 21) ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+all doctests ran in 0.79s; merged doctests compilation took 0.70s

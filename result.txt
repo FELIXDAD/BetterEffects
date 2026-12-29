@@ -1,0 +1,7 @@
+win-b: of 7c0185852e7b4312b70cf237a99ef6c4ae8fa20b (tmp: train 9 of 4bfc9dfe3f6a56e04422c7eb02a28e8fe669f629), 12:54 UTC
+ok 376s clippy
+ok 392s  -p bae-plugin: 76 passed, 0 failed, 2 ignored
+ok 30s  -p bae-market: 35 passed, 0 failed, 1 ignored
+ok 4560s  -p bae-effects: 587 passed, 0 failed, 8 ignored
+ok 222s  -p bae-ui-market: 6 passed, 0 failed, 0 ignored
+win-b: done, 97 minutes, 14:31 UTC
