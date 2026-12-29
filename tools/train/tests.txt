@@ -1,0 +1,4 @@
+# the kernels of layer styles in tests, not optimized on Windows; then everything of bae-effects with optimized shaders
+a | -p bae-effects --lib -- layer_styles::native
+a | -p bae-gpu
+b | -p bae-effects
