@@ -680,7 +680,31 @@ pub(crate) fn show(
                 short_of_memory(session, eval, cx.stage, effect, def, now)
             });
         let shown = def.as_deref();
-        header(ui, cx, state, effect, shown, &match_name, now, warning);
+        // AE: clicking an effect's twirl or fx switch with several effects
+        // selected applies to every selected effect on this layer.
+        let targets: Vec<(PrimPath, Option<std::sync::Arc<bae_model::EffectDef>>)> = {
+            let s = session.lock();
+            if s.selected_effects.len() > 1 && s.selected_effects.contains(effect) {
+                effects
+                    .iter()
+                    .filter(|e| s.selected_effects.contains(e))
+                    .map(|e| {
+                        let name = cx
+                            .stage
+                            .prim(e)
+                            .and_then(|v| query::static_value(&v, "match_name"))
+                            .and_then(|v| v.as_str().map(str::to_owned))
+                            .unwrap_or_default();
+                        (e.clone(), registries.as_ref().and_then(|r| r.def(&name)))
+                    })
+                    .collect()
+            } else {
+                vec![(effect.clone(), def.clone())]
+            }
+        };
+        header(
+            ui, cx, state, &targets, effect, shown, &match_name, now, warning,
+        );
         if match_name == bae_motion::camera_track::MATCH_NAME {
             crate::tracker::camera::update(ui, cx, effect);
         }
@@ -782,6 +806,7 @@ fn header(
     ui: &mut Ui,
     cx: &mut PanelContext<'_>,
     state: &mut ControlsState,
+    targets: &[(PrimPath, Option<std::sync::Arc<bae_model::EffectDef>>)],
     effect: &PrimPath,
     def: Option<&EffectDef>,
     match_name: &str,
@@ -818,9 +843,12 @@ fn header(
         goto(ui, left + 3.0);
         let mut open = !state.collapsed.contains(effect.as_str());
         if widgets::disclosure(ui, &mut open).clicked() {
-            match def {
-                Some(def) if recursive_click(ui) => state.twirl_all(effect, def, open),
-                _ => state.set_open(effect, open),
+            let recursive = recursive_click(ui);
+            for (target, target_def) in targets {
+                match target_def.as_deref() {
+                    Some(def) if recursive => state.twirl_all(target, def, open),
+                    _ => state.set_open(target, open),
+                }
             }
         }
         // The fx box is the effect's on/off switch (AE: 14 pt, one point
@@ -849,9 +877,10 @@ fn header(
             bae_ui::icons::paint(ui.painter(), fx.shrink(1.0), bae_ui::icons::Icon::Fx, ink);
         }
         if resp.clicked() {
+            let effects: Vec<PrimPath> = targets.iter().map(|(e, _)| e.clone()).collect();
             cx.invoke_with(
                 "effect.set_enabled",
-                json!({"effects": [effect], "enabled": !enabled}),
+                json!({"effects": effects, "enabled": !enabled}),
             );
         }
         // AE's GPU badge: 12 x 11 pt, two points below the fx box's top;

@@ -2365,6 +2365,67 @@ fn select_all_in_effect_controls_selects_the_layers_effects() {
     assert_eq!(session.lock().selected_effects, effects);
 }
 
+#[test]
+fn twirl_and_fx_switch_apply_to_every_selected_effect() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let effects: Vec<PrimPath> = ["ADBE Tint", "ADBE Fill"]
+        .iter()
+        .map(|m| fx.apply(&layer, m))
+        .collect();
+    let session = fx.resources.get::<SharedSession>().unwrap().clone();
+    session.lock().selected_effects = effects.clone();
+    let mut panel = crate::EffectControlsPanel::default();
+    let kind = "effect_controls";
+    fx.frame(kind, &mut panel);
+    let (_, out) = fx.frame_with_input(kind, &mut panel, Vec::new());
+    let fx_box = out
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Rect(r)
+                if r.rect.width() == 14.0
+                    && r.rect.height() == 14.0
+                    && r.corner_radius == 2.0.into() =>
+            {
+                Some(r.rect)
+            }
+            _ => None,
+        })
+        .expect("first effect's fx box");
+    let click = |fx: &mut Fx, panel: &mut crate::EffectControlsPanel, pos: Pos2| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let mut last = PanelRequests::default();
+        for event in [
+            egui::Event::PointerMoved(pos),
+            button(true),
+            button(false),
+        ] {
+            last = fx.frame_with_input(kind, panel, vec![event]).0;
+        }
+        fx.exec_all(last);
+    };
+    // The fx switch disables every selected effect in one command.
+    click(&mut fx, &mut panel, fx_box.center());
+    for e in &effects {
+        assert_eq!(
+            bae_motion::query::static_value(&fx.stage.prim(e).unwrap(), "enabled"),
+            Some(Value::Bool(false)),
+            "{e} disabled"
+        );
+    }
+    // The disclosure arrow collapses every selected effect.
+    click(&mut fx, &mut panel, Pos2::new(9.0, fx_box.center().y));
+    for e in &effects {
+        assert!(!panel.controls.is_open(e), "{e} collapsed");
+    }
+}
+
 /// Copy two effects (values, keyframes, expressions), paste onto two layers:
 /// at the bottom of each, renamed where the name is taken, the pasted ones
 /// selected; the expression is not rewritten; one undo step.
