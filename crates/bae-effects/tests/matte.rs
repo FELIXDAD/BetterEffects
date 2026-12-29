@@ -976,8 +976,10 @@ fn a_roto_correction_beside_a_person_leaves_the_person() {
         let mut layer =
             bae_render::RenderLayer::new(path(CLIP), bae_render::LayerContent::Comp(sub.into()));
         layer.time = t;
+        // (A name of its own: the tests share what Object Matte keeps, by the effect and the size
+        // of its picture, and `roto_follows_a_moving_subject_from_frame_to_frame` has the same.)
         layer.effects.push(effect(
-            "roto",
+            "roto-beside",
             bae_vision::ROTO,
             vec![(STROKES, Value::FloatList(strokes))],
         ));
