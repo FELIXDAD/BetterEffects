@@ -1103,6 +1103,7 @@ impl SharedSession {
                     let previous = s.output.replace(output);
                     s.mix_revision = None;
                     s.retry_audio_after = None;
+                    s.no_sound_said = false;
                     drop(s);
                     drop(previous);
                     Ok(())
@@ -1120,16 +1121,26 @@ impl SharedSession {
         }
     }
 
-    /// Reconnect when committed audio preferences change. Keep driver calls off the UI thread.
+    /// Reconnect when committed audio preferences change, or retry when the
+    /// active output is missing or lost. Keep driver calls off the UI thread.
     pub fn configure_output(&self, device_id: &str, latency_ms: u32) {
         let mut s = self.lock();
-        if s.output_config.device_id == device_id && s.output_config.latency_ms == latency_ms {
+        let healthy = s
+            .output
+            .as_ref()
+            .is_some_and(|output| !output.device_lost());
+        if healthy
+            && s.output_config.device_id == device_id
+            && s.output_config.latency_ms == latency_ms
+        {
             return;
         }
         s.output_config = bae_media::playback::OutputConfig {
             device_id: device_id.to_owned(),
             latency_ms,
         };
+        s.no_sound_said = false;
+        s.retry_audio_after = None;
         if s.opening_audio {
             return;
         }
@@ -1154,9 +1165,23 @@ impl SharedSession {
                 bae_gpu::warm_up::lower_priority();
                 let devices = Arc::new(bae_media::playback::OutputDevices::enumerate());
                 if let Some(shared) = session.upgrade() {
-                    let mut s = shared.lock();
-                    s.output_devices = devices;
-                    s.refreshing_devices = false;
+                    let retry = {
+                        let mut s = shared.lock();
+                        s.output_devices = devices;
+                        s.refreshing_devices = false;
+                        let lost = s
+                            .output
+                            .as_ref()
+                            .is_none_or(bae_media::playback::AudioOutput::device_lost);
+                        if lost {
+                            s.retry_audio_after = None;
+                            s.no_sound_said = false;
+                        }
+                        lost
+                    };
+                    if retry {
+                        shared.start_audio();
+                    }
                 }
             })
             .is_err()
@@ -1217,7 +1242,12 @@ impl SharedSession {
     pub(crate) fn retry_audio_for(&self, cx: &bae_ui::PanelContext<'_>, info: &CompInfo) {
         let silent = {
             let s = self.lock();
-            s.is_playing() || s.no_sound_said || s.output.is_some() || !s.preview_options().audio
+            s.is_playing()
+                || s.no_sound_said
+                || s.output
+                    .as_ref()
+                    .is_some_and(|output| !output.device_lost())
+                || !s.preview_options().audio
         };
         let heard = cx.resources.get::<bae_ui::Actions>().filter(|_| !silent);
         let files = crate::footage_status::found(cx.resources);
@@ -3356,5 +3386,29 @@ mod tests {
         let s = shared.lock();
         assert!(s.open_comps.is_empty());
         assert_eq!(s.output.is_some(), opened);
+    }
+
+    #[test]
+    fn configure_output_retries_same_config_when_output_is_missing() {
+        let shared = SharedSession::default();
+        let (device_id, latency_ms) = {
+            let mut s = shared.lock();
+            s.no_sound_said = true;
+            s.retry_audio_after = Some(Instant::now() + std::time::Duration::from_secs(60));
+            (
+                s.output_config.device_id.clone(),
+                s.output_config.latency_ms,
+            )
+        };
+        shared.configure_output(&device_id, latency_ms);
+        settle(&shared);
+        let s = shared.lock();
+        if s.output.is_some() {
+            assert!(!s.no_sound_said, "successful reopen clears notice flag");
+            assert!(s.retry_audio_after.is_none());
+        } else {
+            // Re-open ran despite identical config and recorded a fresh retry window.
+            assert!(s.retry_audio_after.is_some());
+        }
     }
 }

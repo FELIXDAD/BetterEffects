@@ -15,6 +15,52 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 
+#[cfg(windows)]
+mod windows_com {
+    use std::sync::OnceLock;
+    use std::sync::mpsc::{self, Sender};
+    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
+
+    type Job = Box<dyn FnOnce() + Send>;
+
+    fn worker() -> &'static Sender<Job> {
+        static WORKER: OnceLock<Sender<Job>> = OnceLock::new();
+        WORKER.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<Job>();
+            std::thread::Builder::new()
+                .name("bae-audio-com".into())
+                .spawn(move || {
+                    // Keep a single persistent MTA thread for all WASAPI COM calls so
+                    // cpal's process-wide IMMDeviceEnumerator singleton is never tied
+                    // to a short-lived STA thread and ActivateAudioInterfaceAsync never
+                    // fails with RPC_E_CHANGED_MODE (0x80010106, #2820).
+                    // SAFETY: Standard Win32 COM initialization paired with
+                    // CoUninitialize when this thread exits.
+                    let init = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+                    while let Ok(job) = rx.recv() {
+                        job();
+                    }
+                    if init.is_ok() {
+                        // SAFETY: Matches the successful CoInitializeEx above.
+                        unsafe { CoUninitialize() };
+                    }
+                })
+                .expect("failed to spawn bae-audio-com thread");
+            tx
+        })
+    }
+
+    pub(super) fn run<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = mpsc::sync_channel(1);
+        worker()
+            .send(Box::new(move || {
+                let _ = tx.send(f());
+            }))
+            .expect("bae-audio-com thread exited");
+        rx.recv().expect("bae-audio-com job panicked")
+    }
+}
+
 const BLOCK_FRAMES: usize = 512;
 struct Block {
     epoch: u64,
@@ -162,6 +208,17 @@ pub struct OutputDevices {
 impl OutputDevices {
     /// Enumerate on the device worker. Some drivers block while enumerating.
     pub fn enumerate() -> Self {
+        #[cfg(windows)]
+        {
+            windows_com::run(Self::enumerate_here)
+        }
+        #[cfg(not(windows))]
+        {
+            Self::enumerate_here()
+        }
+    }
+
+    fn enumerate_here() -> Self {
         let host = cpal::default_host();
         let default_name = host
             .default_output_device()
@@ -228,15 +285,55 @@ impl AudioOutput {
 
     /// Open the selected endpoint with a buffer supported by the device.
     pub fn open_with(request: &OutputConfig) -> Result<Self, String> {
+        #[cfg(windows)]
+        {
+            let request = request.clone();
+            windows_com::run(move || Self::open_with_here(&request))
+        }
+        #[cfg(not(windows))]
+        {
+            Self::open_with_here(request)
+        }
+    }
+
+    fn open_with_here(request: &OutputConfig) -> Result<Self, String> {
         let host = cpal::default_host();
         // A saved device that is gone (unplugged, renamed) plays on the
         // system's default output instead of going silent.
-        let device = (request.device_id != "system_default")
+        let specific = (request.device_id != "system_default")
             .then(|| request.device_id.parse().ok())
             .flatten()
-            .and_then(|id| host.device_by_id(&id))
-            .or_else(|| host.default_output_device())
+            .and_then(|id| host.device_by_id(&id));
+        if let Some(device) = specific {
+            return Self::open_device(&device, request.latency_ms);
+        }
+        let default = host
+            .default_output_device()
             .ok_or("Audio output device unavailable")?;
+        match Self::open_device(&default, request.latency_ms) {
+            Ok(output) => Ok(output),
+            Err(primary_error) => {
+                // If opening the virtual system-default stream fails (for
+                // example WASAPI default-endpoint activation after a device
+                // change), retry once against the resolved concrete default
+                // endpoint before reporting the failure.
+                if let Ok(id) = default.id()
+                    && let Some(resolved) = host.device_by_id(&id)
+                {
+                    tracing::warn!(
+                        error = %primary_error,
+                        "Default audio endpoint open failed; retrying concrete endpoint"
+                    );
+                    if let Ok(output) = Self::open_device(&resolved, request.latency_ms) {
+                        return Ok(output);
+                    }
+                }
+                Err(primary_error)
+            }
+        }
+    }
+
+    fn open_device(device: &cpal::Device, latency_ms: u32) -> Result<Self, String> {
         let config = device.default_output_config().map_err(|e| e.to_string())?;
         let rate = config.sample_rate();
         let channels = config.channels();
@@ -245,12 +342,12 @@ impl AudioOutput {
             .map(|d| d.name().to_owned())
             .unwrap_or_default();
         let requested_frames =
-            (u64::from(rate) * u64::from(request.latency_ms.clamp(1, 500))).div_ceil(1000) as u32;
+            (u64::from(rate) * u64::from(latency_ms.clamp(1, 500))).div_ceil(1000) as u32;
         let mut stream_config = config.config();
         // Audio Hardware > Latency caps the device buffer (AE): the device's
         // own buffer unless the setting asks for less, so the default never
         // plays later than the device would by itself.
-        let device_frames = default_buffer_frames(&device, &stream_config, config.sample_format());
+        let device_frames = default_buffer_frames(device, &stream_config, config.sample_format());
         let mut frames = device_frames.unwrap_or(requested_frames);
         if let cpal::SupportedBufferSize::Range { min, max } = *config.buffer_size()
             && device_frames.is_none_or(|d| requested_frames < d)
@@ -272,7 +369,7 @@ impl AudioOutput {
         };
         macro_rules! build {
             ($t:ty) => {
-                stream::<$t>(&device, stream_config, sink)
+                stream::<$t>(device, stream_config, sink)
             };
         }
         let stream = match config.sample_format() {
@@ -623,5 +720,44 @@ mod tests {
         sink.pull(&mut stereo, 2, 1000);
         assert_eq!(stereo, [0.25, -0.25, 0.25, -0.25]);
         assert_eq!(sink.consumed, 4);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_audio_open_and_rebuild_from_sta_thread_never_hits_rpc_e_changed_mode() {
+        use windows::Win32::System::Com::{
+            COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize,
+        };
+
+        // Run inside a dedicated STA thread so we prove AudioOutput::open_with
+        // and OutputDevices::enumerate never collide with the caller's COM mode
+        // or lose the COM apartment across repeated stream rebuilds (#2820).
+        std::thread::spawn(|| {
+            // SAFETY: Balanced with CoUninitialize before this thread exits.
+            let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            for _ in 0..2 {
+                let _devices = OutputDevices::enumerate();
+                match AudioOutput::open_with(&OutputConfig::default()) {
+                    Ok(output) => {
+                        assert!(!output.device_lost());
+                        drop(output);
+                    }
+                    Err(err) => {
+                        assert!(
+                            !err.contains("-2147417850")
+                                && !err.contains("80010106")
+                                && !err.contains("RPC_E_CHANGED_MODE"),
+                            "unexpected COM apartment mode error: {err}"
+                        );
+                    }
+                }
+            }
+            if init.is_ok() {
+                // SAFETY: Matches the successful CoInitializeEx above.
+                unsafe { CoUninitialize() };
+            }
+        })
+        .join()
+        .unwrap();
     }
 }
