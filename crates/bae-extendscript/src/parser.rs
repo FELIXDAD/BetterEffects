@@ -81,9 +81,14 @@ pub fn read_otherwise(src: &str) -> Vec<(Mixed, u32)> {
     lines
 }
 
+/// How a script of BAE's own begins that goes the way the user's scripts go (the plug-in host's):
+/// its conditions are read by the standard, whether or not somebody thought of the parentheses.
+pub const OWN: &str = "/*BAE*/";
+
 fn parse_here(src: &str, host: bool) -> R<Script> {
     let mut p = Parser::new(src)?;
     p.host = host;
+    p.standard |= host;
     let body = p.body()?;
     Ok(Script {
         body,
@@ -112,6 +117,8 @@ struct Parser<'s> {
     deepest: u32,
     /// Host code ([`parse_host`]).
     host: bool,
+    /// Conditions are read by the standard: in host code and in scripts of BAE's own ([`OWN`]).
+    standard: bool,
     /// See [`read_otherwise`].
     otherwise: Vec<(Mixed, u32)>,
     /// The statement being read has a function expression.
@@ -128,6 +135,7 @@ impl<'s> Parser<'s> {
             depth: 0,
             deepest: 0,
             host: false,
+            standard: src.starts_with(OWN),
             otherwise: Vec::new(),
             has_function: false,
         })
@@ -684,14 +692,14 @@ impl<'s> Parser<'s> {
         let mut test = self.binary(0, no_in)?;
         let mut links = 0;
         while self.is("?") {
-            if links > 0 {
+            if links > 0 && !self.standard {
                 self.otherwise.push((Mixed::Conditions, self.cur.line));
             }
             self.advance()?;
             self.link(&mut links)?;
             let then = self.assignment(false)?;
             self.expect(":")?;
-            let otherwise = if self.host {
+            let otherwise = if self.standard {
                 self.assignment(no_in)?
             } else {
                 let value = self.binary(0, no_in)?;
@@ -713,8 +721,8 @@ impl<'s> Parser<'s> {
             _ => return None,
         };
         let prec = match tok {
-            "||" | "&&" if !self.host => 1,
-            "|" | "^" | "&" if !self.host => 3,
+            "||" | "&&" if !self.standard => 1,
+            "|" | "^" | "&" if !self.standard => 3,
             "||" => 1,
             "&&" => 2,
             "|" => 3,
@@ -740,7 +748,7 @@ impl<'s> Parser<'s> {
             if prec <= min {
                 break;
             }
-            if let Some((mixed, own)) = standard(op).filter(|_| !self.host) {
+            if let Some((mixed, own)) = standard(op).filter(|_| !self.standard) {
                 if own > loosest {
                     self.otherwise.push((mixed, self.cur.line));
                 }
