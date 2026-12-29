@@ -10,7 +10,7 @@
 //! the group and button rows, always); AE takes the others' defaults.
 
 use super::super::{
-    Fields, arbitrary_map, lumetri, mesh_warp, old_text, paint, profiles, puppet, shown,
+    Fields, arbitrary_map, lumetri, mesh_warp, old_text, paint, profiles, puppet, roto, shown,
 };
 use super::ae_params::{AE_PARAMS, KINDS};
 use super::definitions::{Definition, Definitions};
@@ -389,6 +389,7 @@ pub(super) fn param_name(mn: &str, id: u32) -> String {
     let own: &[(&str, i32)] = match mn {
         paint::EFFECT => &paint::PARAMS,
         puppet::EFFECT => &puppet::PARAMS,
+        roto::EFFECT => &roto::PARAMS,
         _ => &[],
     };
     match own.iter().find(|(_, n)| *n as u32 == id) {

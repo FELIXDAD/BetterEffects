@@ -2896,9 +2896,7 @@ fn roto_brush_does_not_damage_the_aep() {
     let whole = mended(&changed).expect("mended");
     assert_eq!(after(&whole), [*b"Utf8", *b"Utf8"]);
 
-    // It is read back as it was changed. (No `assert_fresh_aep_round_trip`: the brush's
-    // parameters have names and no numbers, BAE does not know them yet, and says so of After
-    // Effects' own file only.)
+    // It is read back as it was changed.
     let doc = bae_interop_ae::aep::read_aep(&whole, "roto.aep").unwrap();
     let mut back = Run::new();
     bae_interop_ae::open_document_into(&doc, path, &mut back.stage, &effects).unwrap();
@@ -2909,6 +2907,108 @@ fn roto_brush_does_not_damage_the_aep() {
     };
     assert_eq!(brush(&back), brush(&r));
     assert_eq!(brush(&back)[2], Some(Value::Bool(false)));
+    assert_fresh_aep_round_trip("roto");
+}
+
+/// A Roto Brush's parameters have names, not numbers: each goes into After Effects' own file
+/// and leaves all else there, and what BAE cannot write leaves the effect as it was.
+#[test]
+fn the_parameters_of_a_roto_brush_are_put_into_aes_file() {
+    use bae_interop_ae::aep;
+    use bae_model::effect::param_attr;
+    let theirs = fixture_bytes("roto");
+    let path = Path::new("roto.aep");
+    let open = |bytes: &[u8]| {
+        let doc = aep::read_aep(bytes, "roto.aep").unwrap();
+        let mut r = Run::new();
+        bae_interop_ae::open_document_into(&doc, path, &mut r.stage, &effects).unwrap();
+        r
+    };
+    let mut r = open(&theirs);
+    let layer = r
+        .stage
+        .children(&PrimPath::new("/Roto/layers").unwrap())
+        .remove(0);
+    let brush = r.stage.children(&layer.child("effects").unwrap()).remove(0);
+    // Edge Detection, as the script that made the file set it.
+    let value = |r: &Run, id: u32| {
+        let value = r.value(brush.as_str(), &param_attr(id));
+        value.and_then(|v| v.as_f64())
+    };
+    assert_eq!(value(&r, 9), Some(3.));
+    assert_eq!(r.value(layer.as_str(), aep::UNREAD), None);
+    let author = r.author.clone();
+    let set = |r: &mut Run, attr: &str, value: Value| {
+        let op = bae_model::Op::SetValue {
+            path: brush.clone(),
+            attr: attr.into(),
+            value: Some(value),
+        };
+        r.stage
+            .transact(&author, "test", |tx| tx.apply(op))
+            .unwrap();
+    };
+    let defs = ae_defs(&theirs);
+    let model = |r: &Run| bae_interop_ae::export::export(&r.stage, &Default::default());
+    let opened = model(&r);
+    // Every one that has a number, at another value than its own.
+    let brushes = defs("ADBE Samurai").unwrap();
+    let mut given = Vec::new();
+    for p in &brushes.params {
+        let now = p.default.as_ref().and_then(|v| v.as_f64()).unwrap_or(0.);
+        let other = match &p.kind {
+            ParamKind::Checkbox => 1. - now,
+            ParamKind::Popup { options } => (now % options.len() as f64) + 1.,
+            ParamKind::Slider { valid_max, .. } if now + 1. > *valid_max => now - 1.,
+            ParamKind::Slider { .. } => now + 1.,
+            _ => continue,
+        };
+        set(&mut r, &param_attr(p.id), Value::Float(other));
+        given.push((p.id, other));
+    }
+    assert!(given.len() > 25, "{given:?}");
+    let changed = model(&r);
+    let file = aep::encode_edits(&theirs, &opened, &changed, &defs).unwrap();
+    let file = aep::mended(&file).unwrap_or(file);
+    let back = open(&file);
+    for (id, wanted) in &given {
+        let found = value(&back, *id);
+        // (A switch comes back as one.)
+        let found = found.or_else(|| {
+            let v = back.value(brush.as_str(), &param_attr(*id))?.as_bool()?;
+            Some(f64::from(u8::from(v)))
+        });
+        assert_eq!(found, Some(*wanted), "{id}");
+    }
+    let strokes = |bytes: &[u8]| {
+        let name = b"ADBE Samurai Strokes Group";
+        let at = bytes.windows(name.len()).rposition(|w| w == name).unwrap() + 40;
+        let size = u32::from_be_bytes(bytes[at + 4..at + 8].try_into().unwrap()) as usize;
+        bytes[at..at + 8 + size].to_vec()
+    };
+    assert_eq!(strokes(&file), strokes(&theirs));
+
+    // Something no Roto Brush has: the effect stays as it is in the file, but for its name.
+    set(&mut r, &param_attr(15), Value::String("soft".into()));
+    set(&mut r, "name", Value::String("another name".into()));
+    let odd = model(&r);
+    assert!(aep::encode_edits(&file, &changed, &odd, &defs).is_err());
+    let (kept, stayed) = aep::unwritable_as_before(&changed, &odd, &defs).expect("stays");
+    assert_eq!(stayed, [("Roto › solid".into(), "another name".into())]);
+    let file = aep::encode_edits(&file, &changed, &kept, &defs).unwrap();
+    let file = aep::mended(&file).unwrap_or(file);
+    let back = open(&file);
+    // (Its place is by its name.)
+    let brush = back
+        .stage
+        .children(&layer.child("effects").unwrap())
+        .remove(0);
+    let now = |attr: &str| back.value(brush.as_str(), attr);
+    let feather = given.iter().find(|g| g.0 == 15).map(|g| g.1);
+    assert_eq!(now(&param_attr(15)).and_then(|v| v.as_f64()), feather);
+    assert_eq!(now("name"), Some(Value::String("another name".into())));
+    assert_eq!(strokes(&file), strokes(&theirs));
+    assert!(aep::unwritable_as_before(&changed, &changed, &defs).is_none());
 }
 
 /// A layer of a 3D model's file (model_layer: a GLB After Effects imported) is one
