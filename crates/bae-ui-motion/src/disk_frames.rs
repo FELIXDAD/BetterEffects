@@ -433,8 +433,9 @@ impl WarmUp for DiskFrames {
                     let mut buf = Vec::new();
                     for task in reads {
                         let gpu = gpu.lock().unwrap().upgrade();
-                        let load =
-                            |gpu: Arc<_>| load(&state, &gpu, task.key, task.target, &mut buf);
+                        let load = |gpu: Arc<GpuContext>| {
+                            load(&state, &gpu, task.key, task.target, &mut buf)
+                        };
                         (task.done)(gpu.and_then(load));
                     }
                 })
