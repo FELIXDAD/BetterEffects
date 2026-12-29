@@ -723,7 +723,9 @@ impl RunState<'_, '_, '_> {
             ParamKind::Path => Some(false),
             _ => None,
         })??;
-        Some(match value {
+        // (One that is gone is not chosen any more: the parameter is at its default.)
+        let there = |v: &&Value| v.as_prim_ref().is_none_or(|on| self.stage().has_prim(on));
+        Some(match value.filter(there) {
             Some(v @ Value::PrimRef(_)) => to_script(self.stage(), path, attr, v),
             // "None", chosen.
             Some(_) => json!(0),
