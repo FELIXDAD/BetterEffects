@@ -520,6 +520,7 @@ pub(crate) fn attr_label(prim_type: Option<&PrimType>, attr: &str, three_d: bool
         "colors" => "Colors",
         "opacity" if prim_type == Some(&PrimType::MASK) => "Mask Opacity",
         "opacity" => "Opacity",
+        bae_model::effect::OPACITY_ATTR => "Effect Opacity",
         "width" => "Stroke Width",
         "path" if prim_type == Some(&PrimType::MASK) => "Mask Path",
         "path" => "Path",
@@ -638,6 +639,7 @@ fn suffix(attr: &str) -> &'static str {
         "transform:scale"
         | "transform:opacity"
         | "opacity"
+        | bae_model::effect::OPACITY_ATTR
         | "roundness"
         | "inner_roundness"
         | "outer_roundness"
@@ -678,7 +680,7 @@ fn suffix(attr: &str) -> &'static str {
 
 fn decimals(attr: &str) -> usize {
     match attr {
-        "transform:opacity" | "opacity" | "points" => 0,
+        "transform:opacity" | "opacity" | bae_model::effect::OPACITY_ATTR | "points" => 0,
         LEVELS => 2,
         _ => 1,
     }
