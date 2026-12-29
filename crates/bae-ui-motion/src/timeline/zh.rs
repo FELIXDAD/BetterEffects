@@ -10,6 +10,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Constrain Proportions (Alt+Click sets all dimensions to the same value.)",
         "约束比例（Alt+单击将所有尺寸设置为相同的值。）",
     ),
+    ("Shape...", "形状..."),
     ("Start: {start}, End: {end}", "开始: {start}，结束: {end}"),
     ("Work Area Duration: {d}", "工作区域持续时间: {d}"),
     ("Time Navigator", "时间导航器范围"),

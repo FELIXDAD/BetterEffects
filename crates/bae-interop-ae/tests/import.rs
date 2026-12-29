@@ -1875,6 +1875,47 @@ fn constrain_proportions_off_imports_as_unlinked() {
     }
 }
 
+/// So does Mask Feather's, there and back (AE 26.2.1 shows that chain as off by the same bit).
+#[test]
+fn a_feathers_chain_goes_to_after_effects_and_back() {
+    let mask = "/t12_aep/Path_text/layers/on_arc/masks/Arc";
+    let mut r = Run::new();
+    import_aep(&mut r, "t12");
+    assert_eq!(r.value(mask, "feather_unlinked"), None);
+    r.stage
+        .transact(&AuthorId::new("user:test").unwrap(), "chain", |tx| {
+            for (attr, value) in [
+                ("feather", Value::Vec2([6.0, 3.0])),
+                ("feather_unlinked", Value::Bool(true)),
+            ] {
+                tx.apply(bae_model::Op::SetAttr {
+                    path: PrimPath::new(mask).unwrap(),
+                    attr: attr.into(),
+                    spec: Some(bae_model::AttrSpec::with_value(value)),
+                })?;
+            }
+            Ok::<_, bae_model::ModelError>(())
+        })
+        .unwrap();
+    let written = bae_interop_ae::export::export(&r.stage, &Default::default());
+    let dir = tempdir();
+    let file = dir.join("t12.aep");
+    std::fs::write(
+        &file,
+        bae_interop_ae::aep::encode(&written, &ae_defs(&fixture_bytes("t12"))).unwrap(),
+    )
+    .unwrap();
+    let mut back = Run::new();
+    let comps = back.import(&file).comps;
+    std::fs::remove_dir_all(&dir).ok();
+    let masks = comps.iter().map(|c| format!("{c}/layers/on_arc/masks/Arc"));
+    let there = |m: &String| back.stage.has_prim(&PrimPath::new(m).unwrap());
+    let mask = masks.into_iter().find(there).unwrap();
+    assert_eq!(back.value(&mask, "feather"), Some(Value::Vec2([6.0, 3.0])));
+    let off = Some(Value::Bool(true));
+    assert_eq!(back.value(&mask, "feather_unlinked"), off);
+}
+
 /// An Illustrator or PDF item of an `.aep` comes in as vector footage, drawn
 /// as vectors (AE's project calls it footage; decoded as media it was colour
 /// bars).

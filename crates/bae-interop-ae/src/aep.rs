@@ -361,7 +361,7 @@ fn time(seconds: f64) -> Value {
     ))
 }
 
-/// Marks a property whose Constrain Proportions chain (Scale, Size) is off:
+/// Marks a property whose Constrain Proportions chain (Scale, Size, Mask Feather) is off:
 /// `<property>#unlinked` (the importer maps it to `<attr>_unlinked`).
 pub(crate) const UNLINKED: &str = "#unlinked";
 
@@ -3229,8 +3229,11 @@ fn mask_properties(
                 } else {
                     1.0
                 };
-                raw_prop(c)
-                    .into_attr(&mn, [scale; 3], clock, layer, report, path)
+                let raw = raw_prop(c);
+                if raw.unlinked {
+                    set(spec, &format!("{key}{UNLINKED}"), Value::Bool(true));
+                }
+                raw.into_attr(&mn, [scale; 3], clock, layer, report, path)
                     .map(|a| reshape(a, PARAM_POINT))
             }
             _ => {

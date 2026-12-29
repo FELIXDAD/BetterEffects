@@ -989,6 +989,7 @@ pub static SCHEMAS: &[PrimSchema] = &[
             ),
             boolean("inverted", false),
             vec2("feather", [0.0, 0.0]).within(0.0, 32000.0),
+            boolean("feather_unlinked", false),
             choice("motion_blur", "same_as_layer", &["same_as_layer", "on", "off"])
                 .fixed()
                 .doc("Layer > Mask > Motion Blur: blur the mask's own animation with the layer's switch, always (with the comp's), or never."),
