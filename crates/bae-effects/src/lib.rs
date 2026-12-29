@@ -417,6 +417,7 @@ pub fn register(defs: &mut EffectRegistry, library: &mut EffectLibrary) -> usize
         library.register(b.effect());
     }
     library.set_frame_interpolator(effects::temporal::interpolator());
+    library.register(kept_colors::put_back());
     builtins().len()
 }
 

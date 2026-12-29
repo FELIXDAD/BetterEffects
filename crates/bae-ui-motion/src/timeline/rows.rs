@@ -1234,7 +1234,7 @@ impl TimelinePanel {
                             json!({"keys": [KeyRef::new(path.clone(), attr, key_now)]}),
                         );
                     } else if let Some(v) =
-                        common::current_value(self.eval.get(cx.stage), stage, path, attr, now)
+                        common::value_to_key(self.eval.get(cx.stage), stage, path, attr, now)
                     {
                         cx.invoke_with(
                             "attr.set_at",
@@ -1457,11 +1457,8 @@ impl TimelinePanel {
             });
         }
         // Value.
-        let value = session
-            .lock()
-            .preview_value(path, attr)
-            .cloned()
-            .or_else(|| common::current_value(self.eval.get(cx.stage), stage, path, attr, now));
+        let eval = self.eval.get(cx.stage);
+        let value = common::shown_value(eval, stage, session, path, attr, now);
         if let Some(media) = &media {
             let vr = Rect::from_min_max(
                 pos2(l + cols.x(Column::Switches), rect.top()),
@@ -1762,7 +1759,7 @@ impl TimelinePanel {
                     &value,
                     dims,
                     &prop_name,
-                    expression,
+                    common::under_expression(stage, path, attr, now, &value).as_ref(),
                     common::NumStyle {
                         unlinked: chained && !query::constrained(stage, path, attr),
                         range: common::value_range(stage, path, attr),

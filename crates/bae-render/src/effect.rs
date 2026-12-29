@@ -1937,6 +1937,10 @@ pub const DEEP_GLOW_ID: &str = "bae.effects/deep-glow";
 /// The same for LaForge's Crates Long Shadow.
 pub const LONG_SHADOW_ID: &str = "bae.effects/long-shadow";
 
+/// Registry id of what puts the colours a comp or a file has under its transparent pixels into
+/// a picture ([`Transparency::reveals`]), for AE plug-ins; not an effect of its own.
+pub const KEPT_COLORS_ID: &str = "bae.effects/kept-colors";
+
 /// Effect implementations by effect ID (match name).
 #[derive(Default)]
 pub struct EffectLibrary {
