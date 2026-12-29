@@ -325,12 +325,16 @@ pub(crate) struct DisplayOutput {
     uniform: wgpu::Buffer,
     /// Viewer display colour management ([`Renderer::set_display_transform`]).
     color: Option<Arc<crate::display_color::DisplayColor>>,
+    /// The active display transform's pipeline is still compiling on a
+    /// background thread, so this pass cannot convert the frame yet.
+    pending: bool,
 }
 
 impl DisplayOutput {
     /// Records the conversion of `image`. An `incomplete` frame (something
-    /// still warming up) is never shown, so an available target comes back
-    /// untouched: it may still be on screen with the last complete frame.
+    /// still warming up, including a display colour pipeline still compiling)
+    /// is never shown, so an available target comes back untouched: it may
+    /// still be on screen with the last complete frame.
     pub(crate) fn record(
         self,
         device: &wgpu::Device,
@@ -339,7 +343,9 @@ impl DisplayOutput {
         image: &GpuImage,
         incomplete: bool,
     ) -> OutputTarget {
-        if incomplete && let Some(target) = self.available {
+        if (incomplete || self.pending)
+            && let Some(target) = self.available
+        {
             return target;
         }
         let [w, h] = self.grid.map_or_else(|| image.texel_size(), |g| g.size);
@@ -1289,9 +1295,15 @@ impl Renderer {
             self.hold_back()?;
             let failed = bae_gpu::out_of_memory_errors();
             let faults = bae_gpu::Faults::begin();
-            let look = output
-                .as_ref()
-                .map(|o| (o.grid, o.format, o.uniform.clone(), o.color.clone()));
+            let look = output.as_ref().map(|o| {
+                (
+                    o.grid,
+                    o.format,
+                    o.uniform.clone(),
+                    o.color.clone(),
+                    o.pending,
+                )
+            });
             let once = built.is_some();
             let done = if let Some(built) = built.take() {
                 self.render_until_done(comp, request, built, output.take(), shown)
@@ -1324,12 +1336,13 @@ impl Renderer {
             }
             self.gpu.wait_idle()?;
             crate::exec::squeeze(squeezed);
-            output = look.map(|(grid, format, uniform, color)| DisplayOutput {
+            output = look.map(|(grid, format, uniform, color, pending)| DisplayOutput {
                 grid,
                 available: None,
                 format,
                 uniform,
                 color,
+                pending,
             });
         }
         crate::exec::squeeze(0);
@@ -1402,9 +1415,15 @@ impl Renderer {
         let mut output = output;
         loop {
             // For another turn.
-            let look = output
-                .as_ref()
-                .map(|o| (o.grid, o.format, o.uniform.clone(), o.color.clone()));
+            let look = output.as_ref().map(|o| {
+                (
+                    o.grid,
+                    o.format,
+                    o.uniform.clone(),
+                    o.color.clone(),
+                    o.pending,
+                )
+            });
             let plan = Plan::Build(Some(&mut *frames));
             let (frame, target) = self.render_once(comp, request, plan, output, shown)?;
             if !self.unfinished
@@ -1413,12 +1432,13 @@ impl Renderer {
             {
                 return Ok((frame, target));
             }
-            output = look.map(|(grid, format, uniform, color)| DisplayOutput {
+            output = look.map(|(grid, format, uniform, color, pending)| DisplayOutput {
                 grid,
                 available: target,
                 format,
                 uniform,
                 color,
+                pending,
             });
         }
     }
@@ -1982,6 +2002,15 @@ impl Renderer {
         });
     }
 
+    /// Whether the active display transform's output pipeline is still
+    /// compiling on a background thread (so the last viewer output could not
+    /// apply it and must not be cached or treated as complete).
+    pub fn display_color_pending(&self) -> bool {
+        self.display_color
+            .as_ref()
+            .is_some_and(|s| s.prepared.is_none())
+    }
+
     /// Converts to RGBA8. Return the display target here only after its consumers have released it.
     pub fn output_texture(
         &mut self,
@@ -2098,12 +2127,14 @@ impl Renderer {
             }
             None => None,
         };
+        let pending = self.display_color.is_some() && color.is_none();
         DisplayOutput {
             grid,
             available,
             format,
             uniform: uniform.clone(),
             color,
+            pending,
         }
     }
 

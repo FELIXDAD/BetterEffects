@@ -543,9 +543,18 @@ fn frame(
     };
     let display = bae_render::export::output_color(stage, false);
     renderer.set_display_transform(display.as_ref());
-    let image = renderer
-        .read_rgba8(&frame, OutputAlpha::Straight)
-        .map_err(failed)?;
+    let image = loop {
+        let image = renderer
+            .read_rgba8(&frame, OutputAlpha::Straight)
+            .map_err(failed)?;
+        if !renderer.display_color_pending() {
+            break image;
+        }
+        if !wanted() || began.elapsed() > Duration::from_secs(10) {
+            return Err(None);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
     let (width, height) = (image.width as usize, image.height as usize);
     let rows = image.data.chunks(image.bytes_per_row as usize).take(height);
     let pixels: Vec<u8> = rows.flat_map(|row| &row[..width * 4]).copied().collect();

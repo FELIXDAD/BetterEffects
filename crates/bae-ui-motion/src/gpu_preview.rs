@@ -332,7 +332,8 @@ impl RenderEngine {
         self.content_key = frame.content_key;
         self.layer_times = (!frame.from_cache).then(|| (frame.comp.clone(), frame.layer_times));
         self.channels = ChannelFrame::from_comp(&self.renderer, rc);
-        let source = (!frame.incomplete).then_some(frame.image);
+        let source =
+            (!frame.incomplete && !self.renderer.display_color_pending()).then_some(frame.image);
         Ok((target, source, frames.sampled))
     }
 
@@ -2432,6 +2433,110 @@ mod hdr_tests {
         preview.frame(&Resources::new(), &stage, &evaluated, [1; 2], None, false);
         assert_ne!(preview.last_render, before, "the frame was not drawn");
         assert!(!preview.continuous(), "a frame after a pause");
+    }
+
+    /// When a display transform's WGSL pipeline is still compiling on a
+    /// background thread, `GpuPreview` must treat the frame as incomplete
+    /// rather than caching the unconverted pixels under `self.last`; once
+    /// compilation finishes, re-rendering the unchanged frame applies the
+    /// transform.
+    #[test]
+    fn pending_display_transform_is_not_cached_as_complete() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let _alone = crate::display_color::testing::changes();
+        let registry = Arc::new(ViewportTextureRegistry::new());
+        let mut preview = GpuPreview::with(gpu.clone(), registry.clone());
+        let id = preview.viewport();
+        registry.set_display_handle(id, Some(1));
+
+        let mut reg = bae_model::CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut reg);
+        let mut stage = Stage::new();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let comp = bae_model::PrimPath::new(
+            reg.execute(
+                &mut stage,
+                &author,
+                "comp.create",
+                serde_json::json!({"width": 32, "height": 32, "fps": 30.0}),
+            )
+            .unwrap()
+            .output["path"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "project.set_settings",
+            serde_json::json!({"working_space": "sRGB IEC61966-2.1"}),
+        )
+        .unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "layer.create",
+            serde_json::json!({
+                "comp": comp,
+                "kind": "solid",
+                "color": [0.5, 0.5, 0.5, 1.0],
+            }),
+        )
+        .unwrap();
+        let evaluated = bae_anim::evaluate_comp(&stage, &comp, Time::ZERO).unwrap();
+        let resources = Resources::new();
+
+        // Render initial unmanaged/identity sRGB frame (mid-grey ~128).
+        crate::display_color::update(&stage, true, crate::display_color::SimulateOutput::None);
+        preview
+            .frame_alone(&resources, &stage, &evaluated, [1, 1])
+            .unwrap();
+        assert!(!preview.preparing);
+
+        // Switch to Legacy Macintosh RGB (Gamma 1.8) simulation, whose pipeline
+        // compiles asynchronously on first use. Calling `frame_alone` again with
+        // no further state changes must eventually produce the converted pixel
+        // instead of sticking on cached unconverted mid-grey.
+        let (_, transform) = crate::display_color::update(
+            &stage,
+            true,
+            crate::display_color::SimulateOutput::LegacyMac,
+        );
+        let expected =
+            (transform.expect("LegacyMac transform").apply([0.5; 3])[0] * 255.0).round() as u8;
+        assert!(expected.abs_diff(128) > 12, "expected shift: {expected}");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            let ready = preview
+                .frame_alone(&resources, &stage, &evaluated, [1, 1])
+                .is_some()
+                && !preview.preparing;
+            if ready {
+                break;
+            }
+            assert!(
+                preview.last.is_none(),
+                "pending display transform must not populate self.last cache"
+            );
+            assert!(
+                std::time::Instant::now() < deadline,
+                "display transform pipeline did not finish compiling"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        let (tex, _) = preview.output().expect("output texture");
+        let img = bae_gpu::transfer::read_texture(&gpu, &tex).expect("readback");
+        let off = (img.height / 2 * img.bytes_per_row) as usize + (img.width as usize / 2) * 4;
+        let px = [img.data[off], img.data[off + 1], img.data[off + 2]];
+        assert!(
+            px[0].abs_diff(expected) <= 2 && px[0] > 140,
+            "expected converted Legacy Mac mid-grey (~{expected}), got {px:?}"
+        );
     }
 
     /// The Info panel reads a float (HDR) frame as the 8-bit display values

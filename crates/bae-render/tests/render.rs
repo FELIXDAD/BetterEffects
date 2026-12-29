@@ -1306,6 +1306,113 @@ fn viewers_apply_the_display_transform() {
     assert_eq!(shown(&mut renderer), raw);
 }
 
+/// While a newly selected display transform's WGSL pipeline is still compiling
+/// on a background thread, `Renderer::display_color_pending()` reports `true`
+/// and `render_frame_output` leaves any reusable `available` target untouched
+/// instead of overwriting it with an unconverted frame.
+#[test]
+fn pending_display_transform_keeps_available_target_and_reports_pending() {
+    use bae_color::{
+        Chromaticities, ColorContext, ColorSpace, TransferFunction, WorkingSpace, primaries,
+    };
+    let Some(gpu) = gpu() else { return };
+    let mut renderer = Renderer::new(gpu.clone());
+    let mut comp = RenderComp::new(p("/comps/main"), 16, 16);
+    comp.layers.push(RenderLayer::new(
+        p("/comps/main/layers/grey"),
+        LayerContent::Solid {
+            color: [0.5, 0.5, 0.5, 1.0],
+            width: 16,
+            height: 16,
+        },
+    ));
+    let read_px = |target: &bae_render::OutputTarget| -> [u8; 4] {
+        let pixels = bae_gpu::transfer::read_texture(&gpu, target.view().texture()).unwrap();
+        pixels.pixel(8, 8).try_into().unwrap()
+    };
+
+    // Draw an initial distinct frame (solid red) into the reusable target so
+    // we can verify a pending display transform does not overwrite it.
+    let mut red_comp = RenderComp::new(p("/comps/red"), 16, 16);
+    red_comp.layers.push(RenderLayer::new(
+        p("/comps/red/layers/red"),
+        LayerContent::Solid {
+            color: [1.0, 0.0, 0.0, 1.0],
+            width: 16,
+            height: 16,
+        },
+    ));
+    let (_, mut target) = renderer
+        .render_frame_output(
+            &red_comp,
+            &RenderRequest::full(),
+            None,
+            OutputAlpha::Premultiplied,
+            None,
+        )
+        .unwrap();
+    let initial_red = read_px(&target);
+    assert_eq!(initial_red, [255, 0, 0, 255]);
+
+    // Build a custom gamma transform whose structure key is not pre-warmed.
+    let custom = ColorSpace::custom_rgb(
+        "test-gamma-18-pending",
+        "Test Gamma 1.8 Pending",
+        Chromaticities {
+            red: [0.64, 0.33],
+            green: [0.30, 0.60],
+            blue: [0.15, 0.06],
+            white: primaries::white::D65,
+        },
+        TransferFunction::Gamma(1.8),
+    );
+    let transform = ColorContext::new(WorkingSpace::managed(custom))
+        .display_transform()
+        .unwrap();
+    let expected = (transform.apply([0.5; 3])[0] * 255.0).round() as u8;
+    assert!(
+        expected.abs_diff(128) > 10,
+        "expected visible gamma shift, got {expected}"
+    );
+
+    renderer.set_display_transform(Some(&transform));
+    assert!(renderer.display_color_pending());
+
+    let start = std::time::Instant::now();
+    loop {
+        let (_, out) = renderer
+            .render_frame_output(
+                &comp,
+                &RenderRequest::full(),
+                None,
+                OutputAlpha::Premultiplied,
+                Some(target),
+            )
+            .unwrap();
+        target = out;
+        if renderer.display_color_pending() {
+            // While compiling, the previously shown target must stay untouched.
+            assert_eq!(
+                read_px(&target),
+                initial_red,
+                "pending display transform must not overwrite the reusable target with unconverted pixels"
+            );
+            assert!(
+                start.elapsed().as_secs() < 15,
+                "display transform pipeline did not finish compiling"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        } else {
+            break;
+        }
+    }
+    let converted = read_px(&target);
+    assert!(
+        converted[0].abs_diff(expected) <= 2 && converted[0] == converted[2],
+        "expected converted mid-grey ~{expected}, got {converted:?}"
+    );
+}
+
 /// Layer > Quality > Sampling against AE 26.2.1: an 8×4 step image (0 0 0 255
 /// 255 0 0 0) at 1000 %; row 20 across the rising edge. Bilinear ramps
 /// linearly; Bicubic is Keys' cubic with a = −0.75 (AE's values exactly).
