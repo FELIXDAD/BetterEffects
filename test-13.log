@@ -1,0 +1,258 @@
+warning: unused variable: `now`
+    --> crates\bae-render\src\export.rs:2821:33
+     |
+2821 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                 ^^^ help: if this is intentional, prefix it with an underscore: `_now`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `drawn`
+    --> crates\bae-render\src\export.rs:2821:45
+     |
+2821 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_drawn`
+
+warning: constant `STRAIGHT` is never used
+  --> crates\bae-render\src\color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INWARDS` is never used
+  --> crates\bae-render\src\color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+warning: method `for_one_frame` is never used
+   --> crates\bae-render\src\source.rs:213:19
+    |
+158 | impl GpuImage {
+    | ------------- method in this implementation
+...
+213 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+
+warning: field `revision` is never read
+  --> crates\bae-render\src\source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+
+warning: `bae-render` (lib) generated 6 warnings (run `cargo fix --lib -p bae-render` to apply 2 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.18s
+     Running tests\stays.rs (target\debug\build\bae-aex-runner/60006024d421c3fc\out\stays-60006024d421c3fc.exe)
+
+running 3 tests
+test a_crash_ends_it ... FAILED
+test it_is_called_while_bae_is_in_front ... FAILED
+test its_window_gets_the_keys ... FAILED
+
+failures:
+
+---- a_crash_ends_it stdout ----
+
+thread 'a_crash_ends_it' (3276) panicked at crates\bae-aex-runner\tests\install\mod.rs:25:9:
+target\debug\examples\stays.dll: The system cannot find the file specified. (os error 2) (`cargo test -p bae-aex-runner` builds it, `--test` does not)
+stack backtrace:
+   0: std::panicking::panic_handler
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std\src\panicking.rs:676
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\panicking.rs:80
+   2: stays::install::install::closure$0
+             at .\tests\install\mod.rs:25
+   3: core::result::Result::unwrap_or_else<u64,core::io::error::Error,stays::install::install::closure_env$0>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\result.rs:1619
+   4: stays::install::install
+             at .\tests\install\mod.rs:23
+   5: stays::Trial::start
+             at .\tests\stays.rs:51
+   6: stays::a_crash_ends_it
+             at .\tests\stays.rs:163
+   7: stays::a_crash_ends_it::closure$0
+             at .\tests\stays.rs:161
+   8: core::ops::function::FnOnce::call_once<stays::a_crash_ends_it::closure_env$0,tuple$<> >
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:250
+   9: core::ops::function::FnOnce::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:250
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- it_is_called_while_bae_is_in_front stdout ----
+
+thread 'it_is_called_while_bae_is_in_front' (8080) panicked at crates\bae-aex-runner\tests\install\mod.rs:25:9:
+target\debug\examples\stays.dll: The system cannot find the file specified. (os error 2) (`cargo test -p bae-aex-runner` builds it, `--test` does not)
+stack backtrace:
+   0: std::panicking::panic_handler
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std\src\panicking.rs:676
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\panicking.rs:80
+   2: stays::install::install::closure$0
+             at .\tests\install\mod.rs:25
+   3: core::result::Result::unwrap_or_else<u64,core::io::error::Error,stays::install::install::closure_env$0>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\result.rs:1619
+   4: stays::install::install
+             at .\tests\install\mod.rs:23
+   5: stays::Trial::start
+             at .\tests\stays.rs:51
+   6: stays::it_is_called_while_bae_is_in_front
+             at .\tests\stays.rs:121
+   7: stays::it_is_called_while_bae_is_in_front::closure$0
+             at .\tests\stays.rs:119
+   8: core::ops::function::FnOnce::call_once<stays::it_is_called_while_bae_is_in_front::closure_env$0,tuple$<> >
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:250
+   9: core::ops::function::FnOnce::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:250
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- its_window_gets_the_keys stdout ----
+
+thread 'its_window_gets_the_keys' (7296) panicked at crates\bae-aex-runner\tests\install\mod.rs:25:9:
+target\debug\examples\stays.dll: The system cannot find the file specified. (os error 2) (`cargo test -p bae-aex-runner` builds it, `--test` does not)
+stack backtrace:
+   0: std::panicking::panic_handler
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std\src\panicking.rs:676
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\panicking.rs:80
+   2: stays::install::install::closure$0
+             at .\tests\install\mod.rs:25
+   3: core::result::Result::unwrap_or_else<u64,core::io::error::Error,stays::install::install::closure_env$0>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\result.rs:1619
+   4: stays::install::install
+             at .\tests\install\mod.rs:23
+   5: stays::Trial::start
+             at .\tests\stays.rs:51
+   6: stays::its_window_gets_the_keys
+             at .\tests\stays.rs:255
+   7: stays::its_window_gets_the_keys::closure$0
+             at .\tests\stays.rs:177
+   8: core::ops::function::FnOnce::call_once<stays::its_window_gets_the_keys::closure_env$0,tuple$<> >
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:250
+   9: core::ops::function::FnOnce::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:250
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    a_crash_ends_it
+    it_is_called_while_bae_is_in_front
+    its_window_gets_the_keys
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+error: test failed, to rerun pass `-p bae-aex-runner --test stays`
+     Running tests\suites.rs (target\debug\build\bae-aex-runner/e559af05e697dbd5\out\suites-e559af05e697dbd5.exe)
+
+running 4 tests
+test what_suites_nobody_has_cost ... ignored, a measurement; needs After Effects
+test a_plugin_calls_the_other_effects_on_its_layer ... FAILED
+test layers_told_once_are_the_ones_told_whole ... FAILED
+test a_plugin_gets_the_suite_another_offers ... FAILED
+
+failures:
+
+---- a_plugin_calls_the_other_effects_on_its_layer stdout ----
+
+thread 'a_plugin_calls_the_other_effects_on_its_layer' (1164) panicked at crates\bae-aex-runner\tests\install\mod.rs:25:9:
+target\debug\examples\talks.dll: The system cannot find the file specified. (os error 2) (`cargo test -p bae-aex-runner` builds it, `--test` does not)
+stack backtrace:
+   0: std::panicking::panic_handler
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std\src\panicking.rs:676
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\panicking.rs:80
+   2: suites::install::install::closure$0
+             at .\tests\install\mod.rs:25
+   3: core::result::Result::unwrap_or_else<u64,core::io::error::Error,suites::install::install::closure_env$0>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\result.rs:1619
+   4: suites::install::install
+             at .\tests\install\mod.rs:23
+   5: suites::a_plugin_calls_the_other_effects_on_its_layer
+             at .\tests\suites.rs:203
+   6: suites::a_plugin_calls_the_other_effects_on_its_layer::closure$0
+             at .\tests\suites.rs:200
+   7: core::ops::function::FnOnce::call_once<suites::a_plugin_calls_the_other_effects_on_its_layer::closure_env$0,tuple$<> >
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:250
+   8: core::ops::function::FnOnce::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:250
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- layers_told_once_are_the_ones_told_whole stdout ----
+
+thread 'layers_told_once_are_the_ones_told_whole' (9788) panicked at crates\bae-aex-runner\tests\install\mod.rs:25:9:
+target\debug\examples\talks.dll: The system cannot find the file specified. (os error 2) (`cargo test -p bae-aex-runner` builds it, `--test` does not)
+stack backtrace:
+   0: std::panicking::panic_handler
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std\src\panicking.rs:676
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\panicking.rs:80
+   2: suites::install::install::closure$0
+             at .\tests\install\mod.rs:25
+   3: core::result::Result::unwrap_or_else<u64,core::io::error::Error,suites::install::install::closure_env$0>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\result.rs:1619
+   4: suites::install::install
+             at .\tests\install\mod.rs:23
+   5: suites::layers_told_once_are_the_ones_told_whole::closure$0
+             at .\tests\suites.rs:285
+   6: core::ops::try_trait::impl$0::wrap_mut_1::closure$0<std::path::PathBuf,ref$<str$>,suites::layers_told_once_are_the_ones_told_whole::closure_env$0>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\try_trait.rs:415
+   7: core::array::drain::impl$2::call_mut<ref$<str$>,core::ops::try_trait::NeverShortCircuit<std::path::PathBuf>,core::ops::try_trait::impl$0::wrap_mut_1::closure_env$0<std::path::PathBuf,ref$<str$>,suites::layers_told_once_are_the_ones_told_whole::closure_env$
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\array\drain.rs:97
+   8: core::array::try_from_fn_erased<core::ops::try_trait::NeverShortCircuit<std::path::PathBuf>,ref_mut$<core::array::drain::Drain<ref$<str$>,core::ops::try_trait::impl$0::wrap_mut_1::closure_env$0<std::path::PathBuf,ref$<str$>,suites::layers_told_once_are_the
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\array\mod.rs:930
+   9: core::array::try_from_fn<core::ops::try_trait::NeverShortCircuit<std::path::PathBuf>,2,ref_mut$<core::array::drain::Drain<ref$<str$>,core::ops::try_trait::impl$0::wrap_mut_1::closure_env$0<std::path::PathBuf,ref$<str$>,suites::layers_told_once_are_the_ones
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\array\mod.rs:154
+  10: core::array::impl$24::try_map<ref$<str$>,2,core::ops::try_trait::NeverShortCircuit<std::path::PathBuf>,core::ops::try_trait::impl$0::wrap_mut_1::closure_env$0<std::path::PathBuf,ref$<str$>,suites::layers_told_once_are_the_ones_told_whole::closure_env$0> >
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\array\mod.rs:661
+  11: core::array::impl$24::map<ref$<str$>,2,suites::layers_told_once_are_the_ones_told_whole::closure_env$0,std::path::PathBuf>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\array\mod.rs:615
+  12: suites::layers_told_once_are_the_ones_told_whole
+             at .\tests\suites.rs:285
+  13: suites::layers_told_once_are_the_ones_told_whole::closure$0
+             at .\tests\suites.rs:282
+  14: core::ops::function::FnOnce::call_once<suites::layers_told_once_are_the_ones_told_whole::closure_env$0,tuple$<> >
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:250
+  15: core::ops::function::FnOnce::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:250
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- a_plugin_gets_the_suite_another_offers stdout ----
+
+thread 'a_plugin_gets_the_suite_another_offers' (5596) panicked at crates\bae-aex-runner\tests\install\mod.rs:25:9:
+target\debug\examples\asks_for_suites.dll: The system cannot find the file specified. (os error 2) (`cargo test -p bae-aex-runner` builds it, `--test` does not)
+stack backtrace:
+   0: std::panicking::panic_handler
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std\src\panicking.rs:676
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\panicking.rs:80
+   2: suites::install::install::closure$0
+             at .\tests\install\mod.rs:25
+   3: core::result::Result::unwrap_or_else<u64,core::io::error::Error,suites::install::install::closure_env$0>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\result.rs:1619
+   4: suites::install::install
+             at .\tests\install\mod.rs:23
+   5: suites::a_plugin_gets_the_suite_another_offers
+             at .\tests\suites.rs:111
+   6: suites::a_plugin_gets_the_suite_another_offers::closure$0
+             at .\tests\suites.rs:107
+   7: core::ops::function::FnOnce::call_once<suites::a_plugin_gets_the_suite_another_offers::closure_env$0,tuple$<> >
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:250
+   8: core::ops::function::FnOnce::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:250
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    a_plugin_calls_the_other_effects_on_its_layer
+    a_plugin_gets_the_suite_another_offers
+    layers_told_once_are_the_ones_told_whole
+
+test result: FAILED. 0 passed; 3 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+error: test failed, to rerun pass `-p bae-aex-runner --test suites`
+error: 2 targets failed:
+    `-p bae-aex-runner --test stays`
+    `-p bae-aex-runner --test suites`

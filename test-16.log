@@ -1,0 +1,37 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 18.71s
+     Running tests\masks.rs (target\debug\build\bae-render/2976837b1cd3c24d\out\masks-2976837b1cd3c24d.exe)
+
+running 30 tests
+test a_feather_leaves_the_layers_own_edge_alone ... ok
+test an_effect_limited_to_a_mask_works_inside_it_and_the_mask_does_not_cut_the_layer ... ok
+test an_effect_submitting_mid_frame_sees_what_was_drawn_before_it ... ok
+test animated_masks_keep_one_frame ... ok
+test differences_are_from_the_masks_before_them ... ok
+test ellipse_mask_coverage_matches_its_area ... ok
+test every_mode_alone_and_after_a_partial_add_mask ... ok
+test a_layer_cut_off_by_the_view_shows_the_mask_it_shows_whole ... ok
+test expansion_grows_with_round_corners_and_shrinks_with_sharp_ones ... ok
+test expansion_follows_the_distance_to_a_concave_path ... ok
+test a_layer_crossing_the_view_edge_redraws_its_mask_only_at_grid_lines ... ok
+test changed_mask_inputs_draw_the_raster_again ... ok
+test feather_falloff_matches_ae_on_a_feather_point ... ok
+test feather_is_a_bell_centred_on_the_edge_per_axis ... ok
+test expansion_past_the_curvature_grows_and_shrinks_like_ae ... ok
+test inverted_masks_and_mask_opacity ... ok
+test mask_motion_blur_matches_ae ... ok
+test masked_layers_as_track_mattes ... ok
+test masked_solid_with_effect_reads_the_masked_pixels ... ok
+test masks_animate_with_keyframes ... ok
+test many_masked_layers_share_atlases_without_crosstalk ... ok
+test masks_apply_before_effects ... ok
+test masks_that_do_not_mask_stay_for_effects_to_draw_along ... ok
+test masks_live_in_layer_space_and_follow_resolution ... ok
+test rect_mask_is_pixel_exact_and_half_pixel_edges_are_half_covered ... ok
+test exported_frames_with_kept_masks_match_fresh_renders ... ok
+test three_masks_and_none_or_open_masks ... ok
+test mask_pages_are_kept_only_while_they_are_reused ... ok
+test small_masks_merge_as_each_of_them_is_alone ... ok
+test moving_masked_layers_reuse_their_rasters_bit_for_bit ... ok
+
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.00s
+

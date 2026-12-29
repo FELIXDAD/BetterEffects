@@ -1,0 +1,98 @@
+win-a: of c5489c96ada51c0c4204948520cb0e7c0195d32c (tmp: train 29a of try/029-with-3022), 19:04 UTC
+ok 319s  -p bae-model: 229 passed, 0 failed, 1 ignored
+ok 96s  -p bae-sync: 392 passed, 0 failed, 4 ignored
+RED 101 400s  -p bae-agent: 91 passed, 1 failed, 0 ignored
+test the_text_says_what_the_types_say ... FAILED
+
+failures:
+
+thread 'the_text_says_what_the_types_say' (6272) panicked at crates\bae-agent\tests\command_schemas.rs:102:5:
+crates/bae-model/command-schemas.txt is not what the commands take: ["attr.set_at", "attr.set_many"].
+Run this and commit the file:
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+
+error: test failed, to rerun pass `-p bae-agent --test command_schemas`
+     Running tests\half_said.rs (target\debug\build\bae-agent/c834cdfef4416728\out\half_said-c834cdfef4416728.exe)
+
+running 4 tests
+error: 1 target failed:
+    `-p bae-agent --test command_schemas`
+RED 101 295s  -p bae-motion: 271 passed, 1 failed, 1 ignored
+test convert_orientation_preserves_source_text_keys_and_undo ... FAILED
+test converting_between_point_and_paragraph_text ... ok
+test a_long_text_makes_a_long_name_and_a_short_path ... ok
+test a_mask_chosen_as_a_texts_path_goes_to_none ... ok
+thread 'convert_orientation_preserves_source_text_keys_and_undo' (8680) panicked at crates\bae-motion\tests\text.rs:406:5:
+assertion `left == right` failed
+  left: 1
+ right: 2
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.11s
+
+error: test failed, to rerun pass `-p bae-motion --test text`
+     Running tests\time.rs (target\debug\build\bae-motion/90b7c6d33fee2997\out\time-90b7c6d33fee2997.exe)
+
+running 5 tests
+error: 1 target failed:
+    `-p bae-motion --test text`
+ok 120s  -p bae-script: 122 passed, 0 failed, 1 ignored
+ok 182s  -p bae-interop-ae: 332 passed, 0 failed, 0 ignored
+ok 173s  -p bae-gpu: 62 passed, 0 failed, 0 ignored
+ok 368s  -p bae-render --lib: 181 passed, 0 failed, 3 ignored
+ok 33s  -p bae-platform: 55 passed, 0 failed, 1 ignored
+ok 95s  -p bae-aex-host --lib: 88 passed, 0 failed, 0 ignored
+ok 307s  -p bae-aex --lib: 84 passed, 0 failed, 4 ignored
+ok 141s  -p bae-aex-runner --lib: 189 passed, 0 failed, 3 ignored
+RED 101 15s  -p bae-aex-runner --test stays --test suites: 0 passed, 6 failed, 1 ignored
+test a_crash_ends_it ... FAILED
+test it_is_called_while_bae_is_in_front ... FAILED
+test its_window_gets_the_keys ... FAILED
+
+failures:
+
+thread 'a_crash_ends_it' (3276) panicked at crates\bae-aex-runner\tests\install\mod.rs:25:9:
+target\debug\examples\stays.dll: The system cannot find the file specified. (os error 2) (`cargo test -p bae-aex-runner` builds it, `--test` does not)
+stack backtrace:
+   0: std::panicking::panic_handler
+thread 'it_is_called_while_bae_is_in_front' (8080) panicked at crates\bae-aex-runner\tests\install\mod.rs:25:9:
+target\debug\examples\stays.dll: The system cannot find the file specified. (os error 2) (`cargo test -p bae-aex-runner` builds it, `--test` does not)
+stack backtrace:
+   0: std::panicking::panic_handler
+thread 'its_window_gets_the_keys' (7296) panicked at crates\bae-aex-runner\tests\install\mod.rs:25:9:
+target\debug\examples\stays.dll: The system cannot find the file specified. (os error 2) (`cargo test -p bae-aex-runner` builds it, `--test` does not)
+stack backtrace:
+   0: std::panicking::panic_handler
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+error: test failed, to rerun pass `-p bae-aex-runner --test stays`
+     Running tests\suites.rs (target\debug\build\bae-aex-runner/e559af05e697dbd5\out\suites-e559af05e697dbd5.exe)
+
+running 4 tests
+test a_plugin_calls_the_other_effects_on_its_layer ... FAILED
+test layers_told_once_are_the_ones_told_whole ... FAILED
+test a_plugin_gets_the_suite_another_offers ... FAILED
+
+failures:
+
+thread 'a_plugin_calls_the_other_effects_on_its_layer' (1164) panicked at crates\bae-aex-runner\tests\install\mod.rs:25:9:
+target\debug\examples\talks.dll: The system cannot find the file specified. (os error 2) (`cargo test -p bae-aex-runner` builds it, `--test` does not)
+stack backtrace:
+   0: std::panicking::panic_handler
+thread 'layers_told_once_are_the_ones_told_whole' (9788) panicked at crates\bae-aex-runner\tests\install\mod.rs:25:9:
+target\debug\examples\talks.dll: The system cannot find the file specified. (os error 2) (`cargo test -p bae-aex-runner` builds it, `--test` does not)
+stack backtrace:
+   0: std::panicking::panic_handler
+thread 'a_plugin_gets_the_suite_another_offers' (5596) panicked at crates\bae-aex-runner\tests\install\mod.rs:25:9:
+target\debug\examples\asks_for_suites.dll: The system cannot find the file specified. (os error 2) (`cargo test -p bae-aex-runner` builds it, `--test` does not)
+stack backtrace:
+   0: std::panicking::panic_handler
+test result: FAILED. 0 passed; 3 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+error: test failed, to rerun pass `-p bae-aex-runner --test suites`
+error: 2 targets failed:
+    `-p bae-aex-runner --test stays`
+    `-p bae-aex-runner --test suites`
+ok 71s  -p bae-anim: 222 passed, 0 failed, 1 ignored
+ok 55s  -p bae-text: 105 passed, 0 failed, 0 ignored
+ok 25s  -p bae-render --test masks: 30 passed, 0 failed, 0 ignored
+win-a: done, 44 minutes, 19:49 UTC
