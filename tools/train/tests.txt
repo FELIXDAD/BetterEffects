@@ -1,0 +1,22 @@
+# 0.2.11, the morning batch as it was nodded by 23:35, all together
+l a | -p bae-model
+l a | -p bae-agent
+l a | -p bae-motion
+l a m | -p bae-script
+l a | -p bae-extendscript
+l a | -p bae-interop-ae
+l a | -p bae-anim
+l a m | -p bae-platform
+l a m | -p bae-aex-host --lib
+l a m | -p bae-aex --lib
+l a | -p bae-app
+l | -p bae-import -p bae-catalog
+l a m | -p bae-media
+a m | -p bae-aex-runner --lib
+a m | -p bae-aex-runner --test asleep
+b | -p bae-ui --lib
+b m | -p bae-ui-motion --lib
+b m | -p bae-shell --lib
+n | -p bae-gpu
+n | -p bae-render
+n | -p bae-effects --test adjustment_edges --test adjustment_modes --test whole_layers --test kept_pictures --test generate --test cc --test matte --test old_software_card
