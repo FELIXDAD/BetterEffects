@@ -126,7 +126,9 @@ class Market(Mouse):
             if box:
                 left, top, right, bottom = box
                 self.hand.click(((left + right) / 2, (top + bottom) / 2))
-                self.settle()
+                # (Behind the system's window for a file BAE answers nobody.)
+                if not pattern.startswith("^Install from File"):
+                    self.settle()
                 return True
             self.hand.wheel(self.cards(), 40 if turn == 0 else -2)
             self.settle(3)

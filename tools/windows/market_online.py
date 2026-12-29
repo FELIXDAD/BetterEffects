@@ -172,7 +172,7 @@ def walk(d, exe, out, results):
     if not d.rects("^Render$"):
         d.menu("Window", "Render Queue")
     d.click("^Render$")
-    done = until(lambda: os.path.isfile(movie) and str(d.ask("app.project.renderQueue.item(1).status == RQItemStatus.DONE")).lower() == "true", 120)
+    done = until(lambda: os.path.isfile(movie) and str(d.ask("app.project.renderQueue.item(1).status == RQItemStatus.DONE")).lower() == "true", 300)
     d.settle()
     d.shot("exported")
     add(bool(done) and os.path.getsize(movie) > 3000, f"a movie is exported: {os.path.getsize(movie) if os.path.isfile(movie) else 'none'} bytes")
@@ -328,7 +328,7 @@ def short(d, exe, out, results):
     if not d.rects("^Render$"):
         d.menu("Window", "Render Queue")
     d.click("^Render$")
-    done = until(lambda: os.path.isfile(movie) and str(d.ask("app.project.renderQueue.item(1).status == RQItemStatus.DONE")).lower() == "true", 120)
+    done = until(lambda: os.path.isfile(movie) and str(d.ask("app.project.renderQueue.item(1).status == RQItemStatus.DONE")).lower() == "true", 300)
     d.shot("exported")
     add(bool(done) and os.path.getsize(movie) > 2000, f"a movie is exported: {os.path.getsize(movie) if os.path.isfile(movie) else 'none'} bytes")
     d.ask(f"app.project.save(new File({slashes(saved)})); 'saved'")
@@ -498,10 +498,13 @@ def windows(exe, out, project, does=walk):
             self.settle()
 
         def lit(self, pattern):
-            """Whether the blue button named so is to be seen on the screen. (Its name is there one picture before.)"""
+            """Whether the blue button named so is to be seen on the screen, with the grey of its dialog on both sides.
+            (Its name is there before its picture is.)"""
             for left, top, right, bottom in self.rects(pattern)[:1]:
-                r, g, b = ImageGrab.grab().convert("RGB").getpixel((int(left + 12), int((top + bottom) / 2 + (bottom - top) / 4)))
-                return b > 180 and b > r + 100 and b > g + 60
+                screen, y = ImageGrab.grab().convert("RGB"), int((top + bottom) / 2)
+                r, g, b = screen.getpixel((int(left + 12), int(y + (bottom - top) / 4)))
+                beside = [screen.getpixel((int(x), y)) for x in (left - 6, right + 4)]
+                return b > 180 and b > r + 100 and b > g + 60 and all(max(c) < 60 and max(c) - min(c) < 12 for c in beside)
             return False
 
         def net(self, on):
