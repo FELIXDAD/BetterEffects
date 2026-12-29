@@ -14,6 +14,7 @@
 //! the order of things does not matter. Everything that is not understood has no limit.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use bae_model::ColdSort as _;
 use naga::valid::{FunctionInfo, ModuleInfo};
@@ -25,6 +26,14 @@ use naga::{
 /// Rounds of all loops together that one pixel (one invocation) may take in one pass. A
 /// denoiser that compares patches of 7 × 7 in a window of 21 × 21 takes 22 thousand.
 pub const MOST_ROUNDS: f64 = 65536.0;
+
+/// How deep one question leads to others (a variable, what a function returns or is called with,
+/// each inside the last). Past that nobody knows: the threads that draw have small stacks.
+const DEEPEST: usize = 48;
+/// How many expressions are looked at for one question about a loop, and for all of them. A
+/// shader that is made to be looked at for ever is not: past that nobody knows, either.
+const MOST_LOOKED: u32 = 60_000;
+const MOST_LOOKED_OF_ALL: u32 = 400_000;
 
 /// What is wrong with a loop.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -189,6 +198,29 @@ fn within(range: Range, scalar: Option<Scalar>) -> Range {
     }
 }
 
+/// Something that is worked out from other things. All but an expression may come back to itself:
+/// a function is called with what it returned before, a variable is stored into itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Asked {
+    /// What a loop is compared with.
+    Limit,
+    Expression(Key),
+    Variable(Key),
+    /// What a function returns.
+    Result(usize),
+    /// What it is called with.
+    Argument(usize, u32),
+}
+
+/// What came out before the last word is said: it holds as long as the questions that came back
+/// to themselves are still being asked (`cut`: which of [`Look::asking`]; `last`: the latest).
+#[derive(Clone, Copy)]
+struct Meanwhile {
+    range: Range,
+    cut: u64,
+    last: (usize, u32),
+}
+
 /// From where a function is called, and with what.
 type Call = (Place, Vec<Handle<Expression>>);
 
@@ -217,6 +249,9 @@ struct Steps {
     step: Step,
     times: f64,
 }
+
+/// What is stored into a variable, and where. `None`: something else could write there.
+type Stored = Option<Rc<[(Handle<Expression>, At)]>>;
 
 /// A statement is known by where it is: two of them can have the same text.
 type At = usize;
@@ -247,8 +282,20 @@ struct Look<'a> {
     limits: HashMap<At, f64>,
     /// The loop that takes the most rounds.
     most: Option<(f64, Span)>,
-    ranges: HashMap<Key, Range>,
-    asking: Vec<Key>,
+    ranges: HashMap<Asked, Range>,
+    meanwhile: HashMap<Asked, Meanwhile>,
+    /// What is being asked, the first question first, each with a number of its own.
+    asking: Vec<(Asked, u32)>,
+    serial: u32,
+    /// Those of `asking` that were asked again since: the answer was that nobody knows.
+    cut: u64,
+    /// How many expressions were looked at: for this question, and for all.
+    looked: u32,
+    looked_of_all: u32,
+    /// This question led too far: what came out is not the last word.
+    too_far: bool,
+    returned: HashMap<usize, Rc<[Handle<Expression>]>>,
+    stored: HashMap<Key, Stored>,
     faults: Vec<(Span, Fault)>,
 }
 
@@ -268,7 +315,15 @@ impl<'a> Look<'a> {
             limits: HashMap::new(),
             most: None,
             ranges: HashMap::new(),
+            meanwhile: HashMap::new(),
             asking: Vec::new(),
+            serial: 0,
+            cut: 0,
+            looked: 0,
+            looked_of_all: 0,
+            too_far: false,
+            returned: HashMap::new(),
+            stored: HashMap::new(),
             faults: Vec::new(),
         }
     }
@@ -332,18 +387,133 @@ impl<'a> Look<'a> {
         }
     }
 
+    /// Where `e` is. What it is made of is looked at first, one after the other: only a variable
+    /// and a function lead deeper ([`Self::ask`]).
     fn range(&mut self, place: Place, e: Handle<Expression>) -> Range {
-        if let Some(range) = self.ranges.get(&place.key(e)) {
-            return *range;
-        }
-        let scalar = self.scalar(place, e);
-        let range = self.work_out(place, e, scalar);
-        let range = range.map_or_else(|| all_of(scalar), |r| within(r, scalar));
-        // (While a variable is being asked about, what depends on it is not the last word.)
         if self.asking.is_empty() {
-            self.ranges.insert(place.key(e), range);
+            return self.question(Asked::Limit, |me| Some(me.range(place, e)));
         }
+        if let Some(range) = self.look_up(place, e) {
+            return range;
+        }
+        let function = self.function(place);
+        let (mut open, mut order) = (vec![e], HashSet::new());
+        while let Some(e) = open.pop() {
+            if self.look_up(place, e).is_some() || !order.insert(e) {
+                continue;
+            }
+            let expression = &function.expressions[e];
+            // (Of a struct nothing is known.)
+            if let Expression::AccessIndex { base, .. } | Expression::Access { base, .. } =
+                *expression
+                && self.scalar(place, base).is_none()
+            {
+                continue;
+            }
+            parts_of(expression, &mut |part| open.push(part));
+        }
+        // (An expression comes after those it is made of.)
+        let mut order: Vec<_> = order.into_iter().collect();
+        order.cold_sort_by_key(|e| e.index());
+        let before = self.cut;
+        let mut range = Range::ANY;
+        for part in order {
+            self.looked += 1;
+            self.looked_of_all += 1;
+            self.cut = 0;
+            let scalar = self.scalar(place, part);
+            let found = match self.is_enough() {
+                true => None,
+                false => self.work_out(place, part, scalar),
+            };
+            range = found.map_or_else(|| all_of(scalar), |r| within(r, scalar));
+            self.keep(Asked::Expression(place.key(part)), range);
+        }
+        // (The last one is `e`.)
+        self.cut |= before;
         range
+    }
+
+    fn look_up(&mut self, place: Place, e: Handle<Expression>) -> Option<Range> {
+        match self.function(place).expressions[e] {
+            Expression::Literal(literal) => Some(number(literal).unwrap_or(Range::ANY)),
+            _ => self.known(Asked::Expression(place.key(e))),
+        }
+    }
+
+    /// What came out before, if that still holds.
+    fn known(&mut self, what: Asked) -> Option<Range> {
+        if let Some(range) = self.ranges.get(&what) {
+            return Some(*range);
+        }
+        let Meanwhile { range, cut, last } = *self.meanwhile.get(&what)?;
+        let (_, serial) = self.asking.get(last.0)?;
+        if *serial != last.1 {
+            return None;
+        }
+        self.cut |= cut;
+        Some(range)
+    }
+
+    /// Keeps what came out: for good if nothing was left open for it, for as long as that is
+    /// still being asked if not.
+    fn keep(&mut self, what: Asked, range: Range) {
+        let cut = self.cut;
+        if cut == 0 && !self.too_far {
+            self.meanwhile.remove(&what);
+            self.ranges.insert(what, range);
+            return;
+        }
+        // (What led too far holds for this question.)
+        let at = 63_u32.saturating_sub(cut.leading_zeros()) as usize;
+        let last = (at, self.asking[at].1);
+        self.meanwhile.insert(what, Meanwhile { range, cut, last });
+    }
+
+    fn is_enough(&mut self) -> bool {
+        let enough = self.looked > MOST_LOOKED || self.looked_of_all > MOST_LOOKED_OF_ALL;
+        self.too_far |= enough;
+        enough
+    }
+
+    /// Asks `what`, unless it is being asked already or leads too deep: then nobody knows.
+    fn ask(&mut self, what: Asked, answer: impl FnOnce(&mut Self) -> Option<Range>) -> Range {
+        if let Some(at) = self.asking.iter().position(|(asked, _)| *asked == what) {
+            self.cut |= 1 << at;
+            return Range::ANY;
+        }
+        if let Some(range) = self.known(what) {
+            return range;
+        }
+        if self.asking.len() >= DEEPEST || self.is_enough() {
+            self.too_far = true;
+            return Range::ANY;
+        }
+        let before = std::mem::take(&mut self.cut);
+        let range = self.asked(what, answer);
+        self.keep(what, range);
+        self.cut |= before;
+        range
+    }
+
+    fn asked(&mut self, what: Asked, answer: impl FnOnce(&mut Self) -> Option<Range>) -> Range {
+        let at = self.asking.len();
+        self.serial += 1;
+        self.asking.push((what, self.serial));
+        let range = answer(self);
+        self.asking.truncate(at);
+        // (Whoever came back to it has an answer now.)
+        self.cut &= !(1 << at);
+        range.unwrap_or(Range::ANY)
+    }
+
+    /// The first question, about a loop: it may look at so much for itself. (`what` is what
+    /// nothing is known of meanwhile: nobody keeps the answer as if it was that.)
+    fn question(&mut self, what: Asked, answer: impl FnOnce(&mut Self) -> Option<Range>) -> Range {
+        (self.looked, self.cut, self.too_far) = (0, 0, false);
+        self.meanwhile.clear();
+        self.asking.clear();
+        self.asked(what, answer)
     }
 
     /// `None`: nothing is known.
@@ -430,31 +600,46 @@ impl<'a> Look<'a> {
                 let Place::Function(h) = place else {
                     return None;
                 };
-                let mut all: Option<Range> = None;
-                for (from, arguments) in self.calls[h.index()].clone() {
-                    let one = self.range(from, *arguments.get(i as usize)?);
-                    all = Some(all.map_or(one, |all| all.with(one)));
-                }
-                all?
+                self.ask(Asked::Argument(h.index(), i), |me| {
+                    let mut all: Option<Range> = None;
+                    for n in 0..me.calls[h.index()].len() {
+                        let (from, arguments) = &me.calls[h.index()][n];
+                        let (from, argument) = (*from, *arguments.get(i as usize)?);
+                        let one = me.range(from, argument);
+                        all = Some(all.map_or(one, |all| all.with(one)));
+                    }
+                    all
+                })
             }
             Expression::CallResult(h) => {
                 scalar?;
-                let mut values = Vec::new();
-                each(&self.module.functions[h].body, &mut |s, _| {
-                    if let Statement::Return { value: Some(value) } = s {
-                        values.push(*value);
+                self.ask(Asked::Result(h.index()), |me| {
+                    let mut all: Option<Range> = None;
+                    for value in me.returned(h).iter() {
+                        let one = me.range(Place::Function(h), *value);
+                        all = Some(all.map_or(one, |all| all.with(one)));
                     }
-                });
-                let mut all: Option<Range> = None;
-                for value in values {
-                    let one = self.range(Place::Function(h), value);
-                    all = Some(all.map_or(one, |all| all.with(one)));
-                }
-                all?
+                    all
+                })
             }
             _ => return None,
         };
         Some(range)
+    }
+
+    /// Everything a function returns.
+    fn returned(&mut self, h: Handle<Function>) -> Rc<[Handle<Expression>]> {
+        let body = &self.module.functions[h].body;
+        let values = self.returned.entry(h.index()).or_insert_with(|| {
+            let mut values = Vec::new();
+            each(body, &mut |s, _| {
+                if let Statement::Return { value: Some(value) } = s {
+                    values.push(*value);
+                }
+            });
+            values.into()
+        });
+        values.clone()
     }
 
     /// A number the module begins with.
@@ -519,14 +704,21 @@ impl<'a> Look<'a> {
         }
         let function = self.function(place);
         let scalar = self.scalar_of(&self.module.types[function.local_variables[v].ty].inner);
-        let key = place.key(v);
-        if scalar.is_none() || self.asking.contains(&key) {
+        if scalar.is_none() {
             return all_of(scalar);
         }
-        self.asking.push(key);
-        let range = self.stored(place, v, false, &|_| true);
-        self.asking.pop();
-        range.unwrap_or_else(|| all_of(scalar))
+        let range = self.ask(Asked::Variable(place.key(v)), |me| {
+            me.stored(place, v, false, &|_| true)
+        });
+        within(range, scalar)
+    }
+
+    /// [`stores`], looked for once.
+    fn stores(&mut self, place: Place, v: Handle<naga::LocalVariable>) -> Stored {
+        let function = self.function(place);
+        let all = self.stored.entry(place.key(v));
+        all.or_insert_with(|| stores(function, v).map(Into::into))
+            .clone()
     }
 
     /// What `v` begins as (unless something else was `stored` into it for sure) and what is
@@ -544,7 +736,7 @@ impl<'a> Look<'a> {
             Some(init) => Some(self.range(place, init)),
             None => Some(Range::exactly(0.0)),
         };
-        for (value, at) in stores(function, v)? {
+        for &(value, at) in self.stores(place, v)?.iter() {
             if counts(at) {
                 let one = self.range(place, value);
                 all = Some(all.map_or(one, |all| all.with(one)));
@@ -635,12 +827,12 @@ impl<'a> Look<'a> {
             let Some(steps) = self.steps(place, v, &round) else {
                 continue;
             };
-            self.asking.push(place.key(v));
             let outside = |at: At| !round.inside.contains(&at);
-            let start = self.stored(place, v, stored.contains(&v), &outside);
-            self.asking.pop();
+            let start = self.question(Asked::Variable(place.key(v)), |me| {
+                me.stored(place, v, stored.contains(&v), &outside)
+            });
             let ty = self.scalar_of(&self.module.types[function.local_variables[v].ty].inner);
-            let Some((rounds, reaches)) = start.and_then(|s| count(s, &steps, &stay, ty)) else {
+            let Some((rounds, reaches)) = count(start, &steps, &stay, ty) else {
                 continue;
             };
             // From here on it is known where that variable is, for the loops inside.
@@ -777,7 +969,7 @@ impl<'a> Look<'a> {
         };
         let mut all: Option<Step> = None;
         let mut times = 0.0;
-        for (value, at) in stores(function, v)? {
+        for &(value, at) in self.stores(place, v)?.iter() {
             if !round.inside.contains(&at) {
                 continue;
             }
@@ -794,9 +986,9 @@ impl<'a> Look<'a> {
                 (false, true) if matches!(op, Op::Add | Op::Multiply) => left,
                 _ => return None,
             };
-            self.asking.push(place.key(v));
-            let by = self.range(place, other);
-            self.asking.pop();
+            let by = self.question(Asked::Variable(place.key(v)), |me| {
+                Some(me.range(place, other))
+            });
             let exact = (by.lo == by.hi && !by.nan).then_some(by.lo);
             let step = match op {
                 Op::Add => Step::Add(by),
@@ -1069,6 +1261,30 @@ fn opposite(op: Op) -> Option<Op> {
         Op::Equal => Op::NotEqual,
         _ => return None,
     })
+}
+
+/// What an expression is made of, as far as [`Look::work_out`] looks at it. (What a variable or a
+/// function leads to is not among them.)
+fn parts_of(expression: &Expression, f: &mut dyn FnMut(Handle<Expression>)) {
+    match *expression {
+        Expression::Compose { ref components, .. } => components.iter().for_each(|c| f(*c)),
+        Expression::Splat { value, .. } => f(value),
+        Expression::Swizzle { vector, .. } => f(vector),
+        Expression::AccessIndex { base, .. } | Expression::Access { base, .. } => f(base),
+        Expression::Unary { expr, .. } | Expression::As { expr, .. } => f(expr),
+        Expression::Binary { left, right, .. } => {
+            f(left);
+            f(right);
+        }
+        Expression::Select { accept, reject, .. } => {
+            f(accept);
+            f(reject);
+        }
+        Expression::Math {
+            arg, arg1, arg2, ..
+        } => [Some(arg), arg1, arg2].into_iter().flatten().for_each(f),
+        _ => {}
+    }
 }
 
 /// The blocks in a statement.
@@ -1390,6 +1606,129 @@ mod tests {
         assert!(rounds_with(taps, body).is_err());
         // What nobody calls does nobody harm.
         assert_eq!(rounds_with("fn dead() { loop {} }", ""), Ok(0.0));
+    }
+
+    /// Functions of the kind every ray marcher has.
+    const FIELD: &str = "fn half(x: f32) -> f32 { return x * 0.5; }
+        fn hash(p: f32) -> f32 { return fract(sin(p * 127.1) * 43758.5); }
+        fn smin(a: f32, b: f32, k: f32) -> f32 {
+            let h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+            return mix(b, a, h) - k * h * (1.0 - h);
+        }
+        fn ping(x: f32) -> f32 { return half(x) + 1.0; }
+        fn pong(x: f32) -> f32 { return hash(x) * ping(x); }";
+
+    #[test]
+    fn a_function_may_be_given_what_it_returned() {
+        for given in [
+            "half(half(4.0))",
+            "smin(smin(x, 0.5, 0.1), smin(sum, x, 0.2), 0.3)",
+            "hash(hash(hash(x)))",
+            // One gives it to the other, and back.
+            "ping(pong(ping(pong(x))))",
+            "pong(ping(x) + pong(sum))",
+        ] {
+            // What is around it says how often: nobody knows more, and nobody has to.
+            let body = format!(
+                "for (var i = 0; i < clamp(i32({given}), 1, 8); i++) {{ sum += x; }}
+                for (var i = 0; i < 30; i++) {{ sum = smin(sum, {given}, 0.1); }}"
+            );
+            let most = rounds_with(FIELD, &body).unwrap_or_else(|why| panic!("{given}: {why:?}"));
+            assert!((38.0..50.0).contains(&most), "{given}: {most}");
+            // Without that it is not known, as for everything else that is not.
+            let body = format!("for (var i = 0; i < i32({given} * x); i++) {{ sum += x; }}");
+            assert_eq!(
+                rounds_with(FIELD, &body),
+                Err(vec![Fault::Endless]),
+                "{given}"
+            );
+        }
+        // By way of names, and of a variable that is stored into itself.
+        for before in [
+            "let a = half(x); let b = hash(a); let t = half(b);",
+            "var t = x; for (var k = 0; k < 4; k++) { t = half(t) + smin(t, x, 0.1); }",
+            "var t = x; var u = 0.0; t = half(u); u = hash(t); t = ping(u);",
+        ] {
+            let body = format!(
+                "{before} for (var i = 0; i < min(i32(max(t, 1.0)), 8); i++) {{ sum += x; }}"
+            );
+            let most = rounds_with(FIELD, &body).unwrap_or_else(|why| panic!("{before}: {why:?}"));
+            assert!((8.0..20.0).contains(&most), "{before}: {most}");
+        }
+        // What does not depend on it is known as well as ever.
+        let body = "let t = hash(hash(x)); let n = i32(clamp(x, 0.0, 1.0) * 4.0);
+            for (var i = 0; i < n; i++) { sum += t; }";
+        let most = rounds_with(FIELD, body).unwrap();
+        assert!((4.0..8.0).contains(&most), "{most}");
+    }
+
+    /// As on a thread that draws: they have less room than the first one.
+    fn on_a_small_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+        std::thread::scope(|scope| {
+            let thread = std::thread::Builder::new().stack_size(2 << 20);
+            thread.spawn_scoped(scope, f).unwrap().join().unwrap()
+        })
+    }
+
+    #[test]
+    fn nothing_is_too_deep_for_a_small_stack() {
+        use std::fmt::Write as _;
+
+        let ends = "for (var i = 0; i < clamp(i32(t), 1, 8); i++) { sum += x; }";
+        // One made of the other, three thousand times: that is known to the end.
+        let mut names = "let a0 = clamp(x, 0.0, 1.0);\n".to_owned();
+        for n in 1..3000 {
+            let _ = writeln!(names, "let a{n} = a{} * 0.5 + 1.0;", n - 1);
+        }
+        let body = format!("{names} for (var i = 0; i < i32(a2999); i++) {{ sum += x; }}");
+        let most = on_a_small_stack(|| rounds(&body)).unwrap();
+        assert!((2.0..6.0).contains(&most), "{most}");
+        // Variables, and functions: nobody goes on asking for ever.
+        let mut variables = "var v0 = x;\n".to_owned();
+        let mut functions = "fn step0(x: f32) -> f32 { return x * 0.5; }\n".to_owned();
+        for n in 1..400 {
+            let _ = writeln!(variables, "var v{n} = 0.0; v{n} = v{} + x;", n - 1);
+            let _ = writeln!(
+                functions,
+                "fn step{n}(x: f32) -> f32 {{ return step{}(x + 1.0) * 0.5; }}",
+                n - 1
+            );
+        }
+        let body = format!("{variables} let t = v399; {ends}");
+        let most = on_a_small_stack(|| rounds(&body)).unwrap();
+        assert!((8.0..12.0).contains(&most), "{most}");
+        let body = format!("let t = step399(x); {ends}");
+        let most = on_a_small_stack(|| rounds_with(&functions, &body)).unwrap();
+        assert!((8.0..12.0).contains(&most), "{most}");
+    }
+
+    #[test]
+    fn many_ways_do_not_take_for_ever() {
+        use std::fmt::Write as _;
+
+        // Each asks for the one before in four ways, and every caller is one of the others.
+        let mut functions = "fn step0(x: f32, y: f32) -> f32 { return x * 0.5 + y; }\n".to_owned();
+        for n in 1..60 {
+            let b = n - 1;
+            let _ = writeln!(
+                functions,
+                "fn step{n}(x: f32, y: f32) -> f32 {{
+                    var t = step{b}(step{b}(x, y), step{b}(y, x));
+                    t = step{b}(t, step{b}(t, x)) + t;
+                    return t;
+                }}"
+            );
+        }
+        let mut body = "let t = step59(x, sum);\n".to_owned();
+        for _ in 0..40 {
+            body += "for (var i = 0; i < clamp(i32(t), 1, 8); i++) { sum += x; }
+                for (var i = 0; i < 64; i++) { sum += x; }\n";
+        }
+        let started = std::time::Instant::now();
+        let most = on_a_small_stack(|| rounds_with(&functions, &body)).unwrap();
+        let took = started.elapsed();
+        assert!((40.0 * 72.0..40.0 * 80.0).contains(&most), "{most}");
+        assert!(took.as_secs_f32() < 1.0, "{took:?}");
     }
 
     #[test]
