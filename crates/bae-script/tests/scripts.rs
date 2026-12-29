@@ -2923,7 +2923,8 @@ fn puppet_pins_are_properties() {
         var e = l.property("ADBE Effect Parade").addProperty("ADBE FreePin3"), r = [];
         function short(p) { return p.matchName.replace("ADBE FreePin3 ", ""); }
         function list(gr) { for (var o = [], i = 1; i <= gr.numProperties; i++) o.push(short(gr.property(i))); return o.join(","); }
-        r.push(list(e), list(e.property("arap")));
+        // (Its own; after them come the Compositing Options every effect has.)
+        r.push(list(e).split(",").slice(0, 4).join(), list(e.property("arap")));
         var meshes = e.property("ADBE FreePin3 ARAP Group").property("ADBE FreePin3 Mesh Group");
         r.push(meshes.numProperties, meshes.canAddProperty("ADBE FreePin3 PosPin Atom"));
         var m = meshes.addProperty("ADBE FreePin3 Mesh Atom");
