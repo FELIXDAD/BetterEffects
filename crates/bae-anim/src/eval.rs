@@ -242,18 +242,18 @@ impl Prop {
             })),
             _ => base?,
         };
-        Some(prop.counting(view, attr).within(view, attr))
+        Some(prop.going(view, attr).within(view, attr))
     }
 
-    /// With the keyframes of an effect's whole-number slider passing through the
-    /// numbers ([`Curve::counting`]).
-    fn counting(self, view: &PrimView<'_>, attr: &str) -> Prop {
+    /// With keyframes going from one to the next as the effect has it
+    /// ([`crate::effect_params::going`]).
+    fn going(self, view: &PrimView<'_>, attr: &str) -> Prop {
         match self {
-            Prop::Curve(curve) if crate::effect_params::counts(view, attr) => {
-                Prop::Curve(Box::new(curve.counting()))
+            Prop::Curve(curve) => {
+                Prop::Curve(Box::new(crate::effect_params::going(view, attr, *curve)))
             }
             Prop::Expr(mut e) => {
-                e.base = e.base.counting(view, attr);
+                e.base = e.base.going(view, attr);
                 Prop::Expr(e)
             }
             other => other,
