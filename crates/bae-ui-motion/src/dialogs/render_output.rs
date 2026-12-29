@@ -641,7 +641,7 @@ enum AeFormat {
 
 /// AE 26's Format menu (macOS; Windows adds AVI after AIFF).
 const AE_FORMATS: &[(&str, AeFormat)] = &[
-    ("AIFF", AeFormat::Missing),
+    ("AIFF", AeFormat::Is(ExportFormat::Aiff)),
     #[cfg(windows)]
     ("AVI", AeFormat::Missing),
     ("DPX/Cineon Sequence", AeFormat::Missing),
@@ -669,6 +669,7 @@ fn ae_format_label(format: ExportFormat) -> &'static str {
         ExportFormat::Targa => "Targa Sequence",
         ExportFormat::Exr => "OpenEXR Sequence",
         ExportFormat::Wav => "WAV",
+        ExportFormat::Aiff => "AIFF",
         ExportFormat::H264 => "H.264",
         ExportFormat::Hevc => "HEVC",
         _ => "QuickTime",
@@ -739,7 +740,7 @@ fn depth_choices(format: ExportFormat, channels: Channels) -> Vec<(usize, u8)> {
 
 /// Whether the output is sound only (its Video Output is off).
 fn audio_only(format: ExportFormat) -> bool {
-    format == ExportFormat::Wav
+    format.is_sound()
 }
 
 /// Whether the output can carry sound.
@@ -922,9 +923,9 @@ impl Opts {
     /// A new format: its default depth and compression; a sound file always
     /// writes sound.
     fn set_format(&mut self, format: ExportFormat) {
-        if format == ExportFormat::Wav {
+        if format.is_sound() {
             self.audio.output = render_queue::OutputAudio::On;
-        } else if self.format == ExportFormat::Wav {
+        } else if self.format.is_sound() {
             self.audio.output = render_queue::OutputAudio::Auto;
         }
         self.format = format;

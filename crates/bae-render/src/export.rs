@@ -47,8 +47,9 @@ mod replaced;
 use audio_blocks::ExportAudio;
 pub use replaced::existing_files;
 
+/// A file with nothing but sound: WAV or AIFF.
 #[cfg(feature = "media")]
-fn export_wav(
+fn export_sound(
     evaluator: &dyn CompEvaluator,
     job: &ExportJob<'_>,
     cancel: Option<&AtomicBool>,
@@ -63,7 +64,11 @@ fn export_wav(
     };
     let format = job.settings.audio;
     let pcm = bae_media::pcm::Pcm::from_bits(format.bits).unwrap_or(bae_media::pcm::Pcm::Int16);
-    let mut wav = bae_media::wav::WavWriter::create_with(
+    let create = match job.settings.format {
+        ExportFormat::Aiff => bae_media::wav::WavWriter::create_aiff,
+        _ => bae_media::wav::WavWriter::create_with,
+    };
+    let mut out = create(
         &job.settings.path,
         format.rate,
         format.channels.clamp(1, 2),
@@ -76,7 +81,7 @@ fn export_wav(
             return Ok(report);
         }
         audio.frame(index, |samples| {
-            wav.write_interleaved(samples).map_err(io_error)
+            out.write_interleaved(samples).map_err(io_error)
         })?;
         let entry = ExportedFrame {
             index,
@@ -97,7 +102,7 @@ fn export_wav(
         report.stopped = true;
         return Ok(report);
     }
-    report.stats.bytes = wav.finish().map_err(io_error)?;
+    report.stats.bytes = out.finish().map_err(io_error)?;
     report.stats.files = 1;
     report.stats.frames = report.frames.len();
     report.stats.wall = started.elapsed();
@@ -917,6 +922,8 @@ pub enum ExportFormat {
     Exr,
     /// Stereo 48 kHz PCM WAV.
     Wav,
+    /// The same as AIFF.
+    Aiff,
     /// H.264 movie.
     H264,
     /// HEVC movie.
@@ -948,7 +955,7 @@ const JPEG_QUALITY: u8 = 90;
 
 impl ExportFormat {
     /// Names accepted by [`Self::parse`] (`bae render --format`).
-    pub const NAMES: [&'static str; 17] = [
+    pub const NAMES: [&'static str; 18] = [
         "png",
         "tiff",
         "jpeg",
@@ -966,12 +973,14 @@ impl ExportFormat {
         "prores4444-xq",
         "mov-animation",
         "wav",
+        "aiff",
     ];
 
     /// From a name in [`Self::NAMES`] or a file extension.
     pub fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "wav" => Self::Wav,
+            "aiff" | "aif" => Self::Aiff,
             "png" => Self::Png,
             "tiff" | "tif" => Self::Tiff,
             "jpeg" | "jpg" => Self::Jpeg,
@@ -1002,6 +1011,7 @@ impl ExportFormat {
     pub fn name(self) -> &'static str {
         match self {
             Self::Wav => "wav",
+            Self::Aiff => "aiff",
             Self::Png => "png",
             Self::Tiff => "tiff",
             Self::Jpeg => "jpeg",
@@ -1025,6 +1035,7 @@ impl ExportFormat {
     pub fn extension(self) -> &'static str {
         match self {
             Self::Wav => "wav",
+            Self::Aiff => "aif",
             Self::Png => "png",
             Self::Tiff => "tif",
             Self::Jpeg => "jpg",
@@ -1054,6 +1065,7 @@ impl ExportFormat {
             #[cfg(not(feature = "media"))]
             Self::QuickTimeHevc => false,
             Self::Wav
+            | Self::Aiff
             | Self::Jpeg
             | Self::H264
             | Self::Hevc
@@ -1088,6 +1100,11 @@ impl ExportFormat {
     /// The output module writes a QuickTime container.
     pub fn is_quicktime(self) -> bool {
         self.extension() == "mov"
+    }
+
+    /// Nothing but sound.
+    pub fn is_sound(self) -> bool {
+        matches!(self, Self::Wav | Self::Aiff)
     }
 
     /// One file per frame.
@@ -1448,7 +1465,7 @@ impl ExportSettings {
             constant_bit_rate: false,
             pcm_audio: format.is_quicktime(),
             audio: ExportAudioFormat {
-                output: if format == ExportFormat::Wav {
+                output: if format.is_sound() {
                     AudioOutput::On
                 } else {
                     AudioOutput::Auto
@@ -1503,7 +1520,7 @@ impl ExportSettings {
         #[cfg(feature = "media")]
         {
             let pcm = |bits: u16| bae_media::pcm::Pcm::from_bits(bits).is_some();
-            if self.format == ExportFormat::Wav {
+            if self.format.is_sound() {
                 if self.bits.is_some_and(|b| !pcm(u16::from(b)))
                     || !pcm(self.audio.bits)
                     || !(1..=2).contains(&self.audio.channels)
@@ -1657,7 +1674,11 @@ fn encode_settings(
     };
     let format = settings.format;
     let codec = match format {
-        ExportFormat::Wav => return Err(RenderError::Other("WAV uses the audio encoder".into())),
+        ExportFormat::Wav | ExportFormat::Aiff => {
+            return Err(RenderError::Other(
+                "a sound file uses the audio encoder".into(),
+            ));
+        }
         ExportFormat::Png => VideoCodec::Png,
         ExportFormat::Tiff => VideoCodec::Tiff(match level {
             None | Some("none") => TiffCompression::None,
@@ -2868,9 +2889,9 @@ fn export_continuous(
     let started = Instant::now();
     replaced::check_sources(&*evaluator, job)?;
     #[cfg(feature = "media")]
-    if job.settings.format == ExportFormat::Wav {
+    if job.settings.format.is_sound() {
         job.settings.validate(job.rate, job.request)?;
-        return export_wav(&*evaluator, job, cancel.map(|c| &**c), on_frame);
+        return export_sound(&*evaluator, job, cancel.map(|c| &**c), on_frame);
     }
     // More than one frame, or one comp frame whose image file name has a `#`
     // run (AE numbers it too, #207); otherwise a single still image.

@@ -45,7 +45,7 @@ use templates::{Library, NameDialog, Template};
 pub(crate) use templates::{Purpose, Span, Store};
 
 /// Formats offered in the panel and by `bae render --format`.
-/// WAV comes last, as in AE's Format menu.
+/// Sound comes last, as WAV does in AE's Format menu.
 pub const FORMATS: &[ExportFormat] = &[
     ExportFormat::Png,
     ExportFormat::Tiff,
@@ -65,6 +65,7 @@ pub const FORMATS: &[ExportFormat] = &[
     ExportFormat::ProRes4444,
     ExportFormat::ProRes4444Xq,
     ExportFormat::QuickTimeAnimation,
+    ExportFormat::Aiff,
     ExportFormat::Wav,
 ];
 
@@ -153,7 +154,10 @@ const OM_TEMPLATES: [(&str, Option<OmSettings>); 12] = [
             DEFAULT_BIT_RATE_MBPS,
         )),
     ),
-    ("AIFF 48kHz", None),
+    (
+        "AIFF 48kHz",
+        Some((ExportFormat::Aiff, Channels::Rgb, DEFAULT_BIT_RATE_MBPS)),
+    ),
     (
         "H.264 - Match Render Settings - 40 Mbps",
         Some((ExportFormat::H264, Channels::Rgb, 40.0)),
@@ -396,7 +400,7 @@ pub fn format_available(format: ExportFormat) -> bool {
     }
     // Animation movies are written by BAE itself on every platform, ProRes where the system
     // has no encoder.
-    format == ExportFormat::Wav
+    format.is_sound()
         || format == ExportFormat::QuickTimeAnimation
         || format.is_prores()
         || format.is_image()
@@ -458,7 +462,7 @@ pub fn depths(format: ExportFormat) -> &'static [u8] {
         ExportFormat::Tiff => &[8, 16, 32],
         ExportFormat::Exr => &[16, 32],
         ExportFormat::Hevc | ExportFormat::QuickTimeHevc => &[8, 10],
-        ExportFormat::Wav => &[],
+        f if f.is_sound() => &[],
         _ => &[8],
     }
 }
@@ -891,7 +895,7 @@ impl QueueAudio {
     /// AE's: 48 kHz, 16 Bit, Stereo; Output On for a sound file, else Auto.
     pub fn for_format(format: ExportFormat) -> Self {
         Self {
-            output: if format == ExportFormat::Wav {
+            output: if format.is_sound() {
                 OutputAudio::On
             } else {
                 OutputAudio::Auto
@@ -1037,9 +1041,9 @@ impl QueueOutput {
         self.bits = default_bits(format);
         self.compression = None;
         // A sound file always writes sound; leaving one, back to Auto.
-        if format == ExportFormat::Wav {
+        if format.is_sound() {
             self.audio.output = OutputAudio::On;
-        } else if from == ExportFormat::Wav {
+        } else if from.is_sound() {
             self.audio.output = OutputAudio::Auto;
         }
         if !audio_rates(format, self.pcm_audio).contains(&self.audio.rate) {
@@ -1860,7 +1864,7 @@ fn export_settings(
     settings.pcm_audio = job.pcm_audio && job.format.is_quicktime();
     if !job.format.is_image() {
         settings.audio = job.audio.export();
-        if job.format == ExportFormat::Wav {
+        if job.format.is_sound() {
             settings.audio.output = bae_render::export::AudioOutput::On;
         }
     }
@@ -4178,6 +4182,7 @@ pub(crate) fn format_label(format: ExportFormat) -> &'static str {
         ExportFormat::Jpeg => "JPEG Sequence",
         ExportFormat::Targa => "Targa Sequence",
         ExportFormat::Wav => "Waveform Audio (WAV)",
+        ExportFormat::Aiff => "AIFF",
         ExportFormat::Exr => "OpenEXR Sequence",
         ExportFormat::H264 => "H.264",
         ExportFormat::Hevc => "HEVC",
@@ -5724,7 +5729,7 @@ mod tests {
             }
             assert_eq!(
                 format_available(f),
-                f == ExportFormat::Wav
+                f.is_sound()
                     || f == ExportFormat::QuickTimeAnimation
                     || f.is_prores()
                     || f.is_image()
@@ -6541,6 +6546,12 @@ mod tests {
             sound(On, 96_000, 32, 2),
         );
         add(
+            "stereo.aif",
+            ExportFormat::Aiff,
+            true,
+            sound(On, 44_100, 16, 2),
+        );
+        add(
             "mono16.mov",
             ExportFormat::QuickTimeAnimation,
             true,
@@ -6642,6 +6653,19 @@ mod tests {
         );
         near(&pcm.samples[200..202], &[0.25, -0.5], "float");
         near(&pcm.samples[12_600..12_602], &[0.5, -0.25], "float");
+        // 16-bit stereo AIFF at 44.1 kHz.
+        let aiff = bytes("stereo.aif");
+        assert_eq!((&aiff[..4], &aiff[8..16]), (&b"FORM"[..], &b"AIFFCOMM"[..]));
+        let pcm = FileAudio::open(&dir.path().join("stereo.aif"))
+            .unwrap()
+            .read(0, 20_000)
+            .unwrap();
+        assert_eq!(
+            (pcm.sample_rate, pcm.channels, pcm.frames()),
+            (44_100, 2, 2940)
+        );
+        near(&pcm.samples[200..202], &[0.25, -0.5], "aiff");
+        near(&pcm.samples[5600..5602], &[0.5, -0.25], "aiff");
         // QuickTime Animation: the lpcm sound description.
         let lpcm = |name: &str| {
             let b = bytes(name);
