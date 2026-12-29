@@ -18,7 +18,7 @@ use bae_model::{ColdSort as _, Time};
 use bae_motion::ImportFile;
 use bae_prefs::Preferences;
 
-pub use drawings::{ZH, become_layer, stay_layer};
+pub use drawings::{ZH, become_layer, read_layers, script_art, stay_layer};
 
 pub fn formats() -> &'static MediaFormats {
     static FORMATS: OnceLock<MediaFormats> = OnceLock::new();

@@ -6,6 +6,7 @@
 //! values; OK runs one `bae-motion` command (one undo step), Cancel runs none.
 
 pub(crate) mod ae_import;
+pub(crate) mod art;
 pub(crate) mod auto_trace;
 mod camera_settings;
 pub(crate) mod collect_files;
@@ -64,6 +65,7 @@ use crate::why;
 pub enum Dialog {
     Decoder(Box<crate::import::DecoderDialog>),
     Photoshop(Box<photoshop::PhotoshopDialog>),
+    Art(Box<art::ArtDialog>),
     /// Analysis of the composition work area for the Keyframe Assistant.
     AudioAnalysis(crate::audio_analysis::Analysis),
     /// Display units and slider floor of the Audio panel.
@@ -169,6 +171,7 @@ pub struct Dialogs {
     pub(crate) decoder_queue: std::collections::VecDeque<crate::import::DecoderDialog>,
     pub(crate) decoder: crate::import::Decoder,
     pub(crate) photoshop_queue: std::collections::VecDeque<photoshop::PhotoshopDialog>,
+    pub(crate) art_queue: std::collections::VecDeque<art::ArtDialog>,
     /// Files File ▸ Import asks about (unlabeled alpha, Ask User).
     pub(crate) unlabeled_queue: std::collections::VecDeque<unlabeled_alpha::UnlabeledAlpha>,
     pub(crate) frame_checks: crate::import::FrameChecks,
@@ -234,6 +237,7 @@ impl SharedDialogs {
             || !d.waiting.is_empty()
             || !d.decoder_queue.is_empty()
             || !d.photoshop_queue.is_empty()
+            || !d.art_queue.is_empty()
             || !d.unlabeled_queue.is_empty()
     }
 }
@@ -862,6 +866,10 @@ impl bae_ui::DialogHost for MotionDialogs {
                         .map(|job| Dialog::Photoshop(Box::new(job)))
                 })
                 .or_else(|| {
+                    let next = d.art_queue.pop_front();
+                    next.map(|job| Dialog::Art(Box::new(job)))
+                })
+                .or_else(|| {
                     d.unlabeled_queue
                         .pop_front()
                         .map(|job| Dialog::UnlabeledAlpha(Box::new(job)))
@@ -872,6 +880,7 @@ impl bae_ui::DialogHost for MotionDialogs {
         let keep = match &mut open {
             Dialog::Decoder(d) => d.ui(ctx, cx),
             Dialog::Photoshop(d) => d.ui(ctx, cx),
+            Dialog::Art(d) => d.ui(ctx, cx),
             Dialog::AudioAnalysis(d) => d.ui(ctx, cx),
             Dialog::AudioOptions(d) => d.ui(ctx),
             Dialog::CompSettings(d) => d.ui(ctx, cx, &session, &dialogs),
@@ -931,6 +940,7 @@ pub(crate) use zh::ZH;
 pub(crate) fn register(_app: &mut bae_app::AppBuilder) {
     bae_ui::i18n::register(ZH);
     bae_ui::i18n::register(photoshop::ZH);
+    bae_ui::i18n::register(art::ZH);
     bae_ui::i18n::register(ae_import::ZH);
     bae_ui::i18n::register(missing_footage::ZH);
     bae_ui::i18n::register(scene_edit::ZH);

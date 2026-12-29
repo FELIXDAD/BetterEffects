@@ -280,8 +280,8 @@
       throw new Error("After Effects error: Unable to call \u201ccanImportAs\u201d because of parameter 1. The enum is of the incorrect type.");
     return type === 3813 || (type !== 3815 && LAYERED.test(this.file ? this.file.fsName : ""));
   };
-  // Photoshop files come in as compositions too.
-  var LAYERED = /\.ps[db]$/i;
+  // Photoshop, Illustrator and PDF files come in as compositions too.
+  var LAYERED = /\.(ps[db]|ai|pdf)$/i;
   // The first number in a file's name; a File object has none (AE).
   ImportOptions.prototype.isFileNameNumbered = function (name) {
     var n = typeof name === "string" ? /\d+/.exec(name.split(/[\\/]/).pop()) : null;

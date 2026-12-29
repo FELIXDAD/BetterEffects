@@ -12,22 +12,14 @@ use std::time::{Duration, Instant, SystemTime};
 
 use parking_lot::Mutex;
 
+use crate::kept::{Stamp, stamp};
+
 /// A file changed as long ago as this may still be written.
 const FRESH: Duration = Duration::from_secs(120);
 /// How long it is read again and again. (An export waits a minute for a frame.)
 const PATIENCE: Duration = Duration::from_secs(30);
 /// Between two tries, at first and later.
 const PAUSES: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(2)];
-
-/// A file's size and modification time in milliseconds.
-type Stamp = Option<(u64, Option<u64>)>;
-
-fn stamp(file: &Path) -> Stamp {
-    let meta = std::fs::metadata(file).ok()?;
-    let modified = meta.modified().ok();
-    let modified = modified.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok());
-    Some((meta.len(), modified.map(|d| d.as_millis() as u64)))
-}
 
 /// Whether a file of this `stamp` may still be written: one that is gone may be replaced.
 fn fresh(stamp: Stamp) -> bool {

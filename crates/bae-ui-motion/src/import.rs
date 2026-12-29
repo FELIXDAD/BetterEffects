@@ -279,6 +279,24 @@ fn finish_import(cx: &mut PanelContext<'_>, job: &decoder::ImportJob, mut probed
         params["precompose"] = json!(photoshop_kind != bae_model::psd::ImportKind::Footage);
     }
     let dialogs = crate::dialogs::shared(cx.resources);
+    // Of an Illustrator file with layers it is asked what of it comes in.
+    if !create_comp {
+        use crate::dialogs::art::{ArtDialog, asks};
+        let layered =
+            |f: &bae_motion::ImportFile| asks(Path::new(&f.path), probed.art_layers.get(&f.path));
+        let files = std::mem::take(&mut probed.files).into_iter();
+        let (layered, plain): (Vec<_>, Vec<_>) = files.partition(layered);
+        probed.files = plain;
+        let one = |f: bae_motion::ImportFile| {
+            let (path, defaults) = (PathBuf::from(f.path), defaults.clone());
+            let (parent, comp) = (parent.clone(), comp.clone());
+            ArtDialog::new(path, parent, comp, f.folder, defaults, photoshop_kind)
+        };
+        dialogs
+            .lock()
+            .art_queue
+            .extend(layered.into_iter().map(one));
+    }
     for file in asks {
         let ask = crate::dialogs::unlabeled_alpha::UnlabeledAlpha::new(file, params.clone());
         dialogs.lock().unlabeled_queue.push_back(ask);
@@ -723,15 +741,18 @@ fn replace_individual(
     verify::report(cx, tr("Replace Footage File"), probed);
 }
 
-/// File > Replace Footage > With Layered Comp: a Photoshop file imported as one picture
-/// becomes a composition of its layers, wherever it is used.
+/// File > Replace Footage > With Layered Comp: a Photoshop or Illustrator file imported as one
+/// picture becomes a composition of its layers, wherever it is used.
 pub(crate) fn replace_with_layered_comp(cx: &PanelContext<'_>, session: &SharedSession) {
     let item = replace_target(cx, session);
     // One layer of a file stays what it is (AE).
-    let whole = |v: &bae_model::PrimView<'_>| bae_model::psd::LayerImage::from_asset(v).is_none();
+    let whole = |v: &bae_model::PrimView<'_>| {
+        bae_model::psd::LayerImage::from_asset(v).is_none()
+            && bae_model::art_layer::ArtLayer::from_asset(v).is_none()
+    };
     let file = |item: &PrimPath| {
         cx.stage.prim(item).filter(whole)?;
-        footage_file(cx.stage, item).filter(|p| is_photoshop(p))
+        footage_file(cx.stage, item).filter(|p| is_photoshop(p) || is_vector(p))
     };
     let Some((item, path)) = item.and_then(|item| file(&item).map(|path| (item, path))) else {
         why::say(cx, ids::REPLACE_WITH_LAYERS, why::NO_LAYERED);
@@ -740,6 +761,14 @@ pub(crate) fn replace_with_layered_comp(cx: &PanelContext<'_>, session: &SharedS
     let defaults = ImportDefaults::of(&crate::prefs::current(cx.resources));
     let parent = item.parent();
     let kind = Default::default();
+    if is_vector(&path) {
+        use crate::dialogs::art::ArtDialog;
+        let mut job = ArtDialog::new(path, parent, None, None, defaults, kind);
+        job.replace_with_comp(item);
+        let dialogs = crate::dialogs::shared(cx.resources);
+        dialogs.lock().art_queue.push_back(job);
+        return;
+    }
     let mut job =
         crate::dialogs::photoshop::PhotoshopDialog::new(path, parent, None, None, defaults, kind);
     job.replace_with_comp(item);

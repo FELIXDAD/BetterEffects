@@ -78,6 +78,7 @@
 //! [`MotionModule`] to the app: it publishes them in `bae_app::Registry<dyn DynCommand>`
 //! (id = command id), from which the application builds its command registry.
 
+pub mod art_import;
 mod artwork;
 pub mod auto_trace;
 pub mod camera;
@@ -250,6 +251,7 @@ pub fn register_commands(r: &mut CommandRegistry) {
         r.register(MoveItems),
         r.register(ImportItems),
         r.register(NewItem),
+        r.register(art_import::ImportArt),
         r.register(photoshop::ImportPhotoshop),
         r.register(photoshop::ReloadPhotoshop),
         r.register(ReplaceFile),

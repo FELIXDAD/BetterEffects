@@ -1846,7 +1846,11 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             let given = &args["args"];
             if op == "photoshop" {
                 let params = desktop.call(&s.scope, s.stage(), &op, given)?;
-                let id = "item.import_photoshop";
+                // An Illustrator or PDF file has no layer styles.
+                let id = match params["editable"].is_null() {
+                    true => "item.import_art",
+                    false => "item.import_photoshop",
+                };
                 let cmd = (s.env.commands)(id).ok_or_else(|| format!("{id} unavailable"))?;
                 s.generation += 1;
                 return cmd.run_json(s.tx, params).map_err(|e| e.to_string());
