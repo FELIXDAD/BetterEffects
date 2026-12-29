@@ -194,7 +194,13 @@ mod imp {
             None
         }
 
-        pub fn coming(&self, _: f64, _: bool, _: bae_model::Time) -> Coming {
+        pub fn coming(
+            &self,
+            _: f64,
+            _: bool,
+            _: bae_model::Time,
+            _: crate::EffectLibrary,
+        ) -> Coming {
             Coming
         }
 
@@ -258,6 +264,8 @@ mod imp {
         float: bool,
         /// The file has no alpha.
         opaque: bool,
+        /// It is shown without the alpha it has ([`FootageColor::bare`]).
+        bare: bool,
         /// An image or a sequence of them, and the id of its format.
         image: bool,
         format: String,
@@ -320,15 +328,15 @@ mod imp {
             })?;
             let still = info.kind == bae_media::MediaKind::Still;
             let mut request = request_of(&color, still, depth.full_floats);
-            if color.hidden && request.alpha_override.unwrap_or(video.alpha) == AlphaMode::Straight
-            {
-                request.alpha_output = bae_media::AlphaOutput::Straight;
-                request.compact = false;
+            let hides = hides(&color, &request, video.alpha);
+            if hides {
+                request = with_hidden(request);
             }
             Ok(Self {
                 size: [video.width, video.height],
                 float: video.sample_type != bae_media::SampleType::UInt,
                 opaque: video.alpha == AlphaMode::Opaque,
+                bare: hides && color.bare,
                 image: info.kind != bae_media::MediaKind::Movie,
                 format: info.format.clone(),
                 clips: depth.clips,
@@ -463,11 +471,12 @@ mod imp {
         }
 
         fn opaque(&self) -> bool {
-            !self.request.invert_alpha
-                && match self.request.alpha_override {
-                    None => self.opaque,
-                    Some(alpha) => alpha == AlphaMode::Ignore,
-                }
+            self.bare
+                || !self.request.invert_alpha
+                    && match self.request.alpha_override {
+                        None => self.opaque,
+                        Some(alpha) => alpha == AlphaMode::Ignore,
+                    }
         }
 
         /// Of a picture that does not move. (Every frame of a sequence or a movie would be
@@ -594,6 +603,7 @@ mod imp {
                 }
             };
             let alpha = match frame.alpha {
+                AlphaMode::Straight if self.bare => ImageAlpha::Opaque,
                 AlphaMode::Straight => ImageAlpha::Straight,
                 AlphaMode::Ignore => ImageAlpha::Opaque,
                 AlphaMode::Premultiplied | AlphaMode::Opaque => ImageAlpha::Premultiplied,
@@ -681,6 +691,38 @@ mod imp {
         }
     }
 
+    /// Whether a picture whose file has `alpha` is wanted with the colours it hides
+    /// (`request`: [`request_of`] it).
+    fn hides(color: &FootageColor, request: &FrameRequest, alpha: AlphaMode) -> bool {
+        color.hidden && request.alpha_override.unwrap_or(alpha) == AlphaMode::Straight
+    }
+
+    /// The request for `footage` where it is one of `hiding` and hides any colours.
+    fn hidden(
+        footage: &crate::input::FootageRef,
+        hiding: &rustc_hash::FxHashSet<bae_model::PrimPath>,
+        library: &MediaLibrary,
+        full_floats: bool,
+    ) -> Option<FrameRequest> {
+        if !hiding.contains(&footage.asset) {
+            return None;
+        }
+        let footage = crate::graph::with_hidden(footage, hiding);
+        let request = request_of(&footage.color, true, full_floats);
+        let info = library.source_info(footage.file.as_ref()?, &options_of(&footage));
+        let alpha = info.ok()?.info.video.as_ref()?.alpha;
+        hides(&footage.color, &request, alpha).then(|| with_hidden(request))
+    }
+
+    /// `request` for a picture with the colours it hides.
+    fn with_hidden(request: FrameRequest) -> FrameRequest {
+        FrameRequest {
+            alpha_output: bae_media::AlphaOutput::Straight,
+            compact: false,
+            ..request
+        }
+    }
+
     /// The footage `comp` shows, and the comps in it, drawn at `resolution` (1: full)
     /// (and whether in buffers of 32-bit floats); `since`: how long it was shown by then
     /// at most, in the comp's time, if that is known.
@@ -688,6 +730,7 @@ mod imp {
         comp: &crate::RenderComp,
         (resolution, full_floats): (f64, bool),
         since: Option<Time>,
+        hiding: &dyn Fn(&crate::input::FootageRef) -> Option<FrameRequest>,
         found: &mut Vec<Soon>,
     ) {
         use crate::LayerContent::{Comp, Footage};
@@ -700,7 +743,7 @@ mod imp {
                 Comp(inner) => {
                     // (Remapped: nobody knows what it showed first.)
                     let since = since.filter(|_| inner.time == layer.time);
-                    shown(inner, (resolution, full_floats), since, found);
+                    shown(inner, (resolution, full_floats), since, hiding, found);
                 }
                 Footage(footage) => {
                     let Some(file) = &footage.file else {
@@ -720,7 +763,8 @@ mod imp {
                         options: options_of(footage),
                         request: FrameRequest {
                             downscale: downscale_for(density),
-                            ..request_of(&footage.color, true, full_floats)
+                            ..hiding(footage)
+                                .unwrap_or_else(|| request_of(&footage.color, true, full_floats))
                         },
                         first: since.map(|since| footage.source_time - since),
                     };
@@ -744,6 +788,7 @@ mod imp {
         resolution: f64,
         full_floats: bool,
         start: Time,
+        effects: crate::EffectLibrary,
         frames: Mutex<Frames>,
     }
 
@@ -761,12 +806,12 @@ mod imp {
         /// Frame `index` is `comp`; `drawn`: the one that is drawn now.
         pub fn look(&self, index: usize, drawn: usize, comp: &crate::RenderComp) {
             let mut shows = Vec::new();
-            shown(
-                comp,
-                (self.resolution, self.full_floats),
-                Some(comp.time - self.start),
-                &mut shows,
-            );
+            // Read as the graph asks for it: a plug-in gets a picture with the colours it
+            // hides, and what is read otherwise is read for nothing.
+            let hiding = crate::graph::hiding(comp, &self.effects);
+            let hidden = |footage: &_| hidden(footage, &hiding, &self.library, self.full_floats);
+            let at = (self.resolution, self.full_floats);
+            shown(comp, at, Some(comp.time - self.start), &hidden, &mut shows);
             let mut frames = self.frames.lock().unwrap();
             let frames = &mut *frames;
             frames.early.insert(index, shows);
@@ -923,15 +968,30 @@ mod imp {
         }
 
         /// `comp` shows `within` that time of playback, at `drawn` ([`shown`]).
-        pub fn ahead(&self, comp: &crate::RenderComp, drawn: (f64, bool), within: Option<Time>) {
+        pub fn ahead(
+            &self,
+            comp: &crate::RenderComp,
+            drawn: (f64, bool),
+            within: Option<Time>,
+            effects: &crate::EffectLibrary,
+        ) {
             let mut pictures = Vec::new();
-            shown(comp, drawn, within, &mut pictures);
+            let hiding = crate::graph::hiding(comp, effects);
+            let hidden = |footage: &_| hidden(footage, &hiding, &self.library, drawn.1);
+            shown(comp, drawn, within, &hidden, &mut pictures);
             self.library.prepare_pictures(&self.gpu, pictures);
         }
 
         /// For an export from `start` on, at `resolution` ([`shown`]).
-        pub fn coming(&self, resolution: f64, full_floats: bool, start: Time) -> Coming {
+        pub fn coming(
+            &self,
+            resolution: f64,
+            full_floats: bool,
+            start: Time,
+            effects: crate::EffectLibrary,
+        ) -> Coming {
             Coming {
+                effects,
                 library: self.library.clone(),
                 gpu: self.gpu.clone(),
                 resolution,

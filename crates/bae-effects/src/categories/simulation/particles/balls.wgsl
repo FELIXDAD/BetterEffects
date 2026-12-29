@@ -65,6 +65,7 @@ fn cells(@builtin(global_invocation_id) id: vec3u) {
     let hi = middle + reach;
     var sum = vec4f(0.0);
     var all_of_it = 0.0;
+    var least = 1.0;
     for (var y = i32(floor(lo.y)); f32(y) < hi.y; y++) {
         for (var x = i32(floor(lo.x)); f32(x) < hi.x; x++) {
             let p = vec2f(f32(x), f32(y));
@@ -73,15 +74,20 @@ fn cells(@builtin(global_invocation_id) id: vec3u) {
             all_of_it += w;
             // Clear outside the layer.
             if x >= 0 && y >= 0 && p.x < u.source.z && p.y < u.source.w {
-                sum += w * textureLoad(src, vec2i(x, y), 0);
+                let c = textureLoad(src, vec2i(x, y), 0);
+                sum += w * c;
+                least = min(least, c.a);
+            } else {
+                least = 0.0;
             }
         }
     }
     var mean = sum / all_of_it;
     // (A ball's place and turn may come from it too.)
     if u.levels > 0.0 { mean = floor(mean * u.levels + 0.5) / u.levels; }
-    // No ball where the picture is not whole.
-    if u.stars == 0u && mean.a < WHOLE { mean = vec4f(0.0); }
+    // No ball where one of the pixels is not whole (AE 26.2.1), be it by a step of 8 bits: at
+    // soft edges the mean of many can be as good as whole.
+    if u.stars == 0u && least < WHOLE { mean = vec4f(0.0); }
     textureStore(out, id.xy, mean);
 }
 fn random3(id: u32) -> vec3f {
