@@ -481,6 +481,9 @@ fn warm_up_queued() {
         };
         let (plugin, warm) = next;
         if let Some(plugin) = plugin.upgrade() {
+            if ONE_BY_ONE {
+                make_room_on_card(&plugin, true);
+            }
             plugin.warm_own(&warm, room);
             plugin
                 .queued
@@ -540,15 +543,73 @@ fn card_is_full() -> bool {
     card_left().is_some_and(|left| left < CARD_ROOM)
 }
 
-/// Whether a plug-in that starts now may get nothing of the card. CUDA crashes under it long
-/// before [`CARD_ROOM`]: with a fifth of the card left, whatever its size. (With 13 of 16 GB
-/// taken by others four to six of six effects of Sapphire; with 19.3 of 24 every one, all of
-/// that held by the runners of 30 others nothing used any more. They draw on the processor
-/// from then on.)
-fn card_is_short() -> bool {
-    let total = bae_render::effect::graphics_card_total();
-    let used = bae_platform::memory::graphics_card_used();
-    (total.zip(used)).is_some_and(|(total, used)| !room_on_card(total, Some(used)))
+/// What a plug-in that draws with CUDA takes of the card: 450 MB to start with (Sapphire), and
+/// its pictures.
+const FOR_ONE: u64 = 1 << 30;
+
+/// What a card of `total` bytes has to have left for a plug-in that starts. Windows gives a
+/// program that asks CUDA nothing of the last fifth of a card, and CUDA crashes under the
+/// plug-in then, long before [`CARD_ROOM`]. (With 13 of 16 GB taken by others under four to
+/// six of six effects of Sapphire; with 19.3 of 24 under every one, most of that held by the
+/// runners of 30 others nothing used any more.)
+fn needed_on_card(total: u64) -> u64 {
+    (total / 5 + FOR_ONE).max(least_left(total))
+}
+
+/// Whether a plug-in that starts now would find too little of the card, and what it needs.
+fn card_is_short() -> Option<u64> {
+    let total = bae_render::effect::graphics_card_total().filter(|total| *total >= 2 << 30)?;
+    let left = total.saturating_sub(bae_platform::memory::graphics_card_used()?);
+    let needed = needed_on_card(total);
+    (left < needed).then_some(needed)
+}
+
+/// How long a plug-in that starts in the background waits for the card, and for how long none
+/// does after one waited in vain: others have it.
+const WAITS_FOR_CARD: Duration = Duration::from_secs(3);
+const IN_VAIN_FOR: Duration = Duration::from_secs(60);
+
+/// The plug-in `but` is to start: where the card is short, the runners nothing uses stop, and
+/// BAE, which fills all but a fifth of a card with pictures it only might need again, keeps
+/// fewer of them. That it does while it draws, within seconds: `wait` for it on a thread it
+/// does not draw on. (The first time Windows takes 0.1 s to answer: BAE asked it before.)
+fn make_room_on_card(but: &Plugin, wait: bool) {
+    static IN_VAIN: Mutex<Option<Instant>> = Mutex::new(None);
+    let Some(needed) = card_is_short().filter(|_| !but.draws_off_the_card()) else {
+        return;
+    };
+    if others_run(&plugins_open(), but) {
+        make_room(but);
+    }
+    bae_render::effect::leave_on_card(needed + (1 << 28));
+    let began = Instant::now();
+    let in_vain = |at: Instant| began.saturating_duration_since(at) < IN_VAIN_FOR;
+    if !wait || IN_VAIN.lock().is_some_and(in_vain) {
+        return;
+    }
+    while card_is_short().is_some() {
+        if began.elapsed() >= WAITS_FOR_CARD {
+            *IN_VAIN.lock() = Some(Instant::now());
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// The first of `plugins` that draws on the processor since CUDA crashed under it for want of
+/// memory, and is not drawing: it gets the card back.
+fn give_card_back(plugins: &[Arc<Plugin>], now: Instant, slots: &Slots) -> Vec<Runner> {
+    let waits = |p: &&Arc<Plugin>| bae_aex_host::ipc::waits_for_cuda(&p.path);
+    for plugin in plugins.iter().filter(waits) {
+        let idle = plugin.stop_idle(now, slots, OWN_IDLE_NEEDED, OWN_IDLE_NEEDED);
+        let runs = (plugin.state.try_lock()).is_none_or(|state| state.runner.is_some());
+        if !runs {
+            tracing::info!("{}: there is room for it on the graphics card", plugin.name);
+            bae_aex_host::ipc::with_cuda_again(&plugin.path);
+            return idle;
+        }
+    }
+    Vec::new()
 }
 
 /// Runners that render ahead are started one after another, whichever plug-in's, each only
@@ -785,6 +846,9 @@ fn reclaim_idle(now: Instant) {
         left,
         cfg!(windows),
     ));
+    if left.is_some() && card_is_short().is_none() {
+        drop(give_card_back(&plugins_open(), now, &AHEAD_SLOTS));
+    }
 }
 
 fn plugins_open() -> Vec<Arc<Plugin>> {
@@ -1343,11 +1407,7 @@ impl Plugin {
         if state.not_before.is_some_and(|t| started < t) {
             return Err(FULL_CARD.into());
         }
-        // (Windows takes a while to answer the first time: only where there is something to
-        // stop for it.)
-        if others_run(&plugins_open(), self) && card_is_short() {
-            make_room(self);
-        }
+        make_room_on_card(self, false);
         let mut runner = self.start_runner().map_err(|e| e.to_string())?;
         let mut loaded = runner.load(&self.path, self.effect);
         // What it says or does for want of the graphics card's memory differs with
@@ -4963,8 +5023,16 @@ mod tests {
         assert_eq!([6.5, 5., 3.].map(|u| room(8., u)), [false, true, true]);
         assert_eq!([10., 9.5, 8.5].map(|u| room(12., u)), [false, false, true]);
         assert_eq!([3., 2.5, 1.5].map(|u| room(4., u)), [false, false, true]);
-        // CUDA crashed under every plug-in that started then ([`card_is_short`]).
-        assert!(!room(24., 19.) && !room(16., 13.) && room(24., 17.));
+        // What a plug-in that starts needs, to stay out of the last fifth: CUDA crashed
+        // under it with 5.1 left of 24 and with 3 of 16; a card of 8 is not always short.
+        let needed = |total| needed_on_card(gb(total));
+        assert!(needed(24.) > gb(5.1) && needed(16.) > gb(3.));
+        assert!(
+            [24., 16., 12., 8.]
+                .iter()
+                .all(|t| needed(*t) > gb(t / 5. + 0.5))
+        );
+        assert!(needed(24.) <= gb(6.) && needed(8.) < gb(3.));
         // Windows does not say.
         assert!(!room_on_card(gb(24.), None));
         // Graphics in the processor use the system's memory, which is looked at too.
