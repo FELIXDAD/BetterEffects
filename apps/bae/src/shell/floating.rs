@@ -234,6 +234,7 @@ impl Floats {
                 }
                 viewport_ui_cb(ui);
                 dropped = bae_ui_motion::import::untaken_project_drop(ui.ctx());
+                bae_ui::color_picker::aim_in_window(ui.ctx());
             });
             if let (Some(floats), Some(path)) = (weak.upgrade(), dropped) {
                 floats.borrow_mut().dropped.push(path);
