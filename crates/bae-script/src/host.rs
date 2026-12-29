@@ -1042,7 +1042,6 @@ impl RunState<'_, '_, '_> {
         Ok(info)
     }
 
-    /// `setValue` (`key` false) or `setValueAtTime` (`key` true).
     /// What AE has hidden on a layer now (26.2.1): what is for one in 3D while it is in 2D,
     /// Position while its dimensions are separated, and the three while they are not.
     fn hides(&self, path: &PrimPath, attr: &str) -> bool {
@@ -1066,6 +1065,7 @@ impl RunState<'_, '_, '_> {
         hides && query::is_layer(stage, path)
     }
 
+    /// `setValue` (`key` false) or `setValueAtTime` (`key` true).
     fn set(&mut self, args: &Json) -> R {
         let path = path(args, "path")?;
         let attr = string(args, "attr")?;
