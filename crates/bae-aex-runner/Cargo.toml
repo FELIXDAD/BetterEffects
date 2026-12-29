@@ -51,6 +51,7 @@ objc2-metal = { workspace = true, features = [
     "MTLCommandQueue",
     "MTLDevice",
     "MTLResource",
+    "block2",
 ] }
 
 [dev-dependencies]

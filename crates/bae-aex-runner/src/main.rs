@@ -36,6 +36,7 @@ fn failure(e: bae_aex_runner::host::Error) -> Reply {
         bae_aex_runner::host::Error::NeedsLayers(what) => Reply::NeedsLayers(what),
         bae_aex_runner::host::Error::NeedsTimes => Reply::NeedsTimes,
         bae_aex_runner::host::Error::NeedsSounds(asks) => Reply::NeedsSounds(asks),
+        bae_aex_runner::host::Error::NotOnCard(why) => Reply::NotOnCard(why),
         e if e.cancelled() => Reply::Cancelled,
         e => Reply::Failed(e.to_string()),
     }
@@ -321,6 +322,10 @@ fn grey(depth: Depth, [w, h]: [u32; 2]) -> Vec<u8> {
             .iter()
             .flat_map(|v| v.to_ne_bytes())
             .collect(),
+        Depth::Card => [0.5f32, 0.5, 0.5, 1.0]
+            .iter()
+            .flat_map(|v| v.to_ne_bytes())
+            .collect(),
     };
     let mut v = with_slack(depth.world_bytes(w, h));
     for p in v.chunks_exact_mut(pixel.len()) {
@@ -425,6 +430,9 @@ fn try_cli(path: &Path, trial: &Trial) -> u8 {
         }
         if caps.float_color && caps.smart_render {
             depths.push(Depth::Float);
+        }
+        if caps.gpu_render_f32 && caps.smart_render {
+            depths.push(Depth::Card);
         }
         for depth in depths {
             let input_rect = Rect::sized(w, h);
