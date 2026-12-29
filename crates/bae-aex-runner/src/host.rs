@@ -6308,9 +6308,9 @@ impl Module {
         let (at, scale) = (when.at, when.scale);
         let mut in_data = self.in_data(call);
         // SAFETY: the caller's call has its frame.
-        let (input, shutter) = unsafe {
+        let (input, whole, shutter) = unsafe {
             let frame = (*call).frame.as_ref().unwrap();
-            (frame.input, frame.shutter)
+            (frame.input, frame.whole_rect(), frame.shutter)
         };
         layer_in_data(
             &mut in_data,
@@ -6327,9 +6327,14 @@ impl Module {
             let part = |degrees: f64| (degrees / 360.0 * 65536.0).round() as ae::PF_Fixed;
             (in_data.shutter_angle, in_data.shutter_phase) = (part(angle), part(phase));
         }
-        // Where the layer's corner is in an input that effects before made larger.
-        in_data.pre_effect_source_origin_x = (-input.origin_x).max(0);
-        in_data.pre_effect_source_origin_y = (-input.origin_y).max(0);
+        // Where the layer's corner is in an input that effects before made larger. Without
+        // SmartFX it can be outside of it, too (AE 26.2.1, after Basic 3D: -133, 87).
+        let corner = match self.smart() {
+            true => [input.origin_x, input.origin_y].map(|v| v.min(0)),
+            false => [whole.left, whole.top],
+        };
+        in_data.pre_effect_source_origin_x = -corner[0];
+        in_data.pre_effect_source_origin_y = -corner[1];
         in_data
     }
 
@@ -10119,13 +10124,15 @@ pub(crate) mod tests {
             .unwrap();
         // The masks leave the two pixels in the middle of the second row of 4 x 2.
         let (mut input, mut out) = ([7u8; 2 * 4], [9u8; 4 * 2 * 4]);
-        let world = |pixels, origin: [i32; 2], [width, height]: [u32; 2]| World {
-            width,
-            height,
-            depth: Depth::Eight,
-            origin,
-            pixels,
-        };
+        fn world(pixels: &mut [u8], origin: [i32; 2], [width, height]: [u32; 2]) -> World<'_> {
+            World {
+                width,
+                height,
+                depth: Depth::Eight,
+                origin,
+                pixels,
+            }
+        }
         let drawn = module.render(
             &mut instance,
             &when,
@@ -10138,7 +10145,6 @@ pub(crate) mod tests {
             &mut world(&mut out[..], [0, 0], [4, 2]),
         );
         drawn.unwrap();
-        module.forget(instance);
         let red: Vec<_> = out.chunks(4).map(|p| p[1]).collect();
         assert_eq!(red, [0, 0, 0, 0, 0, 7, 7, 0]);
         let given = std::mem::take(&mut *GIVEN.lock().unwrap());
@@ -10149,6 +10155,27 @@ pub(crate) mod tests {
         };
         assert_eq!(of(ae::PF_Cmd_FRAME_SETUP as u32), layer(false));
         assert_eq!(of(ae::PF_Cmd_RENDER as u32), layer(true));
+
+        // In what an effect before moved to the right and up the layer's corner is outside: to
+        // the left, and a row down.
+        let (mut input, mut out) = ([7u8; 4 * 2 * 4], [9u8; 4 * 2 * 4]);
+        let drawn = module.render(
+            &mut instance,
+            &when,
+            &[],
+            &mut world(&mut input[..], [1, -1], [4, 2]),
+            &mut [],
+            &mut [],
+            &[],
+            &FrameContext::default(),
+            &mut world(&mut out[..], [1, -1], [4, 2]),
+        );
+        drawn.unwrap();
+        module.forget(instance);
+        assert_eq!(out, input);
+        let given = std::mem::take(&mut *GIVEN.lock().unwrap());
+        let corners: Vec<_> = given.iter().map(|(_, given)| given.3).collect();
+        assert_eq!(corners, [[-1, 1]; 2]);
     }
 
     /// A simulation reads the layer of a layer parameter at every step up to
