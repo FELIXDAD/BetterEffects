@@ -6,46 +6,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::RwLock;
 
-/// AE's Time Span: the work area, the whole comp, or from one time to
-/// another.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum Span {
-    WorkArea,
-    Composition,
-    Custom(Time, Time),
-}
-
-impl Span {
-    /// The frames `start..=end` of `rate`.
-    pub fn frames(rate: FrameRate, (start, end): (i64, i64)) -> Self {
-        Self::Custom(rate.frame_to_time(start), rate.frame_to_time(end + 1))
-    }
-
-    /// Its first and last frame in `comp`; a custom one may leave it.
-    pub fn range(&self, comp: &CompInfo) -> (i64, i64) {
-        let rate = comp.frame_rate;
-        let last = (comp.frame_count() - 1).max(0);
-        let (first, end) = match self {
-            Self::WorkArea => (
-                rate.time_to_frame(comp.work_area.start),
-                rate.time_to_frame(comp.work_area.end) - 1,
-            ),
-            Self::Composition => (0, last),
-            // As many frames as its length, rounded up, from the one its start
-            // is in (AE).
-            Self::Custom(start, end) => {
-                let first = rate.time_to_frame(*start);
-                return (
-                    first,
-                    first + rate.time_to_frame(*end - *start - Time(1)).max(0),
-                );
-            }
-        };
-        let first = first.clamp(0, last);
-        (first, end.clamp(first, last))
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Render {
     pub span: Span,
@@ -435,33 +395,6 @@ impl Library {
     }
 }
 
-/// What a new render item is for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Purpose {
-    /// Composition ▸ Add to Render Queue.
-    Movie,
-    /// Composition ▸ Save Frame As ▸ File.
-    Frame,
-    /// Composition ▸ Save Current Preview: its output module only.
-    Preview,
-    PreRender,
-    MovieProxy,
-    StillProxy,
-}
-
-impl Purpose {
-    /// The Render Settings template new items begin with where nobody chose one
-    /// (AE 26.2.1).
-    pub const fn render_settings(self) -> &'static str {
-        match self {
-            Self::Movie | Self::Preview | Self::PreRender | Self::StillProxy => "Best Settings",
-            Self::Frame => "Current Settings",
-            Self::MovieProxy => "Draft Settings",
-        }
-    }
-}
-
 impl VersionedSettings for Library {
     const KIND: &'static str = "render-queue-templates";
     const VERSION: u32 = 2;
@@ -560,6 +493,34 @@ impl bae_gpu::WarmUp for Store {
     fn run(&self, _: &Arc<GpuContext>) -> Result<(), String> {
         self.load();
         Ok(())
+    }
+}
+
+impl bae_render_queue::QueueTemplates for Store {
+    fn format_for(&self, purpose: Purpose) -> Option<ExportFormat> {
+        let library = self.snapshot();
+        library.as_ref().and_then(|l| {
+            let name = l.output_defaults.get(&purpose)?;
+            output_format(Some(l), name)
+        })
+    }
+
+    /// The adapter side of the queue's template hook: the same saved/default
+    /// template application that used to live in `RenderQueue::begin_with`.
+    fn begin_with(&self, item: &mut QueueItem, comp: &CompInfo, purpose: Purpose, spans: bool) {
+        let library = self.snapshot();
+        let library = library.as_deref();
+        let span = item.time_span();
+        let chosen = library.and_then(|l| l.render_defaults.get(&purpose));
+        if !chosen.is_some_and(|name| apply_render(item, comp, library, name)) {
+            apply_render(item, comp, None, purpose.render_settings());
+        }
+        if spans {
+            item.set_time_span(span, comp);
+        }
+        if let Some(name) = library.and_then(|l| l.output_defaults.get(&purpose)) {
+            apply_output(&mut item.outputs[0], library, name);
+        }
     }
 }
 

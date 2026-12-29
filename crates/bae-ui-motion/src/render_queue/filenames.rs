@@ -4,6 +4,8 @@ use bae_ui::dialog::{self, Outcome};
 use bae_ui::widgets::menu_dropdown;
 use chrono::{Datelike, Local, Timelike};
 
+pub(crate) use bae_render_queue::Naming;
+
 const SIMPLE: &str = "[compName].[extension]";
 /// AE 26's File Name and Location templates in its menu order.
 const PRESETS: &[(&str, &str)] = &[
@@ -65,21 +67,6 @@ pub(super) struct Context<'a> {
     pub end: i64,
     /// [`bae_ui::files::ProjectFile::named`].
     pub project: Option<&'a Path>,
-}
-
-#[derive(Debug, Default, Clone)]
-pub(super) struct Naming {
-    base: Option<PathBuf>,
-    pub(super) pattern: Option<String>,
-}
-
-impl Naming {
-    pub(super) fn in_comp_folder(base: &Path) -> Self {
-        Self {
-            base: Some(base.to_owned()),
-            pattern: Some("[compName]/[compName].[extension]".into()),
-        }
-    }
 }
 
 impl Context<'_> {

@@ -1183,6 +1183,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "bae-render-queue"
+version = "0.2.7"
+dependencies = [
+ "bae-aex",
+ "bae-anim",
+ "bae-app",
+ "bae-gpu",
+ "bae-media",
+ "bae-model",
+ "bae-motion",
+ "bae-package",
+ "bae-platform",
+ "bae-prefs",
+ "bae-render",
+ "bae-text",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "bae-script"
 version = "0.2.7"
 dependencies = [
@@ -1407,6 +1429,7 @@ dependencies = [
  "bae-platform",
  "bae-prefs",
  "bae-render",
+ "bae-render-queue",
  "bae-script",
  "bae-text",
  "bae-track",

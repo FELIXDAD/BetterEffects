@@ -45,7 +45,7 @@ mod essential_graphics;
 mod expr;
 mod expr_menu;
 mod flowchart;
-pub mod fonts_used;
+pub use bae_render_queue::fonts_used;
 pub mod footage_panel;
 mod footage_status;
 mod frame_cost;
@@ -83,7 +83,7 @@ pub use presets::{
 };
 pub use vision_bake::last_failure as generation_failure;
 pub mod presence;
-mod preview_snapshot;
+pub(crate) use bae_render_queue::preview_snapshot;
 pub mod progress_metadata;
 mod project;
 mod props;

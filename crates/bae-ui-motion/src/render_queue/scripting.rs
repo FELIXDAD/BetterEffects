@@ -12,7 +12,7 @@ type Result<T> = std::result::Result<T, String>;
 pub(crate) fn items(queue: &mut RenderQueue, stage: &Stage, library: Option<&Library>) -> Value {
     queue.follow(stage);
     queue
-        .items
+        .items()
         .iter()
         .map(|item| {
             let comp = bae_motion::query::comp_info(stage, &item.comp);
@@ -543,7 +543,7 @@ fn write_to(output: &mut QueueOutput, path: &str) {
     };
     output.output = path.to_string_lossy().into_owned();
     output.naming.pattern = None;
-    output.replace_agreed = None;
+    output.clear_replace_agreement();
 }
 
 /// `RenderQueueItem.duplicate()`: the copy's id. It has no output file yet,
@@ -571,13 +571,13 @@ pub(crate) fn save_template(
 }
 
 pub(crate) fn duplicate(queue: &mut RenderQueue, id: u64) -> Result<u64> {
-    let copy = queue.next_id;
+    let copy = queue.next_id();
     queue.duplicate(id, true);
     let item = queue.item_mut(copy).ok_or("invalid queue item")?;
     for output in &mut item.outputs {
         output.output.clear();
         output.naming.pattern = None;
-        output.replace_agreed = None;
+        output.clear_replace_agreement();
     }
     Ok(copy)
 }
