@@ -511,6 +511,10 @@ pub struct CompositionViewer {
     mask_start_color: Option<[u8; 4]>,
     /// A camera tool drag.
     camera_drag: Option<camera_tool::CameraDrag>,
+    /// Edge trackers so mask/shape path visibility auto-enables on entering
+    /// pen/path editing or starting a draw without fighting a manual toggle.
+    auto_paths_armed: bool,
+    auto_paths_drawing: bool,
 }
 
 #[cfg(test)]
@@ -1287,7 +1291,7 @@ impl Panel for CompositionViewer {
             s.view_options.safe = safe;
             s.view_options.grid = grid;
         }
-        let opts = session.lock().view_options;
+        let mut opts = session.lock().view_options;
         self.saved = opts;
         self.prefs = prefs::ViewerPrefs::current(cx.resources);
         crate::import::drop_on_panel(ui, cx);
@@ -2438,6 +2442,24 @@ impl Panel for CompositionViewer {
             && (!self.select.vertices.is_empty()
                 || !select_tool::targeted_paths(cx.stage, &session.lock(), &self.select.vertices)
                     .is_empty());
+        // Auto-enable Toggle Mask and Shape Path Visibility when switching to a
+        // pen tool, targeting/editing a mask or shape path, or starting a path
+        // draw, without fighting a subsequent manual toggle-off.
+        let wants_paths = tool.is_pen()
+            || points_edited
+            || self.select.free.is_some()
+            || !self.select.vertices.masks.is_empty()
+            || select_tool::has_selected_mask(cx.stage, &session.lock());
+        let drawing_path = self.pen.busy() || self.shape.is_some();
+        let auto_show_paths =
+            (wants_paths && !self.auto_paths_armed) || (drawing_path && !self.auto_paths_drawing);
+        self.auto_paths_armed = wants_paths;
+        self.auto_paths_drawing = drawing_path;
+        if auto_show_paths && !opts.paths {
+            opts.paths = true;
+            self.saved.paths = true;
+            session.lock().view_options.paths = true;
+        }
         // View ▸ Show Layer Controls off: the tools still work, unseen.
         let hidden = painter.with_clip_rect(Rect::NOTHING);
         let painter = if opts.layer_controls { painter } else { hidden };

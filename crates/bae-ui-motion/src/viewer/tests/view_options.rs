@@ -89,3 +89,40 @@ fn view_options_background_custom_resolution_and_camera_from_view() {
         target.to_array()
     ));
 }
+
+#[test]
+fn mask_and_shape_path_visibility_auto_enables_for_pen_and_path_editing() {
+    let mut h = H::new();
+    let a = h.solid([200.0, 100.0], [320.0, 180.0]);
+    h.run(
+        "mask.create",
+        json!({"layer": a, "kind": "rect", "position": [100.0, 50.0], "size": [100.0, 50.0]}),
+    );
+    let mask = h.children(&a.child("masks").unwrap())[0].clone();
+    h.select(&[&a]);
+    h.tools().lock().set(Tool::Selection);
+
+    // Turning path visibility off with only the layer selected keeps it off.
+    h.session().lock().view_options.paths = false;
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(!h.session().lock().view_options.paths);
+
+    // Switching to the Pen tool auto-enables path visibility on the same frame.
+    h.tools().lock().set(Tool::Pen);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(h.session().lock().view_options.paths);
+
+    // Manually toggling path visibility off while staying on the Pen tool is respected.
+    h.session().lock().view_options.paths = false;
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(!h.session().lock().view_options.paths);
+
+    // Back to Selection with path visibility off, targeting a mask in the
+    // Timeline auto-enables path visibility again.
+    h.tools().lock().set(Tool::Selection);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(!h.session().lock().view_options.paths);
+    h.session().lock().selected_groups = vec![format!("{a}#{mask}")];
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(h.session().lock().view_options.paths);
+}

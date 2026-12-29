@@ -356,6 +356,16 @@ fn is_mask(stage: &bae_model::Stage, p: &PrimPath) -> bool {
 }
 
 /// The masks among `paths` selected whole: their Timeline rows are selected.
+/// Whether the Timeline currently has a mask row or mask property selected.
+pub(super) fn has_selected_mask(stage: &bae_model::Stage, s: &crate::session::Session) -> bool {
+    s.selected_groups
+        .iter()
+        .filter_map(|id| crate::session::group_prim(id))
+        .chain(s.selected_props.iter().map(|(p, _)| p.clone()))
+        .any(|p| is_mask(stage, &p))
+}
+
+/// The masks selected whole in the Timeline, among `paths`.
 pub(super) fn whole_masks(
     stage: &bae_model::Stage,
     s: &crate::session::Session,
