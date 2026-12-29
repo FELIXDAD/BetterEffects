@@ -58,6 +58,7 @@ egui-wgpu.workspace = true
 half.workspace = true
 # The picture in Preferences ▸ About (already in the tree via bae-render).
 png.workspace = true
+pollster.workspace = true
 # accesskit: VoiceOver / Narrator / UI Automation see the labelled widgets (issue #116).
 egui-winit = { workspace = true, features = ["accesskit"] }
 muda.workspace = true
