@@ -121,6 +121,16 @@ tools/ae/aep_readback_diff.py /private/tmp/rb/original.aep.json /private/tmp/rb/
 - `aep_readback_diff.py` 按素材和合成的编号加名字（对不上就只按名字）、图层序号和属性路径比较两份读回，小数容差 0.001，整数要相等（AE 的选项是相邻的整数）。只有一边算作“改过”的属性，拿另一边没改时的值（读回里的 `unset`）来比，有差异时逐条列出并返回 1。BAE 新写的工程会把合成放进一个以文件命名的文件夹，所以不比较项目里的条目数。
 - 先拿一个已知没问题的文件（例如 AE 自己存的工程）跑一次，确认 AE 能正常打开和读回，再开可疑的文件。
 
+### 一整批工程来回一遍（aep_round_trip）
+
+```sh
+tools/ae/aep_round_trip --bae <bae 程序>                      # 仓库里的样本，几分钟
+tools/ae/aep_round_trip --bae <bae 程序> --projects <文件夹>   # 加上文件夹里的 .aep 和 .aep.gz
+tools/ae/aep_round_trip --bae <bae 程序> --only t23 puppet    # 只跑这几个
+```
+
+每个工程绕一趟 `.bae` 再新写成 `.aep`，和原件一起让没有窗口的 AE 打开比，少了内容的再画出来比。每次发布前跑一次，怎么看结果见[每次发布前都要做的检查](../../docs/release/every-release.md)。文件、图和全部差别在 `target/aep-round-trip`（`--out` 换地方），下次运行会清掉。
+
 ### 随机改、存、让 AE 逐个打开（aep_random_edits）
 
 ```sh

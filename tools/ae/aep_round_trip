@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""Every project of a folder read by BAE, kept as a .bae, written as an .aep anew, and looked at by After Effects (macOS).
+
+    tools/ae/aep_round_trip --bae <the program bae> [--projects <folder>] [--out <folder>] [--no-pictures] [--only <name>…]
+
+A project that is saved unchanged is After Effects' own file to the byte, so only the way through a .bae says what
+BAE's own writer leaves out. Run before each release; takes about 20 minutes for 950 projects.
+
+1. BAE writes each project anew. The projects are those of the tests (crates/bae-interop-ae/tests/aep) and every .aep
+   and .aep.gz of `--projects`.
+2. After Effects (tools/ae/ae_script: without a window, beside the one that may be open) opens both files of each, and
+   says of every property of every layer how many keys it has, its expression and its value.
+3. For every kind of piece BAE leaves out somewhere, one project that lacks it: After Effects draws up to three comps
+   of both files at two times.
+
+What to do about it: `BAD` (After Effects opens its own file and not BAE's) holds a release. A difference is told once
+per property, with the first project that has it: look there. Files, pictures and the full list are in `--out`.
+Exit code 1 when there is anything that is not in KNOWN.
+"""
+import argparse
+import collections
+import glob
+import gzip
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TESTS = os.path.join(HERE, "../../crates/bae-interop-ae/tests/aep")
+SCRIPT = os.path.join(HERE, "ae_script")
+# What may differ, and why it is no loss.
+KNOWN = {
+    "ADBE FreePin3 Mesh Atom": "pins on no mesh: After Effects does not draw them either",
+    "ADBE Vector Shape Direction": "the path itself is written turned round: it is drawn alike",
+}
+SEE = r"""
+function text(v) {
+    if (v === null || v === undefined) return "";
+    if (typeof v === "number") return String(Math.round(v * 1000) / 1000);
+    if (v instanceof Array) { var s = []; for (var i = 0; i < v.length; i++) s.push(text(v[i])); return s.join(","); }
+    if (typeof v === "boolean" || typeof v === "string") return String(v);
+    return v.text !== undefined ? String(v.text) : "";
+}
+function walk(group, path, all) {
+    for (var i = 1; i <= group.numProperties; i++) {
+        var p = group.property(i), at = path + "/" + p.matchName + "#" + i;
+        // (A layer style that was taken away keeps its values in the file; nobody sees them.)
+        if (/\/enabled$/.test(p.matchName) && !p.canSetEnabled) continue;
+        if (p.propertyType !== PropertyType.PROPERTY) { walk(p, at, all); continue; }
+        var one = { k: 0, e: "", v: "" };
+        // (The whole of a position in parts keeps old keys that say nothing.)
+        try { if (p.isSeparationLeader && p.dimensionsSeparated) continue; } catch (e) {}
+        try { one.k = p.numKeys; one.e = p.expression; } catch (e) {}
+        try { if (!one.k && !one.e) one.v = text(p.value); } catch (e) {}
+        all[at] = one;
+    }
+}
+function see(file) {
+    app.open(new File(file));
+    var all = {};
+    for (var i = 1; i <= app.project.numItems; i++) {
+        var c = app.project.item(i);
+        if (!(c instanceof CompItem)) continue;
+        // (By the order of the comps: BAE puts them into a folder.)
+        for (var j = 1; j <= c.numLayers; j++) walk(c.layer(j), c.name + ":" + j, all);
+    }
+    try { app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES); } catch (e) {}
+    return all;
+}
+for (var n = 0; n < NAMES.length; n++) {
+    var name = NAMES[n], sides = [], says = ["theirs", "ours"], stop = false;
+    for (var s = 0; s < 2 && !stop; s++) {
+        say("at\t" + name + "\t" + says[s]);
+        try { sides.push(see(OUT + says[s] + "/" + name + ".aep")); }
+        catch (e) { say((s ? "BAD" : "neither") + "\t" + name + "\t" + String(e.message).replace(/\s+/g, " ")); stop = true; }
+    }
+    if (stop) continue;
+    var a = sides[0], b = sides[1], found = {}, count = 0;
+    for (var k in a) {
+        count++;
+        // (ExtendScript reads `a ? b : c ? d : e` from the left.)
+        var x = a[k], y = b[k], what = null;
+        if (y === undefined) what = "missing";
+        else if (x.k !== y.k) what = "keys " + x.k + " > " + y.k;
+        else if (x.e !== y.e) what = "expression";
+        else if (x.v !== y.v) what = "value " + x.v.slice(0, 40) + " > " + y.v.slice(0, 40);
+        if (what) found[k] = what;
+    }
+    for (var k in found) say("differs\t" + name + "\t" + k + "\t" + found[k].replace(/\s+/g, " "));
+    say("done\t" + name + "\t" + count);
+}
+"""
+DRAW = r"""
+function wait(path) {
+    for (var i = 0; i < 200; i++) {
+        var f = new File(path);
+        if (f.exists && f.length > 0) { var was = f.length; $.sleep(120); if (new File(path).length === was) return; }
+        $.sleep(80);
+    }
+}
+for (var n = 0; n < NAMES.length; n++) {
+    for (var s = 0; s < 2; s++) {
+        var side = ["theirs", "ours"][s];
+        say("at\t" + NAMES[n] + "\t" + side);
+        try { app.open(new File(OUT + side + "/" + NAMES[n] + ".aep")); } catch (e) { continue; }
+        var comps = [];
+        for (var i = 1; i <= app.project.numItems; i++) if (app.project.item(i) instanceof CompItem) comps.push([app.project.item(i).numLayers, i]);
+        comps.sort(function (x, y) { return y[0] - x[0] || x[1] - y[1]; });
+        for (var q = 0; q < comps.length && q < 3; q++) {
+            var c = app.project.item(comps[q][1]);
+            if (c.width > 500) c.resolutionFactor = [2, 2];
+            for (var t = 0; t < 2; t++) {
+                var path = OUT + "pictures/" + NAMES[n] + "-" + q + "-" + t + "-" + side + ".png", frame = c.frameDuration;
+                try { c.saveFrameToPng(Math.floor((t ? 0.62 : 0.2) * c.duration / frame) * frame, new File(path)); wait(path); } catch (e) {}
+            }
+        }
+        try { app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES); } catch (e) {}
+    }
+    say("done\t" + NAMES[n]);
+}
+"""
+START = json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+    "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "round trip", "version": "1"}}}) + "\n"
+
+
+def write(bae, out, files):
+    """BAE's file of each project; the names of those it wrote."""
+    home = tempfile.mkdtemp()
+    env = {**os.environ, "HOME": home, "BAE_HOME": home + "/bae", "BAE_AEX_RUNNERS": "1", "BAE_CLIPBOARD": "org.bae.round-trip"}
+
+    def one(item):
+        name, file = item
+        theirs, kept = f"{out}/theirs/{name}.aep", f"{home}/{name}.bae"
+        with (gzip.open if file.endswith(".gz") else open)(file, "rb") as source, open(theirs, "wb") as target:
+            shutil.copyfileobj(source, target)
+        said = ""
+        try:
+            for call in ([bae, "mcp", "--create", "--from", theirs, kept], [bae, "export-aep", kept, "--out", f"{out}/ours/{name}.aep"]):
+                said = subprocess.run(call, input=START, capture_output=True, text=True, env=env, timeout=120).stderr
+        except subprocess.TimeoutExpired:
+            said = "not done after 120 s"
+        if os.path.exists(kept):
+            os.remove(kept)
+        return name, os.path.exists(f"{out}/ours/{name}.aep"), " ".join(said.split())[-160:]
+
+    with ThreadPoolExecutor(2) as pool:
+        done = list(pool.map(one, files.items()))
+    shutil.rmtree(home, True)
+    for name, ok, said in done:
+        if not ok:
+            print(f"NOT WRITTEN  {name}: {said}", flush=True)
+    return [name for name, ok, _ in done if ok]
+
+
+def in_after_effects(script, out, names, at_once, each, seconds, log):
+    """Runs `script` over the names, some at a time; one that ends or holds After Effects is told and passed over."""
+    queue, lock, lines = [names[i:i + at_once] for i in range(0, len(names), at_once)], threading.Lock(), []
+
+    def work(k):
+        while True:
+            with lock:
+                if not queue:
+                    return
+                left = queue.pop(0)
+            while left:
+                file = f"{out}/run{k}.jsx"
+                with open(file, "w", encoding="utf-8") as f:
+                    f.write(f"var NAMES = {json.dumps(left)}, OUT = {json.dumps(out + '/')};\n{script}")
+                run = subprocess.run([SCRIPT, "--seconds", str(60 + seconds * len(left)), file], capture_output=True, text=True)
+                said = [line.split("\t") for line in run.stdout.splitlines() if "\t" in line]
+                over = {line[1] for line in said if line[0] in ("done", "neither", "BAD")}
+                if len(over) < len(left):
+                    at = next((line for line in reversed(said) if line[0] == "at" and line[1] not in over), None)
+                    at = at or ["at", next(n for n in left if n not in over), "theirs"]
+                    if len(left) > 1:  # (Alone it has the time for itself.)
+                        with lock:
+                            queue.append([at[1]])
+                    else:
+                        said.append(["stopped", at[1], at[2]])
+                    over.add(at[1])
+                with lock:
+                    lines.extend(line for line in said if line[0] != "at")
+                    log.writelines("\t".join(line) + "\n" for line in said if line[0] != "at")
+                    log.flush()
+                left = [n for n in left if n not in over]
+
+    threads = [threading.Thread(target=work, args=(k,)) for k in range(each)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    return lines
+
+
+def pieces(file):
+    """How often each piece (`tdbs`, `aRbs` …) follows each property's name, the lists of definitions left aside."""
+    data, count = open(file, "rb").read(), collections.Counter()
+
+    def walk(at, end, depth):
+        name = None
+        while at + 8 <= end:
+            tag, size = data[at:at + 4], int.from_bytes(data[at + 4:at + 8], "big")
+            first, kind = at + 8, tag
+            if tag in (b"LIST", b"RIFX"):
+                kind = data[first:first + 4]
+                if kind not in (b"btdk", b"parT") and depth < 60:
+                    walk(first + 4, first + size, depth + 1)
+            if tag == b"tdmn":
+                name = data[first:first + size].rstrip(b"\0")
+            elif name is not None:
+                count[name, kind] += 1
+            at = first + size + (size & 1)
+
+    walk(0, len(data), 0)
+    return count
+
+
+def to_draw(out, names):
+    """The fewest projects that show, together, every kind of piece that is in After Effects' file and not in BAE's."""
+    less, size = {}, {}
+    for name in names:
+        theirs, ours = (pieces(f"{out}/{side}/{name}.aep") for side in ("theirs", "ours"))
+        less[name] = {piece for piece, n in theirs.items() if ours[piece] < n}
+        size[name] = os.path.getsize(f"{out}/theirs/{name}.aep")
+    need, pick = set().union(*less.values()) if less else set(), []
+    while need:
+        name = max(less, key=lambda n: len(less[n] & need) / (1 + size[n] / 3e6))
+        pick.append(name)
+        need -= less[name]
+    return pick
+
+
+def pixels(file):
+    """The picture's bytes (sips reads it)."""
+    with tempfile.NamedTemporaryFile(suffix=".bmp") as made:
+        subprocess.run(["sips", "-s", "format", "bmp", file, "--out", made.name], capture_output=True, check=True)
+        data = open(made.name, "rb").read()
+    return struct.unpack("<ii", data[18:26]), data[struct.unpack("<I", data[10:14])[0]:]
+
+
+def compare_pictures(out, names):
+    wrong, drawn = [], 0
+    for file in sorted(glob.glob(f"{out}/pictures/*-theirs.png")):
+        ours = file.replace("-theirs.png", "-ours.png")
+        drawn += 1
+        what = os.path.basename(file)[:-len("-theirs.png")]
+        if not os.path.exists(ours):
+            wrong.append(f"{what}: only After Effects' own file is drawn")
+            continue
+        (size, a), (other, b) = pixels(file), pixels(ours)
+        if size != other:
+            wrong.append(f"{what}: {size}, and {other} from BAE's file")
+        elif a != b:
+            far = [abs(x - y) for x, y in zip(a, b) if x != y]
+            # (Two levels: rounding.)
+            if max(far) > 2:
+                wrong.append(f"{what}: up to {max(far)} of 255 in {len(far)} values")
+    return wrong, drawn
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--bae", required=True)
+    parser.add_argument("--projects")
+    parser.add_argument("--out", default=os.path.join(HERE, "../../target/aep-round-trip"))
+    parser.add_argument("--only", nargs="+")
+    parser.add_argument("--no-pictures", action="store_true")
+    parser.add_argument("--at-once", type=int, default=2, help="how many After Effects run side by side")
+    args = parser.parse_args()
+    out, bae = os.path.abspath(args.out), os.path.abspath(args.bae)
+    shutil.rmtree(out, True)
+    for folder in ("theirs", "ours", "pictures"):
+        os.makedirs(f"{out}/{folder}")
+    files = {}
+    for folder in [TESTS] + ([args.projects] if args.projects else []):
+        for file in sorted(glob.glob(os.path.join(glob.escape(folder), "**/*"), recursive=True)):
+            if re.search(r"\.aep(\.gz)?$", file):
+                name = re.sub(r"\.aep(\.gz)?$", "", os.path.basename(file))
+                while name in files:
+                    name += "_"
+                files[name] = file
+    if args.only:
+        files = {name: file for name, file in files.items() if name in args.only}
+    print(f"{len(files)} projects", flush=True)
+    names = write(bae, out, files)
+    with open(f"{out}/all.tsv", "w", encoding="utf-8") as log:
+        lines = in_after_effects(SEE, out, names, 40, args.at_once, 4, log)
+    kinds = collections.defaultdict(list)
+    for line in lines:
+        if line[0] == "differs":
+            path = re.sub(r"#\d+", "", line[2]).split("/")
+            known = next((KNOWN[part] for part in path if part in KNOWN), None)
+            what = line[3].split(" ")[0]
+            kinds[known, "/".join(path[-2:]), what].append((line[1], line[3]))
+    of = lambda what: [line for line in lines if line[0] == what]
+    print(f"opened by After Effects, both: {len(of('done'))}; not even its own: {len(of('neither'))}; BAE's not: {len(of('BAD'))}")
+    for line in of("BAD"):
+        print(f"BAD  {line[1]}: {line[2]}")
+    for _, name, side in of("stopped"):
+        print(f"{'NOT KNOWN' if side == 'theirs' else 'BAD'}  {name}: After Effects without a window ends or waits at {side}")
+    wrong = 0
+    for (known, name, _), found in sorted(kinds.items(), key=lambda item: (item[0][0] is not None, -len(item[1]))):
+        wrong += known is None
+        print(f"{'known' if known else 'DIFFERS'}  {name}: {found[0][1]} (in {len({n for n, _ in found})} projects, first {found[0][0]}){'; ' + known if known else ''}")
+    pictures = []
+    if not args.no_pictures:
+        both = [line[1] for line in of("done")]
+        pick = to_draw(out, both)
+        print(f"{len(pick)} projects are drawn", flush=True)
+        with open(f"{out}/drawn.tsv", "w", encoding="utf-8") as log:
+            in_after_effects(DRAW, out, pick, 6, 1, 35, log)
+        pictures, drawn = compare_pictures(out, pick)
+        print(f"{drawn} pictures, {len(pictures)} differ")
+        [print(f"PICTURE  {line}") for line in pictures]
+    bad = of("BAD") or any(line[2] == "ours" for line in of("stopped"))
+    sys.exit(1 if bad or wrong or pictures else 0)
+
+
+if __name__ == "__main__":
+    main()
