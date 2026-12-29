@@ -1,0 +1,53 @@
+2026-12-29T10:30:05.945590Z  INFO bae_shell::startup: BAE 0.2.5 (aarch64-macos, release)
+2026-12-29T10:30:06.003524Z  INFO bae_aex: AE plug-ins: 0 effects
+2026-12-29T10:30:06.712237Z  INFO bae_shell::cep: CEP extension folders ["/Users/runner/work/BetterEffects/BetterEffects/out/home/data/CEP/extensions"], PlayerDebugMode on
+2026-12-29T10:30:06.712315Z  INFO bae_shell::cep: CEP extension org.bae.cover.blue (/Users/runner/work/BetterEffects/BetterEffects/out/home/data/CEP/extensions/org.bae.cover)
+2026-12-29T10:30:06.712330Z  INFO bae_shell::cep: CEP extension org.bae.cover.green (/Users/runner/work/BetterEffects/BetterEffects/out/home/data/CEP/extensions/org.bae.cover)
+2026-12-29T10:30:06.712376Z  INFO bae_shell::cep: CEP extension org.bae.cover.red (/Users/runner/work/BetterEffects/BetterEffects/out/home/data/CEP/extensions/org.bae.cover)
+2026-12-29T10:30:06.720783Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:49178/mcp
+2026-12-29T10:30:06.720974Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:49178/mcp
+2026-12-29T10:30:07.236187Z  INFO bae_ui::theme: UI fonts: System Font, Heiti SC, Hiragino Sans, Apple SD Gothic Neo, Apple Symbols, System Font, Hiragino Sans GB (1262.5 ms)
+2026-12-29T10:30:08.471426Z  INFO bae_gpu::context: GPU device created adapter=Apple Paravirtual device backend=Metal device_type=IntegratedGpu driver=
+2026-12-29T10:30:08.478997Z  INFO bae_shell::shell: window surface: Rgba16Float, Fifo
+2026-12-29T10:30:08.572383Z  INFO vello::wgpu_engine: Initialising shader modules in parallel using 2 threads
+2026-12-29T10:30:09.258333Z  WARN bae_media::playback: Audio device callback error=A buffer underrun or overrun occurred.
+2026-12-29T10:30:10.509074Z  INFO bae_shell: the names of 2611 fonts read in 3µs
+2026-12-29T10:30:41.589125Z  INFO bae_shell::startup: BAE 0.2.5 (aarch64-macos, release)
+2026-12-29T10:30:41.614148Z  INFO bae_aex: AE plug-ins: 0 effects
+2026-12-29T10:30:41.669345Z  INFO bae_ui::theme: UI fonts: System Font, Heiti SC, Hiragino Sans, Apple SD Gothic Neo, Apple Symbols, System Font, Hiragino Sans GB (64.7 ms)
+2026-12-29T10:30:41.723985Z  INFO bae_shell::cep: CEP extension folders ["/Users/runner/work/BetterEffects/BetterEffects/out/home/data/CEP/extensions"], PlayerDebugMode on
+2026-12-29T10:30:41.724070Z  INFO bae_shell::cep: CEP extension org.bae.cover.blue (/Users/runner/work/BetterEffects/BetterEffects/out/home/data/CEP/extensions/org.bae.cover)
+2026-12-29T10:30:41.724079Z  INFO bae_shell::cep: CEP extension org.bae.cover.green (/Users/runner/work/BetterEffects/BetterEffects/out/home/data/CEP/extensions/org.bae.cover)
+2026-12-29T10:30:41.724086Z  INFO bae_shell::cep: CEP extension org.bae.cover.red (/Users/runner/work/BetterEffects/BetterEffects/out/home/data/CEP/extensions/org.bae.cover)
+2026-12-29T10:30:41.724256Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:49183/mcp
+2026-12-29T10:30:41.724280Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:49183/mcp
+2026-12-29T10:30:41.948604Z  INFO bae_gpu::context: GPU device created adapter=Apple Paravirtual device backend=Metal device_type=IntegratedGpu driver=
+2026-12-29T10:30:41.949301Z  INFO bae_shell::shell: window surface: Rgba16Float, Fifo
+2026-12-29T10:30:41.990090Z  INFO vello::wgpu_engine: Initialising shader modules in parallel using 2 threads
+2026-12-29T10:30:42.808814Z  INFO bae_shell: the names of 2611 fonts read in 3µs
+2026-12-29T10:31:23.174748Z  INFO bae_update::fetch: https://github.com/FELIXDAD/BetterEffects/releases: NoPackage
+2026-12-29T10:31:23.176030Z  INFO bae_update::updater: BAE-0.2.6-from-0.2.5-aarch64-macos.zip: NoPackage, so the whole package
+2026-12-29T10:31:23.434130Z  INFO bae_update::fetch: https://github.com/FELIXDAD/BetterEffects/releases: NoPackage
+2026-12-29T10:31:23.434296Z  WARN bae_update::updater: 0.2.6 is not installed: NoPackage
+2026-12-29T10:31:52.776741Z  INFO bae_market::market: market: catalog 1 from https://raw.githubusercontent.com/FELIXDAD/BetterEffects/market-catalog
+2026-12-29T10:32:34.561652Z  INFO bae_shell::shell: motion.reveal: Open a composition first.
+2026-12-29T10:32:46.704741Z  INFO bae_gpu::warm_up: warm-up done in 125s (audio output 1µs, fonts 857ms, font names 29µs, vector renderer 16µs, built-in script panels 36ms, compositor (text and shapes) 28ms, vertical text 15ms, compositor 328ms, expressions 7ms, QuickTime encoders 133ms, Photoshop decoder 101µs, render queue templates 201µs, Lumetri Scopes 65ms, media browser thumbnails 33µs, footage focus watcher 12µs, import format registry 27µs, script prelude 959ns, macOS notification center 163µs, animation preset directory 44µs, AE plug-in frames 29ms, conformed audio and media index 97µs, disk preview cache 269µs, compositor (blend modes) 34ms, motion tracker 899ms, effects 122s, vision sequence renderer 86µs, content-aware fill target 25ms, agent frames 237ms)
+2026-12-29T10:32:54.786825Z  INFO bae_shell::startup: BAE 0.2.5 (aarch64-macos, release)
+2026-12-29T10:32:54.790975Z  INFO bae_aex: AE plug-ins: 0 effects
+2026-12-29T10:32:54.946350Z  INFO bae_shell::cep: CEP extension folders ["/Users/runner/work/BetterEffects/BetterEffects/out/home/data/CEP/extensions"], PlayerDebugMode on
+2026-12-29T10:32:54.946411Z  INFO bae_shell::cep: CEP extension org.bae.cover.blue (/Users/runner/work/BetterEffects/BetterEffects/out/home/data/CEP/extensions/org.bae.cover)
+2026-12-29T10:32:54.946427Z  INFO bae_shell::cep: CEP extension org.bae.cover.green (/Users/runner/work/BetterEffects/BetterEffects/out/home/data/CEP/extensions/org.bae.cover)
+2026-12-29T10:32:54.946488Z  INFO bae_shell::cep: CEP extension org.bae.cover.red (/Users/runner/work/BetterEffects/BetterEffects/out/home/data/CEP/extensions/org.bae.cover)
+2026-12-29T10:32:54.946994Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:49193/mcp
+2026-12-29T10:32:54.947019Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:49193/mcp
+2026-12-29T10:32:55.082165Z  INFO bae_ui::theme: UI fonts: System Font, Heiti SC, Hiragino Sans, Apple SD Gothic Neo, Apple Symbols, System Font, Hiragino Sans GB (292.1 ms)
+2026-12-29T10:32:55.323714Z  INFO bae_gpu::context: GPU device created adapter=Apple Paravirtual device backend=Metal device_type=IntegratedGpu driver=
+2026-12-29T10:32:55.325139Z  INFO bae_shell::shell: window surface: Rgba16Float, Fifo
+2026-12-29T10:32:55.381067Z  INFO vello::wgpu_engine: Initialising shader modules in parallel using 2 threads
+2026-12-29T10:32:56.192810Z  INFO bae_shell: the names of 2611 fonts read in 3µs
+2026-12-29T10:33:22.187115Z  INFO bae_gpu::warm_up: warm-up done in 27s (audio output 2µs, fonts 866ms, font names 67µs, vector renderer 28µs, built-in script panels 49ms, compositor (text and shapes) 262ms, vertical text 3ms, compositor 336ms, expressions 10ms, QuickTime encoders 348ms, Photoshop decoder 110µs, render queue templates 85µs, Lumetri Scopes 87ms, media browser thumbnails 186µs, footage focus watcher 52µs, import format registry 42ns, script prelude 1µs, macOS notification center 1ms, animation preset directory 6ms, AE plug-in frames 351ms, conformed audio and media index 37µs, disk preview cache 75µs, compositor (blend modes) 37ms, motion tracker 890ms, effects 23s, vision sequence renderer 62µs, content-aware fill target 141µs, agent frames 188ms)
+2026-12-29T10:33:36.373214Z  INFO bae_update::fetch: https://github.com/FELIXDAD/BetterEffects/releases: NoPackage
+2026-12-29T10:33:36.374218Z  INFO bae_update::updater: BAE-0.2.6-from-0.2.5-aarch64-macos.zip: NoPackage, so the whole package
+2026-12-29T10:33:36.502905Z  INFO bae_update::fetch: https://github.com/FELIXDAD/BetterEffects/releases: NoPackage
+2026-12-29T10:33:36.503023Z  WARN bae_update::updater: 0.2.6 is not installed: NoPackage
+2026-12-29T10:34:02.802400Z  INFO bae_market::market: market: catalog 1 from https://raw.githubusercontent.com/FELIXDAD/BetterEffects/market-catalog

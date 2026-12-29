@@ -1,0 +1,62 @@
+/Users/runner/work/BetterEffects/BetterEffects/tools/mac/docked_panel.py:124: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  line = list(line.getdata())
+/Users/runner/work/BetterEffects/BetterEffects/tools/mac/docked_panel.py:124: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  line = list(line.getdata())
+/Users/runner/work/BetterEffects/BetterEffects/tools/mac/docked_panel.py:124: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  line = list(line.getdata())
+/Users/runner/work/BetterEffects/BetterEffects/tools/mac/docked_panel.py:124: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  line = list(line.getdata())
+/Users/runner/work/BetterEffects/BetterEffects/tools/mac/docked_panel.py:124: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  line = list(line.getdata())
+/Users/runner/work/BetterEffects/BetterEffects/tools/mac/docked_panel.py:124: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  line = list(line.getdata())
+/Users/runner/work/BetterEffects/BetterEffects/tools/mac/docked_panel.py:124: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  line = list(line.getdata())
+/Users/runner/work/BetterEffects/BetterEffects/tools/mac/docked_panel.py:124: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  line = list(line.getdata())
+/Users/runner/work/BetterEffects/BetterEffects/tools/mac/docked_panel.py:124: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  line = list(line.getdata())
+/Users/runner/work/BetterEffects/BetterEffects/tools/mac/docked_panel.py:124: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  line = list(line.getdata())
+/Users/runner/work/BetterEffects/BetterEffects/tools/mac/docked_panel.py:124: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  line = list(line.getdata())
+at the side {'green': (1, 125, 250, 707), 'blue': (773, 125, 1023, 707)}
+RESULT ok  at the side, Preferences: green 82 % covered, blue 82 % covered, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  at the side, About: green 82 % covered, blue 82 % covered, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  at the side, Composition Settings: green 14 % covered, blue 14 % covered, back yes, keys BAE, green takes yes, blue takes yes
+RESULT BAD at the side, Plug-in Market: green 100 % covered, MORE than what is over it, blue 100 % covered, MORE than what is over it, back yes, keys the page, green takes yes, blue takes yes
+RESULT ok  at the side, Panel menu: green 10 % covered, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT BAD at the side, Context menu: green 11 % covered, blue untouched, back NO, keys the page, green takes NO: (11, 'aaaqaaq') then (11, 'aaaqaaq'), blue takes yes
+RESULT BAD at the side, Open file (system): green 100 % covered, MORE than what is over it, blue 100 % covered, MORE than what is over it, back yes, keys the page, green takes yes, blue takes yes
+/Users/runner/work/BetterEffects/BetterEffects/tools/mac/docked_panel.py:124: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  line = list(line.getdata())
+/Users/runner/work/BetterEffects/BetterEffects/tools/mac/docked_panel.py:124: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  line = list(line.getdata())
+/Users/runner/work/BetterEffects/BetterEffects/tools/mac/docked_panel.py:124: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  line = list(line.getdata())
+/Users/runner/work/BetterEffects/BetterEffects/tools/mac/docked_panel.py:124: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  line = list(line.getdata())
+in the middle {'green': (133, 125, 566, 512), 'blue': (774, 125, 1023, 707)}
+RESULT ok  in the middle, Preferences: green 100 % covered, blue 82 % covered, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  in the middle, About: green 100 % covered, blue 82 % covered, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  in the middle, Composition Settings: green 83 % covered, blue 14 % covered, back yes, keys BAE, green takes yes, blue takes yes
+RESULT BAD in the middle, Plug-in Market: green 100 % covered, blue 100 % covered, MORE than what is over it, back yes, keys the page, green takes yes, blue takes yes
+RESULT ok  in the middle, Panel menu: green 10 % covered, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT BAD in the middle, Context menu: green 9 % covered, blue untouched, back NO, keys the page, green takes yes, blue takes yes
+RESULT BAD in the middle, Open file (system): green 100 % covered, blue 100 % covered, MORE than what is over it, back yes, keys the page, green takes yes, blue takes yes
+TABLE | Mac | whole screen | at the side | Preferences | 82 % covered | 82 % covered | yes | BAE | yes | yes
+TABLE | Mac | whole screen | at the side | About | 82 % covered | 82 % covered | yes | BAE | yes | yes
+TABLE | Mac | whole screen | at the side | Composition Settings | 14 % covered | 14 % covered | yes | BAE | yes | yes
+TABLE | Mac | whole screen | at the side | Plug-in Market | 100 % covered, MORE than what is over it | 100 % covered, MORE than what is over it | yes | the page | yes | yes
+TABLE | Mac | whole screen | at the side | Panel menu | 10 % covered | untouched | yes | BAE | yes | yes
+TABLE | Mac | whole screen | at the side | Context menu | 11 % covered | untouched | NO | the page | NO: (11, 'aaaqaaq') then (11, 'aaaqaaq') | yes
+TABLE | Mac | whole screen | at the side | Open file (system) | 100 % covered, MORE than what is over it | 100 % covered, MORE than what is over it | yes | the page | yes | yes
+TABLE | Mac | whole screen | in the middle | Preferences | 100 % covered | 82 % covered | yes | BAE | yes | yes
+TABLE | Mac | whole screen | in the middle | About | 100 % covered | 82 % covered | yes | BAE | yes | yes
+TABLE | Mac | whole screen | in the middle | Composition Settings | 83 % covered | 14 % covered | yes | BAE | yes | yes
+TABLE | Mac | whole screen | in the middle | Plug-in Market | 100 % covered | 100 % covered, MORE than what is over it | yes | the page | yes | yes
+TABLE | Mac | whole screen | in the middle | Panel menu | 10 % covered | untouched | yes | BAE | yes | yes
+TABLE | Mac | whole screen | in the middle | Context menu | 9 % covered | untouched | NO | the page | yes | yes
+TABLE | Mac | whole screen | in the middle | Open file (system) | 100 % covered | 100 % covered, MORE than what is over it | yes | the page | yes | yes
+RESULT failed: 6
+BAE-0.2.5-aarch64-macos.dmg
