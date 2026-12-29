@@ -433,6 +433,60 @@ impl TimelinePanel {
         }
     }
 
+    /// The fx switch of `effect` on its row `rect`, where a layer has its eye (AE
+    /// 26.2.1): an empty box while it is off. With several effects selected, all of
+    /// them get what this one has now.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn fx_switch(
+        &self,
+        ui: &Ui,
+        cx: &mut PanelContext<'_>,
+        session: &SharedSession,
+        cols: &Cols,
+        rect: Rect,
+        base: Id,
+        label: &str,
+        effect: &PrimPath,
+    ) {
+        if !cols.visible(Column::Av) {
+            return;
+        }
+        let view = cx.stage.prim(effect);
+        let on = view
+            .and_then(|v| query::static_value(&v, "enabled"))
+            .and_then(|v| v.as_bool())
+            != Some(false);
+        let slot = Rect::from_min_size(
+            pos2(rect.left() + cols.x(Column::Av), rect.top()),
+            vec2(SW, ROW_H),
+        );
+        let resp = ui
+            .interact(slot, base.with("fx"), Sense::click())
+            .labeled_toggle(
+                egui::WidgetType::Checkbox,
+                &bae_ui::a11y::context(&[label, tr("Effect")]),
+                on,
+            );
+        let (p, cell) = (ui.painter(), cell(slot));
+        paint_cell(p, cell, true);
+        if on {
+            let ink = if resp.hovered() {
+                color::TEXT_STRONG
+            } else {
+                color::ICON
+            };
+            let icon = Rect::from_center_size(cell.center(), vec2(12.0, 12.0));
+            icons::paint(p, icon, Icon::Fx, ink);
+        }
+        if resp.clicked() {
+            let effects = session.lock().with_selected(effect);
+            cx.invoke_with(
+                "effect.set_enabled",
+                json!({"effects": effects, "enabled": !on}),
+            );
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn switch_cell(
         &mut self,

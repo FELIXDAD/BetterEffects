@@ -915,16 +915,7 @@ fn header(
         let mut open = !reordering && !state.collapsed.contains(effect.as_str());
         if widgets::disclosure(ui, &mut open).clicked() && !reordering {
             let recursive = recursive_click(ui);
-            let targets: Vec<PrimPath> = if selected {
-                let list = session.lock().selected_effects.clone();
-                if list.len() > 1 {
-                    list
-                } else {
-                    vec![effect.clone()]
-                }
-            } else {
-                vec![effect.clone()]
-            };
+            let targets = session.lock().with_selected(effect);
             let regs = super::registries(cx.resources);
             for target in &targets {
                 let looked_up;
@@ -969,10 +960,12 @@ fn header(
             };
             bae_ui::icons::paint(ui.painter(), fx.shrink(1.0), bae_ui::icons::Icon::Fx, ink);
         }
+        // AE: with several effects selected, all of them get what this one has now.
         if resp.clicked() {
+            let effects = session.lock().with_selected(effect);
             cx.invoke_with(
                 "effect.set_enabled",
-                json!({"effects": [effect], "enabled": !enabled}),
+                json!({"effects": effects, "enabled": !enabled}),
             );
         }
         // AE's GPU badge: 12 x 11 pt, two points below the fx box's top;
