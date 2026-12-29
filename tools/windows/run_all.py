@@ -28,6 +28,7 @@ TESTS = [
     ("import_from_ae", "eyes", 15, []),
     ("found_not_used", "eyes", 15, []),
     ("auto_save", "eyes", 25, []),
+    ("card_gone", "eyes", 20, []),
     ("h265", "eyes", 25, []),
     ("panel_checks", "eyes", 5, []),
     ("covered_panel", "eyes", 10, []),

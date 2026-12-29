@@ -39,6 +39,17 @@ const WAIT_LOCAL: Duration = Duration::from_secs(5);
 /// resource from startup to the shell.
 pub struct PreviousCrash {
     pub copy: Option<PathBuf>,
+    /// BAE ended by itself, for want of a graphics card.
+    pub card: bool,
+}
+
+/// How the message of a report begins that is no crash: BAE had no graphics card any more.
+pub const CARD_GONE: &str = "the graphics card is gone";
+
+/// Whether that is what a report is of.
+pub fn card_was_gone(report: &Path) -> bool {
+    std::fs::read_to_string(report)
+        .is_ok_and(|text| text.contains(&format!("\nmessage:\n{CARD_GONE}")))
 }
 
 /// The recovery copy a crash report names, when it still exists.
@@ -54,6 +65,15 @@ pub fn recovery_copy(report: &Path) -> Option<PathBuf> {
 
 /// The emergency save's name in crash reports.
 const SAVE_NAME: &str = "project";
+
+/// What it says when there is no project.
+const NOTHING_OPEN: &str = "no project snapshot";
+
+/// The outcome of the open project's emergency save; `None`: none is open.
+pub fn of_the_project(outcomes: &[crash::EmergencyOutcome]) -> Option<&Result<String, String>> {
+    let project = outcomes.iter().find(|outcome| outcome.name == SAVE_NAME)?;
+    (project.result != Err(NOTHING_OPEN.to_owned())).then_some(&project.result)
+}
 
 /// `BAE_DEBUG_PANIC=ui|thread`: panic on the UI thread, or on another
 /// thread, once a project is tracked, to check crash handling in a release
@@ -90,7 +110,7 @@ impl Emergency {
                 .try_lock()
                 .ok()
                 .and_then(|mut slot| slot.take())
-                .ok_or("no project snapshot")?;
+                .ok_or(NOTHING_OPEN)?;
             save_off_thread(pending)
         });
         Self {

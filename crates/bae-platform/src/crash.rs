@@ -242,12 +242,27 @@ pub fn report_outcomes(report: &str) -> Vec<EmergencyOutcome> {
         .collect()
 }
 
+/// For an end that is no panic, as when the graphics card cannot be had again: what a
+/// crash does, the emergency saves and the report the next launch finds them by. The
+/// process goes on; the caller ends it.
+#[track_caller]
+pub fn report_fatal(message: &str) {
+    let l = panic::Location::caller();
+    report_end(
+        message,
+        &format!("{}:{}:{}", l.file(), l.line(), l.column()),
+    );
+}
+
 fn handle_panic(info: &PanicHookInfo<'_>) {
-    let message = payload_str(info.payload()).to_owned();
     let location = info
         .location()
         .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
         .unwrap_or_else(|| "<unknown>".into());
+    report_end(payload_str(info.payload()), &location);
+}
+
+fn report_end(message: &str, location: &str) -> Vec<EmergencyOutcome> {
     let thread = std::thread::current();
     let thread_name = thread.name().unwrap_or("<unnamed>").to_owned();
     let frames = crate::stack::frames();
@@ -282,9 +297,9 @@ fn handle_panic(info: &PanicHookInfo<'_>) {
     crate::logging::flush();
 
     let Some(config) = config else {
-        run_saves(saves);
+        let outcomes = run_saves(saves);
         crate::logging::flush();
-        return;
+        return outcomes;
     };
     let backtrace = std::backtrace::Backtrace::force_capture().to_string();
     let log_file = crate::logging::current_log_file();
@@ -293,8 +308,8 @@ fn handle_panic(info: &PanicHookInfo<'_>) {
             version: &config.version,
             build: &config.build,
             thread: &thread_name,
-            message: &message,
-            location: &location,
+            message,
+            location,
             context: &context,
             outcomes,
             saves_running,
@@ -308,7 +323,9 @@ fn handle_panic(info: &PanicHookInfo<'_>) {
     let path = write_report(&config, &report(&[], saves.len()));
     let outcomes = run_saves(saves);
     crate::logging::flush();
-    let Some(path) = path else { return };
+    let Some(path) = path else {
+        return outcomes;
+    };
     if !outcomes.is_empty() {
         let _ = std::fs::write(&path, report(&outcomes, 0));
     }
@@ -316,6 +333,7 @@ fn handle_panic(info: &PanicHookInfo<'_>) {
     if let Some(mut state) = try_state() {
         state.last_report = Some(path);
     }
+    outcomes
 }
 
 struct ReportInput<'a> {
@@ -499,6 +517,16 @@ mod tests {
         // The next launch sees the report exactly once.
         assert_eq!(take_previous_crash(dir.path()), Some(report_path));
         assert_eq!(take_previous_crash(dir.path()), None);
+
+        // An end that is no panic does the same, also right after one.
+        saved.store(false, Ordering::SeqCst);
+        let outcomes = report_fatal("no graphics card");
+        assert!(saved.load(Ordering::SeqCst));
+        assert_eq!(outcomes[1].result, Ok("recovery/test.bae".into()));
+        let report_path = take_previous_crash(dir.path()).expect("a second report");
+        let report = std::fs::read_to_string(&report_path).unwrap();
+        assert!(report.contains("\nmessage:\nno graphics card"), "{report}");
+        assert_eq!(report_outcomes(&report), outcomes);
         drop(guard);
     }
 

@@ -75,6 +75,7 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         tracing::warn!("the previous session crashed; report: {}", report.display());
         app.insert_resource(crate::emergency::PreviousCrash {
             copy: crate::emergency::recovery_copy(&report),
+            card: crate::emergency::card_was_gone(&report),
         });
     }
     if !is_subcommand {

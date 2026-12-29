@@ -818,6 +818,27 @@ impl GpuContext {
         self.device.destroy();
     }
 
+    /// Takes the device away as the system does when a graphics card stops responding or its
+    /// driver is replaced, for tests: on D3D12 really removed, which `simulate_device_loss`
+    /// is not (Windows gives no other device while anything holds the removed one).
+    pub fn remove_device(&self) {
+        #[cfg(windows)]
+        {
+            use windows::core::Interface as _;
+            // SAFETY: only calls the live COM device; the guard is dropped before returning.
+            let removed = unsafe { self.device().as_hal::<wgpu::hal::api::Dx12>() }.and_then(|d| {
+                let device = d.raw_device();
+                let device = device.cast::<windows::Win32::Graphics::Direct3D12::ID3D12Device5>();
+                // SAFETY: as above.
+                device.map(|device| unsafe { device.RemoveDevice() }).ok()
+            });
+            if removed.is_some() {
+                return;
+            }
+        }
+        self.simulate_device_loss();
+    }
+
     /// Why the device was lost, if it was.
     pub fn lost_info(&self) -> Option<DeviceLostInfo> {
         self.lost.info.lock().clone()
