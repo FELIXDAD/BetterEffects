@@ -1,0 +1,27 @@
+name: tmp slow plugwin
+on: { push: { branches: ['tmp/slow-plugwin'] } }
+permissions: { contents: write, actions: read }
+env: { PYTHONUTF8: '1' }
+concurrency: { group: 'tmp/slow-plugwin', cancel-in-progress: true }
+jobs:
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { include: [{"name":"cover","run":"52483409440","more":""}] } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: run
+        shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh run download 52489665636 -n program -D program
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          mkdir out | Out-Null
+          python tools/windows/plugin_windows.py program/bae.exe out --plugin program/opens_windows.aex 2>&1 | Tee-Object out/log.txt
+          exit 0
+      - if: always()
+        shell: bash
+        run: |
+          mkdir -p r && for f in $(cd out && find . -name '*.png' -o -name '*.txt' | tr ' ' '?'); do cp out/$f "r/$(echo "$f" | sed 's#^\./##; s#[/ ?]#_#g')"; done || true
+          cd r && git init -q && git config user.email r@example.invalid && git config user.name result && git add . && git commit -qm result && git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git HEAD:refs/heads/tmp/result-slow-plugin_windows
