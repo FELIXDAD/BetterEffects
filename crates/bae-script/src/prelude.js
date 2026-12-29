@@ -1891,18 +1891,24 @@
   }
 
   var effectGroup = function (layer, e, parent) {
-    var puppet = e.matchName === "ADBE FreePin3";
+    var puppet = e.matchName === "ADBE FreePin3", told, made;
     var eg = group(e.name, e.matchName, parent, function () {
+      // A script that goes through the parameters asks for them again with each one, and an
+      // effect can have thousands: they are made once until an edit.
+      var params = effectInfo(e.path).params;
+      if (told === params) return made;
       // (The rest of the Puppet effect's parameters are in its group.)
-      return effectInfo(e.path).params.filter(function (p) { return !puppet || p.attr < "param:0004"; }).map(function (p) {
-        var made = new Property(e.path, p.attr, p.name, p.matchName, eg);
-        hide(made, "_range", p.range);
+      made = params.filter(function (p) { return !puppet || p.attr < "param:0004"; }).map(function (p) {
+        var one = new Property(e.path, p.attr, p.name, p.matchName, eg);
+        hide(one, "_range", p.range);
         // A Dropdown Menu Control's own items count.
         if (e.matchName === "ADBE Dropdown Control" && p.attr === "param:0001")
-          Object.defineProperty(made, "_range", { get: function () { return Object.assign({}, p.range, { max: made.propertyParameters.length }); } });
-        hide(made, "_menu", p.menu);
-        return made;
+          Object.defineProperty(one, "_range", { get: function () { return Object.assign({}, p.range, { max: one.propertyParameters.length }); } });
+        hide(one, "_menu", p.menu);
+        return one;
       }).concat(puppet ? [eg.arap] : []);
+      told = params;
+      return made;
     }, {
       // BAE extension: point values are full-resolution pixels in this space.
       get pointSpace() { return effectInfo(e.path).pointSpace; },

@@ -1470,6 +1470,29 @@ fn effect_loops_read_each_snapshot_once() {
     assert_eq!(out, norm(json!([true, 2, true])));
 }
 
+/// The parameters of an effect are made once until an edit, however often a script asks for
+/// them (LaForge Editor has 2042: going through them took half a minute), and say what is true
+/// after it.
+#[test]
+fn an_effects_parameters_are_made_once_until_an_edit() {
+    let mut fx = Fx::new();
+    let out = fx.ok(r#"
+        var c = app.project.items.addComp('FX', 64, 64, 1, 4, 24);
+        var fxs = c.layers.addSolid([1, 0, 0], "S", 64, 64, 1).property("Effects");
+        var e = fxs.addProperty("ADBE Gaussian Blur 2"), other = fxs.addProperty("ADBE Gaussian Blur 2");
+        var first = e.property(1), out = [first === e.property(1), first === e("Blurriness"), first === other.property(1)];
+        first.setValue(7);
+        out.push(first.value, e.property(1).value, other.property(1).value, e.property(1).propertyIndex, first.propertyIndex);
+        e.name = "Mine"; out.push(e.property(1).parentProperty.name, e.property(1).value, e.numProperties === other.numProperties);
+        e.moveTo(2); out.push(fxs.property(2).name, fxs.property(2).property(1).value, fxs.property(1).property(1).value);
+        out
+    "#);
+    let expected = json!([
+        true, true, false, 7, 7, 0, 1, 1, "Mine", 7, true, "Mine", 7, 0
+    ]);
+    assert_eq!(out, norm(expected));
+}
+
 /// What a script reads of the layers it has once they moved or are gone, and
 /// what the lists answer to places and names that are not there.
 #[test]
