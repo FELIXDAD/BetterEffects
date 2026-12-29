@@ -1,0 +1,19 @@
+# 0.2.8, first train (next/0.2.8, closes 12-30 12:00): Deep Glow at an exposure of 0; what a level says of exports; scripts; #2966 every released version's projects
+a m | -p bae-effects --test deep_glow
+a m | -p bae-gpu --lib -- level
+l a m | -p bae-model --test every_released_version
+# the outside ones (small fixes): #2842 #2843 #2844 #2848 #2852 #2854 #2855 #2856 #2857 #2879
+b m | -p bae-ui-motion --lib
+b m | -p bae-ui --lib
+b m | -p bae-shell --lib
+a | -p bae-render --lib
+# #2950 the activity log says what the interface says (reviewed; small fixes)
+l a m | -p bae-sync --lib -- activity
+l a m | -p bae-sync --test identity
+b m | -p bae-ui-collab
+# #2976 the first frame after a change to OCIO is converted; clicks on a dialog do not reach the panel behind it (macOS 27)
+a m | -p bae-render --test render -- display
+b m | -p bae-ui-motion --lib -- gpu_preview display_color
+# #2979 the activity log names the AI (a new field `again` in what a change says of itself: old versions have to read it, too)
+l a m | -p bae-model
+b m | -p bae-shell --lib -- activity_log version_history agent_host agent_feed
