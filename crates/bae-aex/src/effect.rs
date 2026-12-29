@@ -3251,7 +3251,7 @@ impl AexEffect {
         let excess = excess.filter(|e| RunnerError::memory_taken(e).is_some());
         let mut runner = runner;
         let frames = runner.as_mut().and_then(|(r, m)| {
-            let frames = m.as_ref().map(|(_, b)| b.clone())?;
+            let frames = m.as_ref().map(|(.., b)| b.clone())?;
             Some((frames, r.frame_memory(0).ok()?))
         });
         let taken = match (result, frames) {
