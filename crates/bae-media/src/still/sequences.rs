@@ -123,8 +123,14 @@ pub(crate) fn photoshop(picture: &Picture<'_>) -> Vec<u8> {
     out.extend(picture.height.to_be_bytes());
     out.extend(picture.width.to_be_bytes());
     out.extend(bits.to_be_bytes());
-    // RGB; no palette.
-    out.extend([0, 3, 0, 0, 0, 0]);
+    // RGB, and how it is shown.
+    out.extend([0, 3]);
+    let shown = match picture.samples {
+        Samples::F32 => shown_as_it_is(),
+        _ => Vec::new(),
+    };
+    out.extend((shown.len() as u32).to_be_bytes());
+    out.extend(shown);
     let resources: &[u8] = match picture.alpha {
         // The name of the fourth channel.
         true => b"8BIM\x03\xee\0\0\0\0\0\x08\x07Alpha 1",
@@ -140,6 +146,31 @@ pub(crate) fn photoshop(picture: &Picture<'_>) -> Vec<u8> {
             picture.plane(y, channel, &mut out);
         }
     }
+    out
+}
+
+/// A file of 32 bits has to say how its light is brought down to the screen's (After Effects
+/// does not open one without): a straight curve, no exposure, gamma 1.
+fn shown_as_it_is() -> Vec<u8> {
+    let mut out = b"hdrt".to_vec();
+    out.extend(3_u32.to_be_bytes());
+    out.extend(0.23_f32.to_be_bytes());
+    out.extend(2_u32.to_be_bytes());
+    // The curve, by its name and its two points.
+    let name = "Linear\0";
+    out.extend((name.len() as u32).to_be_bytes());
+    out.extend(name.encode_utf16().flat_map(u16::to_be_bytes));
+    let points: [u16; 6] = [2, 2, 0, 0, 255, 255];
+    out.extend(points.iter().flat_map(|v| v.to_be_bytes()));
+    out.extend([1, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+    out.extend(16_f32.to_be_bytes());
+    out.extend([0, 0, 0, 1, 0, 0, 0, 0]);
+    out.extend(1_f32.to_be_bytes());
+    out.extend(b"hdra\0\0\0\x06\0\0\0\0");
+    for v in [20_f32, 30.0, 0.0, 0.0, 1.0, 0.0] {
+        out.extend(v.to_be_bytes());
+    }
+    out.extend([0; 2]);
     out
 }
 
