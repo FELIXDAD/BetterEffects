@@ -4,6 +4,10 @@
 
 ## [未发布]
 
+### 新增
+
+- **自己写的本机服务、AI 工具能像控制 AE 那样把脚本交给 BAE。**`AfterFX.exe -r 脚本.jsx`、`-s "…"` 换成 `bae -r`、`bae -s` 就能用；Mac 上 `osascript` 里的 `DoScriptFile`、`DoScript` 也认，把应用名换成 `BAE`，脚本的结果会交回去。见[脚本](docs/plugins/scripting.md)。
+
 ### 修复
 
 - **形状图层、文字图层在脚本里不再算 `AVLayer`，和 AE 一样。**很多脚本先问“是不是 `AVLayer`”，是就去读它的素材；以前在 BAE 里形状和文字也算，接着就报错，或者导出时少了图层类型。
