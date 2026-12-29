@@ -1,0 +1,16 @@
+name: tmp market macgpu
+on: { push: { branches: ['tmp/market-macgpu'] } }
+permissions: { contents: write, actions: read }
+jobs:
+  look:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release download v0.2.10 --repo ${{ github.repository }} -p "BAE-0.2.10-aarch64-macos.dmg"; mkdir m; hdiutil attach -nobrowse -readonly -mountpoint "$PWD/m" BAE-0.2.10-aarch64-macos.dmg >/dev/null
+          mkdir out; m/BAE.app/Contents/MacOS/bae gpu-info > out/gpu.txt 2>&1 || true
+          gh run download 52625073406 --repo ${{ github.repository }} -n clock -D clock || true; codesign -s - -f clock/clock-mac; chmod +x clock/clock-mac; CLOCK_SMALL=1 perl -e 'alarm 120; exec @ARGV' ./clock/clock-mac --nocapture > out/clock.txt 2>&1 || true
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize > out/machine.txt; sw_vers >> out/machine.txt
+          cd out; git init -q .; git config user.name ci; git config user.email ci@users.noreply.github.com; git add .; git commit -q -m out
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/tmp/market-macgpu-out
