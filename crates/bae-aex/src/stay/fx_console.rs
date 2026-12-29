@@ -1,14 +1,126 @@
-//! The keys FX Console opens its window with, for the window of BAE's that takes its place:
-//! who has given it others finds BAE's with those. Its file is only read.
+//! What the user has set in FX Console, for the window of BAE's that takes its place: the keys
+//! it opens with, its shortcuts, favourites and blacklist. Its files are only read. They are in
+//! `VideoCopilot` in the user's application data, else in everybody's (as version 1.0.7 writes
+//! and reads them on macOS and Windows):
 //!
-//! It is `VideoCopilot/effects_settings` in the user's application data, else in everybody's:
-//! a mark of eight bytes, then entries, each its number, the length of its value and the
-//! value; numbers have 32 bits, the least byte first. (As version 1.0.7 writes and reads it on
-//! macOS and Windows.)
+//! - `effects_settings`: a mark of eight bytes, then entries, each its number, the length of
+//!   its value and the value; numbers have 32 bits, the least byte first.
+//! - `effects_search.txt`: a line for each. `-name` is on the blacklist. The others are
+//!   favourites: `name`, `alias = name`, either with ` # name` of what is applied instead.
+//! - `effects_shortcuts.txt`: a line for each of up to nine, `label = name`.
+//!
+//! A name is the effect's as After Effects showed it, in its language; with `$` before it, it
+//! is that of a preset's file, without the ending.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use bae_aex_host::stay::{Keys, keys};
+
+/// What the user has set in FX Console ([`super::console_settings`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ConsoleSettings {
+    /// Its shortcuts in order, at most nine: in its window 1 to 9 apply them.
+    pub shortcuts: Vec<ConsoleShortcut>,
+    /// The favourites, in order.
+    pub favorites: Vec<ConsoleFavorite>,
+    /// What its search leaves out.
+    pub blacklist: Vec<ConsoleItem>,
+}
+
+/// An effect or a preset in one of FX Console's lists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConsoleItem {
+    /// The name as it is in FX Console's file: an effect's in the language After Effects had
+    /// then, a preset's file without its ending.
+    pub name: String,
+    /// It is a preset.
+    pub preset: bool,
+    /// The effect's match name, if BAE knows an effect of that name.
+    pub match_name: Option<String>,
+}
+
+/// One of FX Console's shortcuts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConsoleShortcut {
+    /// The letters on its button.
+    pub label: String,
+    /// What it applies.
+    pub item: ConsoleItem,
+}
+
+/// One of FX Console's favourites.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConsoleFavorite {
+    /// The effect or preset.
+    pub item: ConsoleItem,
+    /// What the user calls it.
+    pub alias: Option<String>,
+    /// What is applied in its place.
+    pub instead: Option<ConsoleItem>,
+}
+
+/// The settings; `effects`: the match name of the effect with a name, in small letters.
+pub(super) fn settings(effects: &HashMap<String, String>) -> ConsoleSettings {
+    let read = |name: &str| {
+        let file = folders().into_iter().map(|folder| folder.join(name));
+        let file = file.into_iter().find(|file| file.is_file())?;
+        Some(String::from_utf8_lossy(&std::fs::read(file).ok()?).into_owned())
+    };
+    let (search, shortcuts) = (read("effects_search.txt"), read("effects_shortcuts.txt"));
+    settings_in(
+        &search.unwrap_or_default(),
+        &shortcuts.unwrap_or_default(),
+        effects,
+    )
+}
+
+fn settings_in(
+    search: &str,
+    shortcuts: &str,
+    effects: &HashMap<String, String>,
+) -> ConsoleSettings {
+    let item = |name: &str| {
+        let name = name.trim();
+        let (name, preset) = match name.strip_prefix('$') {
+            Some(name) => (name.trim(), true),
+            None => (name, false),
+        };
+        let known = || effects.get(&name.to_lowercase()).cloned();
+        (!name.is_empty()).then(|| ConsoleItem {
+            name: name.to_owned(),
+            preset,
+            match_name: if preset { None } else { known() },
+        })
+    };
+    let mut out = ConsoleSettings::default();
+    for line in search.lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix('-') {
+            out.blacklist.extend(item(name));
+            continue;
+        }
+        let (alias, rest) = match line.split_once('=') {
+            Some((alias, rest)) => (Some(alias.trim()), rest),
+            None => (None, line),
+        };
+        let (name, instead) = match rest.split_once('#') {
+            Some((name, instead)) => (name, item(instead)),
+            None => (rest, None),
+        };
+        out.favorites.extend(item(name).map(|item| ConsoleFavorite {
+            item,
+            alias: alias.filter(|a| !a.is_empty()).map(str::to_owned),
+            instead,
+        }));
+    }
+    let shortcut = |line: &str| {
+        let (label, name) = line.split_once('=')?;
+        let label = label.trim().to_owned();
+        item(name).map(|item| ConsoleShortcut { label, item })
+    };
+    out.shortcuts = shortcuts.lines().filter_map(shortcut).take(9).collect();
+    out
+}
 
 /// Which of its keys the user chose in its settings.
 const CHOSEN: u32 = 2;
@@ -30,7 +142,8 @@ pub(super) fn is_it(plugin: &str) -> bool {
 
 /// The keys it has now; those it comes with where nothing else is to be found.
 pub(super) fn window_keys() -> Keys {
-    let file = files().into_iter().find(|file| file.is_file());
+    let files = folders().into_iter().map(|at| at.join("effects_settings"));
+    let file = files.into_iter().find(|file| file.is_file());
     let bytes = file.and_then(|file| std::fs::read(file).ok());
     let keys = bytes.map_or_else(|| Some(own()), |bytes| keys_in(&bytes));
     keys.unwrap_or_else(|| {
@@ -47,8 +160,8 @@ fn own() -> Keys {
     }
 }
 
-/// Where it keeps them, the first there is.
-fn files() -> Vec<PathBuf> {
+/// Where it keeps its files, the first that has one.
+fn folders() -> Vec<PathBuf> {
     #[cfg(windows)]
     let folders =
         ["LOCALAPPDATA", "PROGRAMDATA"].map(|name| Some(PathBuf::from(std::env::var_os(name)?)));
@@ -58,8 +171,8 @@ fn files() -> Vec<PathBuf> {
         let home = std::env::var_os("HOME").map(|home| PathBuf::from(home).join(SUPPORT));
         [home, Some(PathBuf::from("/").join(SUPPORT))]
     };
-    let file = |folder: PathBuf| folder.join("VideoCopilot").join("effects_settings");
-    folders.into_iter().flatten().map(file).collect()
+    let its = |folder: PathBuf| folder.join("VideoCopilot");
+    folders.into_iter().flatten().map(its).collect()
 }
 
 /// The value of entry `number`, if it is a number. (Of a file that is cut off or another
@@ -153,6 +266,62 @@ mod tests {
         assert_eq!(keys(chosen(4, &own)), is([0, 1, 0, 1], "Space"));
         // No key of its own yet, or one without a name.
         assert_eq!(keys(chosen(4, &none)), None);
+    }
+
+    #[test]
+    fn its_lists_are_read() {
+        let of = |(name, match_name): (&str, &str)| (name.to_owned(), match_name.to_owned());
+        let effects = HashMap::from(
+            [
+                ("glow", "ADBE Glo2"),
+                ("\u{53d1}\u{5149}", "ADBE Glo2"),
+                ("tint", "ADBE Tint"),
+            ]
+            .map(of),
+        );
+        let effect = |name: &str, match_name: Option<&str>| ConsoleItem {
+            name: name.into(),
+            preset: false,
+            match_name: match_name.map(str::to_owned),
+        };
+        let preset = |name: &str| ConsoleItem {
+            name: name.into(),
+            preset: true,
+            match_name: None,
+        };
+        let search = "-Tint\r\n-$Wiggle - scale\n\u{53d1}\u{5149}\nmy glow = Glow # $Soft glow\n\
+                      $Drift Over Time\nGone\n\n- \n = \n";
+        let shortcuts: String = "GL = Glow\nWI = $Wiggle - scale\nnothing\n".to_owned()
+            + &(0..9).map(|n| format!("{n} = Tint\n")).collect::<String>();
+        let read = settings_in(search, &shortcuts, &effects);
+        let blacklist = [effect("Tint", Some("ADBE Tint")), preset("Wiggle - scale")];
+        assert_eq!(read.blacklist, blacklist);
+        let favorite = |item, alias: Option<&str>, instead| ConsoleFavorite {
+            item,
+            alias: alias.map(str::to_owned),
+            instead,
+        };
+        let glow = Some("ADBE Glo2");
+        assert_eq!(
+            read.favorites,
+            [
+                favorite(effect("\u{53d1}\u{5149}", glow), None, None),
+                favorite(
+                    effect("Glow", glow),
+                    Some("my glow"),
+                    Some(preset("Soft glow"))
+                ),
+                favorite(preset("Drift Over Time"), None, None),
+                favorite(effect("Gone", None), None, None),
+            ]
+        );
+        assert_eq!(read.shortcuts.len(), 9);
+        assert_eq!(
+            (read.shortcuts[0].label.as_str(), &read.shortcuts[0].item),
+            ("GL", &effect("Glow", glow))
+        );
+        assert_eq!(read.shortcuts[1].item, preset("Wiggle - scale"));
+        assert_eq!(settings_in("", "", &effects), ConsoleSettings::default());
     }
 
     #[test]

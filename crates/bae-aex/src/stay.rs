@@ -17,6 +17,7 @@ pub use bae_aex_host::stay::Keys;
 use bae_aex_host::stay::{Now, Resident, Serves, Stays};
 use bae_plugin::{Notice, NoticeKind, Notices};
 use bae_render::effect::CompFacts;
+pub use fx_console::{ConsoleFavorite, ConsoleItem, ConsoleSettings, ConsoleShortcut};
 use parking_lot::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
 
@@ -163,6 +164,33 @@ pub fn console_keys() -> Option<Keys> {
     let there = |(_, name, _): &(u64, String, Resident)| fx_console::is_it(name);
     let there = BAE.lock().residents.iter().any(there);
     there.then(fx_console::window_keys)
+}
+
+/// What the user has set in FX Console, if it is there: shortcuts, favourites, blacklist, for
+/// BAE's own window. Only read. `effects`: those there are, by whose names in After Effects'
+/// English and Chinese versions the match names are found (its files have no others).
+pub fn console_settings<'a>(
+    effects: impl IntoIterator<Item = &'a bae_model::EffectDef>,
+) -> Option<ConsoleSettings> {
+    let there = |(_, name, _): &(u64, String, Resident)| fx_console::is_it(name);
+    if !BAE.lock().residents.iter().any(there) {
+        return None;
+    }
+    let mut names = std::collections::HashMap::new();
+    for effect in effects {
+        for chinese in [false, true] {
+            let told = crate::catalog::as_in_ae(effect, chinese);
+            // (Two of one name: the one in a menu, which is the one FX Console shows.)
+            let shown = told.category != bae_model::effect::UNLISTED;
+            let known = names.entry(told.name.to_lowercase());
+            let known = known.or_insert_with(|| (false, told.match_name.clone()));
+            if shown && !known.0 {
+                *known = (true, told.match_name);
+            }
+        }
+    }
+    let names = names.into_iter().map(|(name, (_, is))| (name, is));
+    Some(fx_console::settings(&names.collect()))
 }
 
 /// The processes of the plug-ins that stay.
