@@ -80,13 +80,19 @@ PAIRS = [
     (curves({}), curves({0: FIVE})),
 ]
 
-source, out = sys.argv[1:]
-data, top = opened(source)
-# (The layers are in the file from the last one made to the first.)
-for effect, pair in zip(effects(top, b"ADBE CurvesCustom")[-len(PAIRS) :][::-1], PAIRS):
-    for key, new in zip(keys(effect, b"ADBE CurvesCustom-0001"), pair):
-        key.data = new
-for effect in effects(top, b"ADBE MESH WARP")[-2:]:
-    key = keys(effect, b"ADBE MESH WARP-0004")[1]
-    key.data = bent(key.data)
-save(out, data, top)
+
+def main():
+    source, out = sys.argv[1:]
+    data, top = opened(source)
+    # (The layers are in the file from the last one made to the first.)
+    for effect, pair in zip(effects(top, b"ADBE CurvesCustom")[-len(PAIRS) :][::-1], PAIRS):
+        for key, new in zip(keys(effect, b"ADBE CurvesCustom-0001"), pair):
+            key.data = new
+    for effect in effects(top, b"ADBE MESH WARP")[-2:]:
+        key = keys(effect, b"ADBE MESH WARP-0004")[1]
+        key.data = bent(key.data)
+    save(out, data, top)
+
+
+if __name__ == "__main__":
+    main()

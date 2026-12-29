@@ -2806,7 +2806,7 @@ fn mesh_warps_mesh_round_trips() {
     assert_fresh_aep_round_trip("mesh_warp");
 }
 
-/// The effects `match_name` of keys_between, by layer, with the keyframes of parameter `attr`
+/// The effects `match_name`, by layer, with the keyframes of parameter `attr`
 /// but for the one in the middle, which After Effects 26.2.1 added with what it has there:
 /// its time and value.
 fn between_keys(
@@ -2821,11 +2821,11 @@ fn between_keys(
         let effects = PrimPath::new(&format!("{layer}/effects")).unwrap();
         let effect = r.stage.children(&effects)[0].clone();
         let view = r.stage.prim(&effect).unwrap();
-        if view.value("match_name").and_then(Value::as_str) == Some(match_name) {
-            let mut spec = view.attr(attr).unwrap().clone();
+        let this = view.value("match_name").and_then(Value::as_str) == Some(match_name);
+        let spec = view.attr(attr).filter(|a| this && a.keyframes.len() == 3);
+        if let Some(mut spec) = spec.cloned() {
             let at = *spec.keyframes.keys().nth(1).unwrap();
             let ae = spec.keyframes.remove(&at).unwrap().value;
-            assert_eq!(spec.keyframes.len(), 2);
             out.push((effect, spec, at, ae));
         }
     }
@@ -2902,6 +2902,34 @@ fn mesh_warp_goes_from_key_to_key_as_in_ae() {
         }
     }
     assert_fresh_aep_round_trip("keys_between");
+}
+
+/// Between two keyframes Lumetri's split toning, wheels and HSL key are where After Effects
+/// has them (lumetri_keys): hues go the short way round, the rest straight on.
+#[test]
+fn lumetris_wheels_go_from_key_to_key_as_in_ae() {
+    use bae_model::effect::lumetri::{hsl, wheel};
+    let mut r = Run::new();
+    let report = import_aep(&mut r, "lumetri_keys");
+    // Split toning's colours, the wheels' with how light they are, the key's with its widths
+    // and falloff. (Of the correction's wheel After Effects adds a keyframe of a new effect.)
+    for id in (1001..=1009).chain(1013..=1015).chain([70]) {
+        let attr = bae_model::effect::param_attr(id);
+        let pairs = between_keys(&r, &report.comps[0], "ADBE Lumetri", &attr);
+        assert_eq!(pairs.len(), 2, "{attr}");
+        for (effect, spec, at, ae) in pairs {
+            let view = r.stage.prim(&effect).unwrap();
+            let bae = bae_anim::keyed_value(&view, &attr, &spec, at).unwrap();
+            let numbers = |v: Value| match (v, id) {
+                (Value::Color(c), 70) => hsl(c).to_vec(),
+                (Value::Color(c), _) => wheel(c).to_vec(),
+                (v, _) => vec![v.as_f64().unwrap()],
+            };
+            let (bae, ae) = (numbers(bae), numbers(ae));
+            let near = bae.iter().zip(&ae).all(|(a, b)| (a - b).abs() < 1e-3);
+            assert!(near, "{effect} {attr}: {bae:?}, not {ae:?}");
+        }
+    }
 }
 
 /// Liquify's mesh (build_liquify.py: pushed, at half, with keys) is BAE's grid
