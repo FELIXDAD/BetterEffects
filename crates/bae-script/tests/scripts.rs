@@ -1998,12 +1998,13 @@ fn hidden_properties_selection_and_a_comps_length_are_as_in_after_effects() {
         q.dimensionsSeparated = false; r.push(no(function () { x.setValue(7); }), no(function () { tr.property("ADBE Rotate X").addKey(1); }),
             no(function () { s.property("ADBE Material Options Group").property("ADBE Ambient Coefficient").setValue(50); }), s.property("ADBE Mask Parade").addProperty("ADBE Mask Atom").propertyType === PropertyType.NAMED_GROUP);
         q.setValueAtTime(0, [1, 1]); q.setValueAtTime(1, [2, 2]); s.selected = false;
-        function told() { return [q.selected, q.keySelected(1), q.keySelected(2), s.selected].map(Number).join(""); }
+        function digits(a) { for (var o = "", i = 0; i < a.length; i++) o += Number(a[i]); return o; }
+        function told() { return digits([q.selected, q.keySelected(1), q.keySelected(2), s.selected]); }
         q.setSelectedAtKey(1, true); r.push(told()); q.setSelectedAtKey(1, false); r.push(told()); q.selected = false; q.selected = true; r.push(told());
         var n = c.layers.addNull(4); r.push(told()); q.selected = true; q.removeKey(1); r.push([q.selected, q.keySelected(1)].join());
         var m = c.markerProperty; m.setValueAtTime(1, new MarkerValue("a")); m.setValueAtTime(2, new MarkerValue("b"));
         r.push(m.keySelected(1)); m.setSelectedAtKey(2, true); r.push([m.keySelected(1), m.keySelected(2), m.selected, m.selectedKeys].join(), no(function () { m.keySelected(5); }));
-        function long() { return [c.time, c.workAreaStart, c.workAreaDuration, s.outPoint, n.outPoint].map(function (v) { return Math.round(v * 100) / 100; }).join(); }
+        function long() { for (var v = [c.time, c.workAreaStart, c.workAreaDuration, s.outPoint, n.outPoint], i = 0; i < v.length; i++) v[i] = Math.round(v[i] * 100) / 100; return v.join(); }
         c.time = 4; c.workAreaStart = 1; c.workAreaDuration = 3; r.push(long()); c.duration = 2; r.push(long()); c.duration = 1; r.push(long()); c.duration = 6; r.push(long());
         r.push(no(function () { c.time = -5; }));
         r"#,
@@ -2052,7 +2053,8 @@ fn a_comp_keeps_its_time_and_selection_when_it_moves() {
         q.setValueAtTime(0, [1, 1]); q.setValueAtTime(1, [2, 2]); q.setSelectedAtKey(2, true); o.time = 1; c.time = 2; c.selected = true;
         var m = s.property("ADBE Mask Parade").addProperty("ADBE Mask Atom"); m.selected = true;
         function told() {
-            r.push([c.time, o.time, m.selected, s.selected, q.selected, q.keySelected(1), q.keySelected(2), c.selected, c.selectedLayers.length, c.selectedProperties.length].map(Number).join(""));
+            for (var a = [c.time, o.time, m.selected, s.selected, q.selected, q.keySelected(1), q.keySelected(2), c.selected, c.selectedLayers.length, c.selectedProperties.length], o = "", i = 0; i < a.length; i++) o += Number(a[i]);
+            r.push(o);
         }
         told(); c.parentFolder = f; o.parentFolder = f; told(); f.parentFolder = g; told(); c.parentFolder = app.project.rootFolder; told();
         r"#,
