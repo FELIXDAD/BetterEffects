@@ -120,6 +120,14 @@ pub struct Frame {
     /// Expanded panels when Solo Panels in Stack is off.
     #[serde(default)]
     pub expanded_panels: Option<Vec<PanelId>>,
+    /// Its width, its height: the user dragged it smaller than its contents need. They
+    /// scroll then, and the layout does not make it larger again.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub cramped: [bool; 2],
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 impl Frame {
@@ -140,6 +148,7 @@ impl Frame {
             stack_height: None,
             small_tabs: false,
             expanded_panels: None,
+            cramped: [false; 2],
         }
     }
 
@@ -837,7 +846,9 @@ mod geom {
     pub const STACK_SEP: f32 = 2.0;
     /// Right margin of the black separators in a stack.
     pub const STACK_SEP_MARGIN: f32 = 18.0;
-    pub const MIN_FRAME: f32 = 40.0;
+    /// The least width and height a dragged border leaves a panel, whatever is in it
+    /// (AE 26.2.1).
+    pub const MIN_FRAME: [f32; 2] = [35.0, 40.0];
 }
 
 struct Splitter {
@@ -849,6 +860,115 @@ struct Splitter {
     lengths: Vec<f32>,
     /// A panel on each side (accessibility name: "Resize Panels · A / B").
     between: [Option<PanelId>; 2],
+}
+
+/// The panels of a layout as they lie, while one of its borders is dragged.
+struct Borders<'a> {
+    splitters: &'a [Splitter],
+    /// What the contents of the frames need.
+    mins: &'a [(FrameId, Vec2)],
+}
+
+impl Borders<'_> {
+    /// Moves the border `s` of `split` by `by` points, as AE 26.2.1 does: the panel it
+    /// goes to gives way, down to the least size and only then the one behind it, and
+    /// the panel it comes from takes the room. All others stay as they are.
+    fn drag(&self, split: &mut Node, s: &Splitter, by: f32) {
+        let Node::Split {
+            children, sizes, ..
+        } = split
+        else {
+            return;
+        };
+        let (a, b) = (s.index, s.index + 1);
+        let (grows, give): (usize, Vec<usize>) = if by > 0.0 {
+            (a, (b..children.len()).collect())
+        } else {
+            (b, (0..=a).rev().collect())
+        };
+        let mut lengths = s.lengths.clone();
+        let given = take(children, &mut lengths, &give, s.axis, by.abs());
+        lengths[grows] += given;
+        for (i, child) in children.iter_mut().enumerate() {
+            let path = [&s.path[..], &[i]].concat();
+            self.fit(child, path, s.axis, [s.lengths[i], lengths[i]], i <= a);
+        }
+        *sizes = lengths;
+    }
+
+    /// `node` was `was` points long along `axis` and is `now`: the panels in it nearest
+    /// to the dragged border make up for it. `end`: that is at its right or lower end.
+    fn fit(&self, node: &mut Node, path: Vec<usize>, axis: Axis, [was, now]: [f32; 2], end: bool) {
+        if now == was {
+            return;
+        }
+        match node {
+            Node::Frame(f) => {
+                let needs = (self.mins.iter())
+                    .find(|(id, _)| *id == f.id)
+                    .map_or(Vec2::ZERO, |(_, m)| *m);
+                f.cramped[axis as usize] = now < [needs.x, needs.y][axis as usize];
+            }
+            Node::Split {
+                axis: along,
+                children,
+                sizes,
+            } => {
+                let here = (self.splitters.iter()).find(|s| *along == axis && s.path == path);
+                // (Across the border, each of them is as long as all of it.)
+                let before = here.map_or(vec![was; children.len()], |s| s.lengths.clone());
+                let mut after = vec![now; children.len()];
+                if here.is_some() {
+                    after.clone_from(&before);
+                    let mut near: Vec<usize> = (0..children.len()).collect();
+                    if end {
+                        near.reverse();
+                    }
+                    if now > was {
+                        after[near[0]] += now - was;
+                    } else {
+                        take(children, &mut after, &near, axis, was - now);
+                    }
+                    sizes.clone_from(&after);
+                }
+                for (i, child) in children.iter_mut().enumerate() {
+                    let path = [&path[..], &[i]].concat();
+                    self.fit(child, path, axis, [before[i], after[i]], end);
+                }
+            }
+        }
+    }
+}
+
+/// Takes `by` points from the children `from`, the first of them first, none below its
+/// least size. How much they gave.
+fn take(children: &[Node], lengths: &mut [f32], from: &[usize], axis: Axis, by: f32) -> f32 {
+    let mut rest = by;
+    for &i in from {
+        let gives = (lengths[i] - least(&children[i], axis)).clamp(0.0, rest);
+        lengths[i] -= gives;
+        rest -= gives;
+    }
+    by - rest
+}
+
+/// The least a dragged border leaves `node` along `axis`.
+fn least(node: &Node, axis: Axis) -> f32 {
+    match node {
+        Node::Frame(_) => geom::MIN_FRAME[axis as usize],
+        Node::Split {
+            axis: along,
+            children,
+            ..
+        } => {
+            let each = children.iter().map(|c| least(c, axis));
+            if *along == axis {
+                each.sum::<f32>() + metrics::PANEL_GAP * children.len().saturating_sub(1) as f32
+            } else {
+                each.fold(0.0, f32::max)
+            }
+        }
+    }
 }
 
 /// The active panel of the first frame under `node`.
@@ -1328,6 +1448,7 @@ impl Dock {
             frame.id = self.new_frame_id();
         }
         let new_id = frame.id;
+        frame.cramped = Default::default();
         let node = match self.layout.root.find_node_mut(target) {
             Some(node) => node,
             None => match self
@@ -1388,6 +1509,7 @@ impl Dock {
             frame.id = self.new_frame_id();
         }
         let new_id = frame.id;
+        frame.cramped = Default::default();
         let Some(root) = self.tree_mut(tree) else {
             return;
         };
@@ -1502,7 +1624,7 @@ impl Dock {
                     crate::a11y::context(&[tr("Resize Panels"), &format!("{a} / {b}")])
                 })
                 .collect();
-            if self.drag_splitters(ui, tree, &splitters, &names)
+            if self.drag_splitters(ui, tree, &splitters, &names, &mins)
                 && let Some(root) = self.tree(tree).cloned()
             {
                 frames.clear();
@@ -1543,6 +1665,7 @@ impl Dock {
         tree: Tree,
         splitters: &[Splitter],
         names: &[String],
+        mins: &[(FrameId, Vec2)],
     ) -> bool {
         let mut changed = false;
         for (s, name) in splitters.iter().zip(names) {
@@ -1559,26 +1682,30 @@ impl Dock {
             if !resp.dragged() {
                 continue;
             }
-            let delta = match s.axis {
-                Axis::Row => resp.drag_delta().x,
-                Axis::Column => resp.drag_delta().y,
+            // From where the border was taken, not from frame to frame: at a panel's
+            // least size it stays, and it moves again when the pointer is back there.
+            let along = |p: Pos2| match s.axis {
+                Axis::Row => p.x,
+                Axis::Column => p.y,
             };
+            let Some(pointer) = resp.interact_pointer_pos().map(along) else {
+                continue;
+            };
+            let start = along(s.rect.min);
+            let taken = id.with("taken");
+            if resp.drag_started() {
+                let at = ui
+                    .input(|i| i.pointer.press_origin())
+                    .map_or(pointer, along);
+                ui.data_mut(|d| d.insert_temp(taken, at - start));
+            }
+            let delta = pointer - ui.data(|d| d.get_temp(taken)).unwrap_or(0.0) - start;
             if delta == 0.0 {
                 continue;
             }
-            let Some(Node::Split { sizes, .. }) = self
-                .tree_mut(tree)
-                .and_then(|root| root.at_path_mut(&s.path))
-            else {
-                continue;
-            };
-            let mut lengths = s.lengths.clone();
-            let (a, b) = (s.index, s.index + 1);
-            let pair = lengths[a] + lengths[b];
-            let min = geom::MIN_FRAME.min(pair / 2.0);
-            lengths[a] = (lengths[a] + delta).clamp(min, pair - min);
-            lengths[b] = pair - lengths[a];
-            *sizes = lengths;
+            if let Some(split) = (self.tree_mut(tree)).and_then(|r| r.at_path_mut(&s.path)) {
+                Borders { splitters, mins }.drag(split, s, delta);
+            }
             changed = true;
         }
         changed
@@ -3487,7 +3614,10 @@ fn node_min(node: &Node, mins: &[(FrameId, Vec2)]) -> Vec2 {
         Node::Frame(f) => mins
             .iter()
             .find(|(id, _)| *id == f.id)
-            .map_or(Vec2::ZERO, |(_, m)| *m),
+            .map_or(Vec2::ZERO, |(_, m)| {
+                let [x, y] = f.cramped.map(|c| f32::from(!c));
+                *m * vec2(x, y)
+            }),
         Node::Split { axis, children, .. } => {
             let gaps = metrics::PANEL_GAP * children.len().saturating_sub(1) as f32;
             let sum = children
@@ -4184,6 +4314,173 @@ mod tests {
             (after.right() - (project.right() + 50.0)).abs() <= 1.0,
             "{after:?}"
         );
+    }
+
+    /// A dock whose borders a pointer drags; `script` needs 300 points for its contents.
+    struct ByHand {
+        ctx: egui::Context,
+        dock: Dock,
+    }
+
+    struct Script;
+
+    impl PanelHost for Script {
+        fn tab(&mut self, panel: &PanelId) -> TabInfo {
+            let least = if panel.as_str() == "script" {
+                300.0
+            } else {
+                0.0
+            };
+            TabInfo::new(panel.as_str()).min_size(vec2(least, 0.0))
+        }
+        fn ui(&mut self, ui: &mut Ui, panel: &PanelId) {
+            ui.label(panel.as_str());
+        }
+    }
+
+    impl ByHand {
+        fn new(root: Node) -> Self {
+            ByHand {
+                ctx: crate::testing::ctx_with_fonts(),
+                dock: Dock::new(root),
+            }
+        }
+
+        /// A frame of the dock, `width` points wide.
+        fn frame(&mut self, width: f32, events: Vec<Event>) {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 1000.0))),
+                events,
+                ..Default::default()
+            };
+            let dock = &mut self.dock;
+            let mut out = (self.ctx).run_ui(input, |ui| dock.show(ui, &mut Script));
+            out.textures_delta.clear();
+        }
+
+        fn width(&self, panel: &str) -> f32 {
+            let id = self.dock.frame_of(&panel.into()).unwrap();
+            let (_, r) = (self.dock.last_frames.iter())
+                .find(|(f, _)| *f == id)
+                .unwrap();
+            r.width().round()
+        }
+
+        fn widths(&self, panels: &[&str]) -> Vec<f32> {
+            panels.iter().map(|p| self.width(p)).collect()
+        }
+
+        /// The border right of `panel` is taken and goes by each of `by`; the widths of
+        /// `panels` then.
+        fn drag(&mut self, width: f32, panel: &str, by: &[f32], panels: &[&str]) -> Vec<Vec<f32>> {
+            self.frame(width, vec![]);
+            let id = self.dock.frame_of(&panel.into()).unwrap();
+            let (_, r) = *(self.dock.last_frames.iter())
+                .find(|(f, _)| *f == id)
+                .unwrap();
+            let at = r.right_center() + vec2(2.0, 0.0);
+            self.frame(width, vec![Event::PointerMoved(at)]);
+            self.frame(width, vec![press(at, true)]);
+            let mut said = Vec::new();
+            for by in by {
+                let at = at + vec2(*by, 0.0);
+                self.frame(width, vec![Event::PointerMoved(at)]);
+                said.push(self.widths(panels));
+            }
+            let at = at + vec2(by.last().copied().unwrap_or(0.0), 0.0);
+            self.frame(width, vec![press(at, false)]);
+            self.frame(width, vec![]);
+            assert_eq!(said.last(), Some(&self.widths(panels)), "it stays");
+            said
+        }
+    }
+
+    /// The drags measured in AE 26.2.1 on macOS: a row of four in a window of 1920.
+    #[test]
+    fn a_dragged_border_moves_the_panels_beside_it_as_in_ae() {
+        let row = || {
+            let sizes = [320.0, 483.0, 881.0, 221.0];
+            let names = ["project", "graphics", "composition", "properties"];
+            Node::row(
+                sizes
+                    .into_iter()
+                    .zip(names.map(|n| Node::tabs(&[n])))
+                    .collect(),
+            )
+        };
+        let names = ["project", "graphics", "composition", "properties"];
+        for (panel, by, then) in [
+            ("project", 100.0, [420.0, 383.0, 881.0, 221.0]),
+            ("graphics", -100.0, [320.0, 383.0, 981.0, 221.0]),
+            ("graphics", 100.0, [320.0, 583.0, 781.0, 221.0]),
+            ("composition", -150.0, [320.0, 483.0, 731.0, 371.0]),
+            // At its least size a panel stops, or the next one gives.
+            ("project", -292.0, [35.0, 768.0, 881.0, 221.0]),
+            ("graphics", -512.0, [256.0, 35.0, 1393.0, 221.0]),
+            ("graphics", 880.0, [320.0, 1363.0, 35.0, 187.0]),
+            ("composition", 216.0, [320.0, 483.0, 1067.0, 35.0]),
+        ] {
+            let mut ae = ByHand::new(row());
+            // (In one go, and there step by step: no other panel is left changed.)
+            assert_eq!(
+                ae.drag(1917.0, panel, &[by], &names),
+                [then],
+                "{panel} {by}"
+            );
+            let mut ae = ByHand::new(row());
+            let steps: Vec<f32> = (1..=8).map(|i| by * i as f32 / 8.0).collect();
+            let said = ae.drag(1917.0, panel, &steps, &names);
+            assert_eq!(said[7], then, "{panel} {by} in steps");
+        }
+    }
+
+    /// A border beside a group of panels: the one next to it changes, not all of them
+    /// (AE: the Project panel keeps its width when the right column is dragged).
+    #[test]
+    fn a_border_beside_a_group_moves_the_panel_next_to_it() {
+        let group = |n: &str| Node::tabs(&[n]);
+        let left = Node::column(vec![
+            (
+                600.0,
+                Node::row(vec![(320.0, group("a")), (680.0, group("b"))]),
+            ),
+            (396.0, group("below")),
+        ]);
+        let mut d = ByHand::new(Node::row(vec![(1004.0, left), (400.0, group("right"))]));
+        let names = ["a", "b", "below", "right"];
+        let said = d.drag(1408.0, "below", &[-150.0, 150.0, -1000.0, 0.0], &names);
+        assert_eq!(said[0], [320.0, 530.0, 854.0, 550.0]);
+        assert_eq!(said[1], [320.0, 830.0, 1154.0, 250.0]);
+        assert_eq!(said[2], [35.0, 35.0, 74.0, 1330.0]);
+    }
+
+    /// #2961: a panel that needs 300 points is dragged narrower. It scrolls, the panels
+    /// farther off keep their widths, and no border goes the other way.
+    #[test]
+    fn a_panel_is_dragged_narrower_than_its_contents() {
+        let group = |n: &str| Node::tabs(&[n]);
+        let mut d = ByHand::new(Node::row(vec![
+            (300.0, group("project")),
+            (712.0, group("composition")),
+            (300.0, group("script")),
+            (400.0, group("effects")),
+        ]));
+        let names = ["project", "composition", "script", "effects"];
+        let said = d.drag(1724.0, "composition", &[10.0, 100.0, 40.0], &names);
+        assert_eq!(said[0], [300.0, 722.0, 290.0, 400.0]);
+        assert_eq!(said[1], [300.0, 812.0, 200.0, 400.0]);
+        assert_eq!(said[2], [300.0, 752.0, 260.0, 400.0]);
+        // Saved with the layout, and as before for a panel that nobody made narrower.
+        let saved = Layout::from_json(&d.dock.layout.to_json()).unwrap();
+        let cramped = |l: &Layout, i: usize| l.frames()[i].cramped;
+        assert_eq!(
+            [0, 1, 2, 3].map(|i| cramped(&saved, i)[0]),
+            [false, false, true, false]
+        );
+        let said = d.drag(1724.0, "composition", &[-60.0], &names);
+        assert_eq!(said[0], [300.0, 692.0, 320.0, 400.0]);
+        assert_eq!(cramped(&d.dock.layout, 2), [false; 2]);
+        assert!(!d.dock.layout.to_json().contains("cramped"));
     }
 
     #[test]
