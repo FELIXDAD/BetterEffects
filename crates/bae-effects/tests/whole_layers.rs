@@ -2841,6 +2841,8 @@ fn a_layer_that_shows_and_is_read_is_drawn_once() {
         target(),
         &[("ADBE Box Blur2", vec![(1, Value::Float(9.0))])],
     );
+    // (So that less of it shows than is read.)
+    let near = moved(near, [60.0, 0.0]);
     let far = with_effects(target(), &[("CC Vector Blur", Vec::new())]);
     let far = moved(far, [90.0, 0.0]);
     let large = |times: u32| blurred(solid("target", SIZE.map(|n| n * times)));
