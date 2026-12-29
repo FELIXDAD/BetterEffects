@@ -1172,7 +1172,7 @@
     get value() { return fromHost(H("sample", { path: this._p, attr: this._a })); },
     valueAtTime: function (t, preExpression) { return fromHost(H("sample", { path: this._p, attr: this._a, time: t, preExpression: !!preExpression })); },
     setValue: function (v) {
-      changes(this, "set value");
+      writes(this, "set value");
       this._write(g.__within(this, "setValue", 1, v));
     },
     _write: function (v) { H("set", { path: this._p, attr: this._a, value: toHost(v) }); },
@@ -1180,7 +1180,7 @@
       H("set", { path: this._p, attr: this._a, value: toHost(v), time: t, key: true, untold: untold });
     },
     setValueAtTime: function (t, v) {
-      changes(this, "set value at time");
+      writes(this, "set value at time");
       try { v = g.__within(this, "setValueAtTime", 2, v); }
       catch (e) {
         // AE has set the key before it looks at the value: it stays, with
@@ -1399,30 +1399,16 @@
     configurable: true,
     get: function () { return propInfo(this).spatial; },
   });
-  // What AE has hidden now (26.2.1): a property that is for layers in 3D on one in 2D, Position
-  // while its dimensions are separated and the three while they are not, what `shownWhile` has.
-  // It says what it is, and refuses changes.
-  function inThree(p) {
-    var layer = layerInfo(layerOf(p._p));
-    return layer.threeD || layer.kind === "camera" || layer.kind === "light";
-  }
-  function separated(p) { return fromHost(H("sample", { path: p._p, attr: "transform:separate_dimensions" })) === true; }
-  var HIDES = {
-    "transform:orientation": function (p) { return !inThree(p); },
-    "transform:rotation_x": function (p) { return !inThree(p); },
-    "transform:rotation_y": function (p) { return !inThree(p); },
-    "transform:position": separated,
-    "transform:position_x": function (p) { return !separated(p); },
-    "transform:position_y": function (p) { return !separated(p); },
-    "transform:position_z": function (p) { return !separated(p) || !inThree(p); },
-  };
+  // What AE has hidden now (26.2.1), the host's `hides` and what `shownWhile` has: it says what it
+  // is, and refuses changes.
+  var MAY_HIDE = /^(transform:(orientation$|rotation_[xy]$|position)|material:)/;
   function isHidden(p) {
-    if (p._shown) return !p._shown();
-    var hides = HIDES[p._a] || (p._a.slice(0, 9) === "material:" ? HIDES["transform:orientation"] : null);
-    return !!hides && hides(p);
+    return p._shown ? !p._shown() : MAY_HIDE.test(p._a) && H("hidden", { path: p._p, attr: p._a });
   }
   __lib.isHidden = isHidden;
   function changes(p, what) { if (isHidden(p)) hidden(what); }
+  // The same before a value is written: for the others the host looks as it writes it.
+  function writes(p, what) { if (p._shown && !p._shown()) hidden(what); }
 
   // `position.dimensionsSeparated` (AE: on the Position property).
   Object.defineProperty(Property.prototype, "dimensionsSeparated", {

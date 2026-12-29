@@ -1043,12 +1043,45 @@ impl RunState<'_, '_, '_> {
     }
 
     /// `setValue` (`key` false) or `setValueAtTime` (`key` true).
+    /// What AE has hidden on a layer now (26.2.1): what is for one in 3D while it is in 2D,
+    /// Position while its dimensions are separated, and the three while they are not.
+    fn hides(&self, path: &PrimPath, attr: &str) -> bool {
+        let stage = self.stage();
+        let is = |attr: &str| {
+            let on = stage.prim(path).and_then(|v| query::static_value(&v, attr));
+            on.and_then(|v| v.as_bool()) == Some(true)
+        };
+        let flat = || {
+            let kind = query::layer_kind(stage, path);
+            !is("three_d") && !matches!(kind.as_deref(), Some("camera" | "light"))
+        };
+        let hides = match attr {
+            "transform:position" => is("transform:separate_dimensions"),
+            "transform:position_x" | "transform:position_y" => !is("transform:separate_dimensions"),
+            "transform:position_z" => !is("transform:separate_dimensions") || flat(),
+            "transform:orientation" | "transform:rotation_x" | "transform:rotation_y" => flat(),
+            _ => attr.starts_with("material:") && flat(),
+        };
+        // (Shape groups have a Position, too.)
+        hides && query::is_layer(stage, path)
+    }
+
     fn set(&mut self, args: &Json) -> R {
         let path = path(args, "path")?;
         let attr = string(args, "attr")?;
         let key = args.get("key").and_then(Json::as_bool).unwrap_or(false);
         let value = arg(args, "value")?;
         view(self.stage(), &path)?;
+        if self.hides(&path, &attr) {
+            let what = if key {
+                "set value at time"
+            } else {
+                "set value"
+            };
+            return Err(format!(
+                "After Effects error: Can not “{what}” with this property, because the property or a parent property is hidden."
+            ));
+        }
         let t = seconds(args, "time").unwrap_or_else(|| self.now(&path));
         let kt = self.key_time(&path, t);
         let animated =
@@ -1573,37 +1606,14 @@ impl RunState<'_, '_, '_> {
         self.invoke("comp.set_settings", params)
     }
 
-    /// AE 26.2.1: the layers end where they did, the playhead stays inside, and so does the work
-    /// area; one that went to the end goes to the new one.
+    /// The playhead stays inside the new length (AE 26.2.1).
     fn set_comp_duration(&mut self, comp: &PrimPath, duration: Time) -> R {
-        let info = query::comp_info(self.stage(), comp).ok_or("expected composition")?;
-        let stage = self.stage();
-        let mut open = query::comp_layers(stage, comp);
-        open.retain(|l| {
-            let layer = stage.prim(l);
-            layer.is_none_or(|v| v.value("out_point").is_none())
-        });
-        // (Without one of its own a layer ends with the comp.)
-        let end = json!({"type": "time", "value": info.duration});
-        for layer in open {
-            let out = json!({"path": layer, "attr": "out_point", "value": end});
-            self.invoke("attr.set", out)?;
-        }
         let out = self.invoke(
             "comp.set_settings",
             json!({ "comp": comp, "duration": duration }),
         )?;
         let now = query::comp_info(self.stage(), comp).ok_or("expected composition")?;
         let last = now.playhead_time(now.duration);
-        let start = info.work_area.start.min(last);
-        let end = match info.work_area.end >= info.duration {
-            true => now.duration,
-            false => info.work_area.end.min(now.duration),
-        };
-        self.invoke(
-            "comp.set_work_area",
-            json!({ "comp": comp, "start": start, "end": end }),
-        )?;
         if self.comp_time(comp) > last {
             if let Some(view) = self.env.view {
                 view.set_time(&now, last);
@@ -2541,6 +2551,7 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             }))
         }
         "set" => s.set(args),
+        "hidden" => Ok(json!(s.hides(&path(args, "path")?, &string(args, "attr")?))),
         // After several values at once (`setValuesAtTimes`), at the comp's time.
         "pluginHears" => {
             let (path, attr) = (path(args, "path")?, string(args, "attr")?);

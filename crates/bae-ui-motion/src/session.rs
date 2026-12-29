@@ -2006,6 +2006,15 @@ impl Session {
         {
             return;
         }
+        // A comp that got shorter is at its last frame, not after it (AE 26.2.1).
+        for comp in &self.open_comps {
+            if let Some(at) = self.times.get_mut(comp)
+                && let Some(info) = query::comp_info(stage, comp)
+                && *at >= info.duration
+            {
+                *at = info.playhead_time(info.duration);
+            }
+        }
         self.selected_layers
             .retain(|l| stage.has_prim(l) && !query::is_locked(stage, l));
         self.selected_items.retain(|l| stage.has_prim(l));
