@@ -23,7 +23,7 @@ from presets import ask  # noqa: E402
 from use_mouse import RIGHT, press  # noqa: E402
 
 SETTINGS = {"previews.cache_frames_when_idle": False, "startup_repair.enable_home_screen": False}
-COMP = 'var c = app.project.items.addComp("C", 640, 360, 1, 4, 25); c.layers.addSolid([1, 0, 0], "Red", 640, 360, 1).selected = true; c.openInViewer(); 1'
+COMP = 'var c = app.project.items.addComp("C", 640, 360, 1, 4, 25); c.layers.addSolid([1, 0, 0], "Red", 640, 360, 1); c.openInViewer(); c.layer(1).selected = true; 1'
 EFFECTS = """var c = null, s = []; for (var i = 1; i <= app.project.numItems; i++) if (app.project.item(i).name == "C") c = app.project.item(i);
 var f = c.layer("Red").property("Effects"); for (var i = 1; i <= f.numProperties; i++) s.push(f.property(i).name); s.join()"""
 OURS = ("动态网格", "半调网点", "双色调", "像素抖动", "显像管屏幕", "棱镜色散", "流动渐变", "漏光", "素描排线", "蜂窝马赛克")
@@ -208,7 +208,7 @@ def from_before(old, exe, out, results):
         until(lambda: "org.bae.crt-screen" in settings(bae).get("disabled", []), 30, None)
         d.close_market()
         d.menu("效果", "风格化", "半调网点")
-        until(lambda: "半调网点" in d.effects(), 30, None)
+        results.add(bool(until(lambda: "半调网点" in d.effects(), 30, None)), "before: 半调网点 is on the layer")
         film = os.path.join(out, "before.bae").replace("\\", "/")
         d.script(f'app.project.save(new File("{film}")); 1')
         until(lambda: os.path.isfile(film), 30, "project")
