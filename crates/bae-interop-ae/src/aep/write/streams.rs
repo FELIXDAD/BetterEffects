@@ -72,7 +72,7 @@ pub(super) fn custom_data(param: &str, v: &Value) -> Result<Vec<u8>> {
         // As BAE 0.2.0 kept a palette.
         ("APC Colorama-0012", Value::Bytes(b)) if b.first() == Some(&b'[') => colorama_data(b),
         (liquify::PARAM, Value::FloatList(n)) => liquify::data(n),
-        ("ADBE MESH WARP-0004", Value::Bytes(b)) => mesh_warp::is_aes(b).then(|| b.to_vec()),
+        (mesh_warp::PARAM, Value::Bytes(b)) => mesh_warp::is_aes(b).then(|| b.to_vec()),
         ("Cryptomatte-0001" | "EXtractoR-0013", v) => exr_effects::encode(param, v),
         (_, Value::Bytes(b)) => Some(b.to_vec()),
         _ => None,

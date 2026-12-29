@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, RwLock};
 
-use bae_model::effect::curves;
+use bae_model::effect::{curves, mesh};
 use bae_model::{AttrSpec, PrimView, Time, Value, layer_styles};
 
 use crate::curve::Curve;
@@ -208,6 +208,12 @@ pub(crate) fn going(view: &PrimView<'_>, attr: &str, curve: Curve) -> Curve {
         Some(("ADBE CurvesCustom", 1)) => curve.going(|a, b, way| match (a, b) {
             (Value::FloatList(a), Value::FloatList(b)) => {
                 Some(Value::FloatList(curves::between(a, b, way)))
+            }
+            _ => None,
+        }),
+        Some(("ADBE MESH WARP", 4)) => curve.going(|a, b, way| match (a, b) {
+            (Value::Bytes(a), Value::Bytes(b)) => {
+                Some(Value::Bytes(mesh::between(a, b, way)?.into()))
             }
             _ => None,
         }),

@@ -44,6 +44,7 @@ pub(crate) mod layer_masks;
 mod layout;
 mod look_at;
 mod menu;
+mod mesh_points;
 mod motion_path;
 mod motion_sketch;
 mod navigator;

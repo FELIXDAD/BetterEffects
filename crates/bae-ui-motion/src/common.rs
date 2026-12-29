@@ -1233,6 +1233,33 @@ pub(crate) fn apply_edit_with(
     edit: Edit,
     also: &[PrimPath],
 ) {
+    edit_all(cx, session, path, attr, t, edit, also, None);
+}
+
+/// [`apply_edit`] whose command also gives another attribute of `path` its value.
+pub(crate) fn apply_edit_beside(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    path: &PrimPath,
+    attr: &str,
+    t: Time,
+    edit: Edit,
+    beside: (&str, Value),
+) {
+    edit_all(cx, session, path, attr, t, edit, &[], Some(beside));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn edit_all(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    path: &PrimPath,
+    attr: &str,
+    t: Time,
+    edit: Edit,
+    also: &[PrimPath],
+    beside: Option<(&str, Value)>,
+) {
     let peers_of = |stage: &Stage| {
         let mut peers = edit_peers(stage, session, path, attr);
         for p in also {
@@ -1340,6 +1367,9 @@ pub(crate) fn apply_edit_with(
                     json!({"path": p, "attr": attr, "time": time, "value": v})
                 })
                 .chain(also_keys)
+                .chain(beside.map(
+                    |(attr, value)| json!({"path": path, "attr": attr, "time": kt, "value": value}),
+                ))
                 .collect();
             keep_selected(cx.stage, session, &edits);
             // Timeline ▸ Enable Auto-keyframe keys numbers, vectors and

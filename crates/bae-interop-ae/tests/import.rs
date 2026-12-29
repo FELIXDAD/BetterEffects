@@ -2859,6 +2859,51 @@ fn curves_go_from_key_to_key_as_in_ae() {
     }
 }
 
+/// The keyframes of Mesh Warp's mesh are read, between two of them it is where After Effects
+/// has it, straight on or eased, and they come back from BAE's own `.aep` (keys_between).
+#[test]
+fn mesh_warp_goes_from_key_to_key_as_in_ae() {
+    use bae_model::effect::mesh::{MESHES, Mesh};
+    fn bytes(v: Option<&Value>) -> &[u8] {
+        match v {
+            Some(Value::Bytes(b)) => b,
+            other => panic!("{other:?}"),
+        }
+    }
+    let mut r = Run::new();
+    let report = import_aep(&mut r, "keys_between");
+    let pairs = between_keys(&r, &report.comps[0], "ADBE MESH WARP", "param:0004");
+    assert_eq!(pairs.len(), 2);
+    for (effect, spec, at, ae) in pairs {
+        let view = r.stage.prim(&effect).unwrap();
+        // After Effects' own meshes, and which keyframe's each is.
+        let kept = Mesh::all(bytes(view.value(MESHES)));
+        assert_eq!(kept.len(), 3);
+        let of = |grid: &[u8]| kept.iter().find(|m| m.makes(grid)).unwrap();
+        let mut ends = spec.keyframes.values().map(|k| of(bytes(Some(&k.value))));
+        let (from, to) = (ends.next().unwrap(), ends.next().unwrap());
+        assert_ne!(from, to);
+        let ae = bytes(Some(&ae));
+        let bae = bae_anim::keyed_value(&view, "param:0004", &spec, at);
+        let bae = bytes(bae.as_ref());
+        assert_eq!((bae.len(), &bae[..2]), (ae.len(), &ae[..2]));
+        let numbers = |g: &[u8]| {
+            let each = g[2..].as_chunks::<4>().0.iter();
+            each.map(|b| f32::from_le_bytes(*b)).collect::<Vec<_>>()
+        };
+        for (a, b) in numbers(bae).into_iter().zip(numbers(ae)) {
+            assert!((a - b).abs() < 1e-5, "{effect}: {a} {b}");
+        }
+        // And the mesh between them, as the viewer shows it.
+        let mesh = from.on_the_way(to, bae).unwrap();
+        let all = |m: &Mesh| m.vertices.clone().into_iter().flatten().flatten();
+        for (a, b) in all(&mesh).zip(all(of(ae))) {
+            assert!((a - b).abs() < 1e-5, "{effect}: {a} {b}");
+        }
+    }
+    assert_fresh_aep_round_trip("keys_between");
+}
+
 /// Liquify's mesh (build_liquify.py: pushed, at half, with keys) is BAE's grid
 /// with AE's nodes every 4 pixels, and comes back from BAE's own `.aep`.
 #[test]

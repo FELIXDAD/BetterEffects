@@ -1658,11 +1658,13 @@ fn param_row(
                         .and_then(|v| v.as_f64())
                         .unwrap_or(0.)
                     };
-                    edit = super::warp_grid::edit(
-                        ui,
-                        value.as_ref(),
-                        [number(2) as usize, number(1) as usize],
-                    );
+                    let cells = [number(2) as usize, number(1) as usize];
+                    let ctx = ui.ctx().clone();
+                    let mesh =
+                        super::warp_grid::mesh(&ctx, stage, effect, value.as_ref(), cells, now);
+                    if let Some((mesh, done)) = super::warp_grid::edit(ui, &mesh) {
+                        super::warp_grid::put(&ctx, cx, session, effect, now, mesh, done);
+                    }
                     return;
                 }
                 if let Some((_, current)) = &source_menu {

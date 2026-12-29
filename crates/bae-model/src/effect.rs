@@ -14,6 +14,7 @@
 pub mod camera_tracks;
 pub mod curves;
 pub mod exr;
+pub mod mesh;
 pub mod stabilizer;
 use indexmap::IndexMap;
 use schemars::JsonSchema;
