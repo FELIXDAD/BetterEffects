@@ -1,0 +1,4 @@
+### cargo clippy --locked -p bae-media -p bae-ui-motion --all-targets -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 43s
+### EXIT 0
+DONE
