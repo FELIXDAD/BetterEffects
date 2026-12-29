@@ -1162,6 +1162,8 @@ pub enum Colors {
     Kept,
     /// Each changed as if it were visible (a colour correction).
     PerPixel,
+    /// White, whatever they were.
+    White,
 }
 
 /// How much of a referenced layer an effect reads (AE's layer popup).

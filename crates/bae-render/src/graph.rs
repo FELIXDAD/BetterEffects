@@ -4656,6 +4656,16 @@ impl Builder<'_, '_> {
                 LayerContent::Footage(_) => at > 0,
                 _ => false,
             });
+        // One of the effects before it can leave white there, whatever there was.
+        let white_from = (effects.iter())
+            .position(|(e, _)| e.takes_file_colors())
+            .and_then(|at| {
+                let white = |(e, i): &(Arc<dyn Effect>, RenderEffect)| {
+                    e.transparency(&frame.params(i)).colors == Colors::White
+                };
+                let from = effects[..at].iter().rposition(white)?;
+                (effects[from + 1..at].iter().all(same_alpha)).then_some((from, at))
+            });
         let masked_after = match hidden_for {
             Some(at) => at.checked_sub(1),
             None => masked_after,
@@ -5261,6 +5271,14 @@ impl Builder<'_, '_> {
                 }
             }
             opaque = opaque && self.still_opaque(&*effect, &instance, &frame, input_id);
+            if let Some((from, at)) = white_from
+                && from == i
+                && !opaque
+                && let Some(put_back) = self.effects.get(crate::effect::KEPT_COLORS_ID).cloned()
+            {
+                let rect = rois[i + 1];
+                below = Some((at, put_back, self.white(rect, scale)));
+            }
             let node = self.next_effect(
                 &mut kept,
                 comp,
@@ -6427,6 +6445,13 @@ impl Builder<'_, '_> {
         })
     }
 
+    /// What is transparent after an effect that leaves white there ([`Colors::White`]).
+    fn white(&mut self, roi: IRect, scale: f64) -> NodeId {
+        let all = roi.inflate(1).to_rect();
+        let all = all.transformed_bounds(&scale_affine(1.0 / scale));
+        self.fill([1.0; 4], all, roi, scale)
+    }
+
     /// A solid as an image of `roi`.
     fn fill(&mut self, color: [f32; 4], rect: Rect, roi: IRect, scale: f64) -> NodeId {
         let key = hash_of(&(
@@ -6580,6 +6605,7 @@ impl Builder<'_, '_> {
             _ if kept.left == 0 => None,
             (Colors::Kept, colors) => Some(colors.unwrap_or(input)),
             (Colors::PerPixel, Some(colors)) => Some(apply(colors)?),
+            (Colors::White, _) => Some(self.white(rect, scale)),
             _ => None,
         };
         Ok(node)
@@ -8072,7 +8098,9 @@ impl KeptColors {
         let before = &effects[..last.unwrap_or(0)];
         let mut kept = Self {
             last,
-            hidden: before.iter().any(|e| of(e).colors == Colors::Kept),
+            hidden: before
+                .iter()
+                .any(|e| matches!(of(e).colors, Colors::Kept | Colors::White)),
             left: 0,
             colors: None,
         };

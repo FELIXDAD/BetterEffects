@@ -647,6 +647,21 @@ const BEYOND_MASKS: &[&str] = &[
     "CC WarpoMatic",
 ];
 
+/// Effects after which all that is transparent is white (AE 26.2.1, each as it is put on, and
+/// Motion Tile with more tiles around the picture).
+const LEAVE_WHITE: &[&str] = &[
+    "ADBE BEZMESH",
+    "ADBE Checkerboard",
+    "ADBE Circle",
+    "ADBE Grid",
+    "ADBE MESH WARP",
+    "ADBE RESHAPE",
+    "ADBE SCHMEAR",
+    "ADBE Solid Composite",
+    "ADBE Strobe",
+    "ADBE Tile",
+];
+
 /// Effects whose bump map is made of the colours of a layer, its transparent pixels'
 /// included ([`Effect::sees_colors_under`]). They are in [`BEYOND_MASKS`].
 const SEE_COLORS: &[&str] = &["CC Blobbylize", "CC Glass", "CC Hair", "CC Plastic"];
@@ -661,6 +676,7 @@ pub(crate) fn told(effect: Arc<dyn Effect>, draws_for: Option<&str>) -> Arc<dyn 
         _ if ALPHA_ONLY.contains(&name) => Some(Colors::Kept),
         _ if PER_PIXEL.contains(&name) => Some(Colors::PerPixel),
         _ if BY_CONTROLS.contains(&name) => None,
+        _ if LEAVE_WHITE.contains(&name) => Some(Colors::White),
         _ => Some(Colors::Lost),
     };
     let range = if obsolete {

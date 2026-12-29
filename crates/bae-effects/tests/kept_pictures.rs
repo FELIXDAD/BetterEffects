@@ -394,7 +394,7 @@ impl Effect for Reveals {
 /// An effect that makes a picture opaque shows the colours its file has under transparent
 /// pixels (Shift Channels, AE 26.2.1): on the picture, on a comp with it, after an effect that
 /// changes the colours, and on an adjustment layer. A blur before it, or a scaled layer in the
-/// comp, leaves black there. A plug-in gets the same.
+/// comp, leaves black there, and a Motion Tile white. A plug-in gets the same.
 #[test]
 fn what_a_file_hides_comes_up_with_its_alpha() {
     let Some(gpu) = common::context() else {
@@ -476,6 +476,7 @@ fn what_a_file_hides_comes_up_with_its_alpha() {
         vec![layer, picture("a", &file)]
     };
     let blur = ("ADBE Gaussian Blur 2", vec![(1, Value::Float(6.0))]);
+    let tile = ("ADBE Tile", Vec::new());
     let (green, black) = ([0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]);
     let small = |l: &mut RenderLayer| l.transform = DAffine2::from_scale(DVec2::splat(0.7));
     let cases = || {
@@ -499,6 +500,24 @@ fn what_a_file_hides_comes_up_with_its_alpha() {
                 black,
             ),
             ("a scaled layer", vec![with(nested(&small), &[])], black),
+            (
+                "after a Motion Tile",
+                vec![with(picture("a", &file), std::slice::from_ref(&tile))],
+                [1.0; 4],
+            ),
+            (
+                "a scaled layer after a Motion Tile",
+                vec![with(nested(&small), std::slice::from_ref(&tile))],
+                [1.0; 4],
+            ),
+            (
+                "after a Motion Tile and Invert",
+                vec![with(
+                    picture("a", &file),
+                    &[tile.clone(), ("ADBE Invert", Vec::new())],
+                )],
+                black,
+            ),
         ]
     };
     let drawer = || {
