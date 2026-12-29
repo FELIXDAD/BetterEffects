@@ -788,9 +788,12 @@ impl AppMenu {
                 }
             }
             let label = c.spec.label(&cx);
-            if label.is_some() && label != c.label {
-                c.item
-                    .set_text(&native_text(label.as_deref().unwrap_or_default()));
+            if label != c.label {
+                // (Without one it has its own title, again too.)
+                c.item.set_text(&match &label {
+                    Some(label) => native_text(label),
+                    None => menu_text(c.spec.display_title(), c.spec.mnemonic),
+                });
                 c.label = label;
             }
             if keys_changed {

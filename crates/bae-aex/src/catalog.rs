@@ -14,7 +14,9 @@ use bae_aex_host::ipc::{CLOSED, EffectInfo, NO_RUNNER, Runner, RunnerError, TOO_
 pub use bae_aex_host::ipc::{NOT_HERE, NOT_PROVIDED};
 use bae_aex_host::model::effect_def;
 use bae_aex_host::pipl::{MatchName, PluginDescriptor};
-use bae_aex_host::scan::{Found, Installed, NO_CODE, NO_EFFECT, SHUT, is_adobes, scan};
+use bae_aex_host::scan::{
+    Found, Installed, LEADS_NOWHERE, NO_CODE, NO_EFFECT, SHUT, is_adobes, scan,
+};
 use bae_app::Owner;
 use bae_model::ColdCollect;
 use bae_plugin::{AppEffectRegistries, Notice, NoticeKind, Notices};
@@ -183,6 +185,8 @@ pub enum NotLoaded<'a> {
     Forbidden,
     /// It may not be read, or its folder.
     NoAccess,
+    /// It is an alias to what is not there now.
+    LeadsNowhere,
     /// The user closed the window it asked something in: to sign in, for its licence.
     Closed,
     /// There is no effect in it, as far as it can be read.
@@ -228,6 +232,7 @@ impl<'a> NotLoaded<'a> {
             (NO_RUNNER, NotLoaded::Runner),
             (NO_CODE, NotLoaded::OtherComputer),
             (NO_EFFECT, NotLoaded::NoEffect),
+            (LEADS_NOWHERE, NotLoaded::LeadsNowhere),
             (CLOSED, NotLoaded::Closed),
         ];
         known
@@ -1873,6 +1878,7 @@ mod tests {
                 Some(N::Runner),
             ),
             (format!("X.aex: {NO_CODE}: Glow"), Some(N::OtherComputer)),
+            (LEADS_NOWHERE.into(), Some(N::LeadsNowhere)),
             ("X.aex: GLOBAL_SETUP failed (512)".into(), Some(N::Closed)),
             (
                 "X.aex: GLOBAL_SETUP failed (513): No licence.".into(),

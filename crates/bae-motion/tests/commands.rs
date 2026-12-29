@@ -4352,6 +4352,41 @@ fn a_presets_shapes_go_into_an_empty_shape_layer_or_a_new_one() {
     assert_eq!(fx.stage.children(&parent).len(), 1);
 }
 
+/// A mask pasted into another layer is as far from its middle, for text and shapes their
+/// origin, as it was in its own; so are its keyframes (AE 26.2.1).
+#[test]
+fn a_pasted_mask_goes_by_the_middle_of_the_layer() {
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let large = fx.layer(&comp, "solid", json!({"size": [640, 360]}));
+    let small = fx.layer(&comp, "solid", json!({"size": [200, 100]}));
+    let text = fx.layer(&comp, "text", json!({"text": "Hi"}));
+    let mask = fx.run(
+        "mask.create",
+        json!({"layer": large, "kind": "rect", "position": [140.0, 160.0], "size": [200.0, 120.0]}),
+    );
+    let mask = p(mask["mask"].as_str().unwrap());
+    let corner = |fx: &Fx, mask: &PrimPath| {
+        let Some(Value::Bezier(path)) = fx.value(mask, "path") else {
+            panic!("no path");
+        };
+        let least = |i: usize| path.vertices.iter().map(|v| v[i]).fold(f64::MAX, f64::min);
+        [least(0), least(1)]
+    };
+    let at = corner(&fx, &mask);
+    let items = bae_motion::content::copy_content(&fx.stage, std::slice::from_ref(&mask));
+    for (to, by) in [
+        (&text, [-320.0, -180.0]),
+        (&small, [-220.0, -130.0]),
+        (&large, [0.0, 0.0]),
+    ] {
+        let parent = to.child("masks").unwrap();
+        let out = fx.run("content.paste", json!({"parent": parent, "items": items}));
+        let pasted = p(out["prims"][0].as_str().unwrap());
+        assert_eq!(corner(&fx, &pasted), [at[0] + by[0], at[1] + by[1]], "{to}");
+    }
+}
+
 /// A comp may be called "layers", as what holds the layers of a comp is: what
 /// is copied in it goes where it goes from any other.
 #[test]

@@ -1713,6 +1713,51 @@ fn path_property_methods_and_create_path() {
     assert!(!shifted.closed);
 }
 
+/// Another layer's mask path in an expression: it is as far from the middle of a solid, or
+/// the origin of a text, as it is there; what `points()` gives is put where it says
+/// (AE 26.2.1, a solid as large as the comp and one of 200 by 100).
+#[test]
+fn a_path_from_another_layer_goes_by_the_middle() {
+    let s = stage(|b| {
+        let path = |b: &mut B<'_, '_>, layer: &str, source: Option<&str>| {
+            let mask = format!("{layer}/masks/m1");
+            b.prim(&format!("{layer}/masks"), PrimType::FOLDER)
+                .prim(&mask, PrimType::MASK)
+                .set(&mask, "name", "Mask 1");
+            match source {
+                Some(source) => b.expr(&mask, "path", rect_path(), source),
+                None => b.set(&mask, "path", rect_path()),
+            };
+        };
+        let solid = b.layer(MAIN, "Solid", "solid");
+        path(b, &solid, None);
+        let text = b.layer(MAIN, "Text", "text");
+        path(b, &text, None);
+        let of = |from: &str| format!(r#"thisComp.layer("{from}").mask(1).maskPath"#);
+        for (to, kind) in [("T", "text"), ("S", "solid")] {
+            for from in ["Solid", "Text"] {
+                let layer = b.layer(MAIN, &format!("{to}_of_{from}"), kind);
+                path(b, &layer, Some(&of(from)));
+            }
+        }
+        let layer = b.layer(MAIN, "points", "text");
+        let points = format!("createPath({}.points(), [], [], true)", of("Solid"));
+        path(b, &layer, Some(&points));
+    });
+    let ec = eval(&s, 0.0);
+    assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+    let first = |name: &str| {
+        let layer = ec.layers.iter().find(|l| &*l.name == name).unwrap();
+        layer.masks[0].shape.vertices[0]
+    };
+    let (w, h) = (f64::from(ec.width) / 2.0, f64::from(ec.height) / 2.0);
+    assert_eq!(first("T_of_Solid"), [100.0 - w, 100.0 - h]);
+    assert_eq!(first("T_of_Text"), [100.0, 100.0]);
+    assert_eq!(first("S_of_Solid"), [100.0, 100.0]);
+    assert_eq!(first("S_of_Text"), [100.0 + w, 100.0 + h]);
+    assert_eq!(first("points"), [100.0, 100.0]);
+}
+
 /// Shape layer contents: content(name / index) down to a path, a fill and the
 /// group's transform, with AE's property names.
 #[test]

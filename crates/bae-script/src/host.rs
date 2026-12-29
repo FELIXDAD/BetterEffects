@@ -2348,7 +2348,11 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             if let Some(style) = style_value(&p, &attr).filter(|_| !s.stage().has_prim(&p)) {
                 return Ok(style_to_script(style, &style.initial()));
             }
-            view(s.stage(), &p)?;
+            let prim = view(s.stage(), &p)?;
+            // (A mask's as it is drawn, `bae_motion::text_path::MASK_MODE`.)
+            if attr == "mode" && prim.is_a(&PrimType::MASK) {
+                return Ok(json!(bae_motion::text_path::mask_mode(s.stage(), &p)));
+            }
             let t = seconds(args, "time").unwrap_or_else(|| s.now(&p));
             let value = if args["preExpression"].as_bool() == Some(true) {
                 s.sample(&p, &attr, t)

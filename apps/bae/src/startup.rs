@@ -229,8 +229,13 @@ fn plugged_presets(app: &App) -> bae_ui_motion::FindPlugged {
     let tr = |s: &str| bae_ui::tr(s).to_owned();
     Box::new(move || {
         let files = runtime.iter().flat_map(|r| r.presets());
-        files
-            .map(|f| (tr(&f.plugin_name), tr(&f.name), f.path))
-            .collect()
+        let presets = files.map(|f| bae_ui_motion::PluggedPreset {
+            plugin: tr(&f.plugin_name),
+            name: tr(&f.name),
+            // (In English there is nothing else to find it by: who has BAE so types so.)
+            also: format!("{}\n{}", f.name, f.plugin_name),
+            path: f.path,
+        });
+        presets.collect()
     })
 }

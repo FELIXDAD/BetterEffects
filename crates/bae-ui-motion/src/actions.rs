@@ -4066,6 +4066,8 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         }
         ids::DUPLICATE if !effects_group && !content.is_empty() => {
             cx.invoke_with("content.duplicate", json!({ "prims": content }));
+            let parents = content.iter().filter_map(PrimPath::parent).collect();
+            crate::masks::select_added(stage, &mut s, parents);
         }
         ids::DELETE if keys.is_empty() && !content.is_empty() => {
             cx.invoke_with("content.delete", json!({ "prims": content }));
@@ -4091,6 +4093,8 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             if targets.is_empty() {
                 why::say(cx, id, why::not_taken(stage, &s, id));
             }
+            let parents = targets.iter().map(|(parent, _)| parent.clone()).collect();
+            crate::masks::select_added(stage, &mut s, parents);
             for (parent, at) in targets {
                 cx.invoke_with(
                     "content.paste",

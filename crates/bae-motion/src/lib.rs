@@ -204,6 +204,8 @@ pub use time::{
 pub fn register_commands(r: &mut CommandRegistry) {
     // Every rename takes along what names the old name.
     rename::follow_renames();
+    // The mask a text goes along has the mode AE gives it, whatever command puts it there.
+    bae_model::after_each_command(text_path::settle);
     let results = [
         r.register(CreateComp),
         r.register(items::DuplicateItems),

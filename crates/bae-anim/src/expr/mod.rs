@@ -656,7 +656,11 @@ pub(crate) fn evaluate(ctx: &Ctx<'_>, cx: &Cx<'_, '_>, e: &ExprProp) -> Value {
         swap_deferred(true);
         return pre;
     }
-    let value = match result.and_then(|js| to_value(js, &pre, e.range, third(&e.attr))) {
+    let result = result.and_then(|js| {
+        let value = to_value(js.clone(), &pre, e.range, third(&e.attr))?;
+        Ok(from_its_layer(cx, &js, value))
+    });
+    let value = match result {
         Ok(v) => v,
         Err(msg) => {
             count(&e.source, Run::Error);
@@ -670,6 +674,30 @@ pub(crate) fn evaluate(ctx: &Ctx<'_>, cx: &Cx<'_, '_>, e: &ExprProp) -> Value {
         }
     });
     value
+}
+
+/// `value`, which an expression gave as `js`: another layer's path comes as far from the
+/// middle as it is there ([`crate::eval::CompiledLayer::path_middle`]).
+fn from_its_layer(cx: &Cx<'_, '_>, js: &rquickjs::Value<'_>, value: Value) -> Value {
+    let Value::Bezier(path) = &value else {
+        return value;
+    };
+    let from = js
+        .as_object()
+        .and_then(|o| o.get::<_, Option<Vec<f64>>>("__middle").ok().flatten());
+    let (Some([x, y]), Some(comp)) = (from.as_deref(), scope_comp(cx.comp)) else {
+        return value;
+    };
+    let to = comp.layers[cx.layer].path_middle(&comp);
+    let (dx, dy) = (to[0] - x, to[1] - y);
+    if (dx, dy) == (0.0, 0.0) {
+        return value;
+    }
+    let mut path = bae_model::BezierPath::clone(path);
+    for v in &mut path.vertices {
+        *v = [v[0] + dx, v[1] + dy];
+    }
+    Value::Bezier(path.into())
 }
 
 /// `e` was stopped in this scope already, at another time or for another unit
@@ -3344,7 +3372,11 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
                     return throw(&ctx, &format!("property {attr} does not exist"));
                 };
                 let layer = &comp.layers[li];
-                property_value(&ctx, layer, own(&prim, layer), &attr, &v)
+                let value = property_value(&ctx, layer, own(&prim, layer), &attr, &v)?;
+                if let (Value::Bezier(_), Some(path)) = (&v, value.as_object()) {
+                    path.set("__middle", layer.path_middle(&comp).to_vec())?;
+                }
+                Ok(value)
             },
         )?,
     )?;

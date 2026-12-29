@@ -1221,6 +1221,16 @@ impl<'a> Reader<'a> {
                         for (name, setting) in &f.settings {
                             set(&mut t.spec, name, setting.clone());
                         }
+                        // The Footage panel's in and out point, where they are set.
+                        let points = it.chunk.child(b"ftgi").map(|c| Fields(c.data));
+                        let point = |at| points.as_ref()?.ratio(at, at + 4);
+                        let (first, end) = (point(0).unwrap_or(0.0), point(8).unwrap_or(-1.0));
+                        if first > 0.0 {
+                            set(&mut t.spec, "footage:in", time(first));
+                        }
+                        if end > first {
+                            set(&mut t.spec, "footage:out", time(end));
+                        }
                     }
                 }
                 None => {

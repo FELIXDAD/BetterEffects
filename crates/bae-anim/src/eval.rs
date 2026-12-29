@@ -1617,6 +1617,10 @@ fn compile_layer(
             .map(|f| stage.children(&f))
             .unwrap_or_default()
     };
+    // The mask a text goes along, in a project from before its own mode counted: None.
+    let along = (kind == LayerKind::Text && !setting_bool(v, lt, l::TEXT_PATH_MASK_MODE))
+        .then(|| setting_ref(v, l::TEXT_PATH))
+        .flatten();
     let masks = child_prims(l::MASKS)
         .into_iter()
         .filter_map(|mp| {
@@ -1632,7 +1636,10 @@ fn compile_layer(
                     .and_then(Value::as_str)
                     .unwrap_or(mv.name())
                     .to_owned(),
-                mode: setting_str(&mv, mt, mk::MODE).unwrap_or_else(|| "add".into()),
+                mode: match along.as_ref() == Some(&mp) {
+                    true => "none".into(),
+                    false => setting_str(&mv, mt, mk::MODE).unwrap_or_else(|| "add".into()),
+                },
                 inverted: setting_bool(&mv, mt, mk::INVERTED),
                 shape: Prop::read(
                     &mv,
@@ -4713,6 +4720,17 @@ impl CompiledLayer {
             CompiledSource::Comp { size, .. } => *size,
             CompiledSource::None => (comp.width, comp.height),
         }
+    }
+
+    /// The point of the layer's own pixels AE takes a path from one layer to another by: a
+    /// path expression that gives another layer's path puts it as far from here as it is from
+    /// there in that layer. (Text and shapes have it at their origin.)
+    pub(crate) fn path_middle(&self, comp: &CompiledComp) -> [f64; 2] {
+        if matches!(self.kind, LayerKind::Text | LayerKind::Shape) {
+            return [0.0; 2];
+        }
+        let (w, h) = self.source_size(comp);
+        [f64::from(w) / 2.0, f64::from(h) / 2.0]
     }
 
     /// AE's `hasVideo` / `hasAudio`: what the layer's source carries (a pre-comp

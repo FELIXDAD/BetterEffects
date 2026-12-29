@@ -2071,6 +2071,19 @@ fn asset(
         word(&mut ftgi, 4, 1);
         word(&mut ftgi, 8, u32::MAX);
         word(&mut ftgi, 12, 600);
+        // The Footage panel's in and out point (the end of the last frame, AE 26.2.1); as
+        // above from the first frame to the last.
+        let base = match value(t, "frame_rate") {
+            Some(Value::FrameRate(rate)) => rate.num,
+            _ => 600,
+        };
+        let (first, end) = (time(t, "footage:in", 0.), time(t, "footage:out", 0.));
+        if first > 0. {
+            time_pair(&mut ftgi, 0, first, base);
+        }
+        if end > first && end < time(t, "duration", f64::MAX) {
+            time_pair(&mut ftgi, 8, end, base);
+        }
         out.leaf(b"ftgi", &ftgi);
         out.text("");
     };

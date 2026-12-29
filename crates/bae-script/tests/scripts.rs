@@ -4255,6 +4255,25 @@ fn scripts_publish_essential_properties() {
     );
 }
 
+/// The mask a text is put on goes to None and can be set back to Add, all in one script that made
+/// the layer as well (AE 26.2.1): the commands of a script are one step, each does its own part.
+#[test]
+fn the_mask_of_a_texts_path_goes_to_none_and_back() {
+    let out = Fx::new().ok(
+        r#"
+        var c = app.project.items.addComp("C", 640, 360, 1, 4, 25), t = c.layers.addText("along"), said = [], names = {};
+        names[MaskMode.ADD] = "add"; names[MaskMode.NONE] = "none";
+        function mask() { var m = t.property("ADBE Mask Parade").addProperty("ADBE Mask Atom"), s = new Shape(); s.vertices = [[0, 0], [90, 0], [90, 40], [0, 40]]; s.closed = true; m.property("ADBE Mask Shape").setValue(s); return m.name; }
+        function mode(n) { return names[t.mask(n).maskMode]; }
+        var one = mask(), two = mask(), path = t.property("ADBE Text Properties").property("ADBE Text Path Options").property("ADBE Text Path");
+        said.push(mode(one)); path.setValue(1); said.push(mode(one)); t.mask(one).maskMode = MaskMode.ADD; said.push(mode(one));
+        path.setValue(2); said.push(mode(one), mode(two));
+        said
+    "#,
+    );
+    assert_eq!(out, json!(["add", "none", "add", "add", "none"]));
+}
+
 /// Vertical text, a marker's cue point parameters, and the footage nothing
 /// uses (AE 26.2.1).
 #[test]

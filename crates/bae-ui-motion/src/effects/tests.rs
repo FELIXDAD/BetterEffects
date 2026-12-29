@@ -2035,8 +2035,20 @@ fn presets_of_plug_ins_are_listed_in_a_folder_with_their_name() {
     let top = (String::new(), "Top".to_owned());
     assert_eq!(listed(), std::slice::from_ref(&top));
     let moves = ("Moves".to_owned(), "Slide In".to_owned());
-    *loaded.lock().unwrap() = vec![(moves.0.clone(), moves.1.clone(), plug_in)];
-    assert_eq!(listed(), [top.clone(), moves]);
+    let slide = |name: &str, also: &str| crate::presets::PluggedPreset {
+        plugin: moves.0.clone(),
+        name: name.into(),
+        also: also.into(),
+        path: plug_in.clone(),
+    };
+    *loaded.lock().unwrap() = vec![slide(&moves.1, "")];
+    assert_eq!(listed(), [top.clone(), moves.clone()]);
+    // In Chinese it is called otherwise at once, and is found by its English name, too.
+    *loaded.lock().unwrap() = vec![slide("滑入", "Slide In")];
+    assert_eq!(listed(), [top.clone(), (moves.0.clone(), "滑入".into())]);
+    let entries = index.entries();
+    let finds = |text: &str| entries.iter().filter(|e| e.find.contains(text)).count();
+    assert_eq!((finds("滑入"), finds("slide in")), (1, 1));
     loaded.lock().unwrap().clear();
     assert_eq!(listed(), [top]);
 }

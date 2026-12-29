@@ -8,7 +8,7 @@ mod common;
 use std::path::Path;
 use std::sync::Arc;
 
-use bae_model::{EffectDef, PrimPath, Time, Value};
+use bae_model::{EffectDef, ParamKind, PrimPath, Time, Value};
 use bae_render::input::TrackMatte;
 use bae_render::testing::{read_pixels, with_pictures_kept_whole};
 use bae_render::{
@@ -231,9 +231,13 @@ fn bump_maps_are_made_of_all_the_colours_of_a_file() {
     let draw = |name: &str, file: &Path| {
         let mut comp = RenderComp::new(PrimPath::new("/comps/main").unwrap(), 240, 160);
         let mut layer = picture("a", file);
+        // The bump map is the layer itself, as when the effect is put on.
+        let own = Value::PrimRef(layer.path.clone());
+        let def = common::builtin(name).registered_def();
+        let maps = (def.params.iter()).filter(|p| matches!(p.kind, ParamKind::Layer));
         layer.effects = vec![RenderEffect {
             path: layer.path.child("fx").unwrap(),
-            ..instance(name, Vec::new())
+            ..instance(name, maps.map(|p| (p.id, own.clone())).collect())
         }];
         comp.layers = vec![layer];
         let request = RenderRequest {
@@ -439,7 +443,7 @@ fn what_a_file_hides_comes_up_with_its_alpha() {
             ("an adjustment layer", adjustment(), green),
             (
                 "after a blur",
-                vec![with(picture("a", &file), &[blur.clone()])],
+                vec![with(picture("a", &file), std::slice::from_ref(&blur))],
                 black,
             ),
             ("a scaled layer", vec![with(nested(&small), &[])], black),
