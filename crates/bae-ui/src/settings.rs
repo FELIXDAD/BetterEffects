@@ -352,6 +352,15 @@ pub struct Note {
     pub path: String,
 }
 
+/// Memory & CPU ▸ Performance Level.
+#[derive(Clone, Copy)]
+pub struct Levels {
+    /// The level Automatic is on this computer, as the preference has it.
+    pub automatic: &'static str,
+    /// What a level decides here ([`bae_prefs::keys::LEVEL_DETAILS`]).
+    pub details: fn(&str) -> Vec<(&'static str, Value)>,
+}
+
 /// Memory & CPU ▸ GPU Memory, in bytes.
 #[derive(Clone, Copy)]
 pub struct GraphicsMemory {
@@ -382,6 +391,7 @@ pub struct SettingsDialog {
     audio_device: String,
     system_output: String,
     audio_outputs: std::sync::Arc<[(String, String)]>,
+    levels: Option<Levels>,
     /// The graphics cards of this computer, and the one in use.
     graphics_cards: Vec<String>,
     graphics_card: String,
@@ -535,6 +545,22 @@ impl SettingsDialog {
     }
 
     /// Known once the GPU is in use; set before [`Self::open`].
+    pub fn set_levels(&mut self, levels: Levels) {
+        self.levels = Some(levels);
+    }
+
+    /// The details show what the level stands for, not what somebody once set.
+    fn show_level(&mut self) {
+        let level = self.draft.str(bae_prefs::keys::PERFORMANCE_LEVEL);
+        if let Some(levels) = self.levels
+            && level != "custom"
+        {
+            let details = (levels.details)(level);
+            self.draft.show_level(&details);
+        }
+    }
+
+    /// Known once the GPU is in use; set before [`Self::open`].
     pub fn set_gpu_memory(&mut self, memory: Option<GraphicsMemory>) {
         self.gpu_memory = memory;
     }
@@ -550,6 +576,7 @@ impl SettingsDialog {
         if let Some(total) = self.installed_ram {
             self.draft.set_installed_ram(total);
         }
+        self.show_level();
         self.open = true;
         self.confirm_reset = false;
         self.save_theme_name = None;
@@ -581,6 +608,9 @@ impl SettingsDialog {
             self.display_changed |= visual_setting(key);
             if key == "disk.disk_cache_folder" {
                 self.request_disk_measurement();
+            }
+            if key == bae_prefs::keys::PERFORMANCE_LEVEL {
+                self.show_level();
             }
         }
     }
@@ -924,6 +954,13 @@ impl SettingsDialog {
             }
             Item::Info(note, "") => {
                 ui.add(egui::Label::new(tr(note)).wrap());
+            }
+            // A sentence of the host's, as wide as the page.
+            Item::Info("", value)
+                if let Some((_, text)) = self.infos.iter().find(|(p, _)| p == value)
+                    && text.chars().count() > 40 =>
+            {
+                ui.add(egui::Label::new(text).wrap());
             }
             Item::Info(label, value) => {
                 ui.horizontal(|ui| {
@@ -1303,6 +1340,39 @@ impl SettingsDialog {
                                 let name = names[selected].to_owned();
                                 self.draft.select_expression_theme(&name);
                             }
+                        }
+                    }
+                    Style::Dropdown if p.key == bae_prefs::keys::PERFORMANCE_LEVEL => {
+                        self.label(ui, shown);
+                        let name = |key: &str| {
+                            let option = options.iter().find(|option| option.value == key);
+                            option.map_or("", |option| tr(option.label))
+                        };
+                        let automatic = match self.levels {
+                            Some(levels) => format!(
+                                "{} ({})",
+                                name("auto"),
+                                tr("now: {level}").replace("{level}", name(levels.automatic))
+                            ),
+                            None => name("auto").to_owned(),
+                        };
+                        // (Custom is what it becomes, not what one chooses.)
+                        let shown: Vec<_> = (options.iter())
+                            .filter(|option| option.value != "custom" || current == "custom")
+                            .collect();
+                        let names: Vec<_> = (shown.iter())
+                            .map(|option| match option.value {
+                                "auto" => automatic.as_str(),
+                                _ => tr(option.label),
+                            })
+                            .collect();
+                        let selected = shown.iter().position(|option| option.value == current);
+                        let mut selected = selected.unwrap_or(0);
+                        let r = tall(ui, |ui| {
+                            widgets::dropdown(ui, p.key, &mut selected, &names, 220.0)
+                        });
+                        if r.changed() {
+                            self.set(p.key, shown[selected].value);
                         }
                     }
                     Style::Dropdown => {

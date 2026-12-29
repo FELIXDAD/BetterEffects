@@ -50,7 +50,8 @@ impl GpuMemory {
     /// [`Self::limit`] with another [`max_percent`].
     pub fn share_now(&self, percent: u32) -> u64 {
         let room = ROOM_ON_CARD.load(Ordering::Relaxed);
-        self.limit_with(percent, room, bae_gpu::small_card())
+        let limit = self.limit_with(percent, room, bae_gpu::small_card());
+        limit.min(most_of_the_level())
     }
 
     /// [`Self::share_now`] with `room` on a graphics card ([`room_on_card`]); 0: not known.
@@ -84,6 +85,15 @@ impl GpuMemory {
             true => (self.total / 100 * percent).min(self.budget / 100 * 92),
             false => self.budget / 100 * percent,
         }
+    }
+}
+
+/// No more than this whatever the card has ([`bae_gpu::level::Limits::most`]). (A test's
+/// device may be of any level.)
+fn most_of_the_level() -> u64 {
+    match cfg!(test) {
+        true => u64::MAX,
+        false => bae_gpu::level::now().most,
     }
 }
 
@@ -362,6 +372,7 @@ pub fn take_crowded() -> Option<Crowded> {
 fn note_if_crowded(memory: GpuMemory) {
     static SAID: AtomicBool = AtomicBool::new(false);
     let own_limit = memory.share(max_percent(), bae_gpu::small_card());
+    let own_limit = own_limit.min(most_of_the_level());
     // (Whoever set a limit of their own knows why.)
     if MOST.load(Ordering::Relaxed) > 0 {
         return;
@@ -569,12 +580,11 @@ pub fn preview_ram() -> &'static SharedBudget {
     &RAM
 }
 
-/// Default of [`max_percent`].
-pub const DEFAULT_MAX_PERCENT: u32 = 80;
 /// Range of [`set_max_percent`].
 pub const MAX_PERCENT_RANGE: std::ops::RangeInclusive<u32> = 20..=95;
 
-static MAX_PERCENT: AtomicU32 = AtomicU32::new(DEFAULT_MAX_PERCENT);
+/// [`set_max_percent`]; 0: as the performance level says.
+static MAX_PERCENT: AtomicU32 = AtomicU32::new(0);
 /// [`cache_scale`] in 1/1000.
 static SCALE: AtomicU32 = AtomicU32::new(FULL);
 static EPOCH: AtomicU64 = AtomicU64::new(0);
@@ -603,8 +613,8 @@ const STILL_TIGHT: u32 = 3;
 const TIGHT_FOR_LONG: u32 = 5;
 
 /// Sets the limit: `percent` of the system's GPU memory budget for BAE
-/// (clamped to [`MAX_PERCENT_RANGE`]). Takes effect at the watcher's next
-/// look.
+/// (clamped to [`MAX_PERCENT_RANGE`]), whatever the performance level says. Takes effect at
+/// the watcher's next look.
 pub fn set_max_percent(percent: u32) {
     let percent = percent.clamp(*MAX_PERCENT_RANGE.start(), *MAX_PERCENT_RANGE.end());
     MAX_PERCENT.store(percent, Ordering::Relaxed);
@@ -612,7 +622,10 @@ pub fn set_max_percent(percent: u32) {
 
 /// The limit in percent of the system's GPU memory budget.
 pub fn max_percent() -> u32 {
-    MAX_PERCENT.load(Ordering::Relaxed)
+    match MAX_PERCENT.load(Ordering::Relaxed) {
+        0 => bae_gpu::level::now().percent,
+        percent => percent,
+    }
 }
 
 /// The share of their budgets frame caches may use now (1 normally, less

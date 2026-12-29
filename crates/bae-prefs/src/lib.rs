@@ -151,6 +151,7 @@ impl Preferences {
             }
         }
         prefs.apply_transparency_preset();
+        prefs.keep_old_memory_settings(data);
         (prefs, fixed)
     }
 
@@ -211,6 +212,10 @@ impl Preferences {
                 self.values
                     .insert(keys::TRANSPARENCY_PRESET, Value::from("custom"));
             }
+            detail if keys::LEVEL_DETAILS.contains(&detail) => {
+                self.values
+                    .insert(keys::PERFORMANCE_LEVEL, Value::from("custom"));
+            }
             _ => self.update_expression_palette(key),
         }
         true
@@ -232,6 +237,31 @@ impl Preferences {
             .insert(keys::TRANSPARENCY_FIRST, Value::from(first));
         self.values
             .insert(keys::TRANSPARENCY_SECOND, Value::from(second));
+    }
+
+    /// The numbers the performance level in effect stands for, for Preferences to show them:
+    /// the level stays what it is.
+    pub fn show_level(&mut self, details: &[(&'static str, Value)]) {
+        for (key, value) in details {
+            if let Some(p) = schema::find(key).filter(|p| keys::LEVEL_DETAILS.contains(&p.key))
+                && let Some(value) = validate(p, value)
+            {
+                self.values.insert(p.key, value);
+            }
+        }
+    }
+
+    /// Before there were levels (0.2.6) only these two could be set: whoever did keeps them.
+    fn keep_old_memory_settings(&mut self, data: &Map<String, Value>) {
+        let old = [keys::MAX_GPU_MEMORY_PERCENT, keys::PREVIEW_CACHE_MIB];
+        let changed = |key: &&str| {
+            let usual = schema::find(key).map(|p| p.default_value());
+            data.contains_key(**key) && self.values.get(**key) != usual.as_ref()
+        };
+        if !data.contains_key(keys::PERFORMANCE_LEVEL) && old.iter().any(|key| changed(&key)) {
+            self.values
+                .insert(keys::PERFORMANCE_LEVEL, Value::from("custom"));
+        }
     }
 
     /// Resets `key` to its default.
@@ -427,6 +457,28 @@ pub mod keys {
     pub const TRANSPARENCY_FIRST: &str = "grids_guides.transparency_grid_color_1";
     pub const TRANSPARENCY_SECOND: &str = "grids_guides.transparency_grid_color_2";
     pub const PREVIEW_CACHE_MIB: &str = "memory_cpu.preview_cache_mib";
+    /// BAE: the performance level: `auto`, one of `bae_gpu::level`'s, or `custom`: the
+    /// numbers of [`LEVEL_DETAILS`].
+    pub const PERFORMANCE_LEVEL: &str = "memory_cpu.performance_level";
+    /// BAE: the level was asked for when BAE started for the first time (no control).
+    pub const LEVEL_ASKED: &str = "memory_cpu.performance_level_asked";
+    /// BAE: how large a frame is while it plays: `full`, `hd` or `half_hd` at most.
+    pub const PLAY_SIZE: &str = "memory_cpu.play_size";
+    /// BAE: frames of an export under way at once.
+    pub const FRAMES_AT_ONCE: &str = "memory_cpu.frames_at_once";
+    /// BAE: processes one plug-in draws in.
+    pub const PLUG_IN_PROCESSES: &str = "memory_cpu.plug_in_processes";
+    /// BAE: decoders one movie may have open.
+    pub const MOVIE_DECODERS: &str = "memory_cpu.movie_decoders";
+    /// What a performance level decides; changed one by one the level is `custom`.
+    pub const LEVEL_DETAILS: [&str; 6] = [
+        MAX_GPU_MEMORY_PERCENT,
+        PREVIEW_CACHE_MIB,
+        PLAY_SIZE,
+        FRAMES_AT_ONCE,
+        PLUG_IN_PROCESSES,
+        MOVIE_DECODERS,
+    ];
     /// BAE: the name of the graphics card it draws with; empty: it chooses.
     pub const GRAPHICS_CARD: &str = "memory_cpu.graphics_card";
     /// BAE: the share of the system's GPU memory budget BAE may use (caches

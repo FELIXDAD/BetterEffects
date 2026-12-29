@@ -1824,8 +1824,9 @@ pub(crate) fn pictures_that_fit(bytes: u64) -> usize {
     usize::try_from(pictures_room() / bytes.max(1)).map_or(usize::MAX, |n| n.max(1))
 }
 
-/// The GPU's own memory, not what the system would give now: that changes
-/// with what else runs, and every frame of a render has to look the same.
+/// By the GPU's own memory, not by what the system would give now: that changes
+/// with what else runs, and every frame of a render has to look the same. For the same
+/// reason the performance level does not matter.
 fn pictures_room() -> u64 {
     const UNKNOWN: u64 = 1 << 30;
     #[cfg(feature = "media")]
@@ -1835,9 +1836,7 @@ fn pictures_room() -> u64 {
             let memory = bae_media::memory::gpu_memory()?;
             Some(*TOTAL.get_or_init(|| memory.total))
         });
-        total.map_or(UNKNOWN, |total| {
-            total / 400 * u64::from(bae_media::memory::max_percent())
-        })
+        total.map_or(UNKNOWN, |total| total / 400 * 80)
     }
     #[cfg(not(feature = "media"))]
     UNKNOWN

@@ -2880,7 +2880,8 @@ fn export_continuous(
             && has_frame_run(&job.settings.path)
             && job.times.first().is_some_and(|(frame, _)| frame.is_some()));
     let float_work = renderer.work_format(job.request) == wgpu::TextureFormat::Rgba32Float;
-    let depth = job.settings.frames_in_flight.clamp(1, READBACK_DEPTH);
+    let most = READBACK_DEPTH.min(bae_gpu::level::now().frames);
+    let depth = job.settings.frames_in_flight.clamp(1, most);
     let mut readback = ExportReadback::new(renderer.gpu().clone(), depth);
     let float_output = job.settings.format == ExportFormat::Exr
         || (job.settings.format == ExportFormat::Tiff && job.settings.bits == Some(32));

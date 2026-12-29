@@ -38,6 +38,60 @@ BAE_ITEMS = {
         '"system", Style::Dropdown))',
         {"Language / 语言": "语言 / Language", "Follow System": "跟随系统", "简体中文": "简体中文", "English": "English"},
     ),
+    # How much of the computer BAE takes (`bae_gpu::level`), and who has the graphics card's memory.
+    "memory_cpu": (
+        'Item::Group("Performance Level", &['
+        'Item::P(choice("memory_cpu.performance_level", "Performance Level:", '
+        '&[Opt::new("auto", "Automatic"), Opt::new("low", "Low"), Opt::new("medium", "Medium"), '
+        'Opt::new("high", "High"), Opt::new("very_high", "Very High"), Opt::new("ultra", "Ultra"), '
+        'Opt::new("custom", "Custom")], "auto", Style::Dropdown)), '
+        'Item::Info("", "<PerformanceLevel>"), '
+        'Item::Info("Only previews and speed differ. What you export is the same with every level.", "")]), '
+        'Item::Group("Graphics Card", &['
+        'Item::P(graphics_card("memory_cpu.graphics_card", "Draw With:")), '
+        'Item::Info("Takes effect the next time BAE starts. If BAE cannot start with the card, '
+        'it goes back to Automatic.", "")]), '
+        'Item::Group("GPU Memory", &['
+        'Item::Info("GPU Memory on This Graphics Card:", "<GpuMemoryTotal> GB"), '
+        'Item::Info("GPU Memory Available for BAE:", "<GpuMemoryForBAE> GB"), '
+        'Item::Info("In Use by BAE Itself:", "<GpuMemoryOfBAE>"), '
+        'Item::Info("Of That, Rendered Layers:", "<GpuMemoryRendered>"), '
+        'Item::Info("Of That, Decoded Footage:", "<GpuMemoryFootage>"), '
+        'Item::Only(Os::Windows, &Item::Info("In Use by Plug-ins:", "<GpuMemoryPlugins>")), '
+        'Item::Only(Os::Windows, &Item::Info("In Use by Other Programs:", "<GpuMemoryOthers>")), '
+        'Item::Only(Os::Windows, &Item::Info("GPU Memory Free:", "<GpuMemoryFree>")), '
+        'Item::Info("When BAE nears what it may use, cached frames are dropped and idle movie '
+        'decoders are closed.", "")])',
+        {
+            "Performance Level": "性能档位",
+            "Performance Level:": "档位:",
+            "Automatic": "自动",
+            "Low": "低",
+            "Medium": "中",
+            "High": "高",
+            "Very High": "超高",
+            "Ultra": "极致",
+            "Custom": "自定义",
+            "now: {level}": "现在是：{level}",
+            "Only previews and speed differ. What you export is the same with every level.":
+                "档位只影响预览和速度，导出的成片每一档都一样。",
+            "Graphics Card": "显卡",
+            "Draw With:": "使用:",
+            "Takes effect the next time BAE starts. If BAE cannot start with the card, it goes back to Automatic.":
+                "下次启动 BAE 时生效。如果用这块显卡启动不了，会自动改回“自动”。",
+            "GPU Memory": "显存",
+            "GPU Memory on This Graphics Card:": "此显卡的显存:",
+            "GPU Memory Available for BAE:": "BAE 可用的显存:",
+            "In Use by BAE Itself:": "BAE 自己占用:",
+            "Of That, Rendered Layers:": "其中画好的图层:",
+            "Of That, Decoded Footage:": "其中解码好的素材:",
+            "In Use by Plug-ins:": "插件占用:",
+            "In Use by Other Programs:": "其他程序占用:",
+            "GPU Memory Free:": "空闲的显存:",
+            "When BAE nears what it may use, cached frames are dropped and idle movie decoders are closed.":
+                "快用到“BAE 可用的显存”时，BAE 会丢弃缓存的帧，关闭闲置的影片解码器。",
+        },
+    ),
 }
 
 # BAE's own page (AE has none), the last: id, title in English and Chinese, items, strings.
@@ -171,42 +225,30 @@ BAE_GROUPS = {
         },
     ),
     "memory_cpu": (
-        'Item::Group("Graphics Card", &['
-        'Item::P(graphics_card("memory_cpu.graphics_card", "Draw With:")), '
-        'Item::Info("Takes effect the next time BAE starts. If BAE cannot start with the card, '
-        'it goes back to Automatic.", "")]), '
-        'Item::Group("GPU Memory", &['
+        'Item::Group("Details", &['
         'Item::P(int("memory_cpu.max_gpu_memory_percent", "Maximum GPU Memory Usage:", 80, 20, 95)'
         '.unit("%")), '
-        'Item::Info("GPU Memory Available for BAE:", "<GpuMemoryForBAE> GB"), '
-        'Item::Info("GPU Memory the System Gives BAE:", "<GpuMemoryBudget> GB"), '
-        'Item::Info("GPU Memory on This Graphics Card:", "<GpuMemoryTotal> GB"), '
-        'Item::Info("In Use by BAE Itself:", "<GpuMemoryOfBAE>"), '
-        'Item::Info("Of That, Rendered Layers:", "<GpuMemoryRendered>"), '
-        'Item::Info("Of That, Decoded Footage:", "<GpuMemoryFootage>"), '
-        'Item::Only(Os::Windows, &Item::Info("In Use by Plug-ins:", "<GpuMemoryPlugins>")), '
-        'Item::Only(Os::Windows, &Item::Info("In Use by Other Programs:", "<GpuMemoryOthers>")), '
-        'Item::Only(Os::Windows, &Item::Info("GPU Memory Free:", "<GpuMemoryFree>")), '
-        'Item::Info("When BAE nears this limit, cached frames are dropped and idle movie '
-        'decoders are closed.", "")])',
+        'Item::P(int("memory_cpu.preview_cache_mib", "GPU Preview Cache (MB)", 512, 0, 32768)), '
+        'Item::P(choice("memory_cpu.play_size", "Largest Size While Playing:", '
+        '&[Opt::new("full", "As in the Viewer"), Opt::new("hd", "1920 × 1080"), Opt::new("half_hd", "960 × 540")], '
+        '"full", Style::Dropdown)), '
+        'Item::P(int("memory_cpu.frames_at_once", "Frames Exported at Once:", 3, 1, 3)), '
+        'Item::P(int("memory_cpu.plug_in_processes", "Processes for Each Plug-in:", 8, 1, 8)), '
+        'Item::P(int("memory_cpu.movie_decoders", "Decoders for Each Movie:", 6, 1, 6)), '
+        'Item::Info("Changing one of these makes the performance level Custom. Choosing a level sets all of them.", "")])',
         {
-            "Graphics Card": "显卡",
-            "Draw With:": "使用:",
-            "Takes effect the next time BAE starts. If BAE cannot start with the card, it goes back to Automatic.":
-                "下次启动 BAE 时生效。如果用这块显卡启动不了，会自动改回“自动”。",
-            "GPU Memory": "显存",
+            "Details": "细项",
             "Maximum GPU Memory Usage:": "最大显存占用:",
-            "GPU Memory Available for BAE:": "BAE 可用的显存:",
-            "GPU Memory the System Gives BAE:": "系统分给 BAE 的显存:",
-            "GPU Memory on This Graphics Card:": "此显卡的显存:",
-            "In Use by BAE Itself:": "BAE 自己占用:",
-            "Of That, Rendered Layers:": "其中画好的图层:",
-            "Of That, Decoded Footage:": "其中解码好的素材:",
-            "In Use by Plug-ins:": "插件占用:",
-            "In Use by Other Programs:": "其他程序占用:",
-            "GPU Memory Free:": "空闲的显存:",
-            "When BAE nears this limit, cached frames are dropped and idle movie decoders are closed.":
-                "BAE 接近此上限时，会丢弃缓存的帧并关闭闲置的影片解码器。",
+            "GPU Preview Cache (MB)": "显存预览缓存（MB）",
+            "Largest Size While Playing:": "播放时画面最大:",
+            "As in the Viewer": "和查看器一样",
+            "1920 × 1080": "1920 × 1080",
+            "960 × 540": "960 × 540",
+            "Frames Exported at Once:": "导出时同时画几帧:",
+            "Processes for Each Plug-in:": "每个插件最多几个进程:",
+            "Decoders for Each Movie:": "每个影片最多几个解码器:",
+            "Changing one of these makes the performance level Custom. Choosing a level sets all of them.":
+                "改了其中一项，档位就变成“自定义”；再选一档，全部回到那一档。",
         },
     ),
     "startup_repair": (
@@ -514,10 +556,6 @@ def main():
         for g in p["groups"]:
             tr(g["titleEn"], g["titleZh"])
             inner = group_items(pid, g)
-            if pid == "memory_cpu" and g["titleEn"] == "Memory":
-                label = "GPU Preview Cache (MB)"
-                tr(label, "显存预览缓存（MB）")
-                inner.append(f'Item::P(int("memory_cpu.preview_cache_mib", {s(label)}, 512, 0, 32768))')
             sub = [c for c in g["controls"] if c.get("subgroupEn")]
             for c in sub:
                 tr(c["subgroupEn"], c.get("subgroupZh", ""))

@@ -16,6 +16,12 @@ const GIB: u64 = 1 << 30;
 /// say.
 pub const LEVEL_ENV: &str = "BAE_LEVEL";
 
+/// From how many GB of its own memory on a graphics card is of the second level, the third
+/// and so on.
+pub const CARD_STEPS: [u64; 4] = [4, 8, 12, 24];
+/// The same for the memory of a computer whose graphics have all of it ([`Kind::Unified`]).
+pub const MEMORY_STEPS: [u64; 4] = [8, 16, 24, 36];
+
 /// From the one that takes least of the computer to the one that takes most.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Level {
@@ -57,18 +63,21 @@ impl Level {
 
     /// What [`Chosen::Auto`] is on `machine`.
     pub fn of(machine: Machine) -> Self {
-        // (What is sold as 8 GB says a little less.)
-        let gb = |bytes: u64| (bytes + GIB / 4) / GIB;
         let steps = match machine.kind {
             // The processor draws, or graphics in it that have none of their own.
             Kind::Software | Kind::Integrated => return Level::Low,
-            Kind::Card(own) => (gb(own), [4, 8, 12, 24]),
+            Kind::Card(own) => (gb(own), CARD_STEPS),
             // All of its memory is the graphics' too.
-            Kind::Unified => (gb(machine.ram), [8, 16, 24, 36]),
+            Kind::Unified => (gb(machine.ram), MEMORY_STEPS),
         };
         let (has, from) = steps;
         Self::ALL[from.iter().filter(|least| has >= **least).count()]
     }
+}
+
+/// `bytes` in the GB a card or a computer is sold with (what is sold as 8 says a little less).
+pub fn gb(bytes: u64) -> u64 {
+    (bytes + GIB / 4) / GIB
 }
 
 /// What BAE draws with.
@@ -116,20 +125,21 @@ pub struct Limits {
     pub play_pixels: u64,
 }
 
+/// As it was before there were levels.
+const USUAL: Limits = Limits {
+    percent: 80,
+    most: u64::MAX,
+    drawn_least: 512 * MIB,
+    drawn_part: 4,
+    footage_part: 4,
+    decoders: 6,
+    frames: 3,
+    plug_in_processes: 8,
+    play_pixels: 0,
+};
+
 impl Limits {
     pub fn of(level: Level, machine: Machine) -> Self {
-        // As it was before there were levels.
-        let usual = Limits {
-            percent: 80,
-            most: u64::MAX,
-            drawn_least: 512 * MIB,
-            drawn_part: 4,
-            footage_part: 4,
-            decoders: 6,
-            frames: 3,
-            plug_in_processes: 8,
-            play_pixels: 0,
-        };
         // Memory that is the computer's too: programs and the preview's frames need it.
         let shared = match machine.kind {
             Kind::Card(_) => u64::MAX,
@@ -146,7 +156,7 @@ impl Limits {
                 frames: 1,
                 plug_in_processes: 2,
                 play_pixels: 960 * 540,
-                ..usual
+                ..USUAL
             },
             Level::Medium => Limits {
                 most: (6 * GIB).min(shared.saturating_mul(2)),
@@ -155,20 +165,20 @@ impl Limits {
                 decoders: 4,
                 plug_in_processes: 4,
                 play_pixels: 1920 * 1080,
-                ..usual
+                ..USUAL
             },
             Level::High => Limits {
                 most: 10 * GIB,
-                ..usual
+                ..USUAL
             },
             Level::VeryHigh => Limits {
                 most: 20 * GIB,
                 drawn_least: GIB,
-                ..usual
+                ..USUAL
             },
             Level::Ultra => Limits {
                 drawn_least: 2 * GIB,
-                ..usual
+                ..USUAL
             },
         }
     }
@@ -239,12 +249,10 @@ pub fn machine() -> Option<Machine> {
     STATE.read().machine
 }
 
-/// Before the device is made nothing is known of the card: as before there were levels.
-fn known() -> Machine {
-    machine().unwrap_or(Machine {
-        kind: Kind::Card(8 * GIB),
-        ram: 0,
-    })
+/// The one [`Chosen::Auto`] is on this computer. (Before the device is made nothing is known
+/// of it.)
+pub fn automatic() -> Level {
+    machine().map_or(Level::High, Level::of)
 }
 
 /// The level in effect; with numbers of the user's own the one that is right for the
@@ -252,14 +260,27 @@ fn known() -> Machine {
 pub fn level() -> Level {
     match chosen() {
         Chosen::Level(level) => level,
-        _ => Level::of(known()),
+        _ => automatic(),
+    }
+}
+
+/// What `level` decides on this computer; `None`: [`Chosen::Auto`].
+pub fn limits(level: Option<Level>) -> Limits {
+    match (machine(), level) {
+        (Some(machine), level) => Limits::of(level.unwrap_or(Level::of(machine)), machine),
+        (None, None) => USUAL,
+        (None, Some(level)) => {
+            let kind = Kind::Card(8 * GIB);
+            Limits::of(level, Machine { kind, ram: 0 })
+        }
     }
 }
 
 /// The numbers in effect. Costs next to nothing.
 pub fn now() -> Limits {
-    let limits = Limits::of(level(), known());
     match chosen() {
+        Chosen::Auto => limits(None),
+        Chosen::Level(level) => limits(Some(level)),
         Chosen::Custom(own) => Limits {
             percent: own.percent,
             most: u64::MAX,
@@ -268,9 +289,8 @@ pub fn now() -> Limits {
             frames: own.frames.max(1),
             plug_in_processes: own.plug_in_processes.max(1),
             play_pixels: own.play_pixels,
-            ..limits
+            ..limits(None)
         },
-        _ => limits,
     }
 }
 

@@ -464,12 +464,12 @@ pub struct PreparedFrame {
 
 /// How much of the GPU's memory an image an effect asks for may take: a third of what BAE
 /// may use of the card's own, a gigabyte at least. (Not of what the system lets it use
-/// now, which gets less as other programs take theirs.)
+/// now, which gets less as other programs take theirs; nor does the performance level
+/// matter: it shows in the picture.)
 fn largest_image() -> Option<u64> {
     #[cfg(feature = "media")]
     {
-        use bae_media::memory::{gpu_memory, max_percent};
-        gpu_memory().map(|m| (m.total / 300 * u64::from(max_percent())).max(1 << 30))
+        bae_media::memory::gpu_memory().map(|m| (m.total / 300 * 80).max(1 << 30))
     }
     #[cfg(not(feature = "media"))]
     None

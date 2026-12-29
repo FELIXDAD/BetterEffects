@@ -873,7 +873,7 @@ fn give_memory_back() -> bool {
 pub const RUNNERS_ENV: &str = "BAE_AEX_RUNNERS";
 
 /// Runners an MFR-safe plug-in renders frames in at once: half the cores,
-/// one per 2 GiB of memory, at most eight, with the frames in flight (input
+/// one per 2 GiB of memory, at most eight ([`bae_gpu::level`]), with the frames in flight (input
 /// and output, `frame_bytes` each) in 1/16 of memory; as far as there is room
 /// for what they hold ([`room_for`]). Without a known memory size, one. (CC Particle
 /// World at 1080p on 12 cores: 135 ms a frame in one, 45 in four, 35 in six.)
@@ -889,7 +889,8 @@ fn pool_size(frame_bytes: usize) -> usize {
     let memory = bae_platform::memory::total_bytes().unwrap_or(0);
     let by_memory = (memory >> 31) as usize;
     let by_frames = (memory / 16 / frame_bytes.max(1) as u64) as usize;
-    cores.min(by_memory).min(by_frames).clamp(1, 8)
+    let most = bae_gpu::level::now().plug_in_processes;
+    cores.min(by_memory).min(by_frames).clamp(1, most.max(1))
 }
 
 /// The processes plug-ins draw in now.

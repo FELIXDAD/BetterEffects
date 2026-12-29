@@ -107,7 +107,14 @@ mod tests {
         };
         assert_eq!(
             texts(Some((Some(4 * gib), Some(shares))), Some(gib)),
-            ["3.0 GB", "0.5 GB", "1.0 GB", "0.5 GB", "2.5 GB (chrome: 1.2 GB)", "2.0 GB"]
+            [
+                "3.0 GB",
+                "0.5 GB",
+                "1.0 GB",
+                "0.5 GB",
+                "2.5 GB (chrome: 1.2 GB)",
+                "2.0 GB"
+            ]
         );
         // A Mac's graphics memory is the system's; before the first look nothing is known.
         assert_eq!(

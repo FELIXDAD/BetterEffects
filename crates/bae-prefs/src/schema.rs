@@ -369,6 +369,12 @@ pub static HIDDEN: &[Pref] = &[
         "Offer to Import from After Effects",
         true,
     ),
+    // BAE: the first start with performance levels asks for one, once.
+    b(
+        crate::keys::LEVEL_ASKED,
+        "The Performance Level Was Asked For",
+        false,
+    ),
     // BAE: the folders added on the page Plug-in & Script Folders, one on each line.
     text(crate::keys::ADDED_FOLDERS, "Added Folders", ""),
 ];

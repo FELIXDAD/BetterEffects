@@ -1570,6 +1570,20 @@ impl Panel for CompositionViewer {
                 None => [render_factor_auto(mag); 2],
             }
         };
+        // The performance level plays a large comp smaller, unless Preview ▸ Resolution says
+        // how large it is.
+        let mut reduced = None;
+        let by_level = {
+            let s = session.lock();
+            s.is_playing() && s.preview_options().resolution.is_none()
+        };
+        if by_level {
+            let n = bae_gpu::level::now().play_factor(info.width, info.height);
+            if n > resolution[0].min(resolution[1]) {
+                resolution = resolution.map(|r| r.max(n));
+                reduced = Some((n, "Plays Smaller"));
+            }
+        }
         // Fast Previews while something is dragged.
         let interacting = resp.dragged() || self.select.busy() || session.lock().scrub.is_some();
         if let Some(g) = self.gpu.as_ref() {
@@ -1577,7 +1591,6 @@ impl Panel for CompositionViewer {
         }
         // Adaptive Resolution: the finest factor that keeps up while the
         // pointer moves; the viewer's own once it rests.
-        let mut reduced = None;
         if interacting && self.display.fast == display::Fast::Adaptive {
             let now = std::time::Instant::now();
             if self.moved.is_none() || ui.input(|i| !i.events.is_empty()) {
@@ -1591,7 +1604,7 @@ impl Panel for CompositionViewer {
                 let n = self.adaptive.factor(base, self.prefs.adaptive_limit);
                 if n > base {
                     resolution = resolution.map(|r| r.max(n));
-                    reduced = Some(n);
+                    reduced = Some((n, "Adaptive Resolution"));
                     // Redraw at the viewer's resolution once the pointer rests.
                     ui.ctx().request_repaint_after(adaptive::REST - still);
                 }
@@ -2405,11 +2418,11 @@ impl Panel for CompositionViewer {
             );
         }
         // AE names the reduced resolution in the viewer's corner.
-        if let Some(n) = reduced {
+        if let Some((n, why)) = reduced {
             painter.text(
                 area.right_top() + vec2(-8.0, 8.0),
                 Align2::RIGHT_TOP,
-                format!("{} (1/{n})", tr("Adaptive Resolution")),
+                format!("{} (1/{n})", tr(why)),
                 theme::small(),
                 color::TEXT,
             );
