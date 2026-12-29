@@ -2806,6 +2806,59 @@ fn mesh_warps_mesh_round_trips() {
     assert_fresh_aep_round_trip("mesh_warp");
 }
 
+/// The effects `match_name` of keys_between, by layer, with the keyframes of parameter `attr`
+/// but for the one in the middle, which After Effects 26.2.1 added with what it has there:
+/// its time and value.
+fn between_keys(
+    r: &Run,
+    comp: &PrimPath,
+    match_name: &str,
+    attr: &str,
+) -> Vec<(PrimPath, bae_model::AttrSpec, bae_model::Time, Value)> {
+    let layers = PrimPath::new(&format!("{comp}/layers")).unwrap();
+    let mut out = Vec::new();
+    for layer in r.stage.children(&layers) {
+        let effects = PrimPath::new(&format!("{layer}/effects")).unwrap();
+        let effect = r.stage.children(&effects)[0].clone();
+        let view = r.stage.prim(&effect).unwrap();
+        if view.value("match_name").and_then(Value::as_str) == Some(match_name) {
+            let mut spec = view.attr(attr).unwrap().clone();
+            let at = *spec.keyframes.keys().nth(1).unwrap();
+            let ae = spec.keyframes.remove(&at).unwrap().value;
+            assert_eq!(spec.keyframes.len(), 2);
+            out.push((effect, spec, at, ae));
+        }
+    }
+    out
+}
+
+/// Between two keyframes Curves has After Effects' levels, each one, with as many points
+/// or not, drawn with the pencil or not, straight on or eased (keys_between).
+#[test]
+fn curves_go_from_key_to_key_as_in_ae() {
+    let mut r = Run::new();
+    let report = import_aep(&mut r, "keys_between");
+    let pairs = between_keys(&r, &report.comps[0], "ADBE CurvesCustom", "param:0001");
+    assert_eq!(pairs.len(), 7);
+    for (effect, spec, at, ae) in pairs {
+        let view = r.stage.prim(&effect).unwrap();
+        let bae = bae_anim::keyed_value(&view, "param:0001", &spec, at);
+        assert_eq!(bae.as_ref(), Some(&ae), "{effect}");
+        // And in the frame that is drawn.
+        let op = bae_model::Op::SetAttr {
+            path: effect.clone(),
+            attr: "param:0001".into(),
+            spec: Some(spec),
+        };
+        let author = r.author.clone();
+        (r.stage.transact(&author, "Two keys", |tx| tx.apply(op))).unwrap();
+        let frame = bae_anim::evaluate_comp(&r.stage, &report.comps[0], at).unwrap();
+        let mut drawn = frame.layers.iter().flat_map(|l| &l.effects);
+        let drawn = drawn.find(|e| e.path == effect).unwrap();
+        assert_eq!(drawn.param(1), Some(&ae), "{effect}");
+    }
+}
+
 /// Liquify's mesh (build_liquify.py: pushed, at half, with keys) is BAE's grid
 /// with AE's nodes every 4 pixels, and comes back from BAE's own `.aep`.
 #[test]
