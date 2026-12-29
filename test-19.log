@@ -1,0 +1,8 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4m 59s
+     Running tests/parallel_export.rs (target/debug/build/bae-render/1931877c9d54a0fa/out/parallel_export-1931877c9d54a0fa)
+
+running 1 test
+test independent_frame_evaluation_keeps_pixels_and_order ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.78s
+

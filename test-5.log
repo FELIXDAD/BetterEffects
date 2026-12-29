@@ -1,0 +1,37 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 32s
+     Running tests/acceptance_cli.rs (target/debug/build/bae/9bf8837a48a4cb7d/out/acceptance_cli-9bf8837a48a4cb7d)
+
+running 10 tests
+2026-12-29T13:15:05.415865Z  WARN bae_plugin::native: Plugin bae-aex-runner could not be loaded and is disabled: cannot start the plug-in runner: it is not there
+2026-12-29T13:15:05.620957Z  WARN bae_plugin::native: Plugin bae-aex-runner could not be loaded and is disabled: cannot start the plug-in runner: it is not there
+2026-12-29T13:15:05.647893Z  WARN bae_plugin::native: Plugin bae-aex-runner could not be loaded and is disabled: cannot start the plug-in runner: it is not there
+test mcp_agents_cannot_edit_locked_layers ... ok
+test every_mcp_tool_respects_the_lock ... ok
+2026-12-29T13:15:07.754274Z  WARN bae_plugin::native: Plugin bae-aex-runner could not be loaded and is disabled: cannot start the plug-in runner: it is not there
+2026-12-29T13:15:07.867970Z  WARN bae_agent::server: You don't have permission to change “/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/.tmpzX7uzN/验收 测试 folder/命令 行/只读 自动保存.bae”.
+bae mcp: The project had changes that were not saved: they are gone. A script saves it: app.project.save(new File(path)).
+test mcp_autosave_failures_are_explained ... ok
+2026-12-29T13:15:08.659382Z  WARN bae_plugin::native: Plugin bae-aex-runner could not be loaded and is disabled: cannot start the plug-in runner: it is not there
+2026-12-29T13:15:09.647405Z  WARN bae_plugin::native: Plugin bae-aex-runner could not be loaded and is disabled: cannot start the plug-in runner: it is not there
+test mcp_attach_refuses_a_permission_the_window_does_not_keep_to ... ok
+2026-12-29T13:15:11.324896Z  WARN bae_plugin::native: Plugin bae-aex-runner could not be loaded and is disabled: cannot start the plug-in runner: it is not there
+test mcp_builds_animates_and_saves_a_project ... ok
+2026-12-29T13:15:12.482751Z  WARN bae_plugin::native: Plugin bae-aex-runner could not be loaded and is disabled: cannot start the plug-in runner: it is not there
+test mcp_package_pack_keeps_the_view ... ok
+2026-12-29T13:15:13.012122Z  WARN bae_plugin::native: Plugin bae-aex-runner could not be loaded and is disabled: cannot start the plug-in runner: it is not there
+test mcp_says_a_missing_project_does_not_exist ... ok
+2026-12-29T13:15:14.111616Z  WARN bae_plugin::native: Plugin bae-aex-runner could not be loaded and is disabled: cannot start the plug-in runner: it is not there
+2026-12-29T13:15:14.568146Z  WARN bae_plugin::native: Plugin bae-aex-runner could not be loaded and is disabled: cannot start the plug-in runner: it is not there
+2026-12-29T13:15:15.376024Z  WARN bae_plugin::native: Plugin bae-aex-runner could not be loaded and is disabled: cannot start the plug-in runner: it is not there
+2026-12-29T13:15:15.978541Z  WARN bae_plugin::native: Plugin bae-aex-runner could not be loaded and is disabled: cannot start the plug-in runner: it is not there
+2026-12-29T13:15:17.048653Z  WARN bae_plugin::native: Plugin bae-aex-runner could not be loaded and is disabled: cannot start the plug-in runner: it is not there
+test proposal_accept_preserves_the_mcp_layer_stack ... ok
+2026-12-29T13:15:17.800739Z  WARN bae_plugin::native: Plugin bae-aex-runner could not be loaded and is disabled: cannot start the plug-in runner: it is not there
+2026-12-29T13:15:18.715025Z  WARN bae_plugin::native: Plugin bae-aex-runner could not be loaded and is disabled: cannot start the plug-in runner: it is not there
+2026-12-29T13:15:19.389350Z  WARN bae_media::playback: Audio device callback error=A buffer underrun or overrun occurred.
+2026-12-29T13:15:20.079493Z  WARN bae_plugin::native: Plugin bae-aex-runner could not be loaded and is disabled: cannot start the plug-in runner: it is not there
+test mcp_names_new_items_in_the_language_of_its_environment ... ok
+test accepting_a_proposal_keeps_nested_shape_pixels ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 18.74s
+

@@ -1,0 +1,13 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.03s
+     Running tests/commands.rs (target/debug/build/bae-motion/f70a7ec14b0dea1a/out/commands-f70a7ec14b0dea1a)
+
+running 6 tests
+test content_of_a_comp_called_layers_is_pasted_where_it_belongs ... ok
+test exponential_scale_and_sequence_layers ... ok
+test layers_that_end_with_the_comp_keep_their_length_when_they_are_moved ... ok
+test paste_layers_same_and_other_comp ... ok
+test preset_contents_paste_into_each_layer_and_references_follow ... ok
+test layers_of_one_name_are_pasted_again ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 90 filtered out; finished in 0.03s
+

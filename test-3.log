@@ -1,0 +1,43 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5m 49s
+     Running tests/agents_edit_parts.rs (target/debug/build/bae-motion/0da7274586af1a95/out/agents_edit_parts-0da7274586af1a95)
+
+running 4 tests
+test an_agents_expression_has_the_value_below_it ... ok
+test a_person_goes_on_after_an_agent ... ok
+test another_person_goes_on_after_an_agent ... ok
+test an_agent_and_a_person_see_the_same_after_the_same_command ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+
+     Running tests/take_over.rs (target/debug/build/bae-motion/03d203612fd3226b/out/take_over-03d203612fd3226b)
+
+running 13 tests
+test an_attribute_the_agent_did_not_set ... ok
+test a_colleagues_sublayer_is_not_taken_over ... ok
+test agents_importers_and_sync_do_not_take_over ... ok
+test an_effect_parameter ... ok
+test an_override_of_the_users_layer ... ok
+test keyframes_and_expressions_start_from_the_proposal ... ok
+test hidden_edits_move_up_into_the_layers_that_hide_them_in_one_step ... ok
+test a_preset_goes_on_a_layer_the_agent_made ... ok
+test footage_the_agent_imported_is_read_again ... ok
+test moving_up_under_a_proposal_takes_the_proposal_over ... ok
+test position_and_text_of_a_layer_the_agent_made ... ok
+test photoshop_layers_the_agent_imported_are_read_again ... ok
+test taking_over_the_background_keeps_it_last_until_an_explicit_reorder ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/two_people.rs (target/debug/build/bae-motion/e4c9555131003e29/out/two_people-e4c9555131003e29)
+
+running 7 tests
+test first_proposals_at_once_are_all_there ... ok
+test undoing_the_first_of_something_leaves_the_others ... ok
+test undoing_the_first_of_something_leaves_what_is_on_its_way ... ok
+test the_first_of_something_at_once_is_in_one_folder ... ok
+test undo_after_the_same_names_at_once_is_of_ones_own ... ok
+test what_is_made_at_once_refers_to_its_own ... ok
+test folders_left_by_people_who_are_gone_are_joined ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+

@@ -1,0 +1,186 @@
+mac-intel: of bdeec97eafdad3fb37a756db3186f09b6e4dac4d (release: BAE 0.2.7), 12:32 UTC
+ok 625s  -p bae-model: 229 passed, 0 failed, 1 ignored
+ok 494s  -p bae-agent: 92 passed, 0 failed, 0 ignored
+ok 352s  -p bae-motion --test agents_edit_parts --test take_over --test two_people: 24 passed, 0 failed, 0 ignored
+RED 101 841s  -p bae-shell --lib -- edit_notices hidden_edit menu_bar_is_ae i18n: 14 passed, 4 failed, 0 ignored
+test acceptance::i18n_scan::chinese_ui_has_no_english_words ... FAILED
+test acceptance::i18n_retest::english_ui_names_new_items_in_english ... ok
+test acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese ... FAILED
+
+failures:
+
+thread 'acceptance::i18n_scan::chinese_ui_has_no_english_words' (144918) panicked at crates/bae-shell/../../apps/bae/src/acceptance/mod.rs:1257:5:
+child test acceptance::i18n_scan::chinese_ui_has_no_english_words failed:
+
+running 1 test
+test acceptance::i18n_scan::chinese_ui_has_no_english_words ... FAILED
+
+failures:
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 748 filtered out; finished in 3.68s
+
+
+ICU4X data error: No segmentation model for complex script: Chinese/Japanese
+thread 'acceptance::i18n_scan::chinese_ui_has_no_english_words' (144921) panicked at crates/bae-shell/../../apps/bae/src/acceptance/i18n_scan.rs:279:5:
+about: “macOS · Windows”: macOS, Windows
+about: “爱学习的LLLL”: LLLL
+about: “RimLight Studio”: RimLight, Studio
+thread 'acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese' (144597) panicked at crates/bae-shell/../../apps/bae/src/acceptance/mod.rs:1257:5:
+child test acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese failed:
+
+running 1 test
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 748 filtered out; finished in 18.35s
+
+
+ICU4X data error: No segmentation model for complex script: Chinese/Japanese
+thread 'acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese' (144611) panicked at crates/bae-shell/../../apps/bae/src/acceptance/i18n_retest.rs:607:5:
+about: “RimLight Studio”: RimLight, Studio
+about: “macOS · Windows”: macOS, Windows
+about: “爱学习的LLLL”: LLLL
+test result: FAILED. 14 passed; 2 failed; 0 ignored; 0 measured; 733 filtered out; finished in 18.41s
+
+error: test failed, to rerun pass `-p bae-shell --lib`
+error: 1 target failed:
+    `-p bae-shell --lib`
+ok 231s  -p bae --test acceptance_cli -- mcp_ proposal_: 10 passed, 0 failed, 0 ignored
+ok 9s  -p bae-motion --test commands -- layers_that_end paste sequence: 6 passed, 0 failed, 0 ignored
+ok 80s  -p bae-platform --lib: 55 passed, 0 failed, 1 ignored
+ok 731s  -p bae-ui-motion --lib -- timeline::tests::layers timeline::tests::layer_bars playback: 121 passed, 0 failed, 8 ignored
+ok 9s  -p bae-prefs: 22 passed, 0 failed, 0 ignored
+ok 351s  -p bae-ui --lib -- settings: 14 passed, 0 failed, 0 ignored
+RED 101 68s  -p bae-shell --lib -- memory preference startup performance graphics_card i18n card: 100 passed, 4 failed, 2 ignored
+test acceptance::i18n_scan::chinese_ui_has_no_english_words ... FAILED
+test acceptance::import_preferences::footage_replacement_reuses_or_resets_interpretation_and_ntsc_display ... ok
+test acceptance::import_preferences::locate_footage::locate_a_sequence_frame_restores_the_missing_sibling_as_one_edit ... ok
+test acceptance::import_preferences::locate_footage::locate_in_the_ae_control_project ... ignored, requires a locally generated AE locate fixture
+test acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese ... FAILED
+test acceptance::startup::crash_repair_options_come_before_home ... ok
+test acceptance::shape_anchor::shape_anchor_preference_sets_the_pivot_for_all_three_tools ... ok
+test acceptance::startup::controls_have_accessibility_labels ... ok
+thread 'acceptance::i18n_scan::chinese_ui_has_no_english_words' (226642) panicked at crates/bae-shell/../../apps/bae/src/acceptance/mod.rs:1257:5:
+child test acceptance::i18n_scan::chinese_ui_has_no_english_words failed:
+
+running 1 test
+test acceptance::i18n_scan::chinese_ui_has_no_english_words ... FAILED
+
+failures:
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 748 filtered out; finished in 11.34s
+
+
+ICU4X data error: No segmentation model for complex script: Chinese/Japanese
+thread 'acceptance::i18n_scan::chinese_ui_has_no_english_words' (226646) panicked at crates/bae-shell/../../apps/bae/src/acceptance/i18n_scan.rs:279:5:
+about: “macOS · Windows”: macOS, Windows
+about: “爱学习的LLLL”: LLLL
+about: “RimLight Studio”: RimLight, Studio
+thread 'acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese' (225876) panicked at crates/bae-shell/../../apps/bae/src/acceptance/mod.rs:1257:5:
+child test acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese failed:
+
+running 1 test
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 748 filtered out; finished in 38.81s
+
+
+ICU4X data error: No segmentation model for complex script: Chinese/Japanese
+thread 'acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese' (225879) panicked at crates/bae-shell/../../apps/bae/src/acceptance/i18n_retest.rs:607:5:
+about: “RimLight Studio”: RimLight, Studio
+about: “macOS · Windows”: macOS, Windows
+about: “爱学习的LLLL”: LLLL
+test result: FAILED. 100 passed; 2 failed; 2 ignored; 0 measured; 645 filtered out; finished in 65.77s
+
+error: test failed, to rerun pass `-p bae-shell --lib`
+error: 1 target failed:
+    `-p bae-shell --lib`
+ok 2s  -p bae-ui-motion --lib -- timeline::tests::layers: 33 passed, 0 failed, 0 ignored
+RED 101 7s  -p bae-shell --lib -- new_ui_has_no_english_in_chinese chinese_ui_has_no_english_words: 1 passed, 2 failed, 0 ignored
+test acceptance::i18n_scan::chinese_ui_has_no_english_words ... FAILED
+test acceptance::release_001::new_ui_has_no_english_in_chinese ... ok
+
+failures:
+thread 'acceptance::i18n_scan::chinese_ui_has_no_english_words' (230321) panicked at crates/bae-shell/../../apps/bae/src/acceptance/mod.rs:1257:5:
+child test acceptance::i18n_scan::chinese_ui_has_no_english_words failed:
+
+running 1 test
+test acceptance::i18n_scan::chinese_ui_has_no_english_words ... FAILED
+
+failures:
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 748 filtered out; finished in 3.22s
+
+
+ICU4X data error: No segmentation model for complex script: Chinese/Japanese
+thread 'acceptance::i18n_scan::chinese_ui_has_no_english_words' (230327) panicked at crates/bae-shell/../../apps/bae/src/acceptance/i18n_scan.rs:279:5:
+about: “macOS · Windows”: macOS, Windows
+about: “爱学习的LLLL”: LLLL
+about: “RimLight Studio”: RimLight, Studio
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 747 filtered out; finished in 5.82s
+
+error: test failed, to rerun pass `-p bae-shell --lib`
+error: 1 target failed:
+    `-p bae-shell --lib`
+ok 114s  -p bae-ui-motion --lib: 1075 passed, 0 failed, 19 ignored
+RED 101 1513s  -p bae-shell --lib: 724 passed, 7 failed, 20 ignored
+test acceptance::i18n_scan::chinese_ui_has_no_english_words ... FAILED
+test acceptance::import_preferences::dropping_multiple_files_uses_the_selected_import_mode ... ok
+test acceptance::import_preferences::footage_replacement_reuses_or_resets_interpretation_and_ntsc_display ... ok
+test acceptance::import_preferences::alpha_guess::the_unlabeled_alpha_dialogs_guess_reads_the_pixels ... ok
+test acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese ... FAILED
+test acceptance::layers::deleting_the_parent_of_a_locked_layer_is_not_silent ... ok
+test acceptance::i18n_retest::english_ui_names_new_items_in_english ... ok
+test acceptance::layers::duplicate_and_split_need_a_selection ... ok
+test acceptance::render_queue::editing_while_rendering_and_several_items ... FAILED
+test acceptance::render_queue::output_without_extension_gets_one ... ok
+test acceptance::render_queue::movies_from_the_render_queue_have_their_codec_frames_and_alpha ... ok
+test acceptance::render_queue::png_tiff_exr_with_ranges_into_tricky_paths ... ok
+test acceptance::render_queue::stopping_a_movie_keeps_a_playable_file_of_the_rendered_frames ... FAILED
+test acceptance::render_queue::switching_formats_back_and_forth_keeps_the_name_and_fixes_the_extension ... ok
+test acceptance::render_queue::the_end_of_a_render_is_said_until_it_is_seen ... ok
+test acceptance::render_queue::the_file_extension_matches_the_format ... ok
+test acceptance::render_queue::stop_keeps_the_rendered_frames_and_reports_n_of_m ... FAILED
+test acceptance::shortcuts_dialog::record_a_shortcut_resolve_the_conflict_and_keep_it_with_ok ... ok
+test acceptance::shortcuts_dialog::the_commands_menu_shows_a_panel_scope ... ok
+test acceptance::silent_commands::silent_commands_a_shape ... ignored, survey
+thread 'acceptance::i18n_scan::chinese_ui_has_no_english_words' (271613) panicked at crates/bae-shell/../../apps/bae/src/acceptance/mod.rs:1257:5:
+child test acceptance::i18n_scan::chinese_ui_has_no_english_words failed:
+
+running 1 test
+test acceptance::i18n_scan::chinese_ui_has_no_english_words ... FAILED
+
+failures:
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 748 filtered out; finished in 4.04s
+
+
+ICU4X data error: No segmentation model for complex script: Chinese/Japanese
+thread 'acceptance::i18n_scan::chinese_ui_has_no_english_words' (271616) panicked at crates/bae-shell/../../apps/bae/src/acceptance/i18n_scan.rs:279:5:
+about: “macOS · Windows”: macOS, Windows
+about: “爱学习的LLLL”: LLLL
+about: “RimLight Studio”: RimLight, Studio
+thread 'acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese' (269930) panicked at crates/bae-shell/../../apps/bae/src/acceptance/mod.rs:1257:5:
+child test acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese failed:
+
+running 1 test
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 748 filtered out; finished in 35.49s
+
+
+ICU4X data error: No segmentation model for complex script: Chinese/Japanese
+thread 'acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese' (269933) panicked at crates/bae-shell/../../apps/bae/src/acceptance/i18n_retest.rs:607:5:
+about: “RimLight Studio”: RimLight, Studio
+about: “macOS · Windows”: macOS, Windows
+about: “爱学习的LLLL”: LLLL
+thread 'acceptance::render_queue::editing_while_rendering_and_several_items' (301419) panicked at crates/bae-shell/../../apps/bae/src/acceptance/render_queue.rs:580:9:
+a: Failed("The GPU stopped drawing, so the frames would come out black. Save the project and restart BAE, then render again.")
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+thread 'acceptance::render_queue::stopping_a_movie_keeps_a_playable_file_of_the_rendered_frames' (311630) panicked at crates/bae-shell/../../apps/bae/src/acceptance/render_queue.rs:1108:17:
+finished before Stop: Failed("The GPU stopped drawing, so the frames would come out black. Save the project and restart BAE, then render again.")
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+thread 'acceptance::render_queue::stop_keeps_the_rendered_frames_and_reports_n_of_m' (311629) panicked at crates/bae-shell/../../apps/bae/src/acceptance/render_queue.rs:347:9:
+Failed("The GPU stopped drawing, so the frames would come out black. Save the project and restart BAE, then render again.")
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+ok 268s  -p bae-interop-ae: 330 passed, 0 failed, 0 ignored
+ok 268s  -p bae-text: 106 passed, 0 failed, 0 ignored
+ok 113s  -p bae-motion: 257 passed, 0 failed, 1 ignored
+ok 304s  -p bae-render --test parallel_export: 1 passed, 0 failed, 0 ignored
+mac-intel: done, 106 minutes, 14:19 UTC

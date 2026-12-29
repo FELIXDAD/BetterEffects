@@ -1,0 +1,153 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13m 43s
+     Running unittests ../../apps/bae/src/main.rs (target/debug/build/bae-shell/cde53f8cb516d9a9/out/bae_shell-cde53f8cb516d9a9)
+
+running 16 tests
+test acceptance::i18n_retest::external_values_are_scoped_to_the_controls_that_display_them ... ok
+test acceptance::i18n_retest::pixel_units_are_chinese_in_the_chinese_ui ... ok
+test acceptance::i18n_retest::names_stay_when_the_language_changes ... ok
+test acceptance::i18n_retest::pixel_units_stay_px_in_the_english_ui ... ok
+test acceptance::layers::a_hidden_edit_can_be_moved_into_the_layer_that_hides_it ... ok
+test acceptance::layers::edit_in_that_layer_moves_every_hidden_edit_of_the_step ... ok
+test i18n::tests::a_hidden_edit_offers_its_layer_only_when_the_user_may_write ... ok
+test i18n::tests::a_locked_layer_failure_names_the_layer ... ok
+test i18n::tests::edit_notices_name_the_agent_the_property_and_the_layer ... ok
+test i18n::tests::every_gpu_kind_has_chinese ... ok
+test i18n::tests::file_menu_and_dialog_strings_have_chinese ... ok
+test i18n::tests::table_has_unique_keys ... ok
+test shell::menu::tests::menu_bar_is_ae_with_bae_extras ... ok
+test acceptance::i18n_scan::chinese_ui_has_no_english_words ... FAILED
+test acceptance::i18n_retest::english_ui_names_new_items_in_english ... ok
+test acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese ... FAILED
+
+failures:
+
+---- acceptance::i18n_scan::chinese_ui_has_no_english_words stdout ----
+
+thread 'acceptance::i18n_scan::chinese_ui_has_no_english_words' (144918) panicked at crates/bae-shell/../../apps/bae/src/acceptance/mod.rs:1257:5:
+child test acceptance::i18n_scan::chinese_ui_has_no_english_words failed:
+
+running 1 test
+test acceptance::i18n_scan::chinese_ui_has_no_english_words ... FAILED
+
+failures:
+
+failures:
+    acceptance::i18n_scan::chinese_ui_has_no_english_words
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 748 filtered out; finished in 3.68s
+
+
+ICU4X data error: No segmentation model for complex script: Chinese/Japanese
+
+thread 'acceptance::i18n_scan::chinese_ui_has_no_english_words' (144921) panicked at crates/bae-shell/../../apps/bae/src/acceptance/i18n_scan.rs:279:5:
+about: “macOS · Windows”: macOS, Windows
+about: “爱学习的LLLL”: LLLL
+about: “RimLight Studio”: RimLight, Studio
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: panic_display<alloc::string::String>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:259:5
+   3: chinese_ui_has_no_english_words
+             at ./../../apps/bae/src/acceptance/i18n_scan.rs:279:5
+   4: {closure#0}
+             at ./../../apps/bae/src/acceptance/i18n_scan.rs:202:37
+   5: call_once<bae_shell::acceptance::i18n_scan::chinese_ui_has_no_english_words::{closure_env#0}, ()>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+   6: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: in_child_at
+             at ./../../apps/bae/src/acceptance/mod.rs:1257:5
+   3: in_child
+             at ./../../apps/bae/src/acceptance/mod.rs:1229:5
+   4: chinese_ui_has_no_english_words
+             at ./../../apps/bae/src/acceptance/i18n_scan.rs:203:9
+   5: {closure#0}
+             at ./../../apps/bae/src/acceptance/i18n_scan.rs:202:37
+   6: call_once<bae_shell::acceptance::i18n_scan::chinese_ui_has_no_english_words::{closure_env#0}, ()>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese stdout ----
+
+thread 'acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese' (144597) panicked at crates/bae-shell/../../apps/bae/src/acceptance/mod.rs:1257:5:
+child test acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese failed:
+
+running 1 test
+test acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese ... zh layers: [("shape:rect", "形状图层 1"), ("shape:ellipse", "形状图层 2"), ("motion.layer.new.shape", "形状图层 3"), ("motion.layer.new.solid", "深灰色 纯色 1"), ("motion.layer.new.null", "空 1"), ("motion.layer.new.text", "文本"), ("motion.layer.new.adjustment", "调整图层 1"), ("motion.layer.new.camera", "摄像机 1"), ("motion.layer.new.light", "聚光 1")]
+zh rectangle contents: [("contents/Rectangle_1", "矩形 1"), ("contents/Rectangle_1/contents/Fill_1", "填充 1"), ("contents/Rectangle_1/contents/Rectangle_Path_1", "矩形路径 1")]
+zh ellipse contents: [("contents/Ellipse_1", "椭圆 1"), ("contents/Ellipse_1/contents/Ellipse_Path_1", "椭圆路径 1"), ("contents/Ellipse_1/contents/Fill_1", "填充 1")]
+zh shortcut scopes: ["合成面板", "图层面板", "字符和段落面板", "效果控件面板", "时间轴面板", "流程图面板", "渲染队列面板", "绘画面板", "项目面板"]
+FAILED
+
+failures:
+
+failures:
+    acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 748 filtered out; finished in 18.35s
+
+
+ICU4X data error: No segmentation model for complex script: Chinese/Japanese
+
+thread 'acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese' (144611) panicked at crates/bae-shell/../../apps/bae/src/acceptance/i18n_retest.rs:607:5:
+about: “RimLight Studio”: RimLight, Studio
+about: “macOS · Windows”: macOS, Windows
+about: “爱学习的LLLL”: LLLL
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: panic_display<alloc::string::String>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:259:5
+   3: chinese_ui_names_new_items_in_chinese
+             at ./../../apps/bae/src/acceptance/i18n_retest.rs:607:5
+   4: {closure#0}
+             at ./../../apps/bae/src/acceptance/i18n_retest.rs:445:43
+   5: call_once<bae_shell::acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese::{closure_env#0}, ()>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+   6: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: in_child_at
+             at ./../../apps/bae/src/acceptance/mod.rs:1257:5
+   3: in_child
+             at ./../../apps/bae/src/acceptance/mod.rs:1229:5
+   4: chinese_ui_names_new_items_in_chinese
+             at ./../../apps/bae/src/acceptance/i18n_retest.rs:446:9
+   5: {closure#0}
+             at ./../../apps/bae/src/acceptance/i18n_retest.rs:445:43
+   6: call_once<bae_shell::acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese::{closure_env#0}, ()>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    acceptance::i18n_retest::chinese_ui_names_new_items_in_chinese
+    acceptance::i18n_scan::chinese_ui_has_no_english_words
+
+test result: FAILED. 14 passed; 2 failed; 0 ignored; 0 measured; 733 filtered out; finished in 18.41s
+
+error: test failed, to rerun pass `-p bae-shell --lib`
+error: 1 target failed:
+    `-p bae-shell --lib`

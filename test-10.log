@@ -1,0 +1,21 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5m 48s
+     Running unittests src/lib.rs (target/debug/build/bae-ui/51bc949b0a6ec909/out/bae_ui-51bc949b0a6ec909)
+
+running 14 tests
+test settings::tests::color_theme_changes_grays_only ... ok
+test settings::memory_bar::tests::the_parts_fill_the_bar_as_they_fill_the_card ... ok
+test settings::tests::a_level_sets_the_details_and_a_detail_makes_it_custom ... ok
+test settings::tests::escape_cancels ... ok
+test settings::tests::color_theme_cards ... ok
+test settings::tests::grid_and_safe_margins_follow_preferences ... ok
+test settings::tests::dependent_controls_gray_out ... ok
+test settings::tests::file_association_shows_the_default_app_and_greys_buttons ... ok
+test settings::tests::previous_next_wrap_and_page_list ... ok
+test settings::tests::ok_returns_the_edits_cancel_drops_them ... ok
+test settings::tests::skins_duplicate_export_import_and_delete ... ok
+test settings::tests::the_list_shows_the_page_that_is_open ... ok
+test settings::tests::unknown_page_opens_the_first_page ... ok
+test settings::tests::every_page_has_its_controls_with_defaults ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 194 filtered out; finished in 2.56s
+

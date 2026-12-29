@@ -1,0 +1,40 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.94s
+     Running unittests src/lib.rs (target/debug/build/bae-ui-motion/b93b6b8e6bf9f130/out/bae_ui_motion-b93b6b8e6bf9f130)
+
+running 33 tests
+test timeline::tests::layers::a_range_of_layers_begins_with_the_one_clicked_first ... ok
+test timeline::tests::layers::a_guide_layer_has_its_mark_before_the_name ... ok
+test timeline::tests::layers::a_project_item_dropped_on_a_media_property_is_shown_there ... ok
+test timeline::tests::layers::an_effect_dragged_onto_a_layer_row_is_applied_to_it ... ok
+test timeline::tests::layers::animate_text_adds_an_animator_that_the_timeline_shows ... ok
+test timeline::tests::layers::arrange_moves_the_selected_masks ... ok
+test timeline::tests::layers::blending_mode_menu_sets_and_steps_the_selected_layers ... ok
+test timeline::tests::layers::alt_shift_click_hides_a_row_from_the_outline ... ok
+test timeline::tests::layers::e_reveals_the_effects_group_with_its_effects ... ok
+test timeline::tests::layers::graph_area_menu_matches_ae ... ok
+test timeline::tests::layers::effects_dragged_onto_another_layer_row_are_copied_to_it ... ok
+test timeline::tests::layers::empty_outline_space_and_deselect_all_clear_the_selection ... ok
+test timeline::tests::layers::invert_selection_and_select_children ... ok
+test timeline::tests::layers::group_names_select_contents_for_duplicate_copy_paste_and_delete ... ok
+test timeline::tests::layers::layer_menu_entries_come_from_the_command_catalog ... ok
+test timeline::tests::layers::cmd_click_twirl_opens_and_closes_everything_inside ... ok
+test timeline::tests::layers::keypad_digits_select_layers_past_nine ... ok
+test timeline::tests::layers::layers_paste_in_selection_order ... ok
+test timeline::tests::layers::property_name_menu_matches_ae ... ok
+test timeline::tests::layers::label_swatch_opens_the_label_menu_with_select_label_group ... ok
+test timeline::tests::layers::parent_pick_whip_shift_and_cmd_click ... ok
+test timeline::tests::layers::return_renames_and_zoom_to_work_area_fits_it ... ok
+test timeline::tests::layers::return_renames_the_selected_group ... ok
+test timeline::tests::layers::mask_and_shape_rows_have_ae_right_click_menus ... ok
+test timeline::tests::layers::the_hovered_layer_row_is_recorded_for_the_viewer ... ok
+test timeline::tests::layers::the_layer_list_is_kept_across_value_edits ... ok
+test timeline::tests::layers::shift_click_selects_a_range_of_masks ... ok
+test timeline::tests::layers::timeline_blank_rename_asks_the_project_panel ... ok
+test timeline::tests::layers::the_contents_row_add_menu_adds_to_the_selected_group ... ok
+test timeline::tests::layers::time_zooms_from_the_composition_panel ... ok
+test timeline::tests::layers::zoom_twirl_and_paste_at_time_shortcuts ... ok
+test timeline::tests::layers::value_and_parent_column_right_click_menus ... ok
+test timeline::tests::layers::shape_items_and_text_animators_have_an_eye ... ok
+
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 1061 filtered out; finished in 1.35s
+
