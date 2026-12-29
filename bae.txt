@@ -1,0 +1,22 @@
+2026-12-29T13:37:46.822756Z  INFO bae_shell::startup: BAE 0.2.5 (x86_64-windows, release)
+2026-12-29T13:37:46.931022Z  WARN bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-29T13:37:46.934892Z  INFO bae_aex: AE plug-ins: 0 effects
+2026-12-29T13:37:46.937908Z  INFO bae_shell::cep: CEP extension folders ["D:\\a\\BetterEffects\\BetterEffects\\out\\home\\data\\CEP/extensions"], PlayerDebugMode on
+2026-12-29T13:37:46.937959Z  INFO bae_shell::cep: CEP extension org.bae.cover.blue (D:\a\BetterEffects\BetterEffects\out\home\data\CEP/extensions\org.bae.cover)
+2026-12-29T13:37:46.937969Z  INFO bae_shell::cep: CEP extension org.bae.cover.green (D:\a\BetterEffects\BetterEffects\out\home\data\CEP/extensions\org.bae.cover)
+2026-12-29T13:37:46.938097Z  INFO bae_shell::cep: CEP extension org.bae.cover.red (D:\a\BetterEffects\BetterEffects\out\home\data\CEP/extensions\org.bae.cover)
+2026-12-29T13:37:46.939379Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:50038/mcp
+2026-12-29T13:37:46.939422Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:50038/mcp
+2026-12-29T13:37:47.477247Z  INFO bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-29T13:37:47.513435Z  INFO bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+2026-12-29T13:37:47.514340Z  WARN bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "Microsoft Basic Render Driver" is Cpu)
+2026-12-29T13:37:47.877623Z  INFO bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (944.4 ms)
+2026-12-29T13:37:56.268262Z  INFO bae_shell: the names of 262 fonts read in 9s
+2026-12-29T13:38:14.176353Z  INFO bae_gpu::warm_up: warm-up done in 27s (audio output 144µs, fonts 74ms, font names 76µs, vector renderer 4µs, built-in script panels 25ms, compositor (text and shapes) 2s, vertical text 1ms, compositor 19s, expressions 5ms, Photoshop decoder 74µs, Windows movie decoders 295ms, render queue templates 128µs, Lumetri Scopes 2s, media browser thumbnails 318µs, footage focus watcher 142µs, import format registry 200ns, script prelude 800ns, animation preset directory 2ms, AE plug-in frames 2s, conformed audio and media index 74µs, disk preview cache 218µs, compositor (blend modes) 2µs, motion tracker 558ms, vision sequence renderer 3µs, content-aware fill target 39µs, agent frames 1s)
+2026-12-29T13:38:22.014994Z  INFO bae_agent::server: agent paste-keys connected (any-layer permission)
+2026-12-29T13:38:32.634387Z  INFO bae_update::fetch: https://github.com/FELIXDAD/BetterEffects/releases: NoPackage
+2026-12-29T13:38:32.634444Z  INFO bae_update::updater: BAE-0.2.7-from-0.2.5-x86_64-windows.zip: NoPackage, so the whole package
+2026-12-29T13:38:33.848813Z  INFO bae_update::updater: BAE-0.2.7-x86_64-windows.zip: 30074047 bytes in 1.2s from GitHub
+2026-12-29T13:38:35.051470Z  INFO bae_update::updater: 0.2.7 waits, 1.2s later
+2026-12-29T13:38:51.359919Z  INFO bae_shell::shell: the window was drawn 194 times in 63 s without input: bae-ui-motion/src/viewer/mod.rs:1926 73×, bae/src/shell/mod.rs:1404 73×, bae/src/ui/workspace.rs:1598 57×, bae-ui-motion/src/playback.rs:3002 46×, once more 37×
+2026-12-29T13:40:01.994935Z  INFO bae_market::market: market: catalog 1 from https://raw.githubusercontent.com/FELIXDAD/BetterEffects/market-catalog
