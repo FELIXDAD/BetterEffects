@@ -1292,6 +1292,10 @@ impl RenderMemo {
     /// The remembered image for `roi` at `scale` on `gpu`.
     pub(crate) fn kept(&self, gpu: &Arc<GpuContext>, roi: IRect, scale: f64) -> Option<GpuImage> {
         use bae_render::cache::RetainedGpuBytes;
+        #[cfg(test)]
+        if crate::batch::tests::DRAWN_ANEW.with(std::cell::Cell::get) {
+            return None;
+        }
         let gpu = Arc::downgrade(gpu);
         let e = (self.entries.lock().of.get(&(roi, scale.to_bits())))?.upgrade()?;
         (e.gpu.ptr_eq(&gpu)
