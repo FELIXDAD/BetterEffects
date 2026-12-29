@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
-use bae_aex_host::stay::{Keys, MenuCommand, Now, Resident, Serves, Stays};
+use bae_aex_host::stay::{Keys, MenuCommand, Now, Resident, Serves};
 use install::{RUNNER, install};
 
 /// BAE for the plug-in.
