@@ -44,8 +44,11 @@ fn keys_unique_and_defaults_valid() {
     // the UI skin, whether BAE draws Deep Glow and LaForge's slow effects, and the
     // folders added for plug-ins and scripts, the four of new versions (of BAE: looked
     // for by itself, downloaded in the background, installed without asking; of plug-ins:
-    // installed by themselves), and whether Home offers to import After Effects' settings.
-    assert_eq!(schema::all().len(), 232);
+    // installed by themselves), whether Home offers to import After Effects' settings, the
+    // graphics card BAE draws with, the performance level, whether it was asked for, and four
+    // more of what a level decides (the size while playing, frames at once, a plug-in's
+    // processes, a movie's decoders).
+    assert_eq!(schema::all().len(), 239);
     for p in schema::all() {
         assert!(seen.insert(p.key), "duplicate key {}", p.key);
         let v = defaults.get(p.key).unwrap();
