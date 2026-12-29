@@ -159,6 +159,8 @@ pub struct AnimEvaluator {
     frame_blending: SwitchUse,
     /// Set by an export; else what the purpose has.
     layers: Option<LayerSwitchUse>,
+    /// Limit the picture of one root comp, without changing what its layers read.
+    output_layers: Option<(PrimPath, rustc_hash::FxHashSet<PrimPath>)>,
     warnings: Vec<String>,
     /// Shape and text layers' content of the previous conversion, by layer:
     /// reused while what the provider draws is unchanged, so a layer that only
@@ -248,6 +250,7 @@ impl AnimEvaluator {
             motion_blur: SwitchUse::Current,
             frame_blending: SwitchUse::Current,
             layers: None,
+            output_layers: None,
             warnings: Vec::new(),
             customs: rustc_hash::FxHashMap::default(),
             fonts: font_revision(),
@@ -316,6 +319,13 @@ impl AnimEvaluator {
     /// Render Settings ▸ Frame Blending; previews go by the comps' switches.
     pub fn set_frame_blending(&mut self, frame_blending: SwitchUse) {
         self.frame_blending = frame_blending;
+    }
+
+    /// Restrict a render item's picture to the given layers of its root comp.
+    /// An empty slice restores the full composition. Audio follows its own settings.
+    pub fn set_output_layers(&mut self, comp: &PrimPath, layers: &[PrimPath]) {
+        self.output_layers =
+            (!layers.is_empty()).then(|| (comp.clone(), layers.iter().cloned().collect()));
     }
 
     /// Render Settings ▸ Quality, Effects, Solo Switches and Guide Layers.
@@ -635,6 +645,18 @@ impl AnimEvaluator {
             rc.layers.push(out);
         }
         rc.photoshop_clipping_visibility(stage);
+        // Keep the whole stack for parenting, mattes, expressions and effect inputs.
+        // Filter before a collapsed pre-comp can expand into its children. An effect
+        // sampling a layer beyond its span must still see the original input.
+        if depth == 0
+            && needed.is_none()
+            && let Some((comp, layers)) = &self.output_layers
+            && comp == &ec.path
+        {
+            for layer in &mut rc.layers {
+                layer.visible &= layers.contains(&layer.path);
+            }
+        }
         // Layers that cannot show in this frame (outside their in/out points,
         // hidden, not a parent or an active layer's matte): the frame does not
         // depend on their content (cache invalidation, `RenderLayer::inert`).
@@ -1423,6 +1445,7 @@ impl CompEvaluator for AnimEvaluator {
         worker.set_motion_blur(self.motion_blur);
         worker.set_frame_blending(self.frame_blending);
         worker.layers = self.layers;
+        worker.output_layers.clone_from(&self.output_layers);
         if self.only_seen {
             worker = worker.only_seen();
         }

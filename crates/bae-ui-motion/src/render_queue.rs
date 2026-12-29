@@ -36,6 +36,7 @@ mod chrome;
 mod claims;
 mod filenames;
 mod item_menu;
+mod picture;
 pub(crate) use filenames::add as add_to_queue;
 pub mod ae_templates;
 pub(crate) mod scripting;
@@ -645,6 +646,8 @@ pub struct QueueItem {
     pub id: u64,
     /// The comp.
     pub comp: PrimPath,
+    /// Video scope belongs to this item, never to the comp or a render template.
+    picture: picture::Scope,
     /// Its name when queued.
     pub comp_name: String,
     /// Its frame rate.
@@ -1249,6 +1252,7 @@ impl RenderQueue {
         self.items.push(QueueItem {
             id,
             comp: comp.path.clone(),
+            picture: picture::Scope::default(),
             comp_name: comp.name.clone(),
             rate: comp.frame_rate,
             frame_rate: None,
@@ -1567,6 +1571,11 @@ impl RenderQueue {
         Some(Job {
             id: item.id,
             comp: item.comp.clone(),
+            picture: item.picture.clone(),
+            replaces_source: matches!(
+                item.post_render,
+                PostRender::ImportReplace(_) | PostRender::SetProxy(_)
+            ),
             rate: item.rate,
             frame_rate: item.frame_rate,
             skip: item.skip,
@@ -1789,6 +1798,8 @@ fn sanitize(name: &str) -> String {
 pub(crate) struct Job {
     id: u64,
     comp: PrimPath,
+    picture: picture::Scope,
+    replaces_source: bool,
     /// The comp's.
     rate: FrameRate,
     /// Another one to write at.
@@ -2039,6 +2050,8 @@ pub(crate) fn render_job(
     evaluator.set_layer_switches(job.layers);
     let info = bae_motion::query::comp_info(stage, &job.comp)
         .ok_or_else(|| RenderError::Other(tr("The composition no longer exists.").to_owned()))?;
+    let picture = job.picture.resolve(stage, &job.comp, job.replaces_source)?;
+    evaluator.set_output_layers(&job.comp, &picture);
     // AE limits the range to the comp.
     let Some(range) = limited_range(job.start, job.end, info.frame_count()) else {
         return Err(RenderError::Other(
@@ -3315,6 +3328,10 @@ impl RenderQueuePanel {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
         let mut open = None;
+        let selection = crate::common::session(cx.resources)
+            .lock()
+            .selected_layers
+            .clone();
         let mut q = queue.lock();
         let panel_width = ui.available_width();
         let visible: Vec<&Column> = COLUMNS.iter().filter(|c| self.columns.visible(c)).collect();
@@ -3352,6 +3369,8 @@ impl RenderQueuePanel {
                             ui,
                             i + 1,
                             item,
+                            cx.stage,
+                            &selection,
                             comp.as_ref(),
                             &visible,
                             library.as_deref(),
@@ -3602,6 +3621,8 @@ fn item_ui(
     ui: &mut egui::Ui,
     number: usize,
     item: &mut QueueItem,
+    stage: &Stage,
+    selection: &[PrimPath],
     comp: Option<&CompInfo>,
     columns: &[&Column],
     library: Option<&Library>,
@@ -3889,6 +3910,10 @@ fn item_ui(
                     }
                 }
             });
+            ui.add_space(10.0);
+            ui.label(tr("Picture:"));
+            item.picture
+                .menu(ui, stage, &item.comp, selection, &name("Picture"));
         });
     });
     if view.settings {
@@ -4185,6 +4210,23 @@ pub(crate) fn channels_label(channels: Channels) -> &'static str {
 /// Chinese strings of this module (keys are the English text, see
 /// `bae_ui::i18n`).
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("Picture:", "画面范围:"),
+    ("Picture", "画面范围"),
+    ("Entire Composition", "整个合成"),
+    ("Use Timeline Selection", "使用时间轴所选图层"),
+    ("Layers: {n}", "已选 {n} 层"),
+    (
+        "Layer switches still apply. Audio follows the output module.",
+        "保留图层开关。声音由输出模块决定。",
+    ),
+    (
+        "A selected layer is missing. Choose the layers again.",
+        "所选图层已缺失，请重新选择。",
+    ),
+    (
+        "Choose the entire composition to replace footage or set a proxy.",
+        "替换素材或设置代理时，请选择整个合成。",
+    ),
     (
         BARS_MISSING,
         "“{file}”的文件丢失，渲染成了彩条（图层 {layers}，第 {frames} 帧）",
@@ -5199,6 +5241,7 @@ mod tests {
         bae_ui::theme::apply(&ctx);
         let columns: Vec<&Column> = COLUMNS.iter().collect();
         let mut views = std::collections::HashMap::<u64, ItemView>::new();
+        let project = Project::new();
         let mut draw = |q: &mut RenderQueue| {
             for _ in 0..100 {
                 let mut drawn = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -5209,6 +5252,8 @@ mod tests {
                                 ui,
                                 i + 1,
                                 item,
+                                &project.stage,
+                                &[],
                                 None,
                                 &columns,
                                 None,
