@@ -1,0 +1,45 @@
+prepared after 26 s
+window -8 -8 1928 1040 in front: True
+at the side {'green': (1, 113, 321, 730), 'blue': (1603, 295, 1919, 1028)}
+RESULT ok  at the side, Preferences: green untouched, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  at the side, About: green untouched, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  at the side, Composition Settings: green untouched, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  at the side, Plug-in Market: green untouched, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  at the side, Context menu elsewhere: green untouched, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  at the side, Context menu of its tab: green 3 % covered, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  at the side, Panel menu: green 2 % covered, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  at the side, Workspace menu: green untouched, blue 1 % covered, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  at the side, Floating panel: green untouched, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  at the side, Open file (system): green 74 % covered, blue untouched, back yes, keys the page, green takes yes, blue takes yes
+in the middle {'green': (325, 113, 1599, 730), 'blue': (1603, 295, 1919, 1028)}
+RESULT ok  in the middle, Preferences: green 73 % covered, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  in the middle, About: green 73 % covered, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  in the middle, Composition Settings: green 37 % covered, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  in the middle, Plug-in Market: green 79 % covered, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  in the middle, Context menu elsewhere: green 0 % covered, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  in the middle, Context menu of its tab: green 2 % covered, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  in the middle, Panel menu: green 2 % covered, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  in the middle, Workspace menu: green untouched, blue 1 % covered, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  in the middle, Floating panel: green 10 % covered, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  in the middle, Open file (system): green 37 % covered, blue untouched, back yes, keys the page, green takes yes, blue takes yes
+TABLE | 100 % | maximized | at the side | Preferences | untouched | untouched | yes |  | BAE | yes | yes
+TABLE | 100 % | maximized | at the side | About | untouched | untouched | yes |  | BAE | yes | yes
+TABLE | 100 % | maximized | at the side | Composition Settings | untouched | untouched | yes |  | BAE | yes | yes
+TABLE | 100 % | maximized | at the side | Plug-in Market | untouched | untouched | yes |  | BAE | yes | yes
+TABLE | 100 % | maximized | at the side | Context menu elsewhere | untouched | untouched | yes |  | BAE | yes | yes
+TABLE | 100 % | maximized | at the side | Context menu of its tab | 3 % covered | untouched | yes |  | BAE | yes | yes
+TABLE | 100 % | maximized | at the side | Panel menu | 2 % covered | untouched | yes |  | BAE | yes | yes
+TABLE | 100 % | maximized | at the side | Workspace menu | untouched | 1 % covered | yes |  | BAE | yes | yes
+TABLE | 100 % | maximized | at the side | Floating panel | untouched | untouched | yes |  | BAE | yes | yes
+TABLE | 100 % | maximized | at the side | Open file (system) | 74 % covered | untouched | yes |  | the page | yes | yes
+TABLE | 100 % | maximized | in the middle | Preferences | 73 % covered | untouched | yes |  | BAE | yes | yes
+TABLE | 100 % | maximized | in the middle | About | 73 % covered | untouched | yes |  | BAE | yes | yes
+TABLE | 100 % | maximized | in the middle | Composition Settings | 37 % covered | untouched | yes |  | BAE | yes | yes
+TABLE | 100 % | maximized | in the middle | Plug-in Market | 79 % covered | untouched | yes |  | BAE | yes | yes
+TABLE | 100 % | maximized | in the middle | Context menu elsewhere | 0 % covered | untouched | yes |  | BAE | yes | yes
+TABLE | 100 % | maximized | in the middle | Context menu of its tab | 2 % covered | untouched | yes |  | BAE | yes | yes
+TABLE | 100 % | maximized | in the middle | Panel menu | 2 % covered | untouched | yes |  | BAE | yes | yes
+TABLE | 100 % | maximized | in the middle | Workspace menu | untouched | 1 % covered | yes |  | BAE | yes | yes
+TABLE | 100 % | maximized | in the middle | Floating panel | 10 % covered | untouched | yes |  | BAE | yes | yes
+TABLE | 100 % | maximized | in the middle | Open file (system) | 37 % covered | untouched | yes |  | the page | yes | yes
+RESULT failed: 0
