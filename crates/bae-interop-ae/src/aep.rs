@@ -3474,15 +3474,21 @@ fn bezier(shap: &Chunk<'_>, (w, h): (f64, f64)) -> Option<BezierPath> {
         out_tangents[i] = rel(point(3 * i + 1), vertices[i]);
         in_tangents[next] = rel(point(3 * i + 2), vertices[next]);
     }
-    Some(BezierPath {
+    let mut path = BezierPath {
         vertices,
         in_tangents,
         out_tangents,
         closed,
-        feather: shap
-            .child(b"fth5")
-            .map_or_else(Vec::new, |f| feather_points(f.data)),
-    })
+        feather: Vec::new(),
+    };
+    if let Some(f) = shap.child(b"fth5") {
+        let mut points = feather_points(f.data);
+        for p in &mut points {
+            p.t = path.t_at_part(p.segment, p.t);
+        }
+        path.feather = points;
+    }
+    Some(path)
 }
 
 /// A mask's variable-width feather points (`fth5`), 32 bytes each: the

@@ -6563,9 +6563,11 @@ fn empty_paths_and_variable_feather_round_trip() {
     assert!(empty.vertices.is_empty(), "{empty:?}");
     // AE writes no path for a mask nobody has drawn.
     assert_eq!(paths(&r, "empty_mask"), []);
-    let point = |segment, t, radius| bae_model::FeatherPoint {
+    // (AE says which part of the way along the segment, here of straight ones: a BAE point's
+    // `t` is that of the curve.)
+    let point = |segment, part: f64, radius| bae_model::FeatherPoint {
         segment,
-        t,
+        t: 0.5 - ((1.0 - 2.0 * part).asin() / 3.0).sin(),
         radius,
         ..Default::default()
     };
