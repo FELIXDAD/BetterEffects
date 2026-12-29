@@ -1699,7 +1699,10 @@ impl Dock {
                     .map_or(pointer, along);
                 ui.data_mut(|d| d.insert_temp(taken, at - start));
             }
-            let delta = pointer - ui.data(|d| d.get_temp(taken)).unwrap_or(0.0) - start;
+            // (In whole points, as the panels lie: halves would be rounded up on both sides
+            // of the border, and the last panel would pay for it with every move.)
+            let taken: f32 = ui.data(|d| d.get_temp(taken)).unwrap_or(0.0);
+            let delta = (pointer - taken - start).round();
             if delta == 0.0 {
                 continue;
             }
@@ -4431,6 +4434,26 @@ mod tests {
             let steps: Vec<f32> = (1..=8).map(|i| by * i as f32 / 8.0).collect();
             let said = ae.drag(1917.0, panel, &steps, &names);
             assert_eq!(said[7], then, "{panel} {by} in steps");
+        }
+    }
+
+    /// #2961: on a screen at 200 % the pointer goes by half points. The panels beside the
+    /// border were both rounded up, and the last one paid: it lost all the width that was
+    /// dragged, and its neighbour none.
+    #[test]
+    fn a_border_dragged_by_half_points_takes_nothing_from_afar() {
+        let names = ["project", "graphics", "composition", "properties"];
+        let sizes = [320.0, 483.0, 881.0, 221.0];
+        for by in [0.5, -0.5, 1.0 / 1.5] {
+            let row = sizes.into_iter().zip(names.map(|n| Node::tabs(&[n])));
+            let mut d = ByHand::new(Node::row(row.collect()));
+            let steps: Vec<f32> = (1..=60).map(|i| by * i as f32).collect();
+            let said = d.drag(1917.0, "project", &steps, &names);
+            for now in &said {
+                assert_eq!(now[2..], sizes[2..], "{by}: {now:?}");
+                assert_eq!(now[0] + now[1], 803.0, "{by}: {now:?}");
+            }
+            assert_eq!(said[59][0], (320.0 + by * 60.0).round());
         }
     }
 
