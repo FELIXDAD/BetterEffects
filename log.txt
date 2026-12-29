@@ -1,0 +1,16 @@
+OF 1ca50eacf632c9146944a6ad541dfa38135bb0c4
+edge 2865f6d22bf2455bf88ba88e186e9f3be02a2e4e EXIT 0
+total 19352
+drwxr-xr-x 2 runner runner     4096 Dec 29 10:24 .
+drwxr-xr-x 3 runner runner     4096 Dec 29 10:24 ..
+-rwxr-xr-x 1 runner runner   988736 Dec 29 10:24 bae-aex-runner.xz
+-rwxr-xr-x 1 runner runner 18813560 Dec 29 10:24 bae.xz
+tests EXIT 0
+total 39452
+drwxr-xr-x 2 runner runner     4096 Dec 29 10:29 .
+drwxr-xr-x 4 runner runner     4096 Dec 29 10:28 ..
+-rwxr-xr-x 1 runner runner  8864988 Dec 29 10:28 adjustment_edges.xz
+-rwxr-xr-x 1 runner runner 11238852 Dec 29 10:28 adjustment_modes.xz
+-rwxr-xr-x 1 runner runner  8883876 Dec 29 10:28 kept_pictures.xz
+-rwxr-xr-x 1 runner runner 11398596 Dec 29 10:28 whole_layers.xz
+DONE
