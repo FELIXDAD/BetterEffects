@@ -1,0 +1,56 @@
+name: size of the interface size
+on: { push: { branches: ['tmp/size-text'] } }
+permissions: { contents: read }
+concurrency: { group: size-text, cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
+jobs:
+  size:
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: 'a64034838b1f280b4b09f097f4fdf62023117eba', fetch-depth: 1 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - id: bbase
+        name: build base
+        run: |
+          O="$(cygpath -m "$RUNNER_TEMP")/o"; mkdir -p "$O"
+          git fetch -q --depth 1 origin a64034838b1f280b4b09f097f4fdf62023117eba; git checkout -q -f a64034838b1f280b4b09f097f4fdf62023117eba
+          BAE_BUILD_SHA=a64034838b1f280b4b09f097f4fdf62023117eba cargo xtask size --json $O/base.json || [ -s $O/base.json ]
+          b=$(jq -r .bytes $O/base.json | tr -d "\r"); r=$(stat -c %s "$(dirname "$(cygpath -u "$(jq -r .binary $O/base.json | tr -d "\r")")")/bae-aex-runner.exe" 2>/dev/null || echo 0)
+          echo "SIZE base $b runner $r"; echo "bytes=$b" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with: { name: 'size-base-${{ steps.bbase.outputs.bytes }}', path: '${{ runner.temp }}/o/base.json', retention-days: 3 }
+      - id: b2722
+        name: build 2722
+        run: |
+          O="$(cygpath -m "$RUNNER_TEMP")/o"; mkdir -p "$O"
+          git fetch -q --depth 1 origin 90bebb73f61d15cf4e16825687781c3e3bc2e892; git checkout -q -f 90bebb73f61d15cf4e16825687781c3e3bc2e892
+          BAE_BUILD_SHA=90bebb73f61d15cf4e16825687781c3e3bc2e892 cargo xtask size --json $O/2722.json || [ -s $O/2722.json ]
+          b=$(jq -r .bytes $O/2722.json | tr -d "\r"); r=$(stat -c %s "$(dirname "$(cygpath -u "$(jq -r .binary $O/2722.json | tr -d "\r")")")/bae-aex-runner.exe" 2>/dev/null || echo 0)
+          echo "SIZE 2722 $b runner $r"; echo "bytes=$b" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with: { name: 'size-2722-${{ steps.b2722.outputs.bytes }}', path: '${{ runner.temp }}/o/2722.json', retention-days: 3 }
+      - id: b2739
+        name: build 2739
+        run: |
+          O="$(cygpath -m "$RUNNER_TEMP")/o"; mkdir -p "$O"
+          git fetch -q --depth 1 origin a3e9510a2cff780daebf5c981ec7cdba74c9c8ad; git checkout -q -f a3e9510a2cff780daebf5c981ec7cdba74c9c8ad
+          BAE_BUILD_SHA=a3e9510a2cff780daebf5c981ec7cdba74c9c8ad cargo xtask size --json $O/2739.json || [ -s $O/2739.json ]
+          b=$(jq -r .bytes $O/2739.json | tr -d "\r"); r=$(stat -c %s "$(dirname "$(cygpath -u "$(jq -r .binary $O/2739.json | tr -d "\r")")")/bae-aex-runner.exe" 2>/dev/null || echo 0)
+          echo "SIZE 2739 $b runner $r"; echo "bytes=$b" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with: { name: 'size-2739-${{ steps.b2739.outputs.bytes }}', path: '${{ runner.temp }}/o/2739.json', retention-days: 3 }
+      - id: b3036
+        name: build 3036
+        run: |
+          O="$(cygpath -m "$RUNNER_TEMP")/o"; mkdir -p "$O"
+          git fetch -q --depth 1 origin 89cd03aede34c94f64e597904042eac304a5b4eb; git checkout -q -f 89cd03aede34c94f64e597904042eac304a5b4eb
+          BAE_BUILD_SHA=89cd03aede34c94f64e597904042eac304a5b4eb cargo xtask size --json $O/3036.json || [ -s $O/3036.json ]
+          b=$(jq -r .bytes $O/3036.json | tr -d "\r"); r=$(stat -c %s "$(dirname "$(cygpath -u "$(jq -r .binary $O/3036.json | tr -d "\r")")")/bae-aex-runner.exe" 2>/dev/null || echo 0)
+          echo "SIZE 3036 $b runner $r"; echo "bytes=$b" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with: { name: 'size-3036-${{ steps.b3036.outputs.bytes }}', path: '${{ runner.temp }}/o/3036.json', retention-days: 3 }
