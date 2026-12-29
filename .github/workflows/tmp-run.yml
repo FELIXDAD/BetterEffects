@@ -1,0 +1,27 @@
+name: tmp 028 the real releases page
+on: { push: { branches: ['tmp/hl-real28'] } }
+permissions: { contents: read, actions: read }
+env: { PYTHONIOENCODING: utf-8, GH_TOKEN: '${{ github.token }}' }
+jobs:
+  real:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: The released 0.2.7, and what is published now
+        shell: bash
+        run: |
+          set -e; pip install pillow comtypes --quiet
+          gh release download v0.2.7 -R "$GITHUB_REPOSITORY" -p BAE-0.2.7-x86_64-windows.zip -D kit; gh release download v0.2.8 -R "$GITHUB_REPOSITORY" -p "*windows*" -D signed; ls -la signed
+          curl -sI "https://github.com/$GITHUB_REPOSITORY/releases/latest" | grep -i "^location"
+          python -c "import zipfile; zipfile.ZipFile('kit/BAE-0.2.7-x86_64-windows.zip').extractall('kit/unpacked')"; mv "$(dirname "$(find kit/unpacked -name bae.exe)")" kit/old
+          python -c "import gzip;open('kit/eyes.aep','wb').write(gzip.open('crates/bae-interop-ae/tests/aep/eyes.aep.gz').read())"
+      - name: In the window, with the mouse
+        shell: pwsh
+        env: { REAL: '${{ github.workspace }}/out' }
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python tools/windows/update_itself.py kit/old signed/BAE-0.2.8-x86_64-windows.zip - out kit/eyes.aep; exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: real, path: "out/*.png\nout/*.txt\nout/home/logs/**", if-no-files-found: warn, retention-days: 5 }
