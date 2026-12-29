@@ -2041,6 +2041,108 @@ fn presets_of_plug_ins_are_listed_in_a_folder_with_their_name() {
     assert_eq!(listed(), [top]);
 }
 
+/// Somebody with a script tool types into the search field of a narrow panel, letter by letter.
+/// The line that says where the script is was wider than the panel: the dock then scrolls it
+/// sideways, what is in it has other ids, and the field lost the keyboard after one letter.
+#[test]
+fn who_searches_for_a_script_goes_on_typing() {
+    const WIDTH: f32 = 260.0;
+    let mut fx = Fx::new();
+    let tool = |name: &str, find: &str| browser::PluggedTool {
+        name: name.into(),
+        find: find.into(),
+        place: "Script: Animation > Script Tools, and some more to be wider".into(),
+        button: "Run".into(),
+        does: Invocation::new("script.org.example.stagger.go"),
+    };
+    let tools = [
+        tool("Stagger Down by One Frame, risen in", "Stagger, rise in"),
+        tool("错开图层，一层比一层晚一帧，直到最后一层", "错开图层"),
+    ];
+    let tools = browser::PluggedTools(Box::new(move || tools.to_vec()));
+    fx.resources.insert(tools);
+    let mut panel = browser::EffectsPanel::default();
+    // As the dock draws it: once the contents were too wide they scroll sideways, and go on so.
+    let mut sideways = false;
+    let mut draw = |events: Vec<egui::Event>, force: bool| -> (f32, Vec<String>) {
+        sideways |= force;
+        let mut requests = PanelRequests::default();
+        let id = PanelId::new("effects");
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, 700.0))),
+            events,
+            ..Default::default()
+        };
+        let mut wide = 0.0;
+        let out = fx.ctx.run_ui(raw, |ui| {
+            let mut cx = PanelContext::new(
+                &id,
+                "effects",
+                &fx.stage,
+                &fx.author,
+                &fx.resources,
+                &mut requests,
+            );
+            wide = if sideways {
+                let area = egui::ScrollArea::horizontal().auto_shrink([false, false]);
+                (area.show(ui, |ui| panel.ui(ui, &mut cx)).content_size).x
+            } else {
+                panel.ui(ui, &mut cx);
+                ui.min_rect().width()
+            };
+        });
+        sideways |= wide > WIDTH + 0.5;
+        let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        });
+        (wide, texts.collect())
+    };
+    let at = pos2(60.0, 12.0);
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    draw(Vec::new(), false);
+    draw(vec![egui::Event::PointerMoved(at), button(true)], false);
+    draw(vec![button(false)], false);
+    let has = |texts: &[String], start: &str| texts.iter().any(|t| t.starts_with(start));
+    for (word, found) in [("Rise In", "Stagger"), ("错开图层", "错开图层，")] {
+        let mut typed = String::new();
+        for letter in word.chars() {
+            typed.push(letter);
+            draw(vec![egui::Event::Text(letter.into())], false);
+            let (wide, texts) = draw(Vec::new(), false);
+            assert!(texts.contains(&typed), "{typed} is not in {texts:?}");
+            assert!(has(&texts, found) && has(&texts, "Script: "), "{texts:?}");
+            assert!(texts.iter().any(|t| t == "Run"), "{texts:?}");
+            assert!(wide <= WIDTH + 0.5, "{typed}: {wide} of {WIDTH}");
+            assert!(fx.ctx.text_edit_focused(), "after {typed}");
+        }
+        for _ in word.chars() {
+            let key = egui::Key::Backspace;
+            draw(
+                vec![egui::Event::Key {
+                    key,
+                    physical_key: Some(key),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Default::default(),
+                }],
+                false,
+            );
+        }
+    }
+    // Something else can be too wide: it is the same field all the same.
+    draw(vec![egui::Event::Text("R".into())], false);
+    draw(Vec::new(), true);
+    draw(vec![egui::Event::Text("ise".into())], true);
+    let (_, texts) = draw(Vec::new(), true);
+    assert!(texts.contains(&"Rise".to_owned()), "{texts:?}");
+}
+
 /// Scripts of plug-ins are no effects: a search for one says where it is and runs it. The way to
 /// the market takes the word along.
 #[test]

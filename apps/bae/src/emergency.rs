@@ -111,13 +111,19 @@ impl Emergency {
     pub fn install(untitled_dir: PathBuf) -> Self {
         let slot: Arc<Mutex<Option<Pending>>> = Arc::default();
         let hook = slot.clone();
+        let last: Mutex<Option<String>> = Mutex::default();
         let guard = crash::register_emergency_save(SAVE_NAME, move || {
-            let pending = hook
-                .try_lock()
-                .ok()
-                .and_then(|mut slot| slot.take())
-                .ok_or(NOTHING_OPEN)?;
-            save_off_thread(pending)
+            // (Held while it is written: whoever comes meanwhile waits for that copy.)
+            let mut last = last.lock().unwrap_or_else(|p| p.into_inner());
+            let pending = hook.try_lock().ok().and_then(|mut slot| slot.take());
+            let Some(pending) = pending else {
+                // Another thread crashed a moment ago and saved it; nothing changed since.
+                let there = last.clone().filter(|copy| Path::new(copy).is_file());
+                return there.ok_or_else(|| NOTHING_OPEN.to_owned());
+            };
+            let copy = save_off_thread(pending)?;
+            *last = Some(copy.clone());
+            Ok(copy)
         });
         Self {
             slot,
@@ -186,6 +192,8 @@ fn write(job: &CopyJob, dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
         .find(|p| std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == ErrorKind::NotFound))
         .context("no name is free")?;
     job.write(&target)?;
+    // (It is promised to the user: seen, not assumed.)
+    anyhow::ensure!(target.is_file(), "the copy is not there");
     crate::autosave::own::wrote_while_crashing(&target);
     Ok(target)
 }
@@ -273,6 +281,9 @@ mod tests {
             .and_then(|o| o.result.clone().ok())
             .expect("saved");
         assert!(path.ends_with("crash recovery.bae"), "{path}");
+        // Asked again, with nothing changed since: it is that copy, not another or none.
+        let again = crash::run_emergency_saves();
+        assert_eq!(of_the_project(&again), Some(&Ok(path.clone())));
         let mut copy = Document::new(None);
         copy.open(Path::new(&path)).unwrap();
         let kept = bae_model::PrimPath::new("/comps/Kept").unwrap();
