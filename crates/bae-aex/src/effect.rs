@@ -560,9 +560,16 @@ const CARD_WAIT: Duration = Duration::from_secs(10);
 /// programs and the runners there leave of it. The first answer takes Windows 0.1 s: not
 /// for the render thread.
 fn card_has_room() -> bool {
-    let total = bae_render::effect::graphics_card_total();
-    let fits = |total| room_on_card(total, bae_platform::memory::graphics_card_used());
-    total.is_none_or(fits)
+    let Some(total) = bae_render::effect::graphics_card_total() else {
+        return true;
+    };
+    let fits = room_on_card(total, bae_platform::memory::graphics_card_used());
+    // (A larger card has room, unless another program holds most of it.)
+    if !fits && total < 16 << 30 {
+        // So much more that what BAE draws meanwhile does not take it again.
+        bae_render::effect::leave_on_card(least_left(total) + (1 << 28));
+    }
+    fits
 }
 
 /// The same for a card of `total` bytes of which so many are `used`: a quarter of it stays
@@ -570,7 +577,11 @@ fn card_has_room() -> bool {
 /// system's; of a real one nobody can say anything about, none.
 fn room_on_card(total: u64, used: Option<u64>) -> bool {
     let left = |used| total.saturating_sub(used);
-    total < 2 << 30 || used.is_some_and(|used| left(used) >= (total / 4).max(LEAST_LEFT))
+    total < 2 << 30 || used.is_some_and(|used| left(used) >= least_left(total))
+}
+
+fn least_left(total: u64) -> u64 {
+    (total / 4).max(LEAST_LEFT)
 }
 
 /// With so much left, what one more runner takes does not bring the card below

@@ -1854,6 +1854,15 @@ pub fn graphics_card_total() -> Option<u64> {
     None
 }
 
+/// A plug-in wants `bytes` of the graphics card free for one more process of its: BAE keeps
+/// fewer pictures for later.
+pub fn leave_on_card(bytes: u64) {
+    #[cfg(feature = "media")]
+    bae_media::memory::leave_on_card(bytes);
+    #[cfg(not(feature = "media"))]
+    let _ = bytes;
+}
+
 /// The id of effect `match_name` in the app registries
 /// (`Registry<bae_model::EffectDef>`, `Registry<dyn Effect>`): registry ids
 /// have no whitespace, AE matchNames do (`ADBE Gaussian Blur 2`), so
