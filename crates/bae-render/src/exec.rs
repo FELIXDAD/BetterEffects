@@ -1586,6 +1586,7 @@ fn effect_params<'a>(
     params.pictures = fx.pictures;
     params.aside = fx.frame.comp_time != graph.time;
     params.sixteen_bpc = graph.depth == crate::BitDepth::Bpc16;
+    params.software = graph.software;
     if let Some(samples) = &fx.samples {
         params.parameter_samples = &samples.parameter_samples;
         params.tracks = &samples.tracks;

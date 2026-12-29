@@ -31,6 +31,10 @@ fn input(depth: Depth) -> Vec<u8> {
             .iter()
             .flat_map(|v| v.to_ne_bytes())
             .collect(),
+        Depth::Card => [0.3f32, 0.2, 0.1, 1.0]
+            .iter()
+            .flat_map(|v| v.to_ne_bytes())
+            .collect(),
     };
     pixel.repeat(8)
 }
@@ -44,6 +48,10 @@ fn argb(depth: Depth, pixels: &[u8]) -> Vec<[f32; 4]> {
                 Depth::Eight => f32::from(p[k]) / 255.0,
                 Depth::Sixteen => f32::from(u16::from_ne_bytes([p[2 * k], p[2 * k + 1]])) / 32768.0,
                 Depth::Float => f32::from_ne_bytes(p[4 * k..4 * k + 4].try_into().unwrap()),
+                Depth::Card => {
+                    let k = 3 - k;
+                    f32::from_ne_bytes(p[4 * k..4 * k + 4].try_into().unwrap())
+                }
             })
         })
         .collect()
@@ -57,7 +65,7 @@ fn first(depth: Depth, pixels: &[u8]) -> (u16, u16) {
             u16::from_ne_bytes([pixels[0], pixels[1]]),
             u16::from_ne_bytes([pixels[2], pixels[3]]),
         ),
-        Depth::Float => unreachable!("simplest renders 8 and 16 bits"),
+        Depth::Float | Depth::Card => unreachable!("simplest renders 8 and 16 bits"),
     }
 }
 
