@@ -43,6 +43,9 @@ TESTS = [
     ("market_built_in", "eyes", 25, []),
     ("market_typing", "eyes", 15, []),
     ("panels_remember", "eyes", 30, []),
+    ("market_online", "eyes", 25, []),
+    ("market_short", "eyes", 12, []),
+    ("market_github", "eyes", 15, []),
 ]
 # Without a graphics card one picture of these takes longer than a script may run: look at them on a computer with one.
 TOO_SLOW = ["CC Drizzle", "CC Particle Systems II"]
