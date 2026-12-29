@@ -2057,7 +2057,7 @@ fn a_comp_keeps_its_time_and_selection_when_it_moves() {
         told(); c.parentFolder = f; o.parentFolder = f; told(); f.parentFolder = g; told(); c.parentFolder = app.project.rootFolder; told();
         r"#,
     );
-    assert_eq!(out, norm(json!(["2111101112"; 4])));
+    assert_eq!(out, norm(json!(vec!["2111101112"; 4])));
 }
 
 /// A stroke has all seven of its dashes, hidden until they are added (AE 26.2.1; once taken
