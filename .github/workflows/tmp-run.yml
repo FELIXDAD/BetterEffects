@@ -1,0 +1,51 @@
+name: tmp 027 pair for the film
+on: { push: { branches: ['tmp/hl-rcfilm'] } }
+permissions: { contents: read }
+concurrency: { group: hl-windows, cancel-in-progress: false }
+# (As in ci.yml: the release's own settings, and its build cache fits.)
+env: { CARGO_TERM_COLOR: always, RUST_BACKTRACE: 1, CARGO_INCREMENTAL: 0, PYTHONIOENCODING: utf-8 }
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 200
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: A key for this test
+        run: |
+          printf '07%.0s' $(seq 32) > key
+          cargo build -q -p xtask && cp target/debug/xtask.exe xt.exe
+          k=$(./xt.exe update-key --key key | tr -d '\r'); [ ${#k} = 64 ] || { echo "no key: $k"; exit 1; }
+          echo "BAE_UPDATE_KEY=$k" >> "$GITHUB_ENV"
+          echo "BAE_UPDATE_RELEASES=http://127.0.0.1:8123/releases" >> "$GITHUB_ENV"
+      - name: Two versions that differ in their number alone
+        run: |
+          mkdir -p kit/packages earlier; w=-x86_64-windows
+          pack() { # <version> <folder>
+            sed -i "0,/^version = \".*\"/s//version = \"$1\"/" Cargo.toml
+            cargo metadata --format-version 1 > /dev/null
+            date; ./xt.exe dist --for-trying-updates; date
+            cp "target/dist/BAE-$1$w.zip" "$2/"
+          }
+          pack 0.2.7 earlier; pack 0.2.8 kit/packages
+          python -c "import zipfile; zipfile.ZipFile('earlier/BAE-0.2.7-x86_64-windows.zip').extractall('unpacked')"
+          old=$(dirname "$(find unpacked -name bae.exe)"); cp -r "$old" kit/BAE; mv "$old" "kit/BAE 旧版备份"
+          ./xt.exe sign --key key kit/packages/BAE-0.2.8$w.zip --from earlier
+          cp tools/windows/releases_page.py film/film_go.py kit/; cp film/readme.txt "kit/先看这个.txt"
+          ls -la kit kit/packages; ./kit/BAE/bae.exe --version
+      - uses: actions/upload-artifact@v4
+        with: { name: film-pair, path: kit, retention-days: 7 }
+      - name: It goes from one to the other
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          python -c "import gzip;open('eyes.aep','wb').write(gzip.open('crates/bae-interop-ae/tests/aep/eyes.aep.gz').read())"
+          python tools/windows/update_itself.py kit/BAE kit/packages/BAE-0.2.8-x86_64-windows.zip - out eyes.aep
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: film-window, path: "out/*.png\nout/*.txt", if-no-files-found: warn, retention-days: 3 }
