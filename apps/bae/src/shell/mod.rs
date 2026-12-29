@@ -51,6 +51,8 @@ mod seen;
 pub(crate) mod system_color;
 mod upkeep;
 #[cfg(windows)]
+mod win_close;
+#[cfg(windows)]
 mod win_dpi;
 #[cfg(windows)]
 mod win_import;
@@ -3407,6 +3409,42 @@ impl Shell {
         }
     }
 
+    /// The main window was asked to close: a floating panel drawn in it goes instead, where that
+    /// one is meant ([`win_close`]); whether one was.
+    #[cfg(windows)]
+    fn close_floating_panel(&mut self) -> bool {
+        let Some(view) = &self.view else {
+            return false;
+        };
+        if view.native || self.workspace.modal_open(self.app.resources()) {
+            return false;
+        }
+        let Some(by) = dialogs::hwnd(&view.window).and_then(win_close::meant) else {
+            return false;
+        };
+        let at = pointer_over(&view.window).map(|at| at / view.egui_ctx.zoom_factor());
+        let dock = self.workspace.dock_mut();
+        let under = at.and_then(|at| dock.floating_at(&view.egui_ctx, at));
+        // (A click in an extension's page is not heard by the dock.)
+        let worked_in = dock.floating_with(self.cep.with_keyboard());
+        let floating = match by {
+            win_close::By::Key => worked_in.or(under),
+            win_close::By::Pointer => under.or(worked_in),
+        };
+        tracing::info!(
+            ?by,
+            ?under,
+            ?worked_in,
+            "the main window was asked to close"
+        );
+        let Some(floating) = floating else {
+            return false;
+        };
+        dock.close_floating(floating);
+        view.window.request_redraw();
+        true
+    }
+
     /// Runs the invocations collected since the last call: edits first, file
     /// commands and Quit after them — and, while a value is being typed, only
     /// after the frame in which ending the edit commits it ([`CommitGate`]).
@@ -5560,6 +5598,10 @@ impl ApplicationHandler<UserEvent> for Shell {
                 view.window.request_redraw();
             }
             WindowEvent::CloseRequested => {
+                #[cfg(windows)]
+                if self.close_floating_panel() {
+                    return;
+                }
                 // Through the dispatch: unsaved changes are asked about first.
                 self.pending.push(Invocation::new(ids::QUIT));
             }
