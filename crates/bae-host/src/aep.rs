@@ -1221,6 +1221,114 @@ mod tests {
         }
     }
 
+    /// Lumetri with keyframes on all After Effects lets have them (`lumetri_keys.aep`): each
+    /// slider's are read, and split toning's, the wheels', the HSL key's and the correction's,
+    /// and they come back from a new AE project.
+    #[test]
+    fn lumetris_keyframes_are_read_and_written() {
+        use bae_model::effect::param_attr;
+        use bae_model::{PrimPath, Value};
+        let packed = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../crates/bae-interop-ae/tests/aep/lumetri_keys.aep.gz"
+        );
+        let mut theirs = Vec::new();
+        let mut packed = flate2::read::GzDecoder::new(std::fs::File::open(packed).unwrap());
+        std::io::Read::read_to_end(&mut packed, &mut theirs).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let defs = |m: &str| bae_effects::get(m).map(|b| b.registered_def());
+        // The effect of each layer, by the layer's name.
+        let read = |name: &str, bytes: &[u8]| {
+            let file = dir.path().join(name);
+            std::fs::write(&file, bytes).unwrap();
+            let (opened, (_, report)) = load_ae(&file, &defs).unwrap();
+            let stage = opened.project.stage;
+            let comp = bae_motion::query::comps(&stage)[0].clone();
+            let layers = bae_motion::query::comp_layers(&stage, &comp);
+            let effects = layers.into_iter().map(|l| {
+                let of = PrimPath::new(&format!("{l}/effects")).unwrap();
+                let name = stage.prim(&l).unwrap().value("name").cloned();
+                let name = name.unwrap().as_str().unwrap().to_owned();
+                (name, stage.children(&of)[0].clone())
+            });
+            let effects: std::collections::BTreeMap<_, _> = effects.collect();
+            (stage, effects, report)
+        };
+        let (stage, effects, report) = read("theirs.aep", &theirs);
+        // (A falloff for each of the key's three, and the correction's other wheels BAE does
+        // not draw.)
+        let lost = report.entries.iter().map(|e| e.what.as_str());
+        let lost = lost.filter(|what| what.starts_with("ADBE Lumetri-"));
+        let lost: std::collections::BTreeSet<_> = lost.collect();
+        assert_eq!(
+            Vec::from_iter(lost),
+            ["ADBE Lumetri-0073", "ADBE Lumetri-0085"]
+        );
+
+        let sliders = [
+            7, 8, 11, 12, 13, 14, 15, 16, 20, 26, 28, 29, 30, 31, 33, 51, 52, 53, 54, 63, 64, 65,
+            66, 81, 82, 86, 87, 88, 89, 90, 97, 121, 123,
+        ];
+        let view = stage.prim(&effects["sliders"]).unwrap();
+        for id in sliders {
+            let keys = view.attr(&param_attr(id)).map_or(0, |a| a.keyframes.len());
+            assert_eq!(keys, 2, "slider {id}");
+        }
+
+        // A new project of it: all is there again.
+        let app = AppEffects(defs);
+        let model = export::export(&stage, &Default::default());
+        let left_out = aep::unwritable(&model, &app);
+        let left_out: Vec<String> = left_out.iter().map(|i| i.to_string()).collect();
+        assert_eq!(left_out, [""; 0]);
+        let ours = aep::encode(&model, &app).unwrap();
+        // For After Effects to draw, and compare with its own.
+        if let Some(out) = std::env::var_os("BAE_NEW_AEP_OUT") {
+            std::fs::write(Path::new(&out).join("lumetri_keys_bae.aep"), &ours).unwrap();
+        }
+        let (again, there, _) = read("ours.aep", &ours);
+        let numbers = |v: &Value| match v {
+            Value::Color(c) => c.to_vec(),
+            v => v.as_f64().into_iter().collect(),
+        };
+        let keys = |stage: &Stage, effect: &PrimPath, id: u32| {
+            let view = stage.prim(effect).unwrap();
+            let keys = view.attr(&param_attr(id)).into_iter();
+            keys.flat_map(|a| &a.keyframes)
+                .map(|(t, k)| (*t, numbers(&k.value)))
+                .collect::<Vec<_>>()
+        };
+        // Colours of the wheels and how light they are, the key's colour, widths and falloff.
+        let data = (1001..=1009).chain(1013..=1016).chain([70]);
+        let all = data.flat_map(|id| [("data 1", id), ("data 2", id)]);
+        for (name, id) in all.chain(sliders.map(|id| ("sliders", id))) {
+            let was = keys(&stage, &effects[name], id);
+            let is = keys(&again, &there[name], id);
+            let same = was.len() == is.len()
+                && (was.iter().zip(&is)).all(|((t, a), (u, b))| {
+                    t == u && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3)
+                });
+            assert!(same && was.len() > 1, "{name} {id}: {is:?}, not {was:?}");
+        }
+        // With keyframes for some of the key's values alone it is all there as well: they are
+        // those of one property in AE.
+        assert_eq!(aep::missing(&model, &ours, true), None);
+        let mut stage = stage;
+        let (effect, attr) = (effects["data 1"].clone(), param_attr(1007));
+        let view = stage.prim(&effect).unwrap();
+        let first = view.attr(&attr).unwrap().keyframes.values().next().unwrap();
+        let op = bae_model::Op::SetAttr {
+            path: effect.clone(),
+            attr,
+            spec: Some(bae_model::AttrSpec::with_value(first.value.clone())),
+        };
+        let author = bae_model::AuthorId::system();
+        (stage.transact(&author, "No keyframes", |tx| tx.apply(op))).unwrap();
+        let model = export::export(&stage, &Default::default());
+        let ours = aep::encode(&model, &app).unwrap();
+        assert_eq!(aep::missing(&model, &ours, true), None);
+    }
+
     /// The font a Basic Text goes to After Effects with has its characters: Chinese
     /// in Arial goes with the font BAE shows it in, by its PostScript name.
     #[test]

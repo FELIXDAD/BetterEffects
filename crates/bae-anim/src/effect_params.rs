@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, RwLock};
 
-use bae_model::effect::{curves, mesh};
+use bae_model::effect::{curves, lumetri, mesh};
 use bae_model::{AttrSpec, PrimView, Time, Value, layer_styles};
 
 use crate::curve::Curve;
@@ -217,6 +217,10 @@ pub(crate) fn going(view: &PrimView<'_>, attr: &str, curve: Curve) -> Curve {
             }
             _ => None,
         }),
+        Some(("ADBE Lumetri", id)) => match lumetri::between(id) {
+            Some(between) => curve.going(between),
+            None => curve,
+        },
         Some((name, id)) if effect_params().is_some_and(|p| p.counts(name, id)) => curve.counting(),
         _ => curve,
     }
