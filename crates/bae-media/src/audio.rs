@@ -44,6 +44,42 @@ pub fn imported_from(asset: &bae_model::PrimView<'_>) -> Option<std::path::PathB
     Some(bae_model::asset::known(original).as_ref().into())
 }
 
+/// The sound of a movie that nothing here reads: it is silent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnreadSound {
+    /// What people call its codec; empty where that is not known.
+    pub kind: &'static str,
+    /// The decoder component, which is not there, reads it.
+    pub needs_component: bool,
+}
+
+/// The sound of the movie `path`, which has one, if nothing on this computer reads it. It is
+/// opened for that, and closed again.
+pub fn unread_sound(path: &std::path::Path) -> Option<UnreadSound> {
+    use symphonia::core::codecs::audio::well_known as id;
+    use symphonia::core::formats::TrackType;
+    match FileAudio::open(path) {
+        // (Another program has it: that passes.)
+        Ok(_) | Err(MediaError::Io { .. }) => return None,
+        Err(_) => {}
+    }
+    let format = open_format(path).ok();
+    let track = (format.as_ref()).and_then(|f| f.default_track(TrackType::Audio));
+    let params = track.and_then(|t| t.codec_params.as_ref()?.audio());
+    let kind = match params.map(|p| p.codec) {
+        Some(id::CODEC_ID_AC3) => "Dolby Digital (AC-3)",
+        Some(id::CODEC_ID_EAC3) => "Dolby Digital Plus (E-AC-3)",
+        Some(id::CODEC_ID_ALAC) => "Apple Lossless (ALAC)",
+        Some(id::CODEC_ID_OPUS) => "Opus",
+        _ => "",
+    };
+    Some(UnreadSound {
+        kind,
+        // (These it was tried with; of others nobody knows.)
+        needs_component: !kind.is_empty() && !crate::component::installed(),
+    })
+}
+
 /// Decoded audio: interleaved 32-bit float samples in `-1..=1`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioBuffer {
@@ -841,6 +877,27 @@ mod tests {
                 Time::from_flicks(Time::FLICKS_PER_SECOND)
             );
         }
+    }
+
+    /// What a movie's sound is that cannot be read here: with the system's decoder, or the
+    /// component, there is nothing to say of it.
+    #[test]
+    fn a_sound_nobody_reads_is_called_by_its_name() {
+        let file = |name: &str| {
+            let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+            folder.join(name)
+        };
+        assert_eq!(unread_sound(&file("late-sound.mp4")), None);
+        assert_eq!(unread_sound(&file("not there.mp4")), None);
+        let dolby = file("ac3.mp4");
+        let said = unread_sound(&dolby);
+        println!("AC-3 here: {said:?}");
+        let expected = UnreadSound {
+            kind: "Dolby Digital (AC-3)",
+            needs_component: !crate::component::installed(),
+        };
+        let read = FileAudio::open(&dolby).is_ok();
+        assert_eq!(said, (!read).then_some(expected));
     }
 
     #[test]

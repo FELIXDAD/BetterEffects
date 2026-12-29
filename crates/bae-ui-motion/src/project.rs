@@ -581,7 +581,9 @@ impl ProjectPanel {
             1 => tr(", used 1 time").to_owned(),
             n => tr(", used @0 times").replace("@0", &n.to_string()),
         };
-        let lines = info_lines(&item, comp.as_ref(), facts);
+        let status = crate::footage_status::FootageStatus::shared(ui.ctx()).latest();
+        let silent = status.unread_sound(path);
+        let lines = info_lines(&item, comp.as_ref(), facts, silent);
         let mut y = rect.top() + 7.5;
         let first = std::iter::once((format!("{name}{uses}"), color::TEXT_STRONG));
         for (text, ink) in first.chain(lines.into_iter().map(|l| (l, color::TEXT))) {
@@ -615,6 +617,7 @@ fn info_lines(
     item: &bae_model::PrimView<'_>,
     comp: Option<&query::CompInfo>,
     facts: Option<&crate::thumbnails::Facts>,
+    silent: Option<&bae_media::UnreadSound>,
 ) -> Vec<String> {
     use bae_media::AlphaMode;
     let mut lines = Vec::new();
@@ -674,7 +677,9 @@ fn info_lines(
     if let Some(codec) = &facts.codec {
         lines.push(codec_name(codec));
     }
-    if let Some((rate, bits, channels)) = facts.sound {
+    if let Some(sound) = silent {
+        lines.push(crate::footage_status::describe_sound(sound));
+    } else if let Some((rate, bits, channels)) = facts.sound {
         let channels = match channels {
             1 => tr("Mono").to_owned(),
             2 => tr("Stereo").to_owned(),
@@ -1214,10 +1219,14 @@ impl Panel for ProjectPanel {
                     // which folders it is in where they are deeper than the row shows.
                     let shown = whole && deep >= row.depth as f32 * 19.0;
                     let on_name = || ui.ctx().pointer_latest_pos().is_some_and(|at| column.contains(at));
-                    if resp.hovered() && (unavailable.is_some() || !shown && on_name()) {
+                    let silent = files.unread_sound(&row.path);
+                    let is_said = unavailable.is_some() || silent.is_some();
+                    if resp.hovered() && (is_said || !shown && on_name()) {
                         let place = (!shown).then(|| place_of(stage, &row.path));
                         let why = unavailable.map(crate::footage_status::Unavailable::describe);
-                        let lines: Vec<String> = place.into_iter().chain(why).collect();
+                        let silent = silent.map(crate::footage_status::describe_sound);
+                        let lines: Vec<String> =
+                            place.into_iter().chain(why).chain(silent).collect();
                         resp.clone().on_hover_text(lines.join("\n"));
                     }
                     for &(col, x, width) in &cells {
@@ -1708,6 +1717,12 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "BAE cannot read this file. Colour bars are shown instead.",
         "BAE 无法读取此文件，显示为彩条。",
     ),
+    ("Its sound cannot be read.", "声音读不了。"),
+    ("Its sound cannot be read: {kind}.", "声音读不了：{kind}。"),
+    ("The decoder component can read it.", "装上解码组件就能读。"),
+    ("Dolby Digital (AC-3)", "杜比（AC-3）"),
+    ("Dolby Digital Plus (E-AC-3)", "杜比（E-AC-3）"),
+    ("Apple Lossless (ALAC)", "Apple 无损（ALAC）"),
     // Footer: the project color depth button opens Project Settings.
     // Project panel
     ("Name", "名称"),
