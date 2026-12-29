@@ -977,7 +977,7 @@ fn a_roto_correction_beside_a_person_leaves_the_person() {
             bae_render::RenderLayer::new(path(CLIP), bae_render::LayerContent::Comp(sub.into()));
         layer.time = t;
         layer.effects.push(effect(
-            "roto",
+            "roto-beside",
             bae_vision::ROTO,
             vec![(STROKES, Value::FloatList(strokes))],
         ));
