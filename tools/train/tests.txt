@@ -1,0 +1,2 @@
+# #3082: a project with a variable font axis comes out as a whole .aep
+l a | -p bae-interop-ae
