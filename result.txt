@@ -1,0 +1,45 @@
+win-a: of 520f6cacda0f2ad6ff72e4ed5c99f4fa9bc4e818 (tmp: train 210 of try/0210), 21:58 UTC
+RED 101 406s  -p bae-interop-ae: 331 passed, 3 failed, 0 ignored
+test shapes_and_texts_are_always_rasterised ... FAILED
+
+failures:
+
+thread 'shapes_and_texts_are_always_rasterised' (5604) panicked at crates\bae-interop-ae\tests\aep_layout.rs:811:13:
+roto
+stack backtrace:
+   0: std::panicking::panic_handler
+test result: FAILED. 43 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.08s
+
+error: test failed, to rerun pass `-p bae-interop-ae --test aep_layout`
+     Running tests\edit_aep.rs (target\debug\build\bae-interop-ae/d1d40233d11d73da\out\edit_aep-d1d40233d11d73da.exe)
+
+running 9 tests
+test a_kept_font_axis_does_not_damage_the_aep ... FAILED
+test a_pattern_overlay_goes_both_ways ... ok
+test a_plug_ins_custom_data_has_its_default ... ok
+test a_comments_text_changes_and_its_title_stays ... ok
+test roto_brush_does_not_damage_the_aep ... FAILED
+test rotobezier_shape_paths_round_trip ... ok
+test shape_path_directions_import_and_round_trip ... ok
+test stroke_dashes_import_animate_and_round_trip ... ok
+thread 'a_kept_font_axis_does_not_damage_the_aep' (1416) panicked at crates\bae-interop-ae\tests\import.rs:8141:5:
+assertion failed: whole == anew
+stack backtrace:
+   0: std::panicking::panic_handler
+thread 'roto_brush_does_not_damage_the_aep' (1432) panicked at crates\bae-interop-ae\tests\import.rs:2893:5:
+assertion `left == right` failed
+  left: [[85, 116, 102, 56], [85, 116, 102, 56], [76, 73, 83, 84]]
+ right: [[85, 116, 102, 56], [76, 73, 83, 84]]
+test result: FAILED. 125 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.25s
+
+error: test failed, to rerun pass `-p bae-interop-ae --test import`
+     Running tests\update_aep.rs (target\debug\build\bae-interop-ae/ba481972ab724edc\out\update_aep-ba481972ab724edc.exe)
+
+running 5 tests
+error: 2 targets failed:
+    `-p bae-interop-ae --test aep_layout`
+    `-p bae-interop-ae --test import`
+ok 505s  -p bae-text: 110 passed, 0 failed, 1 ignored
+ok 365s  -p bae-render --lib: 183 passed, 0 failed, 3 ignored
+ok 53s  -p bae-render --test masks --test ae_golden: 31 passed, 0 failed, 0 ignored
+win-a: done, 22 minutes, 22:20 UTC
