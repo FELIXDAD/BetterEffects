@@ -123,6 +123,7 @@ pub(crate) fn of(prim_type: Option<&PrimType>, attr: &str) -> Option<&'static st
         "preserve_frame_rate" => "Preserve frame rate when nested",
         "poster_time" => "Poster Time",
         "guides" => "Guides",
+        "guide_colors" => "Guide Colors",
         // Footage.
         "alpha_mode" | "premultiply_color" | "invert_alpha" => "Alpha Interpretation",
         "color_space" => "Color Space",

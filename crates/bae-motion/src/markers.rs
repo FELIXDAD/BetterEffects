@@ -404,18 +404,15 @@ pub(crate) fn copy_source_markers(
     source: &PrimPath,
 ) -> Result<Vec<PrimPath>, CommandError> {
     let to_layer = query::is_layer(tx.stage(), layer);
-    let copies: Vec<Vec<(String, Value)>> = markers_of(tx.stage(), source)
+    let copies: Vec<(PrimPath, Vec<(String, Value)>)> = markers_of(tx.stage(), source)
         .iter()
         .filter_map(|(m, _)| {
             let view = tx.stage().prim(m)?;
-            Some(
-                view.attr_names()
-                    .into_iter()
-                    // Protected regions are comp markers only.
-                    .filter(|a| !to_layer || *a != "protected_region")
-                    .filter_map(|a| Some((a.to_owned(), view.value(a)?.clone())))
-                    .collect(),
-            )
+            // Protected regions are comp markers only.
+            let attrs = view.attr_names().into_iter();
+            let attrs = attrs.filter(|a| !to_layer || *a != "protected_region");
+            let attrs = attrs.filter_map(|a| Some((a.to_owned(), view.value(a)?.clone())));
+            Some((m.clone(), attrs.collect()))
         })
         .collect();
     let mut paths = Vec::new();
@@ -424,8 +421,11 @@ pub(crate) fn copy_source_markers(
     }
     let folder = child(layer, MARKERS)?;
     ensure_folder(tx, &folder)?;
-    for attrs in copies {
-        let name = query::unique_child_name(tx.stage(), &folder, "Marker");
+    for (from, attrs) in copies {
+        let name = match to_layer {
+            true => query::unique_child_name(tx.stage(), &folder, "Marker"),
+            false => query::free_child_name(tx.stage(), &folder, from.name()),
+        };
         let path = child(&folder, &name)?;
         create(tx, &path, PrimType::MARKER, None)?;
         for (attr, value) in attrs {
