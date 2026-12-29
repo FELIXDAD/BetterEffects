@@ -1,0 +1,5 @@
+# 0.2.11, what 313 leaves out on Windows and the Mac
+a | -p bae-host --lib
+a | build -p bae-aex-runner --examples
+a | -p bae-aex-runner --test asleep
+a | -p bae-market
