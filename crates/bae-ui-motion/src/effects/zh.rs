@@ -34,6 +34,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "原因见“首选项 > 插件和脚本文件夹”",
     ),
     ("BAE does not support {name}", "BAE 不支持 {name}"),
+    (
+        "Selected the way of older versions; one more stroke renews it",
+        "按旧版的方法选取，再画一笔就换成新的",
+    ),
+    (
+        "These strokes are of BAE 0.2.9 or before and select as they did then, so that nothing changes in a finished project. Draw one more on their base frame, and all of them select as now: closer to the strokes, with less of the background.",
+        "这些笔是用 BAE 0.2.9 或更早的版本画的，仍按那时的方法选取，做好的工程画面不会变。在基准帧上再画一笔，所有的笔就都按现在的方法选：更贴着笔，少带进背景。",
+    ),
     ("BAE built-in effect", "BAE 内置效果"),
     ("Not available in BAE yet", "BAE 暂不支持"),
     // AE 26 zh_CN ($$$/AE/EGG/LStr/1926).

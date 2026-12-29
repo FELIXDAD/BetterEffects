@@ -28,9 +28,12 @@ pub const VIEW_OVERLAY: i64 = 2;
 pub const VIEW_COLOR: u32 = 50_008;
 /// Refine Edge X-ray: the refined region shows its matte in grey (`Bool`).
 pub const XRAY: u32 = 50_009;
-/// A mode per STROKES segment. 0 (also absent) is Object Matte, 1 is
-/// the exact Selection Brush and 2 is local Quick Selection.
+/// A mode per STROKES segment. 0 (also absent) is Object Matte as it selected
+/// up to 0.2.9, by colour however far from its strokes, 1 is the exact
+/// Selection Brush, 2 is local Quick Selection and [`KEEPS_NEAR`] is Object
+/// Matte since. (Versions before that take it for 0.)
 pub const STROKE_MODES: u32 = 50_010;
+pub const KEEPS_NEAR: f64 = 3.;
 pub const SEGMENT_SHADER: &str = include_str!("segment.wgsl");
 
 /// Consecutive segments preserve pen order and the source time of each seed.
@@ -48,6 +51,27 @@ pub fn segments(value: Option<&Value>) -> &[[f64; SEGMENT_LEN]] {
         Some(Value::FloatList(data)) => data.as_chunks().0,
         _ => &[],
     }
+}
+
+/// Whether a base frame is still selected as up to 0.2.9: it has strokes of
+/// Object Matte, and none was drawn there since.
+pub fn selects_as_before(
+    span: Option<&Value>,
+    strokes: Option<&Value>,
+    modes: Option<&Value>,
+) -> bool {
+    let modes = match modes {
+        Some(Value::FloatList(v)) => v.as_slice(),
+        _ => &[],
+    };
+    spans(span, strokes).iter().any(|span| {
+        let mut drawn = (segments(strokes).iter().enumerate())
+            .filter(|(_, s)| s[0] as i64 == span.base.0 && s[1] > 0.)
+            .map(|(i, _)| modes.get(i).copied().unwrap_or(0.))
+            .filter(|mode| [0., KEEPS_NEAR].contains(mode))
+            .peekable();
+        drawn.peek().is_some() && drawn.all(|mode| mode != KEEPS_NEAR)
+    })
 }
 
 /// Endpoints of a single span, including the legacy encoding. Multiple
@@ -149,6 +173,24 @@ pub const FILL_SHADER: &str = include_str!("fill.wgsl");
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_more_stroke_on_the_base_frame_renews_the_selection() {
+        let base = |modes: &[f64], times: &[i64]| {
+            let mut data = Vec::new();
+            for time in times {
+                append_stroke(&mut data, Time(*time), 3., &[[2., 1.]]);
+            }
+            let modes = Value::FloatList(modes.to_vec());
+            selects_as_before(None, Some(&Value::FloatList(data)), Some(&modes))
+        };
+        assert!(base(&[], &[5]) && base(&[0., 0.], &[5, 5]));
+        assert!(!base(&[KEEPS_NEAR], &[5]) && !base(&[0., KEEPS_NEAR], &[5, 5]));
+        // A correction on a later frame leaves the first selection as it was; the exact
+        // brush and Quick Selection are as ever.
+        assert!(base(&[0., KEEPS_NEAR], &[5, 7]));
+        assert!(!base(&[1.], &[5]) && !base(&[2.], &[5]) && !base(&[], &[]));
+    }
 
     #[test]
     fn legacy_range_uses_the_first_stroke_as_its_base() {
