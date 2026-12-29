@@ -5,8 +5,9 @@
 BAE gives its tools' pointers to the system. This takes each tool in BAE's real window, puts the pointer on
 the composition (the paint and matte tools: on a layer) and asks Windows which pointer it shows: one of the
 system's, by name, or a picture of BAE's. The pictures are kept, on white, grey and black, with the point
-that clicks in red; `sheet_*.png` has all of one scale. The screen is not kept. Then: whether the system's
-arrow is back with the Selection tool, beside the picture, over a menu and while a comp is rendered. Changes
+that clicks in red; `sheet_*.png` has all of one scale. The screen is not kept. Then: whether a tool keeps its
+pointer while the preview plays, and whether the system's arrow is back with the Selection tool, beside the
+picture, over a menu and while a comp is rendered. Changes
 the scale of this computer's display, or the size of its pointer where the display cannot be scaled that far,
 and puts it back: only for a computer nobody uses.
 """
@@ -23,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bae_window import Bae, Results, U, W, until  # noqa: E402
 from change_scale import scale  # noqa: E402
 from press_keys import VK, press, send  # noqa: E402
-from use_mouse import PROJECT, VIEWER, Hand, Mouse  # noqa: E402
+from use_mouse import PROJECT, VIEWER, Hand, Mouse, plays  # noqa: E402
 
 G = C.WinDLL("gdi32", use_last_error=True)
 P = C.c_void_p
@@ -157,7 +158,8 @@ SHAPES = ["Rectangle Tool", "Rounded Rectangle Tool", "Ellipse Tool", "Polygon T
 PENS = ["Pen Tool", "Add Vertex Tool", "Delete Vertex Tool", "Convert Vertex Tool", "Mask Feather Tool"]
 TYPES = ["Horizontal Type Tool", "Vertical Type Tool"]
 ROTO = ["Object Matte Tool", "Quick Selection Tool", "Selection Brush Tool", "Refine Edge Tool"]
-GROUPS = [*CAMERA, SHAPES, PENS, TYPES, ROTO]
+PUPPET = [f"Puppet {pin} Pin Tool" for pin in ("Position", "Starch", "Bend", "Advanced", "Overlap")]
+GROUPS = [*CAMERA, SHAPES, PENS, TYPES, ROTO, PUPPET]
 
 
 class Tools(Mouse):
@@ -308,6 +310,51 @@ class Tools(Mouse):
         self.differ("Orbit Around Cursor Tool", "Pan Under Cursor Tool", "Orbit and Pan differ")
         self.differ("Pan Under Cursor Tool", "Dolly Towards Cursor Tool", "Pan and Dolly differ")
 
+    def puppets(self):
+        """The Puppet tools have a pin, which goes in at the end of its needle: at the bottom left."""
+        empty = self.comp(*EMPTY)
+        for tool in PUPPET:
+            self.choose(tool)
+            got = self.own(tool, empty)
+            self.check(got.hot[0] < got.size[0] * 0.35 and got.hot[1] > got.size[1] * 0.5, f"{tool} clicks at the end of its needle: {got}")
+        self.differ(PUPPET[0], PUPPET[1], "the Position pin is not like the others")
+
+    def playing(self):
+        """The preview plays, and the pointer of the tool stays as it was."""
+        self.script(NONE)
+        for tool in ("Pen Tool", "Add Vertex Tool", "Delete Vertex Tool", "Rotation Tool", "Pan Behind (Anchor Point) Tool",
+                     "Orbit Around Cursor Tool", "Hand Tool", "Zoom Tool", PUPPET[0]):
+            self.choose(tool)
+            self.while_it_plays(tool, self.comp(*EMPTY))
+
+    def while_it_plays(self, tool, at):
+        """Moves the pointer about a place for three seconds of a preview, and looks at every pointer there is."""
+        before = self.there(at, lambda p: p.name == "own")
+        press("Space")
+        going, shown = plays(self), []
+        time.sleep(max(0.5, 3 * Hand.frame))
+        end, step = time.time() + 3, 0
+        while time.time() < end:
+            self.hand.put(at[0] + step % 24, at[1] + step % 9)
+            step += 1
+            time.sleep(0.04)
+            now = handle()
+            if not shown or shown[-1][0] != now:
+                shown.append((now, Pointer(now)))
+        going = going and plays(self)
+        press("Space")
+        time.sleep(max(1.0, 3 * Hand.frame))
+        self.settle(3)
+        stopped = not plays(self)
+        if not stopped:
+            press("Space")
+            self.settle(3)
+        same = all(p.name == "own" and p.pixels() == before.pixels() for _, p in shown)
+        self.keep(f"{tool}, while it plays", shown[-1][1])
+        self.check(before.name == "own" and going and stopped and same,
+                   f"{tool} keeps its pointer while the preview plays: before {before}; then {', '.join(str(p) for _, p in shown[:6])}; "
+                   f"it {'played' if going else 'did not play'} and {'stopped' if stopped else 'did not stop'}")
+
     def closing(self):
         """The Pen on the first point of its path."""
         self.script(NONE)
@@ -362,6 +409,7 @@ class Tools(Mouse):
         self.choose("Brush Tool")
         self.own("Brush Tool", middle)
         self.held("Brush Tool, Alt", middle, "Alt")
+        self.while_it_plays("Brush Tool", middle)
         for tool in ("Clone Stamp Tool", "Eraser Tool"):
             self.choose(tool)
             self.own(tool, middle)
@@ -523,7 +571,7 @@ def main():
             print("scene:", d.script(SCENE)[:200], flush=True)
             d.picture_in_front()
             d.pace()
-            walks = [d.composition, d.cameras, d.closing, d.back, d.on_layer] + [d.rendering] * (i == len(scales) - 1)
+            walks = [d.composition, d.cameras, d.puppets, d.playing, d.closing, d.back, d.on_layer] + [d.rendering] * (i == len(scales) - 1)
             for walk in walks:
                 began = time.time()
                 d.part_of(walk.__name__, walk)
