@@ -78,7 +78,7 @@ impl Distortion {
 }
 
 /// The furthest Turbulent Displace moves a pixel along each axis.
-fn turbulence(p: Params<'_>) -> DVec2 {
+pub(super) fn turbulence(p: Params<'_>) -> DVec2 {
     let complexity = p.f(5);
     let (mut octaves, mut weight) = (0., 1.);
     for i in 0..complexity.ceil() as i32 {

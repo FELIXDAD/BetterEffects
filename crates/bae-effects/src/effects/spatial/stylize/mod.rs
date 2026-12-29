@@ -192,7 +192,14 @@ impl Effect for Stylize {
     fn input_roi(&self, params: &EffectParams<'_>, roi: IRect) -> IRect {
         let p = Params::new(&self.def, params);
         match self.kind {
-            Kind::Tile | Kind::RadialShadow => IRect::new(-1 << 26, -1 << 26, 1 << 26, 1 << 26),
+            Kind::Tile => {
+                if roi.is_empty() {
+                    IRect::EMPTY
+                } else {
+                    layer(params, IRect::new(-1 << 26, -1 << 26, 1 << 26, 1 << 26))
+                }
+            }
+            Kind::RadialShadow => IRect::new(-1 << 26, -1 << 26, 1 << 26, 1 << 26),
             Kind::Emboss | Kind::ColorEmboss => {
                 let [x, y] = relief(p).map(|v| v.abs().ceil() as i32);
                 IRect::new(roi.x0 - x, roi.y0 - y, roi.x1 + x, roi.y1 + y)

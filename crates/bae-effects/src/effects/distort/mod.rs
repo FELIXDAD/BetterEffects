@@ -337,36 +337,118 @@ impl Effect for Distortion {
         if roi.is_empty() {
             return roi;
         }
-        if self.kind != Kind::Mirror || params.scale != 1. || params.layer_bounds.is_empty() {
-            return FULL;
-        }
         let p = Params::new(&self.def, params);
-        let (origin, size) = layer(p, roi);
-        let center = point(p, 1, origin, size) + 0.5;
-        let angle = p.f(2);
-        // Keep shader roundoff below the extra pixel allowed for it below.
-        if !center.is_finite()
-            || center.abs().max_element() > 65536.
-            || !(-360.0..=360.0).contains(&angle)
-            || !IRect::new(-65536, -65536, 65536, 65536).contains(&roi)
-        {
-            return FULL;
-        }
-        // The fold line is inside the ROI. On either side the map is affine,
-        // so only reflected corners can extend its bounds. Keep the layer
-        // itself intact to share its source with other readers of the comp.
-        let mut input = roi.union(&params.layer_bounds);
-        let n = DVec2::from_angle(angle.to_radians());
-        for x in [roi.x0, roi.x1] {
-            for y in [roi.y0, roi.y1] {
-                let v = DVec2::new(x as f64, y as f64);
-                let q = v - n * (2. * (v - center).dot(n).max(0.));
-                let [x, y] = q.floor().as_ivec2().to_array();
-                // Bilinear neighbors and f32 roundoff near the fold.
-                input = input.union(&IRect::new(x - 2, y - 2, x + 2, y + 2));
+        match self.kind {
+            Kind::Transform => {
+                if params.layer_bounds.is_empty() {
+                    return FULL;
+                }
+                if !shutter_times(p).is_empty() && params.parameter_samples.is_empty() {
+                    return FULL;
+                }
+                let (origin, size) = layer(p, roi);
+                let blur = self.blur(p, origin, size);
+                let samples = if blur.is_empty() {
+                    vec![(p, self.matrix(p, origin, size))]
+                } else {
+                    blur
+                };
+                let widest = self.widest_average(p, &samples);
+                let block = if widest > AVERAGED {
+                    (widest / AVERAGED).log2().ceil().min(6.).exp2() as i32
+                } else {
+                    1
+                };
+                let bicubic = p.popup(12) == 2;
+                let mut lo = DVec2::splat(f64::INFINITY);
+                let mut hi = -lo;
+                for (sample, m) in samples {
+                    let det = m.determinant();
+                    if !det.is_finite() || det == 0. {
+                        continue;
+                    }
+                    let inv = m.inverse();
+                    let dx = inv.x_axis.truncate();
+                    let dy = inv.y_axis.truncate();
+                    let scale_h = sample.f(3).abs();
+                    let scale_w = if sample.b(11) {
+                        scale_h
+                    } else {
+                        sample.f(4).abs()
+                    };
+                    let pad = if scale_h.min(scale_w) < 100. {
+                        let width = DVec2::new(
+                            DVec2::new(dx.x, dy.x).length(),
+                            DVec2::new(dx.y, dy.y).length(),
+                        )
+                        .max(DVec2::ONE);
+                        0.5 * width + 2.
+                    } else if bicubic {
+                        DVec2::splat(3.)
+                    } else {
+                        DVec2::splat(2.)
+                    };
+                    for x in [roi.x0, roi.x1] {
+                        for y in [roi.y0, roi.y1] {
+                            let q = inv * DVec3::new(x as f64, y as f64, 1.);
+                            if !q.is_finite() || q.z.abs() < 1e-8 {
+                                return FULL;
+                            }
+                            let xy = q.truncate() / q.z;
+                            lo = lo.min(xy - pad);
+                            hi = hi.max(xy + pad);
+                        }
+                    }
+                }
+                if !lo.is_finite() || !hi.is_finite() {
+                    return IRect::EMPTY;
+                }
+                let limit = f64::from(1 << 26);
+                let mut x0 = lo.x.floor().clamp(-limit, limit) as i32;
+                let mut y0 = lo.y.floor().clamp(-limit, limit) as i32;
+                let mut x1 = hi.x.ceil().clamp(-limit, limit) as i32;
+                let mut y1 = hi.y.ceil().clamp(-limit, limit) as i32;
+                if block > 1 {
+                    x0 = x0.div_euclid(block) * block;
+                    y0 = y0.div_euclid(block) * block;
+                    x1 = -(-x1).div_euclid(block) * block;
+                    y1 = -(-y1).div_euclid(block) * block;
+                }
+                IRect::new(x0, y0, x1, y1)
             }
+            Kind::TurbulentDisplace => crate::ink::Area::of(roi)
+                .grown(reach::turbulence(p) + 2.)
+                .pixels(),
+            Kind::Mirror if params.scale == 1. && !params.layer_bounds.is_empty() => {
+                let (origin, size) = layer(p, roi);
+                let center = point(p, 1, origin, size) + 0.5;
+                let angle = p.f(2);
+                // Keep shader roundoff below the extra pixel allowed for it below.
+                if !center.is_finite()
+                    || center.abs().max_element() > 65536.
+                    || !(-360.0..=360.0).contains(&angle)
+                    || !IRect::new(-65536, -65536, 65536, 65536).contains(&roi)
+                {
+                    return FULL;
+                }
+                // The fold line is inside the ROI. On either side the map is affine,
+                // so only reflected corners can extend its bounds. Keep the layer
+                // itself intact to share its source with other readers of the comp.
+                let mut input = roi.union(&params.layer_bounds);
+                let n = DVec2::from_angle(angle.to_radians());
+                for x in [roi.x0, roi.x1] {
+                    for y in [roi.y0, roi.y1] {
+                        let v = DVec2::new(x as f64, y as f64);
+                        let q = v - n * (2. * (v - center).dot(n).max(0.));
+                        let [x, y] = q.floor().as_ivec2().to_array();
+                        // Bilinear neighbors and f32 roundoff near the fold.
+                        input = input.union(&IRect::new(x - 2, y - 2, x + 2, y + 2));
+                    }
+                }
+                input
+            }
+            _ => FULL,
         }
-        input
     }
     fn render(
         &self,
