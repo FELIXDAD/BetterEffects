@@ -26,6 +26,7 @@ mod app;
 #[cfg(windows)]
 #[path = "stay/windows.rs"]
 mod app;
+mod keys;
 pub(crate) mod program;
 
 /// Between two calls of the idle hooks: AE's come 20 to 50 times a second.
@@ -66,6 +67,7 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
         while let Ok(bytes) = read_message(&mut input) {
             match serde_json::from_slice(&bytes) {
                 Ok(Request::Now(now)) => {
+                    keys::keep(&now.kept);
                     *NOW.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
                     NEW.store(true, Ordering::Relaxed);
                     app::wake();

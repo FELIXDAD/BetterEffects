@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::ipc::{CompInfo, PluginScript, Reply, Request, Runner, RunnerError, ScriptOutcome};
 use crate::memory::Watch;
 
+pub mod keys;
+
 /// What a plug-in that stays is told of BAE.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Now {
@@ -27,6 +29,24 @@ pub struct Now {
     /// Its interface is in Chinese, else in English.
     #[serde(default)]
     pub chinese: bool,
+    /// What BAE acts on itself: for a plug-in that looks at the keyboard nobody presses it.
+    #[serde(default)]
+    pub kept: Vec<Keys>,
+}
+
+/// A combination of keys, the key by the name it has in BAE's shortcuts (`Space`, `A`, `F5`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Keys {
+    /// Ctrl is held.
+    pub ctrl: bool,
+    /// Shift is held.
+    pub shift: bool,
+    /// Alt, or Option, is held.
+    pub alt: bool,
+    /// Cmd, or the Windows key, is held.
+    pub command: bool,
+    /// The key itself, by its name.
+    pub key: String,
 }
 
 /// What a general plug-in asked for when it was started.
