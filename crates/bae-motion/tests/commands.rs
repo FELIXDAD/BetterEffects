@@ -1762,7 +1762,8 @@ fn replace_a_shared_solid_with_one_precomp_preserves_both_layer_instances() {
 }
 
 /// AE 26.2.1 copies the comp's markers into the new comp when the layers move there, not onto the
-/// layer that shows it; with the attributes left, or the duration adjusted, there are none.
+/// layer that shows it, and none when the attributes are left. (With the duration adjusted scripts
+/// cannot ask it: none.)
 #[test]
 fn precompose_copies_the_comps_markers() {
     for (params, count) in [
