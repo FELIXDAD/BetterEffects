@@ -2405,6 +2405,68 @@ fn global_functions_answer_as_in_after_effects() {
     assert_eq!(report.log, ["a", "b", "c", "d"]);
 }
 
+/// What AE 26.2.1 says to the same script about twenty values for each kind of property.
+#[test]
+fn values_are_taken_and_refused_as_in_after_effects() {
+    let out = Fx::new().ok(include_str!("compat/values.jsx"));
+    let theirs = include_str!("compat/values.txt");
+    let ours = out.as_str().unwrap();
+    let other: Vec<String> = (ours.lines().zip(theirs.lines()))
+        .filter(|(a, b)| a != b)
+        .map(|(a, b)| format!("{a}\n    in AE: {}", b.split_once(" => ").unwrap().1))
+        .collect();
+    assert!(other.is_empty(), "{}", other.join("\n"));
+    assert_eq!(ours.lines().count(), theirs.lines().count());
+}
+
+/// Text layers without text, and values of the wrong kind, as AE 26.2.1 names and refuses them.
+#[test]
+fn empty_text_layers_and_values_of_the_wrong_kind_are_as_in_after_effects() {
+    let out = Fx::new().ok(
+        r#"
+        var c = app.project.items.addComp("C", 100, 100, 1, 5, 25), r = [];
+        function told(l) { return [l.name, l.text.sourceText.value.text.length, l.selected, l.text.sourceText.selected, l.selectedProperties.length].join("|"); }
+        r.push(told(c.layers.addText()), told(c.layers.addText("")), told(c.layers.addBoxText([50, 50])), told(c.layers.addText("one\rtwo")), told(c.layers.addText(5)));
+        var s = c.layers.addSolid([1, 0, 0], "s", 5, 5, 1), t = s.property("ADBE Transform Group"), p = t.property("ADBE Position"), o = t.property("ADBE Rotate Z"), q = t.property("ADBE Opacity");
+        function no(f) { try { f(); return "taken"; } catch (e) { return e.message.replace("After Effects error: Unable to call ", ""); } }
+        r.push(no(function () { p.setValue(5); }), no(function () { p.setValue([1]); }), no(function () { p.setValue([1, 2, 3, 4]); }), no(function () { p.setValue(null); }),
+            no(function () { o.setValue([1, 2]); }), no(function () { o.setValue("a"); }), no(function () { q.setValue({}); }), no(function () { o.setValue("7"); }), o.value);
+        r.push(no(function () { p.setValueAtTime(1, 5); }), p.numKeys, no(function () { p.setValueAtKey(1, 5); }), no(function () { p.setValuesAtTimes([0, 2], [[1, 2], 3]); }), p.numKeys, no(function () { s.timeRemapEnabled = true; }));
+        s.threeDLayer = true; while (p.numKeys) p.removeKey(1);
+        var z = t.property("ADBE Scale"); p.setValue([1, 2, 50]); p.setValue([3, 4]); z.setValue([10, 20, 30]); z.setValue([1, 2]); r.push(p.value.join(), z.value.join());
+        p.setValueAtTime(0, [1, 2, 7]); p.setValueAtTime(1, [5, 6]); r.push(p.keyValue(2).join());
+        r"#,
+    );
+    assert_eq!(
+        out,
+        norm(json!([
+            "<empty text layer>|0|true|true|1",
+            "<empty text layer> 2|0|true|true|1",
+            "<empty text layer> 3|0|true|true|1",
+            "one two|7|true|true|1",
+            "5|1|true|true|1",
+            "“setValue” because of parameter 1. Value is not an array.",
+            "“setValue” because of parameter 1. Value array does not have between 2 and 3 elements.",
+            "“setValue” because of parameter 1. Value array does not have between 2 and 3 elements.",
+            "“setValue” because of parameter 1. Value is not an array.",
+            "“setValue” because of parameter 1. Array is not a number.",
+            "“setValue” because of parameter 1. a is not a number.",
+            "“setValue” because of parameter 1. Object is not a number.",
+            "taken",
+            7,
+            "“setValueAtTime” because of parameter 2. Value is not an array.",
+            1,
+            "“setValueAtKey” because of parameter 2. Value is not an array.",
+            "“setValuesAtTimes” because of parameter 2. Value is not an array.",
+            2,
+            "After Effects error: Can not set timeRemapEnabled on Layer “s”. Check layer.canSetTimeRemapEnabled before setting.",
+            "3,4,0",
+            "1,2,100",
+            "5,6,0"
+        ]))
+    );
+}
+
 /// Text ▸ Path Options and More Options as AE 26.2.1 has them: where they are,
 /// what they start with, what they refuse and with which words.
 #[test]

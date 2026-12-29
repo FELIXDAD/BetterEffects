@@ -146,6 +146,24 @@
     if (Math.abs(v) >= 1e18) return v.toExponential(6);
     return v.toFixed(2).replace(/\.?0+$/, "");
   }
+  var SPATIAL = /^transform:(position|anchor_point|scale)$/;
+  // Why `p` takes no value of the kind of `v`, in AE's words; nothing where the kind is right.
+  function wrongKind(p, v) {
+    var was = p.value, list = Array.isArray(v), what = list ? "Array" : v !== null && typeof v === "object" ? "Object" : v;
+    if (!Array.isArray(was)) return what + (typeof was === "number" ? " is not a number." : " is not of the correct type.");
+    if (!list) return "Value is not an array.";
+    var least = was.length === 4 ? 3 : 2, most = was.length;
+    if (v.length < least || v.length > most)
+      return "Value array does not have " + (least === most ? least : "between " + least + " and " + most) + " elements.";
+  }
+  // The error of a write that did not take `v`; one with another reason is as it is.
+  g.__misfit = function (p, call, parameter, v, e) {
+    if (!/^expected /.test(e.message)) return e;
+    var why = wrongKind(p, v);
+    if (/ index$/.test(e.message)) why = why.replace("a number", "an unsigned integer");
+    try { if (why) refuse(call, parameter, why); } catch (told) { return told; }
+    return e;
+  };
   // `v`, parameter `parameter` of `call`, as `p` takes it. One number past a
   // limit is refused, those of a list (a feather, a color) are brought back
   // to it; a property without limits takes any. (Expressions and keyframes
@@ -157,18 +175,24 @@
     // (A script's own array: no `map`, no `forEach`.)
     for (var i = 0; Array.isArray(v) && i < v.length; i++)
       if (v[i] !== v[i] || typeof v[i] === "boolean" || typeof v[i] === "string" && Number(v[i]) !== Number(v[i]))
-        refuse(call, parameter, "Value \u201c" + v[i] + "\u201d of element " + i + " in the array is not a valid float.");
+        refuse(call, parameter, wrongKind(p, v) || "Value \u201c" + v[i] + "\u201d of element " + i + " in the array is not a valid float.");
+    if (i && (i < 2 || i > 3) && SPATIAL.test(p._a))
+      refuse(call, parameter, "Value array does not have between 2 and 3 elements.");
+    if (p._a === "text:source") {
+      if (v !== null && typeof v === "object" && !(v instanceof g.TextDocument)) refuse(call, parameter, wrongKind(p, v));
+      return v instanceof g.TextDocument ? v : String(v);
+    }
     if (min === undefined && max === undefined) return v;
     var least = min === undefined ? -Infinity : min, most = max === undefined ? Infinity : max;
     var into = function (n) { return typeof n === "number" ? Math.min(Math.max(n, least), most) : n; };
-    if (Array.isArray(v) && (v.length !== 1 || Array.isArray(p.value))) {
+    if (Array.isArray(v) && (v.length > 1 || Array.isArray(p.value))) {
       if (!Array.isArray(p.value)) refuse(call, parameter, "Array is not a number.");
       for (var list = [], j = 0; j < v.length; j++) list.push(into(v[j]));
       return list;
     }
     if (v !== null && typeof v === "object" && !Array.isArray(v)) return v;
     // Text that is a number, true and false, a list of one.
-    var text = Array.isArray(v) ? v[0] : v, n = text === "" ? NaN : Number(text);
+    var text = Array.isArray(v) ? (v.length ? v[0] : 0) : v, n = text === "" ? NaN : Number(text);
     if (n !== n) refuse(call, parameter, text + " is not a number.");
     if (single(n) < single(least) || single(n) > single(most)) {
       if (call === "setValue" && p.numKeys)

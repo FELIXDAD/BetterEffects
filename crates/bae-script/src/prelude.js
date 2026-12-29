@@ -1021,7 +1021,7 @@
             return add({ kind: "solid", color: color, name: name, width: w, height: h, pixelAspect: pa, duration: d });
           },
           addText: function (t) {
-            var layer = add({ kind: "text", text: t === undefined ? undefined : String(t) });
+            var layer = add({ kind: "text", text: t === undefined ? "" : String(t) });
             if (t instanceof TextDocument) layer.text.sourceText.setValue(t);
             return layer;
           },
@@ -1173,7 +1173,8 @@
     valueAtTime: function (t, preExpression) { return fromHost(H("sample", { path: this._p, attr: this._a, time: t, preExpression: !!preExpression })); },
     setValue: function (v) {
       writes(this, "set value");
-      this._write(g.__within(this, "setValue", 1, v));
+      v = g.__within(this, "setValue", 1, v);
+      try { this._write(v); } catch (e) { throw g.__misfit(this, "setValue", 1, v, e); }
     },
     _write: function (v) { H("set", { path: this._p, attr: this._a, value: toHost(v) }); },
     _writeAt: function (t, v, untold) {
@@ -1188,7 +1189,12 @@
         this.addKey(t);
         throw e;
       }
-      this._writeAt(t, v);
+      try { this._writeAt(t, v); }
+      catch (e) {
+        var why = g.__misfit(this, "setValueAtTime", 2, v, e);
+        if (why !== e) this.addKey(t);
+        throw why;
+      }
     },
     // One after the other, up to one that is refused (AE). A plug-in that watches the
     // parameter hears of the first, then of them all at the comp's time (AE).
@@ -1197,13 +1203,15 @@
       if (times.length !== values.length)
         g.__refuse("setValuesAtTimes", 2, "Value array does not have " + times.length + " elements.");
       for (var i = 0; i < times.length; i++)
-        this._writeAt(times[i], g.__within(this, "setValuesAtTimes", 2, values[i]), i > 0);
+        try { this._writeAt(times[i], g.__within(this, "setValuesAtTimes", 2, values[i]), i > 0); }
+        catch (e) { throw g.__misfit(this, "setValuesAtTimes", 2, values[i], e); }
       if (times.length > 1) H("pluginHears", { path: this._p, attr: this._a });
     },
     setValueAtKey: function (i, v) {
       var count = this.numKeys;
       if (!(i >= 1 && i <= count)) g.__refuse("setValueAtKey", 1, "Value " + i + " out of range 1 to " + count + ".");
-      this._writeAt(this.keyTime(i), g.__within(this, "setValueAtKey", 2, v));
+      v = g.__within(this, "setValueAtKey", 2, v);
+      try { this._writeAt(this.keyTime(i), v); } catch (e) { throw g.__misfit(this, "setValueAtKey", 2, v, e); }
     },
     get numKeys() { return size(keysOf(this)); },
     get isTimeVarying() { return size(keysOf(this)) > 0 || this.expressionEnabled; },
@@ -2763,7 +2771,7 @@
       get: function () { return this._i().timeRemapEnabled; },
       set: function (v) {
         if (!this.canSetTimeRemapEnabled)
-          throw new Error("After Effects error: Can not set timeRemapEnabled on layer \u201c" + this.name + "\u201d. Check layer.canSetTimeRemapEnabled before setting.");
+          throw new Error("After Effects error: Can not set timeRemapEnabled on Layer \u201c" + this.name + "\u201d. Check layer.canSetTimeRemapEnabled before setting.");
         if (!!v !== this.timeRemapEnabled) layerSetter("timeRemapEnabled").call(this, !!v);
       },
     },
