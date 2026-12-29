@@ -1,0 +1,19 @@
+win-a: of 279e6a8de323b38c6cde401978655610c95e1b3f (tmp: train 211 of c504857a82b559bbb9011e1100e4322b0918db89), 22:17 UTC
+RED 101 237s  -p bae-interop-ae: 333 passed, 1 failed, 0 ignored
+test roto_brush_does_not_damage_the_aep ... FAILED
+test shape_path_directions_import_and_round_trip ... ok
+test reversed_layers_dissolves_and_roto_masks_round_trip_through_a_new_aep ... ok
+test stroke_taper_and_wave_and_gradient_transform_round_trip ... ok
+thread 'roto_brush_does_not_damage_the_aep' (9196) panicked at crates\bae-interop-ae\tests\import.rs:2227:5:
+roto:
+/roto_aep/Roto/layers/solid ae:unread: AttrSpec { value: Some(String("Roto 笔刷和调整边缘 › /roto brush propagation\nRoto 笔刷和调整边缘 › /edgedetection\nRoto 笔刷和调整边缘 › /10\nRoto 笔刷和调整边缘 › /refine_rb_groupstart\nRoto 笔刷和调整边缘 › /18\nR
+stack backtrace:
+test result: FAILED. 126 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.15s
+
+error: test failed, to rerun pass `-p bae-interop-ae --test import`
+     Running tests\update_aep.rs (target\debug\build\bae-interop-ae/ba481972ab724edc\out\update_aep-ba481972ab724edc.exe)
+
+running 5 tests
+error: 1 target failed:
+    `-p bae-interop-ae --test import`
+win-a: done, 3 minutes, 22:21 UTC
