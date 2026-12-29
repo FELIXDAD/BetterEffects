@@ -968,6 +968,31 @@ impl Dock {
         self.frame(self.focused?)?.active_panel()
     }
 
+    /// The floating window drawn in the app's own at `at`, as last drawn. (AE's are windows of the
+    /// system's: what closes one of those closes this one, not the app.)
+    pub fn floating_at(&self, ctx: &egui::Context, at: Pos2) -> Option<u32> {
+        let layer = ctx.layer_id_at(at)?;
+        let drawn = |d: &&DrawnWindow| d.embedded && d.layer == layer;
+        self.windows.iter().find(drawn).map(|d| d.window)
+    }
+
+    /// The floating window `panel` is in; without a panel the one worked in last.
+    pub fn floating_with(&self, panel: Option<&PanelId>) -> Option<u32> {
+        let frame = match panel {
+            Some(panel) => self.frame_of(panel),
+            None => self.focused,
+        };
+        match self.tree_of(frame?)? {
+            Tree::Main => None,
+            Tree::Floating(window) => Some(window),
+        }
+    }
+
+    /// Closes a floating window and its panels, in the next pass.
+    pub fn close_floating(&mut self, window: u32) {
+        self.actions.push(Action::CloseWindow(window));
+    }
+
     pub fn frame(&self, id: FrameId) -> Option<&Frame> {
         self.layout
             .root
@@ -4516,6 +4541,31 @@ mod drag_tests {
         assert_eq!(is(&mut dock, &mut host), touched, "over all others");
         dock.toggle_maximize(None);
         assert_eq!(is(&mut dock, &mut host), touched, "and back");
+    }
+
+    /// What closes a window of the system's (Alt+F4, a mouse gesture) finds a floating window that
+    /// is drawn in the app's own: under the pointer, or the one worked in.
+    #[test]
+    fn a_floating_window_in_the_apps_own_is_found_and_closed() {
+        let mut rig = Rig::new();
+        rig.float("audio", pos2(600.0, 300.0));
+        rig.pass(Vec::new());
+        let window = rig.dock.layout.floating[0].window;
+        let at = |rig: &Rig, x: f32, y: f32| rig.dock.floating_at(&rig.ctx, pos2(x, y));
+        assert_eq!(at(&rig, 620.0, 310.0), Some(window), "its title bar");
+        assert_eq!(at(&rig, 620.0, 350.0), Some(window), "its panel");
+        assert_eq!(at(&rig, 580.0, 310.0), None, "beside it");
+        let audio = PanelId::new("audio");
+        assert_eq!(rig.dock.floating_with(Some(&audio)), Some(window));
+        rig.dock.focus_panel(&audio);
+        assert_eq!(rig.dock.floating_with(None), Some(window));
+        let docked = first_tab(&rig.dock.layout.root).unwrap();
+        rig.dock.focus_panel(&docked);
+        assert_eq!(rig.dock.floating_with(None), None, "a docked panel");
+        assert_eq!(rig.dock.floating_with(Some(&docked)), None);
+        rig.dock.close_floating(window);
+        rig.pass(Vec::new());
+        assert!(rig.dock.layout.floating.is_empty());
     }
 
     /// (The panels of both are equally dark.)
