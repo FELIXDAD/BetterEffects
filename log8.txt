@@ -1,0 +1,7 @@
+prepared after 31 s
+window -8 -8 1928 1040 in front: True
+  40.8 plug-in there: False | BAE in front: True
+ 149.5 Ctrl+C (what is on the clipboard changes): 50 of 50 lost [0, 1, 2, 3, 4, 5]
+ 171.8 Ctrl+Shift+arrow (ten frames): 0 of 50 lost []
+ 212.0 dragged with Shift (stays on one line): 0 of 50 lost []
+ 212.1 RESULT {"Ctrl+C (what is on the clipboard changes)": [50, 50], "Ctrl+Shift+arrow (ten frames)": [0, 50], "dragged with Shift (stays on one line)": [0, 50]}

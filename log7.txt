@@ -1,0 +1,5 @@
+   Compiling bae-aex-runner v0.2.5 (D:\a\BetterEffects\BetterEffects\crates\bae-aex-runner)
+    Finished `release` profile [optimized + debuginfo] target(s) in 2m 10s
+21665980d4635be0b3bac95a29f352d8e2f06b6e02ecc64f679185836a5ee98d *prog-a/bae-aex-runner.exe
+c9688a68b3c92a270432880ddc997d06c76776467bb6636751ed8e556689e6e3 *prog-b/bae-aex-runner.exe
+4df8aed15d82e46e587f148d7ed3856e191f7a1095f50459ab015cac9485daeb *prog-c/bae-aex-runner.exe

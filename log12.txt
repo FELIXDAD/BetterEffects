@@ -1,0 +1,5 @@
+cp: cannot stat 'o0/stays.txt': No such file or directory
+o0
+o1
+o2
+o3
