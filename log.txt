@@ -1,0 +1,47 @@
+== new
+bae 0.2.9 (aarch64-macos, release)
+made 5, the sound is layer 1
+BAD  all of it is there after it played: green (85, 513, 590), 49 frames rendered
+dragged by the mouse: 0 to 0.375
+ok   the mouse moved the sound layer
+ok   sound moved by the mouse: green (85, 513, 590), 0 frames rendered again
+sound trimmed at its start
+ok   sound trimmed at its start: green (85, 513, 590), 0 frames rendered again
+sound trimmed at its end
+ok   sound trimmed at its end: green (85, 513, 590), 0 frames rendered again
+sound turned down
+ok   sound turned down: green (85, 513, 590), 0 frames rendered again
+sound switched off
+ok   sound switched off: green (85, 513, 590), 0 frames rendered again
+sound soloed
+ok   sound soloed: green (85, 513, 590), 0 frames rendered again
+sound labelled
+ok   sound labelled: green (85, 513, 590), 0 frames rendered again
+ok   it plays on, all green: (85, 513, 590), 0 frames rendered again
+note  a picture changed: green (112, 513, 590), 1 frames rendered again
+ok   and when it plays then: 48 frames rendered again
+RESULT 1 BAD
+== old
+bae 0.2.9 (aarch64-macos, release)
+made 5, the sound is layer 1
+BAD  all of it is there after it played: green (85, 513, 590), 49 frames rendered
+dragged by the mouse: 0 to 0.375
+ok   the mouse moved the sound layer
+ok   sound moved by the mouse: green (85, 513, 590), 0 frames rendered again
+sound trimmed at its start
+ok   sound trimmed at its start: green (85, 513, 590), 0 frames rendered again
+sound trimmed at its end
+ok   sound trimmed at its end: green (85, 513, 590), 0 frames rendered again
+sound turned down
+ok   sound turned down: green (85, 513, 590), 0 frames rendered again
+sound switched off
+ok   sound switched off: green (85, 513, 590), 0 frames rendered again
+sound soloed
+ok   sound soloed: green (85, 513, 590), 0 frames rendered again
+sound labelled
+ok   sound labelled: green (85, 513, 590), 0 frames rendered again
+ok   it plays on, all green: (85, 513, 590), 0 frames rendered again
+note  a picture changed: green (119, 513, 590), 1 frames rendered again
+ok   and when it plays then: 48 frames rendered again
+RESULT 1 BAD
+DONE
