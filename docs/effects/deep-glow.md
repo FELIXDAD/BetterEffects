@@ -71,4 +71,16 @@
 
 Deep Glow 2 的 1.0.2 版开了“Enable Glow Aberration”画面也不变，所以 1.1 以前的版本用到它时由原插件画。
 
-Deep Glow（第一代）没有真机对过图：能用的两台电脑都没有装。
+## Deep Glow 第一代（`PEDG`）
+
+2026-12-29，Windows 11 + NVIDIA GeForce RTX 5060 8 GB，Deep Glow v1.6.6（`PEDG`），离线对照 97 组 8 位与 32 位浮点参考图（覆盖脉冲响应、多形状文字条、HDR 渐变、半径 20–1200、曝光、阈值与平滑、宽高比与角度、Screen/Add、自动与手动伽马、三种着色与混合度、去乘、来源不透明度、View = Glow Input / Final Render、Buffer Expansion = Auto / Compatibility 以及实际工程组合配置）。
+
+`controls.rs` 按插件标识（`PEDG`）与 `View` 选项（`Final Render`）区分第一代与第二代，保持 Deep Glow 2 的参数映射、权重表与回退规则不变。第一代共用 `glow.wgsl` 金字塔管线，针对一代行为补充了五项差异处理：
+
+- 工作伽马为 2.2（`Auto Detect Gamma` 配合手动 `Gamma Correction` 开关；线性工作空间自动检测时输入不乘方，输出按通道最大值做 `1/2.2` 缩放以对齐原插件行为）。
+- 独立的拟合权重表 `LEVELS_V1`（`weights.rs`），按层数边界连续衔接，半径 20–1200 的扩展边距与原插件的 `R/2 + 16` 一致。
+- 逐通道阈值平滑按第一代公式计算，着色（Multiply / Overlay / Soft Light 与 Mix）在反伽马后的显示空间生效，并按分组绑定 `Style > Tint > Mix`，避免与第二代的 `Tone Mapping > Mix` 冲突。
+- `Buffer Expansion = Compatibility` 不扩展图层边界，并在金字塔采样时按图层边缘做镜像重复（Mirror Repeat），与原插件在边界处的反光一致；`Downsample`、`Smooth Blending`、`Spread` 与 `Dither` 组在 v1.6.6 中实测无可见变化（差值 0.00–0.06/255），直接走 GPU 路径。
+- 以下一代模式自动回退原插件：`Input > Mask > Layer` 指定图层、`Style > Chromatic Aberration > Enable`、`Style > Steps > Fixed Steps`、`Quality > Auto Iterations` 关闭、`Edge Behaviour` 非 `Mirror Repeat`、`Debug > View Input (CPU)` 开启，以及未识别的非默认参数。
+
+92 组支持用例在 8 位与 32 位浮点下平均差均小于 0.90/255（8 位均值 0.45/255、最差 0.90/255；32 位均值 0.37/255、最差 0.88/255；实际工程配置均值 0.21–0.45/255），其余 5 组不支持模式均正确回退。4K（3840×2160，RGBA16F，半径 400）稳态 GPU 耗时约 1.0 ms/帧（Auto 与 Compatibility），原插件运行器约 220 ms/帧。

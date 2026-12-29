@@ -22,6 +22,7 @@ pub(super) enum Control {
     MaskLayer,
     AutoGamma,
     Gamma,
+    GammaSwitch,
     Aspect,
     Angled,
     Angle,
@@ -33,6 +34,7 @@ pub(super) enum Control {
     WidthGreen,
     WidthBlue,
     Tint,
+    TintEnable,
     TintBlend,
     Color,
     Outer,
@@ -41,6 +43,8 @@ pub(super) enum Control {
     ToneMix,
     Dirt,
     Quality,
+    BufferExpansion,
+    EdgeBehaviour,
     View,
     DebugView,
     SourceOpacity,
@@ -258,6 +262,129 @@ const NO_MATTER: &[(u32, &str)] = &[
 /// two outside of it. Also what has the word in its name.
 const OLD: &[(u32, &str)] = &[(133, "Deprecated"), (58, "Deprecated"), (102, "Deprecated")];
 
+/// What a Deep Glow v1 (`PEDG`) control holds.
+#[derive(Clone, Copy, Debug)]
+enum KindV1 {
+    Number,
+    Switch,
+    Color,
+    Layer,
+    Menu(&'static [(&'static str, i64)]),
+}
+
+/// Deep Glow v1 (`PEDG`) controls, scoped by immediate group name where v1 reuses
+/// generic names (`Enable`, `Mode`, `Mix`, `Layer`, `Amount`) across subgroups.
+/// `None` matches any non-deprecated group.
+const CONTROLS_V1: &[(Control, Option<&str>, &str, KindV1)] = &[
+    (Control::Radius, None, "Radius", KindV1::Number),
+    (Control::Exposure, None, "Exposure", KindV1::Number),
+    (Control::Threshold, None, "Threshold", KindV1::Number),
+    (Control::Soft, None, "Threshold Smooth", KindV1::Number),
+    (Control::MaskLayer, Some("Mask"), "Layer", KindV1::Layer),
+    (
+        Control::Blend,
+        None,
+        "Blend Mode",
+        KindV1::Menu(&[("Screen", 1), ("Add", 2)]),
+    ),
+    (
+        Control::AutoGamma,
+        None,
+        "Auto Detect Gamma",
+        KindV1::Switch,
+    ),
+    (
+        Control::GammaSwitch,
+        None,
+        "Gamma Correction",
+        KindV1::Switch,
+    ),
+    (Control::Aspect, None, "Aspect Ratio", KindV1::Number),
+    (Control::Angled, None, "Enable Angle", KindV1::Switch),
+    (Control::Angle, None, "Aspect Angle", KindV1::Number),
+    (Control::TintEnable, Some("Tint"), "Enable", KindV1::Switch),
+    (Control::Color, Some("Tint"), "Color", KindV1::Color),
+    (
+        Control::TintBlend,
+        Some("Tint"),
+        "Mode",
+        KindV1::Menu(&[("Multiply", 1), ("Overlay", 2), ("Soft Light", 3)]),
+    ),
+    (Control::TintStrength, Some("Tint"), "Mix", KindV1::Number),
+    (
+        Control::BufferExpansion,
+        None,
+        "Buffer Expansion",
+        KindV1::Menu(&[("Auto", 1), ("Compatibility", 2)]),
+    ),
+    (
+        Control::View,
+        None,
+        "View",
+        KindV1::Menu(&[("Final Render", 1), ("Final Result", 1), ("Glow Input", 2)]),
+    ),
+    (
+        Control::SourceOpacity,
+        None,
+        "Source Opacity",
+        KindV1::Number,
+    ),
+    (Control::Unmult, None, "Unmult", KindV1::Switch),
+    (
+        Control::EdgeBehaviour,
+        None,
+        "Edge Behaviour",
+        KindV1::Menu(&[("Mirror Repeat", 2)]),
+    ),
+];
+
+/// Deep Glow v1 (`PEDG`) controls that do not change what BAE draws when the
+/// controlling switch/layer above is inactive, or are confirmed no-ops / sub-level
+/// dithering in v1.6.6.
+fn no_matter_v1(group: &str, name: &str) -> bool {
+    match (group, name) {
+        // Under Input > Mask (Mask > Layer already falls back when assigned).
+        ("Mask", "Mode" | "Invert")
+        // Under Style (measured 0.000 diff in v1.6.6).
+        | ("Style", "Smooth Blending" | "Spread")
+        // Under Style > Chromatic Aberration (Enable falls back when true).
+        | ("Chromatic Aberration", "Channels" | "Amount")
+        // Under Style > Steps (Fixed Steps falls back when true).
+        | ("Steps", "Number of Steps")
+        // Under Quality (Downsample measured 0.000 diff; others match v2 NO_MATTER).
+        | ("Quality", "Downsample" | "Steps Multiplier" | "Glow Iterations" | "Aux Expansion")
+        // Under Quality > Dither (measured 0.06/255 diff vs off).
+        | ("Dither", "Enable Dither" | "Monochromatic" | "Amount")
+        // Under Debug (logging / display-only flags, matching v2 NO_MATTER).
+        | (
+            "Debug",
+            "Show Buffers"
+                | "Draw Dimensions Comp UI"
+                | "Output PreRender Rects"
+                | "Output Buffer Dims"
+                | "Left"
+                | "Top"
+                | "Right"
+                | "Bottom",
+        ) => true,
+        _ => false,
+    }
+}
+
+/// Whether `plugin` is Deep Glow v1 (`PEDG`) rather than Deep Glow 2 (`PEDG2`).
+fn is_v1(plugin: &EffectDef) -> bool {
+    if plugin.match_name == "PEDG" {
+        return true;
+    }
+    if plugin.match_name == "PEDG2" {
+        return false;
+    }
+    plugin.params.iter().any(|p| {
+        p.name == "View"
+            && matches!(&p.kind, ParamKind::Popup { options } if options.iter().any(|o| o == "Final Render"))
+    })
+}
+
 /// A control that decides whether BAE draws the effect.
 #[derive(Clone, Debug)]
 enum Decides {
@@ -283,6 +410,7 @@ struct Found {
 /// The controls of one installed version.
 #[derive(Debug)]
 pub(super) struct Controls {
+    v1: bool,
     found: Vec<Found>,
     decide: Vec<(u32, Decides)>,
     /// The ids in `decide`.
@@ -307,8 +435,16 @@ fn holds_a_value(kind: &ParamKind) -> bool {
 }
 
 impl Controls {
+    /// Whether these controls belong to Deep Glow v1 (`PEDG`).
+    pub fn is_v1(&self) -> bool {
+        self.v1
+    }
+
     /// Those of the effect `plugin`; `None` when it is no such glow.
     pub fn of(plugin: &EffectDef) -> Option<Self> {
+        if is_v1(plugin) {
+            return Self::of_v1(plugin);
+        }
         // Deep Glow 2 1.0.2 has the switch for wider and narrower channels, but draws the
         // same with it: it is BAE's to draw from 1.1 on.
         // (It shows its version, as "Deep Glow 2 v1.0.2".)
@@ -384,6 +520,79 @@ impl Controls {
         }
         let has = |control| found.iter().any(|f| f.control == control);
         (has(Control::Radius) && has(Control::Exposure)).then(|| Self {
+            v1: false,
+            deciding: decide.iter().map(|d| d.0).collect(),
+            found,
+            decide,
+        })
+    }
+
+    /// Control mapping for Deep Glow v1 (`PEDG`).
+    fn of_v1(plugin: &EffectDef) -> Option<Self> {
+        let mut found: Vec<Found> = Vec::new();
+        let mut decide = Vec::new();
+        let mut groups: Vec<&str> = Vec::new();
+        for p in &plugin.params {
+            match p.kind {
+                ParamKind::GroupStart => {
+                    groups.push(p.name.as_str());
+                }
+                ParamKind::GroupEnd => {
+                    groups.pop();
+                }
+                _ => {}
+            }
+            let skip_group = groups
+                .iter()
+                .any(|g| g.contains("Deprecated") || *g == "About & Support");
+            if skip_group || p.name.contains("Deprecated") || !holds_a_value(&p.kind) {
+                continue;
+            }
+            let group = groups.last().copied().unwrap_or("");
+            if no_matter_v1(group, p.name.as_str()) {
+                continue;
+            }
+            let known = CONTROLS_V1
+                .iter()
+                .find(|(control, want_group, name, kind)| {
+                    *name == p.name
+                        && want_group.is_none_or(|g| g == group)
+                        && found.iter().all(|f| f.control != *control)
+                        && matches!(
+                            (kind, &p.kind),
+                            (KindV1::Number, ParamKind::Slider { .. } | ParamKind::Angle)
+                                | (KindV1::Switch, ParamKind::Checkbox)
+                                | (KindV1::Color, ParamKind::Color)
+                                | (KindV1::Layer, ParamKind::Layer)
+                                | (KindV1::Menu(_), ParamKind::Popup { .. })
+                        )
+                });
+            let mut numbers = Vec::new();
+            match (known, &p.kind) {
+                (Some((_, _, _, KindV1::Menu(texts))), ParamKind::Popup { options }) => {
+                    let here = |text: &String| texts.iter().find(|(t, _)| t == text).map(|t| t.1);
+                    numbers = options.iter().map(here).collect();
+                    let drawn = numbers.iter().map(Option::is_some).collect();
+                    decide.push((p.id, Decides::Menu(drawn)));
+                }
+                (Some((_, _, _, KindV1::Layer)), _) if p.flags.default_ref != OWN_LAYER => {
+                    decide.push((p.id, Decides::NoLayer));
+                }
+                (Some((_, _, _, KindV1::Number | KindV1::Switch | KindV1::Color)), _) => {}
+                _ => decide.push((p.id, Decides::Stays(p.default.clone()))),
+            }
+            if let Some((control, ..)) = known {
+                found.push(Found {
+                    control: *control,
+                    id: p.id,
+                    default: p.default.clone(),
+                    numbers,
+                });
+            }
+        }
+        let has = |control| found.iter().any(|f| f.control == control);
+        (has(Control::Radius) && has(Control::Exposure)).then(|| Self {
+            v1: true,
             deciding: decide.iter().map(|d| d.0).collect(),
             found,
             decide,
@@ -715,5 +924,207 @@ pub(super) mod tests {
         assert!(!menu(&[1, 3]), "the plug-in from the first frame on");
         assert!(!glow.draws(&[], &[keys(9, &[], Some("1"))]));
         assert!(glow.deciding.contains(&9) && !glow.deciding.contains(&7));
+    }
+
+    fn pedg_v1_plugin() -> EffectDef {
+        let cb = |id, name, val| param(id, name, ParamKind::Checkbox, Some(Value::Bool(val)));
+        let gs = |id, name| param(id, name, ParamKind::GroupStart, None);
+        let ge = |id| param(id, "", ParamKind::GroupEnd, None);
+        EffectDef {
+            match_name: "PEDG".into(),
+            name: "Deep Glow".into(),
+            category: "Plugin Everything".into(),
+            plugin: Some(PluginRef {
+                id: "test".into(),
+                version: "1.6.6".into(),
+            }),
+            params: vec![
+                gs(68, "About & Support"),
+                menu(72, "Version", &["3.2.0"], 1),
+                menu(74, "Renderer", &["GPU"], 1),
+                ge(81),
+                slider(1, "Radius", 500.0),
+                slider(2, "Exposure", 1.0),
+                gs(3, "Input"),
+                slider(4, "Threshold", 0.0),
+                slider(5, "Threshold Smooth", 0.0),
+                gs(58, "Mask"),
+                param(56, "Layer", ParamKind::Layer, None),
+                menu(57, "Mode", &["Alpha", "Luminance"], 1),
+                cb(59, "Invert", false),
+                ge(60),
+                ge(6),
+                gs(7, "Style"),
+                menu(8, "Blend Mode", &["Screen", "Add"], 1),
+                cb(35, "Smooth Blending", false),
+                slider(11, "Spread", 33.0),
+                gs(42, "Gamma Correction"),
+                cb(43, "Auto Detect Gamma", true),
+                cb(9, "Gamma Correction", false),
+                ge(44),
+                gs(51, "Aspect Ratio"),
+                slider(10, "Aspect Ratio", 1.0),
+                cb(52, "Enable Angle", false),
+                param(
+                    53,
+                    "Aspect Angle",
+                    ParamKind::Angle,
+                    Some(Value::Float(0.0)),
+                ),
+                ge(54),
+                gs(12, "Chromatic Aberration"),
+                cb(13, "Enable", false),
+                menu(
+                    14,
+                    "Channels",
+                    &["Red & Green", "Red & Blue", "Green & Blue"],
+                    2,
+                ),
+                slider(15, "Amount", 0.25),
+                ge(16),
+                gs(36, "Tint"),
+                cb(37, "Enable", false),
+                param(
+                    38,
+                    "Color",
+                    ParamKind::Color,
+                    Some(Value::Color([1.0, 0.0, 0.0, 1.0])),
+                ),
+                menu(39, "Mode", &["Multiply", "Overlay", "Soft Light"], 1),
+                slider(41, "Mix", 100.0),
+                ge(40),
+                gs(46, "Steps"),
+                cb(47, "Fixed Steps", false),
+                slider(48, "Number of Steps", 1.0),
+                ge(49),
+                ge(17),
+                gs(18, "Quality"),
+                slider(19, "Downsample", 80.0),
+                slider(20, "Steps Multiplier", 1.0),
+                cb(50, "Auto Iterations", true),
+                slider(21, "Glow Iterations", 6.0),
+                menu(84, "Buffer Expansion", &["Auto", "Compatibility"], 1),
+                slider(85, "Aux Expansion", 0.0),
+                gs(30, "Dither"),
+                cb(31, "Enable Dither", true),
+                cb(32, "Monochromatic", false),
+                slider(33, "Amount", 50.0),
+                ge(34),
+                ge(22),
+                menu(23, "View", &["Glow Input", "Final Render"], 2),
+                slider(24, "Source Opacity", 100.0),
+                cb(25, "Unmult", true),
+                menu(
+                    55,
+                    "Edge Behaviour",
+                    &["Repeat", "Mirror Repeat", "Clamp to Edge", "None"],
+                    2,
+                ),
+                gs(65, "Debug"),
+                cb(66, "Show Buffers", false),
+                cb(86, "Output PreRender Rects", false),
+                cb(87, "Output Buffer Dims", false),
+                cb(89, "View Input (CPU)", false),
+                ge(67),
+                slider(99, "Unknown Future Param", 7.0),
+            ],
+            thread_safe: true,
+            gpu: false,
+        }
+    }
+
+    #[test]
+    fn v1_detection_preserves_v2_and_synthetic_plugins() {
+        assert!(!Controls::of(&older()).unwrap().is_v1());
+        let pedg2 = EffectDef {
+            match_name: "PEDG2".into(),
+            name: "Deep Glow 2".into(),
+            category: "Plugin Everything".into(),
+            plugin: None,
+            params: vec![
+                slider(17, "Radius", 1000.0),
+                slider(18, "Exposure", 1.0),
+                menu(48, "Quality Preset", &["Draft", "Low", "Medium"], 3),
+                menu(53, "View", &["Final Result", "Glow Input"], 1),
+                slider(82, "Mix", 100.0),
+            ],
+            thread_safe: true,
+            gpu: false,
+        };
+        let c2 = Controls::of(&pedg2).unwrap();
+        assert!(!c2.is_v1());
+        assert_eq!(
+            c2.value(Control::ToneMix, |_| None),
+            Some(&Value::Float(100.0))
+        );
+        assert_eq!(c2.value(Control::TintStrength, |_| None), None);
+
+        let c1 = Controls::of(&pedg_v1_plugin()).unwrap();
+        assert!(c1.is_v1());
+        // Tint > Mix maps to TintStrength, never colliding with ToneMix.
+        assert_eq!(
+            c1.value(Control::TintStrength, |_| None),
+            Some(&Value::Float(100.0))
+        );
+        assert_eq!(c1.value(Control::ToneMix, |_| None), None);
+        assert_eq!(c1.choice(Control::View, |_| None), Some(1));
+        assert_eq!(
+            c1.choice(Control::View, |id| (id == 23).then_some(&Value::Int(1))),
+            Some(2)
+        );
+        // Color parameter is never in deciding so color expressions stay on GPU.
+        assert!(!c1.deciding.contains(&38));
+    }
+
+    #[test]
+    fn v1_supported_controls_and_fallback_rules() {
+        let c1 = Controls::of(&pedg_v1_plugin()).unwrap();
+        // Default and explicit View=2 ("Final Render"), Buffer Expansion=2,
+        // Downsample=75, Smooth Blending=true, Spread=80, disabled Tint edits, Dither off.
+        assert!(c1.draws(
+            &[
+                (1, Value::Float(200.0)),
+                (2, Value::Float(0.2)),
+                (4, Value::Float(50.0)),
+                (5, Value::Float(50.0)),
+                (19, Value::Float(75.0)),
+                (35, Value::Bool(true)),
+                (11, Value::Float(80.0)),
+                (84, Value::Int(2)),
+                (23, Value::Int(2)),
+                (38, Value::Color([0.82, 0.0, 0.66, 1.0])),
+                (39, Value::Int(3)),
+                (41, Value::Float(50.0)),
+                (31, Value::Bool(false)),
+                (43, Value::Bool(false)),
+                (9, Value::Bool(true)),
+                (57, Value::Int(2)),
+                (59, Value::Bool(true)),
+                (14, Value::Int(1)),
+                (15, Value::Float(1.0)),
+                (48, Value::Float(10.0)),
+            ],
+            &[]
+        ));
+        // Enabled Tint (all 3 modes) draws on GPU.
+        for mode in [1, 2, 3] {
+            assert!(c1.draws(&[(37, Value::Bool(true)), (39, Value::Int(mode))], &[]));
+        }
+        // Hardware info in About & Support never causes fallback.
+        assert!(c1.draws(&[(72, Value::Int(2)), (74, Value::Int(3))], &[]));
+        // Unsupported modes cleanly fall back.
+        assert!(!c1.draws(
+            &[(56, Value::PrimRef("/comp/layers/mask".parse().unwrap()))],
+            &[]
+        ));
+        assert!(!c1.draws(&[(13, Value::Bool(true))], &[]));
+        assert!(!c1.draws(&[(47, Value::Bool(true))], &[]));
+        assert!(!c1.draws(&[(50, Value::Bool(false))], &[]));
+        assert!(!c1.draws(&[(55, Value::Int(1))], &[]));
+        assert!(!c1.draws(&[(55, Value::Int(3))], &[]));
+        assert!(!c1.draws(&[(55, Value::Int(4))], &[]));
+        assert!(!c1.draws(&[(89, Value::Bool(true))], &[]));
+        assert!(!c1.draws(&[(99, Value::Float(8.0))], &[]));
+        assert!(c1.draws(&[(99, Value::Float(7.0))], &[]));
     }
 }
