@@ -1,0 +1,54 @@
+name: small cards linux, for 0.2.8
+on: { push: { branches: ['tmp/small-cards-lin*'] } }
+permissions: { contents: read }
+concurrency: { group: 'small-cards-${{ github.ref }}', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0' }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 6 }
+      - run: rustup toolchain install || rustup show; rustup target add x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: small-cards-wincheck, cache-all-crates: true }
+      - run: cargo fmt --all --check
+      - run: |
+          cat > "$RUNNER_TEMP/stubcc" <<'S'
+          #!/bin/bash
+          # stubcc: stands in for a C compiler and librarian while Windows code is only checked on this Mac: every output it is
+          # asked for is made, empty (an archive without members for .lib and .a).
+          make() { [ -n "$1" ] || return 0; mkdir -p "$(dirname "$1")" 2>/dev/null; case $1 in *.lib|*.a) printf '!<arch>\n' > "$1";; *) : > "$1";; esac; }
+          prev=
+          for a in "$@"; do
+            case $prev in -o|/Fo|-Fo) make "$a"; prev=; continue;; esac
+            case $a in
+              -o|/Fo|-Fo) prev=$a; continue;;
+              /Fo*|-Fo*) make "${a:3}";;
+              /out:*|-out:*|/OUT:*|-OUT:*) make "${a:5}";;
+              *.lib|*.a) [ -e "$a" ] || make "$a";;
+            esac
+            prev=
+          done
+          exit 0
+          S
+          sed -i 's/^          //' "$RUNNER_TEMP/stubcc"; chmod +x "$RUNNER_TEMP/stubcc"; S="$RUNNER_TEMP/stubcc"; T=x86_64_pc_windows_msvc
+          export CC_$T=$S CXX_$T=$S AR_$T=$S
+          C="cargo clippy --locked --no-deps --keep-going --all-targets --target x86_64-pc-windows-msvc"
+          bad=
+          one() { git fetch -q --depth 1 origin "$1" && git checkout -q FETCH_HEAD && git log --oneline -1; b=$1; shift; cargo fmt --all --check && $C "$@" -- -D warnings && echo "== $b passes" || { echo "== $b FAILS"; bad=1; }; }
+          one gpu/who-has-the-card -p bae-prefs -p bae-media -p bae-aex -p bae
+          one gpu/choose-card -p bae-prefs -p bae-gpu -p bae-media -p bae-render -p bae-ui -p bae
+          one aex/pictures-give-way -p bae-media -p bae-render -p bae-aex
+          [ -z "$bad" ]
+      - if: '!cancelled()'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+          bad=
+          t() { echo "== $*"; cargo test --locked "$@" || bad=1; }
+          git fetch -q --depth 1 origin gpu/who-has-the-card && git checkout -q FETCH_HEAD; t -p bae-prefs; t -p bae-media --lib -- memory
+          git fetch -q --depth 1 origin gpu/choose-card && git checkout -q FETCH_HEAD; t -p bae-prefs; t -p bae-ui --lib -- settings; t -p bae-media --lib -- memory
+          git fetch -q --depth 1 origin aex/pictures-give-way && git checkout -q FETCH_HEAD; t -p bae-media --lib -- memory; t -p bae-aex --lib -- card
+          [ -z "$bad" ]
