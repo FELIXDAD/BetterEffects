@@ -1,0 +1,2 @@
+0  cargo xtask dist
+0  mkdir -p built && ditto -c -k --keepParent "$(find target/dist -maxdepth 2 -name BAE.app | head -1)" built/BAE-mac.zip; ls -la built target/dist

@@ -1,0 +1,12 @@
+built:
+total 50568
+drwxr-xr-x   3 runner  staff        96 Dec 29 14:22 .
+drwxr-xr-x  34 runner  staff      1088 Dec 29 14:22 ..
+-rw-r--r--   1 runner  staff  25363585 Dec 29 14:22 BAE-mac.zip
+
+target/dist:
+total 52568
+drwxr-xr-x  4 runner  staff       128 Dec 29 14:21 .
+drwxr-xr-x@ 7 runner  staff       224 Dec 29 14:21 ..
+drwxr-xr-x  6 runner  staff       192 Dec 29 14:21 BAE-0.2.7-aarch64-macos
+-rw-r--r--@ 1 runner  staff  26911269 Dec 29 14:22 BAE-0.2.7-aarch64-macos.dmg
