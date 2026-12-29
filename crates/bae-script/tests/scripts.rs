@@ -863,6 +863,39 @@ fn stroke_dashes_are_added_by_scripts() {
 /// AE's property trees for shape contents and text animators, added and
 /// edited through `addProperty`, with AE's values (menu numbers); items and
 /// layers are the same objects each time.
+/// X and Y Rotation of a text animator, with Per-character 3D and without (AE 26.2.1).
+#[test]
+fn a_text_animator_takes_each_rotation() {
+    let mut fx = Fx::new();
+    let out = fx.ok(r#"
+        var c = app.project.items.addComp("C", 400, 300, 1, 5, 25), l = c.layers.addText("Abc");
+        var X = "ADBE Text Rotation X", Y = "ADBE Text Rotation Y", Z = "ADBE Text Rotation";
+        function props() { return l.property("ADBE Text Properties").property("ADBE Text Animators").addProperty("ADBE Text Animator").property("ADBE Text Animator Properties"); }
+        function names(p) { var o = []; for (var i = 1; i <= p.numProperties; i++) o.push(p.property(i).name + "=" + p.property(i).value); return o.join(); }
+        var out = [], p = props(), x = p.addProperty(X); x.setValue(30);
+        out.push(p.canAddProperty(X) && p.canAddProperty(Y), x.matchName, names(p));
+        p.addProperty(Z); p.addProperty(Y); out.push(names(p), p.property("X Rotation").value);
+        l.threeDPerChar = false; l.threeDPerChar = true; out.push(names(p));
+        var q = props(); q.addProperty(Z); out.push(names(q));
+        l.threeDPerChar = false; out.push(names(p)); l.threeDPerChar = true; out.push(names(p));
+        out
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            true,
+            "ADBE Text Rotation X",
+            "X Rotation=30",
+            "X Rotation=30,Y Rotation=0,Rotation=0",
+            30,
+            "X Rotation=30,Y Rotation=0,Rotation=0",
+            "Rotation=0",
+            "Rotation=0",
+            "X Rotation=0,Y Rotation=0,Rotation=0",
+        ]))
+    );
+}
+
 #[test]
 fn shape_contents_text_animators_and_object_identity() {
     let mut fx = Fx::new();
