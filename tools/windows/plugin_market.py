@@ -54,6 +54,10 @@ def connection(on):
     return there == on
 
 
+# What is always in the market, in either language.
+ALL, FILE = "^(All Plug-ins|全部插件)$", "^(Install from File|从文件安装)"
+
+
 class Market(Mouse):
     """The mouse, and the windows of floating panels beside BAE's own."""
 
@@ -78,19 +82,19 @@ class Market(Mouse):
         return found
 
     def open_market(self):
-        if not self.rects("^All Plug-ins$"):
+        if not self.rects(ALL):
             self.menu("Window", "Plug-in Market")
-        assert until(lambda: self.rects("^All Plug-ins$"), 30, None), "no market"
+        assert until(lambda: self.rects(ALL), 30, None), "no market"
 
     def close_market(self):
         """With the cross of its window: that is the system's, or BAE draws the window into its own where
         there is no graphics card."""
         for window in self.floating():
             U.PostMessageW(window, 0x0010, 0, 0)
-        if self.rects("^All Plug-ins$") and not self.floating():
+        if self.rects(ALL) and not self.floating():
             left, top, right, bottom = self.rect("^Plug-in Market.*Close$")
             self.hand.click(((left + right) / 2, (top + bottom) / 2))
-        gone = until(lambda: not self.rects("^All Plug-ins$"), 20, None)
+        gone = until(lambda: not self.rects(ALL), 20, None)
         assert gone, f"the market does not close: {sorted(self.names('.'))[:80]}"
         self.bae.front()
 
@@ -99,13 +103,13 @@ class Market(Mouse):
 
     def cards(self):
         """The middle of where the cards are, or what is installed: right of the categories, below the field."""
-        left = self.rect("^All Plug-ins$")
-        right = self.rect(r"^Install from File")
+        left = self.rect(ALL)
+        right = self.rect(rFILE)
         return ((left[2] + right[2]) / 2, right[3] + 260)
 
     def shown(self, pattern):
         """The first thing named so that can be clicked: of the cards some are above or below what is seen."""
-        left, right = self.rect("^All Plug-ins$"), self.rect("^Install from File")
+        left, right = self.rect(ALL), self.rect(FILE)
         for box in self.rects(pattern):
             card = box[0] > left[2] and box[1] > right[3]
             # (The market is 720 points high.)
@@ -124,7 +128,7 @@ class Market(Mouse):
                 return True
             self.hand.wheel(self.cards(), 40 if turn == 0 else -2)
             self.settle(3)
-        print("the market names:", sorted(self.names("^(Install|Allow|Remove|Enabled)")), flush=True)
+        print("the market names:", sorted(self.names("^(Install|Allow|Remove|Enabled|安装|同意|卸载|启用|停用)")), flush=True)
         self.bae.shot("without " + re.sub(r"\W+", " ", pattern).strip())
         return False
 
