@@ -1,0 +1,29 @@
+name: tmp fxk pw7
+on: { push: { branches: ['tmp/win-build-fxk-pw7'] } }
+permissions: { contents: write, actions: read }
+env: { CARGO_TERM_COLOR: never, GH_TOKEN: '${{ github.token }}', CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0 }
+jobs:
+  run:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: tmp-fxk, save-if: true }
+      - run: |
+          set +e; : > ../sum.txt; i=0
+          while read -r c; do [ -z "$c" ] && continue; i=$((i+1)); eval "$c" > ../log$i.txt 2>&1 < /dev/null; r=$?; echo "$r  $c" >> ../sum.txt; done <<'C'
+          powershell -NoProfile -Command "Set-DisplayResolution -Width 1920 -Height 1080 -Force"
+          pip install comtypes pillow
+          gh run download 52489665636 -R FELIXDAD/BetterEffects -n program -D theirs && mkdir -p plug && cp "$(find theirs -name opens_windows.aex | head -1)" plug/ && grep -c "is stuck" plug/opens_windows.aex; ls -la plug
+          gh run download 52506056584 -R FELIXDAD/BetterEffects -n bae-x86_64-pc-windows-msvc -D car7 && python -m zipfile -e "$(find car7 -name 'BAE-*-x86_64-windows.zip' | head -1)" prog7 && ls -la car7 prog7/bae.exe
+          PYTHONIOENCODING=utf-8 python -u tools/windows/plugin_windows.py prog7/bae.exe shots --plugin plug/opens_windows.aex
+          mkdir -p built; find shots -name '*.png' | while read f; do cp "$f" built/$(echo $f | tr '/' '_'); done; for k in form box closed; do echo "== $k"; cat shots/$k/plugin.txt; done
+          C
+          mkdir ../out; cp ../sum.txt ../log*.txt ../out/; cd ../out; git init -q; git config user.email bot@example.invalid; git config user.name bot; git add -A; git commit -qm out
+          rm -rf ../out/out_*
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/tmp/out-fxk-pw7; cat sum.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: built, path: built, retention-days: 2, if-no-files-found: ignore }
