@@ -34,7 +34,7 @@
 
   // Less than this of a frame is none.
   var NEAR = 1e-4;
-  var FRAMES = 2013, FILM_16 = 2413;
+  var FRAMES = 2013, FILM_16 = 2412;
   function pad(n, width) { n = String(n); while (n.length < width) n = "0" + n; return n; }
   function perFoot(project) { return project.feetFramesFilmType === FILM_16 ? 40 : 16; }
   function rate(name, v) {
