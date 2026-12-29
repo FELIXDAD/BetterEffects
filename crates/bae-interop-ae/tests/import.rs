@@ -8164,6 +8164,8 @@ fn a_kept_font_axis_does_not_damage_the_aep() {
     assert_eq!(aep::mended(&whole), None);
     assert_eq!(aep::mended(&anew), None);
     assert_eq!(aep::mended(&bytes), None);
+}
+
 /// The colors of guides are BAE's own and After Effects does not know them: an `.aep` of a
 /// project that has them is to the byte the one without, with every guide where it is.
 #[test]
