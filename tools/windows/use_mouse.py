@@ -1074,6 +1074,13 @@ OFTEN = {
 # ---- The panels: their borders and tabs
 
 
+def project_in_front(d):
+    """The Project panel, whatever was in front of it before."""
+    d.hand.click(d.middle("^Project$", (0, 62, 320, 110)))
+    d.settle(3)
+    assert d.rects("^Project Columns · Name$"), "the Project panel does not come to the front"
+
+
 def borders(d):
     """Where each border between two panels is, by the names of the two."""
     named = [n for n in d.panels.read() if n[0].startswith("Resize Panels · ")]
@@ -1082,6 +1089,7 @@ def borders(d):
 
 @case("panels", "the border beside the Project panel dragged", "only the panels beside it change", "itself")
 def _(d):
+    project_in_front(d)
     was = borders(d)
     # (Those below and to the right are named by the Project panel, too.)
     mine = next(n for n in was if n.startswith("Project / Composition"))
@@ -1101,6 +1109,7 @@ def _(d):
 
 @case("panels", "the wheel turned over a group's tabs", "the next panel, and no farther than the last", "itself")
 def _(d):
+    project_in_front(d)
     tab = d.rects("^Effect Controls", (0, 62, 320, 110))[0]
     # (Beside the tabs, in the free part of their row.)
     at = d.part((300, 62, 310, 110))[0], (tab[1] + tab[3]) / 2
