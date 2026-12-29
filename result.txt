@@ -1,0 +1,9 @@
+linux: of b17c68fddecfd977a5912f410f20c787366aa9a9 (tmp: train 29t of try/029-with-3022), 19:28 UTC
+ok fmt
+ok tools/ci: Ran 25 tests in 0.084s
+ok tools/git: Ran 8 tests in 1.867s
+ok tools/merge-train: Ran 70 tests in 10.739s
+ok tools/progress-web: Ran 15 tests in 7.544s
+ok 134s clippy
+ok 169s  -p bae-motion: 272 passed, 0 failed, 1 ignored
+linux: done, 5 minutes, 19:34 UTC
