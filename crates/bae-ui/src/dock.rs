@@ -2080,6 +2080,15 @@ impl Dock {
         if multi {
             self.overflow_menu(ui, bar, frame, tabs, active_index, host);
         }
+        // AE 26.2.1: the wheel over the tabs, down to the one on the right, up to the one
+        // on the left, one for each notch and no farther than the last. The panel has the
+        // focus then, and comps in the Timeline are tabs like the others.
+        let by = wheel_notches(ui, bar, self.id.with(("tab wheel", frame.id)));
+        let to = active_index.saturating_add_signed(by);
+        let to = to.min(tabs.len().saturating_sub(1));
+        if to != active_index && !frame.stacked {
+            self.select_tab(frame, &tabs[to], host);
+        }
         self.store_tab_rects(ui, frame.id, tab_rects);
         ui.data_mut(|d| d.insert_temp(self.id.with(("documentrects", frame.id)), document_rects));
 
@@ -3734,6 +3743,44 @@ fn resize_weights(weights: &[f32], children: &[Node], avail: f32, viewers: &[Fra
     out
 }
 
+/// How many notches the wheel was turned down (up: below zero) with the pointer in `rect`.
+/// A trackpad's way is kept until it is one.
+fn wheel_notches(ui: &Ui, rect: Rect, id: Id) -> isize {
+    /// What a notch is on a wheel that tells points.
+    const NOTCH: f32 = 50.0;
+    if !ui.rect_contains_pointer(rect) || ui.input(|i| i.pointer.any_down()) {
+        return 0;
+    }
+    let turned: f32 = ui.input(|i| {
+        let wheel = i.events.iter().filter_map(|e| match e {
+            egui::Event::MouseWheel { unit, delta, .. } => Some(match unit {
+                egui::MouseWheelUnit::Point => -delta.y / NOTCH,
+                // (Turned slowly, a notch can be told as a part of a line on macOS.)
+                _ if cfg!(target_os = "macos") && delta.y != 0.0 => {
+                    -delta.y.signum() * delta.y.abs().round().max(1.0)
+                }
+                _ => -delta.y,
+            }),
+            _ => None,
+        });
+        wheel.sum()
+    });
+    if turned == 0.0 {
+        return 0;
+    }
+    ui.data_mut(|d| {
+        let kept = d.get_temp_mut_or_default::<f32>(id);
+        // (The other way begins anew.)
+        let way = if *kept * turned < 0.0 {
+            turned
+        } else {
+            *kept + turned
+        };
+        *kept = way.fract();
+        way.trunc() as isize
+    })
+}
+
 /// Splits `avail` by `weights`, raising children to their minimum and taking
 /// the difference from the others. When the minimums do not all fit, plain
 /// proportions (the panels then scroll).
@@ -4504,6 +4551,55 @@ mod tests {
         assert_eq!(said[0], [300.0, 692.0, 320.0, 400.0]);
         assert_eq!(cramped(&d.dock.layout, 2), [false; 2]);
         assert!(!d.dock.layout.to_json().contains("cramped"));
+    }
+
+    /// AE 26.2.1: the wheel over a panel group's tabs changes the one in front; it stops
+    /// at the first and the last. A trackpad needs the way of a notch for one.
+    #[test]
+    fn the_wheel_over_the_tabs_changes_the_one_in_front() {
+        let ctx = crate::testing::ctx_with_fonts();
+        let root = Node::row(vec![
+            (800.0, Node::tabs(&["a", "b", "c"])),
+            (924.0, Node::tabs(&["other"])),
+        ]);
+        let mut dock = Dock::new(root);
+        run(&ctx, &mut dock, vec![]);
+        let mut wheel = |at: Pos2, unit: egui::MouseWheelUnit, by: f32| {
+            let event = Event::MouseWheel {
+                unit,
+                delta: vec2(0.0, by),
+                modifiers: Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+            };
+            run(&ctx, &mut dock, vec![Event::PointerMoved(at)]);
+            run(&ctx, &mut dock, vec![event]);
+            run(&ctx, &mut dock, vec![]);
+            let id = dock.frame_of(&"a".into()).unwrap();
+            dock.frame(id)
+                .unwrap()
+                .active_panel()
+                .unwrap()
+                .as_str()
+                .to_owned()
+        };
+        let (line, point) = (egui::MouseWheelUnit::Line, egui::MouseWheelUnit::Point);
+        let bar = pos2(700.0, metrics::TAB_BAR_H / 2.0);
+        assert_eq!(wheel(bar, line, -1.0), "b", "down: the one on the right");
+        assert_eq!(wheel(bar, line, -1.0), "c");
+        assert_eq!(wheel(bar, line, -1.0), "c", "it does not go round");
+        assert_eq!(wheel(bar, line, 1.0), "b", "up: the one on the left");
+        assert_eq!(
+            wheel(pos2(700.0, 500.0), line, 1.0),
+            "b",
+            "not over the panel"
+        );
+        assert_eq!(wheel(bar, line, -1.0), "c");
+        assert_eq!(wheel(bar, line, 2.0), "a", "one for each notch");
+        assert_eq!(wheel(bar, line, 5.0), "a");
+        assert_eq!(wheel(bar, point, -30.0), "a");
+        assert_eq!(wheel(bar, point, -30.0), "b", "the way of a notch");
+        assert_eq!(wheel(bar, point, 30.0), "b", "the other way begins anew");
+        assert_eq!(wheel(bar, point, 30.0), "a");
     }
 
     #[test]
