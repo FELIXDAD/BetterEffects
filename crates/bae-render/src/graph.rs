@@ -2363,7 +2363,14 @@ pub(crate) fn hiding(comp: &RenderComp, effects: &EffectLibrary) -> FxHashSet<Pr
                     effect.sees_colors_under().is_some(),
                 );
                 if takes || sees {
-                    for named in instance.params.iter().filter_map(|(_, v)| v.as_prim_ref()) {
+                    // (One left at its default, mostly the effect's own layer, is not among
+                    // the parameters. Missed here, the file was read a second time.)
+                    let reads = match sees {
+                        true => effect.layer_dependencies(&EffectParams::new(instance)),
+                        false => Vec::new(),
+                    };
+                    let named = instance.params.iter().filter_map(|(_, v)| v.as_prim_ref());
+                    for named in named.chain(reads.iter().map(|read| &read.layer)) {
                         let of = |l: &&RenderLayer| l.path == *named;
                         match comp.layers.iter().find(of).map(|l| &l.content) {
                             Some(LayerContent::Footage(footage)) => {
