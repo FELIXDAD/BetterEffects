@@ -1,0 +1,8 @@
+# what no Mac has run of 0.2.7 yet: pictures, movies, plug-ins, and the interface tests that need movies; on next/0.2.8, which has all of 0.2.7
+m | -p bae-render
+m | -p bae-effects
+m | -p bae-media
+n | -p bae-ui-motion --lib
+n | -p bae-shell --lib
+m | -p bae-aex-runner
+m | -p bae-vector
