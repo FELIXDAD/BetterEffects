@@ -7690,27 +7690,51 @@ fn footage_without_a_file_goes_into_a_new_aep() {
     let first = dir.join("a.PNG").to_string_lossy().into_owned();
     change(&mut r, vec![("file:original", text(first)), (kept, None)]);
     let bytes = write(&r);
+    // Written while the folder is not there, with only its first frame, which is said; put into
+    // that file once it is.
+    let away = dir.with_extension("away");
+    std::fs::rename(&dir, &away).unwrap();
+    let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
+    let doc = bae_interop_ae::aep::with_ids(doc, None);
+    let short = bae_interop_ae::aep::encode(&doc, &|_: &str| None).unwrap();
+    let first_only = |file: &[u8]| bae_interop_ae::aep::only_first_frames(file, &doc);
+    let sequence = "bae-aep-sequences".to_owned();
+    assert_eq!(first_only(&short), [(sequence.clone(), false)]);
+    assert!(has(&short, "a.PNG") && !has(&short, "b 10.png"));
+    let edit =
+        |file: &[u8]| bae_interop_ae::aep::encode_edits(file, &doc, &doc, &|_: &str| None).unwrap();
+    assert_eq!(first_only(&edit(&short)), [(sequence.clone(), false)]);
+    std::fs::rename(&away, &dir).unwrap();
+    assert_eq!(first_only(&short), [(sequence, true)]);
+    let whole = edit(&short);
+    assert!(first_only(&whole).is_empty() && has(&whole, "b 10.png"));
+    // (And one that is whole stays so when the folder goes again.)
     std::fs::remove_dir_all(&dir).ok();
+    let still = edit(&whole);
+    assert!(first_only(&still).is_empty() && has(&still, "b 10.png"));
     if let Some(out) = &out {
         std::fs::write(out.join("alphabet.aep"), &bytes).unwrap();
+        std::fs::write(out.join("alphabet_later.aep"), &whole).unwrap();
     }
-    let at = bytes.windows(4).position(|w| w == b"StVS").expect("a list");
-    // That it is one in order, not by number, and its time.
-    let sspc = bytes[..at].windows(4).rposition(|w| w == b"sspc").unwrap() + 8;
-    assert_eq!(bytes[sspc + 116], 1);
-    assert_ne!(bytes[sspc + 118..sspc + 122], [0; 4]);
-    let mut rest = &bytes[at..];
-    let mut chunk = || {
-        let size = u32::from_be_bytes(rest[4..8].try_into().unwrap()) as usize;
-        let data = &rest[8..8 + size];
-        rest = &rest[8 + size + size % 2..];
-        data
-    };
-    let count = u32::from_le_bytes(chunk().try_into().unwrap());
-    let names: Vec<&str> = (0..count)
-        .map(|_| std::str::from_utf8(chunk()).unwrap())
-        .collect();
-    assert_eq!(names, played);
+    for bytes in [bytes, whole] {
+        let at = bytes.windows(4).position(|w| w == b"StVS").expect("a list");
+        // That it is one in order, not by number, and its time.
+        let sspc = bytes[..at].windows(4).rposition(|w| w == b"sspc").unwrap() + 8;
+        assert_eq!(bytes[sspc + 116], 1);
+        assert_ne!(bytes[sspc + 118..sspc + 122], [0; 4]);
+        let mut rest = &bytes[at..];
+        let mut chunk = || {
+            let size = u32::from_be_bytes(rest[4..8].try_into().unwrap()) as usize;
+            let data = &rest[8..8 + size];
+            rest = &rest[8 + size + size % 2..];
+            data
+        };
+        let count = u32::from_le_bytes(chunk().try_into().unwrap());
+        let names: Vec<&str> = (0..count)
+            .map(|_| std::str::from_utf8(chunk()).unwrap())
+            .collect();
+        assert_eq!(names, played);
+    }
 
     // Nothing known of it but its name.
     change(

@@ -460,7 +460,9 @@ fn made(
         Some(prev)
             if prev.older.is_none()
                 && prev.model.prims == model.prims
-                && prev.model.report.unsupported == model.report.unsupported =>
+                && prev.model.report.unsupported == model.report.unsupported
+                && !(aep::only_first_frames(&prev.bytes, &model).iter())
+                    .any(|(_, more_now)| *more_now) =>
         {
             prev.bytes.clone()
         }
@@ -572,6 +574,17 @@ fn made(
     let elsewhere = source.filter(|s| !s.is_beside(path));
     if let Some(placed) = elsewhere.and_then(|s| s.found.placed(&bytes, path)) {
         bytes = placed;
+    }
+    // (Said once, not at each save.)
+    let told = source.map_or_else(Vec::new, |s| aep::only_first_frames(&s.bytes, &s.model));
+    let short = aep::only_first_frames(&bytes, &model).into_iter();
+    let short: Vec<_> = short.filter(|one| !told.contains(one)).collect();
+    if !short.is_empty() {
+        let names: Vec<_> = short.into_iter().map(|(name, _)| name).collect();
+        notes.push(
+            tr("Saved. The folders of these image sequences could not be read, so the AE file has only their first frame. Save once more when they can: {files}")
+                .replace("{files}", &names.join(", ")),
+        );
     }
     Ok(Made {
         written: written.unwrap_or_else(|| model.clone()),
@@ -2129,5 +2142,62 @@ mod tests {
         assert!(saved.windows(4).any(|w| w == b"EfdG"));
         // Said once.
         assert!(save_ae(&project, &mut source, &aep).unwrap().is_empty());
+    }
+
+    /// An image sequence in alphabetical order whose folder cannot be read goes into the AE file
+    /// with its first frame, which is said, once; saved again when it can be, it is all there.
+    #[test]
+    fn a_sequence_whose_folder_is_away_is_said_to_be_one_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, frames) = (dir.path().join("Order.aep"), dir.path().join("Frames"));
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../crates/bae-interop-ae/tests/aep/sequences.aep.gz"
+        );
+        let mut bytes = Vec::new();
+        let mut packed = flate2::read::GzDecoder::new(std::fs::File::open(fixture).unwrap());
+        std::io::Read::read_to_end(&mut packed, &mut bytes).unwrap();
+        std::fs::write(&file, &bytes).unwrap();
+        let defs = |m: &str| bae_effects::get(m).map(|b| b.registered_def());
+        let (opened, (source, _)) = load_ae(&file, &defs).unwrap();
+        let (mut project, mut source) = (opened.project, Some(source));
+        // The one in the file, of another folder now.
+        let assets = project.stage.prims_of(&bae_model::PrimType::ASSET);
+        let own = "ae:footage_source";
+        let mut assets = assets.iter();
+        let listed = assets.find(|p| {
+            let prim = project.stage.prim(p);
+            prim.is_some_and(|p| p.value(own).is_some())
+        });
+        let asset = listed.unwrap().clone();
+        let first = frames.join("a.png").to_string_lossy().into_owned();
+        let set = |attr: &str, value| bae_model::Op::SetValue {
+            path: asset.clone(),
+            attr: attr.into(),
+            value,
+        };
+        let moved = [
+            set("file:original", Some(bae_model::Value::String(first))),
+            set(own, None),
+        ];
+        let user = bae_model::AuthorId::new("user:test").unwrap();
+        (project.stage)
+            .transact(&user, "test", |tx| {
+                moved.into_iter().try_for_each(|op| tx.apply(op))
+            })
+            .unwrap();
+        let notes = save_ae(&project, &mut source, &file).unwrap();
+        assert!(
+            matches!(&notes[..], [note] if note.contains("bae-aep-sequences")),
+            "{notes:?}"
+        );
+        assert_eq!(save_ae(&project, &mut source, &file).unwrap(), [""; 0]);
+        std::fs::create_dir(&frames).unwrap();
+        for name in ["a.png", "b.png"] {
+            std::fs::write(frames.join(name), b"").unwrap();
+        }
+        assert_eq!(save_ae(&project, &mut source, &file).unwrap(), [""; 0]);
+        let saved = std::fs::read(&file).unwrap();
+        assert!(saved.windows(5).any(|w| w == b"b.png"));
     }
 }

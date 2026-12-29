@@ -53,8 +53,8 @@ const MODEL_SWITCHES: [(&str, f64); 4] = [
 
 pub(crate) use write::is_model;
 pub use write::{
-    EffectDefs, NotWritable, Unwritable, encode, encode_edits, missing_ae_params, unread,
-    unwritable, unwritable_as_before, with_ids, without_unwritable,
+    EffectDefs, NotWritable, Unwritable, encode, encode_edits, missing_ae_params,
+    only_first_frames, unread, unwritable, unwritable_as_before, with_ids, without_unwritable,
 };
 pub(crate) mod arbitrary_map;
 mod color;

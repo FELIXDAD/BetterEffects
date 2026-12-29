@@ -692,6 +692,27 @@ fn by_id<'a>(chunks: &'a [Chunk<'a>], out: &mut ById<'a>) {
     }
 }
 
+/// The ids of the footage items of `file` that are a sequence in alphabetical order (`StVc`: its
+/// frames' names) of one frame.
+pub(super) fn of_one_frame(file: &[u8]) -> HashSet<u32> {
+    fn look(chunks: &[Chunk<'_>], out: &mut HashSet<u32>) {
+        for c in chunks {
+            let list = c.list_child(b"Pin ").and_then(|p| p.list_child(b"StVc"));
+            let frames = list.map(|l| l.children.iter().filter(|c| c.is(b"Utf8")).count());
+            if frames == Some(1) {
+                out.extend(c.child(b"idta").and_then(|v| Fields(v.data).u32(16)));
+            }
+            if matches!(kind(c), Some(b"Fold" | b"Item" | b"Sfdr")) {
+                look(&c.children, out);
+            }
+        }
+    }
+    let mut out = HashSet::new();
+    let chunks = body(file).and_then(|raw| parse_chunks(raw, 0));
+    look(&chunks.unwrap_or_default(), &mut out);
+    out
+}
+
 /// Where the items and layers of the source and of the projection before are:
 /// one that moved to another folder or comp is changed there, not made anew.
 #[derive(Clone, Copy)]
