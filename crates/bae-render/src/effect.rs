@@ -1939,6 +1939,9 @@ pub const MAGIC_SHARP_ID: &str = "bae.effects/magic-sharp";
 /// The same for BorisFX BCC Median.
 pub const BCC_MEDIAN_ID: &str = "bae.effects/bcc-median";
 
+/// The same for BorisFX BCC Rays Textured.
+pub const BCC_RAYS_TEXTURED_ID: &str = "bae.effects/bcc-rays-textured";
+
 /// Effect implementations by effect ID (match name).
 #[derive(Default)]
 pub struct EffectLibrary {

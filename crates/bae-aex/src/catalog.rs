@@ -1198,6 +1198,12 @@ pub const REPLACEMENTS: &[Replacement] = &[
         by: bae_render::effect::BCC_MEDIAN_ID,
         setting: "previews.bcc_by_bae",
     },
+    Replacement {
+        name: "BCC Rays Textured",
+        is: |effect| effect.match_name == "BCC3Rays Textured",
+        by: bae_render::effect::BCC_RAYS_TEXTURED_ID,
+        setting: "previews.bcc_by_bae",
+    },
 ];
 
 /// One of [`REPLACEMENTS`].

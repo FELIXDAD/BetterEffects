@@ -17,6 +17,7 @@ pub(crate) mod sampled;
 pub use blur::{BoxBlur, GaussianBlur};
 
 pub(crate) mod audio_visual;
+pub mod bcc_rays;
 pub(crate) mod color;
 pub(crate) mod compound;
 pub mod distort;
