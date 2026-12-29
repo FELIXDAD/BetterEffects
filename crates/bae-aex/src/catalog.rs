@@ -1186,6 +1186,12 @@ pub const REPLACEMENTS: &[Replacement] = &[
         by: bae_render::effect::LONG_SHADOW_ID,
         setting: "previews.laforge_by_bae",
     },
+    Replacement {
+        name: "Trapcode Shine",
+        is: |effect| effect.match_name == "tc Shine",
+        by: bae_render::effect::SHINE_ID,
+        setting: "previews.shine_by_bae",
+    },
 ];
 
 /// One of [`REPLACEMENTS`].

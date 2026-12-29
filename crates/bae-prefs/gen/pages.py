@@ -218,7 +218,10 @@ BAE_GROUPS = {
         'Item::Info("For previews and exports. Effects that use Lens Iris, Lens Dirt, Clamp Chroma or a '
         'mask layer are still drawn by the plug-in.", ""), '
         'Item::P(b("previews.laforge_by_bae", "Draw Slow LaForge Effects with BAE\'s Algorithms (Faster)", true)), '
-        'Item::Info("For previews and exports: Crates Long Shadow. The project keeps the plug-in\'s effect.", "")])',
+        'Item::Info("For previews and exports: Crates Long Shadow. The project keeps the plug-in\'s effect.", ""), '
+        'Item::P(b("previews.shine_by_bae", "Draw Trapcode Shine with BAE\'s Algorithm (Faster)", true)), '
+        'Item::Info("For previews and exports. Effects that use 3D Light, Shimmer, Fractal Noise or named Colorize '
+        'presets are still drawn by the plug-in.", "")])',
         {
             "Plug-ins": "插件",
             "Draw Deep Glow with BAE's Algorithm (Faster)": "Deep Glow 用 BAE 的算法（更快）",
@@ -227,6 +230,9 @@ BAE_GROUPS = {
             "Draw Slow LaForge Effects with BAE's Algorithms (Faster)": "LaForge 里慢的效果用 BAE 的算法（更快）",
             "For previews and exports: Crates Long Shadow. The project keeps the plug-in's effect.":
                 "预览和导出都用它，现在有 Crates Long Shadow。工程里存的还是插件的效果。",
+            "Draw Trapcode Shine with BAE's Algorithm (Faster)": "Trapcode Shine 用 BAE 的算法（更快）",
+            "For previews and exports. Effects that use 3D Light, Shimmer, Fractal Noise or named Colorize presets are still drawn by the plug-in.":
+                "预览和导出都用它。用到 3D 灯光、微光闪烁、分形杂色或内置色彩预设的效果，仍由原插件绘制。",
         },
     ),
     "startup_repair": (
