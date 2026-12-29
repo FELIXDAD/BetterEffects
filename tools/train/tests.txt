@@ -1,0 +1,2 @@
+# bae-sync whole: two of hub.rs were red on Windows in the full check of 0.2.7
+l a | -p bae-sync
