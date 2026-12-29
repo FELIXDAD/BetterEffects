@@ -26,6 +26,8 @@ SETTINGS = {"previews.cache_frames_when_idle": False, "startup_repair.enable_hom
 COMP = 'var c = app.project.items.addComp("C", 640, 360, 1, 4, 25); c.layers.addSolid([1, 0, 0], "Red", 640, 360, 1); c.openInViewer(); c.layer(1).selected = true; 1'
 EFFECTS = """var c = null, s = []; for (var i = 1; i <= app.project.numItems; i++) if (app.project.item(i).name == "C") c = app.project.item(i);
 var f = c.layer("Red").property("Effects"); for (var i = 1; i <= f.numProperties; i++) s.push(f.property(i).name); s.join()"""
+# (With its letter on Windows.)
+EFFECT = r"效果(\(T\))?"
 OURS = ("动态网格", "半调网点", "双色调", "像素抖动", "显像管屏幕", "棱镜色散", "流动渐变", "漏光", "素描排线", "蜂窝马赛克")
 
 
@@ -129,11 +131,11 @@ def new_user(exe, out, results):
         results.add(not files, f"nothing was written for the user: {files[:3]}")
 
         plain = until(lambda: red(d), 60, None) or 0
-        d.menu("效果", "风格化", "半调网点")
+        d.menu(EFFECT, "风格化", "半调网点")
         until(lambda: red(d) < plain / 10, 60, None)
         d.settle()
         bae.shot("from the menu")
-        results.add("半调网点" in d.effects() and red(d) < plain / 10, f"it is in the menu, and draws: red {plain} to {red(d)}, {d.effects()}")
+        results.add(bool(re.search("半调网点|Halftone", d.effects())) and red(d) < plain / 10, f"it is in the menu, and draws: red {plain} to {red(d)}, {d.effects()}")
 
         d.finds("no such thing", "x")
         d.hand.click(d.middle("^在插件市场里找更多", RIGHT))
@@ -176,6 +178,27 @@ def new_user(exe, out, results):
         d.close_market()
         good, found = d.finds("半调网点", "^半调网点$")
         results.add(good, f"and is there again when it is wanted: {found}")
+
+        # A script tool: it is found among the effects, and whoever types goes on typing.
+        d.open_market("错开图层")
+        d.push("^安装 错开图层$")
+        until(lambda: d.rects("^同意并安装$"), 30, "question")
+        d.push("^同意并安装$")
+        until(lambda: glob.glob(os.path.join(bae.home, "**", "org.bae.stagger", "*", "bae-plugin.toml"), recursive=True), 60, "错开图层")
+        d.close_market()
+        for first, more in (("错开", "一二三"), ("Sta", "ying"), ("R", "ise In")):
+            good, found = d.finds(first, "^脚本，在 动画 > 脚本工具")
+            bae.shot(f"typed {first}")
+            if first != "R":
+                # (That finds so much that the script is below what is to be seen.)
+                results.add(good, f"“{first}” finds the script, and says where it is: {found}")
+            write(more)
+            d.settle()
+            time.sleep(4)
+            listed = d.listed()
+            still = len(listed) > 14 or any(n.startswith("脚本，在") for n in listed)
+            bae.shot(f"typed {first}{more}")
+            results.add(not still, f"“{more}” typed after it goes into the field, too: {len(listed)}: {listed[:8]}")
         return bae
     except BaseException:
         bae.shot("stopped")
@@ -207,8 +230,8 @@ def from_before(old, exe, out, results):
         d.push("^启用 显像管屏幕$")
         until(lambda: "org.bae.crt-screen" in settings(bae).get("disabled", []), 30, None)
         d.close_market()
-        d.menu("效果", "风格化", "半调网点")
-        results.add(bool(until(lambda: "半调网点" in d.effects(), 30, None)), "before: 半调网点 is on the layer")
+        d.menu(EFFECT, "风格化", "半调网点")
+        results.add(bool(until(lambda: re.search("半调网点|Halftone", d.effects()), 30, None)), "before: 半调网点 is on the layer")
         film = os.path.join(out, "before.bae").replace("\\", "/")
         d.script(f'app.project.save(new File("{film}")); 1')
         until(lambda: os.path.isfile(film), 30, "project")
