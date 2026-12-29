@@ -333,10 +333,19 @@ def goes_away(results, bae, said, seen, asks, checkbox):
         file.write("stuck")
     time.sleep(2)
     click(*checkbox)
-    stuck = until(lambda: "is stuck" in said(), 60, None)
+    # (BAE tries the change where nobody sees it first, and once more for the user as soon as that opens a
+    # window. The plug-in is stuck once for each time that the file says so: it has to be for the user, too.)
+    end = time.time() + 60
+    while "is stuck" not in said() and time.time() < end:
+        time.sleep(0.02)
+    with open(asks, "w") as file:
+        file.write("stuck")
+    stuck = until(lambda: said().count("is stuck") == 2, 60, None)
     began = time.time()
     box = until(lambda: about(U.GetForegroundWindow()) == (bae.process.pid, "BAE"), 60, None)
     bae.shot("stuck")
+    with open(asks, "w") as file:
+        file.write("")
     results.add(bool(stuck and box), f"stuck: BAE asks whether to end the plug-in, after {time.time() - began:.0f} s: {about(U.GetForegroundWindow())}")
     if box:
         press(ord("Y"))
