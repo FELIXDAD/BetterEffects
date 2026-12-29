@@ -308,6 +308,17 @@ impl CepViews {
         closed
     }
 
+    /// The pages of panels that are closed (not in `open`): out of sight before the frame without
+    /// those panels is seen. They are dropped after it ([`Self::sync`]), and a page that ends leaves
+    /// its window behind for a moment, white.
+    pub fn hide_closed(&mut self, open: &[PanelId]) {
+        for (panel, view) in &mut self.views {
+            if !view.background && !open.contains(panel) {
+                show(view, None);
+            }
+        }
+    }
+
     /// Pages whose processes ended go, and are opened again where their panels are. Left
     /// alone, such a page's window stayed where it was, black, over whatever came there.
     #[cfg(windows)]

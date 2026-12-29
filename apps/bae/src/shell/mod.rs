@@ -4611,6 +4611,14 @@ impl Shell {
             textures_delta: main_textures,
             pixels_per_point: output.pixels_per_point,
         };
+        #[cfg(any(target_os = "macos", windows))]
+        if !self.cep.is_idle() {
+            let mut open = self.workspace.open_panels();
+            if let Some(frame) = self.app.resource::<Arc<crate::cep::Frame>>() {
+                open.extend(frame.modal_panel());
+            }
+            self.cep.hide_closed(&open);
+        }
         let session = self.app.resource::<bae_ui_motion::SharedSession>();
         let (width, height) = view.surface.size();
         let background = view.egui_ctx.global_style().visuals.panel_fill;
