@@ -165,10 +165,6 @@ fn controllers_as_theirs(out: &mut [u8], files: Files<'_>) {
     }
 }
 
-/// Roto Brush. After Effects has a text of its own between the effect's name and
-/// the effect, and opens no file without one ("file data missing", AE 26.2.1).
-const ROTO: &str = "ADBE Samurai";
-
 /// `file` as AE opens it. What BAE wrote until 0.2 says of a list with more
 /// than 4 records that there is room for 4, and leaves a plug-in's sliders
 /// without a range: AE takes the file for damaged or incomplete. It leaves some of
@@ -183,7 +179,8 @@ const ROTO: &str = "ADBE Samurai";
 /// ends at Colorama's. A light does not look at its point of interest, as it
 /// does in BAE, and a layer parameter that starts on the effect's own layer is
 /// without it: AE has none then ([`with_its_layers`]).
-/// Until 0.2.9 a Roto Brush that was changed is without the text before it, and a
+/// Until 0.2.9 a Roto Brush that was changed is without the text After Effects has
+/// between its name and the effect ("file data missing", AE 26.2.1), and a
 /// text animator's font axis without the name after it.
 /// `None` when there is nothing to mend, as in every file of AE's.
 pub fn mended(file: &[u8]) -> Option<Vec<u8>> {
@@ -255,7 +252,7 @@ fn mend(raw: &[u8], out: &mut Vec<u8>, sliders: &[&[u8]], depth: usize, defines:
             && just_named
             && !defines
             && data.starts_with(b"sspc")
-            && Fields(name).cstr(0, name.len()) == ROTO
+            && Fields(name).cstr(0, name.len()) == super::roto::EFFECT
         {
             // (Empty, as in one After Effects just added.)
             out.extend_from_slice(b"Utf8\0\0\0\0");

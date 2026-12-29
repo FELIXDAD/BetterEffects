@@ -43,7 +43,7 @@ pub(crate) const MODEL_ANIMATION: &str = "ae:modelAnimation";
 pub(crate) use write::is_model;
 pub use write::{
     EffectDefs, NotWritable, Unwritable, encode, encode_edits, missing_ae_params, unread,
-    unwritable, with_ids, without_unwritable,
+    unwritable, unwritable_as_before, with_ids, without_unwritable,
 };
 pub(crate) mod arbitrary_map;
 mod color;
@@ -62,6 +62,7 @@ mod pard;
 mod path_names;
 pub(crate) mod profiles;
 mod puppet;
+pub mod roto;
 mod settings;
 mod shown;
 mod trackers;
@@ -3572,7 +3573,9 @@ const PARAM_NO_VALUE: &[u8] = &[9, 13, 14, 15];
 /// parameter) -9999990, and numbers of any length. Negative numbers key as
 /// their 32 bits, as the plug-in runner keys AE's ids.
 fn param_key(mn: &str) -> Option<(i32, String)> {
-    let mut named = puppet::PARAMS.iter().chain(&paint::PARAMS);
+    let mut named = (puppet::PARAMS.iter())
+        .chain(&paint::PARAMS)
+        .chain(&roto::PARAMS);
     if let Some((_, id)) = named.find(|(name, _)| *name == mn) {
         return Some((*id, bae_model::effect::param_attr(*id as u32)));
     }
@@ -3741,6 +3744,10 @@ impl Effects<'_> {
                 self.compositing(c, spec, path, report);
             } else if mn == puppet::GROUP || mn == paint::GROUP {
                 // `puppet::read`, `paint::read` have it.
+            } else if mn == roto::STROKES {
+                if items(c).iter().any(|(_, k)| k.is_list(b"tdgp")) {
+                    unsupported(report, path, Some(&mn), NOT_READ_YET);
+                }
             } else if c.is_list(b"tdgp") {
                 self.params(c, spec, path, written, report);
             } else if c.is_list(b"tdbs") {
