@@ -1,0 +1,68 @@
+window -8 -8 1928 1040 in front: True
+RESULT ok  form: the line says what it asks: 'The plug-in opens_windows has a window open: BAE Registration: Your name:'
+RESULT ok  form: nothing came before BAE while it was read: []
+RESULT ok  form: a link opens the window
+RESULT ok  form: the window is in front: (8864, 'BAE Registration')
+RESULT ok  form: it stays until it is filled in
+RESULT ok  form: the plug-in got the answer: ['starts 1228', 'starts 8864', 'registered Ann 安']
+RESULT ok  form: BAE is in front again: (6012, 'BAE - Untitled Project')
+RESULT ok  form: its effect is there
+RESULT ok  form: the line is gone
+RESULT ok  form: the first page is gone after a click on ('New project', (78.0, 164.5))
+{"changed":["/comps","/comps/Film","/comps/Film/layers","/comps/Film/layers/Red","/assets","/assets/solids","/assets/solids/Red","/comps/Film/layers/Red/effects","/comps/Film/layers/Red/effects/Opens_Windows"],"ok":true,"output":{"name":"script","result":"made"},"sublayers":["root"]}
+RESULT ok  form: it draws
+RESULT ok  form: nothing came before BAE while it drew: []
+checkbox ('On', (192.5, 174.0))
+RESULT ok  change: the question is in front: (5384, 'BAE asks')
+RESULT ok  change: the plug-in got the answer: ["asks for change in AE's window", 'draws', 'change answered 6']
+RESULT ok  change: it had a window to ask in front of
+RESULT ok  change: BAE is in front again: (6012, 'BAE - Untitled Project *')
+RESULT ok  ends: BAE takes nothing while the plug-in asks
+RESULT ok  ends: it takes everything again once the plug-in is gone
+RESULT ok  stuck: BAE asks whether to end the plug-in, after 16 s: (6012, 'BAE')
+RESULT ok  stuck: it takes everything again once the plug-in was ended
+{"changed":["/comps/Film_2","/comps/Film_2/layers","/comps/Film_2/layers/Red","/assets/solids/Red_2","/comps/Film_2/layers/Red/effects","/comps/Film_2/layers/Red/effects/Opens_Windows"],"ok":true,"out
+RESULT ok  update: the line says what it asks: ('The plug-in opens_windows waits for your answer: BAE asks: Is it all right?', (203.0, 989.5))
+RESULT BAD update: nothing came before BAE by itself: [(68.6, 5188, 'System Properties')]
+RESULT ok  update: the question is in front: (5224, 'BAE asks')
+RESULT ok  update: the plug-in got the answer: ['starts 5224', "asks for update in AE's window", 'update answered 6']
+RESULT ok  update: it had a window to ask in front of
+RESULT ok  update: BAE is in front again: (6012, 'BAE - Untitled Project *')
+{"changed":["/comps/Film_2"],"ok":true,"output":{"name":"script","result":"changed"},"sublayers":["root"]}
+RESULT ok  idle: the line says what it asks: ('The plug-in opens_windows waits for your answer: BAE asks: Is it all right?', (203.0, 989.5))
+RESULT ok  idle: nothing came before BAE by itself: []
+RESULT ok  idle: the question is in front: (8508, 'BAE asks')
+RESULT ok  idle: the plug-in got the answer: ['idle answered 6', 'idles', 'draws']
+RESULT ok  idle: it had a window to ask in front of
+RESULT ok  idle: BAE is in front again: (6012, 'BAE - Untitled Project *')
+RESULT ok  idle: it started once more: 9, then 10
+RESULT ok  form: BAE takes keys: 'effects 2 another', after Ctrl+Z 'effects 2 '
+RESULT ok  form: BAE is there
+window -8 -8 1928 1040 in front: True
+RESULT ok  box: the line says what it asks: 'The plug-in opens_windows waits for your answer: BAE asks: Is it all right?'
+RESULT ok  box: nothing came before BAE while it was read: []
+RESULT ok  box: a link opens the window
+RESULT ok  box: the window is in front: (6856, 'BAE asks')
+RESULT ok  box: the plug-in got the answer: ['starts 3264', 'starts 6856', 'answered 6']
+RESULT ok  box: BAE is in front again: (2316, 'BAE - Untitled Project')
+RESULT ok  box: its effect is there
+RESULT ok  box: the line is gone
+RESULT ok  box: the first page is gone after a click on ('New project', (78.0, 164.5))
+{"changed":["/comps","/comps/Film","/comps/Film/layers","/comps/Film/layers/Red","/assets","/assets/solids","/assets/solids/Red","/comps/Film/layers/Red/effects","/comps/Film/layers/Red/effects/Opens_Windows"],"ok":true,"output":{"name":"script","result":"made"},"sublayers":["root"]}
+RESULT ok  box: it draws
+RESULT ok  box: nothing came before BAE while it drew: []
+RESULT ok  box: BAE takes keys: 'effects 1 ', after Ctrl+Z 'effects 0 '
+RESULT ok  box: BAE is there
+window -8 -8 1928 1040 in front: True
+RESULT ok  closed: the line says what it asks: 'The plug-in opens_windows has a window open: BAE Registration: Your name:'
+RESULT ok  closed: nothing came before BAE while it was read: []
+RESULT ok  closed: a link opens the window
+RESULT ok  closed: the window is in front: (7952, 'BAE Registration')
+RESULT ok  closed: the plug-in got the answer: ['starts 7552', 'starts 7952', 'closed']
+RESULT ok  closed: BAE is in front again: (5152, 'BAE - Untitled Project')
+RESULT ok  closed: BAE notes that the plug-in is not there
+RESULT ok  closed: the first page is gone after a click on ('New project', (78.0, 164.5))
+{"changed":["/comps","/comps/Film","/comps/Film/layers","/comps/Film/layers/Red","/assets","/assets/solids","/assets/solids/Red","/comps/Film/layers/Red/effects","/comps/Film/layers/Red/effects/Fill"],"ok":true,"output":{"name":"script","result":"made"},"sublayers":["root"]}
+RESULT ok  closed: BAE takes keys: 'effects 1 ', after Ctrl+Z 'effects 0 '
+RESULT ok  closed: BAE is there
+RESULT failed: 1

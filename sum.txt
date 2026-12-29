@@ -1,0 +1,6 @@
+0  powershell -NoProfile -Command "Set-DisplayResolution -Width 1920 -Height 1080 -Force"
+0  pip install comtypes pillow
+0  gh run download 52489665636 -R FELIXDAD/BetterEffects -n program -D theirs && mkdir -p plug && cp "$(find theirs -name opens_windows.aex | head -1)" plug/ && grep -c "is stuck" plug/opens_windows.aex; ls -la plug
+0  gh run download 52506056584 -R FELIXDAD/BetterEffects -n bae-x86_64-pc-windows-msvc -D car7 && python -m zipfile -e "$(find car7 -name 'BAE-*-x86_64-windows.zip' | head -1)" prog7 && ls -la car7 prog7/bae.exe
+1  PYTHONIOENCODING=utf-8 python -u tools/windows/plugin_windows.py prog7/bae.exe shots --plugin plug/opens_windows.aex
+0  mkdir -p built; find shots -name '*.png' | while read f; do cp "$f" built/$(echo $f | tr '/' '_'); done; for k in form box closed; do echo "== $k"; cat shots/$k/plugin.txt; done

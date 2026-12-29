@@ -1,0 +1,8 @@
+-rwxr-xr-x 1 runneradmin 197121 52080640 Dec 29 12:01 prog7/bae.exe
+
+car7:
+total 5
+drwxr-xr-x 1 runneradmin 197121   0 Dec 29 12:01 .
+drwxr-xr-x 1 runneradmin 197121   0 Dec 29 12:01 ..
+-rw-r--r-- 1 runneradmin 197121 403 Dec 29 12:01 size-report.json
+drwxr-xr-x 1 runneradmin 197121   0 Dec 29 12:01 target

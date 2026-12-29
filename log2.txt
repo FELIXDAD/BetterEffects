@@ -1,0 +1,10 @@
+Collecting comtypes
+  Downloading comtypes-1.5.1-py3-none-any.whl.metadata (7.4 kB)
+Collecting pillow
+  Downloading pillow-13.0.0-cp312-cp312-win_amd64.whl.metadata (9.3 kB)
+Downloading comtypes-1.5.1-py3-none-any.whl (364 kB)
+Downloading pillow-13.0.0-cp312-cp312-win_amd64.whl (7.3 MB)
+   ---------------------------------------- 7.3/7.3 MB 28.0 MB/s  0:00:00
+Installing collected packages: pillow, comtypes
+
+Successfully installed comtypes-1.5.1 pillow-13.0.0
