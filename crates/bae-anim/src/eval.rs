@@ -57,6 +57,9 @@ pub(crate) struct ExprProp {
     pub share: Option<Share>,
     /// The source compiled for the Rust fast path, when it is one of its shapes.
     pub fast: Option<crate::expr::fast::Fast>,
+    /// What runs instead in a project on AE's legacy engine, where that reads the source otherwise
+    /// ([`ExprProp::read_by`]).
+    pub older: std::sync::OnceLock<Option<Arc<Older>>>,
     /// Random seed state after `prim` and `attr` (see `expr::seed_prefix`).
     pub seed: u32,
     /// Its value at every time, once an evaluation found it reads nothing
@@ -159,7 +162,31 @@ impl Steady {
     }
 }
 
+/// An expression as the JavaScript engine has to have it to be what AE's legacy engine reads.
+#[derive(Debug)]
+pub(crate) struct Older {
+    source: Arc<str>,
+    fast: Option<crate::expr::fast::Fast>,
+}
+
 impl ExprProp {
+    /// The source to run, and that compiled, in a project on AE's legacy engine (`older`) or not.
+    pub(crate) fn read_by(&self, older: bool) -> (&Arc<str>, Option<&crate::expr::fast::Fast>) {
+        if !older {
+            return (&self.source, self.fast.as_ref());
+        }
+        let read = || {
+            let source = crate::expr::rewrite::from_extendscript(&self.source)?;
+            let fast = crate::expr::fast::Fast::compile(&source);
+            let source = source.into();
+            Some(Arc::new(Older { source, fast }))
+        };
+        match self.older.get_or_init(read) {
+            Some(o) => (&o.source, o.fast.as_ref()),
+            None => (&self.source, self.fast.as_ref()),
+        }
+    }
+
     /// What the property's value is for what the expression sees or gives.
     fn value(&self, shown: Value) -> Value {
         match self.share {
@@ -237,6 +264,7 @@ impl Prop {
                 range: None,
                 share: None,
                 fast: crate::expr::fast::Fast::compile(&e.source),
+                older: Default::default(),
                 seed: crate::expr::seed_prefix(view.path().as_str(), attr),
                 settled: Settled::default(),
             })),
