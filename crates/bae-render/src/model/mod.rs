@@ -757,6 +757,17 @@ fn decode_texture(bytes: &[u8]) -> Result<Texture, String> {
             codecs::jpeg::JpegDecoder::new(input).and_then(DynamicImage::from_decoder)
         }
         // A TGA does not say what it is: what is nothing else.
+        #[cfg(feature = "media")]
+        _ => {
+            let (width, height, rgba) =
+                bae_media::still::tga::rgba8(bytes).map_err(|e| e.to_string())?;
+            return Ok(Texture {
+                width,
+                height,
+                rgba,
+            });
+        }
+        #[cfg(not(feature = "media"))]
         _ => codecs::tga::TgaDecoder::new(input).and_then(DynamicImage::from_decoder),
     }
     .map_err(|e| e.to_string())?
@@ -954,6 +965,18 @@ fn read((path, pictures, top): &Key) -> State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_targa_picture_is_a_texture() {
+        // Two pixels, blue first: 24 bits, the first row at the bottom.
+        let mut file = vec![0; 18];
+        (file[2], file[12], file[14], file[16]) = (2, 2, 1, 24);
+        file.extend([1, 2, 3, 4, 5, 6]);
+        let texture = decode_texture(&file).unwrap();
+        assert_eq!((texture.width, texture.height), (2, 1));
+        assert_eq!(texture.rgba, [3, 2, 1, 255, 6, 5, 4, 255]);
+        assert!(decode_texture(&file[..20]).is_err());
+    }
 
     #[test]
     fn purging_the_3d_cache_reads_models_again() {

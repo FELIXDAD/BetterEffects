@@ -709,6 +709,7 @@ fn codec_name(codec: &str) -> String {
         "photoshop" => "Photoshop",
         "exr" => "OpenEXR",
         "webp" => "WebP",
+        "tga" => "Targa",
         short if short.len() <= 5 => return with_more(&short.to_uppercase(), more),
         other => other,
     };
