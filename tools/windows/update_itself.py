@@ -14,6 +14,7 @@ keyboard and the pointer: only for a computer nobody uses. See bae_window.py.
 """
 
 import ctypes as C
+import json
 import os
 import re
 import shutil
@@ -22,8 +23,9 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bae_window import U, W, Bae, Results, click, open_project, start, until  # noqa: E402
+from bae_window import U, W, Bae, Results, click, open_project, press, until  # noqa: E402
 from press_keys import Panels  # noqa: E402
+import market_kept as K  # noqa: E402
 from releases_page import Page, downloaded, publish, serve  # noqa: E402
 
 
@@ -98,6 +100,91 @@ class Running(Bae):
         return None
 
 
+SAVE = """var c = null; for (var i = 1; i <= app.project.numItems; i++) if (app.project.item(i).name == "Eyes 2") c = app.project.item(i);
+c.openInViewer(); c.time = 10 / 24; app.project.save(new File(%s)); "saved";"""
+VIEW = """var c = app.project.activeItem; "VIEW=" + (c ? c.name + " at " + c.time.toFixed(4) : "none") + " of " + (app.project.file ? app.project.file.name : "no file") + "=";"""
+
+
+def start(exe, out, home):
+    """bae_window's, with settings that are there already."""
+    bae = Bae(exe, out, home=home)
+    until(bae.endpoint, 60, "endpoint")
+    time.sleep(6)
+    bae.front()
+    bae.shot("start")
+    return bae
+
+
+def asks(bae):
+    """`call` of market_kept.py."""
+    def call(tool, arguments):
+        if not bae.session:
+            bae.tool("selection_get")
+        return bae.ask("tools/call", {"name": tool, "arguments": arguments})["result"]
+
+    return call
+
+
+def market(bae, results, when):
+    """The market says of both that they are installed, in its window."""
+    try:
+        from plugin_market import Market
+    except (ImportError, OSError) as e:
+        return print("the market's window is not looked at here:", e, flush=True)
+    try:
+        d = Market(bae, os.path.join(bae.out, "picture.png"))
+        d.open_market()
+        d.push("^Installed$")
+        # (What comes with BAE since 0.2.8 has a switch and no Remove; the list is longer than the window.)
+        until(lambda: d.names("^Enabled "), 30, None)
+        bae.shot(f"market {when}")
+        listed, twice = {}, set()
+        for _ in range(9):
+            there = [name for name, *_ in d.panels.read()]
+            now = [name for name in there if name.startswith("Enabled ")]
+            twice |= {name for name in now if now.count(name) > 1}
+            for name in now:
+                listed[name] = f"Remove... {name[8:]}" in there
+            d.hand.wheel(d.cards(), -3)
+            d.settle()
+        bae.shot(f"market {when}, lower end")
+        print(f"{when}: in the list of the market, and whether each can be removed: {listed}", flush=True)
+        results.add(all(f"Enabled {name}" in listed for name in K.NAMES), f"{when}: the market says that they are installed: {len(listed)} in all")
+        results.add(not twice, f"{when}: nothing is in the list twice: {sorted(twice) or 'nothing'}")
+        d.close_market()
+    except AssertionError as e:
+        bae.shot(f"no market {when}")
+        for _ in range(3):
+            press(0x1B)
+            time.sleep(0.3)
+        results.add(False, f"{when}: the market: {e}")
+
+
+class Id:
+    """As much of a process as asking BAE needs."""
+
+    def __init__(self, pid):
+        self.pid = pid
+
+
+def view_of(bae):
+    """The comp in front and its time."""
+    if not bae.endpoint():
+        return None
+    try:
+        found = re.search("VIEW=([^=]*)=", bae.tool("script_run", source=VIEW))
+    except (OSError, ValueError, KeyError) as e:
+        bae.session = None
+        return f"no answer: {e!r}"
+    return found[1] if found else None
+
+
+def place_of(bae):
+    r = W.RECT()
+    U.GetWindowRect(bae.window, C.byref(r))
+    return [r.left, r.top, r.right, r.bottom], "maximized" if U.IsZoomed(bae.window) else "not maximized"
+
+
 class Box:
     """The box at the lower right, as a screen reader hears it."""
 
@@ -149,17 +236,35 @@ def main():
     results = Results()
     folder = os.path.join(out, "BAE 程序")
     shutil.copytree(old, folder)
-    mine = os.path.join(folder, "Plug-ins", "Mine", "note.txt")
-    os.makedirs(os.path.dirname(mine))
-    with open(mine, "w") as file:
-        file.write("mine")
+    # What the user puts there: plug-ins, scripts, panels, and one file beside the program.
+    mine = ["Plug-ins/Mine/mine.txt", "Scripts/mine.jsx", "Scripts/ScriptUI Panels/mine panel.jsx", "my notes.txt"]
+    mine = {os.path.join(folder, *name.split("/")): f"// {name}\n" for name in mine}
+    for name, text in mine.items():
+        os.makedirs(os.path.dirname(name), exist_ok=True)
+        with open(name, "w") as file:
+            file.write(text)
+
+    # A file of the installation that is not as it was: the small package does not make the new version of it, so the whole one comes.
+    if os.environ.get("CHANGED"):
+        text = next(os.path.join(at, n) for at, _, names in os.walk(folder) for n in sorted(names) if n.lower().endswith((".txt", ".md")) and "mine" not in at and n != "my notes.txt")
+        with open(text, "a") as file:
+            file.write("\nchanged by hand\n")
+        print("changed in the installation:", os.path.relpath(text, folder), flush=True)
+
+    def all_mine():
+        return all(os.path.isfile(name) and open(name).read() == text for name, text in mine.items())
+
     exe = os.path.join(folder, "bae.exe")
     first = version_of(exe)
     serve()
     second = publish(new)
     print("from", first, "to", second, flush=True)
 
-    bae = start(exe, out)
+    home = os.path.join(out, "home")
+    os.makedirs(os.path.join(home, "config"))
+    env = {**os.environ, "BAE_HOME": home}
+    print("from the market:", K.install(exe, env), flush=True)
+    bae = start(exe, out, home)
     results.add(open_project(bae, project) is not False, "a project is open")
     box, heard = Box(bae), []
 
@@ -171,11 +276,22 @@ def main():
     results.add(until(ready, 240, None), "the box says by itself that the new version is ready")
     results.add({name for name in heard if "is ready" not in name} == set(), f"and nothing before: {set(heard)}")
     small = [name for name in Page.packages if f"-from-{first}-" in name and name.endswith(".zip")]
-    wanted = small or [os.path.basename(new)]
+    wanted = small + [os.path.basename(new)] if small and os.environ.get("CHANGED") else small or [os.path.basename(new)]
     results.add(downloaded() == wanted, f"downloaded: {downloaded()}")
     time.sleep(2)
     bae.shot("ready")
     results.add(version_of(exe) == first, "until then nothing is changed")
+    # Another comp than the first in front, at another time than the start, and that saved.
+    project = os.path.join(out, "view.bae")
+    # (The market's window is looked at afterwards only: until 0.2.7 its place in the menu was below the screen.)
+    print(bae.tool("script_run", source=K.USE)[:300], flush=True)
+    print(bae.tool("script_run", source=SAVE % json.dumps(project))[:300], flush=True)
+    until(lambda: "view.bae" in (view_of(bae) or ""), 30, "saved project")
+    view, place, values = view_of(bae), place_of(bae), K.values(asks(bae))
+    print("the effect:", values, flush=True)
+    frame = K.picture(asks(bae), os.path.join(out, "frame before.png"))
+    print("before:", view, place, flush=True)
+    bae.shot("before")
     before = bae.process.pid
     box.press("Restart and Update")
     clicked = time.time()
@@ -187,7 +303,18 @@ def main():
     print(f"TIME after the click: the old BAE ended {ended:.1f} s, the new window {window:.1f} s", flush=True)
     bae = Running(exe, bae, before)
     results.add(bae.window is not None, "BAE is there again")
+    bae.process = Id(bae.pid)
+    moment(lambda: view_of(bae) == view, 60)
+    print(f"TIME the project with its comp is there {time.time() - clicked:.1f} s after the click", flush=True)
+    results.add(view_of(bae) == view and "Eyes 2" in view, f"the comp and its time are as before: {view}, now {view_of(bae)}")
     time.sleep(3)
+    after = until(lambda: K.values(asks(bae)) == values, 20, None) and values or K.values(asks(bae))
+    results.add(values and after == values, f"the effect from the market is on the layer, with what was set: {after}")
+    same = K.differ(frame, K.picture(asks(bae), os.path.join(out, "frame after.png")))
+    results.add(same == (0, 0), f"the frame is the same to the pixel (how many are not, by how much): {same}")
+    there = K.listed(exe, env)
+    results.add(len(there) == 2 and all(p.endswith("loaded") for p in there), f"both are installed: {there}")
+    results.add(place_of(bae) == place, f"the window is where it was: {place}, now {place_of(bae)}")
     results.add(U.GetForegroundWindow() == bae.window, "in front of everything, by itself")
     bae.front()
     results.add(version_of(exe) == second, f"it is {second}")
@@ -195,13 +322,24 @@ def main():
     results.add(until(lambda: box.has(f"updated to {second}"), 120, None), "it says that it was updated")
     bae.shot("updated")
     results.add(until(lambda: os.path.basename(project) in title_of(bae.window), 60, None), "the project is open again")
-    results.add(open(mine).read() == "mine", "what the user put into the folder is there")
+    results.add(all_mine(), "the user's plug-ins, scripts, panels and other files in the folder are there")
     # (This project says too that a font is missing.)
     if box.has("Resolve Fonts"):
         box.press("OK", last=False)
         until(lambda: not box.has("Resolve Fonts"), 20, "end of the question about fonts")
     box.press("OK")
+    market(bae, results, "after")
+    K.once(exe, env, folder, results)
+    was, now, said = K.use_script(asks(bae))
+    results.add(was and now and now != was, f"the script from the market works: {was} to {now} {'' if now != was else said}")
+    bae.tool("script_run", source="app.project.save(); 1;")
+    bae.shot("the script moved the layers")
 
+    if sys.argv[3] == "-":
+        # (The release's own package: it looks at GitHub from now on.)
+        subprocess.run(["taskkill", "/F", "/IM", "bae.exe"], capture_output=True)
+        print("RESULT failed:", results.failed, flush=True)
+        sys.exit(1 if results.failed else 0)
     third = publish(broken)
     results.add(box.menu("Help", "Check for Updates"), "Help has “Check for Updates…”")
     results.add(until(lambda: box.has(f"BAE {third}"), 60, None), "asked for it finds the next version")
@@ -214,6 +352,7 @@ def main():
     results.add(bae.window is not None, "after a version that ends at once BAE is there again")
     bae.front()
     results.add(version_of(exe) == second, f"it is {second} still")
+    results.add(all_mine(), "the user's files are there still")
     box = Box(bae)
     results.add(until(lambda: box.has(f"{third} did not start"), 120, None), "it says so")
     bae.shot("went_back")

@@ -1,0 +1,83 @@
+name: tmp 028 the released one becomes the next
+on: { push: { branches: ['tmp/hl-win28'] } }
+permissions: { contents: read, actions: read }
+env: { PYTHONIOENCODING: utf-8, V: '0.2.8', OLD: '0.2.7', WOLD: '0.2.7', MODE: 'walk' }
+jobs:
+  # What the leader signed: the package of the release's run, and the small one, which is made here again to the byte.
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env: { GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - run: cargo build -q -p xtask && cp target/debug/xtask xt && mkdir old && gh release download "v$OLD" -R "$GITHUB_REPOSITORY" -p "BAE-$OLD-x86_64-windows.zip" -D old
+      - name: What to walk with
+        run: |
+          for i in $(seq 400); do
+            c=$(git ls-remote origin refs/heads/tmp/hl-go28 | cut -f1)
+            if [ -n "$c" ] && git fetch -q --depth 1 origin "$c" && git show "$c:go/for.txt" 2>/dev/null | grep -qx "$V"; then
+              mkdir -p go; for f in $(git ls-tree --name-only "$c:go"); do git show "$c:go/$f" > "go/$f"; done; ls go; cat go/run.txt; exit 0
+            fi
+            sleep 10
+          done; exit 1
+      - run: |
+          set -e; Z=BAE-$V-x86_64-windows.zip; mkdir -p signed; n=0
+          want=$(sed -n 's/^sha256 //p' "go/$Z.sig" 2>/dev/null | tr -d '\r')
+          while read -r run name; do
+            n=$((n+1)); case $run in release) gh release download "v$V" -R "$GITHUB_REPOSITORY" -p "$Z" -D "cand/$n";; *) gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$name" -D "cand/$n" < /dev/null || { echo "$run $name: not there"; continue; };; esac
+            f=$(find "cand/$n" -name "$Z" | head -1); [ -n "$f" ] || { echo "$run $name: no package in it"; continue; }
+            if [ -z "$want" ] || [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$want" ]; then echo "SIGNED is $run $name"; cp "$f" signed/; break; fi
+            echo "$run $name: another one"
+          done < go/run.txt
+          [ -s "signed/$Z" ]
+          printf '07%.0s' $(seq 32) > key; chmod 600 key
+          BAE_UPDATE_KEY=ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c ./xt sign "signed/$Z" --from old --key key
+          rm -f signed/*.sig; D=$(cd signed && ls *-from-*.zip); sha256sum "signed/$D" | cut -d' ' -f1 | sed 's/^/made here: /'
+          s=$(sed -n 's/^sha256 //p' "go/$D.sig" 2>/dev/null | tr -d '\r'); echo "signed:    $s"
+          if [ -n "$s" ]; then [ "$s" = "$(sha256sum "signed/$D" | cut -d' ' -f1)" ] && echo "RESULT ok  the small package is the signed one to the byte" || echo "RESULT BAD the small package made here is not the one that was signed"; fi
+          cp go/*.sig signed/ 2>/dev/null || true; ls -la signed
+      - uses: actions/upload-artifact@v4
+        with: { name: signed-windows, path: signed, retention-days: 3 }
+  walk:
+    name: walk ${{ matrix.how }}
+    strategy: { fail-fast: false, matrix: { how: [small, whole] } }
+    runs-on: windows-latest
+    timeout-minutes: 100
+    env: { GH_TOKEN: '${{ github.token }}', CHANGED: "${{ matrix.how == 'whole' && '1' || '' }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: The released one, and who stands in for GitHub
+        shell: bash
+        run: |
+          set -e; pip install pillow comtypes --quiet
+          gh release download "v$WOLD" -R "$GITHUB_REPOSITORY" -p "BAE-$WOLD-x86_64-windows.zip*" -D kit
+          python -c "import zipfile,sys; zipfile.ZipFile('kit/BAE-$WOLD-x86_64-windows.zip').extractall('kit/unpacked')"
+          mv "$(dirname "$(find kit/unpacked -name bae.exe)")" kit/old; ls kit/old kit/old/market/packages | head -60
+          python -c "import gzip;open('kit/eyes.aep','wb').write(gzip.open('crates/bae-interop-ae/tests/aep/eyes.aep.gz').read())"
+          python tools/windows/github.py cert cert; certutil -addstore -f Root cert/ca.pem | tail -1
+      - name: The system's curl believes it
+        shell: bash
+        run: |
+          mkdir -p none; cp "kit/BAE-$WOLD-x86_64-windows.zip" "kit/BAE-$WOLD-x86_64-windows.zip.sig" none/
+          (python tools/windows/github.py serve cert none > page.log 2>&1 & echo $! > pid); sleep 2
+          HTTPS_PROXY=http://127.0.0.1:8129 /c/Windows/System32/curl.exe -q -sS --fail -I "https://github.com/$GITHUB_REPOSITORY/releases/latest" && echo "RESULT ok  curl" || echo "RESULT BAD curl"
+          cat page.log; kill $(cat pid); sleep 1
+      - name: The screen
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: What was signed
+        if: env.MODE == 'walk'
+        shell: bash
+        run: |
+          for i in $(seq 400); do gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n signed-windows -D signed 2>/dev/null && break; rm -rf signed; sleep 8; done; ls -la signed; [ -s "signed/BAE-$V-x86_64-windows.zip" ]
+      - name: In the window, with the mouse
+        shell: pwsh
+        env: { UPDATE_CERT: '${{ github.workspace }}/cert' }
+        run: |
+          if ($env:MODE -eq 'walk') { python tools/windows/update_itself.py kit/old "signed/BAE-$env:V-x86_64-windows.zip" - out kit/eyes.aep }
+          else { python tools/windows/real_win.py newest kit/old out kit/eyes.aep "kit/BAE-$env:WOLD-x86_64-windows.zip" }
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'walk-${{ matrix.how }}', path: "out/*.png\nout/*.txt\nout/*.log\nout/home/logs/**", if-no-files-found: warn, retention-days: 7 }
