@@ -1,0 +1,47 @@
+== form
+starts 3184
+starts 2500
+registered Ann 安
+starts 6828
+draws
+draws
+draws
+idles
+starts 1268
+asks for change in AE's window
+starts 2112
+asks for change in AE's window
+draws
+change answered 6
+draws
+idles
+asks for change in AE's window
+draws
+draws
+idles
+starts 5080
+is stuck
+starts 7288
+draws
+asks for change in AE's window
+draws
+idles
+draws
+draws
+idles
+draws
+draws
+asks for idle in AE's window
+== box
+starts 5516
+starts 2784
+answered 6
+starts 9208
+draws
+draws
+draws
+idles
+== closed
+starts 6204
+starts 8616
+closed
