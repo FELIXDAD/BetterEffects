@@ -2348,8 +2348,8 @@ fn a_comp_keeps_its_time_and_selection_when_it_moves() {
         q.setValueAtTime(0, [1, 1]); q.setValueAtTime(1, [2, 2]); q.setSelectedAtKey(2, true); o.time = 1; c.time = 2; c.selected = true;
         var m = s.property("ADBE Mask Parade").addProperty("ADBE Mask Atom"); m.selected = true;
         function told() {
-            for (var a = [c.time, o.time, m.selected, s.selected, q.selected, q.keySelected(1), q.keySelected(2), c.selected, c.selectedLayers.length, c.selectedProperties.length], o = "", i = 0; i < a.length; i++) o += Number(a[i]);
-            r.push(o);
+            for (var a = [c.time, o.time, m.selected, s.selected, q.selected, q.keySelected(1), q.keySelected(2), c.selected, c.selectedLayers.length, c.selectedProperties.length], digits = "", i = 0; i < a.length; i++) digits += Number(a[i]);
+            r.push(digits);
         }
         told(); c.parentFolder = f; o.parentFolder = f; told(); f.parentFolder = g; told(); c.parentFolder = app.project.rootFolder; told();
         r"#,
