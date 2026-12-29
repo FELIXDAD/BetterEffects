@@ -1,0 +1,4 @@
+mac: of f2d629f34f4d7a4a151e5ec0c43851c25f3e7777 (Merge next/0.2.9 into the trial with #3022: the time presets may take), 21:05 UTC
+ok 288s clippy
+ok 385s  -p bae-shell --lib -- preview_preferences: 1 passed, 0 failed, 0 ignored
+mac: done, 11 minutes, 21:16 UTC

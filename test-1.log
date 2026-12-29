@@ -1,0 +1,13 @@
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `bae-shell` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6m 20s
+     Running unittests ../../apps/bae/src/main.rs (target/debug/build/bae-shell/fe586c89361ac971/out/bae_shell-fe586c89361ac971)
+
+running 1 test
+test acceptance::preview_preferences::idle_cache_waits_and_fills_the_selected_range_in_the_viewer ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 753 filtered out; finished in 4.49s
+
