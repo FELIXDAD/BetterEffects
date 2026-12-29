@@ -412,6 +412,11 @@ fn rendered_budget(least: u64, room: u64) -> u64 {
     if least == 0 { 0 } else { least.max(room) }
 }
 
+/// What the drawn pictures take of a graphics card at most, however much of it is free.
+fn most_for_rendered(card: &GpuMemory) -> u64 {
+    card.total / 5
+}
+
 /// Looks how much room there is for [`rendered`]: takes some milliseconds.
 fn look_for_rendered() {
     let held = RENDERED.bytes();
@@ -424,7 +429,7 @@ fn look_for_rendered() {
             let reserve = system::reserve(system::total_bytes(), 0);
             free.saturating_sub(2 * reserve)
         });
-        share_for_old_frames(card, free, 0, held)
+        share_for_old_frames(card, free, 0, held).min(most_for_rendered(&card))
     });
     let before = RENDERED_ROOM.load(Ordering::Relaxed);
     if room.abs_diff(before) >= before / 16 {
@@ -849,6 +854,7 @@ mod tests {
         };
         let room = share_for_old_frames(card, Some(mib(2600)), 0, mib(450));
         assert_eq!(room, card.limit() / 4);
+        assert!(room < most_for_rendered(&card));
         // Little of it is free: no more than before.
         let room = share_for_old_frames(card, Some(mib(500)), 0, mib(450));
         assert_eq!(rendered_budget(mib(512), room), mib(512));
