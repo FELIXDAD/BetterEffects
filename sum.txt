@@ -1,0 +1,6 @@
+0  cargo build -p bae-aex-runner --bins --examples
+0  cargo test -p bae-aex-runner --test stays --test unseen_idle --test idle --no-fail-fast
+0  mkdir -p built plugs; BAE_TEST_INTO="$(cygpath -w $PWD/plugs)" cargo test -p bae-aex-runner --test stays -- --ignored installed; cp plugs/*.aex built/; cp target/debug/examples/stays.dll built/
+0  cargo build --release --locked -p bae-aex-runner && cp target/release/bae-aex-runner.exe built/; ls -la built
+0  git fetch -q --depth 1 origin aex/stay && git checkout -q FETCH_HEAD -- crates apps && cargo clippy -p bae-platform -p bae-aex-host -p bae-aex -p bae-aex-runner --all-targets --no-deps -- -D warnings
+0  cargo test -p bae-aex -p bae-aex-host -p bae-aex-runner --lib --no-fail-fast
