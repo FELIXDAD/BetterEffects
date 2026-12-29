@@ -24,6 +24,7 @@ pub mod long_shadow;
 pub mod puppet;
 pub mod spatial;
 pub(crate) mod temporal;
+pub mod texture_cells;
 pub mod texture_flux;
 
 /// Localized dropdown options for the Color Correction Rust effects.

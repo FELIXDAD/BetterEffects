@@ -1935,6 +1935,10 @@ pub const LONG_SHADOW_ID: &str = "bae.effects/long-shadow";
 
 /// The same for Sapphire S_TextureFlux.
 pub const TEXTURE_FLUX_ID: &str = "bae.effects/texture-flux";
+
+/// The same for Sapphire S_TextureCells.
+pub const TEXTURE_CELLS_ID: &str = "bae.effects/texture-cells";
+
 /// Effect implementations by effect ID (match name).
 #[derive(Default)]
 pub struct EffectLibrary {

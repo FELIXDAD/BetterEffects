@@ -1192,6 +1192,12 @@ pub const REPLACEMENTS: &[Replacement] = &[
         by: bae_render::effect::TEXTURE_FLUX_ID,
         setting: "previews.sapphire_by_bae",
     },
+    Replacement {
+        name: "Sapphire S_TextureCells",
+        is: |effect| effect.match_name == "S_TextureCells",
+        by: bae_render::effect::TEXTURE_CELLS_ID,
+        setting: "previews.sapphire_by_bae",
+    },
 ];
 
 /// One of [`REPLACEMENTS`].
