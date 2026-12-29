@@ -279,7 +279,7 @@ fn run_property_entry(
         "Add Keyframe" => {
             if spec.is_animated() {
                 let value =
-                    common::current_value(&mut bae_anim::Evaluator::new(), stage, path, attr, now);
+                    common::value_to_key(&mut bae_anim::Evaluator::new(), stage, path, attr, now);
                 if let Some(value) = value {
                     cx.invoke_with(
                         "attr.set_at",
@@ -343,7 +343,7 @@ fn run_property_entry(
             }
         }
         "Edit Expression" => {
-            session.lock().edit_expression(path, attr);
+            crate::reveal::edit_expression(stage, &mut session.lock(), path, attr);
             if spec.expression.is_none() {
                 cx.invoke_with(
                     "attr.set_expression",

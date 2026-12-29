@@ -3346,11 +3346,11 @@ fn panel_contents_clipped(
                 ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
                     node.set_role(egui::accesskit::Role::ScrollView);
                 });
-                host.ui(ui, panel)
+                contents(ui, panel, host)
             });
         out.content_size.y.ceil()
     } else {
-        host.ui(&mut child, panel);
+        contents(&mut child, panel, host);
         (child.min_rect().bottom() - measure.top()).max(0.0).ceil()
     };
     let overflows = used > shown.height() + 0.5;
@@ -3369,6 +3369,15 @@ fn panel_contents_clipped(
         },
     );
     used
+}
+
+/// Draws the panel into `ui`. What is in it has the same ids wherever it is: docked, in a window of
+/// its own, over all the others, and whether or not it is in something that scrolls. A panel begins
+/// to scroll in the middle of typing, when what was typed finds something wide: a field with another
+/// id than before has lost the keyboard. And what was opened in a panel stays open when it is moved.
+fn contents(ui: &mut Ui, panel: &PanelId, host: &mut impl PanelHost) {
+    let id = Id::new(("bae-panel contents", panel));
+    ui.scope_builder(UiBuilder::new().id(id), |ui| host.ui(ui, panel));
 }
 
 fn panel_contents(ui: &mut Ui, rect: Rect, panel: &PanelId, host: &mut impl PanelHost) {
@@ -3417,11 +3426,11 @@ fn panel_contents(ui: &mut Ui, rect: Rect, panel: &PanelId, host: &mut impl Pane
                 ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
                     node.set_role(egui::accesskit::Role::ScrollView);
                 });
-                host.ui(ui, panel)
+                contents(ui, panel, host)
             });
         out.content_size
     } else {
-        host.ui(&mut child, panel);
+        contents(&mut child, panel, host);
         child.min_rect().max - rect.min
     };
     let area = PanelArea {
@@ -4430,6 +4439,83 @@ mod drag_tests {
             Some(DropZone::Top) => pos2(c.center().x, c.top() + 15.0),
             Some(DropZone::Bottom) => pos2(c.center().x, c.bottom() - 15.0),
         }
+    }
+
+    /// A panel in which something was opened and scrolled, and which may be too large for its place.
+    #[derive(Default)]
+    struct Remembers {
+        too_large: bool,
+        /// Opens and scrolls it in this pass, as the user does.
+        touch: bool,
+        /// Whether it is open, and how far it is scrolled.
+        is: Option<(bool, f32)>,
+    }
+
+    impl PanelHost for Remembers {
+        fn tab(&mut self, panel: &PanelId) -> TabInfo {
+            TabInfo::new(panel.as_str())
+        }
+        fn ui(&mut self, ui: &mut Ui, panel: &PanelId) {
+            if panel.as_str() != "timeline" {
+                return;
+            }
+            use egui::collapsing_header::CollapsingState;
+            let id = ui.make_persistent_id("more");
+            let mut more = CollapsingState::load_with_default_open(ui.ctx(), id, false);
+            let mut list = egui::ScrollArea::vertical().max_height(60.0);
+            if std::mem::take(&mut self.touch) {
+                more.set_open(true);
+                list = list.vertical_scroll_offset(70.0);
+            }
+            more.store(ui.ctx());
+            let list = list.show(ui, |ui| ui.allocate_space(vec2(50.0, 900.0)));
+            self.is = Some((more.is_open(), list.state.offset.y));
+            if self.too_large {
+                ui.allocate_space(vec2(3000.0, 3000.0));
+            }
+        }
+    }
+
+    /// What was opened in a panel, and how far its lists were scrolled, is as it was when the panel
+    /// begins to scroll, is taken into a window of its own, fills the window, and comes back.
+    #[test]
+    fn a_panel_remembers_what_was_opened_in_it_wherever_it_goes() {
+        let ctx = crate::testing::ctx_with_fonts();
+        let mut dock = Dock::new(ae_default());
+        let mut host = Remembers::default();
+        let timeline = PanelId::new("timeline");
+        let is = |dock: &mut Dock, host: &mut Remembers| {
+            for _ in 0..4 {
+                let input = RawInput {
+                    screen_rect: Some(SCREEN),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    let mut child = ui.new_child(UiBuilder::new().max_rect(DOCK));
+                    dock.show(&mut child, &mut *host);
+                });
+                out.textures_delta.clear();
+            }
+            host.is.take().expect("the panel is drawn")
+        };
+        assert_eq!(is(&mut dock, &mut host), (false, 0.0));
+        host.touch = true;
+        let touched = (true, 70.0);
+        assert_eq!(is(&mut dock, &mut host), touched);
+        host.too_large = true;
+        assert_eq!(is(&mut dock, &mut host), touched, "it scrolls");
+        dock.undock(std::slice::from_ref(&timeline), Some(pos2(300.0, 200.0)));
+        assert_eq!(is(&mut dock, &mut host), touched, "in its own window");
+        host.too_large = false;
+        assert_eq!(is(&mut dock, &mut host), touched, "there, not too large");
+        // (As when a workspace is opened: another dock in the same window.)
+        dock = Dock::new(ae_default());
+        assert_eq!(is(&mut dock, &mut host), touched, "docked again");
+        dock.focus_panel(&timeline);
+        dock.toggle_maximize(None);
+        assert_eq!(is(&mut dock, &mut host), touched, "over all others");
+        dock.toggle_maximize(None);
+        assert_eq!(is(&mut dock, &mut host), touched, "and back");
     }
 
     /// (The panels of both are equally dark.)

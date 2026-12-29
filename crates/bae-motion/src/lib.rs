@@ -95,6 +95,7 @@ pub mod essential_media;
 pub mod expressions;
 pub mod fill;
 pub mod import;
+pub mod insert_time;
 pub mod interpret;
 pub mod items;
 pub mod keys;
@@ -204,6 +205,8 @@ pub use time::{
 pub fn register_commands(r: &mut CommandRegistry) {
     // Every rename takes along what names the old name.
     rename::follow_renames();
+    // The mask a text goes along has the mode AE gives it, whatever command puts it there.
+    bae_model::after_each_command(text_path::settle);
     let results = [
         r.register(CreateComp),
         r.register(items::DuplicateItems),
@@ -335,6 +338,7 @@ pub fn register_commands(r: &mut CommandRegistry) {
         r.register(shape::ConvertToPath),
         r.register(BakeExpression),
         r.register(work_area::LiftWorkArea),
+        r.register(insert_time::InsertTime),
         r.register(AnimateText),
         r.register(AddTextSelector),
         r.register(RemoveTextAnimators),

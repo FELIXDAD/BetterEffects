@@ -367,7 +367,7 @@ pub(super) static MEMORY_SUITE1: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
 
 /// `text` as a NUL-terminated memory handle (UTF-8, or the system's code
 /// page when `platform`).
-fn text_handle(text: &str, platform: bool) -> ae::AEGP_MemHandle {
+pub(super) fn text_handle(text: &str, platform: bool) -> ae::AEGP_MemHandle {
     let mut bytes = if platform {
         crate::host::to_platform_text(text)
     } else {

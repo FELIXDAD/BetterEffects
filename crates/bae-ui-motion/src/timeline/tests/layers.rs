@@ -349,7 +349,7 @@ fn empty_outline_space_and_deselect_all_clear_the_selection() {
 }
 
 #[test]
-fn e_reveals_the_effects_group_with_its_effects() {
+fn e_reveals_the_effects() {
     use crate::actions::ids;
     let mut h = H::new();
     let layer = h.layer.clone();
@@ -371,17 +371,14 @@ fn e_reveals_the_effects_group_with_its_effects() {
         let s = s.lock();
         tl.group_rows(&h.stage, &h.comp, &s)
     };
-    // E: Effects, open, with Gaussian Blur (collapsed) under it.
+    // E: Gaussian Blur (collapsed); AE has no row Effects above it.
     let r = h.action(
         &mut tl,
         Invocation::with_params(ids::REVEAL, json!({"what": "effects", "add": false})),
     );
     assert!(r.invocations.is_empty());
     let shown = groups(&mut h, &mut tl);
-    assert_eq!(
-        shown,
-        [format!("{layer}#effects"), format!("{layer}#{blur}")]
-    );
+    assert_eq!(shown, [format!("{layer}#{blur}")]);
     // E again hides it.
     h.action(
         &mut tl,

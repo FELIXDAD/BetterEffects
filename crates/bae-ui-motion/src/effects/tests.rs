@@ -2035,8 +2035,20 @@ fn presets_of_plug_ins_are_listed_in_a_folder_with_their_name() {
     let top = (String::new(), "Top".to_owned());
     assert_eq!(listed(), std::slice::from_ref(&top));
     let moves = ("Moves".to_owned(), "Slide In".to_owned());
-    *loaded.lock().unwrap() = vec![(moves.0.clone(), moves.1.clone(), plug_in)];
-    assert_eq!(listed(), [top.clone(), moves]);
+    let slide = |name: &str, also: &str| crate::presets::PluggedPreset {
+        plugin: moves.0.clone(),
+        name: name.into(),
+        also: also.into(),
+        path: plug_in.clone(),
+    };
+    *loaded.lock().unwrap() = vec![slide(&moves.1, "")];
+    assert_eq!(listed(), [top.clone(), moves.clone()]);
+    // In Chinese it is called otherwise at once, and is found by its English name, too.
+    *loaded.lock().unwrap() = vec![slide("滑入", "Slide In")];
+    assert_eq!(listed(), [top.clone(), (moves.0.clone(), "滑入".into())]);
+    let entries = index.entries();
+    let finds = |text: &str| entries.iter().filter(|e| e.find.contains(text)).count();
+    assert_eq!((finds("滑入"), finds("slide in")), (1, 1));
     loaded.lock().unwrap().clear();
     assert_eq!(listed(), [top]);
 }
@@ -2047,6 +2059,8 @@ fn presets_of_plug_ins_are_listed_in_a_folder_with_their_name() {
 #[test]
 fn who_searches_for_a_script_goes_on_typing() {
     const WIDTH: f32 = 260.0;
+    // (So high that all is drawn: a single letter finds a good deal, and the scripts are below it.)
+    const HEIGHT: f32 = 20_000.0;
     let mut fx = Fx::new();
     let tool = |name: &str, find: &str| browser::PluggedTool {
         name: name.into(),
@@ -2069,12 +2083,12 @@ fn who_searches_for_a_script_goes_on_typing() {
         let mut requests = PanelRequests::default();
         let id = PanelId::new("effects");
         let raw = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, 700.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, HEIGHT))),
             events,
             ..Default::default()
         };
         let mut wide = 0.0;
-        let out = fx.ctx.run_ui(raw, |ui| {
+        let mut out = fx.ctx.run_ui(raw, |ui| {
             let mut cx = PanelContext::new(
                 &id,
                 "effects",
@@ -2091,6 +2105,7 @@ fn who_searches_for_a_script_goes_on_typing() {
                 ui.min_rect().width()
             };
         });
+        out.textures_delta.clear();
         sideways |= wide > WIDTH + 0.5;
         let texts = out.shapes.iter().filter_map(|s| match &s.shape {
             egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
@@ -3663,6 +3678,43 @@ fn click(at: Pos2) -> [Vec<egui::Event>; 2] {
     };
     let down = vec![egui::Event::PointerMoved(at), press(true)];
     [down, vec![press(false)]]
+}
+
+/// Alt+click on a stopwatch in Effect Controls: an expression, not a keyframe, and
+/// the Timeline is open for it to be written (AE); again takes it away.
+#[test]
+fn alt_click_on_a_stopwatch_adds_an_expression() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    fx.run(
+        "effect.apply",
+        json!({"layers": [layer], "match_name": "ADBE Gaussian Blur 2"}),
+    );
+    let effect = bae_motion::effect::effects_of(&fx.stage, &layer).remove(0);
+    let mut panel = crate::EffectControlsPanel::default();
+    seen(&fx, &mut panel, Vec::new());
+    let session = fx.resources.get::<SharedSession>().unwrap().clone();
+    for has in [true, false] {
+        let (_, all) = seen(&fx, &mut panel, Vec::new());
+        let watch = |w: &&(egui::accesskit::Role, String, String, Rect)| {
+            w.1.contains("Blurriness") && w.1.contains(bae_ui::tr("Time-Vary Stopwatch"))
+        };
+        let at = all.iter().find(watch).expect("its stopwatch").3.center();
+        let mut asked = PanelRequests::default();
+        for mut events in click(at) {
+            events.insert(0, egui::Event::ModifiersChanged(egui::Modifiers::ALT));
+            asked
+                .invocations
+                .extend(seen(&fx, &mut panel, events).0.invocations);
+        }
+        fx.exec_all(asked);
+        let spec = bae_motion::query::attr_spec(&fx.stage, &effect, "param:0001").unwrap();
+        assert_eq!(spec.expression.is_some(), has);
+        assert!(!spec.is_animated());
+    }
+    let open = session.lock().open_groups.clone();
+    assert!(open.contains(&layer.to_string()), "{open:?}");
+    assert!(open.contains(&format!("{layer}#{effect}")), "{open:?}");
 }
 
 /// AE 26.2.1: beside the menu of every layer parameter, whatever the effect and also on

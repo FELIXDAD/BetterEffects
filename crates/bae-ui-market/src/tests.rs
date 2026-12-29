@@ -185,6 +185,9 @@ fn soft(root: &Path, version: &str, number: u64) {
     for name in ["cover.png", "LICENSE", "soft.baepreset"] {
         fs::write(plugin.join(name), "{}").unwrap();
     }
+    fs::create_dir_all(plugin.join("locales")).unwrap();
+    let zh = "[plugin]\nname = \"柔\"\n[preset.soft]\nname = \"柔\"\n";
+    fs::write(plugin.join("locales/zh-CN.toml"), zh).unwrap();
     let author = Store::new(&AppDirs::under_root(root.join("author")));
     let staged = author.stage(&plugin).unwrap();
     let packed = pack(&staged, &root.join("soft.baeplugin")).unwrap();

@@ -27,10 +27,21 @@ pub enum Reveal {
     /// UU: properties with keyframes, an expression or another value than a
     /// new layer, mask or effect has.
     Modified,
-    /// P, S, R, T, A (Shift adds): exactly these layer attributes.
+    /// P, S, R, T, A, E, M, L … (Shift adds): what these keys ask for.
     Attrs(Vec<String>),
-    /// Exactly these properties (Reveal Expression Errors).
+    /// Exactly these properties; without an attribute, an effect as a whole.
     Props(Vec<(PrimPath, String)>),
+    /// The same, below every group they are in (SS).
+    Grouped(Vec<(PrimPath, String)>),
+}
+
+/// The last reveal key: pressed again at once it asks for something else (UU).
+#[derive(Clone, Debug)]
+pub(crate) struct Pressed {
+    pub at: Instant,
+    pub what: String,
+    /// With Shift.
+    pub add: bool,
 }
 
 /// Digits typed on the numeric keypad in quick succession pick layer 1–999
@@ -248,25 +259,37 @@ pub enum PreviewRange {
 }
 
 impl PreviewRange {
-    pub(crate) fn bounds(self, info: &CompInfo, now: Time) -> TimeRange {
-        let wa = info.work_area;
+    /// What is played of something `duration` long, in frames of `frame`, at the current time
+    /// `now`. `wa`: a comp's work area, or what is between the in and out point of footage;
+    /// `from_current`: it plays from `now` on.
+    pub(crate) fn within(
+        self,
+        wa: TimeRange,
+        (duration, frame): (Time, Time),
+        now: Time,
+        from_current: bool,
+    ) -> TimeRange {
         match self {
             PreviewRange::WorkArea => wa,
-            // The work area, grown to take in the current time (AE).
+            // The work area, grown to take in the current time; from a time after it on, all
+            // that is left is played (AE 26.2.1).
             PreviewRange::WorkAreaExtended => {
-                let end = (info.duration).max(info.frame_duration());
+                let end = duration.max(frame);
                 let start = wa.start.min(now);
                 let stop = if now >= wa.end {
-                    (now + info.frame_duration()).min(end)
+                    if from_current {
+                        end
+                    } else {
+                        (now + frame).min(end)
+                    }
                 } else {
                     wa.end
                 };
                 TimeRange::new(start, stop)
             }
-            PreviewRange::EntireDuration => TimeRange::new(Time::ZERO, info.duration),
+            PreviewRange::EntireDuration => TimeRange::new(Time::ZERO, duration),
             PreviewRange::Before(n) => {
-                let frame = info.frame_duration();
-                let end = (now + frame).min(info.duration.max(frame));
+                let end = (now + frame).min(duration.max(frame));
                 let start = Time((end.0 - frame.0 * i64::from(n.max(1))).max(0));
                 TimeRange::new(start, end)
             }
@@ -398,6 +421,21 @@ pub struct PreviewOptions {
     pub resolution: Option<u32>,
     /// On stop, the current time moves to the last frame played.
     pub move_time: bool,
+}
+
+impl PreviewOptions {
+    /// What of `info` they play at the current time `now`.
+    pub(crate) fn range_of(&self, info: &CompInfo, now: Time) -> TimeRange {
+        let lengths = (info.duration, info.frame_duration());
+        (self.range).within(info.work_area, lengths, now, self.from_current)
+    }
+
+    /// Where playing `range` begins: at the current time `now`, if it is in there and not in the
+    /// last frame, else at the start.
+    pub(crate) fn start(&self, range: TimeRange, frame: Time, now: Time) -> Time {
+        let there = self.from_current && range.contains(now) && now + frame < range.end;
+        if there { now } else { range.start }
+    }
 }
 
 impl Default for PreviewOptions {
@@ -617,9 +655,12 @@ pub struct Session {
     /// Properties selected in the timeline outline (`path`, `attr`).
     pub selected_props: Vec<(PrimPath, String)>,
     /// Per layer: outline rows hidden with Alt/Opt+Shift-click (group ids,
-    /// [`hidden_prop_key`] for properties) until the layer is twirled or a
-    /// reveal key is pressed.
+    /// [`hidden_prop_key`] for properties) or, in a layer twirled open, with
+    /// Shift+P …, until the layer is twirled or a reveal key is pressed.
     pub(crate) hidden_rows: HashMap<PrimPath, HashSet<String>>,
+    /// What a layer's list has besides what the keys asked for, and the list it is with: the
+    /// rest of the groups in it that were closed and opened with their arrow (AE).
+    pub(crate) besides: HashMap<PrimPath, (Reveal, Vec<(PrimPath, String)>)>,
     /// The Essential Graphics panel's primary comp (none chosen: the active
     /// comp).
     pub essential_comp: Option<PrimPath>,
@@ -762,10 +803,15 @@ pub struct Session {
     /// The project revision and selection sizes [`Session::sync`] last
     /// checked the selections against (each panel syncs every frame).
     validated: Option<(u64, [usize; 7])>,
-    pub(crate) reveal_style_groups: Vec<String>,
-    /// Layers a key has closed (U, P … a second time): the Timeline twirls them
-    /// closed next frame, also those that were open before it (AE).
-    pub(crate) close_layers: Vec<PrimPath>,
+    /// Layers and groups in them the Timeline twirls open next frame.
+    pub(crate) open_groups: Vec<String>,
+    /// Layers a key has closed (U, P … a second time), and groups it lists closed
+    /// (E's effects): the Timeline twirls them closed next frame, also those that
+    /// were open before it (AE).
+    pub(crate) close_groups: Vec<String>,
+    /// The layers twirled open in the Timeline that show all they have, not what
+    /// a key asked for (told by the panel).
+    pub(crate) twirled: Arc<HashSet<PrimPath>>,
     pub scrub: Option<Scrub>,
     /// The layers being dragged in a viewer, by the viewers drawn in this UI
     /// pass ([`Session::animate_peers`] empties it before).
@@ -806,17 +852,7 @@ pub struct Session {
     /// Names of items commands are about to create (path, name), so default
     /// names given in the same frame stay unique.
     reserved: Vec<(PrimPath, String)>,
-    /// When U was last pressed (UU detection).
-    pub(crate) last_u: Option<Instant>,
-    /// When L was last pressed to reveal the audio waveform on a second press.
-    pub(crate) last_l: Option<Instant>,
-    /// When M was last pressed (MM: every mask property).
-    pub(crate) last_m: Option<Instant>,
-    /// When E was last pressed (EE: the expressions).
-    pub(crate) last_e: Option<Instant>,
-    pub(crate) last_f: Option<Instant>,
-    /// When S was last pressed (SS: only the selected properties).
-    pub(crate) last_s: Option<Instant>,
+    pub(crate) last_reveal: Option<Pressed>,
     /// A layer number being typed on the numeric keypad.
     pub(crate) layer_number: Option<LayerNumber>,
     /// Motion Sketch armed (Start Capture): the next drag in the Composition
@@ -947,6 +983,7 @@ impl Session {
             selected_keys: _,
             selected_props: _,
             hidden_rows: _,
+            besides: _,
             essential_comp: _,
             vertex_path: _,
             viewer_pins: _,
@@ -991,8 +1028,9 @@ impl Session {
             reveal: _,
             open_expressions: _,
             validated: _,
-            reveal_style_groups: _,
-            close_layers: _,
+            open_groups: _,
+            close_groups: _,
+            twirled: _,
             scrub: _,
             moving_layers: _,
             remote_drags: _,
@@ -1005,12 +1043,7 @@ impl Session {
             pending: _,
             queue_comps: _,
             reserved: _,
-            last_u: _,
-            last_l: _,
-            last_m: _,
-            last_e: _,
-            last_f: _,
-            last_s: _,
+            last_reveal: _,
             layer_number: _,
             motion_sketch: _,
             info: _,
@@ -1337,7 +1370,8 @@ impl Session {
             || !self.expression_clipboard.is_empty()
     }
 
-    /// Starts writing an expression: the Timeline shows its text and focuses it.
+    /// Its text is shown and focused; [`crate::reveal::edit_expression`] opens
+    /// the Timeline down to it as well.
     pub(crate) fn edit_expression(&mut self, path: &PrimPath, attr: &str) {
         let property = (path.clone(), attr.to_owned());
         self.open_expressions.insert(property.clone());
@@ -1769,6 +1803,10 @@ impl Session {
                     .collect();
                 if let Some(first) = added.first() {
                     self.open_comp(first);
+                    // (AE 26.2.1: the comp in the Project panel, all that is in it here.)
+                    self.selected_items.clone_from(&added);
+                    self.selected_layers = query::comp_layers(stage, first);
+                    self.selected_keys.clear();
                     self.timeline_front = !*queue;
                     if *queue {
                         self.queue_comps.extend(added);
@@ -2140,7 +2178,7 @@ impl Session {
 
     /// The range Preview ▸ Range plays for the current time `now`.
     pub fn preview_range(&self, info: &CompInfo, now: Time) -> TimeRange {
-        self.preview_options().range.bounds(info, now)
+        self.preview_options().range_of(info, now)
     }
 
     /// Where playback of `info` would start and the range it plays (Preview
@@ -2149,14 +2187,7 @@ impl Session {
     pub fn play_start(&self, info: &CompInfo) -> (Time, TimeRange) {
         let now = self.time(&info.path);
         let range = self.preview_range(info, now);
-        let from = if self.preview_options().from_current
-            && range.contains(now)
-            && now + info.frame_duration() < range.end
-        {
-            now
-        } else {
-            range.start
-        };
+        let from = (self.preview_options()).start(range, info.frame_duration(), now);
         (from, range)
     }
 
@@ -2383,14 +2414,14 @@ impl Session {
         self.audio_clock = false;
     }
 
-    /// Play `asset`'s own sound from `from` over `0..duration` (the Footage
+    /// Play `asset`'s own sound from `from` over `range` (the Footage
     /// panel's preview). The composition's mix is prepared again when it plays.
     pub(crate) fn sound_footage(
         &mut self,
         cx: &bae_ui::PanelContext<'_>,
         asset: &PrimPath,
         from: Time,
-        duration: Time,
+        range: TimeRange,
         repeat: bool,
     ) {
         let Some(output) = &self.output else {
@@ -2411,7 +2442,7 @@ impl Session {
         }
         output.set_muted(false);
         output.prepare(mix);
-        output.seek(from, TimeRange::new(Time::ZERO, duration), repeat);
+        output.seek(from, range, repeat);
         self.footage_sound = true;
     }
 
@@ -2857,8 +2888,11 @@ mod tests {
         let now = Time::from_seconds(1.5);
         // AE's default: the work area grown to the current time.
         let r = s.preview_range(&info, now);
-        assert_eq!(r.start, Time::from_seconds(0.5));
-        assert!(r.end > now);
+        assert_eq!(r, TimeRange::new(Time::from_seconds(0.5), info.duration));
+        // Not from there on: up to it.
+        s.preview.profiles[0].from_current = false;
+        assert_eq!(s.preview_range(&info, now).end, now + info.frame_duration());
+        s.preview.profiles[0].from_current = true;
         s.preview.profiles[0].range = PreviewRange::WorkArea;
         assert_eq!(s.preview_range(&info, now), info.work_area);
         s.preview.profiles[0].range = PreviewRange::EntireDuration;
