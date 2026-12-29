@@ -1,0 +1,45 @@
+OTHER late-sound.mp4 round 0 step 52 frame 28: Ok([158, 158, 158]) for Ok([158, 158, 158]), Even: [seek 0] 0:40 1:44 2:48 3:52 4:56 5:60 6:64 7:68 8:72 9:76 10:80 11:84 12:88 13:92 14:96 15:100 16:104 17:108 18:112 19:116 20:120 21:124 22:128 23:132 24:136 25:140 26:144 27:148 28:152
+OTHER late-sound.mp4 round 0 step 56 frame 24: Ok([140, 140, 140]) for Ok([140, 140, 140]), Even: [seek 0] 0:40 1:44 2:48 3:52 4:56 5:60 6:64 7:68 8:72 9:76 10:80 11:84 12:88 13:92 14:96 15:100 16:104 17:108 18:112 19:116 20:120 21:124 22:128 23:132 24:136
+OTHER late-sound.mp4 round 0 step 58 frame 22: Ok([130, 130, 130]) for Ok([130, 130, 130]), Even: [seek 0] 0:40 1:44 2:48 3:52 4:56 5:60 6:64 7:68 8:72 9:76 10:80 11:84 12:88 13:92 14:96 15:100 16:104 17:108 18:112 19:116 20:120 21:124 22:128
+OTHER late-sound.mp4 round 0 step 67 frame 13: Ok([88, 88, 88]) for Ok([88, 88, 88]), Even: [seek 0] 0:40 1:44 2:48 3:52 4:56 5:60 6:64 7:68 8:72 9:76 10:80 11:84 12:88 13:92
+OTHER late-sound.mp4 round 0 step 68 frame 12: Ok([84, 84, 84]) for Ok([84, 84, 84]), Even: [seek 0] 0:40 1:44 2:48 3:52 4:56 5:60 6:64 7:68 8:72 9:76 10:80 11:84 12:88
+OTHER late-sound.mp4 round 0 step 69 frame 11: Ok([79, 79, 79]) for Ok([79, 79, 79]), Even: [seek 0] 0:40 1:44 2:48 3:52 4:56 5:60 6:64 7:68 8:72 9:76 10:80 11:84
+OTHER late-sound.mp4 round 0 step 75 frame 5: Ok([51, 51, 51]) for Ok([51, 51, 51]), Even: [seek 0] 0:40 1:44 2:48 3:52 4:56 5:60
+OTHER late-sound.mp4 round 0 step 81 frame 39: Ok([210, 210, 210]) for Ok([210, 210, 210]), Even: 1:44 2:48 3:52 4:56 5:60 6:64 7:68 8:72 9:76 10:80 11:84 12:88 13:92 14:96 15:100 16:104 17:108 18:112 19:116 20:120 21:124 22:128 23:132 24:136 25:140 26:144 27:148 28:152 29:156 30:160 31:164 32:168 33:172 34:176 35:180 36:184 37:188 38:192 39:196
+OTHER late-sound.mp4 round 0 step 86 frame 34: Ok([186, 186, 186]) for Ok([186, 186, 186]), Even: [seek 0] 0:40 1:44 2:48 3:52 4:56 5:60 6:64 7:68 8:72 9:76 10:80 11:84 12:88 13:92 14:96 15:100 16:104 17:108 18:112 19:116 20:120 21:124 22:128 23:132 24:136 25:140 26:144 27:148 28:152 29:156 30:160 31:164 32:168 33:172 34:176
+OTHER late-sound.mp4 round 0 step 87 frame 33: Ok([182, 182, 182]) for Ok([182, 182, 182]), Even: [seek 0] 0:40 1:44 2:48 3:52 4:56 5:60 6:64 7:68 8:72 9:76 10:80 11:84 12:88 13:92 14:96 15:100 16:104 17:108 18:112 19:116 20:120 21:124 22:128 23:132 24:136 25:140 26:144 27:148 28:152 29:156 30:160 31:164 32:168 33:172
+OTHER late-sound.mp4 round 0 step 89 frame 31: Ok([172, 172, 172]) for Ok([172, 172, 172]), Even: [seek 0] 0:40 1:44 2:48 3:52 4:56 5:60 6:64 7:68 8:72 9:76 10:80 11:84 12:88 13:92 14:96 15:100 16:104 17:108 18:112 19:116 20:120 21:124 22:128 23:132 24:136 25:140 26:144 27:148 28:152 29:156 30:160 31:164
+OTHER late-sound.mp4 round 0 step 90 frame 30: Ok([168, 168, 168]) for Ok([168, 168, 168]), Even: [seek 0] 0:40 1:44 2:48 3:52 4:56 5:60 6:64 7:68 8:72 9:76 10:80 11:84 12:88 13:92 14:96 15:100 16:104 17:108 18:112 19:116 20:120 21:124 22:128 23:132 24:136 25:140 26:144 27:148 28:152 29:156 30:160
+SUM late-sound.mp4, 0 busy: 13 of 3000 were others
+SUM late-picture.mp4, 0 busy: 0 of 3000 were others
+SUM late-picture-he.mp4, 0 busy: 0 of 3000 were others
+OTHER fragmented.mp4 round 11 step 7 frame 7: Ok([61, 61, 61]) for Ok([61, 61, 61]), Unknown: 7:68
+OTHER fragmented.mp4 round 11 step 11 frame 11: Ok([79, 79, 79]) for Ok([79, 79, 79]), Unknown: 11:84
+OTHER fragmented.mp4 round 11 step 15 frame 15: Ok([98, 98, 98]) for Ok([98, 98, 98]), Unknown: 15:100
+OTHER fragmented.mp4 round 11 step 18 frame 18: Ok([112, 112, 112]) for Ok([112, 112, 112]), Unknown: 18:112
+OTHER fragmented.mp4 round 11 step 22 frame 22: Ok([130, 130, 130]) for Ok([130, 130, 130]), Unknown: 22:128
+OTHER fragmented.mp4 round 11 step 27 frame 27: Ok([154, 154, 154]) for Ok([154, 154, 154]), Unknown: 27:148
+OTHER fragmented.mp4 round 11 step 32 frame 32: Ok([177, 177, 177]) for Ok([177, 177, 177]), Unknown: 32:168
+OTHER fragmented.mp4 round 11 step 37 frame 37: Ok([200, 200, 200]) for Ok([200, 200, 200]), Unknown: 37:188
+OTHER fragmented.mp4 round 11 step 40 frame 0: Ok([28, 28, 28]) for Ok([28, 28, 28]), Unknown: [seek 0] -1:40
+OTHER fragmented.mp4 round 11 step 54 frame 26: Ok([149, 149, 149]) for Ok([149, 149, 149]), Unknown: [seek 26] -1:40 1:44 2:48 3:52 4:56 5:60 6:64 7:68 8:72 9:76 10:80 11:84 12:88 13:92 14:96 15:100 16:104 17:108 18:112 19:116 20:120 21:124 22:128 23:132 24:136 25:140 26:144
+OTHER fragmented.mp4 round 11 step 57 frame 23: Ok([135, 135, 135]) for Ok([135, 135, 135]), Unknown: [seek 23] -1:40 1:44 2:48 3:52 4:56 5:60 6:64 7:68 8:72 9:76 10:80 11:84 12:88 13:92 14:96 15:100 16:104 17:108 18:112 19:116 20:120 21:124 22:128 23:132
+OTHER fragmented.mp4 round 11 step 58 frame 22: Ok([130, 130, 130]) for Ok([130, 130, 130]), Unknown: [seek 22] -1:40 1:44 2:48 3:52 4:56 5:60 6:64 7:68 8:72 9:76 10:80 11:84 12:88 13:92 14:96 15:100 16:104 17:108 18:112 19:116 20:120 21:124 22:128
+SUM fragmented.mp4, 0 busy: 88 of 3000 were others
+OTHER pieces.mp4 round 0 step 42 frame 38: Err("Media Foundation: The operation on the c") for Ok([205, 205, 205]), Unknown: [seek 38]
+OTHER pieces.mp4 round 0 step 43 frame 37: Err("Media Foundation: The operation on the c") for Ok([200, 200, 200]), Unknown: [seek 37]
+OTHER pieces.mp4 round 0 step 44 frame 36: Err("Media Foundation: The operation on the c") for Ok([196, 196, 196]), Unknown: [seek 36]
+OTHER pieces.mp4 round 0 step 45 frame 35: Err("Media Foundation: The operation on the c") for Ok([191, 191, 191]), Unknown: [seek 35]
+OTHER pieces.mp4 round 0 step 46 frame 34: Err("Media Foundation: The operation on the c") for Ok([186, 186, 186]), Unknown: [seek 34]
+OTHER pieces.mp4 round 0 step 47 frame 33: Err("Media Foundation: The operation on the c") for Ok([182, 182, 182]), Unknown: [seek 33]
+OTHER pieces.mp4 round 0 step 48 frame 32: Err("Media Foundation: The operation on the c") for Ok([177, 177, 177]), Unknown: [seek 32]
+OTHER pieces.mp4 round 0 step 49 frame 31: Err("Media Foundation: The operation on the c") for Ok([172, 172, 172]), Unknown: [seek 31]
+OTHER pieces.mp4 round 0 step 50 frame 30: Err("Media Foundation: The operation on the c") for Ok([168, 168, 168]), Unknown: [seek 30]
+OTHER pieces.mp4 round 0 step 51 frame 29: Err("Media Foundation: The operation on the c") for Ok([163, 163, 163]), Unknown: [seek 29]
+OTHER pieces.mp4 round 0 step 52 frame 28: Err("Media Foundation: The operation on the c") for Ok([158, 158, 158]), Unknown: [seek 28]
+OTHER pieces.mp4 round 0 step 53 frame 27: Err("Media Foundation: The operation on the c") for Ok([154, 154, 154]), Unknown: [seek 27]
+SUM pieces.mp4, 0 busy: 1290 of 3000 were others
+SUM h264-192x128.mp4, 0 busy: 0 of 3240 were others
+SUM uneven/plain.mp4, 0 busy: 0 of 3000 were others
+SUM uneven/gap-b.mp4, 0 busy: 0 of 3000 were others
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 216 filtered out; finished in 128.26s
