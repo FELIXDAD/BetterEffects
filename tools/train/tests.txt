@@ -1,0 +1,3 @@
+# 0.2.8 beside 29r: the same test by itself, then with all the others, as it was red in 29n
+m | -p bae-shell --lib -- preview_preferences
+m | -p bae-shell --lib
