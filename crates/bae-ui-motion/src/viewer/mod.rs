@@ -1118,6 +1118,12 @@ impl Panel for CompositionViewer {
         self.locked = locked;
     }
 
+    fn on_close(&mut self, cx: &mut PanelContext<'_>) {
+        common::session(cx.resources)
+            .lock()
+            .close_viewer(cx.panel.as_str());
+    }
+
     fn save_state(&self) -> Option<serde_json::Value> {
         let (safe, grid) = self.restore.unwrap_or((self.saved.safe, self.saved.grid));
         let pinned = self.pinned.as_ref().filter(|_| self.locked);
@@ -1289,6 +1295,9 @@ impl Panel for CompositionViewer {
         }
         let opts = session.lock().view_options;
         self.saved = opts;
+        if cx.focused || (ui.ui_contains_pointer() && ui.input(|i| i.pointer.any_pressed())) {
+            session.lock().set_active_viewer(cx.panel.as_str());
+        }
         self.prefs = prefs::ViewerPrefs::current(cx.resources);
         crate::import::drop_on_panel(ui, cx);
         // A viewer opened locked takes its comp; locking keeps the comp shown.
@@ -1738,7 +1747,10 @@ impl Panel for CompositionViewer {
             g.prepare_effects(cx.resources, cx.stage, &info.path, busy, input, focused);
         }
         let mut completed = None;
+        let viewer_color = session.lock().viewer_color(cx.panel.as_str());
+        let resolved_color = crate::display_color::resolve(cx.stage, viewer_color);
         if let Some(gpu) = self.gpu.as_mut() {
+            gpu.set_display_color(resolved_color);
             if let Some((generation, item)) = &session.lock().solid_reload {
                 gpu.reload_solid(*generation, item);
             }
@@ -2107,14 +2119,6 @@ impl Panel for CompositionViewer {
             g.live_edit = editing.then(|| ui.input(|i| !i.raw.events.is_empty()));
             g.edit_overrides = if follow { edits } else { Vec::new() };
         }
-        // Display colour management for every preview (stills, playback,
-        // value drags).
-        let options = session.lock().view_options;
-        crate::display_color::update(
-            cx.stage,
-            options.display_color_management,
-            options.simulate_output,
-        );
         let frame_nr = ui.ctx().cumulative_frame_nr();
         let measure = session
             .lock()

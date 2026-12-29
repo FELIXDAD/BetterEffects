@@ -51,8 +51,8 @@ pub(crate) fn custom_name(resources: &Resources) -> Option<String> {
     Some(d.simulate_output.name.clone()).filter(|n| !n.is_empty())
 }
 
-/// Open Custom Output Simulation.
-pub(crate) fn open(cx: &PanelContext<'_>) {
+/// Open Custom Output Simulation for `viewer`.
+pub(crate) fn open(cx: &PanelContext<'_>, viewer: String) {
     let dialogs = super::shared(cx.resources);
     let mut d = dialogs.lock();
     if d.open.is_some() {
@@ -66,6 +66,7 @@ pub(crate) fn open(cx: &PanelContext<'_>) {
             name => name.to_owned(),
         },
         custom: kept.custom(),
+        viewer,
         focused: false,
     };
     d.open = Some(super::Dialog::SimulateOutput(new));
@@ -75,6 +76,7 @@ pub(crate) fn open(cx: &PanelContext<'_>) {
 pub struct SimulateOutputDialog {
     pub(crate) name: String,
     pub(crate) custom: CustomOutput,
+    viewer: String,
     focused: bool,
 }
 
@@ -117,7 +119,9 @@ impl SimulateOutputDialog {
         super::memory::save(&d);
         drop(d);
         let session = crate::common::session(resources);
-        session.lock().view_options.simulate_output = SimulateOutput::Custom(self.custom);
+        let mut s = session.lock();
+        s.set_active_viewer(&self.viewer);
+        s.viewer_color_mut(&self.viewer).simulate_output = SimulateOutput::Custom(self.custom);
     }
 
     fn body(&mut self, ui: &mut Ui, id: Id, cx: &PanelContext<'_>) -> Outcome {
@@ -145,7 +149,7 @@ impl SimulateOutputDialog {
         let working = bae_render::project_working_space(cx.stage);
         let managed = crate::common::session(cx.resources)
             .lock()
-            .view_options
+            .viewer_color(&self.viewer)
             .display_color_management;
         let c = &mut self.custom;
         dialog::group_box(ui, GroupTitle::Text(tr("Color Flow")), |ui| {

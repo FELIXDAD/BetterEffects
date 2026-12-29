@@ -1982,6 +1982,15 @@ impl Renderer {
         });
     }
 
+    /// Whether the active display transform's output pipeline is still
+    /// compiling on a background thread (so the last rendered output was
+    /// unconverted and must not be cached as converted).
+    pub fn display_color_pending(&self) -> bool {
+        self.display_color
+            .as_ref()
+            .is_some_and(|s| s.prepared.is_none())
+    }
+
     /// Converts to RGBA8. Return the display target here only after its consumers have released it.
     pub fn output_texture(
         &mut self,

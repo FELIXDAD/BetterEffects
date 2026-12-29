@@ -488,8 +488,6 @@ fn a_project_setting_changes_the_frames_in_memory() {
             std::thread::sleep(Duration::from_millis(1));
         }
     };
-    // (The viewers' colors are everyone's: another test may change them.)
-    let colors = || crate::display_color::current().0;
     let mut worker = viewer();
     let mut before = picture(&mut worker, &h);
     for (setting, changed) in [
@@ -502,13 +500,7 @@ fn a_project_setting_changes_the_frames_in_memory() {
         (json!({"bit_depth": "8"}), 0),
     ] {
         h.run("project.set_settings", setting.clone());
-        let (now, new) = loop {
-            let color = colors();
-            let pictures = (picture(&mut worker, &h), picture(&mut viewer(), &h));
-            if colors() == color {
-                break pictures;
-            }
-        };
+        let (now, new) = (picture(&mut worker, &h), picture(&mut viewer(), &h));
         assert_eq!(now, new, "{setting}: as a new viewer draws it");
         assert_ne!(now[changed], before[changed], "{setting}: another picture");
         before = now;
@@ -545,6 +537,7 @@ fn live_preview_prepares_ahead_of_the_first_drag() {
             resolution: [1; 2],
             display: bae_render::Display::default(),
             roi: None,
+            color: Default::default(),
             keep_shown: false,
             plays: false,
             measure: false,
@@ -1549,9 +1542,6 @@ struct Playing {
     worker: PlaybackPreview,
     rate: FrameRate,
     frames: i64,
-    /// The display colors seen. All viewers share them: another test that
-    /// changes them makes every frame of this one go.
-    colors: std::collections::HashSet<u64>,
     resolution: [u32; 2],
 }
 
@@ -1574,7 +1564,6 @@ impl Playing {
             worker,
             rate,
             frames,
-            colors: Default::default(),
             resolution: [1; 2],
         }
     }
@@ -1594,7 +1583,6 @@ impl Playing {
     }
 
     fn looks(&mut self, frame: i64, range: TimeRange) -> bool {
-        self.colors.insert(crate::display_color::current().0);
         for e in self.registry.snapshot() {
             if e.texture.is_some() {
                 self.registry.set_display_handle(e.id, Some(e.id.raw()));
@@ -1674,11 +1662,9 @@ fn slow_frames_are_all_drawn_and_play_from_ram_the_next_time() {
     p.pass(1, |_| {});
     p.pass(1, |_| {});
     // From RAM: nothing is drawn again, nor prepared to be.
-    if p.colors.len() == 1 {
-        assert_eq!(p.worker.frames_rendered() as i64, FRAMES);
-        let prepared = p.worker.frames_prepared() as i64;
-        assert!(prepared <= FRAMES + 2, "{prepared} prepared");
-    }
+    assert_eq!(p.worker.frames_rendered() as i64, FRAMES);
+    let prepared = p.worker.frames_prepared() as i64;
+    assert!(prepared <= FRAMES + 2, "{prepared} prepared");
 }
 
 /// A loop of which RAM holds three quarters: each time over about as many
@@ -1713,16 +1699,14 @@ fn a_loop_longer_than_ram_is_not_all_drawn_again() {
         p.worker.set_ram_budget(frame * HELD + frame / 2);
         let drawn = [pass(&mut p), pass(&mut p), pass(&mut p)];
         println!("reverse {reverse}: {again}, then {drawn:?} of {FRAMES} drawn again");
-        if p.colors.len() == 1 {
-            assert_eq!(again, 0, "reverse {reverse}");
-            let missing = FRAMES - HELD as i64;
-            // The gap begins a quarter of a second earlier each time over: what
-            // one time over draws is more than is missing by that at most.
-            assert!(
-                drawn[1..].iter().all(|n| (missing..=90).contains(n)),
-                "reverse {reverse}: {drawn:?} of {FRAMES} drawn again"
-            );
-        }
+        assert_eq!(again, 0, "reverse {reverse}");
+        let missing = FRAMES - HELD as i64;
+        // The gap begins a quarter of a second earlier each time over: what
+        // one time over draws is more than is missing by that at most.
+        assert!(
+            drawn[1..].iter().all(|n| (missing..=90).contains(n)),
+            "reverse {reverse}: {drawn:?} of {FRAMES} drawn again"
+        );
         // An edit: as many as RAM holds are drawn again at once, with the
         // playhead where it is.
         let before = p.worker.frames_rendered();
@@ -1767,14 +1751,12 @@ fn frames_the_display_steps_over_are_cached_as_well() {
             first = start.elapsed();
         }
     }
-    if p.colors.len() == 1 {
-        // The first pass draws every other frame, in a second when they come
-        // in time; at that rate all of them take twice as long.
-        let due = (2.0 * first.as_secs_f64()).round() as i32 + 1;
-        assert!(passes <= due, "{passes} times over the loop, not {due}");
-        let drawn = p.worker.frames_rendered() as i64;
-        assert!(drawn <= FRAMES + 3, "{drawn} drawn");
-    }
+    // The first pass draws every other frame, in a second when they come
+    // in time; at that rate all of them take twice as long.
+    let due = (2.0 * first.as_secs_f64()).round() as i32 + 1;
+    assert!(passes <= due, "{passes} times over the loop, not {due}");
+    let drawn = p.worker.frames_rendered() as i64;
+    assert!(drawn <= FRAMES + 3, "{drawn} drawn");
 }
 
 /// While another person drags a value every frame is out of date before it
@@ -2055,9 +2037,7 @@ fn the_lanes_know_the_comp_before_it_plays() {
             "value": {"type": "float", "value": 40.0}}),
     );
     still(&mut p, 2 * others);
-    if p.colors.len() == 1 {
-        assert_eq!(p.worker.frames_rendered(), drawn + 1, "only the picture");
-    }
+    assert_eq!(p.worker.frames_rendered(), drawn + 1, "only the picture");
 }
 
 /// A picture that stays for several frames (footage of a lower rate, a still)
@@ -2082,10 +2062,8 @@ fn frames_that_show_the_same_picture_are_drawn_once() {
         p.shows(FRAMES - 1);
         std::thread::sleep(Duration::from_millis(1));
     }
-    if p.colors.len() == 1 {
-        let drawn = p.worker.frames_rendered();
-        assert!((10..=14).contains(&drawn), "{drawn} drawn");
-    }
+    let drawn = p.worker.frames_rendered();
+    assert!((10..=14).contains(&drawn), "{drawn} drawn");
     // From RAM: the same within the six, another after them.
     let mut picture = |frame| {
         while !p.shows(frame) {

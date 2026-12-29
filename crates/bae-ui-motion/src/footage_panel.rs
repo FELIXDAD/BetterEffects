@@ -101,9 +101,11 @@ struct Gpu {
     registry: Arc<ViewportTextureRegistry>,
     id: ViewportTextureId,
     renderer: Renderer,
+    /// Display transform key currently set on `renderer`.
+    color: u64,
     /// What the published frame was drawn from, the last of it
     /// [`bae_gpu::stopped_submissions`].
-    last: Option<(PrimPath, Time, u64, u64, u64)>,
+    last: Option<(PrimPath, Time, u64, u64, u64, u64)>,
 }
 
 impl Gpu {
@@ -123,6 +125,7 @@ impl Gpu {
             registry,
             id,
             renderer,
+            color: 0,
             last: None,
         }
     }
@@ -134,6 +137,7 @@ impl Gpu {
         footage: &Footage,
         time: Time,
         snapshot: &crate::footage_status::Snapshot,
+        color: &crate::display_color::DisplayColor,
     ) -> Option<u64> {
         if self
             .last
@@ -142,12 +146,18 @@ impl Gpu {
         {
             self.renderer.refresh_preview_footage();
         }
+        if color.key != self.color {
+            self.renderer
+                .set_display_transform(color.transform.as_deref());
+            self.color = color.key;
+        }
         let key = (
             footage.asset.clone(),
             time,
             stage.revision(),
             snapshot.generation,
             bae_gpu::stopped_submissions(),
+            color.key,
         );
         if self.last.as_ref() != Some(&key) {
             let view = stage.prim(&footage.asset)?;
@@ -219,7 +229,9 @@ impl Gpu {
             self.registry
                 .publish(self.id, target.view().texture(), wgpu::FilterMode::Linear)
                 .ok()?;
-            self.last = Some(key);
+            if !self.renderer.display_color_pending() {
+                self.last = Some(key);
+            }
         }
         self.registry.display_handle(self.id)
     }
@@ -381,7 +393,9 @@ impl Panel for FootagePanel {
     }
 
     fn on_close(&mut self, cx: &mut PanelContext<'_>) {
-        self.stop(&common::session(cx.resources));
+        let session = common::session(cx.resources);
+        self.stop(&session);
+        session.lock().close_viewer(cx.panel.as_str());
     }
 
     fn save_state(&self) -> Option<serde_json::Value> {
@@ -417,6 +431,9 @@ impl Panel for FootagePanel {
         }
         ui.allocate_rect(full, Sense::hover());
         let session = common::session(cx.resources);
+        if cx.focused || (ui.ui_contains_pointer() && ui.input(|i| i.pointer.any_pressed())) {
+            session.lock().set_active_viewer(cx.panel.as_str());
+        }
         if footage.as_ref().map(|f| &f.asset) != self.shown.as_ref() {
             self.stop(&session);
             self.shown = footage.as_ref().map(|f| f.asset.clone());
@@ -448,13 +465,15 @@ impl Panel for FootagePanel {
         if let Some(f) = &footage {
             let stage = cx.stage;
             let time = self.time;
+            let viewer_color = session.lock().viewer_color(cx.panel.as_str());
+            let color = crate::display_color::resolve(stage, viewer_color).for_output(false);
             if let Some(snapshot) = crate::footage_status::FootageStatus::shared(ui.ctx()).snapshot(
                 stage,
                 cx.resources,
                 ui.ctx(),
             ) && let Some(handle) = self
                 .gpu(cx)
-                .and_then(|g| g.frame(stage, f, time, &snapshot))
+                .and_then(|g| g.frame(stage, f, time, &snapshot, &color))
             {
                 let [w, h] = f.size.map(|v| v.max(1) as f32);
                 let w = w * self.display.aspect(stage, Some(&f.asset));

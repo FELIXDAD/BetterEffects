@@ -41,6 +41,8 @@ pub(crate) struct LiveJob {
     pub resolution: [u32; 2],
     pub display: bae_render::Display,
     pub roi: Option<IRect>,
+    /// This viewer's display colour transform (key + transform + extended flag).
+    pub color: crate::display_color::DisplayColor,
     /// Rendered into another texture than the one the window shows: that one
     /// stays the frame of its time while the next is made.
     pub keep_shown: bool,
@@ -353,6 +355,7 @@ fn worker(gpu: Arc<GpuContext>, shared: Arc<Shared>) {
                 job.resolution,
                 job.display,
                 job.roi,
+                &job.color,
                 target,
                 None,
                 None,
