@@ -1210,6 +1210,12 @@ pub const REPLACEMENTS: &[Replacement] = &[
         by: bae_render::effect::GLOW_DARKS_ID,
         setting: "previews.bcc_by_bae",
     },
+    Replacement {
+        name: "BCC+ Film Glow",
+        is: |effect| effect.match_name == "BCC_FILMGLOW",
+        by: bae_render::effect::FILM_GLOW_ID,
+        setting: "previews.bcc_by_bae",
+    },
 ];
 
 /// One of [`REPLACEMENTS`].

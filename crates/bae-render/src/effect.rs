@@ -1945,6 +1945,9 @@ pub const BCC_RAYS_TEXTURED_ID: &str = "bae.effects/bcc-rays-textured";
 /// The same for BorisFX BCC+ Glow Darks.
 pub const GLOW_DARKS_ID: &str = "bae.effects/glow-darks";
 
+/// The same for BorisFX BCC+ Film Glow.
+pub const FILM_GLOW_ID: &str = "bae.effects/film-glow";
+
 /// Effect implementations by effect ID (match name).
 #[derive(Default)]
 pub struct EffectLibrary {
