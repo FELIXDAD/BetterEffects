@@ -37,6 +37,8 @@ python tools/windows/run_all.py path/to/bae.exe out paste_keys # 只跑一个
 | `h265.py` | 没装微软“HEVC 视频扩展”的电脑：导入 8 位和 10 位的 H.265（mp4、mov），点下载，看进度，装好后画面和 ffmpeg 解的一样，能播、能导出；存盘再开不再问。换一个没有解码器的人打开这个工程，自己会提示，装好后不用重开就有画面。要联网，下载两次，每次 82 MB |
 | `panel_checks.py` | 扩展面板里的 Node：打开 `crates/bae-cep/tests/panel` 那个扩展，让它启动程序、读写文件、加密、收发 HTTP，结果和 AE 的（`expected.json`）逐项比。约半分钟 |
 | `covered_panel.py` | 两个扩展面板，一个浮动着盖住另一个的一角（#2273）：数屏幕上两种颜色各剩多少，点被盖住的地方算谁的；菜单、对话框盖上去也一样，开着对话框时页面不收点击 |
+| `docked_panel.py` | 停靠着的扩展面板，左右各一个，再挪一个到中间：首选项、关于、合成设置、插件市场、右键菜单、面板菜单、工作区菜单、浮动面板、系统的打开窗口各开关一次。没压到的一点不能变，压到的只缺压住的那一块，关掉以后原样回来，能点、能打字；最后打一张表。`--scale 150`、`--restored` 换缩放和窗口大小。Mac 上同样的是 `tools/mac/docked_panel.py`，不在总入口里 |
+| `extension_pages.py` | 上面两个测试用的扩展面板，和屏幕上看到多少，不是测试 |
 | `test_plug_in.rs` | `own_folders.py`、`found_not_used.py` 用的 AE 插件：把图层涂成一种颜色 |
 | `switch_hdr.py` | BAE 开着时显示器的 HDR 开了又关：窗口换画面格式，全程录屏，看不出换过（#2505、#2554）。显示器的状态由一个文件代说，只有调试版认，所以不在总入口里，要手动给它 `target\debug\bae.exe` |
 | `plugin_windows.py` | 插件自己开的窗口：读取、画帧时不露面、不抢键盘；真在等人的（注册框、消息框）从左下角点出来，填字、点确定或关掉，插件和 BAE 都接着能用。要另给 `--plugin`（`crates/bae-aex-runner/examples/opens_windows.rs` 编出来的，改名 `.aex`），所以不在总入口里 |

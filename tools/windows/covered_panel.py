@@ -16,40 +16,16 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bae_window import HOME_NEW_PROJECT, U, Bae, Results, click, until  # noqa: E402
+from extension_pages import make, where  # noqa: E402
 from panel_checks import unsigned  # noqa: E402
 from press_keys import press  # noqa: E402
 from use_mouse import Mouse  # noqa: E402
 
 COLORS = {"green": (0, 255, 0), "blue": (0, 0, 255)}
 SIDE = 260
-MANIFEST = """<?xml version="1.0" encoding="UTF-8"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="org.bae.cover" ExtensionBundleVersion="1.0.0">
-  <ExtensionList>{list}</ExtensionList>
-  <ExecutionEnvironment>
-    <HostList><Host Name="AEFT" Version="[16.0,99.9]"/></HostList><LocaleList><Locale Code="All"/></LocaleList>
-    <RequiredRuntimeList><RequiredRuntime Name="CSXS" Version="9.0"/></RequiredRuntimeList>
-  </ExecutionEnvironment>
-  <DispatchInfoList>{info}</DispatchInfoList>
-</ExtensionManifest>"""
-INFO = """<Extension Id="org.bae.cover.{name}"><DispatchInfo>
-  <Resources><MainPath>./{name}.html</MainPath></Resources><Lifecycle><AutoVisible>true</AutoVisible></Lifecycle>
-  <UI><Type>Panel</Type><Menu>Cover {name}</Menu><Geometry><Size><Height>{side}</Height><Width>{side}</Width></Size></Geometry></UI>
-</DispatchInfo></Extension>"""
 PAGE = """<!doctype html><meta charset="utf-8"><style>html, body {{ margin: 0; height: 100%; background: rgb{color}; }}</style>
 <script>var n = 0, file = {file}; cep.fs.writeFile(file, "0");
 addEventListener("mousedown", function () {{ cep.fs.writeFile(file, String(++n)); }});</script>"""
-
-
-def make(home):
-    folder = os.path.join(home, "data", "CEP", "extensions", "org.bae.cover")
-    os.makedirs(os.path.join(folder, "CSXS"))
-    with open(os.path.join(folder, "CSXS", "manifest.xml"), "w", encoding="utf-8") as file:
-        file.write(MANIFEST.format(list="".join(f'<Extension Id="org.bae.cover.{n}" Version="1.0.0"/>' for n in COLORS),
-                                   info="".join(INFO.format(name=n, side=SIDE) for n in COLORS)))
-    for name, color in COLORS.items():
-        with open(os.path.join(folder, f"{name}.html"), "w", encoding="utf-8") as file:
-            file.write(PAGE.format(color=color, file=repr(os.path.join(folder, name + ".txt"))))
-    return folder
 
 
 class Screen:
@@ -62,13 +38,7 @@ class Screen:
 
     def of(self, name):
         """The box around the page's color (left, top, right, bottom), and how many pixels have it."""
-        r, g, b = self.picture.split()
-        wanted = COLORS[name]
-        is_it = [channel.point(lambda v, w=w: 255 if v == w else 0) for channel, w in zip((r, g, b), wanted)]
-        from PIL import ImageChops
-
-        both = ImageChops.multiply(ImageChops.multiply(is_it[0], is_it[1]), is_it[2])
-        return both.getbbox(), both.histogram()[255]
+        return where(self.picture, COLORS[name])
 
     def is_at(self, name, at):
         return self.picture.getpixel((int(at[0]), int(at[1]))) == COLORS[name]
@@ -85,7 +55,7 @@ def main():
     kept = os.path.join(out, "home")
     shutil.rmtree(kept, ignore_errors=True)
     os.makedirs(os.path.join(kept, "config"))
-    folder = make(kept)
+    folder = make(kept, COLORS, PAGE, SIDE)
     before = unsigned("1")
     try:
         bae = Bae(os.path.abspath(sys.argv[1]), out, home=kept)
