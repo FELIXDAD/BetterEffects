@@ -1,0 +1,3 @@
+mac-intel: of eb5a4377c8ba65f239e695899beffae0a00cc0e9 (try: anim/long-chains), 16:03 UTC
+ok 643s  -p bae-anim: 220 passed, 0 failed, 1 ignored
+mac-intel: done, 10 minutes, 16:14 UTC
