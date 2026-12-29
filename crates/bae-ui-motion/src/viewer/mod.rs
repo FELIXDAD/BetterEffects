@@ -1155,6 +1155,15 @@ impl Panel for CompositionViewer {
             let session = crate::common::session(cx.resources);
             return self.type_tool.format(&action.id, cx, &session);
         }
+        // Enter ends Free Transform, and opens no layer with that.
+        if action.id == crate::actions::ids::OPEN_SOURCE
+            && let Some(free) = &self.select.free
+        {
+            if !free.dragging() {
+                self.select.free = None;
+            }
+            return true;
+        }
         if action.id == view3d::ids::LAST && self.esc_taken {
             self.escape = true;
             return true;
@@ -1745,13 +1754,19 @@ impl Panel for CompositionViewer {
         // its preview behind (a committed one stays until its command has run;
         // text being typed stays while its field has focus; an open color picker
         // keeps its live preview until OK or Cancel, #2838).
+        // In the pass in which the button is let go it is still there: a panel drawn after
+        // this one commits it then, and has to know that it was a drag.
         if !ui.input(|i| i.pointer.any_down())
             && ui.memory(|m| m.focused().is_none())
             && !bae_ui::color_picker::open_last_pass(ui.ctx())
         {
             let mut s = session.lock();
             if s.scrub.as_ref().is_some_and(|s| s.committed.is_none()) {
-                s.scrub = None;
+                if ui.input(|i| i.pointer.any_released()) {
+                    ui.ctx().request_repaint();
+                } else {
+                    s.scrub = None;
+                }
             }
         }
         // Nudges end when no arrow key is down (one undo step).
@@ -3105,7 +3120,7 @@ impl Panel for CompositionViewer {
                     );
                 }
                 if resp.dnd_release_payload::<ItemDrag>().is_some() {
-                    item.add_as_layer(cx, &session, DropPlacement::Viewer(Some(at)));
+                    item.add_as_layer(cx, &session, DropPlacement::Viewer(at));
                 }
             }
         }

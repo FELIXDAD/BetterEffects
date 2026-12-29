@@ -314,12 +314,11 @@ fn kept_out_of_ae(prim_type: &str, attr: &str) -> bool {
         ("Comp", "markers_locked" | "poster_time")
             // (A layer showing its footage's styles gets a copy, `prim_in`.)
             | ("Layer", "markers_locked" | "hide_locked_masks" | bae_model::layer_styles::USE_SOURCE)
+            // (What it says is in the mask's mode by now, `none_along_text`.)
+            | ("Layer", "text:path_mask_mode")
             // What BAE read of a PSD's layer, which AE reads from the file:
             // whether to show its styles, and a type layer's text.
             | ("Asset", "psd:ignore_styles" | "psd:text" | "psd:text_origin")
-            // The in and out point set in the Footage panel: what the next layer
-            // of it begins with. The layers there are have their own.
-            | ("Asset", "footage:in" | "footage:out")
             // Where the middle of a 3D model is: a layer of it has it as its
             // Anchor Point. Where its only top node is: the layers have it. Its
             // animations, which AE finds in the file, and where BAE looks for
@@ -371,6 +370,9 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "solid_color",
         "loop",
         "guides",
+        // What the Footage panel's in and out point are.
+        "footage:in",
+        "footage:out",
         "file:frame_rate",
         "sequence:first_frame",
         "sequence:pattern",
@@ -707,6 +709,23 @@ fn exportable(prim_type: &str) -> bool {
     )
 }
 
+/// The masks texts go along where their own mode does not count (`text:path_mask_mode`,
+/// projects from before 0.2.9): None, as they are drawn. AE would cut the text by them.
+fn none_along_text(tree: &mut PrimTree) {
+    let on = static_value(tree, "text:path").and_then(Value::as_prim_ref);
+    let counts = static_value(tree, "text:path_mask_mode").and_then(Value::as_bool);
+    if let Some(mask) = on.filter(|_| counts != Some(true)).cloned() {
+        let masks = tree.children.iter_mut().filter(|c| c.name == "masks");
+        for m in masks.flat_map(|c| &mut c.children) {
+            if m.name == mask.name() {
+                let none = AttrSpec::with_value(Value::Enum("none".into()));
+                m.spec.attrs.insert("mode".into(), none);
+            }
+        }
+    }
+    tree.children.iter_mut().for_each(none_along_text);
+}
+
 impl Exporter {
     /// Pass 1: the file path of every folder, asset and comp.
     fn assign(&mut self, trees: &[PrimTree], parent: &str, folder: Option<String>) {
@@ -730,10 +749,14 @@ impl Exporter {
             let name = unique(&mut self.taken[slot], &t.name);
             let path = format!("/{group}/{name}");
             self.links.push((bae.clone(), path.clone()));
+            let mut tree = t.clone();
+            if ty == "Comp" {
+                none_along_text(&mut tree);
+            }
             self.items.push(Item {
                 path: path.clone(),
                 folder: folder.clone(),
-                tree: t.clone(),
+                tree,
             });
             if ty == "Folder" {
                 self.assign(&t.children, &bae, Some(path));

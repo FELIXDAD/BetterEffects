@@ -824,6 +824,10 @@ impl TimelinePanel {
                             self.closed.insert(id.clone(), reveal);
                         } else {
                             self.closed.remove(id);
+                            let mut s = session.lock();
+                            let inner = crate::reveal::open_group(stage, &mut s, layer, id);
+                            let inner = inner.into_iter().map(|id| (id, reveal.clone()));
+                            self.closed.extend(inner);
                         }
                     // AE: Cmd/Ctrl-click twirls the group and all inside it.
                     } else if ui.input(|i| i.modifiers.command) {
@@ -1234,7 +1238,7 @@ impl TimelinePanel {
                             json!({"keys": [KeyRef::new(path.clone(), attr, key_now)]}),
                         );
                     } else if let Some(v) =
-                        common::current_value(self.eval.get(cx.stage), stage, path, attr, now)
+                        common::value_to_key(self.eval.get(cx.stage), stage, path, attr, now)
                     {
                         cx.invoke_with(
                             "attr.set_at",
@@ -1265,19 +1269,7 @@ impl TimelinePanel {
                 .is_some_and(|v| bae_model::schema::is_animatable(v.prim_type(), attr));
         if animatable && widgets::stopwatch_for(&mut child, &mut on, &prop_name).clicked() {
             if ui.input(|i| i.modifiers.alt) {
-                // Alt+click: add (or remove) an expression.
-                let source = if spec.expression.is_some() {
-                    None
-                } else {
-                    Some(crate::expr::default_expression(stage, path, attr))
-                };
-                if source.is_some() {
-                    session.lock().edit_expression(path, attr);
-                }
-                cx.invoke_with(
-                    "attr.set_expression",
-                    json!({"path": path, "attr": attr, "source": source}),
-                );
+                crate::expr::add_or_remove(cx, session, path, attr);
             } else {
                 // AE: one of several selected layers answers for all of them.
                 let peers = common::edit_peers(stage, session, path, attr);
@@ -1457,11 +1449,8 @@ impl TimelinePanel {
             });
         }
         // Value.
-        let value = session
-            .lock()
-            .preview_value(path, attr)
-            .cloned()
-            .or_else(|| common::current_value(self.eval.get(cx.stage), stage, path, attr, now));
+        let eval = self.eval.get(cx.stage);
+        let value = common::shown_value(eval, stage, session, path, attr, now);
         if let Some(media) = &media {
             let vr = Rect::from_min_max(
                 pos2(l + cols.x(Column::Switches), rect.top()),
@@ -1762,7 +1751,7 @@ impl TimelinePanel {
                     &value,
                     dims,
                     &prop_name,
-                    expression,
+                    common::under_expression(stage, path, attr, now, &value).as_ref(),
                     common::NumStyle {
                         unlinked: chained && !query::constrained(stage, path, attr),
                         range: common::value_range(stage, path, attr),

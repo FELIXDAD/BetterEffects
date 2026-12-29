@@ -1505,6 +1505,11 @@ impl Workspace {
         out
     }
 
+    /// What actions asked for since the last frame ([`bae_ui::Workbench::take_invocations`]).
+    pub fn take_invocations(&mut self) -> Vec<Invocation> {
+        self.workbench.take_invocations()
+    }
+
     /// Lets the focused panel and the workbench handle `inv`; returns it back if the
     /// shell has to (undo/redo, application actions, model commands).
     pub fn handle(

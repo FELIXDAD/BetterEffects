@@ -30,6 +30,11 @@
     var t = comp.layers.addText("AVATAR"); t.name = "optical"; transform(t).property("ADBE Position").setValue([20, 250]);
     var p = t.property("ADBE Text Properties").property("ADBE Text Document"), v = p.value; v.autoKernType = AutoKernType.OPTICAL_KERN; p.setValue(v);
   });
+  step("path mask", function () {
+    var t = comp.layers.addText("along"); t.name = "along"; transform(t).property("ADBE Position").setValue([420, 300]);
+    var m = t.property("ADBE Mask Parade").addProperty("ADBE Mask Atom"), s = new Shape(); s.vertices = [[0, 0], [90, 0], [90, 40], [0, 40]]; s.closed = true; m.property("ADBE Mask Shape").setValue(s);
+    t.property("ADBE Text Properties").property("ADBE Text Path Options").property("ADBE Text Path").setValue(1); m.maskMode = MaskMode.ADD;
+  });
   step("marker", function () { comp.markerProperty.setValueAtTime(1, new MarkerValue("hi")); });
   return "layers " + comp.numLayers + (problems.length ? " problems " + problems.join(" ; ") : "");
 })()

@@ -583,5 +583,6 @@ mod selection;
 mod shape_tools;
 mod tools;
 mod type_tool;
+mod under_expression;
 mod view3d;
 mod view_options;

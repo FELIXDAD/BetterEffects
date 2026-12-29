@@ -229,3 +229,36 @@ fn auto_keyframe_keys_edited_numbers() {
         Some(Value::Float(40.0))
     );
 }
+
+/// A number an expression gives is dragged from what it shows, and the value under the expression
+/// goes by as much; what is typed is that value (AE 26.2.1: 60, 150 under `value + [100, 0]`,
+/// dragged by 20 pixels, is 80; the field opens with 60).
+#[test]
+fn a_number_under_an_expression_is_dragged_and_typed() {
+    use crate::common::{self, Edit};
+    const POS: &str = "transform:position";
+    let mut h = H::new();
+    let a = h.layer.clone();
+    let value = |x: f64, y: f64| Value::Vec3([x, y, 0.0]);
+    h.run(
+        "attr.set",
+        json!({"path": a, "attr": POS, "value": value(60.0, 150.0)}),
+    );
+    let source = json!({"path": a, "attr": POS, "source": "value + [100, 0]"});
+    h.run("attr.set_expression", source);
+    let own = |h: &H| query::sample_attr(&h.stage, &a, POS, Time::ZERO).unwrap();
+    let under = common::under_expression(&h.stage, &a, POS, Time::ZERO, &value(160.0, 150.0));
+    assert_eq!(under, Some(value(60.0, 150.0)), "typed over");
+    h.edit(&a, POS, Edit::Live(value(180.0, 150.0)));
+    h.apply(&h.edit(&a, POS, Edit::Commit(value(180.0, 150.0))));
+    assert_eq!(own(&h), value(80.0, 150.0));
+    h.undo();
+    assert_eq!(own(&h), value(60.0, 150.0));
+    h.session().lock().scrub = None;
+    h.apply(&h.edit(&a, POS, Edit::Commit(value(90.0, 150.0))));
+    assert_eq!(own(&h), value(90.0, 150.0), "typed");
+    // A keyframe made there (the diamond, Add Keyframe) keeps it, too.
+    let mut eval = bae_anim::Evaluator::new();
+    let keyed = common::value_to_key(&mut eval, &h.stage, &a, POS, Time::ZERO);
+    assert_eq!(keyed, Some(value(90.0, 150.0)));
+}

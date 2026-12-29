@@ -35,6 +35,37 @@ fn dragged_items_are_taken_where_they_can_become_layers() {
     assert_eq!(made.params["position"], json!([320.0, 180.0]));
 }
 
+/// Several items at once: the first one that was selected is on top, all of them above the
+/// layers that are there, whichever is selected, and then all are (AE 26.2.1).
+#[test]
+fn items_dropped_together_are_on_top_in_the_order_they_were_selected_in() {
+    let mut h = H::new();
+    let [one, two] = ["One", "Two"].map(|name| {
+        let comp = json!({"width": 320, "height": 180, "name": name});
+        path(&h.run("comp.create", comp)["path"])
+    });
+    let below = h.solid([200.0, 100.0], [320.0, 180.0]);
+    h.solid([20.0, 10.0], [320.0, 180.0]);
+    h.session().lock().selected_layers = vec![below];
+    let had = bae_motion::query::comp_layers(&h.stage, &h.comp);
+    crate::drag_feedback::install(&h.ctx);
+    let at = h.screen(100.0, 80.0);
+    egui::DragAndDrop::set_payload(&h.ctx, ItemDrag(vec![two.clone(), one.clone()]));
+    h.move_to(at, Modifiers::NONE, Vec::new());
+    let r = h.pointer_button(at, false, Modifiers::NONE);
+    h.apply(&r);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let layers = bae_motion::query::comp_layers(&h.stage, &h.comp);
+    let source = |l: &PrimPath| {
+        let layer = h.stage.prim(l).unwrap();
+        layer.value("source").and_then(|v| v.as_prim_ref().cloned())
+    };
+    assert_eq!(source(&layers[0]), Some(two));
+    assert_eq!(source(&layers[1]), Some(one));
+    assert_eq!(layers[2..], had);
+    assert_eq!(h.session().lock().selected_layers, layers[..2]);
+}
+
 /// What others see of a drag does not depend on a second viewer, whichever is
 /// drawn first, and is gone once the layer is let go.
 #[test]

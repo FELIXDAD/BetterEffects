@@ -1364,7 +1364,14 @@ fn param_row(
     let spec = query::attr_spec(stage, effect, &attr)
         .cloned()
         .unwrap_or_default();
-    let value = preview(session, effect, &attr)
+    let driven = common::has_expression(stage, effect, &attr);
+    let shown = driven.then(|| {
+        let eval = eval.get(stage);
+        common::shown_value(eval, stage, session, effect, &attr, now)
+    });
+    let value = shown
+        .flatten()
+        .or_else(|| preview(session, effect, &attr))
         .or_else(|| {
             stored_shown(session, eval, stage, effect, def, param.id, now)
                 .map(|(.., values, k)| Value::Float(values[k]))
@@ -1450,7 +1457,9 @@ fn param_row(
         return;
     }
     let mut edit = Edit::None;
-    let expression = spec.expression.as_ref().is_some_and(|e| e.enabled);
+    let under = value
+        .as_ref()
+        .and_then(|v| common::under_expression(stage, effect, &attr, now, v));
     let mut value_rect: Option<Rect> = None;
     let row = ae_row(ui, |ui, left| {
         let x = left + STEP * depth.saturating_sub(1) as f32;
@@ -1468,7 +1477,10 @@ fn param_row(
         if animatable {
             goto(ui, x + 32.5);
             let mut on = spec.is_animated();
-            if widgets::stopwatch_for(ui, &mut on, &label).clicked() {
+            let clicked = widgets::stopwatch_for(ui, &mut on, &label).clicked();
+            if clicked && ui.input(|i| i.modifiers.alt) {
+                crate::expr::add_or_remove(cx, session, effect, &attr);
+            } else if clicked {
                 let t = query::to_key_time(stage, effect, now);
                 let sync: Vec<_> = stopwatch_sync
                     .iter()
@@ -1685,7 +1697,7 @@ fn param_row(
                     param,
                     value.as_ref(),
                     &label,
-                    expression,
+                    under.as_ref(),
                     now,
                     button,
                     box_text.as_ref(),
@@ -2164,7 +2176,8 @@ fn popup_well(
     chosen.map(|i| i as i64 + 1)
 }
 
-/// The value column of one parameter (red when an expression drives it).
+/// The value column of one parameter (red when an expression drives it; `under` is then
+/// the value it has without).
 #[allow(clippy::too_many_arguments)]
 fn value_control(
     ui: &mut Ui,
@@ -2174,7 +2187,7 @@ fn value_control(
     param: &EffectParamDef,
     value: Option<&Value>,
     label: &str,
-    expression: bool,
+    under: Option<&Value>,
     now: Time,
     button: Option<&str>,
     box_text: Option<&BoxText>,
@@ -2203,7 +2216,9 @@ fn value_control(
                 if *integer { 0 } else { usize::from(*precision) },
                 0.0,
             ));
-            let model = (value.and_then(Value::as_f64).unwrap_or(0.0) - offset) * scale;
+            let number =
+                |v: Option<&Value>| (v.and_then(Value::as_f64).unwrap_or(0.0) - offset) * scale;
+            let model = number(value);
             let suffix = match display.as_str() {
                 "percent" | "fraction" => "%",
                 "degrees" => "°",
@@ -2225,7 +2240,7 @@ fn value_control(
                 drag_step(((*slider_max - *slider_min) * scale).abs()),
                 suffix,
                 label,
-                expression,
+                under.map(|v| number(Some(v))),
             ) {
                 Num::None => Edit::None,
                 Num::Live(v) => Edit::Live(to_value(v)),
@@ -2235,7 +2250,7 @@ fn value_control(
         // AE angles: revolutions + degrees (0x+30.0°), like Rotation.
         ParamKind::Angle => {
             let v = value.cloned().unwrap_or(Value::Float(0.0));
-            common::value_editor(ui, id, "rotation", &v, 1, label, expression, None)
+            common::value_editor(ui, id, "rotation", &v, 1, label, under, None)
         }
         ParamKind::Checkbox => {
             let on = value.and_then(Value::as_bool).unwrap_or(false);
@@ -2316,7 +2331,7 @@ fn value_control(
             if matches!(param.kind, ParamKind::Point | ParamKind::Point3d) {
                 point_button(ui, cx, effect, param.id, label);
             }
-            common::value_editor(ui, id, "param", &v, dims, label, expression, None)
+            common::value_editor(ui, id, "param", &v, dims, label, under, None)
         }
         ParamKind::Layer => {
             let width = (value_right(ui) - ui.cursor().left()).clamp(60.0, 200.0);
@@ -2623,7 +2638,7 @@ fn hot_number(
     step: f64,
     suffix: &str,
     name: &str,
-    expression: bool,
+    under: Option<f64>,
 ) -> Num {
     let key = id.with("scrub");
     let mut v = ui.data(|d| d.get_temp::<f64>(key)).unwrap_or(model);
@@ -2632,7 +2647,8 @@ fn hot_number(
         .push_id(id, |ui| {
             ui.add(
                 HotNumber::new(&mut v)
-                    .tint(if expression {
+                    .typed_from(under)
+                    .tint(if under.is_some() {
                         common::EXPRESSION_VALUE
                     } else {
                         color::ACCENT
@@ -2812,7 +2828,7 @@ mod tests {
                             &mut requests,
                         );
                         value_control(
-                            ui, &mut cx, &effect, &def, &param, None, "Edit", false, time, caption,
+                            ui, &mut cx, &effect, &def, &param, None, "Edit", None, time, caption,
                             None,
                         );
                     },
@@ -3110,7 +3126,7 @@ mod tests {
                         drag_step(2.0),
                         "",
                         "Warp Amount",
-                        false,
+                        None,
                     );
                     rect.set(ui.min_rect());
                 });

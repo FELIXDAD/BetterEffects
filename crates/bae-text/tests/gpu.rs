@@ -371,6 +371,114 @@ fn per_character_3d_turns_each_character_in_3d() {
     );
 }
 
+/// The characters stay where they are in 3D under a mask of the layer (AE 26.2.1): the mask
+/// is in the layer's plane, here the comp's, and leaves of them what is seen through it.
+/// Also while the shutter is open on a layer that moves, the mask with it.
+#[test]
+fn a_mask_leaves_the_characters_in_3d() {
+    use bae_model::{FrameRate, Value};
+    use bae_render::fixture::{SceneBuilder, rect_path};
+    use bae_render::{AnimEvaluator, CompEvaluator as _, OutputAlpha, RenderRequest, Renderer};
+    let Some(gpu) = gpu() else { return };
+    if FontSystem::new().resolve("ArialMT") == FontMatch::Missing {
+        eprintln!("skipping: no Arial");
+        return;
+    }
+    let mut r = Renderer::new(gpu);
+    r.providers_mut().register(Arc::new(TextProvider::new()));
+    let mut frame = |mask: Option<[f64; 4]>, moves: bool| {
+        let mut b = SceneBuilder::new();
+        let comp = b
+            .comp("main", 480, 200, FrameRate::FPS_30, Time::ONE_SECOND)
+            .unwrap();
+        b.set(&comp, "motion_blur", Value::Bool(moves)).unwrap();
+        let layer = b.layer(&comp, "title", "text", None).unwrap();
+        let mut text = TextDocument::new("BAE 3D", "ArialMT", 110.0);
+        text.style.fill_color = [1., 1., 1., 1.];
+        b.set(&layer, "text:source", Value::TextDocument(Box::new(text)))
+            .unwrap();
+        for switch in ["three_d", "text:per_char_3d"] {
+            b.set(&layer, switch, Value::Bool(true)).unwrap();
+        }
+        b.set(&layer, "motion_blur", Value::Bool(moves)).unwrap();
+        let at = |x: f64| Value::Vec3([x, 140., 0.]);
+        b.set(&layer, "transform:position", at(40.)).unwrap();
+        if moves {
+            let position = "transform:position";
+            b.key(&layer, position, Time::ZERO, at(40.)).unwrap();
+            let end = Time::ONE_SECOND;
+            b.key(&layer, position, end, at(1240.)).unwrap();
+        }
+        if let Some([x0, y0, x1, y1]) = mask {
+            b.mask(&layer, "m", rect_path(x0, y0, x1, y1), "add")
+                .unwrap();
+        }
+        let mut stage = b.into_stage();
+        let registry = bae_model::CommandRegistry::with_builtins();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let mut run = |id: &str, params: serde_json::Value| {
+            registry
+                .execute(&mut stage, &author, id, params)
+                .unwrap()
+                .output
+        };
+        let animator = run(
+            "text.create_animator",
+            serde_json::json!({"layer": layer, "name": "turn"}),
+        )["path"]
+            .clone();
+        for (attr, value) in [
+            ("animator:rotation_y", Value::Float(60.0)),
+            ("animator:position", Value::Vec3([0., 0., -80.])),
+        ] {
+            run(
+                "attr.set",
+                serde_json::json!({"path": animator, "attr": attr, "value": value}),
+            );
+        }
+        let rc = AnimEvaluator::new(None)
+            .evaluate(&stage, &comp, Time::ZERO)
+            .unwrap();
+        let frame = r.render_frame(&rc, &RenderRequest::full()).unwrap();
+        r.read_rgba8(&frame, OutputAlpha::Straight).unwrap()
+    };
+    let whole = frame(None, false);
+    // 100 to 260 and 60 to 120 of the comp.
+    let cut = frame(Some([60., -80., 220., -20.]), false);
+    let alpha =
+        |img: &bae_gpu::transfer::ImageData, x: usize, y: usize| img.data[(y * 480 + x) * 4 + 3];
+    let mut ink = 0;
+    for y in 0..200 {
+        for x in 0..480 {
+            let inside = (100..260).contains(&x) && (60..120).contains(&y);
+            let (all, left) = (alpha(&whole, x, y), alpha(&cut, x, y));
+            ink += usize::from(inside && all > 128);
+            let expected = if inside { all } else { 0 };
+            assert!(
+                left.abs_diff(expected) <= 1,
+                "{x}, {y}: {left}, not {expected}"
+            );
+        }
+    }
+    assert!(ink > 500, "characters under the mask: {ink}");
+    // 40 pixels a frame, the shutter open for half of it: 100 to 280, and in full only
+    // where the mask is all the time.
+    let (all, left) = (
+        frame(None, true),
+        frame(Some([60., -80., 220., -20.]), true),
+    );
+    for y in 60..120 {
+        for x in 0..480 {
+            let (all, left) = (alpha(&all, x, y), alpha(&left, x, y));
+            if !(80..282).contains(&x) {
+                assert_eq!(left, 0, "{x}, {y}");
+            } else if (122..238).contains(&x) {
+                assert!(left.abs_diff(all) <= 6, "{x}, {y}: {left}, not {all}");
+            }
+        }
+    }
+}
+
 /// Animate Text > Blur: the selected characters (here the second half) are
 /// blurred, softening their edges into wide ramps; the others stay sharp.
 #[test]

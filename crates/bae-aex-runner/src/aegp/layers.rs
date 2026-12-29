@@ -1985,7 +1985,7 @@ pub(super) mod tests {
             "{sent:#?}"
         );
         assert!(
-            sent.iter().any(|s| s.contains("var ids = [5];")),
+            sent.iter().any(|s| s.contains("var ids = [5],")),
             "{sent:#?}"
         );
     }

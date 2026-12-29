@@ -4151,6 +4151,25 @@ fn scripts_publish_essential_properties() {
     );
 }
 
+/// The mask a text is put on goes to None and can be set back to Add, all in one script that made
+/// the layer as well (AE 26.2.1): the commands of a script are one step, each does its own part.
+#[test]
+fn the_mask_of_a_texts_path_goes_to_none_and_back() {
+    let out = Fx::new().ok(
+        r#"
+        var c = app.project.items.addComp("C", 640, 360, 1, 4, 25), t = c.layers.addText("along"), said = [], names = {};
+        names[MaskMode.ADD] = "add"; names[MaskMode.NONE] = "none";
+        function mask() { var m = t.property("ADBE Mask Parade").addProperty("ADBE Mask Atom"), s = new Shape(); s.vertices = [[0, 0], [90, 0], [90, 40], [0, 40]]; s.closed = true; m.property("ADBE Mask Shape").setValue(s); return m.name; }
+        function mode(n) { return names[t.mask(n).maskMode]; }
+        var one = mask(), two = mask(), path = t.property("ADBE Text Properties").property("ADBE Text Path Options").property("ADBE Text Path");
+        said.push(mode(one)); path.setValue(1); said.push(mode(one)); t.mask(one).maskMode = MaskMode.ADD; said.push(mode(one));
+        path.setValue(2); said.push(mode(one), mode(two));
+        said
+    "#,
+    );
+    assert_eq!(out, json!(["add", "none", "add", "add", "none"]));
+}
+
 /// Vertical text, a marker's cue point parameters, and the footage nothing
 /// uses (AE 26.2.1).
 #[test]
@@ -4597,4 +4616,41 @@ fn thousands_of_keyframes_are_set_in_one_go() {
     for attr in ["position", "opacity", "scale"] {
         assert_eq!(keys(&format!("transform:{attr}")), 0, "{attr}");
     }
+}
+
+/// A layer's marker is as long as it is in the comp, however the layer is stretched, and stays
+/// that long when it is stretched: every line is AE 26.2.1's answer to the same script.
+#[test]
+fn markers_of_stretched_layers_are_as_long_as_in_the_comp() {
+    let out = Fx::new().ok(
+        r#"
+        var c = app.project.items.addComp("m", 320, 180, 1, 40, 25), said = [];
+        function m(d) { var v = new MarkerValue("x"); v.duration = d; return v; }
+        function one(how) { var l = c.layers.addSolid([1, 0, 0], "s", 100, 60, 1, 40), p = l.property("ADBE Marker"); how(l, p); said.push([Math.round(p.keyTime(1)), p.keyValue(1).duration]); return l; }
+        one(function (l, p) { p.setValueAtTime(2, m(2)); l.stretch = 200; });
+        one(function (l, p) { l.stretch = 200; p.setValueAtTime(4, m(2)); });
+        one(function (l, p) { l.stretch = 50; p.setValueAtTime(4, m(2)); });
+        one(function (l, p) { l.stretch = 200; p.setValueAtTime(4, m(2)); p.setValueAtKey(1, m(3)); });
+        one(function (l, p) { l.stretch = -100; p.setValueAtTime(-5, m(2)); });
+        one(function (l, p) { p.setValueAtTime(5, m(2)); l.stretch = -100; });
+        one(function (l, p) { l.stretch = -200; p.setValueAtTime(-9, m(2)); });
+        var o = one(function (l, p) { l.stretch = 200; p.setValueAtTime(4, m(2)); }).property("ADBE Transform Group").property("ADBE Opacity");
+        o.expression = "thisLayer.marker.key(1).duration * 10"; said.push(o.value);
+        said
+    "#,
+    );
+    assert_eq!(
+        out,
+        json!([
+            [4.0, 2.0],
+            [4.0, 2.0],
+            [4.0, 2.0],
+            [4.0, 3.0],
+            [-5.0, 2.0],
+            [-5.0, 2.0],
+            [-9.0, 2.0],
+            [4.0, 2.0],
+            20.0
+        ])
+    );
 }
