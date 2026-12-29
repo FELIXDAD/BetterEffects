@@ -1,0 +1,21 @@
+name: tmp text masks
+on: { push: { branches: ['tmp/text-mask'] } }
+permissions: { contents: write, actions: read }
+concurrency: { group: tmp/text-mask, cancel-in-progress: true }
+jobs:
+  walk:
+    runs-on: windows-latest
+    timeout-minutes: 185
+    env: { GH_TOKEN: '${{ github.token }}', PYTHONUTF8: '1' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: bae-x86_64-pc-windows-msvc, path: package, run-id: '52504744644', github-token: '${{ github.token }}' }
+      - shell: pwsh
+        run: |
+          $zip = (Get-ChildItem package -Recurse -Filter '*windows*.zip')[0].FullName
+          echo $zip
+          Expand-Archive -LiteralPath $zip -DestinationPath program
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          python -u session.py tmp/text-mask 170
