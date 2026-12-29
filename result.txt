@@ -1,0 +1,18 @@
+mac: of acad84457e602345fb30bc1ae658ab2cca2a7d81 (release: BAE 0.2.8, sealed for the third time: the search field keeps the keyboa), 21:09 UTC
+ok 210s clippy
+ok 307s  -p bae-shell --lib -- preview_preferences: 1 passed, 0 failed, 0 ignored
+RED 101 664s  -p bae-shell --lib: 733 passed, 1 failed, 20 ignored
+test acceptance::preview_preferences::idle_cache_waits_and_fills_the_selected_range_in_the_viewer ... FAILED
+test acceptance::release_001::layers_copy_cut_and_paste_like_ae ... ok
+test acceptance::release_001::menus_show_the_ae_shortcuts ... ok
+test acceptance::release_001::new_layer_properties_survive_save_as_bae_and_baez ... ok
+thread 'acceptance::preview_preferences::idle_cache_waits_and_fills_the_selected_range_in_the_viewer' (72654) panicked at crates/bae-shell/../../apps/bae/src/acceptance/preview_preferences.rs:51:13:
+cached [], wanted [TimeRange { start: Time(0), end: Time(29400000) }]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+test result: FAILED. 733 passed; 1 failed; 20 ignored; 0 measured; 0 filtered out; finished in 661.18s
+
+error: test failed, to rerun pass `-p bae-shell --lib`
+error: 1 target failed:
+    `-p bae-shell --lib`
+mac: done, 19 minutes, 21:29 UTC
