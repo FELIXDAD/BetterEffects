@@ -79,7 +79,7 @@ mod prefs;
 mod presets;
 mod vision_bake;
 pub use presets::{
-    FindPlugged, RecentPresets, WritePreset, presets_changed, register_preset_index,
+    FindPlugged, PluggedPreset, RecentPresets, WritePreset, presets_changed, register_preset_index,
     register_preset_writer, register_recent_presets,
 };
 pub use vision_bake::last_failure as generation_failure;

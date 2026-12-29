@@ -388,6 +388,9 @@ impl Row {
     }
 }
 
+/// How far the lines about scripts keep from the edges of the panel.
+const EDGE: f32 = 6.0;
+
 /// The way to more effects and presets than there are here.
 const MARKET: &str = "Find More in the Plug-in Market...";
 
@@ -713,16 +716,21 @@ impl Panel for EffectsPanel {
                     let line = vec2(ui.available_width(), ui.spacing().interact_size.y);
                     let from_right = egui::Layout::right_to_left(egui::Align::Center);
                     ui.allocate_ui_with_layout(line, from_right, |ui| {
+                        ui.add_space(EDGE);
                         if widgets::link(ui, &found.button).clicked() {
                             tool = Some(found.does.clone());
                         }
                         let rest = egui::Layout::left_to_right(egui::Align::Center);
                         ui.with_layout(rest, |ui| {
+                            ui.add_space(EDGE);
                             ui.add(egui::Label::new(&found.name).truncate());
                         });
                     });
-                    let place = egui::RichText::new(&found.place).weak();
-                    ui.add(egui::Label::new(place).truncate());
+                    ui.horizontal(|ui| {
+                        ui.add_space(EDGE);
+                        let place = egui::RichText::new(&found.place).weak();
+                        ui.add(egui::Label::new(place).truncate());
+                    });
                 }
                 // Not here: perhaps there.
                 if searching {

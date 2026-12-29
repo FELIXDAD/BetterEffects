@@ -1487,20 +1487,15 @@ pub(super) fn frame(
             let mut s = session.lock();
             let time = s.time(&info.path);
             let auto_key = s.auto_key;
-            for e in d
-                .edits
-                .iter()
-                .take(64)
-                .filter(|e| e.now.position != e.start.position)
-            {
-                transform::position_edits(stage, &e.path, e.now.position, &mut |attr, value| {
-                    s.moving_layers.push(crate::DragSample {
-                        path: e.path.clone(),
-                        attr: attr.into(),
-                        value,
-                        time,
-                        auto_key,
-                    });
+            let values = d.values(stage, time).into_iter();
+            let moved = values.filter(|(_, attr, _)| attr.starts_with("transform:position"));
+            for (e, attr, value) in moved.take(64) {
+                s.moving_layers.push(crate::DragSample {
+                    path: e.path.clone(),
+                    attr: attr.into(),
+                    value,
+                    time,
+                    auto_key,
                 });
             }
         }

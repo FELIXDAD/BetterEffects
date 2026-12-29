@@ -140,7 +140,9 @@ def no_card(exe, out, r):
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     exe, out, r = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), Results()
-    for kind in sys.argv[3:] or ["untitled", "saved", "aep", "team", "no_card"]:
+    # (run_all.py gives a project, too.)
+    kinds = [kind for kind in sys.argv[3:] if not kind.endswith(".aep")]
+    for kind in kinds or ["untitled", "saved", "aep", "team", "no_card"]:
         print("==", kind, flush=True)
         try:
             if kind == "no_card":
