@@ -1491,7 +1491,8 @@ impl Transaction<'_> {
         let Some((path, attr)) = of.map(|(p, a)| (p.clone(), a.to_owned())) else {
             return self.apply_to(&target, op);
         };
-        if !self.begin_as_shown(&target, &path, &attr)? {
+        let new_value = matches!(op, Op::SetValue { .. });
+        if !self.begin_as_shown(&target, &path, &attr, new_value)? {
             return self.apply_to(&target, op);
         }
         self.apply_to(&target, op)?;
@@ -1510,9 +1511,16 @@ impl Transaction<'_> {
 
     /// An edit of a part of what a weaker sublayer says about the attribute (one
     /// keyframe, the expression over a value) is an edit of all of it: what
-    /// `target` says takes its place as a whole. So it begins with that. Whether
-    /// something is said below.
-    fn begin_as_shown(&mut self, target: &SublayerId, path: &PrimPath, attr: &str) -> Result<bool> {
+    /// `target` says takes its place as a whole. So it begins with that, less the value when
+    /// that is what is set (`new_value`): a long text or a mesh would be in the document's
+    /// history once more for nothing. Whether something is said below.
+    fn begin_as_shown(
+        &mut self,
+        target: &SublayerId,
+        path: &PrimPath,
+        attr: &str,
+        new_value: bool,
+    ) -> Result<bool> {
         let stack = self.stage.layer_stack().iter();
         let mut below = stack.skip_while(|id| *id != target).skip(1);
         let below = below.find_map(|id| self.says(id, path, attr));
@@ -1522,10 +1530,16 @@ impl Transaction<'_> {
             None => below.filter(|b| !b.is_nothing()).cloned().map(Some),
         };
         let below = below.is_some();
-        if let Some(spec) = begin {
+        if let Some(mut spec) = begin {
             self.ensure_spec_in(target, path)?;
-            let (path, attr) = (path.clone(), attr.to_owned());
-            self.apply_to(target, Op::SetAttr { path, attr, spec })?;
+            if let Some(shown) = spec.as_mut().filter(|_| new_value) {
+                shown.value = None;
+            }
+            // (Of what has only a value, nothing is left to begin with.)
+            if spec.as_ref().is_none_or(|shown| !shown.is_empty()) {
+                let (path, attr) = (path.clone(), attr.to_owned());
+                self.apply_to(target, Op::SetAttr { path, attr, spec })?;
+            }
         }
         Ok(below)
     }

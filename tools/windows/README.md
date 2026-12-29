@@ -13,7 +13,7 @@ python tools/windows/run_all.py path/to/bae.exe out paste_keys # 只跑一个
 
 要 `pip install pillow` 才有截图；`press_keys.py` 和 `use_mouse.py` 还要 `comtypes`（用系统的辅助功能接口读面板上显示了什么）。每个测试的输出、BAE 的日志和截图在 `out/<名字>/`。有一项不对，退出码是 1。
 
-发布包（`ci.yml` 的 `packages_only` 和版本标签）出来以后，CI 自动拿包里的 `bae.exe` 跑一遍，每个测试一台机器，同时跑，约 10 分钟。其中 `shaders`、`shader_scenes`、`shader_variants_1`～`4` 不开窗口，拿正式包的着色器画所有效果和场景，和测试用的比（`shipped_shaders.py`、`effect_variants.py`）：只有打好的包里才有优化过的着色器，编译时跑的测试看不到它画错。加了测试，也要加进 `ci.yml` 里 `window` 的 `matrix`。
+发布包（`ci.yml` 的 `packages_only` 和版本标签）出来以后，CI 自动拿包里的 `bae.exe` 跑一遍，每个测试一台机器，同时跑，约 10 分钟。其中 `shaders`、`shader_scenes_1`～`4`、`shader_variants_1`～`4` 不开窗口，拿正式包的着色器画所有效果和场景，和测试用的比（`shipped_shaders.py`、`effect_variants.py`）：只有打好的包里才有优化过的着色器，编译时跑的测试看不到它画错。加了测试，也要加进 `ci.yml` 里 `window` 的 `matrix`。
 
 | 文件 | 测什么 |
 | --- | --- |
@@ -38,6 +38,7 @@ python tools/windows/run_all.py path/to/bae.exe out paste_keys # 只跑一个
 | `solid_color.py` | 图层 ▸ 纯色设置里只改颜色：合成画面马上变，Ctrl+Z 马上回来；外面套着的合成、agent 改的也一样 |
 | `plugin_market.py` | 插件市场断网走一遍：用系统防火墙拦住 `curl.exe`，看得到随包带的和“显示的是哪天的目录”，装一个脚本、一个模板，自带的效果和预设不装就用上，停用、卸载；放开防火墙，不点任何东西，自己换成网上的目录。最后用一个没带插件的 BAE 从网上装一次，看下载地址。要联网、要管理员权限，跑完把防火墙规则去掉 |
 | `market_built_in.py` | 中文界面里用自带的效果和预设：没装过也在菜单和“效果和预设”里，市场的卡片写着在哪里、点了跳过去、能加到选中的图层，停用以后重启也不回来。设了 `BAE_BEFORE`（旧版的 `bae.exe`）时，再从那一版升上来走一遍：装过的只有一份，停用的还停用，旧工程的画面一个像素不变 |
+| `market_typing.py` | 装着脚本工具，在“效果和预设”的搜索框里慢慢打、快快打，字都进得去：找到脚本的那一行以前比面板宽，打一个字键盘就断了 |
 | `start_time.py` | 启动多久，和旧版轮流开、取中间数：`start_time.py 新的bae 旧的bae 输出文件夹 [次数]`；也写出读插件花了多少。Mac 也能用（`MT` 指向列窗口的小工具） |
 | `behind_others.py` | 被别的窗口整个盖住或最小化时不画；露出来马上是现在的样子（盖着的时候改了颜色）；露着一部分时照画；盖住时播放不停 |
 | `update_itself.py` | BAE 自己更新：小框自己出来、下载有进度、重启成新版并打开原来的工程、用户放的文件还在；再来一个一启动就退出的新版，换回上一版并说明。要两份用测试公钥编的 BAE（文件开头写着怎么编），所以不在总入口里 |
