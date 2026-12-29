@@ -8,40 +8,10 @@ use bae_model::{Command, CommandError, FrameRate, PrimPath, PrimType, Transactio
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use crate::query;
 use crate::util::{ensure_unlocked, fail, set};
 
 /// The file's own frame rate, kept while an assumed rate is in use.
 pub use bae_model::asset::attrs::FRAME_RATE as FILE_FRAME_RATE;
-
-/// Layers that were made while the item was longer end where the file does,
-/// where nothing of its interpretation says that they keep their times
-/// ([`bae_model::asset::interpreted_end`]).
-fn end_with_the_file(tx: &mut Transaction<'_>, item: &PrimPath) -> Result<(), CommandError> {
-    let view = tx.stage().prim(item);
-    if view.is_some_and(|v| bae_model::asset::interpreted_end(&v).is_some()) {
-        return Ok(());
-    }
-    for layer in crate::layer::layers_showing(tx.stage(), std::slice::from_ref(item)) {
-        let Some(end) = query::source_duration(tx.stage(), &layer) else {
-            continue;
-        };
-        if query::is_remapped(tx.stage(), &layer) {
-            continue;
-        }
-        let was = query::layer_timing(tx.stage(), &layer);
-        let now = was.ending_at(end);
-        for (attr, was, now) in [
-            ("in_point", was.in_point, now.in_point),
-            ("out_point", was.out_point, now.out_point),
-        ] {
-            if was != now {
-                set(tx, &layer, attr, Value::Time(now))?;
-            }
-        }
-    }
-    Ok(())
-}
 
 pub struct InterpretFootage;
 
@@ -169,7 +139,6 @@ impl Command for InterpretFootage {
                     false => set(tx, item, "color_space", Value::String(space.clone()))?,
                 }
             }
-            let mut file_rate_again = false;
             if p.use_file_frame_rate {
                 if let Some(rate) = file_rate {
                     set(tx, item, "frame_rate", rate)?;
@@ -178,7 +147,6 @@ impl Command for InterpretFootage {
                         attr: FILE_FRAME_RATE.into(),
                         value: None,
                     })?;
-                    file_rate_again = true;
                 }
             } else if let Some(fps) = p.frame_rate {
                 // Keep the file's rate the first time another is assumed.
@@ -200,9 +168,6 @@ impl Command for InterpretFootage {
             // Kept when it is once, too: the item may have been longer.
             if let Some(n) = p.loop_count {
                 set(tx, item, bae_model::asset::LOOP, Value::Int(n))?;
-            }
-            if file_rate_again {
-                end_with_the_file(tx, item)?;
             }
         }
         Ok(())

@@ -3839,6 +3839,228 @@ fn import_replace_usage_swaps_every_user_in_one_step() {
     );
 }
 
+/// Footage layers keep their stored in/out points and clamp to the source's
+/// end only when read/shown, so replacing with a shorter movie, sequence, or
+/// audio source and back to a longer one (or solid/still) restores the
+/// original out point (AE 26.2.1, #2779).
+#[test]
+fn footage_layer_keeps_stored_out_point_across_source_replacements() {
+    let dir = tempfile::tempdir().unwrap();
+    let make_file = |name: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, name.as_bytes()).unwrap();
+        path
+    };
+    let long_mov_file = make_file("long.mov");
+    let short_mov_file = make_file("short.mov");
+    let still_file = make_file("still.png");
+    let long_wav_file = make_file("long.wav");
+    let short_wav_file = make_file("short.wav");
+
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let import = |fx: &mut Fx, path: &std::path::Path, attrs: serde_json::Value| {
+        let out = fx.run(
+            "item.import",
+            json!({"files": [{"path": path, "attrs": attrs}]}),
+        );
+        p(out["items"][0].as_str().unwrap())
+    };
+    let movie_attrs = |secs: i64| {
+        json!({
+            "width": {"type": "int", "value": 640},
+            "height": {"type": "int", "value": 360},
+            "frame_rate": {"type": "frame_rate", "value": [30, 1]},
+            "duration": {"type": "time", "value": secs * SEC},
+        })
+    };
+    let audio_attrs = |secs: i64| {
+        json!({
+            "has_video": {"type": "bool", "value": false},
+            "has_audio": {"type": "bool", "value": true},
+            "duration": {"type": "time", "value": secs * SEC},
+        })
+    };
+    let still_attrs = json!({
+        "width": {"type": "int", "value": 640},
+        "height": {"type": "int", "value": 360},
+        "has_audio": {"type": "bool", "value": false},
+        "duration": {"type": "time", "value": 5 * SEC},
+    });
+
+    let long_mov = import(&mut fx, &long_mov_file, movie_attrs(3));
+    let short_mov = import(&mut fx, &short_mov_file, movie_attrs(1));
+    let still = import(&mut fx, &still_file, still_attrs);
+    let long_wav = import(&mut fx, &long_wav_file, audio_attrs(3));
+    let short_wav = import(&mut fx, &short_wav_file, audio_attrs(1));
+
+    let shown = |fx: &Fx, l: &PrimPath| {
+        let t = query::layer_timing(&fx.stage, l);
+        (t.in_point.0 / SEC, t.out_point.0 / SEC)
+    };
+    let stored = |fx: &Fx, l: &PrimPath| {
+        let t = query::stored_timing(&fx.stage, l);
+        (t.in_point.0 / SEC, t.out_point.0 / SEC)
+    };
+
+    // 1. Movie starting at 1s with out_point 3s: short (1s) -> 2s, long (3s) -> 3s.
+    let layer = fx.layer(&comp, "footage", json!({"source": long_mov}));
+    fx.run("layer.shift_time", json!({"layers": [layer], "delta": SEC}));
+    fx.run(
+        "layer.trim",
+        json!({"layers": [layer], "out_point": 3 * SEC}),
+    );
+    assert_eq!(shown(&fx, &layer), (1, 3));
+    fx.run(
+        "layer.replace_source",
+        json!({"layers": [layer], "source": short_mov}),
+    );
+    assert_eq!(shown(&fx, &layer), (1, 2));
+    assert_eq!(stored(&fx, &layer), (1, 3));
+    fx.run(
+        "layer.replace_source",
+        json!({"layers": [layer], "source": long_mov}),
+    );
+    assert_eq!(shown(&fx, &layer), (1, 3));
+
+    // 2. In point past the shorter source's end: (2, 3) -> (1, 1) -> (2, 3).
+    let trimmed = fx.layer(&comp, "footage", json!({"source": long_mov}));
+    fx.run(
+        "layer.trim",
+        json!({"layers": [trimmed], "in_point": 2 * SEC, "out_point": 3 * SEC}),
+    );
+    fx.run(
+        "layer.replace_source",
+        json!({"layers": [trimmed], "source": short_mov}),
+    );
+    assert_eq!(shown(&fx, &trimmed), (1, 1));
+    assert_eq!(stored(&fx, &trimmed), (2, 3));
+    fx.run(
+        "layer.replace_source",
+        json!({"layers": [trimmed], "source": long_mov}),
+    );
+    assert_eq!(shown(&fx, &trimmed), (2, 3));
+
+    // 3. Stretched 200%: (0, 6) -> (0, 2) -> (0, 6).
+    let stretched = fx.layer(&comp, "footage", json!({"source": long_mov}));
+    fx.run(
+        "attr.set",
+        json!({"path": stretched, "attr": "stretch", "value": {"type": "float", "value": 200.0}}),
+    );
+    fx.run(
+        "layer.trim",
+        json!({"layers": [stretched], "out_point": 6 * SEC}),
+    );
+    assert_eq!(shown(&fx, &stretched), (0, 6));
+    fx.run(
+        "layer.replace_source",
+        json!({"layers": [stretched], "source": short_mov}),
+    );
+    assert_eq!(shown(&fx, &stretched), (0, 2));
+    fx.run(
+        "layer.replace_source",
+        json!({"layers": [stretched], "source": long_mov}),
+    );
+    assert_eq!(shown(&fx, &stretched), (0, 6));
+
+    // 4. Time-remapped movie keeps its out point even with a shorter source.
+    let remapped = fx.layer(&comp, "footage", json!({"source": long_mov}));
+    fx.run(
+        "layer.time_remap",
+        json!({"layers": [remapped], "enabled": true}),
+    );
+    fx.run(
+        "layer.replace_source",
+        json!({"layers": [remapped], "source": short_mov}),
+    );
+    assert_eq!(shown(&fx, &remapped), (0, 3));
+
+    // 5. Solid and still picture have no end: (0, 5) -> short (0, 1) -> back to (0, 5).
+    let solid_layer = fx.layer(&comp, "solid", json!({}));
+    let solid_item = fx
+        .value(&solid_layer, "source")
+        .unwrap()
+        .as_prim_ref()
+        .unwrap()
+        .clone();
+    fx.run(
+        "layer.trim",
+        json!({"layers": [solid_layer], "out_point": 5 * SEC}),
+    );
+    fx.run(
+        "layer.replace_source",
+        json!({"layers": [solid_layer], "source": short_mov}),
+    );
+    assert_eq!(shown(&fx, &solid_layer), (0, 1));
+    fx.run(
+        "layer.replace_source",
+        json!({"layers": [solid_layer], "source": solid_item}),
+    );
+    assert_eq!(shown(&fx, &solid_layer), (0, 5));
+    fx.run(
+        "layer.replace_source",
+        json!({"layers": [solid_layer], "source": short_mov}),
+    );
+    assert_eq!(shown(&fx, &solid_layer), (0, 1));
+    fx.run(
+        "layer.replace_source",
+        json!({"layers": [solid_layer], "source": still}),
+    );
+    assert_eq!(shown(&fx, &solid_layer), (0, 5));
+
+    // 6. Audio-only footage also clamps to source duration and restores.
+    let audio_layer = fx.layer(&comp, "footage", json!({"source": long_wav}));
+    assert_eq!(shown(&fx, &audio_layer), (0, 3));
+    fx.run(
+        "layer.replace_source",
+        json!({"layers": [audio_layer], "source": short_wav}),
+    );
+    assert_eq!(shown(&fx, &audio_layer), (0, 1));
+    fx.run(
+        "layer.replace_source",
+        json!({"layers": [audio_layer], "source": long_wav}),
+    );
+    assert_eq!(shown(&fx, &audio_layer), (0, 3));
+
+    // 7. item.replace_file replacing a movie item with a shorter file and back.
+    let replaced_item = import(&mut fx, &long_mov_file, movie_attrs(3));
+    let file_layer = fx.layer(&comp, "footage", json!({"source": replaced_item}));
+    assert_eq!(shown(&fx, &file_layer), (0, 3));
+    fx.run(
+        "item.replace_file",
+        json!({"item": replaced_item, "file": {"path": short_mov_file, "attrs": movie_attrs(1)}}),
+    );
+    assert_eq!(shown(&fx, &file_layer), (0, 1));
+    assert_eq!(stored(&fx, &file_layer), (0, 3));
+    fx.run(
+        "item.replace_file",
+        json!({"item": replaced_item, "file": {"path": long_mov_file, "attrs": movie_attrs(3)}}),
+    );
+    assert_eq!(shown(&fx, &file_layer), (0, 3));
+
+    // 8. Interpret Footage (assumed frame rate -> file frame rate -> slower assumed rate).
+    fx.run(
+        "footage.interpret",
+        json!({"items": [replaced_item], "frame_rate": 15.0}),
+    );
+    fx.run(
+        "layer.trim",
+        json!({"layers": [file_layer], "out_point": 6 * SEC}),
+    );
+    assert_eq!(shown(&fx, &file_layer), (0, 6));
+    fx.run(
+        "footage.interpret",
+        json!({"items": [replaced_item], "use_file_frame_rate": true}),
+    );
+    assert_eq!(shown(&fx, &file_layer), (0, 3));
+    assert_eq!(stored(&fx, &file_layer), (0, 6));
+    fx.run(
+        "footage.interpret",
+        json!({"items": [replaced_item], "frame_rate": 15.0}),
+    );
+    assert_eq!(shown(&fx, &file_layer), (0, 6));
+}
+
 #[test]
 fn default_numbers_in_one_transaction_follow_renames_and_deletes() {
     let mut fx = Fx::new();
