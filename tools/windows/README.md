@@ -56,6 +56,7 @@ python tools/windows/run_all.py path/to/bae.exe out paste_keys # 只跑一个
 | `releases_page.py` | `update_itself.py` 用的假发布页，Mac 那边（`tools/mac/update_itself.py`）也用它 |
 | `bae_window.py` | 公用部分，不是测试 |
 | `run_all.py` | 总入口 |
+| `guides_and_axes.py` | 参考线：右键菜单、改位置和颜色、拖动带着颜色、存成模板（`nul` 这种名字不收）、放进大一倍的合成；Bahnschrift 的粗细用滑块拖；脚本面板拉宽时按钮跟着变宽；从资源管理器拖图进项目面板，鼠标下的文件夹亮起来。约 5 分钟，手动运行 |
 
 ## 加一个测试
 
