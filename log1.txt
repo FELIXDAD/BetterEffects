@@ -1,0 +1,710 @@
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded arrayvec v0.7.8
+  Downloaded fdeflate v0.3.7
+  Downloaded after-effects-sys v0.4.0
+  Downloaded arref v0.1.0
+  Downloaded ahash v0.8.12
+  Downloaded hashbrown v0.16.1
+  Downloaded adler2 v2.0.1
+  Downloaded aho-corasick v1.1.5
+  Downloaded allocator-api2 v0.2.21
+  Downloaded arc-swap v1.9.5
+  Downloaded byteorder-lite v0.1.0
+  Downloaded chrono v0.4.45
+  Downloaded clang-sys v1.9.1
+  Downloaded blake3 v1.8.7
+  Downloaded cfg_aliases v0.2.2
+  Downloaded constant_time_eq v0.4.2
+  Downloaded stable_deref_trait v1.2.1
+  Downloaded bytemuck v1.25.2
+  Downloaded clap_lex v1.1.2
+  Downloaded windows-implement v0.60.2
+  Downloaded anstyle v1.0.14
+  Downloaded bytes v1.12.2
+  Downloaded anstyle-query v1.1.5
+  Downloaded anstyle-wincon v3.0.11
+  Downloaded append-only-bytes v0.1.12
+  Downloaded bit-set v0.10.0
+  Downloaded bit-vec v0.9.1
+  Downloaded cfg-if v1.0.5
+  Downloaded clap_builder v4.6.7
+  Downloaded smallvec v1.16.6
+  Downloaded cexpr v0.6.0
+  Downloaded cobs v0.3.0
+  Downloaded codespan-reporting v0.13.1
+  Downloaded colorchoice v1.0.5
+  Downloaded constant_time_eq v0.6.1
+  Downloaded cpufeatures v0.3.1
+  Downloaded dirs-sys v0.5.0
+  Downloaded embedded-io v0.6.1
+  Downloaded hash32 v0.3.1
+  Downloaded icu_locale_core v2.4.0
+  Downloaded roxmltree v0.21.2
+  Downloaded rquickjs v0.15.0
+  Downloaded rustc-hash v1.1.0
+  Downloaded rustversion v1.0.23
+  Downloaded schemars v1.2.3
+  Downloaded scopeguard v1.2.0
+  Downloaded semver v1.0.28
+  Downloaded serde_core v1.0.229
+  Downloaded anstream v1.0.0
+  Downloaded archery v1.2.3
+  Downloaded bytemuck_derive v1.12.1
+  Downloaded darling_macro v0.20.11
+  Downloaded directories v6.0.0
+  Downloaded document-features v0.2.12
+  Downloaded dyn-clone v1.0.20
+  Downloaded enum-as-inner v0.6.1
+  Downloaded generic-btree v0.10.8
+  Downloaded rustc-hash v2.1.3
+  Downloaded rustc_version v0.4.1
+  Downloaded safe_arch v0.7.4
+  Downloaded serde_spanned v1.1.3
+  Downloaded anstyle-parse v1.0.0
+  Downloaded anyhow v1.0.104
+  Downloaded arbitrary v1.5.0
+  Downloaded yansi v1.0.1
+  Downloaded derive_arbitrary v1.5.0
+  Downloaded heck v0.4.1
+  Downloaded sharded-slab v0.1.7
+  Downloaded color v0.3.3
+  Downloaded crossbeam-deque v0.8.8
+  Downloaded embedded-io v0.4.0
+  Downloaded hash32 v0.2.1
+  Downloaded svg_fmt v0.4.5
+  Downloaded enum-as-inner v0.5.1
+  Downloaded heck v0.5.0
+  Downloaded icu_locale_fallback_data v2.3.0
+  Downloaded itoa v1.0.19
+  Downloaded lazy_static v1.5.1
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded shlex v1.3.0
+  Downloaded shlex v2.0.1
+  Downloaded simd-adler32 v0.3.10
+  Downloaded utf8_iter v1.1.0
+  Downloaded version_check v0.9.5
+  Downloaded wgpu-core-deps-windows-linux-android v30.0.2
+  Downloaded wgpu-naga-bridge v30.0.2
+  Downloaded windows-interface v0.59.3
+  Downloaded windows-link v0.2.1
+  Downloaded windows-numerics v0.3.1
+  Downloaded windows-result v0.4.1
+  Downloaded windows-strings v0.5.1
+  Downloaded windows-threading v0.2.1
+  Downloaded zerofrom v0.1.8
+  Downloaded zerofrom-derive v0.1.8
+  Downloaded zeroize_derive v1.5.0
+  Downloaded crc32fast v1.5.5
+  Downloaded crossbeam-epoch v0.9.21
+  Downloaded either v1.19.0
+  Downloaded ensure-cov v0.1.0
+  Downloaded equivalent v1.0.3
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded fnv v1.0.7
+  Downloaded futures-core v0.3.34
+  Downloaded glob v0.3.4
+  Downloaded guillotiere v0.7.0
+  Downloaded icu_locale_fallback v2.3.0
+  Downloaded ident_case v1.0.1
+  Downloaded is_terminal_polyfill v1.70.2
+  Downloaded loro_fractional_index v1.18.0
+  Downloaded matchers v0.2.0
+  Downloaded md5 v0.7.0
+  Downloaded num-complex v0.4.6
+  Downloaded num-iter v0.1.46
+  Downloaded once_cell_polyfill v1.70.2
+  Downloaded pin-project-lite v0.2.18
+  Downloaded pollster v0.4.0
+  Downloaded ref-cast v1.0.27
+  Downloaded relative-path v2.0.3
+  Downloaded schemars_derive v1.2.3
+  Downloaded serde_columnar v0.3.14
+  Downloaded serde_columnar_derive v0.3.7
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded strsim v0.11.1
+  Downloaded synstructure v0.14.0
+  Downloaded thiserror v1.0.69
+  Downloaded thiserror v2.0.21
+  Downloaded thiserror-impl v2.0.21
+  Downloaded thread_local v1.1.10
+  Downloaded tinystr v0.8.5
+  Downloaded toml_writer v1.2.0+spec-1.1.0
+  Downloaded tracing-log v0.2.0
+  Downloaded utf8parse v0.2.2
+  Downloaded utf_types v1.0.0
+  Downloaded windows-collections v0.3.2
+  Downloaded windows-future v0.3.2
+  Downloaded writeable v0.6.4
+  Downloaded xxhash-rust v0.8.21
+  Downloaded yoke-derive v0.8.4
+  Downloaded zerovec-derive v0.11.7
+  Downloaded zmij v1.0.23
+  Downloaded zune-core v0.5.3
+  Downloaded autocfg v1.5.1
+  Downloaded byteorder v1.5.0
+  Downloaded clap v4.6.8
+  Downloaded crossbeam-utils v0.8.23
+  Downloaded darling v0.20.11
+  Downloaded diff v0.1.13
+  Downloaded displaydoc v0.2.7
+  Downloaded effectcraft-psd v0.9.2
+  Downloaded enum_dispatch v0.3.13
+  Downloaded fastrand v2.5.0
+  Downloaded foldhash v0.2.0
+  Downloaded font-types v0.12.7
+  Downloaded getrandom v0.2.17
+  Downloaded leb128 v0.2.7
+  Downloaded linebender_resource_handle v0.1.1
+  Downloaded loro-delta v1.18.0
+  Downloaded loro-kv-store v1.18.0
+  Downloaded lz4_flex v0.11.7
+  Downloaded num-integer v0.1.47
+  Downloaded num-rational v0.4.2
+  Downloaded num-traits v0.2.19
+  Downloaded once_cell v1.21.4
+  Downloaded peniko v0.6.1
+  Downloaded polycool v0.4.0
+  Downloaded postcard v1.1.3
+  Downloaded rust-motion-color v1.1.0
+  Downloaded serde_derive v1.0.229
+  Downloaded spin v0.9.9
+  Downloaded static_assertions v1.1.0
+  Downloaded tempfile v3.27.0
+  Downloaded thiserror-impl v1.0.69
+  Downloaded toml_datetime v1.1.3+spec-1.1.0
+  Downloaded toml_parser v1.1.5+spec-1.1.0
+  Downloaded tracing-attributes v0.1.31
+  Downloaded tracing-core v0.1.36
+  Downloaded twox-hash v2.1.5
+  Downloaded unicode-ident v1.0.27
+  Downloaded windows-core v0.62.2
+  Downloaded yoke v0.8.4
+  Downloaded zeroize v1.9.2
+  Downloaded bitflags v2.13.2
+  Downloaded cc v1.11.2
+  Downloaded darling_core v0.20.11
+  Downloaded fontique v0.13.0
+  Downloaded futures-intrusive v0.5.0
+  Downloaded getrandom v0.3.4
+  Downloaded getrandom v0.4.3
+  Downloaded glifo v0.2.0
+  Downloaded gpu-allocator v0.28.0
+  Downloaded half v2.7.1
+  Downloaded heapless v0.7.17
+  Downloaded heapless v0.8.0
+  Downloaded icu_collections v2.3.0
+  Downloaded icu_normalizer_data v2.3.0
+  Downloaded icu_provider v2.4.0
+  Downloaded imbl-sized-chunks v0.2.0
+  Downloaded litemap v0.8.3
+  Downloaded memmap2 v0.9.12
+  Downloaded miniz_oxide v0.8.9
+  Downloaded parley_engine v0.13.0
+  Downloaded ruzstd v0.9.1
+  Downloaded tinyvec v1.13.3
+  Downloaded toml v1.2.1+spec-1.1.0
+  Downloaded uuid v1.29.3
+  Downloaded vello v0.12.0
+  Downloaded vello_encoding v0.12.0
+  Downloaded euclid v0.22.14
+  Downloaded flate2 v1.1.11
+  Downloaded indexmap v2.14.2
+  Downloaded libloading v0.8.9
+  Downloaded memchr v2.8.3
+  Downloaded minimal-lexical v0.2.1
+  Downloaded miniz_oxide v0.9.1
+  Downloaded num-bigint v0.4.8
+  Downloaded png v0.18.1
+  Downloaded prettyplease v0.2.37
+  Downloaded rand_chacha v0.3.1
+  Downloaded rquickjs-core v0.15.0
+  Downloaded serde v1.0.229
+  Downloaded zerotrie v0.2.5
+  Downloaded zune-jpeg v0.5.15
+  Downloaded heapless v0.9.4
+  Downloaded icu_properties v2.3.0
+  Downloaded itertools v0.12.1
+  Downloaded quote v1.0.47
+  Downloaded rand_core v0.6.4
+  Downloaded rust-motion-psd v1.1.0
+  Downloaded typed-path v0.13.0
+  Downloaded unicode-normalization v0.1.26
+  Downloaded vello_cpu v0.1.0
+  Downloaded wide v0.7.33
+  Downloaded hashbrown v0.17.1
+  Downloaded icu_properties_data v2.3.0
+  Downloaded imbl v7.0.2
+  Downloaded itertools v0.11.0
+  Downloaded kurbo v0.13.1
+  Downloaded serde_json v1.0.154
+  Downloaded wgpu-types v30.0.2
+  Downloaded zerocopy-derive v0.8.63
+  Downloaded zerovec v0.11.9
+  Downloaded fearless_simd v0.4.1
+  Downloaded moxcms v0.8.1
+  Downloaded quick_cache v0.6.24
+  Downloaded rand v0.8.8
+  Downloaded regex v1.13.2
+  Downloaded wgpu v30.0.2
+  Downloaded zip v9.8.0
+  Downloaded bindgen v0.72.1
+  Downloaded libm v0.2.16
+  Downloaded rust-motion-cms v1.1.0
+  Downloaded tracing-subscriber v0.3.23
+  Downloaded unicode-width v0.2.3
+  Downloaded winnow v1.0.5
+  Downloaded zlib-rs v0.6.8
+  Downloaded image v0.25.10
+  Downloaded profiling v1.0.18
+  Downloaded regex-syntax v0.8.12
+  Downloaded syn v1.0.109
+  Downloaded harfrust v0.15.0
+  Downloaded parley_emoji v0.13.0
+  Downloaded range-alloc v0.1.5
+  Downloaded zerocopy v0.8.63
+  Downloaded log v0.4.35
+  Downloaded presser v0.3.1
+  Downloaded rand_core v0.9.5
+  Downloaded rand_xoshiro v0.7.0
+  Downloaded raw-window-handle v0.6.2
+  Downloaded loro v1.18.0
+  Downloaded syn v3.0.10
+  Downloaded icu_normalizer v2.3.0
+  Downloaded naga-types v30.0.2
+  Downloaded num v0.4.3
+  Downloaded option-ext v0.2.0
+  Downloaded potential_utf v0.1.6
+  Downloaded pretty_assertions v1.4.1
+  Downloaded proc-macro2 v1.0.107
+  Downloaded renderdoc-sys v1.1.0
+  Downloaded skrifa v0.44.0
+  Downloaded skrifa v0.49.0
+  Downloaded syn v2.0.119
+  Downloaded lock_api v0.4.14
+  Downloaded loro-rle v1.6.0
+  Downloaded loro-thunderdome v0.6.2
+  Downloaded nonmax v0.5.5
+  Downloaded nu-ansi-term v0.50.3
+  Downloaded parlance v0.1.1
+  Downloaded parley_data v0.13.0
+  Downloaded ppv-lite86 v0.2.21
+  Downloaded rayon-core v1.13.0
+  Downloaded ordered-float v5.5.1
+  Downloaded parking_lot_core v0.9.12
+  Downloaded ufbx v0.11.8
+  Downloaded litrs v1.0.1
+  Downloaded parking_lot v0.12.5
+  Downloaded nom v7.1.3
+  Downloaded rayon v1.12.0
+  Downloaded parley v0.13.0
+  Downloaded tracing v0.1.44
+  Downloaded regex-automata v0.4.19
+  Downloaded glam v0.34.3
+  Downloaded libc v0.2.191
+  Downloaded linesweeper v0.5.0
+  Downloaded naga v30.0.2
+  Downloaded read-fonts v0.46.0
+  Downloaded read-fonts v0.41.0
+  Downloaded pxfm v0.1.30
+  Downloaded rquickjs-sys v0.15.0
+  Downloaded windows-sys v0.61.2
+  Downloaded icu_segmenter_data v2.3.0
+  Downloaded icu_segmenter v2.3.0
+  Downloaded windows v0.62.2
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling serde_core v1.0.229
+   Compiling serde v1.0.229
+    Checking windows-link v0.2.1
+   Compiling autocfg v1.5.1
+    Checking cfg-if v1.0.5
+   Compiling libm v0.2.16
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+    Checking stable_deref_trait v1.2.1
+   Compiling num-traits v0.2.19
+    Checking foldhash v0.2.0
+    Checking once_cell v1.21.4
+    Checking equivalent v1.0.3
+    Checking allocator-api2 v0.2.21
+   Compiling zerocopy v0.8.63
+   Compiling thiserror v2.0.21
+    Checking hashbrown v0.17.1
+    Checking scopeguard v1.2.0
+   Compiling find-msvc-tools v0.1.15
+    Checking lock_api v0.4.14
+   Compiling zlib-rs v0.6.8
+   Compiling shlex v2.0.1
+   Compiling zmij v1.0.23
+   Compiling cc v1.11.2
+   Compiling flate2 v1.1.11
+   Compiling parking_lot_core v0.9.12
+    Checking windows-sys v0.61.2
+   Compiling synstructure v0.14.0
+    Checking indexmap v2.14.2
+    Checking either v1.19.0
+    Checking byteorder v1.5.0
+    Checking simd-adler32 v0.3.10
+    Checking adler2 v2.0.1
+    Checking memchr v2.8.3
+   Compiling cfg_aliases v0.2.2
+    Checking hashbrown v0.16.1
+   Compiling serde_json v1.0.154
+   Compiling crc32fast v1.5.5
+   Compiling rustversion v1.0.23
+   Compiling serde_derive v1.0.229
+   Compiling bytemuck_derive v1.12.1
+   Compiling thiserror-impl v2.0.21
+    Checking bytemuck v1.25.2
+   Compiling zerofrom-derive v0.1.8
+   Compiling yoke-derive v0.8.4
+   Compiling zerocopy-derive v0.8.63
+    Checking smallvec v1.16.6
+    Checking arrayvec v0.7.8
+    Checking parking_lot v0.12.5
+    Checking itoa v1.0.19
+   Compiling semver v1.0.28
+   Compiling rustc_version v0.4.1
+    Checking miniz_oxide v0.9.1
+    Checking zerofrom v0.1.8
+    Checking num-integer v0.1.47
+   Compiling fnv v1.0.7
+    Checking log v0.4.35
+   Compiling strsim v0.11.1
+   Compiling ident_case v1.0.1
+   Compiling darling_core v0.20.11
+    Checking yoke v0.8.4
+   Compiling heapless v0.7.17
+   Compiling blake3 v1.8.7
+    Checking tracing-core v0.1.36
+    Checking rustc-hash v2.1.3
+   Compiling thiserror v1.0.69
+    Checking num-bigint v0.4.8
+   Compiling thiserror-impl v1.0.69
+    Checking hash32 v0.2.1
+    Checking itertools v0.11.0
+    Checking spin v0.9.9
+    Checking constant_time_eq v0.4.2
+    Checking cpufeatures v0.3.1
+   Compiling getrandom v0.3.4
+   Compiling version_check v0.9.5
+   Compiling ahash v0.8.12
+    Checking num-rational v0.4.2
+    Checking num-iter v0.1.46
+   Compiling tracing-attributes v0.1.31
+    Checking cobs v0.3.0
+    Checking hash32 v0.3.1
+    Checking num-complex v0.4.6
+    Checking getrandom v0.2.17
+   Compiling syn v1.0.109
+    Checking pin-project-lite v0.2.18
+   Compiling getrandom v0.4.3
+   Compiling heapless v0.9.4
+    Checking ppv-lite86 v0.2.21
+    Checking rand_core v0.6.4
+    Checking num v0.4.3
+    Checking postcard v1.1.3
+   Compiling windows-interface v0.59.3
+   Compiling windows-implement v0.60.2
+    Checking tracing v0.1.44
+   Compiling derive_arbitrary v1.5.0
+   Compiling darling_macro v0.20.11
+    Checking thread_local v1.1.10
+    Checking windows-result v0.4.1
+    Checking windows-strings v0.5.1
+   Compiling heapless v0.8.0
+    Checking append-only-bytes v0.1.12
+   Compiling heck v0.5.0
+   Compiling enum-as-inner v0.6.1
+    Checking windows-core v0.62.2
+    Checking loro-rle v1.6.0
+    Checking rand_chacha v0.3.1
+   Compiling darling v0.20.11
+   Compiling serde_columnar_derive v0.3.7
+    Checking arbitrary v1.5.0
+    Checking safe_arch v0.7.4
+    Checking bitflags v2.13.2
+    Checking twox-hash v2.1.5
+    Checking loro-thunderdome v0.6.2
+    Checking leb128 v0.2.7
+    Checking nonmax v0.5.5
+    Checking arref v0.1.0
+   Compiling heck v0.4.1
+    Checking rand_core v0.9.5
+    Checking rand_xoshiro v0.7.0
+    Checking generic-btree v0.10.8
+    Checking lz4_flex v0.11.7
+    Checking wide v0.7.33
+    Checking rand v0.8.8
+    Checking quick_cache v0.6.24
+   Compiling constant_time_eq v0.6.1
+    Checking xxhash-rust v0.8.21
+    Checking diff v0.1.13
+    Checking archery v1.2.3
+   Compiling ref-cast v1.0.27
+    Checking imbl-sized-chunks v0.2.0
+    Checking ensure-cov v0.1.0
+    Checking bytes v1.12.2
+    Checking yansi v1.0.1
+    Checking pretty_assertions v1.4.1
+    Checking imbl v7.0.2
+    Checking loro_fractional_index v1.18.0
+   Compiling enum_dispatch v0.3.13
+   Compiling zeroize_derive v1.5.0
+   Compiling enum-as-inner v0.5.1
+   Compiling ref-cast-impl v1.0.27
+    Checking loro-delta v1.18.0
+    Checking itertools v0.12.1
+   Compiling serde_derive_internals v0.30.0
+    Checking serde_columnar v0.3.14
+    Checking loro-common v1.18.0 (D:\a\BetterEffects\BetterEffects\vendor\loro-common)
+    Checking loro-kv-store v1.18.0
+    Checking windows-threading v0.2.1
+    Checking md5 v0.7.0
+    Checking windows-future v0.3.2
+    Checking zeroize v1.9.2
+    Checking windows-collections v0.3.2
+    Checking windows-numerics v0.3.1
+   Compiling bae-model v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-model)
+    Checking dyn-clone v1.0.20
+    Checking tinyvec v1.13.3
+    Checking typed-path v0.13.0
+    Checking unicode-normalization v0.1.26
+    Checking windows v0.62.2
+    Checking zip v9.8.0
+   Compiling zerovec-derive v0.11.7
+    Checking loro-internal v1.18.0 (D:\a\BetterEffects\BetterEffects\vendor\loro-internal)
+   Compiling rquickjs-sys v0.15.0
+   Compiling schemars_derive v1.2.3
+    Checking once_cell_polyfill v1.70.2
+    Checking anstyle v1.0.14
+    Checking utf8parse v0.2.2
+    Checking rustc-hash v1.1.0
+    Checking naga-types v30.0.2
+    Checking anstyle-parse v1.0.0
+    Checking anstyle-wincon v3.0.11
+    Checking loro v1.18.0
+    Checking zerovec v0.11.9
+   Compiling displaydoc v0.2.7
+   Compiling naga v30.0.2
+    Checking anstyle-query v1.1.5
+    Checking colorchoice v1.0.5
+    Checking unicode-width v0.2.3
+   Compiling crossbeam-utils v0.8.23
+    Checking is_terminal_polyfill v1.70.2
+    Checking bit-vec v0.9.1
+    Checking bit-set v0.10.0
+    Checking anstream v1.0.0
+    Checking codespan-reporting v0.13.1
+    Checking half v2.7.1
+    Checking polycool v0.4.0
+    Checking font-types v0.12.7
+    Checking libloading v0.8.9
+    Checking clap_lex v1.1.2
+    Checking writeable v0.6.4
+    Checking raw-window-handle v0.6.2
+    Checking static_assertions v1.1.0
+    Checking lazy_static v1.5.1
+    Checking linebender_resource_handle v0.1.1
+    Checking option-ext v0.2.0
+   Compiling crossbeam-epoch v0.9.21
+   Compiling anyhow v1.0.104
+    Checking dirs-sys v0.5.0
+    Checking sharded-slab v0.1.7
+    Checking wgpu-types v30.0.2
+    Checking clap_builder v4.6.7
+    Checking read-fonts v0.46.0
+    Checking kurbo v0.13.1
+    Checking schemars v1.2.3
+    Checking tracing-log v0.2.0
+    Checking arc-swap v1.9.5
+   Compiling wgpu-hal v30.0.2 (D:\a\BetterEffects\BetterEffects\vendor\wgpu-hal)
+    Checking nu-ansi-term v0.50.3
+    Checking presser v0.3.1
+   Compiling crossbeam-deque v0.8.8
+    Checking gpu-allocator v0.28.0
+    Checking wgpu-naga-bridge v30.0.2
+    Checking tracing-subscriber v0.3.23
+    Checking bae-app v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-app)
+    Checking rquickjs-core v0.15.0
+    Checking clap v4.6.8
+    Checking directories v6.0.0
+    Checking tinystr v0.8.5
+    Checking miniz_oxide v0.8.9
+   Compiling bae-anim v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-anim)
+    Checking ordered-float v5.5.1
+    Checking range-alloc v0.1.5
+    Checking profiling v1.0.18
+   Compiling rayon-core v1.13.0
+    Checking litemap v0.8.3
+    Checking renderdoc-sys v1.1.0
+    Checking rquickjs v0.15.0
+    Checking icu_locale_core v2.4.0
+    Checking bae-platform v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-platform)
+    Checking zerotrie v0.2.5
+    Checking potential_utf v0.1.6
+    Checking color v0.3.3
+   Compiling wgpu-core v30.0.2 (D:\a\BetterEffects\BetterEffects\vendor\wgpu-core)
+    Checking euclid v0.22.14
+    Checking glam v0.34.3
+    Checking utf_types v1.0.0
+    Checking svg_fmt v0.4.5
+   Compiling litrs v1.0.1
+    Checking guillotiere v0.7.0
+    Checking utf8_iter v1.1.0
+   Compiling document-features v0.2.12
+    Checking peniko v0.6.1
+    Checking icu_provider v2.4.0
+    Checking wgpu-core-deps-windows-linux-android v30.0.2
+    Checking skrifa v0.49.0
+   Compiling wgpu v30.0.2
+    Checking rayon v1.12.0
+    Checking icu_collections v2.3.0
+    Checking fdeflate v0.3.7
+   Compiling bae-color v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-color)
+   Compiling icu_properties_data v2.3.0
+   Compiling icu_locale_fallback_data v2.3.0
+    Checking png v0.18.1
+   Compiling ufbx v0.11.8
+    Checking pxfm v0.1.30
+   Compiling icu_segmenter_data v2.3.0
+   Compiling icu_normalizer_data v2.3.0
+    Checking zune-core v0.5.3
+    Checking zune-jpeg v0.5.15
+    Checking moxcms v0.8.1
+    Checking rust-motion-cms v1.1.0
+    Checking vello_encoding v0.12.0
+   Compiling bae-render v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-render)
+   Compiling libc v0.2.191
+    Checking byteorder-lite v0.1.0
+    Checking fearless_simd v0.4.1
+    Checking futures-core v0.3.34
+    Checking pollster v0.4.0
+    Checking bae-gpu v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-gpu)
+    Checking futures-intrusive v0.5.0
+    Checking image v0.25.10
+    Checking rust-motion-color v1.1.0
+    Checking icu_properties v2.3.0
+    Checking vello_common v0.1.0 (D:\a\BetterEffects\BetterEffects\vendor\vello_common)
+    Checking icu_locale_fallback v2.3.0
+    Checking bae-package v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-package)
+    Checking parlance v0.1.1
+    Checking memmap2 v0.9.12
+    Checking fontique v0.13.0
+    Checking parley_data v0.13.0
+    Checking vello_cpu v0.1.0
+    Checking icu_normalizer v2.3.0
+    Checking icu_segmenter v2.3.0
+    Checking rust-motion-psd v1.1.0
+    Checking effectcraft-psd v0.9.2
+    Checking harfrust v0.15.0
+    Checking linesweeper v0.5.0
+    Checking uuid v1.29.3
+   Compiling bae-interop-ae v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-interop-ae)
+warning: unused variable: `now`
+    --> crates\bae-render\src\export.rs:2821:33
+     |
+2821 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                 ^^^ help: if this is intentional, prefix it with an underscore: `_now`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `drawn`
+    --> crates\bae-render\src\export.rs:2821:45
+     |
+2821 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_drawn`
+
+    Checking parley_emoji v0.13.0
+    Checking parley_engine v0.13.0
+warning: constant `STRAIGHT` is never used
+  --> crates\bae-render\src\color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INWARDS` is never used
+  --> crates\bae-render\src\color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+warning: method `for_one_frame` is never used
+   --> crates\bae-render\src\source.rs:213:19
+    |
+158 | impl GpuImage {
+    | ------------- method in this implementation
+...
+213 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+
+warning: field `revision` is never read
+  --> crates\bae-render\src\source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+
+warning: `bae-render` (lib) generated 6 warnings (run `cargo clippy --fix --lib -p bae-render -- --no-deps -D warnings` to apply 2 suggestions)
+    Checking bae-ipc v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-ipc)
+    Checking bae-interop-psd v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-interop-psd)
+   Compiling glob v0.3.4
+   Compiling clang-sys v1.9.1
+    Checking parley v0.13.0
+   Compiling prettyplease v0.2.37
+    Checking ruzstd v0.9.1
+    Checking bae-vision v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-vision)
+   Compiling bae-script v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-script)
+   Compiling regex-syntax v0.8.12
+    Checking winnow v1.0.5
+   Compiling minimal-lexical v0.2.1
+   Compiling nom v7.1.3
+   Compiling regex-automata v0.4.19
+    Checking toml_parser v1.1.5+spec-1.1.0
+    Checking bae-extendscript v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-extendscript)
+    Checking serde_spanned v1.1.3
+    Checking toml_datetime v1.1.3+spec-1.1.0
+    Checking toml_writer v1.2.0+spec-1.1.0
+   Compiling bindgen v0.72.1
+    Checking toml v1.2.1+spec-1.1.0
+   Compiling regex v1.13.2
+   Compiling cexpr v0.6.0
+   Compiling bae-effects v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-effects)
+   Compiling bae-catalog v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-catalog)
+   Compiling vello_shaders v0.12.0 (D:\a\BetterEffects\BetterEffects\vendor\vello_shaders)
+    Checking bae-aex-host v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-aex-host)
+error: missing documentation for a struct field
+  --> crates\bae-aex-host\src\stay.rs:40:5
+   |
+40 |     pub ctrl: bool,
+   |     ^^^^^^^^^^^^^^
+   |
+   = note: `-D missing-docs` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(missing_docs)]`
+
+error: missing documentation for a struct field
+  --> crates\bae-aex-host\src\stay.rs:41:5
+   |
+41 |     pub shift: bool,
+   |     ^^^^^^^^^^^^^^^
+
+error: missing documentation for a struct field
+  --> crates\bae-aex-host\src\stay.rs:42:5
+   |
+42 |     pub alt: bool,
+   |     ^^^^^^^^^^^^^
+
+error: missing documentation for a struct field
+  --> crates\bae-aex-host\src\stay.rs:45:5
+   |
+45 |     pub key: String,
+   |     ^^^^^^^^^^^^^^^
+
+error: could not compile `bae-aex-host` (lib) due to 4 previous errors
+warning: build failed, waiting for other jobs to finish...
