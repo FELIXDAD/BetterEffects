@@ -175,6 +175,7 @@ fn output(t: &OutputTemplate) -> Result<Output, &'static str> {
         ("png!", _) => ExportFormat::Png,
         ("TIF ", _) => ExportFormat::Tiff,
         ("JPEG", _) => ExportFormat::Jpeg,
+        ("TPIC", _) => ExportFormat::Targa,
         ("oEXR", _) => ExportFormat::Exr,
         ("H264", _) => ExportFormat::H264,
         ("MooV", Some("rle ")) => ExportFormat::QuickTimeAnimation,
@@ -273,6 +274,8 @@ mod tests {
         output(&web).unwrap().apply(&mut made);
         assert_eq!(made.format, ExportFormat::H264);
         assert!((made.bit_rate_mbps - 12.5).abs() < 1e-9);
+        output(&module("TPIC", None)).unwrap().apply(&mut made);
+        assert_eq!(made.format, ExportFormat::Targa);
         assert!(output(&module("8BPS", None)).is_err());
         assert!(output(&module("MooV", Some("DXD3"))).is_err());
     }

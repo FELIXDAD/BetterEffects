@@ -92,6 +92,7 @@ pub fn sequence_formats(formats: &MediaFormats) -> Vec<(String, String)> {
                     "tiff" => "TIFF".to_owned(),
                     "exr" => "OpenEXR".to_owned(),
                     "webp" => "WebP".to_owned(),
+                    "tga" => "Targa".to_owned(),
                     _ => e.to_ascii_uppercase(),
                 };
                 (e.to_ascii_lowercase(), name)

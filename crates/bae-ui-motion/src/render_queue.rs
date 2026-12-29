@@ -50,6 +50,7 @@ pub const FORMATS: &[ExportFormat] = &[
     ExportFormat::Png,
     ExportFormat::Tiff,
     ExportFormat::Jpeg,
+    ExportFormat::Targa,
     ExportFormat::Exr,
     ExportFormat::H264,
     ExportFormat::Hevc,
@@ -847,8 +848,8 @@ pub struct QueueOutput {
     /// Color: Straight (Unmatted) instead of Premultiplied (Matted); some
     /// formats fix it ([`fixed_straight`]).
     pub straight: bool,
-    /// TIFF `lzw`, an OpenEXR compression ([`EXR_COMPRESSIONS`]); `None`:
-    /// the format's default (TIFF uncompressed, EXR Piz).
+    /// TIFF `lzw`, Targa `rle`, an OpenEXR compression ([`EXR_COMPRESSIONS`]); `None`:
+    /// the format's default (TIFF and Targa uncompressed, EXR Piz).
     pub compression: Option<String>,
     /// Starting # of an image sequence; `None`: Use Comp Frame Number.
     pub start_number: Option<i64>,
@@ -1876,6 +1877,7 @@ fn export_settings(
     }
     settings.compression = match job.format {
         ExportFormat::Tiff => job.compression.clone().filter(|c| c == "lzw"),
+        ExportFormat::Targa => job.compression.clone().filter(|c| c == "rle"),
         ExportFormat::Jpeg => jpeg_quality(job.compression.as_deref())
             .map(|quality| (quality * 10).max(1).to_string()),
         ExportFormat::Exr => Some(
@@ -4174,6 +4176,7 @@ pub(crate) fn format_label(format: ExportFormat) -> &'static str {
         ExportFormat::Png => "PNG Sequence",
         ExportFormat::Tiff => "TIFF Sequence",
         ExportFormat::Jpeg => "JPEG Sequence",
+        ExportFormat::Targa => "Targa Sequence",
         ExportFormat::Wav => "Waveform Audio (WAV)",
         ExportFormat::Exr => "OpenEXR Sequence",
         ExportFormat::H264 => "H.264",
@@ -6185,6 +6188,9 @@ mod tests {
         add("unmatted.tif", ExportFormat::Tiff, 0, &|m| {
             (m.straight, m.compression) = (true, Some("lzw".into()));
         });
+        add("matted.tga", ExportFormat::Targa, 0, &|m| {
+            (m.channels, m.compression) = (Channels::RgbAlpha, Some("rle".into()));
+        });
         add("float.tif", ExportFormat::Tiff, 0, &|m| {
             (m.channels, m.bits) = (Channels::RgbAlpha, 32);
         });
@@ -6263,6 +6269,14 @@ mod tests {
             decode("unmatted.tif").pixel_f32(2, 2),
             [1.0, 0.0, 0.0, 1.0],
             "unmatted",
+        );
+        // Targa: 32 bits, run-length coded, the first row at the top.
+        let tga = bytes("matted.tga");
+        assert_eq!((tga[2], tga[16], tga[17]), (10, 32, 0x28));
+        near(
+            decode("matted.tga").pixel_f32(2, 2),
+            [0.5, 0.0, 0.0, 0.5],
+            "targa",
         );
         // Floating Point+, premultiplied (associated) alpha, uncompressed.
         let tif = bytes("float.tif");
