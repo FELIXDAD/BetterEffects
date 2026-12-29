@@ -1,0 +1,35 @@
+name: tmp market check
+on: { push: { branches: ['tmp/market-dock'] } }
+permissions: { contents: write }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0', BAE_GPU_VALIDATION: '0' }
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy: { fail-fast: false, matrix: { what: [tests] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: tmp/market-dock, path: tool, fetch-depth: 1 }
+      - uses: actions/checkout@v4
+        with: { ref: fix/panel-scroll-keeps-ids, path: src }
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers >/dev/null
+      - run: rustup toolchain install || rustup show
+        working-directory: src
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: 'market-chk-${{ matrix.what }}', cache-all-crates: true, workspaces: src }
+      - name: commands
+        working-directory: src
+        run: |
+          mkdir -p /tmp/out; set +e; S=$GITHUB_WORKSPACE/tool/stubcc; chmod +x $S
+          ( set -x; git log --oneline -1
+          case ${{ matrix.what }} in
+          tests) cargo test --no-fail-fast -p bae-ui; cargo clippy --no-deps -p bae-ui --all-targets -- -D warnings; cargo test --no-fail-fast -p bae-ui-motion --lib -- effects:: project:: timeline:: panels:: 2>&1 | grep -v 'instance.rs:65'; echo "=== the new test with the ids as they were"; sed -i 's/let id = Id::new((.bae-panel contents., panel));/let id = ui.id().with(("bae-panel contents", panel));/' crates/bae-ui/src/dock.rs; git diff --stat; cargo test -p bae-ui --lib -- remembers_what_was_opened keeps_the_keyboard;;
+          win) T=x86_64-pc-windows-msvc; rustup target add $T; export CC_x86_64_pc_windows_msvc=$S CXX_x86_64_pc_windows_msvc=$S AR_x86_64_pc_windows_msvc=$S; cargo clippy --no-deps --all-targets --target $T -p bae -p bae-ui-market -- -D warnings;;
+          mac) T=aarch64-apple-darwin; rustup target add $T; export CC_aarch64_apple_darwin=$S CXX_aarch64_apple_darwin=$S AR_aarch64_apple_darwin=$S; cargo clippy --no-deps --all-targets --target $T -p bae -p bae-ui-market -- -D warnings;;
+          esac ) > /tmp/out/log.txt 2>&1
+          echo "exit $?" >> /tmp/out/log.txt
+      - if: always()
+        run: |
+          cd /tmp/out && git init -q . && git config user.name ci && git config user.email ci@users.noreply.github.com
+          tail -c 900000 log.txt > l && mv l log.txt; git add . && git commit -q -m out
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/tmp/market-dock-${{ matrix.what }}-out
