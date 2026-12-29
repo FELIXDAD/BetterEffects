@@ -2167,7 +2167,7 @@ impl Panel for CompositionViewer {
         }
         let now = std::time::Instant::now();
         if !edits.is_empty() && self.followers.due(now) {
-            eval.set_overrides(with_edits);
+            eval.set_overrides(with_edits.clone());
             if let Ok(evaluated) = eval.evaluate_comp_shared(cx.stage, &info.path, time) {
                 follow::look(&mut self.followers, evaluated, &mut comp, now);
                 follow = self.followers.follow();
@@ -2987,6 +2987,7 @@ impl Panel for CompositionViewer {
                 },
                 &painter,
                 &self.prefs,
+                &with_edits,
             )
         };
         let guide_busy = guides::frame(
