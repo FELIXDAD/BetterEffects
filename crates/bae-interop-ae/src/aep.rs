@@ -42,6 +42,14 @@ pub(crate) const MODEL_ANIMATION: &str = "ae:modelAnimation";
 /// `false`: AE's Casts Shadows of a layer of a 3D model is off, which it is
 /// not at first.
 const MODEL_SHADOWS: &str = "ae:modelShadows";
+/// Roto Brush. After Effects has a text of its own between the effect's name
+/// and the effect, and takes a file without one for incomplete ("file data
+/// missing", AE 26.2.1; an empty one will do), and its strokes in a group.
+/// Both are kept for its file: BAE's own Roto Brush does not use them.
+const ROTO: &str = "ADBE Samurai";
+const ROTO_TEXT: &str = "ae:rotoText";
+const ROTO_STROKES: &str = "ae:rotoStrokes";
+const ROTO_STROKES_GROUP: &str = "ADBE Samurai Strokes Group";
 
 pub(crate) use write::is_model;
 pub use write::{
@@ -3611,19 +3619,26 @@ impl Effects<'_> {
     fn read(&self, parade: &Chunk<'_>, report: &mut Vec<ReportItem>) -> Vec<PrimTree> {
         let mut out: Vec<PrimTree> = Vec::new();
         let mut current: Option<String> = None;
+        let mut said: Option<String> = None;
         let mut engine = 0;
         for c in &parade.children {
             if c.is(b"tdmn") {
                 let mn = Fields(c.data).cstr(0, c.data.len());
                 current = (mn != "ADBE Group End").then_some(mn);
-                engine = 0;
+                (engine, said) = (0, None);
             } else if c.is(b"engv") {
                 engine = Fields(c.data).u32(0).unwrap_or(0);
+            } else if c.is(b"Utf8") {
+                said = Some(String::from_utf8_lossy(c.data).into_owned());
             } else if c.is_list(b"sspc")
                 && let Some(mn) = current.take()
             {
                 let taken: Vec<String> = out.iter().map(|t| t.name.clone()).collect();
-                out.push(self.effect(&mn, c, engine, &taken, report));
+                let mut effect = self.effect(&mn, c, engine, &taken, report);
+                if let Some(text) = said.take().filter(|_| mn == ROTO) {
+                    set(&mut effect.spec, ROTO_TEXT, Value::String(text));
+                }
+                out.push(effect);
             }
         }
         out
@@ -3762,6 +3777,11 @@ impl Effects<'_> {
                 self.compositing(c, spec, path, report);
             } else if mn == puppet::GROUP || mn == paint::GROUP {
                 // `puppet::read`, `paint::read` have it.
+            } else if mn == ROTO_STROKES_GROUP && c.is_list(b"tdgp") {
+                set(spec, ROTO_STROKES, Value::Bytes(c.data.to_vec().into()));
+                if !items(c).is_empty() {
+                    unsupported(report, path, Some(&mn), NOT_READ_YET);
+                }
             } else if c.is_list(b"tdgp") {
                 self.params(c, spec, path, written, report);
             } else if c.is_list(b"tdbs") {

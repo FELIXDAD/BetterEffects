@@ -3273,6 +3273,92 @@ fn properties_of_comps_further_in_are_published() {
     assert_fresh_aep_round_trip("essential_nested");
 }
 
+/// After Effects has a text of its own between the name of a Roto Brush and the effect
+/// (roto: an empty one, before a stroke is drawn), and says that data of the file is missing
+/// where there is none (26.2.1). It goes there and back, and so do After Effects' strokes.
+#[test]
+fn roto_brush_does_not_damage_the_aep() {
+    // What follows each time the name `what` is said: the next piece, whole.
+    fn after(bytes: &[u8], what: &str) -> Vec<Vec<u8>> {
+        let mut name = b"tdmn\0\0\0\x28".to_vec();
+        name.extend(what.as_bytes());
+        name.resize(48, 0);
+        let at = (0..bytes.len() - 48).filter(|i| bytes[*i..].starts_with(&name));
+        at.map(|i| {
+            let piece = &bytes[i + 48..];
+            let size = u32::from_be_bytes(piece[4..8].try_into().unwrap()) as usize;
+            piece[..8 + size].to_vec()
+        })
+        .collect()
+    }
+    let strokes = |bytes: &[u8]| -> Vec<Vec<u8>> {
+        let mut all = after(bytes, "ADBE Samurai Strokes Group");
+        all.retain(|piece| piece.starts_with(b"LIST"));
+        all
+    };
+    let theirs = fixture_bytes("roto");
+    let mut r = Run::new();
+    let report = import_aep(&mut r, "roto");
+    let defs = ae_defs(&theirs);
+    let write = |r: &Run| {
+        let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
+        bae_interop_ae::aep::encode(&doc, &defs).unwrap()
+    };
+    let ours = write(&r);
+    let texts = after(&ours, "ADBE Samurai");
+    assert!(!texts.is_empty() && texts.iter().all(|t| t == b"Utf8\0\0\0\0"));
+    assert_eq!(strokes(&ours)[0], strokes(&theirs)[0]);
+
+    let layers = PrimPath::new(&format!("{}/layers", report.comps[0])).unwrap();
+    let effects = r.stage.children(&layers)[0].child("effects").unwrap();
+    let effect = r.stage.children(&effects)[0].clone();
+    let said = "3,,1,0,1,46,0,0,0,1,24,2077252342,0,0,";
+    let op = bae_model::Op::SetValue {
+        path: effect.clone(),
+        attr: "ae:rotoText".into(),
+        value: Some(Value::String(said.into())),
+    };
+    let author = r.author.clone();
+    r.stage
+        .transact(&author, "test", |tx| tx.apply(op))
+        .unwrap();
+    let texts = after(&write(&r), "ADBE Samurai");
+    assert!(texts.iter().all(|t| &t[8..] == said.as_bytes()));
+
+    // A file BAE wrote without it is whole again, and so is After Effects' own file
+    // when its effect is changed.
+    use bae_interop_ae::aep::{mended, patch};
+    let mut damaged = ours.clone();
+    while let Some(at) = damaged
+        .windows(16)
+        .position(|w| w == b"\0\0\0\0\0\0\0\0Utf8\0\0\0\0")
+    {
+        damaged.drain(at + 8..at + 16);
+    }
+    let whole = mended(&damaged).expect("mended");
+    let texts = |bytes: &[u8]| after(bytes, "ADBE Samurai").len();
+    assert!(
+        after(&whole, "ADBE Samurai")
+            .iter()
+            .all(|t| t.starts_with(b"Utf8"))
+    );
+    assert_eq!(texts(&whole), texts(&ours));
+    let before = write(&r);
+    let rename = bae_model::Op::SetValue {
+        path: effect,
+        attr: "name".into(),
+        value: Some(Value::String("another name".into())),
+    };
+    r.stage
+        .transact(&author, "test", |tx| tx.apply(rename))
+        .unwrap();
+    let changed = patch(&theirs, &before, &write(&r)).unwrap();
+    let changed = mended(&changed).unwrap_or(changed);
+    let found = after(&changed, "ADBE Samurai");
+    assert!(!found.is_empty() && found.iter().all(|t| t.starts_with(b"Utf8")));
+    assert_fresh_aep_round_trip("roto");
+}
+
 /// AE plays the keys a layer has for its comp's published property also where it
 /// does not say that the value is the layer's own (AE 26.2.1; bit 0 of `tdsb`).
 #[test]

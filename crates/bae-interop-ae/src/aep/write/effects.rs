@@ -10,7 +10,8 @@
 //! the group and button rows, always); AE takes the others' defaults.
 
 use super::super::{
-    Fields, arbitrary_map, lumetri, mesh_warp, old_text, paint, profiles, puppet, shown,
+    Fields, ROTO, ROTO_STROKES, ROTO_STROKES_GROUP, ROTO_TEXT, arbitrary_map, lumetri, mesh_warp,
+    old_text, paint, profiles, puppet, shown,
 };
 use super::ae_params::{AE_PARAMS, KINDS};
 use super::definitions::{Definition, Definitions};
@@ -986,6 +987,10 @@ impl Chunks {
             let group = super::puppet::group(effect, timing, size, sourced)?;
             props.subgroup(puppet::GROUP, group);
         }
+        if let Some(Value::Bytes(strokes)) = value(effect, ROTO_STROKES).filter(|_| mn == ROTO) {
+            props.match_name(ROTO_STROKES_GROUP);
+            props.list(b"tdgp", Self(strokes.to_vec()));
+        }
         let builtin = "ADBE Effect Built In Params";
         table.match_name(builtin);
         let mut end = [0; 148];
@@ -1065,6 +1070,9 @@ impl Chunks {
             if mn == puppet::EFFECT {
                 // From before this mark AE takes it for the Legacy engine's.
                 parade.number(b"engv", 2);
+            }
+            if mn == ROTO {
+                parade.text(string(effect, ROTO_TEXT).unwrap_or(""));
             }
             parade.list(b"sspc", stream);
         }
