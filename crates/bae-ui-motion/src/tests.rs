@@ -32,6 +32,7 @@ mod playback_survey;
 mod playback_views;
 mod playback_worker;
 mod project_columns;
+mod project_drops;
 mod project_rows;
 mod reading;
 mod says_why;

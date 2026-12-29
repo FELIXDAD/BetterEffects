@@ -402,6 +402,9 @@ fn window_id(window: &ScriptWindow, root: &Value) -> egui::Id {
     egui::Id::new(("scriptui", window.id, root["id"].as_u64()))
 }
 
+/// How long the script has for one size before it hears of the next, while an edge is dragged.
+const BETWEEN_SIZES: f64 = 0.08;
+
 /// Draws `root`, one of the windows [`shown`] has. While the script is away it looks as before,
 /// but does not answer: nobody hears the events.
 fn draw_window(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, w: &ScriptWindow, root: &Value) {
@@ -409,7 +412,14 @@ fn draw_window(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, w: &ScriptWindow, r
         let id = window_id(w, root);
         let size = ui.available_size().round();
         let known = told(ui.ctx(), id).or(pair(&root["size"]).map(egui::Vec2::round));
-        if known != Some(size) {
+        let (now, at) = (ui.input(|i| i.time), id.with("size told at"));
+        let last = ui.data(|d| d.get_temp::<f64>(at));
+        let wait = last.map_or(0., |last| last + BETWEEN_SIZES - now);
+        if known != Some(size) && wait > 0. {
+            let wait = std::time::Duration::from_secs_f64(wait);
+            ui.ctx().request_repaint_after(wait);
+        } else if known != Some(size) {
+            ui.data_mut(|d| d.insert_temp(at, now));
             tell(ui.ctx(), id, size);
             let value = [size.x, size.y];
             send(

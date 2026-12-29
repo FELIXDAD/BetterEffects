@@ -1843,21 +1843,22 @@ impl Panel for ProjectPanel {
             )
         });
         let over = pointer.is_none_or(|p| panel_rect.contains(p));
-        if hovering && over {
+        // The folder that is let go on: it lights up, else the whole panel does (AE).
+        let folder_at = |p: egui::Pos2| folder_rows.iter().find(|(r, _)| r.contains(p));
+        let under = pointer.and_then(folder_at);
+        let light_up = |mark: Rect| {
             ui.painter().rect_stroke(
-                panel_rect.shrink(1.0),
+                mark.shrink(1.0),
                 2.0,
                 egui::Stroke::new(2.0, color::ACCENT),
                 egui::StrokeKind::Inside,
             );
+        };
+        if hovering && over {
+            light_up(under.map_or(panel_rect, |(r, _)| *r));
         }
         if !dropped.is_empty() && over {
-            let folder = pointer.and_then(|p| {
-                folder_rows
-                    .iter()
-                    .find(|(r, _)| r.contains(p))
-                    .map(|(_, f)| f.clone())
-            });
+            let folder = under.map(|(_, f)| f.clone());
             // AE projects dropped here are imported, as in AE; a BAE
             // project opens.
             crate::import::take_drop(ui.ctx());
@@ -1920,11 +1921,8 @@ impl Panel for ProjectPanel {
             && let Some(p) =
                 pointer.filter(|p| panel_rect.contains(*p) && !on_new_comp && onto_comp.is_none())
         {
-            let target = folder_rows
-                .iter()
-                .find(|(r, _)| r.contains(p))
-                .map(|(r, f)| (*r, f.clone()));
-            let folder = target.as_ref().map(|(_, f)| f.clone());
+            let target = folder_at(p);
+            let folder = target.map(|(_, f)| f.clone());
             let parent = folder.clone().unwrap_or_else(PrimPath::root);
             let into_itself = |item: &PrimPath| {
                 folder
@@ -1938,13 +1936,7 @@ impl Panel for ProjectPanel {
                     .any(|item| item.parent().as_ref() != Some(&parent));
             if moves {
                 crate::drag_feedback::accept(ui.ctx());
-                let mark = target.map_or(panel_rect, |(r, _)| r);
-                ui.painter().rect_stroke(
-                    mark.shrink(1.0),
-                    2.0,
-                    egui::Stroke::new(2.0, color::ACCENT),
-                    egui::StrokeKind::Inside,
-                );
+                light_up(target.map_or(panel_rect, |(r, _)| *r));
                 if ui.input(|i| i.pointer.primary_released()) {
                     cx.invoke_with("item.move", json!({"items": drag.0, "folder": folder}));
                 }

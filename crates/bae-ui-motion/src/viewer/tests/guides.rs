@@ -321,6 +321,8 @@ fn a_dragged_anchor_point_snaps_to_guides() {
     assert!((dragged(&mut h) - 350.0).abs() < 1e-6);
     h.session().lock().view_options.guides = false;
     assert!((dragged(&mut h) - 345.0).abs() < 1.0);
+}
+
 /// Puts guides into the comp as an older BAE wrote them.
 fn guides_at(h: &mut H, places: &[f64]) {
     let comp = h.comp.clone();

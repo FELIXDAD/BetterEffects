@@ -1343,6 +1343,8 @@ fn characters_missing_in_the_picture_are_told() {
     bae_render::testing::draw_text_without(&layer, Vec::new());
     h.frame(Vec::new(), Modifiers::NONE);
     assert_eq!(h.viewer.missing_text.said, None);
+}
+
 /// A variable font has a button beside its style: each axis is set there in numbers, for the
 /// characters that are selected, one step each. (Where the system has such a font: macOS.)
 #[test]
