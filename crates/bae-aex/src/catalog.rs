@@ -1204,6 +1204,12 @@ pub const REPLACEMENTS: &[Replacement] = &[
         by: bae_render::effect::BCC_RAYS_TEXTURED_ID,
         setting: "previews.bcc_by_bae",
     },
+    Replacement {
+        name: "BCC+ Glow Darks",
+        is: |effect| effect.match_name == "BCC_GLOWDARKS",
+        by: bae_render::effect::GLOW_DARKS_ID,
+        setting: "previews.bcc_by_bae",
+    },
 ];
 
 /// One of [`REPLACEMENTS`].

@@ -21,6 +21,7 @@ pub mod bcc_rays;
 pub(crate) mod color;
 pub(crate) mod compound;
 pub mod distort;
+pub mod glow_darks;
 pub mod liquify;
 pub mod long_shadow;
 pub mod magic_sharp;

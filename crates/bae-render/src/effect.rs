@@ -1942,6 +1942,9 @@ pub const BCC_MEDIAN_ID: &str = "bae.effects/bcc-median";
 /// The same for BorisFX BCC Rays Textured.
 pub const BCC_RAYS_TEXTURED_ID: &str = "bae.effects/bcc-rays-textured";
 
+/// The same for BorisFX BCC+ Glow Darks.
+pub const GLOW_DARKS_ID: &str = "bae.effects/glow-darks";
+
 /// Effect implementations by effect ID (match name).
 #[derive(Default)]
 pub struct EffectLibrary {
