@@ -73,4 +73,12 @@ fn free_transform_points_moves_and_scales_a_mask() {
     }
     h.frame(Vec::new(), Modifiers::NONE);
     assert!(h.viewer.select.free.is_some());
+    // Enter ends it, too, and does not open the layer; the next one does.
+    let opened = |h: &H| h.session().lock().layer_panel.clone();
+    let enter = crate::actions::ids::OPEN_SOURCE;
+    assert!(h.action(enter));
+    assert!(h.viewer.select.free.is_none());
+    assert_eq!(opened(&h), None);
+    assert!(h.action(enter));
+    assert_eq!(opened(&h), Some(a));
 }

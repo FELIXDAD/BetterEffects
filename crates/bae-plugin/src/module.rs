@@ -388,6 +388,13 @@ fn check(m: &ArgMatches) -> anyhow::Result<ExitCode> {
                         effects.join(", ")
                     }
                 );
+                let advice = crate::advice::advise(&p);
+                if !advice.is_empty() {
+                    println!("{}", bae_i18n::tr(crate::advice::HEADING));
+                }
+                for (n, advice) in advice.iter().enumerate() {
+                    println!("  {}. {}", n + 1, advice.text);
+                }
             }
             Err(diags) => {
                 ok = false;

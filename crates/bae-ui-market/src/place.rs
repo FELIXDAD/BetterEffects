@@ -62,9 +62,10 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
     };
     let mut all = Vec::new();
     for effect in &manifest.effects {
+        // (As the menu has it: it leaves a space before the name where it is.)
         let category = match effect.category.trim() {
             "" => "Uncategorized",
-            category => category,
+            _ => effect.category.as_str(),
         };
         let name = name("effect", &effect.id, &effect.name);
         let match_name = manifest.effect_full_id(effect);

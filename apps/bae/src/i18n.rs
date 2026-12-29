@@ -702,6 +702,10 @@ const ZH: &[(&str, &str)] = &[
         "BAE 没有权限读取它。请给你的账户读取这个文件或文件夹的权限，然后到“首选项 > 插件和脚本文件夹”里点“重新查找”。",
     ),
     (
+        crate::plugin_failures::LEADS_NOWHERE,
+        "它是一个替身，指向的东西现在不在。接上那个磁盘或服务器，然后到“首选项 > 插件和脚本文件夹”里点“重新查找”。",
+    ),
+    (
         crate::plugin_failures::CLOSED,
         "它自己的窗口（例如登录、授权）还没完成就关掉了。想让它再问一次，到“首选项 > 插件和脚本文件夹”里点“重新查找”。",
     ),
@@ -1039,6 +1043,7 @@ mod tests {
                 p::OTHER_COMPUTER,
                 p::FORBIDDEN,
                 p::NO_ACCESS,
+                p::LEADS_NOWHERE,
                 p::CLOSED,
                 p::REFUSED,
                 p::REFUSED_WITH,

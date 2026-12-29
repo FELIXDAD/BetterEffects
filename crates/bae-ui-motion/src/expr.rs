@@ -320,6 +320,26 @@ pub(crate) fn default_expression(stage: &Stage, path: &PrimPath, attr: &str) -> 
         .unwrap_or_else(|| "value".into())
 }
 
+/// Alt+click on a stopwatch: the expression of the property goes, or it gets the
+/// default one and the Timeline opens for it to be written.
+pub(crate) fn add_or_remove(
+    cx: &mut PanelContext<'_>,
+    session: &crate::session::SharedSession,
+    path: &PrimPath,
+    attr: &str,
+) {
+    let stage = cx.stage;
+    let has = query::attr_spec(stage, path, attr).is_some_and(|s| s.expression.is_some());
+    let source = (!has).then(|| default_expression(stage, path, attr));
+    if source.is_some() {
+        crate::reveal::edit_expression(stage, &mut session.lock(), path, attr);
+    }
+    cx.invoke_with(
+        "attr.set_expression",
+        json!({"path": path, "attr": attr, "source": source}),
+    );
+}
+
 /// Number of values of a property (1 for a number, 2 for a point of a 2D layer).
 pub(crate) fn dims(stage: &Stage, path: &PrimPath, value: &Value) -> usize {
     match value {

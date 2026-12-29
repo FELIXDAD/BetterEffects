@@ -64,6 +64,8 @@ pub struct Asked {
     pub ask: Ask,
     origin: Origin,
     job: String,
+    /// Where it says so when that fails ([`State::failed`]).
+    shown: String,
 }
 
 /// Why what is shown is not of now.
@@ -103,7 +105,8 @@ pub struct State {
     pub moved: HashMap<String, (Repository, String)>,
     /// By id, or by the repository ([`Repository::key`]).
     pub jobs: HashMap<String, Job>,
-    /// What went wrong the last time, by the same.
+    /// What went wrong the last time: by id, or by the address as it was given. (Another release of
+    /// the same repository is another try.)
     pub failed: HashMap<String, String>,
     /// Something was said that concerns no single plug-in.
     pub notice: Option<String>,
@@ -458,15 +461,19 @@ impl Service {
         if state.jobs.contains_key(&key) {
             return;
         }
-        state.failed.remove(&key);
+        let shown = match &what {
+            What::Repository(address) => address.to_string(),
+            What::Listed(_) | What::Newer(_) => key.clone(),
+        };
+        state.failed.remove(&shown);
         let job = Job::default();
         state.jobs.insert(key.clone(), job.clone());
         drop(state);
         self.thread("bae-market-install", move |me| {
             let result = me
                 .fetch(&what, &job)
-                .and_then(|(staged, origin)| me.put(staged, origin, &key));
-            me.finish(&key, result);
+                .and_then(|(staged, origin)| me.put(staged, origin, &key, &shown));
+            me.finish(&key, &shown, result);
         });
     }
 
@@ -511,7 +518,7 @@ impl Service {
             let staged = me.market.store.stage(&path);
             let result = staged.and_then(|s| {
                 let id = s.id().to_owned();
-                me.put(s, Origin::File, &id)
+                me.put(s, Origin::File, &id, &id)
             });
             if let Err(problem) = result {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -522,7 +529,7 @@ impl Service {
     }
 
     /// Installs it, or has the user asked. `false`: they are being asked.
-    fn put(&self, staged: Staged, origin: Origin, job: &str) -> Result<bool, Problem> {
+    fn put(&self, staged: Staged, origin: Origin, job: &str, shown: &str) -> Result<bool, Problem> {
         staged.fits()?;
         // (The very same again wants no other answer.)
         let before = self.market.store.get(staged.id()).ok();
@@ -535,6 +542,7 @@ impl Service {
                 ask,
                 origin,
                 job: job.to_owned(),
+                shown: shown.to_owned(),
             });
             return Ok(false);
         }
@@ -558,7 +566,8 @@ impl Service {
         Ok(())
     }
 
-    fn finish(&self, id: &str, result: Result<bool, Problem>) {
+    /// The end of the job `id`. What went wrong is told at `shown`.
+    fn finish(&self, id: &str, shown: &str, result: Result<bool, Problem>) {
         let mut state = self.state();
         if !matches!(result, Ok(false)) {
             state.jobs.remove(id);
@@ -569,7 +578,7 @@ impl Service {
             | Err(Problem::GitHub(bae_update::Problem::Stopped)) => {}
             Err(problem) => {
                 tracing::warn!("{id} is not installed: {problem:?}");
-                state.failed.insert(id.to_owned(), problem.sentence());
+                state.failed.insert(shown.to_owned(), problem.sentence());
             }
         }
         drop(state);
@@ -582,13 +591,13 @@ impl Service {
             return;
         };
         if !yes {
-            self.finish(&asked.job, Ok(true));
+            self.finish(&asked.job, &asked.shown, Ok(true));
             return;
         }
         self.thread("bae-market-install", move |me| {
             let approval = asked.ask.approval.clone();
             let done = me.put_approved(asked.staged, asked.origin, Some(&approval));
-            me.finish(&asked.job, done.map(|()| true));
+            me.finish(&asked.job, &asked.shown, done.map(|()| true));
         });
     }
 
@@ -612,7 +621,7 @@ impl Service {
         self.thread("bae-market-back", move |me| {
             let result = me.market.store.go_back(&id).map(|_| true);
             me.load_again();
-            me.finish(&id, result);
+            me.finish(&id, &id, result);
         });
     }
 
@@ -621,7 +630,7 @@ impl Service {
         self.thread("bae-market-remove", move |me| {
             let result = me.market.store.remove(&id).map(|_| true);
             me.load_again();
-            me.finish(&id, result);
+            me.finish(&id, &id, result);
         });
     }
 
@@ -630,7 +639,7 @@ impl Service {
         self.thread("bae-market-enable", move |me| {
             let result = me.market.store.enable(&id, enabled);
             me.load_again();
-            me.finish(&id, result.map(|_| true));
+            me.finish(&id, &id, result.map(|_| true));
         });
     }
 

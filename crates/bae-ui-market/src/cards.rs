@@ -491,11 +491,7 @@ fn strip(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
 /// Somebody typed or pasted where a repository is: installing from it, and whose it is.
 fn address_ui(ui: &mut Ui, service: &Arc<Service>, address: &Address) {
     let offer = offer_from(service, address);
-    let failed = service
-        .state()
-        .failed
-        .get(&address.repository.key())
-        .cloned();
+    let failed = service.state().failed.get(&address.to_string()).cloned();
     let bold = theme::bold(ui.ctx(), 12.5).unwrap_or_else(theme::body);
     let title = tr("Install {repository} from GitHub");
     let title = title.replace("{repository}", &address.to_string());

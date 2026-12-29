@@ -398,6 +398,27 @@ def _(d):
     d.hand.drag(d.row("Picture"), d.row("MOUSE"))
 
 
+@case("project", "a column's title dragged, Esc before it is let go", "the columns are as they were", "itself")
+def _(d):
+    def titles():
+        named = [n for n in d.panels.read() if n[0].startswith("Project Columns · ") and n[3] > n[1]]
+        return [n[0].split(" · ")[1] for n in sorted(named, key=lambda n: n[1])]
+
+    was, h = titles(), d.hand
+    y = d.middle("^Project Columns · Size$")[1]
+    h.go(d.middle("^Project Columns · Type$"))
+    h.press()
+    time.sleep(3 * h.frame)
+    h.go((d.rect("^Project Columns · Size$")[2] - 6, y), 12)
+    time.sleep(4 * h.frame)
+    press("Esc")
+    time.sleep(3 * h.frame)
+    h.release()
+    d.settle(4)
+    assert titles() == was, f"{was} became {titles()}"
+    return [f"still {was}"]
+
+
 @case("project", "an item dragged onto New Composition", "a comp of its size with it in", "project:(Comp")
 def _(d):
     d.hand.drag(d.row("Picture"), d.middle("New Composition", (0, 680, 330, 730)))

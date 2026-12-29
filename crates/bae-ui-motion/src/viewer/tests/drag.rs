@@ -35,6 +35,37 @@ fn dragged_items_are_taken_where_they_can_become_layers() {
     assert_eq!(made.params["position"], json!([320.0, 180.0]));
 }
 
+/// Several items at once: the first one that was selected is on top, all of them above the
+/// layers that are there, whichever is selected, and then all are (AE 26.2.1).
+#[test]
+fn items_dropped_together_are_on_top_in_the_order_they_were_selected_in() {
+    let mut h = H::new();
+    let [one, two] = ["One", "Two"].map(|name| {
+        let comp = json!({"width": 320, "height": 180, "name": name});
+        path(&h.run("comp.create", comp)["path"])
+    });
+    let below = h.solid([200.0, 100.0], [320.0, 180.0]);
+    h.solid([20.0, 10.0], [320.0, 180.0]);
+    h.session().lock().selected_layers = vec![below];
+    let had = bae_motion::query::comp_layers(&h.stage, &h.comp);
+    crate::drag_feedback::install(&h.ctx);
+    let at = h.screen(100.0, 80.0);
+    egui::DragAndDrop::set_payload(&h.ctx, ItemDrag(vec![two.clone(), one.clone()]));
+    h.move_to(at, Modifiers::NONE, Vec::new());
+    let r = h.pointer_button(at, false, Modifiers::NONE);
+    h.apply(&r);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let layers = bae_motion::query::comp_layers(&h.stage, &h.comp);
+    let source = |l: &PrimPath| {
+        let layer = h.stage.prim(l).unwrap();
+        layer.value("source").and_then(|v| v.as_prim_ref().cloned())
+    };
+    assert_eq!(source(&layers[0]), Some(two));
+    assert_eq!(source(&layers[1]), Some(one));
+    assert_eq!(layers[2..], had);
+    assert_eq!(h.session().lock().selected_layers, layers[..2]);
+}
+
 /// What others see of a drag does not depend on a second viewer, whichever is
 /// drawn first, and is gone once the layer is let go.
 #[test]
@@ -431,4 +462,37 @@ fn a_dragged_layer_is_under_the_hand_in_the_same_picture() {
         assert!((shown - x).abs() < 1.0, "the hand is at {x}, it at {shown}");
     }
     h.release((350.0, 180.0), Modifiers::NONE);
+}
+
+/// The viewer is drawn before the panel whose number is dragged: as the button goes up the
+/// new value has not been committed yet, and the old one must not show for that moment.
+#[test]
+fn a_dragged_number_never_shows_its_old_value_as_the_button_goes_up() {
+    let mut h = H::new();
+    let layer = h.solid([100.0, 100.0], [320.0, 180.0]);
+    let at = pos2(5.0, 790.0);
+    h.frame(vec![Event::PointerMoved(at)], Modifiers::NONE);
+    h.pointer_button(at, true, Modifiers::NONE);
+    let session = h.session();
+    session.lock().scrub = Some(crate::session::Scrub {
+        auto_key: false,
+        path: layer.clone(),
+        attr: "transform:scale".into(),
+        value: Value::Vec3([-40.0, -40.0, 100.0]),
+        peers: Vec::new(),
+        time: bae_model::Time::ZERO,
+        committed: None,
+    });
+    let scale = |h: &H| {
+        let comp = h.viewer.last_comp.clone().expect("a comp was shown");
+        comp.layer(&layer).expect("the layer").transform.scale.x
+    };
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(scale(&h), -40.0, "while it is dragged");
+    h.pointer_button(at, false, Modifiers::NONE);
+    assert_eq!(scale(&h), -40.0, "as the button goes up");
+    // (Nobody took it: a drag that was given up.)
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(session.lock().scrub.is_none());
+    assert_eq!(scale(&h), 100.0);
 }
