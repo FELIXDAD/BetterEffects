@@ -1003,7 +1003,10 @@
     dropFrame: { get: function () { return this._i().dropFrame; }, set: compSetter("dropFrame") },
     time: {
       get: function () { return H("compTime", { path: this._p }); },
-      set: function (v) { H("setComp", { path: this._p, field: "time", value: Number(v) }); },
+      set: function (v) {
+        if (Number(v) < 0) badValue("time", "Value " + v + " out of range 0 to 10800.");
+        H("setComp", { path: this._p, field: "time", value: Number(v) });
+      },
     },
     numLayers: { get: function () { return size(layersOf(this._p)); } },
     layers: {
@@ -1168,12 +1171,16 @@
     get enabled() { return true; },
     get value() { return fromHost(H("sample", { path: this._p, attr: this._a })); },
     valueAtTime: function (t, preExpression) { return fromHost(H("sample", { path: this._p, attr: this._a, time: t, preExpression: !!preExpression })); },
-    setValue: function (v) { this._write(g.__within(this, "setValue", 1, v)); },
+    setValue: function (v) {
+      changes(this, "set value");
+      this._write(g.__within(this, "setValue", 1, v));
+    },
     _write: function (v) { H("set", { path: this._p, attr: this._a, value: toHost(v) }); },
     _writeAt: function (t, v, untold) {
       H("set", { path: this._p, attr: this._a, value: toHost(v), time: t, key: true, untold: untold });
     },
     setValueAtTime: function (t, v) {
+      changes(this, "set value at time");
       try { v = g.__within(this, "setValueAtTime", 2, v); }
       catch (e) {
         // AE has set the key before it looks at the value: it stays, with
@@ -1186,6 +1193,7 @@
     // One after the other, up to one that is refused (AE). A plug-in that watches the
     // parameter hears of the first, then of them all at the comp's time (AE).
     setValuesAtTimes: function (times, values) {
+      changes(this, "set value at times");
       if (times.length !== values.length)
         g.__refuse("setValuesAtTimes", 2, "Value array does not have " + times.length + " elements.");
       for (var i = 0; i < times.length; i++)
@@ -1209,7 +1217,10 @@
       if (!k) throw new RangeError("keyframe index " + i + " is out of range");
       return fromHost(k.value !== null && typeof k.value === "object" ? JSON.parse(JSON.stringify(k.value)) : k.value);
     },
-    addKey: function (t) { return H("addKey", { path: this._p, attr: this._a, time: t }); },
+    addKey: function (t) {
+      changes(this, "addKey");
+      return H("addKey", { path: this._p, attr: this._a, time: t });
+    },
     removeKey: function (i) { H("removeKey", { path: this._p, attr: this._a, index: i }); },
     nearestKeyIndex: function (t) {
       var keys = members(keysOf(this)), best = 0, dist = Infinity;
@@ -1230,7 +1241,11 @@
       });
     },
     get selected() { return propInfo(this).selected; },
-    set selected(v) { H("selectProp", { path: this._p, attr: this._a, value: !!v }); },
+    // With all its keyframes; one of those selects it, too (AE).
+    set selected(v) {
+      for (var i = 1, count = this.numKeys; i <= count; i++) H("selectKey", { path: this._p, attr: this._a, index: i, value: !!v });
+      H("selectProp", { path: this._p, attr: this._a, value: !!v });
+    },
     get selectedKeys() {
       var out = [];
       members(keysOf(this)).forEach(function (k, i) { if (k.selected) out.push(i + 1); });
@@ -1239,9 +1254,11 @@
     keySelected: function (i) { return keyData(this, i).selected; },
     setSelectedAtKey: function (i, on) {
       H("selectKey", { path: this._p, attr: this._a, index: i, value: !!on });
+      if (on && !this.selected) H("selectProp", { path: this._p, attr: this._a, value: true });
     },
     get expression() { return propInfo(this).expression; },
     set expression(src) {
+      changes(this, "set expression");
       H("setExpression", { path: this._p, attr: this._a, source: String(src), enabled: true });
     },
     get expressionEnabled() { return propInfo(this).expressionEnabled; },
@@ -1376,6 +1393,30 @@
     configurable: true,
     get: function () { return propInfo(this).spatial; },
   });
+  // What AE has hidden now (26.2.1): a property that is for layers in 3D on one in 2D, Position
+  // while its dimensions are separated and the three while they are not. It says what it is, and
+  // refuses changes.
+  function inThree(p) {
+    var layer = layerInfo(layerOf(p._p));
+    return layer.threeD || layer.kind === "camera" || layer.kind === "light";
+  }
+  function separated(p) { return fromHost(H("sample", { path: p._p, attr: "transform:separate_dimensions" })) === true; }
+  var HIDES = {
+    "transform:orientation": function (p) { return !inThree(p); },
+    "transform:rotation_x": function (p) { return !inThree(p); },
+    "transform:rotation_y": function (p) { return !inThree(p); },
+    "transform:position": separated,
+    "transform:position_x": function (p) { return !separated(p); },
+    "transform:position_y": function (p) { return !separated(p); },
+    "transform:position_z": function (p) { return !separated(p) || !inThree(p); },
+  };
+  function isHidden(p) {
+    var hides = HIDES[p._a] || (p._a.slice(0, 9) === "material:" ? HIDES["transform:orientation"] : null);
+    return !!hides && hides(p);
+  }
+  __lib.isHidden = isHidden;
+  function changes(p, what) { if (isHidden(p)) hidden(what); }
+
   // `position.dimensionsSeparated` (AE: on the Position property).
   Object.defineProperty(Property.prototype, "dimensionsSeparated", {
     configurable: true,
@@ -1419,6 +1460,7 @@
     if (incoming.length !== dims || outgoing.length !== dims) throw new RangeError("invalid number of ease dimensions");
     editKey(this, i, { ease_in: incoming, ease_out: outgoing, interp_in: "bezier", interp_out: "bezier" });
   };
+  var markersChosen = new Map();
   function markerProperty(owner) {
     var p = Object.create(Property.prototype);
     Property.call(p, owner._p, "marker", "Marker", "ADBE Marker", owner);
@@ -1443,6 +1485,30 @@
     };
     p.setValueAtKey = function (i, v) { p.setValueAtTime(p.keyTime(i), v); };
     p.removeKey = function (i) { H("invoke", {id: "marker.delete", params: {markers: [at(i).path]}}); };
+    // (Which markers a script selects only it knows.)
+    function chosen() {
+      if (!markersChosen.has(owner._p)) markersChosen.set(owner._p, new Set());
+      return markersChosen.get(owner._p);
+    }
+    function key(name, i) {
+      var count = p.numKeys;
+      if (!(i >= 1 && i <= count)) g.__refuse(name, 1, "Value " + i + " out of range 1 to " + count + ".");
+      return at(i).path;
+    }
+    p.keySelected = function (i) { return chosen().has(key("keySelected", i)); };
+    p.setSelectedAtKey = function (i, on) {
+      if (on) chosen().add(key("setSelectedAtKey", i));
+      else chosen().delete(key("setSelectedAtKey", i));
+    };
+    Object.defineProperty(p, "selectedKeys", { get: function () {
+      var out = [];
+      for (var i = 1; i <= p.numKeys; i++) if (p.keySelected(i)) out.push(i);
+      return out;
+    } });
+    Object.defineProperty(p, "selected", {
+      get: function () { return p.selectedKeys.length > 0; },
+      set: function (v) { for (var i = 1; i <= p.numKeys; i++) p.setSelectedAtKey(i, v); }
+    });
     p.nearestKeyIndex = function (t) {
       var best = 0, dist = Infinity;
       members(rows()).forEach(function (r, i) {
@@ -1883,7 +1949,7 @@
     function mask(m) {
         var mg = group(m.name, "ADBE Mask Atom", masks, function () {
           return MASK_PROPS.map(function (d) { return new Property(m.path, d[2], d[0], d[1], mg); });
-        }, { moveTo: mover("content.reorder", "prims", m.path) });
+        }, { moveTo: mover("content.reorder", "prims", m.path), get propertyType() { return g.PropertyType.NAMED_GROUP; } });
         hide(mg, "_path", m.path);
         Object.setPrototypeOf(mg, MaskPropertyGroup.prototype);
         MASK_PROPS.forEach(function (d) {

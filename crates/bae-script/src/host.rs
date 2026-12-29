@@ -1417,8 +1417,11 @@ impl RunState<'_, '_, '_> {
     fn select_in_comp(&mut self, layers: Vec<PrimPath>) {
         let stage = self.tx.stage();
         let comp = layers.first().and_then(|l| query::owning_comp(stage, l));
-        self.selected
-            .retain(|l| stage.has_prim(l) && query::owning_comp(stage, l) != comp);
+        let stays = |p: &PrimPath| stage.has_prim(p) && query::owning_comp(stage, p) != comp;
+        self.selected.retain(stays);
+        self.selected_props.retain(|(p, _)| stays(p));
+        self.selected_keys.retain(|k| stays(&k.path));
+        self.selected_groups.retain(stays);
         self.selected.extend(layers);
         self.selection_changed = true;
         self.generation += 1;
@@ -1469,7 +1472,8 @@ impl RunState<'_, '_, '_> {
                 return Ok(Json::Null);
             }
             "duration" => {
-                params["duration"] = json!(flicks(value.as_f64().ok_or("expected seconds")?))
+                let duration = flicks(value.as_f64().ok_or("expected seconds")?);
+                return self.set_comp_duration(&comp, duration);
             }
             "bgColor" => {
                 let n: Vec<f64> = value
@@ -1534,6 +1538,46 @@ impl RunState<'_, '_, '_> {
             other => return Err(format!("comp.{other} cannot be set from a script")),
         }
         self.invoke("comp.set_settings", params)
+    }
+
+    /// AE 26.2.1: the layers end where they did, the playhead stays inside, and so does the work
+    /// area; one that went to the end goes to the new one.
+    fn set_comp_duration(&mut self, comp: &PrimPath, duration: Time) -> R {
+        let info = query::comp_info(self.stage(), comp).ok_or("expected composition")?;
+        let stage = self.stage();
+        let mut open = query::comp_layers(stage, comp);
+        open.retain(|l| {
+            let layer = stage.prim(l);
+            layer.is_none_or(|v| v.value("out_point").is_none())
+        });
+        // (Without one of its own a layer ends with the comp.)
+        let end = json!({"type": "time", "value": info.duration});
+        for layer in open {
+            let out = json!({"path": layer, "attr": "out_point", "value": end});
+            self.invoke("attr.set", out)?;
+        }
+        let out = self.invoke(
+            "comp.set_settings",
+            json!({ "comp": comp, "duration": duration }),
+        )?;
+        let now = query::comp_info(self.stage(), comp).ok_or("expected composition")?;
+        let last = now.playhead_time(now.duration);
+        let start = info.work_area.start.min(last);
+        let end = match info.work_area.end >= info.duration {
+            true => now.duration,
+            false => info.work_area.end.min(now.duration),
+        };
+        self.invoke(
+            "comp.set_work_area",
+            json!({ "comp": comp, "start": start, "end": end }),
+        )?;
+        if self.comp_time(comp) > last {
+            if let Some(view) = self.env.view {
+                view.set_time(&now, last);
+            }
+            self.playheads.insert(comp.clone(), last);
+        }
+        Ok(out)
     }
 
     fn effect(&self, path: &PrimPath) -> R {
@@ -2547,10 +2591,14 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
         }
         "removeKey" => {
             let (p, attr, t) = s.key_at(args)?;
-            s.invoke(
+            let out = s.invoke(
                 "key.delete",
                 json!({ "keys": [{ "path": p, "attr": attr, "time": t }] }),
-            )
+            )?;
+            // The others are not selected any more, nor is the property (AE).
+            s.selected_keys.retain(|k| k.path != p || *k.attr != *attr);
+            s.selected_props.retain(|(q, a)| *q != p || *a != attr);
+            Ok(out)
         }
         "setInterpolation" => {
             let (p, attr, t) = s.key_at(args)?;
