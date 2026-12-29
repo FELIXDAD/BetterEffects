@@ -183,11 +183,9 @@ impl ActionHandler for Actions {
             let mut s = session.lock();
             for l in layers {
                 s.reveal.remove(&l);
-                s.reveal_style_groups
-                    .extend([l.to_string(), format!("{l}#styles")]);
+                s.open_groups.extend([l.to_string(), format!("{l}#styles")]);
                 if !item.style.is_empty() {
-                    s.reveal_style_groups
-                        .push(format!("{l}#styles#{}", item.style));
+                    s.open_groups.push(format!("{l}#styles#{}", item.style));
                 }
             }
         }

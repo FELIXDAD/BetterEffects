@@ -1477,7 +1477,10 @@ fn param_row(
         if animatable {
             goto(ui, x + 32.5);
             let mut on = spec.is_animated();
-            if widgets::stopwatch_for(ui, &mut on, &label).clicked() {
+            let clicked = widgets::stopwatch_for(ui, &mut on, &label).clicked();
+            if clicked && ui.input(|i| i.modifiers.alt) {
+                crate::expr::add_or_remove(cx, session, effect, &attr);
+            } else if clicked {
                 let t = query::to_key_time(stage, effect, now);
                 let sync: Vec<_> = stopwatch_sync
                     .iter()
@@ -1488,7 +1491,7 @@ fn param_row(
                     if on && !sync.is_empty() {
                         cx.invoke_with("attr.set_many", json!({"edits": sync}));
                     }
-                    common::set_stopwatches(cx, [effect], &attr, on, now);
+                    common::set_stopwatches(cx, [(effect, attr.as_str())], on, now);
                     if !on && !sync.is_empty() {
                         cx.invoke_with("attr.set_many", json!({"edits": sync}));
                     }

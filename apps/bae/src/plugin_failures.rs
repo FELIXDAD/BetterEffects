@@ -29,6 +29,7 @@ pub const OUTDATED: &str = "A library it needs is there, but too old. Install th
 pub const OTHER_COMPUTER: &str = "It was made for other computers: for a 32-bit system or another processor. Install the version for this computer.";
 pub const FORBIDDEN: &str = "Windows or an antivirus program does not let it run. Allow it there (on Windows 11 also look at Smart App Control), then click Search Again in Preferences > Plug-in & Script Folders, or restart BAE.";
 pub const NO_ACCESS: &str = "BAE may not read it. Give your account the right to read this file or folder, then click Search Again in Preferences > Plug-in & Script Folders.";
+pub const LEADS_NOWHERE: &str = "It is an alias, and what it stands for is not there now. Connect its disk or server, then click Search Again in Preferences > Plug-in & Script Folders.";
 pub const CLOSED: &str = "Its own window was closed before it was done, for example to sign in or for its licence. To have it ask again, click Search Again in Preferences > Plug-in & Script Folders.";
 pub const REFUSED: &str = "It did not start. It says: {says}. See if it works and is activated in After Effects, or install it again with its installer. Then click Search Again in Preferences > Plug-in & Script Folders, or restart BAE.";
 pub const REFUSED_WITH: &str = "It did not start and does not say why (error {says}). See if it works and is activated in After Effects, or install it again with its installer. Then click Search Again in Preferences > Plug-in & Script Folders, or restart BAE.";
@@ -107,6 +108,7 @@ pub fn reason(detail: &str) -> String {
         Some(NotLoaded::OtherComputer) => tr(OTHER_COMPUTER).to_owned(),
         Some(NotLoaded::Forbidden) => tr(FORBIDDEN).to_owned(),
         Some(NotLoaded::NoAccess) => tr(NO_ACCESS).to_owned(),
+        Some(NotLoaded::LeadsNowhere) => tr(LEADS_NOWHERE).to_owned(),
         Some(NotLoaded::Closed) => tr(CLOSED).to_owned(),
         Some(NotLoaded::NoEffect) => tr(NO_EFFECT).to_owned(),
         Some(NotLoaded::Refused(what)) if what.bytes().all(|b| b.is_ascii_digit() || b == b'-') => {

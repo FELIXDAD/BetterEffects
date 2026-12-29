@@ -2375,7 +2375,14 @@ pub(crate) fn hiding(comp: &RenderComp, effects: &EffectLibrary) -> FxHashSet<Pr
                     effect.sees_colors_under().is_some(),
                 );
                 if takes || sees {
-                    for named in instance.params.iter().filter_map(|(_, v)| v.as_prim_ref()) {
+                    // (One left at its default, mostly the effect's own layer, is not among
+                    // the parameters. Missed here, the file was read a second time.)
+                    let reads = match sees {
+                        true => effect.layer_dependencies(&EffectParams::new(instance)),
+                        false => Vec::new(),
+                    };
+                    let named = instance.params.iter().filter_map(|(_, v)| v.as_prim_ref());
+                    for named in named.chain(reads.iter().map(|read| &read.layer)) {
                         let of = |l: &&RenderLayer| l.path == *named;
                         match comp.layers.iter().find(of).map(|l| &l.content) {
                             Some(LayerContent::Footage(footage)) => {
@@ -2605,7 +2612,7 @@ impl Builder<'_, '_> {
     /// `comp` with each plain 3D layer whose content its provider draws as
     /// several planes (Per-character 3D text) replaced by one layer per plane,
     /// in place; layers above `first_layer` stay where they are. `None` when
-    /// nothing splits. The planes of layers with effects, a track matte or layer
+    /// nothing splits. The planes of layers with masks, effects, a track matte or layer
     /// styles and of mattes are drawn into one picture first
     /// ([`Self::parts_in_the_comp`]), and so are those that change in the shutter's time.
     #[inline(never)]
@@ -2625,7 +2632,9 @@ impl Builder<'_, '_> {
             {
                 continue;
             }
-            if let Some(p) = self.planes(layer) {
+            if let Some(p) = self.planes(layer)
+                && MaskStack::new(&layer.masks).is_none()
+            {
                 planes.push((index, p));
             }
         }
@@ -2654,17 +2663,12 @@ impl Builder<'_, '_> {
     }
 
     /// The planes the content of `layer` is drawn as: the characters of Per-character 3D text.
-    /// Masked and extruded layers stay one flat plane.
+    /// Extruded layers stay one flat plane.
     fn planes(&mut self, layer: &RenderLayer) -> Option<Arc<[crate::source::ContentPlane]>> {
         let LayerContent::Custom(content) = &layer.content else {
             return None;
         };
-        let masked = |m: &RenderMask| m.mode != crate::blend::MaskMode::None;
-        if layer.matrix_3d.is_none()
-            || layer.adjustment
-            || layer.extrusion > 0.0
-            || layer.masks.iter().any(masked)
-        {
+        if layer.matrix_3d.is_none() || layer.adjustment || layer.extrusion > 0.0 {
             return None;
         }
         self.sources.planes(content).filter(|p| !p.is_empty())
@@ -2679,16 +2683,25 @@ impl Builder<'_, '_> {
             && layer.extrusion <= 0.0
     }
 
+    /// Whether the characters of Per-character 3D text `layer` are drawn as they are at each
+    /// of the shutter's times: they change, or the masks over them move with the layer.
+    fn exposed(&mut self, layer: &RenderLayer) -> bool {
+        let moves = self.native_motion_blur && !layer.motion_samples.is_empty();
+        self.changes(layer)
+            || moves && MaskStack::new(&layer.masks).is_some() && self.planes(layer).is_some()
+    }
+
     /// `layer` alone as it is at each of the shutter's times, each with its part of the
-    /// light ([`Self::changes`]).
+    /// light ([`Self::exposed`]).
     fn exposures(comp: &RenderComp, layer: &RenderLayer) -> Vec<RenderLayer> {
         let (contents, places) = (&layer.content_samples, &layer.motion_samples);
         let n = contents.len().max(places.len());
         let camera = comp.view_camera();
         let one = |k: usize| {
             let place = places.get(k * places.len() / n);
+            let content = contents.get(k * contents.len() / n);
             let mut out = RenderLayer {
-                content: contents[k * contents.len() / n].clone(),
+                content: content.unwrap_or(&layer.content).clone(),
                 content_samples: Arc::default(),
                 motion_samples: Arc::default(),
                 transform: place.map_or(layer.transform, |s| s.transform),
@@ -2769,11 +2782,15 @@ impl Builder<'_, '_> {
     /// in `comp`: what its effects, matte and layer styles get (AE runs them on the
     /// characters where they are in the composition).
     fn parts_in_the_comp(&mut self, comp: &RenderComp, layer: &RenderLayer) -> Option<RenderComp> {
-        let parts: Vec<RenderLayer> = if self.changes(layer) {
+        let parts: Vec<RenderLayer> = if self.exposed(layer) {
             self.while_open(comp, layer)
         } else {
             let planes = self.planes(layer)?;
-            let plain = plain(layer);
+            // (The masks go on all of them together, in `Self::vector_input`.)
+            let plain = RenderLayer {
+                masks: Vec::new(),
+                ..plain(layer)
+            };
             planes.iter().map(|part| plane(&plain, part)).collect()
         };
         let mut alone = comp.clone();
@@ -4099,6 +4116,30 @@ impl Builder<'_, '_> {
         }))
     }
 
+    /// `input`, the characters of Per-character 3D text where they are in the composition,
+    /// under the masks of `layer`: these stay in the layer's plane and cut what is seen
+    /// through them, however far before or behind it a character is (AE 26.2.1).
+    fn masked_where_seen(
+        &mut self,
+        comp: &RenderComp,
+        layer: &RenderLayer,
+        input: NodeId,
+        roi: IRect,
+        scale: f64,
+    ) -> NodeId {
+        let mut masks = layer.masks.clone();
+        project_masks(&vector_placement(comp, layer), masks.iter_mut());
+        let Some(stack) = MaskStack::new(&masks) else {
+            return input;
+        };
+        let content = roi.to_rect().transformed_bounds(&scale_affine(scale));
+        let mask = self.mask(layer, &stack, roi, scale, true, content, 1.0);
+        match self.masked(layer, OpInput::Image(input), mask, roi, scale, content) {
+            OpInput::Image(node) => node,
+            OpInput::Solid { .. } => input,
+        }
+    }
+
     /// Make the input of the first effect, including masks, sampled motion
     /// and camera projection. Keep opacity, the matte, blending and styles on
     /// the final draw. An empty draw still supplies a transparent canvas:
@@ -4113,7 +4154,13 @@ impl Builder<'_, '_> {
     ) -> Result<NodeId, RenderError> {
         let layer = &comp.layers[index];
         if let Some(parts) = self.parts_in_the_comp(comp, layer) {
-            return self.composite(&parts, roi, scale, depth + 1, true);
+            let input = self.composite(&parts, roi, scale, depth + 1, true)?;
+            // (Drawn as it is at several times, each of those has its masks already.)
+            return Ok(if self.exposed(layer) {
+                input
+            } else {
+                self.masked_where_seen(comp, layer, input, roi, scale)
+            });
         }
         let mut op = self.plan_layer(
             comp,

@@ -1025,8 +1025,8 @@ impl Workbench {
         let typing = focus == KeyFocus::Text;
         // An open menu or popup closes on Esc before Esc is a shortcut; so
         // does a field or widget that had the focus (egui let go of it as this
-        // frame began).
-        let popup = egui::Popup::is_any_open(ctx);
+        // frame began). And what is being dragged goes back where it was.
+        let busy = egui::Popup::is_any_open(ctx) || ctx.input(|i| i.pointer.any_down());
         let esc_focus = self.focus_before;
         let hosts = self.dialog_hosts.snapshot();
         let esc_taken = || hosts.iter().any(|h| h.item().takes_escape(resources));
@@ -1113,7 +1113,7 @@ impl Workbench {
                     let esc = *key == Key::Escape && modifiers.is_none();
                     if (focus.reserves(&binding.chord, has_text) && !own(binding))
                         || (esc
-                            && (popup || esc_focus.reserves(&binding.chord, false) || esc_taken()))
+                            && (busy || esc_focus.reserves(&binding.chord, false) || esc_taken()))
                     {
                         return true;
                     }
@@ -1264,6 +1264,12 @@ impl Workbench {
             );
             panel.on_close(&mut pcx);
         }
+    }
+
+    /// The commands asked for since the last frame, which [`Self::ui`] gives after the next one:
+    /// for what cannot wait for it.
+    pub fn take_invocations(&mut self) -> Vec<Invocation> {
+        std::mem::take(&mut self.requests.invocations)
     }
 
     /// Run `inv` if the focused panel or the workbench handles it. Returns `false`
@@ -1936,6 +1942,46 @@ mod tests {
         }
     }
 
+    /// A field, and below it something wider than any panel once something is typed.
+    struct Finds(Arc<std::sync::Mutex<(String, bool)>>);
+    impl Panel for Finds {
+        fn ui(&mut self, ui: &mut Ui, _cx: &mut PanelContext<'_>) {
+            let mut state = self.0.lock().unwrap();
+            let field = ui.text_edit_singleline(&mut state.0);
+            if std::mem::take(&mut state.1) {
+                field.request_focus();
+            }
+            if !state.0.is_empty() {
+                ui.allocate_space(vec2(5000.0, 5000.0));
+            }
+        }
+    }
+
+    /// A panel begins to scroll while somebody types into it: they go on typing.
+    #[test]
+    fn a_field_keeps_the_keyboard_when_its_panel_begins_to_scroll() {
+        let state = Arc::new(std::sync::Mutex::new((String::new(), true)));
+        let (kinds, presets, keymaps, actions) = registries();
+        let shared = state.clone();
+        let kind = PanelKind::new("A", move |_| Box::new(Finds(shared.clone())));
+        let owner = Owner::module("test");
+        kinds.replace(owner, "a", Arc::new(kind)).unwrap();
+        let mut wb =
+            Workbench::with_registries(kinds, presets, keymaps, actions, WorkbenchState::default());
+        let ctx = crate::testing::ctx_with_fonts();
+        for _ in 0..3 {
+            frame_full(&ctx, &mut wb, Modifiers::NONE, None, vec![]);
+        }
+        for letter in ["R", "i", "s", "e"] {
+            let typed = vec![Event::Text(letter.into())];
+            frame_full(&ctx, &mut wb, Modifiers::NONE, None, typed);
+            for _ in 0..2 {
+                frame_full(&ctx, &mut wb, Modifiers::NONE, None, vec![]);
+            }
+        }
+        assert_eq!(state.lock().unwrap().0, "Rise");
+    }
+
     /// #222: Cmd/Ctrl+Z in a text field never brings back an input method's
     /// composition text (pinyin `w'q'g't`), even when the composition lasted long
     /// enough for egui to take an undo point; it returns to text really entered.
@@ -2548,6 +2594,39 @@ mod tests {
         assert!(frame(&mut wb, vec![key(Key::J, Modifiers::NONE)]).is_empty());
     }
 
+    /// Esc is a shortcut (AE: to the last 3D view), but not while something is dragged: the panel
+    /// it is dragged in gets it, and puts back what it was.
+    #[test]
+    fn esc_is_no_shortcut_while_something_is_dragged() {
+        let (kinds, presets, keymaps, actions) = registries();
+        let extensions = Arc::new(Registry::<KeymapBindings>::new());
+        let mut wb =
+            Workbench::with_registries(kinds, presets, keymaps, actions, WorkbenchState::default())
+                .with_keymap_extensions(extensions.clone());
+        extensions
+            .register(
+                Owner::module("motion"),
+                "motion.view",
+                KeymapBindings::new("km", vec![Binding::new("Esc", "view.last")]),
+            )
+            .unwrap();
+        let ctx = crate::testing::ctx_with_fonts();
+        let button = |pressed| Event::PointerButton {
+            pos: egui::pos2(300.0, 300.0),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let esc = || vec![key(Key::Escape, Modifiers::NONE)];
+        frame_in(&ctx, &mut wb, vec![]);
+        let last = vec![Invocation::new("view.last")];
+        assert_eq!(frame_in(&ctx, &mut wb, esc()), last);
+        frame_in(&ctx, &mut wb, vec![button(true)]);
+        assert!(frame_in(&ctx, &mut wb, esc()).is_empty());
+        frame_in(&ctx, &mut wb, vec![button(false)]);
+        assert_eq!(frame_in(&ctx, &mut wb, esc()), last);
+    }
+
     struct Claim {
         workspace: Option<&'static str>,
         tag: &'static str,
@@ -2609,6 +2688,43 @@ mod tests {
         assert_eq!(*log.lock().unwrap(), ["a", "b"]);
         // Ids nobody claims fall through to the shell.
         assert!(!wb.handle(&Invocation::new("model.command"), &cx));
+    }
+
+    /// What an action asks for can be had without a frame, and is not there again after one.
+    #[test]
+    fn the_commands_of_an_action_need_no_frame() {
+        struct Applies;
+        impl crate::ActionHandler for Applies {
+            fn actions(&self) -> Vec<String> {
+                vec!["mod.apply".into()]
+            }
+            fn handle(&self, _: &Invocation, cx: &mut PanelContext<'_>) -> bool {
+                cx.invoke_with("model.apply", serde_json::json!({ "to": 1 }));
+                true
+            }
+        }
+        let (kinds, presets, keymaps, actions) = registries();
+        let handlers = Arc::new(Registry::<dyn crate::ActionHandler>::new());
+        handlers
+            .register_arc(Owner::module("test"), "mod", Arc::new(Applies))
+            .unwrap();
+        let mut wb =
+            Workbench::with_registries(kinds, presets, keymaps, actions, WorkbenchState::default())
+                .with_action_handlers(handlers);
+        let (resources, stage) = (Resources::new(), Stage::new());
+        let author = AuthorId::system();
+        let cx = WorkbenchContext {
+            stage: &stage,
+            author: &author,
+            resources: &resources,
+            title: "",
+            dirty: false,
+        };
+        assert!(wb.handle(&Invocation::new("mod.apply"), &cx));
+        let asked = wb.take_invocations();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].id, "model.apply");
+        assert!(frame(&mut wb, Vec::new()).is_empty());
     }
 
     /// A module dialog: open until OK (runs `ask.ok`) or Cancel.

@@ -965,10 +965,12 @@ pub(crate) fn nudge_layers(
     let d = DVec2::new(dx / mag, dy / mag);
     let mut drag = TransformDrag::new(cx.stage, &comp, &layers, Kind::Move { start: DVec2::ZERO });
     drag.update(d, false, None);
-    let edits = drag.commit(cx.stage, time);
+    let keys = session.lock().selected_keys.clone();
+    let edits = crate::common::with_selected_keys(cx.stage, &keys, drag.commit(cx.stage, time));
     if edits.is_empty() {
         return false;
     }
+    crate::common::keep_selected(cx.stage, session, &edits);
     cx.invoke_with("attr.set_many", json!({ "edits": edits }));
     true
 }

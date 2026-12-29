@@ -268,6 +268,58 @@ fn bump_maps_are_made_of_all_the_colours_of_a_file() {
     }
 }
 
+/// A bump map made of its own layer, chosen or left as it is when the effect is put on: the
+/// file is read once for the picture and the map. (A 4K sequence took twice as long.)
+#[test]
+fn a_bump_map_does_not_read_its_file_again() {
+    use bae_media::{AlphaOutput, FrameRequest, OpenOptions};
+    let Some(gpu) = common::context() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["CC Glass", "CC Blobbylize", "CC Plastic"] {
+        for chosen in [false, true] {
+            let file = dir.path().join(format!("{name} {chosen}.png"));
+            write(&file, false);
+            let mut comp = RenderComp::new(PrimPath::new("/comps/main").unwrap(), 240, 160);
+            let mut layer = picture("a", &file);
+            let own = Value::PrimRef(layer.path.clone());
+            let def = common::builtin(name).registered_def();
+            let maps = (def.params.iter()).filter(|p| matches!(p.kind, ParamKind::Layer));
+            let maps = maps.filter(|_| chosen).map(|p| (p.id, own.clone()));
+            layer.effects = vec![RenderEffect {
+                path: PrimPath::new("/comps/main/layers/a/effects/fx").unwrap(),
+                ..instance(name, maps.collect())
+            }];
+            comp.layers = vec![layer];
+            let mut renderer = renderer(&gpu);
+            let request = RenderRequest {
+                purpose: RenderPurpose::Final,
+                ..RenderRequest::full()
+            };
+            let frame = renderer.render_frame(&comp, &request).unwrap();
+            assert!(frame.warnings.is_empty(), "{name}: {:?}", frame.warnings);
+            let library = bae_render::footage::shared_media_library(&gpu).unwrap();
+            let read = |alpha_output, compact| {
+                let request = FrameRequest {
+                    alpha_output,
+                    compact,
+                    ..FrameRequest::new(0)
+                };
+                library.is_decoded(&file, &OpenOptions::default(), &request, Time::ZERO)
+            };
+            assert!(
+                read(AlphaOutput::Straight, false),
+                "{name}, {chosen}: the map"
+            );
+            for compact in [false, true] {
+                let twice = read(AlphaOutput::Premultiplied, compact);
+                assert!(!twice, "{name}, {chosen}: read again without the colours");
+            }
+        }
+    }
+}
+
 /// CC Ball Action has a ball where every pixel of the middle half of its cell is whole (AE
 /// 26.2.1, all 1590 of a picture with soft edges); one that is a step of 8 bits below takes it
 /// away, though their mean is as good as whole.

@@ -822,9 +822,14 @@ impl CompositionViewer {
         match self.nudge.take() {
             Some(Nudge::Vertices(drag, _)) if drag.changed() => drag.commit(cx, session, info),
             Some(Nudge::Layers(drag, _)) => {
-                let time = session.lock().time(&info.path);
+                let (time, keys) = {
+                    let s = session.lock();
+                    (s.time(&info.path), s.selected_keys.clone())
+                };
                 let edits = drag.commit(cx.stage, time);
+                let edits = common::with_selected_keys(cx.stage, &keys, edits);
                 if !edits.is_empty() {
+                    common::keep_selected(cx.stage, session, &edits);
                     cx.invoke_with("attr.set_many", json!({ "edits": edits }));
                 }
             }
@@ -1154,6 +1159,15 @@ impl Panel for CompositionViewer {
         if type_tool::TEXT_ACTIONS.contains(&action.id.as_str()) {
             let session = crate::common::session(cx.resources);
             return self.type_tool.format(&action.id, cx, &session);
+        }
+        // Enter ends Free Transform, and opens no layer with that.
+        if action.id == crate::actions::ids::OPEN_SOURCE
+            && let Some(free) = &self.select.free
+        {
+            if !free.dragging() {
+                self.select.free = None;
+            }
+            return true;
         }
         if action.id == view3d::ids::LAST && self.esc_taken {
             self.escape = true;
@@ -2073,7 +2087,11 @@ impl Panel for CompositionViewer {
                 let groups = &self.select.group_drags;
                 commits.extend(groups.iter().flat_map(|d| d.commit(cx.stage, time)));
             }
-            let auto_key = session.lock().auto_key;
+            let (auto_key, keys) = {
+                let s = session.lock();
+                (s.auto_key, s.selected_keys.clone())
+            };
+            let commits = common::with_selected_keys(cx.stage, &keys, commits);
             follow::overrides(cx.stage, time, auto_key, commits, previews.clone())
         };
         if edits.is_empty() {
@@ -3111,7 +3129,7 @@ impl Panel for CompositionViewer {
                     );
                 }
                 if resp.dnd_release_payload::<ItemDrag>().is_some() {
-                    item.add_as_layer(cx, &session, DropPlacement::Viewer(Some(at)));
+                    item.add_as_layer(cx, &session, DropPlacement::Viewer(at));
                 }
             }
         }

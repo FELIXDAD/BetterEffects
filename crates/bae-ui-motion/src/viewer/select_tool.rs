@@ -1361,7 +1361,15 @@ pub(super) fn frame(
                         },
                     },
                 );
-                state.drag = Some(drag.with_snapping(comp, &layer, anchor, options.snap_features));
+                let lines = super::guides::snap_lines(
+                    stage,
+                    info,
+                    &session.lock().view_options,
+                    &bae_ui::settings::GridGuides::current(cx.resources),
+                );
+                let reach = f64::from(transform::SNAP_DISTANCE / view.scale.max(1e-6));
+                let drag = drag.with_snapping(comp, &layer, anchor, options.snap_features);
+                state.drag = Some(drag.with_lines(lines, reach));
             }
             Press::Layer(layer) => {
                 let layers = {
@@ -1621,8 +1629,10 @@ pub(super) fn frame(
         if let Some(d) = state.drag.take()
             && d.changed()
         {
-            let edits = d.commit(stage, time);
+            let keys = session.lock().selected_keys.clone();
+            let edits = crate::common::with_selected_keys(stage, &keys, d.commit(stage, time));
             if !edits.is_empty() {
+                crate::common::keep_selected(stage, session, &edits);
                 // Timeline ▸ Enable Auto-keyframe: the moved properties get keys.
                 let auto_key = session.lock().auto_key;
                 cx.invoke_with(

@@ -343,7 +343,7 @@ fn run_property_entry(
             }
         }
         "Edit Expression" => {
-            session.lock().edit_expression(path, attr);
+            crate::reveal::edit_expression(stage, &mut session.lock(), path, attr);
             if spec.expression.is_none() {
                 cx.invoke_with(
                     "attr.set_expression",
