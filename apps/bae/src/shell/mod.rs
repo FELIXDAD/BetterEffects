@@ -133,6 +133,10 @@ fn starts_for_its_user() -> bool {
     set(FIRST_START_ENV) || !set(bae_platform::dirs::HOME_ENV) && !measures
 }
 
+/// How long after a picture the processor had no time for the window asks again, without a
+/// graphics card.
+const SOFTWARE_AGAIN: Duration = Duration::from_millis(30);
+
 /// [`CROWDED_NOTICE`] with its numbers.
 fn crowded_notice(crowded: &bae_media::memory::Crowded) -> String {
     let gb = |bytes: u64| format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64);
@@ -4644,7 +4648,15 @@ impl Shell {
                     // (macOS says the same of a window it does not show.)
                     Ok(_) if cfg!(windows) && !hidden && view.surface.behind() => {
                         tracing::debug!("the GPU is behind: this frame is left out");
-                        view.window.request_redraw();
+                        match view.gpu.is_software() {
+                            // (Asking all the time is work for the same processor.)
+                            true => {
+                                let at = Instant::now() + SOFTWARE_AGAIN;
+                                let other = self.repaint_at.unwrap_or(at);
+                                self.repaint_at = Some(at.min(other));
+                            }
+                            false => view.window.request_redraw(),
+                        }
                     }
                     Ok(_) => {}
                 }

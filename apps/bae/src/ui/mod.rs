@@ -7,6 +7,7 @@ pub(crate) mod clear_cache;
 pub(crate) mod crash_repair;
 pub(crate) mod downloads;
 mod home;
+mod kept;
 pub(crate) mod performance;
 mod renderer;
 pub(crate) mod step_notice;

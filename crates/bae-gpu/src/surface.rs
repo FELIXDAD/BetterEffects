@@ -329,8 +329,13 @@ impl WindowSurface {
         .into_iter()
         .find(|m| caps.alpha_modes.contains(m))
         .unwrap_or(wgpu::CompositeAlphaMode::Auto);
+        // (Where the processor draws the window, its picture is put together beside it.)
+        let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        if ctx.is_software() {
+            usage |= wgpu::TextureUsages::COPY_DST & caps.usages;
+        }
         let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage,
             format,
             color_space,
             width: width.max(1),

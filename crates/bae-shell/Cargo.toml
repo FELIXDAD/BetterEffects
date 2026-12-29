@@ -54,6 +54,9 @@ bae-text = { workspace = true, features = ["render"] }
 bae-interop-ai = { workspace = true, features = ["render"] }
 egui.workspace = true
 egui-wgpu.workspace = true
+# What changed of the window (ui/kept.rs; both already in the tree via egui-wgpu).
+bytemuck.workspace = true
+rustc-hash.workspace = true
 # Screenshots of an HDR window (already in the tree via bae-render).
 half.workspace = true
 # The picture in Preferences ▸ About (already in the tree via bae-render).
