@@ -1,0 +1,145 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 30s
+     Running unittests src\lib.rs (target\debug\build\bae-gpu/2aa534848d189cb6\out\bae_gpu-2aa534848d189cb6.exe)
+
+running 36 tests
+test caps::tests::compiled_backends_match_platform ... ok
+test caps::tests::optional_features_include_timestamps_and_f16 ... ok
+test caps::tests::wrapping_keeps_every_name ... ok
+test context::tests::backend_parsing ... ok
+test context::tests::dx12_shader_compiler_defaults_to_fxc ... ok
+test context::tests::headless_creation_future_is_send ... ok
+test context::tests::ranking_prefers_requested_class ... ok
+test display::tests::a_display_is_what_is_said_of_it_twice ... ok
+test display::tests::an_unknown_display_becomes_known ... ok
+test display::tests::white_is_followed_at_once ... ok
+test level::tests::a_card_gets_the_level_for_its_memory ... ok
+test level::tests::a_card_of_12_gb_is_one ... ok
+test level::tests::a_card_of_24_gb_is_one ... ok
+test level::tests::a_card_of_8_gb_is_one ... ok
+test level::tests::a_frame_plays_no_larger_than_the_level_says ... ok
+test level::tests::a_higher_level_takes_no_less ... ok
+test level::tests::levels_have_names_and_an_order ... ok
+test level::tests::no_level_has_a_part_in_an_export ... ok
+test level::tests::the_computers_memory_is_not_used_up ... ok
+test memory::tests::graphics_in_the_processor_are_no_small_card ... ok
+test surface::tests::present_mode_fallbacks ... ok
+test surface::tests::sdr_format_prefers_non_srgb_bgra ... ok
+test surface::tests::the_output_follows_the_display_on_windows ... ok
+test surface::tests::white_is_that_of_other_windows ... ok
+test surface::tests::windows_has_an_extended_range_only_while_the_display_is_in_hdr ... ok
+test display::windows_says::tests::a_display_is_asked_about ... ok
+test transfer::tests::pixel_sizes ... ok
+test transfer::tests::row_padding ... ok
+test viewport::tests::slots_and_generations ... ok
+test testing::tests::shared_context_is_one_device ... ok
+test buffers::tests::one_that_cannot_be_made_is_an_error_of_the_device ... ok
+test wgsl_pack::tests::a_shader_is_named_by_its_place_in_the_crate ... ok
+test wgsl_text::tests::comments_indentation_and_blank_lines_go ... ok
+test writes::tests::records_that_follow_one_another_are_one_write ... ok
+test buffers::tests::a_buffer_holds_what_it_is_made_of ... ok
+test warm_up::tests::background_work_gives_way_to_the_user ... ok
+
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.32s
+
+     Running tests\concurrent_pipelines.rs (target\debug\build\bae-gpu/56f3d8b2b118f666\out\concurrent_pipelines-56f3d8b2b118f666.exe)
+
+running 1 test
+test threads_build_pipelines_from_one_shader ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+     Running tests\headless.rs (target\debug\build\bae-gpu/5cd7a49f8f0ac10e\out\headless-5cd7a49f8f0ac10e.exe)
+
+running 10 tests
+test async_readback_completes_by_polling ... ok
+test clear_and_readback_with_row_padding ... ok
+test headless_device_and_report ... ok
+test device_lost_callback_fires_on_destroy ... ok
+test native_handles_are_exposed ... ok
+test timer_smoke ... ok
+test frame_clock_reports_the_work_between_its_stamps ... ok
+test viewport_registry_publishes_views ... ok
+test upload_readback_round_trip ... ok
+test large_uploads_arrive_whole ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+     Running tests\late_writes.rs (target\debug\build\bae-gpu/cd032339e454f53b\out\late_writes-cd032339e454f53b.exe)
+
+running 1 test
+test writes_survive_a_first_submission ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+
+     Running tests\one_device.rs (target\debug\build\bae-gpu/db5c142a8a0ed784\out\one_device-db5c142a8a0ed784.exe)
+
+running 1 test
+test second_device_in_use_is_reported_lost_ones_are_not ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+     Running tests\shipped_shaders.rs (target\debug\build\bae-gpu/02b816e4328c0ab9\out\shipped_shaders-02b816e4328c0ab9.exe)
+
+running 2 tests
+test part ... ok
+
+running 1 test
+test part ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.12s
+
+
+running 1 test
+test part ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.09s
+
+
+running 1 test
+test part ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.03s
+
+test shipped_shaders_need_no_compiler ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+
+     Running tests\stopped_submissions.rs (target\debug\build\bae-gpu/658b93096c7e2bdb\out\stopped_submissions-658b93096c7e2bdb.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\surface_callbacks.rs (target\debug\build\bae-gpu/f0685b8b2b0415ed\out\surface_callbacks-f0685b8b2b0415ed.exe)
+
+running 4 tests
+test a_frame_given_back_is_there_for_the_next_picture ... ok
+test a_window_leaves_out_what_a_busy_gpu_cannot_show ... ok
+test a_surface_is_configured_and_drawn_while_other_threads_submit ... ok
+test callbacks_run_while_a_surface_is_configured ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.65s
+
+     Running tests\waits.rs (target\debug\build\bae-gpu/99891820292c847f\out\waits-99891820292c847f.exe)
+
+running 1 test
+test a_texture_deleted_while_another_thread_waits_stays_for_the_gpu ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.22s
+
+     Running tests\wgsl_text.rs (target\debug\build\bae-gpu/8d913f8878c3f923\out\wgsl_text-8d913f8878c3f923.exe)
+
+running 1 test
+test minified_wgsl_is_the_same_shader ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.87s
+
+   Doc-tests bae_gpu
+WARNING: No rustdoc doctest environment variable provided so doctests will be run in the same process
+
+running 1 test
+test crates\bae-gpu\src\timer.rs - timer (line 3) - compile ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+all doctests ran in 0.59s; merged doctests compilation took 0.52s

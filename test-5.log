@@ -1,0 +1,105 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.02s
+     Running unittests src\lib.rs (target\debug\build\bae-color/2aafce018cc5667c\out\bae_color-2aafce018cc5667c.exe)
+
+running 46 tests
+test context::tests::ae_blend_modes ... ok
+test context::tests::linearized_output_returns_to_working_curve ... ok
+test context::tests::display_transforms ... ok
+test context::tests::display_rgb_for_ui ... ok
+test context::tests::project_attrs ... ok
+test interpret::tests::detection ... ok
+test interpret::tests::input_transforms_follow_ae_precedence ... ok
+test lut::tests::identity_luts_are_identity ... ok
+test lutfile::tests::claimed_sizes_are_limited ... ok
+test lutfile::tests::display_name_reads_only_the_embedded_header ... ok
+test lutfile::tests::cube_1d_3d_and_shaper ... ok
+test math::tests::affine_compose_and_invert ... ok
+test lutfile::tests::spi_formats ... ok
+test math::tests::inverse_roundtrip ... ok
+test lut::tests::lut1d_inverse ... ok
+test ocio::tests::globbing ... ok
+test ocio::tests::mini_config ... ok
+test ocio::yaml::tests::parses_ocio_shapes ... ok
+test ocio::yaml::tests::quoting_and_errors ... ok
+test ops::tests::cdl_roundtrip ... ok
+test ops::tests::logcamera_matches_slog3 ... ok
+test ops::tests::moncurve_matches_srgb_shape ... ok
+test primaries::tests::adaptation_roundtrip_cancels ... ok
+test primaries::tests::ap0_npm_matches_aces ... ok
+test primaries::tests::srgb_npm_matches_iec ... ok
+test space::tests::d65_to_d65_has_no_adaptation_left ... ok
+test ocio::named::tests::as_projects_have_them ... ok
+test space::tests::ids_are_unique_and_resolve ... ok
+test space::tests::same_space_and_data_are_identity ... ok
+test space::tests::srgb_to_acescg_matches_published_matrix ... ok
+test transfer::tests::anchor_points ... ok
+test transfer::tests::display_curves_are_odd ... ok
+test transfer::tests::roundtrip_on_encoded_range ... ok
+test transform::tests::acescc_never_cancels ... ok
+test transform::tests::curves_do_not_cancel_across_matrices ... ok
+test transform::tests::gammas_fold ... ok
+test transform::tests::inverse_roundtrips ... ok
+test transform::tests::matrices_merge_and_cancel ... ok
+test transform::tests::structure_key_ignores_numbers ... ok
+test transform::tests::then_merges_the_seam ... ok
+test wgsl::tests::helpers_are_emitted_once_and_prefixed ... ok
+test wgsl::tests::identity_snippet_is_valid_shape ... ok
+test wgsl::tests::same_structure_same_wgsl ... ok
+test ocio::shipped::tests::they_are_there_as_files ... ok
+test space::tests::every_pair_roundtrips ... ok
+test ocio::shipped::tests::they_come_with_bae ... ok
+
+test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+     Running tests\ae_working_spaces.rs (target\debug\build\bae-color/2ff15aa309fc4dc6\out\ae_working_spaces-2ff15aa309fc4dc6.exe)
+
+running 5 tests
+test a_display_shows_acescct_as_after_effects ... ok
+test colors_blend_with_a_gamma_of_one_as_in_after_effects ... ok
+test light_is_not_compensated_when_that_is_off ... ok
+test images_come_out_as_they_came_in ... ok
+test files_come_in_as_in_after_effects ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\gpu.rs (target\debug\build\bae-color/797a4adc80a1739a\out\gpu-797a4adc80a1739a.exe)
+
+running 5 tests
+test two_snippets_in_one_shader ... ok
+test premultiplied_entry_point ... ok
+test log_codes_far_out_of_range_stay_finite ... ok
+test snippets_match_cpu_reference ... ok
+test views_of_the_configurations_match_the_cpu ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.55s
+
+     Running tests\ocio.rs (target\debug\build\bae-color/fc9d333026011992\out\ocio-fc9d333026011992.exe)
+
+running 9 tests
+test after_effects_aces12_config_matches_ocio ... ok
+test far_colours_come_into_the_gamut ... ok
+test aces_cg_config_v13_matches_ocio ... ok
+test after_effects_aces13_configs_match_ocio ... ok
+test the_tables_of_aces12_are_computed ... ok
+test handmade_config_matches_ocio ... ok
+test aces_studio_config_matches_ocio ... ok
+test files_reach_the_working_space_as_in_after_effects ... ok
+test views_are_after_effects ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.47s
+
+     Running tests\vectors.rs (target\debug\build\bae-color/6453d3078ae97c82\out\vectors-6453d3078ae97c82.exe)
+
+running 3 tests
+test curves_match_colour_science ... ok
+test conversions_match_ocio_aces_config ... ok
+test conversions_match_colour_science ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests bae_color
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

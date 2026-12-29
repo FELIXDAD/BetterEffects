@@ -1,0 +1,223 @@
+warning: unused variable: `now`
+    --> crates\bae-render\src\export.rs:2821:33
+     |
+2821 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                 ^^^ help: if this is intentional, prefix it with an underscore: `_now`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `drawn`
+    --> crates\bae-render\src\export.rs:2821:45
+     |
+2821 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_drawn`
+
+warning: constant `STRAIGHT` is never used
+  --> crates\bae-render\src\color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INWARDS` is never used
+  --> crates\bae-render\src\color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+warning: method `for_one_frame` is never used
+   --> crates\bae-render\src\source.rs:213:19
+    |
+158 | impl GpuImage {
+    | ------------- method in this implementation
+...
+213 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+
+warning: field `revision` is never read
+  --> crates\bae-render\src\source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+
+warning: `bae-render` (lib) generated 6 warnings (run `cargo fix --lib -p bae-render` to apply 2 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7m 23s
+     Running unittests src\lib.rs (target\debug\build\bae-vector/4d999351c7641bd7\out\bae_vector-4d999351c7641bd7.exe)
+
+running 59 tests
+test batch::tests::a_cut_batch_keeps_layers_in_space ... ok
+test batch::tests::a_cut_batch_keeps_blending_modes ... ok
+test batch::tests::a_batch_as_full_as_it_gets_is_drawn ... ok
+test batch::tests::a_cut_batch_keeps_masks_and_mattes ... ok
+test batch::tests::a_cut_batch_keeps_the_order_of_its_layers ... ok
+test batch::tests::a_frame_of_more_rasters_than_are_kept_is_drawn_in_one_batch ... ok
+test batch::tests::a_layer_that_is_too_much_is_said_to_be_missing ... ok
+test batch::tests::a_plug_in_gets_the_same_shape_whatever_is_drawn_with_it ... ok
+test batch::tests::shapes_in_space_are_drawn_in_one_batch ... ok
+test batch::tests::a_group_has_atlases_of_its_own ... ok
+test batch::tests::slots_do_not_overlap_and_stay_in_their_atlas ... ok
+test content::tests::dashes_fall_where_after_effects_draws_them ... ok
+test content::tests::group_matrix_follows_ae_order ... ok
+test content::tests::parses_evaluated_contents ... ok
+test load::tests::an_angle_is_never_counted_as_less ... ok
+test load::tests::what_fits_is_drawn ... ok
+test ops::tests::empty_range_draws_nothing ... ok
+test ops::tests::multiple_subpaths_concatenate ... ok
+test ops::tests::ranges_follow_lottie_rules ... ok
+test ops::tests::simultaneously_vs_individually ... ok
+test ops::tests::trims_by_arc_length ... ok
+test ops::tests::wrap_around_joins_through_vertex_zero ... ok
+test paint::tests::an_uneven_scale_slants_a_linear_gradient ... ok
+test paint::tests::colours_clamp_to_unit_range ... ok
+test operators::tests::smooth_points_keep_the_curves_handles ... ok
+test operators::tests::vertices_go_across_the_line_between_control_points ... ok
+test paint::tests::dash_patterns ... ok
+test paint::tests::stroke_outset_covers_miters_and_caps ... ok
+test paint::tests::gradient_ramp_merges_colour_and_opacity_stops ... ok
+test paint::tests::tokens ... ok
+test path::tests::empty_path_draws_nothing ... ok
+test path::tests::missing_tangents_count_as_zero ... ok
+test path::tests::curved_closing_segment_is_kept ... ok
+test path::tests::reverse_keeps_first_vertex_of_closed_paths ... ok
+test path::tests::round_trip_open_and_closed ... ok
+test path::tests::straight_segments_become_lines ... ok
+test primitive::tests::degenerate_parameters ... ok
+test primitive::tests::ellipse_starts_at_twelve ... ok
+test picture::tests::a_small_one_is_the_mean_of_what_it_stands_for ... ok
+test primitive::tests::rounded_rect_matches_ae_construction ... ok
+test primitive::tests::sharp_rect_starts_top_right_clockwise ... ok
+test render::tests::a_drawing_that_is_too_much_is_drawn_in_parts ... ok
+test primitive::tests::star_and_polygon_vertices ... ok
+test render::tests::a_drawing_that_is_too_much_says_so ... ok
+test scene::tests::composite_above_moves_paint_in_front ... ok
+test scene::tests::bounds_include_stroke_extents ... ok
+test scene::tests::group_opacity_isolates_only_when_needed ... ok
+test scene::tests::enclosing_operator_applies_to_nested_paints ... ok
+test scene::tests::merge_suppresses_paints_above_it ... ok
+test scene::tests::paints_above_all_paths_draw_nothing ... ok
+test scene::tests::group_transform_and_parent_paint ... ok
+test scene::tests::paints_draw_paths_above_them_bottom_to_top ... ok
+test scene::tests::trim_below_a_paint_still_trims_it ... ok
+test scene::tests::source_rect_extents_are_aes ... ok
+test variable_stroke::tests::closed_paths_are_rings_with_their_joins ... ok
+test variable_stroke::tests::outlines_have_the_area_of_their_widths ... ok
+test trace::tests::a_ring_traces_to_two_round_paths_and_specks_are_dropped ... ok
+test variable_stroke::tests::widths_follow_after_effects ... ok
+test variable_stroke::tests::a_stroke_wider_than_its_contour_fills_it ... ok
+
+test result: ok. 59 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+     Running tests\cpu.rs (target\debug\build\bae-vector/9b7e2a7f9bf6be4f\out\cpu-9b7e2a7f9bf6be4f.exe)
+
+running 5 tests
+test cpu_backend_matches_vello_on_hardware_adapters ... ok
+test software_adapters_use_the_cpu_backend ... ok
+test vello_gpu_stages ... ignored, diagnostic: may crash the process on software adapters
+test empty_regions_render_on_the_cpu_backend ... ok
+test cpu_backend_draws_the_scene ... ok
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests\cuts.rs (target\debug\build\bae-vector/a842e4f6ba98ae08\out\cuts-a842e4f6ba98ae08.exe)
+
+running 3 tests
+test a_layer_shows_where_its_clip_is ... ok
+test a_picture_is_drawn_large_and_small ... ok
+test a_layer_shows_as_much_as_its_mask_says ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests\direction.rs (target\debug\build\bae-vector/7ec8be0a70141563\out\direction-7ec8be0a70141563.exe)
+
+running 2 tests
+test non_zero_overlap_is_a_hole_only_for_opposite_directions_as_in_after_effects ... ok
+test trim_paths_start_and_run_as_in_after_effects ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\effect_parts.rs (target\debug\build\bae-vector/e44c5455d009d8cd\out\effect_parts-e44c5455d009d8cd.exe)
+
+running 4 tests
+test a_shape_that_grows_is_blurred ... ok
+test glow_alone_reads_the_atlas_as_its_own_copy ... ok
+test an_effect_handing_its_input_back_gives_the_same_frame ... ok
+test blur_and_glow_read_the_atlas_as_their_own_copy ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests\evaluated.rs (target\debug\build\bae-vector/3928ac44299983d3\out\evaluated-3928ac44299983d3.exe)
+
+running 3 tests
+test ae_match_names_drive_animated_shape_operators_through_commands ... ok
+test evaluated_contents_become_a_display_list ... ok
+test evaluated_shape_layer_renders_on_the_gpu ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests\gpu.rs (target\debug\build\bae-vector/39038d8f1aa71486\out\gpu-39038d8f1aa71486.exe)
+
+running 14 tests
+test circles_keep_their_area ... ok
+test group_blend_modes_drawn_in_passes_match_ae ... ok
+test even_odd_fill_leaves_a_hole ... ok
+test filled_rectangle_around_the_layer_origin ... ok
+test group_blend_modes_match_ae ... ok
+test group_opacity_is_isolated ... ok
+test half_resolution_and_partial_roi ... ok
+test identical_drawings_share_a_texture_and_keep_each_layers_scale ... ok
+test linear_gradient_in_group_space ... ok
+test placed_shapes_keep_sharp_edges_and_reuse_whole_pixel_moves ... ok
+test renders_are_deterministic ... ok
+test shared_renderer_is_reused ... ok
+test trimmed_stroke_draws_only_the_kept_part ... ok
+test vertical_edges_cover_their_pixel_exactly ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests\graph.rs (target\debug\build\bae-vector/c8e5fd42f92e892f\out\graph-c8e5fd42f92e892f.exe)
+
+running 2 tests
+test provider_rejects_unknown_data ... ok
+test shape_layer_centred_on_its_position_is_not_clipped ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\package.rs (target\debug\build\bae-vector/15611480764ad87f\out\package-15611480764ad87f.exe)
+
+running 1 test
+test vello_compiles_for_the_package ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.77s
+
+     Running tests\plug_in_ink.rs (target\debug\build\bae-vector/37654b53e064b61e\out\plug_in_ink-37654b53e064b61e.exe)
+
+running 1 test
+test a_plug_in_gets_where_a_shape_has_pixels ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests\shape_operators.rs (target\debug\build\bae-vector/27bd68e3be305762\out\shape_operators-27bd68e3be305762.exe)
+
+running 9 tests
+test negative_repeater_scale_reflects_alternate_copies_with_fractional_offset ... ok
+test repeater_instances_paints_but_supplies_compound_geometry_to_later_paints ... ok
+test only_preceding_geometry_is_offset_in_its_groups_coordinates ... ok
+test operators_work_in_the_paths_own_space ... ok
+test wiggle_changes_with_time_and_is_repeatable ... ok
+test wiggle_transform_counts_every_item ... ok
+test wiggle_transform_goes_where_aes_does ... ok
+test wiggle_phase_drives_a_stationary_seeded_contour ... ok
+test ae_operator_frames ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+   Doc-tests bae_vector
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

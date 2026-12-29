@@ -1,0 +1,9 @@
+win-b: of ebeb94b7db6f0f79e0b05ed610336b03b8daa7ed (tmp: train 28s of next/0.2.8), 13:52 UTC
+ok 125s clippy
+ok 861s  -p bae-render: 446 passed, 0 failed, 9 ignored
+ok 452s  -p bae-vector: 102 passed, 0 failed, 1 ignored
+ok 63s  -p bae-plugin: 76 passed, 0 failed, 2 ignored
+ok 108s  -p bae-gpu: 61 passed, 0 failed, 0 ignored
+ok 21s  -p bae-color: 68 passed, 0 failed, 0 ignored
+ok 422s  -p bae-ui-motion --lib -- viewer: 227 passed, 0 failed, 2 ignored
+win-b: done, 39 minutes, 14:32 UTC
