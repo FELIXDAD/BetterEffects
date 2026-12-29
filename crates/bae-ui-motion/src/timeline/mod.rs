@@ -56,6 +56,7 @@ use crate::graph::GraphEditor;
 use crate::project::{DropPlacement, ItemDrag};
 use crate::props::{self, Node};
 use crate::reveal::group_ids;
+use crate::session::moves::moved_id;
 use crate::session::{Reveal, Session, SharedSession};
 
 pub(crate) use columns::Column;
@@ -499,6 +500,8 @@ impl MarqueeBase {
 pub struct TimelinePanel {
     eval: EvalCache,
     pub(crate) expanded: HashSet<String>,
+    /// The items that moved up to here ([`crate::session::Session::items_moved`]).
+    moves_seen: Option<usize>,
     /// The groups closed by their arrow in what a reveal shows (all of them
     /// open at first), and that reveal: another one shows them open again.
     closed: HashMap<String, Reveal>,
@@ -1722,6 +1725,11 @@ impl TimelinePanel {
         }
         self.expanded.extend(session.lock().open_groups.drain(..));
         common::sync_session(cx, &session);
+        let moves = session.lock().items_moved(&mut self.moves_seen).to_vec();
+        if !moves.is_empty() {
+            let rows = std::mem::take(&mut self.expanded).into_iter();
+            self.expanded = rows.map(|id| moved_id(&moves, &id).unwrap_or(id)).collect();
+        }
         let stage = cx.stage;
         if let Some(track) = session.lock().reveal_tracker.take()
             && let Some(layer) = query::owning_layer(stage, &track)
