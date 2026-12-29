@@ -2784,9 +2784,13 @@ impl Dock {
             return;
         };
         let title_h = metrics::FLOATING_TITLE_H;
-        let size = vec2(fl.size[0], fl.size[1] + title_h);
         let area_id = self.window_id(window);
         let screen = ctx.content_rect();
+        let mut size = vec2(fl.size[0], fl.size[1] + title_h);
+        if fl.pos.is_none() {
+            // A new one is not larger than the app window.
+            size = size.min(screen.size() - Vec2::splat(16.0));
+        }
         let pos = fl.pos.map(Pos2::from).unwrap_or_else(|| {
             // New windows cascade from the middle of the app window.
             (screen.center() - size / 2.0 + Vec2::splat(24.0 * (n % 8) as f32)).max(screen.min)
@@ -4695,6 +4699,20 @@ mod drag_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_new_floating_window_is_not_larger_than_the_apps() {
+        let mut rig = Rig::new();
+        rig.pass(Vec::new());
+        let screen = rig.ctx.content_rect();
+        rig.dock.open_floating("cep.a".into(), vec2(4000.0, 3000.0));
+        for _ in 0..3 {
+            rig.pass(Vec::new());
+        }
+        let f = &rig.dock.layout.floating[0];
+        let at = Rect::from_min_size(f.pos.unwrap().into(), f.size.into());
+        assert!(screen.contains_rect(at), "{at:?} in {screen:?}");
     }
 
     /// While a floating window's only panel is dragged, the window follows
