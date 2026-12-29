@@ -1385,6 +1385,13 @@ pub trait Effect: Send + Sync {
         false
     }
 
+    /// It takes the colours a file has under its transparent pixels: every AE plug-in gets
+    /// them, also one that does not ask (AE 26.0, with another colour there), of its own layer
+    /// before any other effect and of the layers its parameters name.
+    fn takes_file_colors(&self) -> bool {
+        self.takes_hidden_colors()
+    }
+
     /// [`Self::ink_output`] of an effect that goes by where its input ends, for one that
     /// covers `all` ([`EffectParams::input_all`]): it may be cropped to `ink` and a
     /// transparent texel around that, except where `all` ends.
@@ -1908,7 +1915,7 @@ pub const DEEP_GLOW_ID: &str = "bae.effects/deep-glow";
 pub const LONG_SHADOW_ID: &str = "bae.effects/long-shadow";
 
 /// Effect implementations by effect ID (match name).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct EffectLibrary {
     effects: FxHashMap<String, Arc<dyn Effect>>,
     /// Frame interpolation for Pixel Motion frame blending (not a listed
