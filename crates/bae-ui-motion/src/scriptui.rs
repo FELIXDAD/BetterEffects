@@ -276,7 +276,7 @@ impl bae_ui::DialogHost for Host {
                     // (Its margins are the script's.)
                     let none = egui::Margin::ZERO;
                     let result = bae_ui::dialog::window_inset(ctx, id, title, none, |ui| {
-                        draw_window(ui, cx, &window, root);
+                        draw_window(ui, cx, &window, root, Place::Dialog);
                     });
                     if result.is_none() && bae_ui::dialog::closed_by_title_bar(ctx, id) && !waits {
                         send(cx, &window, json!({"close": true}));
@@ -325,7 +325,7 @@ impl Panel for Dock {
                 let root = shown(&w);
                 let mut all = std::iter::once(root).chain(others(root));
                 if let Some(panel) = all.find(|w| w["type"] == "panel") {
-                    draw_window(ui, cx, &w, panel);
+                    draw_window(ui, cx, &w, panel, Place::Docked);
                 }
             }
         }
@@ -371,31 +371,150 @@ fn palette(ctx: &egui::Context, cx: &mut PanelContext<'_>, window: &ScriptWindow
     let id = window_id(window, root);
     let mut open = true;
     let mut frame = egui::Window::new(label(root)).id(id).open(&mut open);
+    frame = frame.collapsible(false);
     // As large as the script made it, as in AE. The user changes that only where it says so.
-    let size = pair(&root["size"]).unwrap_or_default().round();
+    let mut set = None;
     if root["resizes"] == true {
-        frame = frame.default_size(size);
-        // The script has given it another size than the user.
-        if !is_away(window) && told(ctx, id).is_some_and(|told| told != size) {
-            frame = frame.min_size(size).max_size(size);
-            tell(ctx, id, size);
+        // (egui's sizes are with the frame and the title.)
+        let size = pair(&root["size"]).unwrap_or_default().round();
+        let outer = size + ctx.data(|d| d.get_temp(around())).unwrap_or(AROUND);
+        frame = frame.default_size(outer);
+        // The script has given it another size than the one it knows.
+        let held = ctx.data(|d| d.get_temp::<Held>(id));
+        if !is_away(window) && held.is_none_or(|held| held.script != size) {
+            frame = frame.min_size(outer).max_size(outer);
+            set = Some(outer);
         }
     } else {
         frame = frame.resizable(false);
     }
-    frame.show(ctx, |ui| draw_window(ui, cx, window, root));
+    frame.show(ctx, |ui| {
+        draw_window(ui, cx, window, root, Place::Window { set });
+    });
     if !open && !is_away(window) {
         send(cx, window, json!({"close": true, "id": root["id"]}));
     }
 }
 
-/// The size of a window its script knows.
-fn told(ctx: &egui::Context, id: egui::Id) -> Option<egui::Vec2> {
-    ctx.data(|d| d.get_temp(id.with("size")))
+/// Where a window of a script is drawn.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    Dialog,
+    Docked,
+    /// `set`: it gets this size now, with its frame, because the script has given it another.
+    Window {
+        set: Option<egui::Vec2>,
+    },
 }
 
-fn tell(ctx: &egui::Context, id: egui::Id, size: egui::Vec2) {
-    ctx.data_mut(|d| d.insert_temp(id.with("size"), size));
+/// What is known of the size of a window, or of the place of a docked panel. A script is told of
+/// another size only when that on the screen changes, never because the two differ: one that
+/// answers with a size of its own would be told again in every frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Held {
+    /// As the script has it.
+    script: egui::Vec2,
+    /// On the screen at that time (less, where there is no room for the script's).
+    screen: egui::Vec2,
+    /// When the script was told last.
+    at: f64,
+}
+
+#[derive(Debug, PartialEq)]
+enum News {
+    Nothing,
+    /// The script has had its last size only just now: seconds from now.
+    Later(f64),
+    Tell,
+}
+
+/// How long the script has for one size before it hears of the next, while an edge is dragged.
+const BETWEEN_SIZES: f64 = 0.08;
+
+/// Whether the script is to hear that its window is as large as `screen`, being `script` for it.
+/// `set`: it has just been made as large as the script wants.
+fn news(
+    held: Option<Held>,
+    script: egui::Vec2,
+    screen: egui::Vec2,
+    (set, docked): (bool, bool),
+    now: f64,
+) -> (Held, News) {
+    let told = Held {
+        script: screen,
+        screen,
+        at: now,
+    };
+    match held {
+        // The place of a docked panel is news to its script; a window is as large as that says.
+        None if docked && script != screen => (told, News::Tell),
+        Some(held) if !set && held.screen == screen => (held, News::Nothing),
+        Some(held) if !set => match held.at + BETWEEN_SIZES - now {
+            wait if wait > 0. => (held, News::Later(wait)),
+            _ => (told, News::Tell),
+        },
+        _ => {
+            let at = held.map_or(f64::NEG_INFINITY, |held| held.at);
+            let held = Held { script, screen, at };
+            (held, News::Nothing)
+        }
+    }
+}
+
+/// What a window has around its inside: its frame and title. As it is in BAE's theme, until the
+/// first window has told ([`around`]).
+const AROUND: egui::Vec2 = egui::vec2(14., 42.);
+
+fn around() -> egui::Id {
+    egui::Id::new("scriptui around a window")
+}
+
+/// Tells the script of `root` how large it is on the screen, when that is news.
+fn tell_size(
+    ui: &egui::Ui,
+    cx: &mut PanelContext<'_>,
+    w: &ScriptWindow,
+    root: &Value,
+    place: Place,
+) {
+    if root["resizes"] != true || is_away(w) || place == Place::Dialog || ui.is_sizing_pass() {
+        return;
+    }
+    let (ctx, id) = (ui.ctx(), window_id(w, root));
+    let screen = ui.available_size().round();
+    let script = pair(&root["size"]).unwrap_or(screen).round();
+    let mut set = false;
+    if let Place::Window { set: Some(outer) } = place {
+        set = true;
+        // The first window shows what there is around it; it is set once more then.
+        let known = ctx.data(|d| d.get_temp(around())).unwrap_or(AROUND);
+        let is = (outer - screen).round();
+        let fits = outer.x <= ctx.content_rect().width() && outer.y <= ctx.content_rect().height();
+        let once = id.with("set again");
+        if fits && is != known && ctx.data(|d| d.get_temp::<()>(once)).is_none() {
+            ctx.data_mut(|d| {
+                d.insert_temp(around(), is);
+                d.insert_temp(once, ());
+            });
+            return ctx.request_repaint();
+        }
+    }
+    let held = ctx.data(|d| d.get_temp::<Held>(id));
+    let now = ui.input(|i| i.time);
+    let (held, news) = news(held, script, screen, (set, place == Place::Docked), now);
+    ctx.data_mut(|d| d.insert_temp(id, held));
+    match news {
+        News::Nothing => {}
+        News::Later(wait) => {
+            let wait = std::time::Duration::from_secs_f64(wait);
+            ctx.request_repaint_after(wait);
+        }
+        News::Tell => {
+            let value = [screen.x, screen.y];
+            let event = json!({"id": root["id"], "kind": "onResize", "value": value});
+            send(cx, w, event);
+        }
+    }
 }
 
 fn window_id(window: &ScriptWindow, root: &Value) -> egui::Id {
@@ -404,30 +523,30 @@ fn window_id(window: &ScriptWindow, root: &Value) -> egui::Id {
 
 /// Draws `root`, one of the windows [`shown`] has. While the script is away it looks as before,
 /// but does not answer: nobody hears the events.
-fn draw_window(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, w: &ScriptWindow, root: &Value) {
-    if root["resizes"] == true && !is_away(w) {
-        let id = window_id(w, root);
-        let size = ui.available_size().round();
-        let known = told(ui.ctx(), id).or(pair(&root["size"]).map(egui::Vec2::round));
-        if known != Some(size) {
-            tell(ui.ctx(), id, size);
-            let value = [size.x, size.y];
-            send(
-                cx,
-                w,
-                json!({"id": root["id"], "kind": "onResize", "value": value}),
-            );
-        } else if told(ui.ctx(), id).is_none() {
-            tell(ui.ctx(), id, size);
-        }
-    }
-    ui.scope(|ui| {
+fn draw_window(
+    ui: &mut egui::Ui,
+    cx: &mut PanelContext<'_>,
+    w: &ScriptWindow,
+    root: &Value,
+    place: Place,
+) {
+    tell_size(ui, cx, w, root, place);
+    let mut inside = |ui: &mut egui::Ui| {
         if is_away(w) {
             ui.visuals_mut().disabled_alpha = 1.0;
             ui.disable();
         }
         draw(ui, cx, w, root);
-    });
+    };
+    if matches!(place, Place::Window { .. }) && root["resizes"] == true {
+        // What is too large for the window is cut off (AE) and does not push it open.
+        let (rect, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+        let mut within = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        within.shrink_clip_rect(rect);
+        inside(&mut within);
+    } else {
+        ui.scope(inside);
+    }
 }
 
 fn send(cx: &mut PanelContext<'_>, w: &ScriptWindow, event: Value) {
@@ -1333,6 +1452,71 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::vec2;
+
+    /// The frames of a window whose edge the user drags, and a script that answers with `answer`:
+    /// how often that is told, and the size there is at the end.
+    fn dragged(answer: impl Fn(egui::Vec2) -> egui::Vec2, room: egui::Vec2) -> (u32, egui::Vec2) {
+        let (mut script, mut held, mut told) = (vec2(250., 200.), None, 0);
+        let mut screen = script;
+        for frame in 0..600 {
+            let set = held.is_none_or(|held: Held| held.script != script);
+            if set {
+                screen = script.min(room);
+            } else if (60..120).contains(&frame) {
+                screen = vec2(250. + (frame - 59) as f32, 200.).min(room);
+            }
+            let now = f64::from(frame) / 60.;
+            let (after, news) = news(held, script, screen, (set, false), now);
+            held = Some(after);
+            if news == News::Tell {
+                told += 1;
+                script = answer(screen);
+            }
+        }
+        (told, screen)
+    }
+
+    /// A script hears of a size once, whatever it answers: one that lays itself out again and is
+    /// as large as before, one there is no room for, one that takes the size as it is.
+    #[test]
+    fn a_script_is_told_of_a_size_and_not_of_its_own_answer() {
+        let room = vec2(2000., 1000.);
+        let (told, last) = dragged(|size| size, room);
+        assert!((10..=14).contains(&told), "{told} in a second");
+        assert_eq!(last, vec2(310., 200.), "and the last one");
+        let own = vec2(250., 200.);
+        let (told, last) = dragged(|_| own, room);
+        assert!(told <= 14, "{told}: only while the edge is dragged");
+        assert_eq!(last, own);
+        let (told, last) = dragged(|size| size + vec2(9., 9.), vec2(255., 190.));
+        assert!(told <= 14, "{told}");
+        assert!(last.x <= 255. && last.y <= 190.);
+        // Never dragged, and no room from the start.
+        assert_eq!(
+            dragged(|size| size, vec2(100., 100.)),
+            (0, vec2(100., 100.))
+        );
+    }
+
+    /// The script of a docked panel hears of its place at first, too.
+    #[test]
+    fn a_docked_panel_hears_how_large_its_place_is() {
+        let (own, place) = (vec2(250., 200.), vec2(316., 120.));
+        let (held, first) = news(None, own, place, (false, true), 1.);
+        assert_eq!(first, News::Tell);
+        // (It keeps a size of its own, or takes that: nothing more is said.)
+        for script in [own, place] {
+            let (_, next) = news(Some(held), script, place, (false, true), 2.);
+            assert_eq!(next, News::Nothing);
+        }
+        let wider = vec2(400., 120.);
+        let (_, soon) = news(Some(held), place, wider, (false, true), 1.03);
+        assert!(matches!(soon, News::Later(wait) if (0.04..0.06).contains(&wait)));
+        let (_, then) = news(Some(held), place, wider, (false, true), 1.2);
+        assert_eq!(then, News::Tell);
+        assert_eq!(news(None, place, place, (false, true), 1.).1, News::Nothing);
+    }
     use egui::cache::CacheTrait as _;
 
     fn area_of(p: &[egui::Pos2]) -> f32 {
