@@ -1118,7 +1118,8 @@ impl RunState<'_, '_, '_> {
         let path = path(args, "path")?;
         let attr = string(args, "attr")?;
         let key = args.get("key").and_then(Json::as_bool).unwrap_or(false);
-        let value = arg(args, "value")?;
+        // (`null` is 0 where AE wants a number.)
+        let value = args.get("value").ok_or("missing `value`")?;
         view(self.stage(), &path)?;
         if self.hides(&path, &attr) {
             let what = if key {

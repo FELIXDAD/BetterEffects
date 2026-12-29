@@ -23,7 +23,7 @@ pub mod vm;
 use std::path::Path;
 
 pub use heap::{Obj, Value};
-pub use parser::{Mixed, SyntaxError, parse, parse_host, read_otherwise};
+pub use parser::{Mixed, OWN, SyntaxError, parse, parse_host, read_otherwise};
 pub use vm::{ErrorKind, NativeCall, NativeFn, Vm};
 
 /// An error a script ended with.
