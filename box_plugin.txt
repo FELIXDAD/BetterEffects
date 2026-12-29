@@ -1,0 +1,8 @@
+starts 5084
+starts 8004
+answered 6
+starts 2932
+draws
+draws
+draws
+idles

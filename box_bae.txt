@@ -1,0 +1,16 @@
+2026-12-29T10:57:56.532941Z  INFO bae_shell::startup: BAE 0.2.5 (x86_64-windows, release)
+2026-12-29T10:57:56.540017Z  INFO bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (3.0 ms)
+2026-12-29T10:57:56.542022Z  INFO bae_shell::cep: CEP extension folders ["D:\\a\\BetterEffects\\BetterEffects\\out\\box\\home\\data\\CEP/extensions"], PlayerDebugMode off
+2026-12-29T10:57:56.543474Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:62173/mcp
+2026-12-29T10:57:56.543512Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:62173/mcp
+2026-12-29T10:57:56.576739Z  INFO bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-29T10:57:56.580307Z  INFO bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+2026-12-29T10:57:56.581731Z  WARN bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-29T10:57:56.602390Z  WARN bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "Microsoft Basic Render Driver" is Cpu)
+2026-12-29T10:57:56.613139Z  INFO bae_shell: the names of 262 fonts read in 4µs
+2026-12-29T10:57:58.427882Z  INFO bae_aex_host::windows: D:\a\BetterEffects\BetterEffects\out\box\Plug-ins\opens_windows.aex waits for the user: BAE asks: Is it all right?
+2026-12-29T10:58:13.210507Z  INFO bae_aex: AE plug-ins: 1 effects
+2026-12-29T10:58:17.761526Z  INFO bae_shell::shell: Found 1 plug-in(s) beside the BAE program. Move them to its Plug-ins folder.
+2026-12-29T10:58:19.693975Z  INFO bae_agent::server: agent paste-keys connected (any-layer permission)
+2026-12-29T10:58:20.859276Z  INFO bae_gpu::warm_up: warm-up done in 24s (audio output 754µs, fonts 22ms, font names 37µs, vector renderer 2µs, built-in script panels 44ms, compositor (text and shapes) 1s, vertical text 570µs, compositor 18s, expressions 4ms, Photoshop decoder 42µs, Windows movie decoders 9ms, render queue templates 35µs, Lumetri Scopes 885ms, media browser thumbnails 188µs, footage focus watcher 46µs, import format registry 200ns, script prelude 800ns, animation preset directory 2ms, AE plug-in frames 1s, conformed audio and media index 49µs, disk preview cache 276µs, compositor (blend modes) 2µs, motion tracker 121ms, vision sequence renderer 2µs, content-aware fill target 10µs, agent frames 1s)
+2026-12-29T10:58:24.437964Z  WARN bae_aex::effect::idle: Opens Windows: its idle hooks took 322 ms, 0 of them for its scripts; BAE went on meanwhile

@@ -1,0 +1,28 @@
+2026-12-29T10:54:22.714477Z  INFO bae_shell::startup: BAE 0.2.5 (x86_64-windows, release)
+2026-12-29T10:54:22.818198Z  WARN bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-29T10:54:22.823326Z  INFO bae_shell::cep: CEP extension folders ["D:\\a\\BetterEffects\\BetterEffects\\out\\form\\home\\data\\CEP/extensions"], PlayerDebugMode off
+2026-12-29T10:54:22.824715Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:62071/mcp
+2026-12-29T10:54:22.824759Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:62071/mcp
+2026-12-29T10:54:23.633136Z  INFO bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-29T10:54:23.657997Z  INFO bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+2026-12-29T10:54:23.855564Z  INFO bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (1036.0 ms)
+2026-12-29T10:54:28.201170Z  WARN bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "Microsoft Basic Render Driver" is Cpu)
+2026-12-29T10:54:28.378524Z  INFO bae_aex_host::windows: D:\a\BetterEffects\BetterEffects\out\form\Plug-ins\opens_windows.aex waits for the user: BAE Registration: Your name:
+2026-12-29T10:54:29.037749Z  INFO bae_shell: the names of 262 fonts read in 8µs
+2026-12-29T10:54:44.172102Z  INFO bae_aex: AE plug-ins: 1 effects
+2026-12-29T10:54:48.856873Z  INFO bae_shell::shell: Found 1 plug-in(s) beside the BAE program. Move them to its Plug-ins folder.
+2026-12-29T10:54:50.780220Z  INFO bae_agent::server: agent paste-keys connected (any-layer permission)
+2026-12-29T10:54:55.232016Z  INFO bae_gpu::warm_up: warm-up done in 32s (audio output 27µs, fonts 5s, font names 56µs, vector renderer 8µs, built-in script panels 33ms, compositor (text and shapes) 1s, vertical text 6ms, compositor 20s, expressions 5ms, Photoshop decoder 73µs, Windows movie decoders 238ms, render queue templates 46µs, Lumetri Scopes 1s, media browser thumbnails 210µs, footage focus watcher 62µs, import format registry 200ns, script prelude 1µs, animation preset directory 1ms, AE plug-in frames 937ms, conformed audio and media index 199µs, disk preview cache 449µs, compositor (blend modes) 1µs, motion tracker 1s, vision sequence renderer 1µs, content-aware fill target 21µs, agent frames 2s)
+2026-12-29T10:54:55.893219Z  WARN bae_aex::effect::idle: Opens Windows: its idle hooks took 314 ms, 0 of them for its scripts; BAE went on meanwhile
+2026-12-29T10:55:05.168177Z  INFO bae_update::fetch: https://github.com/FELIXDAD/BetterEffects/releases: NoPackage
+2026-12-29T10:55:05.168227Z  INFO bae_update::updater: BAE-0.2.6-from-0.2.5-x86_64-windows.zip: NoPackage, so the whole package
+2026-12-29T10:55:05.766901Z  INFO bae_update::fetch: https://github.com/FELIXDAD/BetterEffects/releases: NoPackage
+2026-12-29T10:55:05.766957Z  WARN bae_update::updater: 0.2.6 is not installed: NoPackage
+2026-12-29T10:55:07.111939Z  WARN bae_shell::shell::dialogs: a plug-in ended and left BAE's window without input: given back
+2026-12-29T10:55:07.112002Z  WARN bae_shell::shell::aex_dialog: an AE plug-in did not answer a change: the plug-in crashed (exit code 9)
+2026-12-29T10:57:11.230909Z  INFO bae_shell::shell: the window was drawn 349 times in 167 s without input: bae-ui-motion/src/viewer/mod.rs:1874 178×, bae/src/ui/workspace.rs:1598 104×, bae/src/shell/mod.rs:1404 101×, once more 54×, bae-ui-motion/src/playback.rs:2989 42×
+2026-12-29T10:57:11.890849Z  WARN bae_aex::effect::idle: Opens Windows: its idle hooks took 313 ms, 0 of them for its scripts; BAE went on meanwhile
+2026-12-29T10:57:12.044243Z  INFO bae_aex_host::windows: D:\a\BetterEffects\BetterEffects\out\form\Plug-ins\opens_windows.aex waits for the user: BAE asks: Is it all right?
+2026-12-29T10:57:26.738142Z  INFO bae_aex_host::windows: D:\a\BetterEffects\BetterEffects\out\form\Plug-ins\opens_windows.aex waits for the user: BAE asks: Is it all right?
+2026-12-29T10:57:32.028733Z  WARN bae_aex::effect::idle: Opens Windows: its idle hooks took 6092 ms, 0 of them for its scripts; BAE went on meanwhile
+2026-12-29T10:57:46.373351Z  WARN bae_aex::effect::idle: Opens Windows: its idle hooks took 13325 ms, 0 of them for its scripts; BAE went on meanwhile
