@@ -475,6 +475,7 @@ pub struct Workspace {
     audio_page_visible: bool,
     /// AE's Crash Repair Options at the launch after a crash.
     crash_repair: Option<super::crash_repair::CrashRepair>,
+    software_card: Option<super::software_card::SoftwareCard>,
     /// Home (or the first-run role picker) waits for Crash Repair Options.
     /// Home waits for Crash Repair Options.
     start_after_crash_repair: bool,
@@ -562,6 +563,7 @@ impl Workspace {
             home: false,
             audio_page_visible: false,
             crash_repair: None,
+            software_card: None,
             graphics_cards: Default::default(),
             start_after_crash_repair: false,
             home_rows: None,
@@ -999,6 +1001,34 @@ impl Workspace {
         window.answer(&mut prefs);
         let error = self.prefs.set(prefs).err()?;
         Some(bae_ui::panel::settings_not_saved(&error))
+    }
+
+    /// There is no graphics card, and Windows' own software one is old: offers the current one.
+    pub fn offer_software_card(&mut self) {
+        self.software_card.get_or_insert_default();
+    }
+
+    fn show_software_card(&mut self, ctx: &egui::Context) -> Option<Invocation> {
+        use super::software_card::{Choice, RESTART};
+        // (After what else BAE asks when it starts.)
+        if self.first_level.is_some() || self.crash_repair.is_some() || !self.alerts.is_empty() {
+            return None;
+        }
+        let choice = self.software_card.as_mut()?.show(ctx)?;
+        self.software_card = None;
+        match choice {
+            Choice::Later => None,
+            Choice::Restart => {
+                self.host_requests.push(RESTART.to_owned());
+                None
+            }
+            Choice::No => {
+                let mut prefs = (*self.prefs.current()).clone();
+                prefs.set(bae_prefs::keys::SOFTWARE_CARD_DECLINED, true);
+                let error = self.prefs.set(prefs).err()?;
+                Some(bae_ui::panel::settings_not_saved(&error))
+            }
+        }
     }
 
     /// The last session crashed: show Crash Repair Options (`copy`: the
@@ -1449,6 +1479,7 @@ impl Workspace {
             }
         }
         out.extend(self.show_first_level(ui.ctx()));
+        out.extend(self.show_software_card(ui.ctx()));
         self.show_ae_import(ui.ctx(), resources);
         // Over Preferences when a button there opened it: drawn first, it
         // takes Enter and Esc before the Preferences window sees them.
@@ -1534,6 +1565,10 @@ impl Workspace {
                 true => self.ae_put_back_asked = true,
                 false => self.ae_import_asked = true,
             }
+            return None;
+        }
+        if inv.id == super::software_card::FETCH {
+            self.offer_software_card();
             return None;
         }
         if inv.id == super::performance::LOWER {

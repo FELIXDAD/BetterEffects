@@ -51,17 +51,17 @@ mod platform {
 
     use windows::Win32::Foundation::HMODULE;
     use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
-    use windows::Win32::Graphics::Direct3D12::{D3D12CreateDevice, ID3D12Device};
+    use windows::Win32::Graphics::Direct3D12::ID3D12Device;
     use windows::Win32::Graphics::Dxgi::{
         CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1,
     };
     use windows::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
     };
-    use windows::Win32::System::LibraryLoader::LoadLibraryW;
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows::Win32::System::SystemInformation::IMAGE_FILE_MACHINE_ARM64;
     use windows::Win32::System::Threading::{GetCurrentProcess, IsWow64Process2};
-    use windows::core::{PCWSTR, w};
+    use windows::core::{GUID, HRESULT, Interface as _, PCWSTR, s, w};
 
     use super::{FILE, USED, folder};
 
@@ -87,7 +87,10 @@ mod platform {
             // SAFETY: a full path, ended by a zero; Microsoft's file, as it was fetched.
             match unsafe { LoadLibraryW(PCWSTR(name.as_ptr())) } {
                 Ok(HMODULE(_)) => {
-                    tracing::info!("no graphics card: Microsoft's software card {}", file.display());
+                    tracing::info!(
+                        "no graphics card: Microsoft's software card {}",
+                        file.display()
+                    );
                     true
                 }
                 Err(error) => {
@@ -99,11 +102,21 @@ mod platform {
         });
     }
 
-    /// Whether there is a graphics card BAE can draw with.
+    type CreateDevice =
+        unsafe extern "system" fn(*mut c_void, i32, *const GUID, *mut *mut c_void) -> HRESULT;
+
+    /// Whether there is a graphics card BAE can draw with. (`d3d12.dll` as wgpu loads it: no
+    /// program needs it only to start.)
     fn has_card() -> bool {
-        // SAFETY: plain COM calls; everything they give is released when dropped.
+        // SAFETY: plain COM calls; everything they give is released when dropped. The function
+        // of this name has that type.
         unsafe {
-            let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else {
+            let create = LoadLibraryW(w!("d3d12.dll"))
+                .ok()
+                .and_then(|lib| GetProcAddress(lib, s!("D3D12CreateDevice")))
+                .map(|f| std::mem::transmute::<_, CreateDevice>(f));
+            let factory = CreateDXGIFactory1::<IDXGIFactory1>();
+            let (Some(create), Ok(factory)) = (create, factory) else {
                 return false;
             };
             (0..)
@@ -114,8 +127,8 @@ mod platform {
                 })
                 // (Only asks: no device is made.)
                 .any(|a| {
-                    D3D12CreateDevice(&a, D3D_FEATURE_LEVEL_11_0, None::<*mut Option<ID3D12Device>>)
-                        .is_ok()
+                    let (level, none) = (D3D_FEATURE_LEVEL_11_0.0, std::ptr::null_mut());
+                    create(a.as_raw(), level, &ID3D12Device::IID, none).is_ok()
                 })
         }
     }
@@ -125,7 +138,8 @@ mod platform {
     pub fn windows_has_an_old_one() -> bool {
         let (mut process, mut native) = Default::default();
         // SAFETY: asks about this process.
-        let asked = unsafe { IsWow64Process2(GetCurrentProcess(), &mut process, Some(&mut native)) };
+        let asked =
+            unsafe { IsWow64Process2(GetCurrentProcess(), &mut process, Some(&mut native)) };
         if asked.is_ok() && native == IMAGE_FILE_MACHINE_ARM64 {
             return false;
         }
@@ -142,7 +156,8 @@ mod platform {
         unsafe {
             let size = GetFileVersionInfoSizeW(PCWSTR(name.as_ptr()), None);
             let mut block = vec![0_u8; size as usize];
-            GetFileVersionInfoW(PCWSTR(name.as_ptr()), None, size, block.as_mut_ptr().cast()).ok()?;
+            GetFileVersionInfoW(PCWSTR(name.as_ptr()), None, size, block.as_mut_ptr().cast())
+                .ok()?;
             let (mut at, mut length) = (std::ptr::null_mut::<c_void>(), 0);
             let there = VerQueryValueW(block.as_ptr().cast(), w!("\\"), &mut at, &mut length);
             if !there.as_bool() || (length as usize) < size_of::<VS_FIXEDFILEINFO>() {
@@ -158,7 +173,9 @@ mod platform {
         #[test]
         fn the_build_of_windows_own_is_read() {
             let system = std::env::var_os("SystemRoot").unwrap();
-            let file = std::path::Path::new(&system).join("System32").join(super::FILE);
+            let file = std::path::Path::new(&system)
+                .join("System32")
+                .join(super::FILE);
             assert!(super::build(&file).unwrap() > 10_000);
             assert_eq!(super::build(std::path::Path::new("no such file")), None);
         }

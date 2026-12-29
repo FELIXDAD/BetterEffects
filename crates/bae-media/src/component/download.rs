@@ -76,7 +76,7 @@ pub(super) fn fetch(
             continue;
         }
         if nothing == TRIES {
-            return Err(io::Error::other(format!("Decoder download failed: {last}")));
+            return Err(io::Error::other(format!("The download failed: {last}")));
         }
         if nothing > 0 {
             pause(Duration::from_secs(1 << nothing), progress);

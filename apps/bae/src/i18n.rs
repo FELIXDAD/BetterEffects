@@ -362,6 +362,29 @@ const ZH: &[(&str, &str)] = &[
         "显卡驱动停了，BAE 只能退出。上次保存以后的改动没能存下来：{why}",
     ),
     (crate::shell::GPU_GONE, "显卡驱动停了，BAE 只能退出。"),
+    (crate::ui::software_card::TITLE, "没有显卡"),
+    (
+        crate::ui::software_card::WHY,
+        "这台电脑没有显卡，Windows 自带的画图组件太旧：很多效果、灯光和图层样式会画不出来，或者让 BAE 停下。要不要从微软下载新的？",
+    ),
+    (
+        crate::ui::software_card::WHERE,
+        "免费。放在 BAE 自己的文件夹里，不改动 Windows。",
+    ),
+    (
+        crate::ui::software_card::FAILED,
+        "没有成功。请检查网络再试一次，下过的部分不用重下。",
+    ),
+    (
+        crate::ui::software_card::DONE,
+        "下载好了，重开 BAE 以后就用它。",
+    ),
+    (
+        crate::ui::software_card::LEFT,
+        "没有显卡：很多效果可能画不出来，或者让 BAE 停下。请常保存。",
+    ),
+    ("Download ({size} MB)", "下载（{size} MB）"),
+    ("Download...", "下载..."),
     (
         crate::shell::NO_CARD,
         "没有找到能用的显卡，BAE 打不开。请更新显卡驱动，或者重启电脑再试。",
