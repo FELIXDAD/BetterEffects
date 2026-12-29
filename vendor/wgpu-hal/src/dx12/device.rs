@@ -1,12 +1,11 @@
 use alloc::borrow::ToOwned;
 use alloc::{
-    borrow::Cow,
     string::{String, ToString as _},
     sync::Arc,
     vec::Vec,
 };
 use arrayvec::ArrayVec;
-use core::{ffi, num::NonZeroU32, ptr, time::Duration};
+use core::{num::NonZeroU32, ptr, time::Duration};
 use std::time::Instant;
 
 use bytemuck::TransparentWrapper;
@@ -36,6 +35,40 @@ use crate::{
 
 // this has to match Naga's HLSL backend, and also needs to be null-terminated
 const NAGA_LOCATION_SEMANTIC: &[u8] = c"LOC".to_bytes();
+
+/// BAE: has a shader name its samplers by register (`BAE-PATCH.md`).
+///
+/// naga writes a heap of all samplers, a buffer of numbers for each bind group, and
+/// `static const SamplerState name = nagaSamplerHeap[nagaGroup1SamplerIndexArray[0]];`.
+/// That becomes `SamplerState name : register(s0, space1);`: the table that
+/// `create_pipeline_layout` makes for the samplers of group 1.
+fn samplers_by_register(source: &str) -> String {
+    const NUMBERS: &str = "SamplerIndexArray";
+    let mut out = String::with_capacity(source.len());
+    for line in source.split_inclusive('\n') {
+        if line.starts_with("SamplerState nagaSamplerHeap[")
+            || line.starts_with("SamplerComparisonState nagaComparisonSamplerHeap[")
+            || (line.starts_with("StructuredBuffer<uint> nagaGroup") && line.contains(NUMBERS))
+        {
+            continue;
+        }
+        let sampler = || {
+            let (declared, found) = line
+                .strip_prefix("static const Sampler")?
+                .split_once(" = naga")?;
+            let (group, number) = found.split_once("[nagaGroup")?.1.split_once(NUMBERS)?;
+            let number = number.strip_prefix('[')?.split_once("]];")?.0;
+            Some(format!(
+                "Sampler{declared} : register(s{number}, space{group});\n"
+            ))
+        };
+        match sampler() {
+            Some(sampler) => out.push_str(&sampler),
+            None => out.push_str(line),
+        }
+    }
+    out
+}
 
 impl super::Device {
     #[allow(clippy::too_many_arguments)]
@@ -381,7 +414,7 @@ impl super::Device {
                         .unwrap()
                         .map_err(|e| crate::PipelineError::Linkage(stage_bit, format!("{e}")))?;
 
-                    (source, entry_point)
+                    (samplers_by_register(&source), entry_point)
                 };
                 log::debug!(
                     "Naga generated shader for {entry_point:?} at {naga_stage:?}:\n{source}"
@@ -780,23 +813,13 @@ impl crate::Device for super::Device {
             MaxLOD: desc.lod_clamp.end,
         };
 
-        let index = self
-            .shared
-            .sampler_heap
-            .create_sampler(&self.raw, raw_desc)?;
-
         self.counters.samplers.add(1);
 
-        Ok(super::Sampler {
-            index,
-            desc: raw_desc,
-        })
+        // BAE: it gets its place in the heap with the bind groups that use it.
+        Ok(super::Sampler { desc: raw_desc })
     }
 
-    unsafe fn destroy_sampler(&self, sampler: super::Sampler) {
-        self.shared
-            .sampler_heap
-            .destroy_sampler(sampler.desc, sampler.index);
+    unsafe fn destroy_sampler(&self, _sampler: super::Sampler) {
         self.counters.samplers.sub(1);
     }
 
@@ -839,7 +862,6 @@ impl crate::Device for super::Device {
         desc: &crate::BindGroupLayoutDescriptor,
     ) -> Result<super::BindGroupLayout, crate::DeviceError> {
         let mut num_views = 0;
-        let mut has_sampler_in_group = false;
         for entry in desc.entries.iter() {
             let count = entry.count.map_or(1, NonZeroU32::get);
             match entry.ty {
@@ -852,14 +874,16 @@ impl crate::Device for super::Device {
                 | wgt::BindingType::Texture { .. }
                 | wgt::BindingType::StorageTexture { .. }
                 | wgt::BindingType::AccelerationStructure { .. } => num_views += count,
-                wgt::BindingType::Sampler { .. } => has_sampler_in_group = true,
+                wgt::BindingType::Sampler { .. } => {
+                    // BAE: see `samplers_by_register`.
+                    assert!(
+                        entry.count.is_none(),
+                        "arrays of samplers are not supported"
+                    );
+                }
                 // Three texture planes and one params buffer
                 wgt::BindingType::ExternalTexture => num_views += 4 * count,
             }
-        }
-
-        if has_sampler_in_group {
-            num_views += 1;
         }
 
         self.counters.bind_group_layouts.add(1);
@@ -893,11 +917,10 @@ impl crate::Device for super::Device {
         //
         // Immediates are implemented as root constants.
         //
-        // Each bind group layout might use one SRV/CBV/UAV descriptor table.
+        // Each bind group layout might use one SRV/CBV/UAV descriptor table, and one of samplers.
         // With resources in the bind group layout using:
         //  - 1 CBV per non-dynamic uniform buffer
         //  - 1 SRV per acceleration structure
-        //  - 1 SRV for all samplers in a bind group
         //  - 1 SRV per texture
         //  - 1 SRV per read-only storage buffer
         //  - 1 UAV per storage texture
@@ -910,8 +933,6 @@ impl crate::Device for super::Device {
         // Each dynamic storage buffer is an SRV or UAV in the descriptor table
         // and its dynamic offsets are passed via root constants.
         //
-        // All samplers go into a single sampler descriptor table.
-        //
         // 3 additional root constants are used to populate built-in (shader) inputs.
         //
         // Root signature layout:
@@ -919,15 +940,12 @@ impl crate::Device for super::Device {
         //     ...
         // (bind group [0]) - Space=0
         //   View descriptor table, if any
-        //   Sampler buffer descriptor table, if any
+        //   Sampler descriptor table, if any - Space=the number of the bind group
         //   Root descriptors (for dynamic offset buffers)
         // (bind group [1]) - Space=0
         // ...
         // (bind group [2]) - Space=0
         // Special constant buffer: Space=0
-        // Sampler descriptor tables: Space=0
-        //   SamplerState Array: Space=0, Register=0-2047
-        //   SamplerComparisonState Array: Space=0, Register=2048-4095
 
         //TODO: put lower bind group indices further down the root signature. See:
         // https://microsoft.github.io/DirectX-Specs/d3d/ResourceBinding.html#binding-model
@@ -976,7 +994,6 @@ impl crate::Device for super::Device {
         // It allows us to preallocate enough storage to avoid reallocation,
         // which could cause invalid pointers.
         let mut total_non_dynamic_entries = 0_usize;
-        let mut sampler_in_any_bind_group = false;
         for bgl in desc.bind_group_layouts {
             let Some(bgl) = bgl else {
                 continue;
@@ -999,15 +1016,9 @@ impl crate::Device for super::Device {
             }
 
             if sampler_in_bind_group {
-                // One for the sampler buffer
+                // One for all of them
                 total_non_dynamic_entries += 1;
-                sampler_in_any_bind_group = true;
             }
-        }
-
-        if sampler_in_any_bind_group {
-            // Two for the sampler arrays themselves
-            total_non_dynamic_entries += 2;
         }
 
         let mut ranges = Vec::with_capacity(total_non_dynamic_entries);
@@ -1025,13 +1036,12 @@ impl crate::Device for super::Device {
             };
 
             let mut visibility_view_static = wgt::ShaderStages::empty();
+            let mut visibility_samplers = wgt::ShaderStages::empty();
             let mut visibility_view_dynamic_uniform = wgt::ShaderStages::empty();
             let mut visibility_view_dynamic_storage = wgt::ShaderStages::empty();
             for entry in bgl.entries.iter() {
                 match entry.ty {
-                    wgt::BindingType::Sampler { .. } => {
-                        visibility_view_static |= wgt::ShaderStages::all()
-                    }
+                    wgt::BindingType::Sampler { .. } => visibility_samplers |= entry.visibility,
                     wgt::BindingType::Buffer {
                         ty: wgt::BufferBindingType::Uniform,
                         has_dynamic_offset: true,
@@ -1157,45 +1167,6 @@ impl crate::Device for super::Device {
                 }
             }
 
-            let mut sampler_index_within_bind_group = 0;
-            for entry in bgl.entries.iter() {
-                if let wgt::BindingType::Sampler(_) = entry.ty {
-                    binding_map.insert(
-                        naga::ResourceBinding {
-                            group: index as u32,
-                            binding: entry.binding,
-                        },
-                        hlsl::BindTarget {
-                            // Naga does not use the space field for samplers
-                            space: 255,
-                            register: sampler_index_within_bind_group,
-                            binding_array_size: None,
-                            dynamic_storage_buffer_offsets_index: None,
-                            restrict_indexing: false,
-                        },
-                    );
-                    sampler_index_within_bind_group += 1;
-                }
-            }
-
-            if sampler_index_within_bind_group != 0 {
-                sampler_buffer_binding_map.insert(
-                    hlsl::SamplerIndexBufferKey {
-                        group: index as u32,
-                    },
-                    bind_srv,
-                );
-                ranges.push(Direct3D12::D3D12_DESCRIPTOR_RANGE {
-                    RangeType: Direct3D12::D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                    NumDescriptors: 1,
-                    BaseShaderRegister: bind_srv.register,
-                    RegisterSpace: bind_srv.space as u32,
-                    OffsetInDescriptorsFromTableStart:
-                        Direct3D12::D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND,
-                });
-                bind_srv.register += 1;
-            }
-
             if ranges.len() > range_base {
                 let range = &ranges[range_base..];
                 parameters.push(Direct3D12::D3D12_ROOT_PARAMETER {
@@ -1209,6 +1180,59 @@ impl crate::Device for super::Device {
                     ShaderVisibility: conv::map_visibility(visibility_view_static),
                 });
                 info.tables |= super::TableTypes::SRV_CBV_UAV;
+            }
+
+            // Sampler descriptor table
+            let mut samplers = 0;
+            for entry in bgl.entries.iter() {
+                if let wgt::BindingType::Sampler(_) = entry.ty {
+                    binding_map.insert(
+                        naga::ResourceBinding {
+                            group: index as u32,
+                            binding: entry.binding,
+                        },
+                        hlsl::BindTarget {
+                            // Naga does not use the space field for samplers
+                            space: 255,
+                            register: samplers,
+                            binding_array_size: None,
+                            dynamic_storage_buffer_offsets_index: None,
+                            restrict_indexing: false,
+                        },
+                    );
+                    samplers += 1;
+                }
+            }
+            if samplers != 0 {
+                // naga wants to know where a buffer of their numbers is; `samplers_by_register`
+                // takes that buffer out of what it writes.
+                sampler_buffer_binding_map.insert(
+                    hlsl::SamplerIndexBufferKey {
+                        group: index as u32,
+                    },
+                    hlsl::BindTarget::default(),
+                );
+                let range_base = ranges.len();
+                ranges.push(Direct3D12::D3D12_DESCRIPTOR_RANGE {
+                    RangeType: Direct3D12::D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER,
+                    NumDescriptors: samplers,
+                    BaseShaderRegister: 0,
+                    RegisterSpace: index as u32,
+                    OffsetInDescriptorsFromTableStart:
+                        Direct3D12::D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND,
+                });
+                let range = &ranges[range_base..];
+                parameters.push(Direct3D12::D3D12_ROOT_PARAMETER {
+                    ParameterType: Direct3D12::D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+                    Anonymous: Direct3D12::D3D12_ROOT_PARAMETER_0 {
+                        DescriptorTable: Direct3D12::D3D12_ROOT_DESCRIPTOR_TABLE {
+                            NumDescriptorRanges: range.len() as u32,
+                            pDescriptorRanges: range.as_ptr(),
+                        },
+                    },
+                    ShaderVisibility: conv::map_visibility(visibility_samplers),
+                });
+                info.tables |= super::TableTypes::SAMPLERS;
             }
 
             // Root descriptors for dynamic uniform buffers
@@ -1283,66 +1307,6 @@ impl crate::Device for super::Device {
             }
 
             bind_group_infos[index] = Some(info);
-        }
-
-        let sampler_heap_target = hlsl::SamplerHeapBindTargets {
-            standard_samplers: hlsl::BindTarget {
-                space: 0,
-                register: 0,
-                binding_array_size: None,
-                dynamic_storage_buffer_offsets_index: None,
-                restrict_indexing: false,
-            },
-            comparison_samplers: hlsl::BindTarget {
-                space: 0,
-                register: 2048,
-                binding_array_size: None,
-                dynamic_storage_buffer_offsets_index: None,
-                restrict_indexing: false,
-            },
-        };
-
-        let mut sampler_heap_root_index = None;
-        if sampler_in_any_bind_group {
-            // Sampler descriptor tables
-            //
-            // We bind two sampler ranges pointing to the same descriptor heap, using two different register ranges.
-            //
-            // We bind them as normal samplers in registers 0-2047 and comparison samplers in registers 2048-4095.
-            // Tier 2 hardware guarantees that the type of sampler only needs to match if the sampler is actually
-            // accessed in the shader. As such, we can bind the same array of samplers to both registers.
-            //
-            // We do this because HLSL does not allow you to alias registers at all.
-            let range_base = ranges.len();
-            // Standard samplers, registers 0-2047
-            ranges.push(Direct3D12::D3D12_DESCRIPTOR_RANGE {
-                RangeType: Direct3D12::D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER,
-                NumDescriptors: 2048,
-                BaseShaderRegister: 0,
-                RegisterSpace: 0,
-                OffsetInDescriptorsFromTableStart: 0,
-            });
-            // Comparison samplers, registers 2048-4095
-            ranges.push(Direct3D12::D3D12_DESCRIPTOR_RANGE {
-                RangeType: Direct3D12::D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER,
-                NumDescriptors: 2048,
-                BaseShaderRegister: 2048,
-                RegisterSpace: 0,
-                OffsetInDescriptorsFromTableStart: 0,
-            });
-
-            let range = &ranges[range_base..];
-            sampler_heap_root_index = Some(parameters.len() as super::RootIndex);
-            parameters.push(Direct3D12::D3D12_ROOT_PARAMETER {
-                ParameterType: Direct3D12::D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
-                Anonymous: Direct3D12::D3D12_ROOT_PARAMETER_0 {
-                    DescriptorTable: Direct3D12::D3D12_ROOT_DESCRIPTOR_TABLE {
-                        NumDescriptorRanges: range.len() as u32,
-                        pDescriptorRanges: range.as_ptr(),
-                    },
-                },
-                ShaderVisibility: Direct3D12::D3D12_SHADER_VISIBILITY_ALL,
-            });
         }
 
         // Ensure that we didn't reallocate!
@@ -1475,7 +1439,6 @@ impl crate::Device for super::Device {
                 total_root_elements: parameters.len() as super::RootIndex,
                 special_constants,
                 immediates_info,
-                sampler_heap_root_index,
             },
             bind_group_infos,
             naga_options: hlsl::Options {
@@ -1487,7 +1450,7 @@ impl crate::Device for super::Device {
                 dynamic_storage_buffer_offsets_targets,
                 zero_initialize_workgroup_memory: true,
                 restrict_indexing: true,
-                sampler_heap_target,
+                sampler_heap_target: hlsl::SamplerHeapBindTargets::default(),
                 sampler_buffer_binding_map,
                 external_texture_binding_map,
                 force_loop_bounding: true,
@@ -1534,7 +1497,7 @@ impl crate::Device for super::Device {
                 .expect("internal error: no layout entry found with binding slot");
             (layout, entry)
         });
-        let mut sampler_indexes: Vec<super::sampler::SamplerIndex> = Vec::new();
+        let mut samplers: Vec<Direct3D12::D3D12_SAMPLER_DESC> = Vec::new();
 
         for (layout, entry) in layout_and_entry_iter {
             match layout.ty {
@@ -1700,9 +1663,7 @@ impl crate::Device for super::Device {
                 wgt::BindingType::Sampler { .. } => {
                     let start = entry.resource_index as usize;
                     let end = start + entry.count as usize;
-                    for &data in &desc.samplers[start..end] {
-                        sampler_indexes.push(data.index);
-                    }
+                    samplers.extend(desc.samplers[start..end].iter().map(|sampler| sampler.desc));
                 }
                 wgt::BindingType::AccelerationStructure { .. } => {
                     let start = entry.resource_index as usize;
@@ -1759,73 +1720,6 @@ impl crate::Device for super::Device {
             }
         }
 
-        let sampler_index_buffer = if !sampler_indexes.is_empty() {
-            let buffer_size = (sampler_indexes.len() * size_of::<u32>()) as u64;
-
-            let label = if let Some(label) = desc.label {
-                Cow::Owned(format!("{label} (Internal Sampler Index Buffer)"))
-            } else {
-                Cow::Borrowed("Internal Sampler Index Buffer")
-            };
-
-            let buffer_desc = crate::BufferDescriptor {
-                label: Some(&label),
-                size: buffer_size,
-                usage: wgt::BufferUses::STORAGE_READ_ONLY | wgt::BufferUses::MAP_WRITE,
-                // D3D12 backend doesn't care about the memory flags
-                memory_flags: crate::MemoryFlags::empty(),
-            };
-
-            let (buffer, allocation) =
-                suballocation::DeviceAllocationContext::from(self).create_buffer(&buffer_desc)?;
-
-            let mut mapping = ptr::null_mut::<ffi::c_void>();
-            unsafe { buffer.Map(0, None, Some(&mut mapping)) }.into_device_result("Map")?;
-
-            assert!(!mapping.is_null());
-            assert_eq!(mapping as usize % 4, 0);
-
-            unsafe {
-                ptr::copy_nonoverlapping(
-                    sampler_indexes.as_ptr(),
-                    mapping.cast(),
-                    sampler_indexes.len(),
-                )
-            };
-
-            // The unmapping is not needed, as all memory is coherent in d3d12, but lets be nice to our address space.
-            unsafe { buffer.Unmap(0, None) };
-
-            let srv_desc = Direct3D12::D3D12_SHADER_RESOURCE_VIEW_DESC {
-                Format: Dxgi::Common::DXGI_FORMAT_UNKNOWN,
-                ViewDimension: Direct3D12::D3D12_SRV_DIMENSION_BUFFER,
-                Anonymous: Direct3D12::D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                    Buffer: Direct3D12::D3D12_BUFFER_SRV {
-                        FirstElement: 0,
-                        NumElements: sampler_indexes.len() as u32,
-                        StructureByteStride: 4,
-                        Flags: Direct3D12::D3D12_BUFFER_SRV_FLAG_NONE,
-                    },
-                },
-                Shader4ComponentMapping: Direct3D12::D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-            };
-
-            let inner = cpu_views.as_mut().unwrap();
-            let cpu_index = inner.stage.len() as u32;
-            let srv = desc.layout.cpu_heap_views.as_ref().unwrap().at(cpu_index);
-
-            unsafe {
-                self.raw
-                    .CreateShaderResourceView(&buffer, Some(&srv_desc), srv)
-            };
-
-            cpu_views.as_mut().unwrap().stage.push(srv);
-
-            Some(super::SamplerIndexBuffer { buffer, allocation })
-        } else {
-            None
-        };
-
         let handle_views = match cpu_views {
             Some(inner) => {
                 let dual = unsafe {
@@ -1841,11 +1735,26 @@ impl crate::Device for super::Device {
             None => None,
         };
 
+        let samplers = if samplers.is_empty() {
+            None
+        } else {
+            let heap = &self.shared.sampler_heap;
+            match heap.acquire(&self.raw, samplers.into_iter()) {
+                Ok(samplers) => Some(samplers),
+                Err(err) => {
+                    if let Some(dual) = handle_views {
+                        self.shared.heap_views.free_slice(dual);
+                    }
+                    return Err(err);
+                }
+            }
+        };
+
         self.counters.bind_groups.add(1);
 
         Ok(super::BindGroup {
             handle_views,
-            sampler_index_buffer,
+            samplers,
             dynamic_buffers,
         })
     }
@@ -1855,9 +1764,8 @@ impl crate::Device for super::Device {
             self.shared.heap_views.free_slice(dual);
         }
 
-        if let Some(sampler_buffer) = group.sampler_index_buffer {
-            suballocation::DeviceAllocationContext::from(self)
-                .free_resource(sampler_buffer.buffer, sampler_buffer.allocation);
+        if let Some(samplers) = group.samplers {
+            self.shared.sampler_heap.release(samplers);
         }
 
         self.counters.bind_groups.sub(1);

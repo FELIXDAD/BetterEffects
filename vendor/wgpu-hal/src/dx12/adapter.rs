@@ -750,7 +750,6 @@ impl super::Adapter {
         // Per pipeline layout:
         // - RootElement::Immediates, 32 root constants
         //     (bounded by maxImmediateSize) = 32 x 4 bytes = 128 bytes
-        // - RootElement::SamplerHeapDescriptorTable, a descriptor table = 4 bytes
         // - RootElement::SpecialConstantBuffer, 3 root constants = 3 x 4 bytes = 12 bytes
         // - RootElement::DynamicStorageBufferOffsets, a root constant per dynamic storage buffer
         //     (bounded by maxDynamicStorageBuffersPerPipelineLayout) = 4 x 4 bytes = 16 bytes
@@ -759,10 +758,12 @@ impl super::Adapter {
         // Per bind group:
         // - RootElement::DescriptorTable, a descriptor table
         //     (bounded by maxBindGroups) = 8 x 4 bytes = 32 bytes
+        // - BAE: another one for its samplers, which upstream does not have. It takes the place of
+        //   unused immediates: with all of them, 8 groups with samplers would be 28 bytes too much.
         //
         // Source: logic in `create_pipeline_layout`
         //
-        // Total: 128 + 4 + 12 + 16 + 64 + 32 = 256 bytes
+        // Total without samplers: 128 + 12 + 16 + 64 + 32 = 252 bytes
         //
         let max_immediate_size = super::MAX_IMMEDIATE_SIZE;
         let max_bind_groups = 8;

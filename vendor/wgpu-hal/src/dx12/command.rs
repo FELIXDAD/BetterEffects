@@ -265,21 +265,6 @@ impl super::CommandEncoder {
                         }
                     }
                 }
-                super::RootElement::SamplerHeapDescriptorTable => match self.pass.kind {
-                    Pk::Render => unsafe {
-                        list.SetGraphicsRootDescriptorTable(
-                            index,
-                            self.shared.sampler_heap.gpu_descriptor_table(),
-                        )
-                    },
-                    Pk::Compute => unsafe {
-                        list.SetComputeRootDescriptorTable(
-                            index,
-                            self.shared.sampler_heap.gpu_descriptor_table(),
-                        )
-                    },
-                    Pk::Transfer => (),
-                },
             }
         }
     }
@@ -288,10 +273,6 @@ impl super::CommandEncoder {
         if let Some(root_index) = layout.special_constants.as_ref().map(|sc| sc.root_index) {
             self.pass.root_elements[root_index as usize] =
                 super::RootElement::SpecialConstants(super::SpecialConstants::default());
-        }
-        if let Some(root_index) = layout.sampler_heap_root_index {
-            self.pass.root_elements[root_index as usize] =
-                super::RootElement::SamplerHeapDescriptorTable;
         }
         self.pass.layout = layout.clone();
         self.pass.dirty_root_elements = (1 << layout.total_root_elements) - 1;
@@ -1134,6 +1115,13 @@ impl crate::CommandEncoder for super::CommandEncoder {
         if info.tables.contains(super::TableTypes::SRV_CBV_UAV) {
             self.pass.root_elements[root_index] =
                 super::RootElement::DescriptorTable(group.handle_views.unwrap().gpu);
+            root_index += 1;
+        }
+
+        // Bind the sampler descriptor table
+        if info.tables.contains(super::TableTypes::SAMPLERS) {
+            self.pass.root_elements[root_index] =
+                super::RootElement::DescriptorTable(group.samplers.as_ref().unwrap().gpu);
             root_index += 1;
         }
 
