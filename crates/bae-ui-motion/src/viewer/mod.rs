@@ -401,6 +401,8 @@ pub struct CompositionViewer {
     preview_3d: Option<(PrimPath, u64, bool)>,
     /// The expression error banner.
     banner: errors::Banner,
+    /// The line about characters that are missing in the picture.
+    missing_text: errors::MissingText,
     /// Magnification (1 = 100%: one comp pixel per screen pixel); `None` =
     /// fitted to the panel.
     zoom: Option<f32>,
@@ -3179,7 +3181,8 @@ impl Panel for CompositionViewer {
         {
             reference_axes(&ui.painter_at(area), area, &camera.world);
         }
-        self.banner.ui(ui, cx, &session, area);
+        let high = self.banner.ui(ui, cx, &session, area);
+        (self.missing_text).ui(ui, cx.stage, &comp, area, high);
         crate::tracker::camera::banner(ui, cx, area);
         caps_lock_bar(ui, cx, area);
         crate::presence::follow_bar(ui, cx, area);

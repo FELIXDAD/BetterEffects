@@ -79,6 +79,7 @@ mod source_sound;
 mod strain;
 pub mod testing;
 pub mod three_d;
+mod undrawn;
 
 pub use anim::{AnimEvaluator, LayerSwitchUse, ProxyUse, SwitchUse};
 pub use assets::AssetFiles;
@@ -120,6 +121,7 @@ pub use source::{
     BatchTarget, ContentPlane, EncodeContext, FrameBatch, FrameBatches, GpuImage, ImageAlpha,
     LayerSource, MovingContent, SourceProvider, SourceProviders, SourceRequest,
 };
+pub use undrawn::{UndrawnText, undrawn_text};
 
 thread_local! {
     static INTERACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };

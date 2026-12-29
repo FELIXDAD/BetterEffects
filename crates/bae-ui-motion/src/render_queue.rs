@@ -2245,16 +2245,18 @@ pub(crate) fn render_job(
 }
 
 /// What an export says under its item when it is done: frames that lack an
-/// effect or show colour bars for footage that could not be read (not a
-/// clean render), and a movie that is VBR where CBR was asked for.
+/// effect, show colour bars for footage that could not be read or lack characters
+/// of a text (not a clean render), and a movie that is VBR where CBR was asked for.
 fn report_warnings(stage: &Stage, report: &bae_render::ExportReport) -> Vec<String> {
     let effects = report.failed_effects.iter();
     let footage = report.failed_footage.iter();
     let short = report.short_effects.iter();
+    let text = report.undrawn_text.iter();
     effects
         .map(|f| failed_effect(stage, f))
         .chain(footage.map(|f| failed_footage(stage, f)))
         .chain(short.map(|e| short_effect(stage, e)))
+        .chain(text.map(|t| undrawn_text(stage, t)))
         .chain(
             report
                 .no_constant_bit_rate
@@ -2293,6 +2295,16 @@ fn missing_font(stage: &Stage, font: &bae_package::FontUse) -> String {
         .replace("{layers}", &layers.join(", "))
 }
 
+/// The warning for characters that are missing in the picture of a text layer.
+pub(crate) fn undrawn_text(stage: &Stage, text: &bae_render::UndrawnText) -> String {
+    let layer = bae_motion::query::display_name_of(stage, &text.layer);
+    tr(TEXT_UNDRAWN)
+        .replace("{characters}", &text.characters)
+        .replace("{font}", &text.font)
+        .replace("{layer}", &layer)
+}
+
+const TEXT_UNDRAWN: &str = "“{characters}” is missing in the picture: the font “{font}” has no outlines for it (layer {layer})";
 const FONT_MISSING: &str =
     "The font “{font}” is not on this computer: another one was drawn (layer {layers})";
 const BARS_MISSING: &str =
@@ -4221,6 +4233,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         FONT_MISSING,
         "这台电脑没有字体“{font}”，用别的字体画的（图层 {layers}）",
     ),
+    (
+        TEXT_UNDRAWN,
+        "“{characters}”画不出来：字体“{font}”里没有它的轮廓（图层 {layer}）",
+    ),
     ("Duplicate (Render Item)", "复制"),
     ("Duplicate With File Name", "与文件名一起复制"),
     ("Remove Output Module", "移除输出模块"),
@@ -4644,6 +4660,29 @@ mod tests {
             chinese.map(|(_, zh)| *zh),
             Some("这台电脑的编码器没有固定码率，已按 VBR 导出")
         );
+    }
+
+    /// Characters no picture has are named with their layer and font, in the UI language.
+    #[test]
+    fn missing_characters_are_told_under_the_item() {
+        let stage = Project::new().stage;
+        let report = bae_render::ExportReport {
+            undrawn_text: vec![bae_render::UndrawnText {
+                layer: PrimPath::new("/comps/a/layers/Title").unwrap(),
+                font: "SomeFont".into(),
+                characters: "宋体".into(),
+            }],
+            ..Default::default()
+        };
+        let said = report_warnings(&stage, &report);
+        assert_eq!(said.len(), 1);
+        for part in ["宋体", "SomeFont", "Title"] {
+            assert!(said[0].contains(part), "{said:?}");
+        }
+        let (en, zh) = ZH.iter().find(|(en, _)| *en == TEXT_UNDRAWN).unwrap();
+        for key in ["{characters}", "{font}", "{layer}"] {
+            assert!(en.contains(key) && zh.contains(key));
+        }
     }
 
     /// Bitrate Encoding is part of an output module template; templates

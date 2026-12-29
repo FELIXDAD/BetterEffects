@@ -1323,3 +1323,24 @@ fn the_font_size_takes_the_keyboard_from_text_being_edited() {
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+
+/// Characters that are missing in the picture of a text are named under it, with the layer and
+/// the font, until they are there.
+#[test]
+fn characters_missing_in_the_picture_are_told() {
+    let mut h = H::new();
+    let text = json!({"comp": h.comp, "text": "宋体", "name": "Title", "position": [100.0, 100.0]});
+    let layer = path(&h.run("text.create", text)["path"]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(h.viewer.missing_text.said, None);
+    let missing = vec![("SomeFont".to_owned(), "体".to_owned())];
+    bae_render::testing::draw_text_without(&layer, missing);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let said = h.viewer.missing_text.said.clone().expect("a line");
+    for part in ["“体”", "SomeFont", "Title"] {
+        assert!(said.contains(part), "{said}");
+    }
+    bae_render::testing::draw_text_without(&layer, Vec::new());
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(h.viewer.missing_text.said, None);
+}
