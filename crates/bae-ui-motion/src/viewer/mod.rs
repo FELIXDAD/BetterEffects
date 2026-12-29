@@ -525,6 +525,8 @@ pub struct CompositionViewer {
     mask_start_color: Option<[u8; 4]>,
     /// A camera tool drag.
     camera_drag: Option<camera_tool::CameraDrag>,
+    /// A point of a path or a shape was being drawn in the last frame.
+    was_drawing: bool,
 }
 
 #[cfg(test)]
@@ -2852,6 +2854,16 @@ impl Panel for CompositionViewer {
             &painter,
             None,
         );
+        // Each point of the Pen and each press of a shape tool turn Toggle Mask and Shape
+        // Path Visibility on, also when it was turned off by hand in between; a tool taken or
+        // a mask selected does not (AE 26.2.1).
+        let pressed = resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
+        let drawing = self.pen.places_point() || effective.is_shape() && pressed;
+        if drawing && !self.was_drawing {
+            session.lock().view_options.paths = true;
+            ui.ctx().request_repaint();
+        }
+        self.was_drawing = drawing;
         feather_tool::frame(
             &mut self.feather,
             ui,
