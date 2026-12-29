@@ -3265,7 +3265,6 @@ impl Shell {
         }
     }
 
-    /// Show `text` as a notice for a few seconds (empty clears it).
     /// Without a graphics card and with an old software one in Windows: offers the current one,
     /// once; after a "no" says at every start what that means, with a way to it.
     fn offer_software_card(&mut self) {
@@ -3286,6 +3285,7 @@ impl Shell {
         }
     }
 
+    /// Show `text` as a notice for a few seconds (empty clears it).
     fn set_notice(&mut self, text: String) {
         self.say(text, None);
     }
