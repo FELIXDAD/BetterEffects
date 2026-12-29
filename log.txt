@@ -1,0 +1,49 @@
+prepared after 39 s
+window -11 -11 1931 1019 in front: True
+at the side {'green': (5, 172, 485, 658), 'blue': (1194, 445, 1669, 903)}
+the menus name: ['Undo paste-keys: Run Script\tCtrl+Z', 'Can’t Redo\tCtrl+Shift+Z', 'History', 'Cut\tCtrl+X', 'Copy\tCtrl+C', 'Copy with Property Links\tCtrl+Alt+C', 'Copy with Relative Property Links', 'Copy Expression Only', 'Paste\tCtrl+V', 'Paste Reversed Keyframes', 'Paste Text and Match Formatting\tCtrl+Shift+B', 'Paste Text Formatting Only\tCtrl+Shift+Alt+B', 'Clear', 'Duplicate\tCtrl+D', 'Split Layer\tCtrl+Shift+D', 'Lift Work Area', 'Extract Work Area', 'Select All\tCtrl+A', 'Deselect All\tCtrl+Shift+A', 'Label', 'Select Keyframe Label Group', 'Purge', 'Edit Original...\tCtrl+E', 'Edit in Adobe Audition', 'Team Project', 'Templates', 'Preferences', "Keyboard Shortcuts\tCtrl+Alt+'", 'Paste Mocha Mask']
+the menus name: ['Undo paste-keys: Run Script\tCtrl+Z', 'Can’t Redo\tCtrl+Shift+Z', 'History', 'Cut\tCtrl+X', 'Copy\tCtrl+C', 'Copy with Property Links\tCtrl+Alt+C', 'Copy with Relative Property Links', 'Copy Expression Only', 'Paste\tCtrl+V', 'Paste Reversed Keyframes', 'Paste Text and Match Formatting\tCtrl+Shift+B', 'Paste Text Formatting Only\tCtrl+Shift+Alt+B', 'Clear', 'Duplicate\tCtrl+D', 'Split Layer\tCtrl+Shift+D', 'Lift Work Area', 'Extract Work Area', 'Select All\tCtrl+A', 'Deselect All\tCtrl+Shift+A', 'Label', 'Select Keyframe Label Group', 'Purge', 'Edit Original...\tCtrl+E', 'Edit in Adobe Audition', 'Team Project', 'Templates', 'Preferences', "Keyboard Shortcuts\tCtrl+Alt+'", 'Paste Mocha Mask']
+RESULT ok  at the side, Preferences: green 73 % covered, blue 71 % covered, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  at the side, About: green 73 % covered, blue 71 % covered, back yes, keys BAE, green takes yes, blue takes yes
+RESULT BAD at the side, Composition Settings: green 22 % covered, blue 21 % covered, closes NOT by the keyboard, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  at the side, Plug-in Market: green untouched, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  at the side, Context menu elsewhere: green 6 % covered, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  at the side, Context menu of its tab: green 6 % covered, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  at the side, Panel menu: green 4 % covered, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  at the side, Workspace menu: green untouched, blue 3 % covered, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  at the side, Floating panel: green untouched, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  at the side, Open file (system): green 98 % covered, blue untouched, back yes, keys the page, green takes yes, blue takes yes
+in the middle {'green': (491, 172, 1189, 658), 'blue': (1194, 445, 1669, 903)}
+the menus name: ['Undo paste-keys: Run Script\tCtrl+Z', 'Can’t Redo\tCtrl+Shift+Z', 'History', 'Cut\tCtrl+X', 'Copy\tCtrl+C', 'Copy with Property Links\tCtrl+Alt+C', 'Copy with Relative Property Links', 'Copy Expression Only', 'Paste\tCtrl+V', 'Paste Reversed Keyframes', 'Paste Text and Match Formatting\tCtrl+Shift+B', 'Paste Text Formatting Only\tCtrl+Shift+Alt+B', 'Clear', 'Duplicate\tCtrl+D', 'Split Layer\tCtrl+Shift+D', 'Lift Work Area', 'Extract Work Area', 'Select All\tCtrl+A', 'Deselect All\tCtrl+Shift+A', 'Label', 'Select Keyframe Label Group', 'Purge', 'Edit Original...\tCtrl+E', 'Edit in Adobe Audition', 'Team Project', 'Templates', 'Preferences', "Keyboard Shortcuts\tCtrl+Alt+'", 'Paste Mocha Mask']
+the menus name: ['Undo paste-keys: Run Script\tCtrl+Z', 'Can’t Redo\tCtrl+Shift+Z', 'History', 'Cut\tCtrl+X', 'Copy\tCtrl+C', 'Copy with Property Links\tCtrl+Alt+C', 'Copy with Relative Property Links', 'Copy Expression Only', 'Paste\tCtrl+V', 'Paste Reversed Keyframes', 'Paste Text and Match Formatting\tCtrl+Shift+B', 'Paste Text Formatting Only\tCtrl+Shift+Alt+B', 'Clear', 'Duplicate\tCtrl+D', 'Split Layer\tCtrl+Shift+D', 'Lift Work Area', 'Extract Work Area', 'Select All\tCtrl+A', 'Deselect All\tCtrl+Shift+A', 'Label', 'Select Keyframe Label Group', 'Purge', 'Edit Original...\tCtrl+E', 'Edit in Adobe Audition', 'Team Project', 'Templates', 'Preferences', "Keyboard Shortcuts\tCtrl+Alt+'", 'Paste Mocha Mask']
+RESULT BAD in the middle, Preferences: green 100 % covered, MORE than what is over it, blue 71 % covered, back yes, keys BAE, green takes yes, blue takes yes
+RESULT BAD in the middle, About: green 100 % covered, MORE than what is over it, blue 71 % covered, back yes, keys BAE, green takes yes, blue takes yes
+RESULT BAD in the middle, Composition Settings: green 100 % covered, MORE than what is over it, blue 21 % covered, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  in the middle, Plug-in Market: green 76 % covered, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  in the middle, Context menu elsewhere: green 10 % covered, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  in the middle, Context menu of its tab: green 11 % covered, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  in the middle, Panel menu: green 11 % covered, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  in the middle, Workspace menu: green untouched, blue 3 % covered, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  in the middle, Floating panel: green 47 % covered, blue untouched, back yes, keys BAE, green takes yes, blue takes yes
+RESULT ok  in the middle, Open file (system): green 66 % covered, blue untouched, back yes, keys the page, green takes yes, blue takes yes
+TABLE | 150 % | restored | at the side | Preferences | 73 % covered | 71 % covered | yes |  | BAE | yes | yes
+TABLE | 150 % | restored | at the side | About | 73 % covered | 71 % covered | yes |  | BAE | yes | yes
+TABLE | 150 % | restored | at the side | Composition Settings | 22 % covered | 21 % covered | yes | NOT by the keyboard | BAE | yes | yes
+TABLE | 150 % | restored | at the side | Plug-in Market | untouched | untouched | yes |  | BAE | yes | yes
+TABLE | 150 % | restored | at the side | Context menu elsewhere | 6 % covered | untouched | yes |  | BAE | yes | yes
+TABLE | 150 % | restored | at the side | Context menu of its tab | 6 % covered | untouched | yes |  | BAE | yes | yes
+TABLE | 150 % | restored | at the side | Panel menu | 4 % covered | untouched | yes |  | BAE | yes | yes
+TABLE | 150 % | restored | at the side | Workspace menu | untouched | 3 % covered | yes |  | BAE | yes | yes
+TABLE | 150 % | restored | at the side | Floating panel | untouched | untouched | yes |  | BAE | yes | yes
+TABLE | 150 % | restored | at the side | Open file (system) | 98 % covered | untouched | yes |  | the page | yes | yes
+TABLE | 150 % | restored | in the middle | Preferences | 100 % covered, MORE than what is over it | 71 % covered | yes |  | BAE | yes | yes
+TABLE | 150 % | restored | in the middle | About | 100 % covered, MORE than what is over it | 71 % covered | yes |  | BAE | yes | yes
+TABLE | 150 % | restored | in the middle | Composition Settings | 100 % covered, MORE than what is over it | 21 % covered | yes |  | BAE | yes | yes
+TABLE | 150 % | restored | in the middle | Plug-in Market | 76 % covered | untouched | yes |  | BAE | yes | yes
+TABLE | 150 % | restored | in the middle | Context menu elsewhere | 10 % covered | untouched | yes |  | BAE | yes | yes
+TABLE | 150 % | restored | in the middle | Context menu of its tab | 11 % covered | untouched | yes |  | BAE | yes | yes
+TABLE | 150 % | restored | in the middle | Panel menu | 11 % covered | untouched | yes |  | BAE | yes | yes
+TABLE | 150 % | restored | in the middle | Workspace menu | untouched | 3 % covered | yes |  | BAE | yes | yes
+TABLE | 150 % | restored | in the middle | Floating panel | 47 % covered | untouched | yes |  | BAE | yes | yes
+TABLE | 150 % | restored | in the middle | Open file (system) | 66 % covered | untouched | yes |  | the page | yes | yes
+RESULT failed: 4
