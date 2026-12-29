@@ -1,0 +1,27 @@
+# 0.2.9, first batch: what was touched since 0.2.8
+# the kept project of 0.2.8; an edit no longer copies the old value (#2999)
+l a | -p bae-model
+l a | -p bae-sync
+l a | -p bae-agent
+# dragging under an expression (#3019), presets in both languages (#3020), a panel that begins to scroll (#3025), keys and the timeline (#3022)
+b | -p bae-ui --lib
+b | -p bae-ui-motion --lib
+b | -p bae-shell --lib
+b | -p bae-ui-market
+l a | -p bae-motion
+l a | -p bae-script
+# the points of the Footage panel (#3024)
+l a | -p bae-interop-ae
+a | -p bae-gpu
+a | -p bae-render --lib
+# aliases in plug-in folders (#2796)
+l a | -p bae-platform
+l a | -p bae-aex-host --lib
+l a | -p bae-aex --lib
+# FX Console (#2973, #2944)
+l a | -p bae-aex-runner --lib
+a | -p bae-aex-runner --test stays --test suites
+# masks on text layers (#2955), the mode of a text's path (#2956)
+l a | -p bae-anim
+a | -p bae-text
+a | -p bae-render --test masks
