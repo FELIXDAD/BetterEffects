@@ -1,0 +1,18 @@
+name: tmp characters of fonts with bitmaps
+on: { push: { branches: ['tmp/tm-sim'] } }
+permissions: { contents: write }
+jobs:
+  sim:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          gh release download v0.2.9 --pattern BAE-0.2.9-x86_64-windows.zip && mkdir p && cd p && 7z x -y ../BAE-0.2.9-x86_64-windows.zip > /dev/null && find . -name 'bae*.exe'
+          pip install pillow --quiet
+        env: { GH_TOKEN: '${{ github.token }}' }
+      - run: PYTHONUTF8=1 python -u sim/sim.py "$(find p -name bae.exe | head -1)" out 2>&1 | tee said.txt
+      - if: always()
+        run: |
+          mkdir ../r; cp said.txt out/sheet.png ../r/ || true; cd ../r && git init -q . && git add -A . && git -c user.name=ci -c user.email=ci@example.invalid commit -qm result && git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/tmp/tm-sim-out
