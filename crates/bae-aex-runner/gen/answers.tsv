@@ -52,9 +52,6 @@ PF GPU Device Suite	PurgeDeviceMemory	nothing	没有要清、要锁的
 PF GPU Device Suite	PurgeHostMemory	nothing	没有要清、要锁的
 PF GPU Device Suite	AcquireExclusiveDeviceAccess	nothing	没有要清、要锁的
 PF GPU Device Suite	ReleaseExclusiveDeviceAccess	nothing	没有要清、要锁的
-AEGP Layer Render Options Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有
-AEGP Render Suite	*	part	画帧时能要自己合成里的图层，分辨率要和这一帧一样；空闲时、点按时、菜单命令里能要整个合成的一帧，素材项不行，图层不行
-AEGP Render Options Suite	*	part	空闲时、点按时、菜单命令里有；场、参考线图层、画质记得住，画的时候不看
 AEGP Layer Suite	AEGP_SetLayerFlag	part	22 个开关里能改 20 个；不能把图层变成空对象，“每个子图层分开渲染”BAE 没有
 PF Color Settings Suite	AEGP_GetNewWorkingSpaceColorProfile	part	OCIO 的工程一律答 Rec. 709（AE 也这样）
 command	PF_Cmd_AUDIO_RENDER	none	不发：声音效果没有声音，画面照旧
@@ -124,3 +121,10 @@ AEGP Comp Suite	AEGP_SetShowLayerNameOrSourceName	part	插件自己记得住，�
 AEGP Comp Suite	AEGP_SetShowBlendModes	part	插件自己记得住，合成面板的栏不变（日志说一次）
 AEGP Effect Suite	AEGP_AddEffectMask	part	BAE 的效果只能限在一张蒙版里，第二张拒绝；不给那个属性的流
 AEGP Effect Suite	AEGP_SetEffectMask	part	BAE 的效果只能限在一张蒙版里；不给那个属性的流
+AEGP Render Options Suite	AEGP_SetFieldRender	part	记得住，画的时候不看
+AEGP Render Options Suite	AEGP_GetFieldRender	part	记得住，画的时候不看
+AEGP Render Options Suite	AEGP_SetRenderGuideLayers	part	记得住，画的时候不看
+AEGP Render Options Suite	AEGP_GetRenderGuideLayers	part	记得住，画的时候不看
+AEGP Render Options Suite	AEGP_SetRenderQuality	part	记得住，画的时候不看
+AEGP Render Options Suite	AEGP_GetRenderQuality	part	记得住，画的时候不看
+AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame	part	画帧时只能要自己合成里的图层，分辨率要和这一帧一样；不画帧时都行
