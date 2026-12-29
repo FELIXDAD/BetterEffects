@@ -1,0 +1,1 @@
+-p bae-model -p bae-motion -p bae-script -p bae-extendscript -p bae-ui -p bae-ui-motion -p bae-shell -p bae-interop-ae -p bae-gpu -p bae-render -p bae-effects -p bae-media -p bae-aex-host -p bae-platform -p bae-app -p bae-import -p bae-catalog -p bae-aex -p bae-aex-runner -p bae-anim -p bae-agent -p bae-text -p bae-sync -p bae-plugin -p bae-host -p bae-market
