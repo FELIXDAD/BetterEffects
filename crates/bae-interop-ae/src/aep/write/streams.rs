@@ -969,16 +969,16 @@ fn shape(v: Option<&Value>, place: Place, roto: Roto, stroke: Option<&PrimTree>)
     };
     shape.leaf(b"omtn", &tensions);
     if !p.feather.is_empty() {
-        shape.leaf(b"fth5", &feather_points(&p.feather));
+        shape.leaf(b"fth5", &feather_points(p));
     }
     Ok(shape)
 }
 
 /// A mask's variable-width feather points, 32 bytes each ([`crate::aep`]
 /// reads them back). An inner point's radius is negative.
-fn feather_points(points: &[bae_model::FeatherPoint]) -> Vec<u8> {
-    let mut data = Vec::with_capacity(points.len() * 32);
-    for f in points {
+fn feather_points(path: &bae_model::BezierPath) -> Vec<u8> {
+    let mut data = Vec::with_capacity(path.feather.len() * 32);
+    for f in &path.feather {
         let radius = if f.inner || f.radius < 0.0 {
             // What AE keeps for an inner point of radius 0.
             -f.radius.abs().max(1e-8)
@@ -987,7 +987,8 @@ fn feather_points(points: &[bae_model::FeatherPoint]) -> Vec<u8> {
         };
         data.extend(f.segment.to_le_bytes());
         data.extend((if f.hold { 2u32 } else { 0 }).to_le_bytes());
-        data.extend(f.t.to_be_bytes());
+        let part = path.part_of_segment(f.segment, f.t);
+        data.extend(part.to_be_bytes());
         data.extend(radius.to_be_bytes());
         data.extend((f.corner_angle as f32).to_be_bytes());
         data.extend((f.tension as f32).to_be_bytes());

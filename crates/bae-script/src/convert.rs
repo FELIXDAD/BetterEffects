@@ -29,7 +29,9 @@ pub fn to_js(v: &Value) -> Json {
             "outTangents": b.out_tangents,
             "closed": b.closed,
             "featherSegLocs": b.feather.iter().map(|f| f.segment).collect::<Vec<_>>(),
-            "featherRelSegLocs": b.feather.iter().map(|f| f.t).collect::<Vec<_>>(),
+            "featherRelSegLocs": b.feather.iter()
+                .map(|f| b.part_of_segment(f.segment, f.t))
+                .collect::<Vec<_>>(),
             // Inner points have a negative radius (AE).
             "featherRadii": b.feather.iter()
                 .map(|f| if f.inner { -f.radius } else { f.radius }).collect::<Vec<_>>(),
@@ -456,16 +458,19 @@ pub fn from_js(template: Option<&Value>, js: &Json) -> Result<Value, String> {
                 }
                 Ok(values)
             };
-            Value::Bezier(
-                BezierPath {
-                    in_tangents: tangents("inTangents")?,
-                    out_tangents: tangents("outTangents")?,
-                    closed: js.get("closed").and_then(Json::as_bool).unwrap_or(true),
-                    feather: feather_from_js(js, vertices.len())?,
-                    vertices,
-                }
-                .into(),
-            )
+            let mut path = BezierPath {
+                in_tangents: tangents("inTangents")?,
+                out_tangents: tangents("outTangents")?,
+                closed: js.get("closed").and_then(Json::as_bool).unwrap_or(true),
+                feather: Vec::new(),
+                vertices,
+            };
+            let mut feather = feather_from_js(js, path.vertices.len())?;
+            for f in &mut feather {
+                f.t = path.t_at_part(f.segment, f.t);
+            }
+            path.feather = feather;
+            Value::Bezier(path.into())
         }
         Some(Value::FrameRate(_) | Value::Bytes(_)) => {
             return Err("this property cannot be set from a script".into());
