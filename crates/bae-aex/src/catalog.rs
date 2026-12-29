@@ -1186,6 +1186,12 @@ pub const REPLACEMENTS: &[Replacement] = &[
         by: bae_render::effect::LONG_SHADOW_ID,
         setting: "previews.laforge_by_bae",
     },
+    Replacement {
+        name: "BCC+ Magic Sharp",
+        is: |effect| effect.match_name == "BCC_MAGICSHARP",
+        by: bae_render::effect::MAGIC_SHARP_ID,
+        setting: "previews.bcc_by_bae",
+    },
 ];
 
 /// One of [`REPLACEMENTS`].

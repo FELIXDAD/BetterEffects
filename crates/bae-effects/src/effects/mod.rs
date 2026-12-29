@@ -21,6 +21,7 @@ pub(crate) mod compound;
 pub mod distort;
 pub mod liquify;
 pub mod long_shadow;
+pub mod magic_sharp;
 pub mod puppet;
 pub mod spatial;
 pub(crate) mod temporal;

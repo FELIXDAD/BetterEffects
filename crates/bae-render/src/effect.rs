@@ -1933,6 +1933,8 @@ pub const DEEP_GLOW_ID: &str = "bae.effects/deep-glow";
 /// The same for LaForge's Crates Long Shadow.
 pub const LONG_SHADOW_ID: &str = "bae.effects/long-shadow";
 
+/// The same for BorisFX BCC+ Magic Sharp.
+pub const MAGIC_SHARP_ID: &str = "bae.effects/magic-sharp";
 /// Effect implementations by effect ID (match name).
 #[derive(Default)]
 pub struct EffectLibrary {
