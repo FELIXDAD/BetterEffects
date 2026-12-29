@@ -269,9 +269,20 @@ struct IndexState {
 /// Finds the folders After Effects has presets in, the newest first.
 pub type FindAe = Box<dyn Fn() -> Vec<bae_aex::PresetFolder> + Send + Sync>;
 
-/// Finds the presets of the plug-ins that are loaded: the plug-in's name, the preset's and
-/// where it is.
-pub type FindPlugged = Box<dyn Fn() -> Vec<(String, String, PathBuf)> + Send + Sync>;
+/// A preset of a plug-in that is loaded.
+#[derive(Clone, Debug)]
+pub struct PluggedPreset {
+    /// The plug-in's name, as it is shown.
+    pub plugin: String,
+    /// The preset's.
+    pub name: String,
+    /// More it is found by: both names in the other language.
+    pub also: String,
+    pub path: PathBuf,
+}
+
+/// Finds them.
+pub type FindPlugged = Box<dyn Fn() -> Vec<PluggedPreset> + Send + Sync>;
 
 /// The startup worker and all panels share one directory snapshot.
 pub(crate) struct PresetIndex {
@@ -404,7 +415,12 @@ impl PresetIndex {
         let own = self.state.lock().unwrap().own.clone();
         let mut presets = list(&self.folder);
         presets.extend(own.iter().flat_map(|folder| list(folder)));
-        let mut plugged = (self.plugged)();
+        let plugged = (self.plugged)();
+        let also: HashMap<PathBuf, String> = (plugged.iter())
+            .map(|p| (p.path.clone(), p.also.to_lowercase()))
+            .collect();
+        let plugged = plugged.into_iter().map(|p| (p.plugin, p.name, p.path));
+        let mut plugged: Vec<_> = plugged.collect();
         let mut seen = std::collections::HashSet::new();
         presets.retain(|(folder, name, path)| {
             let kind = path.extension().map(|x| x.to_ascii_lowercase());
@@ -422,11 +438,17 @@ impl PresetIndex {
             let stamp = meta.and_then(|m| Some((m.modified().ok()?, m.len(), away)));
             if stamp.is_some()
                 && let Some(entry) = known.get(path.as_path()).filter(|e| e.stamp == stamp)
+                // (Those of plug-ins are called otherwise in another language.)
+                && (&entry.folder, &entry.name) == (&folder, &name)
             {
                 return (*entry).clone();
             }
+            let mut find = IndexedPreset::found_by(&folder, &name);
+            if let Some(also) = also.get(&path) {
+                find = format!("{find}\n{also}");
+            }
             IndexedPreset {
-                find: IndexedPreset::found_by(&folder, &name),
+                find,
                 folder,
                 name,
                 effect: if away { None } else { effect_of(&path) },

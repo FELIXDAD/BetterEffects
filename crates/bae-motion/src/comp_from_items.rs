@@ -124,6 +124,29 @@ pub(crate) fn item(stage: &Stage, path: &PrimPath) -> Result<Item, CommandError>
     })
 }
 
+/// What a comp made of `item` is called (AE 26.2.1): as that, a footage item without the ending
+/// of its file and a sequence without its frames; with a number where there is an item of that
+/// name.
+fn comp_name(stage: &Stage, item: &Item) -> String {
+    let mut name = item.name.as_str();
+    if matches!(item.kind, LayerKind::Footage | LayerKind::Audio) {
+        let ending = |e: &str| !e.is_empty() && e.chars().all(char::is_alphanumeric);
+        let stem = name.rsplit_once('.').filter(|(_, e)| ending(e));
+        name = stem.map_or(name, |(stem, _)| stem);
+        let frames = name.strip_suffix(']').and_then(|n| n.rsplit_once('['));
+        name = frames.map_or(name, |(n, _)| n.trim_end_matches(['_', '.', '-', ' ']));
+    }
+    let name = if name.is_empty() { &item.name } else { name };
+    let items = crate::items::items(stage);
+    let taken: Vec<String> = (items.iter())
+        .map(|i| query::display_name_of(stage, i))
+        .collect();
+    let free = |name: &String| !taken.contains(name);
+    let numbered = (2..).map(|n| format!("{} {n}", crate::content::base_name(name)));
+    let mut names = std::iter::once(name.to_owned()).chain(numbered);
+    names.find(free).expect("numbers go on")
+}
+
 impl Command for CompFromItems {
     type Params = CompFromItemsParams;
     type Output = CompFromItemsOutput;
@@ -188,7 +211,7 @@ impl Command for CompFromItems {
                 t = (start + length(i) - overlap).max(start + rate.frame_to_time(1));
             }
             let params = serde_json::from_value(json!({
-                "name": dims.name,
+                "name": comp_name(tx.stage(), dims),
                 "width": size[0],
                 "height": size[1],
                 "pixel_aspect": pixel_aspect,

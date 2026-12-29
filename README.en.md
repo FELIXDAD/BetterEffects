@@ -249,3 +249,12 @@ On Windows, if you see "Windows protected your PC", click More info, then Run an
 ## License
 
 [Apache License 2.0](LICENSE). After Effects is a trademark of Adobe. BAE is an independent open-source project, not affiliated with or endorsed by Adobe.
+
+## Star History
+
+<a href="https://star-history.com/#FELIXDAD/BetterEffects&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=FELIXDAD/BetterEffects&type=Date&theme=dark">
+    <img src="https://api.star-history.com/svg?repos=FELIXDAD/BetterEffects&type=Date" alt="Star History curve: how many stars BetterEffects has had on GitHub over time" width="800">
+  </picture>
+</a>

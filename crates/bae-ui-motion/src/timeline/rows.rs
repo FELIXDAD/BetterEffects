@@ -824,6 +824,10 @@ impl TimelinePanel {
                             self.closed.insert(id.clone(), reveal);
                         } else {
                             self.closed.remove(id);
+                            let mut s = session.lock();
+                            let inner = crate::reveal::open_group(stage, &mut s, layer, id);
+                            let inner = inner.into_iter().map(|id| (id, reveal.clone()));
+                            self.closed.extend(inner);
                         }
                     // AE: Cmd/Ctrl-click twirls the group and all inside it.
                     } else if ui.input(|i| i.modifiers.command) {
@@ -1265,19 +1269,7 @@ impl TimelinePanel {
                 .is_some_and(|v| bae_model::schema::is_animatable(v.prim_type(), attr));
         if animatable && widgets::stopwatch_for(&mut child, &mut on, &prop_name).clicked() {
             if ui.input(|i| i.modifiers.alt) {
-                // Alt+click: add (or remove) an expression.
-                let source = if spec.expression.is_some() {
-                    None
-                } else {
-                    Some(crate::expr::default_expression(stage, path, attr))
-                };
-                if source.is_some() {
-                    session.lock().edit_expression(path, attr);
-                }
-                cx.invoke_with(
-                    "attr.set_expression",
-                    json!({"path": path, "attr": attr, "source": source}),
-                );
+                crate::expr::add_or_remove(cx, session, path, attr);
             } else {
                 // AE: one of several selected layers answers for all of them.
                 let peers = common::edit_peers(stage, session, path, attr);

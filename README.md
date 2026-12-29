@@ -251,3 +251,12 @@ Windows 上如果出现“Windows 已保护你的电脑”，点“更多信息�
 ## 许可证
 
 [Apache License 2.0](LICENSE)。After Effects 是 Adobe 的商标；BAE 是独立的开源项目，和 Adobe 没有关系，也没有得到 Adobe 的认可。
+
+## Star History
+
+<a href="https://star-history.com/#FELIXDAD/BetterEffects&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=FELIXDAD/BetterEffects&type=Date&theme=dark">
+    <img src="https://api.star-history.com/svg?repos=FELIXDAD/BetterEffects&type=Date" alt="Star History 曲线：BetterEffects 在 GitHub 上的 star 数随时间的变化" width="800">
+  </picture>
+</a>
