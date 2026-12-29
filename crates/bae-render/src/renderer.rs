@@ -1493,7 +1493,7 @@ impl Renderer {
             let output = output.map(|out| self.submit_output(&image, out, false));
             return Ok((
                 RenderedFrame {
-                    effect_failures: image.failures(),
+                    effect_failures: [image.failures(), comp.lacking_styles()].concat(),
                     image,
                     comp: comp.path.clone(),
                     time: comp.time,
@@ -1589,7 +1589,7 @@ impl Renderer {
             });
             return Ok((
                 RenderedFrame {
-                    effect_failures: image.failures(),
+                    effect_failures: [image.failures(), comp.lacking_styles()].concat(),
                     image,
                     comp: comp.path.clone(),
                     time: comp.time,
@@ -1670,6 +1670,7 @@ impl Renderer {
         )?;
         let mut effect_failures = crate::effect::take_effect_failures();
         effect_failures.extend(executed.image.failures());
+        effect_failures.extend(comp.lacking_styles());
         let effect_shortages = crate::effect::take_effect_shortages();
         footage_failures.extend(crate::footage::take_footage_failures());
         // (What is missing from the frame may be missing from the effect's input.)

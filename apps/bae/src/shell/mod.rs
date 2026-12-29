@@ -110,6 +110,8 @@ pub(crate) const GPU_GONE_NOT_KEPT: &str = "The graphics driver stopped, and BAE
 pub(crate) const GPU_GONE: &str = "The graphics driver stopped, and BAE has to end.";
 /// BAE does not start.
 pub(crate) const NO_CARD: &str = "BAE found no graphics card it can use and cannot start. Update the graphics driver, or restart the computer.";
+/// Windows' software card is old, and draws most layer styles wrong (`bae_gpu::software_card`).
+pub(crate) const STYLES_LACK: &str = "No graphics card: some layer styles are not drawn.";
 /// Other programs have the graphics card's memory, and BAE gave some back for them.
 pub(crate) const CROWDED_NOTICE: &str = "Other programs have {others} of the graphics card's {total} of memory. BAE takes less for now and is slower.";
 /// The same, where the program that has most is known.
@@ -811,6 +813,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         editing_told: crate::collab::EditingTold::default(),
         editing_notice_at: None,
         lower_level_offered: false,
+        styles_lack_told: false,
         step_notice: Default::default(),
         plugin_failures: Default::default(),
         dismissed_plugin_waits: Default::default(),
@@ -1034,6 +1037,8 @@ struct Shell {
     editing_notice_at: Option<Instant>,
     /// The notice of too little graphics memory offered a lower performance level.
     lower_level_offered: bool,
+    /// The user was told that some layer styles are not drawn ([`STYLES_LACK`]).
+    styles_lack_told: bool,
     /// What of the last thing the user did could not be done.
     step_notice: ui::step_notice::StepNotice,
     /// Plug-ins that could not be loaded and the user has not looked at.
@@ -3245,6 +3250,12 @@ impl Shell {
             let text =
                 tr("“{layer}” has too many shapes to be drawn: it is missing in the picture.");
             self.set_notice(text.replace("{layer}", &name));
+        }
+        // (Said once: it is so for as long as this computer has no graphics card.)
+        if bae_render::effect::styles_lacked()
+            && !std::mem::replace(&mut self.styles_lack_told, true)
+        {
+            self.set_notice(tr(STYLES_LACK).to_owned());
         }
     }
 

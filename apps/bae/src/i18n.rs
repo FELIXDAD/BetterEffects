@@ -362,6 +362,7 @@ const ZH: &[(&str, &str)] = &[
         "显卡驱动停了，BAE 只能退出。上次保存以后的改动没能存下来：{why}",
     ),
     (crate::shell::GPU_GONE, "显卡驱动停了，BAE 只能退出。"),
+    (crate::shell::STYLES_LACK, "没有显卡：部分图层样式没有画。"),
     (
         crate::shell::NO_CARD,
         "没有找到能用的显卡，BAE 打不开。请更新显卡驱动，或者重启电脑再试。",
