@@ -13,6 +13,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
+pub use bae_aex_host::stay::Keys;
 use bae_aex_host::stay::{Now, Resident, Serves, Stays};
 use bae_plugin::{Notice, NoticeKind, Notices};
 use bae_render::effect::CompFacts;
@@ -92,6 +93,7 @@ static BAE: Mutex<Bae> = Mutex::new(Bae {
         active_comp: None,
         stamp: 0,
         chinese: false,
+        kept: Vec::new(),
     },
     residents: Vec::new(),
 });
@@ -124,10 +126,31 @@ pub fn tell(owner: usize, front: bool, active_comp: Option<&CompFacts>, stamp: u
         active_comp: active_comp.map(|c| comp_info(c, 1.0)),
         stamp,
         chinese,
+        kept: std::mem::take(&mut bae.now.kept),
     };
     for (_, resident) in &bae.residents {
         resident.tell(bae.now.clone());
     }
+}
+
+/// BAE acts on these combinations of keys itself from here on, and on no others: plug-ins that
+/// stay do not see them. They look at the keyboard on their own, some thirty times a second, so
+/// that what BAE makes of a key does not keep it from them (FX Console opens its window with
+/// Ctrl+Space). May be said at any time, before there are any too.
+pub fn keep_keys(keys: Vec<Keys>) {
+    let mut bae = BAE.lock();
+    if bae.now.kept == keys {
+        return;
+    }
+    bae.now.kept = keys;
+    for (_, resident) in &bae.residents {
+        resident.tell(bae.now.clone());
+    }
+}
+
+/// Whether there is a plug-in that stays.
+pub fn is_there() -> bool {
+    !BAE.lock().residents.is_empty()
 }
 
 /// The processes of the plug-ins that stay.

@@ -27,6 +27,20 @@ pub struct Now {
     /// Its interface is in Chinese, else in English.
     #[serde(default)]
     pub chinese: bool,
+    /// What BAE acts on itself: for a plug-in that looks at the keyboard nobody presses it.
+    #[serde(default)]
+    pub kept: Vec<Keys>,
+}
+
+/// A combination of keys, the key by the name it has in BAE's shortcuts (`Space`, `A`, `F5`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Keys {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+    /// Cmd, or the Windows key.
+    pub command: bool,
+    pub key: String,
 }
 
 /// What a general plug-in asked for when it was started.
