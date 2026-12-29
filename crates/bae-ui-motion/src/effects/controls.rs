@@ -1637,10 +1637,10 @@ fn param_row(
             ui.add_enabled_ui(!disabled, |ui| {
                 if let Some(channel_edit) = super::exr::control(
                     ui,
+                    stage,
                     session,
                     effect,
-                    &def.match_name,
-                    param.id,
+                    (&def.match_name, param.id),
                     value.as_ref(),
                     now,
                 ) {
