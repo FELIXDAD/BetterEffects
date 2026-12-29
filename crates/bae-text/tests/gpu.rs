@@ -779,7 +779,7 @@ fn a_text_is_the_same_among_others() {
         eprintln!("skipping: none of the fonts");
         return;
     };
-    let mut frame = |others: usize| {
+    let frame = |others: usize| {
         // (Nothing kept from the frame before.)
         let mut r = Renderer::new(gpu.clone());
         r.providers_mut().register(Arc::new(TextProvider::new()));
