@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use bae_model::EffectDef;
+use bae_model::{EffectDef, Value};
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError};
 
 use crate::common::premultiplied;
@@ -20,7 +20,7 @@ pub(crate) fn put_back() -> Arc<dyn Effect> {
     static EFFECT: OnceLock<Arc<KeptColors>> = OnceLock::new();
     let effect = EFFECT.get_or_init(|| {
         Arc::new(KeptColors(EffectDef {
-            match_name: "bae.effects/kept-colors".into(),
+            match_name: bae_render::effect::KEPT_COLORS_ID.into(),
             name: "Kept Colors".into(),
             category: String::new(),
             plugin: None,
@@ -59,17 +59,22 @@ impl Effect for KeptColors {
                 image_grid::sample_grid(target, &colors, rect, grid)?
             };
             (colors.rect, colors.pixel_scale) = (rect, 1.0);
-            encode(target, input, &colors, params.effect.param(1).is_some())
+            let how = params
+                .effect
+                .param(1)
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            encode(target, input, &colors, how as i32)
         })
     }
 }
 
-/// Both in render pixels. `opaque`: all colours there are, and no alpha.
+/// Both in render pixels. `how`: [`bae_render::graph::PutBack`].
 fn encode(
     target: &mut dyn EffectTarget,
     input: &GpuImage,
     colors: &GpuImage,
-    opaque: bool,
+    how: i32,
 ) -> Result<GpuImage, RenderError> {
     let colors = premultiplied(target, colors)?;
     let input = premultiplied(target, input)?;
@@ -77,7 +82,7 @@ fn encode(
     let format = target.format();
     let name = crate::blur::format_name(format)?;
     let key = KernelKey {
-        owner: Arc::from("bae.effects/kept-colors"),
+        owner: Arc::from(bae_render::effect::KEPT_COLORS_ID),
         entry: Arc::from("with_colors"),
         variant: gpu::format_key(format),
     };
@@ -107,7 +112,7 @@ fn encode(
             ],
         )
         .i32s(16, &size(&colors))
-        .i32s(24, &[i32::from(opaque)]);
+        .i32s(24, &[how]);
     let offset = gpu::push_uniform(&rt, &w);
     let resources = [
         Resource::Uniform,

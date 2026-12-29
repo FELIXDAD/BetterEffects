@@ -10,8 +10,9 @@ struct Params {
     // From a texel of the input to that of `colors`, and how many it has.
     offset: vec2<i32>,
     colors_size: vec2<i32>,
-    // 1: all colours there are, opaque, for effects that change them where they are hidden.
-    opaque: i32,
+    // 0: they get a trace of alpha. 1: all colours there are, opaque, for effects that change
+    // them where they are hidden. 2: they stay under an alpha of 0, for AE plug-ins.
+    how: i32,
     unused: i32,
 }
 
@@ -30,10 +31,15 @@ fn with_colors(@builtin(global_invocation_id) id: vec3<u32>) {
     if (c.a < TRACE && all(at >= vec2<i32>(0)) && all(at < u.colors_size)) {
         let k = textureLoad(colors, at, 0);
         if (k.a > 0.0) {
-            c = vec4<f32>(k.rgb / k.a, 1.0) * TRACE;
+            c = vec4<f32>(k.rgb / k.a, 1.0);
+            if (u.how != 2) {
+                c *= TRACE;
+            } else {
+                c.a = 0.0;
+            }
         }
     }
-    if (u.opaque != 0 && c.a > 0.0) {
+    if (u.how == 1 && c.a > 0.0) {
         c = vec4<f32>(c.rgb / c.a, 1.0);
     }
     textureStore(dst, t, c);

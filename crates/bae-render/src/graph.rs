@@ -2291,6 +2291,18 @@ struct Told {
     later: bool,
 }
 
+/// How hidden colours go back into a picture; the number is what the effect that does it is told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PutBack {
+    /// With a trace of alpha, for an effect of BAE that reveals them.
+    Traced,
+    /// All colours there are, and no alpha: what goes on to effects that change them (8 bits
+    /// round the trace away that carries them otherwise).
+    Whole,
+    /// Under an alpha of 0, for an AE plug-in ([`crate::EffectParams::hidden_colors`]).
+    Hidden,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum LayerPass {
     Composite,
@@ -2342,9 +2354,9 @@ fn plane(layer: &RenderLayer, part: &crate::source::ContentPlane) -> RenderLayer
     }
 }
 
-/// The footage in `comp` and the comps in it whose hidden colours an effect takes: an AE plug-in
-/// of its own layer where it is the first, one that looks at a layer (or a comp in it), and one
-/// that shows what is transparent before it.
+/// The footage in `comp` and the comps in it whose hidden colours an effect takes: the first AE
+/// plug-in of a layer, one that looks at a layer (or a comp in it), and one that shows what is
+/// transparent before it.
 pub(crate) fn hiding(comp: &RenderComp, effects: &EffectLibrary) -> FxHashSet<PrimPath> {
     fn look(comp: &RenderComp, effects: &EffectLibrary, found: &mut FxHashSet<PrimPath>) {
         for (index, layer) in comp.layers.iter().enumerate() {
@@ -2381,7 +2393,7 @@ pub(crate) fn hiding(comp: &RenderComp, effects: &EffectLibrary) -> FxHashSet<Pr
                     effect.transparency(&params).reveals.is_some()
                 };
                 let own = first && takes || reveals();
-                first &= !effect.renders_pixels();
+                first &= !takes;
                 match &layer.content {
                     _ if !own => {}
                     _ if layer.adjustment => {
@@ -2390,7 +2402,7 @@ pub(crate) fn hiding(comp: &RenderComp, effects: &EffectLibrary) -> FxHashSet<Pr
                     LayerContent::Footage(footage) => {
                         found.insert(footage.asset.clone());
                     }
-                    LayerContent::Comp(nested) if !takes => {
+                    LayerContent::Comp(nested) => {
                         found.extend(under::files_under(nested, 0, effects));
                     }
                     _ => {}
@@ -4627,6 +4639,16 @@ impl Builder<'_, '_> {
                 let before = &effects[..at];
                 masked_later && kept.last.is_none() && before.iter().all(same_alpha)
             });
+        // What a nested comp has under its transparent pixels, and a file once effects have
+        // changed its colours, goes to the first AE plug-in, whether it asks or not (AE 26.2.1).
+        let below_for = (effects.iter())
+            .position(|(e, _)| e.takes_file_colors())
+            .filter(|&at| masks.is_none() && effects[..at].iter().all(same_alpha))
+            .filter(|&at| match &layer.content {
+                LayerContent::Comp(_) => true,
+                LayerContent::Footage(_) => at > 0,
+                _ => false,
+            });
         let masked_after = match hidden_for {
             Some(at) => at.checked_sub(1),
             None => masked_after,
@@ -5102,7 +5124,14 @@ impl Builder<'_, '_> {
                     Some(put_back) => {
                         let nested = nested.clone();
                         self.with_colors_under(
-                            &nested, 0, layer, put_back, frame, *id, depth, true,
+                            &nested,
+                            0,
+                            layer,
+                            put_back,
+                            frame,
+                            *id,
+                            depth,
+                            PutBack::Whole,
                         )?
                     }
                     None => None,
@@ -5124,6 +5153,36 @@ impl Builder<'_, '_> {
         };
         kept.masked(masked_first || under.is_some());
         kept.colors = under;
+        let mut below = None;
+        if let Some(at) = below_for
+            && let OpInput::Image(id) = &input
+            && let Some(put_back) = self.effects.get(crate::effect::KEPT_COLORS_ID).cloned()
+        {
+            let colors = match &layer.content {
+                LayerContent::Comp(nested) if nested_input => {
+                    let nested = nested.clone();
+                    let how = match at {
+                        0 => PutBack::Hidden,
+                        _ => PutBack::Whole,
+                    };
+                    let put_back = put_back.clone();
+                    self.with_colors_under(&nested, 0, layer, put_back, frame, *id, depth, how)?
+                }
+                LayerContent::Footage(footage) => {
+                    match self.file_without_alpha(comp, &layer.path, footage)? {
+                        Some(file) => {
+                            let source = LayerDependency::source(layer.path.clone(), comp.time);
+                            let by = Some(&layer.path);
+                            self.layer_input(&file, &source, by, None, scale, depth)?
+                                .map(|(colors, _)| colors)
+                        }
+                        None => None,
+                    }
+                }
+                _ => None,
+            };
+            below = colors.map(|colors| (at, put_back, colors));
+        }
         if let Some(mut m) = mask.filter(|_| masked_first)
             && has_effects
         {
@@ -5149,7 +5208,7 @@ impl Builder<'_, '_> {
             layer.effect_masks.iter().any(|(on, _)| on == e)
         });
         for (i, (effect, instance)) in effects.into_iter().enumerate() {
-            let OpInput::Image(input_id) = input else {
+            let OpInput::Image(mut input_id) = input else {
                 unreachable!("solids with effects are planned as fills")
             };
             if let Some((until, gets)) = &mut self.until
@@ -5163,9 +5222,37 @@ impl Builder<'_, '_> {
             let frame = EffectFrame {
                 input_opaque: opaque,
                 input_all: Some(input_all[i]),
-                hidden_colors: mask.is_some() && hidden_for == Some(i),
+                hidden_colors: mask.is_some() && hidden_for == Some(i)
+                    || below.as_ref().is_some_and(|(at, ..)| *at == i),
                 ..frames[i]
             };
+            // The colours below go through the effects before the plug-in, too.
+            if let Some((at, put_back, colors)) = &mut below {
+                if i < *at {
+                    let (effect, instance) = (effect.clone(), instance.clone());
+                    let rect = rois[i + 1];
+                    let node = self.effect_node(
+                        comp, layer, effect, instance, frame, *colors, rect, scale, depth,
+                    );
+                    *colors = match node {
+                        Ok(node) => node,
+                        Err(e) => {
+                            self.resolving.pop();
+                            self.drawing = outer;
+                            return Err(e);
+                        }
+                    };
+                } else if i == *at {
+                    input_id = match i {
+                        // (They are in it.)
+                        0 => *colors,
+                        _ => {
+                            let (put_back, how) = (put_back.clone(), PutBack::Hidden);
+                            self.with_colors(layer, put_back, frame, input_id, *colors, scale, how)
+                        }
+                    };
+                }
+            }
             opaque = opaque && self.still_opaque(&*effect, &instance, &frame, input_id);
             let node = self.next_effect(
                 &mut kept,
@@ -6173,8 +6260,16 @@ impl Builder<'_, '_> {
                 effect.transparency(&frame.params(instance)).reveals
             }
         {
-            kept.colors =
-                self.with_colors_under(comp, index + 1, layer, put_back, frame, base, depth, true)?;
+            kept.colors = self.with_colors_under(
+                comp,
+                index + 1,
+                layer,
+                put_back,
+                frame,
+                base,
+                depth,
+                PutBack::Whole,
+            )?;
             kept.masked(kept.colors.is_some());
         }
         let frames = frame.along(&effects, self.software, |e| {
@@ -6449,9 +6544,15 @@ impl Builder<'_, '_> {
         kept.left -= 1;
         let transparency = effect.transparency(&frame.params(&instance));
         let seen = match (transparency.reveals, kept.colors) {
-            (Some(put_back), Some(colors)) => {
-                self.with_colors(layer, put_back, frame, input, colors, scale, false)
-            }
+            (Some(put_back), Some(colors)) => self.with_colors(
+                layer,
+                put_back,
+                frame,
+                input,
+                colors,
+                scale,
+                PutBack::Traced,
+            ),
             _ => input,
         };
         let mut apply = |on| {
@@ -6477,9 +6578,7 @@ impl Builder<'_, '_> {
         Ok(node)
     }
 
-    /// `input` with the colours of `colors` where it is transparent; `opaque`: all colours
-    /// there are, and no alpha (what goes on to effects that change them: 8 bits round the
-    /// trace of alpha away that carries them otherwise).
+    /// `input` with the colours of `colors` where it is transparent.
     #[allow(clippy::too_many_arguments)]
     fn with_colors(
         &mut self,
@@ -6489,21 +6588,18 @@ impl Builder<'_, '_> {
         input: NodeId,
         colors: NodeId,
         scale: f64,
-        opaque: bool,
+        how: PutBack,
     ) -> NodeId {
         let rect = self.nodes[input.index()].rect;
         let whole = self.uncut.get(&input).copied().unwrap_or(rect);
-        let settings = hash_of(&("kept colours", whole, scale.to_bits(), opaque));
+        let settings = hash_of(&("kept colours", whole, scale.to_bits(), how));
         let node = |id: NodeId| self.nodes[id.index()].key;
         let key = hash_of(&(settings, rect, node(input), node(colors)));
         let instance = RenderEffect {
             path: layer.path.clone(),
             effect: put_back.def().match_name.clone(),
             enabled: true,
-            params: opaque
-                .then_some((1, Value::Bool(true)))
-                .into_iter()
-                .collect(),
+            params: [(1, Value::Int(how as i64))].into_iter().collect(),
         };
         let node = self.push(Node {
             kind: NodeKind::Effect(Box::new(EffectNode {
@@ -6784,12 +6880,25 @@ impl Builder<'_, '_> {
                         (LayerContent::Comp(nested), _) => {
                             let nested = nested.clone();
                             self.with_colors_under(
-                                &nested, 0, layer, put_back, frame, node, depth, false,
+                                &nested,
+                                0,
+                                layer,
+                                put_back,
+                                frame,
+                                node,
+                                depth,
+                                PutBack::Traced,
                             )?
                         }
-                        (_, Some((colors, _))) => Some(
-                            self.with_colors(layer, put_back, frame, node, colors, scale, false),
-                        ),
+                        (_, Some((colors, _))) => Some(self.with_colors(
+                            layer,
+                            put_back,
+                            frame,
+                            node,
+                            colors,
+                            scale,
+                            PutBack::Traced,
+                        )),
                         _ => None,
                     };
                     seen.is_some().hash(&mut h);
