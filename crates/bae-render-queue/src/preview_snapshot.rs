@@ -9,7 +9,7 @@
 use bae_model::loro::{Frontiers, PeerID};
 use bae_model::{Stage, Sublayer, SublayerId, SublayerMirror};
 
-pub(crate) struct PreviewSnapshot {
+pub struct PreviewSnapshot {
     /// The stage's: one built from this is a copy of it as it was, and what the interface worked
     /// out for the stage is right for the copy, too ([`bae_anim::Evaluator`]).
     revision: u64,
@@ -29,7 +29,7 @@ struct Layer {
 }
 
 impl PreviewSnapshot {
-    pub(crate) fn take(stage: &Stage) -> Self {
+    pub fn take(stage: &Stage) -> Self {
         Self {
             revision: stage.revision(),
             layers: stage
@@ -57,7 +57,7 @@ impl PreviewSnapshot {
     }
 
     /// Stable across reopening the same project. Includes linked project versions.
-    pub(crate) fn disk_revision(&self) -> u64 {
+    pub fn disk_revision(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut state = std::collections::hash_map::DefaultHasher::new();
         for layer in &self.layers {
@@ -81,7 +81,7 @@ impl PreviewSnapshot {
 
     /// Whether `other` holds the same versions of the same documents: a
     /// stage restored from one is the other's too.
-    pub(crate) fn same_version(&self, other: &Self) -> bool {
+    pub fn same_version(&self, other: &Self) -> bool {
         self.same_documents(other)
             && self
                 .layers
@@ -111,7 +111,7 @@ impl PreviewSnapshot {
     /// mirrors of the sublayers that changed are swapped in, and what changed
     /// in them is published. `Ok(None)` when that cannot be done (other
     /// documents); after an error `stage` must be restored again.
-    pub(crate) fn update(
+    pub fn update(
         &self,
         base: &Self,
         stage: &mut Stage,
@@ -135,7 +135,7 @@ impl PreviewSnapshot {
 
     /// The stage at this snapshot's version, built from its mirrors (and the
     /// projects it references from theirs).
-    pub(crate) fn restore(&self) -> Result<Stage, String> {
+    pub fn restore(&self) -> Result<Stage, String> {
         let layers = self
             .layers
             .iter()

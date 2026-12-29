@@ -1,0 +1,32 @@
+[package]
+name = "bae-render-queue"
+description = "Headless render queue model, scheduling and background export runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bae-aex.workspace = true
+bae-anim.workspace = true
+bae-app.workspace = true
+bae-gpu.workspace = true
+bae-media.workspace = true
+bae-model.workspace = true
+bae-motion.workspace = true
+bae-package.workspace = true
+bae-platform.workspace = true
+bae-prefs.workspace = true
+bae-render = { workspace = true, features = ["media"] }
+bae-text.workspace = true
+serde.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
