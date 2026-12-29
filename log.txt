@@ -1,0 +1,25 @@
+prepared after 26 s
+window -8 -8 1928 1040 in front: True
+green (830, 434, 854, 694) 6240 blue (854, 458, 1114, 718) 67600 of 67600.0
+RESULT ok  the panel on top is whole: 67600 of 67600 pixels
+green (830, 434, 1090.0, 694.0) 42862 blue (957, 561, 1217, 821) 67600
+RESULT ok  the panel on top is whole: 67600 of 67600 pixels
+RESULT ok  the one below misses what is under it, and no more: 24738 pixels, 17689.0 under the page
+RESULT ok  each has its place on the screen
+RESULT ok  a click where both are is the upper one's: green 0, blue 1
+RESULT ok  a click beside it is the lower one's: green 1, blue 1
+RESULT ok  under a menu: 51408 of 67600 pixels of the page are left
+RESULT ok  without the menu it is whole again
+RESULT ok  with a dialog open the pages stay in sight: {'green': ((505, 434, 656, 694), 39260), 'blue': ((1155, 561, 1415, 821), 39660)}
+RESULT ok  a page takes no click under a dialog
+RESULT ok  the dialog is still open
+RESULT ok  and takes them again without it
+SUCCESS: The process "msedgewebview2.exe" with PID 8504 has been terminated.
+SUCCESS: The process "msedgewebview2.exe" with PID 4872 has been terminated.
+SUCCESS: The process "msedgewebview2.exe" with PID 8380 has been terminated.
+SUCCESS: The process "msedgewebview2.exe" with PID 7024 has been terminated.
+SUCCESS: The process "msedgewebview2.exe" with PID 1936 has been terminated.
+SUCCESS: The process "msedgewebview2.exe" with PID 8444 has been terminated.
+SUCCESS: The process "msedgewebview2.exe" with PID 6788 has been terminated.
+RESULT ok  the pages are there again after their processes ended: {'green': 67600, 'blue': 67600} of {'green': 67600, 'blue': 67600}
+RESULT failed: 0
