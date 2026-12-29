@@ -364,6 +364,14 @@ opt-level = 2
 strip = true
 # BAE's windows, files, documents and command line (apps/bae/src). `bae` itself is only its
 # `main`: its level is that of the last optimization, of the whole program.
+[profile.release.package.bae-interop-ai]
+opt-level = "z"
+[profile.release.package.bae-interop-psd]
+opt-level = "z"
+[profile.release.package.rust-motion-psd]
+opt-level = "z"
+[profile.release.package.gimli]
+opt-level = "z"
 [profile.release.package.bae-shell]
 opt-level = "z"
 [profile.release.package.bae-ui]
@@ -389,12 +397,12 @@ opt-level = "z"
 opt-level = "z"
 # Preferences: schema, validation and storage, read once per change.
 [profile.release.package.bae-prefs]
-opt-level = "s"
+opt-level = "z"
 # What was in bae-ui until it became crates of its own.
 [profile.release.package.bae-i18n]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.bae-actions]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.bae-import]
 opt-level = "z"
 # Installing plug-ins and their market: files and network, once per click.
@@ -405,17 +413,17 @@ opt-level = "z"
 # What was in bae-ui-motion and in apps/bae: reading and saving projects, the tables of menus
 # and effects.
 [profile.release.package.bae-host]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.bae-catalog]
-opt-level = "s"
+opt-level = "z"
 # AE plug-ins: which there are, their dialogs, what each frame hands them. The pixels are
 # moved by the GPU and drawn by the plug-in, in a process of its own.
 [profile.release.package.bae-aex]
-opt-level = "s"
+opt-level = "z"
 # What is said to the process of a plug-in and what its files say of it. (Its pixels are read and
 # written by the GPU and in that process.)
 [profile.release.package.bae-aex-host]
-opt-level = "s"
+opt-level = "z"
 # AE project/JSX import and export, packaging, sync: file and network I/O
 # bound, never per frame. (bae-plugin stays at 3: it converts native effects'
 # pixels every frame.)
@@ -424,7 +432,7 @@ opt-level = "z"
 [profile.release.package.bae-package]
 opt-level = "z"
 [profile.release.package.bae-sync]
-opt-level = "s"
+opt-level = "z"
 # The Version History panel (UI, like bae-ui). Not bae-interop-ai or bae-interop-psd:
 # measured larger at "s" (+87 KB, +25 KB). (2026-12-19 size cleanup.)
 [profile.release.package.bae-ui-collab]
@@ -436,7 +444,7 @@ opt-level = "z"
 [profile.release.package.rmcp]
 opt-level = "z"
 [profile.release.package.tokio]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.tokio-util]
 opt-level = "z"
 [profile.release.package.chrono]
@@ -452,11 +460,11 @@ opt-level = "z"
 [profile.release.package.serde_json]
 opt-level = "s"
 [profile.release.package.zip]
-opt-level = "s"
+opt-level = "z"
 # flate2 and zlib-rs stay at 3: they inflate every frame of an EXR sequence
 # (a 4K frame in 31 ms against 41 at "s", at the same size).
 [profile.release.package.blake3]
-opt-level = "s"
+opt-level = "z"
 # CEP panels: the bridge answers a page's calls, the system WebView renders;
 # nothing here is per frame.
 [profile.release.package.bae-cep]
@@ -490,7 +498,7 @@ opt-level = "s"
 [profile.release.package.icu_provider]
 opt-level = "s"
 [profile.release.package.tracing-subscriber]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.directories]
 opt-level = "z"
 [profile.release.package.futures-util]
@@ -502,23 +510,23 @@ opt-level = "s"
 [profile.release.package.unicode-normalization]
 opt-level = "s"
 [profile.release.package.uuid]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.anyhow]
-opt-level = "s"
+opt-level = "z"
 # The command registry and its glue, WebP (stills at import), window events, the list of the
 # system's fonts at the start, XML of SVG files, the local bridges' HTTP and WebSocket, file
 # dialogs, shader error texts: none of it per frame. (2026-12-24: bae.exe
 # was 27 KB over its budget.)
 [profile.release.package.bae-app]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.image-webp]
 opt-level = "s"
 [profile.release.package.egui-winit]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.fontique]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.roxmltree]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.http]
 opt-level = "z"
 [profile.release.package.tungstenite]
@@ -526,9 +534,9 @@ opt-level = "z"
 [profile.release.package.rfd]
 opt-level = "z"
 [profile.release.package.codespan-reporting]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.image]
-opt-level = "s"
+opt-level = "z"
 # FBX files, read once each.
 [profile.release.package.ufbx]
 opt-level = "s"
@@ -537,9 +545,9 @@ opt-level = "s"
 # decodes PNG-sequence footage per frame. No measurable size change (docs/perf.md).
 # Plugin manifests (bae-plugin, read once per plugin load): TOML parser and semver.
 [profile.release.package.toml]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.toml_parser]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.toml_writer]
 opt-level = "s"
 [profile.release.package.toml_datetime]
@@ -577,17 +585,17 @@ opt-level = "s"
 opt-level = "s"
 # Window and input events: a handful per frame, the frame time is the renderer's.
 [profile.release.package.winit]
-opt-level = "s"
+opt-level = "z"
 # Accessibility tree for screen readers: built only while an assistive technology
 # asks for it (egui-winit's AccessKit adapter), not on the frame path otherwise.
 [profile.release.package.accesskit]
 opt-level = "s"
 [profile.release.package.accesskit_consumer]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.accesskit_winit]
 opt-level = "s"
 [profile.release.package.accesskit_macos]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.accesskit_windows]
 opt-level = "s"
 
