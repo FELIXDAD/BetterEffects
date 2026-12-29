@@ -1,0 +1,29 @@
+name: tmp slow esc
+on: { push: { branches: ['tmp/slow-esc'] } }
+permissions: { contents: write, actions: read }
+concurrency: { group: 'tmp/slow-esc', cancel-in-progress: true }
+env: { PYTHONUTF8: '1' }
+jobs:
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { include: [{"name":"v026"},{"name":"v027"},{"name":"t7","run":"52506056584"}] } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: run
+        shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          if ("${{ matrix.run }}") { gh run download ${{ matrix.run }} -n bae-x86_64-pc-windows-msvc -D package } else { gh release download v0.2.${{ matrix.name == 'v026' && '6' || '7' }} -p '*windows.zip' -D package }
+          Expand-Archive -LiteralPath (Get-ChildItem package -Recurse -Filter *windows.zip)[0].FullName -DestinationPath program
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          mkdir out | Out-Null
+          Copy-Item esc_times.py tools/windows/esc_times.py
+          python tools/windows/esc_times.py program/bae.exe out --times 4 2>&1 | Tee-Object out/log.txt
+          exit 0
+      - if: always()
+        shell: bash
+        run: |
+          mkdir -p r && cp out/*.png out/*.txt r/ 2>/dev/null || true
+          cd r && git init -q && git config user.email r@example.invalid && git config user.name result && git add . && git commit -qm result && git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git HEAD:refs/heads/tmp/result-slow-esc-${{ matrix.name }}
