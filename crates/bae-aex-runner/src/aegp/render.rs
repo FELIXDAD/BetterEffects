@@ -777,6 +777,23 @@ fn render_table(async_slots: usize) -> [Stub; STUB_SLOTS] {
     )
 }
 
+/// The Render suite's versions 1 to 3, which know of a comp's frame only (FX Console's camera
+/// asks for the first).
+pub(super) fn first_suites(version: i32) -> Option<*const std::ffi::c_void> {
+    static TABLES: std::sync::Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> =
+        std::sync::Mutex::new(Vec::new());
+    let given = [
+        (
+            "AEGP_RenderAndCheckoutFrame",
+            slot!(super::comp_frame::render, RenderComp),
+        ),
+        ("AEGP_CheckinFrame", slot!(checkin, Checkin)),
+        ("AEGP_GetReceiptWorld", slot!(receipt_world, ReceiptWorld)),
+        ("AEGP_GetRenderedRegion", slot!(rendered_region, Region)),
+    ];
+    super::by_name(ae::kAEGPRenderSuite, version, &given, &TABLES)
+}
+
 pub(super) static RENDER_SUITE4: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
     std::sync::LazyLock::new(|| render_table(0));
 pub(super) static RENDER_SUITE5: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
