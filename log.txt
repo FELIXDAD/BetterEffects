@@ -1,0 +1,61 @@
+### cargo clippy --locked -p bae-platform -p bae-ui-motion --all-targets -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 59s
+### EXIT 0
+### cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- tests::playback_views tests::playback_worker tests::layer_cache playback::
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4m 11s
+     Running unittests src/lib.rs (target/debug/build/bae-ui-motion/26d487ca62911784/out/bae_ui_motion-26d487ca62911784)
+
+running 57 tests
+test tests::layer_cache::layer_cache_bench ... ignored, layered cache hardware benchmark
+test tests::playback_views::a_look_at_the_memory_is_cheap ... ignored, timing
+test tests::playback_worker::playback_worker_4k ... ignored, 4K hardware playback benchmark
+test tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen has been running for over 60 seconds
+test tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen ... FAILED
+
+failures:
+
+---- tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen stdout ----
+a layer: [12, 12, 12, 0, 0] of 12 drawn again
+
+thread 'tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen' (11428) panicked at crates/bae-ui-motion/src/tests/playback_views.rs:146:22:
+0 did not come in 120.02753359s, nothing happened for 120.000760644s: "running=true epoch=52 scene_rev=Some(455) cache=12 demand=Some([0, 23520000, 47040000, 70560000, 94080000, 117600000, 141120000, 164640000, 188160000, 211680000, 235200000, 258720000]) queued=[] ready=[188160000, 211680000, 235200000] failed=[] shown=Some((0, IRect { x0: 0, y0: 0, x1: 64, y1: 32 }, true)) shutdown=false"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: <bae_ui_motion::tests::Patience<alloc::string::String>>::check::<core::fmt::Arguments>
+             at ./src/tests.rs:78:9
+   3: <bae_ui_motion::tests::playback_views::Viewer>::fill
+             at ./src/tests/playback_views.rs:146:22
+   4: <bae_ui_motion::tests::playback_views::Viewer>::check
+             at ./src/tests/playback_views.rs:168:18
+   5: an_edit_reaches_the_frames_that_are_not_on_screen
+             at ./src/tests/playback_views.rs:364:23
+   6: bae_ui_motion::tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen::{closure#0}
+             at ./src/tests/playback_views.rs:229:55
+   7: <bae_ui_motion::tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+   8: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    tests::playback_views::an_edit_reaches_the_frames_that_are_not_on_screen
+
+test result: FAILED. 53 passed; 1 failed; 3 ignored; 0 measured; 1011 filtered out; finished in 125.27s
+
+error: test failed, to rerun pass `-p bae-ui-motion --lib`
+### EXIT 1
+### cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- a_look_at_the_memory --ignored --nocapture
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/build/bae-ui-motion/26d487ca62911784/out/bae_ui_motion-26d487ca62911784)
+
+running 1 test
+a look at the memory: 6.518µs
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1067 filtered out; finished in 0.25s
+
+### EXIT 0
+DONE
