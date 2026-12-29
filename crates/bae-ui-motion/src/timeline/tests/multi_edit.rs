@@ -240,6 +240,11 @@ fn selected_properties_share_stopwatch_and_diamond_clicks() {
         "attr.set",
         json!({"path":other,"attr":"locked","value":{"type":"bool","value":true}}),
     );
+    let shifted = path(&h.run("layer.create", json!({"comp": h.comp, "kind": "solid"}))["path"]);
+    h.run(
+        "layer.shift_time",
+        json!({"layers":[shifted], "delta": -SEC}),
+    );
     let mut tl = h.bars();
     {
         let session = h.session();
@@ -252,6 +257,7 @@ fn selected_properties_share_stopwatch_and_diamond_clicks() {
             (layer.clone(), POS.into()),
             (layer.clone(), ROT.into()),
             (other.clone(), ROT.into()),
+            (shifted.clone(), ROT.into()),
         ];
     }
     h.frame(&mut tl, vec![], Modifiers::NONE);
@@ -274,6 +280,11 @@ fn selected_properties_share_stopwatch_and_diamond_clicks() {
     let start = h.click(&mut tl, watch, Modifiers::NONE);
     assert_eq!(start.invocations.len(), 1);
     h.apply(&start);
+    let shifted_keys = |h: &H| {
+        let spec = query::attr_spec(&h.stage, &shifted, ROT).unwrap();
+        spec.keyframes.keys().copied().collect::<Vec<_>>()
+    };
+    assert_eq!(shifted_keys(&h), [Time(SEC)]);
     assert_eq!(h.times(POS), [0]);
     assert_eq!(h.times(ROT), [0]);
     assert!(!query::attr_spec(&h.stage, &other, ROT).is_some_and(|a| a.is_animated()));
@@ -290,9 +301,11 @@ fn selected_properties_share_stopwatch_and_diamond_clicks() {
     assert_eq!(h.spec(ROT).keyframes[&Time(SEC)].value, Value::Float(45.));
     let remove = h.click(&mut tl, diamond, Modifiers::NONE);
     h.apply(&remove);
+    assert_eq!(shifted_keys(&h), [Time(SEC)]);
     assert_eq!(h.times(POS), [0]);
     assert_eq!(h.times(ROT), [0]);
     h.undo();
+    assert_eq!(shifted_keys(&h), [Time(SEC), Time(2 * SEC)]);
     assert_eq!(h.times(POS), [0, SEC]);
     assert_eq!(h.times(ROT), [0, SEC]);
 }
