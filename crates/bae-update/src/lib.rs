@@ -207,10 +207,12 @@ pub fn good(product: &Product, exe: &std::path::Path) {
         return;
     };
     let done = place.state().and_then(|state| match state {
-        Some(state) => place.set_state(&State {
-            phase: Phase::Good,
-            ..state
-        }),
+        Some(mut state) => {
+            state.phase = Phase::Good;
+            place.set_state(&state)?;
+            step::sweep(&place, &state);
+            Ok(())
+        }
         None => Ok(()),
     });
     if let Err(error) = done {
