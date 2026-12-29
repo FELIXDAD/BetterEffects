@@ -1809,14 +1809,42 @@ fn asked(args: &Json) -> crate::lists::Asked {
 
 /// Answers one `__host(method, args)` call.
 pub(crate) fn call(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
-    let out = answer(s, method, args);
+    let before = s.tx.changes().len();
+    let mut out = answer(s, method, args);
+    // Where something only went to another place, nothing has changed until that is written, and
+    // the script would go on with the list it has.
+    if s.tx.order_is_pending() && s.tx.changes().len() == before && goes_by_order(s, method, args) {
+        out = out.and_then(|out| (s.tx.settle_order().map(|()| out)).map_err(|e| e.to_string()));
+    }
     s.lists.follow(s.tx);
     out
+}
+
+/// Whether the answer to `method` depends on what comes after what. (Making things and setting
+/// values does not: a long script does that many times, and each order written stays in the file.)
+fn goes_by_order(s: &RunState<'_, '_, '_>, method: &str, args: &Json) -> bool {
+    match method {
+        "items" | "layers" | "effects" | "effect" | "masks" | "trackers" | "trackPoints"
+        | "aeItems" | "aeProps" | "pathInfo" | "puppet" | "essentials" | "cameras"
+        | "moveLayer" | "duplicateLayer" | "copyLayersToComp" | "invoke" | "allAnew" => true,
+        // A parameter on a layer or a mask has its number.
+        "prop" | "set" => match (path(args, "path"), string(args, "attr")) {
+            (Ok(path), Ok(attr)) => s.is_layer_param(&path, &attr) || s.is_path_param(&path, &attr),
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
     let forwarded = forward_moves(s, args);
     let args = forwarded.as_ref().unwrap_or(args);
+    // What a step puts among things of others gets its place when the step ends, and the
+    // script looks before that.
+    if s.tx.order_is_pending() && goes_by_order(s, method, args) {
+        s.tx.settle_order().map_err(|e| e.to_string())?;
+        s.lists.follow(s.tx);
+    }
     if s.access == crate::ProjectAccess::None
         && !matches!(
             method,

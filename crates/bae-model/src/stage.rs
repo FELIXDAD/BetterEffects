@@ -705,6 +705,7 @@ impl Stage {
             existed: Vec::new(),
             next_ae_id: None,
             transfers: Default::default(),
+            settled: 0,
         };
         let done = f(&mut tx).and_then(|r| {
             // The step's own work, also on a locked layer it made.
@@ -1136,6 +1137,8 @@ impl Stage {
 /// An open, undoable step. Created by [`Stage::transact`].
 pub struct Transaction<'s> {
     pub(crate) transfers: crate::child_order::Transfers,
+    /// How many of `changes` the orders written so far know of.
+    pub(crate) settled: usize,
     stage: &'s mut Stage,
     target: SublayerId,
     inverse: Vec<(SublayerId, Revert)>,
