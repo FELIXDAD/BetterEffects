@@ -933,13 +933,111 @@ fn roto_corrections_follow_each_arrow_and_stop_at_the_next_span() {
     }
 }
 
+/// Corner, size and colour.
+type Block = ([u32; 2], [u32; 2], [f32; 3]);
+
+/// Coloured rectangles, the first on top, with the strokes of an Object Matte on them.
+fn blocks_with_strokes(size: [u32; 2], blocks: &[Block], strokes: Vec<f64>, t: Time) -> RenderComp {
+    let mut sub = RenderComp::new(path("/comps/sub"), size[0], size[1]);
+    for (i, (corner, [width, height], [r, g, b])) in blocks.iter().enumerate() {
+        let mut layer = bae_render::RenderLayer::new(
+            path(&format!("/comps/sub/layers/block{i}")),
+            bae_render::LayerContent::Solid {
+                color: [*r, *g, *b, 1.],
+                width: *width,
+                height: *height,
+            },
+        );
+        let [x, y] = corner.map(f64::from);
+        layer.transform = glam::DAffine2::from_translation(glam::DVec2::new(x, y));
+        sub.layers.push(layer);
+    }
+    let mut layer =
+        bae_render::RenderLayer::new(path(CLIP), bae_render::LayerContent::Comp(sub.into()));
+    layer.time = t;
+    layer.effects.push(effect(
+        "roto",
+        bae_vision::ROTO,
+        vec![(bae_vision::STROKES, Value::FloatList(strokes))],
+    ));
+    let mut comp = RenderComp::new(path("/comps/main"), size[0], size[1]);
+    comp.time = t;
+    comp.frame_rate = bae_model::FrameRate::FPS_30;
+    comp.layers.push(layer);
+    comp
+}
+
+/// Dark hair before a dark wall, dark trousers, and a stroke on every part of them: the wall
+/// is of the same colour and begins right at the hair, but it goes on far from every stroke.
+/// What is far off and wanted, a stick held out, a stroke of its own selects.
+#[test]
+fn many_roto_strokes_do_not_take_what_is_far_from_them() {
+    const SIZE: [u32; 2] = [320, 180];
+    let (dark, stick) = ([0.1, 0.1, 0.12], ([185, 86], [100, 7], [0.85, 0.8, 0.55]));
+    let person = [
+        ([147, 28], [26, 18], [0.75, 0.55, 0.45]),
+        ([135, 46], [50, 50], [0.7, 0.2, 0.2]),
+        ([139, 96], [16, 60], dark),
+        ([165, 96], [16, 60], dark),
+    ];
+    // (Left and right of the hair.)
+    let wall = [
+        ([50, 0], [85, 30], dark),
+        ([135, 0], [50, 28], dark),
+        ([185, 0], [85, 30], dark),
+    ];
+    let behind = ([0, 0], SIZE, [0.55, 0.6, 0.5]);
+    let blocks: Vec<Block> = (person.iter().chain([&stick]))
+        .chain(&wall)
+        .chain([&behind])
+        .copied()
+        .collect();
+    let mut lines = vec![
+        [[160., 20.], [160., 42.]],
+        [[141., 50.], [141., 92.]],
+        [[160., 50.], [160., 92.]],
+        [[179., 50.], [179., 92.]],
+        [[147., 100.], [147., 152.]],
+        [[173., 100.], [173., 152.]],
+    ];
+    for held in [false, true] {
+        let Some(mut renderer) = renderer() else {
+            return;
+        };
+        if held {
+            lines.push([[192., 89.5], [280., 89.5]]);
+        }
+        let mut strokes = Vec::new();
+        for line in &lines {
+            bae_vision::append_stroke(&mut strokes, Time::ZERO, 3., line);
+        }
+        let scene = |t| blocks_with_strokes(SIZE, &blocks, strokes.clone(), t);
+        let image = pixels(&mut renderer, scene, 0.);
+        let part = |(corner, size, _): &Block| {
+            let cells = (corner[1]..corner[1] + size[1])
+                .flat_map(|y| (corner[0]..corner[0] + size[0]).map(move |x| y * SIZE[0] + x));
+            let on = cells.filter(|i| image[4 * *i as usize + 3] > 127).count();
+            on as f64 / f64::from(size[0] * size[1])
+        };
+        for (what, block) in ["face", "shirt", "left leg", "right leg"]
+            .iter()
+            .zip(&person)
+        {
+            assert!(part(block) > 0.95, "{what}: {}", part(block));
+        }
+        for (what, block) in ["left", "right"].iter().zip([&wall[0], &wall[2]]) {
+            assert!(part(block) < 0.05, "wall {what}: {}", part(block));
+        }
+        assert!((part(&stick) > 0.9) == held, "stick: {}", part(&stick));
+    }
+}
+
 /// Someone in striped clothes and on thin legs, one stroke on the first frame. A background
 /// stroke on a later one, beside them or a little over their edge, takes away what is under it
 /// and no more, on that frame and on those after it.
 #[test]
 fn a_roto_correction_beside_a_person_leaves_the_person() {
-    use bae_vision::{STROKES, append_stroke};
-    use glam::{DAffine2, DVec2};
+    use bae_vision::append_stroke;
     const SIZE: [u32; 2] = [320, 180];
     let step = bae_model::FrameRate::FPS_30.frame_duration();
     let at = |frame: i64| Time(frame * step.0);
@@ -953,39 +1051,12 @@ fn a_roto_correction_beside_a_person_leaves_the_person() {
     person.extend((0..5).map(|i| ([135 + 10 * i, 46], [10, 50], stripes[i as usize % 2])));
     let bars = (0..8).map(|i| ([40 * i + 7, 0], [9, 180], [0.5, 0.62, 0.4]));
     let behind = bars.chain([([0, 0], SIZE, [0.3, 0.5, 0.7])]);
-    let blocks: Vec<([u32; 2], [u32; 2], [f32; 3])> =
-        person.iter().copied().chain(behind).collect();
+    let blocks: Vec<Block> = person.iter().copied().chain(behind).collect();
     let scene = |t: Time, fix: (f64, [[f64; 2]; 2])| {
-        let mut sub = RenderComp::new(path("/comps/sub"), SIZE[0], SIZE[1]);
-        for (i, (corner, [width, height], [r, g, b])) in blocks.iter().enumerate() {
-            let mut layer = bae_render::RenderLayer::new(
-                path(&format!("/comps/sub/layers/block{i}")),
-                bae_render::LayerContent::Solid {
-                    color: [*r, *g, *b, 1.],
-                    width: *width,
-                    height: *height,
-                },
-            );
-            let [x, y] = corner.map(f64::from);
-            layer.transform = DAffine2::from_translation(DVec2::new(x, y));
-            sub.layers.push(layer);
-        }
         let mut strokes = Vec::new();
         append_stroke(&mut strokes, at(0), 4., &[[160., 30.], [150., 140.]]);
         append_stroke(&mut strokes, at(3), -fix.0, &fix.1);
-        let mut layer =
-            bae_render::RenderLayer::new(path(CLIP), bae_render::LayerContent::Comp(sub.into()));
-        layer.time = t;
-        layer.effects.push(effect(
-            "roto",
-            bae_vision::ROTO,
-            vec![(STROKES, Value::FloatList(strokes))],
-        ));
-        let mut comp = RenderComp::new(path("/comps/main"), SIZE[0], SIZE[1]);
-        comp.time = t;
-        comp.frame_rate = bae_model::FrameRate::FPS_30;
-        comp.layers.push(layer);
-        comp
+        blocks_with_strokes(SIZE, &blocks, strokes, t)
     };
     let overlap = |frame: &[u8]| {
         let (mut both, mut either) = (0, 0);
