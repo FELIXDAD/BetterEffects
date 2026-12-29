@@ -3639,6 +3639,68 @@ fn lock_client(path: &Path, client: &ClientId) -> Result<(File, bool), SyncError
     }
 }
 
+/// Query a Windows file's `(volume_serial, file_index_high, file_index_low)`
+/// identity via `GetFileInformationByHandle`, without external platform crates.
+#[cfg(windows)]
+fn windows_file_id(file: &std::fs::File) -> io::Result<(u32, u32, u32)> {
+    use std::ffi::c_void;
+    use std::mem::MaybeUninit;
+    use std::os::windows::io::AsRawHandle as _;
+
+    #[repr(C)]
+    struct FileTime {
+        low_date_time: u32,
+        high_date_time: u32,
+    }
+
+    #[repr(C)]
+    struct ByHandleFileInformation {
+        file_attributes: u32,
+        creation_time: FileTime,
+        last_access_time: FileTime,
+        last_write_time: FileTime,
+        volume_serial_number: u32,
+        file_size_high: u32,
+        file_size_low: u32,
+        number_of_links: u32,
+        file_index_high: u32,
+        file_index_low: u32,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandle(file: *mut c_void, info: *mut ByHandleFileInformation)
+        -> i32;
+    }
+
+    let mut info = MaybeUninit::<ByHandleFileInformation>::zeroed();
+    // SAFETY: `file.as_raw_handle()` is a valid open Windows file HANDLE for
+    // the duration of the call, and `info` points to properly aligned writable
+    // storage matching Win32 `BY_HANDLE_FILE_INFORMATION`.
+    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `GetFileInformationByHandle` returned non-zero and initialized `info`.
+    let info = unsafe { info.assume_init() };
+    Ok((
+        info.volume_serial_number,
+        info.file_index_high,
+        info.file_index_low,
+    ))
+}
+
+#[cfg(windows)]
+fn windows_id_unsupported(err: &io::Error) -> bool {
+    const ERROR_INVALID_FUNCTION: i32 = 1;
+    const ERROR_NOT_SUPPORTED: i32 = 50;
+    err.kind() == io::ErrorKind::Unsupported
+        || matches!(
+            err.raw_os_error(),
+            Some(ERROR_INVALID_FUNCTION | ERROR_NOT_SUPPORTED)
+        )
+}
+
 /// Whether the lock file we hold as `lock` is the one at `path`. Only what is
 /// certain counts as another one: no file there, or one that is not ours. A
 /// file that cannot be looked at just now is taken for ours.
@@ -3649,10 +3711,24 @@ fn is_still_at(lock: &File, path: &Path) -> bool {
         let id = |m: fs::Metadata| (m.dev(), m.ino());
         fs::metadata(path).and_then(|there| Ok(id(there) == id(lock.metadata()?)))
     };
-    // Files have no number here, but a lock is held against every other handle,
-    // this process's too. (Not on Unix: over NFS, closing the second handle
-    // gives up the lock of the first.)
-    #[cfg(not(unix))]
+    // On Windows, `try_lock_shared().is_err()` cannot tell our own exclusive
+    // lock apart from a recreated lock file held by another connection with
+    // the same ClientId (#2376). Compare volume serial + file index instead,
+    // falling back to the shared-lock probe only when the filesystem reports
+    // no file index.
+    #[cfg(windows)]
+    let same =
+        File::open(path).and_then(
+            |there| match (windows_file_id(lock), windows_file_id(&there)) {
+                (Ok(ours), Ok(other)) if ours != (0, 0, 0) && other != (0, 0, 0) => {
+                    Ok(ours == other)
+                }
+                (Err(e), _) | (_, Err(e)) if !windows_id_unsupported(&e) => Err(e),
+                _ => Ok(there.try_lock_shared().is_err()),
+            },
+        );
+    // Fallback for non-Unix, non-Windows targets.
+    #[cfg(not(any(unix, windows)))]
     let same = {
         let _ = lock;
         File::open(path).map(|there| there.try_lock_shared().is_err())
@@ -7694,6 +7770,63 @@ mod tests {
             drop(again);
             fs::remove_dir_all(tmp.path().join("Away.bae")).unwrap();
         }
+    }
+
+    /// On Windows, when the shared folder is deleted and recreated at the same
+    /// path and a new connection takes the same client ID (exclusively locking
+    /// the newly created lock file), the stale connection must detect the
+    /// identity mismatch via file index and fail with `NotFound` without
+    /// overwriting the new connection's presence (#2376).
+    #[cfg(windows)]
+    #[test]
+    fn windows_recreated_folder_with_same_client_id_does_not_overwrite_presence() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Film.bae");
+        fs::create_dir(&dir).unwrap();
+        let config = || DirConfig {
+            live: false,
+            watch: false,
+            ..quick()
+        };
+        let alice = ClientId::new("alice").unwrap();
+        let presence = |seq: u64, state: &[u8]| Message::Presence {
+            client: alice.clone(),
+            seq,
+            ttl_ms: 15_000,
+            state: Some(state.to_vec()),
+        };
+
+        let mut stale = DirTransport::open(&dir, alice.clone(), config()).unwrap();
+        drain(&mut stale);
+        stale.send(presence(1, b"stale-initial")).unwrap();
+
+        // While the original folder is intact, a second open with the same ID
+        // must fail with ClientIdInUse.
+        let dup = DirTransport::open(&dir, alice.clone(), config());
+        assert!(matches!(dup, Err(SyncError::ClientIdInUse(_))));
+
+        // Recreate the folder at the same path while `stale` still holds its
+        // original lock handle, then open a fresh connection with the same ID.
+        fs::remove_dir_all(&dir).unwrap();
+        fs::create_dir(&dir).unwrap();
+
+        let mut owner = DirTransport::open(&dir, alice.clone(), config()).unwrap();
+        drain(&mut owner);
+        owner.send(presence(1, b"new-owner-online")).unwrap();
+        let presence_path = dir.join(PRESENCE).join("alice.presence");
+        let owner_bytes = fs::read(&presence_path).unwrap();
+
+        // The stale connection must reject the write with NotFound and leave
+        // the new owner's presence intact.
+        assert!(not_found(stale.send(presence(2, b"stale-overwrite"))));
+        assert_eq!(fs::read(&presence_path).unwrap(), owner_bytes);
+
+        // The new owner's own lock still matches its path and can keep writing.
+        owner.send(presence(2, b"new-owner-still-alive")).unwrap();
+        assert_ne!(fs::read(&presence_path).unwrap(), owner_bytes);
+
+        drop(stale);
+        drop(owner);
     }
 
     /// An empty directory where the folder was (the mount point of an
