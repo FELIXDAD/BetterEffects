@@ -1,0 +1,42 @@
+2026-12-29T09:05:05.544799Z  INFO bae_shell::startup: BAE 0.2.5 (x86_64-windows, release)
+2026-12-29T09:05:05.649610Z  WARN bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-29T09:05:05.653522Z  INFO bae_aex: AE plug-ins: 0 effects
+2026-12-29T09:05:05.657066Z  INFO bae_shell::cep: CEP extension folders ["D:\\a\\BetterEffects\\BetterEffects\\out\\home\\data\\CEP/extensions"], PlayerDebugMode on
+2026-12-29T09:05:05.657118Z  INFO bae_shell::cep: CEP extension org.bae.cover.blue (D:\a\BetterEffects\BetterEffects\out\home\data\CEP/extensions\org.bae.cover)
+2026-12-29T09:05:05.657133Z  INFO bae_shell::cep: CEP extension org.bae.cover.green (D:\a\BetterEffects\BetterEffects\out\home\data\CEP/extensions\org.bae.cover)
+2026-12-29T09:05:05.657327Z  INFO bae_shell::cep: CEP extension org.bae.cover.red (D:\a\BetterEffects\BetterEffects\out\home\data\CEP/extensions\org.bae.cover)
+2026-12-29T09:05:05.658951Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:55884/mcp
+2026-12-29T09:05:05.658999Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:55884/mcp
+2026-12-29T09:05:06.227600Z  INFO bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-29T09:05:06.242419Z  INFO bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+2026-12-29T09:05:06.243336Z  WARN bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "Microsoft Basic Render Driver" is Cpu)
+2026-12-29T09:05:06.472531Z  INFO bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (820.8 ms)
+2026-12-29T09:05:16.571218Z  INFO bae_shell: the names of 262 fonts read in 10s
+2026-12-29T09:05:41.058295Z  INFO bae_gpu::warm_up: warm-up done in 35s (audio output 153µs, fonts 214ms, font names 64µs, vector renderer 500ns, built-in script panels 31ms, compositor (text and shapes) 3s, vertical text 13ms, compositor 22s, expressions 7ms, Photoshop decoder 81µs, Windows movie decoders 3s, render queue templates 77µs, Lumetri Scopes 2s, media browser thumbnails 75µs, footage focus watcher 70µs, import format registry 31µs, script prelude 1µs, animation preset directory 122µs, AE plug-in frames 2s, conformed audio and media index 92µs, disk preview cache 318µs, compositor (blend modes) 2µs, motion tracker 784ms, vision sequence renderer 4µs, content-aware fill target 43µs, agent frames 3s)
+2026-12-29T09:05:47.632974Z  INFO bae_update::fetch: https://github.com/FELIXDAD/BetterEffects/releases: NoPackage
+2026-12-29T09:05:47.633049Z  INFO bae_update::updater: BAE-0.2.6-from-0.2.5-x86_64-windows.zip: NoPackage, so the whole package
+2026-12-29T09:05:47.791684Z  INFO bae_update::fetch: https://github.com/FELIXDAD/BetterEffects/releases: NoPackage
+2026-12-29T09:05:47.791762Z  WARN bae_update::updater: 0.2.6 is not installed: NoPackage
+2026-12-29T09:05:50.665235Z  INFO bae_agent::server: agent paste-keys connected (any-layer permission)
+2026-12-29T09:06:08.364490Z  INFO bae_shell::shell: the window was drawn 145 times in 61 s without input: bae/src/ui/workspace.rs:1598 58×, once more 54×, bae-ui-motion/src/viewer/mod.rs:1869 47×, bae/src/shell/mod.rs:1404 19×, bae/src/shell/mod.rs:5718 18×
+2026-12-29T09:16:19.357504Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-29T09:16:19.357955Z  INFO loro_internal::oplog::change_store::block_encode:   header 16 bytes
+2026-12-29T09:16:19.357999Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 95 bytes
+2026-12-29T09:16:19.358026Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 176 bytes
+2026-12-29T09:16:19.358074Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 1132 bytes
+2026-12-29T09:16:19.358107Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 12 bytes
+2026-12-29T09:16:19.358152Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 192 bytes
+2026-12-29T09:16:19.358183Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-29T09:16:19.358258Z  INFO loro_internal::oplog::change_store::block_encode:   values: 1210 bytes
+2026-12-29T09:16:19.361436Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-29T09:16:19.361487Z  INFO loro_internal::oplog::change_store::block_encode:   header 16 bytes
+2026-12-29T09:16:19.361496Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 64 bytes
+2026-12-29T09:16:19.361503Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 16 bytes
+2026-12-29T09:16:19.361510Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 110 bytes
+2026-12-29T09:16:19.361517Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 0 bytes
+2026-12-29T09:16:19.361524Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 24 bytes
+2026-12-29T09:16:19.361530Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-29T09:16:19.361537Z  INFO loro_internal::oplog::change_store::block_encode:   values: 126 bytes
+2026-12-29T09:16:19.371398Z  INFO bae_shell::shell: auto-saved D:\a\BetterEffects\BetterEffects\out\home\data\Auto-Save\Untitled Project auto-save 1.bae
+2026-12-29T09:17:20.444071Z  INFO bae_shell::shell: the window was drawn 135 times in 61 s without input: once more 61×, bae-ui-motion/src/viewer/mod.rs:1869 44×, bae/src/shell/mod.rs:1404 34×, egui-0.36.2/src/context.rs:538 24×, bae/src/shell/mod.rs:5718 17×
+2026-12-29T09:26:04.105762Z  INFO bae_shell::shell: auto-saved D:\a\BetterEffects\BetterEffects\out\home\data\Auto-Save\Untitled Project auto-save 2.bae
