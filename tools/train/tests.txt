@@ -1,0 +1,8 @@
+# every picture test of ours on Windows with the shaders as the packages have them (WGPU_DEBUG=0)
+a | -p bae-effects
+b | -p bae-render
+b | -p bae-vector
+b | -p bae-plugin
+b | -p bae-gpu
+b | -p bae-color
+b | -p bae-ui-motion --lib -- viewer
