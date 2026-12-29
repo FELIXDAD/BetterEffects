@@ -1893,16 +1893,14 @@ impl<'a> Reader<'a> {
                 children.push(container(trackers::FOLDER, trackers));
             }
         }
-        // Effects: points are a fraction of the size of the image they work on
-        // (the source's, or the comp's: text, shapes and collapsed layers).
+        // Effects: points are a fraction of the size of the image they work on (the
+        // source's, or the comp's: text, shapes, collapsed and adjustment layers).
         if let Some(parade) = list
             .list_child(b"tdgp")
             .and_then(|root| root.group_item("ADBE Effect Parade"))
         {
             let (w, h) = source_size
-                .filter(|_| {
-                    !bae_model::effect::effects_in_comp_space(info.kind, info.flags.collapse)
-                })
+                .filter(|_| !info.effects_in_comp_space())
                 .unwrap_or(comp_size);
             let fx = Effects {
                 types: &self.param_types,
@@ -2697,8 +2695,7 @@ impl Reader<'_> {
                 .map(|f| (f.width, f.height))
                 .or(src.size)
         });
-        let own = source
-            .filter(|_| !bae_model::effect::effects_in_comp_space(info.kind, info.flags.collapse));
+        let own = source.filter(|_| !info.effects_in_comp_space());
         Some([source, own.or(it.size)])
     }
 
@@ -4411,6 +4408,16 @@ struct LayerInfo {
 }
 
 impl LayerInfo {
+    /// Whether its effects' points are a fraction of the comp's size, not its source's.
+    fn effects_in_comp_space(&self) -> bool {
+        let LayerFlags {
+            collapse,
+            adjustment,
+            ..
+        } = self.flags;
+        bae_model::effect::effects_in_comp_space(self.kind, collapse, adjustment)
+    }
+
     fn read(list: &Chunk<'_>, reader: &Reader<'_>) -> Self {
         let f = Fields(list.child(b"ldta").map_or(&[][..], |c| c.data));
         let flags = LayerFlags {

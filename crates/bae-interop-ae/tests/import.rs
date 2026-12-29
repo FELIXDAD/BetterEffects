@@ -5040,6 +5040,46 @@ fn tracking_types_and_index_offsets_are_aes() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// build_adjustment_points.jsx: the points of effects on adjustment layers of
+/// another size than their comp are the numbers AE shows, keyframes and defaults
+/// too, and still are after a way through BAE's own `.aep`.
+#[test]
+fn points_on_adjustment_layers_import_and_round_trip() {
+    fn check(r: &Run, report: &ImportReport) {
+        let comp = report.comps[0].as_str();
+        for (layer, middle) in [
+            ("large", [320.0, 180.0]),
+            ("small", [320.0, 180.0]),
+            ("3d", [320.0, 180.0]),
+            ("plain", [640.0, 360.0]),
+        ] {
+            let at = |t: f64| {
+                let comp =
+                    bae_anim::evaluate_comp(&r.stage, &report.comps[0], Time::from_seconds(t));
+                let layers = comp.unwrap().layers;
+                let layer = layers.iter().find(|l| &*l.name == layer).unwrap();
+                let points = layer.effects.iter().map(|e| e.get("param:0001").cloned());
+                points.collect::<Vec<_>>()
+            };
+            let want = |last| [middle, [100.0, 50.0], last].map(|p| Some(Value::Vec2(p)));
+            assert_eq!(at(0.0), want([10.0, 20.0]), "{comp}: {layer}");
+            assert_eq!(at(1.0), want([300.0, 200.0]), "{comp}: {layer}");
+        }
+    }
+    let mut r = Run::new();
+    let report = import_aep(&mut r, "adjustment_points");
+    check(&r, &report);
+    let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
+    let defs = ae_defs(&fixture_bytes("adjustment_points"));
+    let dir = tempdir();
+    let file = dir.join("adjustment_points_bae.aep");
+    std::fs::write(&file, bae_interop_ae::aep::encode(&doc, &defs).unwrap()).unwrap();
+    let mut back = Run::new();
+    let again = back.import(&file);
+    check(&back, &again);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// build_wiggle_transform.jsx: AE's Wiggle Transform (its matchName says
 /// Wiggler) and Wiggle Paths (Roughen) come in as themselves, with all their
 /// settings and no report line, and come back from BAE's own `.aep`.
