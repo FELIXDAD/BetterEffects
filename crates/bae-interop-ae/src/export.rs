@@ -373,6 +373,7 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         // What the Footage panel's in and out point are.
         "footage:in",
         "footage:out",
+        "guide_colors",
         "file:frame_rate",
         "sequence:first_frame",
         "sequence:pattern",
@@ -414,6 +415,7 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "preserve_frame_rate",
         "preserve_resolution",
         "guides",
+        "guide_colors",
     ];
     const LAYER: &[&str] = &[
         "kind",

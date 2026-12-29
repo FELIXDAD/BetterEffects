@@ -5,7 +5,9 @@
 //!
 //! Guides belong to the comp (saved with it, `guides`): drag one out of a
 //! ruler, drag it to move it, drag it back onto a ruler to remove it; each is
-//! one undo step. The toggles are view options, shared by the viewers. The
+//! one undo step. A right-click on one changes it in numbers, gives it a color of
+//! its own or takes it away ([`super::guide_menu`]), and there the guides are kept
+//! as a template. The toggles are view options, shared by the viewers. The
 //! rulers' zero point is dragged out of the corner where they meet;
 //! double-clicking the corner puts it back on the comp's top-left.
 //!
@@ -16,6 +18,7 @@
 use bae_anim::glam::DVec2;
 use bae_model::{PrimPath, Stage, Value};
 use bae_motion::query::{self, CompInfo};
+use bae_ui::color_picker;
 use bae_ui::theme::{self, color};
 use bae_ui::{Invocation, PanelContext};
 use egui::{Align2, Color32, CursorIcon, Painter, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
@@ -145,6 +148,11 @@ fn item_info(stage: &Stage, item: &PrimPath) -> (String, [u32; 2]) {
     )
 }
 
+/// Width and height of the item guides belong to.
+pub(crate) fn size_of(stage: &Stage, item: &PrimPath) -> [u32; 2] {
+    item_info(stage, item).1
+}
+
 /// `(action id, English title)`; catalog ids, handled here.
 pub(crate) const ACTIONS: &[(&str, &str)] = &[
     ("motion.view.show_rulers", "Show Rulers"),
@@ -189,8 +197,28 @@ pub(crate) fn simulate_checked(resources: &bae_app::Resources, profile: &str) ->
 pub(crate) fn guides_json(guides: &[Guide]) -> serde_json::Value {
     json!({"guides": guides
         .iter()
-        .map(|g| json!({"orientationType": u8::from(g.vertical), "positionType": 0, "position": g.at}))
+        .map(|g| one_json(g, 0, g.at))
         .collect::<Vec<_>>()})
+}
+
+fn one_json(g: &Guide, position_type: u8, position: f64) -> serde_json::Value {
+    let mut one = json!({
+        "orientationType": u8::from(g.vertical),
+        "positionType": position_type,
+        "position": position,
+    });
+    // (Not one of AE's words: only where there is one.)
+    if let Some(color) = g.color {
+        one["color"] = json!(format!("#{}", color_picker::to_hex(color)));
+    }
+    one
+}
+
+/// The guides of an item of `size` as shares of it, so that they are in the same place in one
+/// of another size. AE's guide files have these, too.
+pub(super) fn shares_json(guides: &[Guide], size: [u32; 2]) -> serde_json::Value {
+    let share = |g: &Guide| one_json(g, 1, g.at * 100.0 / g.side(size));
+    json!({ "guides": guides.iter().map(share).collect::<Vec<_>>() })
 }
 
 /// Guides read from an AE guide file; `positionType` 1 is a percentage of the
@@ -203,11 +231,19 @@ pub(crate) fn parse_guides(text: &str, size: [u32; 2]) -> Option<Vec<Guide>> {
             .filter_map(|g| {
                 let vertical = g.get("orientationType")?.as_i64()? == 1;
                 let mut at = g.get("position")?.as_f64()?;
+                let color = (g.get("color").and_then(|c| c.as_str()))
+                    .and_then(|c| color_picker::parse_hex(c.trim_start_matches('#')));
+                let mut guide = Guide {
+                    vertical,
+                    at,
+                    color,
+                };
                 if g.get("positionType").and_then(|t| t.as_i64()) == Some(1) {
-                    let side = if vertical { size[0] } else { size[1] };
-                    at *= f64::from(side) / 100.0;
+                    at *= guide.side(size) / 100.0;
+                    // (A share of a side is no whole number: 100 px of 1920 come back as 100.)
+                    guide.at = (at * 1e4).round() / 1e4;
                 }
-                at.is_finite().then_some(Guide { vertical, at })
+                at.is_finite().then_some(guide)
             })
             .collect(),
     )
@@ -263,7 +299,7 @@ fn import_guides(cx: &mut PanelContext<'_>, item: &PrimPath) {
     };
     let mut guides = guides_of(cx.stage, item);
     for g in read {
-        if !guides.contains(&g) {
+        if !guides.iter().any(|there| there.same_place(&g)) {
             guides.push(g);
         }
     }
@@ -361,34 +397,68 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>) -> bool {
 pub(crate) struct Guide {
     pub vertical: bool,
     pub at: f64,
+    /// Its own color; none: that of Preferences > Grids & Guides.
+    pub color: Option<[f64; 3]>,
 }
 
-pub(crate) fn guides_of(stage: &Stage, comp: &PrimPath) -> Vec<Guide> {
-    match stage
-        .prim(comp)
-        .and_then(|v| query::static_value(&v, "guides"))
-    {
-        Some(Value::FloatList(f)) => f
-            .chunks(2)
-            .filter(|c| c.len() == 2)
-            .map(|c| Guide {
-                vertical: c[0] != 0.0,
-                at: c[1],
-            })
-            .collect(),
-        _ => Vec::new(),
+impl Guide {
+    pub(crate) fn same_place(&self, other: &Guide) -> bool {
+        (self.vertical, self.at) == (other.vertical, other.at)
+    }
+
+    /// The side of an item of `size` that its place is on.
+    pub(crate) fn side(&self, size: [u32; 2]) -> f64 {
+        f64::from(if self.vertical { size[0] } else { size[1] }).max(1.0)
     }
 }
 
-fn set_guides(cx: &mut PanelContext<'_>, comp: &PrimPath, guides: &[Guide]) {
-    let list: Vec<f64> = guides
-        .iter()
-        .flat_map(|g| [f64::from(u8::from(g.vertical)), g.at])
+/// The guides of an item. The colors are beside them, each with the place of its guide: a BAE
+/// that does not know them moves and removes guides without mixing them up.
+pub(crate) fn guides_of(stage: &Stage, comp: &PrimPath) -> Vec<Guide> {
+    let list = |attr: &str| {
+        let value = stage.prim(comp);
+        match value.and_then(|v| query::static_value(&v, attr)) {
+            Some(Value::FloatList(f)) => f,
+            _ => Vec::new(),
+        }
+    };
+    let places = list("guides");
+    let colors = match places.is_empty() {
+        true => Vec::new(),
+        false => list("guide_colors"),
+    };
+    let (places, colors) = (places.as_chunks::<2>().0, colors.as_chunks::<5>().0);
+    (places.iter())
+        .map(|&[vertical, at]| {
+            let own = colors.iter().find(|own| own[..2] == [vertical, at]);
+            Guide {
+                vertical: vertical != 0.0,
+                at,
+                color: own.map(|&[_, _, r, g, b]| [r, g, b]),
+            }
+        })
+        .collect()
+}
+
+/// One undo step. A project without colored guides is written as ever.
+pub(crate) fn set_guides(cx: &mut PanelContext<'_>, comp: &PrimPath, guides: &[Guide]) {
+    let place = |g: &Guide| [f64::from(u8::from(g.vertical)), g.at];
+    let places: Vec<f64> = guides.iter().flat_map(place).collect();
+    let own = |g: &Guide| Some((place(g), g.color?));
+    let colors: Vec<f64> = (guides.iter().filter_map(own))
+        .flat_map(|(place, color)| place.into_iter().chain(color))
         .collect();
-    cx.invoke_with(
-        "attr.set",
-        json!({"path": comp, "attr": "guides", "value": {"type": "float_list", "value": list}}),
-    );
+    let edit = |attr: &str, list: Vec<f64>| json!({"path": comp, "attr": attr, "value": {"type": "float_list", "value": list}});
+    let had = guides_of(cx.stage, comp).iter().any(|g| g.color.is_some());
+    if colors.is_empty() && !had {
+        return cx.invoke_with("attr.set", edit("guides", places));
+    }
+    let edits = [edit("guides", places), edit("guide_colors", colors)].map(|mut edit| {
+        // (Guides have no keyframes: it is not looked at.)
+        edit["time"] = json!(bae_model::Time::ZERO);
+        edit
+    });
+    cx.invoke_with("attr.set_many", json!({ "edits": edits }));
 }
 
 /// Lines dragged layers snap to: `(vertical, at)` in comp pixels.
@@ -427,8 +497,7 @@ pub(crate) fn snap_lines(
 /// A guide being dragged: which (`None`: a new one from a ruler) and where.
 pub(super) struct GuideDrag {
     index: Option<usize>,
-    vertical: bool,
-    at: f64,
+    guide: Guide,
 }
 
 /// One viewer's rulers and guide drags.
@@ -440,6 +509,8 @@ pub(crate) struct Rulers {
     pub(super) origin: Option<(Option<PrimPath>, DVec2)>,
     /// The zero point being dragged out of the rulers' corner (comp pixels).
     origin_drag: Option<DVec2>,
+    /// The guide whose menu is open.
+    menu: Option<Guide>,
 }
 
 impl Rulers {
@@ -627,8 +698,11 @@ pub(crate) fn frame(
             if resp.drag_started() && !o.lock_guides && item.is_some() {
                 state.drag = Some(GuideDrag {
                     index: None,
-                    vertical,
-                    at: 0.0,
+                    guide: Guide {
+                        vertical,
+                        at: 0.0,
+                        color: None,
+                    },
                 });
             }
         }
@@ -650,14 +724,9 @@ pub(crate) fn frame(
             }
         })
     };
-    if drag.is_none()
-        && state.origin_drag.is_none()
-        && grab
-        && o.guides
-        && !o.lock_guides
-        && let Some(pos) = pointer.filter(|p| area.contains(*p))
-        && let Some(i) = hit(pos)
-    {
+    let free = drag.is_none() && state.origin_drag.is_none() && grab && o.guides;
+    let under = (pointer.filter(|p| free && !o.lock_guides && area.contains(*p))).and_then(hit);
+    if let Some(i) = under {
         ui.ctx().set_cursor_icon(if guides[i].vertical {
             CursorIcon::ResizeHorizontal
         } else {
@@ -666,8 +735,7 @@ pub(crate) fn frame(
         if ui.input(|i| i.pointer.primary_pressed()) {
             *drag = Some(GuideDrag {
                 index: Some(i),
-                vertical: guides[i].vertical,
-                at: guides[i].at,
+                guide: guides[i],
             });
         }
     }
@@ -675,34 +743,51 @@ pub(crate) fn frame(
         && let Some(pos) = pointer
     {
         let c = view.to_comp(pos);
-        d.at = if d.vertical { c.x } else { c.y }.round();
+        d.guide.at = if d.guide.vertical { c.x } else { c.y }.round();
+    }
+    let line = |g: &Guide| {
+        let s = view.to_screen(DVec2::new(g.at, g.at));
+        if g.vertical {
+            [pos2(s.x, area.top()), pos2(s.x, area.bottom())]
+        } else {
+            [pos2(area.left(), s.y), pos2(area.right(), s.y)]
+        }
+    };
+    // The menu of the guide under the pointer, not that of what is below it.
+    if let Some(i) = under
+        && ui.input(|i| i.pointer.secondary_pressed())
+    {
+        state.menu = Some(guides[i]);
+    }
+    if let Some(g) = state.menu.or(under.map(|i| guides[i]))
+        && let Some(item) = item
+    {
+        let place = Rect::from_points(&line(&g)).expand(GRAB).intersect(area);
+        let resp = ui.interact(place, ui.id().with("guide menu"), Sense::click());
+        common::context_menu(&resp, &mut |ui| super::guide_menu::show(ui, cx, item, &g));
+        // (It opens when the button is let go, and stays while the pointer is in it.)
+        let opening = resp.secondary_clicked() || ui.input(|i| i.pointer.secondary_down());
+        if !opening && !resp.context_menu_opened() {
+            state.menu = None;
+        }
     }
     // Guides, and the one being dragged.
     if o.guides || drag.is_some() {
-        let stroke = Stroke::new(1.0, style.guide_color);
+        let stroke = |g: &Guide| {
+            let own = g.color.map(color_picker::color32);
+            Stroke::new(1.0, own.unwrap_or(style.guide_color))
+        };
         let dashed = style.guide_style == "dashed_lines";
         let clip = painter.with_clip_rect(area);
         let shown = guides
             .iter()
             .enumerate()
             .filter(|(i, _)| drag.as_ref().is_none_or(|d| d.index != Some(*i)));
-        let line = |g: &Guide| {
-            let s = view.to_screen(DVec2::new(g.at, g.at));
-            if g.vertical {
-                [pos2(s.x, area.top()), pos2(s.x, area.bottom())]
-            } else {
-                [pos2(area.left(), s.y), pos2(area.right(), s.y)]
-            }
-        };
         for (_, g) in shown {
-            guide_line(&clip, line(g), stroke, dashed);
+            guide_line(&clip, line(g), stroke(g), dashed);
         }
         if let Some(d) = drag.as_ref() {
-            let ends = line(&Guide {
-                vertical: d.vertical,
-                at: d.at,
-            });
-            guide_line(&clip, ends, stroke, dashed);
+            guide_line(&clip, line(&d.guide), stroke(&d.guide), dashed);
         }
     }
     if let Some(zero) = state.origin_drag {
@@ -742,14 +827,11 @@ pub(crate) fn frame(
     let inside = pointer.is_some_and(|p| area.contains(p));
     let mut list = guides.clone();
     match (d.index, inside) {
-        (Some(i), true) => list[i].at = d.at,
+        (Some(i), true) => list[i].at = d.guide.at,
         (Some(i), false) => {
             list.remove(i);
         }
-        (None, true) => list.push(Guide {
-            vertical: d.vertical,
-            at: d.at,
-        }),
+        (None, true) => list.push(d.guide),
         (None, false) => {}
     }
     if list != guides
@@ -798,9 +880,13 @@ pub(crate) fn paint_overlays(
 }
 
 /// The viewer bar's Choose Grid and Guide Options button and its menu
-/// (Alt/Option-click: Title/Action Safe); `axes`: the Composition viewer's
-/// 3D Reference Axes entry.
-pub(crate) fn options_button(ui: &mut Ui, opts: &mut ViewOptions, axes: bool) {
+/// (Alt/Option-click: Title/Action Safe); `comp`: the Composition viewer's
+/// comp, for its 3D Reference Axes entry and the guide templates.
+pub(crate) fn options_button(
+    ui: &mut Ui,
+    opts: &mut ViewOptions,
+    mut comp: Option<(&mut PanelContext<'_>, &PrimPath)>,
+) {
     use bae_ui::a11y::Accessible as _;
     use bae_ui::icons::{self, Icon};
     let alt = ui.input(|i| i.modifiers.alt);
@@ -834,13 +920,17 @@ pub(crate) fn options_button(ui: &mut Ui, opts: &mut ViewOptions, axes: bool) {
             (&mut opts.guides, "Guides"),
             (&mut opts.rulers, "Rulers"),
         ];
-        if axes {
+        if comp.is_some() {
             items.push((&mut opts.axes, "3D Reference Axes"));
         }
         for (flag, label) in items {
             if ui.checkbox(flag, bae_ui::tr(label)).clicked() {
                 ui.close();
             }
+        }
+        if let Some((cx, comp)) = &mut comp {
+            ui.separator();
+            super::guide_menu::templates(ui, cx, comp);
         }
     });
 }

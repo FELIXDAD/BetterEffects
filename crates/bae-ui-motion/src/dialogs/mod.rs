@@ -15,6 +15,7 @@ pub(crate) mod delete_items;
 pub(crate) mod fields;
 pub(crate) mod go_to_time;
 pub(crate) mod gradient_editor;
+pub(crate) mod guide;
 pub(crate) mod interpret_footage;
 mod layer_time;
 mod light_settings;
@@ -130,6 +131,10 @@ pub enum Dialog {
     },
     /// View ▸ Simulate Output ▸ Custom….
     SimulateOutput(simulate_output::SimulateOutputDialog),
+    /// A guide's place and color (its right-click menu).
+    EditGuide(Box<guide::EditGuide>),
+    /// Guide Templates ▸ Save Guides as Template….
+    GuideTemplate(guide::GuideTemplate),
     /// Tools ▸ Puppet ▸ Record Options…
     PuppetRecordOptions(crate::tools::PuppetRecord),
     /// Layer ▸ Auto-trace… (its options, then its progress).
@@ -922,6 +927,8 @@ impl bae_ui::DialogHost for MotionDialogs {
                 crate::viewer::view_options::custom_resolution_ui(ctx, cx, steps, *nested)
             }
             Dialog::SimulateOutput(d) => d.ui(ctx, cx),
+            Dialog::EditGuide(d) => d.ui(ctx, cx),
+            Dialog::GuideTemplate(d) => d.ui(ctx, cx),
             Dialog::PuppetRecordOptions(r) => crate::viewer::puppet_record_options_ui(ctx, cx, r),
             Dialog::AutoTrace(d) => d.ui(ctx, cx),
             Dialog::SceneEdit(d) => d.ui(ctx, cx),

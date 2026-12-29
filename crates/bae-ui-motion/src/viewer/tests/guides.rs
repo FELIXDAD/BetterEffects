@@ -146,10 +146,12 @@ fn guide_files_round_trip_like_ae() {
         Guide {
             vertical: true,
             at: 100.0,
+            color: None,
         },
         Guide {
             vertical: false,
             at: 50.5,
+            color: Some([1.0, 0.0, 0.0]),
         },
     ];
     let text = guides_json(&guides).to_string();
@@ -160,7 +162,8 @@ fn guide_files_round_trip_like_ae() {
         parse_guides(percent, [info.width, info.height]),
         Some(vec![Guide {
             vertical: true,
-            at: half
+            at: half,
+            color: None,
         }])
     );
     assert_eq!(parse_guides("not json", [info.width, info.height]), None);
@@ -312,4 +315,162 @@ fn a_dragged_anchor_point_snaps_to_guides() {
     assert!((dragged(&mut h) - 350.0).abs() < 1e-6);
     h.session().lock().view_options.guides = false;
     assert!((dragged(&mut h) - 345.0).abs() < 1.0);
+}
+
+/// Puts guides into the comp as an older BAE wrote them.
+fn guides_at(h: &mut H, places: &[f64]) {
+    let comp = h.comp.clone();
+    h.run(
+        "attr.set",
+        json!({"path": comp, "attr": "guides", "value": {"type": "float_list", "value": places}}),
+    );
+    h.session().lock().selected_layers.clear();
+    h.frame(Vec::new(), Modifiers::NONE);
+}
+
+/// The guide's dialog that is open, changed by `change` and closed with OK.
+fn edited(h: &mut H, change: impl FnOnce(&mut crate::dialogs::guide::EditGuide)) {
+    let open = crate::dialogs::shared(&h.resources).lock().open.take();
+    let Some(crate::dialogs::Dialog::EditGuide(mut dialog)) = open else {
+        panic!("Edit Guide is open, not {open:?}");
+    };
+    change(&mut dialog);
+    let r = asked(h, |cx| dialog.accept(cx));
+    h.apply(&r);
+    h.frame(Vec::new(), Modifiers::NONE);
+}
+
+/// What `ask` asks for.
+fn asked(h: &H, ask: impl FnOnce(&mut PanelContext<'_>)) -> PanelRequests {
+    let mut requests = PanelRequests::default();
+    let pid = PanelId::new("composition");
+    let (stage, author, resources) = (&h.stage, &h.author, &h.resources);
+    ask(&mut PanelContext::new(
+        &pid,
+        "Composition",
+        stage,
+        author,
+        resources,
+        &mut requests,
+    ));
+    requests
+}
+
+fn guide(vertical: bool, at: f64, color: Option<[f64; 3]>) -> crate::viewer::guides::Guide {
+    crate::viewer::guides::Guide {
+        vertical,
+        at,
+        color,
+    }
+}
+
+/// A right-click on a guide opens the guide's menu, also over a layer; beside it the layer's.
+/// Its place is changed in numbers, as a share too, it gets a color of its own, which goes along
+/// when it is dragged, and it is taken away; each is one step.
+#[test]
+fn a_guide_is_changed_from_its_menu() {
+    let mut h = H::new();
+    h.resources.insert(crate::SharedDialogs::default());
+    h.solid([300.0, 200.0], [320.0, 180.0]);
+    guides_at(&mut h, &[1.0, 300.0, 0.0, 40.0]);
+    let all = |h: &H| crate::viewer::guides::guides_of(&h.stage, &h.comp);
+    h.right_click(330.0, 200.0);
+    assert!(
+        h.labeled("Edit Position...  (300.00)").is_none(),
+        "not beside it"
+    );
+    h.escape();
+    h.right_click(300.0, 200.0);
+    let r = h.choose("Edit Position...  (300.00)");
+    assert!(r.invocations.is_empty(), "only the dialog opens");
+    edited(&mut h, |d| d.guide.at = 160.0);
+    assert_eq!(
+        all(&h),
+        [guide(true, 160.0, None), guide(false, 40.0, None)]
+    );
+    let value = |h: &H, attr: &str| h.value(&h.comp.clone(), attr);
+    assert_eq!(value(&h, "guide_colors"), None, "nothing new in the file");
+
+    let red = Some([1.0, 0.0, 0.0]);
+    h.right_click(160.0, 200.0);
+    h.choose("Edit Position...  (160.00)");
+    edited(&mut h, |d| d.guide.color = red);
+    assert_eq!(all(&h)[0], guide(true, 160.0, red));
+    assert_eq!(
+        value(&h, "guides"),
+        Some(Value::FloatList(vec![1.0, 160.0, 0.0, 40.0]))
+    );
+    let drawn = |h: &H, color: egui::Color32| {
+        let lines = h.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::LineSegment { points, stroke } if stroke.color == color => {
+                Some(points[0].x)
+            }
+            _ => None,
+        });
+        lines.collect::<Vec<_>>()
+    };
+    let x = h.screen(160.0, 0.0).x;
+    let red_lines = drawn(&h, egui::Color32::from_rgb(255, 0, 0));
+    assert!(
+        red_lines.iter().any(|at| (at - x).abs() < 0.6),
+        "{red_lines:?}, not {x}"
+    );
+    let r = h.drag((160.0, 200.0), (200.0, 200.0), Modifiers::NONE);
+    h.apply(&r);
+    assert_eq!(all(&h)[0], guide(true, 200.0, red), "with its color");
+    assert_eq!(all(&h)[1], guide(false, 40.0, None));
+
+    h.right_click(200.0, 200.0);
+    let r = h.choose("Remove Guide");
+    assert_eq!(r.invocations.len(), 1, "one step");
+    h.apply(&r);
+    assert_eq!(all(&h), [guide(false, 40.0, None)]);
+    // Locked guides are not in the way of the layers' menu.
+    tool_action(&h, "motion.view.lock_guides", json!({}));
+    h.right_click(320.0, 40.0);
+    assert!(h.labeled("Remove Guide").is_none());
+}
+
+/// The guides kept as a template come to the same place in a comp of another size, with their
+/// colors, instead of those that are there; a name that is no file name is not taken.
+#[test]
+fn guides_are_kept_as_a_template() {
+    use crate::viewer::guide_menu::{can_be_named, save};
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = H::new();
+    h.resources
+        .insert(bae_platform::AppDirs::under_root(dir.path()));
+    let blue = Some([0.0, 0.0, 1.0]);
+    guides_at(&mut h, &[1.0, 100.0, 0.0, 90.0]);
+    let comp = h.comp.clone();
+    let r = asked(&h, |cx| {
+        let all = [guide(true, 100.0, blue), guide(false, 90.0, None)];
+        crate::viewer::guides::set_guides(cx, &comp, &all);
+    });
+    h.apply(&r);
+    asked(&h, |cx| save(cx, &comp, "Titles 片头"));
+    let large = path(&h.run("comp.create", json!({"width": 1280, "height": 720}))["path"]);
+    h.comp = large.clone();
+    h.session().lock().open_comp(&large);
+    guides_at(&mut h, &[1.0, 5.0]);
+    h.right_click(5.0, 300.0);
+    h.choose(&format!(
+        "Guide Templates {}",
+        bae_ui::widgets::SUBMENU_ARROW
+    ));
+    h.frame(Vec::new(), Modifiers::NONE);
+    let r = h.choose("Titles 片头");
+    h.apply(&r);
+    let all = crate::viewer::guides::guides_of(&h.stage, &large);
+    assert_eq!(all, [guide(true, 200.0, blue), guide(false, 180.0, None)]);
+    for (name, good) in [
+        ("Titles 片头", true),
+        ("", false),
+        ("a/b", false),
+        ("a:b", false),
+        (".a", false),
+        ("a.", false),
+    ] {
+        assert_eq!(can_be_named(name), good, "{name:?}");
+    }
 }

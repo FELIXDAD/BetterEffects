@@ -8027,3 +8027,61 @@ fn what_the_controls_of_levels_and_hue_saturation_show_is_in_their_data() {
         aep::encode(&rest, &defs).unwrap();
     }
 }
+
+/// The colors of guides are BAE's own and After Effects does not know them: an `.aep` of a
+/// project that has them is to the byte the one without, with every guide where it is.
+#[test]
+fn an_aep_of_colored_guides_is_that_of_plain_ones() {
+    use bae_interop_ae::{aep, export};
+    let bytes = fixture_bytes("settings");
+    let open = |bytes: &[u8]| {
+        let doc = aep::read_aep(bytes, "p.aep").unwrap();
+        let mut stage = Stage::new();
+        bae_interop_ae::open_document_into(&doc, Path::new("p.aep"), &mut stage, &effects).unwrap();
+        stage
+    };
+    let guides = |stage: &Stage| -> Vec<(PrimPath, Vec<f64>)> {
+        let all = stage.traverse().into_iter();
+        let of = |path: PrimPath| match stage.prim(&path)?.value("guides")? {
+            Value::FloatList(list) if !list.is_empty() => Some((path.clone(), list.clone())),
+            _ => None,
+        };
+        all.filter_map(of).collect()
+    };
+    let mut stage = open(&bytes);
+    let theirs = guides(&stage);
+    assert!(theirs.len() >= 2, "a comp and a film have some: {theirs:?}");
+    let (defs, before) = (ae_defs(&bytes), export::export(&stage, &Default::default()));
+    let written = |stage: &Stage| {
+        let now = export::export(stage, &Default::default());
+        let into_theirs = aep::encode_edits(&bytes, &before, &now, &defs).unwrap();
+        (aep::encode(&now, &defs).unwrap(), into_theirs)
+    };
+    let plain = written(&stage);
+    let red = |(path, list): &(PrimPath, Vec<f64>)| bae_model::Op::SetValue {
+        path: path.clone(),
+        attr: "guide_colors".into(),
+        value: Some(Value::FloatList(vec![list[0], list[1], 1.0, 0.0, 0.0])),
+    };
+    let ops: Vec<_> = theirs.iter().map(red).collect();
+    stage
+        .transact(&AuthorId::system(), "Color", |tx| {
+            ops.into_iter().try_for_each(|op| tx.apply(op))
+        })
+        .unwrap();
+    let colored = written(&stage);
+    assert!(colored == plain, "nothing of the colors is in either file");
+    let places = |bytes: &[u8]| -> Vec<Vec<f64>> {
+        guides(&open(bytes))
+            .into_iter()
+            .map(|(_, list)| list)
+            .collect()
+    };
+    for bytes in [&colored.0, &colored.1] {
+        let mut now = places(bytes);
+        let mut then: Vec<_> = theirs.iter().map(|(_, list)| list.clone()).collect();
+        now.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        then.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_eq!(now, then);
+    }
+}
