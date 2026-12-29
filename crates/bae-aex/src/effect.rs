@@ -4431,6 +4431,10 @@ impl Effect for AexEffect {
         self.draws_beyond_masks()
     }
 
+    fn takes_file_colors(&self) -> bool {
+        true
+    }
+
     /// AE 26.2.1 asks a plug-in for what the comp shows of the layer and a
     /// tenth of the comp around it, in the viewer and in the render queue.
     /// Pixel Sorter sorts and S_FilmEffect grains just what it is asked for.

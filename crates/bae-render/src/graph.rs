@@ -2342,18 +2342,32 @@ fn plane(layer: &RenderLayer, part: &crate::source::ContentPlane) -> RenderLayer
     }
 }
 
-/// The footage in `comp` and the comps in it whose hidden colours an effect wants: the first
-/// of a layer, which gets its pictures as they are.
+/// The footage in `comp` and the comps in it whose hidden colours an effect takes: the first
+/// of a layer, which gets its pictures as they are, or one that names the layer.
 fn hiding(comp: &RenderComp, effects: &EffectLibrary) -> FxHashSet<PrimPath> {
     fn look(comp: &RenderComp, effects: &EffectLibrary, found: &mut FxHashSet<PrimPath>) {
         for layer in &comp.layers {
+            for instance in layer.effects.iter().filter(|e| e.enabled) {
+                let takes = |e: &Arc<dyn Effect>| e.takes_file_colors();
+                if !effects.get(&instance.effect).is_some_and(takes) {
+                    continue;
+                }
+                for named in instance.params.iter().filter_map(|(_, v)| v.as_prim_ref()) {
+                    let of = |l: &&RenderLayer| l.path == *named;
+                    if let Some(LayerContent::Footage(footage)) =
+                        comp.layers.iter().find(of).map(|l| &l.content)
+                    {
+                        found.insert(footage.asset.clone());
+                    }
+                }
+            }
             match &layer.content {
                 LayerContent::Comp(nested) => look(nested, effects, found),
                 LayerContent::Footage(footage) => {
                     let of = |e: &RenderEffect| effects.get(&e.effect);
                     let mut all = layer.effects.iter().filter(|e| e.enabled).filter_map(of);
                     let first = all.find(|effect| effect.renders_pixels());
-                    if first.is_some_and(|effect| effect.takes_hidden_colors()) {
+                    if first.is_some_and(|effect| effect.takes_file_colors()) {
                         found.insert(footage.asset.clone());
                     }
                 }
