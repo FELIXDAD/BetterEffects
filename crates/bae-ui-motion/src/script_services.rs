@@ -531,7 +531,7 @@ impl Desktop {
         let path = self.output(Path::new(args["path"].as_str().ok_or("expected a file")?));
         let eight = crate::project::render_depth(stage) == bae_render::BitDepth::Bpc8;
         let (size, bytes) = if number("bits")? as u32 == 8 {
-            let image = self.drawn(stage, &look, resolution, |engine, frame| {
+            let image = self.drawn(stage, look, resolution, |engine, frame| {
                 let straight = bae_render::OutputAlpha::Straight;
                 engine.renderer.read_rgba8(frame, straight)
             })?;
@@ -541,7 +541,7 @@ impl Desktop {
             });
             ([image.width, image.height], rows.copied().collect())
         } else {
-            self.drawn(stage, &look, resolution, |engine, frame| {
+            self.drawn(stage, look, resolution, |engine, frame| {
                 let gpu = engine.renderer.gpu().clone();
                 let pixels = bae_render::testing::read_pixels(&gpu, &frame.image)?;
                 let mut bytes = Vec::with_capacity(16 * pixels.len());
