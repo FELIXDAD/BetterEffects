@@ -549,19 +549,19 @@ impl SharedBudget {
     }
 }
 
-/// Default budget of [`rendered`]: 512 MiB, and more where there is room ([`set_rendered`]).
+/// Default budget of [`rendered`]: 512 MiB, and more where there is room ([`fit_rendered`]).
 pub const DEFAULT_RENDERED_BUDGET: u64 = 512 << 20;
 
-/// What [`rendered`] was asked to hold at least, and what there is room for.
-static RENDERED_LEAST: AtomicU64 = AtomicU64::new(DEFAULT_RENDERED_BUDGET);
+/// What there is room for in [`rendered`].
 static RENDERED_ROOM: AtomicU64 = AtomicU64::new(0);
 
-/// Sets the budget of [`rendered`] (Preferences ▸ Memory & CPU ▸ GPU Preview Cache): `least`
-/// bytes, and as many more as the graphics card has room for. The frames of a project with a
-/// dozen scenes in one another read more pictures than fit in 512 MiB: each frame then drops
-/// what the next one needs, and all of it is drawn again. 0: nothing is kept.
-pub fn set_rendered(least: u64) {
-    RENDERED_LEAST.store(least, Ordering::Relaxed);
+/// Sets the budget of [`rendered`]: what the performance level keeps in any case (Preferences ▸
+/// Memory & CPU ▸ GPU Preview Cache), and as much more as the graphics card has room for. The
+/// frames of a project with a dozen scenes in one another read more pictures than fit in 512
+/// MiB: each frame then drops what the next one needs, and all of it is drawn again. 0:
+/// nothing is kept.
+pub fn fit_rendered() {
+    let least = bae_gpu::level::now().drawn_least;
     let room = RENDERED_ROOM.load(Ordering::Relaxed);
     RENDERED.set_budget(rendered_budget(least, room));
 }
@@ -582,13 +582,13 @@ fn look_for_rendered() {
             let reserve = system::reserve(system::total_bytes(), 0);
             free.saturating_sub(2 * reserve)
         });
-        share_for_old_frames(card, free, 0, held)
+        share_for_old_frames(card, free, 0, held, bae_gpu::level::now().drawn_part)
     });
     let before = RENDERED_ROOM.load(Ordering::Relaxed);
     if room.abs_diff(before) >= before / 16 {
         RENDERED_ROOM.store(room, Ordering::Relaxed);
-        set_rendered(RENDERED_LEAST.load(Ordering::Relaxed));
     }
+    fit_rendered();
 }
 
 static RENDERED: SharedBudget = SharedBudget::new(DEFAULT_RENDERED_BUDGET);
@@ -772,19 +772,26 @@ pub(crate) fn room_for_old_frames(least: u64, held: u64) -> u64 {
     #[cfg(windows)]
     if let Some(card) = lately().filter(|m| m.budget > 0) {
         let free = crate::media_foundation::free_on_the_card();
-        return share_for_old_frames(card, free, least, held);
+        let part = bae_gpu::level::now().footage_part;
+        return share_for_old_frames(card, free, least, held, part);
     }
     let _ = held;
     least
 }
 
-/// A quarter of BAE's limit and 6 GiB at most. An eighth of the limit stays free, so
+/// The `part`th part of BAE's limit and 6 GiB at most. An eighth of the limit stays free, so
 /// what the rest of BAE needs is given back before the use gets there, and a sixteenth
 /// of the card: `free` is what all programs leave of it, which Windows' budget does not
 /// tell.
-fn share_for_old_frames(card: GpuMemory, free: Option<u64>, least: u64, held: u64) -> u64 {
+fn share_for_old_frames(
+    card: GpuMemory,
+    free: Option<u64>,
+    least: u64,
+    held: u64,
+    part: u64,
+) -> u64 {
     let limit = card.limit();
-    let most = (limit / 4).min(6 << 30);
+    let most = (limit / part.max(1)).min(6 << 30);
     let ours = (limit - limit / 8 + held).saturating_sub(card.used);
     let everybodys = free.map_or(0, |free| (free + held).saturating_sub(card.total / 16));
     let least = least.min(most.max(768 << 20));
@@ -1054,10 +1061,10 @@ mod tests {
             total: mib(8192),
             beside: None,
         };
-        let room = share_for_old_frames(card, Some(mib(2600)), 0, mib(450));
+        let room = share_for_old_frames(card, Some(mib(2600)), 0, mib(450), 4);
         assert_eq!(room, card.limit() / 4);
         // Little of it is free: no more than before.
-        let room = share_for_old_frames(card, Some(mib(500)), 0, mib(450));
+        let room = share_for_old_frames(card, Some(mib(500)), 0, mib(450), 4);
         assert_eq!(rendered_budget(mib(512), room), mib(512));
     }
 
@@ -1072,7 +1079,7 @@ mod tests {
         };
         let limit = card(0, 24 * gib).limit();
         let share = |used, held, free| {
-            share_for_old_frames(card(used, 24 * gib), Some(free), 2 * gib, held)
+            share_for_old_frames(card(used, 24 * gib), Some(free), 2 * gib, held, 4)
         };
         assert_eq!(share(8 * gib, gib, 12 * gib), limit / 4);
         // The rest of BAE takes more: an eighth of the limit stays free, but for what
@@ -1083,10 +1090,10 @@ mod tests {
         // Another program does: 1.5 GiB of the card stays free, and nobody knows.
         assert_eq!(share(8 * gib, 4 * gib, gib / 2), 3 * gib);
         assert_eq!(share(8 * gib, 4 * gib, 0), 5 * gib / 2);
-        let unknown = share_for_old_frames(card(8 * gib, 24 * gib), None, 2 * gib, 4 * gib);
+        let unknown = share_for_old_frames(card(8 * gib, 24 * gib), None, 2 * gib, 4 * gib, 4);
         assert_eq!(unknown, 2 * gib);
         // A large card, and one of which BAE may use little.
-        let all = |budget, least| share_for_old_frames(card(0, budget), Some(budget), least, 0);
+        let all = |budget, least| share_for_old_frames(card(0, budget), Some(budget), least, 0, 4);
         assert_eq!(all(48 * gib, 3 * gib), 6 * gib);
         assert_eq!(all(4 * gib, 2 * gib), card(0, 4 * gib).limit() / 4);
     }
