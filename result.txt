@@ -1,0 +1,4 @@
+mac: of ec693ef28783a4b120247875fdd24c6722389fc8 (try: #3045 on next/0.2.9), 19:17 UTC
+ok 171s clippy
+ok 389s  -p bae-media: 331 passed, 0 failed, 27 ignored
+mac: done, 9 minutes, 19:26 UTC
