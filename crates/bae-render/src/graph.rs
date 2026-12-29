@@ -4868,7 +4868,11 @@ impl Builder<'_, '_> {
                         .unwrap_or(layer_bounds),
                 },
                 all: layer_bounds,
-                same: rois == bounds_chain && bounds_chain[..effects.len()] == input_all[..],
+                // (Not of a pre-comp: what is drawn of that is cut below to where it has
+                // anything, which the one that is read is not.)
+                same: !matches!(content, Content::Comp(_))
+                    && rois == bounds_chain
+                    && bounds_chain[..effects.len()] == input_all[..],
                 on_texels: at_whole.is_some(),
                 between,
                 same_content: matches!(content, Content::Fill { .. })
@@ -4889,10 +4893,8 @@ impl Builder<'_, '_> {
             || masked_after.or(hidden_for).is_some()
             || decoded && density_for(content_rect.round_out()) != 1.0 / scale
             || export && masks.is_some() && matches!(content, Content::Fill { .. });
-        // (The two are one node as it is. Not of a pre-comp: what is drawn of that is cut below
-        // to where it has anything, which the one that is read is not.)
-        let cut_later = matches!(content, Content::Comp(_));
-        let one = |shown: &shown::Shown| shown.same && masks.is_none() && !decoded && !cut_later;
+        // (The two are one node as it is.)
+        let one = |shown: &shown::Shown| shown.same && masks.is_none() && !decoded;
         let as_read = match &shown_as {
             Some(shown) if !effects.is_empty() && !another && !one(shown) => {
                 self.as_it_is_read(comp, index, &effects, shown, scale, depth)?

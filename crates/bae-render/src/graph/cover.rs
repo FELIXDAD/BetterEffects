@@ -442,7 +442,7 @@ impl Builder<'_, '_> {
 /// A plain picture in the texels of the composite ([`Builder::placed`]).
 pub(super) struct Placed {
     /// In the layer's pixels.
-    size: [u32; 2],
+    pub(super) size: [u32; 2],
     /// Its corners, from the centre of the first texel.
     from: [f64; 2],
     to: [f64; 2],

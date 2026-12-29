@@ -88,8 +88,8 @@ impl Builder<'_, '_> {
         Shared { comp, parts }
     }
 
-    /// The texels of `region` that `layer` covers, as far as is known before it is planned:
-    /// a plain picture that is not turned, whose effects draw nothing around it.
+    /// What `layer` asks of its matte for `region`, as far as is known before it is planned: a
+    /// plain picture that is not turned, whose effects draw nothing around it.
     fn matte_part(
         &mut self,
         comp: &RenderComp,
@@ -102,10 +102,15 @@ impl Builder<'_, '_> {
             ..layer.clone()
         };
         let placed = self.placed(&bare, scale)?;
-        // (A texel more on each side: what it is planned with may be rounded otherwise.)
-        let extent = placed.extent(&bare)?.inflate(1).intersect(&region);
-        let around = !layer.effects.is_empty() && self.draws_around(comp, layer, &placed, scale);
-        (!around && !extent.is_empty()).then_some(extent)
+        // (Whether it is one whose extent is known.)
+        placed.extent(&bare)?;
+        if !layer.effects.is_empty() && self.draws_around(comp, layer, &placed, scale) {
+            return None;
+        }
+        let content = Rect::from_size(f64::from(placed.size[0]), f64::from(placed.size[1]));
+        let at = placement(comp, layer, &[], &content, scale);
+        let (part, ..) = placed_bounds(&at, units(&content, scale), region, scale)?;
+        (!part.is_empty()).then_some(part)
     }
 }
 
