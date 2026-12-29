@@ -1368,7 +1368,8 @@ impl Shell {
         pointer_size::read();
         // Floating panels: OS windows of their own (`floating`), or drawn in
         // the main window.
-        let native_floating = floating::enabled() && self.smoke.is_none();
+        let native_floating = self.smoke.is_none()
+            && floating::enabled(&self.prefs.current(), window.available_monitors().count());
         egui_ctx.set_embed_viewports(!native_floating);
         if native_floating {
             floating::Floats::install(&self.floats);
@@ -4346,7 +4347,7 @@ impl Shell {
         if native_floating {
             carry_drag(view, &self.floats, self.pressed_in, &mut input);
             let mut floats = self.floats.borrow_mut();
-            floats.begin(&view.viewport_info, input.time);
+            floats.begin(&view.egui_ctx, &view.viewport_info, input.time);
             input.viewports.extend(floats.infos());
             drop(floats);
             // A panel being dragged between windows: where the pointer is on
@@ -4357,7 +4358,11 @@ impl Shell {
             bae_ui::dock::set_pointer(&view.egui_ctx, pointer);
             bae_ui::dock::set_screens(
                 &view.egui_ctx,
-                screens(event_loop, view.egui_ctx.zoom_factor()),
+                screens(
+                    event_loop,
+                    view.window.scale_factor(),
+                    view.egui_ctx.zoom_factor(),
+                ),
             );
         }
         #[cfg(target_os = "macos")]
@@ -5202,11 +5207,13 @@ fn feed_event(
 }
 
 /// The screens' areas in points, on the global desktop
-/// (`bae_ui::dock::set_screens`).
-fn screens(event_loop: &ActiveEventLoop, zoom: f32) -> Vec<egui::Rect> {
+/// (`bae_ui::dock::set_screens`); on Windows in those of the main window, whose
+/// scale is `main` (`floating::desktop_unit`).
+fn screens(event_loop: &ActiveEventLoop, main: f64, zoom: f32) -> Vec<egui::Rect> {
+    let scale = |own| if cfg!(windows) { main } else { own };
     event_loop
         .available_monitors()
-        .map(|m| screen_rect(m.position(), m.size(), m.scale_factor(), zoom))
+        .map(|m| screen_rect(m.position(), m.size(), scale(m.scale_factor()), zoom))
         .collect()
 }
 

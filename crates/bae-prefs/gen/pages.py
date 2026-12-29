@@ -32,7 +32,8 @@ EXTRA_ZH = {"Setup...": "设置..."}
 # without a restart. The label names the setting in both languages so it can be
 # found whatever the current one is; languages are named in themselves. Then the
 # size of the whole UI (AE 26.2 has it on this page as UI Scale, hidden and only
-# after a restart).
+# after a restart), and whether floating panels are windows of the system
+# (always so in AE).
 BAE_ITEMS = {
     "appearance": (
         'Item::P(choice("appearance.language", "Language / 语言", '
@@ -41,12 +42,16 @@ BAE_ITEMS = {
         'Item::Row(&[Item::P(choice("appearance.ui_text_size", "UI Text Size", '
         '&[Opt::new("small", "Small (90%)"), Opt::new("standard", "Standard (100%)"), '
         'Opt::new("large", "Large (125%)"), Opt::new("extra_large", "Extra Large (150%)")], '
-        '"standard", Style::Dropdown)), Item::Info("Text, buttons and rows change together", "")])',
+        '"standard", Style::Dropdown)), Item::Info("Text, buttons and rows change together", "")]), '
+        'Item::P(b("appearance.floating_panels_are_windows", '
+        '"Floating Panels Are Separate Windows That Can Go to Another Screen (After Restart)", true))',
         {
             "Language / 语言": "语言 / Language", "Follow System": "跟随系统", "简体中文": "简体中文", "English": "English",
             "UI Text Size": "界面字号", "Small (90%)": "小（90%）", "Standard (100%)": "标准（100%）",
             "Large (125%)": "大（125%）", "Extra Large (150%)": "特大（150%）",
             "Text, buttons and rows change together": "字、按钮和行高一起变",
+            "Floating Panels Are Separate Windows That Can Go to Another Screen (After Restart)":
+                "浮动面板用单独的窗口，能拖到副屏（重启生效）",
         },
     ),
     # How much of the computer BAE takes (`bae_gpu::level`), and who has the graphics card's
