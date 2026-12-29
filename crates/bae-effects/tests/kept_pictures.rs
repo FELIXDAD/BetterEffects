@@ -439,7 +439,7 @@ fn what_a_file_hides_comes_up_with_its_alpha() {
             ("an adjustment layer", adjustment(), green),
             (
                 "after a blur",
-                vec![with(picture("a", &file), &[blur.clone()])],
+                vec![with(picture("a", &file), std::slice::from_ref(&blur))],
                 black,
             ),
             ("a scaled layer", vec![with(nested(&small), &[])], black),
