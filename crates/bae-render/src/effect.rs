@@ -1268,8 +1268,8 @@ pub trait Effect: Send + Sync {
     }
 
     /// What of its input shows in `output`, for an effect that asks for all of it although it
-    /// could tell: how much has to be there of what an effect before it draws beyond the comp.
-    /// Default: not known.
+    /// could tell: how much has to be there of what an effect before it draws beyond the comp,
+    /// or far beyond its layer. Default: not known.
     fn shown_input(&self, _params: &EffectParams<'_>, _output: IRect) -> Option<IRect> {
         None
     }

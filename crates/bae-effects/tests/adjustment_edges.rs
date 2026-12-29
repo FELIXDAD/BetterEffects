@@ -336,6 +336,8 @@ type Noted = Arc<Mutex<Vec<[IRect; 3]>>>;
 enum Like {
     /// A SmartFX plug-in: it gets what it needs and is told of all there is.
     PlugIn,
+    /// One that asks for all there is.
+    Greedy,
     /// It draws whole pictures.
     Whole,
     /// It measures how all of the layer moves, and what it is to draw with that.
@@ -355,15 +357,16 @@ impl Effect for Told {
     }
 
     fn goes_by_all(&self) -> bool {
-        self.like == Like::PlugIn
+        matches!(self.like, Like::PlugIn | Like::Greedy)
     }
 
     fn full_surface(&self) -> bool {
         self.like == Like::Whole
     }
 
-    fn required_input(&self, params: &EffectParams<'_>, output: IRect, _: IRect) -> IRect {
+    fn required_input(&self, params: &EffectParams<'_>, output: IRect, there: IRect) -> IRect {
         match self.like {
+            Like::Greedy => there,
             Like::Measures => output.union(&params.layer_bounds),
             _ => output,
         }
@@ -382,18 +385,15 @@ impl Effect for Told {
     }
 }
 
-/// Tiles around the picture, an effect, and the picture shaken: how much of the tiles is made
-/// goes by how far it is shaken, and what the effect makes of the picture does not. A plug-in
-/// that lays its dots out from the corner of its input would have them jump about.
-#[test]
-fn what_an_effect_makes_of_a_picture_does_not_go_by_how_it_is_moved_after_it() {
-    let Some(gpu) = context() else { return };
+/// A renderer that has those, and what they note.
+fn with_told(gpu: &Arc<bae_gpu::GpuContext>) -> (bae_render::Renderer, Noted) {
     let mut renderer = bae_render::Renderer::new(gpu.clone());
     let mut definitions = bae_model::EffectRegistry::new();
     bae_effects::register(&mut definitions, renderer.effects_mut());
     let noted = Noted::default();
     for (name, like) in [
         ("test.told", Like::PlugIn),
+        ("test.greedy", Like::Greedy),
         ("test.whole", Like::Whole),
         ("test.measures", Like::Measures),
     ] {
@@ -412,6 +412,16 @@ fn what_an_effect_makes_of_a_picture_does_not_go_by_how_it_is_moved_after_it() {
             noted: noted.clone(),
         }));
     }
+    (renderer, noted)
+}
+
+/// Tiles around the picture, an effect, and the picture shaken: how much of the tiles is made
+/// goes by how far it is shaken, and what the effect makes of the picture does not. A plug-in
+/// that lays its dots out from the corner of its input would have them jump about.
+#[test]
+fn what_an_effect_makes_of_a_picture_does_not_go_by_how_it_is_moved_after_it() {
+    let Some(gpu) = context() else { return };
+    let (mut renderer, noted) = with_told(&gpu);
     let mut draw = |effect: &str, tiles: f64, [x, y]: [f64; 2]| {
         let mut layer = solid("a", [1.0; 4], [320, 180], [0.0; 2]);
         layer.adjustment = true;
@@ -474,5 +484,57 @@ fn what_an_effect_makes_of_a_picture_does_not_go_by_how_it_is_moved_after_it() {
             !whole.is_empty() && whole.iter().all(|w| *w == [part; 3]),
             "{effect}: {whole:?}"
         );
+    }
+}
+
+/// On a layer that is none of adjustment, too, ten times as many tiles as show are not drawn:
+/// those that the effect after them shows, and for a plug-in that asks for all of them those
+/// around that. It is told of all. What shows is what it is with a few of them.
+#[test]
+fn of_the_tiles_around_a_layer_those_far_from_what_shows_are_not_drawn() {
+    let Some(gpu) = context() else { return };
+    let (mut renderer, noted) = with_told(&gpu);
+    let mut draw = |effect: Option<&str>, tiles: f64, [x, y]: [f64; 2]| {
+        let mut inner = RenderComp::new(PrimPath::new("/comps/inner").unwrap(), 320, 180);
+        inner.layers = vec![
+            solid("b", [1.0, 0.5, 0.0, 1.0], [70, 40], [60.0, 50.0]),
+            solid("c", [0.0, 0.8, 0.3, 1.0], [40, 70], [200.0, 80.0]),
+            solid("ground", [0.1, 0.2, 0.6, 1.0], [320, 180], [0.0; 2]),
+        ];
+        let path = PrimPath::new("/comps/main/layers/a").unwrap();
+        let mut layer = RenderLayer::new(path, LayerContent::Comp(Arc::new(inner)));
+        let around = vec![(4, Value::Float(tiles)), (5, Value::Float(tiles))];
+        let to = Value::Vec2([160.0 + x, 90.0 + y]);
+        layer.effects = vec![instance("ADBE Tile", around)];
+        (layer.effects).extend(effect.map(|effect| instance(effect, Vec::new())));
+        (layer.effects).push(instance("ADBE Geometry2", vec![(2, to)]));
+        let mut comp = RenderComp::new(PrimPath::new("/comps/main").unwrap(), 320, 180);
+        comp.layers = vec![layer];
+        let frame = renderer
+            .render_frame(&comp, &RenderRequest::full())
+            .unwrap();
+        Pixels::download(&gpu, &frame.image)
+    };
+    for by in [[8.0, 4.0], [40.5, 20.0], [-290.0, 170.0]] {
+        for effect in [None, Some("test.told"), Some("test.greedy")] {
+            let [few, many] = [300.0, 1000.0].map(|tiles| draw(effect, tiles, by));
+            let off = |&(x, y): &(i32, i32)| {
+                let [few, many] = [&few, &many].map(|drawn| drawn.get(x, y));
+                few.iter().zip(many).any(|(a, b)| (a - b).abs() > 0.005)
+            };
+            let all = (0..180).flat_map(|y| (0..320).map(move |x| (x, y)));
+            assert_eq!(all.filter(off).count(), 0, "{effect:?} moved by {by:?}");
+            assert_eq!(few.get(2, 2)[3], 1.0, "{effect:?} moved by {by:?}");
+            let notes = std::mem::take(&mut *noted.lock().unwrap());
+            let Some([said, got, _]) = notes.last().copied() else {
+                assert!(effect.is_none());
+                continue;
+            };
+            assert_eq!(said, IRect::new(-1440, -810, 1760, 990), "{effect:?}");
+            // (The comp up to the next lines of a grid, or three times that.)
+            let most = if effect == Some("test.greedy") { 3 } else { 1 };
+            let [w, h] = [got.width(), got.height()];
+            assert!(w <= most * 450 && h <= most * 310, "{effect:?}: {got:?}");
+        }
     }
 }
