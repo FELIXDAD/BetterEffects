@@ -1,0 +1,3 @@
+101  cargo clippy -p bae-aex-host -p bae-aex -p bae-aex-runner --all-targets --no-deps -- -D warnings
+101  cargo test -p bae-aex -p bae-aex-host -p bae-aex-runner --lib --no-fail-fast
+101  cargo build -p bae-aex-runner --bins --examples && cargo test -p bae-aex-runner --test stays --no-fail-fast
