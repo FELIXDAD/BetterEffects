@@ -4611,6 +4611,17 @@ impl Shell {
             textures_delta: main_textures,
             pixels_per_point: output.pixels_per_point,
         };
+        // Set: the panels that are open, where the page of a closed one is still seen.
+        #[cfg(any(target_os = "macos", windows))]
+        let page_closed = if self.cep.is_idle() {
+            None
+        } else {
+            let mut open = self.workspace.open_panels();
+            if let Some(frame) = self.app.resource::<Arc<crate::cep::Frame>>() {
+                open.extend(frame.modal_panel());
+            }
+            self.cep.any_closed(&open).then_some(open)
+        };
         let session = self.app.resource::<bae_ui_motion::SharedSession>();
         let (width, height) = view.surface.size();
         let background = view.egui_ctx.global_style().visuals.panel_fill;
@@ -4643,6 +4654,12 @@ impl Shell {
                 );
                 view.window.pre_present_notify();
                 let suboptimal = frame.is_suboptimal();
+                // The page goes as the frame comes: that one is ready first.
+                #[cfg(any(target_os = "macos", windows))]
+                if let Some(open) = page_closed {
+                    let _ = view.gpu.wait_idle_at_most(Duration::from_millis(250));
+                    self.cep.hide_closed(&open);
+                }
                 frame.present();
                 drew = before.elapsed();
                 if let Some(session) = session {

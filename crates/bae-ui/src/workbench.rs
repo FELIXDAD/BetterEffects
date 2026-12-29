@@ -537,6 +537,7 @@ impl Workbench {
             .unwrap_or_else(|| Layout {
                 root: crate::dock::Node::tabs(&[]),
                 floating: Vec::new(),
+                closed: Vec::new(),
             })
     }
 

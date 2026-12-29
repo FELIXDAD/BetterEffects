@@ -477,6 +477,18 @@ pub struct Layout {
     pub root: Node,
     #[serde(default)]
     pub floating: Vec<FloatingFrame>,
+    /// The floating windows of closed panels: they open there again, also after a restart.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub closed: Vec<ClosedWindow>,
+}
+
+/// The floating window a closed panel was in ([`Layout::closed`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClosedWindow {
+    pub panel: PanelId,
+    /// As [`FloatingFrame`]'s.
+    pub pos: Option<[f32; 2]>,
+    pub size: [f32; 2],
 }
 
 // Compared through JSON (the tree holds floats); used for change detection.
@@ -899,6 +911,7 @@ impl Dock {
         Self::from_layout(Layout {
             root,
             floating: Vec::new(),
+            closed: Vec::new(),
         })
     }
 
@@ -919,6 +932,16 @@ impl Dock {
         }
         layout.floating.retain(|f| !f.root.is_empty());
         layout.root.normalize();
+        let closed = layout.closed.iter().map(|c| {
+            let at = ClosedAt {
+                frame: FrameId(u32::MAX),
+                index: 0,
+                beside: Vec::new(),
+                window: Some((c.pos, c.size)),
+            };
+            (c.panel.clone(), at)
+        });
+        let closed = closed.collect();
         Dock {
             layout,
             focused: None,
@@ -927,7 +950,7 @@ impl Dock {
             actions: Vec::new(),
             next_id: next,
             id: Id::new("bae-dock"),
-            closed: std::collections::HashMap::new(),
+            closed,
             last_frames: Vec::new(),
             pointer: None,
             grow: Vec::new(),
@@ -1117,6 +1140,7 @@ impl Dock {
     pub fn open_near(&mut self, panel: PanelId, near: &[PanelId]) {
         if self.frame_of(&panel).is_none() {
             let closed = self.closed.remove(&panel);
+            self.layout.closed.retain(|c| c.panel != panel);
             let (frame, index) = match &closed {
                 Some(c) => (
                     self.frame(c.frame)
@@ -1198,6 +1222,13 @@ impl Dock {
     }
 
     pub fn close(&mut self, panel: &PanelId) {
+        self.remember(panel);
+        self.take_panel(panel);
+        self.tidy();
+    }
+
+    /// Where `panel` is, for opening it there again once it is closed.
+    fn remember(&mut self, panel: &PanelId) {
         if let Some(f) = self.frame_of(panel).and_then(|f| self.frame(f)) {
             let window = self
                 .layout
@@ -1212,9 +1243,15 @@ impl Dock {
                 window,
             };
             self.closed.insert(panel.clone(), closed);
+            self.layout.closed.retain(|c| c.panel != *panel);
+            if let Some((pos, size)) = window {
+                self.layout.closed.push(ClosedWindow {
+                    panel: panel.clone(),
+                    pos,
+                    size,
+                });
+            }
         }
-        self.take_panel(panel);
-        self.tidy();
     }
 
     /// Removes `panel` from whichever tree holds it, leaving empty groups in
@@ -3006,10 +3043,15 @@ impl Dock {
                 Action::Drop(what, drop) => self.drop_dragged(what, drop),
                 Action::CloseWindow(w) => {
                     if let Some(i) = self.layout.floating.iter().position(|f| f.window == w) {
-                        let fl = self.layout.floating.remove(i);
                         let mut frames = Vec::new();
-                        fl.root.collect_frames(&mut frames);
-                        for p in frames.iter().flat_map(|f| &f.tabs) {
+                        self.layout.floating[i].root.collect_frames(&mut frames);
+                        let panels: Vec<PanelId> =
+                            frames.iter().flat_map(|f| f.tabs.clone()).collect();
+                        for p in &panels {
+                            self.remember(p);
+                        }
+                        self.layout.floating.remove(i);
+                        for p in &panels {
                             host.on_close(p);
                         }
                     }
@@ -4057,6 +4099,32 @@ mod tests {
         assert_eq!(window(&dock), before);
         assert!(dock.layout.root.frame_of(&"align".into()).is_none());
         assert_eq!(dock.focused_panel(), Some(&PanelId::from("align")));
+    }
+
+    /// Closed by its window's own button it is as well, and also after a restart: an extension's
+    /// panel is not opened at its first size again.
+    #[test]
+    fn a_floating_window_closed_by_its_button_is_remembered() {
+        let mut dock = Dock::new(ae_default());
+        dock.open_floating("cep.a".into(), vec2(300.0, 200.0));
+        dock.layout.floating[0].pos = Some([500.0, 300.0]);
+        dock.layout.floating[0].size = [420.0, 260.0];
+        let before = (dock.layout.floating[0].pos, dock.layout.floating[0].size);
+        let window = dock.layout.floating[0].window;
+        dock.actions.push(Action::CloseWindow(window));
+        let ctx = egui::Context::default();
+        run(&ctx, &mut dock, Vec::new());
+        assert!(dock.layout.floating.is_empty());
+        let kept = Layout::from_json(&dock.layout.to_json()).unwrap();
+        for mut dock in [dock, Dock::from_layout(kept)] {
+            dock.open_floating("cep.a".into(), vec2(300.0, 200.0));
+            let f = &dock.layout.floating[0];
+            assert_eq!((f.pos, f.size), before);
+            assert!(dock.layout.closed.is_empty());
+        }
+        // A layout without any is written, and read, as before.
+        let json = Dock::new(ae_default()).layout.to_json();
+        assert!(!json.contains("closed") && Layout::from_json(&json).is_ok());
     }
 
     /// A panel closed in a floating window that stays open goes back into its
@@ -5422,6 +5490,7 @@ mod native_tests {
                 Some([-900.0, -200.0]),
                 [240.0, 160.0],
             )],
+            closed: Vec::new(),
         };
         let json = layout.to_json();
         let mut dock = Dock::from_layout(Layout::from_json(&json).unwrap());

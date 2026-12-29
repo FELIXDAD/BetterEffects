@@ -308,6 +308,42 @@ impl CepViews {
         closed
     }
 
+    /// The pages of panels that are closed (not in `open`) and still seen.
+    fn closed(&mut self, open: &[PanelId]) -> impl Iterator<Item = &mut View> {
+        let views = self.views.iter_mut();
+        let closed = views.filter(|(p, view)| !view.background && !open.contains(p));
+        let views = closed.map(|(_, view)| view);
+        views.filter(|view| view.shown.as_ref().is_some_and(|s| s.visible))
+    }
+
+    /// Whether [`Self::hide_closed`] has something to do.
+    pub fn any_closed(&mut self, open: &[PanelId]) -> bool {
+        self.closed(open).next().is_some()
+    }
+
+    /// Takes the pages of closed panels out of sight, to be called right before the frame without
+    /// those panels is presented: Windows shows white where a page was until the next one is, and
+    /// the page itself over that frame until it is gone. They are dropped later ([`Self::sync`]).
+    pub fn hide_closed(&mut self, open: &[PanelId]) {
+        for view in self.closed(open) {
+            // (Only its window: to tell the page as well takes a while, and it ends anyway.)
+            #[cfg(windows)]
+            {
+                use windows::Win32::Foundation::HWND;
+                use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+                use wry::WebViewExtWindows as _;
+                // SAFETY: the page's window is alive as long as its view.
+                let _ = unsafe { ShowWindow(HWND(view.webview.hwnd().0), SW_HIDE) };
+                view.shown = view.shown.take().map(|s| Shown {
+                    visible: false,
+                    ..s
+                });
+            }
+            #[cfg(not(windows))]
+            show(view, None);
+        }
+    }
+
     /// Pages whose processes ended go, and are opened again where their panels are. Left
     /// alone, such a page's window stayed where it was, black, over whatever came there.
     #[cfg(windows)]
