@@ -1021,6 +1021,9 @@ impl AnimEvaluator {
                             .filter_map(|(id, v)| Some((id.parse().ok()?, v.clone())))
                             .collect(),
                     });
+            if bae_gpu::software_card::is_old() {
+                out.leave_styles_out();
+            }
             // The fx switch turns the whole effect stack off; All On turns even
             // the effects on that are off themselves (AE 26.2.1).
             let all_on = switches.effects == SwitchUse::Checked;
