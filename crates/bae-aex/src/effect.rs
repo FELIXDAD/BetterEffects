@@ -567,7 +567,11 @@ fn card_has_room() -> bool {
 /// system's; of a real one nobody can say anything about, none.
 fn room_on_card(total: u64, used: Option<u64>) -> bool {
     let left = |used| total.saturating_sub(used);
-    total < 2 << 30 || used.is_some_and(|used| left(used) >= (total / 4).max(4 << 30))
+    let least = match std::env::var_os("BAE_OLD_ROOM") {
+        Some(_) => 4 << 30,
+        None => 2 << 30,
+    };
+    total < 2 << 30 || used.is_some_and(|used| left(used) >= (total / 4).max(least))
 }
 
 /// Whose turn it is to start a runner rendering ahead ([`ONE_BY_ONE`]).
@@ -4884,8 +4888,8 @@ mod tests {
             [20., 18.5, 10., 3.].map(|u| room(24., u)),
             [false, false, true, true]
         );
-        assert_eq!([5., 3.].map(|u| room(8., u)), [false, true]);
-        assert_eq!([1., 0.5].map(|u| room(4., u)), [false, false]);
+        assert_eq!([6.5, 5., 3.].map(|u| room(8., u)), [false, true, true]);
+        assert_eq!([2.5, 1.].map(|u| room(4., u)), [false, true]);
         // Windows does not say.
         assert!(!room_on_card(gb(24.), None));
         // Graphics in the processor use the system's memory, which is looked at too.

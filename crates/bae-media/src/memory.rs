@@ -315,7 +315,8 @@ pub fn gpu_memory() -> Option<GpuMemory> {
 /// the platform does not tell.
 pub fn graphics_card_total() -> Option<u64> {
     #[cfg(windows)]
-    return crate::media_foundation::largest_card();
+    return crate::media_foundation::largest_card()
+        .map(|total| bae_gpu::pretended_card().map_or(total, |card| card.min(total)));
     #[cfg(not(windows))]
     None
 }
@@ -699,6 +700,12 @@ pub fn watch() {
                         limit_mib = memory.limit() >> 20,
                         budget_mib = memory.budget >> 20,
                         total_mib = memory.total >> 20,
+                        in_use_mib = bae_gpu::in_use() >> 20,
+                        others_and_plugins_mib = system::graphics_card_used()
+                            .map_or(0, |all| all.saturating_sub(memory.used) >> 20),
+                        rendered_mib = rendered().bytes() >> 20,
+                        rendered_most_mib = rendered().budget() >> 20,
+                        scale = cache_scale(),
                         "graphics memory"
                     );
                     let shared = memory.beside.is_some();

@@ -54,7 +54,7 @@ pub use context::{
     LimitsPreference, POWER_ENV, VALIDATION_ENV, backend_name, device_type_name, dx12_compiler,
     out_of_memory_errors, parse_backends, primary_backends, simulate_error, simulate_out_of_memory,
 };
-pub use memory::{MEMORY_ENV, MEMORY_LOG, pretended_budget, pretended_card};
+pub use memory::{MEMORY_ENV, MEMORY_LOG, in_use, pretended_budget, pretended_card};
 pub use module::GpuModule;
 pub use native::{NativeApi, NativeDevice, NativeTexture};
 pub use pace::Pace;

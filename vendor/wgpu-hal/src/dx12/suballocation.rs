@@ -25,6 +25,8 @@ enum AllocationInner {
         inner: gpu_allocator::d3d12::Allocation,
         /// BAE: whose it is, [`Allocator::small`]'s or [`Allocator::inner`]'s.
         small: bool,
+        /// BAE: tests only: counted in [`IN_USE`].
+        local: bool,
     },
     /// This resource is a committed resource and does not belong to a
     /// suballocated heap. We store an approximate size, so we can manage our counters
@@ -45,10 +47,18 @@ impl Allocation {
     pub fn placed(
         inner: gpu_allocator::d3d12::Allocation,
         small: bool,
+        local: bool,
         ty: AllocationType,
     ) -> Self {
+        if local {
+            IN_USE.fetch_add(inner.size(), Ordering::Relaxed);
+        }
         Self {
-            inner: AllocationInner::Placed { inner, small },
+            inner: AllocationInner::Placed {
+                inner,
+                small,
+                local,
+            },
             ty,
         }
     }
@@ -100,6 +110,17 @@ const SMALL_BUFFER: u64 = 16 << 20;
 /// back with it. In the blocks of 256 MiB, pictures of 100 to 200 left as much unused as they
 /// took: a project of such had 12.9 GB of the card for 6.6.
 const OWN_BLOCK: u64 = 64 << 20;
+
+/// BAE: tests only: [`OWN_BLOCK`] as it is in this run ([`own_blocks_from`]).
+static OWN_FROM: AtomicU64 = AtomicU64::new(OWN_BLOCK);
+
+/// BAE: tests only: what is smaller than `bytes` shares the large blocks.
+pub fn own_blocks_from(bytes: u64) {
+    OWN_FROM.store(bytes, Ordering::Relaxed);
+}
+
+/// BAE: tests only: the bytes of textures and buffers on the card, the blocks not counted.
+pub static IN_USE: AtomicU64 = AtomicU64::new(0);
 
 /// BAE: [`small_memory_blocks`].
 static SMALL_BLOCKS: AtomicBool = AtomicBool::new(false);
@@ -168,7 +189,7 @@ impl Allocator {
     /// BAE: where `size` bytes of new memory come from now, and whether that is
     /// [`Self::small`], in which all that is larger than its blocks has one of its own.
     fn now(&self, size: u64) -> (bool, MutexGuard<'_, gpu_allocator::d3d12::Allocator>) {
-        let small = size >= OWN_BLOCK || SMALL_BLOCKS.load(Ordering::Relaxed);
+        let small = size >= OWN_FROM.load(Ordering::Relaxed) || SMALL_BLOCKS.load(Ordering::Relaxed);
         (small, self.of(small).lock())
     }
 
@@ -360,7 +381,15 @@ impl<'a> DeviceAllocationContext<'a> {
         };
         counter.sub(allocation.size() as isize);
 
-        if let AllocationInner::Placed { inner, small } = allocation.inner {
+        if let AllocationInner::Placed {
+            inner,
+            small,
+            local,
+        } = allocation.inner
+        {
+            if local {
+                IN_USE.fetch_sub(inner.size(), Ordering::Relaxed);
+            }
             match self.mem_allocator.of(small).lock().free(inner) {
                 Ok(_) => (),
                 // TODO: Don't panic here
@@ -407,7 +436,12 @@ impl<'a> DeviceAllocationContext<'a> {
         .into_device_result("Placed buffer creation")?;
 
         let resource = resource.ok_or(crate::DeviceError::Unexpected)?;
-        let wrapped_allocation = Allocation::placed(allocation, small, AllocationType::Buffer);
+        let wrapped_allocation = Allocation::placed(
+            allocation,
+            small,
+            location == MemoryLocation::GpuOnly,
+            AllocationType::Buffer,
+        );
 
         Ok((resource, wrapped_allocation))
     }
@@ -446,7 +480,7 @@ impl<'a> DeviceAllocationContext<'a> {
         .into_device_result("Placed texture creation")?;
 
         let resource = resource.ok_or(crate::DeviceError::Unexpected)?;
-        let wrapped_allocation = Allocation::placed(allocation, small, AllocationType::Texture);
+        let wrapped_allocation = Allocation::placed(allocation, small, true, AllocationType::Texture);
 
         Ok((resource, wrapped_allocation))
     }
@@ -486,7 +520,7 @@ impl<'a> DeviceAllocationContext<'a> {
 
         let resource = resource.ok_or(crate::DeviceError::Unexpected)?;
         let wrapped_allocation =
-            Allocation::placed(allocation, small, AllocationType::AccelerationStructure);
+            Allocation::placed(allocation, small, true, AllocationType::AccelerationStructure);
 
         Ok((resource, wrapped_allocation))
     }
@@ -707,7 +741,7 @@ impl<'a> DeviceAllocationContext<'a> {
 
         let memblock_size = match location {
             MemoryLocation::Unknown => unreachable!(),
-            _ if allocation_info.SizeInBytes >= OWN_BLOCK
+            _ if allocation_info.SizeInBytes >= OWN_FROM.load(Ordering::Relaxed)
                 || SMALL_BLOCKS.load(Ordering::Relaxed) =>
             {
                 SMALL_BLOCK
