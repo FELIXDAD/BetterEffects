@@ -81,12 +81,12 @@ impl PathMode {
 
 #[derive(Clone, Debug)]
 enum PathDrag {
-    /// A keyframe square: its value follows the pointer; `whole`: the Position
-    /// property is selected, so the whole path moves (AE).
+    /// A keyframe square: its value follows the pointer, and `others`, the property's
+    /// other selected keyframes, go along: the whole path with Position selected (AE).
     Key {
         key: KeyRef,
         origin: Pos2,
-        whole: bool,
+        others: Vec<KeyRef>,
     },
     /// A handle (`out`: the outgoing one); `split`: Cmd/Ctrl held at the press, the
     /// other handle stays.
@@ -432,7 +432,7 @@ fn drag_edit_one(
     let at = vec3(&comps(&kf.value)?);
     let mut e = KeyEdit::new(key.clone());
     match drag {
-        PathDrag::Key { origin, whole, .. } => {
+        PathDrag::Key { origin, others, .. } => {
             let delta = path.parent_point(view, pointer) - path.parent_point(view, *origin);
             let moved = |value: &bae_model::Value| {
                 let v = comps(value)?;
@@ -443,20 +443,16 @@ fn drag_edit_one(
                     .collect();
                 Some(recompose(value, &moved))
             };
-            if *whole {
-                return Some(
-                    path.spec
-                        .keyframes
-                        .iter()
-                        .filter_map(|(t, k)| {
-                            let mut e = KeyEdit::new(path.key(*t));
-                            e.value = Some(moved(&k.value)?);
-                            Some(e)
-                        })
-                        .collect(),
-                );
+            let mut out = Vec::new();
+            for key in std::iter::once(key).chain(others) {
+                let Some(k) = path.spec.keyframes.get(&key.time) else {
+                    continue;
+                };
+                let mut e = KeyEdit::new(key.clone());
+                e.value = Some(moved(&k.value)?);
+                out.push(e);
             }
-            e.value = Some(moved(&kf.value)?);
+            return Some(out);
         }
         PathDrag::Handle { out, split, .. } => {
             let t = path.parent_point(view, pointer) - at;
@@ -668,7 +664,8 @@ pub(crate) fn frame(
         // The square at the current time sits on the layer itself: dragging there
         // moves the layer with the Selection tool (same value change, and every
         // selected layer moves along).
-        let at_cti = |k: &KeyRef| query::to_comp_time(cx.stage, &k.path, k.time) == now;
+        let at_cti =
+            |k: &KeyRef| crate::common::key_here(cx.stage, &k.path, &k.attr, now) == Some(k.time);
         for (_, d) in &drawn {
             if let Some((k, _)) = d.keys.iter().find(|(k, p)| near(p) && !at_cti(k)) {
                 return Some((k.clone(), None));
@@ -742,17 +739,15 @@ pub(crate) fn frame(
                 },
                 None => {
                     let mut s = session.lock();
-                    let whole = s.selected_keys.contains(&k)
-                        && s.selected_props
-                            .iter()
-                            .any(|(p, a)| *p == k.path && *a == k.attr);
                     if !s.selected_keys.contains(&k) {
                         s.selected_keys = vec![k.clone()];
                     }
+                    let same = |o: &&KeyRef| **o != k && o.path == k.path && o.attr == k.attr;
+                    let others = s.selected_keys.iter().filter(same).cloned().collect();
                     PathDrag::Key {
                         key: k,
                         origin: pos,
-                        whole,
+                        others,
                     }
                 }
             });
@@ -1106,6 +1101,35 @@ mod tests {
         };
         assert!(near(h.kf(SEC).value, 350.0, 120.0));
         assert!(near(h.kf(0).value, 150.0, 120.0), "{:?}", h.kf(0).value);
+        assert!(
+            near(h.kf(2 * SEC).value, 300.0, 250.0),
+            "it is not selected"
+        );
+        h.stage.undo(&h.author).unwrap();
+        // The same with the time on one of them, where the layer itself is dragged.
+        let info =
+            query::comp_info(&h.stage, h.session().lock().active_comp.as_ref().unwrap()).unwrap();
+        h.session().lock().set_time(&info, Time(SEC));
+        h.frame(Vec::new(), Modifiers::NONE);
+        let r = h.drag(from, from + vec2(50.0 * s, 20.0 * s), Modifiers::NONE);
+        assert_eq!(r.invocations.len(), 1);
+        assert_eq!(r.invocations[0].id, "attr.set_many");
+        h.apply(&r);
+        for (t, x, y) in [
+            (0, 150.0, 120.0),
+            (SEC, 350.0, 120.0),
+            (2 * SEC, 300.0, 250.0),
+        ] {
+            assert!(near(h.kf(t).value, x, y), "{t}: {:?}", h.kf(t).value);
+        }
+        // With none of them selected only the one here.
+        h.stage.undo(&h.author).unwrap();
+        h.session().lock().selected_keys.clear();
+        h.frame(Vec::new(), Modifiers::NONE);
+        let r = h.drag(from, from + vec2(50.0 * s, 20.0 * s), Modifiers::NONE);
+        h.apply(&r);
+        assert!(near(h.kf(SEC).value, 350.0, 120.0));
+        assert!(near(h.kf(0).value, 100.0, 100.0), "{:?}", h.kf(0).value);
     }
 
     #[test]

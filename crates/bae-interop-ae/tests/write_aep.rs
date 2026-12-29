@@ -868,10 +868,10 @@ fn what_a_layer_parameter_reads_is_kept() {
     }
 }
 
-/// The in and out point set in the Footage panel are BAE's: saving as an AE project says nothing
-/// of them and is not held up, and the layers begin and end where they did.
+/// The in and out point set in the Footage panel are AE's too: they are in the file, a new one
+/// and the one that was opened, and the layers begin and end where they did.
 #[test]
-fn points_set_in_the_footage_panel_do_not_hold_up_a_save() {
+fn points_set_in_the_footage_panel_are_in_the_file() {
     let set = |project: &mut bae_model::Stage, path: &PrimPath, attr: &str, seconds: f64| {
         let value = Value::Time(Time::from_seconds(seconds));
         let params = serde_json::json!({"path": path, "attr": attr, "value": value});
@@ -933,6 +933,15 @@ fn points_set_in_the_footage_panel_do_not_hold_up_a_save() {
         aep::encode_edits(&bytes, &before, &edited, &CONTROLS).unwrap(),
     ] {
         let back = aep::read_aep(&bytes, "points.aep").unwrap();
+        let points = &back.root("assets").unwrap().children[0].spec.attrs;
+        for (attr, seconds) in [("footage:in", 1.), ("footage:out", 3.)] {
+            let point = points.get(attr).and_then(|a| a.value.clone());
+            assert_eq!(
+                point,
+                Some(Value::Time(Time::from_seconds(seconds))),
+                "{attr}"
+            );
+        }
         let layer = &back.root("comps").unwrap().children[0].children[0].children[0];
         for (attr, seconds) in times {
             let value = layer.spec.attrs.get(attr).and_then(|a| a.value.clone());
@@ -941,4 +950,25 @@ fn points_set_in_the_footage_panel_do_not_hold_up_a_save() {
             assert!(value.clone().or(default) == expected, "{attr}: {value:?}");
         }
     }
+}
+
+/// Points set with the `{` and `}` of AE 26.2.1's Footage panel, at frames 35 and 45 of 25 a
+/// second (the frame at the out point is in it). The two items beside it have none.
+#[test]
+fn points_set_in_aes_footage_panel_are_read() {
+    let packed = include_bytes!("aep/footage_points.aep.gz");
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&packed[..]), &mut bytes).unwrap();
+    let doc = aep::read_aep(&bytes, "footage_points.aep").unwrap();
+    let mut found = Vec::new();
+    for item in &doc.root("assets").unwrap().children {
+        let point = |attr: &str| match item.spec.attrs.get(attr)?.value {
+            Some(Value::Time(t)) => Some((t.as_seconds() * 25.).round() as i64),
+            _ => None,
+        };
+        if let Some(points) = point("footage:in").zip(point("footage:out")) {
+            found.push((item.name.clone(), points));
+        }
+    }
+    assert_eq!(found, [("Vid_mov".to_owned(), (35, 46))]);
 }

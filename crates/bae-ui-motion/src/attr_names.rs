@@ -71,6 +71,7 @@ pub(crate) fn of(prim_type: Option<&PrimType>, attr: &str) -> Option<&'static st
         "solid_color" => "Solid Color",
         // Masks and shapes.
         "mode" if prim_type == Some(&PrimType::MASK) => "Mask Mode",
+        "text:path_mask_mode" => "Mask Mode",
         "mesh:shape" => "Shape",
         "inverted" => "Inverted",
         "feather_falloff" => "Feather Falloff",

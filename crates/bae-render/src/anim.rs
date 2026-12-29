@@ -970,10 +970,8 @@ impl AnimEvaluator {
                 )?;
                 out.read_precomps.push((read.layer.clone(), Arc::new(rc)));
             }
-            // A mask a text layer uses as its path does not mask (AE).
-            let text_path = l.text_path.as_ref().map(|t| &t.mask);
-            // Nor does one an effect is limited to (Compositing Options >
-            // Masks), even with the effect switched off (AE 26.2.1).
+            // A mask an effect is limited to (Compositing Options > Masks) does not mask,
+            // even with the effect switched off (AE 26.2.1).
             let limits = |m: &bae_anim::EvaluatedMask| {
                 l.effects.iter().any(|e| e.mask.as_ref() == Some(&m.path))
             };
@@ -995,7 +993,7 @@ impl AnimEvaluator {
                 .iter()
                 .map(|m| {
                     let mut mask = render_mask(m);
-                    if text_path == Some(&m.path) || limits(m) {
+                    if limits(m) {
                         mask.mode = MaskMode::None;
                     }
                     mask

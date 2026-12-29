@@ -58,16 +58,12 @@ fn prop_line(
         }
         let (r, _) = ui.allocate_exact_size(vec2(96.0, 18.0), Sense::hover());
         widgets::clipped_text(ui.painter(), pos2(r.left(), r.center().y), label, theme::body(), color::TEXT, r.width());
-        let value = session
-            .lock()
-            .preview_value(path, attr)
-            .cloned()
-            .or_else(|| common::current_value(eval.get(cx.stage), stage, path, attr, now));
+        let value = common::shown_value(eval.get(cx.stage), stage, session, path, attr, now);
         if let Some(v) = value {
             let id = ui.id().with(("prop", path.as_str(), attr));
-            let expression = spec.expression.as_ref().is_some_and(|e| e.enabled);
+            let under = common::under_expression(stage, path, attr, now, &v);
             let range = common::value_range(stage, path, attr);
-            let edit = common::value_editor(ui, id, attr, &v, dims, tr(label), expression, range);
+            let edit = common::value_editor(ui, id, attr, &v, dims, tr(label), under.as_ref(), range);
             common::apply_edit(cx, session, path, attr, now, edit);
         }
     });
@@ -288,8 +284,8 @@ fn prop_row(
                 common::goto(ui, left + PROP_STOPWATCH);
                 let mut on = spec.is_animated();
                 if widgets::stopwatch_for(ui, &mut on, tr(label)).clicked() {
-                    let paths = std::iter::once(path).chain(also);
-                    common::set_stopwatches(cx, paths, attr, !spec.is_animated(), now);
+                    let props = std::iter::once(path).chain(also).map(|p| (p, attr));
+                    common::set_stopwatches(cx, props, !spec.is_animated(), now);
                 }
             }
             common::goto(ui, left + PROP_NAME);
@@ -309,14 +305,10 @@ fn prop_row(
                 common::chain_switch(ui, cx, r, &paths, attr, now, tr(label));
             }
             common::goto(ui, left + PROP_VALUE);
-            let value = session
-                .lock()
-                .preview_value(path, attr)
-                .cloned()
-                .or_else(|| common::current_value(eval.get(cx.stage), stage, path, attr, now));
+            let value = common::shown_value(eval.get(cx.stage), stage, session, path, attr, now);
             if let Some(v) = value {
                 let id = ui.id().with(("prop", path.as_str(), attr));
-                let expression = spec.expression.as_ref().is_some_and(|e| e.enabled);
+                let under = common::under_expression(stage, path, attr, now, &v);
                 let style = common::NumStyle {
                     field: Some(PROP_FIELD),
                     trim: true,
@@ -335,7 +327,7 @@ fn prop_row(
                         &v,
                         dims,
                         tr(label),
-                        expression,
+                        under.as_ref(),
                         style,
                     ),
                 };

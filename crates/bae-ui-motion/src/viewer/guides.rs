@@ -64,7 +64,8 @@ impl Default for ViewOptions {
         ViewOptions {
             rulers: false,
             guides: true,
-            snap_guides: false,
+            // (On in AE 26.2.1 where it was looked at.)
+            snap_guides: true,
             lock_guides: false,
             grid: false,
             snap_grid: false,
@@ -398,7 +399,8 @@ pub(crate) fn snap_lines(
     grid: &bae_ui::settings::GridGuides,
 ) -> Vec<(bool, f64)> {
     let mut out = Vec::new();
-    if o.snap_guides {
+    // (Nothing pulls at a layer that is not to be seen.)
+    if o.snap_guides && o.guides {
         out.extend(
             guides_of(stage, &info.path)
                 .iter()
