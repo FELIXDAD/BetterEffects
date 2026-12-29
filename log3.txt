@@ -1,0 +1,110 @@
+   Compiling arrayvec v0.7.8
+   Compiling hashbrown v0.17.1
+   Compiling ahash v0.8.12
+   Compiling tracing-core v0.1.36
+   Compiling polycool v0.4.0
+   Compiling linebender_resource_handle v0.1.1
+   Compiling color v0.3.3
+   Compiling indexmap v2.14.2
+   Compiling tracing v0.1.44
+   Compiling kurbo v0.13.1
+   Compiling naga-types v30.0.2
+   Compiling euclid v0.22.14
+   Compiling blake3 v1.8.7
+   Compiling half v2.7.1
+   Compiling guillotiere v0.7.0
+   Compiling peniko v0.6.1
+   Compiling uuid v1.29.3
+   Compiling fearless_simd v0.4.1
+   Compiling accesskit v0.24.1
+   Compiling wgpu-types v30.0.2
+   Compiling naga v30.0.2
+   Compiling emath v0.36.2
+   Compiling unicode-segmentation v1.13.3
+   Compiling ecolor v0.36.2
+   Compiling unicode-general-category v1.1.0
+   Compiling vello_common v0.1.0 (D:\a\BetterEffects\BetterEffects\vendor\vello_common)
+   Compiling windows_x86_64_msvc v0.52.6
+   Compiling harfrust v0.15.0
+   Compiling vello_cpu v0.1.0
+   Compiling wgpu-naga-bridge v30.0.2
+   Compiling skrifa v0.49.0
+   Compiling windows-sys v0.61.2
+   Compiling nohash-hasher v0.2.0
+   Compiling self_cell v1.3.0
+   Compiling epaint v0.36.2 (D:\a\BetterEffects\BetterEffects\vendor\epaint)
+   Compiling wgpu-hal v30.0.2 (D:\a\BetterEffects\BetterEffects\vendor\wgpu-hal)
+   Compiling windows-targets v0.52.6
+   Compiling quick_cache v0.6.24
+   Compiling itertools v0.15.0
+   Compiling winit v0.30.13
+   Compiling loro-kv-store v1.18.0
+   Compiling egui v0.36.2
+   Compiling png v0.18.1
+   Compiling loro-delta v1.18.0
+   Compiling windows-sys v0.52.0
+   Compiling wgpu-core-deps-windows-linux-android v30.0.2
+   Compiling error-code v3.4.0
+   Compiling cursor-icon v1.2.0
+   Compiling smol_str v0.2.2
+   Compiling dpi v0.1.2
+   Compiling loro-internal v1.18.0 (D:\a\BetterEffects\BetterEffects\vendor\loro-internal)
+   Compiling clipboard-win v5.4.3
+   Compiling image v0.25.10
+   Compiling wgpu-core v30.0.2 (D:\a\BetterEffects\BetterEffects\vendor\wgpu-core)
+   Compiling web-time v1.1.0
+   Compiling zip v9.8.0
+   Compiling loro v1.18.0
+   Compiling wgpu v30.0.2
+   Compiling arboard v3.7.0
+   Compiling accesskit_consumer v0.35.0
+   Compiling type-map v0.5.1
+   Compiling egui-wgpu v0.36.2
+   Compiling bae-app v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-app)
+   Compiling kittest v0.4.0
+   Compiling egui-winit v0.36.2
+   Compiling bae-model v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-model)
+   Compiling pollster v1.0.3
+   Compiling fontique v0.13.0
+   Compiling bae-actions v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-actions)
+   Compiling eframe v0.36.2
+   Compiling egui_kittest v0.36.2
+   Compiling bae-prefs v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-prefs)
+   Compiling bae-ui v0.2.7 (D:\a\BetterEffects\BetterEffects\crates\bae-ui)
+    Finished `test` profile [unoptimized] target(s) in 4m 12s
+     Running unittests src\lib.rs (target\debug\build\bae-ui/9d55f58617e19bc8\out\bae_ui-9d55f58617e19bc8.exe)
+
+running 30 tests
+test workbench::shortcuts::keyboard::tests::looks_like_ae ... ok
+test workbench::shortcuts::presets::tests::names_become_file_names ... ok
+test workbench::shortcuts::keyboard::tests::keys_do_not_overlap_and_fit ... ok
+test workbench::shortcuts::presets::tests::staged_until_applied_then_on_disk ... ok
+test workbench::shortcuts::tests::presets_are_files_written_on_ok ... ok
+test workbench::shortcuts::tests::the_keyboard_shows_and_binds_keys ... ok
+test workbench::shortcuts::tests::the_tree_is_grouped_like_ae ... ok
+test workbench::shortcuts::text::tests::chords_are_written_like_ae ... ok
+test workbench::shortcuts::text::tests::the_key_table_lists_every_combination_once ... ok
+test workbench::shortcuts::tests::the_dialog_is_modal ... ok
+test workbench::tests::focused_panel_gets_actions_first_and_overrides_apply ... ok
+test workbench::tests::focused_widgets_get_their_keys_before_shortcuts ... ok
+test workbench::tests::keymap_extensions_prefer_the_active_workspace ... ok
+test workbench::tests::layouts_are_kept_per_workspace_and_reset_to_saved ... ok
+test workbench::shortcuts::tests::pills_record_and_escape_steps_back ... ok
+test workbench::shortcuts::tests::changes_apply_on_ok_only ... ok
+test workbench::tests::module_handlers_run_by_workspace_priority ... ok
+test workbench::tests::modified_copy_keys_run_their_own_shortcuts ... ok
+test workbench::tests::ime_composition_in_text_fields ... ok
+test workbench::tests::module_dialogs_are_modal_and_run_commands_after_the_frame ... ok
+test workbench::tests::no_shortcuts_behind_a_modal ... ok
+test workbench::tests::modules_extend_keymaps ... ok
+test workbench::tests::typing_keys_are_left_to_text_fields ... ok
+test workbench::tests::the_commands_of_an_action_need_no_frame ... ok
+test workbench::tests::shortcuts_switch_workspaces_and_keymaps ... ok
+test workbench::workspaces::tests::a_dragged_workspace_goes_where_the_line_is ... ok
+test workbench::workspaces::tests::deleting_waits_for_ok_and_spares_what_cannot_be_deleted ... ok
+test workbench::tests::registered_toolbar_draws_and_keeps_its_state ... ok
+test workbench::tests::user_workspaces_order_hide_delete_and_persist ... ok
+test workbench::tests::undo_in_a_text_field_skips_ime_composition ... ok
+
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 179 filtered out; finished in 0.62s
+
