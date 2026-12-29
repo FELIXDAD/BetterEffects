@@ -1,0 +1,97 @@
+name: tmp slow win pictures
+on: { push: { branches: ['tmp/slow-win-vecpic'] } }
+permissions: { contents: write, actions: read }
+concurrency: { group: '${{ github.ref }}', cancel-in-progress: true }
+env: { PYTHONUTF8: '1' }
+jobs:
+  look:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          mkdir -p c r; cp tools/windows/shipped_shaders.py tools/windows/effect_variants.py c/
+          cat > c/scenes.jsx <<'JSX'
+          // Text, shapes and masks of every kind, and the same texts among others.
+          app.project.bitsPerChannel=8; var W=1280,H=720, made=[]; function say(s){ throw new Error(s); }
+          var r=7; function rnd(n){ r=(r*1103515245+12345)%2147483648; return r%n; } function col(){return [rnd(256)/255,rnd(256)/255,rnd(256)/255];}
+          function comp(n,f){ var c=app.project.items.addComp(n,W,H,1,1,24); c.layers.addSolid([0.08,0.08,0.12],"bg",W,H,1,1); try{ f(c); made.push(c);}catch(e){say(n+": "+e.message+" "+e.line);} }
+          function text(c,s,font,size,x,y,more){ var t=c.layers.addText(s),p=t.property("ADBE Text Properties").property("ADBE Text Document"),v=p.value; v.resetCharStyle(); v.font=font; v.fontSize=size; v.applyFill=true; v.fillColor=col(); v.applyStroke=false; if(more) more(v); p.setValue(v); t.property("ADBE Transform Group").property("ADBE Position").setValue([x,y]); return t; }
+          function shape(c,x,y){ var l=c.layers.addShape(); l.property("ADBE Transform Group").property("ADBE Position").setValue([x,y]); var g=l.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group"); return {l:l,g:g.property("ADBE Vectors Group")}; }
+          function star(g,pts,o,i,type){ var s=g.addProperty("ADBE Vector Shape - Star"); s.property("ADBE Vector Star Type").setValue(type||1); s.property("ADBE Vector Star Points").setValue(pts); s.property("ADBE Vector Star Outer Radius").setValue(o); if(!type||type==1) s.property("ADBE Vector Star Inner Radius").setValue(i); return s; }
+          function path(g,v,i,o,closed){ var s=new Shape(); s.vertices=v; if(i){s.inTangents=i; s.outTangents=o;} s.closed=closed; g.addProperty("ADBE Vector Shape - Group").property("ADBE Vector Shape").setValue(s); }
+          function fill(g,rule){ var f=g.addProperty("ADBE Vector Graphic - Fill"); f.property("ADBE Vector Fill Color").setValue(col().concat([1])); if(rule) f.property("ADBE Vector Fill Rule").setValue(rule); return f; }
+          function stroke(g,w,cap,join){ var f=g.addProperty("ADBE Vector Graphic - Stroke"); f.property("ADBE Vector Stroke Color").setValue(col().concat([1])); f.property("ADBE Vector Stroke Width").setValue(w); if(cap) f.property("ADBE Vector Stroke Line Cap").setValue(cap); if(join) f.property("ADBE Vector Stroke Line Join").setValue(join); return f; }
+          var A="ArialMT",B="TimesNewRomanPSMT",Z="MicrosoftYaHei";
+          comp("t_small",function(c){ for(var i=0;i<24;i++) text(c,"The quick brown fox jumps "+i+" @&gjQ",[A,B][i%2],10+i,40+(i%2)*620+rnd(100)/100,30+Math.floor(i/2)*56+rnd(100)/100); });
+          comp("t_large",function(c){ text(c,"Bag&Q",A,330,20.3,300.7); text(c,"gjRS8",B,300,40.6,620.2); });
+          comp("t_turned",function(c){ for(var i=0;i<12;i++){ var t=text(c,"Rotate "+i,[A,B,A][i%3],34+i*3,60+(i%4)*300,110+Math.floor(i/4)*220); t.property("ADBE Transform Group").property("ADBE Rotate Z").setValue(-40+i*7.3);} });
+          comp("t_scaled",function(c){ for(var i=0;i<8;i++){ var t=text(c,"Scale"+i,[A,B][i%2],24,30+(i%2)*620,80+Math.floor(i/2)*170); t.property("ADBE Transform Group").property("ADBE Scale").setValue([137+i*61,137+i*61]);} });
+          comp("t_stroke",function(c){ for(var i=0;i<9;i++) (function(i){ text(c,"Line"+i,[A,B][i%2],70+i*6,30+(i%3)*420,150+Math.floor(i/3)*210,function(v){v.applyStroke=true; v.strokeColor=col(); v.strokeWidth=1+i*1.5; v.strokeOverFill=i%2==0; v.applyFill=i%4!=3;}); })(i); });
+          comp("t_chinese",function(c){ for(var i=0;i<10;i++) text(c,"动态设计文字渲染测试"+i,Z,18+i*4,40+(i%2)*600,60+Math.floor(i/2)*130); });
+          comp("t_many",function(c){ for(var i=0;i<60;i++){ var t=text(c,"a"+i+"gQ",[A,B][i%2],20+rnd(40),20+(i%10)*125,50+Math.floor(i/10)*115); t.property("ADBE Transform Group").property("ADBE Rotate Z").setValue(rnd(60)-30); t.property("ADBE Transform Group").property("ADBE Opacity").setValue(40+rnd(60)); } });
+          comp("s_fill",function(c){ for(var i=0;i<24;i++){ var s=shape(c,90+(i%8)*156+rnd(100)/100,120+Math.floor(i/8)*235+rnd(100)/100); star(s.g,5+i%7,70,28+i%20,1+(i%5==4?1:0)); fill(s.g); s.l.property("ADBE Transform Group").property("ADBE Rotate Z").setValue(rnd(90)); } });
+          comp("s_rule",function(c){ for(var i=0;i<6;i++){ var s=shape(c,210+(i%3)*420,190+Math.floor(i/3)*340); var P=[]; for(var k=0;k<7;k++){ var a=k*3*2*Math.PI/7+i*0.2; P.push([150*Math.cos(a),150*Math.sin(a)]);} path(s.g,P,null,null,true); fill(s.g,1+i%2); } });
+          comp("s_stroke",function(c){ for(var i=0;i<18;i++){ var s=shape(c,110+(i%6)*210,130+Math.floor(i/6)*230); star(s.g,4+i%6,85,35); stroke(s.g,0.6+i*0.9,1+i%3,1+Math.floor(i/3)%3); } });
+          comp("s_curves",function(c){ for(var i=0;i<16;i++){ var s=shape(c,20,40+i*42); path(s.g,[[0,0],[400,20],[820,-10],[1220,15]],[[0,0],[-150,-90+i*8],[-160,70],[-140,-60]],[[150,60],[150,90-i*8],[160,-70],[0,0]],false); stroke(s.g,1+i*0.5,2,2); } });
+          comp("s_dash",function(c){ for(var i=0;i<8;i++){ var s=shape(c,170+(i%4)*310,190+Math.floor(i/4)*340); var e=s.g.addProperty("ADBE Vector Shape - Ellipse"); e.property("ADBE Vector Ellipse Size").setValue([240,200+i*10]); var k=stroke(s.g,2+i,1+i%3,1); var d=k.property("ADBE Vector Stroke Dashes"); d.addProperty("ADBE Vector Stroke Dash 1").setValue(8+i*3); d.addProperty("ADBE Vector Stroke Gap 1").setValue(6+i*2); } });
+          comp("s_rects",function(c){ for(var i=0;i<20;i++){ var s=shape(c,130+(i%5)*255+i*0.13,100+Math.floor(i/5)*175+i*0.17); var e=s.g.addProperty("ADBE Vector Shape - Rect"); e.property("ADBE Vector Rect Size").setValue([200.4,120.7]); e.property("ADBE Vector Rect Roundness").setValue(i*3); fill(s.g); if(i%2) stroke(s.g,3); } });
+          comp("s_repeat",function(c){ for(var i=0;i<4;i++){ var s=shape(c,170+(i%2)*620,180+Math.floor(i/2)*350); star(s.g,5,40,18); fill(s.g); stroke(s.g,2); var q=s.g.addProperty("ADBE Vector Filter - Repeater"); q.property("ADBE Vector Repeater Copies").setValue(9); var t=q.property("ADBE Vector Repeater Transform"); t.property("ADBE Vector Repeater Position").setValue([52,4]); t.property("ADBE Vector Repeater Rotation").setValue(5+i*4); t.property("ADBE Vector Repeater Scale").setValue([94,94]); } });
+          comp("s_gradient",function(c){ for(var i=0;i<6;i++){ var s=shape(c,210+(i%3)*420,190+Math.floor(i/3)*340); star(s.g,6,150,90); var f=s.g.addProperty(i%3==2?"ADBE Vector Graphic - G-Stroke":"ADBE Vector Graphic - G-Fill"); f.property("ADBE Vector Grad Type").setValue(1+i%2); f.property("ADBE Vector Grad Start Pt").setValue([-140,-60]); f.property("ADBE Vector Grad End Pt").setValue([140,80]); if(i%3==2) f.property("ADBE Vector Stroke Width").setValue(18); } });
+          comp("m_masks",function(c){ for(var i=0;i<8;i++){ var l=c.layers.addSolid(col(),"m"+i,300,330,1,1); l.property("ADBE Transform Group").property("ADBE Position").setValue([165+(i%4)*315+0.37,180+Math.floor(i/4)*355]); var m=l.property("ADBE Mask Parade").addProperty("ADBE Mask Atom"),s=new Shape(),P=[]; for(var k=0;k<9;k++){var a=k*2*Math.PI/9; P.push([150+(k%2?130:60)*Math.cos(a),165+(k%2?140:70)*Math.sin(a)]);} s.vertices=P; s.closed=true; m.property("ADBE Mask Shape").setValue(s); if(i%2) m.property("ADBE Mask Feather").setValue([i*3,i*3]); } });
+          r=11;
+          var N=20, P=[]; for (var i=0;i<N;i++) P.push([40+rnd(45),rnd(256)/255,rnd(256)/255,rnd(256)/255,rnd(24)-12,rnd(1000)/1000,rnd(1000)/1000]);
+          var sets=[["all",1,0],["even",2,0],["odd",2,1],["third",3,0]];
+          for (var k=0;k<sets.length;k++) { var c=app.project.items.addComp("p_"+sets[k][0],3840,2160,1,2,24); c.layers.addSolid([0.1,0.1,0.15],"bg",3840,2160,1);
+           for (var i=0;i<N;i++) { if (i%sets[k][1]!=sets[k][2]) continue; var t=c.layers.addText("gjQ&@ Bae "+i); var d=t.property("ADBE Text Properties").property("ADBE Text Document"), v=d.value; v.fontSize=P[i][0]; v.fillColor=[P[i][1],P[i][2],P[i][3]]; d.setValue(v); t.rotation.setValue(P[i][4]); t.position.setValue([(i%4)*960+90+P[i][5],Math.floor(i/4)*430+240+P[i][6]]);
+            var s=t.property("ADBE Transform Group").property("ADBE Rotate Z"); s.setValueAtTime(0,P[i][4]); s.setValueAtTime(2,P[i][4]+5); } }
+          made.length;
+          JSX
+          cat > c/among.py <<'PY'
+          """The same text drawn among all the others and among some of them: python among.py <out>/<kind>."""
+          import sys
+          from PIL import Image, ImageChops
+
+          NAMES = sorted(["m_masks", "p_all", "p_even", "p_odd", "p_third"] + ["s_" + n for n in "curves dash fill gradient rects repeat rule stroke".split()]
+                         + ["t_" + n for n in "chinese large many scaled small stroke turned".split()])
+          for folder in sys.argv[1:]:
+              at = lambda name: Image.open(f"{folder}/{NAMES.index(name)}.png").convert("RGB")
+              whole, off, far = at("p_all"), 0, 0
+              for name, step, first in (("p_even", 2, 0), ("p_odd", 2, 1), ("p_third", 3, 0)):
+                  some = at(name)
+                  for i in range(first, 20, step):
+                      x, y = i % 4 * 960, i // 4 * 430
+                      box = (x, y, x + 960, min(y + 430, 2160))
+                      for channel in ImageChops.difference(whole.crop(box), some.crop(box)).split():
+                          counts = channel.histogram()
+                          off += sum(counts[1:])
+                          far = max(far, max(v for v in range(256) if counts[v]))
+              print(f"AMONG {folder}: {off} values differ from the same text among all the others, at most by {far} of 255")
+          PY
+          cat > c/look.py <<'PY'
+          import sys
+          from PIL import Image
+          sys.argv = ["", *sys.argv[1:]]
+          for kind in ("before", "now"):
+              said = []
+              for i in range(20):
+                  picture = Image.open(f"out/{kind}/{i}.png").convert("RGB")
+                  said.append(f"{i}:{len(picture.getcolors(1 << 24))}")
+              print("COLOURS", kind, " ".join(said))
+          PY
+          pip install pillow --quiet
+          gh run download 52578855852 --repo "$GITHUB_REPOSITORY" -n bae-x86_64-pc-windows-msvc -D new; gh release download v0.2.8 --repo "$GITHUB_REPOSITORY" -p '*x86_64-windows.zip' -D last
+          python - <<'PY'
+          import glob, zipfile
+          for where, to in (("new/**/*.zip", "now"), ("last/*.zip", "before")):
+              zipfile.ZipFile([z for z in glob.glob(where, recursive=True) if "from" not in z][0]).extractall(to)
+          PY
+          NOW=$(find now -name bae.exe | head -1); BEFORE=$(find before -name bae.exe | head -1)
+          { echo "OF $GITHUB_SHA"; sha256sum "$NOW" "$BEFORE"; } | tee r/log.txt
+          RUST_LOG=info BAE_LOG=info timeout 400 python c/shipped_shaders.py "$NOW" out --own --than "$BEFORE" --scenes c/scenes.jsx --at 0 2>&1 | tee -a r/log.txt
+          python c/among.py out/before out/now 2>&1 | tee -a r/log.txt; python c/look.py 2>&1 | tee -a r/log.txt; grep -hi "device created\|adapter\|software" out/now.txt out/before.txt | head -6 | tee -a r/log.txt; cp out/now/1.png r/now-p_all.png; cp out/before/1.png r/before-p_all.png; cp out/now/18.png r/now-18.png
+      - if: "!cancelled()"
+        run: |
+          mkdir -p r; echo DONE >> r/log.txt; cd r && git init -q && git config user.email r@example.invalid && git config user.name result && git add . && git commit -qm result && git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git HEAD:refs/heads/tmp/result-slow-vecpic
