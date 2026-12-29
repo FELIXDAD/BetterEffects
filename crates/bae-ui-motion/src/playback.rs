@@ -354,6 +354,12 @@ struct Demand {
     repaint: egui::Context,
 }
 
+/// `frame` in the loop from `first` to before `end`. A comp shorter than a frame (a command or a
+/// script can make one) has one all the same.
+fn looped(frame: i64, first: i64, end: i64) -> i64 {
+    first + (frame - first).rem_euclid((end - first).max(1))
+}
+
 impl Demand {
     /// One picture is asked for: nothing plays.
     fn stands_still(&self) -> bool {
@@ -373,7 +379,7 @@ impl Demand {
             if !self.looping {
                 return None;
             }
-            frame = first + (frame - first).rem_euclid(end - first);
+            frame = looped(frame, first, end);
         }
         Some(self.rate.frame_to_time(frame))
     }
@@ -1985,7 +1991,7 @@ impl PlaybackPreview {
                         rate.time_to_frame(range.end),
                     );
                     frame = if skip == 0 {
-                        first + (frame - first).rem_euclid(end - first)
+                        looped(frame, first, end)
                     } else if reverse {
                         end - 1
                     } else {
@@ -4186,6 +4192,12 @@ mod tests {
         // They look in, or BAE works for them: from the beginning again.
         assert_eq!(away.after(true, at(10)), None);
         assert_eq!(away.after(false, at(12)), Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn a_comp_shorter_than_a_frame_loops_its_one() {
+        assert_eq!([4, 5, 9, 10].map(|f| looped(f, 5, 9)), [8, 5, 5, 6]);
+        assert_eq!([4, 5, 6].map(|f| looped(f, 5, 5)), [5; 3]);
     }
 
     #[test]
