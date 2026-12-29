@@ -1,0 +1,84 @@
+name: tmp 027 update windows
+on: { push: { branches: ['tmp/hl-rcwin'] } }
+permissions: { contents: read }
+concurrency: { group: hl-windows, cancel-in-progress: false }
+# (As in ci.yml: the release's own settings, and its build cache fits.)
+env: { CARGO_TERM_COLOR: always, RUST_BACKTRACE: 1, CARGO_INCREMENTAL: 0, PYTHONIOENCODING: utf-8 }
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 200
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: A key for this test
+        run: |
+          printf '07%.0s' $(seq 32) > key
+          cargo build -q -p xtask && cp target/debug/xtask.exe xt.exe
+          k=$(./xt.exe update-key --key key | tr -d '\r'); [ ${#k} = 64 ] || { echo "no key: $k"; exit 1; }
+          echo "BAE_UPDATE_KEY=$k" >> "$GITHUB_ENV"
+          echo "BAE_UPDATE_RELEASES=http://127.0.0.1:8123/releases" >> "$GITHUB_ENV"
+      - name: Two versions as they are for everybody, and a broken one
+        run: |
+          mkdir -p kit/packages earlier; w=-x86_64-windows
+          pack() { # <version> <folder>
+            sed -i "0,/^version = \".*\"/s//version = \"$1\"/" Cargo.toml
+            cargo metadata --format-version 1 > /dev/null
+            date; ./xt.exe dist --for-trying-updates; date
+            cp "target/dist/BAE-$1$w.zip" "$2/"
+          }
+          pack 0.9.0 earlier; pack 0.9.1 kit/packages
+          python - <<'P'
+          import zipfile
+          zipfile.ZipFile("earlier/BAE-0.9.0-x86_64-windows.zip").extractall("unpacked")
+          zipfile.ZipFile("kit/packages/BAE-0.9.1-x86_64-windows.zip").extractall("broken")
+          P
+          old=$(dirname "$(find unpacked -name bae.exe)"); bad=$(dirname "$(find broken -name bae.exe)")
+          mv "$old" kit/old
+          cargo build --release -p bae-update --bin update-probe
+          cp target/release/update-probe.exe "$bad/bae.exe"; printf 0.9.2 > "$bad/version.txt"; printf crash > "$bad/behave.txt"
+          python -c "import shutil; shutil.make_archive('kit/packages/BAE-0.9.2-x86_64-windows', 'zip', 'broken')"
+          ./xt.exe sign --key key kit/packages/BAE-0.9.1$w.zip --from earlier
+          ./xt.exe sign --key key kit/packages/BAE-0.9.2$w.zip
+          cp tools/windows/*.py kit/
+          python -c "import gzip;open('kit/eyes.aep','wb').write(gzip.open('crates/bae-interop-ae/tests/aep/eyes.aep.gz').read())"
+          pip install --quiet --target kit/lib comtypes
+          ls -la kit kit/packages earlier kit/old
+      - uses: actions/upload-artifact@v4
+        with: { name: update-kit, path: kit, retention-days: 7 }
+      - name: In the window, with the mouse
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          cd kit
+          python update_itself.py old packages/BAE-0.9.1-x86_64-windows.zip packages/BAE-0.9.2-x86_64-windows.zip ../out eyes.aep
+          $e = $LASTEXITCODE
+          Select-String -Path ../out/bae.txt -Pattern 'bae_update' | ForEach-Object { $_.Line }
+          exit $e
+      - name: On a desktop nobody sees
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          cd kit
+          python update_unseen.py old packages/BAE-0.9.1-x86_64-windows.zip packages/BAE-0.9.2-x86_64-windows.zip ../unseen eyes.aep
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-window
+          path: |
+            out/*.png
+            out/*.txt
+            out/*.log
+            out/home/logs/**
+            unseen/*.txt
+            unseen/*.log
+            unseen/home/logs/**
+            unseen.txt
+          if-no-files-found: warn
+          retention-days: 14
