@@ -844,3 +844,6 @@ fn guide_layers_are_heard_in_their_own_comp_only() {
     let soloed = [("/out/layers/a", "guide"), ("/out/layers/a", "solo")];
     assert_eq!(both(&soloed), [1, 0]);
 }
+
+#[cfg(test)]
+mod tmp_codecs;
