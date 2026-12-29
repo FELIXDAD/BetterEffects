@@ -1013,6 +1013,7 @@ Conventions used in this file:
   | Y Rotation (Y 轴旋转) | 1D angle | 0x+0° | degrees | per-character 3D only |
 
   - Additive across animators (`Σ r_j·m_ij`); positive = clockwise for Z. Per-character 3D rotation order per AE-TXT-054.
+  - X and Y Rotation without per-character 3D (AE 26.2.1, 2026-12-29): the menu does not add them, a script does (`addProperty`), and AE turns the characters by them as with it, on a 2D layer too. **BAE does not**: it keeps the values and leaves the characters as they are.
 - **Priority:** P0 (Rotation); P1 (X/Y)
 - **Owner:** bae-text
 - **Notes:** matchNames `ADBE Text Rotation` (Z), `ADBE Text Rotation X`, `ADBE Text Rotation Y`. Lottie `t.a[].a.r` (or `rz`), `rx`, `ry`.
