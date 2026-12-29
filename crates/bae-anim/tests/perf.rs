@@ -315,3 +315,219 @@ fn thousand_shape_layers_per_frame() {
         t.elapsed() / frames as u32
     );
 }
+
+/// Audio Amplitude (3 minutes @ 60 fps = 10,800 keyframes × 3 channels)
+/// referenced by expressions on other layers (#2542).
+#[test]
+fn audio_amplitude_keyframes_and_expression_reads() {
+    let rate = bae_model::FrameRate::FPS_60;
+    let keys = 10_800i64;
+    let mut stage = Stage::new();
+    let create = |tx: &mut bae_model::Transaction<'_>, path: &str, t: PrimType| {
+        tx.apply(Op::CreatePrim {
+            path: p(path),
+            specifier: Default::default(),
+            prim_type: Some(t),
+            index: None,
+        })
+    };
+    stage
+        .transact(&AuthorId::new("user:test").unwrap(), "audio_amp", |tx| {
+            create(tx, "/comps", PrimType::FOLDER)?;
+            create(tx, "/comps/main", PrimType::COMP)?;
+            tx.apply(Op::SetAttr {
+                path: p("/comps/main"),
+                attr: "frame_rate".into(),
+                spec: Some(AttrSpec::with_value(Value::FrameRate(rate))),
+            })?;
+            tx.apply(Op::SetAttr {
+                path: p("/comps/main"),
+                attr: "duration".into(),
+                spec: Some(AttrSpec::with_value(Value::Time(Time::from_seconds(180.0)))),
+            })?;
+            create(tx, "/comps/main/layers", PrimType::FOLDER)?;
+            // Audio Amplitude null layer with 3 Slider Control effects, 10,800 keys each.
+            create(tx, "/comps/main/layers/audio", PrimType::LAYER)?;
+            tx.apply(Op::SetAttr {
+                path: p("/comps/main/layers/audio"),
+                attr: "kind".into(),
+                spec: Some(AttrSpec::with_value(Value::Enum("null".into()))),
+            })?;
+            tx.apply(Op::SetAttr {
+                path: p("/comps/main/layers/audio"),
+                attr: "name".into(),
+                spec: Some(AttrSpec::with_value(Value::String(
+                    "Audio Amplitude".into(),
+                ))),
+            })?;
+            create(tx, "/comps/main/layers/audio/effects", PrimType::FOLDER)?;
+            for (slug, name) in [
+                ("left", "Left Channel"),
+                ("right", "Right Channel"),
+                ("both", "Both Channels"),
+            ] {
+                let fx = format!("/comps/main/layers/audio/effects/{slug}");
+                create(tx, &fx, PrimType::EFFECT)?;
+                tx.apply(Op::SetAttr {
+                    path: p(&fx),
+                    attr: "name".into(),
+                    spec: Some(AttrSpec::with_value(Value::String(name.into()))),
+                })?;
+                tx.apply(Op::SetAttr {
+                    path: p(&fx),
+                    attr: "match_name".into(),
+                    spec: Some(AttrSpec::with_value(Value::String(
+                        "ADBE Slider Control".into(),
+                    ))),
+                })?;
+                let mut spec = AttrSpec::default();
+                for i in 0..keys {
+                    spec.keyframes.insert(
+                        rate.frame_to_time(i),
+                        Keyframe::linear(Value::Float((i % 50) as f64)),
+                    );
+                }
+                tx.apply(Op::SetAttr {
+                    path: p(&fx),
+                    attr: "param:0001".into(),
+                    spec: Some(spec),
+                })?;
+            }
+            let exprs = [
+                (
+                    "transform:scale",
+                    "temp = thisComp.layer(\"Audio Amplitude\").effect(\"Both Channels\")(1);\n[temp, temp]",
+                ),
+                (
+                    "transform:opacity",
+                    "thisComp.layer(\"Audio Amplitude\").effect(\"Both Channels\")(\"Slider\")",
+                ),
+                (
+                    "transform:rotation",
+                    "linear(thisComp.layer(\"Audio Amplitude\").effect(\"Both Channels\")(\"Slider\"), 0, 50, 0, 90)",
+                ),
+                (
+                    "transform:rotation",
+                    "thisComp.layer(\"Audio Amplitude\").effect(\"Both Channels\")(\"Slider\").smooth(0.2, 5)",
+                ),
+                (
+                    "transform:rotation",
+                    "thisComp.layer(\"Audio Amplitude\").effect(\"Both Channels\")(\"Slider\").nearestKey(time).value",
+                ),
+                (
+                    "transform:rotation",
+                    "thisComp.layer(\"Audio Amplitude\").effect(\"Both Channels\")(\"Slider\").loopOut()",
+                ),
+            ];
+            for (i, (attr, src)) in exprs.iter().enumerate() {
+                let lp = format!("/comps/main/layers/v{i}");
+                create(tx, &lp, PrimType::LAYER)?;
+                tx.apply(Op::SetAttr {
+                    path: p(&lp),
+                    attr: "kind".into(),
+                    spec: Some(AttrSpec::with_value(Value::Enum("solid".into()))),
+                })?;
+                tx.apply(Op::SetExpression {
+                    path: p(&lp),
+                    attr: (*attr).into(),
+                    expression: Some(bae_model::Expression::new(*src)),
+                })?;
+            }
+            Ok::<_, bae_model::ModelError>(())
+        })
+        .unwrap();
+
+    let comp = p("/comps/main");
+    let both = p("/comps/main/layers/audio/effects/both");
+    let v0 = p("/comps/main/layers/v0");
+    let v5 = p("/comps/main/layers/v5");
+    let mut ev = Evaluator::new();
+
+    bae_anim::count_expressions(true);
+    let t0 = Instant::now();
+    let first = ev.evaluate_comp(&stage, &comp, Time::ZERO).unwrap();
+    let compile = t0.elapsed();
+    assert!(first.errors.is_empty(), "{:?}", first.errors);
+
+    let frames = 30i64;
+    let t1 = Instant::now();
+    for f in 0..frames {
+        let t = rate.frame_to_time(f * 100);
+        let ec = ev.evaluate_comp(&stage, &comp, t).unwrap();
+        assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+    }
+    let eval_comp_per_frame = t1.elapsed() / frames as u32;
+
+    let t2 = Instant::now();
+    for f in 0..frames {
+        let (ec, _) = ev
+            .evaluate_comp_traced(&stage, &comp, rate.frame_to_time(f * 100))
+            .unwrap();
+        assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+    }
+    let eval_traced_per_frame = t2.elapsed() / frames as u32;
+
+    let t3 = Instant::now();
+    for f in 0..frames {
+        let frame = f * 100;
+        let t = rate.frame_to_time(frame);
+        let v = ev
+            .evaluate_attribute(&stage, &both, "param:0001", t)
+            .unwrap();
+        assert_eq!(v, Value::Float((frame % 50) as f64));
+    }
+    let eval_attr_slider = t3.elapsed() / frames as u32;
+
+    let t4 = Instant::now();
+    for f in 0..frames {
+        let frame = f * 100;
+        let t = rate.frame_to_time(frame);
+        let expected = (frame % 50) as f64;
+        let v = ev
+            .evaluate_attribute(&stage, &v0, "transform:scale", t)
+            .unwrap();
+        assert_eq!(v, Value::Vec3([expected, expected, 100.0]));
+    }
+    let eval_attr_expr = t4.elapsed() / frames as u32;
+
+    // loopOut() past the last keyframe cycles from the start without materializing all 10,800 keys.
+    let past_end = rate.frame_to_time(keys + 12);
+    let looped = ev
+        .evaluate_attribute(&stage, &v5, "transform:rotation", past_end)
+        .unwrap();
+    let wrapped_frame = ((keys + 12) as f64) % ((keys - 1) as f64);
+    let expected_loop = wrapped_frame % 50.0;
+    let got_loop = looped.as_f64().expect("numeric loopOut result");
+    assert!(
+        (got_loop - expected_loop).abs() < 0.05,
+        "loopOut past end: got {got_loop}, expected ~{expected_loop}"
+    );
+    assert_eq!(
+        ev.expression_error(&stage, &v0, "transform:scale", Time::ZERO),
+        None
+    );
+
+    let counts = bae_anim::expression_counts();
+    bae_anim::count_expressions(false);
+    println!("compile: {compile:?}");
+    println!("evaluate_comp/frame: {eval_comp_per_frame:?}");
+    println!("evaluate_comp_traced/frame: {eval_traced_per_frame:?}");
+    println!("evaluate_attribute (10,800-key slider)/call: {eval_attr_slider:?}");
+    println!("evaluate_attribute (expr -> slider)/call: {eval_attr_expr:?}");
+    for (src, compiled_n, js_n, err_n) in counts {
+        println!(
+            "  expr {:?}: compiled={compiled_n}, js={js_n}, err={err_n}",
+            src.replace('\n', " ")
+        );
+    }
+    if !cfg!(debug_assertions) {
+        assert!(
+            eval_attr_slider.as_secs_f64() < 5e-4,
+            "evaluate_attribute on 10,800-key slider too slow: {eval_attr_slider:?}"
+        );
+        assert!(
+            eval_comp_per_frame.as_secs_f64() < 2e-3,
+            "evaluate_comp with audio-amplitude expressions too slow: {eval_comp_per_frame:?}"
+        );
+    }
+}

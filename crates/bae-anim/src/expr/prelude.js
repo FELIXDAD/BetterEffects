@@ -703,28 +703,37 @@ Property.prototype = {
     if (type === "continue" && (numKeyframes !== undefined || duration !== undefined)) {
       throw new Error(fn + " does not allow a second argument when argument 1 is \"CONTINUE\"");
     }
-    var ks = this.__keys(), t = __now;
-    if (ks.length === 0) throw new Error("This property has no keyframes");
-    if (ks.length < 2) return this.__pre(t);
+    var len = this.__count(), t = __now;
+    if (len === 0) throw new Error("This property has no keyframes");
+    if (len < 2) return this.__pre(t);
     if (byDuration) duration = duration || 0;
     // The last keyframe of a layer that runs backwards is the comp's first: after it is before
     // that, and a number of seconds back from it is ahead of it (AE 26.2.1).
-    if (ks[0].time > ks[ks.length - 1].time) {
-      ks = ks.slice().reverse();
+    var tFirst = this.__one(0).time, tLast = this.__one(len - 1).time;
+    var reversed = tFirst > tLast;
+    if (reversed) {
+      var tmp = tFirst; tFirst = tLast; tLast = tmp;
       out = !out;
       if (byDuration) duration = -duration;
     }
+    var count = numKeyframes !== undefined ? +numKeyframes : 0;
+    var self = this;
+    var keyTime = function (i) {
+      if (i === 0) return tFirst;
+      if (i === len - 1) return tLast;
+      return self.__one(reversed ? len - 1 - i : i).time;
+    };
     var first, last;
     var bounds = byDuration && !duration ? __layerInfo(this.__c, this.__l) : null;
     if (out) {
-      last = ks[ks.length - 1].time;
+      last = tLast;
       first = bounds ? Math.min(bounds.inPoint, bounds.outPoint) : byDuration ? last - duration
-        : ks[numKeyframes > 0 && numKeyframes < ks.length ? ks.length - 1 - numKeyframes : 0].time;
+        : keyTime(count > 0 && count < len ? len - 1 - count : 0);
       if (t <= last) return this.__pre(t);
     } else {
-      first = ks[0].time;
+      first = tFirst;
       last = bounds ? Math.max(bounds.inPoint, bounds.outPoint) : byDuration ? first + duration
-        : ks[numKeyframes > 0 && numKeyframes < ks.length ? numKeyframes : ks.length - 1].time;
+        : keyTime(count > 0 && count < len ? count : len - 1);
       if (t >= first) return this.__pre(t);
     }
     var span = last - first;

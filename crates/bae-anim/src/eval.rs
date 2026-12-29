@@ -245,6 +245,27 @@ impl Prop {
         Some(prop.counting(view, attr).within(view, attr))
     }
 
+    /// Sample `spec`'s non-expression value at layer time `t`, compiling only
+    /// the keyframes bracketing `t` ([`Curve::around`]) instead of the whole
+    /// curve. Matches `Prop::from_spec(...).sample` with `js: None`.
+    fn sample_spec_at(spec: &AttrSpec, view: &PrimView<'_>, attr: &str, t: Time) -> Option<Value> {
+        if let Some(curve) = Curve::around(&spec.keyframes, schema::curve_kind(attr, spec), t) {
+            let mut prop = Prop::Curve(Box::new(curve));
+            prop = prop.counting(view, attr).within(view, attr);
+            let cx = Cx {
+                comp: 0,
+                layer: 0,
+                ct: t,
+                lt: t,
+                js: None,
+            };
+            return Some(prop.sample(&cx));
+        }
+        spec.value
+            .clone()
+            .or_else(|| default_of(view.prim_type(), attr))
+    }
+
     /// With the keyframes of an effect's whole-number slider passing through the
     /// numbers ([`Curve::counting`]).
     fn counting(self, view: &PrimView<'_>, attr: &str) -> Prop {
@@ -3870,7 +3891,7 @@ impl Evaluator {
             if remapped && spec.is_animated() {
                 // The value at the layer's time, whatever pre-comp time shows.
                 let kind = crate::schema::curve_kind(&p.attr, &spec);
-                if let Some(curve) = Curve::new(&spec.keyframes, kind) {
+                if let Some(curve) = Curve::around(&spec.keyframes, kind, layer_time) {
                     spec.value = Some(curve.sample(layer_time));
                     spec.keyframes.clear();
                     held = true;
@@ -4096,6 +4117,37 @@ impl Evaluator {
         let view = stage
             .prim(prim)
             .ok_or_else(|| EvalError::NoSuchPrim(prim.clone()))?;
+        let prim_type = view.prim_type();
+        let spec = with_overrides(&self.overrides, || spec_of(&view, attr));
+        let has_expr = |s: &AttrSpec| {
+            s.expression
+                .as_ref()
+                .is_some_and(|e| e.enabled && !e.source.trim().is_empty())
+        };
+        if let Some(spec) = spec.as_deref().filter(|s| has_expr(s))
+            && let Some((layer, comp)) = enclosing_layer(stage, prim)
+        {
+            let (v, mut reads) = self.evaluate_expression_attribute(
+                stage,
+                &comp,
+                &layer,
+                prim,
+                attr,
+                time,
+                || {
+                    Prop::from_spec(spec, &view, attr)
+                        .map(|prop| prop.shared(crate::effect_params::share(&view, attr)))
+                },
+                trace,
+            );
+            if trace {
+                let own = own();
+                if let Err(i) = reads.binary_search(&own) {
+                    reads.insert(i, own);
+                }
+            }
+            return Ok((v, reads));
+        }
         let local = match enclosing_layer(stage, prim) {
             Some((layer, comp)) => {
                 let lv = stage.prim(&layer).expect("enclosing layer exists");
@@ -4106,38 +4158,17 @@ impl Evaluator {
             }
             None => time,
         };
-        let prim_type = view.prim_type();
-        let prop = match with_overrides(&self.overrides, || spec_of(&view, attr)) {
-            Some(spec) => Prop::from_spec(&spec, &view, attr)
-                .map(|prop| prop.shared(crate::effect_params::share(&view, attr))),
-            None => None,
+        let value = match spec.as_deref() {
+            Some(spec) => Prop::sample_spec_at(spec, &view, attr, local)
+                .or_else(|| has_expr(spec).then_some(Value::Float(0.0))),
+            None => default_of(prim_type, attr),
         }
-        .or_else(|| default_of(prim_type, attr).map(Prop::Static))
         .ok_or_else(|| EvalError::NoValue {
             prim: prim.clone(),
             attr: attr.to_owned(),
         })?;
-        if let (Prop::Expr(_), Some((layer, comp))) = (&prop, enclosing_layer(stage, prim)) {
-            let (v, mut reads) = self.evaluate_expression_attribute(
-                stage, &comp, &layer, prim, attr, time, &prop, trace,
-            );
-            if trace {
-                let own = own();
-                if let Err(i) = reads.binary_search(&own) {
-                    reads.insert(i, own);
-                }
-            }
-            return Ok((v, reads));
-        }
-        let cx = Cx {
-            comp: 0,
-            layer: 0,
-            ct: time,
-            lt: local,
-            js: None,
-        };
         let reads = if trace { vec![own()] } else { Vec::new() };
-        Ok((prop.sample(&cx), reads))
+        Ok((value, reads))
     }
 
     /// The error `attr`'s enabled expression on `prim` gives at comp time
@@ -4153,12 +4184,23 @@ impl Evaluator {
     ) -> Option<String> {
         let view = stage.prim(prim)?;
         let spec = spec_of(&view, attr)?;
-        spec.expression.as_ref().filter(|e| e.enabled)?;
+        spec.expression
+            .as_ref()
+            .filter(|e| e.enabled && !e.source.trim().is_empty())?;
         let (layer, comp) = enclosing_layer(stage, prim)?;
-        let prop =
-            Prop::from_spec(&spec, &view, attr)?.shared(crate::effect_params::share(&view, attr));
-        let (_, result) =
-            self.run_expression_attribute(stage, &comp, &layer, prim, attr, time, &prop, false);
+        let (_, result) = self.run_expression_attribute(
+            stage,
+            &comp,
+            &layer,
+            prim,
+            attr,
+            time,
+            || {
+                Prop::from_spec(&spec, &view, attr)
+                    .map(|prop| prop.shared(crate::effect_params::share(&view, attr)))
+            },
+            false,
+        );
         result?
             .errors
             .into_iter()
@@ -4178,7 +4220,7 @@ impl Evaluator {
         prim: &PrimPath,
         attr: &str,
         time: Time,
-        fallback: &Prop,
+        fallback: impl FnOnce() -> Option<Prop>,
         trace: bool,
     ) -> (Value, Vec<crate::ExprRead>) {
         let (v, result) =
@@ -4201,16 +4243,18 @@ impl Evaluator {
         prim: &PrimPath,
         attr: &str,
         time: Time,
-        fallback: &Prop,
+        fallback: impl FnOnce() -> Option<Prop>,
         trace: bool,
     ) -> (Value, Option<expr::ScopeResult>) {
         let Ok(compiled) = self.compiled(stage, comp) else {
-            let v = fallback.sample(&Cx {
-                comp: 0,
-                layer: 0,
-                ct: time,
-                lt: time,
-                js: None,
+            let v = fallback().map_or(Value::Float(0.0), |prop| {
+                prop.sample(&Cx {
+                    comp: 0,
+                    layer: 0,
+                    ct: time,
+                    lt: time,
+                    js: None,
+                })
             });
             return (v, None);
         };
@@ -4223,15 +4267,23 @@ impl Evaluator {
                     Some(i) => (i, compiled.layers[i].timing.layer_time(time)),
                     None => (0, time),
                 };
-                let prop = index
-                    .and_then(|i| compiled.layers[i].find_prop(prim.as_str(), attr))
-                    .unwrap_or(fallback);
-                prop.sample(&Cx {
-                    comp: id,
-                    layer: li,
-                    ct: time,
-                    lt,
-                    js: Some(ctx),
+                let owned;
+                let prop =
+                    match index.and_then(|i| compiled.layers[i].find_prop(prim.as_str(), attr)) {
+                        Some(prop) => Some(prop),
+                        None => {
+                            owned = fallback();
+                            owned.as_ref()
+                        }
+                    };
+                prop.map_or(Value::Float(0.0), |prop| {
+                    prop.sample(&Cx {
+                        comp: id,
+                        layer: li,
+                        ct: time,
+                        lt,
+                        js: Some(ctx),
+                    })
                 })
             })
         });

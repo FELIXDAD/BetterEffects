@@ -188,11 +188,21 @@ pub fn curve_kind(attr: &str, spec: &AttrSpec) -> CurveKind {
         attr,
         transform::ANCHOR_POINT | transform::POSITION | transform::POINT_OF_INTEREST
     );
-    let tangents = || {
-        let mut keys = spec.keyframes.values();
-        keys.any(|k| k.spatial_in.is_some() || k.spatial_out.is_some())
-    };
-    if known || tangents() {
+    if known {
+        return CurveKind::Spatial;
+    }
+    let point = spec.keyframes.values().next().is_some_and(|k| {
+        matches!(
+            k.value,
+            bae_model::Value::Vec2(_) | bae_model::Value::Vec3(_)
+        )
+    });
+    if point
+        && spec
+            .keyframes
+            .values()
+            .any(|k| k.spatial_in.is_some() || k.spatial_out.is_some())
+    {
         CurveKind::Spatial
     } else {
         CurveKind::PerDimension
