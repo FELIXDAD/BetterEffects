@@ -440,6 +440,9 @@ pub struct RenderLayer {
     /// depends only on the switches that could make it show
     /// ([`Dependency::INACTIVE`]), not on its content.
     pub inert: bool,
+    /// A layer that is only heard: whatever it says, no picture changes but that of an effect
+    /// that listens or asks about it.
+    pub sound: bool,
     /// A pre-comp that was left out, as nobody sees it: its comp is there without its layers
     /// ([`bae_anim::EvaluatedComp::unseen`]). Who needs its picture after all asks for the comp
     /// again ([`crate::graph::CompFrames::comp_beyond`]).
@@ -655,6 +658,7 @@ impl RenderLayer {
             visible: true,
             active: true,
             inert: false,
+            sound: false,
             unseen: false,
             adjustment: false,
             masks: Vec::new(),

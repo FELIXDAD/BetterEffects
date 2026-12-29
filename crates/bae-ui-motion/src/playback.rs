@@ -500,6 +500,7 @@ impl DisplayCache {
         gpu_budget: u64,
         ram_budget: u64,
         order: Option<PlayOrder>,
+        listens: bool,
     ) {
         self.fit(gpu_budget, ram_budget, order);
         if self.scene.as_ref() == Some(key) {
@@ -515,7 +516,8 @@ impl DisplayCache {
             let ram = std::mem::replace(&mut self.ram, none);
             self.kept.put(old.clone(), ram);
         }
-        self.kept.follow(stage, key);
+        let heard = |c: &bae_model::Change| !listens && only_heard(stage, c);
+        self.kept.follow(stage, key, heard);
         // Frames an edit may have changed stay, checked by their content key
         // before they are shown again: an edit that changes nothing drawn
         // (an empty layer, a hidden one) keeps them all.
@@ -528,9 +530,9 @@ impl DisplayCache {
             && let Some(changes) = stage.changes_since(old.revision)
         {
             for event in changes {
-                self.frames
-                    .suspect_with(event, |p| new_layer_span(stage, p));
-                self.ram.suspect_with(event, |p| new_layer_span(stage, p));
+                let span = |p: &PrimPath| new_layer_span(stage, p);
+                self.frames.suspect_with(event, span, heard);
+                self.ram.suspect_with(event, span, heard);
             }
         } else {
             self.frames.clear();
@@ -623,6 +625,26 @@ fn new_layer_span(stage: &Stage, path: &PrimPath) -> Option<TimeRange> {
     }
     let timing = bae_motion::query::layer_timing(stage, path);
     Some(TimeRange::new(timing.in_point, timing.out_point))
+}
+
+/// Whether an edit changes only what is heard: how loud a layer is, or anything about one
+/// that is a sound and nothing else.
+fn only_heard(stage: &Stage, change: &bae_model::Change) -> bool {
+    use bae_model::Change;
+    let own = match change {
+        Change::AttrChanged { attr, .. } => Some(attr.as_str()),
+        Change::PrimCreated { .. } => None,
+        _ => return false,
+    };
+    let Some(layer) = bae_motion::query::owning_layer(stage, change.path()) else {
+        return false;
+    };
+    match own.filter(|_| *change.path() == layer) {
+        Some("audio:levels" | "audio_enabled") => true,
+        // (What it was before may have shown.)
+        Some("kind") => false,
+        _ => bae_motion::query::layer_kind(stage, &layer).as_deref() == Some("audio"),
+    }
 }
 
 /// Where playback stands, to tell which RAM preview frames it needs last.
@@ -1172,6 +1194,9 @@ struct Shared {
     kept: std::sync::atomic::AtomicU64,
     /// Frames drawn (not taken from a cache).
     rendered: std::sync::atomic::AtomicU64,
+    /// An effect in one of the frames goes by what is heard ([`bae_render::Renderer::listens`]):
+    /// from then on they are all checked after an edit of a sound, too.
+    listens: std::sync::atomic::AtomicBool,
     /// Tests: how much longer each frame takes to draw, in milliseconds.
     #[cfg(test)]
     slower: std::sync::atomic::AtomicU64,
@@ -1795,6 +1820,9 @@ impl PlaybackPreview {
             gpu,
             ram_budget_now(&self.shared, reserved_gb, explicit),
             PlayOrder::playing(time, range, looping, reverse, rate),
+            self.shared
+                .listens
+                .load(std::sync::atomic::Ordering::Relaxed),
         );
         let frame_key = key.frame(time);
         let replaced = !kept_scene && state.demand.as_ref().is_none_or(|d| d.scene.key != key);
@@ -2489,6 +2517,15 @@ fn render_worker(
         // The trace adds expressions and the shutter's off-center samples.
         let deps = job.rc.dependencies();
         let reads = Arc::new(job.reads);
+        let hears = |engine: &RenderEngine| {
+            let listens = &shared.listens;
+            if !listens.load(std::sync::atomic::Ordering::Relaxed)
+                && engine.renderer.listens(&job.rc)
+            {
+                listens.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        };
+        hears(&engine);
         // A frame kept through an edit: shown again without drawing when its
         // content key is unchanged, dropped when it is not.
         let frame_key = job.scene.key.frame(job.time);
@@ -2727,6 +2764,8 @@ fn render_worker(
                 shared.changed.notify_all();
             }
             Ok(Some((slot, temporal))) => {
+                // (A plug-in may have asked for the first time.)
+                hears(&engine);
                 if same.is_none() {
                     shared
                         .rendered
