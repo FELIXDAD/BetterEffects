@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use crate::binary::{made_by_adobe, read_plugin, registers_itself};
 use crate::pipl::{CodeArch, PluginDescriptor, PluginKind};
 use bae_model::ColdSort;
+use bae_platform::entries::{Entry, Kind};
 
 /// The architecture BAE runs on.
 pub const ARCH: CodeArch = if cfg!(windows) {
@@ -468,14 +469,14 @@ fn documents() -> Vec<PathBuf> {
     found
 }
 
-fn is_plugin(path: &Path) -> bool {
+fn is_plugin(path: &Path, is_dir: impl Fn() -> bool) -> bool {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase);
     match ext.as_deref() {
         Some("aex") => cfg!(windows),
-        Some("plugin" | "bundle") => cfg!(target_os = "macos") && path.is_dir(),
+        Some("plugin" | "bundle") => cfg!(target_os = "macos") && is_dir(),
         _ => false,
     }
 }
@@ -518,7 +519,7 @@ impl Default for Walked {
 
 fn walk(dir: &Path, depth: usize, out: &mut Walked) {
     use std::io::ErrorKind::{NotADirectory, NotFound};
-    let entries = match std::fs::read_dir(dir) {
+    let mut entries = match bae_platform::entries::of(dir) {
         Ok(entries) => entries,
         Err(e) => {
             if !matches!(e.kind(), NotFound | NotADirectory) {
@@ -530,19 +531,19 @@ fn walk(dir: &Path, depth: usize, out: &mut Walked) {
             return;
         }
     };
-    let mut entries: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-    entries.cold_sort();
-    for path in entries {
+    entries.cold_sort_by(|a, b| a.path.cmp(&b.path));
+    for entry in entries {
+        let path = &entry.path;
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if switched_off(name) {
             continue;
         }
-        if is_plugin(&path) {
-            out.files.push(path);
-        } else if path.is_dir() && depth < DEEPEST && !leads_back(&path) {
-            walk(&path, depth + 1, out);
-        } else if bae_platform::alias::is_one(&path) {
-            follow(&path, depth, out);
+        if is_plugin(path, || entry.is_dir()) {
+            out.files.push(entry.path);
+        } else if entry.is_dir() && depth < DEEPEST && !leads_back(&entry) {
+            walk(path, depth + 1, out);
+        } else if entry.kind == Kind::Alias {
+            follow(path, depth, out);
         }
     }
 }
@@ -564,16 +565,17 @@ fn follow(alias: &Path, depth: usize, out: &mut Walked) {
         });
         return;
     };
-    if is_plugin(&to) {
+    if is_plugin(&to, || to.is_dir()) {
         out.files.push(to);
     } else if to.is_dir() && depth < DEEPEST && out.followed.insert(to.clone()) {
         walk(&to, depth + 1, out);
     }
 }
 
-/// Whether the folder at `path` is a link to one it is in.
-fn leads_back(path: &Path) -> bool {
-    path.is_symlink()
+/// Whether a folder is a link to one it is in.
+fn leads_back(entry: &Entry) -> bool {
+    let path = &entry.path;
+    entry.kind == Kind::Other
         && path.canonicalize().is_ok_and(|to| {
             let here = path.parent().and_then(|p| p.canonicalize().ok());
             here.is_some_and(|here| here.starts_with(&to))

@@ -28,6 +28,7 @@ pub mod console;
 pub mod crash;
 pub mod dirs;
 pub mod disk;
+pub mod entries;
 pub mod links;
 pub mod logging;
 pub mod memory;

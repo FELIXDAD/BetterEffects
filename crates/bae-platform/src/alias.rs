@@ -4,12 +4,16 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Whether the file at `path` is an alias.
+/// Whether what Finder keeps about a file says that it is an alias: its flags are in the ninth
+/// and tenth byte.
 #[cfg(target_os = "macos")]
-pub fn is_one(path: &Path) -> bool {
-    /// Finder's flags of a file are in the ninth and tenth byte; this one says it.
-    const FLAGS: usize = 8;
-    const IS_ALIAS: u8 = 0x80;
+pub(crate) fn says_so(finder: &[u8; 32]) -> bool {
+    finder[8] & 0x80 != 0
+}
+
+/// Whether the file at `path` is an alias. (Of a whole folder: [`crate::entries`].)
+#[cfg(target_os = "macos")]
+pub(crate) fn is_one(path: &Path) -> bool {
     let Some(path) = c_path(path) else {
         return false;
     };
@@ -25,12 +29,12 @@ pub fn is_one(path: &Path) -> bool {
             libc::XATTR_NOFOLLOW,
         )
     };
-    read == info.len() as isize && info[FLAGS] & IS_ALIAS != 0
+    read == info.len() as isize && says_so(&info)
 }
 
 /// See the one of macOS.
 #[cfg(not(target_os = "macos"))]
-pub fn is_one(_: &Path) -> bool {
+pub(crate) fn is_one(_: &Path) -> bool {
     false
 }
 
