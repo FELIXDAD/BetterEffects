@@ -757,17 +757,23 @@ fn register_known(
 }
 
 /// BAE's own effect `own` as AE says it to plug-ins, in AE's Chinese version if `chinese`
-/// (26.2.1 says 双向模糊, 模糊和锐化). The old ones AE keeps for old projects are in a category
-/// that is in no menu; FX Console leaves them out by it.
+/// (26.2.1 says 双向模糊, 模糊和锐化). Those AE has in no menu (the old ones it keeps for old
+/// projects, Paint, Puppet) are in a category that says so; FX Console leaves them out by it.
+/// The controls that come with presets have no category.
 fn as_in_ae(own: &bae_model::EffectDef, chinese: bool) -> InstalledEffect {
+    /// Layer ▸ Camera ▸ Create Stereo 3D Rig brings it.
+    const STEREO: &str = "ADBE Stereo 3D Controls";
     let mut aes = bae_catalog::ae_effects().iter();
     let known = aes.find(|e| e.match_name == own.match_name);
-    let old = known.is_none() && own.category == "Obsolete";
-    let category = match old {
-        true => bae_model::effect::UNLISTED,
-        false => &own.category,
+    let category = match own.category.as_str() {
+        category if known.is_some() || own.plugin.is_some() => category,
+        _ if own.match_name == STEREO => "",
+        "" => "",
+        _ => bae_model::effect::UNLISTED,
     };
-    let chinese_name = known.map(|e| e.name_zh).filter(|_| chinese);
+    let own_chinese = || Some(bae_effects::get(&own.match_name)?.info.name_zh.as_str());
+    let chinese_name = chinese.then(|| known.map(|e| e.name_zh).or_else(own_chinese));
+    let chinese_name = chinese_name.flatten().filter(|name| !name.is_empty());
     let chinese_category = bae_i18n::translation(category).filter(|_| chinese);
     InstalledEffect {
         match_name: own.match_name.clone(),
@@ -1265,19 +1271,26 @@ mod tests {
     /// hides in the category it hides them in.
     #[test]
     fn plug_ins_are_told_of_effects_as_in_ae() {
-        let told = |match_name: &str, name: &str, category: &str, chinese| {
-            let own = bae_model::EffectDef {
-                match_name: match_name.into(),
-                name: name.into(),
-                category: category.into(),
-                plugin: None,
-                params: Vec::new(),
-                thread_safe: true,
-                gpu: true,
+        let told_of =
+            |plugin: Option<&str>, match_name: &str, name: &str, category: &str, chinese| {
+                let own = bae_model::EffectDef {
+                    match_name: match_name.into(),
+                    name: name.into(),
+                    category: category.into(),
+                    plugin: plugin.map(|id| bae_model::effect::PluginRef {
+                        id: id.into(),
+                        version: String::new(),
+                    }),
+                    params: Vec::new(),
+                    thread_safe: true,
+                    gpu: true,
+                };
+                let said = as_in_ae(&own, chinese);
+                assert_eq!(said.match_name, match_name);
+                (said.name, said.category)
             };
-            let said = as_in_ae(&own, chinese);
-            assert_eq!(said.match_name, match_name);
-            (said.name, said.category)
+        let told = |match_name: &str, name: &str, category: &str, chinese| {
+            told_of(None, match_name, name, category, chinese)
         };
         let is = |name: &str, category: &str| (name.to_owned(), category.to_owned());
         let blur = |chinese| {
@@ -1290,9 +1303,42 @@ mod tests {
         };
         assert_eq!(blur(true).0, "\u{53cc}\u{5411}\u{6a21}\u{7cca}");
         assert_eq!(blur(false), is("Bilateral Blur", "Blur & Sharpen"));
-        let old = told("ADBE Box Blur", "Box Blur", "Obsolete", true);
-        assert_eq!(old, is("Box Blur", "_Obsolete"));
-        assert_eq!(told("Vendor", "Glow", "Vendor", true), is("Glow", "Vendor"));
+        let old = |chinese| told("ADBE Box Blur", "Box Blur", "Obsolete", chinese);
+        assert_eq!(old(false), is("Box Blur", "_Obsolete"));
+        assert_eq!(old(true).0, "\u{65b9}\u{6846}\u{6a21}\u{7cca}");
+        // Others' are as they say themselves.
+        let other = told_of(Some("vendor"), "Vendor", "Glow", "Vendor", true);
+        assert_eq!(other, is("Glow", "Vendor"));
+        // All of BAE's own, as AE 26.2.1 lists them (Chinese version, `app.effects`): those of
+        // its menu in their categories, the presets' controls in none, the rest hidden.
+        let menu: std::collections::HashSet<&str> = bae_catalog::ae_effects()
+            .iter()
+            .map(|e| e.match_name)
+            .collect();
+        let mut controls = 0;
+        for own in bae_effects::builtins().iter().map(|own| &own.info) {
+            let said = told(&own.match_name, &own.name, &own.category, true);
+            assert!(!said.0.is_empty(), "{}", own.match_name);
+            let hidden = said.1 == bae_model::effect::UNLISTED;
+            if menu.contains(own.match_name.as_str()) {
+                assert!(!hidden && !said.1.is_empty(), "{}", own.match_name);
+            } else {
+                assert!(hidden || said.1.is_empty(), "{}", own.match_name);
+            }
+            if said.1.is_empty() {
+                controls += 1;
+                assert!(!said.0.is_ascii(), "{}: {}", own.match_name, said.0);
+            }
+        }
+        assert!(controls > 40, "{controls}");
+        assert_eq!(
+            told("ADBE FreePin3", "Puppet", "Distort", false).1,
+            "_Obsolete"
+        );
+        assert_eq!(
+            told("ADBE Paint", "Paint", "Generate", false).1,
+            "_Obsolete"
+        );
     }
 
     /// A first search, with `describe` instead of a runner.
