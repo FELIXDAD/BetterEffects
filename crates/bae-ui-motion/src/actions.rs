@@ -1832,6 +1832,34 @@ pub(crate) fn layer_settings_target(
     }
 }
 
+/// Both the Animation menu and the timeline diamonds act on the same selection.
+pub(crate) fn set_keyframes(cx: &mut PanelContext<'_>, props: &[(PrimPath, String)], now: Time) {
+    let stage = cx.stage;
+    let (remove, targets) = set_keyframe_targets(stage, props, now);
+    if targets.is_empty() {
+        why::say(cx, ids::SET_KEYFRAME, why::NOT_ANIMATED);
+    }
+    if remove {
+        let keys: Vec<KeyRef> = targets
+            .iter()
+            .map(|(p, a)| KeyRef::new(p.clone(), a, query::to_key_time(stage, p, now)))
+            .collect();
+        cx.invoke_with("key.delete", json!({ "keys": keys }));
+    } else {
+        let edits: Vec<_> = targets
+            .iter()
+            .filter_map(|(p, a)| {
+                let kt = query::to_key_time(stage, p, now);
+                let value = query::sample_attr(stage, p, a, kt)?;
+                Some(json!({"path": p, "attr": a, "time": kt, "value": value}))
+            })
+            .collect();
+        if !edits.is_empty() {
+            cx.invoke_with("attr.set_many", json!({"auto_key": true, "edits": edits}));
+        }
+    }
+}
+
 /// Selected layers, or the layers of the selected keyframes.
 /// The layers an action applies to: the selected ones (or those of the
 /// selected keys), never locked ones (AE: menu commands do not act on them).
@@ -3980,29 +4008,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             }
         }
         ids::SET_KEYFRAME => {
-            let (remove, targets) = set_keyframe_targets(stage, &s.selected_props, now);
-            if targets.is_empty() {
-                why::say(cx, id, why::NOT_ANIMATED);
-            }
-            if remove {
-                let keys: Vec<KeyRef> = targets
-                    .iter()
-                    .map(|(p, a)| KeyRef::new(p.clone(), a, query::to_key_time(stage, p, now)))
-                    .collect();
-                cx.invoke_with("key.delete", json!({ "keys": keys }));
-            } else {
-                let edits: Vec<_> = targets
-                    .iter()
-                    .filter_map(|(p, a)| {
-                        let kt = query::to_key_time(stage, p, now);
-                        let value = query::sample_attr(stage, p, a, kt)?;
-                        Some(json!({"path": p, "attr": a, "time": kt, "value": value}))
-                    })
-                    .collect();
-                if !edits.is_empty() {
-                    cx.invoke_with("attr.set_many", json!({"auto_key": true, "edits": edits}));
-                }
-            }
+            set_keyframes(cx, &s.selected_props, now);
         }
         // Effects only (Effect Controls, the Timeline's effect rows): each
         // copy right below its original, the copies selected (AE 26.2).

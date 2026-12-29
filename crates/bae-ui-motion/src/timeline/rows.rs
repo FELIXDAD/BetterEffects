@@ -5,6 +5,38 @@ use super::*;
 use bae_anim::FrameBlending;
 use switches::SwitchValue;
 
+/// Only an explicit property selection containing the clicked row takes precedence
+/// over the usual single-row action (or matching properties of selected layers).
+fn selected_tracks(
+    stage: &Stage,
+    session: &SharedSession,
+    path: &PrimPath,
+    attr: &str,
+) -> Option<Vec<(PrimPath, String)>> {
+    let s = session.lock();
+    let props = &s.selected_props;
+    if props.len() < 2 || !props.iter().any(|(p, a)| p == path && a == attr) {
+        return None;
+    }
+    let tracks: Vec<_> = props
+        .iter()
+        .filter(|(p, a)| {
+            query::locked_layer_of(stage, p).is_none()
+                && stage
+                    .prim(p)
+                    .is_some_and(|v| bae_model::schema::is_animatable(v.prim_type(), a))
+                && bae_model::essential::media_property(stage, p, a).is_none()
+                && crate::effects::layer_stage(stage, p, a).is_none()
+        })
+        .cloned()
+        .collect();
+    // A stale selection on a locked row must not toggle the other tracks.
+    tracks
+        .iter()
+        .any(|(p, a)| p == path && a == attr)
+        .then_some(tracks)
+}
+
 /// Where names have to end: the values under them start with the switches.
 fn values_x(cols: &Cols) -> f32 {
     cols.x(Column::Switches) - 4.0
@@ -1229,7 +1261,9 @@ impl TimelinePanel {
                     }
                 }
                 Some(KeyNav::Toggle) => {
-                    if on_key {
+                    if let Some(props) = selected_tracks(stage, session, path, attr) {
+                        actions::set_keyframes(cx, &props, now);
+                    } else if on_key {
                         cx.invoke_with(
                             "key.delete",
                             json!({"keys": [KeyRef::new(path.clone(), attr, key_now)]}),
@@ -1279,6 +1313,10 @@ impl TimelinePanel {
                     "attr.set_expression",
                     json!({"path": path, "attr": attr, "source": source}),
                 );
+            } else if !animated && let Some(props) = selected_tracks(stage, session, path, attr) {
+                // Enabling animation adds only missing keys. Turning a stopwatch off
+                // must never erase the animation of other selected properties.
+                actions::set_keyframes(cx, &props, now);
             } else {
                 // AE: one of several selected layers answers for all of them.
                 let peers = common::edit_peers(stage, session, path, attr);

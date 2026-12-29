@@ -229,3 +229,70 @@ fn auto_keyframe_keys_edited_numbers() {
         Some(Value::Float(40.0))
     );
 }
+
+#[test]
+fn selected_properties_share_stopwatch_and_diamond_clicks() {
+    use crate::timeline::{Column, ROW_H, RowKind};
+    let mut h = H::new();
+    let layer = h.layer.clone();
+    let other = path(&h.run("layer.create", json!({"comp": h.comp, "kind": "solid"}))["path"]);
+    h.run(
+        "attr.set",
+        json!({"path":other,"attr":"locked","value":{"type":"bool","value":true}}),
+    );
+    let mut tl = h.bars();
+    {
+        let session = h.session();
+        let mut s = session.lock();
+        s.reveal.insert(
+            layer.clone(),
+            crate::session::Reveal::Attrs(vec![POS.into(), ROT.into()]),
+        );
+        s.selected_props = vec![
+            (layer.clone(), POS.into()),
+            (layer.clone(), ROT.into()),
+            (other.clone(), ROT.into()),
+        ];
+    }
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let (cols, at) = tl.last_cols.as_ref().unwrap();
+    let (index, row) = tl
+        .rows
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .enumerate()
+        .find(|(_, r)| matches!(&r.kind, RowKind::Prop { attr, .. } if attr == POS))
+        .unwrap();
+    let y = at.y + (index as f32 + 0.5) * ROW_H;
+    let watch = pos2(
+        at.x + cols.x(Column::Name) + 14.0 * row.depth as f32 + 6.0,
+        y,
+    );
+    let diamond = pos2(at.x + cols.x(Column::Av) + 19.5, y);
+    let start = h.click(&mut tl, watch, Modifiers::NONE);
+    assert_eq!(start.invocations.len(), 1);
+    h.apply(&start);
+    assert_eq!(h.times(POS), [0]);
+    assert_eq!(h.times(ROT), [0]);
+    assert!(!query::attr_spec(&h.stage, &other, ROT).is_some_and(|a| a.is_animated()));
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    h.session().lock().set_time(&info, Time(SEC));
+    h.run(
+        "attr.set_at",
+        json!({"path":layer,"attr":ROT,"time":SEC,"value":float(45.)}),
+    );
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let add = h.click(&mut tl, diamond, Modifiers::NONE);
+    h.apply(&add);
+    assert_eq!(h.times(POS), [0, SEC]);
+    assert_eq!(h.spec(ROT).keyframes[&Time(SEC)].value, Value::Float(45.));
+    let remove = h.click(&mut tl, diamond, Modifiers::NONE);
+    h.apply(&remove);
+    assert_eq!(h.times(POS), [0]);
+    assert_eq!(h.times(ROT), [0]);
+    h.undo();
+    assert_eq!(h.times(POS), [0, SEC]);
+    assert_eq!(h.times(ROT), [0, SEC]);
+}
