@@ -161,8 +161,6 @@ impl Limits {
             Level::Medium => Limits {
                 most: (6 * GIB).min(shared.saturating_mul(2)),
                 drawn_least: 256 * MIB,
-                frames: 2,
-                decoders: 4,
                 plug_in_processes: 4,
                 play_pixels: 1920 * 1080,
                 ..USUAL
