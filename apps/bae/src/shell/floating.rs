@@ -420,6 +420,13 @@ impl Floats {
         (self.windows.values()).map(|f| (f.surface.format(), f.surface.color_space()))
     }
 
+    /// The UI's text size changed: every window's pointer in the new points.
+    pub fn point_again(&mut self) {
+        for f in self.windows.values_mut() {
+            super::point_again(&mut f.state, &f.window);
+        }
+    }
+
     pub fn window(&self, id: ViewportId) -> Option<&Arc<Window>> {
         self.windows.get(&id).map(|f| &f.window)
     }

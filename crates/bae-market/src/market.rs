@@ -9,6 +9,7 @@ use bae_platform::AppDirs;
 use bae_platform::links::REPOSITORY;
 use bae_platform::settings::write_atomic;
 use bae_plugin::PluginManifest;
+use bae_plugin::advice::same_major;
 use bae_plugin::manifest::MANIFEST_FILE;
 use bae_update::signature::{from_hex, measure};
 use bae_update::{Problem as Fetching, fetch, unpack};
@@ -153,15 +154,6 @@ fn pictures_in(folder: &Path) -> Vec<(PathBuf, String)> {
         Some((picture, sha256))
     });
     found.collect()
-}
-
-/// Whether `new` draws what `old` did, by their numbers.
-fn same_major(old: &semver::Version, new: &semver::Version) -> bool {
-    let first = |v: &semver::Version| match v.major {
-        0 => (0, v.minor),
-        major => (major, 0),
-    };
-    first(old) == first(new)
 }
 
 /// Where a newer version comes from: the place the installed one is from, no other.

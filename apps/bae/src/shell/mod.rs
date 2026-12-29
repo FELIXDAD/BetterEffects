@@ -51,6 +51,8 @@ mod seen;
 pub(crate) mod system_color;
 mod upkeep;
 #[cfg(windows)]
+mod win_close;
+#[cfg(windows)]
 mod win_dpi;
 #[cfg(windows)]
 mod win_import;
@@ -3396,6 +3398,42 @@ impl Shell {
         }
     }
 
+    /// The main window was asked to close: a floating panel drawn in it goes instead, where that
+    /// one is meant ([`win_close`]); whether one was.
+    #[cfg(windows)]
+    fn close_floating_panel(&mut self) -> bool {
+        let Some(view) = &self.view else {
+            return false;
+        };
+        if view.native || self.workspace.modal_open(self.app.resources()) {
+            return false;
+        }
+        let Some(by) = dialogs::hwnd(&view.window).and_then(win_close::meant) else {
+            return false;
+        };
+        let at = pointer_over(&view.window).map(|at| at / view.egui_ctx.zoom_factor());
+        let dock = self.workspace.dock_mut();
+        let under = at.and_then(|at| dock.floating_at(&view.egui_ctx, at));
+        // (A click in an extension's page is not heard by the dock.)
+        let worked_in = dock.floating_with(self.cep.with_keyboard());
+        let floating = match by {
+            win_close::By::Key => worked_in.or(under),
+            win_close::By::Pointer => under.or(worked_in),
+        };
+        tracing::info!(
+            ?by,
+            ?under,
+            ?worked_in,
+            "the main window was asked to close"
+        );
+        let Some(floating) = floating else {
+            return false;
+        };
+        dock.close_floating(floating);
+        view.window.request_redraw();
+        true
+    }
+
     /// Runs the invocations collected since the last call: edits first, file
     /// commands and Quit after them — and, while a value is being typed, only
     /// after the frame in which ending the edit commits it ([`CommitGate`]).
@@ -4254,6 +4292,23 @@ impl Shell {
         Some(self.passed? + seen::PACE)
     }
 
+    /// Preferences ▸ Appearance ▸ UI Text Size (the open dialog's choice
+    /// too), before this frame's input is made: every window's is in points.
+    fn sync_ui_scale(&mut self) {
+        let scale = self.prefs.display().ui_scale();
+        let Some(view) = self.view.as_mut() else {
+            return;
+        };
+        if !bae_ui::theme::set_ui_scale(&view.egui_ctx, scale) {
+            return;
+        }
+        window_state::limit(&view.window, scale);
+        // egui-winit keeps the pointer in the old points until it moves: the
+        // next click would land beside it.
+        point_again(&mut view.egui_state, &view.window);
+        self.floats.borrow_mut().point_again();
+    }
+
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         // Floating windows on: every window asking draws one frame (it draws
         // them all).
@@ -4281,6 +4336,7 @@ impl Shell {
         if let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>() {
             session.lock().set_window_seen(!hidden);
         }
+        self.sync_ui_scale();
         if let Some(locks) = self.app.resource::<bae_ui::keylocks::KeyLocks>() {
             locks.set_caps_lock(caps_lock::on());
         }
@@ -5046,6 +5102,20 @@ fn pointer_over(window: &Window) -> Option<egui::Pos2> {
     }
 }
 
+/// Tells `state` again where the pointer is over `window`, in today's points.
+fn point_again(state: &mut egui_winit::State, window: &Window) {
+    if state.is_pointer_in_window()
+        && let Some(at) = pointer_over(window)
+    {
+        let at = at * window.scale_factor() as f32;
+        let moved = WindowEvent::CursorMoved {
+            device_id: winit::event::DeviceId::dummy(),
+            position: winit::dpi::PhysicalPosition::new(at.x.into(), at.y.into()),
+        };
+        let _ = state.on_window_event(window, &moved);
+    }
+}
+
 /// Gives `event` to a window's egui state, with the shell's key fixes
 /// (Shift+numpad keys, numpad keys of their own); returns egui-winit's
 /// response and where the event's egui events start in the state's input.
@@ -5549,6 +5619,10 @@ impl ApplicationHandler<UserEvent> for Shell {
                 view.window.request_redraw();
             }
             WindowEvent::CloseRequested => {
+                #[cfg(windows)]
+                if self.close_floating_panel() {
+                    return;
+                }
                 // Through the dispatch: unsaved changes are asked about first.
                 self.pending.push(Invocation::new(ids::QUIT));
             }

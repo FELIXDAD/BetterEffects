@@ -1,0 +1,2 @@
+4 acceptance::timeline::small_windows acceptance::layout acceptance::text_size acceptance::narrow_window acceptance::collab_faces
+1 acceptance::vision::content_aware_fill_generates acceptance::vision::freeze_bakes acceptance::vision::reference_frame

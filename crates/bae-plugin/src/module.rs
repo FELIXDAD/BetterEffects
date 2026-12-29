@@ -30,7 +30,9 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 use parking_lot::Mutex;
 
 use crate::diag::Diagnostic;
-use crate::host::{AppEffectRegistries, LoadError, PluginDir, PluginHost, Scope, UnloadReport};
+use crate::host::{
+    AppEffectRegistries, Candidate, LoadError, PluginDir, PluginHost, Scope, UnloadReport,
+};
 use crate::package::{DirSource, Package, PackageSource};
 use crate::settings::PluginSettings;
 use crate::trial::Trials;
@@ -316,7 +318,7 @@ pub fn run(ctx: &mut SubcommandContext<'_>) -> anyhow::Result<ExitCode> {
         .unwrap_or_default();
     match ctx.matches.subcommand() {
         Some(("runner", _)) => Ok(crate::native::runner_main()),
-        Some(("check", m)) => check(m),
+        Some(("check", m)) => check(m, &dirs),
         Some(("list", m)) => {
             let runtime = ctx.app.resource::<PluginRuntime>();
             list(m, &dirs, runtime)
@@ -358,7 +360,7 @@ pub fn args(cmd: Command) -> Command {
 }
 
 /// `bae plugin check`: exit 0 when every package loads (warnings allowed).
-fn check(m: &ArgMatches) -> anyhow::Result<ExitCode> {
+fn check(m: &ArgMatches, dirs: &[PluginDir]) -> anyhow::Result<ExitCode> {
     let mut ok = true;
     for dir in m.get_many::<PathBuf>("dirs").into_iter().flatten() {
         let shown = dir.display();
@@ -388,7 +390,9 @@ fn check(m: &ArgMatches) -> anyhow::Result<ExitCode> {
                         effects.join(", ")
                     }
                 );
-                let advice = crate::advice::advise(&p);
+                let mut advice = crate::advice::advise(&p);
+                let before = installed_before(&p, dirs);
+                advice.extend(before.and_then(|before| crate::advice::since(&p, &before)));
                 if !advice.is_empty() {
                     println!("{}", bae_i18n::tr(crate::advice::HEADING));
                 }
@@ -410,6 +414,17 @@ fn check(m: &ArgMatches) -> anyhow::Result<ExitCode> {
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// The version of it that people have, as far as this computer knows: the newest one below that
+/// which is checked.
+fn installed_before(package: &Package, dirs: &[PluginDir]) -> Option<Package> {
+    let number = |c: &Candidate| c.manifest.plugin.version.clone();
+    let found = PluginHost::scan(dirs).candidates.into_iter();
+    let before =
+        found.filter(|c| c.manifest.plugin.id == package.id() && number(c) < *package.version());
+    let before = before.max_by_key(number)?;
+    Package::load(&DirSource::new(before.path)).ok()
 }
 
 /// One row of `bae plugin list`.
