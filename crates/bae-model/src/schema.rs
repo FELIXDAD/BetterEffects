@@ -447,6 +447,9 @@ const LAYER: &[AttrDef] = &[
     prim_ref("text:path")
         .kinds(&["text"])
         .doc("Mask used as the text path."),
+    boolean("text:path_mask_mode", false)
+        .kinds(&["text"])
+        .doc("The mask used as the text path masks by its own mode, as in AE (choosing it sets that to None). Off, in projects from before 0.2.9, its mode is None whatever is written there; it goes on with the next change of the path or of that mode."),
     // AE's Path Options (Text > Path Options) of text on a path.
     boolean("text:reverse_path", false).kinds(&["text"]).animated(),
     boolean("text:perpendicular_to_path", true).kinds(&["text"]).animated(),

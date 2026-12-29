@@ -32,16 +32,6 @@ pub(super) fn matching(nodes: &[Node], needle: &str) -> Vec<Node> {
         .collect()
 }
 
-/// Every group id in `nodes` (all shown open).
-pub(super) fn group_ids(nodes: &[Node], out: &mut HashSet<String>) {
-    for n in nodes {
-        if let Node::Group { id, children, .. } = n {
-            out.insert(id.clone());
-            group_ids(children, out);
-        }
-    }
-}
-
 impl TimelinePanel {
     /// The field in the header row.
     pub(super) fn search_ui(&mut self, ui: &mut Ui, rect: Rect) {

@@ -530,8 +530,12 @@ fn marker(stage: &Stage, owner: &PrimPath, path: &PrimPath, time: Time) -> Json 
     let event = v.value(bae_motion::markers::EVENT_CUE_POINT);
     value["eventCuePoint"] = json!(event.and_then(Value::as_bool) == Some(true));
     value["parameters"] = marker_parameters(&v);
-    let time = secs(query::to_comp_time(stage, owner, time));
-    json!({"path": path, "time": time, "value": value})
+    let at = |t: Time| query::to_comp_time(stage, owner, t);
+    // (In comp time as well, however the layer is stretched: AE.)
+    if let Some(long) = v.value("duration").and_then(Value::as_time) {
+        value["duration"] = json!(secs(Time((at(time + long) - at(time)).0.abs())));
+    }
+    json!({"path": path, "time": secs(at(time)), "value": value})
 }
 
 /// AE's matchName of a shape item, text animator or selector.
@@ -1064,7 +1068,7 @@ impl RunState<'_, '_, '_> {
                 // Unset is the effect's own layer: "None" as its menu says it.
                 self.invoke(
                     "attr.set_at",
-                    json!({ "path": path, "attr": attr, "time": kt, "value": Value::String(String::new()) }),
+                    json!({ "path": path, "attr": attr, "time": kt, "value": Value::String(String::new()), "exact": true }),
                 )?;
             } else {
                 let stage = self.stage();
@@ -1077,7 +1081,7 @@ impl RunState<'_, '_, '_> {
                     .ok_or_else(|| format!("{index} is not a layer of the composition"))?;
                 self.invoke(
                     "attr.set_at",
-                    json!({ "path": path, "attr": attr, "time": kt, "value": Value::PrimRef(layer) }),
+                    json!({ "path": path, "attr": attr, "time": kt, "value": Value::PrimRef(layer), "exact": true }),
                 )?;
             }
         } else if self.is_path_param(&path, &attr) {
@@ -1106,7 +1110,7 @@ impl RunState<'_, '_, '_> {
                 let v = mask.map_or(Value::String(String::new()), Value::PrimRef);
                 self.invoke(
                     "attr.set_at",
-                    json!({ "path": path, "attr": attr, "time": kt, "value": v }),
+                    json!({ "path": path, "attr": attr, "time": kt, "value": v, "exact": true }),
                 )?;
             }
         } else {
@@ -1133,7 +1137,7 @@ impl RunState<'_, '_, '_> {
             };
             self.invoke(
                 "attr.set_at",
-                json!({ "path": path, "attr": attr, "time": kt, "value": v }),
+                json!({ "path": path, "attr": attr, "time": kt, "value": v, "exact": true }),
             )?;
         }
         if key && !animated {
@@ -1167,7 +1171,7 @@ impl RunState<'_, '_, '_> {
             }
         };
         if !edits.is_empty() {
-            self.invoke("attr.set_many", json!({ "edits": edits }))?;
+            self.invoke("attr.set_many", json!({ "edits": edits, "exact": true }))?;
         }
         Ok(())
     }
@@ -1185,7 +1189,7 @@ impl RunState<'_, '_, '_> {
                 .ok_or("the property has no value")?;
             self.invoke(
                 "attr.set_at",
-                json!({ "path": path, "attr": attr, "time": kt, "value": v }),
+                json!({ "path": path, "attr": attr, "time": kt, "value": v, "exact": true }),
             )?;
         } else {
             if query::attr_spec(self.stage(), &path, &attr).is_none_or(|s| s.value.is_none()) {
@@ -1193,7 +1197,7 @@ impl RunState<'_, '_, '_> {
                 if let Some(v) = self.sample(&path, &attr, t) {
                     self.invoke(
                         "attr.set_at",
-                        json!({ "path": path, "attr": attr, "time": kt, "value": v }),
+                        json!({ "path": path, "attr": attr, "time": kt, "value": v, "exact": true }),
                     )?;
                 }
             }
@@ -2347,7 +2351,11 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             if let Some(style) = style_value(&p, &attr).filter(|_| !s.stage().has_prim(&p)) {
                 return Ok(style_to_script(style, &style.initial()));
             }
-            view(s.stage(), &p)?;
+            let prim = view(s.stage(), &p)?;
+            // (A mask's as it is drawn, `bae_motion::text_path::MASK_MODE`.)
+            if attr == "mode" && prim.is_a(&PrimType::MASK) {
+                return Ok(json!(bae_motion::text_path::mask_mode(s.stage(), &p)));
+            }
             let t = seconds(args, "time").unwrap_or_else(|| s.now(&p));
             let value = if args["preExpression"].as_bool() == Some(true) {
                 s.sample(&p, &attr, t)
@@ -2504,13 +2512,15 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
         }
         "setMarker" => {
             let owner = path(args, "path")?;
-            let t = s.key_time(&owner, seconds(args, "time").ok_or("expected marker time")?);
+            let at = seconds(args, "time").ok_or("expected marker time")?;
+            let t = s.key_time(&owner, at);
             let value = arg(args, "value")?;
             let mut params = json!({"time": t});
             for (js, attr) in MARKER_FIELDS {
                 if let Some(field) = value.get(js) {
                     params[attr] = if attr == "duration" {
-                        json!(flicks(field.as_f64().ok_or("expected marker duration")?))
+                        let long = field.as_f64().ok_or("expected marker duration")?;
+                        json!(Time((s.key_time(&owner, at + long) - t).0.abs()))
                     } else { field.clone() };
                 }
             }

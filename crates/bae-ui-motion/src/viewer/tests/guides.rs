@@ -36,7 +36,8 @@ fn rulers_guides_and_snapping_to_guides() {
     assert!(h.session().lock().view_options.guides, "shown again");
     // Snap to Guides: grabbed near its top edge (y 130 is the nearest feature),
     // dragged up 26 px to 104, the solid's top snaps to the guide.
-    tool_action(&h, "motion.view.snap_to_guides", json!({}));
+    // (On from the start, as in AE.)
+    assert!(h.session().lock().view_options.snap_guides);
     h.select(&[&solid]);
     h.frame(Vec::new(), Modifiers::NONE);
     let r = h.drag((320.0, 140.0), (320.0, 114.0), Modifiers::NONE);
@@ -276,7 +277,6 @@ fn dragged_mask_vertices_snap_to_guides() {
         "attr.set",
         json!({"path": comp, "attr": "guides", "value": {"type": "float_list", "value": [1.0, x + 30.0]}}),
     );
-    tool_action(&h, "motion.view.snap_to_guides", json!({}));
     h.select(&[&a]);
     h.tools().lock().set(Tool::Selection);
     h.click(x, y, Modifiers::NONE);
@@ -286,4 +286,30 @@ fn dragged_mask_vertices_snap_to_guides() {
     let moved = h.bezier(&mask).vertices[2];
     assert!((moved[0] + 220.0 - (x + 30.0)).abs() < 1e-6, "{moved:?}");
     assert!((moved[1] + 130.0 - (y + 5.0)).abs() < 1e-6, "{moved:?}");
+}
+
+/// AE 26.2.1: the Pan Behind tool's anchor point snaps to a guide, without Cmd/Ctrl; one
+/// that is not shown pulls at nothing.
+#[test]
+fn a_dragged_anchor_point_snaps_to_guides() {
+    let mut h = H::new();
+    let a = h.solid([100.0, 100.0], [320.0, 180.0]);
+    let comp = h.comp.clone();
+    h.run(
+        "attr.set",
+        json!({"path": comp, "attr": "guides", "value": {"type": "float_list", "value": [1.0, 350.0]}}),
+    );
+    h.select(&[&a]);
+    h.tools().lock().set(Tool::PanBehind);
+    let dragged = |h: &mut H| {
+        h.frame(Vec::new(), Modifiers::NONE);
+        let r = h.drag((320.0, 180.0), (345.0, 184.0), Modifiers::NONE);
+        h.apply(&r);
+        let x = h.v3(&a, "transform:position")[0];
+        h.stage.undo(&h.author).unwrap();
+        x
+    };
+    assert!((dragged(&mut h) - 350.0).abs() < 1e-6);
+    h.session().lock().view_options.guides = false;
+    assert!((dragged(&mut h) - 345.0).abs() < 1.0);
 }

@@ -94,6 +94,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Not installed: what was downloaded is not what the plug-in market has. It was deleted.",
         "没有安装：下载到的和插件市场里的不是同一个文件，已经删掉。",
     ),
+    ("Not listed. {what}", "没有上架。{what}"),
     (
         "For the plug-in market the package still needs: {what}",
         "要放进插件市场，这个包还缺：{what}",

@@ -498,6 +498,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         let proxy = proxy.clone();
         muda::MenuEvent::set_event_handler(Some(move |event| {
             let keys = menu::key_equivalent_modifiers();
+            menu::picked();
             let _ = proxy.send_event(UserEvent::Menu(event, keys));
         }));
     }
@@ -3539,6 +3540,26 @@ impl Shell {
             .clone()
     }
 
+    /// What was asked of BAE before a plug-in's script is done before it, as in AE, where an
+    /// item of the menu has done its work once the pick is back. (FX Console on Windows picks
+    /// the effect in the Effect menu and counts the layer's; with none more it puts one on
+    /// itself, so there were two.) Else what an action asks for waits for a frame.
+    #[cfg(any(target_os = "macos", windows))]
+    fn finish_for_plug_ins(&mut self, event_loop: &ActiveEventLoop) {
+        /// Actions that ask for actions: no more in a row.
+        const DEEP: usize = 8;
+        if !bae_aex::effect::scripts::waiting() {
+            return;
+        }
+        for _ in 0..DEEP {
+            self.pending.extend(self.workspace.take_invocations());
+            if self.pending.is_empty() {
+                return;
+            }
+            self.run_pending(event_loop);
+        }
+    }
+
     /// What the AE plug-ins that stay go by ([`bae_aex::stay`]), and
     /// idle time for effects that asked for it (AEGP idle hooks), with
     /// the active comp and the project's revision; the scripts they run
@@ -3546,6 +3567,10 @@ impl Shell {
     /// A plug-in busy rendering gets it on a later tick.
     #[cfg(any(target_os = "macos", windows))]
     fn run_aex_idle(&mut self) {
+        // (Before [`Self::finish_for_plug_ins`] could see to it. Its event brings us back here.)
+        if menu::on_the_way() {
+            return;
+        }
         let active = self
             .app
             .resource::<bae_ui_motion::SharedSession>()
@@ -5602,6 +5627,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                 self.request_redraw();
             }
             UserEvent::Menu(event, keys) => {
+                menu::arrived();
                 let id = event.id.as_ref();
                 if let Some(index) = id.strip_prefix(native_menus::POPUP) {
                     self.native_menu_chosen(index);
@@ -5796,6 +5822,7 @@ impl ApplicationHandler<UserEvent> for Shell {
         {
             self.sync_cep();
             self.run_cep_messages();
+            self.finish_for_plug_ins(event_loop);
             self.run_aex_idle();
         }
         self.run_pending(event_loop);

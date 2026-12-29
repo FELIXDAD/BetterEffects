@@ -717,8 +717,8 @@ pub(crate) struct CompiledPrim {
     pub(crate) selector_expr: Option<Box<ExprProp>>,
 }
 
-/// A comp or layer marker as expressions read it (AE's MarkerKey). Times are
-/// in the owner's time base (comp time / layer time).
+/// A comp or layer marker as expressions read it (AE's MarkerKey). Its time is
+/// in the owner's time base (comp time / layer time), its duration in comp time.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CompiledMarker {
     pub(crate) time: Time,
@@ -731,8 +731,9 @@ pub(crate) struct CompiledMarker {
     pub(crate) protected_region: bool,
 }
 
-/// The markers of a comp or layer (`<owner>/markers/*`), by time.
-fn compile_markers(stage: &Stage, owner: &PrimPath) -> Arc<[CompiledMarker]> {
+/// The markers of a comp or layer (`<owner>/markers/*`), by time. `stretch`: the layer's,
+/// in percent.
+fn compile_markers(stage: &Stage, owner: &PrimPath, stretch: f64) -> Arc<[CompiledMarker]> {
     let Ok(folder) = owner.child("markers") else {
         return Arc::new([]);
     };
@@ -748,7 +749,7 @@ fn compile_markers(stage: &Stage, owner: &PrimPath) -> Arc<[CompiledMarker]> {
             let time = |a: &str| v.value(a).and_then(|t| t.as_time()).unwrap_or(Time::ZERO);
             Some(CompiledMarker {
                 time: time("time"),
-                duration: time("duration"),
+                duration: Time((time("duration").0 as f64 * stretch.abs() / 100.0).round() as i64),
                 comment: text("comment"),
                 chapter: text("chapter"),
                 url: text("url"),
@@ -1037,7 +1038,7 @@ fn compile_comp(stage: &Stage, path: &PrimPath) -> Result<CompiledComp, EvalErro
     }
     comp.deps = comp_deps(path, &comp.layers);
     (comp.has_expressions, comp.has_js_expressions) = expression_flags(&comp.layers);
-    comp.markers = compile_markers(stage, path);
+    comp.markers = compile_markers(stage, path, 100.0);
     Ok(comp)
 }
 
@@ -1615,6 +1616,10 @@ fn compile_layer(
             .map(|f| stage.children(&f))
             .unwrap_or_default()
     };
+    // The mask a text goes along, in a project from before its own mode counted: None.
+    let along = (kind == LayerKind::Text && !setting_bool(v, lt, l::TEXT_PATH_MASK_MODE))
+        .then(|| setting_ref(v, l::TEXT_PATH))
+        .flatten();
     let masks = child_prims(l::MASKS)
         .into_iter()
         .filter_map(|mp| {
@@ -1630,7 +1635,10 @@ fn compile_layer(
                     .and_then(Value::as_str)
                     .unwrap_or(mv.name())
                     .to_owned(),
-                mode: setting_str(&mv, mt, mk::MODE).unwrap_or_else(|| "add".into()),
+                mode: match along.as_ref() == Some(&mp) {
+                    true => "none".into(),
+                    false => setting_str(&mv, mt, mk::MODE).unwrap_or_else(|| "add".into()),
+                },
                 inverted: setting_bool(&mv, mt, mk::INVERTED),
                 shape: Prop::read(
                     &mv,
@@ -1835,7 +1843,11 @@ fn compile_layer(
         masks,
         effects,
         layer_styles,
-        markers: compile_markers(stage, v.path()),
+        markers: compile_markers(
+            stage,
+            v.path(),
+            layer_timing(v, comp_duration).stretch_percent(),
+        ),
         trackers,
         fixed_contents: fixed_list(&contents),
         contents,
@@ -4700,6 +4712,17 @@ impl CompiledLayer {
             CompiledSource::Comp { size, .. } => *size,
             CompiledSource::None => (comp.width, comp.height),
         }
+    }
+
+    /// The point of the layer's own pixels AE takes a path from one layer to another by: a
+    /// path expression that gives another layer's path puts it as far from here as it is from
+    /// there in that layer. (Text and shapes have it at their origin.)
+    pub(crate) fn path_middle(&self, comp: &CompiledComp) -> [f64; 2] {
+        if matches!(self.kind, LayerKind::Text | LayerKind::Shape) {
+            return [0.0; 2];
+        }
+        let (w, h) = self.source_size(comp);
+        [f64::from(w) / 2.0, f64::from(h) / 2.0]
     }
 
     /// AE's `hasVideo` / `hasAudio`: what the layer's source carries (a pre-comp

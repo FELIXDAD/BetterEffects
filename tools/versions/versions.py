@@ -289,6 +289,9 @@ def main():
     parser.add_argument("program", nargs="+")
     parser.add_argument("--out", help="keeps the projects and pictures there")
     options = parser.parse_args()
+    # (BAE looks for a file whose path is not whole beside its program.)
+    if getattr(options, "out", None):
+        options.out = os.path.abspath(options.out)
     folder = options.out or tempfile.mkdtemp(prefix="bae-versions-")
     os.makedirs(folder, exist_ok=True)
     try:
