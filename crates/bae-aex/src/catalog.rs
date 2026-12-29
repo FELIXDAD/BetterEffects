@@ -765,7 +765,7 @@ fn register_known(
 /// (26.2.1 says 双向模糊, 模糊和锐化). Those AE has in no menu (the old ones it keeps for old
 /// projects, Paint, Puppet) are in a category that says so; FX Console leaves them out by it.
 /// The controls that come with presets have no category.
-fn as_in_ae(own: &bae_model::EffectDef, chinese: bool) -> InstalledEffect {
+pub(crate) fn as_in_ae(own: &bae_model::EffectDef, chinese: bool) -> InstalledEffect {
     /// Layer ▸ Camera ▸ Create Stereo 3D Rig brings it.
     const STEREO: &str = "ADBE Stereo 3D Controls";
     let mut aes = bae_catalog::ae_effects().iter();
