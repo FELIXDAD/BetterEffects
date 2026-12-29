@@ -2032,7 +2032,13 @@ fn psd_layer(t: &PrimTree, path: &str) -> Option<PsdLayer> {
             let index = layers.as_ref().and_then(at);
             (index.map_or(NO_LAYER, |i| i as u32), Some(id))
         }
-        Err(_) => (u32::try_from(!*key).unwrap_or(NO_LAYER), None),
+        // (With the index alone, AE 26.2.1 finds the layer, but cuts one in a group by the
+        // mask of the group, which it leaves out when it imports the file.)
+        Err(_) => {
+            let index = u32::try_from(!*key).unwrap_or(NO_LAYER);
+            let record = layers.as_ref().and_then(|l| l.get(index as usize));
+            (index, record.and_then(|(id, _)| *id))
+        }
     };
     let name = layers
         .and_then(|l| l.get(index as usize).map(|(_, n)| n.clone()))
@@ -2223,8 +2229,8 @@ fn asset(
         s[115] = u8::from(!present);
         opt = importer.options(w, h, file_name, name(t));
         // One layer of a PSD: its index in the importer's options (AE finds
-        // the layer by it and fills in the rest: Photoshop's id, the bounds,
-        // the name), and Photoshop's id when BAE has it.
+        // the layer by it and fills in the rest: the bounds, the name), and
+        // Photoshop's id, which BAE has, or the file while it is there.
         if let Some(layer) = psd_layer(t, path).filter(|_| &codec == b"8BPS") {
             put(&mut opt, 14, (layer.index as i32).to_be_bytes());
             if let Some(id) = layer.id {
