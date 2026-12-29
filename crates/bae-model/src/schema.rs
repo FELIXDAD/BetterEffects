@@ -1008,6 +1008,9 @@ pub static SCHEMAS: &[PrimSchema] = &[
             prim_ref(crate::effect::MASK_ATTR).doc(
                 "Compositing Options > Masks: a mask of the layer the effect is limited to (AE's Mask Reference 1). The effect's result shows inside it and the layer as it was outside; the mask no longer masks the layer, even with the effect switched off.",
             ),
+            float(crate::effect::OPACITY_ATTR, 100.0).within(0.0, 100.0).doc(
+                "Compositing Options > Effect Opacity: how much of the effect's result shows over what it got, in percent.",
+            ),
             string("plugin:id").doc("Plugin that provides the effect (none = built-in)."),
             string("plugin:version"),
             AttrDef::new(crate::effect::STATE_ATTR, ValueType::Bytes, DefaultValue::None, false)

@@ -102,8 +102,8 @@ pub use gpu::CompositorWarmUp;
 pub use graph::EffectFrame;
 pub use graph::{RenderGraph, SourceResolver};
 pub use input::{
-    CustomContent, Dependency, FootageColor, FootageRef, FrameBlend, InPass, LayerContent,
-    ModelRef, Playing, RenderComp, RenderEffect, RenderLayer, RenderMask, TrackMatte,
+    CustomContent, Dependency, EffectLimit, FootageColor, FootageRef, FrameBlend, InPass,
+    LayerContent, ModelRef, Playing, RenderComp, RenderEffect, RenderLayer, RenderMask, TrackMatte,
     VECTOR_FOOTAGE_PROVIDER, VectorFootageRef, project_working_space,
 };
 pub use layer_cache::{LayerCache, LayerCacheStats};

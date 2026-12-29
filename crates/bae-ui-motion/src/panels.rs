@@ -1113,6 +1113,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Mask Path", "蒙版路径"),
     ("Mask Feather", "蒙版羽化"),
     ("Mask Opacity", "蒙版不透明度"),
+    ("Compositing Options", "合成选项"),
+    ("Effect Opacity", "效果不透明度"),
     ("Mask Expansion", "蒙版扩展"),
     ("Reset", "重置"),
     ("Param", "参数"),

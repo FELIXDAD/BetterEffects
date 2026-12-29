@@ -66,6 +66,10 @@ fn property_ref(stage: &Stage, layer: &PrimPath, path: &PrimPath, attr: &str) ->
         // is Feather): the same in every UI language and unambiguous where
         // names repeat; `effect(…)(n)` reads it back. An effect the app has
         // no definition of reads its parameter id.
+        if attr == bae_model::effect::OPACITY_ATTR {
+            let of = r#"("Compositing Options")("Effect Opacity")"#;
+            return Some(format!("effect({name}){of}"));
+        }
         let id: u32 = attr.strip_prefix("param:")?.parse().ok()?;
         let of = query::static_value(&prim, "match_name");
         if of.as_ref().and_then(Value::as_str) == Some(bae_motion::puppet::PUPPET)
