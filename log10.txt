@@ -1,0 +1,13 @@
+Traceback (most recent call last):
+  File "D:\a\BetterEffects\BetterEffects\e2e\mods.py", line 32, in <module>
+    bae = B.Bae(exe, out, settings={'memory_cpu.preview_cache_mib': 1024}); B.until(bae.endpoint, 90, 'endpoint'); bae.prepared(150); bae.front(); B.click(*bae.at_points(B.HOME_NEW_PROJECT)); time.sleep(3)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\a\BetterEffects\BetterEffects\e2e\..\tools\windows\bae_window.py", line 182, in __init__
+    self.process = subprocess.Popen([exe, "--log", log], stdout=self.log, stderr=self.log,
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\subprocess.py", line 1026, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\subprocess.py", line 1538, in _execute_child
+    hp, ht, pid, tid = _winapi.CreateProcess(executable, args,
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [WinError 2] The system cannot find the file specified

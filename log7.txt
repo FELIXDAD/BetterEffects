@@ -1,0 +1,2 @@
+   Compiling bae-aex-runner v0.2.5 (D:\a\BetterEffects\BetterEffects\crates\bae-aex-runner)
+    Finished `release` profile [optimized + debuginfo] target(s) in 1m 54s

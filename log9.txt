@@ -1,0 +1,19 @@
+   Compiling bae-aex-runner v0.2.5 (D:\a\BetterEffects\BetterEffects\crates\bae-aex-runner)
+    Finished `release` profile [optimized + debuginfo] target(s) in 1m 53s
+r/hundred:
+total 3420
+drwxr-xr-x 1 runneradmin 197121       0 Dec 29 09:14 .
+drwxr-xr-x 1 runneradmin 197121       0 Dec 29 09:02 ..
+-rwxr-xr-x 1 runneradmin 197121 3502080 Dec 29 09:14 bae-aex-runner.exe
+
+r/new:
+total 3424
+drwxr-xr-x 1 runneradmin 197121       0 Dec 29 09:02 .
+drwxr-xr-x 1 runneradmin 197121       0 Dec 29 09:02 ..
+-rwxr-xr-x 1 runneradmin 197121 3503104 Dec 29 09:02 bae-aex-runner.exe
+
+r/old:
+total 3420
+drwxr-xr-x 1 runneradmin 197121       0 Dec 29 09:12 .
+drwxr-xr-x 1 runneradmin 197121       0 Dec 29 09:02 ..
+-rwxr-xr-x 1 runneradmin 197121 3502080 Dec 29 09:12 bae-aex-runner.exe

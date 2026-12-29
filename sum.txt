@@ -1,0 +1,14 @@
+0  powershell -NoProfile -Command "Set-DisplayResolution -Width 1920 -Height 1080 -Force"
+0  pip install pillow
+127  gh run download 52477297039 -R FELIXDAD/BetterEffects -n bae-x86_64-pc-windows-msvc -D car4 && unzip -qo "$(find car4 -name 'BAE-*.zip' | head -1)" -d prog && ls prog
+0  cargo build --release --locked -p bae-aex-runner && mkdir -p r/new r/old r/hundred plugs none && cp target/release/bae-aex-runner.exe r/new/
+0  cargo build -p bae-aex-runner --bins --examples && BAE_TEST_INTO="$(cygpath -w $PWD/plugs)" cargo test -p bae-aex-runner --test stays -- --ignored installed; find plugs
+0  cargo test -p bae-aex-runner --test stays --no-fail-fast
+0  cp e2e/old/stay.rs crates/bae-aex-runner/src/stay.rs; cp e2e/old/program.rs e2e/old/windows.rs crates/bae-aex-runner/src/stay/; cargo build --release --locked -p bae-aex-runner && cp target/release/bae-aex-runner.exe r/old/
+101  cargo test -p bae-aex-runner --test stays --no-fail-fast
+0  cp e2e/old/hundred.rs crates/bae-aex-runner/src/stay.rs; cargo build --release --locked -p bae-aex-runner && cp target/release/bae-aex-runner.exe r/hundred/; ls -la r/*
+1  python -u e2e/mods.py prog/bae.exe none o0 0 50
+1  cp r/old/bae-aex-runner.exe prog/; python -u e2e/mods.py prog/bae.exe "$(cygpath -w $PWD/plugs)" o1 100 50
+1  cp r/new/bae-aex-runner.exe prog/; python -u e2e/mods.py prog/bae.exe "$(cygpath -w $PWD/plugs)" o2 100 50
+1  cp r/hundred/bae-aex-runner.exe prog/; python -u e2e/mods.py prog/bae.exe "$(cygpath -w $PWD/plugs)" o3 100 50
+0  mkdir -p built; for i in 0 1 2 3; do mkdir -p built/o$i; cp o$i/*.png o$i/bae.txt o$i/stays.txt built/o$i/ 2>/dev/null; done; ls built
