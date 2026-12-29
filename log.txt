@@ -1,0 +1,209 @@
+OF aecde76e5f36973b8b96b554349e241edf268b8c
+### cargo clippy --locked -p bae-media -p bae-render -p bae-effects -p bae-ui-motion -p bae-interop-ae -p bae-motion --all-targets --features bae-gpu/vulkan -- -D warnings
+error[E0599]: no method named `get` found for reference `&bae_anim::EvaluatedEffect` in the current scope
+    --> crates/bae-interop-ae/tests/import.rs:5061:61
+     |
+5061 |                 let points = layer.effects.iter().map(|e| e.get("param:0001").cloned());
+     |                                                             ^^^ method not found in `&bae_anim::EvaluatedEffect`
+     |
+help: some of the expressions' fields have a method of the same name
+     |
+5061 |                 let points = layer.effects.iter().map(|e| e.children.get("param:0001").cloned());
+     |                                                             +++++++++
+5061 |                 let points = layer.effects.iter().map(|e| e.match_name.get("param:0001").cloned());
+     |                                                             +++++++++++
+5061 |                 let points = layer.effects.iter().map(|e| e.params.get("param:0001").cloned());
+     |                                                             +++++++
+
+For more information about this error, try `rustc --explain E0599`.
+error: could not compile `bae-interop-ae` (test "import") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+### EXIT 1
+### cargo test --locked -p bae-render --features bae-gpu/vulkan --lib -- cover under
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 26s
+     Running unittests src/lib.rs (target/debug/build/bae-render/557b0d6222c65f9a/out/bae_render-557b0d6222c65f9a)
+
+running 12 tests
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 168 filtered out; finished in 3.26s
+
+### EXIT 0
+### cargo test --locked -p bae-media --lib -- memory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 21s
+     Running unittests src/lib.rs (target/debug/build/bae-media/6d9dbeab004932e4/out/bae_media-6d9dbeab004932e4)
+
+running 8 tests
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 200 filtered out; finished in 0.00s
+
+### EXIT 0
+### cargo test --locked -p bae-render --features bae-gpu/vulkan --test layer_cache --test render --test many_layers --test kept_pictures
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.33s
+     Running tests/kept_pictures.rs (target/debug/build/bae-render/1f52b8f6e8ed21ac/out/kept_pictures-1f52b8f6e8ed21ac)
+
+running 13 tests
+test hard_pictures_look_the_same ... FAILED
+test large_documents_cost ... ignored, a measurement
+test opaque_pictures_look_the_same ... FAILED
+test a_comp_that_shows_one_picture_hands_it_on ... FAILED
+test pictures_as_far_as_their_edges_look_the_same ... FAILED
+test pictures_of_16_bits_look_the_same ... FAILED
+test what_a_frame_of_large_pictures_takes ... ignored, a measurement
+test soft_pictures_look_the_same ... FAILED
+test photoshop_layers_look_as_from_floats has been running for over 60 seconds
+
+failures:
+
+---- hard_pictures_look_the_same stdout ----
+
+thread 'hard_pictures_look_the_same' (12781) panicked at crates/bae-render/tests/kept_pictures.rs:338:21:
+Hard 8 as it is, plain, Full, Bpc8: 0.1245/255 off, 84 pixels are others in 8 bits
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: compare
+             at ./tests/kept_pictures.rs:338:21
+   3: kept_pictures::looks_the_same
+             at ./tests/kept_pictures.rs:290:5
+   4: kept_pictures::hard_pictures_look_the_same
+             at ./tests/kept_pictures.rs:355:5
+   5: kept_pictures::hard_pictures_look_the_same::{closure#0}
+             at ./tests/kept_pictures.rs:354:33
+   6: <kept_pictures::hard_pictures_look_the_same::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- opaque_pictures_look_the_same stdout ----
+
+thread 'opaque_pictures_look_the_same' (12799) panicked at crates/bae-render/tests/kept_pictures.rs:338:21:
+Opaque 8 as it is, plain, Full, Bpc8: 0.1245/255 off, 0 pixels are others in 8 bits
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: compare
+             at ./tests/kept_pictures.rs:338:21
+   3: kept_pictures::looks_the_same
+             at ./tests/kept_pictures.rs:290:5
+   4: kept_pictures::opaque_pictures_look_the_same
+             at ./tests/kept_pictures.rs:360:5
+   5: kept_pictures::opaque_pictures_look_the_same::{closure#0}
+             at ./tests/kept_pictures.rs:359:35
+   6: <kept_pictures::opaque_pictures_look_the_same::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- a_comp_that_shows_one_picture_hands_it_on stdout ----
+
+thread 'a_comp_that_shows_one_picture_hands_it_on' (12778) panicked at crates/bae-render/tests/kept_pictures.rs:447:17:
+Soft 8, in 0 comps, Float32: 0.008465946, 8 others
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: a_comp_that_shows_one_picture_hands_it_on
+             at ./tests/kept_pictures.rs:447:17
+   3: kept_pictures::a_comp_that_shows_one_picture_hands_it_on::{closure#0}
+             at ./tests/kept_pictures.rs:415:47
+   4: <kept_pictures::a_comp_that_shows_one_picture_hands_it_on::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+   5: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- pictures_as_far_as_their_edges_look_the_same stdout ----
+
+thread 'pictures_as_far_as_their_edges_look_the_same' (12807) panicked at crates/bae-render/tests/kept_pictures.rs:338:21:
+Cropped 8 as it is, plain, Full, Bpc8: 0.1245/255 off, 199 pixels are others in 8 bits
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: compare
+             at ./tests/kept_pictures.rs:338:21
+   3: kept_pictures::looks_the_same
+             at ./tests/kept_pictures.rs:290:5
+   4: kept_pictures::pictures_as_far_as_their_edges_look_the_same
+             at ./tests/kept_pictures.rs:365:5
+   5: kept_pictures::pictures_as_far_as_their_edges_look_the_same::{closure#0}
+             at ./tests/kept_pictures.rs:364:50
+   6: <kept_pictures::pictures_as_far_as_their_edges_look_the_same::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- pictures_of_16_bits_look_the_same stdout ----
+
+thread 'pictures_of_16_bits_look_the_same' (12820) panicked at crates/bae-render/tests/kept_pictures.rs:338:21:
+Soft 16 as it is, plain, Full, Bpc8: 0.1245/255 off, 1862 pixels are others in 8 bits
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: compare
+             at ./tests/kept_pictures.rs:338:21
+   3: kept_pictures::looks_the_same
+             at ./tests/kept_pictures.rs:290:5
+   4: kept_pictures::pictures_of_16_bits_look_the_same
+             at ./tests/kept_pictures.rs:370:5
+   5: kept_pictures::pictures_of_16_bits_look_the_same::{closure#0}
+             at ./tests/kept_pictures.rs:369:39
+   6: <kept_pictures::pictures_of_16_bits_look_the_same::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- soft_pictures_look_the_same stdout ----
+
+thread 'soft_pictures_look_the_same' (12831) panicked at crates/bae-render/tests/kept_pictures.rs:338:21:
+Soft 8 as it is, plain, Full, Bpc8: 0.1245/255 off, 278 pixels are others in 8 bits
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: compare
+             at ./tests/kept_pictures.rs:338:21
+   3: kept_pictures::looks_the_same
+             at ./tests/kept_pictures.rs:290:5
+   4: kept_pictures::soft_pictures_look_the_same
+             at ./tests/kept_pictures.rs:350:5
+   5: kept_pictures::soft_pictures_look_the_same::{closure#0}
+             at ./tests/kept_pictures.rs:349:33
+   6: <kept_pictures::soft_pictures_look_the_same::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    a_comp_that_shows_one_picture_hands_it_on
+    hard_pictures_look_the_same
+    opaque_pictures_look_the_same
+    pictures_as_far_as_their_edges_look_the_same
+    pictures_of_16_bits_look_the_same
+    soft_pictures_look_the_same
+
+test result: FAILED. 5 passed; 6 failed; 2 ignored; 0 measured; 0 filtered out; finished in 73.29s
+
+error: test failed, to rerun pass `-p bae-render --test kept_pictures`
+### EXIT 1
+### cargo test --locked -p bae-effects --features bae-gpu/vulkan --test kept_pictures --test effect_inputs
+error: no test target named `effect_inputs` in `bae-effects` package
+help: available test in `bae-render` package:
+    effect_inputs
+### EXIT 1
+DONE
