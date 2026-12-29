@@ -2896,9 +2896,7 @@ fn roto_brush_does_not_damage_the_aep() {
     let whole = mended(&changed).expect("mended");
     assert_eq!(after(&whole), [*b"Utf8", *b"Utf8"]);
 
-    // It is read back as it was changed. (No `assert_fresh_aep_round_trip`: the brush's
-    // parameters have names and no numbers, BAE does not know them yet, and says so of After
-    // Effects' own file only.)
+    // It is read back as it was changed.
     let doc = bae_interop_ae::aep::read_aep(&whole, "roto.aep").unwrap();
     let mut back = Run::new();
     bae_interop_ae::open_document_into(&doc, path, &mut back.stage, &effects).unwrap();
@@ -2909,6 +2907,166 @@ fn roto_brush_does_not_damage_the_aep() {
     };
     assert_eq!(brush(&back), brush(&r));
     assert_eq!(brush(&back)[2], Some(Value::Bool(false)));
+    assert_fresh_aep_round_trip("roto");
+}
+
+/// A Roto Brush's parameters have names, not numbers: each goes into After Effects' own file
+/// and leaves all else there, and what BAE cannot write leaves the effect as it was.
+#[test]
+fn the_parameters_of_a_roto_brush_are_put_into_aes_file() {
+    use bae_interop_ae::aep;
+    use bae_model::effect::param_attr;
+    let theirs = fixture_bytes("roto");
+    let path = Path::new("roto.aep");
+    let open = |bytes: &[u8]| {
+        let doc = aep::read_aep(bytes, "roto.aep").unwrap();
+        let mut r = Run::new();
+        bae_interop_ae::open_document_into(&doc, path, &mut r.stage, &effects).unwrap();
+        r
+    };
+    let mut r = open(&theirs);
+    let layer = r
+        .stage
+        .children(&PrimPath::new("/Roto/layers").unwrap())
+        .remove(0);
+    let brush = r.stage.children(&layer.child("effects").unwrap()).remove(0);
+    // Edge Detection, as the script that made the file set it.
+    let value = |r: &Run, id: u32| {
+        let value = r.value(brush.as_str(), &param_attr(id));
+        value.and_then(|v| v.as_f64())
+    };
+    assert_eq!(value(&r, 9), Some(3.));
+    assert_eq!(r.value(layer.as_str(), aep::UNREAD), None);
+    let author = r.author.clone();
+    let set = |r: &mut Run, attr: &str, value: Value| {
+        let op = bae_model::Op::SetValue {
+            path: brush.clone(),
+            attr: attr.into(),
+            value: Some(value),
+        };
+        r.stage
+            .transact(&author, "test", |tx| tx.apply(op))
+            .unwrap();
+    };
+    let defs = ae_defs(&theirs);
+    let model = |r: &Run| bae_interop_ae::export::export(&r.stage, &Default::default());
+    let opened = model(&r);
+    // Every one that has a number, at another value than its own.
+    let brushes = defs("ADBE Samurai").unwrap();
+    let mut given = Vec::new();
+    for p in &brushes.params {
+        let now = p.default.as_ref().and_then(|v| v.as_f64()).unwrap_or(0.);
+        let other = match &p.kind {
+            ParamKind::Checkbox => 1. - now,
+            ParamKind::Popup { options } => (now % options.len() as f64) + 1.,
+            ParamKind::Slider { valid_max, .. } if now + 1. > *valid_max => now - 1.,
+            ParamKind::Slider { .. } => now + 1.,
+            _ => continue,
+        };
+        set(&mut r, &param_attr(p.id), Value::Float(other));
+        given.push((p.id, other));
+    }
+    assert!(given.len() > 25, "{given:?}");
+    let changed = model(&r);
+    let file = aep::encode_edits(&theirs, &opened, &changed, &defs).unwrap();
+    let file = aep::mended(&file).unwrap_or(file);
+    let back = open(&file);
+    for (id, wanted) in &given {
+        let found = value(&back, *id);
+        // (A switch comes back as one.)
+        let found = found.or_else(|| {
+            let v = back.value(brush.as_str(), &param_attr(*id))?.as_bool()?;
+            Some(f64::from(u8::from(v)))
+        });
+        assert_eq!(found, Some(*wanted), "{id}");
+    }
+    let strokes = |bytes: &[u8]| {
+        let name = b"ADBE Samurai Strokes Group";
+        let at = bytes.windows(name.len()).rposition(|w| w == name).unwrap() + 40;
+        let size = u32::from_be_bytes(bytes[at + 4..at + 8].try_into().unwrap()) as usize;
+        bytes[at..at + 8 + size].to_vec()
+    };
+    assert_eq!(strokes(&file), strokes(&theirs));
+
+    // Something no Roto Brush has: the effect stays as it is in the file, but for its name.
+    set(&mut r, &param_attr(15), Value::String("soft".into()));
+    set(&mut r, "name", Value::String("another name".into()));
+    let odd = model(&r);
+    assert!(aep::encode_edits(&file, &changed, &odd, &defs).is_err());
+    let (kept, stayed) = aep::unwritable_as_before(&changed, &odd, &defs).expect("stays");
+    assert_eq!(stayed, [("Roto › solid".into(), "another name".into())]);
+    let file = aep::encode_edits(&file, &changed, &kept, &defs).unwrap();
+    let file = aep::mended(&file).unwrap_or(file);
+    let back = open(&file);
+    // (Its place is by its name.)
+    let brush = back
+        .stage
+        .children(&layer.child("effects").unwrap())
+        .remove(0);
+    let now = |attr: &str| back.value(brush.as_str(), attr);
+    let feather = given.iter().find(|g| g.0 == 15).map(|g| g.1);
+    assert_eq!(now(&param_attr(15)).and_then(|v| v.as_f64()), feather);
+    assert_eq!(now("name"), Some(Value::String("another name".into())));
+    assert_eq!(strokes(&file), strokes(&theirs));
+    assert!(aep::unwritable_as_before(&changed, &changed, &defs).is_none());
+}
+
+/// The colors of guides are BAE's own and After Effects does not know them: an `.aep` of a
+/// project that has them is to the byte the one without, with every guide where it is.
+#[test]
+fn an_aep_of_colored_guides_is_that_of_plain_ones() {
+    use bae_interop_ae::{aep, export};
+    let bytes = fixture_bytes("settings");
+    let open = |bytes: &[u8]| {
+        let doc = aep::read_aep(bytes, "p.aep").unwrap();
+        let mut stage = Stage::new();
+        bae_interop_ae::open_document_into(&doc, Path::new("p.aep"), &mut stage, &effects).unwrap();
+        stage
+    };
+    let guides = |stage: &Stage| -> Vec<(PrimPath, Vec<f64>)> {
+        let all = stage.traverse().into_iter();
+        let of = |path: PrimPath| match stage.prim(&path)?.value("guides")? {
+            Value::FloatList(list) if !list.is_empty() => Some((path.clone(), list.clone())),
+            _ => None,
+        };
+        all.filter_map(of).collect()
+    };
+    let mut stage = open(&bytes);
+    let theirs = guides(&stage);
+    assert!(theirs.len() >= 2, "a comp and a film have some: {theirs:?}");
+    let (defs, before) = (ae_defs(&bytes), export::export(&stage, &Default::default()));
+    let written = |stage: &Stage| {
+        let now = export::export(stage, &Default::default());
+        let into_theirs = aep::encode_edits(&bytes, &before, &now, &defs).unwrap();
+        (aep::encode(&now, &defs).unwrap(), into_theirs)
+    };
+    let plain = written(&stage);
+    let red = |(path, list): &(PrimPath, Vec<f64>)| bae_model::Op::SetValue {
+        path: path.clone(),
+        attr: "guide_colors".into(),
+        value: Some(Value::FloatList(vec![list[0], list[1], 1.0, 0.0, 0.0])),
+    };
+    let ops: Vec<_> = theirs.iter().map(red).collect();
+    stage
+        .transact(&AuthorId::system(), "Color", |tx| {
+            ops.into_iter().try_for_each(|op| tx.apply(op))
+        })
+        .unwrap();
+    let colored = written(&stage);
+    assert!(colored == plain, "nothing of the colors is in either file");
+    let places = |bytes: &[u8]| -> Vec<Vec<f64>> {
+        guides(&open(bytes))
+            .into_iter()
+            .map(|(_, list)| list)
+            .collect()
+    };
+    for bytes in [&colored.0, &colored.1] {
+        let mut now = places(bytes);
+        let mut then: Vec<_> = theirs.iter().map(|(_, list)| list.clone()).collect();
+        now.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        then.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_eq!(now, then);
+    }
 }
 
 /// A layer of a 3D model's file (model_layer: a GLB After Effects imported) is one
@@ -2953,6 +3111,71 @@ fn layers_of_3d_models_round_trip() {
         file[at + 8 + 131]
     };
     assert_eq!((kind(&fixture_bytes("model_layer")), kind(&ours)), (5, 5));
+    // Its anchor point is the middle of the model, and in pixels in AE's file
+    // too, not a fraction of a picture; AE has its shadows on.
+    let layers = PrimPath::new(&format!("{}/layers", report.comps[0])).unwrap();
+    let layer = r.stage.children(&layers)[0].clone();
+    let place = r.value(layer.as_str(), "transform:anchor_point");
+    assert!(
+        place.is_none() || place == Some(Value::Vec3([0.; 3])),
+        "{place:?}"
+    );
+    // (What follows the name `what` of the group `group`.)
+    let after = |file: &[u8], group: &str, what: &str| -> Option<Vec<u8>> {
+        let find = |from: usize, name: &str| {
+            let at = file[from..]
+                .windows(name.len())
+                .position(|w| w == name.as_bytes());
+            at.map(|at| from + at)
+        };
+        let from = find(0, "Layr")?;
+        let from = find(from, group)?;
+        let end = find(from, "ADBE Appears in Reflections")?;
+        let at = find(from, what).filter(|at| *at < end)?;
+        let value = find(at, "cdat")? + 8;
+        Some(file[value..value + 24].to_vec())
+    };
+    let shadows = |file: &[u8]| {
+        after(file, "ADBE Compositing Options Group", "ADBE Casts Shadows")
+            .map(|v| v[..8] == 1f64.to_be_bytes())
+    };
+    assert_eq!(shadows(&fixture_bytes("model_layer")), Some(true));
+    assert_eq!(shadows(&ours), Some(true));
+    for (attr, value) in [
+        ("transform:anchor_point", Value::Vec3([10., 20., 30.])),
+        ("ae:modelShadows", Value::Bool(false)),
+    ] {
+        let op = bae_model::Op::SetValue {
+            path: layer.clone(),
+            attr: attr.into(),
+            value: Some(value),
+        };
+        r.stage
+            .transact(&author, "test", |tx| tx.apply(op))
+            .unwrap();
+    }
+    let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
+    let moved = bae_interop_ae::aep::encode(&doc, &defs).unwrap();
+    assert_eq!(shadows(&moved), None);
+    let place = after(&moved, "ADBE Transform Group", "ADBE Anchor Point");
+    let pixels = [10f64, 20., 30.].map(f64::to_be_bytes).concat();
+    assert_eq!(place, Some(pixels));
+    let dir = tempdir();
+    let file = dir.join("moved.aep");
+    std::fs::write(&file, &moved).unwrap();
+    let mut back = Run::new();
+    let again = back.import(&file);
+    std::fs::remove_dir_all(&dir).ok();
+    let layers = PrimPath::new(&format!("{}/layers", again.comps[0])).unwrap();
+    let there = back.stage.children(&layers)[0].clone();
+    assert_eq!(
+        back.value(there.as_str(), "transform:anchor_point"),
+        Some(Value::Vec3([10., 20., 30.]))
+    );
+    assert_eq!(
+        back.value(there.as_str(), "ae:modelShadows"),
+        Some(Value::Bool(false))
+    );
     // The animation a layer plays goes there and back by its number.
     let layers = PrimPath::new(&format!("{}/layers", report.comps[0])).unwrap();
     let layer = r.stage.children(&layers)[0].clone();
@@ -3270,6 +3493,42 @@ fn properties_of_comps_further_in_are_published() {
     };
     assert_eq!(text.text, "other");
     assert_fresh_aep_round_trip("essential_nested");
+}
+
+/// AE plays the keys a layer has for its comp's published property also where it
+/// does not say that the value is the layer's own (AE 26.2.1; bit 0 of `tdsb`).
+#[test]
+fn keys_of_a_published_property_count_without_its_flag() {
+    let mut bytes = fixture_bytes("essential_nested");
+    let find = |bytes: &[u8], from: usize, name: &[u8]| {
+        let at = bytes[from..].windows(name.len()).position(|w| w == name);
+        at.map(|at| from + at)
+    };
+    let (mut at, mut taken) = (0, 0);
+    while let Some(list) = find(&bytes, at, b"ADBE Layer Overrides\0") {
+        at = list + 20;
+        let end = find(&bytes, at, b"ADBE Group End").unwrap();
+        let Some(name) = find(&bytes, at, b"ADBE Slider Control-0001").filter(|n| *n < end) else {
+            continue;
+        };
+        let flags = find(&bytes, name, b"tdsb\0\0\0\x04").unwrap() + 8;
+        bytes[flags + 3] &= !1;
+        taken += 1;
+    }
+    assert_eq!(taken, 2);
+    let dir = tempdir();
+    let file = dir.join("essential_nested.aep");
+    std::fs::write(&file, &bytes).unwrap();
+    let mut r = Run::new();
+    let report = r.import(&file);
+    std::fs::remove_dir_all(&dir).ok();
+    let folder = report.comps[0].parent().unwrap();
+    for layer in ["Middle/layers/inner_layer", "Outer/layers/middle_layer"] {
+        let layer = PrimPath::new(&format!("{folder}/{layer}")).unwrap();
+        let view = r.stage.prim(&layer).unwrap();
+        let level = view.attr("essential:Property_1").expect("its keys");
+        assert_eq!(level.keyframes.len(), 2, "{layer}");
+    }
 }
 
 /// Groups (with what is in them) and comments of the list go into AE's own
@@ -8164,62 +8423,4 @@ fn a_kept_font_axis_does_not_damage_the_aep() {
     assert_eq!(aep::mended(&whole), None);
     assert_eq!(aep::mended(&anew), None);
     assert_eq!(aep::mended(&bytes), None);
-}
-
-/// The colors of guides are BAE's own and After Effects does not know them: an `.aep` of a
-/// project that has them is to the byte the one without, with every guide where it is.
-#[test]
-fn an_aep_of_colored_guides_is_that_of_plain_ones() {
-    use bae_interop_ae::{aep, export};
-    let bytes = fixture_bytes("settings");
-    let open = |bytes: &[u8]| {
-        let doc = aep::read_aep(bytes, "p.aep").unwrap();
-        let mut stage = Stage::new();
-        bae_interop_ae::open_document_into(&doc, Path::new("p.aep"), &mut stage, &effects).unwrap();
-        stage
-    };
-    let guides = |stage: &Stage| -> Vec<(PrimPath, Vec<f64>)> {
-        let all = stage.traverse().into_iter();
-        let of = |path: PrimPath| match stage.prim(&path)?.value("guides")? {
-            Value::FloatList(list) if !list.is_empty() => Some((path.clone(), list.clone())),
-            _ => None,
-        };
-        all.filter_map(of).collect()
-    };
-    let mut stage = open(&bytes);
-    let theirs = guides(&stage);
-    assert!(theirs.len() >= 2, "a comp and a film have some: {theirs:?}");
-    let (defs, before) = (ae_defs(&bytes), export::export(&stage, &Default::default()));
-    let written = |stage: &Stage| {
-        let now = export::export(stage, &Default::default());
-        let into_theirs = aep::encode_edits(&bytes, &before, &now, &defs).unwrap();
-        (aep::encode(&now, &defs).unwrap(), into_theirs)
-    };
-    let plain = written(&stage);
-    let red = |(path, list): &(PrimPath, Vec<f64>)| bae_model::Op::SetValue {
-        path: path.clone(),
-        attr: "guide_colors".into(),
-        value: Some(Value::FloatList(vec![list[0], list[1], 1.0, 0.0, 0.0])),
-    };
-    let ops: Vec<_> = theirs.iter().map(red).collect();
-    stage
-        .transact(&AuthorId::system(), "Color", |tx| {
-            ops.into_iter().try_for_each(|op| tx.apply(op))
-        })
-        .unwrap();
-    let colored = written(&stage);
-    assert!(colored == plain, "nothing of the colors is in either file");
-    let places = |bytes: &[u8]| -> Vec<Vec<f64>> {
-        guides(&open(bytes))
-            .into_iter()
-            .map(|(_, list)| list)
-            .collect()
-    };
-    for bytes in [&colored.0, &colored.1] {
-        let mut now = places(bytes);
-        let mut then: Vec<_> = theirs.iter().map(|(_, list)| list.clone()).collect();
-        now.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        then.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        assert_eq!(now, then);
-    }
 }
