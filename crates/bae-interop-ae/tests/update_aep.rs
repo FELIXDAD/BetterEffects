@@ -174,6 +174,30 @@ fn an_aep_saves_on_a_share_without_a_full_sync() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// A file another program has open, shared with nobody, for reading, or for writing as well:
+/// that is what the save says, and the folder is as it was.
+#[cfg(windows)]
+#[test]
+fn a_file_in_use_is_said_to_be_and_nothing_is_left() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile_dir("bae-save-aep-in-use");
+    let path = dir.join("Film.aep");
+    let [a, b] = ["A", "B"].map(|name| file(&layer(1, 0, name, b"private")));
+    save_aep(&path, &a, None).unwrap();
+    for share in [0, 1, 3] {
+        let mut open = fs::OpenOptions::new();
+        let held = open.read(true).share_mode(share).open(&path).unwrap();
+        let error = save_aep(&path, &b, Some(&a)).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(32), "shared {share}: {error}");
+        drop(held);
+        assert_eq!(files(&dir), 1, "shared {share}");
+        assert_eq!(fs::read(&path).unwrap(), a);
+    }
+    save_aep(&path, &b, Some(&a)).unwrap();
+    assert_eq!(files(&dir), 2);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// How many files there are, without those macOS puts beside each on a disk that cannot keep
 /// what it notes of a file (exFAT).
 fn files(dir: &std::path::Path) -> usize {

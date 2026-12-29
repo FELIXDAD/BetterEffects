@@ -1182,16 +1182,33 @@ fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let written = (file.write_all(bytes)).and_then(|()| bae_model::durable::sync_file(&file));
     drop(file);
     if written.is_err() {
-        fs::remove_file(path)?;
+        // (What went wrong is told, not that this did as well.)
+        let _ = fs::remove_file(path);
     }
     written
+}
+
+/// What Windows says of a file another program has open: of replacing it, it may only say that
+/// it is not allowed.
+#[cfg(windows)]
+fn in_use(path: &Path) -> Option<io::Error> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const DELETE: u32 = 0x0001_0000;
+    const SHARING_VIOLATION: i32 = 32;
+    let opened = fs::OpenOptions::new().access_mode(DELETE).open(path);
+    (opened.err()).filter(|e| e.raw_os_error() == Some(SHARING_VIOLATION))
+}
+
+#[cfg(not(windows))]
+fn in_use(_: &Path) -> Option<io::Error> {
+    None
 }
 
 /// Stage in the destination directory. On overwrite, back up the exact
 /// previous bytes, refuse stale edits, then replace the destination atomically.
 /// Pass the bytes observed when opening the project for an in-place save: where that file
 /// is gone (deleted, moved, renamed), the project is written there again, as After Effects
-/// 26.2.1 does, and those bytes are the backup.
+/// 26.2.1 does, and those bytes are the backup. The folder is left as it was if it fails.
 pub fn save_aep(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> io::Result<Option<PathBuf>> {
     body(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     let stamp = SystemTime::now()
@@ -1235,17 +1252,24 @@ pub fn save_aep(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> io::Resul
                         "the project changed during backup",
                     ));
                 }
-                fs::rename(&temp, path)?;
+                fs::rename(&temp, path).map_err(|e| {
+                    let _ = fs::remove_file(&backup);
+                    in_use(path).unwrap_or(e)
+                })?;
                 Ok(Some(backup))
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 let saved = expected.map(back_up).transpose()?;
                 // A concurrent creator must never be overwritten without a backup.
-                match fs::hard_link(&temp, path) {
+                let written = match fs::hard_link(&temp, path) {
                     // exFAT and many shares have no links.
-                    Err(e) if e.kind() != io::ErrorKind::AlreadyExists => write_new(path, bytes)?,
-                    linked => linked?,
+                    Err(e) if e.kind() != io::ErrorKind::AlreadyExists => write_new(path, bytes),
+                    linked => linked,
+                };
+                if let (Err(_), Some(backup)) = (&written, &saved) {
+                    let _ = fs::remove_file(backup);
                 }
+                written?;
                 fs::remove_file(&temp)?;
                 Ok(saved)
             }
@@ -1253,7 +1277,7 @@ pub fn save_aep(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> io::Resul
         }
     })();
     if result.is_err() {
-        fs::remove_file(temp)?;
+        let _ = fs::remove_file(temp);
     }
     result
 }
