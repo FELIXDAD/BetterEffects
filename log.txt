@@ -1,0 +1,151 @@
+OF 595f3f1a82238742d556558f96a5137a26703aaa
+### cargo test --locked -p bae-effects --no-fail-fast --features bae-gpu/vulkan --test whole_layers --test kept_pictures
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4m 21s
+     Running tests/kept_pictures.rs (target/debug/build/bae-effects/5d38b817be373130/out/kept_pictures-5d38b817be373130)
+
+running 1 test
+test effects_get_all_of_a_picture ... FAILED
+
+failures:
+
+---- effects_get_all_of_a_picture stdout ----
+GPU tests on software/virtual adapter "llvmpipe (LLVM 22.1.2, 256 bits)" (Cpu): tolerances x4
+
+thread 'effects_get_all_of_a_picture' (7648) panicked at crates/bae-effects/tests/kept_pictures.rs:113:17:
+assertion `left == right` failed: ADBE Box Blur2, Full, Bpc8: other pixels
+  left: 3104
+ right: 0
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: core::panicking::assert_failed_inner
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:447:23
+   3: core::panicking::assert_failed::<usize, usize>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:407:5
+   4: kept_pictures::effects_get_all_of_a_picture::{closure#0}
+             at ./tests/kept_pictures.rs:113:17
+   5: effects_get_all_of_a_picture
+             at ./tests/kept_pictures.rs:151:13
+   6: kept_pictures::effects_get_all_of_a_picture::{closure#0}
+             at ./tests/kept_pictures.rs:88:34
+   7: <kept_pictures::effects_get_all_of_a_picture::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+   8: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    effects_get_all_of_a_picture
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.57s
+
+error: test failed, to rerun pass `-p bae-effects --test kept_pictures`
+     Running tests/whole_layers.rs (target/debug/build/bae-effects/e19e539635bf886e/out/whole_layers-e19e539635bf886e)
+
+running 23 tests
+test an_adjustment_layer_is_worked_on_where_something_is_below ... FAILED
+test an_inverted_matte_cuts_nothing_away ... FAILED
+test smaller_copies_of_a_part_have_the_cells_of_the_whole ... FAILED
+test what_goes_by_the_edges_of_its_input_gets_all_of_it ... FAILED
+test what_is_still_is_not_drawn_again ... ignored, timing
+test what_it_saves ... ignored, timing
+test what_the_usual_blurs_save ... ignored, timing
+
+failures:
+
+---- an_adjustment_layer_is_worked_on_where_something_is_below stdout ----
+
+thread 'an_adjustment_layer_is_worked_on_where_something_is_below' (7692) panicked at crates/bae-effects/tests/whole_layers.rs:2551:17:
+[("ADBE Gaussian Blur 2", [(1, Float(4.0))])] over two, [60, 120], Bpc8: 3 of 86400 values, by 3.90625e-3 at most, at (41, 31); 3 of 8 bits, by 1
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: an_adjustment_layer_is_worked_on_where_something_is_below
+             at ./tests/whole_layers.rs:2551:17
+   3: whole_layers::an_adjustment_layer_is_worked_on_where_something_is_below::{closure#0}
+             at ./tests/whole_layers.rs:2466:63
+   4: <whole_layers::an_adjustment_layer_is_worked_on_where_something_is_below::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+   5: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- an_inverted_matte_cuts_nothing_away stdout ----
+
+thread 'an_inverted_matte_cuts_nothing_away' (7695) panicked at crates/bae-effects/tests/whole_layers.rs:1045:21:
+AlphaInverted, Some([70.0, 40.0]), Bpc8: 164 of 86400 values, by 6.1035156e-5 at most, at (48, 37); 0 of 8 bits, by 0
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: an_inverted_matte_cuts_nothing_away
+             at ./tests/whole_layers.rs:1045:21
+   3: whole_layers::an_inverted_matte_cuts_nothing_away::{closure#0}
+             at ./tests/whole_layers.rs:1015:41
+   4: <whole_layers::an_inverted_matte_cuts_nothing_away::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+   5: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- smaller_copies_of_a_part_have_the_cells_of_the_whole stdout ----
+
+thread 'smaller_copies_of_a_part_have_the_cells_of_the_whole' (7701) panicked at crates/bae-effects/tests/whole_layers.rs:1087:21:
+ADBE Gaussian Blur 2 20 at [3.0, 5.0], as it is, Bpc8: 267 of 86400 values, by 2.4414063e-4 at most, at (25, 10); 5 of 8 bits, by 1
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: {closure#0}
+             at ./tests/whole_layers.rs:1087:21
+   3: smaller_copies_of_a_part_have_the_cells_of_the_whole
+             at ./tests/whole_layers.rs:1090:21
+   4: whole_layers::smaller_copies_of_a_part_have_the_cells_of_the_whole::{closure#0}
+             at ./tests/whole_layers.rs:1062:58
+   5: <whole_layers::smaller_copies_of_a_part_have_the_cells_of_the_whole::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+   6: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- what_goes_by_the_edges_of_its_input_gets_all_of_it stdout ----
+
+thread 'what_goes_by_the_edges_of_its_input_gets_all_of_it' (7705) panicked at crates/bae-effects/tests/whole_layers.rs:1170:13:
+[("ADBE Tint", []), ("ADBE Turbulent Displace", [(2, Float(30.0))])], Full: 43 of 86400 values, by 4.8828125e-4 at most, at (63, 46); 6 of 8 bits, by 1
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: what_goes_by_the_edges_of_its_input_gets_all_of_it
+             at ./tests/whole_layers.rs:1170:13
+   3: whole_layers::what_goes_by_the_edges_of_its_input_gets_all_of_it::{closure#0}
+             at ./tests/whole_layers.rs:1110:56
+   4: <whole_layers::what_goes_by_the_edges_of_its_input_gets_all_of_it::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+   5: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    an_adjustment_layer_is_worked_on_where_something_is_below
+    an_inverted_matte_cuts_nothing_away
+    smaller_copies_of_a_part_have_the_cells_of_the_whole
+    what_goes_by_the_edges_of_its_input_gets_all_of_it
+
+test result: FAILED. 16 passed; 4 failed; 3 ignored; 0 measured; 0 filtered out; finished in 54.65s
+
+error: test failed, to rerun pass `-p bae-effects --test whole_layers`
+error: 2 targets failed:
+    `-p bae-effects --test kept_pictures`
+    `-p bae-effects --test whole_layers`
+### EXIT 1
+DONE
