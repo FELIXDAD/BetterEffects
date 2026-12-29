@@ -694,6 +694,9 @@ pub static SCHEMAS: &[PrimSchema] = &[
                 .doc("Composition ▸ Set Poster Time: the frame (comp time) the comp's thumbnail shows."),
             AttrDef::new("guides", ValueType::FloatList, DefaultValue::None, false)
                 .doc("Viewer guides: pairs of (0 horizontal / 1 vertical, comp pixels)."),
+            AttrDef::new("guide_colors", ValueType::FloatList, DefaultValue::None, false).doc(
+                "Guides with a color of their own: 0 horizontal / 1 vertical and pixels, as in `guides`, then red, green, blue.",
+            ),
             boolean("motion_blur", false),
             boolean("frame_blending", false).doc("AE Enable Frame Blending (comp switch)."),
             AttrDef::new(
@@ -1338,6 +1341,9 @@ pub static SCHEMAS: &[PrimSchema] = &[
             int("label", 4).within(0.0, 16.0),
             AttrDef::new("guides", ValueType::FloatList, DefaultValue::None, false).doc(
                 "Footage and Layer viewer guides: pairs of (0 horizontal / 1 vertical, item pixels).",
+            ),
+            AttrDef::new("guide_colors", ValueType::FloatList, DefaultValue::None, false).doc(
+                "Guides with a color of their own: 0 horizontal / 1 vertical and pixels, as in `guides`, then red, green, blue.",
             ),
             string("model:clips").doc(
                 "3D model items: the animations in the file, a JSON list of [name, seconds]; a layer plays one by its model:clip.",
