@@ -189,3 +189,121 @@ fn effects_get_all_of_a_picture() {
         check("behind a matte, as it is", &comp(vec![through, matte]));
     }
 }
+
+/// CC Glass, Blobbylize, Plastic and Hair make their bump map of the colours a file has, those
+/// under its transparent pixels as well (AE 26.2.1: with other colours there the picture is
+/// another one, and where only the alpha has an edge there is none in the glass).
+#[test]
+fn bump_maps_are_made_of_all_the_colours_of_a_file() {
+    let Some(gpu) = common::context() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    // The same colours everywhere they show; under the transparent pixels their own, or green.
+    let file = |name: &str, green: bool, opaque: bool| {
+        let path = dir.path().join(name);
+        let (w, h) = (PICTURE[0] as usize, PICTURE[1] as usize);
+        let mut data = Vec::new();
+        for (y, x) in (0..h).flat_map(|y| (0..w).map(move |x| (y, x))) {
+            let inside = (40..200).contains(&x) && (30..130).contains(&y);
+            let colour = match green && !inside {
+                true => [0, 255, 0],
+                false => [(x / 2 + 60) as u8, 90, (y + 40) as u8],
+            };
+            data.extend(colour);
+            data.push(if inside || opaque { 255 } else { 0 });
+        }
+        let out = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
+        let mut encoder = png::Encoder::new(out, PICTURE[0], PICTURE[1]);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&data).unwrap();
+        writer.finish().unwrap();
+        path
+    };
+    let (own, green) = (
+        file("own.png", false, false),
+        file("green.png", true, false),
+    );
+    let whole = file("whole.png", false, true);
+    let mut draw = |name: &str, file: &Path| {
+        let mut comp = RenderComp::new(PrimPath::new("/comps/main").unwrap(), 240, 160);
+        let mut layer = picture("a", file);
+        layer.effects = vec![RenderEffect {
+            path: layer.path.child("fx").unwrap(),
+            ..instance(name, Vec::new())
+        }];
+        comp.layers = vec![layer];
+        let request = RenderRequest {
+            purpose: RenderPurpose::Final,
+            ..RenderRequest::full()
+        };
+        let frame = renderer(&gpu).render_frame(&comp, &request).unwrap();
+        assert!(frame.warnings.is_empty(), "{name}: {:?}", frame.warnings);
+        read_pixels(&gpu, &frame.image).unwrap()
+    };
+    for name in ["CC Glass", "CC Blobbylize", "CC Plastic", "CC Hair"] {
+        let (own, green) = (draw(name, &own), draw(name, &green));
+        let far = |a: &[[f32; 4]], b: &[[f32; 4]], x: usize| {
+            let (a, b) = (a[80 * 240 + x], b[80 * 240 + x]);
+            a.iter()
+                .zip(b)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0, f32::max)
+        };
+        let most = (40..200).map(|x| far(&own, &green, x)).fold(0.0, f32::max);
+        assert!(most > 0.02, "{name}: the green is not seen ({most})");
+        // Hairs grow over the edges, and Blobbylize draws from beyond them.
+        if name == "CC Glass" || name == "CC Plastic" {
+            let whole = draw(name, &whole);
+            let most = (60..180).map(|x| far(&own, &whole, x)).fold(0.0, f32::max);
+            assert!(most < 0.02, "{name}: an edge in the bump map ({most})");
+        }
+    }
+}
+
+/// CC Ball Action has a ball where every pixel of the middle half of its cell is whole (AE
+/// 26.2.1, all 1590 of a picture with soft edges); one that is a step of 8 bits below takes it
+/// away, though their mean is as good as whole.
+#[test]
+fn a_ball_needs_every_pixel_of_its_middle() {
+    let Some(gpu) = common::context() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("nearly.png");
+    // Balls are 12 pixels apart, the first one at 6: one pixel 2 beside the middle of that at
+    // (30, 30), and one 5 beside that at (78, 30), which is not in its middle half.
+    let alpha = |x: u32, y: u32| match (x, y) {
+        (32, 30) | (83, 30) => 254,
+        _ => 255,
+    };
+    let [w, h] = PICTURE;
+    let data: Vec<u8> = (0..h)
+        .flat_map(|y| (0..w).flat_map(move |x| [200, 120, 40, alpha(x, y)]))
+        .collect();
+    let out = std::io::BufWriter::new(std::fs::File::create(&file).unwrap());
+    let mut encoder = png::Encoder::new(out, w, h);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&data).unwrap();
+    writer.finish().unwrap();
+    let mut comp = RenderComp::new(PrimPath::new("/comps/main").unwrap(), w, h);
+    let mut layer = picture("a", &file);
+    layer.effects = vec![RenderEffect {
+        path: layer.path.child("fx").unwrap(),
+        ..instance("CC Ball Action", Vec::new())
+    }];
+    comp.layers = vec![layer];
+    let request = RenderRequest {
+        purpose: RenderPurpose::Final,
+        ..RenderRequest::full()
+    };
+    let frame = renderer(&gpu).render_frame(&comp, &request).unwrap();
+    let pixels = read_pixels(&gpu, &frame.image).unwrap();
+    let there = |x: usize, y: usize| pixels[y * w as usize + x][3] > 0.5;
+    let row: Vec<bool> = [18, 30, 42, 78].map(|x| there(x, 30)).to_vec();
+    assert_eq!(row, [true, false, true, true]);
+}

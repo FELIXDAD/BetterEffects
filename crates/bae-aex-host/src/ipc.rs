@@ -118,6 +118,10 @@ pub enum Depth {
     Sixteen,
     /// 32-bit float ARGB, 0–1 (brighter than white allowed).
     Float,
+    /// 32-bit float BGRA: what a plug-in gets that renders on the graphics card, whatever
+    /// the project's depth. The frame is rendered there or not at all
+    /// ([`RunnerError::NotOnCard`]).
+    Card,
 }
 
 impl Depth {
@@ -126,7 +130,7 @@ impl Depth {
         match self {
             Depth::Eight => 4,
             Depth::Sixteen => 8,
-            Depth::Float => 16,
+            Depth::Float | Depth::Card => 16,
         }
     }
 
@@ -1618,6 +1622,9 @@ pub enum Reply {
     /// The plug-in asked for sounds BAE did not send ([`FrameContext::sounds`]).
     /// Render again with them.
     NeedsSounds(Vec<SoundAsk>),
+    /// The plug-in did not render a frame on the graphics card ([`Depth::Card`]): it says it
+    /// renders this one on the processor, or it failed there, and how.
+    NotOnCard(Option<String>),
     /// The plug-in cancelled the frame (`PF_Interrupt_CANCEL`) and gave no
     /// reason.
     Cancelled,
@@ -1669,6 +1676,8 @@ pub enum RunnerError {
     NeedsTimes,
     /// The plug-in asked for these sounds ([`Reply::NeedsSounds`]).
     NeedsSounds(Vec<SoundAsk>),
+    /// It did not render on the graphics card ([`Reply::NotOnCard`]).
+    NotOnCard(Option<String>),
     /// The plug-in cancelled the frame ([`Reply::Cancelled`]).
     Cancelled,
     /// NVIDIA's CUDA driver crashed under the plug-in, as it does when the
@@ -1723,6 +1732,12 @@ impl std::fmt::Display for RunnerError {
             RunnerError::NeedsSounds(_) => write!(f, "the plug-in asks what a layer sounds like"),
             RunnerError::NeedsTimes => {
                 write!(f, "the plug-in asks for a layer at a time BAE did not send")
+            }
+            RunnerError::NotOnCard(None) => {
+                write!(f, "the plug-in renders this frame on the processor")
+            }
+            RunnerError::NotOnCard(Some(why)) => {
+                write!(f, "the plug-in failed on the graphics card: {why}")
             }
             RunnerError::Cancelled => write!(f, "the plug-in cancelled the frame"),
             RunnerError::CudaCrashed => {
@@ -2778,6 +2793,7 @@ impl Runner {
                     | Reply::NeedsLayers(_)
                     | Reply::NeedsTimes
                     | Reply::NeedsSounds(_)
+                    | Reply::NotOnCard(_)
                     | Reply::NeedsList
             );
             return match reply {
@@ -2794,6 +2810,7 @@ impl Runner {
                 Reply::NeedsLayers(what) => Err(RunnerError::NeedsLayers(what)),
                 Reply::NeedsTimes => Err(RunnerError::NeedsTimes),
                 Reply::NeedsSounds(asks) => Err(RunnerError::NeedsSounds(asks)),
+                Reply::NotOnCard(why) => Err(RunnerError::NotOnCard(why)),
                 other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
             };
         }

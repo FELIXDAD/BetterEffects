@@ -102,14 +102,29 @@ pub mod turns;
 pub mod ui;
 pub mod windows;
 
-/// Plug-ins render on the GPU when this is `1` (until that is measured
-/// faster than the CPU).
+/// Plug-ins that can render on the graphics card do so always when this is `1`, never when it
+/// is `0`.
 pub const GPU_ENV: &str = "BAE_AEX_GPU";
 
-/// Whether plug-ins render on the GPU ([`GPU_ENV`]).
-pub fn gpu_enabled() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os(GPU_ENV).is_some_and(|v| v == "1"))
+/// Whether the user lets plug-ins render on the graphics card ([`let_on_card`]).
+static LET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Preferences: plug-ins may render on the graphics card, or only on the processor.
+pub fn let_on_card(on: bool) {
+    LET.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether plug-ins that can render on the graphics card always do or never ([`GPU_ENV`],
+/// [`let_on_card`]); `None`: BAE finds out which is right for a plug-in.
+pub fn on_card() -> Option<bool> {
+    static ON: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let said = *ON.get_or_init(|| match std::env::var_os(GPU_ENV)?.to_str()? {
+        "1" => Some(true),
+        "0" => Some(false),
+        _ => None,
+    });
+    let on = LET.load(std::sync::atomic::Ordering::Relaxed);
+    said.or((!on).then_some(false))
 }
 
 /// Version of the translation-layer design this crate implements. Bumped

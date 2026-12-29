@@ -214,6 +214,8 @@ BAE_GROUPS = {
     # Plug-ins BAE draws itself where they are installed (bae-aex `DRAWN_BY_BAE`).
     "previews": (
         'Item::Group("Plug-ins", &['
+        'Item::P(b("previews.plugins_on_card", "Let Plug-ins Render on the Graphics Card", true)), '
+        'Item::Info("BAE tries it out once for each plug-in and uses the faster way.", ""), '
         'Item::P(b("previews.deep_glow_by_bae", "Draw Deep Glow with BAE\'s Algorithm (Faster)", true)), '
         'Item::Info("For previews and exports. Effects that use Lens Iris, Lens Dirt, Clamp Chroma or a '
         'mask layer are still drawn by the plug-in.", ""), '
@@ -221,6 +223,8 @@ BAE_GROUPS = {
         'Item::Info("For previews and exports: Crates Long Shadow. The project keeps the plug-in\'s effect.", "")])',
         {
             "Plug-ins": "插件",
+            "Let Plug-ins Render on the Graphics Card": "允许插件用显卡渲染",
+            "BAE tries it out once for each plug-in and uses the faster way.": "每个插件先自动试一次，哪种快用哪种。",
             "Draw Deep Glow with BAE's Algorithm (Faster)": "Deep Glow 用 BAE 的算法（更快）",
             "For previews and exports. Effects that use Lens Iris, Lens Dirt, Clamp Chroma or a mask layer are still drawn by the plug-in.":
                 "预览和导出都用它。用到 Lens Iris、Lens Dirt、Clamp Chroma 或遮罩图层的效果，仍由原插件绘制。",

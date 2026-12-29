@@ -68,6 +68,13 @@ fn pack_pixel(argb: vec4<f32>) -> Pixel { return argb; }
 fn unpack_pixel(v: Pixel) -> vec4<f32> { return v; }
 "#;
 
+/// What a plug-in gets that renders on the graphics card.
+const PIXEL_CARD: &str = r#"
+alias Pixel = vec4<f32>;
+fn pack_pixel(argb: vec4<f32>) -> Pixel { return argb.wzyx; }
+fn unpack_pixel(v: Pixel) -> vec4<f32> { return v.wzyx; }
+"#;
+
 const TO_AE: &str = r#"
 @group(0) @binding(0) var src: texture_2d<f32>;
 @group(0) @binding(1) var<storage, read_write> dst: array<Pixel>;
@@ -107,7 +114,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= p.size.x || id.y >= p.size.y) {
         return;
     }
-    let argb = unpack_pixel(src[id.y * p.row + id.x]);
+    var argb = unpack_pixel(src[id.y * p.row + id.x]);
+    // In the project's depth, where the plug-in's is another.
+    if (p.alpha > 0u) {
+        let most = f32(p.alpha);
+        argb = round(clamp(argb, vec4<f32>(0.0), vec4<f32>(1.0)) * most) / most;
+    }
     // The plug-in's straight colour, premultiplied.
     let rgba = vec4<f32>(argb.yzw * argb.x, argb.x);
     textureStore(dst, vec2<i32>(p.origin + vec2<u32>(id.x, id.y + p.first_row)), rgba);
@@ -121,9 +133,9 @@ type Built = Vec<(Weak<GpuContext>, Arc<FramePasses>)>;
 /// one depth.
 pub struct FramePasses {
     /// By depth.
-    to_ae: [OnceLock<wgpu::ComputePipeline>; 3],
+    to_ae: [OnceLock<wgpu::ComputePipeline>; 4],
     /// By depth and output format: Rgba16Float, Rgba32Float.
-    from_ae: [[OnceLock<wgpu::ComputePipeline>; 2]; 3],
+    from_ae: [[OnceLock<wgpu::ComputePipeline>; 2]; 4],
     /// Largest range a pass binds of its buffer.
     max_binding: u64,
     /// Alignment of a bound range's start.
@@ -136,6 +148,7 @@ fn of_depth(depth: Depth) -> (usize, &'static str) {
         Depth::Eight => (0, PIXEL8),
         Depth::Sixteen => (1, PIXEL16),
         Depth::Float => (2, PIXEL32),
+        Depth::Card => (3, PIXEL_CARD),
     }
 }
 
@@ -390,7 +403,8 @@ impl FramePasses {
 
     /// Records: `size` AE pixels at `depth` from `src` (byte `offset`, rows
     /// as in AE's worlds, straight colour) into `dst` (Rgba16Float or Rgba32Float,
-    /// premultiplied) from texel `origin`.
+    /// premultiplied) from texel `origin`. `most`: what is white in the project's depth, where
+    /// that is not `depth` (0: it is, or nothing is).
     #[allow(clippy::too_many_arguments)]
     pub fn from_ae(
         &self,
@@ -399,7 +413,7 @@ impl FramePasses {
         src: &wgpu::Buffer,
         offset: u64,
         size: [u32; 2],
-        depth: Depth,
+        (depth, most): (Depth, u32),
         dst: &wgpu::Texture,
         origin: [u32; 2],
     ) {
@@ -414,7 +428,7 @@ impl FramePasses {
                 origin[1],
                 0,
                 0,
-                0,
+                most,
                 y0,
                 (row_bytes / depth.pixel_bytes() as u64) as u32,
                 0,
@@ -755,9 +769,9 @@ mod tests {
             .collect();
         let image = bae_render::testing::upload(&gpu, rect, 1.0, &pixels).unwrap();
         let device = gpu.device();
-        for depth in [Depth::Eight, Depth::Sixteen, Depth::Float] {
+        for depth in [Depth::Eight, Depth::Sixteen, Depth::Float, Depth::Card] {
             let row = depth.row_bytes(size[0]);
-            assert_eq!(row, if depth == Depth::Float { 128 } else { 64 });
+            assert_eq!(row, if depth.pixel_bytes() == 16 { 128 } else { 64 });
             let len = depth.world_bytes(size[0], size[1]) as u64;
             let buffer = |usage| {
                 device.create_buffer(&wgpu::BufferDescriptor {
@@ -790,7 +804,7 @@ mod tests {
                 &world,
                 0,
                 size,
-                depth,
+                (depth, 0),
                 &back.texture,
                 [0, 0],
             );
@@ -809,6 +823,10 @@ mod tests {
                                 / 32768.0
                         }
                         Depth::Float => {
+                            f32::from_ne_bytes(at(x)[4 * k..4 * k + 4].try_into().unwrap())
+                        }
+                        Depth::Card => {
+                            let k = 3 - k;
                             f32::from_ne_bytes(at(x)[4 * k..4 * k + 4].try_into().unwrap())
                         }
                     };
