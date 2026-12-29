@@ -23,6 +23,28 @@ pub(super) fn colors_under(
     under(comp, above, effects, 0)
 }
 
+/// The files those colours are of.
+pub(super) fn files_under(
+    comp: &RenderComp,
+    above: usize,
+    effects: &EffectLibrary,
+) -> Vec<PrimPath> {
+    fn files(comp: &RenderComp, found: &mut Vec<PrimPath>) {
+        for layer in &comp.layers {
+            match &layer.content {
+                LayerContent::Comp(nested) => files(nested, found),
+                LayerContent::Footage(file) => found.push(file.asset.clone()),
+                _ => {}
+            }
+        }
+    }
+    let mut found = Vec::new();
+    if let Some(comp) = colors_under(comp, above, effects) {
+        files(&comp, &mut found);
+    }
+    found
+}
+
 fn under(
     comp: &RenderComp,
     above: usize,

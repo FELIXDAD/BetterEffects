@@ -2342,36 +2342,62 @@ fn plane(layer: &RenderLayer, part: &crate::source::ContentPlane) -> RenderLayer
     }
 }
 
-/// The footage in `comp` and the comps in it whose hidden colours an effect takes: the first
-/// of a layer, which gets its pictures as they are, or one that names the layer.
-fn hiding(comp: &RenderComp, effects: &EffectLibrary) -> FxHashSet<PrimPath> {
+/// The footage in `comp` and the comps in it whose hidden colours an effect takes: an AE plug-in
+/// of its own layer where it is the first, one that looks at a layer (or a comp in it), and one
+/// that shows what is transparent before it.
+pub(crate) fn hiding(comp: &RenderComp, effects: &EffectLibrary) -> FxHashSet<PrimPath> {
     fn look(comp: &RenderComp, effects: &EffectLibrary, found: &mut FxHashSet<PrimPath>) {
-        for layer in &comp.layers {
+        for (index, layer) in comp.layers.iter().enumerate() {
+            let mut first = true;
             for instance in layer.effects.iter().filter(|e| e.enabled) {
-                let takes = |e: &Arc<dyn Effect>| e.takes_file_colors();
-                if !effects.get(&instance.effect).is_some_and(takes) {
+                let Some(effect) = effects.get(&instance.effect) else {
                     continue;
+                };
+                let alias = effect.resolve_alias(instance);
+                let (effect, instance) = match &alias {
+                    Some((effect, instance)) => (effect, instance),
+                    None => (effect, instance),
+                };
+                let (takes, sees) = (
+                    effect.takes_file_colors(),
+                    effect.sees_colors_under().is_some(),
+                );
+                if takes || sees {
+                    for named in instance.params.iter().filter_map(|(_, v)| v.as_prim_ref()) {
+                        let of = |l: &&RenderLayer| l.path == *named;
+                        match comp.layers.iter().find(of).map(|l| &l.content) {
+                            Some(LayerContent::Footage(footage)) => {
+                                found.insert(footage.asset.clone());
+                            }
+                            Some(LayerContent::Comp(nested)) if sees => {
+                                found.extend(under::files_under(nested, 0, effects));
+                            }
+                            _ => {}
+                        }
+                    }
                 }
-                for named in instance.params.iter().filter_map(|(_, v)| v.as_prim_ref()) {
-                    let of = |l: &&RenderLayer| l.path == *named;
-                    if let Some(LayerContent::Footage(footage)) =
-                        comp.layers.iter().find(of).map(|l| &l.content)
-                    {
+                let reveals = || {
+                    let params = EffectParams::new(instance);
+                    effect.transparency(&params).reveals.is_some()
+                };
+                let own = first && takes || reveals();
+                first &= !effect.renders_pixels();
+                match &layer.content {
+                    _ if !own => {}
+                    _ if layer.adjustment => {
+                        found.extend(under::files_under(comp, index + 1, effects));
+                    }
+                    LayerContent::Footage(footage) => {
                         found.insert(footage.asset.clone());
                     }
+                    LayerContent::Comp(nested) if !takes => {
+                        found.extend(under::files_under(nested, 0, effects));
+                    }
+                    _ => {}
                 }
             }
-            match &layer.content {
-                LayerContent::Comp(nested) => look(nested, effects, found),
-                LayerContent::Footage(footage) => {
-                    let of = |e: &RenderEffect| effects.get(&e.effect);
-                    let mut all = layer.effects.iter().filter(|e| e.enabled).filter_map(of);
-                    let first = all.find(|effect| effect.renders_pixels());
-                    if first.is_some_and(|effect| effect.takes_file_colors()) {
-                        found.insert(footage.asset.clone());
-                    }
-                }
-                _ => {}
+            if let LayerContent::Comp(nested) = &layer.content {
+                look(nested, effects, found);
             }
         }
     }
@@ -2381,7 +2407,7 @@ fn hiding(comp: &RenderComp, effects: &EffectLibrary) -> FxHashSet<PrimPath> {
 }
 
 /// `footage`, with its hidden colours where it is one of `hiding`.
-fn with_hidden<'a>(
+pub(crate) fn with_hidden<'a>(
     footage: &'a crate::input::FootageRef,
     hiding: &FxHashSet<PrimPath>,
 ) -> std::borrow::Cow<'a, crate::input::FootageRef> {
@@ -2398,15 +2424,16 @@ fn with_hidden<'a>(
     })
 }
 
-/// `footage` without its alpha; `None` where that hides no colours (premultiplied ones are
-/// black there).
+/// `footage` without its alpha (one of [`hiding`]: it is read as for its own picture); `None`
+/// where that hides no colours (premultiplied ones are black there).
 fn without_alpha(footage: &crate::input::FootageRef) -> Option<crate::input::FootageRef> {
     use crate::input::FootageAlpha;
     if !matches!(footage.color.alpha, None | Some(FootageAlpha::Straight)) {
         return None;
     }
     let color = crate::FootageColor {
-        alpha: Some(FootageAlpha::Ignore),
+        hidden: true,
+        bare: true,
         ..(*footage.color).clone()
     };
     Some(crate::input::FootageRef {
