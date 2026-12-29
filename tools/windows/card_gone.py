@@ -1,12 +1,13 @@
-"""The graphics card is gone and does not come back: nothing is lost, and BAE says so (Windows).
+"""The graphics card is gone: BAE goes on with it when it is back, and else loses nothing and says so (Windows).
 
-    python tools/windows/card_gone.py path/to/bae.exe out_folder [untitled saved aep team no_card]
+    python tools/windows/card_gone.py path/to/bae.exe out_folder [untitled saved aep team no_card comes_back]
 
 The device is removed as the system removes it (BAE_DEBUG_LOSE_CARD), and no other is found. With 0.2.7 BAE
 was gone at once, without a word, and with it what was not saved. It has to say what happened in a message of
 the system, end, and offer the project at the next start: one that was never saved, one with a file, an .aep,
-and one that two people have open. Then a computer where BAE finds no card at all: it says that. About six
-minutes. See bae_window.py: only for a computer nobody uses.
+and one that two people have open. Then a computer where BAE finds no card at all: it says that. And one where
+the card is there again: BAE goes on with it, and gives up when it is lost over and over; only
+with a real card, the processor in its place cannot be had again. About eight minutes. See bae_window.py: only for a computer nobody uses.
 """
 
 import glob
@@ -20,7 +21,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from auto_save import Session, holds  # noqa: E402
-from bae_window import ENTER, OPEN_FIRST_COMP, Bae, Results, open_project, press, until  # noqa: E402
+from bae_window import ENTER, OPEN_FIRST_COMP, PLACES, Bae, Results, open_project, press, until  # noqa: E402
 from press_keys import Panels  # noqa: E402
 
 SWITCH = "BAE_DEBUG_LOSE_CARD"
@@ -122,6 +123,61 @@ def case(kind, exe, out, r):
     again.kill()
 
 
+def comes_back(exe, out, r):
+    out = os.path.join(out, "comes_back")
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(out)
+    switch, project = os.path.join(out, "switch.txt"), os.path.join(out, "Film.bae")
+    Session.home, Session.count = None, 0
+    os.environ[SWITCH] = switch
+    bae = Session(exe, out).bae
+    del os.environ[SWITCH]
+    log = lambda: open(bae.log.name, encoding="utf-8", errors="replace").read()  # noqa: E731
+    if "Basic Render Driver" in log():
+        bae.process.kill()
+        return r.skipped("comes_back: this computer has no graphics card")
+    copies = lambda: glob.glob(os.path.join(out, "**", "*crash recovery*.bae"), recursive=True)  # noqa: E731
+    made_file(exe, project)
+    open_project(bae, project)
+    paint = 'var c = app.project.items.addComp("%s", 640, 360, 1, 5, 25); c.layers.addSolid(%s, "all", 640, 360, 1); c.openInViewer(); "made";'
+    colors = {"BLUE": (0, 0, 255), "GREEN": (0, 255, 0), "RED": (255, 0, 0), "BLACK": None}
+    for times, (name, color) in enumerate(colors.items()):
+        if times:
+            with open(switch, "w", encoding="utf-8") as file:
+                file.write(str(times if color else 9))
+        try:
+            print(bae.tool("script_run", source=paint % (name, [c / 255 for c in color or (0, 0, 0)]))[:120], flush=True)
+        except OSError as gone:
+            print("no answer:", gone)
+        if color:
+            back = not times or until(lambda n=times: log().count("it goes on after") == n, 40, None)
+            r.add(bool(back), f"comes_back: lost {times} times, there again {log().count('it goes on after')} times")
+            if times == 1:
+                time.sleep(3)
+                bae.shot("told")
+                press(ENTER)  # It says so, once.
+            seen = until(lambda c=color: shows(bae, c), 30, None)
+            bae.shot(name)
+            r.add(bool(seen), f"comes_back: and the composition is drawn, in {name}")
+            r.add(bae.process.poll() is None and not copies(), f"comes_back: BAE runs, no copy stays: {copies()}")
+    window = Message(bae.process).wait(60)
+    bae.shot("message")
+    r.add(bool(window) and len(copies()) == 1, f"comes_back: lost once more it ends, and keeps a copy: {words(window)[:200] if window else ''!r}")
+    if window:
+        press(ENTER)
+    if until(lambda: bae.process.poll() is not None, 40, None) is None:
+        bae.process.kill()
+    r.add(len(copies()) == 1 and all(holds(exe, copies()[0], n) for n in ("BLUE", "GREEN", "RED")), "comes_back: all of it is in the copy")
+
+
+def shows(bae, color):
+    """Whether the middle of the Composition panel has the colour."""
+    from PIL import ImageGrab
+    at = tuple(int(v) for v in bae.at(PLACES["the composition"]))
+    pixel = ImageGrab.grab((at[0], at[1], at[0] + 1, at[1] + 1)).convert("RGB").getpixel((0, 0))
+    return all(abs(have - want) < 40 for have, want in zip(pixel, color))
+
+
 def no_card(exe, out, r):
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, "no_card.txt"), "wb") as log:
@@ -142,11 +198,11 @@ def main():
     exe, out, r = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), Results()
     # (run_all.py gives a project, too.)
     kinds = [kind for kind in sys.argv[3:] if not kind.endswith(".aep")]
-    for kind in kinds or ["untitled", "saved", "aep", "team", "no_card"]:
+    for kind in kinds or ["untitled", "saved", "aep", "team", "no_card", "comes_back"]:
         print("==", kind, flush=True)
         try:
-            if kind == "no_card":
-                no_card(exe, out, r)
+            if kind in ("no_card", "comes_back"):
+                {"no_card": no_card, "comes_back": comes_back}[kind](exe, out, r)
             else:
                 case(kind, exe, out, r)
         except Exception as error:  # noqa: BLE001 (the other kinds are still tried)
