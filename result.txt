@@ -1,0 +1,4 @@
+win-a: of 46d2bffc7ffffa43405ba386f0b330efc2ba73d2 (tmp: train 28t of tests/style-kernels-on-windows), 18:14 UTC
+ok 787s  -p bae-effects --lib -- layer_styles::native: 9 passed, 0 failed, 0 ignored
+ok 126s  -p bae-gpu: 62 passed, 0 failed, 0 ignored
+win-a: done, 15 minutes, 18:29 UTC
