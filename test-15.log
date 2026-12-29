@@ -1,0 +1,17 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.10s
+     Running unittests src\lib.rs (target\debug\build\bae-sync/7bee69146f8f90f7\out\bae_sync-7bee69146f8f90f7.exe)
+
+running 10 tests
+test activity::tests::a_prim_goes_by_the_text_of_its_name ... ok
+test activity::tests::going_back_to_before_the_first_entry_empties_the_project ... ok
+test activity::tests::going_back_to_before_an_entry_takes_back_it_and_everything_after ... ok
+test activity::tests::edits_are_listed_newest_first_with_a_drag_as_one_entry ... ok
+test activity::tests::what_an_agent_did_in_the_users_name_is_the_agents ... ok
+test activity::tests::runs_end_where_someone_else_edits_and_one_edit_is_one_entry ... ok
+test activity::tests::one_entry_is_taken_back_alone ... ok
+test activity::tests::what_holds_the_first_one_was_not_added ... ok
+test activity::tests::a_deleted_layer_comes_back_and_a_made_one_goes ... ok
+test dir::tests::a_small_log_or_no_activity_asks_at_once ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 151 filtered out; finished in 0.03s
+

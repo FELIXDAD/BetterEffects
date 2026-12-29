@@ -1,0 +1,21 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 21s
+     Running tests\cc_exact.rs (target\debug\build\bae-effects/46e05499c3e3068e\out\cc_exact-46e05499c3e3068e.exe)
+
+running 2 tests
+test a_step_below_opaque_is_opaque ... ok
+test pixels_are_what_the_plug_ins_draw ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.66s
+
+     Running tests\deep_glow.rs (target\debug\build\bae-effects/528aeac1858e74ac\out\deep_glow-528aeac1858e74ac.exe)
+
+running 6 tests
+test half_floats_are_enough ... ok
+test light_falls_off_with_the_square_of_the_distance ... ok
+test a_moving_point_does_not_flicker ... ok
+test values_above_white_glow_more ... ok
+test what_is_around_an_image_does_not_show ... ok
+test an_exposure_of_nothing_still_glows_a_little ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.74s
+

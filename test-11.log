@@ -1,0 +1,31 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.37s
+     Running unittests src\lib.rs (target\debug\build\bae-effects/f44f68e4ca187d6e\out\bae_effects-f44f68e4ca187d6e.exe)
+
+running 23 tests
+test categories::simulation::particles::bubbles::tests::two_bubbles_push_and_stick_as_in_ae ... ok
+test categories::simulation::particles::custom::tests::patches_cover_the_picture_once_and_have_straight_edges ... ok
+test categories::simulation::particles::emission::tests::packed_intervals_preserve_slots_and_birth_ids_across_draws ... ok
+test categories::simulation::particles::bubbles::tests::weak_bubbles_pop_in_a_crowd ... ok
+test categories::simulation::particles::glue::tests::blobs_are_where_ae_has_them ... ok
+test categories::simulation::particles::near::tests::every_pair_is_there_once_unless_there_are_too_many ... ok
+test categories::simulation::particles::bubbles::tests::bubbles_are_the_same_whichever_way_a_time_is_reached ... ok
+test categories::simulation::particles::patterns::tests::a_triangle_is_lopsided ... ok
+test categories::simulation::particles::patterns::tests::every_pattern_covers_the_layer_once ... ok
+test categories::simulation::particles::play::tests::friction_and_mass_are_as_in_ae ... ok
+test categories::simulation::particles::play::tests::maps_are_read_as_in_ae ... ok
+test categories::simulation::particles::near::tests::very_many_in_one_place_take_no_longer ... ok
+test categories::simulation::particles::play::tests::particles_burst_as_in_ae ... ok
+test categories::simulation::particles::play::tests::particles_repel_as_in_ae ... ok
+test categories::simulation::particles::play::tests::the_cannon_shoots_as_in_ae ... ok
+test categories::simulation::particles::play::tests::walls_turn_particles_back_as_in_ae ... ok
+test categories::simulation::particles::bubbles::tests::crowds_spread_as_in_ae ... ok
+test categories::simulation::particles::play::tests::particles_are_the_same_whichever_way_a_time_is_reached ... ok
+test categories::simulation::particles::waves::tests::waves_leave_or_come_back ... ok
+test categories::simulation::particles::waves::tests::waves_run_as_in_ae ... ok
+test categories::simulation::particles::waves::tests::water_is_the_same_whichever_way_a_time_is_reached ... ok
+test categories::simulation::particles::waves::tests::nothing_blows_up ... ok
+test categories::simulation::particles::engine::tests::unified_warmup_prepares_particles_before_the_first_frame has been running for over 60 seconds
+test categories::simulation::particles::engine::tests::unified_warmup_prepares_particles_before_the_first_frame ... ok
+
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 172.10s
+

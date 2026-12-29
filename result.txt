@@ -1,0 +1,18 @@
+win-a: of 7348ac4b88ae3d8234bcf04d1e308313814efe7a (tmp: train 28r of 4c11ddb254d0c30c92653b2fa8b7ebdd7775eefe), 16:17 UTC
+ok 219s  -p bae-model: 228 passed, 0 failed, 1 ignored
+ok 112s  -p bae-anim: 220 passed, 0 failed, 1 ignored
+ok 225s  -p bae-motion: 266 passed, 0 failed, 1 ignored
+ok 80s  -p bae-script: 121 passed, 0 failed, 1 ignored
+ok 72s  -p bae-interop-ae: 331 passed, 0 failed, 0 ignored
+ok 210s  -p bae-market: 36 passed, 0 failed, 1 ignored
+ok 27s  -p bae-plugin: 76 passed, 0 failed, 2 ignored
+ok 44s  -p bae-platform: 55 passed, 0 failed, 1 ignored
+ok 104s  -p bae-gpu: 62 passed, 0 failed, 0 ignored
+ok 215s  -p bae-effects --test deep_glow --test cc_exact: 8 passed, 0 failed, 0 ignored
+ok 186s  -p bae-effects --lib -- simulation perspective particles: 23 passed, 0 failed, 0 ignored
+ok 214s  -p bae-render --lib: 181 passed, 0 failed, 3 ignored
+ok 12s  -p bae-render --test parallel_export: 1 passed, 0 failed, 0 ignored
+ok 3s  -p bae-render --test render -- display: 2 passed, 0 failed, 0 ignored
+ok 7s  -p bae-sync --lib -- activity: 10 passed, 0 failed, 0 ignored
+ok 13s  -p bae-sync --test identity: 21 passed, 0 failed, 0 ignored
+win-a: done, 29 minutes, 16:46 UTC
