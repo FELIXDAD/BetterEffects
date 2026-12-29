@@ -10,10 +10,12 @@
 //! The source project and its asset files are only read. The package gets a copy
 //! of the project whose asset references point into the package
 //! (`file:relative = assets/…`); of the original only the file's name, size,
-//! modification time and hash stay. The copy is the project as it is now, in
-//! new documents ([`Stage::without_history`]): it goes to other people, and
-//! neither the edit history nor any path of this computer (user and folder
-//! names) goes with it.
+//! modification time and hash stay. The copy is the project as it is seen now,
+//! in one new document ([`Stage::without_history`]): it goes to other people,
+//! and neither the edit history, nor who made what, nor any path of this
+//! computer (user and folder names) goes with it. What the user wrote stays
+//! word for word; where that names a folder, the report says so
+//! ([`PackageReport::says_folders`]).
 //!
 //! With [`PackOptions::trim`], movies and image sequences are packed as the part
 //! the project uses (`crate::usage`): sequences keep only those frame files,
@@ -29,11 +31,12 @@ use std::path::{Path, PathBuf};
 use bae_model::asset::{is_absolute, name_of, to_slash};
 use bae_model::{
     AssetFile, AuthorId, Command as _, CommandRegistry, OpenOptions, PrimPath, PrimTree, Project,
-    ProjectManifest, Stage, Sublayer, Time, Value,
+    ProjectManifest, Stage, Sublayer, Time, Value, WriteJob,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::clean;
 use crate::collect::{AssetEntry, AssetKind, CollectOptions, Inventory, collect};
 use crate::commands::{SetAssetFiles, write_stored_file};
 use crate::container::{ASSETS_DIR, PackageReader};
@@ -50,6 +53,8 @@ use crate::usage::{Usage, asset_usage};
 
 /// Key of the packaging note in a packaged project's `project.json`.
 pub const MANIFEST_KEY: &str = "package";
+/// Key of the comps that were open.
+pub(crate) const VIEW: &str = "view";
 
 /// Progress while packing: files done, files in all, the file at hand
 /// (`assets/…`).
@@ -154,8 +159,8 @@ impl<'a> PackSource<'a> {
 
 /// The `project.json` of the project at `location` (`.bae` folder or `.baez`
 /// file), if it can be read. The packing commands only see the stage; this
-/// carries the manifest's other fields (path mappings, the desktop app's saved
-/// view, fields newer builds added) into the package.
+/// has the manifest's other fields for it (path mappings, the comps that were
+/// open).
 pub fn read_manifest(location: &Path) -> Option<ProjectManifest> {
     let bytes = if location.is_dir() {
         fs::read(location.join("project.json")).ok()?
@@ -1118,6 +1123,7 @@ impl Plan {
                 .collect(),
             external_projects: self.inventory.external_projects.clone(),
             warnings: self.warnings.clone(),
+            says_folders: Vec::new(),
             stats,
         }
     }
@@ -1133,7 +1139,7 @@ impl Plan {
         let mut stage = copy_stage(source.stage)?;
         let mut registry = CommandRegistry::with_builtins();
         registry.register(SetAssetFiles)?;
-        let author = AuthorId::new("system:package").expect("valid author");
+        let author = packer();
         let relinks = self.relinks(from);
         if !relinks.is_empty() {
             registry.execute(
@@ -1176,13 +1182,11 @@ impl Plan {
         };
         let stage = stage.without_history(&author, &mut |tree| drop_paths(tree, &file_name))?;
         let mut project = Project::from_stage(stage);
-        if let Some(m) = source.manifest {
-            project.manifest = m.clone();
-            // Where a team's footage is; in the package it is where it says.
-            project.manifest.path_mappings.clear();
-            for value in project.manifest.extra.values_mut() {
-                drop_json_paths(value, &file_name);
-            }
+        // Of the manifest only what is known: where a team's footage is, the user's workspace
+        // and what another version notes there stay here.
+        let view = source.manifest.and_then(|m| m.extra.get(VIEW));
+        if let Some(view) = view.map(|view| view_of(view, &project.stage)) {
+            project.manifest.extra.insert(VIEW.to_owned(), view);
         }
         let note = PackageNote {
             tool: format!("bae-package {}", env!("CARGO_PKG_VERSION")),
@@ -1193,7 +1197,12 @@ impl Plan {
                 .map(|f| f.name.clone())
                 .collect(),
             trimmed: self.trimmed_any(),
-            external_projects: self.inventory.external_projects.clone(),
+            external_projects: self
+                .inventory
+                .external_projects
+                .iter()
+                .map(|project| name_of(project).to_owned())
+                .collect(),
             roots: options.roots.clone(),
         };
         project.manifest.extra.insert(
@@ -1202,6 +1211,50 @@ impl Plan {
         );
         Ok(project)
     }
+}
+
+/// Who writes a package.
+fn packer() -> AuthorId {
+    AuthorId::new("system:package").expect("valid author")
+}
+
+/// Writes `project`, a copy without history, with `files` to `output`, and looks at what was
+/// written before it is there.
+fn write_out(
+    project: &mut Project,
+    output: &Path,
+    files: &[bae_model::BaezAsset],
+) -> Result<(), PackageError> {
+    let look = |file: &Path| clean::look(file, &packer(), files);
+    let job = WriteJob {
+        look: Some(&look),
+        ..WriteJob::default()
+    };
+    project.write_package(output, files, job)?;
+    Ok(())
+}
+
+/// Of the comps that were open, those `stage` has.
+fn view_of(view: &serde_json::Value, stage: &Stage) -> serde_json::Value {
+    let there = |path: &serde_json::Value| {
+        let path = path.as_str().and_then(|p| PrimPath::new(p).ok());
+        path.is_some_and(|p| stage.has_prim(&p))
+    };
+    let open = view["comps"].as_array().into_iter().flatten();
+    let open = open.filter(|comp| there(&comp["path"]));
+    let open = open.map(|comp| {
+        let mut known = serde_json::json!({ "path": comp["path"] });
+        if comp["time"].is_i64() {
+            known["time"] = comp["time"].clone();
+        }
+        known
+    });
+    let open: Vec<_> = open.collect();
+    let mut out = serde_json::json!({ "comps": open });
+    if there(&view["active"]) {
+        out["active"] = view["active"].clone();
+    }
+    out
 }
 
 /// Texts that are nothing but an absolute path (a file an effect or an import
@@ -1232,33 +1285,14 @@ fn drop_paths(tree: &mut PrimTree, file_name: &dyn Fn(&str) -> Option<String>) {
             .for_each(|k| short(&mut k.value));
     }
     for reference in &mut tree.spec.references {
-        if let Some(project) = reference.project.as_mut().filter(|p| is_absolute(p)) {
+        // (From another folder than where the package goes.)
+        let elsewhere = |p: &&mut String| is_absolute(p) || p.starts_with("..");
+        if let Some(project) = reference.project.as_mut().filter(elsewhere) {
             *project = name_of(project).to_owned();
         }
     }
     for child in &mut tree.children {
         drop_paths(child, file_name);
-    }
-}
-
-fn drop_json_paths(value: &mut serde_json::Value, file_name: &dyn Fn(&str) -> Option<String>) {
-    match value {
-        serde_json::Value::String(s) => {
-            if let Some(name) = file_name(s) {
-                *s = name;
-            }
-        }
-        serde_json::Value::Array(list) => {
-            for value in list {
-                drop_json_paths(value, file_name);
-            }
-        }
-        serde_json::Value::Object(map) => {
-            for value in map.values_mut() {
-                drop_json_paths(value, file_name);
-            }
-        }
-        _ => {}
     }
 }
 
@@ -1491,18 +1525,20 @@ pub(crate) fn sanitize(name: &str) -> String {
     if s.is_empty() { "file".to_owned() } else { s }
 }
 
-/// An independent copy of a stage (same sublayers and history, no subscribers,
-/// no undo stacks).
+/// An independent copy of what is seen of a stage (with the history, no
+/// subscribers, no undo stacks).
 fn copy_stage(stage: &Stage) -> Result<Stage, PackageError> {
     let mut sublayers = Vec::new();
-    for layer in stage.sublayers() {
+    for layer in stage.shown_sublayers() {
         sublayers.push(Sublayer::from_snapshot(
             layer.id().clone(),
             &layer.export_snapshot()?,
         )?);
     }
     let mut copy = Stage::from_sublayers(sublayers)?;
-    copy.set_edit_target(stage.edit_target())?;
+    if copy.sublayer(stage.edit_target()).is_some() {
+        copy.set_edit_target(stage.edit_target())?;
+    }
     Ok(copy)
 }
 
@@ -1524,7 +1560,9 @@ pub fn scan(source: &PackSource<'_>, options: &PackOptions) -> Result<PackageRep
     };
     let plan = Plan::build(source, &options)?;
     let project = plan.packaged_project(source, &options, "")?;
-    Ok(plan.report(ReportKind::Scan, None, project_bytes(&project)?))
+    let mut report = plan.report(ReportKind::Scan, None, project_bytes(&project)?);
+    report.tell_folders(clean::says_folders(&project.stage));
+    Ok(report)
 }
 
 /// Options for where the output goes.
@@ -1577,11 +1615,12 @@ pub fn pack(
     }
     source.check()?;
     source.report(assets.len(), assets.len(), "");
-    project.write_baez(output, &assets)?;
+    write_out(&mut project, output, &assets)?;
     drop(staging);
 
     let mut report = plan.report(ReportKind::Baez, Some(output), bytes);
     report.stats.output_bytes = fs::metadata(output).ok().map(|m| m.len());
+    report.tell_folders(clean::says_folders(&project.stage));
     Ok(report)
 }
 
@@ -1641,10 +1680,11 @@ pub fn collect_files(
     }
     source.check()?;
     // Last: the project is there only with everything it needs.
-    project.write_baez(output, &fonts)?;
+    write_out(&mut project, output, &fonts)?;
     drop(staging);
     let mut report = plan.report(ReportKind::Folder, Some(output), bytes);
     report.stats.output_bytes = Some(collected.finish());
+    report.tell_folders(clean::says_folders(&project.stage));
     Ok(report)
 }
 

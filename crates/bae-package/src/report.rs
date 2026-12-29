@@ -167,7 +167,18 @@ pub struct PackageReport {
     /// as-is or maps them by `code`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<Warning>,
+    /// Texts, expressions and plug-ins' data that name a folder of a computer. They are packed
+    /// as they are: another expression could give another picture.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub says_folders: Vec<SaysFolder>,
     pub stats: PackageStats,
+}
+
+/// One of [`PackageReport::says_folders`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SaysFolder {
+    pub path: PrimPath,
+    pub attr: String,
 }
 
 impl PackageReport {
@@ -183,6 +194,24 @@ impl PackageReport {
         self.fonts
             .iter()
             .filter(|f| f.status == FontStatus::Missing)
+    }
+
+    /// `found` is packed as it is.
+    pub(crate) fn tell_folders(&mut self, found: Vec<SaysFolder>) {
+        if !found.is_empty() {
+            let places: Vec<String> = found
+                .iter()
+                .map(|f| format!("{} {}", f.path, f.attr))
+                .collect();
+            self.warnings.push(Warning::new(
+                WarningCode::SaysFolders,
+                format!(
+                    "these name a folder of a computer and are packed as they are: {}",
+                    places.join(", ")
+                ),
+            ));
+        }
+        self.says_folders = found;
     }
 
     pub fn asset(&self, path: &PrimPath) -> Option<&AssetReport> {
@@ -224,6 +253,9 @@ pub enum WarningCode {
     /// or lightly compressed movie re-encoded, or keyframes far apart); the
     /// file was packed whole.
     TrimNotSmaller,
+    /// Something in the project names a folder of a computer
+    /// ([`PackageReport::says_folders`]).
+    SaysFolders,
 }
 
 impl Warning {

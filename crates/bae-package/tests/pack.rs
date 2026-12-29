@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use bae_model::asset::hash_file;
-use bae_model::{AssetFile, AuthorId, CommandRegistry, PrimPath, Project, Stage, WriteJob};
+use bae_model::{
+    AssetFile, AuthorId, CommandRegistry, PrimPath, Project, Stage, Sublayer, SublayerId, WriteJob,
+};
 use bae_package::embed::{self, Carried, Footage, LeftOut, Preparation};
 use bae_package::{
     AssetLocation, AssetLocator, AssetStatus, FoundVia, PackOptions, PackSource, PackageError,
@@ -1369,6 +1371,107 @@ fn a_package_says_nothing_about_the_computer_it_was_made_on() {
     assert_eq!(file.relative.as_deref(), Some("assets/plate.mov"));
     let paths = |stage: &Stage| -> Vec<PrimPath> { stage.traverse() };
     assert_eq!(paths(stage), paths(&fx.project.stage));
+}
+
+/// What an agent covered with its own sublayer, whose names it has, the user's workspace, comps
+/// that are gone, another project's folder: nothing of that is in a package, which has what is
+/// seen in one sublayer. What the user wrote is as it was, and the report names it.
+#[test]
+fn a_package_has_only_what_is_seen() {
+    let (mut fx, _) = Fixture::new();
+    let plate = "/comps/main/layers/plate";
+    let text = |s: &str| json!({"type": "string", "value": s});
+    let code = "#include \"C:\\\\Users\\\\Public\\\\a.jsx\"\n50";
+    fx.set(plate, "comment", text("VerdecktesWort"));
+    fx.run(
+        "attr.set_expression",
+        json!({"path": plate, "attr": "transform:opacity", "source": code}),
+    );
+    fx.run(
+        "prim.set_references",
+        json!({"path": "/comps/other/layers/x", "references": [
+            {"project": "/Volumes/GeheimeKunden/other.bae", "prim": "/comps/y"},
+        ]}),
+    );
+    let agents = SublayerId::new("agent/gehilfe").unwrap();
+    let stage = &mut fx.project.stage;
+    stage
+        .insert_sublayer(Sublayer::new(agents.clone()), 0)
+        .unwrap();
+    stage.set_edit_target(&agents).unwrap();
+    let agent = AuthorId::new("agent:gehilfe").unwrap();
+    let edit = json!({"path": plate, "attr": "comment", "value": text("GesehenesWort")});
+    fx.registry
+        .execute(stage, &agent, "attr.set", edit)
+        .unwrap();
+    stage.set_edit_target(&SublayerId::root()).unwrap();
+    let main = json!({"path": "/comps/main", "time": 5});
+    let view = json!({"comps": [main, {"path": "/comps/weg", "time": 0}], "active": "/comps/weg"});
+    let extra = &mut fx.project.manifest.extra;
+    extra.insert("view".into(), view);
+    extra.insert("workspace".into(), "MeinPlatz".into());
+    fx.project.save().unwrap();
+    let mut secrets = vec![
+        "VerdecktesWort",
+        "gehilfe",
+        "GeheimeKunden",
+        "MeinPlatz",
+        "/weg",
+    ];
+    let before = all_text(fx.project.location().unwrap());
+    for secret in &secrets {
+        assert!(before.contains(secret), "the check finds {secret}");
+    }
+
+    let out = fx.root.join("handoff.baez");
+    let options = PackOptions::default();
+    let report = pack(&fx.source(), &out, &options, WriteOptions::default()).unwrap();
+    let said: Vec<_> = report.says_folders.iter().collect();
+    assert!(
+        matches!(&said[..], [s] if s.path == p(plate) && s.attr == "transform:opacity"),
+        "{said:?}"
+    );
+    let told = |w: &&bae_package::Warning| w.code == WarningCode::SaysFolders;
+    assert_eq!(report.warnings.iter().filter(told).count(), 1);
+    let after = all_text(&out);
+    for secret in &secrets {
+        assert!(!after.contains(secret), "{secret} is in the package");
+    }
+    let zip = zip::ZipArchive::new(fs::File::open(&out).unwrap()).unwrap();
+    let mut data: Vec<String> = zip
+        .file_names()
+        .map(|name| name.unwrap().into_owned())
+        .filter(|name| !name.starts_with("assets/"))
+        .collect();
+    data.sort();
+    assert_eq!(data, ["project.json", "sublayers/root.loro"]);
+    let packed = open_project(&out).unwrap().project;
+    let layer = packed.stage.prim(&p(plate)).unwrap();
+    assert_eq!(
+        layer.value("comment").and_then(|v| v.as_str()),
+        Some("GesehenesWort")
+    );
+    let (_, opacity) = packed
+        .stage
+        .attr_opinion(&p(plate), "transform:opacity")
+        .unwrap();
+    assert_eq!(opacity.expression.as_ref().unwrap().source, code);
+    let view = json!({"comps": [{"path": "/comps/main", "time": 5}]});
+    assert_eq!(packed.manifest.extra.get("view"), Some(&view));
+    let other = packed.stage.sublayer(&SublayerId::root()).unwrap();
+    let other = &other.spec(&p("/comps/other/layers/x")).unwrap().references;
+    assert_eq!(other[0].project.as_deref(), Some("other.bae"));
+
+    // The agent's sublayer turned off: what is seen now, and that one is not in it.
+    fx.project.stage.hide_sublayer(&agents, true);
+    let write = WriteOptions { overwrite: true };
+    pack(&fx.source(), &out, &options, write).unwrap();
+    secrets[0] = "GesehenesWort";
+    let after = all_text(&out);
+    for secret in &secrets {
+        assert!(!after.contains(secret), "{secret} is in the package");
+    }
+    assert!(after.contains("VerdecktesWort"));
 }
 
 // ---- saving as a project that carries its footage ----

@@ -616,40 +616,42 @@ impl Stage {
         }))
     }
 
-    /// The project as it is now in new documents: nothing that was changed or
-    /// deleted before, nor who did what when, is in them. `edit` may change
-    /// each top-level prim (with everything in it) on its way. For a copy that
-    /// goes to somebody else: it no longer syncs with this one.
+    /// The project as it is seen now, in one new document: nothing that was changed, covered or
+    /// deleted, nor who did what when, or in which sublayer, is in it. `edit` may change each
+    /// top-level prim (with everything in it) on its way. For a copy that goes to somebody else:
+    /// it no longer syncs with this one.
     pub fn without_history(
         &self,
         author: &AuthorId,
         edit: &mut dyn FnMut(&mut crate::prim::PrimTree),
     ) -> Result<Self> {
-        let layers = self.stack.iter().map(|id| Sublayer::new(id.clone()));
-        let mut out = Stage::from_sublayers(layers.collect())?;
-        for id in &self.stack {
-            let layer = &self.sublayers[id];
-            out.set_edit_target(id)?;
-            out.transact(author, "copy", |tx| {
-                for mut tree in layer.to_trees() {
-                    edit(&mut tree);
-                    let path = PrimPath::root().child(&tree.name)?;
-                    tx.apply(Op::RestorePrim {
-                        path,
-                        tree,
-                        index: None,
-                    })?;
+        let mut out = Stage::new();
+        let linked = self.externals.iter();
+        out.externals = linked
+            .map(|(key, stage)| (key.clone(), stage.reading_copy()))
+            .collect();
+        out.transact(author, "copy", |tx| {
+            for mut tree in self.as_one() {
+                edit(&mut tree);
+                let path = PrimPath::root().child(&tree.name)?;
+                tx.apply(Op::RestorePrim {
+                    path,
+                    tree,
+                    index: None,
+                })?;
+            }
+            // One sublayer has its prims in their order, but for those that come through a
+            // reference in between.
+            if self.may_refer() {
+                for parent in std::iter::once(PrimPath::root()).chain(self.traverse()) {
+                    let order = self.children(&parent);
+                    if tx.stage().children(&parent) != order {
+                        tx.apply(crate::child_order::in_order(&parent, &order))?;
+                    }
                 }
-                for (key, value) in layer.meta_with_prefix("") {
-                    tx.apply(Op::SetMeta {
-                        key: key.to_owned(),
-                        value: Some(value.to_owned()),
-                    })?;
-                }
-                Ok::<_, ModelError>(())
-            })?;
-        }
-        out.set_edit_target(&self.edit_target)?;
+            }
+            Ok::<_, ModelError>(())
+        })?;
         Ok(out)
     }
 

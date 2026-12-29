@@ -90,6 +90,9 @@ pub enum ProjectError {
     FilesGone(PathBuf),
     #[error("cancelled")]
     Cancelled,
+    /// [`WriteJob::look`]: more is in the file than should be.
+    #[error("the new file was not kept: {0}")]
+    NotKept(String),
     #[error("invalid project.json: {0}")]
     Manifest(String),
     #[error(

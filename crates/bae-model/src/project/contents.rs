@@ -76,6 +76,9 @@ pub struct WriteJob<'a> {
     pub progress: Option<CopyProgress<'a>>,
     /// Set to stop: nothing is replaced, [`ProjectError::Cancelled`].
     pub cancel: Option<&'a AtomicBool>,
+    /// Looks at a new file, complete but under another name, before it takes its own. With an
+    /// error nothing is replaced.
+    pub look: Option<&'a (dyn Fn(&Path) -> Result<(), ProjectError> + Sync)>,
 }
 
 impl WriteJob<'_> {
@@ -347,7 +350,8 @@ impl ProjectContents {
             }
             let written = self
                 .write_container(Target::New(&tmp), &id, &theirs, job)
-                .and_then(|w| fault_point().map(|()| w));
+                .and_then(|w| fault_point().map(|()| w))
+                .and_then(|w| job.look.map_or(Ok(()), |look| look(&tmp)).map(|()| w));
             let written = match written {
                 Ok(w) => w,
                 Err(e) => {
