@@ -2035,10 +2035,181 @@ fn presets_of_plug_ins_are_listed_in_a_folder_with_their_name() {
     let top = (String::new(), "Top".to_owned());
     assert_eq!(listed(), std::slice::from_ref(&top));
     let moves = ("Moves".to_owned(), "Slide In".to_owned());
-    *loaded.lock().unwrap() = vec![(moves.0.clone(), moves.1.clone(), plug_in)];
-    assert_eq!(listed(), [top.clone(), moves]);
+    let slide = |name: &str, also: &str| crate::presets::PluggedPreset {
+        plugin: moves.0.clone(),
+        name: name.into(),
+        also: also.into(),
+        path: plug_in.clone(),
+    };
+    *loaded.lock().unwrap() = vec![slide(&moves.1, "")];
+    assert_eq!(listed(), [top.clone(), moves.clone()]);
+    // In Chinese it is called otherwise at once, and is found by its English name, too.
+    *loaded.lock().unwrap() = vec![slide("滑入", "Slide In")];
+    assert_eq!(listed(), [top.clone(), (moves.0.clone(), "滑入".into())]);
+    let entries = index.entries();
+    let finds = |text: &str| entries.iter().filter(|e| e.find.contains(text)).count();
+    assert_eq!((finds("滑入"), finds("slide in")), (1, 1));
     loaded.lock().unwrap().clear();
     assert_eq!(listed(), [top]);
+}
+
+/// Somebody with a script tool types into the search field of a narrow panel, letter by letter.
+/// The line that says where the script is was wider than the panel: the dock then scrolls it
+/// sideways, what is in it has other ids, and the field lost the keyboard after one letter.
+#[test]
+fn who_searches_for_a_script_goes_on_typing() {
+    const WIDTH: f32 = 260.0;
+    // (So high that all is drawn: a single letter finds a good deal, and the scripts are below it.)
+    const HEIGHT: f32 = 20_000.0;
+    let mut fx = Fx::new();
+    let tool = |name: &str, find: &str| browser::PluggedTool {
+        name: name.into(),
+        find: find.into(),
+        place: "Script: Animation > Script Tools, and some more to be wider".into(),
+        button: "Run".into(),
+        does: Invocation::new("script.org.example.stagger.go"),
+    };
+    let tools = [
+        tool("Stagger Down by One Frame, risen in", "Stagger, rise in"),
+        tool("错开图层，一层比一层晚一帧，直到最后一层", "错开图层"),
+    ];
+    let tools = browser::PluggedTools(Box::new(move || tools.to_vec()));
+    fx.resources.insert(tools);
+    let mut panel = browser::EffectsPanel::default();
+    // As the dock draws it: once the contents were too wide they scroll sideways, and go on so.
+    let mut sideways = false;
+    let mut draw = |events: Vec<egui::Event>, force: bool| -> (f32, Vec<String>) {
+        sideways |= force;
+        let mut requests = PanelRequests::default();
+        let id = PanelId::new("effects");
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, HEIGHT))),
+            events,
+            ..Default::default()
+        };
+        let mut wide = 0.0;
+        let mut out = fx.ctx.run_ui(raw, |ui| {
+            let mut cx = PanelContext::new(
+                &id,
+                "effects",
+                &fx.stage,
+                &fx.author,
+                &fx.resources,
+                &mut requests,
+            );
+            wide = if sideways {
+                let area = egui::ScrollArea::horizontal().auto_shrink([false, false]);
+                (area.show(ui, |ui| panel.ui(ui, &mut cx)).content_size).x
+            } else {
+                panel.ui(ui, &mut cx);
+                ui.min_rect().width()
+            };
+        });
+        out.textures_delta.clear();
+        sideways |= wide > WIDTH + 0.5;
+        let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        });
+        (wide, texts.collect())
+    };
+    let at = pos2(60.0, 12.0);
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    draw(Vec::new(), false);
+    draw(vec![egui::Event::PointerMoved(at), button(true)], false);
+    draw(vec![button(false)], false);
+    let has = |texts: &[String], start: &str| texts.iter().any(|t| t.starts_with(start));
+    for (word, found) in [("Rise In", "Stagger"), ("错开图层", "错开图层，")] {
+        let mut typed = String::new();
+        for letter in word.chars() {
+            typed.push(letter);
+            draw(vec![egui::Event::Text(letter.into())], false);
+            let (wide, texts) = draw(Vec::new(), false);
+            assert!(texts.contains(&typed), "{typed} is not in {texts:?}");
+            assert!(has(&texts, found) && has(&texts, "Script: "), "{texts:?}");
+            assert!(texts.iter().any(|t| t == "Run"), "{texts:?}");
+            assert!(wide <= WIDTH + 0.5, "{typed}: {wide} of {WIDTH}");
+            assert!(fx.ctx.text_edit_focused(), "after {typed}");
+        }
+        for _ in word.chars() {
+            let key = egui::Key::Backspace;
+            draw(
+                vec![egui::Event::Key {
+                    key,
+                    physical_key: Some(key),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Default::default(),
+                }],
+                false,
+            );
+        }
+    }
+    // Something else can be too wide: it is the same field all the same.
+    draw(vec![egui::Event::Text("R".into())], false);
+    draw(Vec::new(), true);
+    draw(vec![egui::Event::Text("ise".into())], true);
+    let (_, texts) = draw(Vec::new(), true);
+    assert!(texts.contains(&"Rise".to_owned()), "{texts:?}");
+}
+
+/// Scripts of plug-ins are no effects: a search for one says where it is and runs it. The way to
+/// the market takes the word along.
+#[test]
+fn a_search_says_where_scripts_are_and_goes_on_in_the_market() {
+    let mut fx = Fx::new();
+    fx.comp_with_layer();
+    let place = "Script: Animation > Script Tools";
+    let tool = browser::PluggedTool {
+        name: "Stagger Layers".into(),
+        find: "Stagger Layers\n错开图层".into(),
+        place: place.into(),
+        button: "Run".into(),
+        does: Invocation::new("script.org.example.stagger.go"),
+    };
+    let tools = browser::PluggedTools(Box::new(move || vec![tool.clone()]));
+    fx.resources.insert(tools);
+    let mut panel = browser::EffectsPanel::default();
+    let has = |texts: &[String], text: &str| texts.iter().any(|t| t == text);
+    assert!(!has(&drawn_texts(&fx, &mut panel), "Stagger Layers"));
+    panel.search("错开");
+    let texts = drawn_texts(&fx, &mut panel);
+    assert!(
+        has(&texts, "Stagger Layers") && has(&texts, place),
+        "{texts:?}"
+    );
+    let mut click = |text: &str| -> Vec<Invocation> {
+        let (_, out) = fx.frame_with_input("effects", &mut panel, Vec::new());
+        let pos = out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == text => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        });
+        let pos = pos.unwrap_or_else(|| panic!("no {text}"));
+        let mut asked = Vec::new();
+        for pressed in [true, false] {
+            let button = egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            let events = vec![egui::Event::PointerMoved(pos), button];
+            let (requests, _) = fx.frame_with_input("effects", &mut panel, events);
+            asked.extend(requests.invocations);
+        }
+        asked
+    };
+    assert_eq!(click("Run")[0].id, "script.org.example.stagger.go");
+    let market = click("Find More in the Plug-in Market...");
+    assert_eq!(market[0].params["id"], bae_ui::PLUGIN_MARKET);
+    assert_eq!(market[0].params["search"], "错开");
 }
 
 /// There can be thousands of presets: the panel lays out the ones in sight, and those further

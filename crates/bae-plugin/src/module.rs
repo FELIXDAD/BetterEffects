@@ -101,6 +101,8 @@ impl PluginRuntime {
         let settings = self.settings.as_ref().map(|file| file.load().value);
         let mut host = self.host.lock();
         if let Some(settings) = settings {
+            let slow = settings.disabled.iter().filter(|id| settings.too_slow(id));
+            host.set_slow(slow.cloned().collect());
             host.set_disabled(settings.disabled);
         }
         host
@@ -136,6 +138,17 @@ impl PluginRuntime {
     /// Their project templates.
     pub fn templates(&self) -> Vec<PluginFile> {
         self.files(|m| &m.templates)
+    }
+
+    /// The scripts of the loaded plug-ins that are in a menu.
+    pub fn scripts(&self) -> Vec<crate::scripts::ScriptEntry> {
+        let host = self.host.lock();
+        let entries = (host.plugins()).filter_map(|p| Some(&p.package.scripts.as_ref()?.entries));
+        entries
+            .flatten()
+            .filter(|e| e.menu.is_some())
+            .cloned()
+            .collect()
     }
 
     /// Problems found by the last [`PluginRuntime::load_dirs`], by package path.
@@ -180,7 +193,13 @@ impl PluginRuntime {
     }
 }
 
-/// The plugin search directories: user, system and bundled (from `dirs`), plus
+/// Where BAE's own effects and presets of the plug-in market are, each in a folder of its id: they
+/// are there without anybody having installed them (`cargo xtask dist` puts them there).
+pub fn built_in(dirs: &AppDirs) -> Option<PathBuf> {
+    Some(dirs.shipped("market")?.join("built-in"))
+}
+
+/// The plugin search directories: user, system and bundled (from `dirs`), what is built in, plus
 /// [`PLUGIN_PATH_ENV`] entries with project scope.
 pub fn plugin_dirs(dirs: &AppDirs) -> Vec<PluginDir> {
     let mut out: Vec<PluginDir> = std::env::var_os(PLUGIN_PATH_ENV)
@@ -199,6 +218,7 @@ pub fn plugin_dirs(dirs: &AppDirs) -> Vec<PluginDir> {
         };
         PluginDir::new(d.path, scope)
     }));
+    out.extend(built_in(dirs).map(|path| PluginDir::new(path, Scope::BuiltIn)));
     out
 }
 
@@ -409,6 +429,7 @@ struct Row {
 
 fn scope_name(scope: Scope) -> &'static str {
     match scope {
+        Scope::BuiltIn => "built in",
         Scope::Bundled => "bundled",
         Scope::System => "system",
         Scope::User => "user",

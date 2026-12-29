@@ -368,6 +368,9 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "solid_color",
         "loop",
         "guides",
+        // What the Footage panel's in and out point are.
+        "footage:in",
+        "footage:out",
         "file:frame_rate",
         "sequence:first_frame",
         "sequence:pattern",

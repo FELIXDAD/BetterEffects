@@ -31,6 +31,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Not installed: it is for BAE {what}.",
         "没有安装：它要 BAE {what}。",
     ),
+    (
+        "Not installed: it needs BAE {what} or newer.",
+        "没有安装：需要 BAE {what} 以上。",
+    ),
     (" This is {what}.", "这里是 {what}。"),
     (
         "Not installed: it is only for {what}.",
@@ -251,6 +255,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "{name} is removed. Projects that use it keep what they have of it.",
         "已卸载 {name}。用到它的工程不受影响，参数都还在。",
+    ),
+    (
+        "{name} comes with BAE. It stays there and is not loaded any more.",
+        "{name} 是 BAE 自带的，不能卸载，已经停用。",
+    ),
+    (
+        "{name} {version} comes with BAE.",
+        "{name} {version} 是 BAE 自带的，不用安装。",
     ),
     (
         "{id} is loaded again from the next start on.",

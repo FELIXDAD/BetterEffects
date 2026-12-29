@@ -242,6 +242,18 @@ impl ActionEval {
         let mut cache = self.0.lock().unwrap_or_else(|e| e.into_inner());
         cache.get(stage).evaluate_comp_shared(stage, comp, time)
     }
+
+    /// [`current_value`] of `attr` of `path` at comp time `time`.
+    pub(crate) fn value(
+        &self,
+        stage: &Stage,
+        path: &PrimPath,
+        attr: &str,
+        time: Time,
+    ) -> Option<Value> {
+        let mut cache = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        current_value(cache.get(stage), stage, path, attr, time)
+    }
 }
 
 /// The app's [`ActionEval`] (a thread's own without one, as in panel tests).
@@ -693,7 +705,10 @@ pub(crate) enum Num {
     None,
     Typing,
     Live(f64),
+    /// A drag has ended.
     Commit(f64),
+    /// A number was typed.
+    Typed(f64),
 }
 
 /// A hot number whose scrubbed value is kept until the drag ends (one command per drag).
@@ -734,6 +749,9 @@ pub(crate) struct NumStyle {
     pub places: Option<usize>,
     /// Decibels written and typed as the share of the loudness they leave, in percent.
     pub share: bool,
+    /// The number typing begins with, where it is not the one that is shown: the value
+    /// under an expression (AE).
+    pub own: Option<f64>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -798,7 +816,7 @@ pub(crate) fn number(
             if let Some((width, _)) = style.field {
                 hot = hot.field_width(width);
             }
-            ui.add(hot)
+            ui.add(hot.typed_from(style.own))
         })
         .inner;
     if levels
@@ -816,7 +834,7 @@ pub(crate) fn number(
         return Num::Live(v);
     }
     if resp.changed() {
-        return Num::Commit(v);
+        return Num::Typed(v);
     }
     if resp.has_focus() {
         return Num::Typing;
@@ -833,12 +851,24 @@ fn comma(ui: &mut Ui) {
     ui.spacing_mut().item_spacing.x = gap;
 }
 
-/// `style` for component `i` of a vector: its own mixed bit.
-fn component(style: NumStyle, i: usize) -> NumStyle {
+/// `style` for component `i` of a vector: its own mixed bit, and what is under an expression.
+fn component(style: NumStyle, i: usize, own: Option<[f64; 3]>) -> NumStyle {
     NumStyle {
         mixed: (style.mixed >> i) & 1,
+        own: own.map(|own| own[i]),
         ..style
     }
+}
+
+/// The numbers of a value.
+fn numbers(value: &Value) -> Option<[f64; 3]> {
+    Some(match value {
+        Value::Float(v) => [*v, 0.0, 0.0],
+        Value::Int(v) => [*v as f64, 0.0, 0.0],
+        Value::Vec2(v) => [v[0], v[1], 0.0],
+        Value::Vec3(v) => *v,
+        _ => return None,
+    })
 }
 
 /// Values an enabled expression drives are red (AE).
@@ -847,7 +877,8 @@ pub(crate) const EXPRESSION_VALUE: Color32 = Color32::from_rgb(0xe0, 0x5a, 0x5a)
 /// Editor for one property value (hot numbers, color swatch, checkbox, text).
 /// `dims` limits vector components (2 for 2D layers). `name` is what screen
 /// readers call the property ("Layer “Solid 1” · Position"); components get
-/// X / Y / Z after it (issue #128).
+/// X / Y / Z after it (issue #128). `under`: with an expression, the value under
+/// it, which is what is typed over (AE); `value` is what the expression gives.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn value_editor(
     ui: &mut Ui,
@@ -856,7 +887,7 @@ pub(crate) fn value_editor(
     value: &Value,
     dims: usize,
     name: &str,
-    expression: bool,
+    under: Option<&Value>,
     range: Option<(f64, f64)>,
 ) -> Edit {
     value_editor_styled(
@@ -866,7 +897,7 @@ pub(crate) fn value_editor(
         value,
         dims,
         name,
-        expression,
+        under,
         NumStyle {
             range,
             ..NumStyle::default()
@@ -885,7 +916,7 @@ pub(crate) fn value_editor_styled(
     value: &Value,
     dims: usize,
     name: &str,
-    expression: bool,
+    under: Option<&Value>,
     style: NumStyle,
 ) -> Edit {
     let start = ui.cursor().left();
@@ -898,22 +929,26 @@ pub(crate) fn value_editor_styled(
         }
     };
     let fields = style.field.is_some();
-    let tint = if expression {
+    let shown = numbers(value).unwrap_or_default();
+    let own = under.and_then(numbers);
+    let tint = if under.is_some() {
         EXPRESSION_VALUE
     } else {
         color::ACCENT
     };
     let axis = |i: usize| bae_ui::a11y::context(&[name, ["X", "Y", "Z"][i.min(2)]]);
     let mut out = Edit::None;
-    let mut apply = |n: Num, f: &dyn Fn(f64) -> Value| match n {
+    // `f` puts the number into the others: those shown, or those under the expression.
+    let mut apply = |n: Num, f: &dyn Fn([f64; 3], f64) -> Value| match n {
         Num::None => {}
         Num::Typing => {
             if out == Edit::None {
                 out = Edit::Typing;
             }
         }
-        Num::Live(v) => out = Edit::Live(f(v)),
-        Num::Commit(v) => out = Edit::Commit(f(v)),
+        Num::Live(v) => out = Edit::Live(f(shown, v)),
+        Num::Commit(v) => out = Edit::Commit(f(shown, v)),
+        Num::Typed(v) => out = Edit::Commit(f(own.unwrap_or(shown), v)),
     };
     ui.spacing_mut().item_spacing.x = 4.0;
     match value {
@@ -925,8 +960,12 @@ pub(crate) fn value_editor_styled(
         {
             // AE shows rotation as revolutions and degrees: 1x+30.0°, 0x-30.0°. (Without the
             // minus of a zero: −30° is not −0 revolutions.)
-            let revs = (v / 360.0).trunc() + 0.0;
-            let deg = v - revs * 360.0 + 0.0;
+            let turns = |v: f64| {
+                let revs = (v / 360.0).trunc() + 0.0;
+                (revs, v - revs * 360.0 + 0.0)
+            };
+            let (revs, deg) = turns(*v);
+            let under = own.map(|own| turns(own[0]));
             // In fields: "0x+0°" over one underline (AE's Properties panel).
             let plain = NumStyle {
                 field: None,
@@ -943,9 +982,12 @@ pub(crate) fn value_editor_styled(
                 "x",
                 &bae_ui::a11y::context(&[name, tr("Revolutions")]),
                 tint,
-                plain,
+                NumStyle {
+                    own: under.map(|(revs, _)| revs),
+                    ..plain
+                },
             );
-            apply(n, &|r| Value::Float(r.trunc() * 360.0 + deg));
+            apply(n, &|v, r| Value::Float(r.trunc() * 360.0 + turns(v[0]).1));
             // The numbers' insets would read as a space: "0x+0°" (AE).
             ui.add_space(-3.0);
             let n = number(
@@ -958,10 +1000,11 @@ pub(crate) fn value_editor_styled(
                 tint,
                 NumStyle {
                     plus: true,
+                    own: under.map(|(_, deg)| deg),
                     ..plain
                 },
             );
-            apply(n, &|d| Value::Float(revs * 360.0 + d));
+            apply(n, &|v, d| Value::Float(turns(v[0]).0 * 360.0 + d));
             if let Some((width, _)) = style.field {
                 let r = ui.min_rect();
                 let right = (x0 + width + 14.0).max(ui.cursor().left());
@@ -974,12 +1017,14 @@ pub(crate) fn value_editor_styled(
             }
         }
         Value::Float(v) => {
+            let style = component(style, 0, own);
             let n = number(ui, id, *v, attr, suffix(attr), name, tint, style);
-            apply(n, &|x| Value::Float(x));
+            apply(n, &|_, x| Value::Float(x));
         }
         Value::Int(v) => {
+            let style = component(style, 0, own);
             let n = number(ui, id, *v as f64, "points", "", name, tint, style);
-            apply(n, &|x| Value::Int(x.round() as i64));
+            apply(n, &|_, x| Value::Int(x.round() as i64));
         }
         Value::Vec2(v) if attr == LEVELS => {
             // AE 26.2.1: one number where both sides are as loud, "+0.00dB", and it sets
@@ -1006,11 +1051,11 @@ pub(crate) fn value_editor_styled(
                     tint,
                     NumStyle {
                         plus: i == 0,
-                        ..component(style, i)
+                        ..component(style, i, own)
                     },
                 );
-                apply(n, &|x| {
-                    let mut w = if apart { *v } else { [x; 2] };
+                apply(n, &|v, x| {
+                    let mut w = if apart { [v[0], v[1]] } else { [x; 2] };
                     w[i] = x;
                     Value::Vec2(w)
                 });
@@ -1029,10 +1074,7 @@ pub(crate) fn value_editor_styled(
             if matches!(value, Value::Vec2(_)) || dims == 2 =>
         {
             let v = [v[0], v[1]];
-            let z = match value {
-                Value::Vec3(a) => Some(a[2]),
-                _ => None,
-            };
+            let deep = matches!(value, Value::Vec3(_));
             let linked = (attr.ends_with("scale") || attr == "size") && !style.unlinked;
             for i in 0..2 {
                 column(ui, i);
@@ -1044,26 +1086,18 @@ pub(crate) fn value_editor_styled(
                     if i == 1 || fields { suffix(attr) } else { "" },
                     &axis(i),
                     tint,
-                    component(style, i),
+                    component(style, i, own),
                 );
-                apply(n, &|x| {
+                apply(n, &|v, x| {
                     let mut w = v;
                     if linked && v[i] != 0.0 {
-                        let f = x / v[i];
-                        w = [v[0] * f, v[1] * f];
+                        w = v.map(|v| v * x / w[i]);
                     }
                     w[i] = x;
-                    match z {
-                        Some(z) => Value::Vec3([
-                            w[0],
-                            w[1],
-                            if linked && v[i] != 0.0 {
-                                z * x / v[i]
-                            } else {
-                                z
-                            },
-                        ]),
-                        None => Value::Vec2(w),
+                    if deep {
+                        Value::Vec3(w)
+                    } else {
+                        Value::Vec2([w[0], w[1]])
                     }
                 });
                 if i == 0 && !fields {
@@ -1090,13 +1124,12 @@ pub(crate) fn value_editor_styled(
                     },
                     &axis(i),
                     tint,
-                    component(style, i),
+                    component(style, i, own),
                 );
-                apply(n, &|x| {
+                apply(n, &|v, x| {
                     let mut w = v;
                     if linked && v[i] != 0.0 {
-                        let f = x / v[i];
-                        w = [v[0] * f, v[1] * f, v[2] * f];
+                        w = v.map(|v| v * x / w[i]);
                     }
                     w[i] = x;
                     Value::Vec3(w)
@@ -1194,6 +1227,24 @@ pub(crate) fn apply_edit_with(
         }
         peers
     };
+    // What is dragged is the number that is shown.
+    let live = matches!(edit, Edit::Live(_));
+    let dragged = live || {
+        let s = session.lock();
+        let scrub = s.scrub.as_ref();
+        scrub.is_some_and(|s| s.path == *path && s.attr == attr && s.committed.is_none())
+    };
+    let edit = match edit {
+        Edit::Live(to) | Edit::Commit(to) if dragged => {
+            let own = own_value(cx, path, attr, t, to);
+            if live {
+                Edit::Live(own)
+            } else {
+                Edit::Commit(own)
+            }
+        }
+        edit => edit,
+    };
     // What others on a shared project see this user editing.
     if edit != Edit::None {
         let mut props: Vec<(PrimPath, String)> = peers_of(cx.stage)
@@ -1230,11 +1281,6 @@ pub(crate) fn apply_edit_with(
         }
         Edit::Commit(value) => {
             // A drag moves the others by as much; a typed value sets them all.
-            let dragged = session
-                .lock()
-                .scrub
-                .as_ref()
-                .is_some_and(|s| s.path == *path && s.attr == attr && s.committed.is_none());
             let peers = peers_of(cx.stage);
             let peers = peer_values(cx.stage, path, attr, t, &value, &peers, dragged);
             // Shown as committed until the command has run.
@@ -1441,6 +1487,88 @@ fn peer_values(
             Some((p.clone(), v))
         })
         .collect()
+}
+
+/// The value under the expression of `attr` of `path` at comp time `now`; `None`
+/// without one. `shown`: what the expression gives, for a property that stores nothing.
+pub(crate) fn under_expression(
+    stage: &Stage,
+    path: &PrimPath,
+    attr: &str,
+    now: Time,
+    shown: &Value,
+) -> Option<Value> {
+    let time = query::to_key_time(stage, path, now);
+    let under = || query::sample_attr(stage, path, attr, time).unwrap_or_else(|| shown.clone());
+    has_expression(stage, path, attr).then(under)
+}
+
+/// The value a keyframe of `attr` of `path` gets that is made at comp time `now` and is to
+/// change nothing: the one there is, under the expression if it has one.
+pub(crate) fn value_to_key(
+    eval: &mut Evaluator,
+    stage: &Stage,
+    path: &PrimPath,
+    attr: &str,
+    now: Time,
+) -> Option<Value> {
+    let shown = current_value(eval, stage, path, attr, now)?;
+    Some(under_expression(stage, path, attr, now, &shown).unwrap_or(shown))
+}
+
+/// Whether an expression decides what `attr` of `path` is.
+pub(crate) fn has_expression(stage: &Stage, path: &PrimPath, attr: &str) -> bool {
+    let expression = query::attr_spec(stage, path, attr).and_then(|s| s.expression.as_ref());
+    expression.is_some_and(|e| e.enabled)
+}
+
+/// What `attr` of `path` becomes when a drag took what is shown of it from
+/// `from` to `to`. With an expression, what is shown is the expression's, and
+/// the drag changes the value under it by as much: by the distance, a scale in
+/// proportion (AE 26.2.1, whatever the expression makes of it then). `time`: of
+/// its keyframes.
+pub(crate) fn dragged_value(
+    stage: &Stage,
+    path: &PrimPath,
+    attr: &str,
+    time: Time,
+    from: &Value,
+    to: Value,
+) -> Value {
+    if !has_expression(stage, path, attr) {
+        return to;
+    }
+    let Some(own) = query::sample_attr(stage, path, attr, time) else {
+        return to;
+    };
+    if !attr.ends_with("transform:scale") {
+        return offset(&own, from, &to, value_range(stage, path, attr));
+    }
+    let scaled = |own: f64, from: f64, to: f64| match from.abs() > 1e-9 {
+        true => own * to / from,
+        false => own + to - from,
+    };
+    match (&own, from, &to) {
+        (Value::Vec2(o), Value::Vec2(f), Value::Vec2(t)) => {
+            Value::Vec2(std::array::from_fn(|i| scaled(o[i], f[i], t[i])))
+        }
+        (Value::Vec3(o), Value::Vec3(f), Value::Vec3(t)) => {
+            Value::Vec3(std::array::from_fn(|i| scaled(o[i], f[i], t[i])))
+        }
+        _ => to,
+    }
+}
+
+/// [`dragged_value`] of what was shown at comp time `t` and dragged to `to`.
+fn own_value(cx: &PanelContext<'_>, path: &PrimPath, attr: &str, t: Time, to: Value) -> Value {
+    if !has_expression(cx.stage, path, attr) {
+        return to;
+    }
+    let Some(from) = action_eval(cx.resources).value(cx.stage, path, attr, t) else {
+        return to;
+    };
+    let time = query::to_key_time(cx.stage, path, t);
+    dragged_value(cx.stage, path, attr, time, &from, to)
 }
 
 /// `base` moved by `to - from`, as far as `range` goes (numbers and vectors;
@@ -1706,6 +1834,31 @@ pub(crate) fn current_value(
         .or_else(|| essential_value(eval, stage, path, attr, t))
 }
 
+/// [`current_value`] as the panels show it: with what is being dragged, and what an
+/// expression makes of that.
+pub(crate) fn shown_value(
+    eval: &mut Evaluator,
+    stage: &Stage,
+    session: &SharedSession,
+    path: &PrimPath,
+    attr: &str,
+    t: Time,
+) -> Option<Value> {
+    let (dragged, live) = {
+        let s = session.lock();
+        let dragged = s.preview_value(path, attr).cloned();
+        let follows = dragged.is_some() && has_expression(stage, path, attr);
+        (dragged, follows.then(|| s.live_overrides(stage)))
+    };
+    let Some(live) = live else {
+        return dragged.or_else(|| current_value(eval, stage, path, attr, t));
+    };
+    eval.set_overrides(live);
+    let shown = current_value(eval, stage, path, attr, t);
+    eval.set_overrides(Vec::new());
+    shown
+}
+
 /// A pre-comp layer's Essential Property without a value of its own: the
 /// published property's value at the matching time in the pre-comp.
 fn essential_value(
@@ -1768,21 +1921,37 @@ pub(crate) fn new_layer(
     kind: LayerKind,
     extra: serde_json::Value,
 ) {
-    let stage = cx.stage;
-    let (comp, index) = {
-        let s = session.lock();
-        let Some(comp) = s.active_comp.clone() else {
-            return;
-        };
-        let layers = query::comp_layers(stage, &comp);
-        let index = s
-            .selected_layers
-            .iter()
-            .filter_map(|l| layers.iter().position(|x| x == l))
-            .min()
-            .unwrap_or(0);
-        (comp, index)
+    let Some(comp) = session.lock().active_comp.clone() else {
+        return;
     };
+    let index = above_selected(cx.stage, session, &comp);
+    if let Some(layer) = new_layer_in(cx, session, comp, index, kind, extra) {
+        session.lock().expect(Pending::Layer(layer));
+    }
+}
+
+/// Where a new layer of `comp` goes: above its selected ones, else on top.
+pub(crate) fn above_selected(stage: &Stage, session: &SharedSession, comp: &PrimPath) -> usize {
+    let layers = query::comp_layers(stage, comp);
+    let s = session.lock();
+    let selected = s.selected_layers.iter();
+    selected
+        .filter_map(|l| layers.iter().position(|x| x == l))
+        .min()
+        .unwrap_or(0)
+}
+
+/// [`new_layer`] in any comp, at `index` of its layers unless `extra` says otherwise. What is
+/// selected stays so.
+pub(crate) fn new_layer_in(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    comp: PrimPath,
+    index: usize,
+    kind: LayerKind,
+    extra: serde_json::Value,
+) -> Option<PrimPath> {
+    let stage = cx.stage;
     let folder = query::layers_folder(&comp);
     let base = match kind {
         LayerKind::Shape => "Shape Layer",
@@ -1802,9 +1971,8 @@ pub(crate) fn new_layer(
         (LayerKind::Text, Some(t)) => t.to_owned(),
         _ => numbered(stage, session, &folder, base),
     };
-    let Ok(path) = folder.child(&query::unique_child_name(stage, &folder, &name)) else {
-        return;
-    };
+    let path = query::unique_child_name(stage, &folder, &name);
+    let path = folder.child(&path).ok()?;
     let mut params = json!({"comp": comp, "kind": kind, "name": name, "index": index});
     if let Some(info) = query::comp_info(stage, &comp) {
         crate::prefs::apply_layer_defaults(cx.resources, session, &info, kind, &mut params);
@@ -1824,9 +1992,8 @@ pub(crate) fn new_layer(
         p.extend(m);
     }
     cx.invoke_with("layer.create", params);
-    let mut s = session.lock();
-    s.expect(Pending::Layer(path.clone()));
-    s.reserve_name(path, name);
+    session.lock().reserve_name(path.clone(), name);
+    Some(path)
 }
 
 /// The comp info of the session's active comp.

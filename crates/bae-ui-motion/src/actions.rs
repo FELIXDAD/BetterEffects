@@ -3775,7 +3775,11 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             return true;
         }
         ids::APPLY_PRESET => {
-            crate::presets::apply(cx, session);
+            // (The market says which one.)
+            match inv.params.get("path").and_then(|path| path.as_str()) {
+                Some(path) => crate::presets::apply_file(cx, session, std::path::Path::new(path)),
+                None => crate::presets::apply(cx, session),
+            }
             return true;
         }
         ids::TIME_STRETCH => {

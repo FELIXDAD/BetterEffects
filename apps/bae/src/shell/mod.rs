@@ -100,6 +100,16 @@ use bae_ui::dialog::{Alert, AlertButton, AlertKind};
 const CANCEL_SAVE: &str = "file.cancel_save";
 /// The alert after a failed GPU allocation.
 pub(crate) const GPU_LOST_NOTICE: &str = "The graphics card stopped responding. BAE reconnected to it; your project is unchanged and cached frames were dropped.";
+/// `BAE_DEBUG_LOSE_CARD=<file>`: once the file is there the device is removed as by the
+/// system; while `gone` is in it no other is found. For `tools/windows/card_gone.py`.
+const DEBUG_LOSE_CARD: &str = "BAE_DEBUG_LOSE_CARD";
+/// BAE ends: the card was lost and cannot be had again. What became of the open project,
+/// or that there was none.
+pub(crate) const GPU_GONE_KEPT: &str = "The graphics driver stopped. A copy of what was not saved is kept, and can be restored the next time BAE starts.";
+pub(crate) const GPU_GONE_NOT_KEPT: &str = "The graphics driver stopped, and BAE has to end. What was changed since the project was last saved could not be kept: {why}";
+pub(crate) const GPU_GONE: &str = "The graphics driver stopped, and BAE has to end.";
+/// BAE does not start.
+pub(crate) const NO_CARD: &str = "BAE found no graphics card it can use and cannot start. Update the graphics driver, or restart the computer.";
 /// Other programs have the graphics card's memory, and BAE gave some back for them.
 pub(crate) const CROWDED_NOTICE: &str = "Other programs have {others} of the graphics card's {total} of memory. BAE takes less for now and is slower.";
 /// The same, where the program that has most is known.
@@ -313,6 +323,36 @@ pub(crate) fn media_folders(
         &folder("disk.media_cache_database_folder"),
         &folder("disk.media_cache_folder"),
     )
+}
+
+/// What BAE says when it ends for want of a graphics card, by what became of the project.
+fn last_words(outcomes: &[crash::EmergencyOutcome]) -> String {
+    match crate::emergency::of_the_project(outcomes) {
+        Some(Ok(_)) => tr(GPU_GONE_KEPT).to_owned(),
+        Some(Err(why)) => tr(GPU_GONE_NOT_KEPT).replace("{why}", why),
+        None => tr(GPU_GONE).to_owned(),
+    }
+}
+
+/// The one way out on Windows when the graphics card is gone, with the lost device and all that
+/// uses it still in place: saves as a crash does, says what happened, and stops the process
+/// without taking anything down.
+#[cfg(windows)]
+fn end_as_it_is(reason: &str) -> ! {
+    use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    crash::hold_other_crashes();
+    win_stuck::hold_other_faults();
+    let outcomes = crash::report_fatal(&format!("{}: {reason}", crate::emergency::CARD_GONE));
+    win_stuck::say(&last_words(&outcomes));
+    // SAFETY: this process ends here; no thread of it goes on.
+    let _ = unsafe { TerminateProcess(GetCurrentProcess(), 1) };
+    std::process::exit(1)
+}
+
+/// [`last_words`] of a crash.
+#[cfg(windows)]
+fn farewell(outcomes: &[crash::EmergencyOutcome]) {
+    win_stuck::say(&last_words(outcomes));
 }
 
 /// Quit, then start again in Safe Mode (installed plugins off).
@@ -672,7 +712,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         && let Some(crash) = app.remove_resource::<crate::emergency::PreviousCrash>()
     {
         crash_copy.clone_from(&crash.copy);
-        workspace.offer_crash_repair(crash.copy);
+        workspace.offer_crash_repair(crash.copy, crash.card);
     }
     if startup.is_none() && global.smoke_test.is_none() && !global.safe_mode {
         workspace.start_without_project();
@@ -731,6 +771,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         to_show: None,
         last_resize: None,
         recoveries: 0,
+        last_words: None,
+        debug_lose_card: std::env::var_os(DEBUG_LOSE_CARD).map(Into::into),
         gate: CommitGate::default(),
         gate_deadline: None,
         ui_passes: 0,
@@ -891,8 +933,16 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     // to. (A process ended before that leaves them next to the file, for the
     // next one to open it.)
     let away = shell.document.take_put_away();
+    let last_words = shell.last_words.take();
     drop(shell);
     drop(instance);
+    if let Some(words) = last_words {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title(bae_platform::APP_NAME)
+            .set_description(words)
+            .show();
+    }
     away.wait();
     install_waiting(updates);
     exit_code
@@ -1067,6 +1117,10 @@ struct Shell {
     /// Time of the last `Resized` event while live-resize mode is on.
     last_resize: Option<Instant>,
     recoveries: u32,
+    /// Why BAE ends, said by the system's message box once its windows are gone.
+    last_words: Option<String>,
+    /// [`DEBUG_LOSE_CARD`].
+    debug_lose_card: Option<std::path::PathBuf>,
     /// Holds file commands and Quit until the edits before them are committed.
     gate: CommitGate,
     /// When held commands run even without the committing frame.
@@ -1234,12 +1288,24 @@ impl Shell {
 
         let lost_subscription = {
             let proxy = self.proxy.clone();
+            #[cfg(windows)]
+            let has_a_user = self.smoke.is_none();
             gpu.on_device_lost(move |info| {
                 if !info.destroyed {
+                    // Whatever crashes before there is another one crashes because of it.
+                    crash::set_context(crate::emergency::CARD, crate::emergency::CARD_STOPPED);
+                    #[cfg(windows)]
+                    if has_a_user {
+                        crash::set_farewell(Some(farewell));
+                    }
                     let _ = proxy.send_event(UserEvent::DeviceLost);
                 }
             })
         };
+        if self.recoveries > 0 {
+            crash::set_context(crate::emergency::CARD, "there again");
+            crash::set_farewell(None);
+        }
         self.app.insert_resource(gpu.clone());
         if let Some(desktop) = self
             .app
@@ -3993,6 +4059,16 @@ impl Shell {
             self.view = Some(view);
             return;
         }
+        // Windows took the device away, and gives no other while anything in this process
+        // holds it. Taken down under the threads that work with it BAE crashes, before
+        // anything is saved: so nothing is touched, and what is not saved comes first.
+        #[cfg(windows)]
+        if self.smoke.is_none()
+            && let Some(reason) = view.gpu.removed_reason()
+        {
+            self.view = Some(view);
+            end_as_it_is(&reason);
+        }
         self.recoveries += 1;
         let info = view.gpu.lost_info();
         tracing::warn!(
@@ -4001,8 +4077,7 @@ impl Shell {
             self.recoveries
         );
         if self.recoveries > MAX_DEVICE_RECOVERIES {
-            let _ = crash::run_emergency_saves();
-            self.fail(
+            self.end_without_gpu(
                 event_loop,
                 &anyhow::anyhow!("the GPU device was lost repeatedly; giving up"),
             );
@@ -4022,7 +4097,15 @@ impl Shell {
         let mut view = view;
         let accesskit = view.egui_state.accesskit.take();
         drop(view); // Release every resource of the dead device first.
-        match self.create_view(window) {
+        let gone = self.debug_lose_card.as_ref().is_some_and(|file| {
+            std::fs::read_to_string(file).is_ok_and(|text| text.contains("gone"))
+        });
+        let made = if gone {
+            Err(anyhow::anyhow!("no graphics card ({DEBUG_LOSE_CARD})"))
+        } else {
+            self.create_view(window)
+        };
+        match made {
             Ok(mut view) => {
                 view.egui_state.accesskit = accesskit;
                 if self.accesskit_active {
@@ -4038,8 +4121,25 @@ impl Shell {
                     )));
                 }
             }
-            Err(error) => self.fail(event_loop, &error),
+            Err(error) => self.end_without_gpu(event_loop, &error),
         }
+    }
+
+    /// Ends BAE because there is no GPU to go on with. What is not saved is kept as
+    /// after a crash, and the next launch offers it; once the windows are gone the
+    /// system's message box says so ([`run`]).
+    fn end_without_gpu(&mut self, event_loop: &ActiveEventLoop, error: &anyhow::Error) {
+        if self.smoke.is_none() {
+            #[cfg(windows)]
+            end_as_it_is(&format!("{error:#}"));
+            #[cfg(not(windows))]
+            {
+                let outcomes =
+                    crash::report_fatal(&format!("{}: {error:#}", crate::emergency::CARD_GONE));
+                self.last_words = Some(last_words(&outcomes));
+            }
+        }
+        self.fail(event_loop, error);
     }
 
     /// Draws and presents the floating windows' passes with the main
@@ -4663,6 +4763,12 @@ impl Shell {
             // Playback paces its own frames; this only keeps looking.
             let look = Instant::now() + Duration::from_millis(200);
             self.repaint_at = Some(self.repaint_at.map_or(look, |at| at.min(look)));
+        }
+        if self.recoveries == 0
+            && let Some(file) = &self.debug_lose_card
+            && file.exists()
+        {
+            view.gpu.remove_device();
         }
         if presented && let Some(smoke) = &mut self.smoke {
             smoke.rendered += 1;
@@ -5294,7 +5400,12 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.offer_left_copy(kept.as_deref(), true);
                 }
             }
-            Err(error) => self.fail(event_loop, &error),
+            Err(error) => {
+                if self.smoke.is_none() {
+                    self.last_words = Some(format!("{}\n\n{error:#}", tr(NO_CARD)));
+                }
+                self.fail(event_loop, &error);
+            }
         }
     }
 

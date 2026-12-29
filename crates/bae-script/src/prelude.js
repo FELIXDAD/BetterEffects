@@ -2567,7 +2567,7 @@
         if (!(item instanceof CompItem || item instanceof FootageItem))
           throw new Error("After Effects error: Unable to call \u201creplaceSource\u201d because of parameter 1. " + item + " is not of the correct type.");
         if (!this.source) throw new Error("After Effects error: The layer has no source.");
-        H("invoke", { id: "layer.replace_source", params: { layers: [this._p], source: item._p } });
+        H("invoke", { id: "layer.replace_source", params: { layers: [this._p], source: item._p, expressions: !!fixExpressions } });
       },
     },
     threeDLayer: { get: function () { return this._i().threeD; }, set: function (v) { layerSetter("threeD").call(this, !!v); } },

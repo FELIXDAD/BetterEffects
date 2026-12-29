@@ -279,7 +279,7 @@ fn run_property_entry(
         "Add Keyframe" => {
             if spec.is_animated() {
                 let value =
-                    common::current_value(&mut bae_anim::Evaluator::new(), stage, path, attr, now);
+                    common::value_to_key(&mut bae_anim::Evaluator::new(), stage, path, attr, now);
                 if let Some(value) = value {
                     cx.invoke_with(
                         "attr.set_at",

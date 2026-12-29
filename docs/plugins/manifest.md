@@ -193,7 +193,7 @@ name = "Align Layers to Grid"
 implementation = "script"           # script | native
 entry = "alignToGrid"               # 脚本导出的函数
 schema = "schemas/align-to-grid.json"   # 参数的 JSON Schema（必需）
-menu = "Layer/Transform"
+menu = "Layer/Transform"            # 写了就出现在菜单里；位置都是“动画 ▸ 脚本工具”
 shortcut = { motion = "Ctrl+Alt+G" }    # 按工作区设置默认快捷键
 description = "..."                 # 也是 MCP 工具的说明
 
@@ -201,8 +201,9 @@ description = "..."                 # 也是 MCP 工具的说明
 id = "report-off-grid"
 name = "Report Off-Grid Layers"
 entry = "reportOffGrid"
-menu = "File/Scripts"
 ```
+
+脚本在菜单里的位置由 BAE 定，都在“动画 ▸ 脚本工具”，用户不用到处找。`menu` 写什么路径都一样，旧插件不用改。
 
 命令在命令注册表里的 ID 是 `plugin.<插件 ID>.<命令 ID>`，自动化脚本是 `script.<插件 ID>.<ID>`。
 
