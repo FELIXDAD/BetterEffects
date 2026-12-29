@@ -65,6 +65,8 @@ pub struct SceneLayer {
     pub three_d: bool,
     /// What it holds.
     pub kind: LayerKind,
+    /// It is only heard.
+    pub sound: bool,
     /// Layer pixels to comp pixels at the frame's time.
     pub world: glam::DMat4,
     /// Its effects in stack order: the prim and the effect ID.

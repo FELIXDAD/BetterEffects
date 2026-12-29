@@ -1681,6 +1681,115 @@ fn slow_frames_are_all_drawn_and_play_from_ram_the_next_time() {
     }
 }
 
+/// A sound that is moved, turned down or taken off, and a layer that is turned down: what is
+/// drawn stays, and is not even looked at again (#2962). Where an effect listens it is.
+#[test]
+fn edits_that_are_only_heard_leave_what_is_drawn() {
+    use bae_model::{PrimPath, Value};
+    use bae_motion::query;
+    use serde_json::json;
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    const FRAMES: i64 = 10;
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, FRAMES);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("tone.wav");
+    std::fs::write(&file, b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x02\0\0\0\0\x40").unwrap();
+    let attrs =
+        json!({"has_audio":{"type":"bool","value":true},"duration":{"type":"time","value":88200}});
+    p.h.run(
+        "item.import",
+        json!({"files":[{"path":file,"name":"tone.wav","attrs":attrs}]}),
+    );
+    let items = PrimPath::new(query::ASSETS_FOLDER).unwrap();
+    let items = p.h.stage.children(&items);
+    let mut items = items.into_iter();
+    let asset = items.find(|i| query::display_name_of(&p.h.stage, i) == "tone.wav");
+    let made = p.h.run(
+        "layer.create",
+        json!({"kind":"audio","comp":p.path,"source":asset.unwrap()}),
+    );
+    let sound: PrimPath = serde_json::from_value(made["path"].clone()).unwrap();
+    let played = |p: &mut Playing| {
+        p.pass(1, |_| {});
+        let deadline = crate::tests::hang_deadline();
+        while p.worker.cached_runs() != (FRAMES as usize, 1) || !p.worker.rests() {
+            assert!(Instant::now() < deadline, "{}", p.worker.debug_state());
+            p.shows(FRAMES - 1);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        (p.worker.frames_rendered(), p.worker.kept_frames())
+    };
+    let first = played(&mut p);
+    let later = Value::Time(p.rate.frame_to_time(3));
+    let quiet = Value::Vec2([-6.0, -6.0]);
+    let solid = p.solid.clone();
+    let edit = |p: &mut Playing, path: &PrimPath, attr: &str, value: &Value| {
+        p.h.run("attr.set", json!({"path":path,"attr":attr,"value":value}));
+        played(p)
+    };
+    let edits = [
+        (&sound, "in_point", &later),
+        (&sound, "start_time", &later),
+        (&sound, "audio:levels", &quiet),
+        (&sound, "audio_enabled", &Value::Bool(false)),
+        (&solid, "audio_enabled", &Value::Bool(false)),
+    ];
+    for (path, attr, value) in edits {
+        let now = edit(&mut p, path, attr, value);
+        // (Another test may have changed the display's colors.)
+        if p.colors.len() == 1 {
+            assert_eq!(now, first, "{attr} of {path}");
+        }
+    }
+    // What a switch or a label of the sound does to nothing that is seen: soloed, it is so
+    // among sounds (AE 26.2.1). A picture that is drawn anew is the same, too.
+    let picture = |p: &Playing| {
+        use bae_render::CompEvaluator as _;
+        let rc = bae_render::AnimEvaluator::new(None)
+            .evaluate(&p.h.stage, &p.path, p.rate.frame_to_time(4))
+            .unwrap();
+        let mut renderer = bae_render::Renderer::new(gpu.clone());
+        let request = bae_render::RenderRequest::full();
+        let frame = renderer.render_frame(&rc, &request).unwrap();
+        let alpha = bae_render::OutputAlpha::Straight;
+        renderer.read_rgba8(&frame, alpha).unwrap().data
+    };
+    let before = picture(&p);
+    assert!(before.chunks(4).any(|texel| texel[3] > 0), "nothing shows");
+    for (attr, value) in [
+        ("solo", Value::Bool(true)),
+        ("solo", Value::Bool(false)),
+        ("locked", Value::Bool(true)),
+        ("locked", Value::Bool(false)),
+        ("shy", Value::Bool(true)),
+        ("label", Value::Int(3)),
+        // (An expression may look for a layer of that name: its frames are looked at again.)
+        ("name", Value::String("other".into())),
+    ] {
+        let now = edit(&mut p, &sound, attr, &value);
+        if p.colors.len() == 1 {
+            assert_eq!(now.0, first.0, "{attr} of the sound");
+            assert!(attr == "name" || now == first, "{attr} of the sound");
+        }
+        assert!(picture(&p) == before, "{attr} of the sound");
+    }
+    let shown = edit(&mut p, &solid, "transform:opacity", &Value::Float(40.0));
+    assert!(shown.0 > first.0, "a picture that is another is drawn");
+    let mut effects = bae_app::AppBuilder::new();
+    effects.add_module(bae_effects::EffectsModule);
+    let effects = effects.build().get_registry::<bae_model::EffectDef>();
+    bae_motion::effect::register_effect_commands(&mut p.h.reg, effects.unwrap());
+    p.h.run(
+        "effect.apply",
+        json!({"layers":[solid],"match_name":"ADBE AudSpect"}),
+    );
+    let before = played(&mut p);
+    let after = edit(&mut p, &sound, "in_point", &Value::Time(Time::ZERO));
+    assert_ne!(after, before, "an effect listens");
+}
+
 /// A loop of which RAM holds three quarters: each time over about as many
 /// frames are drawn as are missing. Every one was, although 186 of the 240
 /// were there: as soon as there was time a frame shown later was drawn, and

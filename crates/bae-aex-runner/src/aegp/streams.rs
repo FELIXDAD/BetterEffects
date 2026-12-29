@@ -316,7 +316,7 @@ fn has_stream(kind: LayerKind, which: i32) -> bool {
             LayerKind::Light => matches!(which, 16..=21 | 28 | 40..=42 | 56..=58),
             LayerKind::Text => drawn || which == SOURCE_TEXT,
             LayerKind::Shape => drawn,
-            LayerKind::Av | LayerKind::Model => drawn || which == TIME_REMAP,
+            LayerKind::Av | LayerKind::Model | LayerKind::Sound => drawn || which == TIME_REMAP,
         }
 }
 

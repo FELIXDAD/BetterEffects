@@ -884,6 +884,7 @@ pub fn scene_layers(
             adjustment: l.adjustment,
             three_d: l.matrix_3d.is_some(),
             kind: crate::effect::LayerKind::of(&l.content),
+            sound: l.sound,
             world: layer_world(l),
             effects: l
                 .effects
@@ -1086,6 +1087,10 @@ pub(crate) fn project_masks<'a>(map: &Homography, masks: impl Iterator<Item = &'
 fn hash_scene_layers(layers: &[crate::effect::SceneLayer], h: &mut FxHasher) {
     for l in layers {
         l.path.hash(h);
+        // A plug-in that never asked about the layers draws the same wherever a sound is.
+        if l.sound && l.facts.is_none() {
+            continue;
+        }
         (l.start_time, l.in_point, l.out_point).hash(h);
         l.time_scale.to_bits().hash(h);
         (l.adjustment, l.three_d, l.kind).hash(h);

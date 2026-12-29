@@ -283,6 +283,9 @@ pub enum LayerKind {
     Camera,
     /// A light.
     Light,
+    /// A sound, of which BAE sent no facts (with them it is an AV layer, as in AE): the frame
+    /// is not drawn again when it moves, unless the plug-in asks for the layer.
+    Sound,
 }
 
 /// [`LayerInfo::to_world`] of a layer placed as its comp.
