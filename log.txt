@@ -1,0 +1,30 @@
+OF d52f412e3ba5bfac3690c43be9929d0749443d75
+### cargo clippy --locked -p bae-ui-motion --all-targets --features bae-gpu/vulkan -- -D warnings
+error: use of `Some(x).filter(|_| predicate)`
+    --> crates/bae-ui-motion/src/playback.rs:1359:29
+     |
+1359 |             let displayed = Some(demand.at).filter(|_| shown_in_ram);
+     |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: this change will alter the order in which the condition and the value are evaluated
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#some_filter
+     = note: `-D clippy::some-filter` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::some_filter)]`
+help: consider using `bool::then_some` instead
+     |
+1359 -             let displayed = Some(demand.at).filter(|_| shown_in_ram);
+1359 +             let displayed = shown_in_ram.then_some(demand.at);
+     |
+
+error: could not compile `bae-ui-motion` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `bae-ui-motion` (lib test) due to 1 previous error
+### EXIT 1
+### cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib --no-run
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4m 00s
+  Executable unittests src/lib.rs (target/debug/build/bae-ui-motion/83e561fe23c5b01f/out/bae_ui_motion-83e561fe23c5b01f)
+### EXIT 0
+### B=$(ls -t target/debug/build/bae-ui-motion/*/out/bae_ui_motion-* target/debug/deps/bae_ui_motion-* 2>/dev/null | grep -v "\.d$" | head -1); cd crates/bae-ui-motion; for i in $(seq 30); do timeout 200 ../../$B tests::playback_views tests::playback_worker playback:: > /tmp/o.txt 2>&1 || { echo "round $i FAILED"; grep -A3 "panicked" /tmp/o.txt | head -12; }; done; echo rounds done; cd ../..
+rounds done
+### EXIT 0
+DONE
