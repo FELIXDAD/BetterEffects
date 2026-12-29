@@ -9,7 +9,7 @@ use objc2::encode::{Encode, Encoding};
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{class, msg_send, sel};
 
-use super::{EVERY, Next, bae_in_front, tick};
+use super::{every, note, Next, bae_in_front, tick};
 use crate::host::dialog;
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -225,6 +225,7 @@ fn has_window() -> bool {
 
 /// BAE is in front again once the plug-in's window is gone.
 pub(super) fn hand_over() {
+    { static F: AtomicUsize = AtomicUsize::new(9); let is = usize::from(in_front()) + 2 * usize::from(has_window()) + 4 * usize::from(bae_in_front()); if F.swap(is, Ordering::Relaxed) != is { note(&format!("plug-in in front {}, has a window {}, BAE in front {}", is & 1, is >> 1 & 1, is >> 2)); } }
     if TOOK.load(Ordering::Relaxed) && in_front() && !has_window() {
         give_back();
     }
@@ -277,7 +278,7 @@ pub(super) fn wake() {
 }
 
 pub(super) fn run() {
-    let every = EVERY.as_secs_f64();
+    let every = every().as_secs_f64();
     // SAFETY: on the main thread. The timer runs in the plug-in's own loops too (a menu, a
     // window it waits for), where `tick` lets it be.
     unsafe {
