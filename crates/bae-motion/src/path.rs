@@ -466,6 +466,7 @@ impl Command for SetVertices {
                 attr: PATH_ATTR.into(),
                 time: p.time.unwrap_or(Time::ZERO),
                 value: Value::Bezier(shape.into()),
+                exact: false,
             },
         )?;
         if closes {

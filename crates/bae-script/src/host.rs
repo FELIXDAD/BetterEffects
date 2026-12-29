@@ -1068,7 +1068,7 @@ impl RunState<'_, '_, '_> {
                 // Unset is the effect's own layer: "None" as its menu says it.
                 self.invoke(
                     "attr.set_at",
-                    json!({ "path": path, "attr": attr, "time": kt, "value": Value::String(String::new()) }),
+                    json!({ "path": path, "attr": attr, "time": kt, "value": Value::String(String::new()), "exact": true }),
                 )?;
             } else {
                 let stage = self.stage();
@@ -1081,7 +1081,7 @@ impl RunState<'_, '_, '_> {
                     .ok_or_else(|| format!("{index} is not a layer of the composition"))?;
                 self.invoke(
                     "attr.set_at",
-                    json!({ "path": path, "attr": attr, "time": kt, "value": Value::PrimRef(layer) }),
+                    json!({ "path": path, "attr": attr, "time": kt, "value": Value::PrimRef(layer), "exact": true }),
                 )?;
             }
         } else if self.is_path_param(&path, &attr) {
@@ -1110,7 +1110,7 @@ impl RunState<'_, '_, '_> {
                 let v = mask.map_or(Value::String(String::new()), Value::PrimRef);
                 self.invoke(
                     "attr.set_at",
-                    json!({ "path": path, "attr": attr, "time": kt, "value": v }),
+                    json!({ "path": path, "attr": attr, "time": kt, "value": v, "exact": true }),
                 )?;
             }
         } else {
@@ -1137,7 +1137,7 @@ impl RunState<'_, '_, '_> {
             };
             self.invoke(
                 "attr.set_at",
-                json!({ "path": path, "attr": attr, "time": kt, "value": v }),
+                json!({ "path": path, "attr": attr, "time": kt, "value": v, "exact": true }),
             )?;
         }
         if key && !animated {
@@ -1171,7 +1171,7 @@ impl RunState<'_, '_, '_> {
             }
         };
         if !edits.is_empty() {
-            self.invoke("attr.set_many", json!({ "edits": edits }))?;
+            self.invoke("attr.set_many", json!({ "edits": edits, "exact": true }))?;
         }
         Ok(())
     }
@@ -1189,7 +1189,7 @@ impl RunState<'_, '_, '_> {
                 .ok_or("the property has no value")?;
             self.invoke(
                 "attr.set_at",
-                json!({ "path": path, "attr": attr, "time": kt, "value": v }),
+                json!({ "path": path, "attr": attr, "time": kt, "value": v, "exact": true }),
             )?;
         } else {
             if query::attr_spec(self.stage(), &path, &attr).is_none_or(|s| s.value.is_none()) {
@@ -1197,7 +1197,7 @@ impl RunState<'_, '_, '_> {
                 if let Some(v) = self.sample(&path, &attr, t) {
                     self.invoke(
                         "attr.set_at",
-                        json!({ "path": path, "attr": attr, "time": kt, "value": v }),
+                        json!({ "path": path, "attr": attr, "time": kt, "value": v, "exact": true }),
                     )?;
                 }
             }

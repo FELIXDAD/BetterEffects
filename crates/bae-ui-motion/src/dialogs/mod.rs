@@ -42,7 +42,7 @@ pub(crate) mod unlabeled_alpha;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use bae_app::Resources;
-use bae_model::PrimPath;
+use bae_model::{PrimPath, Time};
 use bae_motion::query;
 use bae_ui::PanelContext;
 
@@ -557,14 +557,29 @@ pub(crate) fn interpret_footage(cx: &PanelContext<'_>, session: &SharedSession, 
     }
 }
 
-/// Open Time Stretch for the selected layers.
-pub(crate) fn time_stretch(cx: &PanelContext<'_>, session: &SharedSession) {
+/// Open Time Stretch for `layers`.
+pub(crate) fn time_stretch(cx: &PanelContext<'_>, session: &SharedSession, layers: &[PrimPath]) {
     let dialogs = shared(cx.resources);
     let mut d = dialogs.lock();
     if d.open.is_none()
-        && let Some(t) = layer_time::TimeStretch::new(cx.stage, session)
+        && let Some(t) = layer_time::TimeStretch::new(cx.stage, session, layers)
     {
         d.open = Some(Dialog::TimeStretch(Box::new(t)));
+    }
+}
+
+/// Open Layer In Time or Layer Out Time, at `current`.
+pub(crate) fn layer_edge_time(
+    cx: &PanelContext<'_>,
+    info: &query::CompInfo,
+    of: go_to_time::Of,
+    current: Time,
+) {
+    let dialogs = shared(cx.resources);
+    let mut d = dialogs.lock();
+    if d.open.is_none() {
+        let dialog = go_to_time::GoToTime::of_layers(info, of, current);
+        d.open = Some(Dialog::GoToTime(Box::new(dialog)));
     }
 }
 

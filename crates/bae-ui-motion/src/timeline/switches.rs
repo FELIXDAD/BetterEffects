@@ -327,7 +327,112 @@ fn paint_quality(
     }
 }
 
+/// What a stroke down the properties' rows sets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Swept {
+    /// The navigator's diamonds: a keyframe at the current time.
+    Key,
+    Stopwatch,
+}
+
+/// A stroke that began on a diamond or a stopwatch: each it crosses becomes as the first
+/// one does. (Asked for by users; in AE 26.2.1 on the Mac only the first one changes.)
+/// Stopwatches are only turned on this way: off, every keyframe of the row would go.
+#[derive(Clone, Debug)]
+pub(super) struct Sweep {
+    what: Swept,
+    on: bool,
+    previous: Pos2,
+    /// The first one, then those crossed that were not so already.
+    props: Vec<(PrimPath, String)>,
+}
+
 impl TimelinePanel {
+    /// A diamond or a stopwatch at `rect`, on or not: whether it shows as on. A stroke
+    /// begins here or comes across; a mere click is the widget's.
+    pub(super) fn sweep(
+        &mut self,
+        ui: &Ui,
+        rect: Rect,
+        what: Swept,
+        path: &PrimPath,
+        attr: &str,
+        on: bool,
+    ) -> bool {
+        let (pressed, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.interact_pos()));
+        let Some(pos) = pos else {
+            return on;
+        };
+        if bae_ui::read_only::locked(ui) {
+            return on;
+        }
+        let this = || (path.clone(), attr.to_owned());
+        if pressed && ui.rect_contains_pointer(rect) {
+            if on && what == Swept::Stopwatch {
+                self.key_sweep = None;
+                return on;
+            }
+            self.key_sweep = Some(Sweep {
+                what,
+                on: !on,
+                previous: pos,
+                props: vec![this()],
+            });
+            return on;
+        }
+        let Some(sweep) = self.key_sweep.as_mut().filter(|s| s.what == what) else {
+            return on;
+        };
+        // Rows between two places of the pointer, too, and a hand that is not quite steady.
+        let x = rect.x_range().expand(8.0);
+        let y = rect.intersect(ui.clip_rect()).y_range();
+        let crossed = x.contains(pos.x)
+            && x.contains(sweep.previous.x)
+            && y.min <= pos.y.max(sweep.previous.y)
+            && y.max >= pos.y.min(sweep.previous.y);
+        let mut among = sweep.props.contains(&this());
+        if crossed && !among && on != sweep.on {
+            sweep.props.push(this());
+            among = true;
+        }
+        match among && sweep.props.len() > 1 {
+            true => sweep.on,
+            false => on,
+        }
+    }
+
+    /// The end of a stroke over diamonds or stopwatches: one undo step.
+    pub(super) fn finish_sweep(
+        &mut self,
+        input: SwitchInput,
+        cx: &mut PanelContext<'_>,
+        now: Time,
+    ) {
+        let Some(sweep) = &mut self.key_sweep else {
+            return;
+        };
+        if let Some(pos) = input.pos {
+            sweep.previous = pos;
+        }
+        if !(input.cancel || input.release) {
+            return;
+        }
+        let Some(Sweep {
+            what, on, props, ..
+        }) = self.key_sweep.take()
+        else {
+            return;
+        };
+        if input.cancel || props.len() < 2 {
+            return;
+        }
+        let props = props.iter().map(|(path, attr)| (path, attr.as_str()));
+        match what {
+            Swept::Key => common::set_keys_here(cx, props, on, now),
+            Swept::Stopwatch => common::set_stopwatches(cx, props, on, now),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn switch_cell(
         &mut self,

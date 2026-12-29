@@ -214,6 +214,10 @@ pub struct SetAtParams {
     /// attribute is animated.
     pub time: Time,
     pub value: Value,
+    /// A keyframe at this very time, as a script sets one. Else one less than half a
+    /// frame away is the one that is edited, and comes to `time`.
+    #[serde(default)]
+    pub exact: bool,
 }
 
 impl Command for SetAt {
@@ -221,7 +225,7 @@ impl Command for SetAt {
     type Output = ();
     const ID: &'static str = "attr.set_at";
     const TITLE: &'static str = "Change Value";
-    const DESCRIPTION: &'static str = "Change an attribute the way editing it in the timeline does: animated attributes get a keyframe at the time (an existing one keeps its interpolation), others get a new static value.";
+    const DESCRIPTION: &'static str = "Change an attribute the way editing it in the timeline does: animated attributes get a keyframe at the time (an existing one keeps its interpolation; without `exact` one less than half a frame away comes to the time), others get a new static value.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<(), CommandError> {
         if p.attr == crate::text::SOURCE {
@@ -238,7 +242,7 @@ fn set_at(tx: &mut Transaction<'_>, p: SetAtParams) -> Result<(), CommandError> 
     check_value(tx, &p.path, &p.attr, &p.value)?;
     let along = set_along(tx.stage(), &p.path, &p.attr, &p.value);
     for (attr, value) in std::iter::once((p.attr, p.value)).chain(along) {
-        if let Some(keys) = changed_keys(tx, &p.path, &attr, p.time, &value) {
+        if let Some(keys) = changed_keys(tx, &p.path, &attr, p.time, &value, p.exact) {
             for (time, keyframe) in keys {
                 tx.apply(bae_model::Op::SetKeyframe {
                     path: p.path.clone(),
@@ -249,7 +253,11 @@ fn set_at(tx: &mut Transaction<'_>, p: SetAtParams) -> Result<(), CommandError> 
             }
             continue;
         }
-        let spec = spec_with_value_at(tx.stage(), &p.path, &attr, p.time, value, p.auto_key);
+        let mut spec = query::attr_spec(tx.stage(), &p.path, &attr)
+            .cloned()
+            .unwrap_or_default();
+        let how = (p.auto_key, p.exact);
+        set_value_at(tx.stage(), &p.path, &attr, &mut spec, p.time, value, how);
         write_attr(tx, &p.path, &attr, spec)?;
     }
     Ok(())
@@ -266,6 +274,7 @@ fn changed_keys(
     attr: &str,
     time: Time,
     value: &Value,
+    exact: bool,
 ) -> Option<Vec<(Time, Keyframe)>> {
     use std::ops::Bound::{Excluded, Unbounded};
     let stage = tx.stage();
@@ -277,6 +286,10 @@ fn changed_keys(
     // An automatic Bezier goes by the keyframes on both sides of it, so those next to the
     // one that is set by the ones after them.
     let keys = &spec.keyframes;
+    // (One beside it comes here.)
+    if !exact && query::key_near(stage, path, keys, time).is_some_and(|t| t != time) {
+        return None;
+    }
     let before = keys.range(..time).rev().take(2);
     let after = keys.range((Excluded(time), Unbounded)).take(2);
     let mut near: std::collections::BTreeMap<Time, Keyframe> =
@@ -344,7 +357,8 @@ pub fn spec_with_value_at(
     let mut spec = query::attr_spec(stage, path, attr)
         .cloned()
         .unwrap_or_default();
-    set_value_at(stage, path, attr, &mut spec, time, value, auto_key);
+    let how = (auto_key, false);
+    set_value_at(stage, path, attr, &mut spec, time, value, how);
     spec
 }
 
@@ -377,7 +391,8 @@ pub fn specs_with_edits(
                 specs.len() - 1
             });
         let (path, attr, spec) = &mut specs[at];
-        set_value_at(stage, path, attr, spec, e.time, e.value, auto_key);
+        let how = (auto_key, false);
+        set_value_at(stage, path, attr, spec, e.time, e.value, how);
     }
     specs
 }
@@ -412,6 +427,7 @@ fn fill_still_meshes(spec: &mut AttrSpec) {
     }
 }
 
+/// (`exact`: see [`SetAtParams::exact`].)
 fn set_value_at(
     stage: &bae_model::Stage,
     path: &PrimPath,
@@ -419,8 +435,15 @@ fn set_value_at(
     spec: &mut AttrSpec,
     time: Time,
     value: Value,
-    auto_key: bool,
+    (auto_key, exact): (bool, bool),
 ) {
+    if !exact
+        && let Some(near) = query::key_near(stage, path, &spec.keyframes, time)
+        && near != time
+        && let Some(key) = spec.keyframes.remove(&near)
+    {
+        spec.keyframes.insert(time, key);
+    }
     if spec.is_animated() || (auto_key && check_animatable(stage, path, attr).is_ok()) {
         match spec.keyframes.get_mut(&time) {
             Some(k) => k.value = value,
@@ -456,6 +479,9 @@ pub struct ValueEdit {
 pub struct SetManyParams {
     #[serde(default)]
     pub auto_key: bool,
+    /// As in `attr.set_at`, for all of them.
+    #[serde(default)]
+    pub exact: bool,
     pub edits: Vec<ValueEdit>,
 }
 
@@ -477,6 +503,7 @@ impl Command for SetMany {
                     attr: e.attr,
                     time: e.time,
                     value: e.value,
+                    exact: p.exact,
                 },
             )?;
         }
@@ -542,6 +569,7 @@ impl Command for Constrain {
                         attr: p.attr.clone(),
                         time: p.time,
                         value: same,
+                        exact: false,
                     },
                 )?;
             }

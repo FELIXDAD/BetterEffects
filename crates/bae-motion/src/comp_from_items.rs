@@ -287,6 +287,7 @@ fn fade(
                 time,
                 value: Value::Float(value),
                 auto_key: false,
+                exact: true,
             },
         )?;
     }

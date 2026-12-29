@@ -654,10 +654,9 @@ pub(crate) fn toggle_keys(
         }
         asked.retain(|(_, attr)| attr != WAVEFORM);
         here.extend(asked.into_iter().map(|(path, attr)| {
-            let time = query::to_key_time(stage, &path, now);
-            let has = query::attr_spec(stage, &path, &attr)
-                .is_some_and(|spec| spec.keyframes.contains_key(&time));
-            (KeyRef::new(path, attr, time), has)
+            let there = common::key_here(stage, &path, &attr, now);
+            let time = there.unwrap_or_else(|| query::to_key_time(stage, &path, now));
+            (KeyRef::new(path, attr, time), there.is_some())
         }));
     }
     let Some(&(_, remove)) = here.first() else {

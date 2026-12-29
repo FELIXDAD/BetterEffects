@@ -5556,3 +5556,53 @@ fn one_keyframe_set_leaves_what_the_whole_attribute_becomes() {
         );
     }
 }
+
+/// AE 26.2.1, 30 frames per second, a value changed in the window at frame 30 with a
+/// keyframe at 30 and a part: up to half a frame away it is that keyframe, which comes to
+/// the frame and keeps its ease; further away there are two. A script's time is exact.
+#[test]
+fn a_keyframe_beside_the_frame_is_the_one_a_value_edit_changes() {
+    use bae_model::{Interpolation, Keyframe, Op};
+    let frame = SEC / 30;
+    let part = |of: f64| Time(SEC + (of * frame as f64) as i64);
+    let cases = [0.0001, 0.02, 0.1, 0.4, -0.02, -0.1, -0.4].map(|of| (of, true));
+    for (of, same) in cases.into_iter().chain([(0.6, false), (-0.6, false)]) {
+        for exact in [false, true] {
+            let mut f = Fx::new();
+            let comp = f.comp();
+            let layer = f.layer(&comp, "solid", json!({}));
+            let eased = |v: f64| Keyframe {
+                interp_in: Interpolation::Bezier,
+                interp_out: Interpolation::Bezier,
+                ..Keyframe::linear(Value::Float(v))
+            };
+            let mut spec = bae_model::AttrSpec::default();
+            for (t, v) in [(Time(0), 0.0), (part(of), 5.0), (Time(2 * SEC), 9.0)] {
+                spec.keyframes.insert(t, eased(v));
+            }
+            let (path, attr) = (layer.clone(), "transform:rotation".to_owned());
+            f.stage
+                .transact(&f.author, "keys", |tx| {
+                    let spec = Some(spec);
+                    tx.apply(Op::SetAttr { path, attr, spec })
+                })
+                .unwrap();
+            f.run(
+                "attr.set_at",
+                json!({"path": layer, "attr": "transform:rotation", "time": SEC, "value": Value::Float(7.0), "exact": exact}),
+            );
+            let now = query::attr_spec(&f.stage, &layer, "transform:rotation").unwrap();
+            let new = &now.keyframes[&Time(SEC)];
+            assert_eq!(new.value, Value::Float(7.0), "{of} {exact}");
+            let one = same && !exact;
+            assert_eq!(now.keyframes.len(), if one { 3 } else { 4 }, "{of} {exact}");
+            if one {
+                assert_eq!(
+                    new.interp_out,
+                    Interpolation::Bezier,
+                    "{of}: its ease stays"
+                );
+            }
+        }
+    }
+}
