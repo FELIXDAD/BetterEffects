@@ -2070,6 +2070,18 @@ struct Drawing {
     cut: Option<Option<Cut>>,
 }
 
+/// What the effects of an adjustment layer have to cover ([`Builder::adjustment_regions`]).
+struct Regions {
+    /// `[i]` is the input of effect `i`, the last one what is drawn of the layer.
+    rois: Vec<IRect>,
+    /// All there is for effect `i`, how much that is as it is told ([`Effect::goes_by_all`]),
+    /// and whether it sees no more than what is drawn of it
+    /// ([`Effect::sees_only_what_it_draws`]).
+    sees: Vec<(IRect, IRect, bool)>,
+    /// One of them leaves nothing.
+    nothing: bool,
+}
+
 /// A layer with a matte: only as much of that is drawn as the layer covers, which follows
 /// its transform.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -5932,8 +5944,8 @@ impl Builder<'_, '_> {
                 continue;
             }
             let of = self.adjusted_part(layer, need, domain, scale);
-            let (_, regions, ..) = self.adjustment_regions(comp, layer, &effects, there, of, scale);
-            let more = need.union(&regions[0].intersect(&there));
+            let (_, regions) = self.adjustment_regions(comp, layer, &effects, there, of, scale);
+            let more = need.union(&regions.rois[0].intersect(&there));
             need = clamp_backdrop(more, domain.union(&rect));
         }
         (need, needed, below)
@@ -6187,12 +6199,8 @@ impl Builder<'_, '_> {
         units(&placed, scale).intersect(&domain)
     }
 
-    /// What each effect of adjustment layer `layer` has to cover for the pixels
-    /// of `canvas`: `[i]` is the input of effect `i`, the last one `canvas`. `backdrop`: what
-    /// there is for the first one, the comp at least. And all there is
-    /// for effect `i`, how much that is as it is told ([`Effect::goes_by_all`]), and whether
-    /// it sees no more than what is drawn of it ([`Effect::sees_only_what_it_draws`]). Last,
-    /// whether one of them leaves nothing.
+    /// What each effect of adjustment layer `layer` has to cover for the pixels of `canvas`.
+    /// `backdrop`: what there is for the first one, the comp at least.
     fn adjustment_regions(
         &mut self,
         comp: &RenderComp,
@@ -6201,7 +6209,7 @@ impl Builder<'_, '_> {
         backdrop: IRect,
         canvas: IRect,
         scale: f64,
-    ) -> (EffectFrame, Vec<IRect>, Vec<(IRect, IRect, bool)>, bool) {
+    ) -> (EffectFrame, Regions) {
         let comp_px = comp.rect();
         let domain = units(&comp_px, scale);
         let frame = EffectFrame {
@@ -6362,7 +6370,12 @@ impl Builder<'_, '_> {
         let sees = (0..effects.len())
             .map(|i| (alls[i], told[i], only(i)))
             .collect();
-        (frame, rois, sees, nothing)
+        let regions = Regions {
+            rois,
+            sees,
+            nothing,
+        };
+        (frame, regions)
     }
 
     #[inline(never)]
@@ -6421,8 +6434,12 @@ impl Builder<'_, '_> {
             false => domain,
         };
         let of = self.adjusted_part(layer, canvas, domain, scale);
-        let (frame, mut rois, sees, nothing) =
-            self.adjustment_regions(comp, layer, &effects, there, of, scale);
+        let (frame, regions) = self.adjustment_regions(comp, layer, &effects, there, of, scale);
+        let Regions {
+            mut rois,
+            sees,
+            nothing,
+        } = regions;
         let whole = rois.clone();
         let mut base_rect = rois[0].union(&canvas).intersect(&backdrop);
         let allowed = in_parts(&effects).is_some_and(|exact| {
