@@ -966,6 +966,10 @@ fn create_instance(desc: &GpuContextDescriptor) -> wgpu::Instance {
     if let Some(bytes) = crate::pretended_budget() {
         wgpu_hal::dx12::budget_at_most(bytes);
     }
+    #[cfg(windows)]
+    if std::env::var_os("BAE_OLD_BLOCKS").is_some() {
+        wgpu_hal::dx12::own_blocks_from(u64::MAX);
+    }
     instance_desc.backend_options = wgpu::BackendOptions::from_env_or_default();
     instance_desc.backend_options.dx12.shader_compiler =
         dx12_compiler(std::env::var(DX12_COMPILER_ENV).ok().as_deref());

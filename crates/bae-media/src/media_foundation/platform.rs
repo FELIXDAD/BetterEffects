@@ -468,7 +468,9 @@ pub(crate) fn free_on_the_card() -> Option<u64> {
     let desc = unsafe { rendering_adapter()?.GetDesc().ok()? };
     let luid = (desc.AdapterLuid.HighPart, desc.AdapterLuid.LowPart);
     let used = bae_platform::memory::graphics_memory_used_on(luid)?;
-    (desc.DedicatedVideoMemory as u64).checked_sub(used)
+    let total = desc.DedicatedVideoMemory as u64;
+    let total = bae_gpu::pretended_card().map_or(total, |card| card.min(total));
+    total.checked_sub(used)
 }
 
 /// The memory of its own of the graphics card that has most of it.

@@ -22,3 +22,11 @@ pub fn pretended_card() -> Option<u64> {
 pub fn pretended_budget() -> Option<u64> {
     pretended_card().map(|card| card / 100 * 86)
 }
+
+/// What BAE's textures and buffers take of the card, without what is unused of its blocks.
+pub fn in_use() -> u64 {
+    #[cfg(windows)]
+    return wgpu_hal::dx12::IN_USE.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(windows))]
+    0
+}

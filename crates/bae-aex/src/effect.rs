@@ -565,7 +565,8 @@ fn card_has_room() -> bool {
     };
     let fits = room_on_card(total, bae_platform::memory::graphics_card_used());
     // (A larger card has room, unless another program holds most of it.)
-    if !fits && total < 16 << 30 {
+    let keep = ["BAE_OLD_ROOM", "BAE_KEEP_PICTURES"].map(std::env::var_os);
+    if !fits && total < 16 << 30 && keep.iter().all(Option::is_none) {
         // So much more that what BAE draws meanwhile does not take it again.
         bae_render::effect::leave_on_card(least_left(total) + (1 << 28));
     }
@@ -581,7 +582,12 @@ fn room_on_card(total: u64, used: Option<u64>) -> bool {
 }
 
 fn least_left(total: u64) -> u64 {
-    (total / 4).max(LEAST_LEFT)
+    // Tests only: the rule as it was.
+    let least = match std::env::var_os("BAE_OLD_ROOM") {
+        Some(_) => 4 << 30,
+        None => LEAST_LEFT,
+    };
+    (total / 4).max(least)
 }
 
 /// With so much left, what one more runner takes does not bring the card below
@@ -1036,7 +1042,15 @@ impl Plugin {
     fn draws_off_the_card(&self) -> bool {
         use std::sync::atomic::Ordering::Relaxed;
         let users = bae_platform::memory::graphics_card_users();
-        let off = is_off_the_card(&users, self.pid.load(Relaxed));
+        let off = is_off_the_card(&users, self.pid.load(Relaxed))
+            && std::env::var_os("BAE_OLD_ROOM").is_none();
+        tracing::info!(
+            "{}: its own process has {} MiB of the graphics card, off the card: {off}",
+            self.name,
+            (users.iter())
+                .find(|u| u.0 == self.pid.load(Relaxed))
+                .map_or(0, |u| u.1 >> 20)
+        );
         self.off_card.store(off, Relaxed);
         off
     }
@@ -1700,6 +1714,7 @@ impl Plugin {
             then(CARD_WAIT);
             return;
         }
+        tracing::info!("{}: one more process", self.name);
         let began = Instant::now();
         let started = self.start_runner().and_then(|mut r| {
             process.store(r.pid(), Relaxed);

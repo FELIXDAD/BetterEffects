@@ -27,9 +27,40 @@ pub fn reclaimable_bytes() -> Option<u64> {
 /// None where the system does not tell.
 pub fn graphics_card_used() -> Option<u64> {
     #[cfg(windows)]
-    return platform::graphics_card_used();
+    return pretended_use().or_else(platform::graphics_card_used);
     #[cfg(not(windows))]
     None
+}
+
+/// Tests only: with `BAE_GPU_MEMORY` set, what BAE and its plug-ins' processes have of the
+/// card, and `BAE_GPU_OTHERS` MiB for all other programs.
+#[cfg(windows)]
+fn pretended_use() -> Option<u64> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static LAST: Mutex<Option<(Instant, u64)>> = Mutex::new(None);
+    std::env::var_os("BAE_GPU_MEMORY")?;
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, used)) = *last
+        && at.elapsed() < Duration::from_millis(200)
+    {
+        return Some(used);
+    }
+    let others = std::env::var("BAE_GPU_OTHERS").ok();
+    let others = others.and_then(|mib| mib.trim().parse::<u64>().ok());
+    let own = std::process::id();
+    let ours = |pid| {
+        pid == own
+            || crate::process::program_name(pid)
+                .is_some_and(|name| name.to_lowercase().contains("bae-aex-runner"))
+    };
+    let used: u64 = (platform::graphics_card_users().into_iter())
+        .filter(|&(pid, _)| ours(pid))
+        .map(|(_, bytes)| bytes)
+        .sum();
+    let used = used + (others.unwrap_or(0) << 20);
+    *last = Some((Instant::now(), used));
+    Some(used)
 }
 
 /// Asks for it once on a thread of its own, for nobody: the first question of a process
@@ -51,7 +82,7 @@ pub fn ask_ahead() {
 /// [`graphics_card_used`] of the card with this LUID (DXGI's, its high and low part).
 pub fn graphics_memory_used_on(luid: (i32, u32)) -> Option<u64> {
     #[cfg(windows)]
-    return platform::graphics_memory_used_on(luid);
+    return pretended_use().or_else(|| platform::graphics_memory_used_on(luid));
     #[cfg(not(windows))]
     {
         let _ = luid;
