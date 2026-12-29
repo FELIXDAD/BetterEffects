@@ -39,6 +39,10 @@ pub struct State {
     /// Those of them that were not there before.
     #[serde(default)]
     pub added: Vec<String>,
+    /// Those of earlier versions that this one has no more ([`crate::step::obsolete`]): deleted
+    /// once it works, so that nothing is missing where the old one comes back.
+    #[serde(default)]
+    pub gone: Vec<String>,
     /// How often the new version was started since it is in place.
     #[serde(default)]
     pub starts: u32,
@@ -148,6 +152,7 @@ mod tests {
             phase: Phase::Trying,
             files: Vec::new(),
             added: Vec::new(),
+            gone: Vec::new(),
             starts: 1,
             returns: 0,
             why: None,

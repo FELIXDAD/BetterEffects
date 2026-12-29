@@ -203,6 +203,7 @@ impl Computer {
     fn files(&self, to: &Path, version: &str, behave: &str) {
         std::fs::create_dir_all(to.join("ThirdPartyNotices")).unwrap();
         std::fs::create_dir_all(to.join("shaders/v1")).unwrap();
+        std::fs::create_dir_all(to.join("market/packages")).unwrap();
         let exe = to.join(format!("bae{EXE}"));
         std::fs::copy(env!("CARGO_BIN_EXE_update-probe"), &exe).unwrap();
         // (Every version is another program.)
@@ -215,6 +216,8 @@ impl Computer {
             ("ThirdPartyNotices/a.txt", "notice"),
             ("shaders/v1/a.dxbc", version),
             (&format!("shaders/v1/only-{version}.dxbc"), version),
+            (&format!("market/packages/{version}.baeplugin"), version),
+            ("market/packages/both.baeplugin", "both"),
         ] {
             std::fs::write(to.join(name), text).unwrap();
         }
@@ -230,6 +233,7 @@ impl Computer {
         // What the user put there.
         std::fs::create_dir_all(folder.join("Plug-ins/Mine")).unwrap();
         std::fs::write(folder.join("Plug-ins/Mine/a.aex"), "mine").unwrap();
+        std::fs::write(folder.join("market/old.json"), version).unwrap();
         folder
     }
 
@@ -377,6 +381,20 @@ fn a_new_version_takes_the_place_of_the_old_one() {
     assert_eq!(read("version.txt"), "0.2.7");
     assert_eq!(read("shaders/v1/only-0.2.7.dxbc"), "0.2.7");
     assert_eq!(read("Plug-ins/Mine/a.aex"), "mine");
+    // What only the old one had, in the folders that are the package's own.
+    let there = |name: &str| folder.join(name).exists();
+    let began = Instant::now();
+    while there("shaders/v1/only-0.2.6.dxbc") && began.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!there("shaders/v1/only-0.2.6.dxbc") && !there("market/packages/0.2.6.baeplugin"));
+    assert_eq!(read("market/packages/0.2.7.baeplugin"), "0.2.7");
+    assert_eq!(read("market/packages/both.baeplugin"), "both");
+    assert_eq!(
+        read("market/old.json"),
+        "0.2.6",
+        "not in a folder that is swept"
+    );
     // Nothing of the user or the computer is asked along.
     let user = std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
