@@ -7544,6 +7544,48 @@ fn footage_without_a_file_goes_into_a_new_aep() {
     let bytes = write(&r);
     assert!(!has(&bytes, "bird 2.png") && has(&bytes, "other.png"));
 
+    // One that BAE made: the names of all that is in the folder, in the order it is played.
+    let out = std::env::var_os("BAE_NEW_AEP_OUT").map(std::path::PathBuf::from);
+    let dir = out
+        .as_ref()
+        .map_or_else(tempdir, |out| out.join("alphabet"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let played = [
+        "a.PNG",
+        "b 10.png",
+        "b 2.png",
+        "c.png",
+        "d.png",
+        "\u{4e2d}.png",
+    ];
+    for name in played.iter().rev().chain(&["notes.txt"]) {
+        std::fs::write(dir.join(name), b"").unwrap();
+    }
+    let first = dir.join("a.PNG").to_string_lossy().into_owned();
+    change(&mut r, vec![("file:original", text(first)), (kept, None)]);
+    let bytes = write(&r);
+    std::fs::remove_dir_all(&dir).ok();
+    if let Some(out) = &out {
+        std::fs::write(out.join("alphabet.aep"), &bytes).unwrap();
+    }
+    let at = bytes.windows(4).position(|w| w == b"StVS").expect("a list");
+    // That it is one in order, not by number, and its time.
+    let sspc = bytes[..at].windows(4).rposition(|w| w == b"sspc").unwrap() + 8;
+    assert_eq!(bytes[sspc + 116], 1);
+    assert_ne!(bytes[sspc + 118..sspc + 122], [0; 4]);
+    let mut rest = &bytes[at..];
+    let mut chunk = || {
+        let size = u32::from_be_bytes(rest[4..8].try_into().unwrap()) as usize;
+        let data = &rest[8..8 + size];
+        rest = &rest[8 + size + size % 2..];
+        data
+    };
+    let count = u32::from_le_bytes(chunk().try_into().unwrap());
+    let names: Vec<&str> = (0..count)
+        .map(|_| std::str::from_utf8(chunk()).unwrap())
+        .collect();
+    assert_eq!(names, played);
+
     // Nothing known of it but its name.
     change(
         &mut r,
