@@ -2354,9 +2354,9 @@ fn plane(layer: &RenderLayer, part: &crate::source::ContentPlane) -> RenderLayer
     }
 }
 
-/// The footage in `comp` and the comps in it whose hidden colours an effect takes: an AE plug-in
-/// of its own layer where it is the first, one that looks at a layer (or a comp in it), and one
-/// that shows what is transparent before it.
+/// The footage in `comp` and the comps in it whose hidden colours an effect takes: the first AE
+/// plug-in of a layer, one that looks at a layer (or a comp in it), and one that shows what is
+/// transparent before it.
 pub(crate) fn hiding(comp: &RenderComp, effects: &EffectLibrary) -> FxHashSet<PrimPath> {
     fn look(comp: &RenderComp, effects: &EffectLibrary, found: &mut FxHashSet<PrimPath>) {
         for (index, layer) in comp.layers.iter().enumerate() {
@@ -2393,7 +2393,7 @@ pub(crate) fn hiding(comp: &RenderComp, effects: &EffectLibrary) -> FxHashSet<Pr
                     effect.transparency(&params).reveals.is_some()
                 };
                 let own = first && takes || reveals();
-                first &= !effect.renders_pixels();
+                first &= !takes;
                 match &layer.content {
                     _ if !own => {}
                     _ if layer.adjustment => {
@@ -2402,7 +2402,7 @@ pub(crate) fn hiding(comp: &RenderComp, effects: &EffectLibrary) -> FxHashSet<Pr
                     LayerContent::Footage(footage) => {
                         found.insert(footage.asset.clone());
                     }
-                    LayerContent::Comp(nested) if !takes => {
+                    LayerContent::Comp(nested) => {
                         found.extend(under::files_under(nested, 0, effects));
                     }
                     _ => {}
