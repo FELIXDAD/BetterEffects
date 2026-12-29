@@ -790,6 +790,24 @@ impl RunState<'_, '_, '_> {
         })
     }
 
+    /// Layer ▸ Layer Styles ▸ … on the selected layers; grey, and so without effect, when one of
+    /// them has no picture or is locked.
+    fn layer_styles(&mut self, params: &str) -> R {
+        let layers = self.selection(self.active_comp());
+        let stage = self.stage();
+        let fit = layers.iter().all(|l| {
+            let kind = query::layer_kind(stage, l);
+            !matches!(kind.as_deref(), Some("camera" | "light" | "null"))
+                && !query::is_locked(stage, l)
+        });
+        if fit && !layers.is_empty() {
+            let mut params: Json = serde_json::from_str(params).map_err(|e| e.to_string())?;
+            params["layers"] = json!(layers);
+            self.invoke("layer.styles", params)?;
+        }
+        Ok(json!(true))
+    }
+
     /// Edit ▸ Copy, Cut, Paste or Duplicate on the run's selection (layer
     /// contents, else layers) through the app's clipboard; `false` for
     /// another action.
@@ -2411,14 +2429,20 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             }
             Ok(Json::Null)
         }
-        // `app.executeCommand(id)`: Edit's Copy, Cut, Paste and Duplicate run
-        // here, in the run's transaction (a CEP session's too), so the script
+        // `app.executeCommand(id)`: Edit's Copy, Cut, Paste and Duplicate and
+        // Layer Styles run here, in the run's transaction (a CEP session's too), so the script
         // reads the result at once; `false` for every other command.
         "scriptCommand" => {
             let Some(desktop) = s.application else {
                 return Ok(json!(false));
             };
             let item = desktop.call(&s.scope, s.stage(), "menuItem", args)?;
+            if item.is_null() {
+                return Ok(item);
+            }
+            if item["action"] == "motion.layer.styles" {
+                return s.layer_styles(item["params"].as_str().unwrap_or_default());
+            }
             s.edit_command(item["action"].as_str().unwrap_or_default())
         }
         "selectKey" => {
