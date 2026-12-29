@@ -87,11 +87,12 @@ impl Engine {
             number: None,
             jsxbin,
         };
-        let script = if jsxbin {
+        let mut script = if jsxbin {
             jsxbin::read(source).map_err(|message| error(message, 0))?
         } else {
             parse(source).map_err(|e| error(format!("SyntaxError: {}", e.message), e.line))?
         };
+        script.file = Some(file.into());
         let code = compile::compile_script(&script, &mut self.vm.atoms)
             .map_err(|e| error(format!("SyntaxError: {}", e.message), e.line))?;
         self.vm.file = file.into();
@@ -182,11 +183,12 @@ impl Engine {
             number: None,
             jsxbin,
         };
-        let script = if jsxbin {
+        let mut script = if jsxbin {
             jsxbin::read(source).map_err(|message| error(message, 0))?
         } else {
             parse(source).map_err(|e| error(format!("SyntaxError: {}", e.message), e.line))?
         };
+        script.file = Some(file.into());
         let code = compile::compile_body(&script, &mut self.vm.atoms)
             .map_err(|e| error(format!("SyntaxError: {}", e.message), e.line))?;
         self.vm.file = file.into();
@@ -196,10 +198,12 @@ impl Engine {
             .map_err(|thrown| self.script_error(&thrown, file, jsxbin))
     }
 
-    /// A value as JSON text (none for undefined and functions), as the
-    /// host code's `JSON.stringify` writes it.
-    pub fn json(&mut self, v: &Value) -> Result<Option<String>, ScriptError> {
-        builtins::json_text(&mut self.vm, v).map_err(|thrown| self.script_error(&thrown, "", false))
+    /// The embedder's own work with values; what that throws as an error.
+    pub fn with<T>(
+        &mut self,
+        f: impl FnOnce(&mut Vm) -> Result<T, Value>,
+    ) -> Result<T, ScriptError> {
+        f(&mut self.vm).map_err(|thrown| self.script_error(&thrown, "", false))
     }
 
     /// A global function of the embedder's (`__host` …), not enumerable.

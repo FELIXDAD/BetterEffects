@@ -2,13 +2,13 @@
 use crate::{
     comp::{CreateComp, CreateFolder, CreateFolderParams},
     import::{ImportFile, ImportItems, ImportParams, ReplaceFile, ReplaceFileParams},
-    layer::{CreateLayer, CreateLayerParams},
+    layer::{CreateLayer, CreateLayerParams, DeleteItems, DeleteItemsParams},
     layer_styles::{EditStyles, Operation},
     query,
     shape::CreateMask,
     util::{child, create, ensure_folder, fail, set},
 };
-use bae_interop_psd::import::{Document, Layer};
+use bae_interop_psd::import::{Before, Document, Layer, Was};
 use bae_model::{
     AssetFile, Command, CommandError, LayerKind, PrimPath, PrimType, PrimView, Time, Transaction,
     Value, layer_styles as styles,
@@ -34,6 +34,8 @@ pub struct Params {
     /// Composition or Timeline drop destination.
     pub comp: Option<PrimPath>,
     pub folder: Option<String>,
+    /// The footage item that becomes this footage, or gives way to this composition: the
+    /// layers that show it show the composition (AE's Replace Footage ▸ With Layered Comp).
     pub replace: Option<PrimPath>,
     #[serde(default)]
     pub keep_name: bool,
@@ -57,7 +59,12 @@ impl Command for ImportPhotoshop {
     const TITLE: &'static str = "Import Photoshop File";
     const DESCRIPTION: &'static str = "Import a PSD/PSB as footage or a layered composition. The file-reading worker supplies the layer metadata.";
     const FILESYSTEM: bool = true;
-    fn run(&self, tx: &mut Transaction<'_>, p: Params) -> Result<PrimPath, CommandError> {
+    fn run(&self, tx: &mut Transaction<'_>, mut p: Params) -> Result<PrimPath, CommandError> {
+        // A composition's own footage is new.
+        let replaced = match p.kind {
+            ImportKind::Footage => None,
+            _ => p.replace.take(),
+        };
         let stem = std::path::Path::new(&p.file)
             .file_stem()
             .and_then(|s| s.to_str())
@@ -112,9 +119,14 @@ impl Command for ImportPhotoshop {
                     },
                 )?
                 .path;
-            stack(tx, &p, &root, &folder, &p.document.layers, [0, 0])?;
+            stack(tx, &p, &root, &folder, &p.document.layers)?;
             (root, LayerKind::PreComp)
         };
+        if let Some(replaced) = &replaced {
+            crate::replace_source::replace_usages(tx, replaced, &item)?;
+            let paths = vec![replaced.clone()];
+            DeleteItems.run(tx, DeleteItemsParams { paths })?;
+        }
         if p.folder.is_none()
             && p.replace.is_none()
             && let Some(target) = &p.comp
@@ -128,13 +140,45 @@ impl Command for ImportPhotoshop {
 /// What the footage item `item` shows of its file, read again as `document`:
 /// one of the layers (known by Photoshop's id, else by its name and place), or
 /// `Some(None)`, the merged picture. `None`: the file does not have it now.
-pub fn shown(document: &Document, item: &PrimView<'_>) -> Option<Option<LayerImage>> {
+/// `in_place`: [`in_place`] of all the file's items.
+pub fn shown(
+    document: &Document,
+    item: &PrimView<'_>,
+    in_place: bool,
+) -> Option<Option<LayerImage>> {
     let Some(was) = LayerImage::from_asset(item) else {
         return document.merged.then_some(None);
     };
     let name = item.value(LAYER_NAME).and_then(Value::as_str);
-    let key = document.replacement(was.key, name)?;
+    let int = |attr| match item.value(attr) {
+        Some(Value::Int(v)) => Some(*v),
+        _ => None,
+    };
+    let size = ["width", "height"].map(|attr| u32::try_from(int(attr)?).ok());
+    let size = match size {
+        [Some(width), Some(height)] if !was.canvas => Some([width, height]),
+        _ => None,
+    };
+    // (An After Effects project has whole seconds.)
+    let of = |before: &&Before| bae_model::asset::same_second(int("file:mtime"), Some(before.time));
+    let before = document.before.as_ref().filter(of);
+    let key = document.replacement(&Was {
+        size,
+        before: before.map_or(&[], |before| &before.ids),
+        in_place,
+        ..Was::new(was.key, name)
+    })?;
     Some(Some(LayerImage { key, ..was }))
+}
+
+/// Whether `items` are where they were in their file, read again as `document`
+/// ([`Document::in_place`]).
+pub fn in_place(document: &Document, stage: &bae_model::Stage, items: &[PrimPath]) -> bool {
+    let views: Vec<_> = items.iter().filter_map(|item| stage.prim(item)).collect();
+    document.in_place(views.iter().filter_map(|item| {
+        let name = item.value(LAYER_NAME).and_then(Value::as_str);
+        Some((LayerImage::from_asset(item)?.key, name))
+    }))
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -177,9 +221,10 @@ impl Command for ReloadPhotoshop {
         };
         let now = AssetFile::from_path(std::path::Path::new(&one.file), None, false)
             .map_err(|e| fail(format!("cannot use {}: {e}", one.file)))?;
+        let in_place = in_place(&one.document, tx.stage(), &p.items);
         for item in p.items {
             let view = tx.stage().require_prim(&item)?;
-            let Some(selection) = shown(&one.document, &view) else {
+            let Some(selection) = shown(&one.document, &view, in_place) else {
                 // Looked for again when the file changes again. Its place in the file
                 // is another layer's now.
                 let by_place = LayerImage::from_asset(&view)
@@ -366,18 +411,15 @@ fn stack(
     comp_path: &PrimPath,
     folder: &PrimPath,
     layers: &[Layer],
-    parent_origin: [i32; 2],
 ) -> Result<(), CommandError> {
     let mut base: Option<PrimPath> = None;
     for l in layers {
         let (source, kind, origin, size) = if let Some(children) = &l.children {
-            let (origin, size) = if p.kind == ImportKind::RetainSize {
-                (l.origin, l.size)
-            } else {
-                ([0, 0], p.document.size)
-            };
+            // A group's composition is as large as the document, whatever size the layers
+            // keep (AE 26.2.1).
+            let (origin, size) = ([0, 0], p.document.size);
             let nested = comp(tx, p, folder, &l.name, size)?;
-            stack(tx, p, &nested, folder, children, origin)?;
+            stack(tx, p, &nested, folder, children)?;
             (nested, LayerKind::PreComp, origin, size)
         } else {
             let canvas = p.kind == ImportKind::Composition;
@@ -403,8 +445,8 @@ fn stack(
         let mut args = CreateLayerParams::with_source(comp_path, kind, &source, Time::ZERO);
         args.name = Some(l.name.clone());
         args.position = Some([
-            f64::from(origin[0]) - f64::from(parent_origin[0]) + f64::from(size[0]) / 2.,
-            f64::from(origin[1]) - f64::from(parent_origin[1]) + f64::from(size[1]) / 2.,
+            f64::from(origin[0]) + f64::from(size[0]) / 2.,
+            f64::from(origin[1]) + f64::from(size[1]) / 2.,
         ]);
         let path = CreateLayer.run(tx, args)?.path;
         set(tx, &path, "enabled", Value::Bool(l.visible))?;

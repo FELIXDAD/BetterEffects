@@ -98,7 +98,8 @@ fn classic_particle(birth: Birth, age: f32) -> Sprite {
     var size = a * (.09 + .035 * r.z) * select(.5, 1., le);
     var kind = 5.;
     switch mode {
-        case 15u: { kind = 2.; size = .004 + .021 * a; }
+        // (A star begins as a point.)
+        case 15u: { kind = 2.; size = min(.004 + .021 * a, .0375 * a); }
         case 16u: { kind = 4.; }
         case 17u: { size *= select(1.5, 1.1, le); }
         case 18u: { kind = 7.; }

@@ -13,8 +13,8 @@
 use std::sync::Arc;
 
 use bae_color::{ColorTransform, GpuSnippet};
+use bae_gpu::BufferInit as _;
 use bae_gpu::wgpu;
-use bae_gpu::wgpu::util::DeviceExt;
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 
@@ -53,7 +53,7 @@ impl Prepared {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, t: &ColorTransform) -> Self {
         let snippet = t.to_wgsl(PREFIX);
         Prepared {
-            uniform: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            uniform: device.buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("bae-render.input-color"),
                 contents: &snippet.params_bytes(),
                 usage: wgpu::BufferUsages::UNIFORM,
@@ -370,8 +370,12 @@ impl ColorPasses {
         let device = ctx.gpu.device().clone();
         let mut key = Key {
             transform: None,
-            // What decoded frames are, whatever the project works in.
-            format: wgpu::TextureFormat::Rgba16Float,
+            // What decoded frames are, whatever the project works in, but those of
+            // 32-bit floats.
+            format: match image.texture.format() {
+                full @ wgpu::TextureFormat::Rgba32Float => full,
+                _ => wgpu::TextureFormat::Rgba16Float,
+            },
             premul: true,
             clips: false,
             kept: true,
@@ -535,6 +539,7 @@ pub(crate) fn common_transforms() -> Vec<ColorTransform> {
         SourceTags {
             primaries: Some(bae_color::Chromaticities::REC709),
             transfer: Some(bae_color::TransferFunction::Gamma(2.4)),
+            coded: true,
         },
     ];
     let managed = [builtin::SRGB, builtin::REC709]

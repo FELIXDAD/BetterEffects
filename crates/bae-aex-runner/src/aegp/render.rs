@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use after_effects_sys as ae;
 use bae_aex_host::ipc::{LayerRender, LayerTime};
 
-use super::{STUB_SLOTS, Stub, bad, ok, stubs_of, table};
+use super::{STUB_SLOTS, Stub, bad, fresh, ok, stubs_of, table};
 use crate::host::{
     ARGB32, ARGB64, ARGB128, OtherEffect, When, free_world, load_pixel, make_world, pixel_bytes,
     running, store_pixel, unsupported, world_format,
@@ -31,9 +31,9 @@ struct Options {
 
 /// A checked-out layer render: its world (none while only the bounds are
 /// asked) and where it is in the layer's pixels.
-struct Receipt {
-    world: ae::AEGP_WorldH,
-    region: ae::A_LRect,
+pub(super) struct Receipt {
+    pub(super) world: ae::AEGP_WorldH,
+    pub(super) region: ae::A_LRect,
 }
 
 fn world_type(format: u32) -> ae::AEGP_WorldType {
@@ -44,7 +44,7 @@ fn world_type(format: u32) -> ae::AEGP_WorldType {
     }) as ae::AEGP_WorldType
 }
 
-fn format_of(ty: ae::AEGP_WorldType) -> Option<u32> {
+pub(super) fn format_of(ty: ae::AEGP_WorldType) -> Option<u32> {
     match ty as u32 {
         t if t == ae::AEGP_WorldType_8 as u32 => Some(ARGB32),
         t if t == ae::AEGP_WorldType_16 as u32 => Some(ARGB64),
@@ -95,7 +95,7 @@ unsafe extern "C" fn new_from_layer(
     let (Some(call), Some(when), Some(out)) = (
         unsafe { running() },
         unsafe { layer.cast::<When>().as_ref() },
-        unsafe { out.as_mut() },
+        unsafe { fresh(out) },
     ) else {
         return bad();
     };
@@ -123,7 +123,7 @@ unsafe extern "C" fn new_from_effect<const DOWN: bool>(
 ) -> ae::A_Err {
     // SAFETY: called while the plug-in runs a command; `out` is the
     // plug-in's out value.
-    let (Some(call), Some(out)) = (unsafe { running() }, unsafe { out.as_mut() }) else {
+    let (Some(call), Some(out)) = (unsafe { running() }, unsafe { fresh(out) }) else {
         return bad();
     };
     if !DOWN
@@ -159,7 +159,7 @@ unsafe extern "C" fn duplicate(
     copy: *mut ae::AEGP_LayerRenderOptionsH,
 ) -> ae::A_Err {
     // SAFETY: an options handle; `copy` is the plug-in's out value.
-    match unsafe { (options_mut(options), copy.as_mut()) } {
+    match unsafe { (options_mut(options), fresh(copy)) } {
         (Some(o), Some(out)) => {
             new_options(*o, out);
             ok()
@@ -233,7 +233,7 @@ unsafe extern "C" fn get_downsample(
     y: *mut ae::A_short,
 ) -> ae::A_Err {
     // SAFETY: an options handle; `x` and `y` are the plug-in's out values.
-    match unsafe { (options_mut(options), x.as_mut(), y.as_mut()) } {
+    match unsafe { (options_mut(options), fresh(x), fresh(y)) } {
         (Some(o), Some(x), Some(y)) => {
             [*x, *y] = o.downsample;
             ok()
@@ -244,7 +244,7 @@ unsafe extern "C" fn get_downsample(
 
 /// `pixels` (BAE sent them `premultiplied`, or straight as a frame's are) as a
 /// new AEGP world of `format`, straight when `straight`.
-fn world_from(
+pub(super) fn world_from(
     pixels: &ae::PF_EffectWorld,
     premultiplied: bool,
     format: u32,
@@ -299,7 +299,7 @@ unsafe extern "C" fn render_layer(
     let (Some(call), Some(o), Some(out)) = (
         unsafe { running() },
         unsafe { options_mut(options) },
-        unsafe { receipt.as_mut() },
+        unsafe { fresh(receipt) },
     ) else {
         return bad();
     };
@@ -409,7 +409,7 @@ unsafe extern "C" fn receipt_world(
     world: *mut ae::AEGP_WorldH,
 ) -> ae::A_Err {
     // SAFETY: a receipt; `world` is the plug-in's out value.
-    match unsafe { (receipt.cast::<Receipt>().as_ref(), world.as_mut()) } {
+    match unsafe { (receipt.cast::<Receipt>().as_ref(), fresh(world)) } {
         (Some(r), Some(out)) => {
             *out = r.world;
             ok()
@@ -425,7 +425,7 @@ unsafe extern "C" fn receipt_guid(
     guid: *mut ae::AEGP_MemHandle,
 ) -> ae::A_Err {
     // SAFETY: a receipt; `guid` is the plug-in's out value.
-    let (Some(r), Some(out)) = (unsafe { (receipt.cast::<Receipt>().as_ref(), guid.as_mut()) })
+    let (Some(r), Some(out)) = (unsafe { (receipt.cast::<Receipt>().as_ref(), fresh(guid)) })
     else {
         return bad();
     };
@@ -473,7 +473,7 @@ unsafe extern "C" fn rendered_region(
     region: *mut ae::A_LRect,
 ) -> ae::A_Err {
     // SAFETY: a receipt; `region` is the plug-in's out value.
-    match unsafe { (receipt.cast::<Receipt>().as_ref(), region.as_mut()) } {
+    match unsafe { (receipt.cast::<Receipt>().as_ref(), fresh(region)) } {
         (Some(r), Some(out)) => {
             *out = r.region;
             ok()
@@ -500,7 +500,7 @@ unsafe extern "C" fn new_world(
     world: *mut ae::AEGP_WorldH,
 ) -> ae::A_Err {
     // SAFETY: `world` is the plug-in's out value.
-    let (Some(format), Some(out)) = (format_of(ty), unsafe { world.as_mut() }) else {
+    let (Some(format), Some(out)) = (format_of(ty), unsafe { fresh(world) }) else {
         return bad();
     };
     let mut w = Box::new(
@@ -529,7 +529,7 @@ unsafe extern "C" fn dispose_world(world: ae::AEGP_WorldH) -> ae::A_Err {
 /// AEGP_GetType.
 unsafe extern "C" fn get_type(world: ae::AEGP_WorldH, ty: *mut ae::AEGP_WorldType) -> ae::A_Err {
     // SAFETY: a world; `ty` is the plug-in's out value.
-    match unsafe { (world_ref(world), ty.as_mut()) } {
+    match unsafe { (world_ref(world), fresh(ty)) } {
         (Some(w), Some(out)) => {
             *out = world_type(world_format(w));
             ok()
@@ -545,7 +545,7 @@ unsafe extern "C" fn get_size(
     height: *mut ae::A_long,
 ) -> ae::A_Err {
     // SAFETY: a world; the sizes are the plug-in's out values.
-    match unsafe { (world_ref(world), width.as_mut(), height.as_mut()) } {
+    match unsafe { (world_ref(world), fresh(width), fresh(height)) } {
         (Some(w), Some(x), Some(y)) => {
             (*x, *y) = (w.width, w.height);
             ok()
@@ -560,7 +560,7 @@ unsafe extern "C" fn get_row_bytes(
     row_bytes: *mut ae::A_u_long,
 ) -> ae::A_Err {
     // SAFETY: a world; `row_bytes` is the plug-in's out value.
-    match unsafe { (world_ref(world), row_bytes.as_mut()) } {
+    match unsafe { (world_ref(world), fresh(row_bytes)) } {
         (Some(w), Some(out)) => {
             *out = w.rowbytes as ae::A_u_long;
             ok()
@@ -575,7 +575,7 @@ unsafe extern "C" fn base_addr<const FORMAT: u32>(
     base: *mut *mut std::ffi::c_void,
 ) -> ae::A_Err {
     // SAFETY: a world; `base` is the plug-in's out value.
-    match unsafe { (world_ref(world), base.as_mut()) } {
+    match unsafe { (world_ref(world), fresh(base)) } {
         (Some(w), Some(out)) if world_format(w) == FORMAT => {
             *out = w.data.cast();
             ok()
@@ -587,13 +587,75 @@ unsafe extern "C" fn base_addr<const FORMAT: u32>(
 /// AEGP_FillOutPFEffectWorld.
 unsafe extern "C" fn fill_out(world: ae::AEGP_WorldH, pf: *mut ae::PF_EffectWorld) -> ae::A_Err {
     // SAFETY: a world; `pf` is the plug-in's out value.
-    match unsafe { (world_ref(world), pf.as_mut()) } {
+    match unsafe { (world_ref(world), fresh(pf)) } {
         (Some(w), Some(out)) => {
             *out = *w;
             ok()
         }
         _ => bad(),
     }
+}
+
+/// AEGP_FastBlur: AE's own blur, all of the picture and what is around it, nothing.
+unsafe extern "C" fn fast_blur(
+    radius: ae::A_FpLong,
+    mode: ae::PF_ModeFlags,
+    quality: ae::PF_Quality,
+    world: ae::AEGP_WorldH,
+) -> ae::A_Err {
+    let straight = mode as i32 & ae::PF_MF_Alpha_STRAIGHT as i32 != 0;
+    let draft = quality as i32 == ae::PF_Quality_LO as i32;
+    // SAFETY: a world.
+    unsafe { crate::host::blur_all(radius, straight, draft, world.cast()) }
+}
+
+/// AEGP_NewPlatformWorld: a world as those of AEGP_New, but known by another handle: the
+/// address of its pointer.
+unsafe extern "C" fn new_platform_world(
+    id: ae::AEGP_PluginID,
+    ty: ae::AEGP_WorldType,
+    width: ae::A_long,
+    height: ae::A_long,
+    out: *mut ae::AEGP_PlatformWorldH,
+) -> ae::A_Err {
+    let mut world = std::ptr::null_mut();
+    // SAFETY: the plug-in's out value; `world` is a local.
+    unsafe {
+        let Some(out) = fresh(out) else {
+            return bad();
+        };
+        let err = new_world(id, ty, width, height, &mut world);
+        if err == ok() {
+            *out = Box::into_raw(Box::new(world)).cast();
+        }
+        err
+    }
+}
+
+/// AEGP_DisposePlatformWorld: its pixels stay while a reference has them.
+unsafe extern "C" fn dispose_platform_world(platform: ae::AEGP_PlatformWorldH) -> ae::A_Err {
+    if platform.is_null() {
+        return bad();
+    }
+    // SAFETY: a box from `new_platform_world`, disposed of once.
+    unsafe { dispose_world(*Box::from_raw(platform.cast::<ae::AEGP_WorldH>())) }
+}
+
+/// AEGP_NewReferenceFromPlatformWorld: a world of the same pixels.
+unsafe extern "C" fn reference(
+    _: ae::AEGP_PluginID,
+    platform: ae::AEGP_PlatformWorldH,
+    out: *mut ae::AEGP_WorldH,
+) -> ae::A_Err {
+    // SAFETY: a box from `new_platform_world`; the plug-in's out value.
+    unsafe {
+        let world = platform.cast::<ae::AEGP_WorldH>().as_ref();
+        let (Some(world), Some(out)) = (world.and_then(|w| world_ref(*w)), fresh(out)) else {
+            return bad();
+        };
+        *out = Box::into_raw(Box::new(crate::host::share_world(world))).cast();
+    }
+    ok()
 }
 
 // ---------------------------------------------------------------- tables
@@ -667,6 +729,12 @@ type RenderLayer = unsafe extern "C" fn(
     ae::AEGP_CancelRefcon,
     *mut ae::AEGP_FrameReceiptH,
 ) -> ae::A_Err;
+type RenderComp = unsafe extern "C" fn(
+    ae::AEGP_RenderOptionsH,
+    ae::AEGP_RenderSuiteCheckForCancel,
+    ae::AEGP_CancelRefcon,
+    *mut ae::AEGP_FrameReceiptH,
+) -> ae::A_Err;
 type Checkin = unsafe extern "C" fn(ae::AEGP_FrameReceiptH) -> ae::A_Err;
 type ReceiptWorld = unsafe extern "C" fn(ae::AEGP_FrameReceiptH, *mut ae::AEGP_WorldH) -> ae::A_Err;
 type Region = unsafe extern "C" fn(ae::AEGP_FrameReceiptH, *mut ae::A_LRect) -> ae::A_Err;
@@ -679,6 +747,7 @@ fn render_table(async_slots: usize) -> [Stub; STUB_SLOTS] {
     table(
         stubs_of(ae::kAEGPRenderSuite),
         &[
+            (0, slot!(super::comp_frame::render, RenderComp)),
             (
                 1,
                 if async_slots == 0 {
@@ -725,6 +794,25 @@ type GetType = unsafe extern "C" fn(ae::AEGP_WorldH, *mut ae::AEGP_WorldType) ->
 type GetSize = unsafe extern "C" fn(ae::AEGP_WorldH, *mut ae::A_long, *mut ae::A_long) -> ae::A_Err;
 type GetRowBytes = unsafe extern "C" fn(ae::AEGP_WorldH, *mut ae::A_u_long) -> ae::A_Err;
 type BaseAddr = unsafe extern "C" fn(ae::AEGP_WorldH, *mut *mut std::ffi::c_void) -> ae::A_Err;
+type NewPlatformWorld = unsafe extern "C" fn(
+    ae::AEGP_PluginID,
+    ae::AEGP_WorldType,
+    ae::A_long,
+    ae::A_long,
+    *mut ae::AEGP_PlatformWorldH,
+) -> ae::A_Err;
+type DisposePlatformWorld = unsafe extern "C" fn(ae::AEGP_PlatformWorldH) -> ae::A_Err;
+type Reference = unsafe extern "C" fn(
+    ae::AEGP_PluginID,
+    ae::AEGP_PlatformWorldH,
+    *mut ae::AEGP_WorldH,
+) -> ae::A_Err;
+type FastBlur = unsafe extern "C" fn(
+    ae::A_FpLong,
+    ae::PF_ModeFlags,
+    ae::PF_Quality,
+    ae::AEGP_WorldH,
+) -> ae::A_Err;
 type FillOut = unsafe extern "C" fn(ae::AEGP_WorldH, *mut ae::PF_EffectWorld) -> ae::A_Err;
 
 /// The World suite: version 3 added GetBaseAddr32 after GetBaseAddr16.
@@ -739,10 +827,19 @@ fn world_table(version: u32) -> [Stub; STUB_SLOTS] {
         (5, slot!(base_addr::<ARGB32>, BaseAddr)),
         (6, slot!(base_addr::<ARGB64>, BaseAddr)),
         (7 + float, slot!(fill_out, FillOut)),
+        (8 + float, slot!(fast_blur, FastBlur)),
     ];
     if float == 1 {
         slots.push((7, slot!(base_addr::<ARGB128>, BaseAddr)));
     }
+    slots.extend([
+        (9 + float, slot!(new_platform_world, NewPlatformWorld)),
+        (
+            10 + float,
+            slot!(dispose_platform_world, DisposePlatformWorld),
+        ),
+        (11 + float, slot!(reference, Reference)),
+    ]);
     table(stubs_of(ae::kAEGPWorldSuite), &slots)
 }
 

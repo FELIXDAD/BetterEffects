@@ -307,6 +307,10 @@ pub struct ColorInfo {
     pub matrix: MatrixCoefficients,
     /// Code-value range.
     pub range: ColorRange,
+    /// The tags are code points of H.273 (videos, PNG `cICP`), not what an ICC profile or
+    /// the format says.
+    #[serde(default)]
+    pub coded: bool,
     /// Embedded ICC profile, if any. Not serialized (can be large); its presence
     /// is enough for the project file, `bae-color` re-reads it from the source.
     #[serde(skip)]
@@ -314,6 +318,23 @@ pub struct ColorInfo {
 }
 
 impl ColorInfo {
+    /// The matrix of a movie with these colours: it follows the primaries where it is left open
+    /// (frames are RGB).
+    pub(crate) fn movie_matrix(&self) -> MatrixCoefficients {
+        match self.matrix {
+            MatrixCoefficients::Identity | MatrixCoefficients::Unspecified => {
+                match self.primaries {
+                    ColorPrimaries::Bt2020 => MatrixCoefficients::Bt2020Ncl,
+                    ColorPrimaries::Bt601Pal | ColorPrimaries::Bt601Ntsc => {
+                        MatrixCoefficients::Bt601
+                    }
+                    _ => MatrixCoefficients::Bt709,
+                }
+            }
+            other => other,
+        }
+    }
+
     /// sRGB-tagged RGB.
     pub fn srgb() -> Self {
         ColorInfo {
@@ -321,6 +342,7 @@ impl ColorInfo {
             transfer: TransferFunction::Srgb,
             matrix: MatrixCoefficients::Identity,
             range: ColorRange::Full,
+            coded: false,
             icc_profile: None,
         }
     }
@@ -332,6 +354,7 @@ impl ColorInfo {
             transfer: TransferFunction::Linear,
             matrix: MatrixCoefficients::Identity,
             range: ColorRange::Full,
+            coded: false,
             icc_profile: None,
         }
     }
@@ -347,6 +370,7 @@ impl ColorInfo {
             } else {
                 ColorRange::Limited
             },
+            coded: true,
             icc_profile: None,
         }
     }

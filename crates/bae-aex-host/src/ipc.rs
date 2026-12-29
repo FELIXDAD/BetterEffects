@@ -32,8 +32,10 @@ use crate::caps::EffectCaps;
 use crate::definitions::{Definition, Told};
 use crate::general::{Answer, General, Question as Asked};
 use crate::keys::{KeySet, KeysHeld};
+use crate::layers::{CompList, ListTold, ListsHeld};
 use crate::memory::{self, Watch};
 use crate::params::{ParamDescriptor, ParamValue};
+use crate::stay::{Now, Stays};
 use crate::turns::{Turn, Turns};
 use crate::ui::{Rgba, UiAnswer, UiEvent, UiEventKind};
 
@@ -370,6 +372,11 @@ pub struct FrameContext {
     /// counting layer renders, then as [`OtherFrame::param`] and `at`.
     #[serde(default)]
     pub same: Vec<(u32, u32, LayerTime)>,
+    /// The layer parameters on the effect's own layer whose picture is not its input: the
+    /// layer without its masks or the effects before this one. The plug-in that asks for
+    /// one gets it as another layer's.
+    #[serde(default)]
+    pub apart: Vec<u32>,
     /// What the plug-in keeps of the effect besides its parameters.
     #[serde(default)]
     pub kept: Kept,
@@ -392,6 +399,37 @@ pub struct FrameContext {
     /// ([`LayerDetail::Effects`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beside: Vec<BesideEffect>,
+    /// OCIO manages the project's colours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ocio: Option<OcioNames>,
+    /// Some of [`Self::masks`] may be otherwise at other times.
+    #[serde(default)]
+    pub masks_move: bool,
+    /// The comp at other times the plug-in asked about before ([`PreRendered::moments_at`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moments: Vec<Moment>,
+}
+
+/// The layers of the effect's comp and the masks of its layer at another time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Moment {
+    /// Comp time, seconds.
+    pub time: f64,
+    /// The comp's layers then.
+    pub layers: Vec<CompLayer>,
+    /// The masks then ([`FrameContext::masks`]).
+    pub masks: Vec<MaskPath>,
+}
+
+/// What a plug-in is told of a project OCIO manages the colours of.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OcioNames {
+    /// The configuration, as After Effects names it, or its file.
+    pub configuration: String,
+    /// Where that can be read.
+    pub file: Option<PathBuf>,
+    /// The working colour space; empty: none.
+    pub working: String,
 }
 
 /// An effect on the layer of the one that renders, which may call it.
@@ -417,12 +455,16 @@ impl FrameContext {
             comp: self.comp.clone(),
             masks: self.masks.clone(),
             same: self.same.clone(),
+            apart: self.apart.clone(),
             kept: self.kept.clone(),
             shutter: self.shutter,
             sounds: Vec::new(),
             ahead: self.ahead,
             place: self.place,
             beside: self.beside.clone(),
+            ocio: self.ocio.clone(),
+            masks_move: self.masks_move,
+            moments: self.moments.clone(),
         }
     }
 }
@@ -548,8 +590,80 @@ pub struct MaskPath {
     pub feathers: Vec<[f64; 7]>,
 }
 
-/// A comp as AEGP's comp queries see it.
+/// A marker of a comp or of a layer, or one a plug-in makes, as AE's marker values have it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Marker {
+    /// In the comp's time or the layer's.
+    pub time: bae_model::Time,
+    /// How long it lasts, as a ratio (seconds).
+    pub duration: [i64; 2],
+    /// Comment, chapter, web link, frame target, cue point name.
+    pub texts: [String; 5],
+    /// The cue point's parameters: name and value.
+    pub parameters: Vec<(String, String)>,
+    /// Label colour, 0 none.
+    pub label: i32,
+    /// The cue point is one to go to, not an event.
+    pub navigation: bool,
+    /// What it lasts for is not stretched in a comp this one is nested in.
+    pub protected: bool,
+}
+
+/// How a project shows time, as far as plug-ins are told.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimeDisplay {
+    /// In frames, not in timecode.
+    pub frames: bool,
+    /// The comp's timecode leaves numbers out, to go with the clock.
+    pub drop_frame: bool,
+}
+
+/// The default camera a comp keeps, when it is not AE's own for the comp's size.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DefaultCamera {
+    /// Where it is, as a layer's ([`LayerInfo::to_world`]).
+    pub to_world: [[f64; 4]; 4],
+    /// Pixels.
+    pub zoom: f64,
+    /// What it looks at.
+    pub point_of_interest: [f64; 3],
+    /// It turns towards that.
+    pub two_node: bool,
+    /// Depth of Field is on.
+    pub depth_of_field: bool,
+    /// Pixels.
+    pub focus_distance: f64,
+    /// Pixels.
+    pub aperture: f64,
+    /// Percent.
+    pub blur_level: f64,
+}
+
+/// The colour space a project works in, as an ICC profile says it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkingColors {
+    /// Its name, AE's where it has one.
+    pub name: String,
+    /// Red, green and blue as XYZ under a white of D50.
+    pub colorants: [[f64; 3]; 3],
+    /// From its codes to light.
+    pub curve: ToneCurve,
+}
+
+/// From a colour's code to light.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ToneCurve {
+    /// 1: it is light.
+    Power(f64),
+    /// That of sRGB.
+    Srgb,
+    /// The light of codes from 0 to 1, evenly.
+    Points(Vec<u16>),
+}
+
+/// A comp as AEGP's comp queries see it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CompInfo {
     /// Its item id.
     pub id: u32,
@@ -597,9 +711,21 @@ pub struct CompInfo {
     /// Its comment in the Project panel.
     #[serde(default)]
     pub comment: String,
+    /// Its default camera; none: AE's own for its size.
+    #[serde(default)]
+    pub default_camera: Option<DefaultCamera>,
     /// The file the project is in; none before it is saved.
     #[serde(default)]
     pub project: Option<String>,
+    /// How time is shown in it.
+    #[serde(default)]
+    pub display: TimeDisplay,
+    /// Its markers in the order of their times.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub markers: Vec<Marker>,
+    /// The project's working space, if it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colors: Option<WorkingColors>,
 }
 
 /// What the effect's parameters do over time, for AE's Param Utils suite:
@@ -862,6 +988,9 @@ pub struct LayerFacts {
     pub label: i32,
     /// Its source item.
     pub source: Option<SourceItem>,
+    /// Of a light its kind (`point`, `spot` …), and the layer an environment light shows.
+    #[serde(default)]
+    pub light: Option<(String, Option<u32>)>,
 }
 
 /// A layer's source: a comp, footage or a solid.
@@ -972,6 +1101,10 @@ pub struct PreRendered {
     /// expression at, that BAE did not send ([`ParamKeys::samples`]).
     #[serde(default)]
     pub values_at: Vec<f64>,
+    /// The comp times (seconds) it asks what the comp is at, that BAE did not send
+    /// ([`FrameContext::moments`]).
+    #[serde(default)]
+    pub moments_at: Vec<f64>,
     /// Whether its picture goes by the time itself, as the parameters are now
     /// (`NON_PARAM_VARY`, `WIDE_TIME_INPUT` after QUERY_DYNAMIC_FLAGS); `None`: it was
     /// not asked, or does not say.
@@ -1224,14 +1357,36 @@ pub struct DialogResult {
     /// What the plug-in keeps besides its parameters, if that changed.
     #[serde(default)]
     pub kept: Option<KeptData>,
+    /// Its frames are to be drawn again, whether anything of it changed or not: something
+    /// else did that they go by (`PF_OutFlag_FORCE_RERENDER`, `PF_ForceRerender`).
+    #[serde(default)]
+    pub again: bool,
 }
 
 /// Asks the user for a colour, with this title and starting from this one
 /// (PF_AppColorPickerDialog): `None` if they cancel.
 pub type PickColor<'a> = &'a mut dyn FnMut(&str, Rgba) -> Option<Rgba>;
 
+/// A script a plug-in asks for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PluginScript {
+    /// The script.
+    pub source: String,
+    /// The step of the user's it is a part of, if the plug-in began one.
+    pub step: Option<UndoStep>,
+}
+
+/// What a plug-in does between AEGP_StartUndoGroup and AEGP_EndUndoGroup.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UndoStep {
+    /// Another one for each in its process.
+    pub number: u64,
+    /// What the user is to read in the Edit menu.
+    pub name: String,
+}
+
 /// Runs a script a plug-in asks for while the user uses it ([`Reply::Script`]).
-pub type RunScript<'a> = &'a mut dyn FnMut(&str) -> ScriptOutcome;
+pub type RunScript<'a> = &'a mut dyn FnMut(&PluginScript) -> ScriptOutcome;
 
 /// A request to the runner.
 #[derive(Debug, Serialize, Deserialize)]
@@ -1281,7 +1436,7 @@ pub enum Request {
         shm: Option<ShmSpec>,
         /// The layers of the effect's comp.
         #[serde(default)]
-        comp: Vec<CompLayer>,
+        comp: ListTold,
         /// What the effect is told besides values and pixels.
         #[serde(default)]
         context: FrameContext,
@@ -1299,7 +1454,7 @@ pub enum Request {
         frame: Frame,
         /// The layers of the effect's comp.
         #[serde(default)]
-        comp: Vec<CompLayer>,
+        comp: ListTold,
         /// What the effect is told besides values and pixels.
         #[serde(default)]
         context: FrameContext,
@@ -1312,6 +1467,16 @@ pub enum Request {
         /// Changes whenever the project changes.
         stamp: u64,
     },
+    /// The general plug-in `plugin` starts and stays: [`Reply::Stays`], then the runner
+    /// goes on by itself ([`crate::stay`]).
+    Stay {
+        /// Its file.
+        plugin: PathBuf,
+        /// BAE's main window, on Windows ([`Dialog::owner`]).
+        owner: usize,
+    },
+    /// What the plug-ins that stay are told as it changes. No reply.
+    Now(Now),
     /// What the script a plug-in asked to run (a [`Reply::Script`]) gave: its
     /// result as text, or its error.
     ScriptDone {
@@ -1354,17 +1519,24 @@ pub enum Reply {
     Rendered,
     /// [`Self::Rendered`], but the plug-in asked for values BAE did not send, and got the
     /// nearest ones: all times it asked at ([`PreRendered::values_at`]). Or it did not
-    /// ask for these of the sounds it was sent ([`FrameContext::sounds`]).
-    RenderedAsking(Vec<f64>, Vec<SoundAsk>),
+    /// ask for these of the sounds it was sent ([`FrameContext::sounds`]). Or it asked what
+    /// the comp is at these times ([`PreRendered::moments_at`]), and was told of the frame's.
+    RenderedAsking(Vec<f64>, Vec<SoundAsk>, Vec<f64>),
     /// [`Request::Bounds`].
     Bounds(PreRendered),
     /// Done.
     Done,
+    /// [`Request::Idle`]: done, and the plug-in wants its next idle time soon, whether
+    /// something changes or not (AEGP_CauseIdleRoutinesToBeCalled).
+    IdleAgain,
     /// The plug-in or the runner failed.
     Failed(String),
     /// The plug-in asked more about the comp's layers than BAE sent (no
     /// [`CompLayer::facts`] or [`CompLayer::tree`]): render again with it.
     NeedsLayers(LayerDetail),
+    /// The runner has not the list of layers it was told the number of ([`ListTold`]), and has
+    /// forgotten all others. Again, with all of it.
+    NeedsList,
     /// The plug-in asked for a layer at another time only when it rendered: from now
     /// on [`Request::Bounds`] says so before. Render again.
     NeedsTimes,
@@ -1376,13 +1548,15 @@ pub enum Reply {
     Cancelled,
     /// While a command runs: run this ExtendScript (AEGP_ExecuteScript) and
     /// answer [`Request::ScriptDone`].
-    Script {
-        /// The script.
-        source: String,
-    },
+    Script(PluginScript),
     /// While a command runs: the plug-in wants to know of others installed with it.
     /// Answered with [`Request::Answer`].
     Asks(Asked),
+    /// [`Request::Stay`].
+    Stays(Stays),
+    /// On Windows: this window of the plug-in's (an HWND) is to come before BAE's, which
+    /// only the program in front may do. No answer.
+    InFront(usize),
 }
 
 /// What a plug-in may ask about the comp's layers besides where they are:
@@ -1438,7 +1612,7 @@ pub enum RunnerError {
 }
 
 /// How the text of [`RunnerError::TooMuchMemory`] starts.
-const TOO_MUCH_MEMORY: &str = "the plug-in took more memory than there is: ";
+pub const TOO_MUCH_MEMORY: &str = "the plug-in took more memory than there is: ";
 
 impl RunnerError {
     /// How much memory the plug-in held of which `text` says that it was
@@ -1452,7 +1626,7 @@ impl RunnerError {
 impl std::fmt::Display for RunnerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RunnerError::Start(m) => write!(f, "cannot start the plug-in runner: {m}"),
+            RunnerError::Start(m) => write!(f, "{NO_RUNNER}: {m}"),
             RunnerError::Crashed(m) | RunnerError::Failed(m) => write!(f, "{m}"),
             RunnerError::NeedsLayers(LayerDetail::Facts) => {
                 write!(f, "the plug-in asks about layers what BAE did not send")
@@ -1498,9 +1672,19 @@ impl std::fmt::Display for RunnerError {
 
 impl std::error::Error for RunnerError {}
 
+/// How many times a frame is told of its comp at ([`FrameContext::moments`]).
+pub const MOST_MOMENTS: usize = 64;
+
 /// Before the names of the suites a plug-in that did not start asked for and
 /// BAE does not have, in what the runner says of it.
 pub const NOT_PROVIDED: &str = "it asked for suites BAE does not have: ";
+/// Before the names of the DLLs a plug-in needs to be loaded and this computer does not have.
+pub const NOT_HERE: &str = "it needs files that are not on this computer: ";
+/// How [`RunnerError::Start`] begins.
+pub const NO_RUNNER: &str = "cannot start the plug-in runner";
+/// In what is said of a plug-in that cancelled its start (`PF_Interrupt_CANCEL`), as it does
+/// when the user closes the window it asks something in.
+pub const CLOSED: &str = "failed (512)";
 
 /// How the messages of a runner BAE stopped for not answering in time
 /// start ([`Patience::give_up`], a load or describe past its time).
@@ -1599,7 +1783,7 @@ pub fn signal_name(signal: i32) -> Option<&'static str> {
 /// `BAE_AEX_TIMING` lines) as info. Without this it went to BAE's own error
 /// output, which is no log file (none at all for the Windows app).
 /// Whether the runner said it crashed in CUDA's driver.
-fn log_runner_output(output: impl io::Read, pid: u32) -> bool {
+fn log_runner_output(output: impl io::Read, pid: u32, plugin: &Path) -> bool {
     use std::io::BufRead;
     let mut output = io::BufReader::new(output);
     let mut line = Vec::new();
@@ -1617,6 +1801,12 @@ fn log_runner_output(output: impl io::Read, pid: u32) -> bool {
         }
         let said = text.strip_prefix("bae-aex-runner: ").unwrap_or(text);
         cuda |= said.starts_with("crashed") && said.contains(" at nvcuda");
+        if let Some(message) = said.strip_prefix(TELLS_THE_USER)
+            && let Ok(message) = serde_json::from_str::<String>(message)
+            && let Some(show) = ON_MESSAGE.get()
+        {
+            show(plugin, &message);
+        }
         match runner_line_level(text) {
             tracing::Level::WARN => tracing::warn!(target: "bae_aex_runner", pid, "{said}"),
             tracing::Level::DEBUG => tracing::debug!(target: "bae_aex_runner", pid, "{said}"),
@@ -1670,6 +1860,28 @@ pub const SEEN_ENV: &str = "BAE_AEX_SEEN";
 /// (Windows): one that waits for an answer does not read that its input has ended.
 pub const ENDS_WITH_ENV: &str = "BAE_AEX_ENDS_WITH";
 
+/// What a runner's line begins with that is for the user, the text as JSON after it.
+pub const TELLS_THE_USER: &str = "tells the user: ";
+
+type OnMessage = Box<dyn Fn(&Path, &str) + Send + Sync>;
+static ON_MESSAGE: std::sync::OnceLock<OnMessage> = std::sync::OnceLock::new();
+
+/// What plug-ins tell the user (AEGP_ReportInfo) goes to `show`, with the plug-in's file.
+pub fn on_message(show: impl Fn(&Path, &str) + Send + Sync + 'static) {
+    let _ = ON_MESSAGE.set(Box::new(show));
+}
+
+/// Tells a runner the file that has what plug-ins keep in AE's preferences.
+pub const PREFERENCES_ENV: &str = "BAE_AEX_PREFERENCES";
+
+static PREFERENCES: Mutex<Option<String>> = Mutex::new(None);
+
+/// Runners started from now on keep plug-ins' preferences in `file`.
+pub fn keep_preferences_in(file: &Path) {
+    let file = file.to_string_lossy().into_owned();
+    *PREFERENCES.lock().unwrap_or_else(PoisonError::into_inner) = Some(file);
+}
+
 /// A running `bae-aex-runner`.
 pub struct Runner {
     child: Helper,
@@ -1693,6 +1905,8 @@ pub struct Runner {
     wanted: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
     /// [`Runner::take_asked`].
     asked: Vec<f64>,
+    /// [`Runner::take_moments`].
+    moments: Vec<f64>,
     /// [`Runner::take_unheard`].
     unheard: Vec<SoundAsk>,
     /// How long a plug-in may take to load.
@@ -1704,6 +1918,8 @@ pub struct Runner {
     kept: std::collections::HashMap<u64, u64>,
     /// The layers' keyframes it has.
     keys: KeysHeld,
+    /// The lists of layers it has.
+    lists: ListsHeld,
     /// The effects it was told of.
     told: Told,
     /// The plug-in and which of its effects.
@@ -1721,6 +1937,10 @@ pub struct Runner {
     plugin: Option<PathBuf>,
     /// Nobody sees its windows.
     unseen: bool,
+    /// [`Self::wants_idle_again`].
+    idle_again: bool,
+    /// [`Self::is_for_user`].
+    for_user: bool,
     /// When the user is to see a window it opens.
     shows: crate::windows::Shows,
     windows: crate::windows::Open,
@@ -1750,7 +1970,9 @@ impl Runner {
     /// [`Runner::start_for`] for something of the plug-in's that the user clicked on: its
     /// windows are for them.
     pub fn start_for_user(program: &Path, plugin: &Path) -> Result<Runner, RunnerError> {
-        Self::started(program, Some(plugin), false)
+        let mut runner = Self::started(program, Some(plugin), false)?;
+        runner.for_user = true;
+        Ok(runner)
     }
 
     fn started(program: &Path, plugin: Option<&Path>, unseen: bool) -> Result<Runner, RunnerError> {
@@ -1760,6 +1982,17 @@ impl Runner {
         let mut set: Vec<(&str, &str)> = Vec::new();
         if plugin.is_some() && cuda.is_none() {
             set.push(("CUDA_VISIBLE_DEVICES", "-1"));
+        }
+        let preferences = PREFERENCES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(file) = &preferences {
+            set.push((PREFERENCES_ENV, file));
+        }
+        let temp = bae_platform::plain_temp::plain_temp();
+        if let Some(temp) = temp.as_deref().and_then(Path::to_str) {
+            set.extend([("TEMP", temp), ("TMP", temp)]);
         }
         // Where it asks something nobody sees, nobody would ever end it.
         let bae = std::process::id().to_string();
@@ -1796,9 +2029,10 @@ impl Runner {
         // Read until the runner ends, or it would block once the pipe is
         // full.
         let (said, cuda_crashed) = channel();
+        let whose = plugin.unwrap_or(Path::new("")).to_owned();
         if let Err(e) = std::thread::Builder::new()
             .name("bae-aex-runner-log".into())
-            .spawn(move || said.send(log_runner_output(stderr, pid)))
+            .spawn(move || said.send(log_runner_output(stderr, pid, &whose)))
         {
             let _ = child.kill();
             let _ = child.wait();
@@ -1830,11 +2064,13 @@ impl Runner {
             answer_within: Duration::from_secs(60),
             wanted: None,
             asked: Vec::new(),
+            moments: Vec::new(),
             unheard: Vec::new(),
             load_timeout: LOAD_TIMEOUT,
             alone: None,
             kept: Default::default(),
             keys: KeysHeld::default(),
+            lists: ListsHeld::default(),
             told: Told::default(),
             serves: String::new(),
             restores: None,
@@ -1843,6 +2079,8 @@ impl Runner {
             starting: None,
             plugin: None,
             unseen,
+            idle_again: false,
+            for_user: false,
             shows: Default::default(),
             windows: Default::default(),
         })
@@ -1883,6 +2121,11 @@ impl Runner {
     /// export).
     pub fn set_wanted(&mut self, wanted: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>) {
         self.wanted = wanted;
+    }
+
+    /// It was started for something the user clicked on ([`Runner::start_for_user`]).
+    pub fn is_for_user(&self) -> bool {
+        self.for_user
     }
 
     /// Whether nobody sees its windows.
@@ -1927,6 +2170,38 @@ impl Runner {
         self.keys.leave_out(&mut comp);
         self.told.tell(&mut comp);
         comp
+    }
+
+    /// `comp` as it is sent: its number, where the runner has all of it.
+    fn list_told(&mut self, comp: &CompList) -> ListTold {
+        let id = comp.id();
+        if id == 0 {
+            return ListTold::default();
+        }
+        let has = self.lists.has(id) && self.keys.has(comp);
+        self.lists.name(id);
+        let layers = match has {
+            true => {
+                self.keys.name(comp);
+                None
+            }
+            false => Some(self.told_layers(comp)),
+        };
+        ListTold { id, layers }
+    }
+
+    /// Tests: as if it had been told of `comp`.
+    #[doc(hidden)]
+    pub fn assume_told(&mut self, comp: &CompList) {
+        self.lists.name(comp.id());
+    }
+
+    /// It says [`Reply::NeedsList`]: as if it was told of nothing yet.
+    fn tell_all_again(&mut self) {
+        tracing::debug!("{}: the list of layers is sent again", self.serves);
+        self.lists.clear();
+        self.keys = KeysHeld::default();
+        self.kept.clear();
     }
 
     /// Waits for frames with `patience` instead of [`Patience::FRAME`].
@@ -1986,8 +2261,8 @@ impl Runner {
                     let picked = pick(&title, color);
                     self.send(&Request::Picked(picked))?;
                 }
-                Reply::Script { source } => {
-                    let (result, stamp) = script(&source);
+                Reply::Script(asked) => {
+                    let (result, stamp) = script(&asked);
                     self.send(&Request::ScriptDone { result, stamp })?;
                 }
                 Reply::DialogFrame(at, scale) => {
@@ -2311,7 +2586,7 @@ impl Runner {
         at: FrameTime,
         values: &[ParamValue],
         frame: Frame,
-        comp: &[CompLayer],
+        comp: &CompList,
         context: &FrameContext,
     ) -> Result<PreRendered, RunnerError> {
         let question = Question {
@@ -2325,21 +2600,29 @@ impl Runner {
         if let Some(said) = self.answers.to(&question) {
             return Ok(said);
         }
-        let request = Request::Bounds {
-            instance,
-            at,
-            values: values.to_vec(),
-            frame,
-            comp: self.told_layers(comp),
-            context: self.told(instance, context),
-        };
-        match self.exchange_frame(&request)? {
-            Reply::Bounds(said) => {
-                self.answers.keep(&question, &said);
-                Ok(said)
-            }
-            Reply::NeedsLayers(what) => Err(RunnerError::NeedsLayers(what)),
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        let mut again = false;
+        loop {
+            let request = Request::Bounds {
+                instance,
+                at,
+                values: values.to_vec(),
+                frame,
+                comp: self.list_told(comp),
+                context: self.told(instance, context),
+            };
+            return match self.exchange_frame(&request)? {
+                Reply::Bounds(said) => {
+                    self.answers.keep(&question, &said);
+                    Ok(said)
+                }
+                Reply::NeedsList if !again => {
+                    self.tell_all_again();
+                    again = true;
+                    continue;
+                }
+                Reply::NeedsLayers(what) => Err(RunnerError::NeedsLayers(what)),
+                other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            };
         }
     }
 
@@ -2388,47 +2671,54 @@ impl Runner {
         values: &[ParamValue],
         frame: Frame,
         others: &[OtherFrame],
-        comp: &[CompLayer],
+        comp: &CompList,
         context: &FrameContext,
     ) -> Result<(), RunnerError> {
-        let context = self.told(instance, context);
-        let shm = self
-            .shm
-            .as_ref()
-            .ok_or_else(|| RunnerError::Failed("no frame memory to render in".into()))?;
-        let request = Request::Render {
-            instance,
-            at,
-            values: values.to_vec(),
-            frame,
-            others: others.to_vec(),
-            shm: (!self.mapped).then(|| shm.spec()),
-            comp: self.told_layers(comp),
-            context,
-        };
-        match self.exchange_frame(&request)? {
-            Reply::Rendered => {
-                self.mapped = true;
-                Ok(())
-            }
-            Reply::RenderedAsking(times, unheard) => {
-                self.mapped = true;
-                (self.asked, self.unheard) = (times, unheard);
-                Ok(())
-            }
-            Reply::NeedsLayers(what) => {
-                self.mapped = true;
-                Err(RunnerError::NeedsLayers(what))
-            }
-            Reply::NeedsTimes => {
-                self.mapped = true;
-                Err(RunnerError::NeedsTimes)
-            }
-            Reply::NeedsSounds(asks) => {
-                self.mapped = true;
-                Err(RunnerError::NeedsSounds(asks))
-            }
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        let mut again = false;
+        loop {
+            let context = self.told(instance, context);
+            let comp = self.list_told(comp);
+            let shm = self
+                .shm
+                .as_ref()
+                .ok_or_else(|| RunnerError::Failed("no frame memory to render in".into()))?;
+            let request = Request::Render {
+                instance,
+                at,
+                values: values.to_vec(),
+                frame,
+                others: others.to_vec(),
+                shm: (!self.mapped).then(|| shm.spec()),
+                comp,
+                context,
+            };
+            let reply = self.exchange_frame(&request)?;
+            // (All of these come from a runner that has the frame memory.)
+            self.mapped |= matches!(
+                reply,
+                Reply::Rendered
+                    | Reply::RenderedAsking(..)
+                    | Reply::NeedsLayers(_)
+                    | Reply::NeedsTimes
+                    | Reply::NeedsSounds(_)
+                    | Reply::NeedsList
+            );
+            return match reply {
+                Reply::Rendered => Ok(()),
+                Reply::RenderedAsking(times, unheard, moments) => {
+                    (self.asked, self.unheard, self.moments) = (times, unheard, moments);
+                    Ok(())
+                }
+                Reply::NeedsList if !again => {
+                    self.tell_all_again();
+                    again = true;
+                    continue;
+                }
+                Reply::NeedsLayers(what) => Err(RunnerError::NeedsLayers(what)),
+                Reply::NeedsTimes => Err(RunnerError::NeedsTimes),
+                Reply::NeedsSounds(asks) => Err(RunnerError::NeedsSounds(asks)),
+                other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            };
         }
     }
 
@@ -2436,6 +2726,12 @@ impl Runner {
     /// ([`Reply::RenderedAsking`]).
     pub fn take_asked(&mut self) -> Vec<f64> {
         std::mem::take(&mut self.asked)
+    }
+
+    /// The comp times the last frame asked about and was not told of
+    /// ([`Reply::RenderedAsking`]).
+    pub fn take_moments(&mut self) -> Vec<f64> {
+        std::mem::take(&mut self.moments)
     }
 
     /// The sounds the last frame was sent and did not ask for
@@ -2456,7 +2752,7 @@ impl Runner {
         frame: Frame,
         input: &[u8],
         others: &[(OtherFrame, &[u8])],
-        comp: &[CompLayer],
+        comp: &CompList,
         context: &FrameContext,
     ) -> Result<&[u8], RunnerError> {
         let meta: Vec<OtherFrame> = others.iter().map(|(o, _)| *o).collect();
@@ -2473,40 +2769,89 @@ impl Runner {
 
     /// Idle time for the plug-in's idle hooks; `script` runs the scripts
     /// they ask for, giving the result as text or the error, and the
-    /// project's timestamp after it. The timestamp after the hooks. BAE stands still
-    /// meanwhile: with a window that waits for the user the runner is stopped, and the next
-    /// one is where they see it ([`RunnerError::Unseen`]). There BAE waits with them.
+    /// project's timestamp after it. The timestamp after the hooks.
     pub fn idle(
         &mut self,
         active_comp: Option<&CompInfo>,
         stamp: u64,
-        script: &mut dyn FnMut(&str) -> ScriptOutcome,
+        script: RunScript<'_>,
     ) -> Result<u64, RunnerError> {
+        self.idle_again = false;
         let mut stamp = stamp;
         let request = Request::Idle {
             active_comp: active_comp.cloned(),
             stamp,
         };
-        let asks = crate::windows::Open::asks;
+        let waits = crate::windows::Open::any;
         self.send(&request)?;
-        self.shows = crate::windows::Shows::OnceItWaits;
-        let mut reply = self.receive_while(RENDER_TIMEOUT, asks)?;
+        let mut reply = self.receive_while(RENDER_TIMEOUT, waits)?;
         loop {
             match reply {
-                Reply::Done => {
-                    self.shows = Default::default();
+                Reply::Done => return Ok(stamp),
+                Reply::IdleAgain => {
+                    self.idle_again = true;
                     return Ok(stamp);
                 }
-                Reply::Script { source } => {
+                Reply::Script(asked) => {
                     let result;
-                    (result, stamp) = script(&source);
+                    (result, stamp) = script(&asked);
                     self.send(&Request::ScriptDone { result, stamp })?;
-                    reply = self.receive_while(RENDER_TIMEOUT, asks)?;
+                    reply = self.receive_while(RENDER_TIMEOUT, waits)?;
                 }
                 other => {
                     return Err(RunnerError::Failed(format!("unexpected reply {other:?}")));
                 }
             }
+        }
+    }
+
+    /// Whether the plug-in asked for more in its last idle time.
+    pub fn wants_idle_again(&self) -> bool {
+        self.idle_again
+    }
+
+    /// Starts the general plug-in `plugin` as one that stays, `owner` BAE's main window on
+    /// Windows.
+    pub fn stay(&mut self, plugin: &Path, owner: usize) -> Result<Stays, RunnerError> {
+        let request = Request::Stay {
+            plugin: plugin.to_owned(),
+            owner,
+        };
+        match self.exchange(&request, self.load_timeout)? {
+            Reply::Stays(stays) => Ok(stays),
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// What the runner says from now on, for somebody else to read ([`crate::stay`]).
+    pub(crate) fn take_replies(&mut self) -> Receiver<io::Result<Vec<u8>>> {
+        std::mem::replace(&mut self.replies, channel().1)
+    }
+
+    /// Sends what has no reply ([`crate::stay`]).
+    pub(crate) fn tell(&mut self, request: &Request) -> Result<(), RunnerError> {
+        self.send(request)
+    }
+
+    /// `message` of a runner nobody asked: `None` for a question it was answered.
+    pub(crate) fn unasked(
+        &mut self,
+        message: io::Result<Vec<u8>>,
+    ) -> Result<Option<Reply>, RunnerError> {
+        match self.answered(message)? {
+            Some(message) => self.reply(message).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Stops it if it takes too much memory ([`crate::memory`]).
+    pub(crate) fn looked_at(&mut self, watch: &mut Watch) -> Result<(), RunnerError> {
+        match watch.look(&self.child) {
+            Some(bytes) => {
+                self.stop("it took too much memory".into());
+                Err(RunnerError::TooMuchMemory(bytes))
+            }
+            None => Ok(()),
         }
     }
 
@@ -2885,7 +3230,9 @@ done"#;
                 kept: Kept::new(kept.to_vec()),
                 ..FrameContext::default()
             };
-            runner.bounds(1, at, &[], frame, &[], &context).unwrap_err()
+            runner
+                .bounds(1, at, &[], frame, &CompList::default(), &context)
+                .unwrap_err()
         };
         let mut first = start("spoilt");
         assert!(matches!(

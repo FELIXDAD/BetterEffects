@@ -629,6 +629,95 @@ fn roto_layer() -> (
     (h, layer, serde_json::from_value(fx).unwrap(), info)
 }
 
+/// A press where nothing can be drawn says why, at once and in the panel: a
+/// background stroke before any foreground, a locked layer, a time the layer
+/// does not show at.
+#[test]
+fn a_press_that_draws_nothing_says_why() {
+    let (mut h, layer, _, info) = roto_layer();
+    let other = h.comp_with_layers().1;
+    let comp = query::owning_comp(&h.stage, &other).unwrap();
+    let mut panel = LayerPanel::new(None);
+    let press = |h: &mut Harness, panel: &mut LayerPanel, modifiers: egui::Modifiers| {
+        let button = |pressed| Event::PointerButton {
+            pos: pos2(640.0, 300.0),
+            button: PointerButton::Primary,
+            pressed,
+            modifiers,
+        };
+        let moved = vec![Event::PointerMoved(pos2(640.0, 300.0))];
+        h.frame_mods("layer", panel, moved, modifiers);
+        let mut ids = Vec::new();
+        for pressed in [true, false] {
+            let r = h.frame_mods("layer", panel, vec![button(pressed)], modifiers);
+            ids.extend(r.invocations.into_iter().map(|i| i.id));
+        }
+        ids
+    };
+    // Another comp's layer, without a matte yet: Alt first.
+    h.session().lock().open_comp(&info.path);
+    h.session().lock().layer_panel = Some(other.clone());
+    let sent = press(&mut h, &mut panel, egui::Modifiers::ALT);
+    assert!(sent.is_empty(), "{sent:?}");
+    let why = panel.roto.refused().expect("no reason").to_owned();
+    assert!(why.starts_with("Mark foreground first"), "{why}");
+    // The panel shows that layer although its comp was not the active one, and
+    // pressing in it makes it so.
+    assert_eq!(h.session().lock().active_comp.as_ref(), Some(&comp));
+    let sent = press(&mut h, &mut panel, egui::Modifiers::NONE);
+    assert_eq!(sent, ["roto.stroke"]);
+    assert_eq!(panel.roto.refused(), None, "a stroke clears it");
+
+    h.session().lock().layer_panel = Some(layer.clone());
+    h.run(
+        "attr.set",
+        serde_json::json!({"path": layer, "attr": "locked", "value": {"type": "bool", "value": true}}),
+    );
+    let sent = press(&mut h, &mut panel, egui::Modifiers::NONE);
+    assert!(sent.is_empty(), "{sent:?}");
+    let why = panel.roto.refused().expect("no reason").to_owned();
+    assert!(why.contains("is locked"), "{why}");
+    h.stage.undo(&h.author).unwrap();
+
+    let out = Time(info.frame_duration().0 * 2);
+    h.run(
+        "layer.trim",
+        serde_json::json!({"layers": [layer], "out_point": out}),
+    );
+    let sent = press(&mut h, &mut panel, egui::Modifiers::NONE);
+    assert!(sent.is_empty(), "{sent:?}");
+    let why = panel.roto.refused().expect("no reason").to_owned();
+    assert!(why.contains("does not show at the current time"), "{why}");
+}
+
+/// A quick bent stroke whose press, way and release come together, as they do
+/// while a frame takes long: it is drawn, with its bend.
+#[test]
+fn a_quick_stroke_in_a_slow_frame_is_drawn_with_its_bend() {
+    let (h, ..) = roto_layer();
+    bae_ui::clicks::split_passes(&h.ctx);
+    let mut panel = LayerPanel::new(None);
+    let way = [(600., 300.), (640., 270.), (680., 300.), (640., 340.)].map(|(x, y)| pos2(x, y));
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.frame("layer", &mut panel, vec![Event::PointerMoved(way[0])]);
+    let mut events = vec![button(way[0], true)];
+    events.extend(way[1..].iter().map(|p| Event::PointerMoved(*p)));
+    events.push(button(way[3], false));
+    let mut strokes = Vec::new();
+    for _ in 0..5 {
+        let r = h.frame("layer", &mut panel, std::mem::take(&mut events));
+        strokes.extend(r.invocations.into_iter().filter(|i| i.id == "roto.stroke"));
+    }
+    assert_eq!(strokes.len(), 1, "{strokes:?}");
+    let points = strokes[0].params["points"].as_array().unwrap();
+    assert_eq!(points.len(), way.len(), "{points:?}");
+}
+
 fn write_matte(matte: &std::path::Path) {
     let file = std::fs::File::create(matte).unwrap();
     let mut encoder = png::Encoder::new(file, 16, 16);
@@ -1002,4 +1091,111 @@ fn roto_gpu_freeze_finishes_inclusive_range_and_keeps_the_seed() {
         prim.value("param:50002"),
         Some(&bae_model::Value::Bool(false))
     );
+}
+
+/// AE: the masks are drawn and their points moved in the Layer panel, on the layer
+/// it shows, selected or not, and where they are on the layer, however it is turned
+/// in its composition.
+#[test]
+fn masks_are_made_and_changed_in_the_layer_panel() {
+    use crate::tools::Tool;
+    let mut h = Harness::new();
+    h.resources.insert(crate::tools::SharedTools::default());
+    let (comp, solid, shape) = h.comp_with_layers();
+    h.run(
+        "attr.set",
+        serde_json::json!({"path": solid, "attr": "transform:rotation", "value": Value::Float(30.0)}),
+    );
+    {
+        let s = h.session();
+        let mut s = s.lock();
+        s.open_comp(&comp);
+        s.layer_panel = Some(solid.clone());
+        s.selected_layers = vec![shape.clone()];
+    }
+    let mut panel = LayerPanel::new(None);
+    h.frame("layer", &mut panel, Vec::new());
+    assert_eq!(
+        panel.show,
+        crate::layer_panel::Show::Masks,
+        "as AE opens it"
+    );
+    let tool = |h: &Harness, tool| crate::tools::shared(&h.resources).lock().set(tool);
+    // The layer at 100 % (`the_shown_effect_is_dragged_by_its_points`).
+    let at = |[x, y]: [f32; 2]| pos2(320.0 + x, 185.0 + y);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    // A drag and how many undo steps came of it.
+    let drag = |h: &mut Harness, panel: &mut LayerPanel, from, to: [f32; 2]| {
+        h.frame("layer", panel, vec![Event::PointerMoved(at(from))]);
+        h.frame("layer", panel, vec![button(at(from), true)]);
+        for part in [0.5, 1.0] {
+            let to = [0, 1].map(|i| from[i] + (to[i] - from[i]) * part);
+            h.frame("layer", panel, vec![Event::PointerMoved(at(to))]);
+        }
+        let r = h.frame("layer", panel, vec![button(at(to), false)]);
+        let steps = r.invocations.len();
+        h.apply(r);
+        h.frame("layer", panel, Vec::new());
+        steps
+    };
+    let masks = |h: &Harness| h.stage.children(&solid.child("masks").unwrap());
+    let points = |h: &Harness, mask: &PrimPath| {
+        let path = h.stage.prim(mask).unwrap();
+        let Some(Value::Bezier(path)) = path.value("path").cloned() else {
+            panic!("{mask} has no path")
+        };
+        path.vertices.clone()
+    };
+    let near = |points: &[[f64; 2]], [x, y]: [f64; 2]| {
+        let mut all = points.iter();
+        all.any(|p| (p[0] - x).abs() < 1.0 && (p[1] - y).abs() < 1.0)
+    };
+
+    tool(&h, Tool::Rectangle);
+    assert_eq!(drag(&mut h, &mut panel, [100.0, 60.0], [300.0, 200.0]), 1);
+    let [mask] = &masks(&h)[..] else {
+        panic!("one mask on the layer shown: {:?}", masks(&h))
+    };
+    let drawn = points(&h, mask);
+    for corner in [[100.0, 60.0], [300.0, 60.0], [300.0, 200.0], [100.0, 200.0]] {
+        assert!(near(&drawn, corner), "{corner:?} in {drawn:?}");
+    }
+
+    // One of its points, with the Selection tool.
+    tool(&h, Tool::Selection);
+    h.session().lock().selected_groups.clear();
+    h.frame("layer", &mut panel, Vec::new());
+    assert_eq!(drag(&mut h, &mut panel, [300.0, 200.0], [340.0, 230.0]), 1);
+    let moved = points(&h, mask);
+    assert!(near(&moved, [340.0, 230.0]), "{moved:?}");
+    assert!(near(&moved, [100.0, 60.0]), "{moved:?}");
+    // And the arrow keys, one undo step when they come up.
+    let nudge = bae_ui::Invocation::with_params(
+        crate::tools::ids::NUDGE,
+        serde_json::json!({"dx": 10.0, "dy": 0.0}),
+    );
+    let r = h.action(&mut panel, nudge);
+    assert!(r.invocations.is_empty(), "{:?}", r.invocations);
+    let r = h.frame("layer", &mut panel, Vec::new());
+    assert_eq!(r.invocations.len(), 1, "{:?}", r.invocations);
+    h.apply(r);
+    assert!(near(&points(&h, mask), [350.0, 230.0]));
+
+    // The pen: three points and the first again.
+    tool(&h, Tool::Pen);
+    let corners = [[400.0, 60.0], [500.0, 80.0], [450.0, 160.0], [400.0, 60.0]];
+    for p in corners {
+        drag(&mut h, &mut panel, p, p);
+    }
+    let [_, second] = &masks(&h)[..] else {
+        panic!("a second mask: {:?}", masks(&h))
+    };
+    assert_eq!(points(&h, second).len(), 3);
+    // Nothing happened to the layer that was selected.
+    assert!(h.stage.children(&shape.child("masks").unwrap()).is_empty());
 }

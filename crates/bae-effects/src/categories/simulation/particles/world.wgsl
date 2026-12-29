@@ -238,7 +238,7 @@ fn world_particle(id: u32, t: f32, s: State, lifespan: f32) -> Sprite {
         let ago = 11. * max(0., age - cfg.moment);
         before += wide * sin(vec3f(ago + TAU * k.y, half_, ago + TAU * k.z));
     }
-    var there = s.birth >= 0. && age < lifespan;
+    var there = age < lifespan;
     let floor_y = cfg.size.y * .5 + f(3) * cfg.size.x;
     let below = pos.y > floor_y;
     if f(64) == 2. { there = there && !below; }

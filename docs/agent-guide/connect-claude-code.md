@@ -33,7 +33,7 @@ Windows（PowerShell，把路径换成你解压 BAE 的位置）：
 claude mcp add bae -- "C:\BAE\bae.exe" mcp --attach
 ```
 
-`--attach` 会找到正在运行的 BAE，把 Claude Code 的请求转给它。要让所有项目都能用，加 `--scope user`（`claude mcp add --scope user bae -- …`）。
+`--attach` 会找到正在运行的 BAE，把 Claude Code 的请求转给它。连着窗口的 Agent 和你一样直接改工程，不能限制成只提方案或只读：和 `--permission own-layer`、`--permission read-only` 一起写会报错退出，要限制就[不开窗口](#不开窗口直接处理工程文件)。要让所有项目都能用，加 `--scope user`（`claude mcp add --scope user bae -- …`）。
 
 ### 3. 开始用
 
@@ -81,7 +81,7 @@ bae mcp 片头.aep                             # 不会自动保存；脚本 app
 bae mcp 片头.bae --create --from 片头.aep    # 从这个 .aep 开始，存成新的 .bae，之后自动保存
 ```
 
-脚本里 `app.open(new File(…))`、`app.newProject()`、`app.project.save(new File(…))`、`app.project.close(…)` 不开窗口也能用，`.aep`、`.bae`、`.baez` 都行；打开以后脚本接着在新打开的工程里跑。打开的工程有没存的改动时，要先存，或者用 `app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES)` 丢掉。这几样不能放进 `command_batch`。
+脚本里 `app.open(new File(…))`、`app.newProject()`、`app.project.save(new File(…))`、`app.project.close(…)` 不开窗口也能用，`.aep`、`.bae`、`.baez` 都行；打开以后脚本接着在新打开的工程里跑。打开的是旧版 AE（25.x 和更早）存的 `.aep` 时，和 AE 2026 一样算“已转换”，`app.project.file` 是 `null`，第一次保存要写文件名，原文件不动。打开的工程有没存的改动时，要先存，或者用 `app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES)` 丢掉。这几样不能放进 `command_batch`。
 
 `bae render`、`bae export-json`、`bae pack` 也直接收 `.aep`。`bae render` 不写 `--depth` 时用工程自己的位深。
 

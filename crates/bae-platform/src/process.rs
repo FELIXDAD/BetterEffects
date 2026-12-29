@@ -123,6 +123,188 @@ pub fn graphics_memory(pid: u32) -> Option<[u64; 2]> {
     }
 }
 
+/// Whether the window in front is one of this program's, also when what has the keyboard is
+/// a part of it that another program draws (a panel of WebView2's). Windows only.
+pub fn is_in_front() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowThreadProcessId,
+        };
+        let mut process = 0;
+        // SAFETY: a window or null, and an out value.
+        unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut process) };
+        process == std::process::id()
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+/// Whether the user is at this program: a window of its own or of a process it started, such as
+/// that of a plug-in, is in front. Where the system does not say, they are.
+pub fn is_active() -> bool {
+    #[cfg(any(windows, target_os = "macos"))]
+    return match in_front() {
+        Front::Own => true,
+        Front::Of(program) => is_ours(&program),
+        Front::Unknown => cfg!(target_os = "macos"),
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
+    true
+}
+
+/// Those BAE starts lie beside it.
+#[cfg(any(windows, target_os = "macos"))]
+fn is_ours(program: &std::path::Path) -> bool {
+    static OWN: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let folder = |path: &std::path::Path| Some(path.parent()?.to_string_lossy().to_lowercase());
+    let own = OWN.get_or_init(|| folder(&std::env::current_exe().ok()?));
+    own.is_some() && *own == folder(program)
+}
+
+/// Whose window is in front.
+#[cfg(any(windows, target_os = "macos"))]
+enum Front {
+    /// This process's.
+    Own,
+    /// Another program's.
+    Of(std::path::PathBuf),
+    Unknown,
+}
+
+#[cfg(windows)]
+fn in_front() -> Front {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId,
+    };
+    let mut name = [0_u16; 1024];
+    let mut length = name.len() as u32;
+    // SAFETY: plain questions about a window and a process that may be gone, which then fail; the
+    // handle is closed, and `length` is the room in `name`.
+    let known = unsafe {
+        let mut id = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &raw mut id);
+        if id == std::process::id() {
+            return Front::Own;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+        if process.is_null() {
+            return Front::Unknown;
+        }
+        let known = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            name.as_mut_ptr(),
+            &raw mut length,
+        );
+        CloseHandle(process);
+        known
+    };
+    if known == 0 {
+        return Front::Unknown;
+    }
+    use std::os::windows::ffi::OsStringExt as _;
+    Front::Of(std::ffi::OsString::from_wide(&name[..length as usize]).into())
+}
+
+#[cfg(target_os = "macos")]
+fn in_front() -> Front {
+    let front = objc2::rc::autoreleasepool(|_| {
+        use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+        // SAFETY: plain getters of AppKit's for any thread.
+        unsafe {
+            let all: Option<Retained<AnyObject>> = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let front: Option<Retained<AnyObject>> = msg_send![&*all?, frontmostApplication];
+            let front = front?;
+            let id: i32 = msg_send![&*front, processIdentifier];
+            if id == std::process::id() as i32 {
+                return Some(Front::Own);
+            }
+            let file: Option<Retained<AnyObject>> = msg_send![&*front, executableURL];
+            let path: Option<Retained<objc2_foundation::NSString>> = msg_send![&*file?, path];
+            Some(Front::Of(path?.to_string().into()))
+        }
+    });
+    front.unwrap_or(Front::Unknown)
+}
+
+/// Puts `window` (an HWND) of the process `pid` before this program's, which has to be the
+/// one in front: no other may do that. Windows only.
+pub fn bring_forward(pid: u32, window: usize) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            AllowSetForegroundWindow, SetForegroundWindow,
+        };
+        // SAFETY: a process id, and a window that may be gone.
+        unsafe {
+            AllowSetForegroundWindow(pid);
+            SetForegroundWindow(window as _);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (pid, window);
+}
+
+/// `window` (an HWND of this program's) takes the mouse and the keys again. A window of another
+/// process that was to be answered first kept it from that, and ended without a word. Windows
+/// only.
+pub fn take_input_again(window: usize) {
+    #[cfg(windows)]
+    // SAFETY: a window that may be gone.
+    unsafe {
+        windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(window as _, 1);
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+}
+
+/// Sends the process `pid` a signal of Unix' (0: none, only whether it runs). Windows
+/// knows only two: 0, and every other ends it.
+pub fn signal(pid: u32, signal: i32) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let pid = i32::try_from(pid).map_err(|_| std::io::ErrorKind::InvalidInput)?;
+        // SAFETY: takes numbers.
+        match unsafe { libc::kill(pid, signal) } {
+            0 => Ok(()),
+            _ => Err(std::io::Error::last_os_error()),
+        }
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+            TerminateProcess,
+        };
+        let rights = match signal {
+            0 => PROCESS_QUERY_LIMITED_INFORMATION,
+            _ => PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,
+        };
+        // SAFETY: a handle that is closed here, and a number to write into.
+        unsafe {
+            let handle = OpenProcess(rights, 0, pid);
+            if handle.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            let mut code = 0;
+            let runs = GetExitCodeProcess(handle, &mut code) != 0 && code == STILL_ACTIVE as u32;
+            let done = runs && (signal == 0 || TerminateProcess(handle, 1) != 0);
+            CloseHandle(handle);
+            match done {
+                true => Ok(()),
+                false => Err(std::io::ErrorKind::NotFound.into()),
+            }
+        }
+    }
+}
+
 /// The name of the program the process `pid` runs, as its file is called, without the
 /// ending. Windows only; none for a process of the system or one that ended.
 pub fn program_name(pid: u32) -> Option<String> {
@@ -153,6 +335,127 @@ pub fn program_name(pid: u32) -> Option<String> {
         let _ = pid;
         None
     }
+}
+
+/// Lowers the calling thread's priority (utility QoS on Apple platforms, below normal on
+/// Windows): it does something nobody waits for.
+pub fn lower_this_thread() {
+    #[cfg(target_vendor = "apple")]
+    // SAFETY: changes only the calling thread's QoS class.
+    unsafe {
+        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+        };
+        // SAFETY: GetCurrentThread is the calling thread's pseudo handle.
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+    }
+}
+
+/// `path` without links, and on Windows in long names, on the drive or the server it really is
+/// on, and without the `\\?\` that other programs do not take. `None` where there is nothing.
+pub fn real_path(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    let real = path.canonicalize().ok()?;
+    let plain = real.to_str().and_then(|p| p.strip_prefix(r"\\?\"));
+    Some(match plain {
+        Some(plain) => match plain.strip_prefix(r"UNC\") {
+            Some(shared) => format!(r"\\{shared}").into(),
+            None => plain.into(),
+        },
+        None => real,
+    })
+}
+
+/// The programs that run from `folder` ([`real_path`]) or below it, as far as this user may see
+/// them: the process and its program's file. Without this process.
+pub fn run_from(folder: &std::path::Path) -> Vec<(u32, std::path::PathBuf)> {
+    let me = std::process::id();
+    #[cfg(windows)]
+    let found = {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::ProcessStatus::EnumProcesses;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+        };
+        let mut pids = vec![0_u32; 16_384];
+        let mut bytes = 0;
+        // SAFETY: the buffer has that many bytes.
+        let done =
+            unsafe { EnumProcesses(pids.as_mut_ptr(), size_of_val(&pids[..]) as u32, &mut bytes) };
+        pids.truncate(if done == 0 { 0 } else { bytes as usize / 4 });
+        // (Paths are the same whatever the case, and the slashes.)
+        let same = |p: &std::path::Path| p.to_string_lossy().to_lowercase().replace('/', r"\");
+        let within = same(folder) + r"\";
+        let mut name = vec![0_u16; 32_768];
+        let mut found = Vec::new();
+        for pid in pids {
+            let mut length = name.len() as u32;
+            // SAFETY: a handle that is closed here; the call writes at most `length` characters.
+            let done = unsafe {
+                let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+                if handle.is_null() {
+                    continue;
+                }
+                let done = QueryFullProcessImageNameW(handle, 0, name.as_mut_ptr(), &mut length);
+                CloseHandle(handle);
+                done
+            };
+            if done == 0 {
+                continue;
+            }
+            let program =
+                std::path::PathBuf::from(String::from_utf16_lossy(&name[..length as usize]));
+            if same(&program).starts_with(&within) {
+                found.push((pid, program));
+                continue;
+            }
+            // It says how it was started: by a short name (`PROGRA~1`), through a link or from a
+            // drive that is a server's folder. (Only what has its name there is looked at.)
+            let there = program.file_name().map(|name| folder.join(name));
+            if there.is_some_and(|there| there.is_file())
+                && let Some(real) = real_path(&program)
+                && same(&real).starts_with(&within)
+            {
+                found.push((pid, real));
+            }
+        }
+        found
+    };
+    #[cfg(target_os = "macos")]
+    let found = {
+        let mut pids = vec![0 as libc::pid_t; 16_384];
+        // SAFETY: the buffer has that many bytes.
+        let count = unsafe {
+            libc::proc_listallpids(
+                pids.as_mut_ptr().cast(),
+                size_of_val(&pids[..]) as libc::c_int,
+            )
+        };
+        pids.truncate(count.max(0) as usize);
+        let mut name = vec![0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        let mut found = Vec::new();
+        for pid in pids {
+            // SAFETY: the buffer has that many bytes.
+            let length =
+                unsafe { libc::proc_pidpath(pid, name.as_mut_ptr().cast(), name.len() as u32) };
+            let Ok(program) = std::str::from_utf8(&name[..length.max(0) as usize]) else {
+                continue;
+            };
+            if std::path::Path::new(program).starts_with(folder) {
+                found.push((pid as u32, program.into()));
+            }
+        }
+        found
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let found: Vec<(u32, std::path::PathBuf)> = {
+        let _ = folder;
+        Vec::new()
+    };
+    found.into_iter().filter(|(pid, _)| *pid != me).collect()
 }
 
 /// [`memory`] of the process `pid`, one of this user's; none once it ended.
@@ -376,7 +679,8 @@ mod tests {
     #[test]
     fn a_working_child_uses_cpu_time_and_a_waiting_one_does_not() {
         let mut busy = std::process::Command::new("/bin/sh")
-            .args(["-c", "while :; do :; done"])
+            // (It ends with this process, however that ends.)
+            .args(["-c", "while kill -0 $PPID 2>/dev/null; do :; done"])
             .spawn()
             .unwrap();
         let mut idle = std::process::Command::new("/bin/sleep")

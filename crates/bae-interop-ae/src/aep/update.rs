@@ -238,7 +238,7 @@ fn mend(raw: &[u8], out: &mut Vec<u8>, sliders: &[&[u8]], depth: usize, defines:
     let mut text = 0..0;
     // Where the last name (`tdmn`) is in `out`.
     let mut named = 0;
-    while depth < 64
+    while depth <= super::DEEPEST
         && let Some(len) = Fields(raw).u32(at + 4)
         && let start = at + 8
         && let end = start.saturating_add(len as usize)
@@ -531,10 +531,12 @@ fn view(c: &Chunk<'_>) -> bool {
     }
 }
 
-/// Whether `next` is what `c`, a mark of the project's color settings, stands
-/// for: a text of JSON.
+/// Whether `next` is what `c`, a mark of the project's color settings or of a
+/// source's, stands for: a text of JSON.
 fn said_next(c: &Chunk<'_>, next: &Chunk<'_>) -> bool {
-    matches!(&c.id, b"pcms" | b"PwCs" | b"pdvc") && next.is(b"Utf8")
+    let project = matches!(&c.id, b"pcms" | b"PwCs" | b"pdvc");
+    let source = matches!(&c.id, b"mcsp" | b"Mcsp" | b"ocsp" | b"hdrm");
+    (project || source) && next.is(b"Utf8")
 }
 
 fn units<'a>(mut bytes: &'a [u8], chunks: &'a [Chunk<'a>]) -> Result<Vec<Unit<'a>>> {

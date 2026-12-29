@@ -4,7 +4,6 @@
 use bae_model::{PrimPath, PrimView, Stage, Value, asset};
 use bae_motion::query;
 use bae_render::model;
-use bae_ui::tr;
 
 /// The layer plays this animation of its file, by name; empty: none.
 pub(crate) const CLIP: &str = "model:clip";
@@ -17,17 +16,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Animation Options", "动画选项"),
     ("Animation Name", "名称"),
     ("At the End", "播完后"),
-    ("{n} camera(s)", "{n} 台摄像机"),
-    ("{n} light(s)", "{n} 盏灯"),
-    (
-        "{n} curve(s) or NURBS surface(s)",
-        "{n} 条曲线或 NURBS 曲面",
-    ),
-    ("Not imported: {parts}.", "没有导入：{parts}。"),
-    (
-        "Pictures not found: {names}.",
-        "找不到贴图：{names}（在项目面板右键这个素材，选“查找缺失的贴图”）。",
-    ),
 ];
 
 /// Whether `item` is a 3D model.
@@ -88,25 +76,5 @@ pub(crate) fn playing(stage: &Stage, layer: &PrimPath) -> Option<String> {
     name.or_else(|| (!clip.is_empty()).then(|| clip.to_owned()))
 }
 
-/// What of a 3D model file is not in the project, in a sentence.
-pub(crate) fn notice(name: &str, left: &model::LeftOut) -> Option<String> {
-    let mut parts = Vec::new();
-    for (count, what) in [
-        (left.cameras, "{n} camera(s)"),
-        (left.lights, "{n} light(s)"),
-        (left.curves, "{n} curve(s) or NURBS surface(s)"),
-    ] {
-        if count > 0 {
-            parts.push(tr(what).replace("{n}", &count.to_string()));
-        }
-    }
-    let mut out = String::new();
-    if !parts.is_empty() {
-        out = tr("Not imported: {parts}.").replace("{parts}", &parts.join(", "));
-    }
-    if !left.pictures.is_empty() {
-        let missing = tr("Pictures not found: {names}.");
-        out += &missing.replace("{names}", &left.pictures.join(", "));
-    }
-    (!out.is_empty()).then(|| format!("{name} — {out}"))
-}
+#[cfg(test)]
+pub(crate) use bae_import::model_notice as notice;

@@ -77,6 +77,8 @@ pub(crate) enum Variant {
     Tinted,
     /// `fs_motion`: motion-blurred layers (lit or not).
     Motion,
+    /// `fs_hiding`: a mask that leaves the colours it hides ([`crate::graph::MaskRef::hides`]).
+    Hiding,
 }
 
 /// Most layer-space clip half-planes per draw (3D intersections).
@@ -680,6 +682,7 @@ pub(crate) struct Shared {
     pub dof: Arc<Mutex<Option<crate::exec::dof::DofPipelines>>>,
     pub display_color: Arc<crate::display_color::DisplayColorPipelines>,
     pub input_color: Arc<crate::color_pass::ColorPasses>,
+    pub bars: Arc<crate::bars::BarPasses>,
     pub mesh: Arc<Mutex<Option<crate::exec::mesh::MeshPipelines>>>,
     pub shadow_map: Arc<Mutex<Option<crate::exec::shadowmap::ShadowMapPipeline>>>,
     area: Mutex<Option<wgpu::ComputePipeline>>,
@@ -715,6 +718,7 @@ impl Shared {
             dof: Arc::new(Mutex::new(None)),
             display_color: Default::default(),
             input_color: Default::default(),
+            bars: Default::default(),
             mesh: Arc::new(Mutex::new(None)),
             shadow_map: Arc::new(Mutex::new(None)),
             area: Mutex::new(None),
@@ -1077,6 +1081,7 @@ impl Shared {
         for t in crate::color_pass::common_transforms() {
             self.input_color.warm(&self.device, &t, &formats);
         }
+        self.bars.warm(&self.device, &formats);
     }
 }
 
@@ -2063,6 +2068,7 @@ fn composite_pipeline(
         Variant::Lit => ("vs_main", "fs_lit"),
         Variant::Tinted => ("vs_tinted", "fs_tinted"),
         Variant::Motion => ("vs_main", "fs_motion"),
+        Variant::Hiding => ("vs_main", "fs_hiding"),
         #[cfg(target_os = "macos")]
         Variant::AffineImage | Variant::WholeImage if kind == BlendKind::InPlace => {
             ("vs_image", "fs_image_mode")

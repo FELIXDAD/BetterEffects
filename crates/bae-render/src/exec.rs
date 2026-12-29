@@ -437,7 +437,7 @@ pub(crate) fn execute(
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("bae-render.frame"),
     });
-    let mut needed = needed_nodes(graph, &pipelines.mesh());
+    let mut needed = needed_nodes(graph, &pipelines.mesh(), pipelines.owner);
     // Layers (and whole composites) drawn before: neither they nor what only
     // they read are drawn again.
     let mut hits = layers
@@ -573,6 +573,8 @@ pub(crate) fn execute(
     // was; the content keys of what is already given back.
     let mut begun: FxHashMap<usize, (GpuImage, bool)> = FxHashMap::default();
     let mut content = vec![None; graph.nodes.len()];
+    // Layers missing in what the nodes drew ([`GpuImage::missing`]).
+    let mut missing: FxHashMap<usize, Arc<[bae_model::PrimPath]>> = FxHashMap::default();
     let gpu_timed = gpu_timer
         .as_deref_mut()
         .is_some_and(|t| t.begin(steps.len()));
@@ -766,6 +768,16 @@ pub(crate) fn execute(
                         clear(&mut encoder, &empty.view);
                         empty
                     }
+                    // Not in the picture: said of the layer, not passed over.
+                    Err(RenderError::TooManyShapes) => {
+                        let content = src.source.content_hash(src.request.time);
+                        crate::source::too_many_shapes(&src.layer, content);
+                        let mut empty =
+                            pool.acquire(device, format, IRect::from_size(1, 1), 1.0)?;
+                        clear(&mut encoder, &empty.view);
+                        empty.missing = Some([src.layer.clone()].into());
+                        empty
+                    }
                     Err(e) => return Err(e),
                 }
             }
@@ -931,6 +943,7 @@ pub(crate) fn execute(
                     MixCoverage::Alpha(id) => (id, None),
                     MixCoverage::Weight(w) => (mix.base, Some(w)),
                 };
+                let alpha = mix.alpha.map(input).transpose()?;
                 let images = [input(mix.base)?, input(mix.over)?, input(cover)?];
                 let target =
                     pool.acquire_target(device, format, node_pixels(node), node.pixel_scale)?;
@@ -942,7 +955,7 @@ pub(crate) fn execute(
                     &mut encoder,
                     format,
                     &target,
-                    [&images[0], &images[1], &images[2]],
+                    ([&images[0], &images[1], &images[2]], alpha.as_ref()),
                 );
                 ctx.passes += 1;
                 target
@@ -1019,6 +1032,7 @@ pub(crate) fn execute(
                     &mut pipelines.lock(),
                     device,
                     &mut encoder,
+                    ctx.pipelines.owner,
                     format,
                     sky,
                     graph.nodes[e.input.index()].key,
@@ -1213,6 +1227,19 @@ pub(crate) fn execute(
             {
                 image = whole(&mut encoder, pool, device, &image)?;
             }
+            if image.missing.is_some() || !missing.is_empty() {
+                let mut all: Vec<_> = image.missing.iter().flat_map(|m| m.to_vec()).collect();
+                node.kind.for_each_input(|id| {
+                    all.extend(missing.get(&id.index()).iter().flat_map(|m| m.to_vec()));
+                });
+                all.sort_unstable();
+                all.dedup();
+                if !all.is_empty() {
+                    let all: Arc<[_]> = all.into();
+                    image.missing = Some(all.clone());
+                    missing.insert(index, all);
+                }
+            }
             // Read by one effect as a layer it may overwrite, or as the first
             // op of one composite that then draws onto it.
             // Handed on by a composite that only copies it (a styled layer right
@@ -1261,7 +1288,8 @@ pub(crate) fn execute(
             // What the effect reading it may overwrite is not kept unless the
             // frame before drew the same (an edit above it, not playback):
             // then it is kept and the effect copies it.
-            && !(candidate && !l.overwritten_before.contains(&key) && {
+            // One the next frames read is, too.
+            && !(candidate && !l.overwritten_before.contains(&key) && !l.again.contains(&key) && {
                 overwritable.push(key);
                 true
             }) {
@@ -1383,6 +1411,11 @@ pub(crate) fn execute(
     }
     ctx.pipelines.forget_views(&mut once);
     ctx.pipelines.end_frame();
+    if has_models(graph)
+        && let Some(models) = ctx.pipelines.mesh().lock().as_mut()
+    {
+        models.end_frame(ctx.pipelines.owner);
+    }
     // Buffers are larger than asked for: a test shall not miss what would not
     // fit in a larger frame.
     if cfg!(debug_assertions) && !crate::testing::few_records() {
@@ -1548,6 +1581,7 @@ fn effect_params<'a>(
     params.aligned_layer_roi = fx.aligned_layer_roi;
     params.scene = fx.scene.as_deref();
     params.comp_layers = fx.comp_layers.as_deref().unwrap_or(&[]);
+    params.comp_table = fx.comp_layers.as_ref();
     params.comp = fx.comp_facts.as_deref();
     params.pictures = fx.pictures;
     params.aside = fx.frame.comp_time != graph.time;
@@ -1558,6 +1592,8 @@ fn effect_params<'a>(
         params.mask_paths = &samples.paths;
         params.history = &samples.history;
         params.history_at = &samples.history_at;
+        params.moments = &samples.moments;
+        params.masks_move = samples.masks_move;
         params.ahead = &samples.ahead;
         params.parameter_keys = &samples.parameter_keys;
         params.document = samples.document;
@@ -1695,9 +1731,15 @@ fn whole(
     Ok(own)
 }
 
+fn has_models(graph: &RenderGraph) -> bool {
+    let model = |n: &Node| matches!(n.kind, NodeKind::Mesh(_) | NodeKind::Sky(_));
+    graph.nodes.iter().any(model)
+}
+
 fn needed_nodes(
     graph: &RenderGraph,
     mesh: &parking_lot::Mutex<Option<mesh::MeshPipelines>>,
+    owner: u64,
 ) -> Vec<bool> {
     let n = graph.nodes.len();
     // Read on the way to the output; read only by built environment maps.
@@ -1705,18 +1747,14 @@ fn needed_nodes(
     let mut env_only = vec![false; n];
     reached[graph.output.index()] = true;
     // Without models there is nothing to wait for (another thread draws some).
-    let models = graph
-        .nodes
-        .iter()
-        .any(|n| matches!(n.kind, NodeKind::Mesh(_) | NodeKind::Sky(_)));
-    let mut mesh = if models {
+    let mut mesh = if has_models(graph) {
         Some(mesh.lock())
     } else {
         mesh.try_lock()
     };
     let mut mesh = mesh.as_mut().and_then(|p| p.as_mut());
     if let Some(p) = &mut mesh {
-        p.begin_frame();
+        p.begin_frame(owner);
     }
     for index in (0..n).rev() {
         let node = &graph.nodes[index];
@@ -1744,7 +1782,7 @@ fn needed_nodes(
             let key = graph.nodes[e.input.index()].key;
             if mesh
                 .as_mut()
-                .is_some_and(|p| p.has_env(key, e.width, linear))
+                .is_some_and(|p| p.has_env(owner, key, e.width, linear))
             {
                 env_only[e.input.index()] = true;
             } else {
@@ -2266,6 +2304,8 @@ impl ExecCtx<'_> {
                     true => Variant::Tinted,
                     false => Variant::Lit,
                 }
+            } else if op.mask.is_some_and(|m| m.hides) {
+                Variant::Hiding
             } else {
                 Variant::Plain
             };

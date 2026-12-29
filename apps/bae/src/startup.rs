@@ -78,68 +78,58 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         });
     }
     if !is_subcommand {
+        let plugged = plugged_presets(&app);
         bae_ui_motion::register_preset_index(
             &mut app,
             dirs.data.join("Presets"),
-            Box::new(bae_aex::ae_presets),
+            Box::new(|| {
+                let folders = bae_aex::preset_folders(&bae_aex::added_folders());
+                folders.into_iter().map(|(_, folder)| folder).collect()
+            }),
+            plugged,
+        );
+        bae_ui_motion::register_preset_writer(
+            &mut app,
+            std::sync::Arc::new(bae_host::aep::write_preset),
         );
         bae_ui_motion::register_recent_presets(&mut app, dirs.state_file("recent-presets.json"));
     }
     let prefs = std::sync::Arc::new(if global.smoke_test.is_some() {
         bae_prefs::PrefsStore::default()
     } else {
-        let (store, status) = bae_prefs::PrefsStore::open(dirs.config_file(bae_prefs::FILE_NAME));
-        // First launch: the scripting preferences come from After Effects.
-        if status == bae_platform::settings::LoadStatus::Missing {
-            crate::ae_prefs::import_scripting(&store);
-        }
-        store
+        bae_host::prefs::open(&dirs)
     });
     // Scripts run from the menus, `bae --headless` and MCP all write files
     // only with "Allow Scripts to Write Files and Access Network".
     if let Some(desktop) = app.resource::<bae_ui_motion::script_services::Desktop>() {
         desktop.use_preferences(&prefs);
     }
-    // Preferences ▸ Memory & CPU ▸ Maximum GPU Memory Usage, also when it
-    // changes.
-    let gpu_percent = |p: &bae_prefs::Preferences| {
-        p.int(bae_prefs::keys::MAX_GPU_MEMORY_PERCENT).clamp(0, 100) as u32
-    };
-    bae_media::memory::set_max_percent(gpu_percent(&prefs.current()));
-    prefs.subscribe(move |p| bae_media::memory::set_max_percent(gpu_percent(p)));
-    // RAM Reserved for Other Applications, likewise: a Mac's GPU takes its memory
-    // from the same.
-    if let Some(installed) = bae_platform::memory::total_bytes() {
-        prefs.update_capacity(Some(installed), None);
-        let ram = move |p: &bae_prefs::Preferences| {
-            let reserved = p.int(bae_prefs::keys::RAM_RESERVED_GB).max(0) as u64;
-            installed.saturating_sub(reserved << 30)
-        };
-        bae_media::memory::set_ram_for_bae(ram(&prefs.current()));
-        prefs.subscribe(move |p| bae_media::memory::set_ram_for_bae(ram(p)));
-    }
-    // Preferences ▸ Previews ▸ Plug-ins: whose effects BAE draws itself.
-    let draw = |p: &bae_prefs::Preferences| {
-        for replacement in bae_aex::catalog::REPLACEMENTS {
-            bae_aex::catalog::draw(replacement, p.bool(replacement.setting));
-        }
-    };
-    draw(&prefs.current());
-    prefs.subscribe(draw);
-    #[cfg(windows)]
-    bae_media::media_foundation::set_hardware_decoding(
-        prefs
-            .current()
-            .bool("import.enable_hardware_accelerated_decoding"),
-    );
+    bae_host::prefs::apply(&prefs);
 
     // Installed plugins (user, system, bundled, BAE_PLUGIN_PATH) and the AE
     // plug-ins installed for After Effects (in the background); problems are
     // logged. Not for subcommands that do not use them (`gpu-info`): a plugin
     // that hangs when read must not hold them up.
+    let added = crate::folders::added(&prefs.current());
+    let menus = app.resource::<bae_ui_motion::scripts::ScriptMenus>();
+    let menus = menus.filter(|_| !is_subcommand).cloned();
+    crate::folders::begin(menus, dirs.clone(), added);
     if !global.safe_mode && cli::loads_plugins(&invocation, &registry) {
         bae_plugin::load_installed(&app);
         bae_aex::load_installed(&mut app, is_subcommand);
+    }
+    if !is_subcommand {
+        let runtime = app.resource::<bae_plugin::PluginRuntime>().cloned();
+        let runtime = runtime.filter(|_| !global.safe_mode);
+        let presets = bae_ui_motion::presets_changed(app.resources());
+        let market =
+            bae_ui_market::Service::start(&dirs, bae_market::Source::bae(), runtime, move |what| {
+                if what == bae_ui_market::Changed::PlugIns {
+                    presets();
+                }
+                bae_gpu::warm_up::request_redraw();
+            });
+        app.insert_resource(market);
     }
     let packages = app
         .resource::<bae_plugin::PluginRuntime>()
@@ -169,15 +159,14 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    /// What BAE draws for plug-ins can be given back to them: each has its setting, which
-    /// is on.
-    #[test]
-    fn every_replacement_has_its_setting() {
-        let prefs = bae_prefs::Preferences::default();
-        for replacement in bae_aex::catalog::REPLACEMENTS {
-            assert!(prefs.bool(replacement.setting), "{}", replacement.name);
-        }
-    }
+/// The animation presets of the loaded plug-ins, by the names the user knows them by.
+fn plugged_presets(app: &App) -> bae_ui_motion::FindPlugged {
+    let runtime = app.resource::<bae_plugin::PluginRuntime>().cloned();
+    let tr = |s: &str| bae_ui::tr(s).to_owned();
+    Box::new(move || {
+        let files = runtime.iter().flat_map(|r| r.presets());
+        files
+            .map(|f| (tr(&f.plugin_name), tr(&f.name), f.path))
+            .collect()
+    })
 }

@@ -207,7 +207,10 @@ impl Evaluate {
         let samples = Arc::new(bae_anim::ImageSamples::new());
         let mut eval = Evaluator::new();
         eval.set_image_samples(Some(samples.clone()));
-        let mut anim = AnimEvaluator::new(None).with_purpose(RenderPurpose::Preview);
+        eval.set_only_seen(Some(bae_render::effect::only_seen(true)));
+        let mut anim = AnimEvaluator::new(None)
+            .with_purpose(RenderPurpose::Preview)
+            .only_seen();
         anim.set_preview_files(scene.files.files.clone());
         let mut engine = RenderEngine::new(gpu.clone(), 0);
         sync_engine(&mut engine, &scene);
@@ -328,11 +331,11 @@ impl Evaluate {
             let version = (self.scene.key.revision, comp_id(&self.scene.key.path));
             let first = shared.looked.lock().unwrap().first(version, time);
             if first && let Ok((_, comp, _)) = self.evaluate(stage, time) {
-                let [x, y] = self.scene.key.resolution;
-                let resolution = bae_render::Resolution::Custom(x.min(y));
+                let (request, _) =
+                    RenderEngine::request(stage, &comp, self.scene.key.resolution, None);
                 // (Backwards, or once around.)
                 let within = (time > now).then(|| time - now);
-                (self.engine.renderer).footage_ahead(&comp, resolution, within);
+                (self.engine.renderer).footage_ahead(&comp, &request, within);
             }
         }
     }
@@ -831,7 +834,7 @@ pub(super) fn worker(
                     }
                 }
                 // Frames finishing on the GPU or a new demand wake us.
-                state = shared.changed.wait(state).unwrap();
+                state = shared.wait(state);
             }
         };
         bae_gpu::warm_up::raise_priority(urgent);

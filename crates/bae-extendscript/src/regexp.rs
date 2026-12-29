@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use rquickjs_sys as q;
 
-use crate::heap::Str;
+use crate::heap::{Counted, Str};
 
 unsafe extern "C" {
     fn lre_compile(
@@ -105,6 +105,7 @@ pub struct Regex {
     slots: usize,
     pub source: Str,
     pub flags: Flags,
+    _counted: Counted,
 }
 
 /// Each capture's range in the text (`None`: it took no part).
@@ -131,7 +132,7 @@ pub struct Regexps {
     stop: Box<Stop>,
 }
 
-unsafe extern "C" fn timed_out(_rt: *mut q::JSRuntime, opaque: *mut c_void) -> c_int {
+unsafe extern "C" fn timed_out(_ctx: *mut q::JSContext, opaque: *mut c_void) -> c_int {
     // SAFETY: `opaque` is the `Stop` box its `Regexps` owns for as long as
     // the runtime lives.
     let stop = unsafe { &*opaque.cast::<Stop>() };
@@ -187,6 +188,7 @@ impl Regexps {
             let captures = lre_get_capture_count(bytecode.as_ptr()) as usize;
             let slots = lre_get_alloc_count(bytecode.as_ptr()) as usize;
             Ok(Regex {
+                _counted: Counted::new(size_of::<Regex>() + bytecode.len()),
                 bytecode,
                 captures,
                 slots,
@@ -317,5 +319,20 @@ mod tests {
         let re = r.compile(JsString::of("(a*)*b"), Flags::default()).unwrap();
         let text = u(&"a".repeat(40));
         assert!(r.exec(&re, &text, 0, None).is_err());
+    }
+
+    /// A match that took too long leaves nothing behind: the next one is as good as ever. (By the
+    /// author of #2858.)
+    #[test]
+    fn after_a_time_out_matching_goes_on() {
+        let mut r = Regexps::new(Arc::new(AtomicBool::new(false)));
+        let slow = r.compile(JsString::of("(a*)*b"), Flags::default()).unwrap();
+        let text = u(&"a".repeat(40));
+        let past = Instant::now() - std::time::Duration::from_millis(1);
+        let stopped = r.exec(&slow, &text, 0, Some(past));
+        assert!(matches!(stopped, Err(Failed::Stopped)));
+        let number = r.compile(JsString::of("(\\d+)"), Flags::default()).unwrap();
+        let found = r.exec(&number, &u("v42"), 0, None).ok().unwrap();
+        assert_eq!(found, Some(vec![Some((1, 3)), Some((1, 3))]));
     }
 }

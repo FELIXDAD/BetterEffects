@@ -120,8 +120,8 @@ pub struct Pref {
     pub default: DefaultValue,
     /// Unit after the field, English, translated.
     pub unit: &'static str,
-    /// `Section/Key` in AE's preferences file. Debug builds only (empty in
-    /// release builds, to keep the strings out of the executable).
+    /// `Section/Key` in After Effects' preferences files (empty: AE has none);
+    /// "Import from After Effects" reads it there (`bae_host::ae_settings`).
     pub ae: &'static str,
     pub enabled: Option<When>,
     /// Drawn indented under the control it depends on.
@@ -134,6 +134,16 @@ pub struct Pref {
 }
 
 impl Pref {
+    /// Its value until the user changes it.
+    pub fn default_value(&self) -> serde_json::Value {
+        match self.default {
+            DefaultValue::Bool(v) => v.into(),
+            DefaultValue::Int(v) => v.into(),
+            DefaultValue::Float(v) => v.into(),
+            DefaultValue::Str(v) => v.into(),
+        }
+    }
+
     const fn new(
         key: &'static str,
         label: &'static str,
@@ -158,9 +168,7 @@ impl Pref {
         self
     }
     pub(crate) const fn ae(mut self, ae: &'static str) -> Self {
-        if cfg!(debug_assertions) {
-            self.ae = ae;
-        }
+        self.ae = ae;
         self
     }
     pub(crate) const fn when(mut self, w: When) -> Self {
@@ -282,6 +290,8 @@ pub enum Item {
     /// A list AE fills from the system (Mercury Transmit devices): label and
     /// column titles.
     Table(&'static str, &'static [&'static str]),
+    /// Notes the host fills, each a name with a text, below their title; nothing without any.
+    Notes(&'static str),
     /// Live preview drawn by the dialog (the expression editor's).
     Preview(&'static str),
     /// An item enabled only when the condition holds.
@@ -329,7 +339,8 @@ pub static HIDDEN: &[Pref] = &[
         crate::keys::CACHE_FRAMES_WHEN_IDLE,
         "Cache Frames When Idle",
         true,
-    ),
+    )
+    .ae("Speculative Preview Preference Section/Cache Frames When Idle"),
     // AE 26 removed Levels of Undo from the dialog; AE's own default is 99. BAE
     // keeps its deep undo stack by default (bae_model::DEFAULT_UNDO_LIMIT).
     int("general.levels_of_undo", "Levels of Undo", 1000, 1, 100_000)
@@ -347,6 +358,14 @@ pub static HIDDEN: &[Pref] = &[
         "Allow Agents to Connect (MCP)",
         true,
     ),
+    // BAE: Home offers to import After Effects' settings, until the user has or says no.
+    b(
+        crate::keys::OFFER_AE_IMPORT,
+        "Offer to Import from After Effects",
+        true,
+    ),
+    // BAE: the folders added on the page Plug-in & Script Folders, one on each line.
+    text(crate::keys::ADDED_FOLDERS, "Added Folders", ""),
 ];
 
 /// Label names in label order (index 0 is None).
@@ -387,7 +406,8 @@ fn visit_item(item: &'static Item, f: &mut impl FnMut(&'static Pref)) {
             }
         }
         Item::Only(_, item) | Item::When(_, item) => visit_item(item, f),
-        Item::Button(..) | Item::Info(..) | Item::Table(..) | Item::Preview(_) => {}
+        Item::Button(..) | Item::Info(..) | Item::Table(..) | Item::Notes(_) | Item::Preview(_) => {
+        }
     }
 }
 
@@ -405,7 +425,11 @@ pub fn visit_here(items: &'static [Item], f: &mut impl FnMut(&'static Pref)) {
                 }
             }
             Item::P(p) => f(p),
-            Item::Button(..) | Item::Info(..) | Item::Table(..) | Item::Preview(_) => {}
+            Item::Button(..)
+            | Item::Info(..)
+            | Item::Table(..)
+            | Item::Notes(_)
+            | Item::Preview(_) => {}
         }
     }
 }
@@ -423,6 +447,22 @@ pub fn all() -> &'static [&'static Pref] {
     })
 }
 
+/// Where the dialog has the preference `key`: the titles of its page and its box (`""`: in
+/// none). `None`: AE keeps it without showing it.
+pub fn place_of(key: &str) -> Option<(&'static str, &'static str)> {
+    fn holds(items: &'static [Item], key: &str) -> bool {
+        let mut found = false;
+        visit(items, &mut |p| found |= p.key == key);
+        found
+    }
+    let page = PAGES.iter().find(|p| holds(p.items, key))?;
+    let group = page.items.iter().find_map(|item| match item {
+        Item::Group(title, items) if holds(items, key) => Some(*title),
+        _ => None,
+    });
+    Some((page.title, group.unwrap_or_default()))
+}
+
 /// The preference with `key`.
 pub fn find(key: &str) -> Option<&'static Pref> {
     all().iter().copied().find(|p| p.key == key)
@@ -434,6 +474,13 @@ mod unsupported_tests {
 
     /// The greyed group and settings come from the generator's data, not from
     /// names in the dialog.
+    #[test]
+    fn preferences_have_a_place_in_the_dialog() {
+        let grid = Some(("Grids & Guides", "Grid"));
+        assert_eq!(place_of(crate::keys::GRID_COLOR), grid);
+        assert_eq!(place_of(crate::keys::LEVELS_OF_UNDO), None);
+    }
+
     #[test]
     fn unsupported_settings_come_from_the_generated_pages() {
         let groups: Vec<_> = PAGES

@@ -288,13 +288,8 @@ fn prop_row(
                 common::goto(ui, left + PROP_STOPWATCH);
                 let mut on = spec.is_animated();
                 if widgets::stopwatch_for(ui, &mut on, tr(label)).clicked() {
-                    for p in std::iter::once(path).chain(also) {
-                        cx.invoke_with(
-                            "attr.set_animated",
-                            json!({"path": p, "attr": attr, "animated": !spec.is_animated(),
-                                "time": query::to_key_time(stage, p, now)}),
-                        );
-                    }
+                    let paths = std::iter::once(path).chain(also);
+                    common::set_stopwatches(cx, paths, attr, !spec.is_animated(), now);
                 }
             }
             common::goto(ui, left + PROP_NAME);
@@ -328,6 +323,7 @@ fn prop_row(
                     mixed,
                     unlinked: !query::constrained(stage, path, attr),
                     range: common::value_range(stage, path, attr),
+                    ..Default::default()
                 };
                 let right = left + size.x - PROP_MARGIN;
                 let edit = match choice(ui, id, stage, path, attr, &v, label, right) {
@@ -603,6 +599,7 @@ impl EffectControlsPanel {
         // pointer (AE 26 marks nothing else); a drop applies it to the layer
         // shown.
         let area = ui.max_rect();
+        crate::import::drop_presets(ui);
         // Effects of this layer dragged here reorder (their headers and the
         // space below take them); others are applied or copied to it.
         if let Some(fx) = egui::DragAndDrop::payload::<crate::effects::EffectDrag>(ui.ctx())
@@ -610,7 +607,7 @@ impl EffectControlsPanel {
             && ui.rect_contains_pointer(area)
         {
             crate::drag_feedback::accept(ui.ctx());
-            if ui.input(|i| i.pointer.primary_released()) {
+            if crate::drag_feedback::released(ui.ctx()) {
                 fx.apply(cx, std::slice::from_ref(&layer));
             }
         }
@@ -1041,6 +1038,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Path...", "路径..."),
     ("Contents", "内容"),
     ("Masks", "蒙版"),
+    ("Effects & Masks", "效果和蒙版"),
     ("Effects", "效果"),
     ("Anchor Point", "锚点"),
     ("Position", "位置"),
@@ -1194,6 +1192,9 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "选择一个图层以查看其属性。",
     ),
     ("Master Volume", "主音量"),
+    ("Left and Right", "左和右"),
+    // After a mask's feather and expansion.
+    (" pixels", " 像素"),
     ("Left output level", "左输出电平"),
     ("Right output level", "右输出电平"),
     // Preview panel

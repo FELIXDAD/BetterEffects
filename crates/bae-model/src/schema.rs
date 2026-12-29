@@ -147,6 +147,10 @@ const fn time(n: &'static str, flicks: i64) -> AttrDef {
 const fn time_none(n: &'static str) -> AttrDef {
     AttrDef::new(n, ValueType::Time, DefaultValue::None, false)
 }
+/// One that has no value of its own until something gives it one.
+const fn unset(n: &'static str, value_type: ValueType) -> AttrDef {
+    AttrDef::new(n, value_type, DefaultValue::None, false)
+}
 const fn rate(n: &'static str, num: u32, den: u32) -> AttrDef {
     AttrDef::new(
         n,
@@ -367,7 +371,7 @@ const LAYER: &[AttrDef] = &[
     string("name").doc("Display name (may repeat or contain any character)."),
     choice("kind", "solid", LAYER_KINDS).doc("Layer kind; required."),
     prim_ref("source").doc("Comp (pre-comp) or Asset (footage, solid) providing the pixels/audio."),
-    int("label", 1),
+    int("label", 1).within(0.0, 16.0),
     string("comment"),
     time("start_time", 0).doc("Comp time of layer time 0."),
     time("in_point", 0).doc("Comp time."),
@@ -655,7 +659,7 @@ pub static SCHEMAS: &[PrimSchema] = &[
     PrimSchema {
         prim_type: PrimType::FOLDER,
         doc: "Project panel folder; also groups a comp's layers (`layers`).",
-        attrs: &[string("name"), int("label", 2)],
+        attrs: &[string("name"), int("label", 2).within(0.0, 16.0)],
     },
     PrimSchema {
         prim_type: PrimType::COMP,
@@ -694,15 +698,19 @@ pub static SCHEMAS: &[PrimSchema] = &[
                 ValueType::Float,
                 DefaultValue::Float(180.0),
                 false,
-            ),
+            )
+            .within(0.0, 720.0),
             AttrDef::new(
                 "shutter_phase",
                 ValueType::Float,
                 DefaultValue::Float(-90.0),
                 false,
-            ),
-            int("motion_blur_samples", 16),
-            int("motion_blur_adaptive_limit", 128).doc("16–256 (AE-ANI-104)."),
+            )
+            .within(-360.0, 360.0),
+            int("motion_blur_samples", 16).within(2.0, 64.0),
+            int("motion_blur_adaptive_limit", 128)
+                .within(16.0, 256.0)
+                .doc("16–256 (AE-ANI-104)."),
             choice(
                 "renderer",
                 "classic_3d",
@@ -715,7 +723,24 @@ pub static SCHEMAS: &[PrimSchema] = &[
             boolean("hide_shy_layers", false)
                 .doc("Timeline: hide layers whose Shy switch is on (AE Hide Shy Layers)."),
             boolean("draft_3d", false).doc("AE Draft 3D: fast 3D previews."),
-            int("label", 15),
+            int("label", 15).within(0.0, 16.0),
+            // The default camera ([`default_camera_attr`]).
+            unset("default_camera:zoom", ValueType::Float).doc(
+                "The camera 3D layers are seen through while no camera layer is on: like a camera layer's, unset where it is AE's own for the comp's size. AE keeps the zoom when the comp's size changes.",
+            ),
+            unset("default_camera:position", ValueType::Vec3)
+                .doc("Unset: the comp's middle, the zoom in front of it."),
+            unset("default_camera:point_of_interest", ValueType::Vec3)
+                .doc("Unset: the comp's middle."),
+            unset("default_camera:type", ValueType::Enum).doc("one_node, or two_node (unset)."),
+            unset("default_camera:orientation", ValueType::Vec3),
+            unset("default_camera:rotation_x", ValueType::Float),
+            unset("default_camera:rotation_y", ValueType::Float),
+            unset("default_camera:rotation", ValueType::Float),
+            unset("default_camera:depth_of_field", ValueType::Bool),
+            unset("default_camera:focus_distance", ValueType::Float),
+            unset("default_camera:aperture", ValueType::Float),
+            unset("default_camera:blur_level", ValueType::Float),
         ],
     },
     PrimSchema {
@@ -1131,13 +1156,13 @@ pub static SCHEMAS: &[PrimSchema] = &[
         doc: "Comp or layer marker (layer markers use layer time).",
         attrs: &[
             time("time", 0),
-            time("duration", 0),
+            time("duration", 0).at_least(0.0),
             string("comment"),
             string("chapter"),
             string("url"),
             string("frame_target"),
             string("cue_point_name"),
-            int("label", 0),
+            int("label", 0).within(0.0, 16.0),
             boolean("protected_region", false),
             // Layer markers: Segmentation Marker instead of Comment Marker (AE 26).
             boolean("segment", false),
@@ -1307,7 +1332,7 @@ pub static SCHEMAS: &[PrimSchema] = &[
             boolean("sequence:part", false).doc(
                 "Only the frames from the first one on, as many as the item is long, were asked for: read again it stays that part.",
             ),
-            int("label", 4),
+            int("label", 4).within(0.0, 16.0),
             AttrDef::new("guides", ValueType::FloatList, DefaultValue::None, false).doc(
                 "Footage and Layer viewer guides: pairs of (0 horizontal / 1 vertical, item pixels).",
             ),
@@ -1436,6 +1461,30 @@ pub fn attr_def(prim_type: &PrimType, attr: &str) -> Option<&'static AttrDef> {
         .iter()
         .find(|a| a.name == attr)
 }
+
+/// Where a comp keeps for its default camera what a camera layer keeps in
+/// `layer_attr` (`transform:position`: `default_camera:position`); `None`: a
+/// layer's attribute that is no camera's.
+pub fn default_camera_attr(layer_attr: &str) -> Option<String> {
+    let (group, name) = layer_attr.split_once(':')?;
+    let of_camera = match group {
+        "camera" => true,
+        "transform" => matches!(
+            name,
+            "position"
+                | "point_of_interest"
+                | "orientation"
+                | "rotation_x"
+                | "rotation_y"
+                | "rotation"
+        ),
+        _ => false,
+    };
+    of_camera.then(|| format!("{DEFAULT_CAMERA}{name}"))
+}
+
+/// The start of the comp attributes of [`default_camera_attr`].
+pub const DEFAULT_CAMERA: &str = "default_camera:";
 
 /// All attributes of a prim type (for layers: transform first, then the rest).
 pub fn attr_defs(prim_type: &PrimType) -> Vec<&'static AttrDef> {

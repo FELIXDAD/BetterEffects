@@ -27,12 +27,14 @@ use crate::util::{
 };
 
 const USAGE: &str = "\
-Usage: cargo xtask dist [--target <triple>] [--no-build]
+Usage: cargo xtask dist [--target <triple>] [--no-build] [--for-trying-updates]
 
 Builds `bae` in release mode and packages it into <target-dir>/dist/:
   macOS    BAE.app (ad-hoc signed, not notarized) and BAE-<version>-<arch>-macos.dmg
   Windows  BAE-<version>-<arch>-windows.zip (bae.exe, LICENSE, README.md)
 Both include ThirdPartyNotices/ (licenses of bundled third-party assets).
+One that was built with BAE_UPDATE_KEY or BAE_UPDATE_RELEASES takes its updates from elsewhere
+and is packaged with --for-trying-updates alone.
 ";
 
 /// Licenses and notices of third-party assets compiled into `bae` (source in the
@@ -55,6 +57,11 @@ const THIRD_PARTY_NOTICES: &[(&str, &str)] = &[
     ("assets/skins/NOTICE", "UI-Skins/NOTICE"),
     // The FBX reader (its choice of the MIT license or the public domain).
     ("assets/licenses/ufbx.txt", "ufbx.txt"),
+    // The configurations of OCIO color management (crates/bae-color/configs).
+    (
+        "assets/licenses/OpenColorIO-Configs.txt",
+        "OpenColorIO-Configs.txt",
+    ),
 ];
 
 fn copy_third_party_notices(ws: &Workspace, dest: &Path) -> Result<()> {
@@ -65,6 +72,31 @@ fn copy_third_party_notices(ws: &Workspace, dest: &Path) -> Result<()> {
                 .with_context(|| format!("failed to create {}", dir.display()))?;
         }
         copy_file(&ws.workspace_root.join(from), &to)?;
+    }
+    Ok(())
+}
+
+/// The market as it was published last with our plug-ins of it, so that it shows and installs them
+/// where nobody answers (`bae_market::Market::known`). Without `market/catalog.signed` there is none.
+fn copy_market(ws: &Workspace, dest: &Path) -> Result<()> {
+    let from = ws.workspace_root.join("market");
+    let Ok(text) = fs::read_to_string(from.join("catalog.signed")) else {
+        println!("note: no market/catalog.signed: without a connection there will be no plug-ins");
+        return Ok(());
+    };
+    let (_, catalog) = crate::market::read(&text).context("market/catalog.signed")?;
+    let to = dest.join("market");
+    fs::create_dir_all(to.join("packages"))?;
+    write_file(&to.join("catalog.signed"), text.as_bytes())?;
+    for plugin in catalog["plugins"].as_array().into_iter().flatten() {
+        // (The newest one. Those of others are with their authors.)
+        let package = &plugin["versions"][0]["package"];
+        let url = package["url"].as_str().unwrap_or_default();
+        if url.starts_with("packages/") {
+            crate::market::here(&from, package)
+                .context("not what was signed: publish the market, then copy its catalog here")?;
+            copy_file(&from.join(url), &to.join(url))?;
+        }
     }
     Ok(())
 }
@@ -84,11 +116,27 @@ const PROJECT_UTI: &str = "io.github.felixdad.bae.project";
 const PROJECT_FILE_UTI: &str = "io.github.felixdad.bae.project-file";
 const PACKAGE_UTI: &str = "io.github.felixdad.bae.package";
 
+/// Set while BAE is compiled, it takes its updates from other releases, signed with another key.
+const OTHER_RELEASES: [&str; 2] = ["BAE_UPDATE_KEY", "BAE_UPDATE_RELEASES"];
+const FOR_TRYING: &str = "that BAE takes its updates from releases of its own, and is for nobody \
+                          else. --for-trying-updates packs it all the same";
+/// What such a BAE has in it (`TRYING` in bae-update's `keys.rs`).
+const TRYING: &[u8] = b"BAE built to try updates: it takes them from releases of its own";
+
+fn takes_other_releases(binary: &[u8]) -> bool {
+    binary.windows(TRYING.len()).any(|words| words == TRYING)
+}
+
 pub fn run(args: Vec<String>) -> Result<()> {
     let mut build = BuildArgs::default();
+    let mut trying = false;
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
         if build.accept(&arg, &mut it)? {
+            continue;
+        }
+        if arg == "--for-trying-updates" {
+            trying = true;
             continue;
         }
         if arg == "-h" || arg == "--help" {
@@ -113,10 +161,21 @@ pub fn run(args: Vec<String>) -> Result<()> {
     }
     let version = ws.package(APP_PACKAGE)?.version.clone();
 
+    let set: Vec<_> = OTHER_RELEASES
+        .into_iter()
+        .filter(|name| std::env::var_os(name).is_some())
+        .collect();
+    if !trying && !set.is_empty() {
+        bail!("{} is set: {FOR_TRYING}", set.join(" and "));
+    }
     if !build.no_build {
         ws.build_release_app(&target)?;
     }
     let binary = ws.existing_release_binary(&target)?;
+    // (It may have been built before, with them.)
+    if !trying && takes_other_releases(&fs::read(&binary)?) {
+        bail!("{} was built with them: {FOR_TRYING}", binary.display());
+    }
     let runner = ws.existing_release_binary_named(&target, AEX_RUNNER_BIN)?;
     let binaries = Binaries {
         app: &binary,
@@ -273,6 +332,7 @@ fn assemble_macos_bundle(
         &resources.join("LICENSE"),
     )?;
     copy_third_party_notices(ws, &resources)?;
+    copy_market(ws, &resources)?;
     Ok(app)
 }
 
@@ -298,6 +358,14 @@ fn package_windows(
         copy_file(&ws.workspace_root.join(doc), &stage.join(doc))?;
     }
     copy_third_party_notices(ws, &stage)?;
+    copy_market(ws, &stage)?;
+    fs::create_dir_all(stage.join("Scripts/ScriptUI Panels"))?;
+    for (folder, name, note) in USER_FOLDERS {
+        fs::create_dir_all(stage.join(folder))?;
+        // (Notepad reads it as UTF-8 with the mark, and ends lines as Windows does.)
+        let note = format!("\u{feff}{note}").replace('\n', "\r\n");
+        write_file(&stage.join(folder).join(name), note.as_bytes())?;
+    }
     if let Some(shaders) = shaders {
         let destination = stage.join("shaders/fxc/v1");
         fs::create_dir_all(&destination)?;
@@ -317,6 +385,72 @@ fn package_windows(
     zip_dir(&stage, &zip, stamp)?;
     Ok((stage, zip))
 }
+
+/// In the folder beside `bae.exe` that BAE looks for plug-ins in first
+/// (`bae_platform::AppDirs::own_folders`).
+const PLUG_INS_NOTE: &str = "\
+插件放在这里：AE 的 .aex 文件（连同它自带的文件夹），或者 BAE 的插件文件夹。
+直接放在 bae.exe 旁边不行，要放进这个文件夹。放好以后重新打开 BAE，
+或者在“首选项 > 插件和脚本文件夹”里点“重新查找”。
+
+升级 BAE：把新的安装包解压到同一个地方、覆盖旧文件，放在这里的插件都还在。
+把旧文件夹整个删掉再解压，或者解压到别的地方，这里的插件就没有了。
+想升级时完全不用管，请放到你自己的文件夹，换哪个版本的 BAE 都会去那里找：
+    C:\\Users\\<你的用户名>\\AppData\\Local\\BAE\\Plug-ins
+    （打开方法：把 %LOCALAPPDATA%\\BAE\\Plug-ins 粘贴到文件资源管理器的地址栏，按回车）
+
+名字写在括号里的文件夹，比如“(停用)”，会跳过。
+蓝宝石、Red Giant 这类有安装程序的插件，要用它自己的安装程序装。
+
+Put plug-ins here: After Effects .aex files (with the folders they come with), or BAE plug-in
+folders. Not beside bae.exe, but in this folder. Then open BAE again, or choose
+Search Again in Preferences > Plug-in & Script Folders.
+
+Updating BAE: when the new package is unpacked to the same place, over the old files, the
+plug-ins in here stay. They are gone when the old folder is deleted first, and are not there when
+the new one is unpacked somewhere else. To never think about it, put them in your own folder,
+where every version of BAE looks:
+    C:\\Users\\<your name>\\AppData\\Local\\BAE\\Plug-ins
+    (paste %LOCALAPPDATA%\\BAE\\Plug-ins into the address bar of File Explorer and press Enter)
+
+A folder with its name in parentheses, such as \"(off)\", is passed over.
+Plug-ins that have an installer (Sapphire, Red Giant) have to be installed with it.
+";
+
+/// The same for scripts.
+const SCRIPTS_NOTE: &str = "\
+脚本放在这里（.jsx、.jsxbin）：出现在“文件 > 脚本”里。
+面板脚本放进这里的 ScriptUI Panels：出现在“窗口”菜单里。
+直接放在 bae.exe 旁边不行，要放进这个文件夹。放好以后重新打开 BAE，
+或者在“首选项 > 插件和脚本文件夹”里点“重新查找”。
+装给 AE 的脚本不用拷过来，BAE 会在原处找到。
+
+升级 BAE：把新的安装包解压到同一个地方、覆盖旧文件，放在这里的脚本都还在。
+把旧文件夹整个删掉再解压，或者解压到别的地方，这里的脚本就没有了。
+想升级时完全不用管，请放到你自己的文件夹，换哪个版本的 BAE 都会去那里找：
+    C:\\Users\\<你的用户名>\\AppData\\Local\\BAE\\Scripts
+    （打开方法：把 %LOCALAPPDATA%\\BAE\\Scripts 粘贴到文件资源管理器的地址栏，按回车）
+
+Put scripts here (.jsx, .jsxbin): they are in File > Scripts.
+Scripts with a panel go into ScriptUI Panels in here: they are in the Window menu.
+Not beside bae.exe, but in this folder. Then open BAE again, or choose
+Search Again in Preferences > Plug-in & Script Folders.
+Scripts installed for After Effects are found where they are.
+
+Updating BAE: when the new package is unpacked to the same place, over the old files, the scripts
+in here stay. They are gone when the old folder is deleted first, and are not there when the new
+one is unpacked somewhere else. To never think about it, put them in your own folder, where every
+version of BAE looks:
+    C:\\Users\\<your name>\\AppData\\Local\\BAE\\Scripts
+    (paste %LOCALAPPDATA%\\BAE\\Scripts into the address bar of File Explorer and press Enter)
+";
+
+/// The folders for what the user adds, beside `bae.exe`: in each only its note, with a name that
+/// nothing of the user's has. So a package unpacked over an older one takes nothing away.
+const USER_FOLDERS: [(&str, &str, &str); 2] = [
+    ("Plug-ins", "BAE - put plug-ins here.txt", PLUG_INS_NOTE),
+    ("Scripts", "BAE - put scripts here.txt", SCRIPTS_NOTE),
+];
 
 /// Verify the resources Explorer uses for the icon and file properties.
 fn check_exe_resources(exe: &Path) -> Result<()> {
@@ -717,6 +851,15 @@ fn civil_from_days(days: u64) -> (u64, u8, u8) {
 mod tests {
     use super::*;
 
+    /// Nobody gets a BAE that takes its updates from somewhere else.
+    #[test]
+    fn a_program_for_trying_updates_is_known() {
+        let words = include_str!("../../crates/bae-update/src/keys.rs");
+        assert!(words.contains(std::str::from_utf8(TRYING).unwrap()));
+        assert!(!takes_other_releases(b"MZ and nothing of it"));
+        assert!(takes_other_releases(&[b"MZ\0", TRYING, b"\0more"].concat()));
+    }
+
     /// 2023-11-14 22:13:20 UTC.
     const BUILT: u64 = 1_700_000_000;
 
@@ -953,6 +1096,40 @@ mod tests {
     }
 
     #[test]
+    fn the_market_comes_along() {
+        let tmp = scratch_dir("market");
+        let (from, to) = (tmp.join("market"), tmp.join("to"));
+        let ws = Workspace {
+            workspace_root: tmp.clone(),
+            ..test_workspace(&tmp)
+        };
+        copy_market(&ws, &to).unwrap();
+        assert!(!to.exists(), "nothing was signed yet");
+
+        fs::create_dir_all(from.join("packages")).unwrap();
+        fs::write(from.join("packages/ours-1.0.0.baeplugin"), b"ours").unwrap();
+        let (size, sha256) =
+            crate::sign::signature::measure(&from.join("packages/ours-1.0.0.baeplugin")).unwrap();
+        let package = |url: &str| serde_json::json!({"url": url, "size": size, "sha256": sha256});
+        let catalog = serde_json::json!({"number": 3, "plugins": [
+            {"versions": [{"package": package("packages/ours-1.0.0.baeplugin")}]},
+            {"versions": [{"package": package("https://github.com/a/b/releases/download/v1/b.baeplugin")}]},
+        ]});
+        let text = format!("BAE-MARKET 3\ned25519 0\n{catalog}\n");
+        fs::write(from.join("catalog.signed"), &text).unwrap();
+        copy_market(&ws, &to).unwrap();
+        let there = |name: &str| fs::read(to.join("market").join(name)).unwrap();
+        assert_eq!(there("catalog.signed"), text.as_bytes());
+        assert_eq!(there("packages/ours-1.0.0.baeplugin"), b"ours");
+        assert_eq!(fs::read_dir(to.join("market/packages")).unwrap().count(), 1);
+
+        // Another package than the one that was signed does not go out.
+        fs::write(from.join("packages/ours-1.0.0.baeplugin"), b"mine").unwrap();
+        assert!(copy_market(&ws, &to).is_err());
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
     fn windows_package_layout() {
         let tmp = scratch_dir("win");
         let binary = tmp.join("bae-input.exe");
@@ -985,15 +1162,49 @@ mod tests {
         .unwrap();
         assert_eq!(file_name(&stage), "BAE-0.1.0-x86_64-windows");
         assert_eq!(file_name(&zip), "BAE-0.1.0-x86_64-windows.zip");
-        let names: Vec<String> = zip_entries(&zip).into_iter().map(|e| e.0).collect();
+        let names = zip_entries(&zip).into_iter().map(|e| e.0);
+        // (What is in there changes with every plug-in: `the_market_comes_along`.)
+        let names: Vec<String> = names.filter(|n| !n.starts_with("market/")).collect();
+        // Unpacked over an older BAE: what the user put into it is all there.
+        let installed = tmp.join("installed");
+        let mine = [
+            "Plug-ins/Glow.aex",
+            "Plug-ins/README.txt",
+            "Plug-ins/Maker/Look.aex",
+            "Plug-ins/com.example.tint/bae-plugin.toml",
+            "Scripts/README.txt",
+            "Scripts/do.jsx",
+            "Scripts/ScriptUI Panels/panel.jsx",
+        ];
+        for name in mine {
+            let path = installed.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, name).unwrap();
+        }
+        fs::write(installed.join("bae.exe"), b"old").unwrap();
+        let mut archive = zip::ZipArchive::new(File::open(&zip).unwrap()).unwrap();
+        archive.extract(&installed).unwrap();
+        assert_eq!(fs::read(installed.join("bae.exe")).unwrap(), b"MZ");
+        for name in mine {
+            assert_eq!(fs::read_to_string(installed.join(name)).unwrap(), name);
+        }
+        for (folder, name, _) in USER_FOLDERS {
+            assert!(installed.join(folder).join(name).is_file());
+        }
         fs::remove_dir_all(&tmp).unwrap();
         assert_eq!(
             names,
             [
                 "LICENSE",
+                "Plug-ins/",
+                "Plug-ins/BAE - put plug-ins here.txt",
                 "README.md",
+                "Scripts/",
+                "Scripts/BAE - put scripts here.txt",
+                "Scripts/ScriptUI Panels/",
                 "ThirdPartyNotices/",
                 "ThirdPartyNotices/FFmpeg.txt",
+                "ThirdPartyNotices/OpenColorIO-Configs.txt",
                 "ThirdPartyNotices/Spectrum-Icons/",
                 "ThirdPartyNotices/Spectrum-Icons/COPYRIGHT",
                 "ThirdPartyNotices/Spectrum-Icons/LICENSE",

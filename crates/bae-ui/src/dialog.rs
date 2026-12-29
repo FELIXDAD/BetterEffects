@@ -354,6 +354,7 @@ fn blocker_layer(id: Id) -> egui::LayerId {
 /// work, and nothing says so.
 pub fn block_background(ctx: &egui::Context, id: Id) {
     let rect = ctx.content_rect();
+    crate::panel::set_see_through(ctx, blocker_layer(id).id);
     egui::Area::new(blocker_layer(id).id)
         .order(Order::Foreground)
         .fixed_pos(rect.min)
@@ -1118,6 +1119,18 @@ pub fn dropdown_sized(
     choices: &[Choice<'_>],
     size: Vec2,
 ) -> egui::Response {
+    let id = ui.id().with(id_salt);
+    choice_dropdown(ui, id, selected, choices, size)
+}
+
+/// What every [`dropdown_sized`] does: one for them all.
+fn choice_dropdown(
+    ui: &mut Ui,
+    id: egui::Id,
+    selected: &mut usize,
+    choices: &[Choice<'_>],
+    size: Vec2,
+) -> egui::Response {
     let width = size.x;
     let entries: Vec<(&str, bool)> = choices
         .iter()
@@ -1127,7 +1140,6 @@ pub fn dropdown_sized(
             Choice::Separator => None,
         })
         .collect();
-    let id = ui.id().with(id_salt);
     let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
     let current = entries.get(*selected).map_or("", |e| e.0);
     resp = resp.labeled_value(egui::WidgetType::ComboBox, current, current);
@@ -1805,7 +1817,10 @@ pub fn alert(ctx: &egui::Context, id: Id, alert: &Alert) -> Option<usize> {
             );
         });
     if let Some(shown) = shown {
+        // The alert is right above its blocker wherever that is, so that goes to the
+        // top too: a page opened in the same frame (Home at the start) would cover both.
         let layer = shown.response.layer_id;
+        ctx.move_to_top(blocker_layer(id));
         ctx.move_to_top(layer);
         ctx.set_sublayer(blocker_layer(id), layer);
     }

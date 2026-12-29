@@ -51,8 +51,11 @@ pub struct RenderComp {
     /// that are not drawn themselves but are referenced as track mattes.
     pub layers: Vec<RenderLayer>,
     /// The active camera (AE-CMP-423): 3D layers are seen through it. `None` =
-    /// AE's default comp camera ([`Camera::default_for`], AE-CMP-403).
+    /// the comp's default camera (AE-CMP-403).
     pub camera: Option<Camera>,
+    /// The default camera the comp keeps; `None` = AE's own for its size
+    /// ([`Camera::default_for`]).
+    pub default_camera: Option<Camera>,
     /// Enabled lights (data only for now: 3D layers render unlit, see
     /// [`crate::light`]).
     pub lights: Vec<Light>,
@@ -95,18 +98,22 @@ pub fn project_working_space(stage: &bae_model::Stage) -> bae_color::WorkingSpac
         Some(Value::String(s) | Value::Enum(s)) => s,
         _ => String::new(),
     };
+    if let Some(Value::String(json)) = value("ae:colorManagement")
+        && let Some(space) = bae_color::WorkingSpace::of_management(&json, &name)
+    {
+        return space;
+    }
     let mut space = bae_color::WorkingSpace::from_ae_project(
         &name,
         flag("linearize"),
         flag("blend_colors_using_gamma_1"),
     );
-    // AE has 2.2 and 2.4 (a new project's) for a project with no working space;
-    // with OCIO color management it takes files' numbers as they are.
-    let ocio = matches!(value("ae:colorManagement"),
-        Some(Value::String(s)) if s.contains(r#""colorManagementSystem":1"#));
-    if ocio {
-        space.unmanaged_gamma = bae_color::UnmanagedGamma::Ocio;
-    } else if value("ae:workingGamma").and_then(|v| v.as_f64()) == Some(2.2) {
+    space.uncompensated = matches!(
+        value("ae:compensateForSceneReferredProfiles"),
+        Some(Value::Bool(false))
+    );
+    // AE has 2.2 and 2.4 (a new project's) for a project with no working space.
+    if value("ae:workingGamma").and_then(|v| v.as_f64()) == Some(2.2) {
         space.unmanaged_gamma = bae_color::UnmanagedGamma::G22;
     }
     space
@@ -126,6 +133,7 @@ impl RenderComp {
             shutter: [180.0, -90.0],
             layers: Vec::new(),
             camera: None,
+            default_camera: None,
             lights: Vec::new(),
             motion_blur: None,
             working_space: bae_color::WorkingSpace::unmanaged(),
@@ -152,10 +160,16 @@ impl RenderComp {
         }
     }
 
-    /// The camera 3D layers are seen through: the active camera or AE's default
-    /// camera for this comp size.
+    /// The camera 3D layers are seen through: the active camera or the comp's
+    /// default camera.
     pub fn view_camera(&self) -> Camera {
-        self.camera
+        self.or_default(self.camera)
+    }
+
+    /// `camera`, or without one the comp's default camera.
+    fn or_default(&self, camera: Option<Camera>) -> Camera {
+        camera
+            .or(self.default_camera)
             .unwrap_or_else(|| Camera::default_for(self.width, self.height, self.pixel_aspect))
     }
 
@@ -163,11 +177,7 @@ impl RenderComp {
     /// has no samples).
     pub fn sample_camera(&self, k: usize) -> Camera {
         match &self.motion_blur {
-            Some(mb) => {
-                mb.cameras.get(k).copied().flatten().unwrap_or_else(|| {
-                    Camera::default_for(self.width, self.height, self.pixel_aspect)
-                })
-            }
+            Some(mb) => self.or_default(mb.cameras.get(k).copied().flatten()),
             None => self.view_camera(),
         }
     }
@@ -222,6 +232,7 @@ impl RenderComp {
             .any(|l| l.environment.is_some_and(|e| e.background.is_some()));
         if scene_used {
             hash_camera(&self.camera, h);
+            hash_camera(&self.default_camera, h);
             self.lights.len().hash(h);
             for l in &self.lights {
                 hash_light(l, h);
@@ -272,6 +283,7 @@ impl RenderComp {
                 path: layer.path.clone(),
                 time: layer.time,
             });
+            let from = out.len();
             match &layer.content {
                 LayerContent::Comp(nested) => nested.collect_dependencies(out),
                 // A proxy depends on the item it stands in for (its Use Proxy
@@ -288,7 +300,16 @@ impl RenderComp {
                     path: c.prim.clone(),
                     time: layer.time,
                 }),
-                _ => {}
+                LayerContent::None
+                | LayerContent::Solid { .. }
+                | LayerContent::Custom(_)
+                | LayerContent::Mesh(_) => {}
+            }
+            // (Footage and models say better themselves which time of the item it is.)
+            if let Some(source) = &layer.source
+                && !out[from..].iter().any(|d| d.path == source.path)
+            {
+                out.push(source.clone());
             }
             for (_, nested) in &layer.read_precomps {
                 nested.collect_dependencies(out);
@@ -349,6 +370,13 @@ pub struct RenderLayer {
     pub time_scale: f64,
     /// What the layer draws.
     pub content: LayerContent,
+    /// What an effect that is set to the layer gets of one that draws nothing: a null's
+    /// solid (AE 26.2.1).
+    pub read_as: Option<Box<LayerContent>>,
+    /// The item of the project it shows, and at which of its times: a solid, footage of
+    /// any kind. Whatever the content makes of it, a change of the item changes the layer
+    /// ([`RenderComp::dependencies`]). `None` for a pre-comp and what has no source.
+    pub source: Option<Dependency>,
     /// Layer space → comp space (pixels). Combines anchor point, position, scale,
     /// rotation and the parent chain: `T(position) · R · S · T(-anchor)`.
     pub transform: DAffine2,
@@ -386,6 +414,10 @@ pub struct RenderLayer {
     /// depends only on the switches that could make it show
     /// ([`Dependency::INACTIVE`]), not on its content.
     pub inert: bool,
+    /// A pre-comp that was left out, as nobody sees it: its comp is there without its layers
+    /// ([`bae_anim::EvaluatedComp::unseen`]). Who needs its picture after all asks for the comp
+    /// again ([`crate::graph::CompFrames::comp_beyond`]).
+    pub unseen: bool,
     /// Adjustment layer: not drawn itself; its effects apply to the layers
     /// below, mixed back by its own pixels' coverage (see `graph`).
     pub adjustment: bool,
@@ -396,6 +428,9 @@ pub struct RenderLayer {
     pub masks: Vec<RenderMask>,
     /// Effects in stack order (applied through the effect registry).
     pub effects: Vec<RenderEffect>,
+    /// It has effects, all switched off by its Effects switch: [`Self::effects`] is empty.
+    /// (A collapsed pre-comp with an effect is drawn on its own whether that is on or not.)
+    pub effects_off: bool,
     /// The masks effects are limited to (Compositing Options > Masks), by
     /// effect prim: an effect's result shows inside its mask, the layer as it
     /// was before the effect outside. In [`Self::masks`] these masks have
@@ -416,6 +451,9 @@ pub struct RenderLayer {
     /// sample times ([`RenderComp::motion_blur`]); empty when the layer is not
     /// blurred (its switch or the comp's is off).
     pub motion_samples: Arc<[LayerSample]>,
+    /// It is one character of a text layer, which is drawn at places of its own number between
+    /// those of `motion_samples` ([`crate::motion::character_samples`]).
+    pub character: bool,
     /// What a blurred shape or text layer draws at those times, when its
     /// contents or animators change it while the shutter is open; else empty.
     pub content_samples: Arc<[LayerContent]>,
@@ -572,6 +610,8 @@ impl RenderLayer {
             in_point: Time::ZERO,
             out_point: Time::MAX,
             content,
+            read_as: None,
+            source: None,
             transform: DAffine2::IDENTITY,
             opacity: 1.0,
             blend_mode: BlendMode::Normal,
@@ -586,14 +626,17 @@ impl RenderLayer {
             visible: true,
             active: true,
             inert: false,
+            unseen: false,
             adjustment: false,
             masks: Vec::new(),
             effects: Vec::new(),
+            effects_off: false,
             effect_masks: Vec::new(),
             layer_styles: None,
             matrix_3d: None,
             world_3d: None,
             motion_samples: Arc::new([]),
+            character: false,
             content_samples: Arc::new([]),
             material: Material::default(),
             continuous: false,
@@ -855,6 +898,8 @@ pub struct VectorFootageRef {
     pub asset: PrimPath,
     /// The resolved file (`None` when missing; draws nothing).
     pub file: Option<PathBuf>,
+    /// The one of its layers that it is.
+    pub layer: Option<bae_model::art_layer::ArtLayer>,
     /// How its colors enter the buffers.
     pub color: Arc<FootageColor>,
 }
@@ -990,6 +1035,10 @@ pub struct FootageColor {
     /// Nothing is clipped in projects of 8 and 16 bits either: the picture of
     /// an environment light (AE 26.2.1).
     pub whole: bool,
+    /// The colours under its transparent pixels are wanted
+    /// ([`crate::Effect::takes_hidden_colors`]): its pictures are not multiplied with
+    /// their alpha.
+    pub hidden: bool,
 }
 
 /// Interpret Footage ▸ Alpha (AE): ignore it, straight (unmatted), or
@@ -1009,8 +1058,8 @@ impl FootageColor {
             view.as_ref()
                 .and_then(|v| v.value(attr).and_then(Value::as_str).map(str::to_owned))
         };
-        let space = text("color_space").unwrap_or_default();
-        let linear_light = match text("linear_light").as_deref() {
+        let mut space = text("color_space").unwrap_or_default();
+        let mut linear_light = match text("linear_light").as_deref() {
             Some("off") => bae_color::LinearLight::Off,
             Some("on") => bae_color::LinearLight::On,
             _ => bae_color::LinearLight::On32Bpc,
@@ -1032,14 +1081,28 @@ impl FootageColor {
             }
             _ => None,
         };
+        let working = project_working_space(stage);
+        // Of the project's configuration each file has a space, light or not.
+        if let Some(config) = &working.ocio {
+            let file = view
+                .as_ref()
+                .and_then(bae_model::asset::AssetFile::from_prim);
+            let file = file.as_ref().map_or("", |f| f.original.as_str());
+            space = match working.is_managed() {
+                true => bae_color::ocio::id_of_file(config, &space, file),
+                false => String::new(),
+            };
+            linear_light = bae_color::LinearLight::Off;
+        }
         Arc::new(FootageColor {
             interpretation: bae_color::Interpretation::from_footage_attr(&space)
                 .with_linear_light(linear_light),
-            working: project_working_space(stage),
+            working,
             alpha,
             invert_alpha,
             matte,
             whole: false,
+            hidden: false,
         })
     }
 

@@ -16,6 +16,7 @@
 //! The crate has no UI, GPU or platform dependency (without `file`), so domain
 //! command crates can read preferences too.
 
+pub mod ae;
 mod expr_themes;
 pub mod i18n;
 pub mod pages;
@@ -54,27 +55,21 @@ pub struct Preferences {
 
 impl Default for Preferences {
     fn default() -> Self {
-        let values = schema::all()
+        // (`collect` would sort the whole list first, by a sort of its own.)
+        let mut values = BTreeMap::new();
+        let all = schema::all()
             .iter()
             .filter(|p| !matches!(p.key, keys::RAM_RESERVED_GB | keys::DISK_LIMIT_GB))
-            .map(|p| (p.key, default_json(p)))
-            .collect();
+            .map(|p| (p.key, p.default_value()));
+        values.extend(all);
+        let of = |key| schema::find(key).unwrap().default_value();
         Self {
             values,
             extra: Map::new(),
-            ram_default: default_json(schema::find(keys::RAM_RESERVED_GB).unwrap()),
-            disk_default: default_json(schema::find(keys::DISK_LIMIT_GB).unwrap()),
+            ram_default: of(keys::RAM_RESERVED_GB),
+            disk_default: of(keys::DISK_LIMIT_GB),
             ram_max: 1024,
         }
-    }
-}
-
-fn default_json(p: &Pref) -> Value {
-    match p.default {
-        DefaultValue::Bool(v) => Value::Bool(v),
-        DefaultValue::Int(v) => Value::from(v),
-        DefaultValue::Float(v) => Value::from(v),
-        DefaultValue::Str(v) => Value::from(v),
     }
 }
 
@@ -168,6 +163,17 @@ impl Preferences {
         out
     }
 
+    /// These of this computer with the values `data`, as [`Self::to_json`] gives them.
+    pub fn with_values(&self, data: &Map<String, Value>) -> Self {
+        let (prefs, _) = Self::from_json(data);
+        Self {
+            ram_default: self.ram_default.clone(),
+            disk_default: self.disk_default.clone(),
+            ram_max: self.ram_max,
+            ..prefs
+        }
+    }
+
     /// Raw value of `key` (`None` for an unknown key).
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.values.get(key).or(match key {
@@ -233,7 +239,7 @@ impl Preferences {
         if matches!(key, keys::RAM_RESERVED_GB | keys::DISK_LIMIT_GB) {
             self.values.remove(key);
         } else if let Some(p) = schema::find(key) {
-            self.set(p.key, default_json(p));
+            self.set(p.key, p.default_value());
         }
     }
 
@@ -427,6 +433,10 @@ pub mod keys {
     pub const DISK_LIMIT_GB: &str = "disk.max_disk_cache_size_gb";
     pub const RAM_RESERVED_GB: &str = "memory_cpu.ram_reserved_for_other_apps_gb";
     pub const LEVELS_OF_UNDO: &str = "general.levels_of_undo";
+    /// BAE: more folders with plug-ins and scripts, one on each line.
+    pub const ADDED_FOLDERS: &str = "folders.added";
+    /// Home offers to import After Effects' settings (no control).
+    pub const OFFER_AE_IMPORT: &str = "home.offer_ae_import";
     /// Character panel menu ▸ Show Font Names in English (AE keeps it with
     /// its preferences; off: localized family names in the Chinese UI).
     pub const SHOW_ENGLISH_FONT_NAMES: &str = "type.show_english_font_names";

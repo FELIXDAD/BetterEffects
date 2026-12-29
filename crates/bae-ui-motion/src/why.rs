@@ -23,6 +23,7 @@ pub(crate) const NO_KEYS: &str = "Select keyframes first.";
 pub(crate) const TWO_KEYS: &str = "Select two or more keyframes first.";
 pub(crate) const NO_PROPERTY: &str = "Select a property in the Timeline first.";
 pub(crate) const NO_FOOTAGE: &str = "Select footage in the Project panel first.";
+pub(crate) const NO_LAYERED: &str = "Select footage of a Photoshop file with layers first.";
 pub(crate) const NO_ITEM: &str = "Select items in the Project panel first.";
 pub(crate) const NO_RENDER_ITEM: &str = "Select a render item first.";
 pub(crate) const OF_LAYERS: &str = "This works on layers. Click the Timeline first.";
@@ -51,6 +52,8 @@ pub(crate) const NO_SWITCH: &str = "The selected layers do not have this switch.
 pub(crate) const NO_MASK: &str = "The selected layers have no masks.";
 pub(crate) const TAKES_NO_MASK: &str = "The selected layers cannot have masks.";
 pub(crate) const SELECT_MASK: &str = "Select a mask first.";
+pub(crate) const MASK_IS_LOCKED: &str =
+    "This mask is locked. Click the lock at the left of its row first.";
 pub(crate) const SELECT_PATH: &str = "Select a mask path or a shape path first.";
 pub(crate) const SELECT_SHAPE: &str = "Select shapes in the layer's contents first.";
 pub(crate) const SELECT_GROUP: &str = "Select a shape group first.";
@@ -70,7 +73,8 @@ pub(crate) const NOT_REPLACED: &str = "Select a layer, and in the Project panel 
 pub(crate) const NOT_TRACKED: &str = "This property cannot be tracked.";
 pub(crate) const NO_VIDEO: &str = "Select a video layer first.";
 pub(crate) const NO_PICTURE: &str = "The selected layers have no picture for this.";
-pub(crate) const NO_EFFECTS: &str = "Select effects first.";
+pub(crate) const NO_PROPERTIES: &str =
+    "Select properties or effects of one layer first, in the Timeline or in Effect Controls.";
 pub(crate) const NO_DATA: &str = "Select a data layer first.";
 pub(crate) const NO_VECTOR: &str = "Select a vector artwork layer first.";
 pub(crate) const NO_PS_TEXT: &str = "Select a Photoshop text layer first.";
@@ -415,6 +419,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (NO_MASK, "选中的图层没有蒙版。"),
     (TAKES_NO_MASK, "选中的图层不能加蒙版。"),
     (SELECT_MASK, "请先选中蒙版。"),
+    (MASK_IS_LOCKED, "这个蒙版锁着，先点它那一行左边的锁。"),
     (SELECT_PATH, "请先选中蒙版路径或形状路径。"),
     (SELECT_SHAPE, "请先在图层的内容里选中形状。"),
     (SELECT_GROUP, "请先选中形状组。"),
@@ -437,7 +442,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (NOT_TRACKED, "这个属性不能跟踪。"),
     (NO_VIDEO, "请先选中视频图层。"),
     (NO_PICTURE, "选中的图层没有可以用的画面。"),
-    (NO_EFFECTS, "请先选中效果。"),
+    (
+        NO_PROPERTIES,
+        "请先在时间轴或效果控件里选中一个图层的属性或效果。",
+    ),
     (NO_DATA, "请先选中数据图层。"),
     (NO_VECTOR, "请先选中矢量图层。"),
     (NO_PS_TEXT, "请先选中 Photoshop 文字图层。"),
@@ -450,4 +458,5 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (NO_SOUND_DEVICE, "没有可用的声音输出设备：{error}"),
     (NO_LOG, "渲染日志没能写入：{error}"),
     (NO_ITEM_FILE, "选中的项目没有对应的文件。"),
+    (NO_LAYERED, "先选中有图层的 Photoshop 文件素材。"),
 ];

@@ -92,7 +92,14 @@ impl PropertiesPanel {
         // As tall as its contents: the dock scrolls the panel when they do
         // not fit (a scroll view of its own would hide that from the dock).
         ui.spacing_mut().item_spacing.y = 0.0;
-        self.layer_transform(ui, cx, &session, &layers, now);
+        // Sound alone has no Transform.
+        let picture = |l: &PrimPath| query::layer_kind(cx.stage, l).as_deref() != Some("audio");
+        let placed: Vec<PrimPath> = layers.iter().filter(|l| picture(l)).cloned().collect();
+        if placed.is_empty() {
+            ui.add_space(19.0);
+            return;
+        }
+        self.layer_transform(ui, cx, &session, &placed, now);
         let kind = self
             .mixed
             .section(cx.stage, &layers, now)
@@ -245,13 +252,15 @@ impl PropertiesPanel {
             first.items.iter().map(|(k, _)| *k).collect()
         };
         if prop_section(ui, tr("Shape Properties"), Some(tr("Reset"))) {
-            for kind in &shared {
-                let targets: Vec<PrimPath> = groups
-                    .iter()
-                    .filter_map(|g| g.item(*kind).cloned())
-                    .collect();
-                reset(cx, &targets, kind.attrs(), now);
-            }
+            cx.one_step(|cx| {
+                for kind in &shared {
+                    let targets: Vec<PrimPath> = groups
+                        .iter()
+                        .filter_map(|g| g.item(*kind).cloned())
+                        .collect();
+                    reset(cx, &targets, kind.attrs(), now);
+                }
+            });
         }
         ui.add_space(6.0);
         if differ {
@@ -416,13 +425,7 @@ impl PropertiesPanel {
                 common::goto(ui, left + PROP_STOPWATCH);
                 let mut on = spec.is_animated();
                 if widgets::stopwatch_for(ui, &mut on, label).clicked() {
-                    for p in targets {
-                        cx.invoke_with(
-                            "attr.set_animated",
-                            json!({"path": p, "attr": attr, "animated": !spec.is_animated(),
-                                "time": query::to_key_time(stage, p, now)}),
-                        );
-                    }
+                    common::set_stopwatches(cx, targets, attr, !spec.is_animated(), now);
                 }
                 common::goto(ui, left + PROP_NAME);
                 name(ui, label, left + PROP_LINK - 4.0, cx, first, attr);
@@ -871,13 +874,7 @@ fn path_row(ui: &mut Ui, cx: &mut PanelContext<'_>, targets: &[PrimPath], now: T
             common::goto(ui, left + PROP_STOPWATCH);
             let mut on = animated;
             if widgets::stopwatch_for(ui, &mut on, label).clicked() {
-                for p in targets {
-                    cx.invoke_with(
-                        "attr.set_animated",
-                        json!({"path": p, "attr": "path", "animated": !animated,
-                            "time": query::to_key_time(stage, p, now)}),
-                    );
-                }
+                common::set_stopwatches(cx, targets, "path", !animated, now);
             }
             common::goto(ui, left + PROP_NAME);
             name(ui, label, left + PROP_VALUE - 4.0, cx, &targets[0], "path");

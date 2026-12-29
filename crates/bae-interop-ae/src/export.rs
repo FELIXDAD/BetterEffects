@@ -364,6 +364,7 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "alpha_mode",
         "premultiply_color",
         "linear_light",
+        "color_space",
         "solid_color",
         "loop",
         "guides",
@@ -381,6 +382,12 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "psd:layer",
         "psd:canvas",
         "psd:layer_name",
+        // And one of an Illustrator or PDF file (`bae_model::art_layer`).
+        "ai:layer",
+        "ai:layer_name",
+        "ai:layer_count",
+        "ai:layer_area",
+        "ai:page",
     ];
     const COMP: &[&str] = &[
         "name",
@@ -511,6 +518,8 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         _ => ITEM,
     };
     list.contains(&attr)
+        // (The `.aep` writer has a place for it, a script has not.)
+        || prim_type == "Comp" && attr.starts_with(bae_model::schema::DEFAULT_CAMERA)
 }
 
 /// The AE property of `attr` of a `prim_type` prim laid out as `layout`.
@@ -526,6 +535,35 @@ fn property_of_attr(
             .or_else(|| mapping::property_of_attr(prim_type, attr)),
         _ => mapping::property_of_attr(prim_type, attr),
     }
+}
+
+/// `attr` of the prim `path` in AE's words, as the file has it
+/// (`ae:ADBE_Transform_Group:ADBE_Opacity`, a parameter by its own name);
+/// `None` where AE has no property for it.
+pub fn ae_attr(stage: &Stage, path: &PrimPath, attr: &str) -> Option<String> {
+    let view = stage.prim(path)?;
+    let ty = view.prim_type()?.as_str().to_owned();
+    if attr.starts_with(names::PREFIX) || (ty == "Effect" && attr.starts_with("param:")) {
+        return Some(attr.to_owned());
+    }
+    let mut own = PrimTree {
+        name: String::new(),
+        spec: PrimSpec::default(),
+        children: Vec::new(),
+    };
+    for name in ["kind", "mesh:shape", "selector_type", "units"] {
+        if let Some(a) = view.attr(name) {
+            own.spec.attrs.insert(name.into(), a.clone());
+        }
+    }
+    // (A camera's point of interest is its anchor point: `Exporter::prim`.)
+    let attr = match attr {
+        "transform:point_of_interest" => "transform:anchor_point",
+        attr => attr,
+    };
+    let m = property_of_attr(&ty, attr, layout_of(&own))?;
+    let segments: Vec<Segment> = m.ae.iter().map(|s| Segment::new(*s)).collect();
+    Some(names::encode(&segments))
 }
 
 /// What a Clone Stamp stroke of an earlier version of BAE samples, relative
@@ -1169,8 +1207,7 @@ impl Exporter {
             expression: spec.expression.clone(),
         };
         for (t, k) in &spec.keyframes {
-            let mut k = k.clone();
-            k.value = value(self, &k.value);
+            let k = conv.key(k, value(self, &k.value));
             out.keyframes.insert(ctx.key_time(*t), k);
             self.stats[2] += 1;
         }
@@ -1230,8 +1267,9 @@ impl Exporter {
                 .and_then(Value::as_str)
                 .map(str::to_owned)
         };
+        // (Solids and placeholders have none.)
         let kind = attr("kind").unwrap_or_default();
-        if kind != "footage" && kind != "sequence" {
+        if !["footage", "sequence", "vector", "model", "data"].contains(&&*kind) {
             return;
         }
         // The project may only name it, or say where it is from itself.
@@ -1514,6 +1552,47 @@ mod tests {
             Some("../shots/clip.mov")
         );
         assert_eq!(doc.assets[0].prim, "/assets/clip");
+    }
+
+    /// The project names its footage `local:…` where it says how to get there from itself:
+    /// AE is told the path, whatever the file is (an Illustrator file was missing in AE).
+    #[test]
+    fn ae_is_told_where_every_file_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("shot").join("Film.bae");
+        let footage = tmp.path().join("shot").join("footage");
+        std::fs::create_dir_all(&footage).unwrap();
+        for (kind, name) in [
+            ("footage", "clip.mov"),
+            ("vector", "board.ai"),
+            ("model", "box.glb"),
+            ("data", "table.csv"),
+        ] {
+            let file = footage.join(name);
+            std::fs::write(&file, name).unwrap();
+            let text =
+                |value: &str| serde_json::json!({"value": {"type": "string", "value": value}});
+            let st = stage(serde_json::json!([
+                {"name": "assets", "prim_type": "Folder", "children": [
+                    {"name": "item", "prim_type": "Asset", "attrs": {
+                        "kind": {"value": {"type": "enum", "value": kind}},
+                        "file:relative": text(&format!("../footage/{name}")),
+                        "file:original": text(&format!("local:0123456789abcdef/{name}"))}}]}
+            ]));
+            let doc = export(
+                &st,
+                &ExportOptions {
+                    output_dir: Some(tmp.path().join("for_ae")),
+                    project_dir: Some(project.clone()),
+                },
+            );
+            let item = find(&doc.prims, "/assets/item");
+            let says = |attr: &str| static_value(item, attr).and_then(Value::as_str);
+            assert_eq!(says("file:original"), Some(&*slashes(&file)), "{kind}");
+            let relative = format!("../shot/footage/{name}");
+            assert_eq!(says("file:relative"), Some(&*relative), "{kind}");
+            assert!(!doc.assets[0].missing, "{kind}");
+        }
     }
 
     #[test]

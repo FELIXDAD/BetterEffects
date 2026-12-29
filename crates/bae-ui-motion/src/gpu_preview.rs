@@ -172,7 +172,9 @@ impl RenderEngine {
                     batch: false,
                 },
             ),
-            anim: AnimEvaluator::new(None).with_purpose(RenderPurpose::Preview),
+            anim: AnimEvaluator::new(None)
+                .with_purpose(RenderPurpose::Preview)
+                .only_seen(),
             layer_times: None,
             render_time: None,
             extended: false,
@@ -336,7 +338,7 @@ impl RenderEngine {
 
     /// What [`Self::render`] draws `rc` with at `resolution` (sampled on a
     /// display grid when the two factors differ).
-    fn request(
+    pub(super) fn request(
         stage: &Stage,
         rc: &bae_render::RenderComp,
         resolution: [u32; 2],

@@ -30,8 +30,10 @@ mod precompose;
 pub(crate) mod project_fonts;
 mod project_settings;
 mod render_output;
+mod render_templates;
 pub(crate) mod replace_files;
 pub(crate) mod scene_edit;
+pub(crate) mod simulate_output;
 mod slider_value;
 mod solid_settings;
 mod transform_value;
@@ -104,6 +106,8 @@ pub enum Dialog {
     RenderSettings(Box<render_output::RenderSettings>),
     /// A Render Queue item's Output Module Settings.
     OutputModule(Box<render_output::OutputModule>),
+    /// Edit ▸ Templates ▸ Render Settings… and Output Module….
+    RenderTemplates(Box<render_templates::RenderTemplates>),
     /// File ▸ New Comp from Selection….
     CompFromSelection(Box<comp_from_selection::CompFromSelection>),
     /// File ▸ Import ▸ AE Project: what came over and what did not.
@@ -124,6 +128,8 @@ pub enum Dialog {
         steps: [u32; 2],
         nested: bool,
     },
+    /// View ▸ Simulate Output ▸ Custom….
+    SimulateOutput(simulate_output::SimulateOutputDialog),
     /// Tools ▸ Puppet ▸ Record Options…
     PuppetRecordOptions(crate::tools::PuppetRecord),
     /// Layer ▸ Auto-trace… (its options, then its progress).
@@ -141,9 +147,11 @@ pub enum Dialog {
     /// Delete's question for project items in use (Project panel, Flowchart).
     DeleteItems(Box<delete_items::DeleteItems>),
     /// AE's warning after a paint or Roto Brush drag in the Composition panel
-    /// (`never`: Show Warning: Never Again is chosen).
+    /// (`never`: Show Warning: Never Again is chosen; `layer`: the one under
+    /// the pointer).
     LayerPanelTools {
         never: bool,
+        layer: Option<PrimPath>,
     },
 }
 
@@ -159,6 +167,7 @@ pub struct Dialogs {
     pending_footage: bool,
     recent_fonts: Vec<String>,
     pub(crate) decoder_queue: std::collections::VecDeque<crate::import::DecoderDialog>,
+    pub(crate) decoder: crate::import::Decoder,
     pub(crate) photoshop_queue: std::collections::VecDeque<photoshop::PhotoshopDialog>,
     /// Files File ▸ Import asks about (unlabeled alpha, Ask User).
     pub(crate) unlabeled_queue: std::collections::VecDeque<unlabeled_alpha::UnlabeledAlpha>,
@@ -185,6 +194,8 @@ pub struct Dialogs {
     pub(crate) layer_panel_tools_warned: bool,
     /// Its Never Again (remembered across runs).
     pub(crate) layer_panel_tools_never: bool,
+    /// View ▸ Simulate Output ▸ Custom….
+    pub(crate) simulate_output: simulate_output::CustomMemory,
 }
 
 impl Dialogs {
@@ -438,20 +449,33 @@ pub(crate) const LAYER_PANEL_TOOLS: &str = "Use the paint and Object Matte tools
 
 /// A paint or Roto Brush drag in the Composition panel: AE's warning, once a
 /// session (for all these tools together) unless Never Again was chosen.
-pub(crate) fn warn_layer_panel_tools(resources: &Resources) {
+/// `layer`: the one the stroke began on, to open. Returns false when it was
+/// said before.
+pub(crate) fn warn_layer_panel_tools(resources: &Resources, layer: Option<PrimPath>) -> bool {
     let dialogs = shared(resources);
     let mut d = dialogs.lock();
     remember(resources, &mut d);
-    if d.open.is_some() || d.layer_panel_tools_warned || d.layer_panel_tools_never {
-        return;
+    if d.layer_panel_tools_warned || d.layer_panel_tools_never {
+        return false;
     }
-    d.layer_panel_tools_warned = true;
-    d.open = Some(Dialog::LayerPanelTools { never: false });
+    if d.open.is_none() {
+        d.layer_panel_tools_warned = true;
+        let never = false;
+        d.open = Some(Dialog::LayerPanelTools { never, layer });
+    }
+    true
 }
 
 /// AE's Warning box: the message, Show Warning: Once Per Session / Never
-/// Again, and OK. Returns whether it stays open.
-fn layer_panel_tools_ui(ctx: &egui::Context, never: &mut bool, dialogs: &SharedDialogs) -> bool {
+/// Again, and OK; and what AE leaves to the user, Open Layer. Returns whether
+/// it stays open.
+fn layer_panel_tools_ui(
+    ctx: &egui::Context,
+    cx: &mut PanelContext<'_>,
+    never: &mut bool,
+    layer: Option<&PrimPath>,
+    dialogs: &SharedDialogs,
+) -> bool {
     use bae_ui::dialog::{self, Outcome};
     use bae_ui::tr;
     let id = egui::Id::new("bae-ui-motion.layer_panel_tools");
@@ -459,7 +483,7 @@ fn layer_panel_tools_ui(ctx: &egui::Context, never: &mut bool, dialogs: &SharedD
         ui.set_max_width(400.0);
         ui.label(tr(LAYER_PANEL_TOOLS));
         ui.add_space(36.0);
-        let mut ok = false;
+        let (mut ok, mut open) = (false, false);
         ui.horizontal(|ui| {
             ui.label(tr("Show Warning:"));
             ui.vertical(|ui| {
@@ -467,16 +491,25 @@ fn layer_panel_tools_ui(ctx: &egui::Context, never: &mut bool, dialogs: &SharedD
                 bae_ui::widgets::radio_value(ui, never, true, tr("Never Again"));
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {
-                ok = dialog::pill(ui, tr("OK"), true, true).clicked();
+                if layer.is_some() {
+                    open = dialog::pill(ui, tr("Open Layer"), true, true).clicked();
+                }
+                ok = dialog::pill(ui, tr("OK"), layer.is_none(), true).clicked();
             });
         });
-        // Enter and Esc both close it.
-        ok || dialog::keys(ui.ctx(), true) != Outcome::None
+        // Esc closes it, Enter is the filled button.
+        let keys = dialog::keys(ui.ctx(), true);
+        open |= keys == Outcome::Ok && layer.is_some();
+        (ok || open || keys != Outcome::None, open)
     });
-    let done = match shown {
+    let (done, open) = match shown {
         Some(done) => done,
-        None => dialog::closed_by_title_bar(ctx, id),
+        None => (dialog::closed_by_title_bar(ctx, id), false),
     };
+    if open && let Some(layer) = layer {
+        crate::common::session(cx.resources).lock().layer_panel = Some(layer.clone());
+        cx.open_panel("layer");
+    }
     if done && *never {
         let mut d = dialogs.lock();
         d.layer_panel_tools_never = true;
@@ -557,6 +590,8 @@ pub(crate) fn go_to_time(cx: &PanelContext<'_>, session: &SharedSession) {
     }
 }
 
+pub(crate) use project_settings::display_menu as display_color_space;
+
 /// Open Project Settings.
 pub(crate) fn project_settings(cx: &PanelContext<'_>) {
     let dialogs = shared(cx.resources);
@@ -600,6 +635,21 @@ pub(crate) fn output_module(cx: &PanelContext<'_>, item: u64, module: usize) {
         && let Some(o) = render_output::OutputModule::new(&queue, item, module)
     {
         d.open = Some(Dialog::OutputModule(Box::new(o)));
+    }
+}
+
+/// Open Render Settings Templates, or (`output`) Output Module Templates.
+pub(crate) fn render_templates(cx: &PanelContext<'_>, output: bool) {
+    let dialogs = shared(cx.resources);
+    let mut d = dialogs.lock();
+    if d.open.is_none()
+        && let Some(store) = cx
+            .resources
+            .get::<std::sync::Arc<crate::render_queue::Store>>()
+    {
+        store.load();
+        let new = render_templates::RenderTemplates::new(store, output);
+        d.open = Some(Dialog::RenderTemplates(Box::new(new)));
     }
 }
 
@@ -790,6 +840,7 @@ impl bae_ui::DialogHost for MotionDialogs {
             }
             cx.open_panel("render_queue");
         }
+        dialogs.lock().decoder.tell(ctx, cx);
         // Draw without holding the lock (a dialog may read the memory).
         let open = {
             let mut d = dialogs.lock();
@@ -805,6 +856,7 @@ impl bae_ui::DialogHost for MotionDialogs {
                         .pop_front()
                         .map(|d| Dialog::Decoder(Box::new(d)))
                 })
+                .or_else(|| d.decoder.next(ctx).map(Dialog::Decoder))
                 .or_else(|| {
                     d.photoshop_queue
                         .pop_front()
@@ -842,6 +894,7 @@ impl bae_ui::DialogHost for MotionDialogs {
             Dialog::GradientEditor(d) => d.ui(ctx, cx),
             Dialog::RenderSettings(d) => d.ui(ctx, cx),
             Dialog::OutputModule(d) => d.ui(ctx, cx, &session),
+            Dialog::RenderTemplates(d) => d.ui(ctx, cx, &session),
             Dialog::CompFromSelection(d) => d.ui(ctx, cx, &session),
             Dialog::Alert { title, message } => alert_ui(ctx, title, message),
             Dialog::AeImportReport(r) => ae_import::ui(ctx, r),
@@ -853,6 +906,7 @@ impl bae_ui::DialogHost for MotionDialogs {
             Dialog::CustomResolution { steps, nested } => {
                 crate::viewer::view_options::custom_resolution_ui(ctx, cx, steps, *nested)
             }
+            Dialog::SimulateOutput(d) => d.ui(ctx, cx),
             Dialog::PuppetRecordOptions(r) => crate::viewer::puppet_record_options_ui(ctx, cx, r),
             Dialog::AutoTrace(d) => d.ui(ctx, cx),
             Dialog::SceneEdit(d) => d.ui(ctx, cx),
@@ -861,7 +915,9 @@ impl bae_ui::DialogHost for MotionDialogs {
             Dialog::PhotoshopLayers(d) => d.ui(ctx, cx),
             Dialog::DeleteItems(d) => d.ui(ctx, cx),
             Dialog::ReplaceFiles(d) => d.ui(ctx, cx),
-            Dialog::LayerPanelTools { never } => layer_panel_tools_ui(ctx, never, &dialogs),
+            Dialog::LayerPanelTools { never, layer } => {
+                layer_panel_tools_ui(ctx, cx, never, layer.as_ref(), &dialogs)
+            }
         };
         if keep {
             dialogs.lock().goes_on(open);

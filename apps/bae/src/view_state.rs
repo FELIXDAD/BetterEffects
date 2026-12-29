@@ -6,45 +6,23 @@
 //! open comps, active comp, current time per comp). On save it is written into
 //! `project.json` under `"view"` (the manifest keeps fields it does not know, so
 //! older builds preserve it); it is not project data, so it does not go through
-//! a command and does not mark the project as changed. On open it is restored;
-//! a project without a record (or whose recorded comps are gone) opens its first
-//! composition.
+//! a command and does not mark the project as changed. An After Effects project
+//! is read and written with it in AE's own way ([`bae_host::view`]). On open it
+//! is restored; a project without a record (or whose recorded comps are gone)
+//! opens its first composition.
 //!
 //! The shell and the acceptance harness both run file commands through
 //! [`run_file_command`] / [`confirm_quit`], so they cannot drift apart.
 
 use bae_app::App;
-use bae_model::{PrimPath, Stage, Time};
+pub use bae_host::view::{MANIFEST_KEY, OpenComp, ViewState};
+use bae_model::{PrimPath, Stage};
 use bae_motion::query;
 use bae_ui::Invocation;
 use bae_ui_motion::SharedSession;
-use serde::{Deserialize, Serialize};
 
 use crate::document::Document;
 use crate::files::{self, FileDialogs, FileOutcome};
-
-/// `project.json` key of the saved view.
-pub const MANIFEST_KEY: &str = "view";
-
-/// The saved view.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct ViewState {
-    /// Open compositions (Timeline tabs) in tab order, with their current times.
-    #[serde(default)]
-    pub comps: Vec<OpenComp>,
-    /// The composition shown in the viewer and the Timeline.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active: Option<PrimPath>,
-}
-
-/// One open composition.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct OpenComp {
-    pub path: PrimPath,
-    /// Current time (comp time, flicks).
-    #[serde(default)]
-    pub time: Time,
-}
 
 /// The motion workspace's view now (`None` without a motion session).
 pub fn capture(app: &App) -> Option<ViewState> {
@@ -72,14 +50,16 @@ pub fn restore(app: &mut App, doc: &Document) {
     prepare_project_effects(app, doc);
     read_project_plugins_first(app, stage);
     if let Some(dialogs) = app.resource::<bae_ui_motion::SharedDialogs>() {
-        let warn = (doc.location().is_some() || doc.origin().is_some())
+        let opened = doc.location().is_some() || doc.recovered().is_some();
+        let warn = (opened || doc.origin().is_some())
             && !app
                 .resource::<std::sync::Arc<bae_prefs::PrefsStore>>()
                 .is_some_and(|prefs| prefs.current().bool("type.do_not_warn_missing_fonts"));
         dialogs.check_project_fonts(stage, warn);
         // (What an After Effects project misses is in its own report.)
         let own = |place: &std::path::Path| !crate::files::is_ae_project(place);
-        dialogs.check_project_footage(doc.location().is_some_and(own));
+        let own = doc.location().is_some_and(own) || doc.recovered().is_some();
+        dialogs.check_project_footage(own);
     }
     let saved = doc
         .manifest_field(MANIFEST_KEY)
@@ -107,6 +87,7 @@ pub fn restore(app: &mut App, doc: &Document) {
                 opened = true;
             }
         }
+        s.times_restored();
         match saved.as_ref().and_then(|v| v.active.clone()) {
             Some(active) if opened && s.open_comps.contains(&active) => s.open_comp(&active),
             _ if opened => {}
@@ -263,7 +244,7 @@ fn file_command(
         ),
     };
     if let Some(location) = app.resource::<bae_ui::files::ProjectFile>() {
-        location.set(doc.location().map(std::path::Path::to_owned));
+        doc.tell(location);
     }
     if outcome == Some(FileOutcome::Replaced) {
         project_opened(app, doc, workspace);
@@ -323,7 +304,7 @@ pub fn open_read_project(
         doc.replace(opened);
     }
     if let Some(location) = app.resource::<bae_ui::files::ProjectFile>() {
-        location.set(doc.location().map(std::path::Path::to_owned));
+        doc.tell(location);
     }
     project_opened(app, doc, workspace);
     if let Some(requests) = app.resource::<bae_ui_motion::script_services::Requests>() {
@@ -359,7 +340,7 @@ pub fn confirm_quit(
 }
 
 /// The name of the composition the render queue renders.
-fn rendering(app: &App) -> Option<String> {
+pub fn rendering(app: &App) -> Option<String> {
     app.resource::<bae_ui_motion::SharedRenderQueue>()?
         .lock()
         .rendering()
@@ -400,6 +381,7 @@ mod tests {
 
     use super::*;
     use crate::document::Outcome;
+    use bae_model::Time;
 
     fn app_and_doc() -> (App, Document) {
         let mut builder = bae_app::AppBuilder::new();
@@ -489,6 +471,72 @@ mod tests {
         assert_eq!(s.open_comps, [b.clone(), a.clone()]);
         assert_eq!(s.active_comp.as_ref(), Some(&a));
         assert_eq!(s.time(&b), Time(Time::FLICKS_PER_SECOND));
+    }
+
+    /// The comps that were open and their times come back from an `.aep`, too, new or saved
+    /// again, with comps in folders among them.
+    #[test]
+    fn an_ae_project_opens_with_the_comps_that_were_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("View.aep");
+        let (app, mut doc) = app_and_doc();
+        run(&mut doc, "folder.create", json!({"name": "Shots"}));
+        for name in ["A", "B", "C", "D"] {
+            run(&mut doc, "comp.create", json!({"name": name, "fps": 25}));
+        }
+        run(
+            &mut doc,
+            "item.move",
+            json!({"items": ["/comps/B"], "folder": "/Shots"}),
+        );
+        let comp = |doc: &Document, name: &str| {
+            let stage = doc.stage();
+            let mut comps = query::comps(stage).into_iter();
+            comps
+                .find(|c| query::display_name_of(stage, c) == name)
+                .unwrap()
+        };
+        let time = |frame: i64| Time(Time::FLICKS_PER_SECOND / 25 * frame);
+        let show = |app: &App, doc: &mut Document, comps: &[(&str, i64)], front: &str| {
+            let session = app.resource::<SharedSession>().unwrap().clone();
+            let mut s = session.lock();
+            for open in s.open_comps.clone() {
+                s.close_comp(&open);
+            }
+            for (name, frame) in comps {
+                let path = comp(doc, name);
+                s.open_comp(&path);
+                let info = query::comp_info(doc.stage(), &path).unwrap();
+                s.set_time(&info, time(*frame));
+            }
+            s.open_comp(&comp(doc, front));
+            drop(s);
+            remember(app, doc);
+        };
+        let opened = |comps: &[(&str, i64)], front: &str| {
+            let (mut app, mut doc) = app_and_doc();
+            doc.open(&path).unwrap();
+            restore(&mut app, &doc);
+            let s = app.resource::<SharedSession>().unwrap().lock();
+            let tabs: Vec<_> = comps.iter().map(|(name, _)| comp(&doc, name)).collect();
+            assert_eq!(s.open_comps, tabs);
+            assert_eq!(s.active_comp, Some(comp(&doc, front)));
+            for (tab, (name, frame)) in tabs.iter().zip(comps) {
+                assert_eq!(s.time(tab), time(*frame), "{name}");
+            }
+            drop(s);
+            (app, doc)
+        };
+        let first = [("D", 0), ("B", 7), ("A", 24)];
+        show(&app, &mut doc, &first, "B");
+        doc.save_as(&path).unwrap();
+        assert!(!doc.is_dirty(), "the view is not project data");
+        let (app, mut doc) = opened(&first, "B");
+
+        let then = [("A", 3), ("C", 11)];
+        show(&app, &mut doc, &then, "C");
+        doc.save().unwrap();
+        opened(&then, "C");
     }
 
     /// Opening a project keeps the session that the script host and the audio

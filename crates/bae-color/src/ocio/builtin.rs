@@ -3,8 +3,9 @@
 //! Matrices are derived from the chromaticities with the adaptation OCIO
 //! documents in the style name (`_BFD` = Bradford; camera styles use their
 //! vendor's CAT). Curves OCIO bakes into LUTs (PQ, Canon Log 3) use the exact
-//! analytic formulas here. ACES output transforms (RRT / ODT, ACES 2.0) are not
-//! implemented yet and return [`ColorError::Unsupported`].
+//! analytic formulas here. Of the ACES output transforms there are those of 48
+//! and 100 nits of ACES 1.x ([`crate::aces`]); the brighter ones and ACES 2.0
+//! return [`ColorError::Unsupported`].
 
 use crate::ColorError;
 use crate::math::{self, Affine};
@@ -37,14 +38,35 @@ fn to_ap0(src: &Chromaticities, cat: Adaptation) -> ColorOp {
 }
 
 /// CIE XYZ (D65) → linear RGB of `dst`, adapting D65 to the target white with Bradford.
-fn xyz_to(dst: &Chromaticities) -> ColorOp {
+pub(crate) fn xyz_to(dst: &Chromaticities) -> ColorOp {
     let cat = Adaptation::Bradford.matrix(white::D65, dst.white);
     ColorOp::Matrix(Affine::from_mat3(math::mul(&dst.xyz_to_rgb(), &cat)))
 }
 
-fn ap_to_xyz(src: &Chromaticities) -> ColorOp {
+pub(crate) fn ap_to_xyz(src: &Chromaticities) -> ColorOp {
     let cat = Adaptation::Bradford.matrix(src.white, white::D65);
     ColorOp::Matrix(Affine::from_mat3(math::mul(&cat, &src.rgb_to_xyz())))
+}
+
+/// ACES2065-1 → ACEScg.
+pub(crate) fn ap0_to_ap1() -> ColorOp {
+    let to = to_ap0(&Chromaticities::ACES_AP1, Adaptation::Bradford);
+    to.inverse().expect("primaries that are a triangle")
+}
+
+/// CIE XYZ (D65), 1 = 100 nits → the HLG signal for a display of 1000 nits.
+pub(crate) fn hlg_1000() -> [ColorOp; 4] {
+    [
+        xyz_to(&Chromaticities::REC2020),
+        ColorOp::Matrix(Affine::from_mat3(math::diag([0.1; 3]))),
+        ColorOp::LuminanceGamma(crate::ops::LuminanceGammaOp {
+            weights: [0.2627, 0.6780, 0.0593],
+            gamma: 1.0 / 1.2,
+            // (OpenColorIO's 0.0001, where it counts HLG's light to 3.)
+            least: 1e-4 / 3f64.powf(1.2),
+        }),
+        ColorOp::Encode(TransferFunction::Hlg),
+    ]
 }
 
 fn power_inv(gamma: f64, mirror: bool) -> ColorOp {
@@ -157,10 +179,58 @@ pub fn expand(style: &str) -> Result<ColorTransform, ColorError> {
             ]
         }
         "CURVE - CANON_CLOG3_to_LINEAR" => vec![ColorOp::Decode(T::CanonLog3)],
+        "ACES-LMT - ACES 1.3 Reference Gamut Compression" => {
+            let to = ap0_to_ap1();
+            let back = to.inverse()?;
+            vec![to, ColorOp::Aces(crate::aces::AcesOp::GamutCompress), back]
+        }
+        "ADX10_to_ACES2065-1" => super::tables::adx(1023.0 / 500.0),
+        "ADX16_to_ACES2065-1" => super::tables::adx(65535.0 / 8000.0),
         "CURVE - ST-2084_to_LINEAR" => vec![ColorOp::Decode(T::Pq)],
         "CURVE - LINEAR_to_ST-2084" => vec![ColorOp::Encode(T::Pq)],
         "CURVE - HLG-OETF" => vec![ColorOp::Encode(T::Hlg)],
         "CURVE - HLG-OETF-INVERSE" => vec![ColorOp::Decode(T::Hlg)],
+        s if s.starts_with("ACES-OUTPUT - ACES2065-1_to_CIE-XYZ-D65 - ") => {
+            use crate::aces::{Bright, Device, output};
+            let device = |dim, limit, own_white: Option<f64>| Device {
+                dim,
+                limit,
+                own_white,
+                scene_white: own_white.is_some(),
+                ..Device::default()
+            };
+            let bright = |bright, limit| Device {
+                bright: Some(bright),
+                limit: Some(limit),
+                ..Device::default()
+            };
+            // For a projector whose white is DCI's: what is seen there, as under D65.
+            let under_dci = |device: Device| {
+                let to = Affine::from_mat3(C::DCI_P3.xyz_to_rgb());
+                let seen = [ColorOp::Matrix(to), ap_to_xyz(&C::DCI_P3)];
+                output(device).then(&ColorTransform::from_ops(seen))
+            };
+            let device = match &s["ACES-OUTPUT - ACES2065-1_to_CIE-XYZ-D65 - ".len()..] {
+                "SDR-VIDEO_1.0" => device(true, None, None),
+                "SDR-VIDEO-REC709lim_1.1" => device(true, Some(C::REC709), None),
+                "SDR-VIDEO-P3lim_1.1" => device(true, Some(C::P3_D65), None),
+                "SDR-VIDEO-D60sim-D65_1.0" => device(true, None, Some(0.955)),
+                "SDR-CINEMA_1.0" => device(false, None, None),
+                "SDR-CINEMA-REC709lim_1.1" => device(false, Some(C::REC709), None),
+                "SDR-CINEMA-D60sim-D65_1.1" => device(false, None, Some(0.964)),
+                "SDR-CINEMA-D60sim-DCI_1.0" => return Ok(under_dci(Device::DCI_D60)),
+                "SDR-CINEMA-D65sim-DCI_1.1" => return Ok(under_dci(Device::DCI_D65)),
+                "HDR-CINEMA-108nit-7.2nit-P3lim_1.1" => bright(Bright::Nits108, C::P3_D65),
+                "HDR-VIDEO-1000nit-15nit-P3lim_1.1" => bright(Bright::Nits1000, C::P3_D65),
+                "HDR-VIDEO-2000nit-15nit-P3lim_1.1" => bright(Bright::Nits2000, C::P3_D65),
+                "HDR-VIDEO-4000nit-15nit-P3lim_1.1" => bright(Bright::Nits4000, C::P3_D65),
+                "HDR-VIDEO-1000nit-15nit-REC2020lim_1.1" => bright(Bright::Nits1000, C::REC2020),
+                "HDR-VIDEO-2000nit-15nit-REC2020lim_1.1" => bright(Bright::Nits2000, C::REC2020),
+                "HDR-VIDEO-4000nit-15nit-REC2020lim_1.1" => bright(Bright::Nits4000, C::REC2020),
+                _ => return Err(ColorError::Unsupported(format!("OCIO builtin `{style}`"))),
+            };
+            return Ok(output(device));
+        }
         s if s.starts_with("DISPLAY - CIE-XYZ-D65_to_") => {
             let rest = &s["DISPLAY - CIE-XYZ-D65_to_".len()..];
             let (target, mirror) = match rest.strip_suffix(" - MIRROR NEGS") {
@@ -184,6 +254,7 @@ pub fn expand(style: &str) -> Result<ColorTransform, ColorError> {
                     power_inv(2.6, mirror),
                 ],
                 "REC.2100-PQ" => vec![xyz_to(&C::REC2020), ColorOp::Encode(T::Pq)],
+                "REC.2100-HLG-1000nit" => hlg_1000().to_vec(),
                 "ST2084-P3-D65" => vec![xyz_to(&C::P3_D65), ColorOp::Encode(T::Pq)],
                 _ => return Err(ColorError::Unsupported(format!("OCIO builtin `{style}`"))),
             }

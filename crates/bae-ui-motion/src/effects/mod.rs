@@ -27,13 +27,9 @@ mod warp_grid;
 
 pub(crate) use plugin_ui::color_picker as plugin_color_picker;
 
-use std::sync::{Arc, RwLock};
-
-use bae_app::{Registry, Resources};
-use bae_effects::EffectInfo;
-use bae_model::{EffectDef, EffectParamDef, ParamKind, PrimPath, PrimType, Stage};
+use bae_model::{EffectDef, EffectParamDef, PrimPath, PrimType, Stage};
 use bae_render::effect::registry_id;
-use bae_ui::i18n::{self, Lang};
+use bae_ui::i18n;
 use bae_ui::menu::{MenuItemSpec, MenuPos};
 use bae_ui::{ActionHandler, Invocation, PanelContext};
 use serde_json::json;
@@ -82,171 +78,12 @@ pub(crate) fn register_i18n() {
     )]);
 }
 
-/// The app's effect registries (definitions and catalog entries), as an app
-/// resource for the panels and menus.
-#[derive(Clone)]
-pub struct EffectRegistries {
-    /// Parameter definitions (built-in and plugin effects).
-    pub defs: Arc<Registry<EffectDef>>,
-    /// Catalog entries of built-in effects (Chinese names, keywords).
-    pub infos: Arc<Registry<EffectInfo>>,
-}
-
-impl std::fmt::Debug for EffectRegistries {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("EffectRegistries").finish_non_exhaustive()
-    }
-}
-
-impl EffectRegistries {
-    /// The definition of `match_name`.
-    pub fn def(&self, match_name: &str) -> Option<Arc<EffectDef>> {
-        self.defs.get(&registry_id(match_name))
-    }
-
-    /// The catalog entry of `match_name` (built-in effects).
-    pub fn info(&self, match_name: &str) -> Option<Arc<EffectInfo>> {
-        self.infos.get(&registry_id(match_name))
-    }
-}
-
-/// The registries every panel sees; also kept process-wide for code without
-/// resources at hand (property labels in the timeline).
-static GLOBAL: RwLock<Option<EffectRegistries>> = RwLock::new(None);
-
-pub(crate) fn set_global(registries: EffectRegistries) {
-    bae_anim::set_effect_params(Arc::new(ParamNames(registries.clone())));
-    *GLOBAL.write().unwrap() = Some(registries);
-}
-
-/// Parameter names for expressions (`effect("Gaussian Blur")("Blurriness")`,
-/// `("模糊度")` as zh AE writes it) from the effect definitions.
-struct ParamNames(EffectRegistries);
-
-impl bae_anim::EffectParams for ParamNames {
-    fn id(&self, match_name: &str, name: &str) -> Option<u32> {
-        let def = self.0.def(match_name)?;
-        let named = |is: &dyn Fn(&EffectParamDef) -> bool| def.params.iter().find(|p| is(p));
-        // The effect's own Chinese names first: the shared translations have
-        // not all of them ("Contrast" is missing there).
-        let info = self.0.info(match_name);
-        let zh = |id: u32| {
-            let names = info.as_ref().map_or(&[][..], |i| &i.param_names_zh);
-            names.iter().any(|(i, zh)| *i == id && zh == name)
-        };
-        named(&|p| p.name == name || p.match_name.as_deref() == Some(name))
-            .or_else(|| named(&|p| zh(p.id)))
-            .or_else(|| named(&|p| i18n::translation(&p.name) == Some(name)))
-            .map(|p| p.id)
-    }
-
-    fn name(&self, match_name: &str, id: u32) -> Option<String> {
-        let def = self.0.def(match_name)?;
-        def.param(id).map(|p| p.name.clone())
-    }
-
-    fn count(&self, match_name: &str) -> Option<usize> {
-        Some(ae_params(&*self.0.def(match_name)?).count())
-    }
-
-    fn id_at(&self, match_name: &str, index: usize) -> Option<u32> {
-        let def = self.0.def(match_name)?;
-        ae_params(&def).nth(index.checked_sub(1)?).map(|p| p.id)
-    }
-
-    fn position(&self, match_name: &str, id: u32) -> Option<usize> {
-        param_position(&*self.0.def(match_name)?, id)
-    }
-
-    fn defaults(&self, match_name: &str) -> Vec<(u32, bae_model::Value)> {
-        let Some(def) = self.0.def(match_name) else {
-            return Vec::new();
-        };
-        // A point whose default is a fraction of the layer is not the same
-        // on every layer.
-        def.params
-            .iter()
-            .filter(|p| {
-                p.flags.point_default_space() == bae_model::effect::PointDefaultSpace::Pixels
-            })
-            .filter_map(|p| Some((p.id, p.default.clone()?)))
-            .collect()
-    }
-
-    fn counts(&self, match_name: &str, id: u32) -> bool {
-        let def = self.0.def(match_name);
-        let kind = def.as_ref().and_then(|def| Some(&def.param(id)?.kind));
-        matches!(kind, Some(ParamKind::Slider { integer: true, .. }))
-    }
-
-    fn shares(&self, match_name: &str) -> Vec<(u32, [f64; 2])> {
-        let Some(def) = self.0.def(match_name) else {
-            return Vec::new();
-        };
-        let range = |p: &EffectParamDef| match &p.kind {
-            ParamKind::Slider {
-                valid_min,
-                valid_max,
-                display,
-                ..
-            } if display == "fraction" => Some([*valid_min, *valid_max]),
-            _ => None,
-        };
-        // Those of 0 to 100 are percentages as they are.
-        def.params
-            .iter()
-            .filter_map(|p| Some((p.id, range(p)?)))
-            .filter(|(_, r)| r[1] > r[0] && *r != [0.0, 100.0])
-            .collect()
-    }
-
-    fn range(&self, match_name: &str, id: u32) -> Option<[f64; 2]> {
-        self.0.def(match_name)?.param(id)?.kind.range()
-    }
-
-    fn is_plugin(&self, match_name: &str) -> bool {
-        // (BAE's own CC Particle World reads the Opacity Map there.)
-        let def = self.0.def(match_name);
-        def.is_some_and(|def| def.plugin.is_some() || match_name == "CC Particle World")
-    }
-}
-
-/// The parameters AE lists for `def`, in its order: `effect("X")(n)` is the
-/// n-th (group ends count, AE 26.2.1). BAE's own helpers have no place:
-/// a built-in effect's hidden parameters without an AE matchName (the
-/// Input Stage menu beside each layer parameter, the values Lumetri Color's
-/// custom controls edit). A plugin's parameters all count.
-pub(crate) fn ae_params(def: &EffectDef) -> impl Iterator<Item = &EffectParamDef> {
-    def.params
-        .iter()
-        .filter(|p| def.plugin.is_some() || p.match_name.is_some() || !p.flags.hidden)
-}
-
-/// AE's 1-based position of parameter `id` of `def` (`None`: a helper AE
-/// does not list, or no such parameter).
-pub(crate) fn param_position(def: &EffectDef, id: u32) -> Option<usize> {
-    ae_params(def).position(|p| p.id == id).map(|i| i + 1)
-}
-
-/// The effect registries of `resources`, or the process-wide ones.
-pub(crate) fn registries(resources: &Resources) -> Option<EffectRegistries> {
-    resources.get::<EffectRegistries>().cloned().or_else(global)
-}
-
-fn global() -> Option<EffectRegistries> {
-    GLOBAL.read().unwrap().clone()
-}
-
-/// The app's definition of `match_name` (the process-wide registries), for
-/// code without resources at hand (reading presets on a worker).
-pub(crate) fn definition(match_name: &str) -> Option<Arc<EffectDef>> {
-    global()?.def(match_name)
-}
-
-/// Whether the UI shows Chinese.
-fn chinese() -> bool {
-    i18n::lang() == Lang::Zh
-}
+use bae_effects::registries::chinese;
+use bae_effects::registries::global;
+pub use bae_effects::registries::{
+    EffectRegistries, ae_params, definition, param_label, param_label_of, param_position,
+    registries,
+};
 
 /// Localized effect name of `match_name` (AE directory, then the definition).
 pub(crate) fn effect_name(match_name: &str, def: Option<&EffectDef>) -> String {
@@ -369,17 +206,6 @@ pub(crate) fn instance_name(stage: &bae_model::Stage, effect: &bae_model::PrimPa
     }
 }
 
-/// Localized label of `param` of effect `match_name`.
-pub(crate) fn param_label(match_name: &str, param: &EffectParamDef) -> String {
-    if chinese()
-        && let Some(info) = global().and_then(|r| r.info(match_name))
-        && let Some((_, zh)) = info.param_names_zh.iter().find(|(id, _)| *id == param.id)
-    {
-        return zh.clone();
-    }
-    i18n::tr(&param.name).to_owned()
-}
-
 /// The edits (`attr.set_many`) that follow the user's since revision `before`
 /// ([`bae_aex::effect::dialog::before`]), as in AE: a color picked for an effect
 /// BAE draws sets the sliders it stands for ([`bae_effects::picked_sliders`]).
@@ -421,14 +247,6 @@ pub fn picked_colors(
     edits
 }
 
-/// Localized label of parameter `id` of the effect at `effect` (the
-/// timeline's property names); `None` when the effect is unknown.
-pub fn param_label_of(match_name: &str, id: u32) -> Option<String> {
-    let def = global()?.def(match_name)?;
-    let param = def.param(id)?;
-    Some(param_label(match_name, param))
-}
-
 /// Localized popup options of `param` of effect `match_name`.
 pub(crate) fn option_labels(match_name: &str, param: &EffectParamDef) -> Vec<String> {
     let bae_model::effect::ParamKind::Popup { options } = &param.kind else {
@@ -462,7 +280,31 @@ pub(crate) fn popup_items(
     {
         return items;
     }
+    if let Some((items, _)) = ocio_menu(stage, effect, def, param, 0) {
+        return items;
+    }
     option_labels(&def.match_name, param)
+}
+
+/// A menu of an OCIO effect in a project OCIO manages the colors of, and the item it is at with
+/// the value `n`: they are the project's configuration's.
+pub(crate) fn ocio_menu(
+    stage: &Stage,
+    effect: &PrimPath,
+    def: &EffectDef,
+    param: &EffectParamDef,
+    n: i64,
+) -> Option<(Vec<String>, i64)> {
+    if !def.match_name.starts_with("ADBE OCIO ") {
+        return None;
+    }
+    let project = bae_render::project_working_space(stage).ocio_project()?;
+    let prim = stage.prim(effect);
+    let display = prim
+        .as_ref()
+        .and_then(|p| p.value(&bae_model::effect::param_attr(2))?.as_f64());
+    let at = (n, display.map_or(1, |v| v as i64));
+    bae_effects::ocio_menu(&def.match_name, param.id, project, at)
 }
 
 /// Large plug-ins can rename over a thousand controls in one operation.
@@ -494,6 +336,99 @@ pub(crate) fn instance_controls(
             .or_insert_with(|| Rc::new(dialog::controls(stage, effect)))
             .clone()
     }))
+}
+
+/// Gives `param` the name its plug-in gave it in an instance.
+pub(crate) fn rename(param: &mut EffectParamDef, control: &bae_aex::effect::dialog::ParamUi) {
+    // (A checkbox with its text beside the box has none there either.)
+    if !param.flags.nameless || !control.name.trim().is_empty() {
+        param.name.clone_from(&control.name);
+    }
+}
+
+/// Where Effect Controls write what a checkbox is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum BoxText {
+    /// In the name column, like any parameter's name.
+    Name,
+    /// Beside the box; the name column is empty.
+    Beside,
+    /// Its name in the name column, and this beside the box.
+    Both(String),
+}
+
+/// [`BoxText`] of checkbox `param` of `def`, as AE has it: a plug-in (`plugin`, when it is
+/// installed) says it itself, for AE's own effects there is a list.
+pub(crate) fn box_text(
+    def: &EffectDef,
+    param: &EffectParamDef,
+    plugin: Option<&bae_aex::effect::AexEffect>,
+) -> BoxText {
+    if param.flags.nameless {
+        return BoxText::Beside;
+    }
+    if def.plugin.is_some() || bae_model::effect::is_pseudo(&def.match_name) {
+        let beside = plugin.and_then(|fx| fx.beside_box(param.id));
+        let beside = beside.filter(|text| !text.trim().is_empty());
+        return beside.map_or(BoxText::Name, |text| BoxText::Both(text.to_owned()));
+    }
+    match bae_effects::box_text(&def.match_name, param.id) {
+        bae_effects::BoxText::Name => BoxText::Name,
+        bae_effects::BoxText::Beside => BoxText::Beside,
+        bae_effects::BoxText::Both(en, zh) => {
+            BoxText::Both(if chinese() { zh } else { en }.to_owned())
+        }
+    }
+}
+
+/// The layers a layer parameter of `effect` can be set to, as AE's menu has them
+/// (26.2.1): by number and name, without cameras and lights, whose numbers are left out.
+pub(crate) fn layer_choices(stage: &Stage, effect: &PrimPath) -> Vec<(PrimPath, String)> {
+    let layers = layer_of(effect)
+        .and_then(|l| bae_motion::query::owning_comp(stage, &l))
+        .map(|comp| bae_motion::query::comp_layers(stage, &comp))
+        .unwrap_or_default();
+    let has_picture = |l: &PrimPath| {
+        let kind = bae_motion::query::layer_kind(stage, l);
+        !matches!(kind.as_deref(), Some("camera" | "light"))
+    };
+    (1..)
+        .zip(layers)
+        .filter(|(_, l)| has_picture(l))
+        .map(|(n, l)| {
+            let name = bae_motion::query::display_name_of(stage, &l);
+            (l, format!("{n}. {name}"))
+        })
+        .collect()
+}
+
+/// For a layer parameter `attr` of `effect`: the attribute that says how much of the
+/// layer is read, and what it starts as.
+pub(crate) fn layer_stage(stage: &Stage, effect: &PrimPath, attr: &str) -> Option<(String, i64)> {
+    let (_, param) = param_of(stage, effect, attr)?;
+    matches!(param.kind, bae_model::effect::ParamKind::Layer).then_some(())?;
+    let menu = bae_model::effect::param_attr(bae_model::effect::layer_stage_id(param.id));
+    let first = param_of(stage, effect, &menu).and_then(|(_, p)| p.default);
+    Some((menu, stage_number(first)))
+}
+
+/// The entry of [`bae_model::effect::LAYER_STAGES`] `value` is, from 1.
+pub(crate) fn stage_number(value: Option<bae_model::Value>) -> i64 {
+    let menu = value.and_then(|v| v.as_f64());
+    menu.map_or(1, |n| (n.round() as i64).clamp(1, 3))
+}
+
+/// Whether `attr` of `effect` is no parameter but how much of the layer of one is read
+/// ([`bae_model::effect::layer_stage_id`]): AE has no row for it.
+pub(crate) fn is_layer_stage(stage: &Stage, effect: &PrimPath, attr: &str) -> bool {
+    let first = bae_model::effect::layer_stage_id(0);
+    let Some(id) = bae_model::effect::param_id(attr).filter(|id| *id > first) else {
+        return false;
+    };
+    let layer = bae_model::effect::param_attr(id - first);
+    param_of(stage, effect, &layer)
+        .is_some_and(|(_, p)| matches!(p.kind, bae_model::effect::ParamKind::Layer))
+        && param_of(stage, effect, attr).is_none_or(|(_, p)| p.flags.hidden)
 }
 
 /// The items of `attr` when it is a popup of the effect `effect` (the
@@ -585,7 +520,7 @@ impl EffectDrag {
         match self {
             EffectDrag::Effect(m) => apply(cx, layers, m),
             EffectDrag::Preset(source, parts) => {
-                crate::presets::apply_to_layers(cx, layers, source, parts)
+                crate::presets::apply_to_selection(cx, layers, source, parts)
             }
             EffectDrag::Existing(effects) => {
                 let own: Vec<PrimPath> = effects
@@ -681,7 +616,11 @@ pub(crate) fn reorder_index(
 /// The layers of `layers` that can take an effect (AE: not lights or
 /// cameras; audio layers only audio effects), and whether a light or camera
 /// was left out.
-fn applicable(cx: &PanelContext<'_>, layers: &[PrimPath], audio: bool) -> (Vec<PrimPath>, bool) {
+pub(crate) fn applicable(
+    cx: &PanelContext<'_>,
+    layers: &[PrimPath],
+    audio: bool,
+) -> (Vec<PrimPath>, bool) {
     let mut refused = false;
     let layers = layers
         .iter()
@@ -701,7 +640,7 @@ fn applicable(cx: &PanelContext<'_>, layers: &[PrimPath], audio: bool) -> (Vec<P
 }
 
 /// Whether `match_name` is an audio effect (the only kind audio layers take).
-fn is_audio(cx: &PanelContext<'_>, match_name: &str) -> bool {
+pub(crate) fn is_audio(cx: &PanelContext<'_>, match_name: &str) -> bool {
     registries(cx.resources)
         .and_then(|r| r.def(match_name))
         .is_some_and(|d| d.category == "Audio")
@@ -869,7 +808,7 @@ pub(crate) fn remove_all_enabled(cx: &bae_ui::menu::MenuContext<'_>) -> bool {
 /// How an effect's menu title sorts: as itself in English; in Chinese
 /// lowercased with each character as its pinyin, so Chinese names fall among
 /// the Latin ones as in AE 26 (场深度 before Cryptomatte, #730).
-fn menu_sort_key(title: &str) -> String {
+pub(crate) fn menu_sort_key(title: &str) -> String {
     if bae_ui::i18n::lang() != bae_ui::i18n::Lang::Zh {
         return title.to_owned();
     }
@@ -931,6 +870,129 @@ fn listed_category(category: &str) -> &str {
 /// Menu ids of plug-in effects.
 const PLUGIN_ITEM: &str = "motion.effect.plugin.";
 
+/// The plug-ins' effects (BAE plug-ins, AE plug-ins) that the Effect menu has beside
+/// those of AE's directory.
+fn of_plugins(
+    defs: &bae_app::Registry<bae_model::EffectDef>,
+) -> Vec<std::sync::Arc<bae_model::EffectDef>> {
+    let known: std::collections::HashSet<&str> = directory().iter().map(|e| e.match_name).collect();
+    defs.snapshot()
+        .iter()
+        .map(|entry| entry.item().clone())
+        .filter(|def| def.plugin.is_some() && !known.contains(def.match_name.as_str()))
+        .filter(|def| def.category != bae_model::effect::UNLISTED)
+        .collect()
+}
+
+/// An effect in the menu that opens on a layer.
+struct InMenu {
+    title: String,
+    match_name: String,
+    /// Not greyed: BAE has it.
+    there: bool,
+}
+
+/// The categories of the Effect menu, sorted by their localized names as in the menu bar.
+fn menu_categories(plugins: &[std::sync::Arc<bae_model::EffectDef>]) -> Vec<String> {
+    let mut all: Vec<String> = crate::catalog::effect_categories()
+        .iter()
+        .map(|c| (*c).to_owned())
+        .collect();
+    let mut known: std::collections::HashSet<&str> = all.iter().map(String::as_str).collect();
+    let more: Vec<String> = plugins
+        .iter()
+        .map(|def| listed_category(&def.category))
+        .filter(|c| known.insert(c))
+        .map(str::to_owned)
+        .collect();
+    all.extend(more);
+    all.sort_by_cached_key(|c| bae_ui::tr(c).to_owned());
+    all
+}
+
+/// The effects of a category as in the menu bar: After Effects' own, then the plug-ins'.
+fn menu_effects(
+    category: &str,
+    plugins: &[std::sync::Arc<bae_model::EffectDef>],
+    defs: Option<&bae_app::Registry<bae_model::EffectDef>>,
+) -> [Vec<InMenu>; 2] {
+    let has = |name: &str| defs.is_some_and(|d| d.contains(&registry_id(name)));
+    let own = directory().iter().filter(|e| e.category == category);
+    let own = own.map(|e| InMenu {
+        title: bae_ui::tr(e.name).to_owned(),
+        match_name: e.match_name.to_owned(),
+        there: has(e.match_name),
+    });
+    let more = plugins
+        .iter()
+        .filter(|def| listed_category(&def.category) == category);
+    let more = more.map(|def| InMenu {
+        title: bae_ui::tr(&def.name).to_owned(),
+        match_name: def.match_name.clone(),
+        there: true,
+    });
+    let mut both = [own.collect::<Vec<_>>(), more.collect()];
+    for part in &mut both {
+        part.sort_by_cached_key(|e| menu_sort_key(&e.title));
+    }
+    both
+}
+
+/// What the Effect menu has below Remove All, in the menu that opens on a layer: a
+/// submenu for each category. Choosing an effect puts it on the selected layers.
+pub(crate) fn layer_menu(ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
+    let defs = registries(cx.resources).map(|r| r.defs);
+    let plugins = defs.as_deref().map(of_plugins).unwrap_or_default();
+    let may = !bae_ui::read_only::ProjectReadOnly::of(cx.resources);
+    for category in menu_categories(&plugins) {
+        common::long_submenu(ui, bae_ui::tr(&category), &mut |ui| {
+            let [own, more] = menu_effects(&category, &plugins, defs.as_deref());
+            let line = !own.is_empty() && !more.is_empty();
+            for (i, effect) in own.iter().chain(&more).enumerate() {
+                if line && i == own.len() {
+                    ui.separator();
+                }
+                let button = egui::Button::new(effect.title.as_str());
+                if ui.add_enabled(may && effect.there, button).clicked() {
+                    cx.invoke_with(APPLY, json!({"match_name": effect.match_name}));
+                    ui.close();
+                }
+            }
+        });
+    }
+}
+
+/// [`layer_menu`] as lines of a system menu.
+pub(crate) fn native_layer_menu(
+    cx: &PanelContext<'_>,
+    enabled: bool,
+) -> Vec<bae_ui::native_menu::Item> {
+    use bae_ui::native_menu::Item;
+    let defs = registries(cx.resources).map(|r| r.defs);
+    let plugins = defs.as_deref().map(of_plugins).unwrap_or_default();
+    let may = enabled && !bae_ui::read_only::ProjectReadOnly::of(cx.resources);
+    menu_categories(&plugins)
+        .iter()
+        .map(|category| {
+            let [own, more] = menu_effects(category, &plugins, defs.as_deref());
+            let line = !own.is_empty() && !more.is_empty();
+            let item = |effect: InMenu| {
+                let params = json!({"match_name": effect.match_name});
+                let run = bae_ui::action::Invocation::with_params(APPLY, params);
+                Item::command(&effect.title, may && effect.there, run)
+            };
+            let mut items: Vec<Item> = own.into_iter().map(item).collect();
+            items.extend(line.then_some(Item::Separator));
+            items.extend(more.into_iter().map(item));
+            Item::Submenu {
+                label: bae_ui::tr(category).to_owned(),
+                enabled: enabled && !items.is_empty(),
+                items,
+            }
+        })
+        .collect()
+}
+
 /// Plug-in effects (BAE plug-ins, AE plug-ins) not in AE's directory, in the
 /// Effect menu under their category, as AE lists installed plug-ins.
 pub(crate) fn publish_plugin_menu(
@@ -942,13 +1004,8 @@ pub(crate) fn publish_plugin_menu(
     let Some((path, levels, category)) = EFFECT_MENU.get() else {
         return;
     };
-    let known: std::collections::HashSet<&str> = directory().iter().map(|e| e.match_name).collect();
-    let items: Vec<(String, MenuItemSpec)> = defs
-        .snapshot()
-        .iter()
-        .map(|entry| entry.item().clone())
-        .filter(|def| def.plugin.is_some() && !known.contains(def.match_name.as_str()))
-        .filter(|def| def.category != bae_model::effect::UNLISTED)
+    let items: Vec<(String, MenuItemSpec)> = of_plugins(defs)
+        .into_iter()
         .map(|def| {
             let mut at = levels.clone();
             at.push(*category);
@@ -1018,6 +1075,8 @@ mod tests;
 
 #[cfg(test)]
 mod directory_tests {
+    use bae_app::Registry;
+
     use super::*;
 
     /// A plug-in effect AE does not list joins the Effect menu under its

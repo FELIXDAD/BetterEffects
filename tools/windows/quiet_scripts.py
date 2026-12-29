@@ -17,6 +17,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bae_window import C, U, W, Bae, Results, open_project, until  # noqa: E402
+from use_mouse import Mouse  # noqa: E402
 
 WRITE = {"scripting_expressions.allow_scripts_to_write_files": True}
 ASK = "for (var i = 0, t = ''; i < 3; i += 1) { t += system.callSystem('ping -n 2 127.0.0.1'); } t.length;"
@@ -89,11 +90,18 @@ def main():
     U.ShowWindow(bae.window, 9)
     bae.front()
 
-    # Window ▸ Create Nulls From Paths.jsx.
-    said = bae.tool("script_run", source="app.executeCommand(524331); 'asked';")
-    time.sleep(6)
+    # As a person opens it: its menu item is only for the window (a script is told so).
+    # It opens among the panels on the right; its own menu undocks it.
+    mouse = Mouse(bae, "")
+    mouse.menu("Window", "Create Nulls From Paths.jsx")
+    time.sleep(3)
+    mouse.hand.click(mouse.middle("^Create Nulls From Paths · Panel Menu$"))
+    mouse.settle()
+    bae.shot("panel menu")
+    mouse.hand.click(mouse.middle("^Undock Panel$"))
+    time.sleep(5)
     bae.shot("floating")
-    results.add(edge(), f"a floating panel has its line all around: {said[:120]}")
+    results.add(edge(), "a floating panel has its line all around")
     results.end(bae)
 
 
