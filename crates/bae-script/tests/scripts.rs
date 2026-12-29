@@ -297,6 +297,43 @@ fn a_choice_the_script_makes_is_told_to_it() {
     );
 }
 
+/// Which of the classes a layer is of (AE 26.2.1): text and shapes are no AVLayer, though they have
+/// what one has.
+#[test]
+fn layers_are_of_one_class() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 100, 100, 1, 2, 25), all = c.layers, said = [];
+        var layers = [all.addSolid([1, 0, 0], "s", 50, 50, 1), all.addNull(), all.addShape(), all.addText("x"),
+            all.addCamera("cam", [0, 0]), all.addLight("li", [0, 0])];
+        var classes = [AVLayer, ShapeLayer, TextLayer, CameraLayer, LightLayer];
+        for (var i = 0; i < layers.length; i++) {
+            for (var k = 0, is = []; k < classes.length; k++) if (layers[i] instanceof classes[k]) is.push(classes[k].name);
+            said.push(is.join("+") + " " + layers[i].constructor.name + " " + (layers[i].source === null));
+        }
+        // What footage, text and shapes have in common.
+        layers[2].threeDLayer = true; layers[3].blendingMode = BlendingMode.ADD;
+        said.concat([layers[2].threeDLayer, layers[2].hasVideo, layers[3].blendingMode === BlendingMode.ADD, typeof layers[3].openInViewer,
+            typeof layers[2].calculateTransformFromPoints, typeof layers[4].calculateTransformFromPoints])
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            "AVLayer AVLayer false",
+            "AVLayer AVLayer false",
+            "ShapeLayer ShapeLayer true",
+            "TextLayer TextLayer true",
+            "CameraLayer CameraLayer true",
+            "LightLayer LightLayer true",
+            true,
+            true,
+            true,
+            "function",
+            "function",
+            "undefined"
+        ]))
+    );
+}
+
 #[test]
 fn creates_comps_and_layers_like_ae() {
     let mut fx = Fx::new();
@@ -1914,6 +1951,54 @@ fn layer_and_path_parameters_are_indices() {
         [was, e.property(1).layerSource, e.property(2).layerSource, e.property(3).layerSource === undefined, bad]
     "#);
     assert_eq!(out, norm(json!([1, 3, 1, true, true])));
+}
+
+/// Who writes a script for the run is told which lines After Effects reads otherwise than the
+/// standard; a user who runs one, and a panel's own code, are not.
+#[test]
+fn a_run_names_the_lines_read_from_left_to_right() {
+    let mut fx = Fx::new();
+    let source = "var n = 1;\nvar s = n == 1 ? 'one' : n == 2 ? 'two' : 'many';\nvar t = n || 0 && 0;\nvar u = n || 0 && 1;\n[s, t, 1 | 2 & 1];";
+    let told = fx.script(source, json!({}));
+    assert_eq!(told.error, None);
+    assert_eq!(told.result, json!(["two", 0, 1]));
+    let begins: Vec<&str> = (told.warnings.iter())
+        .map(|w| w.split_once(" without").unwrap().0)
+        .collect();
+    assert_eq!(
+        begins,
+        [
+            "Line 2: nested conditions",
+            "Lines 3, 4: `&&` and `||`",
+            "Line 5: `|`, `^` and `&`"
+        ]
+    );
+    for by in [json!({"by_user": true}), json!({"session": "main"})] {
+        assert_eq!(fx.script(source, by).warnings, [""; 0]);
+    }
+    let written = "var n = 1;\n[n == 1 ? 'one' : (n == 2 ? 'two' : 'many'), n || (0 && 0), n && 0 || 2, 1 | (2 & 1)];";
+    let same = fx.script(written, json!({}));
+    assert_eq!(same.result, json!(["one", 1, 2, 1]));
+    assert_eq!(same.warnings, [""; 0]);
+}
+
+/// The match names, names and order of the properties of shapes, text and layers: what AE 26.2.1
+/// (in English) says to the same script.
+#[test]
+fn properties_are_named_and_ordered_as_in_after_effects() {
+    let out = Fx::new().ok(include_str!("compat/property-tree.jsx"));
+    let ours: Vec<&str> = out.as_str().unwrap().lines().collect();
+    let theirs: Vec<&str> = include_str!("compat/property-tree.txt").lines().collect();
+    for (n, (a, b)) in ours.iter().zip(&theirs).enumerate() {
+        assert_eq!(
+            a,
+            b,
+            "line {}, after {:?}",
+            n + 1,
+            &theirs[n.saturating_sub(3)..n]
+        );
+    }
+    assert_eq!(ours.len(), theirs.len());
 }
 
 /// Text ▸ Path Options and More Options as AE 26.2.1 has them: where they are,

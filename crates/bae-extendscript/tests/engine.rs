@@ -452,6 +452,77 @@ fn objects_arrays_and_for_in() {
     );
 }
 
+/// What ExtendScript lets pass where the standard does not (AE 26.2.1).
+#[test]
+fn what_after_effects_reads_too() {
+    for (src, says) in [
+        ("function f(a, b,) { return f.length } return f()", "2"),
+        (
+            "return (function (a,\n b,\n) { return arguments.length })(1, 2,)",
+            "2",
+        ),
+        (r"return '\u{41}'", "u{41}"),
+        (r"return '\u41 \u00zz \u'", "u41 u00zz u"),
+        (r"return '\x4 \xzz \x41'", "x4 xzz A"),
+        ("return 'a\\\nb' + 'c\\\r\nd'", "a\nbc\nd"),
+    ] {
+        assert_eq!(run(src), says, "{src}");
+    }
+    for src in ["function f(,) {}", "function f(a,, b) {}"] {
+        assert!(error(src).message.contains("Expected: identifier"), "{src}");
+    }
+}
+
+/// ExtendScript goes through conditions, through `&&` with `||` and through `&`, `^` with `|` from
+/// left to right (each measured in AE 26.2.1).
+#[test]
+fn conditions_and_logic_go_from_left_to_right() {
+    for (src, says) in [
+        ("true ? 'a' : true ? 'b' : 'c'", "b"),
+        ("true ? '' : true ? 'b' : 'c'", "c"),
+        ("true ? 'a' : (true ? 'b' : 'c')", "a"),
+        ("false ? 1 : false ? 2 : true ? 3 : 4", "3"),
+        ("false ? 1 : true ? 0 : false ? 3 : 4", "4"),
+        ("true ? 'a' : false || true ? 'b' : 'c'", "b"),
+        ("true || false && false", "false"),
+        ("true || 0 && 'x'", "x"),
+        ("'a' || ('b' && 'c')", "a"),
+        ("0 || 1 && 2 || 0 && 5", "5"),
+        ("0 && 1 || 1 && 0 || 7", "7"),
+        ("1 | 2 & 0", "0"),
+        ("8 | 6 & 3", "2"),
+        ("1 ^ 3 & 2", "2"),
+        ("1 | 1 ^ 1 & 0", "0"),
+        ("1 | 1 ^ 1", "0"),
+        // As in the standard.
+        ("5 & 6 == 6", "1"),
+        ("2 == 2 < 2", "false"),
+        ("1 + 1 == 2 && 1", "1"),
+        ("true ? 1 : 2, 9", "9"),
+    ] {
+        assert_eq!(run(&format!("return ({src})")), says, "{src}");
+    }
+    // What is assigned in a branch, and how often each side is asked.
+    for (src, says) in [
+        ("var x = 0; true ? x = 1 : x = 2; return x", "1"),
+        ("var x = 0; false ? x = 1 : x = 2; return x", "2"),
+        ("var x = 0, y = true ? 7 : x = 5; return y + ',' + x", "7,0"),
+        (
+            "var n = 0; function f(v) { n++; return v } true ? f(1) : f(2) ? f(3) : f(4); return n",
+            "2",
+        ),
+        (
+            "var n = 0; function f(v) { n++; return v } f(0) || f(1) && f(0) || f(2); return n",
+            "4",
+        ),
+    ] {
+        assert_eq!(run(src), says, "{src}");
+    }
+    // Eval and Function read alike.
+    assert_eq!(run("return eval(\"1 || 0 && 'x'\")"), "x");
+    assert_eq!(run("return new Function(\"return 1 || 0 && 'x'\")()"), "x");
+}
+
 #[test]
 fn strings_numbers_and_math() {
     assert_eq!(
@@ -1364,4 +1435,29 @@ fn objects_that_are_called() {
         error("var o = {}; o('b')").message,
         "ReferenceError: Function Object is undefined"
     );
+}
+
+/// The scripts BAE comes with, its bridges and its tools say the same to After Effects and to
+/// who reads them by the standard: with the parentheses written.
+#[test]
+fn our_own_scripts_read_the_same_either_way() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut open: Vec<_> = ["plugins", "bridges", "tools"]
+        .map(|dir| root.join(dir))
+        .into();
+    let mut read = 0;
+    while let Some(dir) = open.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                open.push(path);
+            } else if path.extension().is_some_and(|e| e == "jsx" || e == "js") {
+                let source = std::fs::read_to_string(&path).unwrap();
+                let otherwise = bae_extendscript::read_otherwise(&source);
+                assert_eq!(otherwise, [], "{}", path.display());
+                read += 1;
+            }
+        }
+    }
+    assert!(read > 30, "{read}");
 }

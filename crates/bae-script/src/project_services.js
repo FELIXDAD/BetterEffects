@@ -433,7 +433,8 @@
   // Names in expressions that give an error (as when a layer is renamed).
   project.autoFixExpressions = function (old, now) {__lib.host("fixExpressions", {old:String(old), "new":String(now)});};
   // Once the script is done, in the app's Layer and Footage panels.
-  g.AVLayer.prototype.openInViewer = function () {
+  var media = Object.getPrototypeOf(g.AVLayer.prototype);
+  media.openInViewer = function () {
     if (this instanceof g.TextLayer || this instanceof g.ShapeLayer) return null;
     this.containingComp.openInViewer();
     host("post", {op:"openLayer", args:{layer:this._p}});
@@ -572,7 +573,7 @@
   g.CompItem.prototype.saveDraftFrameToPng = g.CompItem.prototype.saveFrameToPng;
   // The transform that puts a layer's upper left, upper right and lower left
   // corners at three points (AE 26.2.1).
-  g.AVLayer.prototype.calculateTransformFromPoints = function () {
+  media.calculateTransformFromPoints = function () {
     var refused = "After Effects error: Unable to call \u201ccalculateTransformFromPoints\u201d because ", points = arguments, i;
     if (points.length !== 3) throw new Error(refused + "the call requires 3 parameters.");
     for (i = 0; i < 3; i++) {

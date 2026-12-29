@@ -165,7 +165,7 @@ pub const GROUPS: &[Group] = &[
             field(
                 8,
                 "ADBE Blend Ranges",
-                "Use Source's Blend Ranges",
+                "Use Blend Ranges from Source",
                 "使用源的混合范围",
                 Switch(true),
             ),

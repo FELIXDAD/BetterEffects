@@ -31,6 +31,19 @@ impl From<LexError> for SyntaxError {
 
 type R<T> = Result<T, SyntaxError>;
 
+/// How tightly an operator binds in the standard that AE has at one level
+/// with others.
+fn standard(op: &str) -> Option<(Mixed, u8)> {
+    Some(match op {
+        "||" => (Mixed::Logic, 1),
+        "&&" => (Mixed::Logic, 2),
+        "|" => (Mixed::Bits, 3),
+        "^" => (Mixed::Bits, 4),
+        "&" => (Mixed::Bits, 5),
+        _ => return None,
+    })
+}
+
 /// Parses a whole script.
 pub fn parse(src: &str) -> R<Script> {
     crate::with_stack(|| parse_here(src, false))
@@ -42,13 +55,36 @@ pub fn parse_host(src: &str) -> R<Script> {
     crate::with_stack(|| parse_here(src, true))
 }
 
+/// What AE's scripts read from left to right where the standard does not, when
+/// nobody wrote parentheses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Mixed {
+    /// `a ? b : c ? d : e`
+    Conditions,
+    /// `a || b && c`
+    Logic,
+    /// `a | b & c`
+    Bits,
+}
+
+/// The lines of `src` that say something else here than in the standard's
+/// JavaScript; none of what has a syntax error.
+pub fn read_otherwise(src: &str) -> Vec<(Mixed, u32)> {
+    let read = || -> R<Vec<(Mixed, u32)>> {
+        let mut p = Parser::new(src)?;
+        p.body()?;
+        Ok(p.otherwise)
+    };
+    let mut lines = crate::with_stack(read).unwrap_or_default();
+    lines.sort_unstable();
+    lines.dedup();
+    lines
+}
+
 fn parse_here(src: &str, host: bool) -> R<Script> {
     let mut p = Parser::new(src)?;
     p.host = host;
-    let mut body = Vec::new();
-    while p.cur.tok != Tok::Eof {
-        body.push(p.statement()?);
-    }
+    let body = p.body()?;
     Ok(Script {
         body,
         directives: std::mem::take(&mut p.lx.directives),
@@ -76,6 +112,8 @@ struct Parser<'s> {
     deepest: u32,
     /// Host code ([`parse_host`]).
     host: bool,
+    /// See [`read_otherwise`].
+    otherwise: Vec<(Mixed, u32)>,
 }
 
 impl<'s> Parser<'s> {
@@ -88,7 +126,16 @@ impl<'s> Parser<'s> {
             depth: 0,
             deepest: 0,
             host: false,
+            otherwise: Vec::new(),
         })
+    }
+
+    fn body(&mut self) -> R<Vec<Stmt>> {
+        let mut body = Vec::new();
+        while self.cur.tok != Tok::Eof {
+            body.push(self.statement()?);
+        }
+        Ok(body)
     }
 
     fn advance(&mut self) -> R<Token> {
@@ -535,12 +582,11 @@ impl<'s> Parser<'s> {
     fn function(&mut self, name: Option<Name>, line: u32, start: usize) -> R<Arc<Function>> {
         self.expect("(")?;
         let mut params = Vec::new();
-        if !self.is(")") {
-            loop {
-                params.push(self.ident()?);
-                if !self.eat(",")? {
-                    break;
-                }
+        // (A comma after the last one is allowed, as in calls.)
+        while !self.is(")") {
+            params.push(self.ident()?);
+            if !self.eat(",")? {
+                break;
             }
         }
         self.expect(")")?;
@@ -578,6 +624,11 @@ impl<'s> Parser<'s> {
 
     fn assignment_inner(&mut self, no_in: bool) -> R<Expr> {
         let target = self.conditional(no_in)?;
+        self.assigned(target, no_in)
+    }
+
+    /// `target`, or what is assigned to it.
+    fn assigned(&mut self, target: Expr, no_in: bool) -> R<Expr> {
         let op = match &self.cur.tok {
             Tok::Punct("=") => None,
             Tok::Punct(p)
@@ -604,23 +655,32 @@ impl<'s> Parser<'s> {
         })
     }
 
+    /// AE reads `a ? b : c ? d : e` as `(a ? b : c) ? d : e`.
     fn conditional(&mut self, no_in: bool) -> R<Expr> {
-        let test = self.binary(0, no_in)?;
-        if !self.eat("?")? {
-            return Ok(test);
+        let mut test = self.binary(0, no_in)?;
+        let mut links = 0;
+        while self.is("?") {
+            if links > 0 {
+                self.otherwise.push((Mixed::Conditions, self.cur.line));
+            }
+            self.advance()?;
+            self.link(&mut links)?;
+            let then = self.assignment(false)?;
+            self.expect(":")?;
+            let otherwise = if self.host {
+                self.assignment(no_in)?
+            } else {
+                let value = self.binary(0, no_in)?;
+                self.assigned(value, no_in)?
+            };
+            test = Expr::Cond(Box::new(test), Box::new(then), Box::new(otherwise));
         }
-        let then = self.assignment(false)?;
-        self.expect(":")?;
-        let otherwise = self.assignment(no_in)?;
-        Ok(Expr::Cond(
-            Box::new(test),
-            Box::new(then),
-            Box::new(otherwise),
-        ))
+        Ok(test)
     }
 
     /// The binary operator at the cursor and its precedence (higher binds
-    /// tighter).
+    /// tighter). In AE `&&` binds no tighter than `||`, and `&` and `^` no
+    /// tighter than `|`: they go from left to right.
     fn binary_op(&self, no_in: bool) -> Option<(u8, &'static str)> {
         let tok: &'static str = match &self.cur.tok {
             Tok::Punct(p) => p,
@@ -629,6 +689,8 @@ impl<'s> Parser<'s> {
             _ => return None,
         };
         let prec = match tok {
+            "||" | "&&" if !self.host => 1,
+            "|" | "^" | "&" if !self.host => 3,
             "||" => 1,
             "&&" => 2,
             "|" => 3,
@@ -648,9 +710,17 @@ impl<'s> Parser<'s> {
     fn binary(&mut self, min: u8, no_in: bool) -> R<Expr> {
         let mut left = self.unary()?;
         let mut links = 0;
+        // The operator so far that binds the least in the standard.
+        let mut loosest = u8::MAX;
         while let Some((prec, op)) = self.binary_op(no_in) {
             if prec <= min {
                 break;
+            }
+            if let Some((mixed, own)) = standard(op).filter(|_| !self.host) {
+                if own > loosest {
+                    self.otherwise.push((mixed, self.cur.line));
+                }
+                loosest = loosest.min(own);
             }
             self.link(&mut links)?;
             self.advance()?;
