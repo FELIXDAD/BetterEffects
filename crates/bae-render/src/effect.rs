@@ -1919,7 +1919,7 @@ pub const DEEP_GLOW_ID: &str = "bae.effects/deep-glow";
 pub const LONG_SHADOW_ID: &str = "bae.effects/long-shadow";
 
 /// Effect implementations by effect ID (match name).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct EffectLibrary {
     effects: FxHashMap<String, Arc<dyn Effect>>,
     /// Frame interpolation for Pixel Motion frame blending (not a listed

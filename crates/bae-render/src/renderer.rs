@@ -834,7 +834,7 @@ impl Renderer {
     pub fn footage_ahead(&self, comp: &RenderComp, request: &RenderRequest, within: Option<Time>) {
         let full_floats = self.footage_depth(request).full_floats;
         let drawn = (request.resolution.scale(), full_floats);
-        self.footage.ahead(comp, drawn, within);
+        self.footage.ahead(comp, drawn, within, &self.effects);
     }
 
     /// Has the footage of an export's frames, the first at `start`, ready before they are
@@ -845,7 +845,8 @@ impl Renderer {
         start: Time,
     ) -> crate::footage::Coming {
         let full_floats = self.footage_depth(request).full_floats;
-        (self.footage).coming(request.resolution.scale(), full_floats, start)
+        let scale = request.resolution.scale();
+        (self.footage).coming(scale, full_floats, start, self.effects.clone())
     }
 
     /// Shares a media library so footage frames are decoded and cached once for every consumer.

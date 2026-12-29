@@ -8,7 +8,7 @@ mod common;
 use std::path::Path;
 use std::sync::Arc;
 
-use bae_model::{PrimPath, Time, Value};
+use bae_model::{ParamKind, PrimPath, Time, Value};
 use bae_render::input::TrackMatte;
 use bae_render::testing::{read_pixels, with_pictures_kept_whole};
 use bae_render::{
@@ -227,12 +227,16 @@ fn bump_maps_are_made_of_all_the_colours_of_a_file() {
         file("green.png", true, false),
     );
     let whole = file("whole.png", false, true);
-    let mut draw = |name: &str, file: &Path| {
+    let draw = |name: &str, file: &Path| {
         let mut comp = RenderComp::new(PrimPath::new("/comps/main").unwrap(), 240, 160);
         let mut layer = picture("a", file);
+        // The bump map is the layer itself, as when the effect is put on.
+        let own = Value::PrimRef(layer.path.clone());
+        let def = common::builtin(name).registered_def();
+        let maps = (def.params.iter()).filter(|p| matches!(p.kind, ParamKind::Layer));
         layer.effects = vec![RenderEffect {
             path: layer.path.child("fx").unwrap(),
-            ..instance(name, Vec::new())
+            ..instance(name, maps.map(|p| (p.id, own.clone())).collect())
         }];
         comp.layers = vec![layer];
         let request = RenderRequest {
@@ -306,4 +310,116 @@ fn a_ball_needs_every_pixel_of_its_middle() {
     let there = |x: usize, y: usize| pixels[y * w as usize + x][3] > 0.5;
     let row: Vec<bool> = [18, 30, 42, 78].map(|x| there(x, 30)).to_vec();
     assert_eq!(row, [true, false, true, true]);
+}
+
+/// An effect that makes a picture opaque shows the colours its file has under transparent
+/// pixels (Shift Channels, AE 26.2.1): on the picture, on a comp with it, after an effect that
+/// changes the colours, and on an adjustment layer. A blur before it, or a scaled layer in the
+/// comp, leaves black there.
+#[test]
+fn what_a_file_hides_comes_up_with_its_alpha() {
+    let Some(gpu) = common::context() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("hides.png");
+    let [w, h] = PICTURE;
+    // Orange in the middle, green around it that is transparent.
+    let inside = |x: u32, y: u32| (40..200).contains(&x) && (30..130).contains(&y);
+    let data: Vec<u8> = (0..h)
+        .flat_map(|y| {
+            (0..w).flat_map(move |x| match inside(x, y) {
+                true => [250, 190, 60, 255],
+                false => [0, 255, 0, 0],
+            })
+        })
+        .collect();
+    let out = std::io::BufWriter::new(std::fs::File::create(&file).unwrap());
+    let mut encoder = png::Encoder::new(out, w, h);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&data).unwrap();
+    writer.finish().unwrap();
+
+    let comp = |name: &str, layers: Vec<RenderLayer>| {
+        let path = PrimPath::new(&format!("/comps/{name}")).unwrap();
+        let mut comp = RenderComp::new(path, w, h);
+        comp.layers = layers;
+        comp
+    };
+    let effect = |layer: &RenderLayer, id: &str, name: &str, params: Vec<(u32, Value)>| {
+        let path = layer.path.child(id).unwrap();
+        RenderEffect {
+            path,
+            ..instance(name, params)
+        }
+    };
+    let opaque = |layer: &RenderLayer| {
+        effect(
+            layer,
+            "opaque",
+            "ADBE Shift Channels",
+            vec![(1, Value::Int(9))],
+        )
+    };
+    let with = |mut layer: RenderLayer, before: &[(&str, Vec<(u32, Value)>)]| {
+        layer.effects = before
+            .iter()
+            .map(|(name, params)| effect(&layer, "before", name, params.clone()))
+            .chain([opaque(&layer)])
+            .collect();
+        layer
+    };
+    let nested = |change: &dyn Fn(&mut RenderLayer)| {
+        let mut layer = picture("a", &file);
+        change(&mut layer);
+        let inner = Arc::new(comp("inner", vec![layer]));
+        let path = PrimPath::new("/comps/main/layers/inner").unwrap();
+        RenderLayer::new(path, LayerContent::Comp(inner))
+    };
+    let adjustment = || {
+        let path = PrimPath::new("/comps/main/layers/adjust").unwrap();
+        let content = LayerContent::Solid {
+            color: [1.0; 4],
+            width: w,
+            height: h,
+        };
+        let mut layer = with(RenderLayer::new(path, content), &[]);
+        layer.adjustment = true;
+        vec![layer, picture("a", &file)]
+    };
+    let blur = ("ADBE Gaussian Blur 2", vec![(1, Value::Float(6.0))]);
+    let (green, black) = ([0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]);
+    let small = |l: &mut RenderLayer| l.transform = DAffine2::from_scale(DVec2::splat(0.7));
+    let cases = [
+        ("a picture", vec![with(picture("a", &file), &[])], green),
+        ("a comp", vec![with(nested(&|_| {}), &[])], green),
+        (
+            "after Invert",
+            vec![with(picture("a", &file), &[("ADBE Invert", Vec::new())])],
+            [1.0, 0.0, 1.0, 1.0],
+        ),
+        ("an adjustment layer", adjustment(), green),
+        (
+            "after a blur",
+            vec![with(picture("a", &file), &[blur])],
+            black,
+        ),
+        ("a scaled layer", vec![with(nested(&small), &[])], black),
+    ];
+    for (what, layers, expected) in cases {
+        let request = RenderRequest {
+            purpose: RenderPurpose::Final,
+            ..RenderRequest::full()
+        };
+        let frame = renderer(&gpu)
+            .render_frame(&comp("main", layers), &request)
+            .unwrap();
+        assert!(frame.warnings.is_empty(), "{what}: {:?}", frame.warnings);
+        let got = read_pixels(&gpu, &frame.image).unwrap()[(155 * w + 235) as usize];
+        let off = got.iter().zip(expected).map(|(a, b)| (a - b).abs());
+        let most = off.fold(0.0, f32::max);
+        assert!(most < 0.02, "{what}: {got:?} for {expected:?}");
+    }
 }
