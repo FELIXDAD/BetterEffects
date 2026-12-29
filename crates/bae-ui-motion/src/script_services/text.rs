@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::{Result, io};
+use super::Result;
 
 /// `File.encoding`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -244,6 +244,7 @@ pub(super) fn bytes(text: &str, args: &Value) -> Result<Vec<u8>> {
 /// bytes it is.
 pub(super) fn write_over(file: &Path, at: u64, new: Result<Vec<u8>>) -> Result<usize> {
     let new = new?;
+    let io = |e: std::io::Error| e.to_string();
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .open(file)

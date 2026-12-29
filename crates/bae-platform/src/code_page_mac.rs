@@ -49,7 +49,7 @@ impl Text {
         let text = unsafe {
             CFStringCreateWithBytes(std::ptr::null(), bytes.as_ptr(), length, encoding, 0)
         };
-        (!text.is_null()).then_some(Text(text))
+        (!text.is_null()).then(|| Text(text))
     }
 
     fn all(&self) -> Range {
@@ -138,6 +138,11 @@ mod tests {
         assert_eq!(decode(page("MACINTOSH"), b"\x9f").unwrap(), "ü");
         assert_eq!(decode(page("Shift_JIS"), b"\x82\xa0").unwrap(), "あ");
         assert_eq!(named("nonsense"), None);
+        // Half a character, and bytes that are none.
+        for part in [&b"\xd6"[..], b"\xd6 ", b"\xff"] {
+            assert_eq!(character(page("GBK"), part), None, "{part:x?}");
+        }
+        assert_eq!(character(page("GBK"), b"\xa1\xc2").as_deref(), Some("÷"));
         assert_eq!(decode(page("GBK"), b"").unwrap(), "");
     }
 }
