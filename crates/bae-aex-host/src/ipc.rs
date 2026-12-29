@@ -1605,8 +1605,8 @@ pub enum RunnerError {
     Cancelled,
     /// NVIDIA's CUDA driver crashed under the plug-in, as it does when the
     /// graphics card has no memory left: the plug-in's runners start without CUDA
-    /// from now on ([`Runner::start_for`]), and it renders on the processor. Try
-    /// again.
+    /// ([`Runner::start_for`]) until there is room ([`with_cuda_again`]), and it renders
+    /// on the processor. Try again.
     CudaCrashed,
     /// The plug-in has a window open where the user does not see it, but is to
     /// ([`crate::windows`]): the runner was stopped. The next one is where they see it.
@@ -1856,9 +1856,29 @@ fn runner_line_level(line: &str) -> tracing::Level {
 /// runner starts without it, or every frame would stop one.
 static LEFT_OUT: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
 
-/// The plug-in files CUDA's driver crashed under ([`RunnerError::CudaCrashed`]).
-/// Others keep it: the driver's Direct3D side needs it itself.
-static WITHOUT_CUDA: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// The plug-in files CUDA's driver crashed under ([`RunnerError::CudaCrashed`]), how often,
+/// and whether they do without it now. Others keep it: the driver's Direct3D side needs it
+/// itself.
+static WITHOUT_CUDA: Mutex<Vec<(PathBuf, u32, bool)>> = Mutex::new(Vec::new());
+
+/// After so many crashes it is not for want of memory that CUDA crashes under a plug-in.
+const CUDA_CRASHES: u32 = 3;
+
+/// Whether the plug-in file `plugin` does without CUDA for now, and may have it again
+/// ([`with_cuda_again`]).
+pub fn waits_for_cuda(plugin: &Path) -> bool {
+    let without = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut all = without.iter();
+    all.any(|(p, crashes, now)| p == plugin && *now && *crashes < CUDA_CRASHES)
+}
+
+/// There is room on the graphics card again: the next runner of `plugin` starts with CUDA.
+pub fn with_cuda_again(plugin: &Path) {
+    let mut without = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
+    for (_, _, now) in without.iter_mut().filter(|(p, ..)| p == plugin) {
+        *now = false;
+    }
+}
 
 /// How long a runner whose output ended is given to finish exiting, so the
 /// crash message can say how it ended.
@@ -1992,7 +2012,7 @@ impl Runner {
 
     fn started(program: &Path, plugin: Option<&Path>, unseen: bool) -> Result<Runner, RunnerError> {
         let without = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
-        let cuda = plugin.filter(|p| !without.iter().any(|w| w == p));
+        let cuda = plugin.filter(|p| !without.iter().any(|(w, _, now)| w == p && *now));
         drop(without);
         let mut set: Vec<(&str, &str)> = Vec::new();
         if plugin.is_some() && cuda.is_none() {
@@ -2331,11 +2351,14 @@ impl Runner {
             && said.recv_timeout(CRASH_WAIT) == Ok(true)
         {
             tracing::warn!(
-                "{}: {why} in CUDA's driver; it runs without CUDA from now on",
+                "{}: {why} in CUDA's driver; it runs without CUDA for now",
                 plugin.display()
             );
             let mut all = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
-            all.push(plugin);
+            match all.iter_mut().find(|(p, ..)| *p == plugin) {
+                Some((_, crashes, now)) => (*crashes, *now) = (*crashes + 1, true),
+                None => all.push((plugin, 1, true)),
+            }
             drop(all);
             self.stop(why);
             return RunnerError::CudaCrashed;
@@ -3104,6 +3127,16 @@ mod tests {
         // Without it now, and what crashes then is the plug-in's.
         assert_eq!(end("again", "nvcuda64.dll", glow), own(7));
         assert_eq!(end("blur", "Blur.aex", blur), own(5));
+        // With room on the card it has CUDA again, but not for ever.
+        assert!(!waits_for_cuda(blur));
+        for crash in 2..=CUDA_CRASHES {
+            assert!(waits_for_cuda(glow), "{crash}");
+            with_cuda_again(glow);
+            assert!(!waits_for_cuda(glow));
+            assert_eq!(end(&format!("more{crash}"), "nvcuda64.dll", glow), cuda);
+        }
+        assert!(!waits_for_cuda(glow));
+        assert_eq!(end("last", "nvcuda64.dll", glow), own(7));
     }
 
     /// A runner that writes much more than a pipe holds to its error output
