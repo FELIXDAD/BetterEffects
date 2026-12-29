@@ -1186,6 +1186,12 @@ pub const REPLACEMENTS: &[Replacement] = &[
         by: bae_render::effect::LONG_SHADOW_ID,
         setting: "previews.laforge_by_bae",
     },
+    Replacement {
+        name: "Sapphire S_TextureFlux",
+        is: |effect| effect.match_name == "S_TextureFlux",
+        by: bae_render::effect::TEXTURE_FLUX_ID,
+        setting: "previews.sapphire_by_bae",
+    },
 ];
 
 /// One of [`REPLACEMENTS`].

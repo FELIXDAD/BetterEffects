@@ -218,7 +218,10 @@ BAE_GROUPS = {
         'Item::Info("For previews and exports. Effects that use Lens Iris, Lens Dirt, Clamp Chroma or a '
         'mask layer are still drawn by the plug-in.", ""), '
         'Item::P(b("previews.laforge_by_bae", "Draw Slow LaForge Effects with BAE\'s Algorithms (Faster)", true)), '
-        'Item::Info("For previews and exports: Crates Long Shadow. The project keeps the plug-in\'s effect.", "")])',
+        'Item::Info("For previews and exports: Crates Long Shadow. The project keeps the plug-in\'s effect.", ""), '
+        'Item::P(b("previews.sapphire_by_bae", "Draw Sapphire Effects with BAE\'s Algorithms (Faster)", true)), '
+        'Item::Info("For previews and exports. Effects that use Mocha masks, layer/path masks or unsupported modes '
+        'are still drawn by the plug-in.", "")])',
         {
             "Plug-ins": "插件",
             "Draw Deep Glow with BAE's Algorithm (Faster)": "Deep Glow 用 BAE 的算法（更快）",
@@ -227,6 +230,9 @@ BAE_GROUPS = {
             "Draw Slow LaForge Effects with BAE's Algorithms (Faster)": "LaForge 里慢的效果用 BAE 的算法（更快）",
             "For previews and exports: Crates Long Shadow. The project keeps the plug-in's effect.":
                 "预览和导出都用它，现在有 Crates Long Shadow。工程里存的还是插件的效果。",
+            "Draw Sapphire Effects with BAE's Algorithms (Faster)": "Sapphire 效果用 BAE 的算法（更快）",
+            "For previews and exports. Effects that use Mocha masks, layer/path masks or unsupported modes are still drawn by the plug-in.":
+                "预览和导出都用它。用到 Mocha 遮罩、图层/路径遮罩或暂未支持模式的效果，仍由原插件绘制。",
         },
     ),
     "startup_repair": (
