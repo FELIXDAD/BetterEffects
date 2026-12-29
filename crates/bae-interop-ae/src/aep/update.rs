@@ -1128,22 +1128,43 @@ fn leaf(out: &mut Vec<u8>, tag: &[u8; 4], raw: &[u8], before: &[u8], after: &[u8
     }
 }
 
+/// Writes `bytes` to `path`, where there is no file yet; none is left if that fails.
+fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = File::create_new(path)?;
+    let written = (file.write_all(bytes)).and_then(|()| bae_model::durable::sync_file(&file));
+    drop(file);
+    if written.is_err() {
+        fs::remove_file(path)?;
+    }
+    written
+}
+
 /// Stage in the destination directory. On overwrite, back up the exact
 /// previous bytes, refuse stale edits, then replace the destination atomically.
-/// Pass the bytes observed when opening the project for an in-place save.
+/// Pass the bytes observed when opening the project for an in-place save: where that file
+/// is gone (deleted, moved, renamed), the project is written there again, as After Effects
+/// 26.2.1 does, and those bytes are the backup.
 pub fn save_aep(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> io::Result<Option<PathBuf>> {
     body(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
         .as_micros();
+    let back_up = |old: &[u8]| {
+        let mut name = path
+            .file_stem()
+            .ok_or_else(|| io::Error::other("missing file name"))?
+            .to_owned();
+        name.push(format!(" BAE 备份 {stamp}.aep"));
+        let backup = path.with_file_name(name);
+        write_new(&backup, old).map(|()| backup)
+    };
     let temp = path.with_file_name(format!(".bae-{}-{stamp}.tmp", std::process::id()));
     let mut file = File::create_new(&temp)?;
     let result = (|| {
         file.write_all(bytes)?;
         bae_model::durable::sync_file(&file)?;
         drop(file);
-        let mut saved = None;
         match fs::symlink_metadata(path) {
             Ok(meta) => {
                 if !meta.is_file() {
@@ -1159,16 +1180,7 @@ pub fn save_aep(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> io::Resul
                 if !is_aep(&old) {
                     return Err(io::Error::other("the destination is not an AE project"));
                 }
-                let mut name = path
-                    .file_stem()
-                    .ok_or_else(|| io::Error::other("missing file name"))?
-                    .to_owned();
-                name.push(format!(" BAE 备份 {stamp}.aep"));
-                let backup = path.with_file_name(name);
-                let mut copy = File::create_new(&backup)?;
-                copy.write_all(&old)?;
-                bae_model::durable::sync_file(&copy)?;
-                drop(copy);
+                let backup = back_up(&old)?;
                 if fs::read(path)? != old {
                     return Err(io::Error::new(
                         io::ErrorKind::AlreadyExists,
@@ -1176,16 +1188,21 @@ pub fn save_aep(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> io::Resul
                     ));
                 }
                 fs::rename(&temp, path)?;
-                saved = Some(backup);
+                Ok(Some(backup))
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound && expected.is_none() => {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let saved = expected.map(back_up).transpose()?;
                 // A concurrent creator must never be overwritten without a backup.
-                fs::hard_link(&temp, path)?;
+                match fs::hard_link(&temp, path) {
+                    // exFAT and many shares have no links.
+                    Err(e) if e.kind() != io::ErrorKind::AlreadyExists => write_new(path, bytes)?,
+                    linked => linked?,
+                }
                 fs::remove_file(&temp)?;
+                Ok(saved)
             }
-            Err(e) => return Err(e),
+            Err(e) => Err(e),
         }
-        Ok(saved)
     })();
     if result.is_err() {
         fs::remove_file(temp)?;
