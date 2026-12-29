@@ -8027,3 +8027,31 @@ fn what_the_controls_of_levels_and_hue_saturation_show_is_in_their_data() {
         aep::encode(&rest, &defs).unwrap();
     }
 }
+
+/// A text animator's font axis (AE 26, `tests/aep/build_font_axis.jsx`), which BAE keeps: a project that
+/// is written anew has After Effects' name of the property after it. Without that After Effects 26.2.1
+/// says that the file is damaged, and opens nothing of it.
+#[test]
+fn a_kept_font_axis_does_not_damage_the_aep() {
+    use bae_interop_ae::{aep, export};
+    let bytes = fixture_bytes("font_axis");
+    let doc = aep::read_aep(&bytes, "p.aep").unwrap();
+    let mut stage = Stage::new();
+    bae_interop_ae::open_document_into(&doc, Path::new("p.aep"), &mut stage, &effects).unwrap();
+    let now = export::export(&stage, &Default::default());
+    let anew = aep::encode(&now, &ae_defs(&bytes)).unwrap();
+    // From the property's name to the next one.
+    let after = |bytes: &[u8]| -> Vec<u8> {
+        let name = b"ADBE Text VF Axis 1";
+        let at = bytes.windows(name.len()).position(|w| w == name).unwrap();
+        let rest = &bytes[at..];
+        let end = rest.windows(4).position(|w| w == b"tdmn").unwrap();
+        rest[..end].to_vec()
+    };
+    for (bytes, name) in [(&bytes, "字体轴 Weight"), (&anew, "Font Axis wght")] {
+        let property = after(bytes);
+        let has = |what: &[u8]| property.windows(what.len()).any(|w| w == what);
+        assert!(has(b"vfdn") && has(name.as_bytes()), "{name}");
+        assert!(has(b"value+50"), "with its expression");
+    }
+}
