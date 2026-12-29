@@ -365,10 +365,27 @@ fn an_edit_reaches_the_frames_that_are_not_on_screen() {
         eprintln!("{what}: {drawn:?} of {FRAMES} drawn again");
         if v.colors.len() == 1 {
             let most = [in_a, in_a, in_a, in_b, in_b];
-            // (The frame on screen can be drawn twice.)
-            let few = drawn.iter().zip(most).all(|(&n, most)| n <= most + 1);
+            // (The frame on screen can be drawn twice, and once more for its copy in RAM.)
+            let few = drawn.iter().zip(most).all(|(&n, most)| n <= most + 2);
             assert!(few, "{what}: {drawn:?} drawn again, {most:?} changed");
         }
+    }
+}
+
+/// An edit that comes between the frame on screen and its copy in RAM leaves it on the GPU
+/// alone. The cache is filled all the same: it waited for that one frame for ever.
+#[test]
+fn the_frame_on_screen_gets_into_ram_too() {
+    let Some(mut v) = Viewer::new() else {
+        return;
+    };
+    let (a, _) = v.comp("A", [1., 0., 0., 1.]);
+    v.fill((&a, 1));
+    v.picture((&a, 1), 0);
+    v.worker.lose_from_ram(RATE.frame_to_time(0));
+    let drawn = v.fill((&a, 1));
+    if v.colors.len() == 1 {
+        assert_eq!(drawn, 1);
     }
 }
 

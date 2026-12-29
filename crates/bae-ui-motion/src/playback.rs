@@ -1350,9 +1350,13 @@ impl PlaybackPreview {
                 requested,
             });
         }
+        // The frame on screen can be on the GPU alone: an edit that does not reach it came
+        // before its copy was in RAM. It is drawn again for that.
+        let shown_in_ram = (state.demand.as_ref())
+            .is_none_or(|d| state.cache.ram.contains(&d.scene.key.frame(d.at)));
         if let Some(demand) = state.demand.as_mut() {
             // Keep the displayed frame first while the worker fills this batch.
-            let displayed = Some(demand.at);
+            let displayed = Some(demand.at).filter(|_| shown_in_ram);
             demand.times.clear();
             demand.times.push(demand.at);
             demand.display_times = demand.times.len();
@@ -1514,6 +1518,15 @@ impl PlaybackPreview {
     pub(crate) fn ram_bytes_of_all(&self) -> u64 {
         let state = self.shared.state.lock().unwrap();
         state.cache.ram_budget.bytes()
+    }
+
+    /// The frame at `time` is on the GPU alone from now on.
+    #[cfg(test)]
+    pub(crate) fn lose_from_ram(&self, time: Time) {
+        let mut state = self.shared.state.lock().unwrap();
+        let key = state.cache.scene.as_ref().expect("a comp was shown");
+        let key = key.frame(time);
+        state.cache.ram.remove(&key);
     }
 
     /// The comps and resolutions kept that are not on screen, with how many frames each has.
