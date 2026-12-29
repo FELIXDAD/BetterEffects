@@ -451,9 +451,13 @@ fn members_are_there_under_their_names_written_together() {
         var e = l.property("ADBE Effect Parade").addProperty("ADBE Gaussian Blur 2");
         e.property(1).setValue(12);
         g.transform.rotation.setValue(30);
+        var m = l.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
         [root["Group 1"].name, g.content.matchName, v.stroke.strokeWidth.value, v.rectanglePath.size.value,
             g.transform.anchorPoint.value, g.property("ADBE Vector Transform Group").property("ADBE Vector Rotation").value,
             e.blurriness.value, l.property("ADBE Effect Parade").gaussianBlur.name, l.transform.xPosition.matchName,
+            // And asked for by them.
+            m.property("maskShape").matchName, m.property("maskOpacity").matchName, l.property("materialOption").matchName,
+            l.property("layerStyle").matchName, v.property("rectanglePath").matchName, String(g.property("nothing")),
             typeof g.contents, typeof v.stroke1, typeof v.fill, typeof g.transform.nothing, typeof root.toJSON2]
     "#);
     assert_eq!(
@@ -468,6 +472,12 @@ fn members_are_there_under_their_names_written_together() {
             12,
             "Gaussian Blur",
             "ADBE Position_0",
+            "ADBE Mask Shape",
+            "ADBE Mask Opacity",
+            "ADBE Material Options Group",
+            "ADBE Layer Styles",
+            "ADBE Vector Shape - Rect",
+            "null",
             "undefined",
             "undefined",
             "undefined",

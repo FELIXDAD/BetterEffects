@@ -1595,12 +1595,23 @@
     // (The class itself is asked too: it has no members. And who walks through a layer asks
     // groups what only properties have.)
     if (!owner._children || key in Property.prototype) return undefined;
+    // (Its name of old.)
+    if (key === "maskShape") key = "maskPath";
     var ofList = owner._list !== undefined;
     try {
       var list = owner._children();
       for (var i = 0; i < list.length; i++)
         if (calledBy(String(list[i].name), key, list[i] instanceof PropertyGroup, ofList)) return list[i];
     } catch (e) {} // One that was deleted has none.
+  }
+
+  function groupNamed(layer, key) {
+    if (layer._p === undefined) return undefined;
+    try {
+      var table = layer._table();
+      for (var i = 0; i < table.length; i++)
+        if (calledBy(table[i][0], key, /Options$|s$/.test(table[i][0]), false)) return table[i][2](layer);
+    } catch (e) {}
   }
 
   // A group whose members are those of `list()`, each made by `make`.
@@ -1646,7 +1657,7 @@
         if (c.name.toLowerCase() === key || String(c.matchName).toLowerCase() === key ||
             (c._alias && c._alias.indexOf(key) >= 0)) return c;
       }
-      return null;
+      return shortNamed(this, String(which)) || null;
     },
     canAddProperty: function () { return false; },
     addProperty: function () { unsupported("addProperty on " + this._n); },
@@ -2629,7 +2640,7 @@
         var p = table[i][2](this).property(which);
         if (p) return p;
       }
-      return null;
+      return groupNamed(this, String(which)) || null;
     },
     // `layer("opacity")` (AE 26.2.1; the native engine calls this).
     _called: function (which) { return this.property(which); },
@@ -2656,14 +2667,7 @@
     toJSON: function () { return { layer: this._p, name: H("nameOf", { path: this._p }) }; },
     toString: function () { return "[object " + this.constructor.name + "]"; },
   };
-  __lib.missing(Layer.prototype, function (layer, key) {
-    if (layer._p === undefined) return undefined;
-    try {
-      var table = layer._table();
-      for (var i = 0; i < table.length; i++)
-        if (calledBy(table[i][0], key, /Options$|s$/.test(table[i][0]), false)) return table[i][2](layer);
-    } catch (e) {}
-  });
+  __lib.missing(Layer.prototype, groupNamed);
   // Transform properties directly on the layer (`layer.position`), as AE allows.
   TRANSFORM.concat([AIMED_TRANSFORM[0]]).forEach(function (d) {
     // (Open: `shortcuts` has others for two of them. A plug-in's script is strict about that.)
