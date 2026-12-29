@@ -2,6 +2,7 @@
 //! renderer on the shared device and the `bae-ui` workbench.
 
 pub(crate) mod about;
+mod card_memory;
 pub(crate) mod clear_cache;
 pub(crate) mod crash_repair;
 pub(crate) mod downloads;

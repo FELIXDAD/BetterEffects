@@ -267,6 +267,58 @@ impl std::fmt::Display for Crowded {
     }
 }
 
+/// Who has how much of a graphics card's own memory, in bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shares {
+    /// BAE itself: its pictures, what it keeps for later and the movie decoders.
+    pub bae: u64,
+    /// The processes plug-ins draw in.
+    pub plugins: u64,
+    /// All other programs, and the one with the most, by name.
+    pub others: u64,
+    pub most: Option<(String, u64)>,
+    pub free: u64,
+}
+
+/// [`Shares`] now; `plugins` are the processes of BAE's plug-ins. `None` where the GPU
+/// uses the system's memory, or the system does not tell. Goes through all processes: tens
+/// of milliseconds.
+pub fn shares(plugins: &[u32]) -> Option<Shares> {
+    let memory = gpu_memory().filter(|memory| memory.beside.is_none())?;
+    let (users, used) = (system::graphics_card_users(), system::graphics_card_used()?);
+    let name = bae_platform::process::program_name;
+    Some(shares_of(
+        memory,
+        &users,
+        used,
+        (std::process::id(), plugins),
+        name,
+    ))
+}
+
+fn shares_of(
+    memory: GpuMemory,
+    users: &[(u32, u64)],
+    used: u64,
+    (bae, plugins): (u32, &[u32]),
+    name: impl Fn(u32) -> Option<String>,
+) -> Shares {
+    // (A counter of a program can be nonsense: more than there is.)
+    let users = || users.iter().filter(|user| user.1 <= memory.total);
+    let own = users().find(|user| user.0 == bae);
+    let own = own.map_or(memory.used, |user| user.1);
+    let of_plugins = users().filter(|user| plugins.contains(&user.0));
+    let of_plugins: u64 = of_plugins.map(|user| user.1).sum();
+    let mut others = users().filter(|user| user.0 != bae && !plugins.contains(&user.0));
+    Shares {
+        bae: own,
+        plugins: of_plugins,
+        others: used.saturating_sub(own + of_plugins),
+        most: others.find_map(|&(pid, bytes)| Some((name(pid)?, bytes))),
+        free: memory.total.saturating_sub(used),
+    }
+}
+
 static CROWDED: parking_lot::Mutex<Option<Crowded>> = parking_lot::Mutex::new(None);
 
 /// Whether the user should hear that other programs have the graphics card: once per run,
@@ -940,6 +992,34 @@ mod tests {
         let all = |budget, least| share_for_old_frames(card(0, budget), Some(budget), least, 0);
         assert_eq!(all(48 * gib, 3 * gib), 6 * gib);
         assert_eq!(all(4 * gib, 2 * gib), card(0, 4 * gib).limit() / 4);
+    }
+
+    #[test]
+    fn everybody_on_the_card_is_told_apart() {
+        let gib = 1u64 << 30;
+        let memory = GpuMemory {
+            used: 3 * gib,
+            budget: 7 * gib,
+            total: 8 * gib,
+            beside: None,
+        };
+        // Program 5 says more than the card has; what 9 is called nobody knows.
+        let users = [
+            (5, 90 * gib),
+            (1, 3 * gib),
+            (9, gib),
+            (7, gib / 2),
+            (2, gib / 2),
+            (3, gib / 4),
+        ];
+        let name = |pid| (pid != 9).then(|| format!("program {pid}"));
+        let shares = shares_of(memory, &users, 6 * gib, (1, &[2, 3, 4]), name);
+        assert_eq!((shares.bae, shares.plugins), (3 * gib, 3 * gib / 4));
+        assert_eq!((shares.others, shares.free), (9 * gib / 4, 2 * gib));
+        assert_eq!(shares.most, Some(("program 7".into(), gib / 2)));
+        // Windows says nothing of BAE's process: what it asked for.
+        let shares = shares_of(memory, &[], 4 * gib, (1, &[]), name);
+        assert_eq!((shares.bae, shares.others), (3 * gib, gib));
     }
 
     #[test]
