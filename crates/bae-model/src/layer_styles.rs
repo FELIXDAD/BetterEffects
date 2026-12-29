@@ -1015,7 +1015,7 @@ mod tests {
         assert_eq!(ask(&[(3, Value::Float(30.))], true), none(true));
         assert_eq!(ask(&[(4, Value::Bool(false))], false), none(true));
         let ranges = (SOURCE_BLEND_RANGES, Value::FloatList(vec![0.; 8]));
-        assert_eq!(ask(&[ranges.clone()], false), none(true));
+        assert_eq!(ask(std::slice::from_ref(&ranges), false), none(true));
         assert_eq!(ask(&[ranges, (8, Value::Bool(false))], false), none(false));
     }
 }

@@ -1487,6 +1487,8 @@ impl TimelinePanel {
         // Value.
         let eval = self.eval.get(cx.stage);
         let value = common::shown_value(eval, stage, session, path, attr, now);
+        let of = stage.prim(path).and_then(|v| v.prim_type().cloned());
+        let is_mask = attr == "path" && of == Some(bae_model::PrimType::MASK);
         if let Some(media) = &media {
             let vr = Rect::from_min_max(
                 pos2(l + cols.x(Column::Switches), rect.top()),
@@ -1537,8 +1539,9 @@ impl TimelinePanel {
                     .id_salt(id.with("val")),
             );
             common::clone_source_picker(&mut child, cx, path, id.with("source"));
-        } else if attr == "colors" {
-            // A gradient's Colors: AE's "Edit Gradient..." opens the editor.
+        } else if attr == "colors" || is_mask {
+            // A gradient's Colors: AE's "Edit Gradient..." opens the editor; a mask's
+            // Mask Path: "Shape..." opens the Mask Shape dialog.
             let vr = Rect::from_min_max(
                 pos2(l + cols.x(Column::Switches), rect.top()),
                 pos2(l + cols.end - 2.0, rect.bottom()),
@@ -1549,16 +1552,23 @@ impl TimelinePanel {
                     .layout(egui::Layout::left_to_right(egui::Align::Center))
                     .id_salt(id.with("val")),
             );
-            if widgets::link(&mut child, tr("Edit Gradient..."))
+            let opens = tr(["Edit Gradient...", "Shape..."][usize::from(is_mask)]);
+            if widgets::link(&mut child, opens)
                 .labeled(egui::WidgetType::Button, &prop_name)
                 .clicked()
                 && query::locked_layer_of(stage, path).is_none()
             {
-                crate::dialogs::gradient_editor(cx, std::slice::from_ref(path), now);
+                let these = std::slice::from_ref(path);
+                if is_mask {
+                    let kind = crate::dialogs::MaskKind::Shape;
+                    crate::dialogs::mask_value(cx, &info.path, these, now, kind);
+                } else {
+                    crate::dialogs::gradient_editor(cx, these, now);
+                }
             }
         } else if let Some(value) = value {
-            // AE: Scale's and Size's chain opens the Switches column, the
-            // value after it.
+            // AE: Scale's, Size's and Mask Feather's chain opens the Switches column,
+            // the value after it.
             let chained = query::chain_attr(stage, path, attr).is_some();
             let mut vr = Rect::from_min_max(
                 pos2(l + cols.x(Column::Switches), rect.top()),

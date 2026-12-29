@@ -66,7 +66,8 @@ pub(crate) fn of(prim_type: Option<&PrimType>, attr: &str) -> Option<&'static st
         "transform:scale_unlinked"
         | "animator:scale_unlinked"
         | "repeater:scale_unlinked"
-        | "size_unlinked" => "Constrain Proportions",
+        | "size_unlinked"
+        | "feather_unlinked" => "Constrain Proportions",
         "text:per_char_3d" => "Per-character 3D",
         "solid_color" => "Solid Color",
         // Masks and shapes.

@@ -2132,8 +2132,8 @@ pub(crate) mod tests {
     }
 
     /// What it costs a frame that the calls are made on another thread: in a row and by seeks,
-    /// one pass after the other with and without it. `BAE_BENCH_PROCESSOR`: the processor's
-    /// decoder, not the hardware's.
+    /// every other frame with and without it, so that whatever else the computer does falls on
+    /// both. `BAE_BENCH_PROCESSOR`: the processor's decoder, not the hardware's.
     #[test]
     #[ignore = "benchmark: needs BAE_BENCH_VIDEO and a quiet computer"]
     fn what_another_thread_costs() {
@@ -2148,32 +2148,36 @@ pub(crate) mod tests {
             let count = info.video.unwrap().frame_count.unwrap() as i64;
             let row: Vec<i64> = (0..count.min(96)).collect();
             let seeks: Vec<i64> = (0..24).map(|i| (i * 37 + 11) % count).collect();
-            for (what, frames) in [("in a row", row), ("seeks", seeks)] {
-                let mut passes = [Vec::new(), Vec::new()];
-                for pass in 0..12 {
-                    let here = pass % 2;
+            for (what, frames, passes) in [("in a row", row, 16), ("seeks", seeks, 16)] {
+                // By frame: how long it took there and here. (Frames differ among themselves.)
+                let mut took = vec![[Vec::new(), Vec::new()]; frames.len()];
+                for pass in 0..passes {
                     let mut source = AvSource::open(&path).unwrap();
-                    (source.system, source.stays_here) = (system, here == 1);
+                    source.system = system;
                     source.pixel_buffer(frames[0]).unwrap();
-                    let began = Instant::now();
-                    for &frame in &frames[1..] {
+                    for (i, &frame) in frames.iter().enumerate().skip(1) {
+                        let here = (i + pass) % 2;
+                        source.stays_here = here == 1;
+                        let began = Instant::now();
                         source.pixel_buffer(frame).unwrap();
+                        took[i][here].push(began.elapsed().as_secs_f64() * 1e3);
                     }
-                    let each = began.elapsed().as_secs_f64() * 1e3 / (frames.len() - 1) as f64;
-                    passes[here].push(each);
                 }
-                let [there, here] = passes.map(|mut p| {
-                    p.sort_by(f64::total_cmp);
-                    (p[0], (p[2] + p[3]) / 2.0)
-                });
+                let middle = |v: &mut Vec<f64>| {
+                    v.sort_by(f64::total_cmp);
+                    (v[(v.len() - 1) / 2] + v[v.len() / 2]) / 2.0
+                };
+                let each: Vec<[f64; 2]> = (took.iter_mut().skip(1))
+                    .map(|both| both.each_mut().map(middle))
+                    .collect();
+                let sum = |k: usize| each.iter().map(|e| e[k]).sum::<f64>() / each.len() as f64;
+                let mut more: Vec<f64> = each.iter().map(|[there, here]| there - here).collect();
                 println!(
-                    "COST {name} {what}: ms a frame, on this thread {:.3} (best {:.3}), on another {:.3} (best {:.3}): {:+.2} %, best {:+.2} %",
-                    here.1,
-                    here.0,
-                    there.1,
-                    there.0,
-                    (there.1 / here.1 - 1.0) * 100.0,
-                    (there.0 / here.0 - 1.0) * 100.0
+                    "COST {name} {what}: ms a frame, on this thread {:.3}, on another {:.3}: {:+.2} %; the middle frame {:+.3} ms",
+                    sum(1),
+                    sum(0),
+                    (sum(0) / sum(1) - 1.0) * 100.0,
+                    middle(&mut more)
                 );
             }
         }

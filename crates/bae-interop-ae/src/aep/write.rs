@@ -227,6 +227,19 @@ fn sequence_name(t: &PrimTree) -> Option<String> {
         part,
     ))
 }
+/// The frames of the sequence in alphabetical order whose first is the file at `path`, as they
+/// are played; only that one where its folder is not here.
+fn names_in_order(path: &str, first: &str) -> Vec<String> {
+    let frames = bae_model::asset::alphabetical_frames(std::path::Path::new(path));
+    let names: Vec<String> = (frames.unwrap_or_default().iter())
+        .filter_map(|f| Some(f.file_name()?.to_str()?.to_owned()))
+        .collect();
+    if names.is_empty() {
+        vec![first.to_owned()]
+    } else {
+        names
+    }
+}
 /// How many frames the numbered sequence `t` has.
 fn sequence_length(t: &PrimTree) -> i64 {
     let (_, rate) = timing_of(t);
@@ -1346,19 +1359,25 @@ impl<'a> Index<'a> {
             }
         }
         if model {
-            // Without them AE's own shadows and reflections of it are off.
-            let material =
-                names::encode_names(&["ADBE Material Options Group", "ADBE Casts Shadows"]);
-            let on = AttrSpec::with_value(Value::Float(1.));
-            let casts = match t.spec.attrs.get(&material) {
-                Some(a) if number(t, &material, 0.) != 0. || !a.keyframes.is_empty() => Some(a),
-                _ => flag(t, super::MODEL_SHADOWS, true).then_some(&on),
+            // (AE has its shadows off where nothing is said of them.)
+            let switches = match value(t, super::MODEL_OPTIONS) {
+                Some(Value::FloatList(own)) if own.len() == 4 => own.clone(),
+                _ => vec![1.; 4],
             };
+            let material = ["ADBE Material Options Group", "ADBE Casts Shadows"];
+            let material = names::encode_names(&material);
+            let ours = |a: &&AttrSpec| number(t, &material, 0.) != 0. || !a.keyframes.is_empty();
+            let ours = t.spec.attrs.get(&material).filter(ours);
             let mut group = Chunks::group("-_0_/-");
-            if let Some(a) = casts {
-                group.property("ADBE Casts Shadows", a, timing, [1.; 3])?;
+            for ((mn, unsaid), on) in super::MODEL_SWITCHES.into_iter().zip(switches) {
+                let own = AttrSpec::with_value(Value::Float(on));
+                let casts = ours.filter(|_| mn == "ADBE Casts Shadows");
+                // (Of the reflections AE always says something.)
+                let said = on != unsaid || mn == "ADBE Appears in Reflections";
+                if casts.is_some() || said {
+                    group.property(mn, casts.unwrap_or(&own), timing, [1.; 3])?;
+                }
             }
-            group.property("ADBE Appears in Reflections", &on, timing, [1.; 3])?;
             root.subgroup(mesh::COMPOSITING, group);
         }
         self.or_mark(
@@ -2026,7 +2045,13 @@ fn psd_layer(t: &PrimTree, path: &str) -> Option<PsdLayer> {
             let index = layers.as_ref().and_then(at);
             (index.map_or(NO_LAYER, |i| i as u32), Some(id))
         }
-        Err(_) => (u32::try_from(!*key).unwrap_or(NO_LAYER), None),
+        // (With the index alone, AE 26.2.1 finds the layer, but cuts one in a group by the
+        // mask of the group, which it leaves out when it imports the file.)
+        Err(_) => {
+            let index = u32::try_from(!*key).unwrap_or(NO_LAYER);
+            let record = layers.as_ref().and_then(|l| l.get(index as usize));
+            (index, record.and_then(|(id, _)| *id))
+        }
     };
     let name = layers
         .and_then(|l| l.get(index as usize).map(|(_, n)| n.clone()))
@@ -2038,6 +2063,13 @@ fn psd_layer(t: &PrimTree, path: &str) -> Option<PsdLayer> {
         name,
         canvas,
     })
+}
+
+/// When the file at `path` was modified, in milliseconds since 1970; `None`: it is not here.
+fn modified(path: &str) -> Option<i64> {
+    let at = std::fs::metadata(path).ok()?.modified().ok()?;
+    let since = at.duration_since(std::time::UNIX_EPOCH).ok()?;
+    i64::try_from(since.as_millis()).ok()
 }
 
 /// A PSD's layer records in order: Photoshop's id and the name.
@@ -2167,7 +2199,11 @@ fn asset(
             .zip(folder)
             .filter(|_| string(t, "kind") == Some("sequence"))
             .and_then(|(p, folder)| Some((folder, p.split_once('#')?)));
-        let sequence = numbers.is_some();
+        // In alphabetical order: the frames' names, listed.
+        let in_order = folder
+            .filter(|_| string(t, "kind") == Some("sequence") && pattern.starts_with("*."))
+            .map(|folder| (folder, names_in_order(path, file_name)));
+        let sequence = numbers.is_some() || in_order.is_some();
         let codec = importer.code;
         put(&mut s, 22, codec);
         s[63] = if w > 0 { importer.depth } else { 0 };
@@ -2202,8 +2238,13 @@ fn asset(
         }
         s[79] = 1;
         word(&mut s, 208, number(t, "file:size", 0.) as u32);
-        // When the file was modified: AE reads one of another time again.
-        if let Some(Value::Int(ms)) = value(t, "file:mtime") {
+        // When the file was modified: AE reads one of another time again. Where the project does
+        // not know it, the file says.
+        let known = match value(t, "file:mtime") {
+            Some(Value::Int(ms)) => Some(*ms),
+            _ => modified(path),
+        };
+        if let Some(ms) = known {
             word(&mut s, 118, (ms.div_euclid(1000) + super::MAC_EPOCH) as u32);
         }
         // Whether the file (a sequence: its folder) is there as the project
@@ -2217,8 +2258,8 @@ fn asset(
         s[115] = u8::from(!present);
         opt = importer.options(w, h, file_name, name(t));
         // One layer of a PSD: its index in the importer's options (AE finds
-        // the layer by it and fills in the rest: Photoshop's id, the bounds,
-        // the name), and Photoshop's id when BAE has it.
+        // the layer by it and fills in the rest: the bounds, the name), and
+        // Photoshop's id, which BAE has, or the file while it is there.
         if let Some(layer) = psd_layer(t, path).filter(|_| &codec == b"8BPS") {
             put(&mut opt, 14, (layer.index as i32).to_be_bytes());
             if let Some(id) = layer.id {
@@ -2301,8 +2342,21 @@ fn asset(
             settings::interpret(t, importer.movie && !sequence, &mut s);
         }
         let windows = path.as_bytes().get(1) == Some(&b':') || path.starts_with("//");
-        let mut names = Vec::new();
-        let target = if let Some((folder, (prefix, rest))) = numbers {
+        let mut after = Chunks::default();
+        let target = if let Some((folder, frames)) = in_order {
+            // Without this AE looks for numbers, finds none and says the footage is missing.
+            s[116] = 1;
+            word(&mut s, 168, 1);
+            word(&mut s, 172, u32::MAX);
+            word(&mut s, 176, u32::MAX);
+            let mut list = Chunks::default();
+            list.leaf(b"StVS", &(frames.len() as u32).to_le_bytes());
+            for name in &frames {
+                list.text(name);
+            }
+            after.list(b"StVc", list);
+            folder
+        } else if let Some((folder, (prefix, rest))) = numbers {
             // The folder, and where the numbers are in the names.
             let suffix = rest.trim_start_matches('#');
             let first = number(t, "sequence:first_frame", 0.) as u32;
@@ -2316,12 +2370,9 @@ fn asset(
             s[185] = u8::from(flag(t, "sequence:part", false));
             s[186] = u8::from(!prefix.is_empty());
             s[187] = u8::from(!suffix.is_empty());
-            names.extend(
-                [prefix, suffix]
-                    .into_iter()
-                    .filter(|n| !n.is_empty())
-                    .map(str::to_owned),
-            );
+            for name in [prefix, suffix].into_iter().filter(|n| !n.is_empty()) {
+                after.text(name);
+            }
             folder
         } else {
             path
@@ -2333,10 +2384,6 @@ fn asset(
         let ascend = u32::from(!sequence);
         let mut file = Chunks::default();
         file.leaf(b"alas",serde_json::json!({"ascendcount_base":ascend,"ascendcount_target":ascend,"fullpath":if windows{target.replace('/',"\\")}else{target.to_owned()},"platform":if windows{1}else{0},"server_name":"","server_volume_name":"","target_is_folder":sequence}).to_string().as_bytes());
-        let mut after = Chunks::default();
-        for n in &names {
-            after.text(n);
-        }
         alias = Some((file, after));
     } else {
         unreachable!("a placeholder without a file");

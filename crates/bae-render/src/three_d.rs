@@ -291,6 +291,8 @@ pub struct View {
     zoom: f64,
     /// What [`Self::SAME`] and [`Self::HIGHER`] are multiplied by.
     unit: f64,
+    /// Advanced 3D: layers are cut right where they meet.
+    advanced: bool,
 }
 
 impl View {
@@ -300,7 +302,8 @@ impl View {
     /// How much nearer the higher of two layers that pass through each other counts (AE 26.2.1).
     const HIGHER: f64 = 1e-4;
 
-    pub fn of(camera: &Camera) -> Self {
+    /// What `camera` sees, drawn by AE's Classic 3D renderer or the `advanced` one.
+    pub fn of(camera: &Camera, advanced: bool) -> Self {
         let axis = |axis: glam::DVec4, or| axis.truncate().normalize_or(or);
         let (eye, along) = (camera.eye(), camera.direction());
         let (zoom, unit) = match camera.projection {
@@ -318,6 +321,7 @@ impl View {
             along,
             zoom,
             unit,
+            advanced,
         }
     }
 
@@ -342,11 +346,14 @@ impl View {
 
     /// The plane that cuts a layer in the plane `cut` where it passes through one in the
     /// plane `by`, seen from the eye: beyond it, the layer is behind. `higher` is where
-    /// the cut layer is in the stack: above the other, or below it.
+    /// the cut layer is in the stack: above the other, or below it. `None`: `by` itself.
     ///
-    /// Measured in AE 26.2.1 to a hundredth of a pixel, for 24 directions of the seam,
+    /// Measured in AE 26.2.1's Classic 3D to a hundredth of a pixel, for 24 directions of the seam,
     /// angles of 2 to 85 degrees and six distances and lenses (`tests/ae/README.md`).
     fn seam(&self, cut: (DVec3, f64), by: (DVec3, f64), higher: bool) -> Option<(DVec3, f64)> {
+        if self.advanced {
+            return None;
+        }
         let away = by.0.dot(self.eye) + by.1;
         let more = match higher {
             true => Self::HIGHER,
@@ -947,7 +954,7 @@ mod tests {
 
     fn from(eye: DVec3, turned: f64) -> View {
         let world = DMat4::from_translation(eye) * DMat4::from_rotation_y(turned);
-        View::of(&Camera::new(world, 1000.0))
+        View::of(&Camera::new(world, 1000.0), false)
     }
 
     fn view() -> View {
@@ -1153,7 +1160,7 @@ mod tests {
             rect: Rect::from_size(300.0, 200.0),
         });
         let bounds = [IRect::new(0, 0, 400, 300); 2];
-        let order = draw_order(&plates, &bounds, &View::of(camera));
+        let order = draw_order(&plates, &bounds, &View::of(camera, false));
         assert_eq!(order.len(), 2, "not cut");
         order[1].item
     }
@@ -1187,11 +1194,72 @@ mod tests {
         assert_eq!(nearest(&front, middle, 0.0, 0.0), 1);
     }
 
-    /// Where the seam of a layer turned by `higher` through one turned by `lower` (degrees
-    /// about z, then y, then x) is on the screen: how far from the middle of the comp, towards
-    /// `at` degrees (0 right, 90 down).
-    fn seam(camera: &Camera, middle: DVec3, lower: DVec3, higher: DVec3, at: f64) -> f64 {
-        let plates = [lower, higher].map(|turn| Plate {
+    /// Layers that lie in one plane, their places worked out through parents that are turned,
+    /// moved and scaled (or a collapsed pre-comp), and through the way back from the comp to the
+    /// parent, as an expression goes: each a little off by rounding, and still the stack decides.
+    #[test]
+    fn rounding_does_not_take_layers_out_of_their_plane() {
+        let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+        let mut random = |from: f64, to: f64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            from + (to - from) * ((seed >> 11) as f64 / (1u64 << 53) as f64)
+        };
+        let camera = Camera::default_for(1920, 1080, 1.0);
+        let mut off = 0;
+        for _ in 0..500 {
+            let mut turned =
+                DMat4::from_translation(DVec3::new(960.0, 540.0, random(-900.0, 3000.0)));
+            for _ in 0..3 {
+                turned *= DMat4::from_rotation_y(random(-3.0, 3.0))
+                    * DMat4::from_rotation_x(random(-3.0, 3.0))
+                    * DMat4::from_scale(DVec3::splat(random(0.3, 1.7)))
+                    * DMat4::from_translation(DVec3::new(
+                        random(-90.0, 90.0),
+                        random(-90.0, 90.0),
+                        random(-90.0, 90.0),
+                    ));
+            }
+            let back = turned.inverse();
+            let plates: Vec<Plate> = (0..6)
+                .map(|i| {
+                    let at = DVec3::new(random(-300.0, 300.0), random(-300.0, 300.0), 0.0);
+                    let at = match i % 2 {
+                        0 => at,
+                        _ => back.transform_point3(turned.transform_point3(at)),
+                    };
+                    Plate {
+                        matrix: turned
+                            * DMat4::from_translation(at)
+                            * DMat4::from_rotation_z(random(-3.0, 3.0))
+                            * DMat4::from_translation(DVec3::new(-200.0, -200.0, 0.0)),
+                        rect: Rect::from_size(400.0, 400.0),
+                    }
+                })
+                .collect();
+            let (normal, offset) = plane_of(&plates[0]).unwrap();
+            let corner = plates[5]
+                .matrix
+                .transform_point3(DVec3::new(400.0, 0.0, 0.0));
+            off += usize::from(normal.dot(corner) + offset != 0.0);
+            let bounds = vec![IRect::new(0, 0, 1920, 1080); plates.len()];
+            for order in [
+                draw_order(&plates, &bounds, &View::of(&camera, false)),
+                depth_order(&plates, &View::of(&camera, true)),
+            ] {
+                assert!(order.iter().map(|f| f.item).eq(0..6), "{order:?}");
+                assert!(order.iter().all(|f| f.clips.is_empty()));
+            }
+        }
+        assert!(off > 200, "only {off} of 500 were off at all");
+    }
+
+    /// Where the seam of two layers through each other is on the screen, the lower one turned by
+    /// the first of `turns` (degrees about z, y, x) and the higher one by the second: how far from
+    /// the middle of the comp, towards `at` degrees (0 right, 90 down).
+    fn seam(camera: &Camera, middle: DVec3, turns: [DVec3; 2], at: f64, advanced: bool) -> f64 {
+        let plates = turns.map(|turn| Plate {
             matrix: DMat4::from_translation(middle)
                 * DMat4::from_rotation_z(turn.x.to_radians())
                 * DMat4::from_rotation_y(turn.y.to_radians())
@@ -1199,7 +1267,7 @@ mod tests {
                 * DMat4::from_translation(DVec3::new(-150.0, -150.0, 0.0)),
             rect: Rect::from_size(300.0, 300.0),
         });
-        let order = depth_order(&plates, &View::of(camera));
+        let order = depth_order(&plates, &View::of(camera, advanced));
         let cut = order.iter().find(|f| !f.clips.is_empty()).expect("cut");
         let [a, b, c, _] = cut.clips[0];
         // The two places of the cut beside the layer's middle, on the screen.
@@ -1255,7 +1323,17 @@ mod tests {
             (y(50.0), y(30.0), 0.0, 1.090),
         ] {
             let what = format!("{higher} through {lower}");
-            near(seam(&small, middle, lower, higher, at), aes, &what);
+            near(seam(&small, middle, [lower, higher], at, false), aes, &what);
+        }
+        // Advanced 3D cuts them where they meet, whichever is higher.
+        for turns in [
+            [flat, y(5.0)],
+            [flat, y(-45.0)],
+            [y(5.0), flat],
+            [y(-45.0), y(45.0)],
+        ] {
+            let found = seam(&small, middle, turns, 0.0, true);
+            assert!(found.abs() < 1e-6, "{turns:?}: {found}");
         }
         // A seam in every direction: towards the nearer half, less what the higher one gets.
         for (degrees, aes) in [
@@ -1275,21 +1353,37 @@ mod tests {
             let turned = DVec3::new(degrees, 45.0, 0.0);
             let square = Camera::default_for(400, 400, 1.0);
             let middle = DVec3::new(200.0, 200.0, 0.0);
-            let found = seam(&square, middle, flat, turned, degrees);
+            let found = seam(&square, middle, [flat, turned], degrees, false);
             near(found, aes - 0.0555, &format!("a seam at {degrees}"));
         }
         // From a wider comp's camera, through other lenses, and nearer to the camera.
         let wide = Camera::default_for(1920, 300, 1.0);
         let at = DVec3::new(960.0, 150.0, 0.0);
-        near(seam(&wide, at, flat, y(2.0), 0.0), -6.639, "1920 wide");
-        near(seam(&wide, at, y(2.0), flat, 0.0), 8.635, "1920 wide");
+        near(
+            seam(&wide, at, [flat, y(2.0)], 0.0, false),
+            -6.639,
+            "1920 wide",
+        );
+        near(
+            seam(&wide, at, [y(2.0), flat], 0.0, false),
+            8.635,
+            "1920 wide",
+        );
         for zoom in [200.0, 2000.0] {
             let eye = DVec3::new(200.0, 150.0, -555.5556);
             let lens = Camera::new(DMat4::from_translation(eye), zoom);
-            near(seam(&lens, middle, y(2.0), flat, 0.0), 2.588, "a lens");
+            near(
+                seam(&lens, middle, [y(2.0), flat], 0.0, false),
+                2.588,
+                "a lens",
+            );
         }
         let closer = middle - DVec3::Z * 300.0;
-        near(seam(&small, closer, y(2.0), flat, 0.0), 1.729, "closer");
+        near(
+            seam(&small, closer, [y(2.0), flat], 0.0, false),
+            1.729,
+            "closer",
+        );
     }
 
     /// In one plane, turned from the camera or not, the stack is the order.

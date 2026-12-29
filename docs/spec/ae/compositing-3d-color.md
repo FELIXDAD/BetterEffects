@@ -1306,6 +1306,7 @@
   - Does **not** occur between layers separated by any group-breaking layer (AE-CMP-406), or between a 3D layer and a layer inside a non-collapsed precomp.
   - The intersection edge is antialiased per the layer's Quality setting (Best = antialiased).
   - Where the edge is (measured, AE 26.2.1, Mac, 2026-12-29: 24 directions of the edge, angles between the layers of 2° to 90°, comps 400 to 1920 wide, other lenses and distances; the rule fits all within 0.02 px). Let a layer's nearness at a pixel be zoom ÷ depth. Each layer's nearness is read one pixel farther left where the layer's right side is the nearer one, and one pixel farther up where its bottom is; the higher layer gets 0.0001 more. The layer with the greater nearness shows. So a layer turned by 45° through one that faces the camera is cut 1 px to the right of the line where they meet when its right side is the nearer one, and on the line when its left side is; at 2° the higher layer has 1.6 px more.
+  - That is Classic 3D. Advanced 3D (`ADBE Calder`, measured the same day) cuts layers right on the line where they meet, whichever is higher. Parallel layers there are told apart from somewhere between 0.001 and 0.01 px on; nearer than that their pixels are mixed.
   - Shadows cast across intersections leave a gap near the intersection line whose width depends on the shadow-map resolution (AE-CMP-408).
 - **Priority:** P0
 - **Owner:** bae-render

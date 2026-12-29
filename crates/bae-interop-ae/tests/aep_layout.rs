@@ -2196,8 +2196,7 @@ fn psd_items(nodes: &[Node<'_>], out: &mut Vec<PsdFields>) {
 /// One layer of a PSD as footage is written where AE keeps it (t29: the
 /// PSD imported with its layers at the canvas's size and at their own, and
 /// whole): the layer's index (a group's records counted), whether it keeps
-/// the canvas's size. Photoshop's id BAE does not know when it has the
-/// index (AE fills it in when it opens the project).
+/// the canvas's size. Photoshop's id is in the PSD, which is not here.
 #[test]
 fn psd_layers_are_laid_out_as_ae() {
     let ae = fixture("t29");
@@ -2340,7 +2339,20 @@ fn psd_layers_keyed_by_id_are_written_with_their_index() {
     psd_items(&top(&bytes), &mut items);
     // Id 2 is the second layer from the bottom: index 1, named "b" in the
     // file (not as the asset was).
-    assert!(items.contains(&(1, 1, 2, 2, 1, "b".into())), "{items:?}");
+    let second = (1, 1, 2, 2, 1, "b".into());
+    assert!(items.contains(&second), "{items:?}");
+    // From an AE project BAE has the index alone: the id is the file's.
+    let index = bae_model::Value::Int(!1);
+    set(asset, bae_model::psd::LayerImage::KEY, index);
+    let bytes = aep::encode(&doc, &lookup).unwrap();
+    let mut items = vec![];
+    psd_items(&top(&bytes), &mut items);
+    assert!(items.contains(&second), "{items:?}");
+    set(
+        asset,
+        bae_model::psd::LayerImage::KEY,
+        bae_model::Value::Int(2),
+    );
     // The file gone: the index of no layer, and the layer's name, by which AE
     // finds it when the index is wrong.
     std::fs::remove_dir_all(&dir).unwrap();

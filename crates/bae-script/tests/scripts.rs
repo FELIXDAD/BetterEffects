@@ -860,9 +860,6 @@ fn stroke_dashes_are_added_by_scripts() {
     assert_eq!(out, norm(json!([10, 40, 20, 2, 30, true, "Dash"])));
 }
 
-/// AE's property trees for shape contents and text animators, added and
-/// edited through `addProperty`, with AE's values (menu numbers); items and
-/// layers are the same objects each time.
 /// X and Y Rotation of a text animator, with Per-character 3D and without (AE 26.2.1).
 #[test]
 fn a_text_animator_takes_each_rotation() {
@@ -896,6 +893,9 @@ fn a_text_animator_takes_each_rotation() {
     );
 }
 
+/// AE's property trees for shape contents and text animators, added and
+/// edited through `addProperty`, with AE's values (menu numbers); items and
+/// layers are the same objects each time.
 #[test]
 fn shape_contents_text_animators_and_object_identity() {
     let mut fx = Fx::new();
@@ -1051,7 +1051,7 @@ fn effect_parameters_are_numbered_as_in_ae() {
         e.property(3).setValue(6);
         [e.numProperties, e.property(3).name, e.property("Property").value, e.property("Property").propertyIndex];
     "#);
-    assert_eq!(got, norm(json!([3, "Property", 6, 3])));
+    assert_eq!(got, norm(json!([4, "Property", 6, 3])));
 }
 
 #[test]
@@ -1468,6 +1468,93 @@ fn effect_loops_read_each_snapshot_once() {
         [(calls.effects || 0) <= 1, calls.effect, params > 0]
     "#);
     assert_eq!(out, norm(json!([true, 2, true])));
+}
+
+/// The parameters of an effect are made once until an edit, however often a script asks for
+/// them (LaForge Editor has 2042: going through them took half a minute), and say what is true
+/// after it.
+#[test]
+fn an_effects_parameters_are_made_once_until_an_edit() {
+    let mut fx = Fx::new();
+    let out = fx.ok(r#"
+        var c = app.project.items.addComp('FX', 64, 64, 1, 4, 24);
+        var fxs = c.layers.addSolid([1, 0, 0], "S", 64, 64, 1).property("Effects");
+        var e = fxs.addProperty("ADBE Gaussian Blur 2"), other = fxs.addProperty("ADBE Gaussian Blur 2");
+        var first = e.property(1), out = [first === e.property(1), first === e("Blurriness"), first === other.property(1)];
+        first.setValue(7);
+        out.push(first.value, e.property(1).value, other.property(1).value, e.property(1).propertyIndex, first.propertyIndex);
+        e.name = "Mine"; out.push(e.property(1).parentProperty.name, e.property(1).value, e.numProperties === other.numProperties);
+        e.moveTo(2); out.push(fxs.property(2).name, fxs.property(2).property(1).value, fxs.property(1).property(1).value);
+        out
+    "#);
+    let expected = json!([
+        true, true, false, 7, 7, 0, 1, 1, "Mine", 7, true, "Mine", 7, 0
+    ]);
+    assert_eq!(out, norm(expected));
+}
+
+/// Every effect has its Compositing Options last: what they are and say, what they take
+/// (AE 26.2.1), and the mask the effect is limited to by its place.
+#[test]
+fn effects_have_their_compositing_options_last() {
+    let mut fx = Fx::new();
+    let out = fx.ok(r#"
+        var c = app.project.items.addComp('FX', 64, 64, 1, 4, 24), l = c.layers.addSolid([1, 0, 0], "S", 64, 64, 1);
+        var e = l.property("Effects").addProperty("ADBE Gaussian Blur 2"), g = e.property("ADBE Effect Built In Params"), o = g.property("ADBE Effect Mask Opacity");
+        function no(f) { try { return f(); } catch (e) { return "refused"; } }
+        var out = [e.property(e.numProperties).matchName, g.propertyIndex === e.numProperties, e.property("Compositing Options").matchName];
+        out.push([g.isModified, g.elided, g.isEffect, g.isMask, g.enabled, g.active, g.canSetEnabled, g.propertyDepth, g.numProperties, g.parentProperty.matchName]);
+        for (var i = 1; i <= 3; i++) { var p = g.property(i); out.push([p.matchName, p.propertyType === PropertyType.INDEXED_GROUP ? p.numProperties : [p.propertyValueType === PropertyValueType.OneD, p.canVaryOverTime, p.canSetExpression, p.minValue, p.maxValue, p.value]]); }
+        out.push(o.isModified, no(function () { o.setValue(150); return "taken"; }), o.propertyDepth, o.propertyIndex);
+        o.setValue(33); out.push(o.value, o.isModified, g.isModified);
+        o.setValueAtTime(0, 10); o.setValueAtTime(1, 90); out.push(o.numKeys, o.valueAtTime(0.5, false), o.isTimeVarying);
+        l.opacity.expression = "effect('Gaussian Blur')('Compositing Options')('Effect Opacity')"; out.push(l.opacity.valueAtTime(0.5, false));
+        l.opacity.expression = "effect(1)('ADBE Effect Built In Params')('ADBE Effect Mask Opacity')"; out.push(l.opacity.valueAtTime(1, false));
+        var masks = g.property(1); l.property("ADBE Mask Parade").addProperty("ADBE Mask Atom"); l.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
+        var ref = masks.addProperty("ADBE Effect Mask").property(1);
+        out.push(ref.value, no(function () { ref.setValue(3); return "taken"; })); ref.setValue(2);
+        out.push(ref.value, masks.numProperties, masks.property(1).property(1).value); ref.setValue(0); out.push(masks.numProperties);
+        out
+    "#);
+    let expected = json!([
+        "ADBE Effect Built In Params",
+        true,
+        "ADBE Effect Built In Params",
+        [
+            false,
+            false,
+            false,
+            false,
+            true,
+            true,
+            false,
+            3,
+            3,
+            "ADBE Gaussian Blur 2"
+        ],
+        ["ADBE Effect Mask Parade", 0],
+        ["ADBE Effect Mask Opacity", [true, true, true, 0, 100, 100]],
+        ["ADBE Force CPU GPU", [true, false, false, 1, 3, 1]],
+        false,
+        "refused",
+        4,
+        2,
+        33,
+        true,
+        true,
+        2,
+        50,
+        true,
+        50,
+        90,
+        0,
+        "refused",
+        2,
+        1,
+        2,
+        0
+    ]);
+    assert_eq!(out, norm(expected));
 }
 
 /// What a script reads of the layers it has once they moved or are gone, and

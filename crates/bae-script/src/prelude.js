@@ -1890,19 +1890,68 @@
     return gr;
   }
 
+  // What every effect has after its parameters: the mask it is limited to (AE takes several,
+  // BAE one), how much of its result shows, and what draws it.
+  var EFFECT_MASK = "compositing:mask", BUILT_IN = "ae:ADBE_Effect_Built_In_Params:";
+  function compositingOptions(layer, path, effect) {
+    // By its place among the layer's masks from 1; 0 is none.
+    function mask() { return H("sample", { path: path, attr: EFFECT_MASK }) || 0; }
+    function reference() {
+      var one = group("Mask Reference 1", "ADBE Effect Mask", masks, function () {
+        var p = keyless(new Property(path, EFFECT_MASK, "Mask Reference", "ADBE Effect Path Stream Ref", one));
+        return [Object.defineProperties(p, {
+          value: { get: mask }, valueAtTime: { value: mask }, numKeys: { value: 0 },
+          isModified: { get: function () { return mask() > 0; } },
+          propertyValueType: { get: function () { return g.PropertyValueType.MASK_INDEX; } },
+          setValue: { value: function (v) {
+            var all = layer.property("ADBE Mask Parade"), count = all.numProperties;
+            if (typeof v !== "number" || v < 0 || v % 1 !== 0) g.__refuse("setValue", 1, v + " is not an unsigned integer.");
+            if (v > count) g.__refuse("setValue", 1, "Value " + v + " out of range 0 to " + count + ".");
+            if (v) H("invoke", { id: "attr.set", params: { path: path, attr: EFFECT_MASK, value: { type: "prim_ref", value: all.property(v)._path } } });
+            else if (mask()) H("invoke", { id: "attr.clear", params: { path: path, attr: EFFECT_MASK } });
+          } },
+        })];
+      }, namedGroup);
+      return one;
+    }
+    var options = group("Compositing Options", "ADBE Effect Built In Params", effect, function () {
+      var gpu = keyless(new Property(path, BUILT_IN + "ADBE_Force_CPU_GPU", "GPU Rendering", "ADBE Force CPU GPU", options));
+      var drawn = function () { return propertyValue.call(gpu) || 1; };
+      Object.defineProperties(gpu, {
+        value: { get: drawn }, valueAtTime: { value: drawn }, isModified: { get: function () { return drawn() !== 1; } },
+        propertyValueType: { value: 6417 },
+      });
+      return [masks, new Property(path, BUILT_IN + "ADBE_Effect_Mask_Opacity", "Effect Opacity", "ADBE Effect Mask Opacity", options), gpu];
+    }, namedGroup);
+    var masks = group("Masks", "ADBE Effect Mask Parade", options, function () { return mask() ? [reference()] : []; }, {
+      canAddProperty: function (name) { return name === "ADBE Effect Mask" && !mask(); },
+      addProperty: function () {
+        if (mask()) throw new Error("After Effects error: BAE limits an effect to one mask.");
+        return reference();
+      },
+    });
+    return options;
+  }
+
   var effectGroup = function (layer, e, parent) {
-    var puppet = e.matchName === "ADBE FreePin3";
+    var puppet = e.matchName === "ADBE FreePin3", told, made;
     var eg = group(e.name, e.matchName, parent, function () {
+      // A script that goes through the parameters asks for them again with each one, and an
+      // effect can have thousands: they are made once until an edit.
+      var params = effectInfo(e.path).params;
+      if (told === params) return made;
       // (The rest of the Puppet effect's parameters are in its group.)
-      return effectInfo(e.path).params.filter(function (p) { return !puppet || p.attr < "param:0004"; }).map(function (p) {
-        var made = new Property(e.path, p.attr, p.name, p.matchName, eg);
-        hide(made, "_range", p.range);
+      made = params.filter(function (p) { return !puppet || p.attr < "param:0004"; }).map(function (p) {
+        var one = new Property(e.path, p.attr, p.name, p.matchName, eg);
+        hide(one, "_range", p.range);
         // A Dropdown Menu Control's own items count.
         if (e.matchName === "ADBE Dropdown Control" && p.attr === "param:0001")
-          Object.defineProperty(made, "_range", { get: function () { return Object.assign({}, p.range, { max: made.propertyParameters.length }); } });
-        hide(made, "_menu", p.menu);
-        return made;
-      }).concat(puppet ? [eg.arap] : []);
+          Object.defineProperty(one, "_range", { get: function () { return Object.assign({}, p.range, { max: one.propertyParameters.length }); } });
+        hide(one, "_menu", p.menu);
+        return one;
+      }).concat(puppet ? [eg.arap] : [], [compositingOptions(layer, e.path, eg)]);
+      told = params;
+      return made;
     }, {
       // BAE extension: point values are full-resolution pixels in this space.
       get pointSpace() { return effectInfo(e.path).pointSpace; },

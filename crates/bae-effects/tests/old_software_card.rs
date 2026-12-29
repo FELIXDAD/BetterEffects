@@ -18,10 +18,11 @@ use common::context;
 fn drawn(renderer: &mut Renderer, styles: &[(u32, Value)]) -> (Vec<u8>, Vec<(String, String)>) {
     let mut b = SceneBuilder::new();
     let comp = (b.comp("main", 64, 64, FrameRate::FPS_30, Time::ONE_SECOND)).unwrap();
+    let square = (b.solid_layer(&comp, "square", [1., 0.4, 0., 1.], [24, 24], [20., 20.])).unwrap();
+    // (The first is on top.)
     let grey = [0.5, 0.5, 0.5, 1.];
     b.solid_layer(&comp, "back", grey, [64, 64], [0., 0.])
         .unwrap();
-    let square = (b.solid_layer(&comp, "square", [1., 0.4, 0., 1.], [24, 24], [20., 20.])).unwrap();
     if !styles.is_empty() {
         let at = (b.prim(&format!("{square}/layer_styles"), "Effect")).unwrap();
         b.set(&at, "match_name", Value::String(RENDER_ID.into()))

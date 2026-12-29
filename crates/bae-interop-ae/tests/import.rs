@@ -1875,6 +1875,47 @@ fn constrain_proportions_off_imports_as_unlinked() {
     }
 }
 
+/// So does Mask Feather's, there and back (AE 26.2.1 shows that chain as off by the same bit).
+#[test]
+fn a_feathers_chain_goes_to_after_effects_and_back() {
+    let mask = "/t12_aep/Path_text/layers/on_arc/masks/Arc";
+    let mut r = Run::new();
+    import_aep(&mut r, "t12");
+    assert_eq!(r.value(mask, "feather_unlinked"), None);
+    r.stage
+        .transact(&AuthorId::new("user:test").unwrap(), "chain", |tx| {
+            for (attr, value) in [
+                ("feather", Value::Vec2([6.0, 3.0])),
+                ("feather_unlinked", Value::Bool(true)),
+            ] {
+                tx.apply(bae_model::Op::SetAttr {
+                    path: PrimPath::new(mask).unwrap(),
+                    attr: attr.into(),
+                    spec: Some(bae_model::AttrSpec::with_value(value)),
+                })?;
+            }
+            Ok::<_, bae_model::ModelError>(())
+        })
+        .unwrap();
+    let written = bae_interop_ae::export::export(&r.stage, &Default::default());
+    let dir = tempdir();
+    let file = dir.join("t12.aep");
+    std::fs::write(
+        &file,
+        bae_interop_ae::aep::encode(&written, &ae_defs(&fixture_bytes("t12"))).unwrap(),
+    )
+    .unwrap();
+    let mut back = Run::new();
+    let comps = back.import(&file).comps;
+    std::fs::remove_dir_all(&dir).ok();
+    let masks = comps.iter().map(|c| format!("{c}/layers/on_arc/masks/Arc"));
+    let there = |m: &String| back.stage.has_prim(&PrimPath::new(m).unwrap());
+    let mask = masks.into_iter().find(there).unwrap();
+    assert_eq!(back.value(&mask, "feather"), Some(Value::Vec2([6.0, 3.0])));
+    let off = Some(Value::Bool(true));
+    assert_eq!(back.value(&mask, "feather_unlinked"), off);
+}
+
 /// An Illustrator or PDF item of an `.aep` comes in as vector footage, drawn
 /// as vectors (AE's project calls it footage; decoded as media it was colour
 /// bars).
@@ -3131,19 +3172,29 @@ fn layers_of_3d_models_round_trip() {
         let from = find(0, "Layr")?;
         let from = find(from, group)?;
         let end = find(from, "ADBE Appears in Reflections")?;
-        let at = find(from, what).filter(|at| *at < end)?;
+        let at = find(from, what).filter(|at| *at <= end)?;
         let value = find(at, "cdat")? + 8;
         Some(file[value..value + 24].to_vec())
     };
-    let shadows = |file: &[u8]| {
-        after(file, "ADBE Compositing Options Group", "ADBE Casts Shadows")
-            .map(|v| v[..8] == 1f64.to_be_bytes())
+    // Casts Shadows, Accepts Shadows, Accepts Lights, Appears in Reflections.
+    let switches = |file: &[u8]| {
+        let names = ["Casts Shadows", "Accepts Shadows", "Accepts Lights"];
+        let names = names.into_iter().chain(["Appears in Reflections"]);
+        let said = names.map(|name| {
+            let name = format!("ADBE {name}");
+            let value = after(file, "ADBE Compositing Options Group", &name)?;
+            Some(f64::from_be_bytes(value[..8].try_into().unwrap()))
+        });
+        said.collect::<Vec<_>>()
     };
-    assert_eq!(shadows(&fixture_bytes("model_layer")), Some(true));
-    assert_eq!(shadows(&ours), Some(true));
+    let on = [Some(1.), None, None, Some(1.)];
+    assert_eq!(switches(&fixture_bytes("model_layer")), on);
+    assert_eq!(switches(&ours), on);
+    assert_eq!(r.value(layer.as_str(), "ae:modelOptions"), None);
+    let options = Value::FloatList(vec![2., 0., 1., 0.]);
     for (attr, value) in [
         ("transform:anchor_point", Value::Vec3([10., 20., 30.])),
-        ("ae:modelShadows", Value::Bool(false)),
+        ("ae:modelOptions", options.clone()),
     ] {
         let op = bae_model::Op::SetValue {
             path: layer.clone(),
@@ -3156,7 +3207,7 @@ fn layers_of_3d_models_round_trip() {
     }
     let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
     let moved = bae_interop_ae::aep::encode(&doc, &defs).unwrap();
-    assert_eq!(shadows(&moved), None);
+    assert_eq!(switches(&moved), [Some(2.), Some(0.), None, Some(0.)]);
     let place = after(&moved, "ADBE Transform Group", "ADBE Anchor Point");
     let pixels = [10f64, 20., 30.].map(f64::to_be_bytes).concat();
     assert_eq!(place, Some(pixels));
@@ -3172,10 +3223,7 @@ fn layers_of_3d_models_round_trip() {
         back.value(there.as_str(), "transform:anchor_point"),
         Some(Value::Vec3([10., 20., 30.]))
     );
-    assert_eq!(
-        back.value(there.as_str(), "ae:modelShadows"),
-        Some(Value::Bool(false))
-    );
+    assert_eq!(back.value(there.as_str(), "ae:modelOptions"), Some(options));
     // The animation a layer plays goes there and back by its number.
     let layers = PrimPath::new(&format!("{}/layers", report.comps[0])).unwrap();
     let layer = r.stage.children(&layers)[0].clone();
@@ -7495,6 +7543,48 @@ fn footage_without_a_file_goes_into_a_new_aep() {
     );
     let bytes = write(&r);
     assert!(!has(&bytes, "bird 2.png") && has(&bytes, "other.png"));
+
+    // One that BAE made: the names of all that is in the folder, in the order it is played.
+    let out = std::env::var_os("BAE_NEW_AEP_OUT").map(std::path::PathBuf::from);
+    let dir = out
+        .as_ref()
+        .map_or_else(tempdir, |out| out.join("alphabet"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let played = [
+        "a.PNG",
+        "b 10.png",
+        "b 2.png",
+        "c.png",
+        "d.png",
+        "\u{4e2d}.png",
+    ];
+    for name in played.iter().rev().chain(&["notes.txt"]) {
+        std::fs::write(dir.join(name), b"").unwrap();
+    }
+    let first = dir.join("a.PNG").to_string_lossy().into_owned();
+    change(&mut r, vec![("file:original", text(first)), (kept, None)]);
+    let bytes = write(&r);
+    std::fs::remove_dir_all(&dir).ok();
+    if let Some(out) = &out {
+        std::fs::write(out.join("alphabet.aep"), &bytes).unwrap();
+    }
+    let at = bytes.windows(4).position(|w| w == b"StVS").expect("a list");
+    // That it is one in order, not by number, and its time.
+    let sspc = bytes[..at].windows(4).rposition(|w| w == b"sspc").unwrap() + 8;
+    assert_eq!(bytes[sspc + 116], 1);
+    assert_ne!(bytes[sspc + 118..sspc + 122], [0; 4]);
+    let mut rest = &bytes[at..];
+    let mut chunk = || {
+        let size = u32::from_be_bytes(rest[4..8].try_into().unwrap()) as usize;
+        let data = &rest[8..8 + size];
+        rest = &rest[8 + size + size % 2..];
+        data
+    };
+    let count = u32::from_le_bytes(chunk().try_into().unwrap());
+    let names: Vec<&str> = (0..count)
+        .map(|_| std::str::from_utf8(chunk()).unwrap())
+        .collect();
+    assert_eq!(names, played);
 
     // Nothing known of it but its name.
     change(

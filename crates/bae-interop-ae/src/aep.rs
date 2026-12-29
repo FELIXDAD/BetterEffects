@@ -39,9 +39,17 @@ mod write;
 /// The number of the animation a layer of a 3D model plays (1 is the first),
 /// in the interchange.
 pub(crate) const MODEL_ANIMATION: &str = "ae:modelAnimation";
-/// `false`: AE's Casts Shadows of a layer of a 3D model is off, which it is
-/// not at first.
-const MODEL_SHADOWS: &str = "ae:modelShadows";
+/// What a layer of a 3D model does with shadows, lights and reflections in AE
+/// ([`MODEL_SWITCHES`]), where that is not as AE adds one: all on.
+const MODEL_OPTIONS: &str = "ae:modelOptions";
+/// Those switches in the layer's Compositing Options, and what one is that AE's
+/// file does not name (AE 26.2.1).
+const MODEL_SWITCHES: [(&str, f64); 4] = [
+    ("ADBE Casts Shadows", 0.),
+    ("ADBE Accepts Shadows", 1.),
+    ("ADBE Accepts Lights", 1.),
+    ("ADBE Appears in Reflections", 1.),
+];
 
 pub(crate) use write::is_model;
 pub use write::{
@@ -353,7 +361,7 @@ fn time(seconds: f64) -> Value {
     ))
 }
 
-/// Marks a property whose Constrain Proportions chain (Scale, Size) is off:
+/// Marks a property whose Constrain Proportions chain (Scale, Size, Mask Feather) is off:
 /// `<property>#unlinked` (the importer maps it to `<attr>_unlinked`).
 pub(crate) const UNLINKED: &str = "#unlinked";
 
@@ -1752,13 +1760,25 @@ impl<'a> Reader<'a> {
                 }
                 // A mesh layer's without a displacement map.
                 "ADBE Displacement Options" if hidden(c) => {}
-                // AE says nothing of the shadows of a 3D model that casts none.
-                mesh::COMPOSITING
-                    if model
-                        && all_on(c)
-                        && !items(c).iter().any(|(m, _)| m == "ADBE Casts Shadows") =>
-                {
-                    set(s, MODEL_SHADOWS, Value::Bool(false));
+                mesh::COMPOSITING if model => {
+                    let own = items(c);
+                    let still = |p: &Chunk<'_>| {
+                        let raw = raw_prop(p);
+                        let still = raw.keys.is_none() && raw.expression.is_none();
+                        doubles(raw.cdat.filter(|_| still)?, 1).first().copied()
+                    };
+                    let switches = MODEL_SWITCHES.map(|(mn, unsaid)| {
+                        let said = own.iter().find(|(m, _)| m == mn);
+                        said.map_or(unsaid, |(_, p)| still(p).unwrap_or(1.))
+                    });
+                    if switches != [1.; 4] {
+                        set(s, MODEL_OPTIONS, Value::FloatList(switches.to_vec()));
+                    }
+                    // (Its shadow's color, and keys.)
+                    let known = |m: &str| MODEL_SWITCHES.iter().any(|(mn, _)| *mn == m);
+                    if own.iter().any(|(m, p)| !known(m) || still(p).is_none()) {
+                        unsupported(report, layer_path, Some(&mn), NOT_READ_YET);
+                    }
                 }
                 // Every 3D model's: nothing to lose while it is as AE adds it.
                 mesh::COMPOSITING | "ADBE3D Material Parade" if all_on(c) => {}
@@ -3209,8 +3229,11 @@ fn mask_properties(
                 } else {
                     1.0
                 };
-                raw_prop(c)
-                    .into_attr(&mn, [scale; 3], clock, layer, report, path)
+                let raw = raw_prop(c);
+                if raw.unlinked {
+                    set(spec, &format!("{key}{UNLINKED}"), Value::Bool(true));
+                }
+                raw.into_attr(&mn, [scale; 3], clock, layer, report, path)
                     .map(|a| reshape(a, PARAM_POINT))
             }
             _ => {
