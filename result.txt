@@ -1,0 +1,88 @@
+win-b: of 5e4fc61b2d3c3b65280cdb5e1aabe8cf6d269c2a (tmp: train 311 of try/0211), 23:08 UTC
+RED 101 370s clippy
+error: unnecessary use of `clone` to create a slice from a reference
+    --> crates\bae-model\src\layer_styles.rs:1018:24
+     |
+1018 |         assert_eq!(ask(&[ranges.clone()], false), none(true));
+     |                        ^^^^^^^^^^^^^^^^^ help: try: `std::slice::from_ref(&ranges)`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#cloned_ref_to_slice_refs
+     = note: `-D clippy::cloned-ref-to-slice-refs` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::cloned_ref_to_slice_refs)]`
+
+error: could not compile `bae-model` (lib test) due to 1 previous error
+ok 252s  -p bae-ui --lib: 218 passed, 0 failed, 0 ignored
+RED 101 410s  -p bae-ui-motion --lib: 1169 passed, 3 failed, 21 ignored
+test attr_names::tests::every_attribute_has_a_name_in_chinese ... FAILED
+test dialogs::render_output::tests::bitrate_encoding_is_picked_with_a_click ... ok
+test dialogs::render_output::tests::post_render_menu_picks_each_action ... ok
+test dialogs::render_output::tests::resize_lock_and_roi_edges ... ok
+test tests::playback_expressions::common_expressions_and_random_remote_edits_match_a_fresh_render ... FAILED
+test tests::playback_survey::vector_effects::an_effect_keeps_the_intersection_with_another_3d_plane ... ok
+test tests::playback_survey::vector_effects::blurs_end_where_aes_do ... ok
+test tests::playback_survey::vector_effects::echo_samples_the_layer_and_its_parent_at_each_time ... ok
+test viewer::tests::drag::a_comp_stays_open_when_its_item_moves ... FAILED
+test viewer::tests::drag::a_drag_nothing_follows_only_moves_the_layer ... ok
+test viewer::tests::drag::a_dragged_layer_is_under_the_hand_in_the_same_picture ... ok
+test tracker::tests::the_same_shot_has_the_same_points_each_time ... ok
+thread 'attr_names::tests::every_attribute_has_a_name_in_chinese' (8308) panicked at crates\bae-ui-motion\src\attr_names.rs:220:9:
+[
+    "Comp guide_colors: Guide colors",
+    "Asset guide_colors: Guide colors",
+thread 'tests::playback_expressions::common_expressions_and_random_remote_edits_match_a_fresh_render' (2964) panicked at crates\bae-ui-motion\src\tests\playback_expressions.rs:164:5:
+assertion `left == right` failed
+  left: 15
+ right: 18
+thread 'viewer::tests::drag::a_comp_stays_open_when_its_item_moves' (6776) panicked at crates\bae-ui-motion\src\viewer\tests\mod.rs:86:33:
+item.move: /comps/Comp_1 is not a project item
+stack backtrace:
+   0: std::panicking::panic_handler
+test result: FAILED. 1169 passed; 3 failed; 21 ignored; 0 measured; 0 filtered out; finished in 85.13s
+
+error: test failed, to rerun pass `-p bae-ui-motion --lib`
+error: 1 target failed:
+    `-p bae-ui-motion --lib`
+RED 101 492s  -p bae-shell --lib: 597 passed, 5 failed, 15 ignored
+test acceptance::ae_moves::pre_composed_layers_keep_what_ae_wrote ... FAILED
+test acceptance::audio_stop::every_way_playback_stops_silences_the_sound_at_once ... ok
+test acceptance::builtin_scripts::scheduled_script_tasks_run_in_their_engine_and_can_be_cancelled ... ok
+test acceptance::builtin_scripts::script_editor_runs_typed_jsx_through_the_file_menu ... ok
+test acceptance::script_services::a_comp_a_script_opens_comes_to_the_front ... FAILED
+test acceptance::script_services::a_menu_command_a_script_runs_is_part_of_its_undo_step ... ok
+test acceptance::script_services::a_script_goes_on_in_the_project_it_opens ... ok
+test acceptance::script_services::a_script_measures_visible_edges_through_sample_image ... ok
+test acceptance::script_services::an_agent_hears_how_its_scripts_save_went ... FAILED
+test acceptance::script_services::an_agents_script_leaves_the_panels_as_they_are ... FAILED
+test acceptance::script_services::jsx_import_and_save_use_the_active_document ... ok
+test acceptance::script_services::jsx_include_and_eval_file_run_other_scripts ... ok
+test acceptance::script_services::jsx_folder_settings_and_render_queue_use_application_state ... ok
+test acceptance::script_services::scriptui_panel_controls_sit_at_their_bounds_with_icons_and_hover ... FAILED
+test acceptance::script_services::sessions_show_the_system_file_dialogs ... ok
+test acceptance::script_services::scripts_save_frames_sample_past_the_layer_and_quit ... ok
+test acceptance::script_services::windows_script_native_paths_and_uris ... ok
+thread 'acceptance::ae_moves::pre_composed_layers_keep_what_ae_wrote' (3464) panicked at crates\bae-shell\..\..\apps\bae\src\acceptance\ae_moves.rs:256:5:
+t9:
+  /Pre-comp_1/markers/Marker is gone
+  /Pre-comp_1/markers/Marker_2 is gone
+thread 'acceptance::script_services::a_comp_a_script_opens_comes_to_the_front' (7956) panicked at crates\bae-shell\..\..\apps\bae\src\acceptance\script_services.rs:1157:9:
+over footage
+stack backtrace:
+   0: std::panicking::panic_handler
+thread 'acceptance::script_services::an_agent_hears_how_its_scripts_save_went' (7852) panicked at crates\bae-shell\..\..\apps\bae\src\acceptance\script_services.rs:1486:9:
+ToolResult { content: [Text("invalid parameters for script.run: there is no parameter `by_agent`. Did you mean `event`? It takes: active_comp, event, file, interactive, name, panel, selected_layers, session, source, time, time_limit, window")], structured: None, is_error: true }
+stack backtrace:
+   0: std::panicking::panic_handler
+thread 'acceptance::script_services::an_agents_script_leaves_the_panels_as_they_are' (6836) panicked at crates\bae-shell\..\..\apps\bae\src\acceptance\script_services.rs:1486:9:
+ToolResult { content: [Text("invalid parameters for script.run: there is no parameter `by_agent`. Did you mean `event`? It takes: active_comp, event, file, interactive, name, panel, selected_layers, session, source, time, time_limit, window")], structured: None, is_error: true }
+stack backtrace:
+   0: std::panicking::panic_handler
+thread 'acceptance::script_services::scriptui_panel_controls_sit_at_their_bounds_with_icons_and_hover' (5316) panicked at crates\bae-shell\..\..\apps\bae\src\acceptance\script_services.rs:1018:5:
+no icon at [1301.0 348.5]
+stack backtrace:
+   0: std::panicking::panic_handler
+test result: FAILED. 597 passed; 5 failed; 15 ignored; 0 measured; 0 filtered out; finished in 158.77s
+
+error: test failed, to rerun pass `-p bae-shell --lib`
+error: 1 target failed:
+    `-p bae-shell --lib`
+win-b: done, 27 minutes, 23:35 UTC
