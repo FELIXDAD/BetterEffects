@@ -1434,6 +1434,16 @@ impl Session {
         self.selected_effects = effects;
     }
 
+    /// What a control in the header of `effect` acts on: every selected effect when it is
+    /// one of them (AE), else it alone.
+    pub(crate) fn with_selected(&self, effect: &PrimPath) -> Vec<PrimPath> {
+        if self.selected_effects.contains(effect) {
+            self.selected_effects.clone()
+        } else {
+            vec![effect.clone()]
+        }
+    }
+
     /// A click on an effect in Effect Controls or the Timeline, as AE 26.2
     /// selects (docs/reference/ae/interaction/effects-selection-clipboard.md):
     /// a plain click selects only it (one already in a multiple selection
