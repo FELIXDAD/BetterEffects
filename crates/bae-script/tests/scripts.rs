@@ -886,12 +886,12 @@ fn a_text_animator_takes_each_rotation() {
             true,
             "ADBE Text Rotation X",
             "X Rotation=30",
-            "X Rotation=30,Y Rotation=0,Rotation=0",
+            "X Rotation=30,Y Rotation=0,Z Rotation=0",
             30,
-            "X Rotation=30,Y Rotation=0,Rotation=0",
+            "X Rotation=0,Y Rotation=0,Z Rotation=0",
+            "Z Rotation=0",
             "Rotation=0",
-            "Rotation=0",
-            "X Rotation=0,Y Rotation=0,Rotation=0",
+            "X Rotation=0,Y Rotation=0,Z Rotation=0",
         ]))
     );
 }
@@ -2478,7 +2478,14 @@ fn global_functions_answer_as_in_after_effects() {
         -1
     ]);
     assert_eq!(norm(report.result), norm(expected));
-    assert_eq!(report.log, ["a", "b", "c", "d"]);
+    // (And before that that BAE has no such setting, once for each.)
+    assert!(
+        report
+            .log
+            .ends_with(&["a", "b", "c", "d"].map(String::from)),
+        "{:?}",
+        report.log
+    );
 }
 
 /// What AE 26.2.1 says to the same script about twenty values for each kind of property.

@@ -30,7 +30,7 @@
     text.threeDPerChar = true;
     add(animator.property("ADBE Text Selectors"), ["ADBE Text Selector", "ADBE Text Wiggly Selector", "ADBE Text Expressible Selector", "ADBE Text Selector"]);
     add(animator.property("ADBE Text Animator Properties"), ["ADBE Text Anchor Point 3D", "ADBE Text Position 3D", "ADBE Text Scale 3D", "ADBE Text Skew",
-        "ADBE Text Rotation", "ADBE Text Opacity", "ADBE Text Fill Color", "ADBE Text Fill Hue", "ADBE Text Fill Saturation", "ADBE Text Fill Brightness",
+        "ADBE Text Rotation X", "ADBE Text Rotation Y", "ADBE Text Rotation", "ADBE Text Opacity", "ADBE Text Fill Color", "ADBE Text Fill Hue", "ADBE Text Fill Saturation", "ADBE Text Fill Brightness",
         "ADBE Text Fill Opacity", "ADBE Text Stroke Color", "ADBE Text Stroke Hue", "ADBE Text Stroke Saturation", "ADBE Text Stroke Brightness",
         "ADBE Text Stroke Opacity", "ADBE Text Stroke Width", "ADBE Text Line Anchor", "ADBE Text Tracking Amount", "ADBE Text Line Spacing",
         "ADBE Text Character Offset", "ADBE Text Character Replace", "ADBE Text Blur"]);

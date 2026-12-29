@@ -197,8 +197,8 @@ fn a_comp_stays_open_when_its_item_moves() {
     let inside = folders[0].child(start.name()).unwrap();
     told(&h, &start, &inside);
     // Both at once, before anybody looked.
-    h.run("item.move", json!({"items": [inside]}));
-    h.run("item.move", json!({"items": [start], "folder": folders[0]}));
+    let top = path(&h.run("item.move", json!({"items": [inside]}))["paths"][0]);
+    h.run("item.move", json!({"items": [top], "folder": folders[0]}));
     h.run(
         "item.move",
         json!({"items": [folders[0]], "folder": folders[1]}),

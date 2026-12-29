@@ -1001,8 +1001,8 @@ fn scriptui_panel_controls_sit_at_their_bounds_with_icons_and_hover() {
     assert!(find_texts(&h, |t| t == "Without bounds").is_empty());
     // A number as the text shows as text, as in AE.
     wait_for(&mut h, "4217");
-    // The 4×4 icon, centered in the 32×32 button.
-    let center = top.min + egui::vec2(16.0, 76.0);
+    // The 4×4 icon, centered in the 32×32 button; the label is in the middle of its 20 pixels.
+    let center = egui::pos2(top.min.x + 16.0, top.center().y + 66.0);
     let textured = |shape: &egui::Shape| match shape {
         egui::Shape::Mesh(m) => {
             m.texture_id != egui::TextureId::default() && m.calc_bounds().contains(center)
