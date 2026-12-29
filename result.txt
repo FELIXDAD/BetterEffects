@@ -1,0 +1,33 @@
+mac-intel: of 37ed0f1654ea1f17c36e32a12bdf27e71c591aa7 (Merge next/0.2.9 into the trial with #3022: the panels_remember script), 20:04 UTC
+ok 1704s  -p bae-ui-motion --lib: 1135 passed, 0 failed, 20 ignored
+RED 101 2699s  -p bae-shell --lib: 733 passed, 1 failed, 20 ignored
+test acceptance::release_001::every_enabled_menu_item_does_something ... FAILED
+test acceptance::render_queue::png_tiff_exr_with_ranges_into_tricky_paths ... ok
+test acceptance::render_queue::editing_while_rendering_and_several_items ... ok
+test acceptance::render_queue::quitting_while_rendering_asks_and_closes_the_movie ... ok
+thread '<unnamed>' (198692) panicked at crates/bae-shell/../../apps/bae/src/acceptance/mod.rs:1290:13:
+BAE_ACC_CHILD="1" BAE_MENU_SHARD="0" "target/debug/build/bae-shell/2283b1cb10c54284/out/bae_shell-2283b1cb10c54284" "acceptance::release_001::every_enabled_menu_item_does_something" "--exact" "--nocapture" "--test-threads=1" "--include-ignored" still ru
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+thread '<unnamed>' (198693) panicked at crates/bae-shell/../../apps/bae/src/acceptance/mod.rs:1290:13:
+BAE_ACC_CHILD="1" BAE_MENU_SHARD="1" "target/debug/build/bae-shell/2283b1cb10c54284/out/bae_shell-2283b1cb10c54284" "acceptance::release_001::every_enabled_menu_item_does_something" "--exact" "--nocapture" "--test-threads=1" "--include-ignored" still ru
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+thread '<unnamed>' (198694) panicked at crates/bae-shell/../../apps/bae/src/acceptance/mod.rs:1290:13:
+BAE_ACC_CHILD="1" BAE_MENU_SHARD="2" "target/debug/build/bae-shell/2283b1cb10c54284/out/bae_shell-2283b1cb10c54284" "acceptance::release_001::every_enabled_menu_item_does_something" "--exact" "--nocapture" "--test-threads=1" "--include-ignored" still ru
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+thread '<unnamed>' (198695) panicked at crates/bae-shell/../../apps/bae/src/acceptance/mod.rs:1290:13:
+BAE_ACC_CHILD="1" BAE_MENU_SHARD="3" "target/debug/build/bae-shell/2283b1cb10c54284/out/bae_shell-2283b1cb10c54284" "acceptance::release_001::every_enabled_menu_item_does_something" "--exact" "--nocapture" "--test-threads=1" "--include-ignored" still ru
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+thread 'acceptance::release_001::every_enabled_menu_item_does_something' (198691) panicked at crates/bae-shell/../../apps/bae/src/acceptance/release_001.rs:301:9:
+a scoped thread panicked
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+test result: FAILED. 733 passed; 1 failed; 20 ignored; 0 measured; 0 filtered out; finished in 1561.28s
+
+error: test failed, to rerun pass `-p bae-shell --lib`
+error: 1 target failed:
+    `-p bae-shell --lib`
+mac-intel: done, 73 minutes, 21:17 UTC
