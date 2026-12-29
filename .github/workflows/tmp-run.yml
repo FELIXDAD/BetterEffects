@@ -1,0 +1,49 @@
+name: tmp 027 update mac, built on intel
+on: { push: { branches: ['tmp/hl-rcintel'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: always, RUST_BACKTRACE: 1, CARGO_INCREMENTAL: 0 }
+jobs:
+  build:
+    name: ${{ matrix.version }}
+    runs-on: macos-15-intel
+    timeout-minutes: 200
+    strategy: { fail-fast: false, matrix: { version: [0.9.0, 0.9.1] } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          rustup toolchain install || rustup show
+          rustup target add aarch64-apple-darwin; sysctl -n machdep.cpu.brand_string hw.ncpu; xcodebuild -version
+      - name: A key for this test
+        run: |
+          printf '07%.0s' $(seq 32) > key && chmod 600 key
+          cargo build -q -p xtask && rm -f xt && cp target/debug/xtask xt
+          k=$(./xt update-key --key key); [ ${#k} = 64 ] || { echo "no key: $k"; exit 1; }
+          echo "BAE_UPDATE_KEY=$k" >> "$GITHUB_ENV"
+          echo "BAE_UPDATE_RELEASES=http://127.0.0.1:8123/releases" >> "$GITHUB_ENV"
+      - name: The package
+        run: |
+          v=${{ matrix.version }}; mkdir -p made
+          python3 -c "import re,sys; s=open('Cargo.toml').read(); open('Cargo.toml','w').write(re.sub(r'(?m)^version = \".*\"', 'version = \"'+sys.argv[1]+'\"', s, count=1))" "$v"
+          grep -q "^version = \"$v\"" Cargo.toml; cargo metadata --format-version 1 > /dev/null
+          date; ./xt dist --target aarch64-apple-darwin --for-trying-updates; date
+          find target -name "BAE-$v-*.dmg" -maxdepth 4 -exec cp {} made/ \;
+          ls -la made; test -s made/BAE-$v-aarch64-macos.dmg
+      - uses: actions/upload-artifact@v4
+        with: { name: 'mac-${{ matrix.version }}', path: made, retention-days: 5 }
+      - name: The broken one and the tool that signs
+        if: matrix.version == '0.9.1'
+        run: |
+          t=aarch64-apple-darwin; mkdir tools-made
+          cargo build --release --target $t -p bae-update --bin update-probe
+          mkdir -p volume broken && hdiutil attach -readonly -nobrowse -mountpoint "$PWD/volume" made/BAE-0.9.1-*.dmg
+          ditto volume/BAE.app broken/BAE.app; hdiutil detach "$PWD/volume"; app=broken/BAE.app
+          plutil -replace CFBundleShortVersionString -string 0.9.2 "$app/Contents/Info.plist"
+          cp target/$t/release/update-probe "$app/Contents/MacOS/bae"
+          printf 0.9.2 > "$app/Contents/Resources/version.txt"; printf crash > "$app/Contents/Resources/behave.txt"
+          codesign --force --deep -s - "$app"
+          hdiutil create -quiet -volname BAE -srcfolder broken -format UDZO tools-made/BAE-0.9.2-aarch64-macos.dmg
+          cargo build --target $t -p xtask && cp target/$t/debug/xtask tools-made/xt
+          ls -la tools-made; file tools-made/xt "$app/Contents/MacOS/bae"
+      - uses: actions/upload-artifact@v4
+        if: matrix.version == '0.9.1'
+        with: { name: mac-tools, path: tools-made, retention-days: 5 }
