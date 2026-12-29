@@ -1,0 +1,17 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 55s
+     Running tests\text.rs (target\debug\build\bae-motion/5b7822a8e70ee0fa\out\text-5b7822a8e70ee0fa.exe)
+
+running 10 tests
+test convert_orientation_preserves_source_text_keys_and_undo ... ok
+test a_long_text_makes_a_long_name_and_a_short_path ... ok
+test a_mask_chosen_as_a_texts_path_goes_to_none ... ok
+test new_text_takes_the_panel_settings_and_reset_character_keeps_paragraphs ... ok
+test converting_between_point_and_paragraph_text ... ok
+test a_style_needs_no_font_or_size ... ok
+test point_and_paragraph_text_in_one_step ... ok
+test text_follows_a_mask_path ... ok
+test set_text_keeps_the_style_and_keys_animated_text ... ok
+test the_mode_of_a_texts_path_counts_from_its_next_change_on ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.36s
+

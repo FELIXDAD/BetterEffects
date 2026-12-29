@@ -1,0 +1,5 @@
+win-a: of 414d7774d34fae6390f416f9fe2538959f88e459 (tmp: train 29f of try/029-with-3022), 19:50 UTC
+ok 942s  -p bae-aex-runner: 217 passed, 0 failed, 5 ignored
+ok 406s  -p bae-agent --test command_schemas: 1 passed, 0 failed, 0 ignored
+ok 180s  -p bae-motion --test text: 10 passed, 0 failed, 0 ignored
+win-a: done, 25 minutes, 20:16 UTC
