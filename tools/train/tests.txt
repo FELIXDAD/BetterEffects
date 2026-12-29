@@ -1,0 +1,4 @@
+# the plug-in program with the examples its tests load (#2973, #2944, #2986), and the two that were mended
+a | -p bae-aex-runner
+a | -p bae-agent --test command_schemas
+a | -p bae-motion --test text
