@@ -1,0 +1,44 @@
+name: tmp slow plug five
+on: { push: { branches: ['tmp/slow-plug5'] } }
+permissions: { contents: write, actions: read }
+concurrency: { group: 'tmp/slow-plug5', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, PYTHONUTF8: '1', PYTHONIOENCODING: utf-8 }
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - run: cargo build --locked -p bae-aex-runner --example opens_windows
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh run download 52483409440 -n bae-x86_64-pc-windows-msvc -D package
+          mkdir program && cd program && 7z x -y "$(find ../package -name '*windows.zip' | head -1)" > /dev/null || cp -r ../package/. .
+          cp ../target/debug/examples/opens_windows.dll opens_windows.aex && ls -la
+      - uses: actions/upload-artifact@v4
+        with: { name: program, path: program, retention-days: 2 }
+  window:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { test: [plugin_windows, sound] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: program, path: program }
+      - shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          mkdir out | Out-Null
+          if ("${{ matrix.test }}" -eq "plugin_windows") { python tools/windows/plugin_windows.py program/bae.exe out --plugin program/opens_windows.aex 2>&1 | Tee-Object out/log.txt } else { python hear_nothing.py program/bae.exe out crates/bae-media/tests/fixtures/ac3.mp4 2>&1 | Tee-Object out/log.txt }
+          exit 0
+      - if: always()
+        shell: bash
+        run: |
+          mkdir -p r && cp out/log.txt r/ && find out -name '*.png' -exec cp {} r/ \; || true
+          cd r && git init -q && git config user.email r@example.invalid && git config user.name result && git add . && git commit -qm result && git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git HEAD:refs/heads/tmp/result-slow-${{ matrix.test }}
