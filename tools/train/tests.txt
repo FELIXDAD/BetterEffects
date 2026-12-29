@@ -1,0 +1,30 @@
+# 0.2.8 as it goes out: what was touched since 0.2.7
+# renaming (#2978), the names of text layers
+l a | -p bae-model
+l a | -p bae-anim
+l a | -p bae-motion
+l a | -p bae-script
+# saving as .aep (#3001)
+l a | -p bae-interop-ae
+# our own effects without installing (#2990)
+l a | -p bae-market
+l a | -p bae-plugin
+b | -p bae-ui-market
+b | -p xtask
+# the card is gone (#2997), two effects of the package (#2988), Deep Glow at 0, exports alike (#2998), OCIO's first frame (#2976)
+l a | -p bae-platform
+a | -p bae-gpu
+a | -p bae-effects --test deep_glow --test cc_exact
+a | -p bae-effects --lib -- simulation perspective particles
+a | -p bae-render --lib
+a | -p bae-render --test parallel_export
+a | -p bae-render --test render -- display
+# the log (#2950, #2979)
+l a | -p bae-sync --lib -- activity
+l a | -p bae-sync --test identity
+b | -p bae-ui-collab
+# the windows (the outside ten, the market's places, the names of commands)
+b | -p bae-ui --lib
+b | -p bae-ui-motion --lib
+b | -p bae-shell --lib
+b | -p bae-actions
