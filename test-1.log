@@ -1,0 +1,68 @@
+warning: unused variable: `now`
+    --> crates\bae-render\src\export.rs:2821:33
+     |
+2821 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                 ^^^ help: if this is intentional, prefix it with an underscore: `_now`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `drawn`
+    --> crates\bae-render\src\export.rs:2821:45
+     |
+2821 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_drawn`
+
+warning: constant `STRAIGHT` is never used
+  --> crates\bae-render\src\color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INWARDS` is never used
+  --> crates\bae-render\src\color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+warning: method `for_one_frame` is never used
+   --> crates\bae-render\src\source.rs:213:19
+    |
+158 | impl GpuImage {
+    | ------------- method in this implementation
+...
+213 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+
+warning: field `revision` is never read
+  --> crates\bae-render\src\source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+
+warning: `bae-render` (lib) generated 6 warnings (run `cargo fix --lib -p bae-render` to apply 2 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7m 10s
+     Running unittests src\lib.rs (target\debug\build\bae-ui-market/bca502eedba8cdff\out\bae_ui_market-bca502eedba8cdff.exe)
+
+running 8 tests
+test service::tests::a_small_picture_is_the_mean_of_the_large_one ... ok
+test place::tests::everything_has_a_place_and_a_button_by_its_kind ... ok
+test tests::a_plug_in_is_searched_for_and_looked_at ... ok
+test tests::a_repository_that_is_not_in_the_market_is_installed_from ... ok
+test tests::what_comes_with_bae_says_where_it_is ... ok
+test tests::one_click_installs_and_what_carries_code_is_asked_about ... ok
+test tests::without_a_connection_there_is_what_bae_came_with ... ok
+test tests::new_versions_come_by_themselves_when_nothing_goes_on ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.66s
+
+   Doc-tests bae_ui_market
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

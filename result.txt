@@ -1,0 +1,11 @@
+win-b: of 7348ac4b88ae3d8234bcf04d1e308313814efe7a (tmp: train 28r of 4c11ddb254d0c30c92653b2fa8b7ebdd7775eefe), 16:17 UTC
+ok 528s clippy
+ok 435s  -p bae-ui-market: 8 passed, 0 failed, 0 ignored
+ok 77s  -p xtask: 46 passed, 0 failed, 0 ignored
+ok 164s  -p bae-ui-collab: 5 passed, 0 failed, 0 ignored
+ok 197s  -p bae-ui --lib: 208 passed, 0 failed, 0 ignored
+ok 326s  -p bae-ui-motion --lib: 1093 passed, 0 failed, 19 ignored
+ok 932s  -p bae-shell --lib: 597 passed, 0 failed, 15 ignored
+ok 77s  -p bae-actions: 0 passed, 0 failed, 0 ignored
+RED nothing was tested: no test is called that ( -p bae-actions)
+win-b: done, 48 minutes, 17:06 UTC

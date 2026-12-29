@@ -1,0 +1,18 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 44s
+     Running unittests src\lib.rs (target\debug\build\bae-ui-collab/4bb73ef645ea05ca\out\bae_ui_collab-4bb73ef645ea05ca.exe)
+
+running 5 tests
+test activity::tests::entries_say_what_was_done_where ... ok
+test activity::tests::entries_go_by_the_names_people_gave ... ok
+test activity::tests::the_list_shows_one_person_or_the_agents ... ok
+test activity::tests::going_back_asks_first_and_is_listed ... ok
+test activity::tests::incremental_activity_matches_a_fresh_read_after_each_group ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+   Doc-tests bae_ui_collab
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
