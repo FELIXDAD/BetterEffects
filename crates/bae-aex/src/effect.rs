@@ -540,6 +540,17 @@ fn card_is_full() -> bool {
     card_left().is_some_and(|left| left < CARD_ROOM)
 }
 
+/// Whether a plug-in that starts now may get nothing of the card. CUDA crashes under it long
+/// before [`CARD_ROOM`]: with a fifth of the card left, whatever its size. (With 13 of 16 GB
+/// taken by others four to six of six effects of Sapphire; with 19.3 of 24 every one, all of
+/// that held by the runners of 30 others nothing used any more. They draw on the processor
+/// from then on.)
+fn card_is_short() -> bool {
+    let total = bae_render::effect::graphics_card_total();
+    let used = bae_platform::memory::graphics_card_used();
+    (total.zip(used)).is_some_and(|(total, used)| !room_on_card(total, Some(used)))
+}
+
 /// Runners that render ahead are started one after another, whichever plug-in's, each only
 /// while the graphics card has room ([`card_has_room`]), not all at once. Many plug-ins use the card
 /// without a word to BAE (Sapphire with CUDA), so every one of them is taken for such a
@@ -1334,7 +1345,7 @@ impl Plugin {
         }
         // (Windows takes a while to answer the first time: only where there is something to
         // stop for it.)
-        if others_run(&plugins_open(), self) && card_is_full() {
+        if others_run(&plugins_open(), self) && card_is_short() {
             make_room(self);
         }
         let mut runner = self.start_runner().map_err(|e| e.to_string())?;
@@ -4952,6 +4963,8 @@ mod tests {
         assert_eq!([6.5, 5., 3.].map(|u| room(8., u)), [false, true, true]);
         assert_eq!([10., 9.5, 8.5].map(|u| room(12., u)), [false, false, true]);
         assert_eq!([3., 2.5, 1.5].map(|u| room(4., u)), [false, false, true]);
+        // CUDA crashed under every plug-in that started then ([`card_is_short`]).
+        assert!(!room(24., 19.) && !room(16., 13.) && room(24., 17.));
         // Windows does not say.
         assert!(!room_on_card(gb(24.), None));
         // Graphics in the processor use the system's memory, which is looked at too.
