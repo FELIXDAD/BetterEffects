@@ -1868,6 +1868,51 @@ fn precompose_keeps_the_comps_settings() {
     }
 }
 
+/// The view without a camera, turned with the orbit tool, goes along with the layers, also where
+/// the comp has a camera; the comp keeps it. Not with Leave All Attributes (AE 26.2.1).
+#[test]
+fn precompose_takes_the_turned_view_along() {
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let turned = [
+        (
+            "default_camera:position",
+            json!({"type": "vec3", "value": [600.0, 20.0, -450.0]}),
+        ),
+        (
+            "default_camera:zoom",
+            json!({"type": "float", "value": 700.0}),
+        ),
+    ];
+    for (attr, value) in &turned {
+        let set = json!({"path": comp, "attr": attr, "value": value});
+        fx.run("attr.set", set);
+    }
+    let view = |fx: &Fx, comp: &PrimPath| {
+        let comp = fx.stage.prim(comp).unwrap();
+        turned.each_ref().map(|(attr, _)| comp.value(attr).cloned())
+    };
+    let was = view(&fx, &comp);
+    assert!(was.iter().all(Option::is_some));
+    for (mode, camera, goes_along) in [
+        ("move", false, true),
+        ("leave", false, false),
+        ("move", true, true),
+    ] {
+        if camera {
+            fx.layer(&comp, "camera", json!({}));
+        }
+        let layer = fx.layer(&comp, "solid", json!({}));
+        let out = fx.run("layer.precompose", json!({"layers": [layer], "mode": mode}));
+        let made = p(out["comp"].as_str().unwrap());
+        assert_eq!(view(&fx, &made) == was, goes_along, "{mode}, {camera}");
+        assert_eq!(view(&fx, &comp), was);
+        fx.stage.undo(&fx.author).unwrap();
+        assert!(!fx.stage.has_prim(&made), "one step");
+        assert_eq!(view(&fx, &comp), was);
+    }
+}
+
 #[test]
 fn precompose_leaving_the_attributes_on_the_layer() {
     let mut fx = Fx::new();

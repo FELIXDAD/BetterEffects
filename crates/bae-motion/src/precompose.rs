@@ -233,7 +233,8 @@ impl Command for ReplaceWithPrecomp {
 
 /// What a pre-comp has of the comp it was made in, besides its frame rate and
 /// pixel aspect ratio (AE 26.2.1; its start timecode is 0). Move All Attributes
-/// keeps the renderer, too, and the work area where the length is the same.
+/// keeps the renderer and the default camera, too, and the work area where the
+/// length is the same.
 const KEPT: &[&str] = &[
     "motion_blur",
     "frame_blending",
@@ -459,6 +460,16 @@ impl Command for Precompose {
         let created = new_comp(tx, info.width, info.height, duration)?;
         keep_settings(tx, &comp, &created.path, KEPT)?;
         keep_settings(tx, &comp, &created.path, &["renderer"])?;
+        // The view 3D layers are seen in without a camera, which the user may have turned:
+        // they look the same in there, whether a camera is on in this comp or not (AE 26.2.1).
+        let view = tx.stage().prim(&comp);
+        let names = view.map(|v| v.attr_names()).unwrap_or_default();
+        let turned: Vec<String> = (names.into_iter())
+            .filter(|name| name.starts_with(bae_model::schema::DEFAULT_CAMERA))
+            .map(str::to_owned)
+            .collect();
+        let turned: Vec<&str> = turned.iter().map(String::as_str).collect();
+        keep_settings(tx, &comp, &created.path, &turned)?;
         if !p.adjust_duration {
             let work_area = &["work_area_start", "work_area_duration"];
             keep_settings(tx, &comp, &created.path, work_area)?;
