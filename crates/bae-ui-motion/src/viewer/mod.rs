@@ -1786,6 +1786,9 @@ impl Panel for CompositionViewer {
             || session.lock().remote_editing()
             || self.nudge.is_some()
             || self.select.drag.is_some()
+            || self.select.path_editing()
+            || self.pen.path_preview().is_some()
+            || self.feather.path_preview().is_some()
             || self.type_tool.edited_layer().is_some();
         let playback = session
             .lock()
@@ -2109,15 +2112,13 @@ impl Panel for CompositionViewer {
                 s.expr_errors = comp.errors.clone();
             }
         }
-        if !follow {
-            if let Some(drag) = drag {
-                apply_overrides(std::sync::Arc::make_mut(&mut comp), drag);
-            }
-            // A mask or shape path being edited shows in the picture, not only
-            // as its outline (#593).
-            for (prim, path) in &previews {
-                overlay::apply_path_preview(std::sync::Arc::make_mut(&mut comp), prim, path);
-            }
+        if !follow && let Some(drag) = drag {
+            apply_overrides(std::sync::Arc::make_mut(&mut comp), drag);
+        }
+        // A mask or shape path being edited shows in the picture, not only as
+        // its outline (#593), regardless of whether expressions follow the drag.
+        for (prim, path) in &previews {
+            overlay::apply_path_preview(std::sync::Arc::make_mut(&mut comp), prim, path);
         }
         // Shape groups being dragged.
         if !self.select.group_drags.is_empty() && (!follow || self.select.group_copy) {
@@ -2524,7 +2525,8 @@ impl Panel for CompositionViewer {
         let outer = Affine::new(DMat4::IDENTITY);
         // Editing the points of a path: AE hides the layer's box and anchor.
         let points_edited = tool == Tool::Selection
-            && (!self.select.vertices.is_empty()
+            && (self.select.path_editing()
+                || !self.select.vertices.is_empty()
                 || !select_tool::targeted_paths(cx.stage, &session.lock(), &self.select.vertices)
                     .is_empty());
         // View ▸ Show Layer Controls off: the tools still work, unseen.
@@ -2915,23 +2917,31 @@ impl Panel for CompositionViewer {
             &view,
             &painter,
         );
-        let path = motion_path::frame(
-            &mut self.motion_path,
-            ui,
-            &resp,
-            cx,
-            &session,
-            &info,
-            &comp,
-            &view,
-            if puppet.owns {
-                Tool::PuppetPosition
-            } else {
-                effective
-            },
-            &painter,
-            &self.prefs,
-        );
+        let path = if points_edited {
+            self.motion_path.clear();
+            motion_path::PathFrame {
+                owns: false,
+                cursor: None,
+            }
+        } else {
+            motion_path::frame(
+                &mut self.motion_path,
+                ui,
+                &resp,
+                cx,
+                &session,
+                &info,
+                &comp,
+                &view,
+                if puppet.owns {
+                    Tool::PuppetPosition
+                } else {
+                    effective
+                },
+                &painter,
+                &self.prefs,
+            )
+        };
         let guide_busy = guides::frame(
             &mut self.rulers,
             ui,
@@ -2944,30 +2954,33 @@ impl Panel for CompositionViewer {
             effective == Tool::Selection && !puppet.owns && !path.owns && !points.owns && !tracks,
         );
         let select_cursor = if puppet.owns {
-            puppet.cursor
+            puppet.cursor.map(cursor::Cursor::System)
         } else if tracks {
-            Some(egui::CursorIcon::Crosshair)
+            Some(cursor::Cursor::System(egui::CursorIcon::Crosshair))
         } else if points.owns {
-            points.cursor
+            points.cursor.map(cursor::Cursor::System)
         } else if path.owns || sketching || guide_busy {
-            path.cursor
+            path.cursor.map(cursor::Cursor::System)
         } else {
             puppet
                 .cursor
                 .or(points.cursor)
                 .or(path.cursor)
-                .or(select_tool::frame(
-                    &mut self.select,
-                    ui,
-                    &resp,
-                    cx,
-                    &session,
-                    &info,
-                    &comp,
-                    &view,
-                    effective,
-                    &painter,
-                ))
+                .map(cursor::Cursor::System)
+                .or_else(|| {
+                    select_tool::frame(
+                        &mut self.select,
+                        ui,
+                        &resp,
+                        cx,
+                        &session,
+                        &info,
+                        &comp,
+                        &view,
+                        effective,
+                        &painter,
+                    )
+                })
         };
         // `BAE_LOG=bae::viewer::input=debug`: what a press or release in the
         // viewer reached (clicks that select nothing on some systems).
@@ -3023,10 +3036,12 @@ impl Panel for CompositionViewer {
                 makes_shape,
             };
             let shown = pen.as_ref().map_or(effective, |p| p.tool);
-            match select_cursor.or(type_cursor) {
-                Some(icon) => ui.ctx().set_cursor_icon(icon),
-                None => cursor::show(ui, cursor::for_tool(shown, hover)),
-            }
+            cursor::show(
+                ui,
+                select_cursor
+                    .or(type_cursor.map(cursor::Cursor::System))
+                    .unwrap_or_else(|| cursor::for_tool(shown, hover)),
+            );
         }
         if resp.secondary_clicked() {
             self.menu_key = resp
