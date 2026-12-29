@@ -21,7 +21,7 @@ mod native_drag;
 mod zones;
 
 use bae_model::ColdSort as _;
-pub use native_drag::{ScreenPointer, dragging, set_pointer, translucent_window};
+pub use native_drag::{ScreenPointer, dragging, set_desktop_unit, set_pointer, translucent_window};
 
 use egui::{
     Color32, CursorIcon, Id, Key, LayerId, Order, Pos2, Rect, Response, Sense, Stroke, StrokeKind,
@@ -742,7 +742,7 @@ struct TabDrag {
 #[derive(Clone, Copy, Debug)]
 struct WindowDrag {
     window: u32,
-    /// The pointer's offset from the window's corner.
+    /// The pointer's offset from the window's corner, in the window's points.
     grab: Vec2,
     /// Where the window was (a cancelled drag puts it back).
     start: Option<[f32; 2]>,
@@ -2356,14 +2356,17 @@ impl Dock {
                     });
                     let mut origin = ctx.input(|i| i.pointer.press_origin()).unwrap_or(corner);
                     // An OS window's place is on the screen.
+                    let mut unit = 1.0;
                     if !embedded {
-                        origin += ctx
-                            .input(|i| i.viewport().inner_rect)
-                            .map_or(Vec2::ZERO, |r| r.min.to_vec2());
+                        unit = native_drag::point_on_desktop(ctx, ctx.viewport_id());
+                        origin = origin * unit
+                            + ctx
+                                .input(|i| i.viewport().inner_rect)
+                                .map_or(Vec2::ZERO, |r| r.min.to_vec2());
                     }
                     WindowDrag {
                         window: w,
-                        grab: origin - corner,
+                        grab: (origin - corner) / unit,
                         start,
                     }
                 })
@@ -4899,6 +4902,8 @@ mod native_tests {
         static WINDOWS: RefCell<HashMap<ViewportId, (Rect, bool)>> = RefCell::default();
         /// The builders the dock gave each window last.
         static BUILT: RefCell<HashMap<ViewportId, ViewportBuilder>> = RefCell::default();
+        /// Pixels per point of the windows on a screen of another scale.
+        static SCALE: RefCell<HashMap<ViewportId, f32>> = RefCell::default();
         /// Pointer events for a window's next pass.
         static EVENTS: RefCell<HashMap<ViewportId, Vec<Event>>> = RefCell::default();
     }
@@ -4966,15 +4971,20 @@ mod native_tests {
                 *window
             });
             let events = EVENTS.with(|e| e.borrow_mut().remove(&ids.this).unwrap_or_default());
+            let mut own = info(inner, close);
+            if let Some(scale) = SCALE.with(|s| s.borrow().get(&ids.this).copied()) {
+                // Its place on the desktop in the main window's points.
+                own.native_pixels_per_point = Some(scale);
+                own.outer_rect = own
+                    .outer_rect
+                    .map(|r| Rect::from_min_size(r.min, r.size() * scale));
+            }
             let input = RawInput {
                 viewport_id: ids.this,
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, inner.size())),
-                viewports: [
-                    (ViewportId::ROOT, info(MAIN, false)),
-                    (ids.this, info(inner, close)),
-                ]
-                .into_iter()
-                .collect(),
+                viewports: [(ViewportId::ROOT, info(MAIN, false)), (ids.this, own)]
+                    .into_iter()
+                    .collect(),
                 events,
                 ..Default::default()
             };
@@ -5477,6 +5487,70 @@ mod native_tests {
             "{corner:?}"
         );
         assert!(LEFT.contains(corner));
+    }
+
+    /// Windows: a screen of 150 % right of the main one of 100 %, places in the
+    /// main window's points. A docked panel dropped on a floating window there
+    /// docks in it, where its zones show; a floating window dragged by its tab
+    /// stays under the pointer.
+    #[test]
+    fn dragging_on_a_screen_of_another_scale() {
+        let ctx = context();
+        let second = Rect::from_min_size(pos2(1920.0, 0.0), vec2(1920.0, 1080.0));
+        crate::dock::set_screens(&ctx, vec![SCREEN, second]);
+        crate::dock::set_desktop_unit(&ctx, Some(1.0));
+        let mut host = Host(Vec::new());
+        let mut dock = Dock::new(layout());
+        dock.undock(&["info".into()], Some(pos2(2400.0, 300.0)));
+        dock.layout.floating[0].size = [380.0, 300.0];
+        let vid = dock.viewport_id(window_of(&dock, "info"));
+        SCALE.with(|s| s.borrow_mut().insert(vid, 1.5));
+        for _ in 0..3 {
+            pass(&ctx, &mut dock, &mut host, Vec::new());
+        }
+        assert_eq!(dock.layout.floating[0].size, [380.0, 300.0]);
+
+        // The window by its tab, from 150 % to elsewhere on that screen.
+        let from = tab_of(&ctx, &dock, "info");
+        let to = pos2(3000.0, 200.0);
+        let before = Pos2::from(dock.layout.floating[0].pos.unwrap());
+        let (_, origin) = zones_of(&dock, "info");
+        let grab = from.to_vec2() * 1.5 + origin - before.to_vec2();
+        drag_across(&ctx, &mut dock, &mut host, vid, origin, from, to, |_, _| {});
+        let corner = Pos2::from(dock.layout.floating[0].pos.unwrap());
+        assert!((corner - (to - grab)).length() < 1.0, "{corner:?} {grab:?}");
+
+        // Right of its panel: past the middle of the window only when its scale counts.
+        let (info, origin) = zones_of(&dock, "info");
+        let there = pos2(info.content.right() - 30.0, info.content.center().y);
+        let from = tab_of(&ctx, &dock, "effect_controls");
+        drag_across(
+            &ctx,
+            &mut dock,
+            &mut host,
+            ViewportId::ROOT,
+            MAIN.min.to_vec2(),
+            from,
+            (there.to_vec2() * 1.5 + origin).to_pos2(),
+            |ctx, dock| {
+                assert_eq!(
+                    dock.native.over,
+                    Some(Tree::Floating(dock.layout.floating[0].window))
+                );
+                assert_eq!(
+                    dock.native.landing,
+                    Some(Landing::Frame(
+                        dock.frame_of(&"info".into()).unwrap(),
+                        DropZone::Right,
+                        None
+                    )),
+                    "{:?}",
+                    ctx.input(|i| i.pointer.latest_pos())
+                );
+            },
+        );
+        assert_eq!(dock.layout.floating.len(), 1);
+        SCALE.with(|s| s.borrow_mut().clear());
     }
 
     /// A tab dragged out of the main window becomes a floating window at
