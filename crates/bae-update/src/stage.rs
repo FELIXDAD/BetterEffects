@@ -97,6 +97,7 @@ pub(crate) fn unpack(
         to: version.to_string(),
         phase: Phase::Ready,
         added: Vec::new(),
+        gone: Vec::new(),
         files,
         starts: 0,
         returns: 0,
@@ -262,7 +263,7 @@ pub(crate) fn same(one: &Path, other: &Path) -> io::Result<bool> {
 }
 
 /// Every file under `root`, with `/`.
-fn files_in(root: &Path) -> io::Result<Vec<String>> {
+pub(crate) fn files_in(root: &Path) -> io::Result<Vec<String>> {
     let mut found = Vec::new();
     let mut folders = vec![root.to_owned()];
     while let Some(folder) = folders.pop() {

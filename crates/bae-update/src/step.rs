@@ -254,6 +254,7 @@ impl Step<'_> {
                     Ok(()) => {
                         state.phase = Phase::Good;
                         let _ = place.set_state(&state);
+                        sweep(place, &state);
                         Ok(())
                     }
                     Err(problem) => {
@@ -344,6 +345,8 @@ fn exchange(place: &Place, state: &mut State) -> io::Result<()> {
     keep(place, &state.files)?;
     let gone = |file: &&String| !place.root.join(file).exists();
     state.added = state.files.iter().filter(gone).cloned().collect();
+    // (Now the new version is still complete beside the old one: what stays as it is, too.)
+    state.gone = obsolete(place);
     state.phase = Phase::Swapping;
     place.set_state(state)?;
     for file in &state.files {
@@ -354,6 +357,41 @@ fn exchange(place: &Place, state: &mut State) -> io::Result<()> {
         move_over(&place.fresh().join(file), &place.root.join(file))?;
     }
     Ok(())
+}
+
+/// The folders of a package that hold only what came with it. (Plug-ins and scripts the user puts
+/// beside the program are elsewhere, and what is installed from the market is with the settings.)
+const OWN: [&str; 2] = ["shaders", "market/packages"];
+
+/// What earlier versions had in [`OWN`] and the new one has not.
+fn obsolete(place: &Place) -> Vec<String> {
+    let mut gone = Vec::new();
+    for own in OWN {
+        let (old, new) = (place.root.join(own), place.fresh().join(own));
+        // (Without the folder something else is meant than a few files less.)
+        if !new.is_dir() {
+            continue;
+        }
+        let files = crate::stage::files_in(&old).unwrap_or_default();
+        let old = files.into_iter().filter(|file| !new.join(file).exists());
+        gone.extend(old.map(|file| format!("{own}/{file}")));
+    }
+    gone
+}
+
+/// The new version works: what it has no more goes.
+pub(crate) fn sweep(place: &Place, state: &State) {
+    let own = |file: &&String| {
+        let plain = Path::new(file)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)));
+        plain && OWN.iter().any(|own| Path::new(file).starts_with(own))
+    };
+    for file in state.gone.iter().filter(own) {
+        if let Err(error) = fs::remove_file(place.root.join(file)) {
+            tracing::info!("{file} of an earlier version stays: {error}");
+        }
+    }
 }
 
 /// What [`exchange`] did is undone, also when it, or this, was interrupted anywhere.
