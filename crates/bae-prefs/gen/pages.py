@@ -46,7 +46,7 @@ BAE_ITEMS = {
         '&[Opt::new("auto", "Automatic"), Opt::new("low", "Low"), Opt::new("medium", "Medium"), '
         'Opt::new("high", "High"), Opt::new("very_high", "Very High"), Opt::new("ultra", "Ultra"), '
         'Opt::new("custom", "Custom")], "auto", Style::Dropdown)), '
-        'Item::Info("Previews and speed only, not exports", "")]), '
+        'Item::Info("Previews and speed only", "")]), '
         'Item::Row(&[Item::P(graphics_card("memory_cpu.graphics_card", "Graphics Card:")), '
         'Item::Info("After a restart", "")]), '
         'Item::Preview("graphics_memory"), '
@@ -75,7 +75,7 @@ BAE_ITEMS = {
             "Ultra": "极致",
             "Custom": "自定义",
             "now: {level}": "现在是：{level}",
-            "Previews and speed only, not exports": "只影响预览和速度，导出都一样",
+            "Previews and speed only": "只影响预览和速度，导出都一样",
             "Graphics Card:": "显卡:",
             "After a restart": "重启生效",
             "GPU Memory:": "显存:",
