@@ -54,6 +54,8 @@ pub(crate) struct Editing {
     align: egui::Align,
     /// Focus was requested / the field had it (losing it commits).
     focused_once: bool,
+    /// The field has actually held keyboard focus on at least one pass.
+    had_focus: bool,
     /// Where an existing text was clicked: the caret goes there (screen).
     caret_at: Option<Pos2>,
     /// The viewer was clicked outside the field: take the focus back.
@@ -210,6 +212,7 @@ fn edit_layer(
         font_size: doc.style.font_size,
         align: text_align(doc),
         focused_once: false,
+        had_focus: false,
         caret_at,
         refocus: false,
     })
@@ -247,12 +250,18 @@ fn new_text(
         font_size,
         align: defaults.map_or(egui::Align::Min, text_align),
         focused_once: false,
+        had_focus: false,
         caret_at: None,
         refocus: false,
     }
 }
 
 impl Editing {
+    #[cfg(test)]
+    pub(crate) fn set_deferred_caret_for_test(&mut self, pos: Pos2) {
+        self.caret_at = Some(pos);
+    }
+
     /// Points per layer pixel on screen.
     fn scale(&self, view: &View) -> f32 {
         let x = self.to_comp.transform_vector3(DVec3::X);
@@ -905,7 +914,7 @@ pub(super) fn frame(
         session,
         screen_scale,
     );
-    e.navigation(ui);
+    let navigated = e.navigation(ui);
     // The field only takes the keys and the input method: it draws nothing.
     let mut layouter = |ui: &Ui, buffer: &dyn egui::TextBuffer, _width: f32| {
         let job = egui::text::LayoutJob::simple(
@@ -942,16 +951,14 @@ pub(super) fn frame(
         out.request_focus();
         e.focused_once = true;
     }
+    if out.has_focus() {
+        e.had_focus = true;
+    }
     // AE puts the insertion point where the text was clicked (otherwise at
     // the end).
-    let initial = e.initial_cursor(view);
-    let initial = e
-        .source_cursors
-        .take()
-        .map(|(a, b)| {
-            egui::text::CCursorRange::two(egui::text::CCursor::new(a), egui::text::CCursor::new(b))
-        })
-        .or(initial);
+    let source_cursors = e.source_cursors.take().map(|(a, b)| {
+        egui::text::CCursorRange::two(egui::text::CCursor::new(a), egui::text::CCursor::new(b))
+    });
     // A move or a box resize keeps the selection.
     let pointer_cursors = if state.moving.is_some() || state.box_drag.is_some() {
         before
@@ -960,7 +967,25 @@ pub(super) fn frame(
     } else {
         None
     };
-    let initial = pointer_cursors.or(initial);
+    // Once the user has taken control of the caret/selection (via `source_cursors`,
+    // keyboard navigation/editing, pointer drag, an existing non-empty selection,
+    // or moving focus to another widget), discard any deferred initial click
+    // placement so a late-arriving text layout cannot clobber the active selection (#2812).
+    if source_cursors.is_some()
+        || pointer_cursors.is_some()
+        || e.selection.is_some()
+        || navigated
+        || out.changed()
+        || out.lost_focus()
+        || (e.had_focus && !out.has_focus())
+        || (out.has_focus() && before.is_some() && shown.cursor_range != before)
+    {
+        e.caret_at = None;
+        e.drag_end = None;
+    }
+    let initial = pointer_cursors
+        .or(source_cursors)
+        .or_else(|| e.initial_cursor(view));
     let cursor = initial.or(shown.cursor_range);
     if initial.is_some() || (cursor.is_none() && out.has_focus()) {
         let mut state = shown.state;
