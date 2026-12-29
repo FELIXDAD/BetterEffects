@@ -1,0 +1,3 @@
+# the interface on a Mac, with #3022
+m | -p bae-ui-motion --lib
+m | -p bae-shell --lib
