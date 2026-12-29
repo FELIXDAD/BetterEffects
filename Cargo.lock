@@ -1183,6 +1183,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bae-render-protocol"
+version = "0.2.7"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bae-script"
 version = "0.2.7"
 dependencies = [

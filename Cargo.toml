@@ -87,6 +87,7 @@ bae-sync = { path = "crates/bae-sync" }
 bae-ui-collab = { path = "crates/bae-ui-collab" }
 bae-shell = { path = "crates/bae-shell" }
 bae-render = { path = "crates/bae-render", default-features = false }
+bae-render-protocol = { path = "crates/bae-render-protocol" }
 bae-update = { path = "crates/bae-update" }
 bae-ui = { path = "crates/bae-ui" }
 bae-color = { path = "crates/bae-color" }
@@ -370,6 +371,9 @@ opt-level = "s"
 [profile.release.package.bae-ui-motion]
 opt-level = "s"
 [profile.release.package.bae-motion]
+opt-level = "s"
+# Out-of-process render control messages: small, bounded and infrequent.
+[profile.release.package.bae-render-protocol]
 opt-level = "s"
 # (The mask tracker compares pictures on the CPU.)
 [profile.release.package.bae-track]
