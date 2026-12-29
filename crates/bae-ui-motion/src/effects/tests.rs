@@ -2047,6 +2047,8 @@ fn presets_of_plug_ins_are_listed_in_a_folder_with_their_name() {
 #[test]
 fn who_searches_for_a_script_goes_on_typing() {
     const WIDTH: f32 = 260.0;
+    // (So high that all is drawn: a single letter finds a good deal, and the scripts are below it.)
+    const HEIGHT: f32 = 20_000.0;
     let mut fx = Fx::new();
     let tool = |name: &str, find: &str| browser::PluggedTool {
         name: name.into(),
@@ -2069,12 +2071,12 @@ fn who_searches_for_a_script_goes_on_typing() {
         let mut requests = PanelRequests::default();
         let id = PanelId::new("effects");
         let raw = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, 700.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, HEIGHT))),
             events,
             ..Default::default()
         };
         let mut wide = 0.0;
-        let out = fx.ctx.run_ui(raw, |ui| {
+        let mut out = fx.ctx.run_ui(raw, |ui| {
             let mut cx = PanelContext::new(
                 &id,
                 "effects",
@@ -2091,6 +2093,7 @@ fn who_searches_for_a_script_goes_on_typing() {
                 ui.min_rect().width()
             };
         });
+        out.textures_delta.clear();
         sideways |= wide > WIDTH + 0.5;
         let texts = out.shapes.iter().filter_map(|s| match &s.shape {
             egui::Shape::Text(t) => Some(t.galley.text().to_owned()),

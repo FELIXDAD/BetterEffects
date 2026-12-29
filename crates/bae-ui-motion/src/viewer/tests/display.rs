@@ -355,3 +355,30 @@ fn color_picker_keeps_live_scrub_preview_after_pointer_release() {
         "uncommitted scrub must clear after color picker closes"
     );
 }
+
+/// A number dragged in the timeline, which is drawn after the viewer, is committed in the pass
+/// in which the button is let go: that it was dragged is still known then, and what it showed
+/// is gone in the next.
+#[test]
+fn a_dragged_number_is_known_as_one_when_it_is_let_go() {
+    let mut h = H::new();
+    let layer = h.solid([100.0, 100.0], [320.0, 180.0]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let beside = h.screen(10.0, 10.0);
+    h.pointer_button(beside, true, Modifiers::NONE);
+    h.session().lock().scrub = Some(crate::session::Scrub {
+        auto_key: false,
+        path: layer,
+        attr: "transform:rotation".into(),
+        value: Value::Float(20.0),
+        peers: Vec::new(),
+        time: bae_model::Time::ZERO,
+        committed: None,
+    });
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(h.session().lock().scrub.is_some(), "while it is dragged");
+    h.pointer_button(beside, false, Modifiers::NONE);
+    assert!(h.session().lock().scrub.is_some(), "as it is let go");
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(h.session().lock().scrub.is_none(), "given up");
+}
