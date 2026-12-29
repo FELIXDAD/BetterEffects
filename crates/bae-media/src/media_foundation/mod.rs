@@ -110,6 +110,13 @@ impl MediaFormat for MediaFoundationFormat {
     }
 }
 
+thread_local! {
+    static NOTES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+fn note(text: String) {
+    NOTES.with_borrow_mut(|all| all.push(text));
+}
+
 struct Source {
     reader: IMFSourceReader,
     info: MediaInfo,
@@ -751,6 +758,7 @@ impl Source {
         unsafe {
             if let Some(target) = seek {
                 timing::note(timing::Event::Seek);
+                note(format!("[seek {target}]"));
                 (last, self.ahead) = (None, None);
                 self.reader.SetCurrentPosition(
                     &GUID::zeroed(),
@@ -787,6 +795,15 @@ impl Source {
                 }
                 if let Some(sample) = sample {
                     let mut n = frame_index(pts - self.start, self.rate);
+                    let luma = self.pixels(&sample).map_or(0, |data| data[data.len() / 6]);
+                    note(format!(
+                        "{n}:{luma}{}",
+                        if flags == 0 {
+                            String::new()
+                        } else {
+                            format!("(f{flags:x})")
+                        }
+                    ));
                     if self.waits {
                         n = n.max(0);
                     }

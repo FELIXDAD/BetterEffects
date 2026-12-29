@@ -712,3 +712,80 @@ fn a_file_that_is_not_there_is_said_to_be_missing() {
         assert!(error.as_ref().is_some_and(found), "{path}: {error:?}");
     }
 }
+
+/// Scratch: whether each frame has the picture it had the first time, and what the reader gave.
+#[test]
+#[ignore = "a measurement"]
+fn which_picture_comes() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let busy = std::env::var("BAE_BUSY").map_or(0, |n| n.parse().unwrap());
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        for _ in 0..busy {
+            scope.spawn(|| {
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    std::hint::spin_loop();
+                }
+            });
+        }
+        for name in [
+            "late-sound.mp4",
+            "late-picture.mp4",
+            "late-picture-he.mp4",
+            "fragmented.mp4",
+            "pieces.mp4",
+            "h264-192x128.mp4",
+            "uneven/plain.mp4",
+            "uneven/gap-b.mp4",
+        ] {
+            let path = folder.join(name);
+            let of = |frame: &CpuFrame| {
+                let mut hash = std::collections::hash_map::DefaultHasher::new();
+                std::hash::Hash::hash(&frame.data, &mut hash);
+                let at = |x, y| (frame.pixel_f32(x, y)[1] * 255.0).round() as i64;
+                (
+                    std::hash::Hasher::finish(&hash),
+                    [
+                        at(2, 2),
+                        at(frame.width / 2, frame.height / 2),
+                        at(frame.width - 2, frame.height - 2),
+                    ],
+                )
+            };
+            let mut right = std::collections::HashMap::new();
+            let (mut asked, mut other) = (0, 0);
+            for round in 0..30 {
+                let mut source = Source::open_with_hardware(&path, false).unwrap();
+                let count = source.info.video.as_ref().unwrap().frame_count.unwrap() as i64;
+                let ways: Vec<i64> = (0..count)
+                    .chain((0..60).map(|i| i * 7919 % count))
+                    .collect();
+                for (step, index) in ways.into_iter().enumerate() {
+                    drop(NOTES.take());
+                    let frame = source.decode_cpu(&FrameRequest::new(index));
+                    let notes = NOTES.take().join(" ");
+                    let what = frame
+                        .as_ref()
+                        .map(of)
+                        .map_err(|e| e.to_string()[..40].to_owned());
+                    asked += 1;
+                    let first = right.entry(index).or_insert_with(|| what.clone());
+                    if *first != what {
+                        other += 1;
+                        if other <= 12 {
+                            println!(
+                                "OTHER {name} round {round} step {step} frame {index}: {:?} for {:?}, {:?}: {}",
+                                what.as_ref().map(|w| w.1),
+                                first.as_ref().map(|w| w.1),
+                                source.times,
+                                &notes[notes.len().saturating_sub(260)..]
+                            );
+                        }
+                    }
+                }
+            }
+            println!("SUM {name}, {busy} busy: {other} of {asked} were others");
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+}
