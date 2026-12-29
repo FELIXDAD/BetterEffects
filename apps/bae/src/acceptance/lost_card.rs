@@ -65,7 +65,7 @@ fn the_panels_go_on_with_another_device() {
     });
     let before = last.0.expect("a picture");
     assert!(
-        before.chunks_exact(16).any(|p| p != &before[..16]),
+        (before.as_chunks::<16>().0.iter()).any(|p| p != &before[..16]),
         "one colour"
     );
 
