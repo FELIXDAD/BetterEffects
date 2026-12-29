@@ -46,16 +46,21 @@
 //! pool's IOSurfaces stay alive until the last buffer is released. Dropping
 //! the decoder waits for outstanding frames, then invalidates the session;
 //! buffers handed out before stay valid.
+//!
+//! **A decoder that does not answer.** Every call into the session is one that may not come
+//! back ([`crate::silence`]): the source makes them on a thread it can leave behind, and has
+//! another decoder then, one of the processor's (`by_processor`).
 
 use std::ffi::c_void;
 use std::fs::File;
 use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
+use std::sync::Arc;
 
 use objc2::rc::Retained;
 use objc2_av_foundation::{AVAssetTrack, AVSampleCursor, AVURLAsset};
-use objc2_core_foundation::{CFDictionary, CFRetained};
+use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CFString};
 use objc2_core_media::{
     CMBlockBuffer, CMFormatDescription, CMSampleBuffer, CMSampleTimingInfo, CMTime,
     kCMBlockBufferAssureMemoryNowFlag,
@@ -64,12 +69,13 @@ use objc2_core_video::{CVImageBuffer, CVPixelBuffer};
 use objc2_foundation::{NSComparisonResult, NSCopying as _, NSDictionary, NSString};
 use objc2_video_toolbox::{
     VTDecodeFrameFlags, VTDecodeInfoFlags, VTDecompressionOutputCallbackRecord,
-    VTDecompressionSession,
+    VTDecompressionSession, kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder,
 };
 use parking_lot::Mutex;
 
 use super::{FLICKS_TIMESCALE, cmtime_to_flicks, platform_error};
 use crate::meta::VideoInfo;
+use crate::silence::Watch;
 use crate::source::MediaError;
 use crate::time::Time;
 
@@ -103,6 +109,10 @@ pub(super) struct DirectDecoder {
     run: Option<(Retained<AVSampleCursor>, Retained<AVSampleCursor>)>,
     /// The play run, while frames are asked for one after another.
     play: Option<Play>,
+    /// What the session has and has not given back. (Its callback gets a pointer to it.)
+    watch: Arc<Watch>,
+    /// The processor decodes, not the hardware.
+    by_processor: bool,
     /// Tests: report every reference frame fed as broken.
     #[cfg(test)]
     fail_references: bool,
@@ -174,7 +184,7 @@ struct Play {
 /// `VTDecompressionOutputCallback`: a seek's frame records the run's first
 /// error and the target's picture; a play run's frame its picture by time.
 unsafe extern "C-unwind" fn on_frame(
-    _session: *mut c_void,
+    watch: *mut c_void,
     frame: *mut c_void,
     status: i32,
     _flags: VTDecodeInfoFlags,
@@ -182,6 +192,8 @@ unsafe extern "C-unwind" fn on_frame(
     pts: CMTime,
     _duration: CMTime,
 ) {
+    // SAFETY: the decoder's `Watch`, which goes after its session.
+    unsafe { &*watch.cast::<Watch>() }.given_back(status == 0);
     // SAFETY: `frame` is a `Fed` or a `Playback`, both starting with the tag.
     match unsafe { *frame.cast::<Kind>() } {
         Kind::Seek => {
@@ -242,13 +254,16 @@ fn status_error(what: &str, status: i32) -> MediaError {
 impl DirectDecoder {
     /// A decoder for `track`, or why its seeks are left to new readers.
     /// `settings` are the reader output's pixel buffer attributes, so both
-    /// paths deliver the same pixel format.
+    /// paths deliver the same pixel format. `watch` sees what the session does;
+    /// `by_processor`: without the hardware.
     pub(super) fn new(
         asset: &AVURLAsset,
         track: &AVAssetTrack,
         path: &Path,
         video: &VideoInfo,
         settings: &NSDictionary<NSString, objc2::runtime::AnyObject>,
+        watch: Arc<Watch>,
+        by_processor: bool,
     ) -> Result<Self, String> {
         let codec = video.codec.as_str();
         if !(codec == "h264" || codec == "hevc" || codec.starts_with("prores")) {
@@ -323,9 +338,15 @@ impl DirectDecoder {
         .ok_or("samples stored in another file")?;
         let callback = VTDecompressionOutputCallbackRecord {
             decompressionOutputCallback: Some(on_frame),
-            decompressionOutputRefCon: ptr::null_mut(),
+            decompressionOutputRefCon: Arc::as_ptr(&watch).cast_mut().cast(),
         };
+        // SAFETY: an extern CFString.
+        let hardware =
+            unsafe { kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder };
+        let without =
+            CFDictionary::<CFString, CFBoolean>::from_slices(&[hardware], &[CFBoolean::new(false)]);
         let mut out: *mut VTDecompressionSession = ptr::null_mut();
+        watch.hand_over();
         // SAFETY: valid video format description; the attributes dictionary is
         // an NSDictionary (toll-free bridged); VideoToolbox copies the callback
         // record. `out` receives a +1 reference.
@@ -334,12 +355,13 @@ impl DirectDecoder {
             VTDecompressionSession::create(
                 None,
                 &format,
-                None,
+                by_processor.then(|| without.as_opaque()),
                 Some(attributes),
                 &callback,
                 NonNull::from(&mut out),
             )
         };
+        watch.given_back(false);
         let session = NonNull::new(out)
             .filter(|_| status == 0)
             // SAFETY: created with a +1 retain count.
@@ -355,9 +377,19 @@ impl DirectDecoder {
             edit_range: target_start..target_start + target_duration,
             run: None,
             play: None,
+            watch,
+            by_processor,
             #[cfg(test)]
             fail_references: false,
         })
+    }
+
+    pub(super) fn watch(&self) -> Arc<Watch> {
+        self.watch.clone()
+    }
+
+    pub(super) fn by_processor(&self) -> bool {
+        self.by_processor
     }
 
     /// The sample on screen at track time `time` (flicks): the last one
@@ -661,63 +693,26 @@ impl DirectDecoder {
         if !in_file || len == 0 {
             return Ok(false);
         }
-        // SAFETY: CoreMedia allocates one contiguous block of `len` bytes,
-        // which is filled from the file before the sample buffer is made;
-        // the sample buffer retains the block and the format description.
-        let sample = unsafe {
-            let mut block = ptr::null_mut();
-            let status = CMBlockBuffer::create_with_memory_block(
-                None,
-                ptr::null_mut(),
-                len,
-                None,
-                ptr::null(),
-                0,
-                len,
-                kCMBlockBufferAssureMemoryNowFlag,
-                NonNull::from(&mut block),
-            );
-            let block: CFRetained<CMBlockBuffer> = NonNull::new(block)
-                .filter(|_| status == 0)
-                .map(|ptr| CFRetained::from_raw(ptr))
-                .ok_or_else(|| status_error("CMBlockBufferCreateWithMemoryBlock", status))?;
-            let mut data: *mut std::ffi::c_char = ptr::null_mut();
-            let mut contiguous = 0usize;
-            let status = block.data_pointer(0, &mut contiguous, ptr::null_mut(), &mut data);
-            if status != 0 || data.is_null() || contiguous < len {
-                return Err(status_error("CMBlockBufferGetDataPointer", status));
-            }
-            let bytes = std::slice::from_raw_parts_mut(data.cast::<u8>(), len);
-            self.file
-                .read_exact_at(bytes, offset)
-                .map_err(|e| MediaError::io(&self.path, e))?;
-            let mut sample = ptr::null_mut();
-            let status = CMSampleBuffer::create_ready(
-                None,
-                Some(&block),
-                Some(&self.format),
-                1,
-                1,
-                &timing,
-                1,
-                &len,
-                NonNull::from(&mut sample),
-            );
-            NonNull::new(sample)
-                .filter(|_| status == 0)
-                .map(|ptr| CFRetained::<CMSampleBuffer>::from_raw(ptr))
-                .ok_or_else(|| status_error("CMSampleBufferCreateReady", status))?
-        };
+        let sample = sample_of(&self.format, &timing, len, |bytes| {
+            (self.file.read_exact_at(bytes, offset)).map_err(|e| MediaError::io(&self.path, e))
+        })?;
         let mut flags = VTDecodeFrameFlags::Frame_EnableAsynchronousDecompression;
         if !output {
             flags |= VTDecodeFrameFlags::Frame_DoNotOutputFrame;
         }
         let mut info = VTDecodeInfoFlags(0);
-        // SAFETY: valid session and sample (retained by the session while it
-        // decodes); `refcon` stays valid until the seek's `Drain` or the play
-        // run waited for the callbacks.
-        let status = unsafe { self.session.decode_frame(&sample, flags, refcon, &mut info) };
+        // The sample is read: what comes now is the decoder's time.
+        self.watch.hand_over();
+        let status = if self.watch.passes() {
+            // SAFETY: valid session and sample (retained by the session while it
+            // decodes); `refcon` stays valid until the seek's `Drain` or the play
+            // run waited for the callbacks.
+            unsafe { self.session.decode_frame(&sample, flags, refcon, &mut info) }
+        } else {
+            -12909
+        };
         if status != 0 {
+            self.watch.given_back(false);
             return Err(status_error("VTDecompressionSessionDecodeFrame", status));
         }
         #[cfg(test)]
@@ -744,6 +739,59 @@ impl DirectDecoder {
             }
         }
         Ok(true)
+    }
+}
+
+/// A compressed sample of `len` bytes, which `fill` writes.
+pub(super) fn sample_of(
+    format: &CMFormatDescription,
+    timing: &CMSampleTimingInfo,
+    len: usize,
+    fill: impl FnOnce(&mut [u8]) -> Result<(), MediaError>,
+) -> Result<CFRetained<CMSampleBuffer>, MediaError> {
+    // SAFETY: CoreMedia allocates one contiguous block of `len` bytes,
+    // which is filled before the sample buffer is made; the sample buffer
+    // retains the block and the format description.
+    unsafe {
+        let mut block = ptr::null_mut();
+        let status = CMBlockBuffer::create_with_memory_block(
+            None,
+            ptr::null_mut(),
+            len,
+            None,
+            ptr::null(),
+            0,
+            len,
+            kCMBlockBufferAssureMemoryNowFlag,
+            NonNull::from(&mut block),
+        );
+        let block: CFRetained<CMBlockBuffer> = NonNull::new(block)
+            .filter(|_| status == 0)
+            .map(|ptr| CFRetained::from_raw(ptr))
+            .ok_or_else(|| status_error("CMBlockBufferCreateWithMemoryBlock", status))?;
+        let mut data: *mut std::ffi::c_char = ptr::null_mut();
+        let mut contiguous = 0usize;
+        let status = block.data_pointer(0, &mut contiguous, ptr::null_mut(), &mut data);
+        if status != 0 || data.is_null() || contiguous < len {
+            return Err(status_error("CMBlockBufferGetDataPointer", status));
+        }
+        fill(std::slice::from_raw_parts_mut(data.cast::<u8>(), len))?;
+        let mut sample = ptr::null_mut();
+        let status = CMSampleBuffer::create_ready(
+            None,
+            Some(&block),
+            Some(format),
+            1,
+            1,
+            timing,
+            1,
+            &len,
+            NonNull::from(&mut sample),
+        );
+        NonNull::new(sample)
+            .filter(|_| status == 0)
+            .map(|ptr| CFRetained::<CMSampleBuffer>::from_raw(ptr))
+            .ok_or_else(|| status_error("CMSampleBufferCreateReady", status))
     }
 }
 
@@ -789,12 +837,14 @@ fn sync_start(target: &AVSampleCursor) -> Option<Retained<AVSampleCursor>> {
 impl Drop for DirectDecoder {
     fn drop(&mut self) {
         self.end_play();
+        self.watch.hand_over();
         // SAFETY: no decode is in progress (`&mut self`); after this no
         // callback runs. Pixel buffers already handed out stay valid.
         unsafe {
             self.session.wait_for_asynchronous_frames();
             self.session.invalidate();
         }
+        self.watch.given_back(false);
     }
 }
 

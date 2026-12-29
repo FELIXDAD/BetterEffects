@@ -25,7 +25,13 @@
 //! ([`REPOSITION_ON_SEEK`]). A request shortly after the current frame plays
 //! on: without a reader too where the seek was decoded without one, else
 //! reading forward on an open-ended range.
+//!
+//! **When the system's decoder does not answer** ([`crate::silence`]): the calls that may wait
+//! for it are made on a thread of their own and given up after a few seconds. What is decoded
+//! without a reader goes on with a decoder of the processor's; a reader has only the one, so
+//! the movies that need it say what is wrong ([`MediaError::SystemDecoder`]).
 
+mod asked;
 mod audio_input;
 mod direct;
 mod encode;
@@ -39,6 +45,7 @@ pub use trim::AvTrimmer;
 
 use std::path::Path;
 use std::ptr::NonNull;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bae_gpu::wgpu;
@@ -93,6 +100,7 @@ use crate::meta::{
     AlphaMode, ColorInfo, ColorPrimaries, ColorRange, MatrixCoefficients, MediaInfo, MediaKind,
     PixelAspect, SampleType, TransferFunction, VideoInfo,
 };
+use crate::silence::{self, Helper, System, Watch};
 use crate::source::{MediaError, MediaFormat, MediaSource, check_index, sniff_iso_bmff};
 use crate::time::{FrameRate, Time, frame_rate_from_f64};
 use crate::timing::{self, Stage};
@@ -268,7 +276,8 @@ impl MediaFormat for AvFoundationFormat {
         // VideoToolbox session or output surfaces outside the decoder budget.
         source.cancel_reader();
         source.seeked = None;
-        source.direct = Direct::Untried;
+        source.close_direct();
+        source.helper = None;
         Ok(Box::new(source))
     }
 }
@@ -355,6 +364,11 @@ pub struct AvSource {
     direct: Direct,
     /// The frame the last direct seek delivered (no reader runs then).
     seeked: Option<(i64, CFRetained<CVPixelBuffer>)>,
+    /// Where the calls are made that may wait for the system's decoder.
+    helper: Option<Helper>,
+    system: &'static System,
+    /// The decoder that was given up here: until it answers after all, the processor decodes.
+    given_up: Option<Arc<Watch>>,
     /// Texture cache for one Metal device (keyed by the device pointer).
     texture_cache: Option<(usize, CFRetained<CVMetalTextureCache>)>,
     /// Tests: frames readers skip (frame, how many more times), as readers
@@ -364,6 +378,24 @@ pub struct AvSource {
     /// Tests: play on with readers, seeks still direct.
     #[cfg(test)]
     play_with_readers: bool,
+    /// Tests: the calls are made on the caller's thread, to see what the other one costs.
+    #[cfg(test)]
+    stays_here: bool,
+}
+
+/// What goes to the helper's thread, and comes back from it.
+struct Moved<T>(T);
+
+// SAFETY: as for `AvSource`: one thread at a time uses what is in it. The source waits for
+// what it handed over; what it gave up it does not use again. (The asset and its track, which
+// it keeps then, do not change, and are read from any thread.)
+unsafe impl<T> Send for Moved<T> {}
+
+impl<T> Moved<T> {
+    /// (A method: a closure takes the whole along, not the field.)
+    fn open(self) -> T {
+        self.0
+    }
 }
 
 /// The direct seek path of a source.
@@ -516,12 +548,19 @@ impl AvSource {
             return Err(MediaError::DecoderComponentRequired);
         }
         let mut first = source.pixel_buffer(0);
-        if first.is_err() && source.halve_chroma() {
+        if first
+            .as_ref()
+            .is_err_and(|e| !matches!(e, MediaError::SystemDecoder))
+            && source.halve_chroma()
+        {
             first = source.pixel_buffer(0);
         }
         let first = first.map_err(|error| {
             tracing::debug!("AVFoundation could not decode the first frame: {error}");
-            MediaError::DecoderComponentRequired
+            match error {
+                MediaError::SystemDecoder => error,
+                _ => MediaError::DecoderComponentRequired,
+            }
         })?;
         let video = source.info.video.as_ref().expect("movies have a picture");
         if video.codec == "h264"
@@ -707,11 +746,16 @@ impl AvSource {
             reader: None,
             direct: Direct::Untried,
             seeked: None,
+            helper: None,
+            system: &silence::SYSTEM,
+            given_up: None,
             texture_cache: None,
             #[cfg(test)]
             skip_frames: Vec::new(),
             #[cfg(test)]
             play_with_readers: false,
+            #[cfg(test)]
+            stays_here: false,
         })
     }
 
@@ -814,7 +858,8 @@ impl AvSource {
             }
             reader.addOutput(&output);
             reader.setTimeRange(range);
-            if !reader.startReading() {
+            let starting = reader.clone();
+            if !self.wait_for(move || starting.startReading(), |_| false)? {
                 return Err(reader_error(&reader));
             }
             self.reader = Some(Reader {
@@ -863,8 +908,8 @@ impl AvSource {
         if !reader.single || reader.exhausted || reader.ahead.is_some() {
             return Ok(());
         }
-        // SAFETY: the reader was started; copyNextSampleBuffer is synchronous.
-        while let Some(sample) = unsafe { reader.output.copyNextSampleBuffer() } {
+        let output = reader.output.clone();
+        while let Some(sample) = self.next_sample(&output)? {
             // A second sample in a single-frame range: keep it for a forward read.
             // SAFETY: valid sample buffer.
             let (pts, duration, image) = unsafe {
@@ -903,9 +948,9 @@ impl AvSource {
             if let Some(frame) = reader.ahead.take() {
                 return Ok(Some(frame));
             }
-            // SAFETY: the reader was started; copyNextSampleBuffer is synchronous.
-            let sample: Option<Retained<CMSampleBuffer>> =
-                unsafe { reader.output.copyNextSampleBuffer() };
+            let output = reader.output.clone();
+            let sample = self.next_sample(&output)?;
+            let reader = self.reader.as_mut().expect("reader is running");
             let Some(sample) = sample else {
                 // SAFETY: status query.
                 let status = unsafe { reader.reader.status() };
@@ -944,6 +989,7 @@ impl AvSource {
     /// default). Off, every seek starts a new reader: tests compare the two.
     #[doc(hidden)]
     pub fn set_direct_seeks(&mut self, on: bool) {
+        self.close_direct();
         self.direct = if on { Direct::Untried } else { Direct::Off };
         self.seeked = None;
     }
@@ -958,51 +1004,228 @@ impl AvSource {
     /// this frame) needs one. A running reader is cancelled: it sits
     /// elsewhere, and playing on from here starts an open-ended one.
     fn direct_seek(&mut self, index: i64) -> Result<Option<CFRetained<CVPixelBuffer>>, MediaError> {
-        if matches!(self.direct, Direct::Untried) {
-            let video = self.info.video.as_ref().expect("movies have a picture");
-            let settings = self.output_settings();
-            self.direct = match direct::DirectDecoder::new(
-                &self.asset,
-                &self.track,
-                &self.info.path,
-                video,
-                &settings,
-            ) {
-                Ok(decoder) => Direct::Ready(Box::new(decoder)),
-                Err(reason) => {
-                    tracing::debug!(
-                        "{}: every seek starts a reader ({reason})",
-                        self.info.path.display()
-                    );
-                    Direct::Off
-                }
-            };
+        if matches!(self.direct, Direct::Off) {
+            return Ok(None);
         }
         // The same time a reader's single-frame range starts at.
         let time = self.probe_time(index);
-        let Direct::Ready(decoder) = &mut self.direct else {
-            return Ok(None);
-        };
-        crate::timing::note(crate::timing::Event::Seek);
-        match decoder.decode(&self.track, time) {
+        let decoded = self.decode_directly(time, false);
+        if matches!(self.direct, Direct::Ready(_)) {
+            crate::timing::note(crate::timing::Event::Seek);
+        }
+        match decoded {
             Ok(Some(buffer)) => {
-                if let Some(old) = self.reader.take() {
-                    // SAFETY: cancelling an AVAssetReader is always allowed.
-                    unsafe { old.reader.cancelReading() };
-                }
+                self.cancel_reader();
                 self.seeked = Some((index, buffer.clone()));
                 Ok(Some(buffer))
             }
             Ok(None) => Ok(None),
+            Err(error @ MediaError::SystemDecoder) => Err(error),
             Err(error) => {
                 tracing::warn!(
                     "{}: decoding a seek directly failed, seeks start readers from now on: {error}",
                     self.info.path.display()
                 );
+                self.close_direct();
                 self.direct = Direct::Off;
                 Ok(None)
             }
         }
+    }
+
+    /// The picture on screen at track time `time` (flicks), decoded without a reader;
+    /// `play`: as the one after the last. With the processor while the system's decoder does
+    /// not answer, or when it does not now.
+    fn decode_directly(
+        &mut self,
+        time: i64,
+        play: bool,
+    ) -> Result<Option<CFRetained<CVPixelBuffer>>, MediaError> {
+        loop {
+            let by_processor =
+                self.system.is_silent() || self.given_up.as_ref().is_some_and(|w| !w.answered());
+            if matches!(&self.direct, Direct::Ready(d) if d.by_processor() != by_processor) {
+                self.close_direct();
+            }
+            let decoder = match std::mem::replace(&mut self.direct, Direct::Untried) {
+                Direct::Ready(decoder) => Some(decoder),
+                Direct::Untried | Direct::Off => None,
+            };
+            let watch = decoder.as_ref().map_or_else(
+                || Arc::new(Watch::new(self.system, !by_processor)),
+                |decoder| decoder.watch(),
+            );
+            let track = self.track.clone();
+            let opened = match decoder {
+                Some(decoder) => Ok(decoder),
+                None => Err((
+                    self.asset.clone(),
+                    self.info.path.clone(),
+                    self.info.video.clone().expect("movies have a picture"),
+                    self.output_settings(),
+                    watch.clone(),
+                )),
+            };
+            let work = Moved(move || {
+                let mut decoder = match opened {
+                    Ok(decoder) => decoder,
+                    Err((asset, path, video, settings, watch)) => {
+                        Box::new(direct::DirectDecoder::new(
+                            &asset,
+                            &track,
+                            &path,
+                            &video,
+                            &settings,
+                            watch,
+                            by_processor,
+                        )?)
+                    }
+                };
+                let picture = match play {
+                    true => decoder.play(&track, time),
+                    false => decoder.decode(&track, time),
+                };
+                Ok::<_, String>((decoder, picture))
+            });
+            let limit = self.system.limit;
+            let work = move || {
+                let work = work.open();
+                Moved(autoreleasepool(|_| work()))
+            };
+            let done = self.run(work, || watch.quiet() < limit)?;
+            match done.map(Moved::open) {
+                Some(Ok((decoder, picture))) => {
+                    self.direct = Direct::Ready(decoder);
+                    return picture;
+                }
+                Some(Err(reason)) => {
+                    tracing::debug!(
+                        "{}: every seek starts a reader ({reason})",
+                        self.info.path.display()
+                    );
+                    self.direct = Direct::Off;
+                    return Ok(None);
+                }
+                None => {
+                    self.give_up(watch);
+                    if by_processor {
+                        return Err(MediaError::SystemDecoder);
+                    }
+                }
+            }
+        }
+    }
+
+    /// [`Helper::run`], on this source's.
+    fn run<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce() -> T + Send + 'static,
+        patient: impl FnMut() -> bool,
+    ) -> Result<Option<T>, MediaError> {
+        #[cfg(test)]
+        if self.stays_here {
+            return Ok(Some(work()));
+        }
+        let helper = match self.helper.take() {
+            Some(helper) => helper,
+            None => Helper::start()
+                .map_err(|e| platform_error(format!("no thread for the decoder: {e}")))?,
+        };
+        let done = helper.run(work, patient);
+        // (One that was left is of no use any more.)
+        self.helper = done.is_some().then_some(helper);
+        Ok(done)
+    }
+
+    /// The call `watch` belongs to is not waited for any more: it keeps its thread.
+    fn give_up(&mut self, watch: Arc<Watch>) {
+        watch.give_up();
+        self.given_up = Some(watch);
+        self.leave_reader();
+    }
+
+    /// A reader that waits for a decoder which does not answer: it is not even released, that
+    /// waits as well.
+    fn leave_reader(&mut self) {
+        _ = std::mem::ManuallyDrop::new(self.reader.take());
+    }
+
+    /// What a reader's `call` returns. It waits for the disk as well as for the decoder: when
+    /// it takes long, the decoder is asked whether it is there at all. `answers`: whether what
+    /// came is from the decoder.
+    fn wait_for<T: 'static>(
+        &mut self,
+        call: impl FnOnce() -> T + 'static,
+        answers: impl FnOnce(&T) -> bool + 'static,
+    ) -> Result<T, MediaError> {
+        let codec = self.info.video.as_ref().map(|v| v.codec.as_str());
+        if !codec.is_some_and(asked::is_for_the_hardware) {
+            return Ok(call());
+        }
+        let system = self.system;
+        if system.is_silent() {
+            self.leave_reader();
+            return Err(MediaError::SystemDecoder);
+        }
+        let watch = Arc::new(Watch::new(system, true));
+        watch.hand_over();
+        let work = Moved((call, answers, watch.clone()));
+        let mut limit = system.limit;
+        let done = self.run(
+            move || {
+                let (call, answers, watch) = work.open();
+                watch.passes();
+                let result = autoreleasepool(|_| call());
+                watch.given_back(answers(&result));
+                Moved(result)
+            },
+            || {
+                if watch.quiet() < limit {
+                    return true;
+                }
+                limit *= 2;
+                !system.is_silent() && asked::is_there(system)
+            },
+        )?;
+        let Some(result) = done else {
+            self.give_up(watch);
+            return Err(MediaError::SystemDecoder);
+        };
+        Ok(result.open())
+    }
+
+    /// The next sample of `output`, a started reader's.
+    fn next_sample(
+        &mut self,
+        output: &Retained<AVAssetReaderTrackOutput>,
+    ) -> Result<Option<Retained<CMSampleBuffer>>, MediaError> {
+        let output = output.clone();
+        let copy = move || {
+            // SAFETY: the reader was started; copyNextSampleBuffer is synchronous.
+            unsafe { output.copyNextSampleBuffer() }
+        };
+        self.wait_for(copy, Option::is_some)
+    }
+
+    /// Ends the decoder without a reader.
+    fn close_direct(&mut self) {
+        if matches!(self.direct, Direct::Ready(_)) {
+            let decoder = std::mem::replace(&mut self.direct, Direct::Untried);
+            self.end(decoder, drop);
+        }
+    }
+
+    /// Ends `what` where the calls into the decoder are made: that waits for it as well, for a
+    /// minute when it does not answer and nobody knows yet. A moment is all it gets here; what
+    /// takes longer ends there by itself.
+    fn end<T: 'static>(&mut self, what: T, end: impl FnOnce(T) + 'static) {
+        let work = Moved((what, end));
+        let work = move || {
+            let (what, end) = work.open();
+            autoreleasepool(|_| end(what));
+        };
+        // (Without a thread for it, it ended where the work was dropped.)
+        let _ = self.run(work, || false);
     }
 
     /// Frame `index` played on from the frame decoded without a reader just
@@ -1014,24 +1237,32 @@ impl AvSource {
         if self.play_with_readers {
             return Ok(None);
         }
-        let Direct::Ready(decoder) = &mut self.direct else {
+        if !matches!(self.direct, Direct::Ready(_)) {
             return Ok(None);
-        };
-        match decoder.play(&self.track, time) {
+        }
+        match self.decode_directly(time, true) {
             Ok(Some(buffer)) => {
                 self.seeked = Some((index, buffer.clone()));
                 Ok(Some(buffer))
             }
             Ok(None) => Ok(None),
+            Err(error @ MediaError::SystemDecoder) => Err(error),
             Err(error) => {
                 tracing::warn!(
                     "{}: playing without a reader failed, readers from now on: {error}",
                     self.info.path.display()
                 );
+                self.close_direct();
                 self.direct = Direct::Off;
                 Ok(None)
             }
         }
+    }
+
+    /// Whether the processor decodes what is decoded without a reader.
+    #[cfg(test)]
+    fn decodes_by_processor(&self) -> bool {
+        matches!(&self.direct, Direct::Ready(decoder) if decoder.by_processor())
     }
 
     /// Whether a reader runs (tests: playback of the codecs decoded directly
@@ -1799,15 +2030,20 @@ impl AvSource {
         };
         self.cancel_reader();
         self.seeked = None;
+        self.close_direct();
         self.direct = Direct::Untried;
         self.pixel_format = plane_format(bits, crate::yuv::HALF, full);
         sub != crate::yuv::HALF
     }
 
     fn cancel_reader(&mut self) {
-        if let Some(reader) = self.reader.take() {
-            // SAFETY: cancelling is always allowed.
-            unsafe { reader.reader.cancelReading() };
+        if self.system.is_silent() {
+            self.leave_reader();
+        } else if let Some(reader) = self.reader.take() {
+            self.end(reader, |reader| {
+                // SAFETY: cancelling is always allowed.
+                unsafe { reader.reader.cancelReading() };
+            });
         }
     }
 }
@@ -1815,6 +2051,7 @@ impl AvSource {
 impl Drop for AvSource {
     fn drop(&mut self) {
         self.cancel_reader();
+        self.close_direct();
     }
 }
 
@@ -1822,14 +2059,197 @@ impl Drop for AvSource {
 pub(crate) mod tests {
     use std::path::Path;
     use std::ptr::NonNull;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
     use objc2_metal::MTLDevice as _;
 
     use super::AvSource;
     use crate::{
         AlphaMode, ColorInfo, CpuFrame, EncodeSettings, FrameRate, FrameRequest, MediaEncoders,
-        MediaSource as _, PixelAspect, PixelFormat, VideoCodec,
+        MediaError, MediaSource as _, PixelAspect, PixelFormat, VideoCodec,
     };
+
+    /// A decoder that does not come back is left after its limit and the processor decodes the
+    /// same pictures: seeks, playback, and other movies without any wait. When it answers after
+    /// all, it decodes again.
+    #[test]
+    fn a_decoder_that_does_not_answer_gives_way_to_the_processor() {
+        use crate::silence::tests::{Stuck, soon, system};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gray.mov");
+        gray_movie(&path);
+        let system = system(Duration::from_millis(400));
+        let open = || {
+            let mut source = AvSource::open(&path).unwrap();
+            source.system = system;
+            source
+        };
+        let shows = |source: &mut AvSource, index: i64| {
+            let frame = source.decode_cpu(&FrameRequest::new(index)).unwrap();
+            let level = level(&frame);
+            assert!((level - gray(index)).abs() < 4.0, "frame {index}: {level}");
+        };
+        let mut source = open();
+        shows(&mut source, 2);
+        assert!(!source.decodes_by_processor());
+        std::thread::sleep(system.limit * 2);
+
+        let stuck = Arc::<Stuck>::default();
+        *system.stuck.lock() = Some(stuck.clone());
+        shows(&mut source, 10);
+        assert!(system.is_silent() && source.decodes_by_processor());
+        for index in [11, 12, 13, 14, 29, 3] {
+            shows(&mut source, index);
+        }
+        assert!(source.decodes_by_processor() && !source.reader_running());
+        let mut other = open();
+        let began = Instant::now();
+        shows(&mut other, 7);
+        assert!(other.decodes_by_processor());
+        assert!(began.elapsed() < system.limit, "it did not try again");
+
+        *system.stuck.lock() = None;
+        stuck.end(true);
+        assert!(soon(|| !system.is_silent()));
+        shows(&mut source, 20);
+        shows(&mut other, 21);
+        assert!(!source.decodes_by_processor() && !other.decodes_by_processor());
+    }
+
+    /// The movies of `BAE_BENCH_VIDEO`, with ":" between.
+    fn bench_movies() -> Vec<std::path::PathBuf> {
+        let movies = std::env::var("BAE_BENCH_VIDEO").expect("BAE_BENCH_VIDEO");
+        movies.split(':').map(Into::into).collect()
+    }
+
+    /// A decoder that is given up already: what asks for it gets the processor.
+    fn no_hardware() -> &'static super::System {
+        let system = crate::silence::tests::system(crate::silence::LIMIT);
+        super::Watch::new(system, true).give_up();
+        assert!(system.is_silent());
+        system
+    }
+
+    /// What it costs a frame that the calls are made on another thread: in a row and by seeks,
+    /// one pass after the other with and without it. `BAE_BENCH_PROCESSOR`: the processor's
+    /// decoder, not the hardware's.
+    #[test]
+    #[ignore = "benchmark: needs BAE_BENCH_VIDEO and a quiet computer"]
+    fn what_another_thread_costs() {
+        bae_gpu::warm_up::raise_priority(true);
+        let system = match std::env::var_os("BAE_BENCH_PROCESSOR") {
+            Some(_) => no_hardware(),
+            None => &crate::silence::SYSTEM,
+        };
+        for path in bench_movies() {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let info = AvSource::open(&path).unwrap().info().clone();
+            let count = info.video.unwrap().frame_count.unwrap() as i64;
+            let row: Vec<i64> = (0..count.min(96)).collect();
+            let seeks: Vec<i64> = (0..24).map(|i| (i * 37 + 11) % count).collect();
+            for (what, frames) in [("in a row", row), ("seeks", seeks)] {
+                let mut passes = [Vec::new(), Vec::new()];
+                for pass in 0..12 {
+                    let here = pass % 2;
+                    let mut source = AvSource::open(&path).unwrap();
+                    (source.system, source.stays_here) = (system, here == 1);
+                    source.pixel_buffer(frames[0]).unwrap();
+                    let began = Instant::now();
+                    for &frame in &frames[1..] {
+                        source.pixel_buffer(frame).unwrap();
+                    }
+                    let each = began.elapsed().as_secs_f64() * 1e3 / (frames.len() - 1) as f64;
+                    passes[here].push(each);
+                }
+                let [there, here] = passes.map(|mut p| {
+                    p.sort_by(f64::total_cmp);
+                    (p[0], (p[2] + p[3]) / 2.0)
+                });
+                println!(
+                    "COST {name} {what}: ms a frame, on this thread {:.3} (best {:.3}), on another {:.3} (best {:.3}): {:+.2} %, best {:+.2} %",
+                    here.1,
+                    here.0,
+                    there.1,
+                    there.0,
+                    (there.1 / here.1 - 1.0) * 100.0,
+                    (there.0 / here.0 - 1.0) * 100.0
+                );
+            }
+        }
+    }
+
+    /// How far the processor's pictures are from the hardware's, in levels of 255.
+    #[test]
+    #[ignore = "needs BAE_BENCH_VIDEO and a hardware decoder"]
+    fn the_processors_pictures_beside_the_hardwares() {
+        assert!(super::asked::tests::has_hardware());
+        let processor = no_hardware();
+        for path in bench_movies() {
+            let mut sources = [&crate::silence::SYSTEM, processor].map(|system| {
+                let mut source = AvSource::open(&path).unwrap();
+                source.system = system;
+                source
+            });
+            let count = sources[0].info().video.as_ref().unwrap().frame_count;
+            let count = count.unwrap() as i64;
+            for frame in [0, count / 3, count / 2, count - 1] {
+                let request = FrameRequest::new(frame);
+                let [a, b] = sources
+                    .each_mut()
+                    .map(|source| source.decode_cpu(&request).unwrap());
+                let (mut most, mut sum, mut unlike) = (0.0_f32, 0.0_f64, 0_u64);
+                for y in 0..a.height {
+                    for x in 0..a.width {
+                        let (p, q) = (a.pixel_f32(x, y), b.pixel_f32(x, y));
+                        let d = p.iter().zip(q).map(|(p, q)| (p - q).abs() * 255.0);
+                        let d = d.fold(0.0, f32::max);
+                        most = most.max(d);
+                        sum += f64::from(d);
+                        unlike += u64::from(d > 0.0);
+                    }
+                }
+                let pixels = f64::from(a.width) * f64::from(a.height);
+                println!(
+                    "PICTURES {} frame {frame}: largest {most:.3}, mean {:.4}, {:.2} % of the pixels differ",
+                    path.file_name().unwrap().to_string_lossy(),
+                    sum / pixels,
+                    unlike as f64 / pixels * 100.0
+                );
+            }
+            assert!(sources[1].decodes_by_processor() && !sources[0].decodes_by_processor());
+        }
+    }
+
+    /// Where only a reader will do, it is said what is wrong, and at once from then on.
+    #[test]
+    fn a_reader_whose_decoder_does_not_answer_is_given_up() {
+        use crate::silence::tests::{Stuck, soon, system};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gray.mov");
+        gray_movie(&path);
+        let system = system(Duration::from_millis(400));
+        let mut source = AvSource::open(&path).unwrap();
+        source.system = system;
+        source.set_direct_seeks(false);
+        let stuck = Arc::<Stuck>::default();
+        *system.stuck.lock() = Some(stuck.clone());
+        let mut fails = || {
+            let error = source.decode_cpu(&FrameRequest::new(5)).unwrap_err();
+            assert!(matches!(error, MediaError::SystemDecoder), "{error}");
+        };
+        fails();
+        let began = Instant::now();
+        fails();
+        assert!(began.elapsed() < system.limit, "it did not try again");
+        *system.stuck.lock() = None;
+        stuck.end(true);
+        if super::asked::tests::has_hardware() {
+            assert!(soon(|| !system.is_silent()));
+            let frame = source.decode_cpu(&FrameRequest::new(5)).unwrap();
+            assert!((level(&frame) - gray(5)).abs() < 4.0, "{}", level(&frame));
+        }
+    }
 
     /// Metal counts a frame once for each texture over it.
     #[test]

@@ -33,6 +33,7 @@ mod playback_views;
 mod playback_worker;
 mod project_columns;
 mod project_rows;
+mod reading;
 mod says_why;
 mod track_survey;
 mod unread_sounds;
