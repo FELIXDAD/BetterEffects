@@ -1,0 +1,7 @@
+# 0.2.10 as it goes out tonight: #3107 with #3082, #3099
+l a | -p bae-interop-ae
+l a | -p bae-text
+l a | -p bae-render --lib
+a | -p bae-render --test masks --test ae_golden
+b | -p bae-ui-motion --lib
+b | -p bae-shell --lib
