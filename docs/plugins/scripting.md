@@ -223,7 +223,9 @@ p.setValue(d);                                     // 到这里才写进工程
 | `selected_layers` | `comp.selectedLayers` 返回的图层路径 |
 | `time` | 当前时间（秒） |
 
-返回：`log`（日志）、`alerts`（提示）、`error`（出错时的错误和行号）、`result`（脚本最后一个表达式的值，图层和项目会转成 `{"layer": 路径, "name": 名称}`）。
+返回：`log`（日志）、`alerts`（提示）、`error`（出错时的错误和行号）、`warnings`（没加括号、AE 读法和标准不一样的行）、`result`（脚本最后一个表达式的值，图层和项目会转成 `{"layer": 路径, "name": 名称}`）。
+
+脚本照 AE 的读法，和网页里的 JavaScript 有一处不同，写错了也不报错：没加括号的条件一律从左往右读。`a ? b : c ? d : e` 是 `(a ? b : c) ? d : e`；`a || b && c` 是 `(a || b) && c`；`a | b & c` 是 `(a | b) & c`。Agent 写的脚本里有这种行，`warnings` 会说是第几行；补上括号，两边读法就一样。用户自己运行的脚本不提醒。
 
 脚本调用了 `app.project.save()` 时（BAE 应用里的 MCP），脚本结束后保存，存完才返回，返回里多一项 `saved`：`true`，或者 `.aep` 里放不下、没有写进去的内容，或者没存成的原因。
 

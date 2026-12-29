@@ -1630,6 +1630,8 @@
   function transformGroup(layer) {
     var aimed = layer instanceof CameraLayer || layer instanceof LightLayer;
     var t = namedProperties(layer, "Transform", "ADBE Transform Group", (aimed ? AIMED_TRANSFORM : TRANSFORM).concat(ENVIRONMENT), null, function (p) {
+      if (p._m === "ADBE Rotate Z")
+        return Object.defineProperty(p, "name", { get: function () { return aimed || layer.threeDLayer ? "Z Rotation" : p._n; } });
       return p._m === ENVIRONMENT[0][1] ? shownWhile(p, never, 1) : p;
     });
     // (AE's own defaults are not those of a new layer.)
@@ -1913,19 +1915,43 @@
     "ADBE Vector Repeater Opacity 2": "End Opacity", "ADBE Text Range Advanced": "Advanced",
     "ADBE Text Selector Max Amount": "Amount", "ADBE Text Range Type2": "Based On",
     "ADBE Vector Stroke Dash 1": "Dash", "ADBE Vector Stroke Gap 1": "Gap",
+    "ADBE Vector Star Inner Roundess": "Inner Roundness", "ADBE Vector Star Outer Roundess": "Outer Roundness",
+    "ADBE Vector Composite Order": "Composite", "ADBE Vector Fill Rule": "Fill Rule",
+    "ADBE Vector Grad Start Pt": "Start Point", "ADBE Vector Grad End Pt": "End Point",
+    "ADBE Vector Grad HiLite Length": "Highlight Length", "ADBE Vector Grad HiLite Angle": "Highlight Angle",
+    "ADBE Vector Taper StartWidthPx": "Start Length", "ADBE Vector Taper EndWidthPx": "End Length",
+    "ADBE Vector Taper Wavelength": "Wavelength",
+    "ADBE Vector Merge Type": "Mode", "ADBE Vector Trim Type": "Trim Multiple Shapes",
+    "ADBE Vector Repeater Order": "Composite", "ADBE Vector Repeater Anchor": "Anchor Point",
+    "ADBE Vector Xform Temporal Freq": "Wiggles/Second", "ADBE Vector Temporal Freq": "Wiggles/Second",
+    "ADBE Vector Wiggler Anchor": "Anchor Point", "ADBE Vector Zigzag Detail": "Ridges per segment",
+    "ADBE Text Levels Max Ease": "Ease High", "ADBE Text Levels Min Ease": "Ease Low",
   };
   // "ADBE Vector Rect Size" → "Size".
   function aeName(matchName) {
     if (AE_NAMES[matchName]) return AE_NAMES[matchName];
     var words = matchName.replace(/^ADBE (Vector|Text) /, "").replace(/ 3D$/, "").split(" ");
-    if (words.length > 1 && /^(Rect|Ellipse|Star|Fill|Stroke|Group|Trim|Merge|Repeater|Offset|PuckerBloat|RoundCorner|Twist|Roughen|Zigzag|Percent|Range|Selector|Levels)$/.test(words[0]))
+    if (words.length > 1 && /^(Rect|Ellipse|Star|Fill|Stroke|Grad|Group|Trim|Merge|Repeater|Offset|PuckerBloat|RoundCorner|Twist|Roughen|Wiggler|Zigzag|Percent|Range|Selector|Levels|Taper)$/.test(words[0]))
       words.shift();
+    if (words[0] === "Wave" && words.length > 1) words.shift();
     return words.join(" ");
   }
   var aeTables = new Map();
-  // BAE's AE property table for a prim type: [{ae: [matchName…], attr}].
+  // What AE has before an item's other properties, in its order.
+  var AE_FIRST = ["ADBE Vector Shape Direction", "ADBE Vector Blend Mode", "ADBE Vector Composite Order", "ADBE Vector Fill Rule",
+    "ADBE Vector Grad Type", "ADBE Vector Grad Start Pt", "ADBE Vector Grad End Pt", "ADBE Vector Grad HiLite Length",
+    "ADBE Vector Grad HiLite Angle", "ADBE Vector Grad Scale", "ADBE Vector Grad Rotation", "ADBE Vector Grad Colors"];
+  // BAE's AE property table for a prim type, in AE's order: [{ae: [matchName…], attr}].
   function aeProps(type) {
-    if (!aeTables.has(type)) aeTables.set(type, H("aeProps", { type: type }));
+    if (!aeTables.has(type)) {
+      var first = [], rest = [];
+      H("aeProps", { type: type }).forEach(function (e) {
+        var place = AE_FIRST.indexOf(e.ae[0]);
+        if (place < 0) rest.push(e);
+        else first[place] = e;
+      });
+      aeTables.set(type, first.filter(function (e) { return !!e; }).concat(rest));
+    }
     return aeTables.get(type);
   }
   function aeItems(parent) { return partsOf("aeItems", parent); }
@@ -2003,7 +2029,8 @@
         entries = entries.filter(function (e) { return e.attr.indexOf(op + ":") === 0; });
       }
       var props = nested(it.path, entries, [], item);
-      if (it.type === "ShapeGroup") props.unshift(vectorsGroup(it.path + "/contents", it.path, item, "ADBE Vectors Group"));
+      // (After its Blend Mode.)
+      if (it.type === "ShapeGroup") props.splice(1, 0, vectorsGroup(it.path + "/contents", it.path, item, "ADBE Vectors Group"));
       return props;
     }, {
       get propertyType() { return g.PropertyType.NAMED_GROUP; },
@@ -2019,38 +2046,60 @@
     return item;
   }
 
-  // Text animator properties: AE matchName, BAE attribute, Animate Text item.
+  // Text animator properties in AE's order: AE matchName, BAE attribute, Animate Text item (none:
+  // it comes with others), name.
   var ANIMATOR_PROPS = [
     ["ADBE Text Anchor Point 3D", "animator:anchor_point", "anchor_point", "Anchor Point"],
     ["ADBE Text Position 3D", "animator:position", "position", "Position"],
     ["ADBE Text Scale 3D", "animator:scale", "scale", "Scale"],
     ["ADBE Text Skew", "animator:skew", "skew", "Skew"],
     ["ADBE Text Skew Axis", "animator:skew_axis", "skew", "Skew Axis"],
+    ["ADBE Text Rotation X", "animator:rotation_x", null, "X Rotation"],
+    ["ADBE Text Rotation Y", "animator:rotation_y", null, "Y Rotation"],
     ["ADBE Text Rotation", "animator:rotation", "rotation", "Rotation"],
     ["ADBE Text Opacity", "animator:opacity", "opacity", "Opacity"],
-    ["ADBE Text Fill Color", "animator:fill_color", "fill_rgb", "Fill Color"],
-    ["ADBE Text Fill Hue", "animator:fill_hue", "fill_hue", "Fill Hue"],
-    ["ADBE Text Fill Saturation", "animator:fill_saturation", "fill_saturation", "Fill Saturation"],
-    ["ADBE Text Fill Brightness", "animator:fill_brightness", "fill_brightness", "Fill Brightness"],
     ["ADBE Text Fill Opacity", "animator:fill_opacity", "fill_opacity", "Fill Opacity"],
-    ["ADBE Text Stroke Color", "animator:stroke_color", "stroke_rgb", "Stroke Color"],
-    ["ADBE Text Stroke Hue", "animator:stroke_hue", "stroke_hue", "Stroke Hue"],
-    ["ADBE Text Stroke Saturation", "animator:stroke_saturation", "stroke_saturation", "Stroke Saturation"],
-    ["ADBE Text Stroke Brightness", "animator:stroke_brightness", "stroke_brightness", "Stroke Brightness"],
     ["ADBE Text Stroke Opacity", "animator:stroke_opacity", "stroke_opacity", "Stroke Opacity"],
+    ["ADBE Text Fill Color", "animator:fill_color", "fill_rgb", "Fill Color"],
+    ["ADBE Text Stroke Color", "animator:stroke_color", "stroke_rgb", "Stroke Color"],
+    ["ADBE Text Fill Hue", "animator:fill_hue", "fill_hue", "Fill Hue"],
+    ["ADBE Text Stroke Hue", "animator:stroke_hue", "stroke_hue", "Stroke Hue"],
+    ["ADBE Text Fill Saturation", "animator:fill_saturation", "fill_saturation", "Fill Saturation"],
+    ["ADBE Text Stroke Saturation", "animator:stroke_saturation", "stroke_saturation", "Stroke Saturation"],
+    ["ADBE Text Fill Brightness", "animator:fill_brightness", "fill_brightness", "Fill Brightness"],
+    ["ADBE Text Stroke Brightness", "animator:stroke_brightness", "stroke_brightness", "Stroke Brightness"],
     ["ADBE Text Stroke Width", "animator:stroke_width", "stroke_width", "Stroke Width"],
+    ["ADBE Text Line Anchor", "animator:line_anchor", "line_anchor", "Line Anchor"],
     ["ADBE Text Track Type", "animator:tracking_type", "tracking_type", "Tracking Type"],
     ["ADBE Text Tracking Amount", "animator:tracking", "tracking", "Tracking Amount"],
-    ["ADBE Text Line Spacing", "animator:line_spacing", "line_spacing", "Line Spacing"],
-    ["ADBE Text Line Anchor", "animator:line_anchor", "line_anchor", "Line Anchor"],
-    ["ADBE Text Character Offset", "animator:character_offset", "character_offset", "Character Offset"],
+    ["ADBE Text Character Change Type", "animator:character_alignment", null, "Character Alignment"],
+    ["ADBE Text Character Range", "animator:character_range", null, "Character Range"],
     ["ADBE Text Character Replace", "animator:character_value", "character_value", "Character Value"],
+    ["ADBE Text Character Offset", "animator:character_offset", "character_offset", "Character Offset"],
+    ["ADBE Text Line Spacing", "animator:line_spacing", "line_spacing", "Line Spacing"],
     ["ADBE Text Blur", "animator:blur", "blur", "Blur"],
   ];
   var SELECTOR_KINDS = {
     "ADBE Text Selector": "range", "ADBE Text Wiggly Selector": "wiggly",
     "ADBE Text Expressible Selector": "expression",
   };
+  var SELECTOR_NAMES = {
+    "ADBE Text Selector": "Range Selector ", "ADBE Text Wiggly Selector": "Wiggly Selector ",
+    "ADBE Text Expressible Selector": "Expression Selector ",
+  };
+  // A Wiggly Selector's properties, in AE's order.
+  var WIGGLY = [
+    ["ADBE Text Selector Mode", "mode", "Mode"],
+    ["ADBE Text Wiggly Max Amount", "max_amount", "Max Amount"],
+    ["ADBE Text Wiggly Min Amount", "min_amount", "Min Amount"],
+    ["ADBE Text Range Type2", "based_on", "Based On"],
+    ["ADBE Text Temporal Freq", "wiggles_per_second", "Wiggles/Second"],
+    ["ADBE Text Character Correlation", "correlation", "Correlation"],
+    ["ADBE Text Temporal Phase", "temporal_phase", "Temporal Phase"],
+    ["ADBE Text Spatial Phase", "spatial_phase", "Spatial Phase"],
+    ["ADBE Text Wiggly Lock Dim", "lock_dimensions", "Lock Dimensions"],
+    ["ADBE Text Wiggly Random Seed", "random_seed", "Random Seed"],
+  ];
   function animatorsGroup(layer, parent) {
     var folder = layer._p + "/animators";
     function make(it) { return animatorGroup(folder, it, ag); }
@@ -2082,14 +2131,16 @@
   function animatorProperties(folder, animator, parent) {
     var ap = group("Properties", "ADBE Text Animator Properties", parent, function () {
       var has = aeItem(folder, animator).attrs;
+      // (Characters in 3D have all three.)
+      var deep = has.indexOf("animator:rotation_x") >= 0;
       return ANIMATOR_PROPS.filter(function (d) { return has.indexOf(d[1]) >= 0; }).map(function (d) {
-        return new Property(animator, d[1], d[3], d[0], ap);
+        return new Property(animator, d[1], deep && d[1] === "animator:rotation" ? "Z Rotation" : d[3], d[0], ap);
       });
     }, {
       get propertyType() { return g.PropertyType.NAMED_GROUP; },
-      canAddProperty: function (name) { return ANIMATOR_PROPS.some(function (d) { return d[0] === name; }); },
+      canAddProperty: function (name) { return ANIMATOR_PROPS.some(function (d) { return d[0] === name && d[2]; }); },
       addProperty: function (name) {
-        var d = ANIMATOR_PROPS.filter(function (d) { return d[0] === name; })[0];
+        var d = ANIMATOR_PROPS.filter(function (d) { return d[0] === name && d[2]; })[0];
         if (!d) throw new Error("unknown text animator property " + name);
         H("invoke", { id: "text.animate", params: { animator: animator, property: d[2] } });
         return new Property(animator, d[1], d[3], d[0], ap);
@@ -2098,16 +2149,28 @@
     return ap;
   }
   function selectorsGroup(animator, parent) {
-    var sg = group("Selectors", "ADBE Text Selectors", parent, function () {
-      return members(aeItems(animator)).filter(function (it) { return it.type === "TextSelector"; }).map(function (it) {
-        return selectorGroup(animator, it, sg);
+    function selectors() {
+      return members(aeItems(animator)).filter(function (it) { return it.type === "TextSelector"; });
+    }
+    // As AE's: each kind is numbered on its own.
+    function nameOf(path, matchName) {
+      var n = 0, own = null;
+      selectors().some(function (it) {
+        if (it.matchName === matchName) n++;
+        if (it.path === path) own = it.name;
+        return it.path === path;
       });
+      // (One without a name of its own reads as the last part of its path.)
+      return own === null || own === path.slice(path.lastIndexOf("/") + 1) ? SELECTOR_NAMES[matchName] + n : own;
+    }
+    var sg = group("Selectors", "ADBE Text Selectors", parent, function () {
+      return selectors().map(function (it) { return selectorGroup(it, sg, nameOf); });
     }, {
       canAddProperty: function (name) { return !!SELECTOR_KINDS[name]; },
       addProperty: function (name) {
         if (!SELECTOR_KINDS[name]) throw new Error("unknown text selector " + name);
         var made = H("invoke", { id: "text.add_selector", params: { animator: animator, selector: SELECTOR_KINDS[name] } });
-        return selectorGroup(animator, aeItem(animator, made.path), sg);
+        return selectorGroup(aeItem(animator, made.path), sg, nameOf);
       },
     });
     return sg;
@@ -2143,7 +2206,7 @@
     });
     return p;
   }
-  function selectorGroup(animator, it, parent) {
+  function selectorGroup(it, parent, nameOf) {
     var sel = group(it.name, it.matchName, parent, function () {
       // AE's Expression Selector: Based On and the Amount its expression drives.
       if (it.matchName === "ADBE Text Expressible Selector") {
@@ -2152,14 +2215,18 @@
           new Property(it.path, "expression_amount", "Amount", "ADBE Text Expressible Amount", sel),
         ];
       }
-      var props = nested(it.path, aeProps("TextSelector"), [], sel);
-      if (it.matchName === "ADBE Text Selector") {
-        props.splice.apply(props, [3, 0].concat(SELECTOR_INDEX.map(function (d) {
-          return indexProperty(it.path, d, sel);
-        })));
-      }
+      if (it.matchName === "ADBE Text Wiggly Selector")
+        return WIGGLY.map(function (d) { return new Property(it.path, d[1], d[2], d[0], sel); });
+      // (The table has the other kinds' properties too.)
+      var props = nested(it.path, aeProps("TextSelector").filter(function (e) {
+        return e.ae.length > 1 || /^ADBE Text Percent /.test(e.ae[0]);
+      }), [], sel);
+      props.splice.apply(props, [3, 0].concat(SELECTOR_INDEX.map(function (d) {
+        return indexProperty(it.path, d, sel);
+      })));
       return props;
     }, {
+      get name() { return nameOf(it.path, it.matchName); },
       get propertyType() { return g.PropertyType.NAMED_GROUP; },
       get enabled() { return eyeOf(it.path); },
       set enabled(v) { setEye(it.path, v); },
@@ -2268,7 +2335,11 @@
   // and every style, each on or off (`enabled`); AE scripts cannot add one.
   var styleTable = null;
   function layerStylesGroup(layer) {
-    if (!styleTable) styleTable = H("layerStyleTable");
+    if (!styleTable) {
+      styleTable = H("layerStyleTable");
+      // (AE has the Stroke last.)
+      styleTable.styles.sort(function (a, b) { return (a.token === "frameFX") - (b.token === "frameFX"); });
+    }
     var state = function () { return H("layerStyles", { layer: layer._p }); };
     var field = function (f, parent) {
       var p = new Property(layer._p + "/layer_styles", f.attr, f.name, f.matchName, parent);
@@ -2546,8 +2617,10 @@
   var setMatte = function (layer, type, source) {
     H("invoke", { id: "layer.set_track_matte", params: { layers: [layer._p], matte: matteName(type), source: source } });
   };
-  AVLayer.prototype = derive(Layer.prototype, {
-    constructor: { value: AVLayer },
+  // What footage, text and shapes have in common. Only a layer of footage is an AVLayer to
+  // `instanceof` (AE 26.2.1): scripts tell by it which layers have a source.
+  function MediaLayer() {}
+  MediaLayer.prototype = derive(Layer.prototype, {
     materialOption: { get: function () { return materialGroup(this); } },
     trackMatteType: {
       get: function () { return MATTES[matteOf(this).type || "none"]; },
@@ -2621,22 +2694,25 @@
     height: { get: function () { var s = this.source; return s ? s.height : this.containingComp.height; } },
   });
 
-  function TextLayer(path) { return once(this, path, AVLayer); }
-  TextLayer.prototype = derive(AVLayer.prototype, {
+  AVLayer.prototype = derive(MediaLayer.prototype, { constructor: { value: AVLayer } });
+
+  function TextLayer(path) { return once(this, path, Layer); }
+  TextLayer.prototype = derive(MediaLayer.prototype, {
     constructor: { value: TextLayer },
     text: { get: function () { return textGroup(this); } },
     sourceText: { get: function () { return textGroup(this).sourceText; } },
     threeDPerChar: { get: function () { return this._i().threeDPerChar; }, set: function (v) { layerSetter("threeDPerChar").call(this, !!v); } },
   });
 
-  function ShapeLayer(path) { return once(this, path, AVLayer); }
-  ShapeLayer.prototype = derive(AVLayer.prototype, {
+  function ShapeLayer(path) { return once(this, path, Layer); }
+  ShapeLayer.prototype = derive(MediaLayer.prototype, {
     constructor: { value: ShapeLayer },
     content: { get: function () { return contentsGroup(this); } },
   });
   function CameraLayer(path) { return once(this, path, Layer); }
   CameraLayer.prototype = derive(Layer.prototype, {
     constructor: { value: CameraLayer },
+    source: { get: function () { return null; } },
     cameraOption: { get: function () { return cameraGroup(this); } },
   });
   CAMERA_OPTIONS.forEach(function (d) {
@@ -2663,6 +2739,7 @@
   ];
   LightLayer.prototype = derive(Layer.prototype, {
     constructor: { value: LightLayer },
+    source: { get: function () { return null; } },
     lightOption: { get: function () { return namedProperties(this, "Light Options", "ADBE Light Options Group", LIGHT_OPTIONS); } },
     lightType: {
       get: function () {
@@ -2706,13 +2783,13 @@
     Position: also("position"), Scale: also("scale"), Rotation: also("rotation"), Orientation: also("orientation"),
     Opacity: also("opacity"), Marker: also("marker"),
   });
-  shortcuts(AVLayer, { audioLevels: function () { return this.audio.audioLevels; }, Audio: also("audio") });
+  shortcuts(MediaLayer, { audioLevels: function () { return this.audio.audioLevels; }, Audio: also("audio") });
   shortcuts(TextLayer, { Text: also("text") });
   shortcuts(ShapeLayer, { Contents: also("content") });
   MATERIAL_OPTIONS.forEach(function (d) {
     var material = {};
     material[d[3]] = function () { return materialGroup(this)[d[3]]; };
-    if (d[3] !== "appearsInReflections") shortcuts(AVLayer, material);
+    if (d[3] !== "appearsInReflections") shortcuts(MediaLayer, material);
   });
   // What AE 26.2.1 refuses on a locked layer; a script changes everything
   // else of it: properties, keyframes, effects, masks, text, shapes, markers,
@@ -2740,7 +2817,7 @@
   }
   refuseLocked(Layer.prototype, "name comment startTime inPoint outPoint stretch parent",
     "remove moveToBeginning moveToEnd moveBefore moveAfter setParentWithJump");
-  refuseLocked(AVLayer.prototype, "threeDLayer adjustmentLayer guideLayer blendingMode preserveTransparency " +
+  refuseLocked(MediaLayer.prototype, "threeDLayer adjustmentLayer guideLayer blendingMode preserveTransparency " +
     "effectsActive collapseTransformation environmentLayer timeRemapEnabled trackMatteType", "");
   refuseLocked(TextLayer.prototype, "threeDPerChar", "");
   // Layer.matchName (AE 26.2.1: solids, nulls and pre-comps are AV layers).

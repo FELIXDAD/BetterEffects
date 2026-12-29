@@ -405,14 +405,23 @@ impl<'s> Lexer<'s> {
                 'v' => 11,
                 'f' => 12,
                 'r' => 13,
-                'x' => self.hex(2).ok_or_else(|| self.error("Bad escape"))? as u16,
-                'u' => self.hex(4).ok_or_else(|| self.error("Bad escape"))? as u16,
-                // A line continuation.
+                // (Without its digits it is the letter, and what follows stays.)
+                'x' | 'u' => {
+                    let at = self.pos;
+                    match self.hex(if e == 'x' { 2 } else { 4 }) {
+                        Some(unit) => unit as u16,
+                        None => {
+                            self.pos = at;
+                            e as u16
+                        }
+                    }
+                }
+                // A string that goes on in the next line has the line's end in it.
                 c if is_line_break(c) => {
                     if c == '\r' && self.peek() == Some('\n') {
                         self.bump();
                     }
-                    continue;
+                    10
                 }
                 // Legacy octal escapes (`\0`, `\101`).
                 '0'..='7' => {
