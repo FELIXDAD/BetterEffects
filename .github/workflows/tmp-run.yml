@@ -1,0 +1,29 @@
+name: tmp feedback, the real window alone
+on: { push: { branches: ['tmp/hl-fbwalk'] } }
+permissions: { contents: write, actions: read }
+# (Nothing of the release's last few percent: it is built in half the time.)
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16', CARGO_PROFILE_RELEASE_DEBUG: '0', PYTHONIOENCODING: utf-8, PYTHONUTF8: '1' }
+jobs:
+  walk:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh run download 52618508830 -R "$GITHUB_REPOSITORY" -n fb-windows-program -D program; ls -la program
+        env: { GH_TOKEN: '${{ github.token }}' }
+      - shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force; pip install pillow comtypes --quiet
+      # A script that has to be mended is sent to tmp/hl-fbwinpy, and walked again on this machine: at most three times.
+      - name: walk
+        env: { TOKEN: '${{ github.token }}' }
+        run: |
+          python -c "import gzip;open('eyes.aep','wb').write(gzip.open('crates/bae-interop-ae/tests/aep/eyes.aep.gz').read())"
+          cp -r tools/windows walk; last=$(git ls-remote origin refs/heads/tmp/hl-fbwinpy | cut -f1) || true; bad=1
+          for n in 1 2 3; do
+            rm -rf out; timeout 1200 python -u walk/guides_and_axes.py program/bae.exe out eyes.aep > said.txt 2>&1 && bad=0 || bad=$?; taskkill //F //IM bae.exe > /dev/null 2>&1 || true; tail -40 said.txt; mkdir -p out; cp said.txt out/; rm -rf out/home/cache
+            (cd out && echo "$n $bad" > of && git init -q -b out && git config user.name 'github-actions[bot]' && git config user.email '41898282+github-actions[bot]@users.noreply.github.com' && git add -A . && git commit -q -m "walk $n" && git push -q -f "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" out:refs/heads/tmp/hl-fbwinout)
+            [ $bad = 0 ] && break; [ $n = 3 ] && break
+            for i in $(seq 120); do now=$(git ls-remote origin refs/heads/tmp/hl-fbwinpy | cut -f1); [ -n "$now" ] && [ "$now" != "$last" ] && break; sleep 10; done
+            [ "$now" != "$last" ] || break; last=$now; git fetch -q --depth 1 origin "$now"; git show "$now:guides_and_axes.py" > walk/guides_and_axes.py
+          done; exit $bad
