@@ -2293,7 +2293,6 @@ struct Told {
     later: bool,
 }
 
-#[derive(Clone, Copy, PartialEq)]
 /// How hidden colours go back into a picture; the number is what the effect that does it is told.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PutBack {
@@ -2306,6 +2305,7 @@ pub enum PutBack {
     Hidden,
 }
 
+#[derive(Clone, Copy, PartialEq)]
 enum LayerPass {
     Composite,
     BeforeStyles,
