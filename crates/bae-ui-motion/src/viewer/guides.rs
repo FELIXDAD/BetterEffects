@@ -791,9 +791,6 @@ pub(crate) fn paint_overlays(
     if opts.safe {
         let stroke = Stroke::new(1.0, Color32::from_gray(150));
         guides.paint_safe(painter, frame, stroke);
-        let c = frame.center();
-        painter.line_segment([c - vec2(8.0, 0.0), c + vec2(8.0, 0.0)], stroke);
-        painter.line_segment([c - vec2(0.0, 8.0), c + vec2(0.0, 8.0)], stroke);
     }
 }
 

@@ -356,13 +356,14 @@ pub(crate) struct CachePass {
 }
 
 impl CachePass {
+    /// From the frame it plays from (Play From) to the end of the range, then what is before
+    /// that frame (AE 26.2.1).
     fn new(pb: &Playback, options: &PreviewOptions) -> Self {
-        let first = if options.cache_from_current && pb.range.contains(pb.before) {
-            pb.rate.time_to_frame(pb.before)
-        } else {
-            pb.rate.time_to_frame(pb.range.start)
-        };
         let base = pb.rate.time_to_frame(pb.range.start);
+        let first = match pb.range.contains(pb.rate.frame_to_time(pb.start)) {
+            true => pb.start,
+            false => base,
+        };
         let step = i64::from(options.skip) + 1;
         let first = first - (first - base).rem_euclid(step);
         let count = pb.rate.time_to_frame(Time(pb.range.end.0 - 1)) - base + 1;
@@ -399,13 +400,14 @@ impl Default for PreviewProfiles {
     }
 }
 
-/// Settings applied when this shortcut starts a preview.
+/// Settings applied when this shortcut starts a preview. (A layout saved by another version
+/// may have more of them, or fewer.)
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PreviewOptions {
     pub video: bool,
     pub audio: bool,
     pub cache_before: bool,
-    pub cache_from_current: bool,
     pub play_cached: bool,
     pub fullscreen: bool,
     pub repeat: bool,
@@ -421,6 +423,10 @@ pub struct PreviewOptions {
     pub resolution: Option<u32>,
     /// On stop, the current time moves to the last frame played.
     pub move_time: bool,
+    /// Always false, and only written: without it BAE 0.2.8 and older lose all of the preview
+    /// settings. (They could cache from the current time and play from the start.)
+    #[serde(skip_deserializing)]
+    pub(crate) cache_from_current: bool,
 }
 
 impl PreviewOptions {
@@ -444,7 +450,6 @@ impl Default for PreviewOptions {
             video: true,
             audio: true,
             cache_before: false,
-            cache_from_current: false,
             play_cached: true,
             fullscreen: false,
             repeat: true,
@@ -454,6 +459,7 @@ impl Default for PreviewOptions {
             skip: 0,
             resolution: None,
             move_time: true,
+            cache_from_current: false,
         }
     }
 }
@@ -2085,7 +2091,6 @@ impl Session {
             } else if range_changed
                 || old.skip != options.skip
                 || old.resolution != options.resolution
-                || old.cache_from_current != options.cache_from_current
             {
                 pb.caching = Some(CachePass::new(pb, &options));
             }
@@ -2878,6 +2883,71 @@ mod tests {
             bg_color: [0.0; 4],
             display_start: Time::ZERO,
         }
+    }
+
+    /// Numpad 0 with Play From: Current Time draws from there to the end of the range, then
+    /// what is before (AE 26.2.1, with Cache Before Playback or without).
+    #[test]
+    fn a_preview_is_cached_from_where_it_plays_from() {
+        let mut info = info();
+        let mut s = Session::default();
+        s.preview.selected = PreviewShortcut::Numpad;
+        let pass = |s: &mut Session, info: &CompInfo| {
+            s.stop();
+            s.set_time(info, info.frame_rate.frame_to_time(45));
+            s.play(info);
+            let pass = CachePass::new(s.playback.as_ref().unwrap(), s.preview_options());
+            assert_eq!(pass.next, pass.first);
+            pass
+        };
+        // By default it plays from the start of the range.
+        assert_eq!(pass(&mut s, &info).first, 0);
+        let numpad = PreviewShortcut::Numpad as usize;
+        s.preview.profiles[numpad].from_current = true;
+        let all = pass(&mut s, &info);
+        assert_eq!((all.first, all.base, all.frames), (45, 0, 60));
+        let order = [45, 59, 60, 104].map(|cursor| all.frame(cursor));
+        assert_eq!(order, [45, 59, 0, 44]);
+        // Of every second frame the one before it.
+        s.preview.profiles[numpad].skip = 1;
+        assert_eq!(pass(&mut s, &info).first, 44);
+        s.preview.profiles[numpad].skip = 0;
+        // Beside the range it plays, and draws, from the start.
+        info.work_area = TimeRange::new(Time::from_seconds(0.5), Time::from_seconds(1.0));
+        assert_eq!(pass(&mut s, &info).first, 15);
+    }
+
+    /// A layout of 0.2.8 may have "Cache From Current Time" on, which AE does not have; one of
+    /// another version may lack something. 0.2.8 itself has to find all it knows.
+    #[test]
+    fn preview_options_go_between_versions() {
+        let mut saved = PreviewProfiles::default();
+        saved.profiles[1].from_current = true;
+        saved.profiles[1].skip = 2;
+        let mut state = serde_json::to_value(&saved).unwrap();
+        let numpad = state["profiles"][1].as_object_mut().unwrap();
+        for needed in [
+            "video",
+            "audio",
+            "cache_before",
+            "cache_from_current",
+            "play_cached",
+            "fullscreen",
+            "repeat",
+            "range",
+            "from_current",
+            "fps",
+            "skip",
+            "resolution",
+            "move_time",
+        ] {
+            assert!(numpad.contains_key(needed), "{needed}");
+        }
+        let was = numpad.insert("cache_from_current".into(), true.into());
+        assert_eq!(was, Some(false.into()));
+        numpad.remove("fullscreen").unwrap();
+        let read: PreviewProfiles = serde_json::from_value(state).unwrap();
+        assert_eq!(read.profiles, saved.profiles);
     }
 
     #[test]
