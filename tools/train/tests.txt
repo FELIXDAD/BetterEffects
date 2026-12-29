@@ -1,0 +1,2 @@
+# the three repaired tests of #3107 (c504857a82)
+l a | -p bae-interop-ae
