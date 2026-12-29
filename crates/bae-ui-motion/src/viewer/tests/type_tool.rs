@@ -1323,3 +1323,95 @@ fn the_font_size_takes_the_keyboard_from_text_being_edited() {
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+
+/// Regression test for #2812: if the text layout (`preview`) arrives late while
+/// the font system is momentarily busy, a keyboard selection made in the
+/// meantime (e.g. End + Shift+Left × 2 to select "lo") must NOT be overwritten
+/// by the deferred initial click (`caret_at`), so editing font size in the
+/// Character panel still applies only to the selected characters.
+#[test]
+fn late_preview_layout_does_not_clobber_keyboard_selection_on_font_size_edit() {
+    let key = |k, pressed, modifiers| Event::Key {
+        key: k,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers,
+    };
+    let mut h = H::new();
+    h.fonts();
+    h.side = Some(Box::new(
+        crate::ae_panels::character::CharacterPanel::default(),
+    ));
+    let layer = path(
+        &h.run(
+            "text.create",
+            json!({"comp": h.comp, "text": "Hello", "position": [100.0, 200.0]}),
+        )["path"],
+    );
+    let before_size = h.doc(&layer).style.font_size;
+    h.tools().lock().set(Tool::TypeHorizontal);
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.click(101.0, 180.0, Modifiers::NONE);
+    assert_eq!(h.viewer.type_tool.edited_layer(), Some(&layer));
+
+    // Case A: `caret_at` was still pending while the user used keyboard
+    // navigation to select "lo". The keyboard navigation must discard the
+    // deferred click so the next frame never overwrites the 3..5 selection.
+    let click_pos = h.screen(101.0, 180.0);
+    if let Some(e) = h.viewer.type_tool.editing.as_mut() {
+        e.set_deferred_caret_for_test(click_pos);
+    }
+    for (k, mods, n) in [
+        (Key::End, Modifiers::NONE, 1),
+        (Key::ArrowLeft, Modifiers::SHIFT, 2),
+    ] {
+        for _ in 0..n {
+            h.frame(vec![key(k, true, mods), key(k, false, mods)], mods);
+        }
+    }
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(h.session().lock().text_range(Some(&layer)), Some(3..5));
+
+    // Case B: even if a deferred `caret_at` arrives on the exact frame focus
+    // leaves the viewer for the Character panel's font size field, it must not
+    // clobber `session.text_selection`.
+    if let Some(e) = h.viewer.type_tool.editing.as_mut() {
+        e.set_deferred_caret_for_test(click_pos);
+    }
+
+    let label = bae_ui::tr("Set the font size");
+    let size = access_node(&h, label);
+    let r = h.frame(
+        vec![access_action(size, egui::accesskit::Action::Click)],
+        Modifiers::NONE,
+    );
+    h.apply(&r);
+    assert_eq!(
+        h.session().lock().text_range(Some(&layer)),
+        Some(3..5),
+        "late preview layout must not clear the selected character range"
+    );
+
+    let r1 = h.frame(vec![Event::Text("144".into())], Modifiers::NONE);
+    let r2 = h.frame(
+        vec![
+            key(Key::Enter, true, Modifiers::NONE),
+            key(Key::Enter, false, Modifiers::NONE),
+        ],
+        Modifiers::NONE,
+    );
+    let r3 = h.frame(Vec::new(), Modifiers::NONE);
+    h.apply(&r1);
+    h.apply(&r2);
+    h.apply(&r3);
+
+    let doc = h.doc(&layer);
+    assert_eq!(doc.text, "Hello");
+    assert_eq!(doc.style_at(3).font_size, 144.0, "“lo” should be 144");
+    assert_eq!(
+        doc.style_at(0).font_size,
+        before_size,
+        "“Hel” must keep its size"
+    );
+}

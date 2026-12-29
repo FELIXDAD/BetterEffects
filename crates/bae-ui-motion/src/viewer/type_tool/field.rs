@@ -204,20 +204,23 @@ impl Editing {
     /// follow the columns. Cmd+Left / Right on macOS moves by words, as
     /// Ctrl does on Windows (AE's TextCursorToWord, not the system's line
     /// ends).
-    pub(super) fn navigation(&self, ui: &Ui) {
+    pub(super) fn navigation(&self, ui: &Ui) -> bool {
         if !ui.memory(|m| m.has_focus(text_id())) {
-            return;
+            return false;
         }
-        let Some(preview) = &self.preview else { return };
+        let Some(preview) = &self.preview else {
+            return false;
+        };
         let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), text_id()) else {
-            return;
+            return false;
         };
         let Some(mut cursor) = state.cursor.char_range() else {
-            return;
+            return false;
         };
         let layout = &preview.layout;
         let vertical = self.orientation == LineOrientation::Vertical;
         let count = self.buffer.chars().count();
+        let mut moved = false;
         ui.input_mut(|input| {
             input.events.retain_mut(|event| {
                 let egui::Event::Key {
@@ -233,10 +236,12 @@ impl Editing {
                 let target = match (vertical, *key) {
                     (true, Key::ArrowUp) => {
                         *key = Key::ArrowLeft;
+                        moved = true;
                         return true;
                     }
                     (true, Key::ArrowDown) => {
                         *key = Key::ArrowRight;
+                        moved = true;
                         return true;
                     }
                     (true, Key::ArrowLeft | Key::ArrowRight) => {
@@ -246,6 +251,7 @@ impl Editing {
                             line.checked_sub(1)
                         };
                         let Some(l) = next.and_then(|n| layout.lines.get(n)) else {
+                            moved = true;
                             return false;
                         };
                         layout.cursor_at(l.baseline, (edge[0][1] + edge[1][1]) / 2.)
@@ -277,6 +283,7 @@ impl Editing {
                     }
                     _ => return true,
                 };
+                moved = true;
                 if let Some(index) = target {
                     cursor.primary = CCursor::new(index);
                     if !modifiers.shift {
@@ -288,6 +295,7 @@ impl Editing {
         });
         state.cursor.set_char_range(Some(cursor));
         state.store(ui.ctx(), text_id());
+        moved
     }
 
     /// The selection a press and drag inside the field makes: from the
