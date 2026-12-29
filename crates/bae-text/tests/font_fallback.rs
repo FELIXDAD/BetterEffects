@@ -61,3 +61,37 @@ fn a_damaged_font_is_not_used() {
     let layout = layout_text(&mut fonts, &doc);
     assert!(layout.chars.iter().all(|c| c.advance.is_finite()));
 }
+
+/// Skia (macOS) counts its weight from 1, 0.48 to 3.2. The Chinese it lacks is drawn with a font that
+/// counts from 100 to 900: as regular as PingFang's own for the regular Skia (it was the thinnest there
+/// is), bolder for a bold one, and the same by itself or beside Skia's own characters.
+#[test]
+fn what_skia_lacks_is_as_bold_as_skia() {
+    let mut fonts = FontSystem::new();
+    if fonts.resolve("Skia-Regular") == FontMatch::Missing {
+        return;
+    }
+    let mut ink = |text: &str, font: &str| {
+        let mut doc = TextDocument::new(text, "Skia-Regular", 200.);
+        doc.edit_styles(0..text.chars().count(), |s| s.font = font.into());
+        let layout = layout_text(&mut fonts, &doc);
+        let (_, image) = preview_image(&layout, 1.).unwrap();
+        let pixels = image.data_as_u8_slice().as_chunks::<4>().0.iter();
+        pixels.map(|p| f64::from(p[3])).sum::<f64>() / 255.
+    };
+    let han = "\u{5b57}";
+    let own = ink(han, "PingFangSC-Regular");
+    let regular = ink(han, "Skia-Regular");
+    assert!((regular / own - 1.).abs() < 0.05, "{regular} against {own}");
+    let bold = ink(han, "Skia_2.000wght_1.000wdth");
+    let light = ink(han, "Skia_0.500wght_1.000wdth");
+    assert!(
+        light < regular * 0.8 && bold > regular * 1.2,
+        "{light} {regular} {bold}"
+    );
+    let beside = ink("A\u{5b57}", "Skia-Regular") - ink("A", "Skia-Regular");
+    assert!(
+        (beside / regular - 1.).abs() < 0.02,
+        "{beside} against {regular}"
+    );
+}

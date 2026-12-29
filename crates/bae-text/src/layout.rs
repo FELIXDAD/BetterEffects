@@ -1780,6 +1780,21 @@ fn shape_paragraph(
             names
         })
         .collect();
+    // What a font lacks that counts its weight from 1: its substitutes do not.
+    let mut foreign = Vec::new();
+    for (i, (_, _, face)) in faces.iter().enumerate() {
+        if let FontMatch::Found(face) = face
+            && face.weight_from_one()
+        {
+            let start = range_of(i).start;
+            let lacked = fonts.lacked(face, &display.text[range_of(i)]);
+            foreign.extend(
+                lacked
+                    .into_iter()
+                    .map(|r| (i, start + r.start..start + r.end)),
+            );
+        }
+    }
     // What is known to be a box in its font is drawn with another one at once.
     let mut lent = Vec::new();
     for (i, (_, style, _)) in faces.iter().enumerate() {
@@ -1958,6 +1973,23 @@ fn shape_paragraph(
                 );
             }
             i = j;
+        }
+        // (Skia's 2.7 is a bold; of 100 to 900 it is the thinnest there is.)
+        for (i, at) in &foreign {
+            let FontMatch::Found(face) = &faces[*i].2 else {
+                continue;
+            };
+            let moved = variations.get(display.source_at(at.start));
+            let place = place_of(face, moved.map_or(&[], |v| v.as_slice()));
+            let weight = place
+                .iter()
+                .find(|v| v.tag == parley::setting::Tag::new(b"wght"));
+            let weight = weight.map_or(400., |v| (v.value * 400.).clamp(100., 900.));
+            let own = [
+                StyleProperty::FontWeight(FontWeight::new(weight)),
+                StyleProperty::FontVariations(parley::FontVariations::List(Vec::new().into())),
+            ];
+            own.into_iter().for_each(|p| builder.push(p, at.clone()));
         }
         for (at, family) in lent {
             let families = vec![
