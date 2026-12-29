@@ -1,0 +1,8 @@
+# the interface half of 29a again (it did not compile: #3022 beside #3019), and what came in since (#3039)
+l a | -p bae-anim
+l a | -p bae-motion
+l a | -p bae-script
+b | -p bae-ui --lib
+b | -p bae-ui-motion --lib
+b | -p bae-shell --lib
+b | -p bae-ui-market
