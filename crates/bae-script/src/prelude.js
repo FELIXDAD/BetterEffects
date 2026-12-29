@@ -1161,7 +1161,7 @@
       var group = this._parent && this._parent._m;
       if (group === "ADBE Text Animator Properties")
         H("invoke", { id: "attr.clear", params: { path: this._p, attr: this._a } });
-      else if (group === "ADBE Vector Stroke Dashes" && this._a !== "dash_offset")
+      else if (group === "ADBE Vector Stroke Dashes")
         H("invoke", { id: "attr.clear", params: { path: this._p, attr: this._a } });
       else g.__notIndexed("remove");
     },
@@ -1221,8 +1221,12 @@
       changes(this, "addKey");
       return H("addKey", { path: this._p, attr: this._a, time: t });
     },
-    removeKey: function (i) { H("removeKey", { path: this._p, attr: this._a, index: i }); },
+    removeKey: function (i) {
+      if (!this.numKeys) g.__refuse("removeKey", 1, "The range has no values.");
+      H("removeKey", { path: this._p, attr: this._a, index: i });
+    },
     nearestKeyIndex: function (t) {
+      if (!this.numKeys) throw new Error("After Effects error: Can not operations on keys for this property because it has no keyframes.");
       var keys = members(keysOf(this)), best = 0, dist = Infinity;
       for (var i = 0; i < keys.length; i++) {
         var d = Math.abs(keys[i].time - t);
@@ -1243,6 +1247,7 @@
     get selected() { return propInfo(this).selected; },
     // With all its keyframes; one of those selects it, too (AE).
     set selected(v) {
+      changes(this, "set selected");
       for (var i = 1, count = this.numKeys; i <= count; i++) H("selectKey", { path: this._p, attr: this._a, index: i, value: !!v });
       H("selectProp", { path: this._p, attr: this._a, value: !!v });
     },
@@ -1263,6 +1268,7 @@
     },
     get expressionEnabled() { return propInfo(this).expressionEnabled; },
     set expressionEnabled(on) {
+      changes(this, "set expression");
       H("setExpression", { path: this._p, attr: this._a, source: this.expression, enabled: !!on });
     },
     get expressionError() { return propInfo(this).expression ? H("expressionError", { path: this._p, attr: this._a }) : ""; },
@@ -1394,8 +1400,8 @@
     get: function () { return propInfo(this).spatial; },
   });
   // What AE has hidden now (26.2.1): a property that is for layers in 3D on one in 2D, Position
-  // while its dimensions are separated and the three while they are not. It says what it is, and
-  // refuses changes.
+  // while its dimensions are separated and the three while they are not, what `shownWhile` has.
+  // It says what it is, and refuses changes.
   function inThree(p) {
     var layer = layerInfo(layerOf(p._p));
     return layer.threeD || layer.kind === "camera" || layer.kind === "light";
@@ -1411,6 +1417,7 @@
     "transform:position_z": function (p) { return !separated(p) || !inThree(p); },
   };
   function isHidden(p) {
+    if (p._shown) return !p._shown();
     var hides = HIDES[p._a] || (p._a.slice(0, 9) === "material:" ? HIDES["transform:orientation"] : null);
     return !!hides && hides(p);
   }
@@ -1597,7 +1604,7 @@
     // Shape items, masks, effects, text animators and selectors (AE selects
     // them in the Timeline; Copy and Paste work on them).
     get selected() {
-      return this._path !== undefined ? H("context").selectedGroups.indexOf(this._path) >= 0
+      return this._path !== undefined ? H("groupSelected", { path: this._path })
         : g.__kept.get(this, "PropertyGroup.selected", false);
     },
     set selected(v) {
@@ -2022,8 +2029,14 @@
   }
   function aeItems(parent) { return partsOf("aeItems", parent); }
   function aeItem(parent, path) { return memberAt(aeItems(parent), path); }
-  // A stroke's Dashes: Add gives it a dash, a gap (10 px) or the offset (0),
-  // which stay as they are when it has them.
+  // A stroke's Dashes: all seven are there, hidden until Add gives it a dash, a gap (10 px) or
+  // the offset (0), which stay as they are when it has them (AE 26.2.1). The offset is there
+  // with any dash, too, as the Timeline shows it.
+  function dash(p) {
+    return shownWhile(p, function () {
+      return H("dashes", { path: p._p }).indexOf(p._a) >= 0;
+    }, p._a === "dash_offset" ? 0 : 10);
+  }
   function dashes(path, entries, owner) {
     function entry(name) {
       return entries.filter(function (e) { return e.ae[0] === "ADBE Vector Stroke Dashes" && e.ae[1] === name; })[0];
@@ -2033,10 +2046,10 @@
       canAddProperty: function (name) { return !!entry(name); },
       addProperty: function (name) {
         var e = entry(name);
-        if (!e) throw new Error("unknown dash " + name);
-        var p = new Property(path, e.attr, aeName(name), name, owner());
-        if (p.value === undefined || p.value === null)
-          H("invoke", { id: "attr.set", params: { path: path, attr: e.attr, value: { type: "float", value: 10 } } });
+        if (!e) throw new Error("After Effects error: Can not add a property with name \u201c" + name + "\u201d to this PropertyGroup.");
+        var p = dash(new Property(path, e.attr, aeName(name), name, owner()));
+        if (isHidden(p))
+          H("invoke", { id: "attr.set", params: { path: path, attr: e.attr, value: { type: "float", value: e.attr === "dash_offset" ? 0 : 10 } } });
         return p;
       },
     };
@@ -2047,7 +2060,10 @@
     entries.forEach(function (e) {
       for (var i = 0; i < prefix.length; i++) if (e.ae[i] !== prefix[i]) return;
       var rest = e.ae.slice(prefix.length);
-      if (rest.length === 1) out.push(new Property(path, e.attr, aeName(rest[0]), rest[0], owner));
+      if (rest.length === 1) {
+        var p = new Property(path, e.attr, aeName(rest[0]), rest[0], owner);
+        out.push(prefix[0] === "ADBE Vector Stroke Dashes" ? dash(p) : p);
+      }
       else if (groups.indexOf(rest[0]) < 0) groups.push(rest[0]);
     });
     groups.forEach(function (mn) {
@@ -2255,22 +2271,9 @@
   }
   function indexProperty(selector, d, parent) {
     var p = new Property(selector, d[1], d[2], d[0], parent);
-    var shown = function () {
+    return shownWhile(p, function () {
       return fromHost(H("sample", { path: selector, attr: "units", preExpression: true })) === 2;
-    };
-    var unlessHidden = function (f) {
-      return function () {
-        if (!shown()) hidden("set value");
-        return f.apply(p, arguments);
-      };
-    };
-    Object.defineProperties(p, {
-      value: { get: function () { return shown() ? propertyValue.call(p) : 0; } },
-      canSetExpression: { get: shown },
-      setValue: { value: unlessHidden(Property.prototype.setValue) },
-      setValueAtTime: { value: unlessHidden(Property.prototype.setValueAtTime) },
-    });
-    return p;
+    }, 0);
   }
   function selectorGroup(it, parent, nameOf) {
     var sel = group(it.name, it.matchName, parent, function () {
@@ -2350,21 +2353,12 @@
      ["propertyValueType", Array.isArray(start) ? 6416 : 6417]].forEach(function (m) {
       var own = Object.getOwnPropertyDescriptor(Property.prototype, m[0]);
       members[m[0]] = { get: function () { return on() ? own.get.call(p) : m[1]; } };
-      if (own.set) members[m[0]].set = function (v) {
-        if (!on()) hidden("set expression");
-        own.set.call(p, v);
-      };
+      if (own.set) members[m[0]].set = function (v) { own.set.call(p, v); };
     });
     members.valueAtTime = { value: function () {
       return on() ? Property.prototype.valueAtTime.apply(p, arguments) : start;
     } };
-    [["setValue", "set value"], ["setValueAtTime", "set value at time"], ["setValuesAtTimes", "set value at times"],
-     ["addKey", "addKey"]].forEach(function (m) {
-      members[m[0]] = { value: function () {
-        if (!on()) hidden(m[1]);
-        return Property.prototype[m[0]].apply(p, arguments);
-      } };
-    });
+    members._shown = { value: on };
     return Object.defineProperties(p, members);
   }
   // Text \u25b8 More Options (AE's fifth, Variable Font Spacing, is not in BAE).
