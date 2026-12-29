@@ -249,7 +249,9 @@ impl FillPanel {
         let Ok(mut lock) = preview.gpu.try_lock() else {
             return;
         };
-        let Some(gpu) = lock.as_mut() else { return };
+        let Some(gpu) = lock.as_mut().filter(|g| g.is_current(cx.resources)) else {
+            return;
+        };
         let eval = crate::viewer::live_evaluator(&mut self.eval, cx, &session);
         let Ok(evaluated) = eval.evaluate_comp(cx.stage, &comp.path, time) else {
             return;

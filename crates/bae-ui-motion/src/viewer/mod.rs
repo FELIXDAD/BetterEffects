@@ -1546,6 +1546,7 @@ impl Panel for CompositionViewer {
         {
             self.gpu = None;
             self.gpu_tried = false;
+            self.extra_gpu.clear();
             self.last_picture = None;
         }
         // Another comp, or another project's with the same name: none of the last

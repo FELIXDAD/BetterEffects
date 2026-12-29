@@ -166,6 +166,7 @@ pub(crate) struct Pictures {
     asked: Option<(u64, Asked)>,
     /// The item and the revision that are to be looked at, and since when.
     since: Option<(PrimPath, u64, Instant)>,
+    made_in: bae_ui::textures::MadeIn,
 }
 
 impl Pictures {
@@ -182,6 +183,9 @@ impl Pictures {
         let thumbnails = cx.resources.get::<Arc<Thumbnails>>()?;
         let stage = cx.stage;
         let files = crate::footage_status::FootageStatus::shared(ctx).latest();
+        if self.made_in.changes(ctx) {
+            self.kept.clear();
+        }
         self.take(ctx, thumbnails);
         if self.asked.as_ref().is_some_and(|(_, a)| a.item != *item) {
             thumbnails.item.forget();

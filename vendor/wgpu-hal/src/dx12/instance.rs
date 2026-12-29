@@ -11,6 +11,24 @@ use crate::{
     },
 };
 
+impl super::Instance {
+    /// The factory, or a new one if the computer's graphics cards are others than when it was
+    /// made: it only knows those. After a driver was replaced no device can be had from it.
+    fn current_factory(&self) -> auxil::dxgi::factory::DxgiFactory {
+        // SAFETY: a query on a live, reference-counted object.
+        if unsafe { self.factory.IsCurrent() }.as_bool() {
+            return self.factory.clone();
+        }
+        match auxil::dxgi::factory::create_factory(self.flags) {
+            Ok((_lib, factory)) => factory,
+            Err(err) => {
+                log::warn!("Unable to list the graphics cards anew: {err}");
+                self.factory.clone()
+            }
+        }
+    }
+}
+
 impl crate::Instance for super::Instance {
     type A = super::Api;
 
@@ -148,7 +166,7 @@ impl crate::Instance for super::Instance {
                 };
 
                 Ok(super::Surface {
-                    factory: self.factory.clone(),
+                    factory: self.current_factory(),
                     factory_media: self.factory_media.clone(),
                     target,
                     supports_allow_tearing: self.supports_allow_tearing,
@@ -167,7 +185,7 @@ impl crate::Instance for super::Instance {
         &self,
         _surface_hint: Option<&super::Surface>,
     ) -> Vec<crate::ExposedAdapter<super::Api>> {
-        let adapters = auxil::dxgi::factory::enumerate_adapters(self.factory.clone());
+        let adapters = auxil::dxgi::factory::enumerate_adapters(self.current_factory());
 
         adapters
             .into_iter()

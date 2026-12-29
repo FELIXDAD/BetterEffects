@@ -109,6 +109,7 @@ pub(crate) struct RowPictures {
     asked: bool,
     /// The [`Snapshot::generation`] they were asked for in.
     asked_in: u64,
+    made_in: bae_ui::textures::MadeIn,
 }
 
 impl RowPictures {
@@ -119,10 +120,11 @@ impl RowPictures {
             return;
         };
         let project = crate::common::session(cx.resources).lock().project;
-        if project != self.project {
+        if self.made_in.changes(ctx) || project != self.project {
             thumbnails.rows.wanted.lock().unwrap().clear();
             *self = Self {
                 project,
+                made_in: std::mem::take(&mut self.made_in),
                 ..Self::default()
             };
         }

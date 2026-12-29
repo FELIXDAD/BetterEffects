@@ -1637,6 +1637,11 @@ impl RenderQueue {
             .filter(|p| p.comp == *comp && self.running)
     }
 
+    /// The device its picture is of is lost.
+    pub(crate) fn forget_preview(&mut self) {
+        self.preview = None;
+    }
+
     /// As while it renders `preview`; `None`: as when it is done.
     #[cfg(test)]
     pub(crate) fn render_for_test(&mut self, preview: Option<RenderPreview>) {

@@ -446,6 +446,10 @@ impl Panel for LayerPanel {
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let session = common::session(cx.resources);
         session.lock().sync(cx.stage);
+        if (self.gpu.as_ref()).is_some_and(|g| !g.is_current(cx.resources)) {
+            self.gpu = None;
+            self.gpu_tried = false;
+        }
         if !self.locked {
             self.pinned = None;
         } else if self.pinned.is_none() {

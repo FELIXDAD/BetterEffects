@@ -131,6 +131,17 @@ pub use timeline::TimelinePanel;
 pub use tools::{SharedTools, Tool};
 pub use viewer::{CompositionViewer, request_smart_zoom};
 
+/// The graphics device is lost: lets go of the pictures of it that others read.
+pub fn let_go_of_device(resources: &bae_app::Resources) {
+    if let Some(session) = resources.get::<SharedSession>() {
+        let mut session = session.lock();
+        (session.scope_frame, session.scope_source) = (None, None);
+    }
+    if let Some(queue) = resources.get::<SharedRenderQueue>() {
+        queue.lock().forget_preview();
+    }
+}
+
 /// The localized name of attribute `attr` of `path` as the Timeline shows it
 /// ("Position", an effect's parameter name): for notices about an edit.
 pub fn attr_display_name(

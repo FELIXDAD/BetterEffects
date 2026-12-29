@@ -126,8 +126,8 @@ pub struct Plugin {
     own_blur: own_blur::OwnBlur,
 }
 
-/// A runner's frame memory as a GPU buffer, and which memory it is.
-type MemoryBuffer = Option<(u64, FrameBuffers)>;
+/// A runner's frame memory as a GPU buffer, which memory it is, and on which device.
+type MemoryBuffer = Option<(u64, std::sync::Weak<bae_gpu::GpuContext>, FrameBuffers)>;
 
 #[derive(Default)]
 struct State {
@@ -3792,18 +3792,21 @@ fn memory_buffer(
     cache: &mut MemoryBuffer,
     len: usize,
 ) -> Result<(FrameBuffers, FrameMemory), RunnerError> {
+    if (cache.as_ref()).is_some_and(|(_, on, _)| !std::ptr::eq(on.as_ptr(), Arc::as_ptr(ctx.gpu))) {
+        *cache = None;
+    }
     if cache.is_some() && !runner.frame_memory_fits(len) {
         flush(ctx).map_err(RunnerError::Failed)?;
         *cache = None;
     }
     let memory = runner.frame_memory(len)?;
-    if let Some((id, frames)) = cache
+    if let Some((id, _, frames)) = cache
         && *id == memory.id
     {
         return Ok((frames.clone(), memory));
     }
     let frames = FrameBuffers::new(ctx.gpu, memory).map_err(RunnerError::Failed)?;
-    *cache = Some((memory.id, frames.clone()));
+    *cache = Some((memory.id, Arc::downgrade(ctx.gpu), frames.clone()));
     Ok((frames, memory))
 }
 

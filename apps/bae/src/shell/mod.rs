@@ -101,7 +101,8 @@ const CANCEL_SAVE: &str = "file.cancel_save";
 /// The alert after a failed GPU allocation.
 pub(crate) const GPU_LOST_NOTICE: &str = "The graphics card stopped responding. BAE reconnected to it; your project is unchanged and cached frames were dropped.";
 /// `BAE_DEBUG_LOSE_CARD=<file>`: once the file is there the device is removed as by the
-/// system; while `gone` is in it no other is found. For `tools/windows/card_gone.py`.
+/// system, a number in it says how many times; while `gone` is in it no other is found. For
+/// `tools/windows/card_gone.py`.
 const DEBUG_LOSE_CARD: &str = "BAE_DEBUG_LOSE_CARD";
 /// BAE ends: the card was lost and cannot be had again. What became of the open project,
 /// or that there was none.
@@ -334,8 +335,8 @@ fn last_words(outcomes: &[crash::EmergencyOutcome]) -> String {
     }
 }
 
-/// The one way out on Windows when the graphics card is gone, with the lost device and all that
-/// uses it still in place: saves as a crash does, says what happened, and stops the process
+/// The one way out on Windows when no graphics device can be had any more, with all that uses
+/// the lost one still in place: saves as a crash does, says what happened, and stops the process
 /// without taking anything down.
 #[cfg(windows)]
 fn end_as_it_is(reason: &str) -> ! {
@@ -347,6 +348,16 @@ fn end_as_it_is(reason: &str) -> ! {
     // SAFETY: this process ends here; no thread of it goes on.
     let _ = unsafe { TerminateProcess(GetCurrentProcess(), 1) };
     std::process::exit(1)
+}
+
+/// The device is lost: nothing of it is shown or handed out any more. Whoever draws makes its
+/// things again on the next one.
+pub(crate) fn let_go_of_device(app: &mut App) {
+    app.remove_resource::<Arc<GpuContext>>();
+    if let Some(registry) = app.resource::<Arc<ViewportTextureRegistry>>() {
+        registry.clear();
+    }
+    bae_ui_motion::let_go_of_device(app.resources());
 }
 
 /// [`last_words`] of a crash.
@@ -428,8 +439,13 @@ const EDITING_SHOWN_FOR: Duration = Duration::from_secs(10);
 /// How long file commands wait for the frame that commits a value being typed
 /// before they run anyway (a window that does not redraw, e.g. minimized).
 const COMMIT_WAIT: Duration = Duration::from_millis(300);
-/// How often device recovery is attempted before giving up.
-const MAX_DEVICE_RECOVERIES: u32 = 3;
+/// BAE gives up when the device is lost more often than this within [`LOSSES_WITHIN`]: something
+/// the project draws stops it every time.
+const MAX_LOSSES: usize = 3;
+const LOSSES_WITHIN: Duration = Duration::from_secs(10 * 60);
+/// How long BAE looks for a graphics card once its device is lost: while a driver is replaced
+/// there is none.
+const CARD_COMES_BACK: Duration = Duration::from_secs(10);
 
 /// The single-instance lock and channel of the GUI.
 const INSTANCE: &str = "bae-gui";
@@ -772,6 +788,9 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         to_show: None,
         last_resize: None,
         recoveries: 0,
+        losses: Vec::new(),
+        had_a_card: false,
+        card_is_back: false,
         last_words: None,
         debug_lose_card: std::env::var_os(DEBUG_LOSE_CARD).map(Into::into),
         gate: CommitGate::default(),
@@ -1118,6 +1137,12 @@ struct Shell {
     /// Time of the last `Resized` event while live-resize mode is on.
     last_resize: Option<Instant>,
     recoveries: u32,
+    /// When the device was lost, those of the last [`LOSSES_WITHIN`].
+    losses: Vec<Instant>,
+    /// The device is, or was, that of a graphics card, not of the processor.
+    had_a_card: bool,
+    /// It was lost and there is another one, which has not drawn a frame yet.
+    card_is_back: bool,
     /// Why BAE ends, said by the system's message box once its windows are gone.
     last_words: Option<String>,
     /// [`DEBUG_LOSE_CARD`].
@@ -1245,16 +1270,31 @@ impl Shell {
         Ok(Arc::new(window))
     }
 
-    /// Creates the GPU context, surface, egui state and renderer for `window`.
-    fn create_view(&mut self, window: Arc<Window>) -> anyhow::Result<WindowView> {
+    /// Creates the GPU context, surface, egui state and renderer for `window`. `lost`: the
+    /// instance of the device that was lost, whose place the new one takes.
+    fn create_view(
+        &mut self,
+        window: Arc<Window>,
+        lost: Option<wgpu::Instance>,
+    ) -> anyhow::Result<WindowView> {
         let mut desc = self
             .app
             .resource::<GpuContextDescriptor>()
             .cloned()
             .unwrap_or_default();
-        let (gpu, surface) = match GpuContext::new_with_surface(desc.clone(), window.clone()) {
+        let is_first = lost.is_none();
+        let made = match lost {
+            // (The processor in the place of a card: BAE would go on, too slow to work with, and
+            // not know it when the card is there again.)
+            Some(instance) => {
+                desc.allow_software_fallback &= !self.had_a_card;
+                GpuContext::new_after_loss(instance, desc.clone(), window.clone())
+            }
+            None => GpuContext::new_with_surface(desc.clone(), window.clone()),
+        };
+        let (gpu, surface) = match made {
             // The card the user chose does not work.
-            Err(_) if matches!(desc.adapter, AdapterSelection::Named(_)) => {
+            Err(_) if is_first && matches!(desc.adapter, AdapterSelection::Named(_)) => {
                 if let AdapterSelection::Named(card) = std::mem::take(&mut desc.adapter) {
                     crate::graphics_card::gave_up(&self.prefs, card);
                 }
@@ -1263,6 +1303,7 @@ impl Shell {
             }
             made => made?,
         };
+        self.had_a_card = !gpu.is_software();
         self.workspace.set_graphics_cards(&gpu);
         let size = window.inner_size();
         let options = SurfaceOptions {
@@ -4077,18 +4118,20 @@ impl Shell {
         }
     }
 
-    /// Recreates the device after a loss, keeping the window and UI state.
+    /// Goes on with another device after a loss, in the same window. What is not saved is written
+    /// first, as a crash does; the copy goes again once a frame was drawn on the new device.
     fn recover_device(&mut self, event_loop: &ActiveEventLoop) {
         let Some(view) = self.view.take() else { return };
         if !view.gpu.is_lost() {
             self.view = Some(view);
             return;
         }
-        // Windows took the device away, and gives no other while anything in this process
-        // holds it. Taken down under the threads that work with it BAE crashes, before
-        // anything is saved: so nothing is touched, and what is not saved comes first.
+        // Windows' own renderer, without a card: it gives no other device while anything in this
+        // process holds the one it took away, and taken down under the threads that work with it
+        // BAE crashes. So nothing is touched.
         #[cfg(windows)]
         if self.smoke.is_none()
+            && view.gpu.is_software()
             && let Some(reason) = view.gpu.removed_reason()
         {
             self.view = Some(view);
@@ -4101,7 +4144,16 @@ impl Shell {
             info.map(|i| i.message).unwrap_or_default(),
             self.recoveries
         );
-        if self.recoveries > MAX_DEVICE_RECOVERIES {
+        if let Some(emergency) = &mut self.emergency {
+            match emergency.save_now(&self.document, &self.prefs.current()) {
+                Some(Ok(copy)) => tracing::info!("what is not saved is kept in {copy}"),
+                Some(Err(error)) => tracing::warn!("what is not saved is not kept: {error}"),
+                None => {}
+            }
+        }
+        self.losses.retain(|at| at.elapsed() < LOSSES_WITHIN);
+        self.losses.push(Instant::now());
+        if self.losses.len() > MAX_LOSSES {
             self.end_without_gpu(
                 event_loop,
                 &anyhow::anyhow!("the GPU device was lost repeatedly; giving up"),
@@ -4121,14 +4173,26 @@ impl Shell {
         // move it to the new egui state.
         let mut view = view;
         let accesskit = view.egui_state.accesskit.take();
+        let instance = view.gpu.instance().clone();
         drop(view); // Release every resource of the dead device first.
-        let gone = self.debug_lose_card.as_ref().is_some_and(|file| {
-            std::fs::read_to_string(file).is_ok_and(|text| text.contains("gone"))
-        });
-        let made = if gone {
-            Err(anyhow::anyhow!("no graphics card ({DEBUG_LOSE_CARD})"))
-        } else {
-            self.create_view(window)
+        let_go_of_device(&mut self.app);
+        let began = Instant::now();
+        let made = loop {
+            let is_gone = (self.debug_lose_card.as_ref())
+                .and_then(|file| std::fs::read_to_string(file).ok())
+                .is_some_and(|text| text.contains("gone"));
+            let made = if is_gone {
+                Err(anyhow::anyhow!("no graphics card ({DEBUG_LOSE_CARD})"))
+            } else {
+                self.create_view(window.clone(), Some(instance.clone()))
+            };
+            match made {
+                Err(error) if began.elapsed() < CARD_COMES_BACK && self.smoke.is_none() => {
+                    tracing::warn!("no other device yet: {error:#}");
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                made => break made,
+            }
         };
         match made {
             Ok(mut view) => {
@@ -4137,7 +4201,9 @@ impl Shell {
                     view.egui_ctx.enable_accesskit();
                 }
                 view.window.request_redraw();
+                tracing::info!("it goes on after {:.0?}", began.elapsed());
                 self.view = Some(view);
+                self.card_is_back = true;
                 // Said once per run; later losses recover silently.
                 if self.recoveries == 1 {
                     self.workspace.alert(PendingAlert::new(Alert::ok(
@@ -4788,9 +4854,15 @@ impl Shell {
             let look = Instant::now() + Duration::from_millis(200);
             self.repaint_at = Some(self.repaint_at.map_or(look, |at| at.min(look)));
         }
-        if self.recoveries == 0
-            && let Some(file) = &self.debug_lose_card
-            && file.exists()
+        if presented
+            && std::mem::take(&mut self.card_is_back)
+            && let Some(emergency) = &mut self.emergency
+        {
+            emergency.take_back(&self.document, &self.prefs.current());
+        }
+        if let Some(file) = &self.debug_lose_card
+            && let Ok(text) = std::fs::read_to_string(file)
+            && self.recoveries < text.trim().parse().unwrap_or(1)
         {
             view.gpu.remove_device();
         }
@@ -5374,7 +5446,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             Ok(window) => window,
             Err(error) => return self.fail(event_loop, &error),
         };
-        match self.create_view(window) {
+        match self.create_view(window, None) {
             Ok(mut view) => {
                 // Screen readers (VoiceOver, Narrator) and UI automation read the
                 // labelled widgets through accesskit (issue #116).
