@@ -1370,7 +1370,8 @@ impl Shell {
         pointer_size::read();
         // Floating panels: OS windows of their own (`floating`), or drawn in
         // the main window.
-        let native_floating = floating::enabled() && self.smoke.is_none();
+        let native_floating = self.smoke.is_none()
+            && floating::enabled(&self.prefs.current(), window.available_monitors().count());
         egui_ctx.set_embed_viewports(!native_floating);
         if native_floating {
             floating::Floats::install(&self.floats);
@@ -4384,7 +4385,7 @@ impl Shell {
         if native_floating {
             carry_drag(view, &self.floats, self.pressed_in, &mut input);
             let mut floats = self.floats.borrow_mut();
-            floats.begin(&view.viewport_info, input.time);
+            floats.begin(&view.egui_ctx, &view.viewport_info, input.time);
             input.viewports.extend(floats.infos());
             drop(floats);
             // A panel being dragged between windows: where the pointer is on
@@ -4395,7 +4396,11 @@ impl Shell {
             bae_ui::dock::set_pointer(&view.egui_ctx, pointer);
             bae_ui::dock::set_screens(
                 &view.egui_ctx,
-                screens(event_loop, view.egui_ctx.zoom_factor()),
+                screens(
+                    event_loop,
+                    view.window.scale_factor(),
+                    view.egui_ctx.zoom_factor(),
+                ),
             );
         }
         #[cfg(target_os = "macos")]
@@ -4453,6 +4458,9 @@ impl Shell {
             }
             if let Some(path) = opening {
                 project_read::progress(ui.ctx(), path);
+            }
+            if native_floating {
+                bae_ui::color_picker::aim_in_window(ui.ctx());
             }
         });
         self.ui_passes += 1;
@@ -4545,19 +4553,7 @@ impl Shell {
         let mut close_requested = false;
         // Screenshots the UI asked for (the color picker's eyedropper): the
         // frame is drawn a second time offscreen and read back below.
-        let screenshots: Vec<egui::UserData> = output
-            .viewport_output
-            .get(&egui::ViewportId::ROOT)
-            .map(|root| {
-                root.commands
-                    .iter()
-                    .filter_map(|c| match c {
-                        egui::ViewportCommand::Screenshot(u) => Some(u.clone()),
-                        _ => None,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let screenshots = screenshots_asked(&output.viewport_output, egui::ViewportId::ROOT);
         let screenshot_shapes = (!screenshots.is_empty()).then(|| output.shapes.clone());
         if let Some(root) = output.viewport_output.get(&egui::ViewportId::ROOT) {
             let cancel = root
@@ -4623,6 +4619,15 @@ impl Shell {
             );
         }
 
+        // The same of floating windows: what each shows and who asked.
+        let float_screenshots: Vec<_> = float_frames
+            .iter()
+            .filter_map(|(id, shapes, ppp)| {
+                let asked = screenshots_asked(&output.viewport_output, *id);
+                (!asked.is_empty()).then(|| (*id, shapes.clone(), *ppp, asked))
+            })
+            .collect();
+
         // (A new one may be on another display.)
         follow_displays(view, &self.floats.borrow());
         if let Some(registry) = registry.as_deref() {
@@ -4644,6 +4649,14 @@ impl Shell {
             textures_delta: main_textures,
             pixels_per_point: output.pixels_per_point,
         };
+        #[cfg(any(target_os = "macos", windows))]
+        if !self.cep.is_idle() {
+            let mut open = self.workspace.open_panels();
+            if let Some(frame) = self.app.resource::<Arc<crate::cep::Frame>>() {
+                open.extend(frame.modal_panel());
+            }
+            self.cep.hide_closed(&open);
+        }
         let session = self.app.resource::<bae_ui_motion::SharedSession>();
         let (width, height) = view.surface.size();
         let background = view.egui_ctx.global_style().visuals.panel_fill;
@@ -4759,15 +4772,16 @@ impl Shell {
         {
             let ppp = output.pixels_per_point;
             if let Some(image) = screenshot(view, shapes, [width, height], ppp, background) {
-                let image = Arc::new(image);
-                for user_data in screenshots {
-                    view.screenshots.push(egui::Event::Screenshot {
-                        viewport_id: egui::ViewportId::ROOT,
-                        user_data,
-                        image: image.clone(),
-                    });
-                }
-                view.window.request_redraw();
+                answer_screenshots(view, egui::ViewportId::ROOT, screenshots, image);
+            }
+        }
+        for (id, shapes, ppp, asked) in float_screenshots {
+            let size = (self.floats.borrow_mut().get_mut(id)).map(|f| f.surface.size());
+            if let Some((width, height)) = size
+                && !device_lost
+                && let Some(image) = screenshot(view, shapes, [width, height], ppp, background)
+            {
+                answer_screenshots(view, id, asked, image);
             }
         }
 
@@ -5240,11 +5254,13 @@ fn feed_event(
 }
 
 /// The screens' areas in points, on the global desktop
-/// (`bae_ui::dock::set_screens`).
-fn screens(event_loop: &ActiveEventLoop, zoom: f32) -> Vec<egui::Rect> {
+/// (`bae_ui::dock::set_screens`); on Windows in those of the main window, whose
+/// scale is `main` (`floating::desktop_unit`).
+fn screens(event_loop: &ActiveEventLoop, main: f64, zoom: f32) -> Vec<egui::Rect> {
+    let scale = |own| if cfg!(windows) { main } else { own };
     event_loop
         .available_monitors()
-        .map(|m| screen_rect(m.position(), m.size(), m.scale_factor(), zoom))
+        .map(|m| screen_rect(m.position(), m.size(), scale(m.scale_factor()), zoom))
         .collect()
 }
 
@@ -5292,6 +5308,38 @@ fn control_click_as_secondary(events: &mut [egui::Event], down: &mut bool) {
 /// Shows `path` in Finder / Explorer (Reveal Preferences).
 fn reveal(path: &std::path::Path) {
     bae_platform::reveal(path);
+}
+
+/// Who asked for a picture of the window `id` in this frame.
+fn screenshots_asked(
+    outputs: &egui::OrderedViewportIdMap<egui::ViewportOutput>,
+    id: egui::ViewportId,
+) -> Vec<egui::UserData> {
+    let commands = outputs.get(&id).into_iter().flat_map(|v| &v.commands);
+    commands
+        .filter_map(|c| match c {
+            egui::ViewportCommand::Screenshot(u) => Some(u.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Gives the picture of the window `id` to those who asked, with the main window's next input.
+fn answer_screenshots(
+    view: &mut WindowView,
+    id: egui::ViewportId,
+    asked: Vec<egui::UserData>,
+    image: egui::ColorImage,
+) {
+    let image = Arc::new(image);
+    for user_data in asked {
+        view.screenshots.push(egui::Event::Screenshot {
+            viewport_id: id,
+            user_data,
+            image: image.clone(),
+        });
+    }
+    view.window.request_redraw();
 }
 
 /// Draws `shapes` (this frame's UI, textures already uploaded) offscreen and
