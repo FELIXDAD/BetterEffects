@@ -808,6 +808,23 @@ impl GpuContext {
         self.lost.lost.load(Ordering::Acquire)
     }
 
+    /// [`Self::is_lost`], asking the system as well: a driver that stopped is noticed here
+    /// before work on the device fails. To be asked right before work that ends the program
+    /// when it does (egui's buffers).
+    pub fn notice_loss(&self) -> bool {
+        if self.is_lost() {
+            return true;
+        }
+        let Some(message) = self.removed_reason() else {
+            return false;
+        };
+        self.lost.notify(DeviceLostInfo {
+            destroyed: false,
+            message,
+        });
+        true
+    }
+
     /// Loses the device as a driver reset does (the loss reported first,
     /// then the device gone), so tests can check that the app recovers.
     pub fn simulate_device_loss(&self) {
@@ -816,6 +833,27 @@ impl GpuContext {
             message: "simulated device loss".to_owned(),
         });
         self.device.destroy();
+    }
+
+    /// Takes the device away as the system does when a graphics card stops responding or its
+    /// driver is replaced, for tests: on D3D12 really removed, which `simulate_device_loss`
+    /// is not (Windows gives no other device while anything holds the removed one).
+    pub fn remove_device(&self) {
+        #[cfg(windows)]
+        {
+            use windows::core::Interface as _;
+            // SAFETY: only calls the live COM device; the guard is dropped before returning.
+            let removed = unsafe { self.device().as_hal::<wgpu::hal::api::Dx12>() }.and_then(|d| {
+                let device = d.raw_device();
+                let device = device.cast::<windows::Win32::Graphics::Direct3D12::ID3D12Device5>();
+                // SAFETY: as above.
+                device.map(|device| unsafe { device.RemoveDevice() }).ok()
+            });
+            if removed.is_some() {
+                return;
+            }
+        }
+        self.simulate_device_loss();
     }
 
     /// Why the device was lost, if it was.

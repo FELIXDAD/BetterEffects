@@ -208,9 +208,14 @@ pub(crate) struct Scope {
     replayed: BTreeSet<Arc<[ExprRead]>>,
     untracked: bool,
     /// Set when an evaluation hit [`MAX_DEPTH`]: everything above it on the stack is
-    /// incomplete (not memoised, errors not recorded) and is retried by the caller's
-    /// warm-up passes ([`warm_up`]).
+    /// incomplete (not memoised, errors not recorded) and is retried
+    /// ([`from_the_far_end`]).
     deferred: bool,
+    /// What there was no room for.
+    put_off: Vec<PutOff>,
+    /// How much of `stack` is not on the native stack: what waits for the evaluation that
+    /// was put off.
+    floor: usize,
     /// Tells the JavaScript side a new scope began: its comp and layer facts
     /// (by comp id, which is per scope) are fetched again.
     generation: u32,
@@ -222,8 +227,96 @@ thread_local! {
     static SENT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
+/// An evaluation [`MAX_DEPTH`] left no room for.
+struct PutOff {
+    comp: usize,
+    layer: usize,
+    /// Comp and layer time.
+    at: [Time; 2],
+    prim: PrimPath,
+    attr: Arc<str>,
+    /// Those that read it, one through the other: one of them it reads itself has its
+    /// pre-expression value there, as anywhere on the stack.
+    stack: Vec<Key>,
+}
+
+impl PutOff {
+    /// `false`: the property is not found.
+    fn evaluate(&self, ctx: &Ctx<'_>) -> bool {
+        let comp = scope_comp(self.comp);
+        let layer = comp.as_ref().and_then(|c| c.layers.get(self.layer));
+        let prop = layer.and_then(|l| l.find_prop(self.prim.as_str(), &self.attr));
+        let Some(Prop::Expr(e)) = prop else {
+            return false;
+        };
+        let cx = Cx {
+            comp: self.comp,
+            layer: self.layer,
+            ct: self.at[0],
+            lt: self.at[1],
+            js: Some(ctx),
+        };
+        let on = |stack: Vec<Key>| {
+            SCOPE.with(|s| {
+                if let Some(s) = s.borrow_mut().as_mut() {
+                    s.floor = stack.len();
+                    s.stack = stack;
+                }
+            });
+        };
+        on(self.stack.clone());
+        evaluate(ctx, &cx, e);
+        on(Vec::new());
+        true
+    }
+}
+
+/// Runs `evaluate`, however long the chain of expressions is that it reads: what
+/// [`MAX_DEPTH`] leaves no room for is worked out by itself first, and remembered. `None`:
+/// it could not be.
+pub(crate) fn from_the_far_end<R>(ctx: &Ctx<'_>, mut evaluate: impl FnMut() -> R) -> Option<R> {
+    // (Within another evaluation it is that one's to come back.)
+    if SCOPE.with(|s| s.borrow().as_ref().is_none_or(|s| !s.stack.is_empty())) {
+        return Some(evaluate());
+    }
+    let mut waiting: Vec<PutOff> = Vec::new();
+    let mut result = None;
+    for _ in 0..MOST_TURNS {
+        set_deferred(false);
+        match waiting.last() {
+            None => {
+                let done = evaluate();
+                if !is_deferred() {
+                    result = Some(done);
+                    break;
+                }
+            }
+            Some(next) => {
+                if !next.evaluate(ctx) {
+                    break;
+                }
+                if !is_deferred() {
+                    waiting.pop();
+                    continue;
+                }
+            }
+        }
+        let put_off = SCOPE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.as_mut().map(|s| std::mem::take(&mut s.put_off))
+        });
+        // (The first is the next to be worked out.)
+        waiting.extend(put_off.unwrap_or_default().into_iter().rev());
+    }
+    set_deferred(false);
+    result
+}
+
+/// Evaluations [`from_the_far_end`] goes through before it gives up.
+const MOST_TURNS: usize = 100_000;
+
 /// Nested expression evaluations allowed on the native stack. Deeper dependency
-/// chains are resolved by repeated passes that memoise them from the far end, so the
+/// chains are worked out from the far end ([`from_the_far_end`]), so the
 /// stack use is bounded whatever the chain length.
 const MAX_DEPTH: usize = 4;
 
@@ -252,6 +345,8 @@ impl Scope {
             replayed: BTreeSet::new(),
             untracked: false,
             deferred: false,
+            put_off: Vec::new(),
+            floor: 0,
             generation: GENERATION.with(|g| {
                 g.set(g.get().wrapping_add(1));
                 g.get()
@@ -507,10 +602,13 @@ pub(crate) fn evaluate(ctx: &Ctx<'_>, cx: &Cx<'_, '_>, e: &ExprProp) -> Value {
                 .as_ref()
                 .and_then(|s| s.reads.as_ref().map(Vec::len))
         });
+        let before = swap_deferred(false);
         let value = eval_fast(f, cx, e, &pre);
+        let deferred = swap_deferred(before);
         if stacked {
             pop();
-            if is_deferred() {
+            if deferred {
+                swap_deferred(true);
                 return pre;
             }
         }
@@ -549,10 +647,13 @@ pub(crate) fn evaluate(ctx: &Ctx<'_>, cx: &Cx<'_, '_>, e: &ExprProp) -> Value {
             return pre;
         }
     };
+    let before = swap_deferred(false);
     let result = call(ctx, &func, cx, e, e.seed, reads_value);
+    let deferred = swap_deferred(before);
     pop();
-    if is_deferred() {
-        // A dependency was too deep to finish here; a later warm-up pass retries.
+    if deferred {
+        // A dependency was too deep to finish here: it is tried again after that one.
+        swap_deferred(true);
         return pre;
     }
     let value = match result.and_then(|js| to_value(js, &pre, e.range, third(&e.attr))) {
@@ -601,7 +702,21 @@ fn push(cx: &Cx<'_, '_>, e: &ExprProp) -> bool {
     SCOPE.with(|s| {
         let mut s = s.borrow_mut();
         let s = s.as_mut().expect("scope");
-        if s.stack.len() >= MAX_DEPTH {
+        if s.stack.len() >= s.floor + MAX_DEPTH {
+            let known = s.put_off.iter().any(|p| {
+                (p.comp, p.layer, p.at[0]) == (cx.comp, cx.layer, cx.ct)
+                    && (&p.prim, &p.attr) == (&e.prim, &e.attr)
+            });
+            if !known {
+                s.put_off.push(PutOff {
+                    comp: cx.comp,
+                    layer: cx.layer,
+                    at: [cx.ct, cx.lt],
+                    prim: e.prim.clone(),
+                    attr: e.attr.clone(),
+                    stack: s.stack.clone(),
+                });
+            }
             s.deferred = true;
             return false;
         }
@@ -1316,45 +1431,38 @@ fn is_deferred() -> bool {
 }
 
 /// Memoise every expression of a comp before the real pass, so long dependency
-/// chains never recurse deeper than [`MAX_DEPTH`]: each pass completes the
-/// evaluations whose remaining chain fits, and the next pass builds on them.
-/// `eval_one(i)` evaluates property `i`; when a pass makes no progress (a cycle longer
-/// than the depth limit), `cut(i)` memoises property `i`'s pre-expression value,
-/// which is how cycles are cut anyway.
-pub(crate) fn warm_up(count: usize, mut eval_one: impl FnMut(usize), mut cut: impl FnMut(usize)) {
-    let mut pending: Vec<usize> = (0..count).collect();
-    for pass in 0..(4 * count + 8) {
-        let mut still = Vec::new();
-        // Alternate directions: a chain running either way through the layer order
-        // completes within two passes.
-        let order: Vec<usize> = if pass % 2 == 0 {
-            pending.clone()
-        } else {
-            pending.iter().rev().copied().collect()
-        };
-        for &i in &order {
-            set_deferred(false);
-            eval_one(i);
-            if is_deferred() {
-                still.push(i);
-            }
+/// chains never recurse deeper than [`MAX_DEPTH`]. `eval_one(i)` evaluates property `i`;
+/// `cut(i)` memoises the pre-expression value of one that cannot be.
+pub(crate) fn warm_up(
+    ctx: &Ctx<'_>,
+    count: usize,
+    mut eval_one: impl FnMut(usize),
+    mut cut: impl FnMut(usize),
+) {
+    for i in 0..count {
+        if from_the_far_end(ctx, || eval_one(i)).is_none() {
+            cut(i);
         }
-        if still.is_empty() {
-            break;
-        }
-        if still.len() == pending.len() && pass % 2 == 1 {
-            cut(still.remove(0));
-        }
-        still.sort_unstable();
-        pending = still;
     }
-    set_deferred(false);
+}
+
+/// Whether an evaluation was put off since this was asked last, `v` from now on. (Each has
+/// its own answer: one that could be finished is remembered, whatever was read before it.)
+fn swap_deferred(v: bool) -> bool {
+    SCOPE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.as_mut()
+            .is_some_and(|s| std::mem::replace(&mut s.deferred, v))
+    })
 }
 
 fn set_deferred(v: bool) {
     SCOPE.with(|s| {
         if let Some(s) = s.borrow_mut().as_mut() {
             s.deferred = v;
+            if !v {
+                s.put_off.clear();
+            }
         }
     });
 }

@@ -162,7 +162,10 @@ fn parse_errors_in_lists_name_the_key() {
 #[test]
 fn validation_errors() {
     assert_error(&HEADER.replace("com.example.t", "Example"), "plugin id");
-    assert_error(&HEADER.replace("\"0.1\"", "\"1.1\""), "update BAE");
+    // (One for a later BAE says so before anything else in it is looked at.)
+    let later = HEADER.replace("\"0.1\"", "\"1.1\"") + "[[of_a_later_bae]]\n";
+    let problem = PluginManifest::parse(&later).unwrap_err().0;
+    assert_eq!(problem.newer.as_deref(), Some(""), "{problem}");
     assert_error(&HEADER.replace("\"0.1\"", "\"0.2\""), "no longer supports");
     assert!(PluginManifest::parse(&HEADER.replace("\"0.1\"", "\"1.0\"")).is_ok());
     assert_error(

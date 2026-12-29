@@ -224,27 +224,35 @@ impl Command for SetAt {
     const DESCRIPTION: &'static str = "Change an attribute the way editing it in the timeline does: animated attributes get a keyframe at the time (an existing one keeps its interpolation), others get a new static value.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<(), CommandError> {
-        ensure_unlocked(tx.stage(), [&p.path])?;
-        tx.stage().require_prim(&p.path)?;
-        check_value(tx, &p.path, &p.attr, &p.value)?;
-        let along = set_along(tx.stage(), &p.path, &p.attr, &p.value);
-        for (attr, value) in std::iter::once((p.attr, p.value)).chain(along) {
-            if let Some(keys) = changed_keys(tx, &p.path, &attr, p.time, &value) {
-                for (time, keyframe) in keys {
-                    tx.apply(bae_model::Op::SetKeyframe {
-                        path: p.path.clone(),
-                        attr: attr.clone(),
-                        time,
-                        keyframe,
-                    })?;
-                }
-                continue;
-            }
-            let spec = spec_with_value_at(tx.stage(), &p.path, &attr, p.time, value, p.auto_key);
-            write_attr(tx, &p.path, &attr, spec)?;
+        if p.attr == crate::text::SOURCE {
+            let layer = p.path.clone();
+            return crate::text::with_name(tx, &layer, |tx| set_at(tx, p));
         }
-        Ok(())
+        set_at(tx, p)
     }
+}
+
+fn set_at(tx: &mut Transaction<'_>, p: SetAtParams) -> Result<(), CommandError> {
+    ensure_unlocked(tx.stage(), [&p.path])?;
+    tx.stage().require_prim(&p.path)?;
+    check_value(tx, &p.path, &p.attr, &p.value)?;
+    let along = set_along(tx.stage(), &p.path, &p.attr, &p.value);
+    for (attr, value) in std::iter::once((p.attr, p.value)).chain(along) {
+        if let Some(keys) = changed_keys(tx, &p.path, &attr, p.time, &value) {
+            for (time, keyframe) in keys {
+                tx.apply(bae_model::Op::SetKeyframe {
+                    path: p.path.clone(),
+                    attr: attr.clone(),
+                    time,
+                    keyframe,
+                })?;
+            }
+            continue;
+        }
+        let spec = spec_with_value_at(tx.stage(), &p.path, &attr, p.time, value, p.auto_key);
+        write_attr(tx, &p.path, &attr, spec)?;
+    }
+    Ok(())
 }
 
 /// The keyframes that [`spec_with_value_at`] makes other than they are: the one at
@@ -751,7 +759,11 @@ impl Command for DeleteKeys {
                 spec.value = last;
             }
             refresh_auto(&attr, &mut spec);
-            write_attr(tx, &path, &attr, spec)?;
+            if attr == crate::text::SOURCE {
+                crate::text::with_name(tx, &path, |tx| write_attr(tx, &path, &attr, spec))?;
+            } else {
+                write_attr(tx, &path, &attr, spec)?;
+            }
         }
         Ok(())
     }

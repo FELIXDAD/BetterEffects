@@ -589,6 +589,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Work Area Start", "工作区域开头"),
     ("Work Area End", "工作区域结尾"),
     ("Zoom In", "放大"),
+    ("Zoom In (Time)", "放大（时间）"),
+    ("Zoom Out (Time)", "缩小（时间）"),
     ("Zoom Out", "缩小"),
     ("Layer", "图层"),
     ("Layer Order", "图层顺序"),

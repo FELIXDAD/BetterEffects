@@ -317,6 +317,9 @@ fn kept_out_of_ae(prim_type: &str, attr: &str) -> bool {
             // What BAE read of a PSD's layer, which AE reads from the file:
             // whether to show its styles, and a type layer's text.
             | ("Asset", "psd:ignore_styles" | "psd:text" | "psd:text_origin")
+            // The in and out point set in the Footage panel: what the next layer
+            // of it begins with. The layers there are have their own.
+            | ("Asset", "footage:in" | "footage:out")
             // Where the middle of a 3D model is: a layer of it has it as its
             // Anchor Point. Where its only top node is: the layers have it. Its
             // animations, which AE finds in the file, and where BAE looks for
