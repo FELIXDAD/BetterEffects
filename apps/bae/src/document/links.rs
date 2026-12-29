@@ -338,6 +338,7 @@ fn run(
     let job = WriteJob {
         progress: Some(&copied),
         cancel: Some(&progress.cancel),
+        ..WriteJob::default()
     };
     for look in 1.. {
         let result = match how {

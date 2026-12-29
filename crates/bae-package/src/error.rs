@@ -34,7 +34,19 @@ pub enum PackageError {
     Cancelled,
 }
 
+/// What the user is told of [`ProjectError::NotKept`], `{what}` being where.
+pub const NOT_KEPT: &str = "The new file was not saved: something is still in it that should not go along ({what}). The file that was there is as it was. Please send us this sentence.";
+
 impl PackageError {
+    /// Where more is in the new file than should be, if that is why it is not there
+    /// ([`NOT_KEPT`]).
+    pub fn not_kept(&self) -> Option<&str> {
+        match self {
+            PackageError::Project(ProjectError::NotKept(what)) => Some(what),
+            _ => None,
+        }
+    }
+
     /// The system's error, if it is one.
     pub fn io(&self) -> Option<&io::Error> {
         match self {

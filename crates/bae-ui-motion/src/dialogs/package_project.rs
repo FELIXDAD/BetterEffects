@@ -15,11 +15,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
-use bae_model::{PrimPath, Stage};
+use bae_model::{PrimPath, PrimType, Stage};
 use bae_motion::query;
 use bae_package::{
-    FontPolicy, FontStatus, PackOptions, PackSource, PackageError, PackageReport, TrimMode,
-    TrimOptions, WarningCode, WriteOptions,
+    FontPolicy, FontStatus, NOT_KEPT, PackOptions, PackSource, PackageError, PackageReport,
+    SaysFolder, TrimMode, TrimOptions, WarningCode, WriteOptions,
 };
 use bae_ui::dialog::{self, Outcome};
 use bae_ui::files::{ProjectFile, SaveRequest, SharedFilePicker};
@@ -57,6 +57,7 @@ const OTHER_PROJECTS: &str = "Other projects it refers to, not included:";
 const NOT_TRIMMED: &str = "Movies that cannot be trimmed, included whole:";
 const TRIM_FAILED: &str = "Movies whose trimming failed, included whole:";
 const NOT_SMALLER: &str = "Movies that trimming does not make smaller, included whole:";
+const SAYS_FOLDERS: &str = "These still name folders of this computer, as they were written:";
 /// Missing files the warnings name before the rest is only counted.
 const NAMED: usize = 10;
 
@@ -110,6 +111,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (NOT_TRIMMED, "这些影片不能修剪，放进去的是整个文件:"),
     (TRIM_FAILED, "这些影片修剪失败，放进去的是整个文件:"),
     (NOT_SMALLER, "这些影片修剪后不会变小，放进去的是整个文件:"),
+    (SAYS_FOLDERS, "这些地方写着这台电脑的文件夹，没有改动:"),
     (FAILED, "打包项目失败。"),
     ("Collect Fonts", "收集字体"),
     (
@@ -617,9 +619,9 @@ fn spawn(stage: &Stage, location: Option<PathBuf>, ui: egui::Context) -> Arc<Wor
                             )
                         };
                         let result = match written {
-                            Ok(report) => Ok((path, warnings(&report))),
+                            Ok(report) => Ok((path, warnings(&report, &stage))),
                             Err(PackageError::Cancelled) => Err(String::new()),
-                            Err(e) => Err(format!("{}\n\n{e}", tr(FAILED))),
+                            Err(e) => Err(format!("{}\n\n{}", tr(FAILED), reason(&e))),
                         };
                         let _ = tx.send(Reply::Done(result));
                     }
@@ -643,9 +645,47 @@ fn summary(report: &PackageReport) -> Summary {
     }
 }
 
-/// What a package or a collected folder (`collect_files`) went without, in the
-/// UI's language and by name.
-pub(super) fn warnings(report: &PackageReport) -> Vec<String> {
+/// Why nothing was packed, for the user.
+pub(super) fn reason(error: &PackageError) -> String {
+    match error.not_kept() {
+        Some(what) => {
+            tracing::error!("{error}");
+            tr(NOT_KEPT).replace("{what}", what)
+        }
+        None => error.to_string(),
+    }
+}
+
+/// Where the user finds what names a folder: "Film ▸ Title ▸ Blur: Radius".
+fn said_at(stage: &Stage, said: &SaysFolder) -> String {
+    let mut names = Vec::new();
+    let mut at = Some(said.path.clone());
+    while let Some(path) = at {
+        let shown = |t: &PrimType| stage.prim(&path).is_some_and(|prim| prim.is_a(t));
+        let kinds = [PrimType::COMP, PrimType::LAYER, PrimType::EFFECT];
+        if path == said.path || kinds.iter().any(shown) {
+            names.push(query::display_name_of(stage, &path));
+        }
+        at = path.parent().filter(|parent| !parent.is_root());
+    }
+    names.reverse();
+    let property = crate::attr_display_name(stage, &said.path, &said.attr);
+    format!("{}: {property}", names.join(" ▸ "))
+}
+
+/// The first of `names`, and how many more there are.
+fn some_of(names: &[String]) -> String {
+    let named = &names[..names.len().min(NAMED)];
+    let more = match names.len() - named.len() {
+        0 => String::new(),
+        more => tr(" and {n} more").replace("{n}", &more.to_string()),
+    };
+    format!("{}{more}", named.join(", "))
+}
+
+/// What a package or a collected folder (`collect_files`) of the project `stage` went without,
+/// and what of it names folders, in the UI's language and by name.
+pub(super) fn warnings(report: &PackageReport, stage: &Stage) -> Vec<String> {
     let fonts = |keep: &dyn Fn(FontStatus) -> bool| -> String {
         report
             .fonts
@@ -661,13 +701,7 @@ pub(super) fn warnings(report: &PackageReport) -> Vec<String> {
             name.unwrap_or_else(|| a.path.name().to_owned())
         };
         let names: Vec<String> = report.missing().map(name).collect();
-        let named = &names[..names.len().min(NAMED)];
-        let more = names.len() - named.len();
-        let more = match more {
-            0 => String::new(),
-            _ => tr(" and {n} more").replace("{n}", &more.to_string()),
-        };
-        format!("{} {}{more}", tr(NOT_FOUND), named.join(", "))
+        format!("{} {}", tr(NOT_FOUND), some_of(&names))
     };
     report
         .warnings
@@ -688,6 +722,11 @@ pub(super) fn warnings(report: &PackageReport) -> Vec<String> {
                     _ => NOT_SMALLER,
                 };
                 format!("{} {which}", tr(why))
+            }
+            WarningCode::SaysFolders => {
+                let at = report.says_folders.iter();
+                let at: Vec<String> = at.map(|said| said_at(stage, said)).collect();
+                format!("{} {}", tr(SAYS_FOLDERS), some_of(&at))
             }
             WarningCode::MissingFonts => format!(
                 "{} {}",

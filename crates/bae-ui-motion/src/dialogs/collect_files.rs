@@ -558,7 +558,7 @@ impl Job {
             .folder
             .join(tr("{name} Report.txt").replace("{name}", &source.name));
         std::fs::write(&file, text).map_err(|e| err(&e))?;
-        let warnings = report.map_or(Vec::new(), |r| super::package_project::warnings(&r));
+        let warnings = report.map_or(Vec::new(), |r| super::package_project::warnings(&r, stage));
         Ok((if self.report_only { file } else { project_file }, warnings))
     }
 }
@@ -567,7 +567,7 @@ impl Job {
 fn cancelled_or(e: &PackageError) -> String {
     match e {
         PackageError::Cancelled => String::new(),
-        other => other.to_string(),
+        other => super::package_project::reason(other),
     }
 }
 
