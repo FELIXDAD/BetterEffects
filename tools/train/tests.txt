@@ -1,0 +1,6 @@
+# the market's two (#3038, #3045), on Linux; movies on a Mac, as this one's decoder is stuck tonight
+l | -p bae-market
+l | -p bae-update
+l | -p bae-ui-market
+l | -p bae-plugin
+m | -p bae-media

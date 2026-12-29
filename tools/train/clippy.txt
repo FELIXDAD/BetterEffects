@@ -1,0 +1,1 @@
+-p bae-market -p bae-update -p bae-ui-market -p bae-plugin -p bae-media
