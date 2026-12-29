@@ -357,6 +357,7 @@ fn new_state<'a, 'e, 't>(
         selection_changed: false,
         effect_defs: None,
         opened: None,
+        active_now: None,
         generation: 0,
         lists: Default::default(),
         playheads: Default::default(),
@@ -718,13 +719,16 @@ impl bae_model::Command for RunScript {
             Ok(v) => state.report.result = v,
             Err(e) => state.report.error = Some(e),
         }
+        host::note_moves(&mut state);
         if state.selection_changed
             && let Some(view) = &self.view
         {
             let comp = state.active_comp().cloned();
+            // (The view follows a comp that moved after this run.)
+            let known = (state.opened.is_none()).then(|| env.active_comp.clone());
             view.set_selection(ScriptSelection {
                 layers: state.selection(comp.as_ref()),
-                comp,
+                comp: known.unwrap_or(comp),
                 props: state.selected_props,
                 groups: state.selected_groups,
                 keys: state.selected_keys,

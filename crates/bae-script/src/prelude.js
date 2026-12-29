@@ -1003,7 +1003,10 @@
     dropFrame: { get: function () { return this._i().dropFrame; }, set: compSetter("dropFrame") },
     time: {
       get: function () { return H("compTime", { path: this._p }); },
-      set: function (v) { H("setComp", { path: this._p, field: "time", value: Number(v) }); },
+      set: function (v) {
+        if (Number(v) < 0) badValue("time", "Value " + v + " out of range 0 to 10800.");
+        H("setComp", { path: this._p, field: "time", value: Number(v) });
+      },
     },
     numLayers: { get: function () { return size(layersOf(this._p)); } },
     layers: {
@@ -1158,7 +1161,7 @@
       var group = this._parent && this._parent._m;
       if (group === "ADBE Text Animator Properties")
         H("invoke", { id: "attr.clear", params: { path: this._p, attr: this._a } });
-      else if (group === "ADBE Vector Stroke Dashes" && this._a !== "dash_offset")
+      else if (group === "ADBE Vector Stroke Dashes")
         H("invoke", { id: "attr.clear", params: { path: this._p, attr: this._a } });
       else g.__notIndexed("remove");
     },
@@ -1168,12 +1171,16 @@
     get enabled() { return true; },
     get value() { return fromHost(H("sample", { path: this._p, attr: this._a })); },
     valueAtTime: function (t, preExpression) { return fromHost(H("sample", { path: this._p, attr: this._a, time: t, preExpression: !!preExpression })); },
-    setValue: function (v) { this._write(g.__within(this, "setValue", 1, v)); },
+    setValue: function (v) {
+      writes(this, "set value");
+      this._write(g.__within(this, "setValue", 1, v));
+    },
     _write: function (v) { H("set", { path: this._p, attr: this._a, value: toHost(v) }); },
     _writeAt: function (t, v, untold) {
       H("set", { path: this._p, attr: this._a, value: toHost(v), time: t, key: true, untold: untold });
     },
     setValueAtTime: function (t, v) {
+      writes(this, "set value at time");
       try { v = g.__within(this, "setValueAtTime", 2, v); }
       catch (e) {
         // AE has set the key before it looks at the value: it stays, with
@@ -1186,6 +1193,7 @@
     // One after the other, up to one that is refused (AE). A plug-in that watches the
     // parameter hears of the first, then of them all at the comp's time (AE).
     setValuesAtTimes: function (times, values) {
+      changes(this, "set value at times");
       if (times.length !== values.length)
         g.__refuse("setValuesAtTimes", 2, "Value array does not have " + times.length + " elements.");
       for (var i = 0; i < times.length; i++)
@@ -1209,9 +1217,16 @@
       if (!k) throw new RangeError("keyframe index " + i + " is out of range");
       return fromHost(k.value !== null && typeof k.value === "object" ? JSON.parse(JSON.stringify(k.value)) : k.value);
     },
-    addKey: function (t) { return H("addKey", { path: this._p, attr: this._a, time: t }); },
-    removeKey: function (i) { H("removeKey", { path: this._p, attr: this._a, index: i }); },
+    addKey: function (t) {
+      changes(this, "addKey");
+      return H("addKey", { path: this._p, attr: this._a, time: t });
+    },
+    removeKey: function (i) {
+      if (!this.numKeys) g.__refuse("removeKey", 1, "The range has no values.");
+      H("removeKey", { path: this._p, attr: this._a, index: i });
+    },
     nearestKeyIndex: function (t) {
+      if (!this.numKeys) throw new Error("After Effects error: Can not operations on keys for this property because it has no keyframes.");
       var keys = members(keysOf(this)), best = 0, dist = Infinity;
       for (var i = 0; i < keys.length; i++) {
         var d = Math.abs(keys[i].time - t);
@@ -1230,7 +1245,12 @@
       });
     },
     get selected() { return propInfo(this).selected; },
-    set selected(v) { H("selectProp", { path: this._p, attr: this._a, value: !!v }); },
+    // With all its keyframes; one of those selects it, too (AE).
+    set selected(v) {
+      changes(this, "set selected");
+      for (var i = 1, count = this.numKeys; i <= count; i++) H("selectKey", { path: this._p, attr: this._a, index: i, value: !!v });
+      H("selectProp", { path: this._p, attr: this._a, value: !!v });
+    },
     get selectedKeys() {
       var out = [];
       members(keysOf(this)).forEach(function (k, i) { if (k.selected) out.push(i + 1); });
@@ -1239,13 +1259,16 @@
     keySelected: function (i) { return keyData(this, i).selected; },
     setSelectedAtKey: function (i, on) {
       H("selectKey", { path: this._p, attr: this._a, index: i, value: !!on });
+      if (on && !this.selected) H("selectProp", { path: this._p, attr: this._a, value: true });
     },
     get expression() { return propInfo(this).expression; },
     set expression(src) {
+      changes(this, "set expression");
       H("setExpression", { path: this._p, attr: this._a, source: String(src), enabled: true });
     },
     get expressionEnabled() { return propInfo(this).expressionEnabled; },
     set expressionEnabled(on) {
+      changes(this, "set expression");
       H("setExpression", { path: this._p, attr: this._a, source: this.expression, enabled: !!on });
     },
     get expressionError() { return propInfo(this).expression ? H("expressionError", { path: this._p, attr: this._a }) : ""; },
@@ -1376,6 +1399,17 @@
     configurable: true,
     get: function () { return propInfo(this).spatial; },
   });
+  // What AE has hidden now (26.2.1), the host's `hides` and what `shownWhile` has: it says what it
+  // is, and refuses changes.
+  var MAY_HIDE = /^(transform:(orientation$|rotation_[xy]$|position)|material:)/;
+  function isHidden(p) {
+    return p._shown ? !p._shown() : MAY_HIDE.test(p._a) && H("hidden", { path: p._p, attr: p._a });
+  }
+  __lib.isHidden = isHidden;
+  function changes(p, what) { if (isHidden(p)) hidden(what); }
+  // The same before a value is written: for the others the host looks as it writes it.
+  function writes(p, what) { if (p._shown && !p._shown()) hidden(what); }
+
   // `position.dimensionsSeparated` (AE: on the Position property).
   Object.defineProperty(Property.prototype, "dimensionsSeparated", {
     configurable: true,
@@ -1419,6 +1453,7 @@
     if (incoming.length !== dims || outgoing.length !== dims) throw new RangeError("invalid number of ease dimensions");
     editKey(this, i, { ease_in: incoming, ease_out: outgoing, interp_in: "bezier", interp_out: "bezier" });
   };
+  var markersChosen = new Map();
   function markerProperty(owner) {
     var p = Object.create(Property.prototype);
     Property.call(p, owner._p, "marker", "Marker", "ADBE Marker", owner);
@@ -1443,6 +1478,30 @@
     };
     p.setValueAtKey = function (i, v) { p.setValueAtTime(p.keyTime(i), v); };
     p.removeKey = function (i) { H("invoke", {id: "marker.delete", params: {markers: [at(i).path]}}); };
+    // (Which markers a script selects only it knows.)
+    function chosen() {
+      if (!markersChosen.has(owner._p)) markersChosen.set(owner._p, new Set());
+      return markersChosen.get(owner._p);
+    }
+    function key(name, i) {
+      var count = p.numKeys;
+      if (!(i >= 1 && i <= count)) g.__refuse(name, 1, "Value " + i + " out of range 1 to " + count + ".");
+      return at(i).path;
+    }
+    p.keySelected = function (i) { return chosen().has(key("keySelected", i)); };
+    p.setSelectedAtKey = function (i, on) {
+      if (on) chosen().add(key("setSelectedAtKey", i));
+      else chosen().delete(key("setSelectedAtKey", i));
+    };
+    Object.defineProperty(p, "selectedKeys", { get: function () {
+      var out = [];
+      for (var i = 1; i <= p.numKeys; i++) if (p.keySelected(i)) out.push(i);
+      return out;
+    } });
+    Object.defineProperty(p, "selected", {
+      get: function () { return p.selectedKeys.length > 0; },
+      set: function (v) { for (var i = 1; i <= p.numKeys; i++) p.setSelectedAtKey(i, v); }
+    });
     p.nearestKeyIndex = function (t) {
       var best = 0, dist = Infinity;
       members(rows()).forEach(function (r, i) {
@@ -1531,7 +1590,7 @@
     // Shape items, masks, effects, text animators and selectors (AE selects
     // them in the Timeline; Copy and Paste work on them).
     get selected() {
-      return this._path !== undefined ? H("context").selectedGroups.indexOf(this._path) >= 0
+      return this._path !== undefined ? H("groupSelected", { path: this._path })
         : g.__kept.get(this, "PropertyGroup.selected", false);
     },
     set selected(v) {
@@ -1883,7 +1942,7 @@
     function mask(m) {
         var mg = group(m.name, "ADBE Mask Atom", masks, function () {
           return MASK_PROPS.map(function (d) { return new Property(m.path, d[2], d[0], d[1], mg); });
-        }, { moveTo: mover("content.reorder", "prims", m.path) });
+        }, { moveTo: mover("content.reorder", "prims", m.path), get propertyType() { return g.PropertyType.NAMED_GROUP; } });
         hide(mg, "_path", m.path);
         Object.setPrototypeOf(mg, MaskPropertyGroup.prototype);
         MASK_PROPS.forEach(function (d) {
@@ -1956,8 +2015,14 @@
   }
   function aeItems(parent) { return partsOf("aeItems", parent); }
   function aeItem(parent, path) { return memberAt(aeItems(parent), path); }
-  // A stroke's Dashes: Add gives it a dash, a gap (10 px) or the offset (0),
-  // which stay as they are when it has them.
+  // A stroke's Dashes: all seven are there, hidden until Add gives it a dash, a gap (10 px) or
+  // the offset (0), which stay as they are when it has them (AE 26.2.1). The offset is there
+  // with any dash, too, as the Timeline shows it.
+  function dash(p) {
+    return shownWhile(p, function () {
+      return H("dashes", { path: p._p }).indexOf(p._a) >= 0;
+    }, p._a === "dash_offset" ? 0 : 10);
+  }
   function dashes(path, entries, owner) {
     function entry(name) {
       return entries.filter(function (e) { return e.ae[0] === "ADBE Vector Stroke Dashes" && e.ae[1] === name; })[0];
@@ -1967,10 +2032,10 @@
       canAddProperty: function (name) { return !!entry(name); },
       addProperty: function (name) {
         var e = entry(name);
-        if (!e) throw new Error("unknown dash " + name);
-        var p = new Property(path, e.attr, aeName(name), name, owner());
-        if (p.value === undefined || p.value === null)
-          H("invoke", { id: "attr.set", params: { path: path, attr: e.attr, value: { type: "float", value: 10 } } });
+        if (!e) throw new Error("After Effects error: Can not add a property with name \u201c" + name + "\u201d to this PropertyGroup.");
+        var p = dash(new Property(path, e.attr, aeName(name), name, owner()));
+        if (isHidden(p))
+          H("invoke", { id: "attr.set", params: { path: path, attr: e.attr, value: { type: "float", value: e.attr === "dash_offset" ? 0 : 10 } } });
         return p;
       },
     };
@@ -1981,7 +2046,10 @@
     entries.forEach(function (e) {
       for (var i = 0; i < prefix.length; i++) if (e.ae[i] !== prefix[i]) return;
       var rest = e.ae.slice(prefix.length);
-      if (rest.length === 1) out.push(new Property(path, e.attr, aeName(rest[0]), rest[0], owner));
+      if (rest.length === 1) {
+        var p = new Property(path, e.attr, aeName(rest[0]), rest[0], owner);
+        out.push(prefix[0] === "ADBE Vector Stroke Dashes" ? dash(p) : p);
+      }
       else if (groups.indexOf(rest[0]) < 0) groups.push(rest[0]);
     });
     groups.forEach(function (mn) {
@@ -2189,22 +2257,9 @@
   }
   function indexProperty(selector, d, parent) {
     var p = new Property(selector, d[1], d[2], d[0], parent);
-    var shown = function () {
+    return shownWhile(p, function () {
       return fromHost(H("sample", { path: selector, attr: "units", preExpression: true })) === 2;
-    };
-    var unlessHidden = function (f) {
-      return function () {
-        if (!shown()) hidden("set value");
-        return f.apply(p, arguments);
-      };
-    };
-    Object.defineProperties(p, {
-      value: { get: function () { return shown() ? propertyValue.call(p) : 0; } },
-      canSetExpression: { get: shown },
-      setValue: { value: unlessHidden(Property.prototype.setValue) },
-      setValueAtTime: { value: unlessHidden(Property.prototype.setValueAtTime) },
-    });
-    return p;
+    }, 0);
   }
   function selectorGroup(it, parent, nameOf) {
     var sel = group(it.name, it.matchName, parent, function () {
@@ -2284,21 +2339,12 @@
      ["propertyValueType", Array.isArray(start) ? 6416 : 6417]].forEach(function (m) {
       var own = Object.getOwnPropertyDescriptor(Property.prototype, m[0]);
       members[m[0]] = { get: function () { return on() ? own.get.call(p) : m[1]; } };
-      if (own.set) members[m[0]].set = function (v) {
-        if (!on()) hidden("set expression");
-        own.set.call(p, v);
-      };
+      if (own.set) members[m[0]].set = function (v) { own.set.call(p, v); };
     });
     members.valueAtTime = { value: function () {
       return on() ? Property.prototype.valueAtTime.apply(p, arguments) : start;
     } };
-    [["setValue", "set value"], ["setValueAtTime", "set value at time"], ["setValuesAtTimes", "set value at times"],
-     ["addKey", "addKey"]].forEach(function (m) {
-      members[m[0]] = { value: function () {
-        if (!on()) hidden(m[1]);
-        return Property.prototype[m[0]].apply(p, arguments);
-      } };
-    });
+    members._shown = { value: on };
     return Object.defineProperties(p, members);
   }
   // Text \u25b8 More Options (AE's fifth, Variable Font Spacing, is not in BAE).

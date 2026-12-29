@@ -508,6 +508,10 @@ impl Command for Precompose {
         if solo {
             set(tx, &out.path, "solo", Value::Bool(true))?;
         }
+        // AE 26.2.1: the comp's markers are in the new comp, too (not on its layer).
+        if !p.adjust_duration {
+            crate::markers::copy_source_markers(tx, &created.path, &comp)?;
+        }
         // It lies like the comp: they stay where they are.
         for l in &children {
             tx.allow_locked(|tx| set(tx, l, "parent", Value::PrimRef(out.path.clone())))?;
