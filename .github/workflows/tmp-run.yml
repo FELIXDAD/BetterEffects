@@ -1,0 +1,22 @@
+name: tmp the small one, tests
+on: { push: { branches: ['tmp/hl-small'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: line-tables-only, CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+jobs:
+  tests:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, windows-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 70
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: 'tmp-hl-fb', save-if: 'false' }
+      - if: runner.os == 'Linux'
+        run: 'cargo fmt --all --check; sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation fonts-noto-cjk >/dev/null'
+      - run: cargo test -p bae-interop-ae --no-fail-fast 2>&1 | grep -vE "^test .* ok$|Compiling|Download" | tail -120; exit ${PIPESTATUS[0]}
+      - if: ${{ !cancelled() }}
+        run: cargo test -p bae-host --lib aep 2>&1 | grep -vE "^test .* ok$|Compiling|Download" | tail -60; exit ${PIPESTATUS[0]}
+      - if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: cargo clippy -p bae-interop-ae --all-targets -- -D warnings 2>&1 | tail -40; exit ${PIPESTATUS[0]}
