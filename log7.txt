@@ -1,0 +1,6 @@
+prepared after 19 s
+window -8 -8 1928 1040 in front: True
+  29.2 plug-in there: True | BAE in front: True
+ 113.3 Ctrl+C, Ctrl+V: 23 of 50 lost ['8: nothing was pasted', '12: nothing was pasted', '13: nothing was pasted', '16: nothing was pasted', '17: nothing was pasted', '20: nothing was pasted']
+ 155.0 dragged with Shift (stays on one line): 12 of 50 lost ['3: at [392.0, 212.0]', '4: at [392.0, 212.0]', '11: at [392.0, 212.0]', '13: at [392.0, 212.0]', '14: at [392.0, 212.0]', '27: at [392.0, 212.0]']
+ 155.1 RESULT {"Ctrl+C, Ctrl+V": [23, 50], "dragged with Shift (stays on one line)": [12, 50]}

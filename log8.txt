@@ -1,0 +1,6 @@
+prepared after 17 s
+window -8 -8 1928 1040 in front: True
+  26.8 plug-in there: True | BAE in front: True
+  64.7 Ctrl+C, Ctrl+V: 0 of 50 lost []
+ 107.5 dragged with Shift (stays on one line): 0 of 50 lost []
+ 107.6 RESULT {"Ctrl+C, Ctrl+V": [0, 50], "dragged with Shift (stays on one line)": [0, 50]}

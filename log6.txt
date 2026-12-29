@@ -1,0 +1,5 @@
+prepared after 24 s
+window -8 -8 1928 1040 in front: True
+  33.8 plug-in there: False | BAE in front: True
+  71.1 Ctrl+C, Ctrl+V: 0 of 50 lost []
+  71.1 RESULT {"Ctrl+C, Ctrl+V": [0, 50]}
