@@ -44,6 +44,7 @@ pub(crate) struct Look {
 #[derive(Default)]
 pub(crate) struct Own {
     texture: Option<TextureHandle>,
+    made_in: bae_ui::textures::MadeIn,
     /// Where the texture is, in the coordinates of the frame.
     region: Rect2,
     /// Points of a handle something is drawn at (`region`, row by row).
@@ -52,6 +53,8 @@ pub(crate) struct Own {
     over: Option<Over>,
     /// A drawing whose text waits for the fonts.
     undrawn: Option<std::sync::Arc<UiAnswer>>,
+    /// The last drawing.
+    drawn: Option<std::sync::Arc<UiAnswer>>,
     /// As it was when the plug-in last drew it.
     look: Option<Look>,
     /// The plug-in draws nothing.
@@ -276,6 +279,10 @@ impl Own {
             }
             None => {}
         }
+        if self.made_in.changes(ui.ctx()) {
+            self.texture = None;
+            self.undrawn = self.drawn.clone();
+        }
         if self.undrawn.is_some() {
             self.draw(ui);
         }
@@ -405,6 +412,7 @@ impl Own {
             ui.ctx().request_repaint();
         }
         self.undrawn = Some(answer.clone());
+        self.drawn.clone_from(&self.undrawn);
         self.draw(ui);
     }
 

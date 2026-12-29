@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use bae_gpu::viewport::{ViewportTextureId, ViewportTextureRegistry};
+use bae_gpu::viewport::{ViewportTexture, ViewportTextureId, ViewportTextureRegistry};
 use bae_gpu::{GpuContext, wgpu};
 
 /// What one egui pass produced that the renderer needs.
@@ -203,25 +203,15 @@ impl UiRenderer {
             let Some(texture) = entry.texture else {
                 continue;
             };
-            let texture_id = match self.viewports.get_mut(&entry.id) {
-                Some((texture_id, synced)) => {
-                    if *synced != texture.generation {
-                        renderer.update_egui_texture_from_wgpu_texture(
-                            gpu.device(),
-                            &texture.view,
-                            texture.filter,
-                            *texture_id,
-                        );
-                        *synced = texture.generation;
-                    }
-                    *texture_id
-                }
-                None => {
-                    let texture_id = renderer.register_native_texture(
-                        gpu.device(),
-                        &texture.view,
-                        texture.filter,
-                    );
+            let texture_id = match self.viewports.get(&entry.id).copied() {
+                Some((texture_id, synced)) if synced == texture.generation => texture_id,
+                before => {
+                    let before = before.map(|(texture_id, _)| texture_id);
+                    let Some(texture_id) = self.bind(gpu, &texture, before) else {
+                        self.viewports.remove(&entry.id);
+                        registry.remove(entry.id);
+                        continue;
+                    };
                     self.viewports
                         .insert(entry.id, (texture_id, texture.generation));
                     texture_id
@@ -245,6 +235,39 @@ impl UiRenderer {
             self.hdr = None;
         }
         self.synced_generation = Some(generation);
+    }
+
+    /// egui's texture for `texture`, `before` if it had one. `None`: this device cannot show it.
+    /// A thread that drew on a lost device may publish one more frame of it; with that among
+    /// them none of the window's frames would be drawn.
+    fn bind(
+        &mut self,
+        gpu: &GpuContext,
+        texture: &ViewportTexture,
+        before: Option<egui::TextureId>,
+    ) -> Option<egui::TextureId> {
+        let (device, view) = (gpu.device(), &texture.view);
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let id = match before {
+            Some(id) => {
+                self.renderer.update_egui_texture_from_wgpu_texture(
+                    device,
+                    view,
+                    texture.filter,
+                    id,
+                );
+                id
+            }
+            None => self
+                .renderer
+                .register_native_texture(device, view, texture.filter),
+        };
+        let Some(error) = pollster::block_on(scope.pop()) else {
+            return Some(id);
+        };
+        tracing::warn!("a viewer's picture is not of this device, and not shown: {error}");
+        self.renderer.free_texture(&id);
+        None
     }
 
     /// Applies texture uploads and frees without drawing (a skipped frame must

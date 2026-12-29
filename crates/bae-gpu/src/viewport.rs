@@ -220,6 +220,13 @@ impl ViewportTextureRegistry {
         removed
     }
 
+    /// Removes every slot: the device their textures are of is lost. Whoever still publishes one
+    /// of it finds its id unknown; what draws on the new device makes its own.
+    pub fn clear(&self) {
+        self.state.lock().slots.clear();
+        self.bump();
+    }
+
     /// The published texture of `id`.
     pub fn get(&self, id: ViewportTextureId) -> Option<ViewportTexture> {
         self.state.lock().slots.get(&id)?.texture.clone()
@@ -289,5 +296,10 @@ mod tests {
         assert_eq!(snapshot.len(), 1);
         assert_eq!(snapshot[0].id, b);
         assert_eq!(&*snapshot[0].label, "footage viewer");
+
+        // Nobody who knows an id of before shows anything under it, or takes away another's.
+        registry.clear();
+        assert!(registry.snapshot().is_empty() && !registry.remove(b));
+        assert!(![a, b].contains(&registry.create("comp viewer")));
     }
 }

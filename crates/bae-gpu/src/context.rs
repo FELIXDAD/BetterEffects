@@ -529,9 +529,30 @@ impl GpuContext {
         desc: GpuContextDescriptor,
         target: impl Into<wgpu::SurfaceTarget<'static>>,
     ) -> Result<(Arc<Self>, wgpu::Surface<'static>), GpuError> {
-        let instance = create_instance(&desc);
+        Self::with_surface_on(create_instance(&desc), desc, target, false)
+    }
+
+    /// The context and the surface that take the place of one whose device is lost. `instance`
+    /// is that one's ([`Self::instance`]): what is still of the lost device is refused on the new
+    /// one then, with an error in the log. On another instance it would be taken for something
+    /// else, or end the program.
+    pub fn new_after_loss(
+        instance: wgpu::Instance,
+        desc: GpuContextDescriptor,
+        target: impl Into<wgpu::SurfaceTarget<'static>>,
+    ) -> Result<(Arc<Self>, wgpu::Surface<'static>), GpuError> {
+        Self::with_surface_on(instance, desc, target, true)
+    }
+
+    fn with_surface_on(
+        instance: wgpu::Instance,
+        desc: GpuContextDescriptor,
+        target: impl Into<wgpu::SurfaceTarget<'static>>,
+        replacing: bool,
+    ) -> Result<(Arc<Self>, wgpu::Surface<'static>), GpuError> {
         let surface = instance.create_surface(target)?;
-        let ctx = pollster::block_on(Self::from_instance(instance, desc, Some(&surface), false))?;
+        let ctx = Self::from_instance(instance, desc, Some(&surface), replacing);
+        let ctx = pollster::block_on(ctx)?;
         Ok((ctx, surface))
     }
 
@@ -580,8 +601,8 @@ impl GpuContext {
         EXTRA_DEVICES.load(Ordering::Relaxed)
     }
 
-    /// `replacing`: [`Self::recreate`], which replaces a lost device and is not
-    /// reported even if another device is still in use.
+    /// `replacing`: it replaces a lost device ([`Self::recreate`], [`Self::new_after_loss`]) and is
+    /// not reported even if another device is still in use.
     async fn from_instance(
         instance: wgpu::Instance,
         desc: GpuContextDescriptor,

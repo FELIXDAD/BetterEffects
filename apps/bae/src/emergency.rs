@@ -102,6 +102,8 @@ pub struct Emergency {
     slot: Arc<Mutex<Option<Pending>>>,
     seen: Option<(u64, Option<PathBuf>)>,
     untitled_dir: PathBuf,
+    /// The copy of [`Self::save_now`].
+    kept: Option<PathBuf>,
     _guard: crash::EmergencySaveGuard,
 }
 
@@ -129,6 +131,7 @@ impl Emergency {
             slot,
             seen: None,
             untitled_dir,
+            kept: None,
             _guard: guard,
         }
     }
@@ -140,6 +143,39 @@ impl Emergency {
         if self.seen.as_ref() == Some(&key) {
             return;
         }
+        self.leave(doc, prefs);
+        if self.seen.replace(key).is_none() {
+            debug_panic();
+        }
+    }
+
+    /// Writes the copy now, before something BAE may not survive, and tells what came of it
+    /// (`None`: no project is open). The program goes on; [`Self::take_back`] removes the copy.
+    pub fn save_now(
+        &mut self,
+        doc: &Document,
+        prefs: &Preferences,
+    ) -> Option<Result<String, String>> {
+        self.track(doc, prefs);
+        let outcome = of_the_project(&crash::run_emergency_saves()).cloned();
+        if let Some(Ok(copy)) = &outcome {
+            self.kept = Some(PathBuf::from(copy));
+        }
+        outcome
+    }
+
+    /// It went well: the copy of [`Self::save_now`] goes, and a crash makes its own again.
+    pub fn take_back(&mut self, doc: &Document, prefs: &Preferences) {
+        if let Some(copy) = self.kept.take() {
+            self.leave(doc, prefs);
+            crate::autosave::own::remove(&copy);
+            // (The folder too, if it was made for it: one that holds anything stays.)
+            let _ = copy.parent().map(std::fs::remove_dir);
+        }
+    }
+
+    /// Leaves in the slot what the hook writes.
+    fn leave(&self, doc: &Document, prefs: &Preferences) {
         let dir = crate::autosave::folder(doc.kept_at(), prefs);
         let pending = Pending {
             snapshot: doc.crash_snapshot(),
@@ -149,9 +185,6 @@ impl Emergency {
         };
         if let Ok(mut slot) = self.slot.lock() {
             *slot = Some(pending);
-        }
-        if self.seen.replace(key).is_none() {
-            debug_panic();
         }
     }
 }
@@ -288,6 +321,15 @@ mod tests {
         copy.open(Path::new(&path)).unwrap();
         let kept = bae_model::PrimPath::new("/comps/Kept").unwrap();
         assert!(copy.stage().has_prim(&kept));
+
+        // Saved before something that went well: that copy goes, and a crash after it has its own.
+        let prefs = Preferences::default();
+        assert_eq!(emergency.save_now(&doc, &prefs), Some(Ok(path.clone())));
+        emergency.take_back(&doc, &prefs);
+        assert!(!Path::new(&path).exists());
+        let after = crash::run_emergency_saves();
+        assert_eq!(of_the_project(&after), Some(&Ok(path.clone())));
+        assert!(Path::new(&path).is_file());
 
         // The next launch finds the copy through the crash report.
         let report = dir.path().join("crash.txt");

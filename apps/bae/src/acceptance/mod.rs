@@ -60,6 +60,7 @@ mod layers;
 #[cfg(any(target_os = "macos", windows))]
 mod layout;
 mod liquify;
+mod lost_card;
 mod marker_label_preferences;
 mod media_panels;
 mod memory_preferences;

@@ -10,7 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, Weak, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 /// A frame is written only when rendering it took this many times longer than
@@ -270,6 +270,8 @@ pub struct DiskFrames {
     rx: Mutex<Option<mpsc::Receiver<Task>>>,
     reads: mpsc::Sender<ReadTask>,
     reads_rx: Mutex<Option<mpsc::Receiver<ReadTask>>>,
+    /// What its threads read and write frames with: another one after the first was lost.
+    gpu: Arc<Mutex<Weak<GpuContext>>>,
 }
 impl DiskFrames {
     /// The configured cache is indexed by the app's background warm-up.
@@ -293,6 +295,7 @@ impl DiskFrames {
             rx: Mutex::new(Some(rx)),
             reads,
             reads_rx: Mutex::new(Some(reads_rx)),
+            gpu: Arc::default(),
         });
         let weak = Arc::downgrade(&cache);
         prefs.subscribe(move |p| {
@@ -408,6 +411,9 @@ impl WarmUp for DiskFrames {
         85
     }
     fn run(&self, gpu: &Arc<GpuContext>) -> Result<(), String> {
+        *self.gpu.lock().unwrap() = Arc::downgrade(gpu);
+        // (Of a device that was lost, if any wait.)
+        self.pending.lock().unwrap().clear();
         let Some(rx) = self.rx.lock().unwrap().take() else {
             return Ok(());
         };
@@ -419,19 +425,24 @@ impl WarmUp for DiskFrames {
             .map_or(0, |t| t.as_nanos() as u64);
         let _ = self.binary_stamp.set(stamp);
         if let Some(reads) = self.reads_rx.lock().unwrap().take() {
-            let (state, gpu) = (self.state.clone(), gpu.clone());
+            let (state, gpu) = (self.state.clone(), self.gpu.clone());
             std::thread::Builder::new()
                 .name("bae-disk-read".into())
                 .spawn(move || {
                     bae_gpu::warm_up::lower_priority();
                     let mut buf = Vec::new();
                     for task in reads {
-                        (task.done)(load(&state, &gpu, task.key, task.target, &mut buf));
+                        let gpu = gpu.lock().unwrap().upgrade();
+                        let load = |gpu: Arc<GpuContext>| {
+                            load(&state, &gpu, task.key, task.target, &mut buf)
+                        };
+                        (task.done)(gpu.and_then(load));
                     }
                 })
                 .map_err(|e| e.to_string())?;
         }
-        let (state, pending, gpu) = (self.state.clone(), self.pending.clone(), gpu.clone());
+        let (state, pending) = (self.state.clone(), self.pending.clone());
+        let gpu = self.gpu.clone();
         std::thread::Builder::new()
             .name("bae-disk-preview".into())
             .spawn(move || {
@@ -449,7 +460,8 @@ impl WarmUp for DiskFrames {
                         Task::Save => {
                             // A dropped save leaves its wake-up behind.
                             let next = pending.lock().unwrap().pop_front();
-                            if let Some(p) = next {
+                            let gpu = gpu.lock().unwrap().upgrade();
+                            if let (Some(p), Some(gpu)) = (next, gpu) {
                                 save_frame(
                                     &state, &gpu, p.epoch, p.key, p.image, p.rect, p.cost_us,
                                 );

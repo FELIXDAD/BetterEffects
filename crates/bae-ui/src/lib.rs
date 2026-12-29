@@ -43,6 +43,7 @@ pub mod read_only;
 pub mod settings;
 pub mod skin;
 pub mod testing;
+pub mod textures;
 pub mod theme;
 pub mod titlebar;
 pub mod toolbar;

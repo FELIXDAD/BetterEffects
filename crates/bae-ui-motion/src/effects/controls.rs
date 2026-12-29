@@ -194,6 +194,28 @@ fn hidden_by(
     }
 }
 
+/// A line for an Object Matte whose strokes were drawn before how far they are
+/// counted: it selects as it did then.
+fn selection_of_before(ui: &mut Ui, stage: &bae_model::Stage, effect: &PrimPath) {
+    let read = |id| stage.prim(effect)?.value(&param_attr(id));
+    let [span, strokes, modes] = [
+        bae_vision::SPAN,
+        bae_vision::STROKES,
+        bae_vision::STROKE_MODES,
+    ]
+    .map(read);
+    if !bae_vision::selects_as_before(span, strokes, modes) {
+        return;
+    }
+    ui.horizontal(|ui| {
+        ui.add_space(24.0);
+        let text = tr("Selected the way of older versions; one more stroke renews it");
+        let text = egui::RichText::new(text).color(color::TEXT_DISABLED);
+        ui.add(egui::Label::new(text).truncate())
+            .on_hover_text(tr("These strokes are of BAE 0.2.9 or before and select as they did then, so that nothing changes in a finished project. Draw one more on their base frame, and all of them select as now: closer to the strokes, with less of the background."));
+    });
+}
+
 /// `id`'s value as Effect Controls shows it: a drag's, the stage's, or the
 /// default.
 fn shown_value(
@@ -1142,6 +1164,9 @@ fn params(
             "attr.set_at",
             json!({"path":effect,"attr":param_attr(9001),"time":local,"value":Value::Time(local)}),
         );
+    }
+    if def.match_name == bae_vision::ROTO {
+        selection_of_before(ui, cx.stage, effect);
     }
     let plugin = dialog::registered(def);
     let revision = cx.stage.revision();

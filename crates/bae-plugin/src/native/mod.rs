@@ -25,11 +25,11 @@ pub mod runner;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 
 use bae_gpu::transfer::{self, TextureReadback, TextureRegion};
-use bae_gpu::wgpu;
+use bae_gpu::{GpuContext, wgpu};
 use bae_model::{EffectDef, Value};
 use bae_plugin_sdk::HostApiSupport;
 use bae_plugin_sdk::abi::*;
@@ -758,8 +758,8 @@ struct FrameScratch {
     input: AlignedBuf,
     output: AlignedBuf,
     upload: Vec<u8>,
-    /// The input readback's staging buffer, reused while large enough.
-    staging: Option<wgpu::Buffer>,
+    /// The input readback's staging buffer and its device, reused while large enough.
+    staging: Option<(Weak<GpuContext>, wgpu::Buffer)>,
 }
 
 impl std::fmt::Debug for NativeEffect {
@@ -984,7 +984,9 @@ impl NativeEffect {
             ctx.encoder(),
             &input.texture,
             region,
-            scratch.staging.take(),
+            (scratch.staging.take()).and_then(|(of, buffer)| {
+                std::ptr::eq(of.as_ptr(), Arc::as_ptr(&gpu)).then_some(buffer)
+            }),
         )
         .map_err(|e| failed(format!("input readback: {e}")))?;
         let fresh = gpu
@@ -1092,7 +1094,7 @@ impl NativeEffect {
             image.alpha = ImageAlpha::Premultiplied;
             Ok(image)
         })();
-        scratch.staging = Some(data.into_buffer());
+        scratch.staging = Some((Arc::downgrade(&gpu), data.into_buffer()));
         self.scratch.lock().push(scratch);
         result
     }

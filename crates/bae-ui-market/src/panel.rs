@@ -68,6 +68,7 @@ pub(crate) struct MarketPanel {
     pub(crate) has_layers: bool,
     /// By what is in them, and whether it is the small one.
     textures: HashMap<(String, bool), egui::TextureHandle>,
+    made_in: bae_ui::textures::MadeIn,
 }
 
 impl MarketPanel {
@@ -85,6 +86,7 @@ impl MarketPanel {
             wanted: Vec::new(),
             has_layers: false,
             textures: HashMap::new(),
+            made_in: Default::default(),
         }
     }
 
@@ -109,6 +111,9 @@ impl MarketPanel {
             return;
         }
         let small = rect.width() * ui.pixels_per_point() <= SMALL as f32 * 1.2;
+        if self.made_in.changes(ui.ctx()) {
+            self.textures.clear();
+        }
         let texture = picture.and_then(|picture| {
             let key = (picture.sha256.clone(), small);
             if let Some(texture) = self.textures.get(&key) {
