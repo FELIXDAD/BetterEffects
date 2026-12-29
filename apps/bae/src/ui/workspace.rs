@@ -605,14 +605,6 @@ impl Workspace {
     /// Opens Preferences (macOS: Settings) on `page` (`general`, …).
     pub fn show_settings(&mut self, page: Option<&str>) {
         let current = self.prefs.current();
-        self.settings
-            .set_gpu_memory(
-                bae_media::gpu_memory().map(|m| bae_ui::settings::GraphicsMemory {
-                    budget: m.budget,
-                    total: m.total,
-                    share: |percent| bae_media::gpu_memory().map_or(0, |m| m.share_now(percent)),
-                }),
-            );
         self.settings.set_levels(bae_ui::settings::Levels {
             automatic: bae_gpu::level::automatic().key(),
             details: bae_host::prefs::level_details,
@@ -1120,15 +1112,8 @@ impl Workspace {
         }
         if self.settings.is_open() && self.settings.page() == super::card_memory::PAGE {
             let media = resources.get::<Arc<bae_media::MediaLibrary>>();
-            for (placeholder, value) in self.card_memory.lines(ui.ctx(), media.map(|m| &**m)) {
-                self.settings.set_info(placeholder, value);
-            }
-            let level = self
-                .settings
-                .draft()
-                .str(bae_prefs::keys::PERFORMANCE_LEVEL);
-            let about = super::performance::about(level);
-            self.settings.set_info("<PerformanceLevel>", about);
+            let bar = self.card_memory.bar(ui.ctx(), media.map(|m| &**m));
+            self.settings.set_memory_bar(bar);
         } else {
             self.card_memory.closed();
         }

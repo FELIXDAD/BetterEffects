@@ -118,7 +118,6 @@ static ROOM_ON_CARD: AtomicU64 = AtomicU64::new(0);
 /// over the bus, a hundred times slower, and the whole computer waits for it: an export of
 /// 14 s stood still for minutes. With 4.5 GB free it all came back by itself.
 #[cfg_attr(not(windows), allow(dead_code))]
-#[cfg_attr(not(windows), allow(dead_code))]
 fn room_on_card(used: u64, card: OnTheCard) -> u64 {
     room_beside(used, card, card.total / 5)
 }
@@ -1041,6 +1040,13 @@ impl Watcher {
 mod tests {
     use super::*;
 
+    /// What the limits go by is the process's: tests that set it and tests that read it run
+    /// one after another.
+    fn limits() -> parking_lot::MutexGuard<'static, ()> {
+        static ONE: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+        ONE.lock()
+    }
+
     #[test]
     fn decoders_leave_the_system_its_memory() {
         let gib = 1u64 << 30;
@@ -1062,6 +1068,7 @@ mod tests {
     /// nothing at all where none are to be kept.
     #[test]
     fn drawn_pictures_get_the_room_there_is() {
+        let _alone = limits();
         let mib = |n: u64| n << 20;
         assert_eq!(rendered_budget(mib(512), 0), mib(512));
         assert_eq!(rendered_budget(mib(512), mib(4600)), mib(4600));
@@ -1083,6 +1090,7 @@ mod tests {
 
     #[test]
     fn old_frames_get_a_quarter_of_the_limit_while_there_is_room() {
+        let _alone = limits();
         let gib = 1u64 << 30;
         let card = |used, budget| GpuMemory {
             used,
@@ -1141,6 +1149,7 @@ mod tests {
 
     #[test]
     fn pictures_get_half_of_the_limit_and_give_way_over_it() {
+        let _alone = limits();
         let gib = 1u64 << 30;
         let card = |used, budget| GpuMemory {
             used,
@@ -1264,6 +1273,7 @@ mod tests {
     /// One test touches the process-wide state.
     #[test]
     fn the_scale_halves_over_the_limit_and_grows_back_slowly() {
+        let _alone = limits();
         let gib = 1u64 << 30;
         set_max_percent(80);
         assert_eq!(max_percent(), 80);

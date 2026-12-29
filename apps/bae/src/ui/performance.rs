@@ -1,15 +1,16 @@
-//! Performance levels where the user sees them: what each is for, and the window that asks
-//! for one when BAE starts with them for the first time. Once, over whatever opens behind it.
+//! The window that asks for a performance level when BAE starts with them for the first time.
+//! Once, over whatever opens behind it.
 
 use bae_gpu::level::{self, CARD_STEPS, Kind, Level, MEMORY_STEPS, Machine};
 use bae_prefs::{Preferences, keys};
-use bae_ui::theme::color;
+use bae_ui::theme::{self, color};
 use bae_ui::{dialog, widgets};
-use egui::{Align, Key, Layout, RichText, vec2};
+use egui::{Key, RichText, Sense, Ui, vec2};
 
 use crate::i18n::tr;
 
-const WIDTH: f32 = 440.0;
+/// The size of the window's own heading.
+const HEAD: f32 = 16.0;
 
 /// The next lower level from now on: what the notice that the graphics memory is not enough
 /// offers.
@@ -37,66 +38,29 @@ fn name(key: &str) -> &'static str {
 }
 
 /// Which computers `level` is for.
-fn is_for(level: Level, machine: Option<Machine>) -> String {
-    let unified = machine.is_some_and(|machine| machine.kind == Kind::Unified);
+fn is_for(level: Level, machine: Machine) -> String {
+    let unified = machine.kind == Kind::Unified;
     let steps = if unified { MEMORY_STEPS } else { CARD_STEPS };
     let at = level as usize;
-    let text = match (at, unified) {
-        (0, false) => {
-            "For no graphics card and less than 16 GB of memory, or a card with less than {b} GB."
-        }
-        (1, false) => {
-            "For a graphics card with {a} to {b} GB, or none and 16 GB of memory or more."
-        }
-        (0, true) => "For less than {b} GB of memory.",
-        (4, false) => "For a graphics card with {a} GB and more.",
-        (4, true) => "For {a} GB of memory and more.",
-        (_, false) => "For a graphics card with {a} to {b} GB.",
-        (_, true) => "For {a} to {b} GB of memory.",
+    let text = match at {
+        0 if unified => "Less than {b} GB of memory",
+        0 => "No graphics card, or less than {b} GB",
+        4 => "{a} GB and more",
+        _ => "{a} to {b} GB",
     };
-    let below = |n: u64| if at == 0 { n } else { n - 1 };
     let from = at.checked_sub(1).map_or(0, |i| steps[i]);
-    let to = steps.get(at).map_or(0, |n| below(*n));
+    let to = steps
+        .get(at)
+        .map_or(0, |n| if at == 0 { *n } else { n - 1 });
     (tr(text).replace("{a}", &from.to_string())).replace("{b}", &to.to_string())
-}
-
-fn does(level: Level) -> &'static str {
-    tr(match level {
-        Level::Low => "Plays at half size, 4K at a quarter, and keeps little.",
-        Level::Medium => "4K plays at half size, HD as it is.",
-        Level::High => "Plays at the size you choose.",
-        Level::VeryHigh => "Keeps more of what it drew: going back and forth is faster.",
-        Level::Ultra => "Keeps as much of it as there is room for.",
-    })
-}
-
-/// What the level `key` of Preferences means on this computer.
-pub fn about(key: &str) -> String {
-    let machine = level::machine();
-    match (key, Level::from_key(key)) {
-        ("custom", _) => tr("Your own numbers, below under Details.").to_owned(),
-        (_, Some(level)) => {
-            // (Sentences follow each other without a space in Chinese.)
-            let english = bae_ui::i18n::lang() == bae_ui::Lang::En;
-            let gap = if english { " " } else { "" };
-            format!("{}{gap}{}", is_for(level, machine), does(level))
-        }
-        (_, None) => {
-            tr("BAE chooses for this computer, and again when it has another card.").to_owned()
-        }
-    }
 }
 
 /// What BAE draws with, in words. `card`: its name.
 fn found(card: &str, machine: Machine) -> String {
     let (text, bytes) = match machine.kind {
-        Kind::Software => (
-            "No graphics card was found: the processor does its work.",
-            0,
-        ),
-        Kind::Integrated => ("{card}, which uses the computer's memory", 0),
+        Kind::Software => ("No graphics card was found", 0),
         Kind::Card(own) => ("{card}, {n} GB", own),
-        Kind::Unified => ("{card}, {n} GB of memory", machine.ram),
+        Kind::Integrated | Kind::Unified => ("{card}, {n} GB of memory", machine.ram),
     };
     let n = level::gb(bytes).to_string();
     tr(text).replace("{card}", card).replace("{n}", &n)
@@ -136,60 +100,70 @@ impl FirstLevel {
         prefs.set(keys::LEVEL_ASKED, true);
     }
 
+    /// A line for each: its name, and whom it is for.
+    fn lines(&self, machine: Machine) -> Vec<(String, String)> {
+        let line = |key: &&'static str| match (*key, Level::from_key(key)) {
+            (_, Some(level)) => (name(key).to_owned(), is_for(level, machine)),
+            ("custom", _) => (tr("Keep my settings").to_owned(), String::new()),
+            _ => (
+                tr("Automatic (recommended)").to_owned(),
+                tr("This computer: {level}").replace("{level}", name(Level::of(machine).key())),
+            ),
+        };
+        self.keys.iter().map(line).collect()
+    }
+
     /// Draws it; true once it is answered (the button, Enter, Esc or the close button).
     pub fn show(&mut self, ctx: &egui::Context, card: &str, machine: Machine) -> bool {
         let id = egui::Id::new("bae.first-performance-level");
-        let title = bae_ui::settings::text("Performance Level");
-        let shown = dialog::window(ctx, id, title, |ui| {
-            ui.set_width(WIDTH);
-            let head = RichText::new(tr("Choose a Performance Level")).size(16.0);
+        let lines = self.lines(machine);
+        let shown = dialog::window(ctx, id, bae_platform::APP_NAME, |ui| {
+            let width = |ui: &Ui, text: &str| {
+                let font = theme::body();
+                let galley = ui
+                    .painter()
+                    .layout_no_wrap(text.to_owned(), font, color::TEXT);
+                galley.size().x.ceil()
+            };
+            ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+            let head = RichText::new(tr("Choose a Performance Level")).size(HEAD);
             ui.label(head.color(color::TEXT_STRONG));
-            ui.add_space(2.0);
-            ui.label(RichText::new(found(card, machine)).color(color::TEXT));
+            ui.label(RichText::new(found(card, machine)).color(color::TEXT_DIM));
             ui.add_space(8.0);
-            for (i, key) in self.keys.iter().enumerate() {
-                let label = match *key {
-                    "auto" => tr("Automatic (recommended), here: {level}")
-                        .replace("{level}", name(Level::of(machine).key())),
-                    "custom" => tr("Custom: keep my settings").to_owned(),
-                    key => name(key).to_owned(),
-                };
-                if widgets::radio(ui, self.chosen == i, &label).clicked() {
-                    self.chosen = i;
-                }
+            // Whom they are for begins where the longest name ends.
+            let names = lines.iter().map(|line| width(ui, &line.0));
+            let column = names.fold(0.0, f32::max) + 48.0;
+            for (i, (name, whom)) in lines.iter().enumerate() {
                 ui.horizontal(|ui| {
-                    ui.add_space(18.0);
-                    let text = RichText::new(about(key)).color(color::TEXT_DIM);
-                    ui.add(egui::Label::new(text).wrap());
+                    let left = ui.cursor().left();
+                    let mut chosen = widgets::radio(ui, self.chosen == i, name).clicked();
+                    ui.add_space(left + column - ui.cursor().left());
+                    let whom = RichText::new(whom).color(color::TEXT_DIM);
+                    let whom = egui::Label::new(whom).selectable(false);
+                    chosen |= ui.add(whom.sense(Sense::click())).clicked();
+                    if chosen {
+                        self.chosen = i;
+                    }
                 });
-                ui.add_space(4.0);
             }
-            ui.add_space(4.0);
-            ui.add(
-                egui::Label::new(tr(
-                    "What you export is the same with every level. You can change it later in Preferences > Memory & CPU.",
-                ))
-                .wrap(),
-            );
-            ui.add_space(8.0);
-            let started = ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), 24.0),
-                Layout::right_to_left(Align::Center),
-                |ui| {
-                    let text = RichText::new(tr("Start")).color(color::TEXT_STRONG);
-                    let button = egui::Button::new(text).min_size(vec2(88.0, 22.0));
-                    ui.add(button.fill(color::ACCENT_DIM)).clicked()
-                },
-            );
+            ui.add_space(10.0);
+            let foot = tr("Exports are the same. You can change it in Preferences.");
+            let mut started = false;
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(foot).color(color::TEXT_DIM));
+                ui.add_space(16.0);
+                let text = RichText::new(tr("Start Using BAE")).color(color::TEXT_STRONG);
+                let button = egui::Button::new(text).min_size(vec2(88.0, dialog::CONTROL_H));
+                started = ui.add(button.fill(color::ACCENT_DIM)).clicked();
+            });
             let step = |key| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
-            let last = self.keys.len() - 1;
             if step(Key::ArrowDown) {
-                self.chosen = (self.chosen + 1).min(last);
+                self.chosen = (self.chosen + 1).min(lines.len() - 1);
             }
             if step(Key::ArrowUp) {
                 self.chosen = self.chosen.saturating_sub(1);
             }
-            started.inner || dialog::keys(ui.ctx(), true) != dialog::Outcome::None
+            started || dialog::keys(ui.ctx(), true) != dialog::Outcome::None
         });
         shown.unwrap_or_else(|| dialog::closed_by_title_bar(ctx, id))
     }
@@ -203,24 +177,28 @@ mod tests {
 
     #[test]
     fn every_level_says_which_computers_it_is_for() {
-        let card = |gb| {
-            let kind = Kind::Card(gb * GB);
-            Some(Machine { kind, ram: 32 * GB })
-        };
-        let texts = Level::ALL.map(|level| is_for(level, card(8)));
+        let kind = Kind::Card(8 * GB);
+        let ram = 32 * GB;
+        let texts = Level::ALL.map(|level| is_for(level, Machine { kind, ram }));
         assert_eq!(
             texts,
             [
-                "For no graphics card and less than 16 GB of memory, or a card with less than 4 GB.",
-                "For a graphics card with 4 to 7 GB, or none and 16 GB of memory or more.",
-                "For a graphics card with 8 to 11 GB.",
-                "For a graphics card with 12 to 23 GB.",
-                "For a graphics card with 24 GB and more.",
+                "No graphics card, or less than 4 GB",
+                "4 to 7 GB",
+                "8 to 11 GB",
+                "12 to 23 GB",
+                "24 GB and more",
             ]
         );
         let kind = Kind::Unified;
-        let mac = Some(Machine { kind, ram: 16 * GB });
-        assert_eq!(is_for(Level::Medium, mac), "For 8 to 15 GB of memory.");
+        assert_eq!(is_for(Level::Medium, Machine { kind, ram }), "8 to 15 GB");
+        let first = FirstLevel::new(&Preferences::default()).unwrap();
+        let lines = first.lines(Machine {
+            kind: Kind::Card(8 * GB),
+            ram,
+        });
+        assert_eq!(lines[0].1, "This computer: High");
+        assert_eq!(lines.len(), 6);
     }
 
     #[test]

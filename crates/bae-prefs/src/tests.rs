@@ -216,6 +216,7 @@ fn every_string_translated() {
                 Item::P(p) => {
                     check(p.label);
                     check(p.unit);
+                    check(p.hint);
                     match p.kind {
                         Kind::Choice { options, .. } => options.iter().for_each(|o| check(o.label)),
                         Kind::Slider { left, right, .. } => {
@@ -227,7 +228,7 @@ fn every_string_translated() {
                 }
                 Item::Row(list) => items(list, check),
                 Item::Cols(cols) => cols.iter().for_each(|c| items(c, check)),
-                Item::Group(title, list) => {
+                Item::Group(title, list) | Item::Fold(title, list) => {
                     check(title);
                     items(list, check);
                 }

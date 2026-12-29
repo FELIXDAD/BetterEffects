@@ -38,33 +38,35 @@ BAE_ITEMS = {
         '"system", Style::Dropdown))',
         {"Language / 语言": "语言 / Language", "Follow System": "跟随系统", "简体中文": "简体中文", "English": "English"},
     ),
-    # How much of the computer BAE takes (`bae_gpu::level`), and who has the graphics card's memory.
+    # How much of the computer BAE takes (`bae_gpu::level`), and who has the graphics card's
+    # memory. One line each; what needs more words says them under the pointer.
     "memory_cpu": (
-        'Item::Group("Performance Level", &['
-        'Item::P(choice("memory_cpu.performance_level", "Performance Level:", '
+        'Item::Group("Performance", &['
+        'Item::Row(&[Item::P(choice("memory_cpu.performance_level", "Performance Level:", '
         '&[Opt::new("auto", "Automatic"), Opt::new("low", "Low"), Opt::new("medium", "Medium"), '
         'Opt::new("high", "High"), Opt::new("very_high", "Very High"), Opt::new("ultra", "Ultra"), '
         'Opt::new("custom", "Custom")], "auto", Style::Dropdown)), '
-        'Item::Info("", "<PerformanceLevel>"), '
-        'Item::Info("Only previews and speed differ. What you export is the same with every level.", "")]), '
-        'Item::Group("Graphics Card", &['
-        'Item::P(graphics_card("memory_cpu.graphics_card", "Draw With:")), '
-        'Item::Info("Takes effect the next time BAE starts. If BAE cannot start with the card, '
-        'it goes back to Automatic.", "")]), '
-        'Item::Group("GPU Memory", &['
-        'Item::Info("GPU Memory on This Graphics Card:", "<GpuMemoryTotal> GB"), '
-        'Item::Info("GPU Memory Available for BAE:", "<GpuMemoryForBAE> GB"), '
-        'Item::Info("In Use by BAE Itself:", "<GpuMemoryOfBAE>"), '
-        'Item::Info("Of That, Rendered Layers:", "<GpuMemoryRendered>"), '
-        'Item::Info("Of That, Decoded Footage:", "<GpuMemoryFootage>"), '
-        'Item::Only(Os::Windows, &Item::Info("In Use by Plug-ins:", "<GpuMemoryPlugins>")), '
-        'Item::Only(Os::Windows, &Item::Info("In Use by Other Programs:", "<GpuMemoryOthers>")), '
-        'Item::Only(Os::Windows, &Item::Info("GPU Memory Free:", "<GpuMemoryFree>")), '
-        'Item::Info("When BAE nears what it may use, cached frames are dropped and idle movie '
-        'decoders are closed.", "")])',
+        'Item::Info("Previews and speed only, not exports", "")]), '
+        'Item::Row(&[Item::P(graphics_card("memory_cpu.graphics_card", "Graphics Card:")), '
+        'Item::Info("After a restart", "")]), '
+        'Item::Preview("graphics_memory"), '
+        'Item::Fold("Details", &['
+        'Item::P(int("memory_cpu.max_gpu_memory_percent", "Maximum GPU Memory:", 80, 20, 95).unit("%")'
+        '.hint("How much of the graphics card\'s memory BAE may take")), '
+        'Item::P(int("memory_cpu.preview_cache_mib", "GPU Preview Cache:", 512, 0, 32768).unit("MB")'
+        '.hint("Graphics memory kept for layers that are drawn already")), '
+        'Item::P(choice("memory_cpu.play_size", "Size While Playing:", '
+        '&[Opt::new("full", "As in the Viewer"), Opt::new("hd", "Up to 1920 × 1080"), Opt::new("half_hd", "Up to 960 × 540")], '
+        '"full", Style::Dropdown).hint("Larger comps are drawn smaller while they play")), '
+        'Item::P(int("memory_cpu.frames_at_once", "Frames at Once:", 3, 1, 3)'
+        '.hint("Frames of an export that are drawn at the same time")), '
+        'Item::P(int("memory_cpu.plug_in_processes", "Plug-in Processes:", 8, 1, 8)'
+        '.hint("Processes one plug-in may draw in at the same time")), '
+        'Item::P(int("memory_cpu.movie_decoders", "Movie Decoders:", 6, 1, 6)'
+        '.hint("Places in one movie that are read at the same time"))])])',
         {
-            "Performance Level": "性能档位",
-            "Performance Level:": "档位:",
+            "Performance": "性能",
+            "Performance Level:": "性能档位:",
             "Automatic": "自动",
             "Low": "低",
             "Medium": "中",
@@ -73,23 +75,26 @@ BAE_ITEMS = {
             "Ultra": "极致",
             "Custom": "自定义",
             "now: {level}": "现在是：{level}",
-            "Only previews and speed differ. What you export is the same with every level.":
-                "档位只影响预览和速度，导出的成片每一档都一样。",
-            "Graphics Card": "显卡",
-            "Draw With:": "使用:",
-            "Takes effect the next time BAE starts. If BAE cannot start with the card, it goes back to Automatic.":
-                "下次启动 BAE 时生效。如果用这块显卡启动不了，会自动改回“自动”。",
-            "GPU Memory": "显存",
-            "GPU Memory on This Graphics Card:": "此显卡的显存:",
-            "GPU Memory Available for BAE:": "BAE 可用的显存:",
-            "In Use by BAE Itself:": "BAE 自己占用:",
-            "Of That, Rendered Layers:": "其中画好的图层:",
-            "Of That, Decoded Footage:": "其中解码好的素材:",
-            "In Use by Plug-ins:": "插件占用:",
-            "In Use by Other Programs:": "其他程序占用:",
-            "GPU Memory Free:": "空闲的显存:",
-            "When BAE nears what it may use, cached frames are dropped and idle movie decoders are closed.":
-                "快用到“BAE 可用的显存”时，BAE 会丢弃缓存的帧，关闭闲置的影片解码器。",
+            "Previews and speed only, not exports": "只影响预览和速度，导出都一样",
+            "Graphics Card:": "显卡:",
+            "After a restart": "重启生效",
+            "GPU Memory:": "显存:",
+            "Details": "细项",
+            "Maximum GPU Memory:": "最大显存占用:",
+            "How much of the graphics card's memory BAE may take": "BAE 最多用显卡多少显存",
+            "GPU Preview Cache:": "显存预览缓存:",
+            "Graphics memory kept for layers that are drawn already": "显存里至少留多少给画好的图层",
+            "Size While Playing:": "播放时画面:",
+            "As in the Viewer": "和查看器一样",
+            "Up to 1920 × 1080": "最大 1920 × 1080",
+            "Up to 960 × 540": "最大 960 × 540",
+            "Larger comps are drawn smaller while they play": "更大的合成，播放时缩小了画",
+            "Frames at Once:": "同时画几帧:",
+            "Frames of an export that are drawn at the same time": "导出时一起画的帧数",
+            "Plug-in Processes:": "插件进程:",
+            "Processes one plug-in may draw in at the same time": "一个插件最多开几个进程一起画",
+            "Movie Decoders:": "影片解码器:",
+            "Places in one movie that are read at the same time": "一个影片最多同时读几处",
         },
     ),
 }
@@ -222,33 +227,6 @@ BAE_GROUPS = {
             "Draw Slow LaForge Effects with BAE's Algorithms (Faster)": "LaForge 里慢的效果用 BAE 的算法（更快）",
             "For previews and exports: Crates Long Shadow. The project keeps the plug-in's effect.":
                 "预览和导出都用它，现在有 Crates Long Shadow。工程里存的还是插件的效果。",
-        },
-    ),
-    "memory_cpu": (
-        'Item::Group("Details", &['
-        'Item::P(int("memory_cpu.max_gpu_memory_percent", "Maximum GPU Memory Usage:", 80, 20, 95)'
-        '.unit("%")), '
-        'Item::P(int("memory_cpu.preview_cache_mib", "GPU Preview Cache (MB)", 512, 0, 32768)), '
-        'Item::P(choice("memory_cpu.play_size", "Largest Size While Playing:", '
-        '&[Opt::new("full", "As in the Viewer"), Opt::new("hd", "1920 × 1080"), Opt::new("half_hd", "960 × 540")], '
-        '"full", Style::Dropdown)), '
-        'Item::P(int("memory_cpu.frames_at_once", "Frames Exported at Once:", 3, 1, 3)), '
-        'Item::P(int("memory_cpu.plug_in_processes", "Processes for Each Plug-in:", 8, 1, 8)), '
-        'Item::P(int("memory_cpu.movie_decoders", "Decoders for Each Movie:", 6, 1, 6)), '
-        'Item::Info("Changing one of these makes the performance level Custom. Choosing a level sets all of them.", "")])',
-        {
-            "Details": "细项",
-            "Maximum GPU Memory Usage:": "最大显存占用:",
-            "GPU Preview Cache (MB)": "显存预览缓存（MB）",
-            "Largest Size While Playing:": "播放时画面最大:",
-            "As in the Viewer": "和查看器一样",
-            "1920 × 1080": "1920 × 1080",
-            "960 × 540": "960 × 540",
-            "Frames Exported at Once:": "导出时同时画几帧:",
-            "Processes for Each Plug-in:": "每个插件最多几个进程:",
-            "Decoders for Each Movie:": "每个影片最多几个解码器:",
-            "Changing one of these makes the performance level Custom. Choosing a level sets all of them.":
-                "改了其中一项，档位就变成“自定义”；再选一档，全部回到那一档。",
         },
     ),
     "startup_repair": (

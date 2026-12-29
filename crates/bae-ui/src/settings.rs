@@ -12,8 +12,10 @@
 //! drawn disabled.
 
 mod expression_preview;
+mod memory_bar;
 mod skins;
 
+pub use memory_bar::MemoryBar;
 pub use skins::{EXPORT_SKIN, IMPORT_SKIN};
 
 use bae_prefs::schema::{self, Item, Kind, PAGES, Pref, Style};
@@ -42,6 +44,8 @@ const CONTENT_GAP: f32 = 8.0;
 /// Width of OK, Cancel, Previous and Next (wider for longer texts).
 const BUTTON_W: f32 = 62.0;
 const BUTTON_GAP: f32 = 8.0;
+/// The dropdowns of Memory & CPU ▸ Performance.
+const CHOICE_W: f32 = 240.0;
 
 /// Several AE 26 group titles stay in English in the Chinese Preferences dialog.
 fn tr(en: &str) -> &str {
@@ -361,23 +365,14 @@ pub struct Levels {
     pub details: fn(&str) -> Vec<(&'static str, Value)>,
 }
 
-/// Memory & CPU ▸ GPU Memory, in bytes.
-#[derive(Clone, Copy)]
-pub struct GraphicsMemory {
-    /// What the system gives BAE.
-    pub budget: u64,
-    /// The graphics card's own.
-    pub total: u64,
-    /// What BAE takes of it with that Maximum GPU Memory Usage in percent.
-    pub share: fn(u32) -> u64,
-}
-
 /// The Preferences window.
 #[derive(Default)]
 pub struct SettingsDialog {
     installed_ram: Option<u64>,
     /// Memory & CPU ▸ GPU Memory.
-    gpu_memory: Option<GraphicsMemory>,
+    memory_bar: MemoryBar,
+    /// The [`Item::Fold`]s that are open, by title.
+    open_folds: Vec<&'static str>,
     cache_root: Option<std::path::PathBuf>,
     open: bool,
     confirm_reset: bool,
@@ -560,9 +555,9 @@ impl SettingsDialog {
         }
     }
 
-    /// Known once the GPU is in use; set before [`Self::open`].
-    pub fn set_gpu_memory(&mut self, memory: Option<GraphicsMemory>) {
-        self.gpu_memory = memory;
+    /// Who has the graphics memory now.
+    pub fn set_memory_bar(&mut self, bar: MemoryBar) {
+        self.memory_bar = bar;
     }
 
     /// Opens on `page` (an id like `grids_guides`; unknown or `None`: the first
@@ -843,7 +838,12 @@ impl SettingsDialog {
     /// `items` with the labels of their fields right-aligned in one column.
     fn aligned(&mut self, ui: &mut Ui, items: &'static [Item]) {
         let widest = |ui: &Ui, label: fn(&'static Item) -> Option<&'static str>| {
-            items.iter().filter_map(label).fold(0.0_f32, |width, text| {
+            // (What is shut away lines up with the rest once it is open.)
+            let all = items.iter().flat_map(|item| match item {
+                Item::Fold(_, inside) => inside.iter(),
+                item => std::slice::from_ref(item).iter(),
+            });
+            all.filter_map(label).fold(0.0_f32, |width, text| {
                 let font = crate::theme::body();
                 let galley = ui
                     .painter()
@@ -905,7 +905,13 @@ impl SettingsDialog {
                             dialog::at_x(ui, half);
                             self.column = self.second;
                         }
-                        self.item(ui, item);
+                        match item {
+                            // A word on what is before it.
+                            Item::Info(note, "") if i > 0 => {
+                                ui.label(RichText::new(tr(note)).color(color::TEXT_DIM));
+                            }
+                            item => self.item(ui, item),
+                        }
                         // Only the row's first label is in the column.
                         self.column = 0.0;
                         ui.add_space(10.0);
@@ -926,6 +932,24 @@ impl SettingsDialog {
                     dialog::group(ui, tr(title), |ui| self.aligned(ui, list));
                 });
                 ui.add_space(8.0);
+            }
+            Item::Fold(title, list) => {
+                let mut open = self.open_folds.contains(title);
+                let shut = !open;
+                ui.horizontal(|ui| {
+                    let text = crate::form::label_to(ui, self.column, tr(title));
+                    let text = ui.interact(text.rect, text.id.with("open"), egui::Sense::click());
+                    widgets::disclosure(ui, &mut open);
+                    open ^= text.clicked();
+                });
+                match (shut, open) {
+                    (true, true) => self.open_folds.push(*title),
+                    (false, false) => self.open_folds.retain(|open| open != title),
+                    _ => {}
+                }
+                if open {
+                    self.items(ui, list);
+                }
             }
             Item::Button(id, _) if self.left_out.iter().any(|out| out == id) => {}
             Item::Button(id, label) => {
@@ -955,13 +979,6 @@ impl SettingsDialog {
             Item::Info(note, "") => {
                 ui.add(egui::Label::new(tr(note)).wrap());
             }
-            // A sentence of the host's, as wide as the page.
-            Item::Info("", value)
-                if let Some((_, text)) = self.infos.iter().find(|(p, _)| p == value)
-                    && text.chars().count() > 40 =>
-            {
-                ui.add(egui::Label::new(text).wrap());
-            }
             Item::Info(label, value) => {
                 ui.horizontal(|ui| {
                     self.label(ui, tr(label));
@@ -983,12 +1000,6 @@ impl SettingsDialog {
                                     << 30,
                             )
                         }),
-                        "<GpuMemoryForBAE> GB" => self.gpu_memory.map(|m| {
-                            let percent = self.draft.int("memory_cpu.max_gpu_memory_percent");
-                            (m.share)(percent.clamp(0, 100) as u32)
-                        }),
-                        "<GpuMemoryBudget> GB" => self.gpu_memory.map(|m| m.budget),
-                        "<GpuMemoryTotal> GB" => self.gpu_memory.map(|m| m.total),
                         _ => None,
                     };
                     let formatted;
@@ -1049,6 +1060,9 @@ impl SettingsDialog {
             Item::Preview("about") => {
                 let pressed = self.about.as_mut().and_then(|draw| draw(ui));
                 self.requests.extend(pressed.map(str::to_owned));
+            }
+            Item::Preview("graphics_memory") => {
+                memory_bar::row(ui, self.column, &self.memory_bar);
             }
             Item::Preview(_) => expression_preview::show(ui, &self.draft),
             Item::When(w, item) => {
@@ -1168,14 +1182,19 @@ impl SettingsDialog {
         let adobe = p.key != bae_prefs::keys::COLOR_THEME
             || self.draft.str(bae_prefs::keys::SKIN) == crate::skin::ADOBE;
         let enabled = !p.unsupported && self.draft.enabled(p) && adobe;
-        dialog::enabled_ui(ui, enabled, |ui| {
-            line(ui, tall_kind(&p.kind), |ui| {
-                if p.indent {
-                    ui.add_space(18.0);
-                }
-                self.control(ui, p)
+        let row = ui.scope(|ui| {
+            dialog::enabled_ui(ui, enabled, |ui| {
+                line(ui, tall_kind(&p.kind), |ui| {
+                    if p.indent {
+                        ui.add_space(18.0);
+                    }
+                    self.control(ui, p)
+                });
             });
         });
+        if !p.hint.is_empty() {
+            row.response.on_hover_text(tr(p.hint));
+        }
     }
 
     fn control(&mut self, ui: &mut Ui, p: &'static Pref) {
@@ -1307,7 +1326,10 @@ impl SettingsDialog {
                 let mut labels = names.clone();
                 labels[0] = &automatic;
                 if tall(ui, |ui| {
-                    widgets::dropdown_with_source(ui, p.key, &mut selected, &labels, 260.0, |_| {
+                    // (As wide as the level above it, unless a name is longer.)
+                    let width = crate::form::dropdown_width(ui, &labels);
+                    let width = width.clamp(CHOICE_W, CHOICE_W + 120.0);
+                    widgets::dropdown_with_source(ui, p.key, &mut selected, &labels, width, |_| {
                         Some(crate::a11y::VERBATIM_VALUE)
                     })
                 })
@@ -1369,7 +1391,7 @@ impl SettingsDialog {
                         let selected = shown.iter().position(|option| option.value == current);
                         let mut selected = selected.unwrap_or(0);
                         let r = tall(ui, |ui| {
-                            widgets::dropdown(ui, p.key, &mut selected, &names, 220.0)
+                            widgets::dropdown(ui, p.key, &mut selected, &names, CHOICE_W)
                         });
                         if r.changed() {
                             self.set(p.key, shown[selected].value);
