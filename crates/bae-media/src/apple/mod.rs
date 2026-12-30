@@ -15,8 +15,9 @@
 //! function and primaries ([`ColorInfo`]).
 //!
 //! **Frame-accurate random access:** frame `i` is the sample presented at
-//! `start + i / rate`. A seek decodes the sample on screen an eighth of a
-//! frame into frame `i` without a reader ([`direct`]: the compressed samples
+//! `start + i / rate`, or the last one that is nearer to that than to the next
+//! frame. A seek decodes the sample on screen just before the middle between
+//! the two without a reader ([`direct`]: the compressed samples
 //! from the preceding sync sample, through a `VTDecompressionSession` that
 //! lives as long as the source). Movies it cannot read, and frames outside
 //! their edit, read a single-frame time range with a new reader instead
@@ -349,6 +350,8 @@ pub struct AvSource {
     rate: FrameRate,
     /// Presentation time of the first frame, in flicks.
     start_flicks: i64,
+    /// How much of that no edit says ([`crate::mp4::unsaid_wait`]).
+    late_flicks: i64,
     pixel_format: u32,
     reader: Option<Reader>,
     /// Seeks decoded without a reader ([`direct`]).
@@ -608,6 +611,12 @@ impl AvSource {
         // counted from there.
         let wait = fragments.map_or(0, |f| f.wait(Time::FLICKS_PER_SECOND));
         let (start_flicks, duration_flicks) = (first + wait, duration_flicks - wait);
+        // The pictures of a movie with no edit for their order come that much later, the last ones
+        // after its end.
+        let moov = crate::mp4::read_moov(path);
+        let late = moov.as_deref().map_or(0, crate::mp4::unsaid_wait);
+        let late_flicks = late * Time::FLICKS_PER_SECOND / 10_000_000;
+        let start_flicks = start_flicks + late_flicks;
         // Round to whole frames: the last sample's duration may be a hair short.
         let frame_count = rate
             .time_to_frame(Time::from_flicks(
@@ -631,7 +640,6 @@ impl AvSource {
             codec: codec_name(code),
         };
         describe(desc, &mut video);
-        let moov = crate::mp4::read_moov(path);
         let orientation = moov
             .as_deref()
             .and_then(crate::mp4::orientation)
@@ -703,6 +711,7 @@ impl AvSource {
             track,
             rate,
             start_flicks,
+            late_flicks,
             pixel_format,
             reader: None,
             direct: Direct::Untried,
@@ -719,12 +728,15 @@ impl AvSource {
         self.rate.frame_duration().flicks()
     }
 
-    /// The track time (flicks) frame `index` shows: an eighth of a frame into
-    /// it, where a seek's single-frame range starts.
+    /// The track time (flicks) frame `index` shows, where a seek's single-frame
+    /// range starts: the last one that is nearer to it than to the next frame
+    /// ([`Self::index_of`]). The pictures of a movie are not always even
+    /// (telephones, recorded screens): each belongs to the frame it is nearest to.
     fn probe_time(&self, index: i64) -> i64 {
         self.start_flicks
             + self.rate.frame_to_time(index).flicks()
-            + self.frame_duration_flicks() / 8
+            + self.frame_duration_flicks() / 2
+            - 1
     }
 
     /// Track time (flicks) at which a sample presented at `pts` for
@@ -771,19 +783,19 @@ impl AvSource {
 
     /// Track time range of frame `index` as read: AVAssetReader first outputs
     /// the sample on screen at the range start, with its time stamp clamped to
-    /// that start. Starting an eighth of a frame into the target makes that
-    /// sample the target itself (never its predecessor) and keeps the clamped
-    /// stamp rounding to the target. A single-frame range ends an eighth before
-    /// the next frame.
+    /// that start. Starting at the last time that belongs to the target makes
+    /// that sample the target itself (never its predecessor) and keeps the
+    /// clamped stamp rounding to the target. A single-frame range ends a quarter
+    /// before the next frame.
     fn frame_range(&self, index: i64, single: bool) -> CMTimeRange {
         let fd = self.frame_duration_flicks();
-        let start = self.start_flicks + self.rate.frame_to_time(index).flicks() + fd / 8;
+        let start = self.probe_time(index);
         // SAFETY: CMTime construction.
         unsafe {
             CMTimeRange {
                 start: CMTime::new(start, FLICKS_TIMESCALE),
                 duration: if single {
-                    CMTime::new(fd * 3 / 4, FLICKS_TIMESCALE)
+                    CMTime::new(fd / 4, FLICKS_TIMESCALE)
                 } else {
                     kCMTimePositiveInfinity
                 },
@@ -967,6 +979,7 @@ impl AvSource {
                 &self.info.path,
                 video,
                 &settings,
+                self.late_flicks,
             ) {
                 Ok(decoder) => Direct::Ready(Box::new(decoder)),
                 Err(reason) => {

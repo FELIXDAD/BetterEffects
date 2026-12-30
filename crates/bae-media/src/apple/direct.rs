@@ -242,13 +242,15 @@ fn status_error(what: &str, status: i32) -> MediaError {
 impl DirectDecoder {
     /// A decoder for `track`, or why its seeks are left to new readers.
     /// `settings` are the reader output's pixel buffer attributes, so both
-    /// paths deliver the same pixel format.
+    /// paths deliver the same pixel format. `late`: how long after the end of
+    /// the edit there are pictures (flicks, [`crate::mp4::unsaid_wait`]).
     pub(super) fn new(
         asset: &AVURLAsset,
         track: &AVAssetTrack,
         path: &Path,
         video: &VideoInfo,
         settings: &NSDictionary<NSString, objc2::runtime::AnyObject>,
+        late: i64,
     ) -> Result<Self, String> {
         let codec = video.codec.as_str();
         if !(codec == "h264" || codec == "hevc" || codec.starts_with("prores")) {
@@ -352,7 +354,7 @@ impl DirectDecoder {
             format,
             session,
             edit_offset: target_start - source_start,
-            edit_range: target_start..target_start + target_duration,
+            edit_range: target_start..target_start + target_duration + late,
             run: None,
             play: None,
             #[cfg(test)]
