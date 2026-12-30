@@ -1,7 +1,7 @@
 name: Native AVI and SVG 014
 on:
   push:
-    branches: [tmp/formats-native26-mac]
+    branches: [tmp/formats-native-intel-mac]
 permissions:
   contents: read
 env:
@@ -11,8 +11,8 @@ env:
   PYTHONUTF8: 1
 jobs:
   media:
-    runs-on: ${{ endsWith(github.ref, '-mac') && 'macos-26' || 'windows-latest' }}
-    timeout-minutes: 110
+    runs-on: ${{ endsWith(github.ref, '-mac') && 'macos-15-intel' || 'windows-latest' }}
+    timeout-minutes: 145
     defaults:
       run:
         shell: bash
@@ -39,7 +39,7 @@ jobs:
       - name: Isolate test data
         run: |
           mkdir -p evidence/svg
-          python -m pip install -q --only-binary=:all: 'av>=17,<18' numpy pillow
+          rustup target add aarch64-apple-darwin
           python -c 'from pathlib import Path; print("AVI_DIR="+str(Path("avi").resolve())); print("AUDIO_FILES="+str(Path("evidence/audio").resolve())); print("PHOTO_DIR="+str(Path("evidence/photos").resolve())); print("BAE_HOME="+str(Path("isolated").resolve()))' >> "$GITHUB_ENV"
           if [[ "$RUNNER_OS" == Windows ]]; then python -m pip install -q comtypes; fi
       - name: Reference header regression and 32-bit chart
@@ -85,7 +85,7 @@ jobs:
           cargo test --locked --release -p bae-media --lib -- written_animation_preserves_alpha_disposal_and_duration avi_interleaves_pcm
       - name: Shipping executable
         if: always()
-        run: cargo xtask size --no-breakdown --json evidence/after.json
+        run: cargo xtask size --target aarch64-apple-darwin --no-breakdown --json evidence/after.json
       - name: Windows menu and GIF rate
         if: always() && runner.os == 'Windows'
         run: python -u tools/windows/film_probe.py target/release/bae.exe --zh
@@ -96,7 +96,7 @@ jobs:
         if: always()
         run: |
           git restore --source=4e8464ca317 -- crates/bae-ui-motion/src/import.rs crates/bae-ui-motion/src/import
-          cargo xtask size --no-breakdown --json evidence/no-svg.json
+          cargo xtask size --target aarch64-apple-darwin --no-breakdown --json evidence/no-svg.json
       - name: Mac HEIC and JPEG fields
         if: always() && runner.os == 'macOS'
         run: |
