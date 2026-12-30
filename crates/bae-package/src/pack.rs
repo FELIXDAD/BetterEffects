@@ -39,6 +39,7 @@ use crate::commands::{SetAssetFiles, write_stored_file};
 use crate::container::{ASSETS_DIR, PackageReader};
 use crate::error::{PackageError, io_err};
 use crate::fonts::{self, Embedding, FONTS_DIR, FontFinder, installed_font_finder};
+use crate::packet;
 use crate::report::{
     AssetReport, AssetStatus, FontReport, FontStatus, PackageReport, PackageStats, ReportKind,
     TrimReport, Warning, WarningCode,
@@ -474,6 +475,11 @@ impl Plan {
         };
         plan.plan_fonts(source.font_finder, source.location, options);
         plan.warn(options);
+        let needs = crate::effect_files::said(source.stage, &plan.inventory.comps);
+        if !needs.is_empty() {
+            plan.warnings
+                .push(Warning::new(WarningCode::EffectFiles, needs.join("; ")));
+        }
         if let Some(trim) = &options.trim {
             plan.plan_trims(source.stage, trim);
         }
@@ -1225,6 +1231,12 @@ fn drop_paths(tree: &mut PrimTree, file_name: &dyn Fn(&str) -> Option<String>) {
         {
             // From where the project was; not from where the package goes.
             attr.value = None;
+        }
+        if name == packet::PACKET
+            && let Some(Value::String(text)) = &attr.value
+        {
+            attr.value = packet::without_people(text, file_name).map(Value::String);
+            continue;
         }
         attr.value.iter_mut().for_each(short);
         attr.keyframes

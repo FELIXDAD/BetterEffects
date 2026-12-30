@@ -59,6 +59,16 @@ pub const TEXT_EDIT_ACTIONS: &[&str] = &[
     "motion.select_all",
 ];
 
+/// Edit ▸ Duplicate: its key is the field's where a field repeats lines
+/// ([`bae_ui::keymap::repeats_lines`]).
+pub const DUPLICATE: &str = "motion.edit.duplicate";
+
+/// Whether the focused text field gets the command `id` of the menu (`lines`: it
+/// repeats its line on Ctrl/Cmd+D).
+pub fn field_takes(id: &str, lines: bool) -> bool {
+    TEXT_EDIT_ACTIONS.contains(&id) || (lines && id == DUPLICATE)
+}
+
 /// Whether a native menu command `id` runs now. A text field with the
 /// keyboard (`text_focused`) gets [`TEXT_EDIT_ACTIONS`] also while a modal
 /// dialog is open (a hub's token pasted into the hub dialog, a name into
@@ -69,7 +79,7 @@ pub fn native_menu_runs(id: &str, text_focused: bool, accepts: impl FnOnce() -> 
     (text_focused && TEXT_EDIT_ACTIONS.contains(&id)) || accepts()
 }
 
-/// The input a focused text field gets for a [`TEXT_EDIT_ACTIONS`] command
+/// The input a focused text field gets for a command it takes ([`field_takes`])
 /// (`clipboard`: the text Paste pastes).
 pub fn text_edit_event(id: &str, clipboard: impl FnOnce() -> String) -> egui::Event {
     let key = |key: egui::Key, shift: bool| egui::Event::Key {
@@ -88,16 +98,25 @@ pub fn text_edit_event(id: &str, clipboard: impl FnOnce() -> String) -> egui::Ev
         "edit.cut" => egui::Event::Cut,
         "edit.copy" => egui::Event::Copy,
         "edit.paste" => egui::Event::Paste(clipboard()),
+        DUPLICATE => key(egui::Key::D, false),
         _ => key(egui::Key::A, false),
     }
 }
 
-/// The modifiers of the key press that fired a native key equivalent (`None`
+/// A key press that fired a native key equivalent.
+#[derive(Clone, Copy, Debug)]
+pub struct KeyPress {
+    pub modifiers: egui::Modifiers,
+    /// The key is held down.
+    pub repeat: bool,
+}
+
+/// The key press that fired a native key equivalent (`None`
 /// when the menu was used with the mouse). AppKit fires a key equivalent on extra
 /// modifiers too (the ⌃8 item on ⌃⌥8, issue #281): the shell then hands the press
 /// to the UI, whose keymap runs the command bound to the chord pressed.
 #[cfg(target_os = "macos")]
-pub fn key_equivalent_modifiers() -> Option<egui::Modifiers> {
+pub fn key_equivalent_press() -> Option<KeyPress> {
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
     const KEY_DOWN: usize = 10; // NSEventTypeKeyDown
@@ -105,7 +124,7 @@ pub fn key_equivalent_modifiers() -> Option<egui::Modifiers> {
     let (shift, ctrl, alt, cmd) = (1 << 17, 1 << 18, 1 << 19, 1 << 20);
     // SAFETY: muda calls the menu event handler on the main thread, from the
     // item's action; these are plain NSApplication / NSEvent getters.
-    let flags: usize = unsafe {
+    let (flags, repeat): (usize, bool) = unsafe {
         let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
         let event: *mut AnyObject = msg_send![app, currentEvent];
         if event.is_null() {
@@ -115,20 +134,21 @@ pub fn key_equivalent_modifiers() -> Option<egui::Modifiers> {
         if kind != KEY_DOWN {
             return None;
         }
-        msg_send![event, modifierFlags]
+        (msg_send![event, modifierFlags], msg_send![event, isARepeat])
     };
-    Some(egui::Modifiers {
+    let modifiers = egui::Modifiers {
         alt: flags & alt != 0,
         ctrl: flags & ctrl != 0,
         shift: flags & shift != 0,
         mac_cmd: flags & cmd != 0,
         command: flags & cmd != 0,
-    })
+    };
+    Some(KeyPress { modifiers, repeat })
 }
 
 /// Windows menus match accelerators exactly.
 #[cfg(not(target_os = "macos"))]
-pub fn key_equivalent_modifiers() -> Option<egui::Modifiers> {
+pub fn key_equivalent_press() -> Option<KeyPress> {
     None
 }
 
@@ -153,18 +173,25 @@ pub fn on_the_way() -> bool {
 }
 
 /// The key press to hand to the UI instead of running the item: its key
-/// equivalent (`chord`) fired on a press with other modifiers (`keys`).
+/// equivalent (`chord`) fired on a press with other modifiers (`keys`), or it is
+/// an Enter and a text field has the keyboard (`typing`): that ends the text of a
+/// layer, and in Quick Apply applies to a new layer. (Not while it is still held
+/// from opening that: the field hears that it is let go.) Or a window `asks` for
+/// whatever key is pressed next.
 pub fn key_press_for_ui(
     chord: Option<Chord>,
-    keys: Option<egui::Modifiers>,
+    keys: Option<KeyPress>,
+    typing: bool,
+    asks: bool,
 ) -> Option<egui::Event> {
-    let (chord, mods) = (chord?, keys?);
-    (!chord.matches_modifiers(mods)).then_some(egui::Event::Key {
+    let (chord, keys) = (chord?, keys?);
+    let own = asks || (typing && chord.key == egui::Key::Enter);
+    (own || !chord.matches_modifiers(keys.modifiers)).then_some(egui::Event::Key {
         key: chord.key,
         physical_key: Some(chord.key),
-        pressed: true,
+        pressed: !(own && keys.repeat),
         repeat: false,
-        modifiers: mods,
+        modifiers: keys.modifiers,
     })
 }
 
@@ -197,8 +224,9 @@ pub fn extra_items() -> Vec<(&'static str, MenuItemSpec)> {
         let open = panel.to_owned();
         MenuItemSpec::new(&["Window"], title, ids::OPEN_PANEL)
             .params(serde_json::json!({ "id": panel, "toggle": true }))
-            .group(10)
-            .order(order)
+            // After AE's last block of panels: only the panels of scripts are below (AE).
+            .group(4)
+            .order(100 + order)
             .checked_when(move |cx| cx.panel_open(&open))
     };
     vec![
@@ -1665,10 +1693,11 @@ mod tests {
             window[extensions - 1..extensions + 3],
             ["---", "Extensions ▸", "Plug-in Market...", "---"]
         );
+        let own = window.iter().position(|t| t == "History").unwrap();
         assert_eq!(
-            window[window.len() - 7..],
+            window[own - 1..own + 6],
             [
-                "---",
+                "Timeline",
                 "History",
                 "Agent Activity",
                 "Proposals",
@@ -1677,6 +1706,10 @@ mod tests {
                 "Activity Log"
             ]
         );
+        // Below are only the panels of scripts (also those of an After Effects on this computer).
+        let below = &window[own + 6..];
+        assert!(below.first().is_none_or(|t| t == "---"), "{below:?}");
+        assert!(below.iter().skip(1).all(|t| t.contains(".js")), "{below:?}");
         let Some(MenuEntry::Submenu { entries, .. }) = menu("Window").first() else {
             panic!("Window ▸ Workspace");
         };
@@ -1767,17 +1800,34 @@ mod tests {
             alt,
             ..Default::default()
         };
-        let press = key_press_for_ui(ctrl_8, Some(mods(true, true)));
+        let press = |modifiers, repeat| Some(KeyPress { modifiers, repeat });
+        let with_alt = press(mods(true, true), false);
+        let handed = key_press_for_ui(ctrl_8, with_alt, false, false);
         assert!(matches!(
-            press,
+            handed,
             Some(egui::Event::Key { key: egui::Key::Num8, pressed: true, modifiers, .. })
                 if modifiers == mods(true, true)
         ));
         if cfg!(target_os = "macos") {
-            assert!(key_press_for_ui(ctrl_8, Some(mods(true, false))).is_none());
+            let own = press(mods(true, false), false);
+            assert!(key_press_for_ui(ctrl_8, own, true, false).is_none());
+            assert!(key_press_for_ui(ctrl_8, own, true, true).is_some());
         }
-        assert!(key_press_for_ui(ctrl_8, None).is_none());
-        assert!(key_press_for_ui(None, Some(mods(true, true))).is_none());
+        assert!(key_press_for_ui(ctrl_8, None, true, true).is_none());
+        assert!(key_press_for_ui(None, with_alt, true, true).is_none());
+        // Cmd+Return of a text field is the field's.
+        let enter = Some(Chord::key(egui::Key::Enter).cmd());
+        let cmd = egui::Modifiers::COMMAND;
+        let field = |repeat| key_press_for_ui(enter, press(cmd, repeat), true, false);
+        assert!(matches!(
+            field(false),
+            Some(egui::Event::Key { pressed: true, .. })
+        ));
+        assert!(matches!(
+            field(true),
+            Some(egui::Event::Key { pressed: false, .. })
+        ));
+        assert!(key_press_for_ui(enter, None, true, false).is_none());
     }
 
     #[test]

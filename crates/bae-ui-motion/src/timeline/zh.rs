@@ -213,6 +213,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "此项目包含表达式错误: 错误“{n}”，共“{count}”个",
     ),
     ("Previous Error", "上一个错误"),
+    ("Reveal Expression Error", "显示出错的表达式"),
     ("Next Error", "下一个错误"),
     ("Expand or Collapse", "展开或折叠"),
     (
@@ -225,6 +226,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Expression pick whip (insert reference to target)",
         "表达式关联器（将参考插入目标）",
     ),
+    ("Property Pick Whip", "属性关联器"),
     ("Frame Blending", "帧混合"),
     ("Switch", "开关"),
     ("Time Ruler", "时间标尺"),
@@ -369,6 +371,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Expand or Collapse the Render Time pane",
         "展开或折叠渲染时间窗格",
     ),
+    (
+        super::columns::WITHOUT_THE_CARD,
+        "不含显卡用的时间：这块显卡报不出每个图层各用了多久。",
+    ),
     ("Toggle Switches / Modes Columns", "切换开关/模式列"),
     ("Show / Hide Parent Column", "显示/隐藏父级列"),
     ("Set Track Matte", "设置轨道遮罩"),
@@ -484,6 +490,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Tracking Type", "字符间距类型"),
     ("Tracking Amount", "字符间距大小"),
     ("Font Axis @0", "字体轴 @0"),
+    ("Font Axis @0 (offset)", "字体轴 @0（加减）"),
+    (
+        "Added to where the font is on this axis. A font axis added now is the axis' own number, as in After Effects.",
+        "在字体现在的数上加减。现在新加的字体轴，数就是轴本身的值，和 AE 一样。",
+    ),
     ("Offset", "偏移"),
     ("Set Composition Marker", "设置合成标记"),
     ("Go to Composition Marker", "转到合成标记"),

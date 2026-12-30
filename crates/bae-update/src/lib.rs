@@ -7,6 +7,8 @@
 //! - The new version waits beside the installed one ([`Place`]), was checked and has started
 //!   once, before the old one is touched. The files are exchanged when BAE ends ([`step`]);
 //!   what the user put into the folder stays.
+//! - A copy that its user changed, or built, is replaced only where they say so, and kept
+//!   ([`Place::changed`]).
 //! - A new version that ends before it has shown its window makes room for the old one again.
 //!
 //! The parts are there for others, too, that bring something signed onto the computer:
@@ -20,6 +22,8 @@ mod command;
 pub mod fetch;
 mod go;
 mod keys;
+mod others;
+mod own;
 pub mod patience;
 mod place;
 mod problem;
@@ -49,6 +53,7 @@ use std::time::{Duration, Instant};
 
 /// Puts the Chinese of what this crate says into the table.
 pub fn register_words() {
+    bae_i18n::register(others::ZH);
     bae_i18n::register(problem::ZH);
     bae_i18n::register(updater::ZH);
 }
@@ -207,10 +212,12 @@ pub fn good(product: &Product, exe: &std::path::Path) {
         return;
     };
     let done = place.state().and_then(|state| match state {
-        Some(state) => place.set_state(&State {
-            phase: Phase::Good,
-            ..state
-        }),
+        Some(mut state) => {
+            state.phase = Phase::Good;
+            place.set_state(&state)?;
+            step::sweep(&place, &state);
+            Ok(())
+        }
         None => Ok(()),
     });
     if let Err(error) = done {

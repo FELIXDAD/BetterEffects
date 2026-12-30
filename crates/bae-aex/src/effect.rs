@@ -39,11 +39,14 @@ use crate::several::{CHEAP, Dearer, Of, Span, TRIAL, place, size_of};
 pub mod dialog;
 pub mod drawn;
 mod excess;
+mod hearing;
 mod idle;
 mod moments;
 mod own_blur;
+pub mod scene;
 pub mod scripts;
 
+pub use hearing::hear;
 pub use idle::idle;
 
 /// How much memory the plug-in took that a failed effect's `message` says was stopped for
@@ -526,6 +529,19 @@ const OWN_IDLE_CROWDED: Duration = Duration::from_secs(10);
 /// [`OWN_IDLE`] when a plug-in needs the room at once ([`make_room`]).
 const OWN_IDLE_NEEDED: Duration = Duration::from_secs(2);
 
+/// How long an effect's own runner has to be unused before the memory of a frame with many
+/// pictures goes ([`Plugin::rest`]).
+const REST: Duration = Duration::from_secs(3);
+
+/// The longest [`REST`] of a runner whose frames come far apart.
+const LONGEST_REST: Duration = Duration::from_secs(15);
+
+/// Frame memory a runner keeps while nothing uses it: a 4K frame's input and output with 32
+/// bits per channel, so that an ordinary frame after a pause takes as long as any other. A
+/// simulation that starts late reads two hundred pictures of its layer, 7 GB of them at 4K,
+/// and the viewer may then show that frame for an hour.
+const KEPT_AT_REST: usize = 256 << 20;
+
 /// How long a plug-in the card had no memory for is not started again.
 const FULL_CARD_WAIT: Duration = Duration::from_secs(30);
 
@@ -761,6 +777,9 @@ fn start_reclaimer() {
 /// Stops the registered plug-ins' runners idle too long
 /// ([`Plugin::reclaim`]).
 fn reclaim_idle(now: Instant) {
+    for plugin in plugins_open() {
+        plugin.rest(now);
+    }
     let room = room_for_runner();
     let left = card_left();
     let full = left.is_some_and(|left| left < CARD_ROOM);
@@ -1538,6 +1557,38 @@ impl Plugin {
         self.stop_idle(now, slots, own_idle, ahead_idle)
     }
 
+    /// The memory of a frame with many pictures goes once its own runner is not used for a
+    /// while, long before the runner itself does.
+    fn rest(&self, now: Instant) {
+        // (One that is held works.)
+        let Some(mut state) = self.state.try_lock() else {
+            return;
+        };
+        let state = &mut *state;
+        let rest = (2 * state.gaps[0]).clamp(REST, LONGEST_REST);
+        let rests = |t| now.saturating_duration_since(t) >= rest;
+        if !state.used.is_some_and(rests) {
+            return;
+        }
+        let Some(runner) = &mut state.runner else {
+            return;
+        };
+        let bytes = runner.frame_memory_len();
+        if bytes <= KEPT_AT_REST {
+            return;
+        }
+        state.memory = None;
+        match runner.give_frame_memory_back() {
+            Ok(()) => timing!(
+                "{}: {} MiB of frame memory given back",
+                self.name,
+                bytes >> 20
+            ),
+            // (The next frame finds that out, too.)
+            Err(e) => tracing::debug!("{}: giving frame memory back: {e}", self.name),
+        }
+    }
+
     /// When its own runner last rendered or answered; none without one, and while it
     /// works.
     fn last_used(&self) -> Option<Instant> {
@@ -1910,6 +1961,10 @@ impl AexEffect {
         let mut plugins = PLUGINS.lock();
         plugins.retain(|p| p.strong_count() > 0);
         plugins.push(Arc::downgrade(effect));
+        if effect.changes_sound() {
+            let makes = effect.caps.audio.synthesizes;
+            bae_model::effect::note_sound_effect(&effect.def.match_name, makes);
+        }
     }
 
     /// The effect `def` (parameters `params`) rendered by `plugin`.
@@ -2656,56 +2711,10 @@ impl AexEffect {
     fn comp_layers(
         &self,
         params: &EffectParams<'_>,
-        layers: &[bae_render::effect::SceneLayer],
+        layers: &[SceneLayer],
         placed: bool,
     ) -> Vec<CompLayer> {
-        let one = |l: &bae_render::effect::SceneLayer| {
-            let mut definitions = Vec::new();
-            let tree = l.tree.as_deref().map(|t| {
-                let kind = l.facts.as_deref().map_or("", |f| f.kind.as_str());
-                let definition = |name: &str| {
-                    let registry = &self.registries.as_ref()?.definitions;
-                    registry.get(&bae_render::effect::registry_id(name))
-                };
-                let id = |layer: &PrimPath| ae_layer_id(layers, layer);
-                let (tree, effects) = crate::tree::stream_tree(kind, t, &definition, &id);
-                definitions = effects;
-                Arc::new(tree)
-            });
-            CompLayer {
-                id: l.ae_id.unwrap_or_else(|| layer_id(&l.path)),
-                start: l.start_time.as_seconds(),
-                in_point: l.in_point.as_seconds(),
-                out_point: l.out_point.as_seconds(),
-                stretch: l.time_scale,
-                adjustment: l.adjustment,
-                three_d: l.three_d,
-                kind: match l.facts.as_deref().map(|f| f.kind.as_str()) {
-                    Some("camera") => LayerKind::Camera,
-                    Some("light") => LayerKind::Light,
-                    None if l.sound => LayerKind::Sound,
-                    _ => kind_of(l.kind),
-                },
-                to_world: placed.then(|| l.world.to_cols_array_2d()),
-                effects: l.effects.iter().map(|(_, e)| e.clone()).collect(),
-                streams: l.properties.iter().filter_map(layer_stream).collect(),
-                keys: l.curves.as_deref().map(key_set),
-                facts: l.facts.as_deref().map(|f| layer_facts(layers, l, f)),
-                tree,
-                definitions,
-                text_outlines: l
-                    .text_outlines
-                    .iter()
-                    .flat_map(|paths| paths.iter().map(crate::tree::outline))
-                    .collect(),
-                nested: l.nested.as_ref().map(|n| NestedComp {
-                    info: comp_info(&n.comp, params.scale),
-                    time: n.time.as_seconds(),
-                    layers: self.comp_layers(params, &n.layers, placed),
-                }),
-            }
-        };
-        layers.iter().map(one).collect()
+        told_layers(self.registries.as_ref(), params.scale, layers, placed)
     }
 
     /// What BAE renders for a layer render the plug-in asks for: the
@@ -3335,18 +3344,36 @@ impl AexEffect {
     fn world(&self, params: &EffectParams<'_>, image: &GpuImage) -> ([i32; 2], [u32; 2]) {
         let (origin, size) = (Self::origin(image), image.texel_size());
         let on_grid = (image.pixel_scale * params.scale - 1.0).abs() < 1e-9;
-        let whole = params.input_rect.filter(|_| on_grid);
-        let Some(whole) = whole.filter(|_| self.draws_beyond_masks()) else {
-            return (origin, size);
-        };
         let [w, h] = size.map(|v| v as i32);
-        let all = whole.union(&IRect::new(
-            origin[0],
-            origin[1],
-            origin[0] + w,
-            origin[1] + h,
-        ));
+        let there = IRect::new(origin[0], origin[1], origin[0] + w, origin[1] + h);
+        let whole = params.input_rect.filter(|_| self.draws_beyond_masks());
+        let all = match whole {
+            _ if !on_grid => return (origin, size),
+            Some(whole) => whole.union(&there),
+            None => self.with_layer(params, there),
+        };
         ([all.x0, all.y0], all.size())
+    }
+
+    /// What a plug-in without SmartFX gets where its input covers `input`, both in the layer's
+    /// pixels at the render scale: AE 26.2.1 hands it all of the layer, too, where an effect
+    /// before moved the picture away from it (Transform; a shadow alone), and it draws on that.
+    /// (After Basic 3D it gets just what that draws; here the same as after the others.)
+    fn with_layer(&self, params: &EffectParams<'_>, input: IRect) -> IRect {
+        // (Of a shape or text it gets the comp, and what masks leave of a layer in all of it:
+        // the runner sees to that.)
+        let layer = match params.layer_kind {
+            bae_render::effect::LayerKind::Av if !self.caps.smart_render => params.layer_bounds,
+            _ => return input,
+        };
+        let at = |v: i32| f64::from(v) * params.scale;
+        let layer = IRect::new(
+            at(layer.x0).floor() as i32,
+            at(layer.y0).floor() as i32,
+            at(layer.x1).ceil() as i32,
+            at(layer.y1).ceil() as i32,
+        );
+        with_layer(layer, input)
     }
 
     /// Where `image` starts in AE's layer pixels.
@@ -3946,6 +3973,66 @@ fn key_set(curves: &bae_render::effect::LayerCurves) -> bae_aex_host::keys::KeyS
     }
 }
 
+/// The `layers` of a comp as AEGP's layer queries see them; `placed`: with where they are.
+/// `registries`: what the effects on them are; `scale`: of the frame.
+fn told_layers(
+    registries: Option<&bae_plugin::AppEffectRegistries>,
+    scale: f64,
+    layers: &[SceneLayer],
+    placed: bool,
+) -> Vec<CompLayer> {
+    let one = |l: &SceneLayer| {
+        let mut definitions = Vec::new();
+        let tree = l.tree.as_deref().map(|t| {
+            let kind = l.facts.as_deref().map_or("", |f| f.kind.as_str());
+            let definition = |name: &str| {
+                let registry = &registries?.definitions;
+                registry.get(&bae_render::effect::registry_id(name))
+            };
+            let id = |layer: &PrimPath| ae_layer_id(layers, layer);
+            let (tree, effects) = crate::tree::stream_tree(kind, t, &definition, &id);
+            definitions = effects;
+            Arc::new(tree)
+        });
+        CompLayer {
+            id: l.ae_id.unwrap_or_else(|| layer_id(&l.path)),
+            start: l.start_time.as_seconds(),
+            in_point: l.in_point.as_seconds(),
+            out_point: l.out_point.as_seconds(),
+            stretch: l.time_scale,
+            adjustment: l.adjustment,
+            three_d: l.three_d,
+            kind: match l.facts.as_deref().map(|f| f.kind.as_str()) {
+                Some("camera") => LayerKind::Camera,
+                Some("light") => LayerKind::Light,
+                // (Where nothing of it is drawn, its content does not say.)
+                Some("text") => LayerKind::Text,
+                Some("shape") => LayerKind::Shape,
+                None if l.sound => LayerKind::Sound,
+                _ => kind_of(l.kind),
+            },
+            to_world: placed.then(|| l.world.to_cols_array_2d()),
+            effects: l.effects.iter().map(|(_, e)| e.clone()).collect(),
+            streams: l.properties.iter().filter_map(layer_stream).collect(),
+            keys: l.curves.as_deref().map(key_set),
+            facts: l.facts.as_deref().map(|f| layer_facts(layers, l, f)),
+            tree,
+            definitions,
+            text_outlines: l
+                .text_outlines
+                .iter()
+                .flat_map(|paths| paths.iter().map(crate::tree::outline))
+                .collect(),
+            nested: l.nested.as_ref().map(|n| NestedComp {
+                info: comp_info(&n.comp, scale),
+                time: n.time.as_seconds(),
+                layers: told_layers(registries, scale, &n.layers, placed),
+            }),
+        }
+    };
+    layers.iter().map(one).collect()
+}
+
 /// The layer's masks. Their numbers: AE's are 1, 2, … on every layer, and plug-ins keep
 /// them in 16 bits (Sapphire).
 fn masks(params: &EffectParams<'_>) -> Vec<MaskPath> {
@@ -4168,6 +4255,17 @@ fn asked_more(e: &str, layers: &[bae_render::effect::SceneLayer]) -> bool {
         || asked_for_layers(e, layers)
 }
 
+/// `input` and `layer`; `input` alone where it lies in the layer, or so far from it that there
+/// would be little but emptiness.
+fn with_layer(layer: IRect, input: IRect) -> IRect {
+    let all = input.union(&layer);
+    let empty = input.is_empty() || layer.is_empty();
+    if empty || all == layer || all.area() > 4 * (input.area() + layer.area()) {
+        return input;
+    }
+    all
+}
+
 /// The texel of `image` that is the first of a world which starts at `origin`.
 fn from_texel(origin: [i32; 2], image: &GpuImage) -> [i32; 2] {
     let at = AexEffect::origin(image);
@@ -4234,11 +4332,25 @@ fn layer_facts(
             has_audio: s.has_audio,
             label: s.label as i32,
             comment: s.comment.clone(),
+            footage: s.footage.as_ref().map(footage),
         }),
         light: f.light.as_ref().map(|(kind, source)| {
             let source = source.as_ref().map(|path| ae_layer_id(layers, path));
             (kind.clone(), source)
         }),
+    }
+}
+
+/// What footage is made of, for AE's Footage suite.
+fn footage(f: &bae_render::effect::FootageFacts) -> bae_aex_host::ipc::Footage {
+    bae_aex_host::ipc::Footage {
+        file: f.file.clone(),
+        color: f.color,
+        rates: f.rates.map(|r| r.map_or(0.0, |r| r.as_f64())),
+        alpha: f.alpha.clone(),
+        inverted: f.inverted,
+        matte: f.matte.map(|v| (v * 255.0).round() as u8),
+        loops: f.loops.round() as i32,
     }
 }
 
@@ -4298,6 +4410,11 @@ fn space_rect(out: IRect, s: f64) -> IRect {
 impl Effect for AexEffect {
     fn def(&self) -> &EffectDef {
         &self.def
+    }
+
+    /// (One that is only about sound is not asked for a picture: AE.)
+    fn renders_pixels(&self) -> bool {
+        !self.caps.audio.effect_only
     }
 
     /// BAE's own once the plug-in failed, also where the effects were taken from
@@ -4400,6 +4517,7 @@ impl Effect for AexEffect {
     /// Effects say what they cover (SMART_PRE_RENDER, or FRAME_SETUP), in the same
     /// layer pixels at the render scale as BAE's bounds.
     fn output_bounds(&self, params: &EffectParams<'_>, input: IRect) -> IRect {
+        let input = self.with_layer(params, input);
         if !self.says_size() || input.is_empty() {
             return input;
         }
@@ -4688,6 +4806,27 @@ impl Effect for AexEffect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What AE 26.2.1 hands a plug-in without SmartFX of a layer of 640 x 360, by where the
+    /// effect before it draws: Transform, a shadow alone, Motion Tile beyond the layer.
+    #[test]
+    fn a_picture_moved_off_its_layer_comes_with_the_layer() {
+        let r = |[x0, y0, x1, y1]: [i32; 4]| IRect::new(x0, y0, x1, y1);
+        let given = |drawn| with_layer(r([0, 0, 640, 360]), r(drawn));
+        assert_eq!(given([98, 48, 742, 412]), r([0, 0, 742, 412]));
+        assert_eq!(given([36, 36, 717, 437]), r([0, 0, 717, 437]));
+        assert_eq!(given([-160, -90, 800, 450]), r([-160, -90, 800, 450]));
+        // Transform again: larger, turned, half as large and moved, and all of it off the layer.
+        assert_eq!(given([-163, -93, 803, 453]), r([-163, -93, 803, 453]));
+        assert_eq!(given([-50, -139, 690, 499]), r([-50, -139, 690, 499]));
+        assert_eq!(given([339, 169, 661, 351]), r([0, 0, 661, 360]));
+        assert_eq!(given([778, -2, 1422, 362]), r([0, -2, 1422, 362]));
+        // What masks leave stays (the runner says that the rest is empty), and so does what is
+        // far away, for the memory it would take.
+        for alone in [[100, 50, 300, 200], [9000, 0, 9640, 360], [0; 4]] {
+            assert_eq!(given(alone), r(alone));
+        }
+    }
 
     /// The first frame a plug-in reads layers' properties in is rendered again
     /// with them, once: never without end when there are none to send.
@@ -5555,6 +5694,42 @@ mod tests {
         let frame = 200_000;
         let seconds = f64::from(frame) * 1001.0 / 30000.0;
         assert_eq!(at([30000, 1001], 1.0, seconds), (frame * 800, 800, 23976));
+    }
+
+    /// The memory of a frame with many pictures goes some seconds after the last frame, while
+    /// the runner stays; that of an ordinary frame stays with it.
+    #[test]
+    fn a_runner_at_rest_gives_the_memory_of_many_pictures_back() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let plugin = unstartable("Simulation");
+        let mut runner = stand_in();
+        runner.frame_memory(KEPT_AT_REST).unwrap();
+        plugin.state.lock().runner = Some(runner);
+        plugin.state.lock().note_use(t0);
+        let held = |now| {
+            plugin.rest(now);
+            let state = plugin.state.lock();
+            state.runner.as_ref().unwrap().frame_memory_len()
+        };
+        assert_eq!(held(at(1000)), KEPT_AT_REST);
+        let many = 300 << 20;
+        let grow = || {
+            let mut state = plugin.state.lock();
+            state.runner.as_mut().unwrap().frame_memory(many).unwrap();
+        };
+        grow();
+        assert_eq!(held(at(2)), many);
+        assert_eq!(held(at(3)), 0);
+        // Frames that take their time come later.
+        grow();
+        plugin.state.lock().note_use(at(6));
+        assert_eq!((held(at(17)), held(at(18))), (many, 0));
+        // One that works is left alone.
+        grow();
+        let working = plugin.state.lock();
+        plugin.rest(at(1000));
+        assert_eq!(working.runner.as_ref().unwrap().frame_memory_len(), many);
     }
 
     /// Frame memory for a frame with many layers does not stay for one with

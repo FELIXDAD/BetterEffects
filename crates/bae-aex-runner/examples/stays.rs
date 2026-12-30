@@ -2,7 +2,7 @@
 //! for idle time and looks at the keys itself. Control and the space bar open a window where a
 //! name is typed; Return puts the first effect with it in its name on the selected layer. What
 //! it does goes line by line into the file `BAE_TEST_STAYS` names; a script it is to run is in
-//! a file beside it. No code of Adobe's.
+//! a file beside it. A command of its in the Window menu shows a panel. No code of Adobe's.
 
 // (The bindings' constants are signed on Windows.)
 #![allow(clippy::unnecessary_cast)]
@@ -11,7 +11,7 @@ use std::ffi::{CString, c_char, c_void};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 
 use after_effects_sys as ae;
 
@@ -58,9 +58,133 @@ pub unsafe extern "C" fn GeneralMain(
     // SAFETY: as above.
     unsafe {
         let hooks: &ae::AEGP_RegisterSuite5 = suite(c"AEGP Register Suite", 6);
+        let commands: &ae::AEGP_CommandSuite1 = suite(c"AEGP Command Suite", 1);
+        let mut command = 0;
+        let mut e = commands.AEGP_GetUniqueCommand.expect("there")(&mut command);
+        COMMAND.store(command as i32, Ordering::Relaxed);
+        let at = match only_a_command() {
+            true => ae::AEGP_MENU_INSERT_AT_TOP as _,
+            false => ae::AEGP_MENU_INSERT_SORTED as _,
+        };
+        e |= commands.AEGP_InsertMenuCommand.expect("there")(
+            command,
+            c"BAE Stays".as_ptr(),
+            ae::AEGP_Menu_WINDOW as _,
+            at,
+        );
+        let early = ae::AEGP_HP_BeforeAE as ae::AEGP_HookPriority;
+        let on_command = hooks.AEGP_RegisterCommandHook.expect("there");
+        e |= on_command(id, early, command, Some(chosen), none.cast());
+        if only_a_command() {
+            return e;
+        }
+        let on_menu = hooks.AEGP_RegisterUpdateMenuHook.expect("there");
+        e |= on_menu(id, Some(menus), none.cast());
+        let panels: &Panels = suite(c"AEGP Workspace Panel Suite", 1);
+        e |= (panels.register)(id, PANEL.as_ptr(), fills, 7 as _, 1);
+        assert_eq!(e, 0);
         hooks.AEGP_RegisterIdleHook.expect("there")(id, Some(idle), none.cast())
             | hooks.AEGP_RegisterDeathHook.expect("there")(id, Some(over), none.cast())
     }
+}
+
+/// It has nothing but its command, at the top of the Window menu, which opens its own window:
+/// neither a panel nor idle time.
+fn only_a_command() -> bool {
+    std::env::var_os("BAE_TEST_STAYS_COMMAND").is_some()
+}
+
+static COMMAND: AtomicI32 = AtomicI32::new(0);
+const PANEL: &std::ffi::CStr = c"BAE Stays Panel";
+
+/// "AEGP Workspace Panel Suite" 1, as Adobe's guide has it.
+#[repr(C)]
+struct Panels {
+    register: unsafe extern "C" fn(
+        ae::AEGP_PluginID,
+        *const c_char,
+        unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+            *mut *mut c_void,
+        ) -> ae::A_Err,
+        *mut c_void,
+        ae::A_Boolean,
+    ) -> ae::A_Err,
+    unregister: unsafe extern "C" fn(*const c_char) -> ae::A_Err,
+    set_title: unsafe extern "C" fn(*mut c_void, *const c_char) -> ae::A_Err,
+    toggle: unsafe extern "C" fn(*const c_char) -> ae::A_Err,
+    is_shown:
+        unsafe extern "C" fn(*const c_char, *mut ae::A_Boolean, *mut ae::A_Boolean) -> ae::A_Err,
+}
+
+unsafe extern "C" fn fills(
+    _: *mut c_void,
+    refcon: *mut c_void,
+    view: *mut c_void,
+    panel: *mut c_void,
+    _: *mut c_void,
+    _: *mut *mut c_void,
+) -> ae::A_Err {
+    say(&format!("panel {} {}", refcon as usize, !view.is_null()));
+    // SAFETY: the host's suite, and the panel it is about.
+    unsafe {
+        let panels: &Panels = suite(c"AEGP Workspace Panel Suite", 1);
+        (panels.set_title)(panel, c"Another name".as_ptr())
+    }
+}
+
+unsafe extern "C" fn menus(
+    _: ae::AEGP_GlobalRefcon,
+    _: ae::AEGP_UpdateMenuRefcon,
+    _: ae::AEGP_WindowType,
+) -> ae::A_Err {
+    // SAFETY: the host's suites.
+    unsafe {
+        let commands: &ae::AEGP_CommandSuite1 = suite(c"AEGP Command Suite", 1);
+        let command = COMMAND.load(Ordering::Relaxed) as ae::AEGP_Command;
+        commands.AEGP_EnableCommand.expect("there")(command)
+            | commands.AEGP_CheckMarkMenuCommand.expect("there")(command, shown().into())
+    }
+}
+
+fn shown() -> bool {
+    let (mut shown, mut front) = (0, 0);
+    // SAFETY: the host's suite, and out values.
+    unsafe {
+        let panels: &Panels = suite(c"AEGP Workspace Panel Suite", 1);
+        (panels.is_shown)(PANEL.as_ptr(), &mut shown, &mut front);
+    }
+    shown != 0
+}
+
+unsafe extern "C" fn chosen(
+    _: ae::AEGP_GlobalRefcon,
+    _: ae::AEGP_CommandRefcon,
+    command: ae::AEGP_Command,
+    _: ae::AEGP_HookPriority,
+    _: ae::A_Boolean,
+    handled: *mut ae::A_Boolean,
+) -> ae::A_Err {
+    assert_eq!(command as i32, COMMAND.load(Ordering::Relaxed));
+    if only_a_command() {
+        say("command");
+        window::open();
+        // SAFETY: the host's out value.
+        unsafe { *handled = 1 };
+        return 0;
+    }
+    // SAFETY: the host's suite, and its out value.
+    unsafe {
+        *handled = 1;
+        let panels: &Panels = suite(c"AEGP Workspace Panel Suite", 1);
+        let e = (panels.toggle)(PANEL.as_ptr());
+        say(&format!("command {e} {}", shown()));
+    }
+    0
 }
 
 unsafe extern "C" fn over(_: ae::AEGP_GlobalRefcon, _: ae::AEGP_DeathRefcon) -> ae::A_Err {
@@ -74,6 +198,20 @@ unsafe extern "C" fn idle(
     _: *mut ae::A_long,
 ) -> ae::A_Err {
     static DOWN: AtomicBool = AtomicBool::new(false);
+    // As those do that show what is selected: it asks BAE all the time, with a window over
+    // BAE's or without one.
+    if let Some(asks) = std::env::var_os("BAE_TEST_STAYS_ASKS") {
+        // (Once it is told to.)
+        if !file().with_extension("go").exists() {
+            return 0;
+        }
+        #[cfg(windows)]
+        if asks != "bare" {
+            window::shown();
+        }
+        script("String(app.project.numItems)");
+        return 0;
+    }
     say("idle");
     #[cfg(windows)]
     window::made();
@@ -369,6 +507,14 @@ mod window {
             ) as usize
         });
         *window as HWND
+    }
+
+    /// The window is seen, without the keyboard.
+    pub fn shown() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        let window = made();
+        // SAFETY: the window above; 8 is SW_SHOWNA.
+        ONCE.call_once(|| unsafe { _ = ShowWindow(window, 8) });
     }
 
     pub fn open() {

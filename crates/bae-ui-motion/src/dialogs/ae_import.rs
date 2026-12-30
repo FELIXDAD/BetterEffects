@@ -109,6 +109,26 @@ pub(crate) fn import_path(cx: &mut PanelContext<'_>, file: &Path) {
     }
 }
 
+/// The effects here an AE project's `match_name` may be, when nobody can tell which: AE has room
+/// for only the beginning of a long name.
+fn alike(match_name: &str) -> Vec<String> {
+    let Some(effects) = bae_effects::registries::global() else {
+        return Vec::new();
+    };
+    let all = effects.defs.snapshot();
+    let names = all.iter().map(|e| e.item().match_name.as_str());
+    let found = bae_model::effect::cut_names(match_name, names);
+    found.into_iter().map(str::to_owned).collect()
+}
+
+/// What the report says of an effect that may be any of `alike`, else that it is not here.
+fn not_here(detail: &str, alike: &[String]) -> String {
+    match alike {
+        [] => tr(detail).to_owned(),
+        several => tr(SEVERAL).replace("{names}", &several.join(", ")),
+    }
+}
+
 /// How many missing effects AE names before "…" ("等").
 const NAMED_EFFECTS: usize = 5;
 
@@ -119,10 +139,17 @@ fn open_warnings(report: &ImportReport) -> Option<String> {
         .of(EntryKind::Footage)
         .map(|e| e.what.as_str())
         .collect();
+    let shown: Vec<String> = report
+        .of(EntryKind::Effect)
+        .map(|e| match &alike(&e.what)[..] {
+            [] => e.what.clone(),
+            several => several.join(" / "),
+        })
+        .collect();
     let mut effects: Vec<&str> = Vec::new();
-    for e in report.of(EntryKind::Effect) {
-        if !effects.contains(&e.what.as_str()) {
-            effects.push(&e.what);
+    for name in &shown {
+        if !effects.contains(&name.as_str()) {
+            effects.push(name);
         }
     }
     if files.is_empty() && effects.is_empty() {
@@ -255,7 +282,10 @@ pub fn text(report: &ImportReport) -> String {
             }
             out.push_str(&e.what);
             out.push_str(": ");
-            out.push_str(tr(&e.detail));
+            match kind {
+                EntryKind::Effect => out.push_str(&not_here(&e.detail, &alike(&e.what))),
+                _ => out.push_str(tr(&e.detail)),
+            }
         }
     }
     out
@@ -300,6 +330,8 @@ pub(super) fn ui(ctx: &egui::Context, report: &ImportReport) -> bool {
         None => !dialog::closed_by_title_bar(ctx, id),
     }
 }
+
+const SEVERAL: &str = "After Effects keeps only the beginning of the name, and these effects all begin so: {names}. Kept as a placeholder with its settings";
 
 /// Chinese strings (AE's Simplified Chinese terms).
 pub(crate) const ZH: &[(&str, &str)] = &[
@@ -361,6 +393,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "BAE 里没有这个效果：保留为占位，设置都在",
     ),
     (
+        "the .aep has only the beginning of these parameters' numbers: they are at their defaults",
+        ".aep 里这几个参数的编号只剩开头，分不清是哪一个：现在是默认值",
+    ),
+    (
+        SEVERAL,
+        "After Effects 只留下名字的开头，这几个效果都对得上，分不清是哪一个：{names}；保留为占位，设置都在",
+    ),
+    (
         "animated in AE; kept, but BAE does not use it yet",
         "在 AE 里有动画；已保留，但 BAE 暂时不使用",
     ),
@@ -418,6 +458,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("an AE setting BAE does not know", "BAE 不认识的 AE 设置"),
     ("a value type AE does not document", "AE 没有说明的值类型"),
 ];
+
+/// Where nobody can tell which effect AE's short name was, the report says which it may be.
+#[test]
+fn effects_that_begin_alike_are_named() {
+    let names = ["a.b/one".to_owned(), "a.b/other".to_owned()];
+    assert!(not_here("not here", &names).contains("a.b/one, a.b/other"));
+    assert_eq!(not_here("not here", &[]), "not here");
+}
 
 #[test]
 fn open_project_resolves_an_installed_effect_before_the_scan_finishes() {

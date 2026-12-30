@@ -7,7 +7,8 @@
 
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use bae_platform::AppDirs;
@@ -34,7 +35,8 @@ const BETWEEN_LOOKS: Duration = Duration::from_secs(6 * 60 * 60);
 /// What this start has to tell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum News {
-    Updated,
+    /// `kept`: where the copy is that the user had changed.
+    Updated { kept: Option<PathBuf> },
     WentBack {
         version: String,
         why: Option<Problem>,
@@ -42,10 +44,7 @@ enum News {
     /// Neither version is there as a whole.
     Incomplete,
     /// It could not be put in place when BAE was closed the last time.
-    NotYet {
-        version: Version,
-        why: Problem,
-    },
+    NotYet { version: Version, why: Problem },
 }
 
 pub struct Updates {
@@ -65,6 +64,8 @@ pub struct Updates {
     closed: Option<Status>,
     /// The box is up.
     open: bool,
+    /// Who has to be closed first, while the box offers to restart.
+    in_the_way: InTheWay,
     /// Looks for new versions of plug-ins on the same occasions.
     pub plug_ins: Option<Arc<bae_ui_market::Service>>,
     /// How high it was the last time.
@@ -73,6 +74,60 @@ pub struct Updates {
 
 /// BAE ends at once: the old version is being put back and starts then.
 pub struct GoesBack;
+
+/// Who keeps the version that waits from being put in place ([`Updater::in_the_way`]). That is
+/// looked at again and again while the box is up, on a thread of its own: it takes a moment.
+#[derive(Clone, Default)]
+struct InTheWay {
+    found: Arc<Mutex<Option<String>>>,
+    looks: Arc<AtomicBool>,
+    last: Option<Instant>,
+}
+
+/// How often that is.
+const LOOKS_AGAIN: Duration = Duration::from_secs(2);
+
+impl InTheWay {
+    fn look(&mut self, updater: &Arc<Updater>, now: Instant) {
+        if self.last.is_some_and(|last| now < last + LOOKS_AGAIN)
+            || self.looks.swap(true, Ordering::AcqRel)
+        {
+            return;
+        }
+        self.last = Some(now);
+        let (own, updater) = (self.clone(), updater.clone());
+        std::thread::spawn(move || {
+            let found = updater.in_the_way();
+            tracing::debug!(
+                "who is in the way: {found:?}, looked for {:.1?}",
+                now.elapsed()
+            );
+            own.set(&updater, found);
+            own.looks.store(false, Ordering::Release);
+        });
+    }
+
+    fn set(&self, updater: &Updater, found: Option<Problem>) {
+        let found = found.map(|problem| problem.sentence());
+        let before = std::mem::replace(&mut *self.found.lock().unwrap(), found.clone());
+        if before != found {
+            updater.tell();
+        }
+    }
+
+    fn says(&self) -> Option<String> {
+        self.found.lock().unwrap().clone()
+    }
+}
+
+/// See [`Updates::finish`].
+fn finish(updater: &Updater, restart: bool, project: Option<PathBuf>) -> Result<(), Problem> {
+    let then = match restart {
+        true => Then::Start(project.into_iter().map(OsString::from).collect()),
+        false => Then::Nothing,
+    };
+    updater.install(&then)
+}
 
 impl Updates {
     /// Asked first, by the one BAE that will have a window. `changed` is called from other
@@ -92,7 +147,11 @@ impl Updates {
         match start {
             Start::End => return Err(GoesBack),
             Start::Nothing => {}
-            Start::First => news = Some(News::Updated),
+            Start::First => {
+                let state = place.as_ref().ok().and_then(|place| place.state().ok()?);
+                let kept = state.and_then(|state| state.kept);
+                news = Some(News::Updated { kept });
+            }
             // (It is put in place when BAE is closed, or now.)
             Start::Waiting { version, why } => {
                 updater.set(Status::Ready(version));
@@ -114,13 +173,14 @@ impl Updates {
             updater,
             prefs,
             place,
-            first: news == Some(News::Updated),
+            first: matches!(news, Some(News::Updated { .. })),
             news,
             shown_at: None,
             next_look: None,
             asked: false,
             closed: None,
             open: false,
+            in_the_way: InTheWay::default(),
             plug_ins: None,
             height: 0.0,
         })
@@ -152,7 +212,17 @@ impl Updates {
     }
 
     /// Looks when it is time; when to be asked again.
-    pub fn tick(&mut self, now: Instant) -> Option<Instant> {
+    pub fn tick(&mut self, now: Instant, front: bool) -> Option<Instant> {
+        let next = self.look_for_versions(now);
+        // (Nobody reads the box while BAE is not in front.)
+        if !(self.open && front && self.waits()) {
+            return next;
+        }
+        self.in_the_way.look(&self.updater, now);
+        next.into_iter().chain([now + LOOKS_AGAIN]).min()
+    }
+
+    fn look_for_versions(&mut self, now: Instant) -> Option<Instant> {
         let due = self.next_look?;
         if now < due {
             return Some(due);
@@ -227,11 +297,21 @@ impl Updates {
     /// The new version takes the place of this one when BAE has ended, `project` open again
     /// where it was restarted for it.
     pub fn finish(&self, restart: bool, project: Option<PathBuf>) -> Result<(), Problem> {
-        let then = match restart {
-            true => Then::Start(project.into_iter().map(OsString::from).collect()),
-            false => Then::Nothing,
-        };
-        self.updater.install(&then)
+        finish(&self.updater, restart, project)
+    }
+
+    /// [`Self::finish`] for a thread that has nothing else of this; `None`: no version waits.
+    pub fn to_finish(
+        &self,
+    ) -> Option<impl FnOnce(bool, Option<PathBuf>) -> Result<(), Problem> + Send + 'static> {
+        let updater = self.waits().then(|| self.updater.clone())?;
+        Some(move |restart, project| finish(&updater, restart, project))
+    }
+
+    /// The user wants to restart: whether nobody has to be closed first, as far as the box knows.
+    /// (Of one that came a moment ago BAE hears when it is closed, and opens again.)
+    pub fn may_restart(&self) -> bool {
+        self.in_the_way.says().is_none()
     }
 
     /// Whether a version waits to be put in place.
@@ -258,6 +338,11 @@ impl Updates {
                     Ok(_) => named("You have {version}.", &mine),
                     Err(problem) => problem.sentence(),
                 },
+            ),
+            Status::OwnCopy(version) => (
+                named("BAE {version} is available", version),
+                tr("This copy was changed. If you switch to the official one, yours is kept.")
+                    .to_owned(),
             ),
             Status::Downloading { version, done, size } => (
                 named("Downloading BAE {version}", version),
@@ -295,6 +380,8 @@ impl Updates {
         match status {
             Status::Idle => false,
             Status::Looking | Status::Newest => self.asked,
+            // (However it is set: nothing of the user's is replaced without them.)
+            Status::OwnCopy(_) => true,
             // Without asking: it is there when BAE is closed.
             Status::Ready(_) => self.asked || !self.prefs.current().bool(WITHOUT_ASKING),
             // (What goes wrong in the background is tried again with the next look.)
@@ -338,8 +425,10 @@ impl Updates {
                 .inner_margin(egui::Margin::symmetric(14, 12))
                 .show(ui, |ui| {
                     ui.set_width(WIDTH);
+                    let in_the_way = self.in_the_way.says().filter(|_| self.waits());
+                    let busy = busy.or(in_the_way.as_deref());
                     answer = match self.news.clone() {
-                        Some(news) => self.tell_news(ui, &news),
+                        Some(news) => self.tell_news(ui, &news, busy),
                         None => self.tell(ui, &status, busy),
                     };
                 });
@@ -354,17 +443,26 @@ impl Updates {
         answer
     }
 
-    fn tell_news(&mut self, ui: &mut egui::Ui, news: &News) -> Option<Invocation> {
+    fn tell_news(
+        &mut self,
+        ui: &mut egui::Ui,
+        news: &News,
+        busy: Option<&str>,
+    ) -> Option<Invocation> {
         let mine = self.updater.product.version;
         let (title, text, by_hand_version) = match news {
-            News::Updated => (
+            News::Updated { .. } => (
                 tr("BAE was updated to {version}").replace("{version}", &mine.to_string()),
                 String::new(),
                 None,
             ),
             News::NotYet { version, why } => (
                 tr("BAE {version} was not installed").replace("{version}", &version.to_string()),
-                why.sentence(),
+                match (busy, why.who()) {
+                    (Some(busy), _) => busy.to_owned(),
+                    (None, Some(who)) => tr("When BAE was closed, {programs} was still open. Now it can be updated.").replace("{programs}", &who),
+                    (None, None) => why.sentence(),
+                },
                 None,
             ),
             News::Incomplete => (
@@ -385,19 +483,34 @@ impl Updates {
         };
         heading(ui, &title, &text);
         ui.add_space(8.0);
+        let mut answer = None;
         ui.horizontal(|ui| {
-            if dialog::pill(ui, tr("OK"), true, true).clicked() {
+            if let News::NotYet { version, .. } = news {
+                if dialog::pill(ui, tr("Restart and Update"), true, busy.is_none()).clicked() {
+                    answer = Some(restart());
+                }
+                if dialog::pill(ui, tr("Later"), false, true).clicked() {
+                    self.news = None;
+                    self.close(&Status::Ready(*version));
+                }
+            } else if dialog::pill(ui, tr("OK"), true, true).clicked() {
                 self.news = None;
             }
-            if matches!(news, News::Updated) {
+            if let News::Updated { kept } = news {
                 ui.add_space(8.0);
                 self.whats_new(ui, mine);
+                if let Some(kept) = kept {
+                    ui.add_space(4.0);
+                    if widgets::link(ui, tr("Your Changed Copy")).clicked() {
+                        bae_platform::open(kept);
+                    }
+                }
             }
         });
         if matches!(news, News::WentBack { .. } | News::Incomplete) {
             by_hand(ui, by_hand_version);
         }
-        None
+        answer
     }
 
     fn whats_new(&self, ui: &mut egui::Ui, version: Version) {
@@ -449,6 +562,18 @@ impl Updates {
                     }
                 });
             }
+            Status::OwnCopy(version) => {
+                // (Asked again when there is another one.)
+                if dialog::pill(ui, tr("Keep Mine"), true, true).clicked() {
+                    self.updater.skip(*version);
+                }
+                if dialog::pill(ui, tr("Use the Official One"), false, true).clicked() {
+                    self.asked = true;
+                    self.updater.replace(*version);
+                }
+                ui.add_space(4.0);
+                self.whats_new(ui, *version);
+            }
             Status::Downloading { .. } => {
                 if dialog::pill(ui, tr("Cancel"), false, true).clicked() {
                     self.updater.stop();
@@ -456,10 +581,7 @@ impl Updates {
             }
             Status::Ready(version) => {
                 if dialog::pill(ui, tr("Restart and Update"), true, busy.is_none()).clicked() {
-                    answer = Some(Invocation::with_params(
-                        bae_ui::action::ids::QUIT,
-                        serde_json::json!({ RESTART: true }),
-                    ));
+                    answer = Some(restart());
                 }
                 if dialog::pill(ui, tr("Later"), false, true).clicked() {
                     self.close(status);
@@ -501,6 +623,14 @@ impl Updates {
         self.closed = Some(status.clone());
         self.open = false;
     }
+}
+
+/// Quits BAE, for the new version.
+fn restart() -> Invocation {
+    Invocation::with_params(
+        bae_ui::action::ids::QUIT,
+        serde_json::json!({ RESTART: true }),
+    )
 }
 
 const WIDTH: f32 = 330.0;
@@ -548,9 +678,20 @@ pub const ZH: &[(&str, &str)] = &[
     ),
     ("BAE {version} is available", "发现新版 BAE {version}"),
     ("You have {version}.", "你现在用的是 {version}。"),
+    (
+        "This copy was changed. If you switch to the official one, yours is kept.",
+        "你这份是改过的。换成官方版时，原来的会留一份。",
+    ),
+    ("Keep Mine", "保留我的"),
+    ("Use the Official One", "换成官方版"),
+    ("Your Changed Copy", "原来的那份"),
     ("Downloading BAE {version}", "正在下载 BAE {version}"),
     ("Checking the package…", "正在核对安装包…"),
     ("BAE {version} is ready", "BAE {version} 已经准备好"),
+    (
+        "When BAE was closed, {programs} was still open. Now it can be updated.",
+        "上次关 BAE 的时候，{programs}还开着，没有装上。现在可以更新了。",
+    ),
     (
         "BAE restarts with the new version and opens the project again. Otherwise it is installed when you quit.",
         "重启后就是新版，现在的工程会重新打开。不重启的话，退出 BAE 时会自动换好。",
@@ -626,6 +767,7 @@ mod tests {
             asked: false,
             closed: None,
             open: false,
+            in_the_way: InTheWay::default(),
             plug_ins: None,
             height: 0.0,
         };
@@ -779,6 +921,44 @@ mod tests {
         }
     }
 
+    /// A copy the user changed: they are asked however it is set, and hear nothing more of this
+    /// version where they keep theirs.
+    #[test]
+    fn a_changed_copy_is_not_replaced_without_asking() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut h = harness(place(&folder), &folder);
+        for (background, without) in [(true, false), (true, true), (false, false)] {
+            choose(&h, IN_BACKGROUND, background);
+            choose(&h, WITHOUT_ASKING, without);
+            h.state().updates.updater.set(Status::OwnCopy(NEW));
+            h.run_steps(3);
+            assert!(says(&h, "0.2.7"), "{:?}", texts(&h));
+            assert!(h.query_by_label(tr("Restart and Update")).is_none());
+            click(&mut h, "Keep Mine");
+            assert!(texts(&h).is_empty(), "{:?}", texts(&h));
+            let updater = &h.state().updates.updater;
+            assert_eq!(updater.status(), Status::Idle);
+            assert_eq!(updater.remembered().skipped.as_deref(), Some("0.2.7"));
+        }
+        // (There is no page here: it says so, as the user asked for it.)
+        h.state().updates.updater.set(Status::OwnCopy(NEW));
+        h.run_steps(3);
+        click(&mut h, "Use the Official One");
+        let began = Instant::now();
+        while matches!(
+            h.state().updates.updater.status(),
+            Status::Downloading { .. }
+        ) {
+            assert!(began.elapsed() < Duration::from_secs(60));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        h.run_steps(3);
+        assert!(says(
+            &h,
+            &tr("BAE {version} was not installed").replace("{version}", "0.2.7")
+        ));
+    }
+
     /// What nobody asked for is not told when it goes wrong before there was anything to see.
     #[test]
     fn only_who_asks_hears_that_there_is_nothing() {
@@ -794,11 +974,15 @@ mod tests {
         };
         let now = Instant::now();
         let updates = &mut h.state_mut().updates;
-        assert_eq!(updates.tick(now), None, "not before there is a window");
+        assert_eq!(
+            updates.tick(now, true),
+            None,
+            "not before there is a window"
+        );
         updates.window_shown(now);
-        assert_eq!(updates.tick(now), Some(now + FIRST_LOOK));
+        assert_eq!(updates.tick(now, true), Some(now + FIRST_LOOK));
         assert_eq!(updates.updater.status(), Status::Idle);
-        let next = updates.tick(now + FIRST_LOOK).unwrap();
+        let next = updates.tick(now + FIRST_LOOK, true).unwrap();
         assert_eq!(next, now + FIRST_LOOK + BETWEEN_LOOKS);
         assert!(!h.state().updates.shows(), "looking draws nothing");
         wait(&mut h);
@@ -841,7 +1025,7 @@ mod tests {
         // Switched off: nothing is asked of anybody.
         choose(&h, AUTOMATICALLY, false);
         h.state().updates.updater.set(Status::Idle);
-        h.state_mut().updates.tick(next).unwrap();
+        h.state_mut().updates.tick(next, true).unwrap();
         assert_eq!(h.state().updates.updater.status(), Status::Idle);
     }
 
@@ -862,10 +1046,15 @@ mod tests {
     fn the_first_start_and_the_way_back_are_told() {
         let folder = tempfile::tempdir().unwrap();
         let mut h = harness(place(&folder), &folder);
-        h.state_mut().updates.news = Some(News::Updated);
+        h.state_mut().updates.news = Some(News::Updated { kept: None });
         h.run_steps(3);
         assert!(says(&h, "0.2.6"));
         h.get_by_label(tr("What’s New"));
+        assert!(h.query_by_label(tr("Your Changed Copy")).is_none());
+        let kept = Some(folder.path().to_owned());
+        h.state_mut().updates.news = Some(News::Updated { kept });
+        h.run_steps(3);
+        h.get_by_label(tr("Your Changed Copy"));
         click(&mut h, "OK");
         assert!(texts(&h).is_empty(), "{:?}", texts(&h));
         let why = Problem::Ended("exit code 3".into());
@@ -895,6 +1084,21 @@ mod tests {
         h.run_steps(3);
         assert!(says(&h, "0.2.7") && says(&h, "bae-aex-runner.exe"));
         assert!(h.query_by_label(tr("GitHub Downloads")).is_none());
+        // It is offered again, but not while somebody else is still there.
+        h.state().updates.updater.set(Status::Ready(NEW));
+        let who = Problem::InUse("bae mcp".into());
+        *h.state().updates.in_the_way.found.lock().unwrap() = Some(who.sentence());
+        h.run_steps(3);
+        assert!(says(&h, &who.sentence()) && !says(&h, "bae-aex-runner.exe"));
+        click(&mut h, "Restart and Update");
+        assert!(h.state().answer.is_none());
+        *h.state().updates.in_the_way.found.lock().unwrap() = None;
+        h.run_steps(3);
+        click(&mut h, "Restart and Update");
+        let quit = h.state_mut().answer.take().unwrap();
+        assert_eq!(quit.params, serde_json::json!({ "update": true }));
+        click(&mut h, "Later");
+        assert!(texts(&h).is_empty(), "{:?}", texts(&h));
         h.state_mut().updates.news = Some(News::Incomplete);
         h.run_steps(3);
         assert!(says(&h, tr("BAE was not updated completely")));

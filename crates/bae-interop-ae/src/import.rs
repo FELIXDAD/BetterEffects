@@ -23,7 +23,7 @@ use bae_model::ColdSort as _;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
-use bae_model::effect::{EffectDef, ParamKind, param_attr, param_id};
+use bae_model::effect::{EffectDef, EffectParamDef, ParamKind, param_attr, param_id};
 use bae_model::schema;
 use bae_model::{
     AttrSpec, FrameRate, Op, PrimPath, PrimSpec, PrimTree, PrimType, Specifier, Stage, Time, Value,
@@ -1004,6 +1004,21 @@ impl Importer<'_> {
         if let Some(def) = def
             && let Some(id) = param_id(&name)
         {
+            let begun = params_begun_with(def, id);
+            let (id, name) = match begun[..] {
+                [] => (id, name),
+                [p] => (p.id, param_attr(p.id)),
+                _ => {
+                    let names: Vec<&str> = begun.iter().map(|p| p.name.as_str()).collect();
+                    self.report.add(
+                        EntryKind::Property,
+                        crumbs,
+                        &format!("{} ▸ {}", def.name, names.join(", ")),
+                        "the .aep has only the beginning of these parameters' numbers: they are at their defaults",
+                    );
+                    return (name, a);
+                }
+            };
             return (name.clone(), self.effect_param(def, id, &name, a, crumbs));
         }
         // AE's Constrain Proportions chain off (Scale, Size).
@@ -1416,6 +1431,22 @@ pub(crate) fn is_animator_default(attr: &str, a: &AttrSpec) -> bool {
         (_, Value::Vec3(v)) => close(v, &[0.0; 3]),
         _ => false,
     }
+}
+
+/// The parameters of `def` that `id` may be, which is none itself: an .aep has
+/// room for 39 bytes of "<effect>-<number>", and BAE up to 0.2.11 cut off the
+/// end of longer numbers.
+pub fn params_begun_with(def: &EffectDef, id: u32) -> Vec<&EffectParamDef> {
+    let room = 38 - bae_model::effect::ae_name(&def.match_name).len();
+    let begin = id.to_string();
+    if begin.len() != room || def.param(id).is_some() {
+        return Vec::new();
+    }
+    let is_begun = |p: &&EffectParamDef| {
+        let number = p.id.to_string();
+        number.len() > room && number.starts_with(&begin)
+    };
+    def.params.iter().filter(is_begun).collect()
 }
 
 /// An AE effect parameter value with BAE's type for `kind` (popups and

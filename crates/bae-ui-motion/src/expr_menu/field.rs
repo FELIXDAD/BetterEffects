@@ -112,7 +112,8 @@ pub(super) fn show(
                     > field.height() + 0.5;
             let mut edit = |ui: &mut Ui| {
                 let mut input = super::typing::ExpressionBuffer::new(ui, buffer, &prefs);
-                let indented = rows.is_some() && input.indent_selection(ui, id);
+                let edited =
+                    rows.is_some() && (input.indent_selection(ui, id) || input.repeat_line(ui, id));
                 let caret = if ui.memory(|m| m.has_focus(id))
                     && prefs.bool("scripting_expressions.expr_highlight_matching_braces")
                 {
@@ -143,7 +144,7 @@ pub(super) fn show(
                     .min_size(field.size())
                     .desired_width(field.width())
                     .show(ui);
-                if indented {
+                if edited {
                     shown.response.response.mark_changed();
                 }
                 shown

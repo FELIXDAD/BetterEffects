@@ -258,13 +258,7 @@ impl TimelinePanel {
                     pos2(l + cols.right(Column::Av) + 7.0, cy),
                     vec2(12.0, 12.0),
                 );
-                let folded = self.is_folded(layer, &session.lock());
-                // U on a layer without keyframes: closed (AE).
-                let empty = self.shows_nothing(layer);
-                let open = !folded
-                    && !empty
-                    && (self.expanded.contains(layer.as_str())
-                        || session.lock().reveal.contains_key(layer));
+                let open = self.is_open(layer, &session.lock());
                 icons::paint(
                     ui.painter(),
                     tw,
@@ -292,21 +286,8 @@ impl TimelinePanel {
                     )
                     .clicked()
                 {
-                    session.lock().hidden_rows.remove(layer);
-                    // A folded layer opens showing all its properties.
-                    if folded || empty {
-                        session.lock().reveal.remove(layer);
-                        self.folded.remove(layer);
-                        self.expanded.insert(layer.to_string());
-                    } else if ui.input(|i| i.modifiers.command) {
-                        // AE: Cmd/Ctrl-click twirls the layer and all of it.
-                        session.lock().reveal.remove(layer);
-                        self.toggle_all(stage, layer, layer.as_str());
-                    } else if session.lock().reveal.remove(layer).is_some() {
-                        self.expanded.remove(layer.as_str());
-                    } else {
-                        self.toggle(layer.as_str());
-                    }
+                    let deep = ui.input(|i| i.modifiers.command);
+                    self.twirl(stage, session, layer, !open, deep);
                 }
                 // AE 26: the layer's type before its name (T, a star, the
                 // solid's color …).
@@ -769,7 +750,12 @@ impl TimelinePanel {
                     self.display.rectified,
                 );
             }
-            RowKind::Group { id, label, open } => {
+            RowKind::Group {
+                id,
+                label,
+                open,
+                expandable,
+            } => {
                 let mask = crate::session::group_prim(id)
                     .filter(|p| p.parent() == layer.child("masks").ok());
                 let mask_locked = mask
@@ -817,16 +803,6 @@ impl TimelinePanel {
                 }
                 let x = l + indent(cols, row.depth);
                 let tw = Rect::from_center_size(pos2(x + 6.0, cy), vec2(12.0, 12.0));
-                icons::paint(
-                    &before_values(ui.painter(), cols, rect),
-                    tw,
-                    if *open {
-                        Icon::ChevronDown
-                    } else {
-                        Icon::ChevronRight
-                    },
-                    color::ICON,
-                );
                 let mut name_x = x + 12.0;
                 if let Some(mask) = &mask {
                     let row = mask_row::MaskRow {
@@ -842,14 +818,26 @@ impl TimelinePanel {
                 }
                 // AE: only the arrow expands; the name selects the row (Shift or
                 // Cmd/Ctrl adds), for Copy, Paste, Duplicate and Delete.
-                let twirl = ui
-                    .interact(tw.expand(3.0), rid("group"), Sense::click())
-                    .labeled_toggle(
-                        egui::WidgetType::CollapsingHeader,
-                        &bae_ui::a11y::context(&[&layer_ctx, tr(label)]),
-                        *open,
+                let twirl_clicked = *expandable && {
+                    icons::paint(
+                        &before_values(ui.painter(), cols, rect),
+                        tw,
+                        if *open {
+                            Icon::ChevronDown
+                        } else {
+                            Icon::ChevronRight
+                        },
+                        color::ICON,
                     );
-                if twirl.clicked() {
+                    ui.interact(tw.expand(3.0), rid("group"), Sense::click())
+                        .labeled_toggle(
+                            egui::WidgetType::CollapsingHeader,
+                            &bae_ui::a11y::context(&[&layer_ctx, tr(label)]),
+                            *open,
+                        )
+                        .clicked()
+                };
+                if twirl_clicked {
                     let reveal = self.opened_by(layer, id, &session.lock());
                     if let Some(reveal) = reveal {
                         if *open {
@@ -1040,7 +1028,8 @@ impl TimelinePanel {
                     }
                     if let Some(result) = done {
                         if let Some(prim) = crate::session::group_prim(id)
-                            && let Some(new) = result.filter(|n| !n.trim().is_empty() && n != label)
+                            && let Some(new) = result.filter(|n| !n.trim().is_empty())
+                            && new != super::item_name(stage, &prim)
                         {
                             cx.invoke_with(
                                 "attr.set",
@@ -1055,6 +1044,47 @@ impl TimelinePanel {
                     let (font, ink) = (theme::body(), color::TEXT);
                     let p = before_values(ui.painter(), cols, rect);
                     widgets::clipped_name(&p, at, label, font, ink, room);
+                }
+                if id.strip_prefix(layer.as_str()) == Some("#transform") {
+                    let b = Rect::from_min_size(
+                        pos2(l + cols.x(Column::Switches) + 4.0, rect.top()),
+                        vec2(52.0, ROW_H),
+                    );
+                    let locked = query::is_locked(stage, layer) || bae_ui::read_only::locked(ui);
+                    let reset = ui
+                        .interact(
+                            b,
+                            rid("reset"),
+                            if locked {
+                                Sense::hover()
+                            } else {
+                                Sense::click()
+                            },
+                        )
+                        .labeled(
+                            egui::WidgetType::Link,
+                            &bae_ui::a11y::context(&[&layer_ctx, tr("Transform"), tr("Reset")]),
+                        );
+                    let ink = if locked {
+                        color::TEXT_DISABLED
+                    } else if reset.hovered() {
+                        color::ACCENT_HOVER
+                    } else {
+                        color::ACCENT
+                    };
+                    ui.painter().text(
+                        b.left_center(),
+                        Align2::LEFT_CENTER,
+                        tr("Reset"),
+                        theme::body(),
+                        ink,
+                    );
+                    if reset.clicked() {
+                        if !layer_selected {
+                            select_layer(session, stage, layer, egui::Modifiers::NONE);
+                        }
+                        cx.invoke(crate::actions::ids::RESET_TRANSFORM);
+                    }
                 }
                 // A stroke's Dashes: + and − (AE).
                 if let Some(stroke) = id
@@ -1264,9 +1294,9 @@ impl TimelinePanel {
                     }
                 }
                 Some(KeyNav::Toggle) => {
-                    // AE: one of several selected layers answers for all of them.
-                    let peers = common::edit_peers(stage, session, path, attr);
-                    let props = std::iter::once(path).chain(&peers).map(|p| (p, attr));
+                    // AE: one of several selected layers or properties answers for all of them.
+                    let props = common::keyed_together(stage, session, path, attr);
+                    let props = props.iter().map(|(p, a)| (p, a.as_str()));
                     common::set_keys_here(cx, props, !on_key, now);
                 }
                 None => {}
@@ -1283,12 +1313,7 @@ impl TimelinePanel {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(sw).id_salt(id.with("sw")));
         // Another Project item in this pre-comp layer only.
         let media = bae_model::essential::media_property(stage, path, attr);
-        // (Nor has an effect's layer one in AE.)
-        let animatable = media.is_none()
-            && (animated || crate::effects::layer_stage(stage, path, attr).is_none())
-            && stage
-                .prim(path)
-                .is_some_and(|v| bae_model::schema::is_animatable(v.prim_type(), attr));
+        let animatable = common::has_stopwatch(stage, path, attr);
         #[cfg(test)]
         self.last_swept.push((
             path.clone(),
@@ -1307,9 +1332,9 @@ impl TimelinePanel {
             if ui.input(|i| i.modifiers.alt) {
                 crate::expr::add_or_remove(cx, session, path, attr);
             } else {
-                // AE: one of several selected layers answers for all of them.
-                let peers = common::edit_peers(stage, session, path, attr);
-                let props = std::iter::once(path).chain(&peers).map(|p| (p, attr));
+                // AE: one of several selected layers or properties answers for all of them.
+                let props = common::keyed_together(stage, session, path, attr);
+                let props = props.iter().map(|(p, a)| (p, a.as_str()));
                 common::set_stopwatches(cx, props, !animated, now);
             }
         }
@@ -1418,6 +1443,10 @@ impl TimelinePanel {
         let nresp = ui
             .interact(name_rect, id.with("name"), Sense::click_and_drag())
             .labeled_toggle(egui::WidgetType::SelectableLabel, &prop_name, selected_prop);
+        let nresp = match attr.starts_with(bae_model::schema::TEXT_AXIS_PREFIX) {
+            true => nresp.on_hover_text(tr(common::OFFSET_AXIS)),
+            false => nresp,
+        };
         // Marks after the name (after the name's own response, so hovering
         // them shows whose): the source marker when a stronger sublayer
         // decides the value, an editing mark per person changing it now.
@@ -1801,6 +1830,7 @@ impl TimelinePanel {
                     common::NumStyle {
                         unlinked: chained && !query::constrained(stage, path, attr),
                         range: common::value_range(stage, path, attr),
+                        places: common::axis_places(attr, common::value_range(stage, path, attr)),
                         ..Default::default()
                     },
                 )
@@ -1830,6 +1860,42 @@ impl TimelinePanel {
                     );
                 });
             }
+        }
+        // Its own pick whip under the layer's, with an expression or without (AE 26.2.1): what it is
+        // dropped on is what the property follows from then on.
+        if animatable && !locked && cols.visible(Column::Parent) {
+            let whip = Rect::from_min_size(
+                pos2(l + cols.x(Column::Parent) + PARENT_PAD, cy - 7.0),
+                vec2(14.0, 14.0),
+            );
+            icons::paint(ui.painter(), whip, Icon::Pickwhip, color::ICON);
+            let tip = tr("Property Pick Whip");
+            let resp = ui
+                .interact(
+                    Rect::from_x_y_ranges(whip.left() - 2.0..=whip.right() + 4.0, rect.y_range()),
+                    id.with("link"),
+                    Sense::drag(),
+                )
+                .labeled(
+                    egui::WidgetType::Button,
+                    &bae_ui::a11y::context(&[&prop_name, tip]),
+                );
+            #[cfg(test)]
+            self.last_links
+                .push((path.clone(), attr.to_owned(), whip.center()));
+            if resp.drag_started_by(egui::PointerButton::Primary) {
+                let w = crate::expr::Whip {
+                    path: path.clone(),
+                    attr: attr.to_owned(),
+                    insert: None,
+                };
+                egui::DragAndDrop::set_payload(ui.ctx(), w.clone());
+                self.drag = Some(Drag::ExprWhip {
+                    whip: w,
+                    origin: whip.center(),
+                });
+            }
+            resp.on_hover_text(tip);
         }
         // Keyframes (layer bar mode; the Graph Editor draws its own).
         if !self.graph_mode {
@@ -2018,7 +2084,13 @@ impl TimelinePanel {
             crate::expr_menu::error_line(ui, annotation, &error);
         }
         // Just added: the field takes the focus with the whole text selected.
-        let focus = {
+        // (Not in the frame of a click: that was elsewhere, and takes the focus away. A slow frame
+        // has the press as well.)
+        let clicked = ui.input(|i| i.pointer.any_click() || i.pointer.any_pressed());
+        if clicked {
+            ui.ctx().request_repaint();
+        }
+        let focus = !clicked && {
             let mut s = session.lock();
             match &s.focus_expression {
                 Some((p, a, _)) if p == path && a == attr => s.focus_expression.take().is_some(),
@@ -2032,11 +2104,15 @@ impl TimelinePanel {
         if focus {
             let mut state =
                 egui::text_edit::TextEditState::load(ui.ctx(), field_id).unwrap_or_default();
+            let (from, to) = match session.lock().error_line.take() {
+                Some(line) => (start_of_line(&buf, line), start_of_line(&buf, line)),
+                None => (0, buf.chars().count()),
+            };
             state
                 .cursor
                 .set_char_range(Some(egui::text::CCursorRange::two(
-                    egui::text::CCursor::new(0),
-                    egui::text::CCursor::new(buf.chars().count()),
+                    egui::text::CCursor::new(from),
+                    egui::text::CCursor::new(to),
                 )));
             state.store(ui.ctx(), field_id);
             ui.memory_mut(|m| m.request_focus(field_id));
@@ -2092,6 +2168,12 @@ impl TimelinePanel {
             .filter(|(p, a, ..)| p == path && a == attr)
             .map(|(_, _, t, r)| (t.clone(), r.clone()))
     }
+}
+
+/// How many characters are before the `line`th line of `text` (1 is the first).
+fn start_of_line(text: &str, line: u32) -> usize {
+    let lines = text.split_inclusive('\n').take(line.max(1) as usize - 1);
+    lines.map(|line| line.chars().count()).sum()
 }
 
 /// Insert `text` (the language menu) at the selection of the field being

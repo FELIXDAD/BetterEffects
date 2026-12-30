@@ -103,6 +103,24 @@ pub(crate) fn whole_catalog() -> Option<std::sync::Arc<font_menu::Catalog>> {
     None
 }
 
+/// The fonts, waited for if another thread has them: one may be laying text out or resolving a
+/// font for a moment (they are only set once their scan is done). `None`: not after `wait`.
+fn free_fonts(
+    wait: std::time::Duration,
+) -> Option<std::sync::MutexGuard<'static, bae_text::FontSystem>> {
+    let fonts = FONTS.get()?;
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        match fonts.try_lock() {
+            Ok(fonts) => return Some(fonts),
+            Err(std::sync::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
 /// Use the warmed font collection for a pointer hit without waiting for a font scan.
 pub(crate) fn hit_layout(doc: &TextDocument) -> Option<bae_text::TextLayout> {
     // The viewer asks every frame (bounds, hit tests, the vertical preview):
@@ -119,19 +137,7 @@ pub(crate) fn hit_layout(doc: &TextDocument) -> Option<bae_text::TextLayout> {
     if let Some(layout) = recent.get(doc) {
         return Some(layout.clone());
     }
-    // Another thread may be laying text out or resolving a font for a moment
-    // (the fonts are only set once their scan is done): wait that long.
-    let fonts = FONTS.get()?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(20);
-    let mut fonts = loop {
-        match fonts.try_lock() {
-            Ok(fonts) => break fonts,
-            Err(std::sync::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_micros(200));
-            }
-            Err(_) => return None,
-        }
-    };
+    let mut fonts = free_fonts(std::time::Duration::from_millis(20))?;
     let layout = bae_text::layout_text(&mut fonts, doc);
     recent.insert(doc, layout.clone());
     Some(layout)
@@ -160,19 +166,21 @@ pub(crate) fn font_axes(name: &str) -> Vec<bae_text::FontAxis> {
     axes
 }
 
-/// Where the variable font `name` is on its axes, in the order of [`font_axes`].
+/// Where the variable font `name` is on its axes, in the order of [`font_axes`]. `None`: it is
+/// not known at the moment, another thread has the fonts.
 pub(crate) fn font_place(name: &str) -> Option<Vec<f32>> {
-    let mut fonts = FONTS.get()?.try_lock().ok()?;
+    let mut fonts = free_fonts(std::time::Duration::from_millis(20))?;
     let bae_text::FontMatch::Found(face) = fonts.resolve(name) else {
-        return None;
+        return Some(Vec::new());
     };
-    let place = face.instance?.variation;
+    let place = face.instance.map(|i| i.variation).unwrap_or_default();
     Some(place.into_iter().map(|(_, value)| value).collect())
 }
 
-/// The font `name` at `values` on its axes, by its name.
+/// The font `name` at `values` on its axes, by its name. (What the user has typed is not to be
+/// lost because another thread has the fonts just then: this waits longer.)
 pub(crate) fn font_at(name: &str, values: &[f32]) -> Option<String> {
-    let mut fonts = FONTS.get()?.try_lock().ok()?;
+    let mut fonts = free_fonts(std::time::Duration::from_secs(1))?;
     fonts.name_on_axes(name, values)
 }
 
@@ -324,12 +332,6 @@ impl Panel for CharacterPanel {
             .as_deref()
             .and_then(|c| c.lookup(&font).map(|(i, face)| (&c.families[i], face)));
         let family = active.map_or(font.as_str(), |(f, _)| f.name.as_str());
-        let english =
-            crate::prefs::current(cx.resources).bool(bae_prefs::keys::SHOW_ENGLISH_FONT_NAMES);
-        let missing = missing_label(catalog.is_some(), active.is_none(), &font);
-        let family_shown = missing
-            .as_deref()
-            .unwrap_or_else(|| active.map_or(font.as_str(), |(f, _)| f.shown(english)));
         let face_style = active
             .and_then(|(_, face)| face)
             .map(|face| shown_style(face, &font))
@@ -341,9 +343,7 @@ impl Panel for CharacterPanel {
         let top = ui.cursor().min;
         ui.horizontal(|ui| {
             ui.add_space(4.0);
-            let resp = combo(ui, family_shown, 122.0, tr("Set the font family"));
-            bae_ui::a11y::value_source(&resp, bae_ui::a11y::VERBATIM_VALUE);
-            family_menu(&resp, id.with("family"), cx, family, english, &mut change);
+            font_menu::family_field(ui, id.with("family"), cx, &font, 122.0);
             if let Some(rgb) = color_picker::eyedropper_button(ui, id.with("eyedropper")) {
                 merge(&mut change, self.front_color(Some(rgb)));
             }
@@ -914,71 +914,6 @@ pub(crate) enum Gesture {
     Live,
     /// A drag ended (with or without a change).
     Ended,
-}
-
-/// The font family menu of `resp` (AE: Recent Fonts first): the picked
-/// family's default face goes to `change["font"]`.
-pub(crate) fn family_menu(
-    resp: &egui::Response,
-    id: Id,
-    cx: &PanelContext<'_>,
-    family: &str,
-    english: bool,
-    change: &mut Json,
-) {
-    let catalog = font_menu::catalog();
-    egui::Popup::menu(resp).id(id).show(|ui| {
-        let Some(catalog) = catalog.as_deref() else {
-            ui.spinner();
-            return;
-        };
-        let prefs = crate::prefs::current(cx.resources);
-        let height = match prefs.str("type.font_preview_size") {
-            "medium" => 26.0,
-            "large" => 34.0,
-            "extra_large" => 42.0,
-            _ => 20.0,
-        };
-        let count = prefs.str("type.recent_fonts_count").parse().unwrap_or(0);
-        let recent: Vec<_> = crate::dialogs::project_fonts::recent(cx.resources, count)
-            .iter()
-            .filter_map(|name| catalog.lookup(name).map(|(i, _)| i))
-            .collect();
-        let first = if recent.is_empty() {
-            0
-        } else {
-            recent.len() + 2
-        };
-        // At most the room a small floating panel window has.
-        let room = bae_ui::native_menu::room(ui.ctx()).y - ui.spacing().menu_margin.sum().y;
-        egui::ScrollArea::vertical()
-            .max_height(room.clamp(60.0, 320.0))
-            .show_rows(ui, height, first + catalog.families.len(), |ui, rows| {
-                for row in rows {
-                    if first > 0 && row == 0 {
-                        ui.add_sized([250.0, height], egui::Label::new(tr("Recent Fonts")));
-                        continue;
-                    }
-                    if first > 0 && row == first - 1 {
-                        ui.add_sized([250.0, height], egui::Separator::default().horizontal());
-                        continue;
-                    }
-                    let i = if row < first {
-                        recent[row - 1]
-                    } else {
-                        row - first
-                    };
-                    let f = &catalog.families[i];
-                    let row = font_menu::row(ui, f.shown(english), f.name == family, i, height);
-                    bae_ui::a11y::value_source(&row, bae_ui::a11y::VERBATIM_VALUE);
-                    if row.clicked() {
-                        change["font"] = json!(f.default_face());
-                        crate::dialogs::project_fonts::selected(cx.resources, &f.name);
-                        ui.close();
-                    }
-                }
-            });
-    });
 }
 
 /// The font style menu of `resp`: the faces of the current family.

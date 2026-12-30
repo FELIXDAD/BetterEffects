@@ -12,11 +12,9 @@ use bae_render::Effect;
 /// Whether one of the effects `names` may wait on another process
 /// ([`Effect::may_wait`]).
 pub(crate) fn may_wait(names: &[String], effects: &Registry<dyn Effect>) -> bool {
-    names.iter().any(|name| {
-        effects
-            .get(&bae_render::effect::registry_id(name))
-            .is_some_and(|e| e.may_wait())
-    })
+    names
+        .iter()
+        .any(|name| bae_render::effect::registered(effects, name).is_some_and(|e| e.may_wait()))
 }
 
 /// What [`CompEffects::of`] reads of layers and effects.

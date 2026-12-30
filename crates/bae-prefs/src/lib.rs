@@ -497,9 +497,14 @@ pub mod keys {
     /// BAE: agents may connect to the running app over MCP (the Agent
     /// Activity panel switches it; AE has no such preference).
     pub const AGENT_MCP_ENDPOINT: &str = "agent.mcp_endpoint";
+    /// BAE: its own Quick Search opens with Ctrl+Space, in the place of FX Console.
+    pub const QUICK_SEARCH_BY_BAE: &str = "previews.quick_search_by_bae";
     // Appearance
     /// BAE: the UI language (`system`, `zh-CN`, `en`).
     pub const LANGUAGE: &str = "appearance.language";
+    /// BAE: floating panels are windows of the system's (as in AE), or drawn
+    /// in the main window. Heard at the start.
+    pub const FLOATING_WINDOWS: &str = "appearance.floating_panels_are_windows";
     pub const PATH_POINT_SIZE: &str = "appearance.path_point_and_handle_size";
     pub const COLOR_THEME: &str = "appearance.color_theme";
     /// BAE: the UI skin, a preset's id (`adobe`, `bae`, `nord`, …) or a custom

@@ -2,7 +2,8 @@
 """Saves the animation presets of this folder with After Effects (macOS): build.jsx through tools/ae/ae_script, then the
 XMP after each file's data is cut off (when, and with which program, it was made). `style.ffx`: the layer "stroke keyed"
 of tests/aep/t27.aep.gz, whose styles only After Effects' menu can add; `paint.ffx`: the stroke of the comp "Late" of
-t45.aep.gz, whose path had to be pasted."""
+t45.aep.gz, whose path had to be pasted. `renamed-en.ffx`, `renamed-zh.ffx`: names.jsx in an After Effects in English
+and in the one here, which has to be in Chinese."""
 import gzip
 import json
 import pathlib
@@ -32,6 +33,11 @@ with tempfile.TemporaryDirectory() as folder:
         file = out / f"{name}.jsx"
         file.write_text(f"var OUT = {json.dumps(str(out))};\n{script}")
         subprocess.run([ae_script, file], check=True)
+    for language, option in ("en", ["--english"]), ("zh", []):
+        file = out / f"names-{language}.jsx"
+        preset = json.dumps(str(out / f"renamed-{language}.ffx"))
+        file.write_text(f"var OUT = {preset};\n{(here / 'names.jsx').read_text()}")
+        subprocess.run([ae_script, *option, file], check=True)
     for preset in out.glob("*.ffx"):
         data = preset.read_bytes()
         (here / preset.name).write_bytes(data[: 8 + int.from_bytes(data[4:8], "big")])

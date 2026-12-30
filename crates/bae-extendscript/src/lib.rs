@@ -21,6 +21,7 @@ mod regexp;
 pub mod vm;
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 pub use heap::{Obj, Value};
 pub use parser::{Mixed, OWN, SyntaxError, parse, parse_host, read_otherwise};
@@ -62,6 +63,8 @@ impl std::fmt::Display for ScriptError {
 /// (as AE's "main" engine).
 pub struct Engine {
     pub vm: Vm,
+    /// What reading and compiling the script that ran last took.
+    pub took: [Duration; 2],
 }
 
 impl Default for Engine {
@@ -72,7 +75,10 @@ impl Default for Engine {
 
 impl Engine {
     pub fn new() -> Self {
-        Self { vm: Vm::new() }
+        Self {
+            vm: Vm::new(),
+            took: Default::default(),
+        }
     }
 
     /// Runs a script (`.jsx` source or JSXBIN); its completion is the value
@@ -87,14 +93,17 @@ impl Engine {
             number: None,
             jsxbin,
         };
+        let began = Instant::now();
         let mut script = if jsxbin {
             jsxbin::read(source).map_err(|message| error(message, 0))?
         } else {
             parse(source).map_err(|e| error(format!("SyntaxError: {}", e.message), e.line))?
         };
         script.file = Some(file.into());
+        let read = began.elapsed();
         let code = compile::compile_script(&script, &mut self.vm.atoms)
             .map_err(|e| error(format!("SyntaxError: {}", e.message), e.line))?;
+        self.took = [read, began.elapsed() - read];
         self.vm.file = file.into();
         self.directives(&script.directives)
             .and_then(|()| self.vm.run_script(code))
@@ -183,14 +192,17 @@ impl Engine {
             number: None,
             jsxbin,
         };
+        let began = Instant::now();
         let mut script = if jsxbin {
             jsxbin::read(source).map_err(|message| error(message, 0))?
         } else {
             parse(source).map_err(|e| error(format!("SyntaxError: {}", e.message), e.line))?
         };
         script.file = Some(file.into());
+        let read = began.elapsed();
         let code = compile::compile_body(&script, &mut self.vm.atoms)
             .map_err(|e| error(format!("SyntaxError: {}", e.message), e.line))?;
+        self.took = [read, began.elapsed() - read];
         self.vm.file = file.into();
         let f = Value::Object(self.vm.function_object(code, None));
         self.vm
@@ -217,6 +229,7 @@ impl Engine {
     /// number.
     fn script_error(&mut self, thrown: &Value, file: &str, jsxbin: bool) -> ScriptError {
         let line = self.vm.throw_line;
+        let mut file = file.to_owned();
         let (message, line, number) = match thrown {
             Value::Object(o) if self.vm.heap.get(*o).class == heap::Class::Error => {
                 let text = self.display(thrown);
@@ -226,6 +239,13 @@ impl Engine {
                 };
                 let l = own_number(self.vm.names.line);
                 let number = own_number(self.vm.names.number);
+                // (The file it was thrown in: `$.evalFile` runs others.)
+                if let Some(own @ Value::String(_)) = self
+                    .vm
+                    .get_own(*o, heap::Key::Atom(self.vm.names.file_name))
+                {
+                    file = self.display(&own);
+                }
                 (text, l.unwrap_or(line), number)
             }
             other => (
@@ -237,7 +257,7 @@ impl Engine {
         ScriptError {
             message,
             line,
-            file: file.to_owned(),
+            file,
             number,
             jsxbin,
         }

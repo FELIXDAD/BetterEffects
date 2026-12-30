@@ -314,7 +314,7 @@ impl Evaluate {
             stage: version.stage,
             time,
             rc: Arc::new(rc),
-            errors: comp.errors,
+            errors: comp.all_errors(),
             reads: if version.dynamic {
                 FrameReads::untracked()
             } else {

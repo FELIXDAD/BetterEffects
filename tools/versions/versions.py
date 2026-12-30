@@ -171,6 +171,13 @@ def add_what_is_new(program, project, folder):
     # 0.2.9: the chain of Mask Feather, off.
     mask = next(m["path"] for m in found if "/layers/box/masks/" in m["path"])
     session.call("attr_set", path=mask, attr="feather_unlinked", value=value("bool", True))
+    # 0.2.12: an axis of a variable font in a text animator, as After Effects 26 has it.
+    font = {"darwin": "Skia-Regular", "win32": "Bahnschrift"}.get(sys.platform)
+    if font:
+        text = next(m["path"] for m in found if m["path"].rsplit("/", 1)[1].startswith("AVATAR"))
+        session.script("""for (var i = 1; i <= app.project.numItems; i++) if (app.project.item(i).name == "MAIN") {
+var t = app.project.item(i).layer("optical").property("ADBE Text Properties").property("ADBE Text Document"), v = t.value; v.font = "%s"; t.setValue(v); } "ok";""" % font)
+        session.call("text_animate", layers=[text], property="font_axes", axes=["wght"])
     solid = next(m["path"] for m in found if m["path"].rsplit("/", 1)[1].startswith("threed"))
     if installed:
         session.call("effect_apply", layers=[solid], match_name="org.bae.halftone/halftone")

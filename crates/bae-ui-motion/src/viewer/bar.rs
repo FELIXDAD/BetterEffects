@@ -79,13 +79,15 @@ fn active_title(camera: Option<&str>) -> String {
 }
 
 /// The popup's reset line: AE's `Reset Camera 1` for the active camera layer
-/// (`Reset Hero Camera` when its name lacks "Camera"), else `Reset 3D View`.
+/// (`Reset Hero Camera` when its name lacks "Camera"), `Reset Default Camera`
+/// without one, else `Reset 3D View`.
 fn reset_title(current: View3d, camera: Option<&str>) -> String {
     match (current, camera) {
         (View3d::Active, Some(name)) if name.contains(tr("Camera")) || name.contains("Camera") => {
             tr("Reset @0").replace("@0", name)
         }
         (View3d::Active, Some(name)) => tr("Reset @0 Camera").replace("@0", name),
+        (View3d::Active | View3d::Default, _) => tr("Reset Default Camera").to_owned(),
         _ => tr("Reset 3D View").to_owned(),
     }
 }

@@ -52,7 +52,7 @@ pub enum Op {
     SetEnv(u16, u16, Reg),
     GetGlobal(Reg, Atom),
     SetGlobal(Atom, Reg),
-    /// Host code: a global, else the host library's, else a
+    /// Host code: the host library's, else a global, else a
     /// ReferenceError.
     GetGlobalHost(Reg, Atom),
     /// Host code: a property, else the host library's member of the value
@@ -576,6 +576,19 @@ fn nested_info(f: &Function, info: &mut Info) {
     }
 }
 
+/// Whether a call can be one of `$.evalFile`, whose file sees the variables of the function that
+/// calls it, as `eval` does (`$["evalFile"]`, and `$[…]` with what only the run knows, count too).
+fn loads_a_file(callee: &Expr) -> bool {
+    match callee {
+        Expr::Member(_, name) => &**name == "evalFile",
+        Expr::Index(object, index) => match &**index {
+            Expr::Lit(Lit::String(name)) => name.iter().copied().eq("evalFile".encode_utf16()),
+            _ => matches!(&**object, Expr::Name(n) if &**n == "$"),
+        },
+        _ => false,
+    }
+}
+
 fn expr_info(e: &Expr, info: &mut Info) {
     match e {
         Expr::Lit(_) | Expr::This | Expr::RegExp { .. } | Expr::Unsupported(_) => {}
@@ -594,7 +607,7 @@ fn expr_info(e: &Expr, info: &mut Info) {
             expr_info(i, info);
         }
         Expr::Call(callee, args) => {
-            if matches!(&**callee, Expr::Name(n) if &**n == "eval") {
+            if matches!(&**callee, Expr::Name(n) if &**n == "eval") || loads_a_file(callee) {
                 info.dynamic = true;
             }
             expr_info(callee, info);

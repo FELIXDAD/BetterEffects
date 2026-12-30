@@ -390,6 +390,10 @@ fn mf_codec(format: ExportFormat) -> Option<bae_media::VideoCodec> {
 
 /// Formats the host can encode.
 pub fn format_available(format: ExportFormat) -> bool {
+    #[cfg(target_os = "macos")]
+    if matches!(format, ExportFormat::Hevc | ExportFormat::QuickTimeHevc) {
+        return !bae_media::apple::AvWriterFormat::hevc_encoder_missing();
+    }
     #[cfg(windows)]
     if let Some(codec) = mf_codec(format) {
         return bae_media::media_foundation::encoder_available(codec);
@@ -1782,7 +1786,7 @@ fn unique_name(output: &str, used: &std::collections::HashSet<String>) -> String
 }
 
 /// A file-name-safe version of a comp name.
-fn sanitize(name: &str) -> String {
+pub(crate) fn sanitize(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| match c {
@@ -1990,6 +1994,16 @@ pub(crate) fn failure_message(error: &RenderError, tr: fn(&'static str) -> &'sta
             .replace("{file}", file)
             .replace("{reason}", message),
         RenderError::Gpu(bae_gpu::GpuError::Stopped) => tr(GPU_STOPPED).to_owned(),
+        RenderError::LayerTooLarge {
+            layer,
+            frame: Some(frame),
+            size,
+            limit,
+        } => tr(LAYER_TOO_LARGE)
+            .replace("{frame}", &frame.to_string())
+            .replace("{layer}", layer.name())
+            .replace("{size}", &format!("{} × {}", size[0], size[1]))
+            .replace("{limit}", &limit.to_string()),
         RenderError::NoMemoryAt { frame, .. } => {
             tr(NO_MEMORY).replace("{frame}", &frame.to_string())
         }
@@ -2313,6 +2327,7 @@ const BARS_UNREADABLE: &str = "“{file}” could not be read: colour bars were 
 
 const STYLES_LACK: &str =
     "No graphics card: some styles of layer “{layer}” are missing in frames {frames}";
+const COARSER: &str = "Layer “{layer}” is less sharp in frames {frames}: it needs a larger picture than the graphics card has room for";
 const WITHOUT_OWN_BLUR: &str = "Effect “{effect}” was drawn without the motion blur it makes itself (frames {frames}): the plug-in stopped when it drew it. How the layer moves is blurred as before";
 
 /// The warning for an effect left out of frames.
@@ -2326,10 +2341,15 @@ fn failed_effect(stage: &Stage, failed: &bae_render::FailedEffect) -> String {
         .replace("{layer}", layer.as_deref().unwrap_or(&failed.effect))
         .replace("{frames}", &bae_render::frame_spans(&failed.frames));
     }
-    if failed.message == bae_render::STYLES_NEED_A_CARD {
+    let about = match &*failed.message {
+        bae_render::STYLES_NEED_A_CARD => Some(STYLES_LACK),
+        bae_render::DRAWN_COARSER => Some(COARSER),
+        _ => None,
+    };
+    if let Some(about) = about {
         let layer = PrimPath::new(&failed.effect);
         let layer = layer.map(|l| bae_motion::query::display_name_of(stage, &l));
-        return tr(STYLES_LACK)
+        return tr(about)
             .replace("{layer}", layer.as_deref().unwrap_or(&failed.effect))
             .replace("{frames}", &bae_render::frame_spans(&failed.frames));
     }
@@ -2426,6 +2446,7 @@ fn gpu_stopped() -> RenderError {
 
 const UNREADABLE: &str = "The render stopped at frame {frame}: the footage “{file}” could not be read ({reason}). Check the file, or import it again, then render again.";
 
+const LAYER_TOO_LARGE: &str = "The render stopped at frame {frame}: layer “{layer}” needs an image of {size}, and this graphics card makes them up to {limit} on a side. Make the layer or its effects smaller, or render at a lower resolution.";
 const NO_MEMORY: &str = "There is not enough graphics memory for frame {frame}, so the render stopped there. Close other programs that use the graphics card, render at a lower resolution, or turn off Enable Multi-Frame Rendering in Preferences > Memory & CPU, then render again.";
 const GPU_STOPPED: &str = "The GPU stopped drawing, so the frames would come out black. Save the project and restart BAE, then render again.";
 
@@ -4367,6 +4388,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "效果“{effect}”需要 {asked} 幅画面，显存放不下，只用了 {used} 幅（第 {frames} 帧）",
     ),
     (
+        COARSER,
+        "图层“{layer}”要的图太大，显卡放不下，第 {frames} 帧里它没有那么清楚",
+    ),
+    (
+        LAYER_TOO_LARGE,
+        "渲染停在了第 {frame} 帧：图层“{layer}”要一张 {size} 的图，这块显卡一边最多 {limit}。请把这个图层或它的效果改小，或者用低一档的分辨率渲染。",
+    ),
+    (
         STYLES_LACK,
         "没有显卡：图层“{layer}”的部分样式画不出来，第 {frames} 帧里没有",
     ),
@@ -4418,10 +4447,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "This H.265 (HEVC) video needs a decoder that this computer does not have.",
         "这台电脑没有 H.265（HEVC）的解码器。",
-    ),
-    (
-        "A hardware HEVC encoder is required.",
-        "导出 HEVC 需要硬件编码器。",
     ),
     (
         "The system H.264 encoder is unavailable.",
@@ -4582,6 +4607,11 @@ mod tests {
                 .replace("{layer}", "Map")
                 .replace("{frames}", "0–2, 7")
         );
+        let coarser = missing("/comps/main/layers/Map", bae_render::DRAWN_COARSER);
+        let said = tr(COARSER)
+            .replace("{layer}", "Map")
+            .replace("{frames}", "0–2, 7");
+        assert_eq!(failed_effect(&project.stage, &coarser), said);
         let effect = missing("Swarm", "SMART_RENDER failed (515)");
         assert_eq!(failed_effect(&project.stage, &effect), effect.warning());
     }
@@ -5160,6 +5190,16 @@ mod tests {
         assert_eq!(
             failure_message(&error, zh),
             "无法用 H.264 编码 9000 × 9000 的画面。请改用 HEVC 或 ProRes，或者在输出模块里把尺寸改小。"
+        );
+        let error = RenderError::LayerTooLarge {
+            layer: PrimPath::new("/comps/main/layers/转场").unwrap(),
+            frame: Some(385),
+            size: [12290, 21740],
+            limit: 16384,
+        };
+        assert_eq!(
+            failure_message(&error, zh),
+            "渲染停在了第 385 帧：图层“转场”要一张 12290 × 21740 的图，这块显卡一边最多 16384。请把这个图层或它的效果改小，或者用低一档的分辨率渲染。"
         );
         let error = RenderError::UnreadableFootage {
             file: file.clone(),

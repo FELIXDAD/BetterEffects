@@ -1,11 +1,11 @@
 # 下载和第一次打开
 
-到项目的 [GitHub Releases](https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.11) 下载和你的系统对应的文件。请只从这个发布页下载。
+到项目的 [GitHub Releases](https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.13) 下载和你的系统对应的文件。请只从这个发布页下载。
 
 | 系统 | 下载这个文件 | 要求 |
 | --- | --- | --- |
-| Mac | `BAE-0.2.11-aarch64-macos.dmg` | Apple 芯片（Apple Silicon），macOS 12 或更新版本 |
-| Windows | `BAE-0.2.11-x86_64-windows.zip` | Windows 10 21H2 或更新版本、Windows 11，64 位（x64），支持 Direct3D 12 的显卡 |
+| Mac | `BAE-0.2.13-aarch64-macos.dmg` | Apple 芯片（Apple Silicon），macOS 12 或更新版本 |
+| Windows | `BAE-0.2.13-x86_64-windows.zip` | Windows 10 21H2 或更新版本、Windows 11，64 位（x64），支持 Direct3D 12 的显卡 |
 
 ## Mac
 
@@ -22,7 +22,7 @@
 
 ## 更新
 
-从 0.2.7 起，BAE 自己能更新。更早的版本要像上面那样手动装一次。Windows 上更新一直连不上、提示里有 0x80092012 的，也要手动装一次 0.2.11 或更新的，以后就能自动更新了。
+从 0.2.7 起，BAE 自己能更新。更早的版本要像上面那样手动装一次。Windows 上更新一直连不上、提示里有 0x80092012 的，也要手动装一次 0.2.13 或更新的，以后就能自动更新了。
 
 打开一会儿以后，BAE 会到 GitHub 的发布页看一眼有没有新的正式版，开着时每六小时再看一次。有新版就在后台悄悄下好、检查好，这时你照常干活；播放、渲染和存盘的时候它会停下来让路。全部准备好了，主窗口右下角才出一个小框“BAE 某某版已经准备好”：
 
@@ -41,14 +41,15 @@
 要知道的几件事：
 
 - BAE 只问 GitHub 最新的是哪一版，不发送关于你、你的电脑或工程的任何东西。
-- 平时只下载和你手上这一版不同的部分，大约是整个安装包的十分之一；版本隔得太远，或者 BAE 文件夹里的文件被改过，就下载整个安装包。
+- 平时只下载和你手上这一版不同的部分，大约是整个安装包的十分之一；版本隔得太远，或者 BAE 文件夹里少了文件，就下载整个安装包。
+- 自己改过的 BAE 不会被盖掉：有新版先问你，换成官方版时原来的那份留着。见[让 AI 改 BAE](change-bae.md)。（从 0.2.12 起；更早的版本改过的，先关掉自动检查。）
 - 安装包要有 BAE 的签名才会装。签名不对或下载坏了，会删掉并告诉你。
 - 你放进 BAE 文件夹的插件和脚本不会动。
 - 新版要是启动不了，会自动换回旧版并告诉你原因。
 - Mac 上请先把 BAE 移到“应用程序”。从磁盘映像里直接打开的，或者 BAE 所在的文件夹你没有权限改的，不能自己更新，会给你下载页的链接。
 
-命令行用 `bae update`；`bae update --check` 只看不装。
+命令行用 `bae update`；`bae update --check` 只看不装；改过的 BAE 要加 `--official` 才换。
 
 ## 各版本的说明
 
-系统要求、首次打开的提示和已知问题见各版本的发布说明：[0.2.11](../releases/0.2.11.md) · [0.2.10](../releases/0.2.10.md) · [0.2.9](../releases/0.2.9.md) · [0.2.8](../releases/0.2.8.md) · [0.2.7](../releases/0.2.7.md) · [0.2.6](../releases/0.2.6.md) · [0.2.5](../releases/0.2.5.md) · [0.2.4](../releases/0.2.4.md) · [0.2.3](../releases/0.2.3.md) · [0.2.2](../releases/0.2.2.md) · [0.2.1](../releases/0.2.1.md) · [0.2.0](../releases/0.2.0.md) · [0.1.0](../releases/0.1.0.md) · [0.0.1](../releases/0.0.1.md)
+系统要求、首次打开的提示和已知问题见各版本的发布说明：[0.2.13](../releases/0.2.13.md) · [0.2.12](../releases/0.2.12.md) · [0.2.11](../releases/0.2.11.md) · [0.2.10](../releases/0.2.10.md) · [0.2.9](../releases/0.2.9.md) · [0.2.8](../releases/0.2.8.md) · [0.2.7](../releases/0.2.7.md) · [0.2.6](../releases/0.2.6.md) · [0.2.5](../releases/0.2.5.md) · [0.2.4](../releases/0.2.4.md) · [0.2.3](../releases/0.2.3.md) · [0.2.2](../releases/0.2.2.md) · [0.2.1](../releases/0.2.1.md) · [0.2.0](../releases/0.2.0.md) · [0.1.0](../releases/0.1.0.md) · [0.0.1](../releases/0.0.1.md)

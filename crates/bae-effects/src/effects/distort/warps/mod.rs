@@ -1,12 +1,16 @@
-//! GPU inverse maps for distortion effects, including referenced layers and masks.
+//! GPU maps for distortion effects, including referenced layers and masks.
+mod bezier;
 mod definitions;
 mod style;
 pub(crate) use definitions::entries;
 
-use super::{layer, point};
+use super::{layer, point, whole};
 use crate::{
     Builtin, EffectTarget, TargetEffect, drawn,
-    effects::{image_grid, layer_input},
+    effects::{
+        image_grid::{self, Extent},
+        layer_input,
+    },
     gpu::{self, Resource, UniformWriter},
     ink::Area,
     params::Params,
@@ -135,8 +139,9 @@ impl Effect for Warp {
                 rect(c - r, c + r)
             }
             Kind::BezierWarp => {
-                let (lo, hi) = (1..=12)
-                    .map(|id| point(p, id, origin, size))
+                let (lo, hi) = bezier::patch(p, origin, size)
+                    .into_iter()
+                    .flatten()
                     .fold((origin, origin + size), |(lo, hi), pt| {
                         (lo.min(pt), hi.max(pt))
                     });
@@ -198,7 +203,8 @@ impl TargetEffect for Warp {
         }
         let p = Params::new(&self.def, params);
         let grid = image_grid::grid_scale(params, input);
-        let (_, size) = layer(p, image_grid::pixel_rect(input.rect, 1. / grid));
+        let all = image_grid::pixel_rect(input.rect, 1. / grid);
+        let (_, size) = whole(p, all, Extent::Drawn);
         let [w, h] = shrunk_size(p.f(1), size).map(|n| n as i32);
         let small = IRect::new(0, 0, w, h);
         let small = self.draw(target, params, Kind::CcTilerShrunk, input, None, small)?;
@@ -229,6 +235,14 @@ impl Warp {
         let grid = image_grid::grid_scale(params, input);
         let fallback = image_grid::pixel_rect(input.rect, 1. / grid);
         let (origin, size) = layer(p, fallback);
+        if kind == Kind::BezierWarp {
+            return bezier::draw(target, p, input, roi, origin, size);
+        }
+        // (CC Tiler repeats what was drawn before it: AE 26.2.1.)
+        let (from, all) = match kind {
+            Kind::CcTiler | Kind::CcTilerShrunk => whole(p, fallback, Extent::Drawn),
+            _ => (origin, size),
+        };
         let back = back
             .or_else(|| {
                 let dep = self.layer_input(params)?;
@@ -261,12 +275,7 @@ impl Warp {
         w.i32s(64, &image_grid::rect4(roi))
             .f32s(
                 80,
-                &[
-                    origin.x as f32,
-                    origin.y as f32,
-                    size.x as f32,
-                    size.y as f32,
-                ],
+                &[from.x as f32, from.y as f32, all.x as f32, all.y as f32],
             )
             .u32(96, kind as u32)
             .u32(100, params.store() as u32)
@@ -352,7 +361,7 @@ impl Warp {
             w.f32s(352, &page.map(|n| n as f32));
         }
         if matches!(kind, Kind::CcTiler | Kind::CcTilerShrunk) {
-            w.f32s(352, &shrunk_size(p.f(1), size).map(|n| n as f32));
+            w.f32s(352, &shrunk_size(p.f(1), all).map(|n| n as f32));
         }
         let offset = gpu::push_uniform(&rt, &w);
         let resources = [
@@ -432,6 +441,7 @@ fn pipeline(
     )
 }
 pub(crate) fn prewarm(rt: &gpu::Runtime, format: wgpu::TextureFormat) -> Result<(), RenderError> {
+    bezier::pipelines(rt, format)?;
     for group in 0..GROUPS.len() {
         pipeline(rt, format, group)?;
     }

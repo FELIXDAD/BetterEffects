@@ -211,6 +211,7 @@ fn no_runner() -> catalog::Unused {
     catalog::Unused {
         path: path.unwrap_or_else(|_| name.into()),
         why: format!("{}: it is not there", bae_aex_host::ipc::NO_RUNNER),
+        effects: Vec::new(),
     }
 }
 
@@ -224,6 +225,8 @@ pub struct Again {
     runner: PathBuf,
     dirs: bae_platform::AppDirs,
     known: catalog::Known,
+    /// The list of all effects.
+    installed: Option<bae_app::InstalledEffects>,
     /// One search at a time; the first one is that of the start.
     turn: Arc<parking_lot::Mutex<()>>,
 }
@@ -233,6 +236,18 @@ impl Again {
     /// this lock. The panel must never wait for the scanner.
     pub fn scanning(&self) -> bool {
         self.turn.is_locked()
+    }
+
+    /// Says once more that the plug-in with the effect `match_name` could not be loaded, and why;
+    /// whether that is known.
+    pub fn say_why(&self, match_name: &str) -> bool {
+        let unused = self.known.unused();
+        let of_it = |u: &&catalog::Unused| u.effects.iter().any(|name| name == match_name);
+        let Some(unused) = unused.iter().find(of_it) else {
+            return false;
+        };
+        self.notices.post(unused.notice());
+        true
     }
 
     fn while_scanning<T>(&self, scan: impl FnOnce() -> T) -> T {
@@ -261,6 +276,7 @@ impl Again {
             &cache,
             &folders,
             &self.known,
+            self.installed.as_ref(),
         );
         catalog::Changes {
             found: found + changes.found,
@@ -299,6 +315,8 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
         return;
     };
     let registries = runtime.registries().clone();
+    effect::scene::knows(&registries);
+    effect::hear();
     let notices = runtime.with_host(|h| h.notices().clone());
     let Some(runner) = runner_exe() else {
         // (An antivirus program may have taken it away.)
@@ -325,8 +343,10 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
         runner: runner.clone(),
         dirs: dirs.clone(),
         known: catalog::Known::default(),
+        installed: app.resource::<bae_app::InstalledEffects>().cloned(),
         turn: Arc::default(),
     };
+    let installed = again.installed.clone();
     app.insert_resource(again.clone());
     app.insert_resource(catalog::SaveOnExit(cache.clone()));
     let in_window = reading == Reading::InBackground;
@@ -366,6 +386,9 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
         bae_aex_host::windows::watch(bae_gpu::warm_up::request_redraw);
     }
     pending.publish();
+    if let Some(installed) = installed {
+        installed.read_by(pending.clone());
+    }
     app.insert_resource(pending.clone());
     if let Err(e) = std::thread::Builder::new()
         .name("bae-aex-scan".into())

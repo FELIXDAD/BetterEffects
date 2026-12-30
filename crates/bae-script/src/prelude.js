@@ -531,8 +531,8 @@
     for (var i = 0; i < FEATHER.length; i++) this[FEATHER[i]] = [];
   }
   function KeyframeEase(speed, influence) {
-    if (!Number.isFinite(speed) || !Number.isFinite(influence) || influence < 0.1 || influence > 100)
-      throw new RangeError("invalid keyframe speed or influence");
+    if (!Number.isFinite(speed) || !Number.isFinite(influence)) throw new RangeError("invalid keyframe speed or influence");
+    if (influence < 0.1 || influence > 100) g.__refuse("Constructor", 2, "Value " + influence + " out of range 0.1 to 100.");
     this.speed = speed;
     this.influence = influence;
   }
@@ -711,6 +711,8 @@
     item: { value: function (i) { return typeof i === "number" ? itemAt(itemsOf(this._p), i) : this.items[i]; } },
   });
 
+  // The seconds a frame of an item takes: of a still or a solid one (AE 26.2.1).
+  function frameLength(i) { return i.frameRate > 0 ? 1 / i.frameRate : i.duration === 0 ? 1 : 0; }
   function AVItem(path) { Item.call(this, path); }
   AVItem.prototype = derive(Item.prototype, {
     constructor: { value: AVItem },
@@ -719,7 +721,7 @@
     pixelAspect: { get: function () { return this._i().pixelAspect; } },
     duration: { get: function () { return this._i().duration; } },
     frameRate: { get: function () { return this._i().frameRate; } },
-    frameDuration: { get: function () { var r = this._i().frameRate; return r > 0 ? 1 / r : 0; } },
+    frameDuration: { get: function () { return frameLength(this._i()); } },
     hasVideo: { get: function () { return true; } },
     // The comps with a layer of it, in the project's order.
     usedIn: {
@@ -796,7 +798,7 @@
       },
     },
     frameDuration: {
-      get: function () { var r = this._i().frameRate; return r > 0 ? 1 / r : 0; },
+      get: function () { return frameLength(this._i()); },
       set: function () { rateOf(this, "frameDuration"); },
     },
     pixelAspect: {
@@ -1136,6 +1138,23 @@
     for (; p && p._parent; p = p._parent) depth++;
     return depth;
   }
+  // Properties, groups and effects have two names: `_n` in English, and in Chinese the one of
+  // names.js or `_zh`, what the host says. A script reads the one of the interface (AE) and can
+  // ask by both, in a Chinese AE too, which for effects and their parameters knows only its own.
+  // `en`: another name than `_n`, where that goes with the layer.
+  function chinese(p, en) { return p._zh || __lib.chinese(p._m, en || p._n); }
+  // (Asked once until the project or the run is another: a script goes through thousands of names.)
+  function inChinese() {
+    var r = reads();
+    if (r.chinese === undefined) r.chinese = H("locale") === "zh_CN";
+    return r.chinese;
+  }
+  function shown(p, en) { return inChinese() && chinese(p, en) || en || p._n; }
+  // Every name `p` can be asked for by, the one it shows first.
+  function namesOf(p) {
+    var names = [String(p.name), String(p._n), chinese(p)].concat(p._also);
+    return names.filter(function (name) { return name; });
+  }
   // A property: `attr` on the prim at `path`.
   function Property(path, attr, name, matchName, parent) {
     hide(this, "_p", path);
@@ -1146,7 +1165,7 @@
   }
   Property.prototype = {
     constructor: Property,
-    get name() { return this._n; },
+    get name() { return shown(this); },
     get matchName() { return this._m; },
     get parentProperty() { return this._parent; },
     propertyGroup: propertyGroup,
@@ -1298,20 +1317,39 @@
   INTERP[6613] = "bezier";
   INTERP[6614] = "hold";
 
-  function keyData(p, i) {
-    var k = member(keysOf(p), i - 1);
+  function keyData(p, i, name) {
+    var k = member(keysOf(p), i - 1), count = k ? 0 : size(keysOf(p));
+    if (!k && name && count) g.__refuse(name, 1, "Value " + i + " out of range 1 to " + count + ".");
     if (!k) throw new RangeError("invalid keyframe index");
     return k;
   }
-  // A linear segment's speed per ease dimension (one, along the path, for
-  // spatial values).
-  function segmentSpeeds(a, b, dims) {
-    var dt = b.time - a.time, va = [].concat(a.value), vb = [].concat(b.value);
-    if (dims === 1 && va.length > 1) {
-      var sum = 0;
-      for (var d = 0; d < va.length; d++) sum += (vb[d] - va[d]) * (vb[d] - va[d]);
-      return [Math.sqrt(sum) / dt];
+  // Only a place has a path, and keys that rove on it.
+  function needsPath(p) {
+    if (!/_SPATIAL$/.test(propInfo(p).valueType))
+      throw new Error("After Effects error: This property does not have a spatial PropertyValueType (ThreeD_SPATIAL or TwoD_SPATIAL).");
+  }
+  // How long the way from `a` to `b` is with those tangents. A curve is measured in 127 steps, as
+  // AE does it (26.2.1: four curves to the last of six digits).
+  function wayBetween(a, out, into, b) {
+    var curved = out.concat(into).some(function (v) { return v; }), steps = curved ? 127 : 1, way = 0, last = a;
+    for (var i = 1; i <= steps; i++) {
+      var t = i / steps, u = 1 - t, sum = 0;
+      var here = i === steps ? b : a.map(function (v, d) {
+        return u * u * u * v + 3 * u * u * t * (v + (out[d] || 0)) + 3 * u * t * t * (b[d] + (into[d] || 0)) + t * t * t * b[d];
+      });
+      for (var d = 0; d < here.length; d++) sum += (here[d] - last[d]) * (here[d] - last[d]);
+      way += Math.sqrt(sum);
+      last = here;
     }
+    return way;
+  }
+  // A linear segment's speed per ease dimension: one along the path for a place, for a colour one in
+  // steps of 255, for a path 1 whatever the time.
+  function segmentSpeeds(a, b, dims, type) {
+    if (type === "SHAPE") return [1];
+    var dt = b.time - a.time, va = [].concat(a.value), vb = [].concat(b.value);
+    if (type === "COLOR") return [wayBetween(va, [], [], vb) * 255 / dt];
+    if (dims === 1 && va.length > 1) return [wayBetween(va, a.spatial_out || [], b.spatial_in || [], vb) / dt];
     return va.slice(0, dims).map(function (v, d) { return (vb[d] - v) / dt; });
   }
   function editKey(p, i, fields) {
@@ -1334,12 +1372,13 @@
     // neighbours' slope); without one it reads as the curve uses it, 0 and
     // 33.33%.
     Property.prototype["key" + side + "TemporalEase"] = function (i) {
-      var k = keyData(this, i), e = k["ease_" + field];
-      if (e.length) return e.map(function (v) { return readEase(v.speed, v.influence); });
-      var keys = keysOf(this), type = interpolationOf(this, k, field);
+      var k = keyData(this, i, "key" + side + "TemporalEase"), e = k["ease_" + field], type = interpolationOf(this, k, field);
+      // (An ease from before the side was made linear or hold is none any more.)
+      if (e.length && type === "bezier") return e.slice(0, k.dimensions).map(function (v) { return readEase(v.speed, v.influence); });
+      var keys = keysOf(this);
       var a = side === "In" ? member(keys, i - 2) : k, b = side === "In" ? k : member(keys, i);
       var speeds = type === "linear" && a && b && a.interp_out !== "hold" && b.interp_in !== "hold"
-        ? segmentSpeeds(a, b, k.dimensions) : [];
+        ? segmentSpeeds(a, b, k.dimensions, propInfo(this).valueType) : [];
       var influence = type === "bezier" ? 100 / 3 : 100 / 6;
       return Array.from({length: k.dimensions}, function (_, d) {
         return readEase(speeds[d] || 0, influence);
@@ -1354,6 +1393,7 @@
    ["Roving", "roving", "roving"]].forEach(function (o) {
     Property.prototype["key" + o[0]] = function (i) { return keyData(this, i)[o[1]]; };
     Property.prototype["set" + o[0] + "AtKey"] = function (i, on) {
+      if (!/^Temporal/.test(o[0])) needsPath(this);
       var fields = {};
       fields[o[2]] = !!on;
       editKey(this, i, fields);
@@ -1367,6 +1407,7 @@
     };
   });
   Property.prototype.setSpatialTangentsAtKey = function (i, inTangent, outTangent) {
+    needsPath(this);
     var pad = function (t) { return [Number(t[0]) || 0, Number(t[1]) || 0, Number(t[2]) || 0]; };
     keyData(this, i);
     editKey(this, i, { spatial_in: pad(inTangent), spatial_out: pad(outTangent === undefined ? inTangent : outTangent) });
@@ -1456,10 +1497,16 @@
     return this._parent.property("ADBE Position_" + dimension);
   };
   Property.prototype.setTemporalEaseAtKey = function (i, incoming, outgoing) {
-    var dims = keyData(this, i).dimensions;
+    var dims = keyData(this, i, "setTemporalEaseAtKey").dimensions, info = propInfo(this);
     outgoing = outgoing === undefined ? incoming : outgoing;
-    if (incoming.length !== dims || outgoing.length !== dims) throw new RangeError("invalid number of ease dimensions");
-    editKey(this, i, { ease_in: incoming, ease_out: outgoing, interp_in: "bezier", interp_out: "bezier" });
+    if (!info.interpolates)
+      throw new Error("After Effects error: Can not set temporal ease. BEZIER interpolation required for ease, but not permitted for this property.");
+    [incoming, outgoing].forEach(function (eases, at) {
+      if (eases.length !== dims) g.__refuse("setTemporalEaseAtKey", at + 2, "Value array does not have " + dims + " elements.");
+    });
+    // What goes one way, along a path or between two colours, does not go back on it.
+    var ahead = function (e) { return { speed: info.spatial ? Math.max(0, e.speed) : e.speed, influence: e.influence }; };
+    editKey(this, i, { ease_in: Array.prototype.map.call(incoming, ahead), ease_out: Array.prototype.map.call(outgoing, ahead), interp_in: "bezier", interp_out: "bezier" });
   };
   var markersChosen = new Map();
   function markerProperty(owner) {
@@ -1596,6 +1643,7 @@
   }
   function calledBy(name, key, isGroup, ofList) {
     if (name === key) return true;
+    if (/[^\x00-\x7f]/.test(name)) return false;
     var short = together(ofList ? name.replace(/ \d+$/, "") : name);
     return isGroup && short === key + "s" || short === key && (ofList || !isGroup || !/s$/.test(short));
   }
@@ -1617,10 +1665,13 @@
     // (The one whose name goes with the layer: it is found by that one after the other.)
     kind.can.rotation = kind.can.zRotation = true;
     owner._children().forEach(function (member, i) {
-      var name = String(member.name), short = together(name);
+      var name = String(member._n), short = together(name), others = [chinese(member)].concat(member._also);
       kind.can[name] = kind.can[short] = kind.can[short.replace(/s$/, "")] = true;
+      others = others.filter(function (name) { return name; });
+      others.forEach(function (name) { kind.can[name] = true; });
       var called = [String(member.matchName).toLowerCase()].concat(member._alias || []);
-      if (member._m !== "ADBE Rotate Z") called.push(name.toLowerCase());
+      if (member._m !== "ADBE Rotate Z")
+        called = called.concat([name].concat(others).map(function (name) { return name.toLowerCase(); }));
       called.forEach(function (name) { if (kind.at[name] === undefined) kind.at[name] = i; });
     });
     return FIXED[owner._fixed] = kind;
@@ -1635,8 +1686,10 @@
     try {
       if (owner._fixed !== undefined && kindOf(owner).can[key] !== true) return undefined;
       var list = owner._children();
-      for (var i = 0; i < list.length; i++)
-        if (calledBy(String(list[i].name), key, list[i] instanceof PropertyGroup, ofList)) return list[i];
+      for (var i = 0; i < list.length; i++) {
+        var names = namesOf(list[i]), isGroup = list[i] instanceof PropertyGroup;
+        if (names.some(function (name) { return calledBy(name, key, isGroup, ofList); })) return list[i];
+      }
     } catch (e) {} // One that was deleted has none.
   }
 
@@ -1645,7 +1698,8 @@
     try {
       var table = layer._table();
       for (var i = 0; i < table.length; i++)
-        if (calledBy(table[i][0], key, /Options$|s$/.test(table[i][0]), false)) return table[i][2](layer);
+        if (calledBy(table[i][0], key, /Options$|s$/.test(table[i][0]), false) || __lib.chinese(table[i][1], table[i][0]) === key)
+          return table[i][2](layer);
     } catch (e) {}
   }
 
@@ -1661,7 +1715,7 @@
   function PropertyGroup() {}
   PropertyGroup.prototype = {
     constructor: PropertyGroup,
-    get name() { return this._n; },
+    get name() { return shown(this); },
     get matchName() { return this._m; },
     get parentProperty() { return this._parent; },
     propertyGroup: propertyGroup,
@@ -1700,6 +1754,8 @@
         if (c.name.toLowerCase() === key || String(c.matchName).toLowerCase() === key ||
             (c._alias && c._alias.indexOf(key) >= 0)) return c;
       }
+      for (i = 0; i < list.length; i++)
+        if (namesOf(list[i]).some(function (name) { return name.toLowerCase() === key; })) return list[i];
       return shortNamed(this, String(which)) || null;
     },
     canAddProperty: function () { return false; },
@@ -1777,11 +1833,15 @@
   // Of a layer that is the environment of others; hidden on the rest. (BAE does not keep it.)
   var ENVIRONMENT = [["Appears in Reflections", "ADBE Envir Appear in Reflect", "transform:appears_in_reflections", "appearsInReflections"]];
 
+  // `p` is Rotation, and Z Rotation where `is3D()`.
+  function turned(p, is3D) {
+    hide(p, "_also", [__lib.chinese(p._m, "Z Rotation")]);
+    return Object.defineProperty(p, "name", { get: function () { return shown(p, is3D() ? "Z Rotation" : p._n); } });
+  }
   function transformGroup(layer) {
     var aimed = layer instanceof CameraLayer || layer instanceof LightLayer;
     var t = namedProperties(layer, "Transform", "ADBE Transform Group", (aimed ? AIMED_TRANSFORM : TRANSFORM).concat(ENVIRONMENT), null, function (p) {
-      if (p._m === "ADBE Rotate Z")
-        return Object.defineProperty(p, "name", { get: function () { return aimed || layer.threeDLayer ? "Z Rotation" : p._n; } });
+      if (p._m === "ADBE Rotate Z") return turned(p, function () { return aimed || layer.threeDLayer; });
       return p._m === ENVIRONMENT[0][1] ? shownWhile(p, never, 1) : p;
     });
     // (AE's own defaults are not those of a new layer.)
@@ -1980,6 +2040,7 @@
       made = params.filter(function (p) { return !puppet || p.attr < "param:0004"; }).map(function (p) {
         var one = new Property(e.path, p.attr, p.name, p.matchName, eg);
         hide(one, "_range", p.range);
+        hide(one, "_zh", p.zh);
         // A Dropdown Menu Control's own items count.
         if (e.matchName === "ADBE Dropdown Control" && p.attr === "param:0001")
           Object.defineProperty(one, "_range", { get: function () { return Object.assign({}, p.range, { max: one.propertyParameters.length }); } });
@@ -2002,6 +2063,18 @@
       moveTo: mover("effect.reorder", "effects", e.path),
     });
     hide(eg, "_path", e.path);
+    hide(eg, "_also", e.also);
+    // The mask the effect is limited to (Compositing Options), by its place on the layer, 0
+    // for none; with `place` another. AE's plug-ins have words for it, scripts have none.
+    hide(eg, "__mask", function (place) {
+      var masks = [], all = layer.property("ADBE Mask Parade"), i;
+      for (i = 1; all && i <= all.numProperties; i++) masks.push(all.property(i)._path);
+      if (place) {
+        if (!masks[place - 1]) throw new RangeError("invalid mask index");
+        H("invoke", { id: "attr.set", params: { path: e.path, attr: "compositing:mask", value: { type: "prim_ref", value: masks[place - 1] } } });
+      } else if (place === 0) H("invoke", { id: "attr.clear", params: { path: e.path, attr: "compositing:mask" } });
+      return H("sample", { path: e.path, attr: "compositing:mask" }) || 0;
+    });
     if (puppet) __lib.puppetGroup(e.path, eg);
     return eg;
   };
@@ -2095,7 +2168,10 @@
       canAddProperty: function (name) { return name === "ADBE Mask Atom" || name === "Mask"; },
       addProperty: function (name) {
         if (!masks.canAddProperty(name)) throw new Error("unknown mask type " + name);
-        var path = H("invoke", {id: "mask.create", params: {layer: layer._p, kind: "rect"} }).mask;
+        // As large as what the layer shows, 1 × 1 where that has no size of its own (AE 26.2.1).
+        var s = layer.source || (layer.nullLayer ? { width: 100, height: 100 } : null), w = s ? s.width : 1, h = s ? s.height : 1, none = [[0, 0], [0, 0], [0, 0], [0, 0]];
+        var path = H("invoke", { id: "mask.create", params: { layer: layer._p, kind: "path",
+          path: { vertices: [[0, 0], [0, h], [w, h], [w, 0]], in_tangents: none, out_tangents: none, closed: true } } }).mask;
         return mask(memberAt(rows(), path));
       }
     });
@@ -2292,8 +2368,9 @@
     "ADBE Text Expressible Selector": "expression",
   };
   var SELECTOR_NAMES = {
-    "ADBE Text Selector": "Range Selector ", "ADBE Text Wiggly Selector": "Wiggly Selector ",
-    "ADBE Text Expressible Selector": "Expression Selector ",
+    "ADBE Text Selector": ["Range Selector ", "范围选择器 "],
+    "ADBE Text Wiggly Selector": ["Wiggly Selector ", "摆动选择器 "],
+    "ADBE Text Expressible Selector": ["Expression Selector ", "表达式选择器 "],
   };
   // A Wiggly Selector's properties, in AE's order.
   var WIGGLY = [
@@ -2336,23 +2413,49 @@
     hide(an, "_path", it.path);
     return an;
   }
+  // Its font axes (AE 26), by their places.
+  var FONT_AXIS = "animator:font_axis:";
+  function fontAxes(animator, has, parent) {
+    return has.filter(function (a) { return a.indexOf(FONT_AXIS) === 0; }).map(function (attr) {
+      var tag = attr.slice(FONT_AXIS.length), of = "font_axis_of:" + tag, said = {};
+      if (has.indexOf(of) >= 0)
+        said = JSON.parse(String(fromHost(H("sample", { path: animator, attr: of, preExpression: true }))));
+      return { attr: attr, slot: said.slot || 9, name: said.title || "Font Axis " + (said.name || tag) };
+    }).sort(function (a, b) { return a.slot - b.slot; }).map(function (a) {
+      return new Property(animator, a.attr, a.name, "ADBE Text VF Axis " + a.slot, parent);
+    });
+  }
   function animatorProperties(layer, folder, animator, parent) {
     function make(d) {
       var p = new Property(animator, d[1], d[3], d[0], ap);
       if (d[1] !== "animator:rotation") return p;
-      return Object.defineProperty(p, "name", { get: function () { return layer.threeDPerChar ? "Z Rotation" : p._n; } });
+      return turned(p, function () { return layer.threeDPerChar; });
     }
     var ap = group("Properties", "ADBE Text Animator Properties", parent, function () {
       var has = aeItem(folder, animator).attrs;
-      return ANIMATOR_PROPS.filter(function (d) { return has.indexOf(d[1]) >= 0; }).map(make);
+      return ANIMATOR_PROPS.filter(function (d) { return has.indexOf(d[1]) >= 0; }).map(make).concat(fontAxes(animator, has, ap));
     }, {
       get propertyType() { return g.PropertyType.NAMED_GROUP; },
       canAddProperty: function (name) { return ANIMATOR_PROPS.some(function (d) { return d[0] === name && d[2]; }); },
       addProperty: function (name) {
         var d = ANIMATOR_PROPS.filter(function (d) { return d[0] === name && d[2]; })[0];
-        if (!d) throw new Error("unknown text animator property " + name);
+        if (!d) throw new Error("After Effects error: Can not add a property with name \u201c" + name + "\u201d to this PropertyGroup.");
         H("invoke", { id: "text.animate", params: { animator: animator, property: d[2] } });
         return make(d);
+      },
+      // By its four letters (AE 26.2.1); one that is there already is that one.
+      addVariableFontAxis: function (tag) {
+        if (!arguments.length) throw new Error("After Effects error: Unable to call \u201caddVariableFontAxis\u201d because the call requires 1 parameter.");
+        tag = String(tag);
+        if (!/^[\x20-\x7e]{4}$/.test(tag)) throw new Error("After Effects error: Axis tag must be exactly 4 ASCII characters.");
+        function its() {
+          return fontAxes(animator, aeItem(folder, animator).attrs, ap).filter(function (p) { return p._a === FONT_AXIS + tag; })[0];
+        }
+        var there = its();
+        if (there) return there;
+        if (!H("hasFontAxis", { layer: layer._p, tag: tag })) throw new Error("After Effects error: Variable Font Axis was not found on current font.");
+        H("invoke", { id: "text.animate", params: { animator: animator, property: "font_axes", axes: [tag] } });
+        return its();
       },
     });
     return ap;
@@ -2370,7 +2473,7 @@
         return it.path === path;
       });
       // (One without a name of its own reads as the last part of its path.)
-      return own === null || own === path.slice(path.lastIndexOf("/") + 1) ? SELECTOR_NAMES[matchName] + n : own;
+      return own === null || own === path.slice(path.lastIndexOf("/") + 1) ? SELECTOR_NAMES[matchName][inChinese() ? 1 : 0] + n : own;
     }
     var sg = group("Selectors", "ADBE Text Selectors", parent, function () {
       return selectors().map(function (it) { return selectorGroup(it, sg, nameOf); });
@@ -2589,6 +2692,12 @@
     return new AVLayer(path);
   };
 
+  // The place of the layer another one moves beside.
+  function besideOther(layer, other) {
+    if (other._p === layer._p) throw new Error("After Effects error: Can not move a layer before or after itself.");
+    return other.index;
+  }
+
   var layerSetter = function (field) {
     return function (v) { H("setLayer", { path: this._p, field: field, value: toHost(v) }); };
   };
@@ -2708,11 +2817,11 @@
     moveToBeginning: function () { H("moveLayer", { path: this._p, index: 0 }); },
     moveToEnd: function () { H("moveLayer", { path: this._p, index: 1e9 }); },
     moveBefore: function (other) {
-      var a = this.index, b = other.index;
+      var a = this.index, b = besideOther(this, other);
       H("moveLayer", { path: this._p, index: a < b ? b - 2 : b - 1 });
     },
     moveAfter: function (other) {
-      var a = this.index, b = other.index;
+      var a = this.index, b = besideOther(this, other);
       H("moveLayer", { path: this._p, index: a < b ? b - 1 : b });
     },
     _table: function () { return GROUPS[this._i().kind] || OTHER_GROUPS; },
@@ -2730,9 +2839,11 @@
       if (typeof which === "number") return table[which - 1] ? table[which - 1][2](this) : null;
       var key = String(which).toLowerCase();
       for (i = 0; i < table.length; i++)
-        if (table[i][0].toLowerCase() === key || table[i][1].toLowerCase() === key) return table[i][2](this);
-      // Lenient: transform properties and Source Text directly on the layer.
-      for (i = 0; i < table.length; i++) {
+        if (table[i][0].toLowerCase() === key || table[i][1].toLowerCase() === key || __lib.chinese(table[i][1], table[i][0]) === which)
+          return table[i][2](this);
+      // Lenient: transform properties and Source Text directly on the layer, by their English
+      // names (a Chinese AE has null for the others there).
+      for (i = 0; i < table.length && !/[^\x00-\x7f]/.test(key); i++) {
         if (!table[i][3] || table[i] === AUDIO && !this.hasAudio) continue;
         var p = table[i][2](this).property(which);
         if (p) return p;
@@ -2837,7 +2948,15 @@
     threeDLayer: { get: function () { return this._i().threeD; }, set: function (v) { layerSetter("threeD").call(this, !!v); } },
     adjustmentLayer: { get: function () { return this._i().adjustment; }, set: function (v) { layerSetter("adjustment").call(this, !!v); } },
     motionBlur: { get: function () { return this._i().motionBlur; }, set: function (v) { layerSetter("motionBlur").call(this, !!v); } },
-    collapseTransformation: { get: function () { return this._i().collapseTransformation; }, set: function (v) { layerSetter("collapseTransformation").call(this, !!v); } },
+    // Text and shapes are always drawn anew at their size (AE), and say so.
+    collapseTransformation: {
+      get: function () { return this instanceof TextLayer || this instanceof ShapeLayer || this._i().collapseTransformation; },
+      set: function (v) {
+        if (!this.canSetCollapseTransformation)
+          throw new Error("After Effects error: Can not set collapseTransformation on Layer \u201c" + this.name + "\u201d. Check layer.canSetCollapseTransformation before setting.");
+        layerSetter("collapseTransformation").call(this, !!v);
+      },
+    },
     audioEnabled: { get: function () { return this._i().audioEnabled; }, set: function (v) { layerSetter("audioEnabled").call(this, !!v); } },
     hasAudio: { get: function () { var s = this.source; return !!s && itemHasAudio(s); } },
     audioActive: { get: function () { return this.audioActiveAtTime(this.time); } },
@@ -3006,6 +3125,18 @@
       };
     });
   }
+  // A layer's switches as AE's plug-ins are told of them and set them, by BAE's names: scripts
+  // have no words for some.
+  Object.defineProperty(Layer.prototype, "__switches", { value: function () {
+    var path = this._p;
+    return ["audio_enabled", "effects_enabled", "collapse_transformation", "guide", "environment_layer",
+      "markers_locked", "hide_locked_masks", "time_remap_enabled", "frame_blending"].map(function (a) {
+      return H("sample", { path: path, attr: a });
+    });
+  } });
+  Object.defineProperty(Layer.prototype, "__switch", { value: function (attr, value) {
+    H("set", { path: this._p, attr: attr, value: value });
+  } });
   refuseLocked(Layer.prototype, "name comment startTime inPoint outPoint stretch parent",
     "remove moveToBeginning moveToEnd moveBefore moveAfter setParentWithJump");
   refuseLocked(MediaLayer.prototype, "threeDLayer adjustmentLayer guideLayer blendingMode preserveTransparency " +
@@ -3069,6 +3200,16 @@
     },
     get ocioConfigurationFile() { return H("projectSettings").ocioConfiguration; },
     set ocioConfigurationFile(v) { H("setProjectSettings", { ocioConfiguration: String(v) }); },
+    // What scripts keep in the project (XMP, `lib:AdobeXMPScript`).
+    // There is always a packet, and what is none does not become one.
+    get xmpPacket() {
+      return H("xmpPacket") || '<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>\n<x:xmpmeta xmlns:x="adobe:ns:meta/">\n' +
+        '   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n      <rdf:Description rdf:about=""\n' +
+        '            xmlns:dc="http://purl.org/dc/elements/1.1/"\n            xmlns:xmp="http://ns.adobe.com/xap/1.0/">\n' +
+        '         <dc:format>application/vnd.adobe.aftereffects.project</dc:format>\n' +
+        '         <xmp:CreatorTool>BetterEffects</xmp:CreatorTool>\n      </rdf:Description>\n   </rdf:RDF>\n</x:xmpmeta>\n<?xpacket end="w"?>';
+    },
+    set xmpPacket(v) { H("setProjectSettings", { xmpPacket: /<rdf:RDF[\s>]/.test(String(v)) ? String(v) : "" }); },
     get workingSpace() { return H("projectSettings").workingSpace; },
     // One it does not know is None to AE too, without a word.
     set workingSpace(v) {
@@ -3247,12 +3388,69 @@
   g.BlendingMode = Object.freeze(modes);
   g.KeyframeInterpolationType = KeyframeInterpolationType;
   g.Item = Item;
-  g.BridgeTalk = {
-    appName: "aftereffects",
-    get appLocale() { return app.isoLanguage; },
-    appVersion: app.version,
-    appSpecifier: "aftereffects-" + parseInt(app.version, 10)
-  };
+  // Messages to other Adobe programs, for whom BAE is not there: each of them is one that is not
+  // installed, as they are to an After Effects that is alone (26.2.1). What a script sends to After
+  // Effects itself runs here, at once.
+  function BridgeTalk() {
+    this.sender = "";
+    this.target = "";
+    this.timeout = 0;
+    this.type = "ExtendScript";
+    this.body = "";
+    this.headers = {};
+  }
+  (function () {
+    function here(specifier) { return /^aftereffects(-|$)/i.test(String(specifier)); }
+    function answer(message, handler, type, body) {
+      if (typeof message[handler] !== "function") return;
+      var back = new BridgeTalk();
+      back.type = type;
+      back.sender = message.target;
+      back.target = BridgeTalk.appSpecifier;
+      back.body = String(body);
+      message[handler](back);
+    }
+    var methods = {
+      send: function (timeout) {
+        if (!here(this.target)) {
+          // (Only who waits for the answer hears why.)
+          if (timeout > 0) answer(this, "onError", "Error", "ERROR: TARGET COULD NOT BE LAUNCHED");
+          return false;
+        }
+        var result;
+        try { result = BridgeTalk.onReceive(this); } catch (e) { answer(this, "onError", "Error", e.message); return true; }
+        answer(this, "onResult", "Result", result === undefined ? "" : result);
+        return true;
+      },
+      sendResult: function () { return false; },
+      pump: function () { return false; },
+      toString: function () { return "[object BridgeTalk]"; }
+    };
+    for (var name in methods) Object.defineProperty(BridgeTalk.prototype, name, { value: methods[name], writable: true });
+    __lib.named(BridgeTalk.prototype, "BridgeTalk");
+    var own = {
+      appName: "aftereffects", appVersion: parseInt(app.version, 10) + ".0", appInfo: "", appInstance: "", appStatus: "IDLE"
+    };
+    own.appSpecifier = own.appName + "-" + own.appVersion;
+    for (name in own) Object.defineProperty(BridgeTalk, name, { value: own[name], enumerable: true });
+    Object.defineProperty(BridgeTalk, "appLocale", { get: function () { return app.isoLanguage; }, enumerable: true });
+    var calls = {
+      onReceive: function (message) { return (0, eval)(message.body); },
+      isRunning: here, isInstalled: here, launch: here,
+      getSpecifier: function (name) { return here(name) ? BridgeTalk.appSpecifier : null; },
+      getDisplayName: function (name) { return here(name) ? "Adobe After Effects" : null; },
+      getAppPath: function () { return ""; },
+      getTargets: function () { return []; },
+      getStatus: function (name) { return name === undefined || here(name) ? "IDLE" : "ISNOTINSTALLED"; },
+      ping: function (name) { return here(name) ? "" : "ISNOTINSTALLED"; },
+      bringToFront: function (name) { if (here(name)) app.activate(); },
+      loadAppScript: function () { return false; },
+      updateConnectorCache: function () {},
+      pump: function () { return false; }
+    };
+    for (name in calls) Object.defineProperty(BridgeTalk, name, { value: calls[name], writable: name === "onReceive", enumerable: name === "onReceive" });
+  })();
+  g.BridgeTalk = BridgeTalk;
   g.FolderItem = FolderItem;
   g.AVItem = AVItem;
   g.FootageItem = FootageItem;
@@ -3284,7 +3482,7 @@
     ShapeLayer: ShapeLayer, CameraLayer: CameraLayer, LightLayer: LightLayer, Property: Property,
     PropertyGroup: PropertyGroup, MaskPropertyGroup: MaskPropertyGroup, SolidSource: SolidSource, FileSource: FileSource,
     PlaceholderSource: PlaceholderSource, KeyframeEase: KeyframeEase, Shape: Shape, TextDocument: TextDocument,
-    MarkerValue: MarkerValue, Viewer: Viewer,
+    MarkerValue: MarkerValue, Viewer: Viewer, Layer: Layer,
   };
   for (var c in classes) __lib.named(classes[c].prototype, c);
   // Whether an object is still in the project. AE has two of them (26.2.1): `isValid` is

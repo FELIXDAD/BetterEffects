@@ -35,7 +35,7 @@ use crate::keys::{KeySet, KeysHeld};
 use crate::layers::{CompList, ListTold, ListsHeld};
 use crate::memory::{self, Watch};
 use crate::params::{ParamDescriptor, ParamValue};
-use crate::stay::{Now, Stays};
+use crate::stay::{MenuCommand, Now, Stays};
 use crate::turns::{Turn, Turns};
 use crate::ui::{Rgba, UiAnswer, UiEvent, UiEventKind};
 
@@ -494,6 +494,53 @@ pub struct Moment {
     pub masks: Vec<MaskPath>,
 }
 
+/// A comp of the project while nothing of it is drawn, for a plug-in that asks in idle time:
+/// what the script `CompItem.__scene(time, whole, only)` gives, as JSON.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Scene {
+    /// The comp itself.
+    pub comp: CompInfo,
+    /// Comp time, seconds.
+    pub time: f64,
+    /// Its layers, the top one first, or those of them that were asked for: the ones to be
+    /// told whole with all there is of them, the others with what they are.
+    pub layers: Vec<CompLayer>,
+    /// The masks of those that are told whole and have any, by the layer's id.
+    pub masks: Vec<(u32, Vec<SceneMask>)>,
+}
+
+/// The modes of a mask as BAE writes them, in the order of AE's numbers.
+pub const MASK_MODES: [&str; 7] = [
+    "none",
+    "add",
+    "subtract",
+    "intersect",
+    "lighten",
+    "darken",
+    "difference",
+];
+
+/// What a layer's property tree does not say of a mask.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SceneMask {
+    /// Its own name, or the one BAE made up.
+    pub name: String,
+    /// The place in [`MASK_MODES`].
+    pub mode: u8,
+    /// Its other side counts.
+    pub inverted: bool,
+    /// Nobody changes it.
+    pub locked: bool,
+    /// Its tangents are reckoned from its points.
+    pub roto_bezier: bool,
+    /// Of its points for a variable feather.
+    pub linear_falloff: bool,
+    /// Its motion blur: 0 as the layer's, 1 off, 2 on (AEGP_MaskMBlur).
+    pub blur: u8,
+    /// Of its outline in the viewer: red, green, blue.
+    pub color: [f64; 3],
+}
+
 /// What a plug-in is told of a project OCIO manages the colours of.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OcioNames {
@@ -577,6 +624,23 @@ pub struct Sound {
     /// Left, right, left, right …; silence follows when there are fewer.
     pub pcm: Pcm,
 }
+
+/// A stretch of a layer's sound that a plug-in changes, in stereo samples of the layer's own
+/// time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoundBlock {
+    /// The first one, from the beginning of what the layer shows.
+    pub start: i64,
+    /// How many.
+    pub count: i64,
+    /// Where the layer ends.
+    pub total: i64,
+    /// Samples a second.
+    pub rate: u32,
+}
+
+/// What a stretch of the sound is before the effect: `(start, count)`.
+pub type SoundBefore<'a> = &'a mut dyn FnMut(i64, i64) -> Vec<f32>;
 
 /// The samples of [`Sound`], sent as bytes.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -954,6 +1018,9 @@ pub struct StreamNode {
     pub text: Option<String>,
     /// Keyframed or driven by an expression.
     pub animated: bool,
+    /// The user switched it off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
     /// Of an effect: which it is, one of [`CompLayer::definitions`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub definition: Option<u64>,
@@ -1094,6 +1161,30 @@ pub struct SourceItem {
     /// Its comment in the Project panel.
     #[serde(default)]
     pub comment: String,
+    /// What footage and solids are made of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footage: Option<Footage>,
+}
+
+/// What footage is made of, and how it is read (AE's Footage suite).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Footage {
+    /// Its file; empty: a solid or a placeholder.
+    pub file: String,
+    /// A solid's colour.
+    pub color: Option<[f64; 3]>,
+    /// Frames a second in the file, and those assumed instead (0: the file's). A still and
+    /// sound have none.
+    pub rates: [f64; 2],
+    /// `straight`, `premultiplied`, `ignore`; empty: it has no alpha.
+    pub alpha: String,
+    /// What is opaque is transparent.
+    pub inverted: bool,
+    /// The colour it is multiplied with.
+    pub matte: [u8; 3],
+    /// How often it plays.
+    pub loops: i32,
 }
 
 /// A layer stream's value (AEGP_LayerStream `which`), its components in
@@ -1299,6 +1390,17 @@ pub struct FrameMemory {
     pub mapping: *mut std::ffi::c_void,
 }
 
+/// `shm` as the frame memory `id`.
+pub fn memory_of(shm: &mut Shm, id: u64) -> FrameMemory {
+    FrameMemory {
+        ptr: shm.map.as_mut_ptr(),
+        len: shm.map.len(),
+        id,
+        #[cfg(windows)]
+        mapping: shm.map.section(),
+    }
+}
+
 /// What an effect is, after its global and parameter setup.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EffectInfo {
@@ -1337,13 +1439,25 @@ pub enum DialogAction {
     /// Only PF_Cmd_UPDATE_PARAMS_UI: which controls it shows with the values
     /// there are.
     Update,
+    /// [`DialogAction::Update`] of one the user just added, which may ask for its options
+    /// dialog ([`DialogResult::asks_dialog`]).
+    Added,
     /// Nothing but its sequence setup: what the plug-in keeps of a new one is in
     /// [`DialogResult::kept`].
     New,
+    /// PF_Cmd_GET_EXTERNAL_DEPENDENCIES: the files it needs, in [`DialogResult::message`].
+    Files,
     /// PF_Cmd_EVENT on a control the plug-in draws itself.
     Event(UiEvent),
+    /// PF_Cmd_AUDIO_SETUP, PF_Cmd_AUDIO_RENDER and PF_Cmd_AUDIO_SETDOWN of a stretch of the
+    /// layer's sound; the values are those at its beginning.
+    Sound(SoundBlock),
     /// PF_Cmd_DO_DIALOG.
     Options,
+    /// The dialog of a new one that asked for it: its sequence setup and then
+    /// PF_Cmd_DO_DIALOG. AE (26.2.1) does not add the effect when that is cancelled or fails
+    /// ([`DialogResult::refused`]), and leaves out what it sets of the parameters it was given.
+    First,
     /// PF_Cmd_ABOUT.
     About,
 }
@@ -1356,8 +1470,11 @@ impl DialogAction {
             self,
             DialogAction::Changed(_)
                 | DialogAction::Update
+                | DialogAction::Added
                 | DialogAction::New
                 | DialogAction::Event(_)
+                | DialogAction::Files
+                | DialogAction::Sound(_)
         )
     }
 }
@@ -1366,11 +1483,20 @@ impl DialogAction {
     /// The user may do something in a window of the plug-in's until it answers.
     pub fn may_take_long(self) -> bool {
         match self {
-            DialogAction::Update | DialogAction::New => false,
-            DialogAction::Event(event) => event.kind == UiEventKind::Click,
+            DialogAction::Update
+            | DialogAction::Added
+            | DialogAction::New
+            | DialogAction::Files
+            | DialogAction::Sound(_) => false,
+            DialogAction::Event(event) => {
+                matches!(event.kind, UiEventKind::Click | UiEventKind::Key(_))
+            }
             // (It may say something about the value.)
             DialogAction::Changed(_) => true,
-            DialogAction::Button(_) | DialogAction::Options | DialogAction::About => true,
+            DialogAction::Button(_)
+            | DialogAction::Options
+            | DialogAction::First
+            | DialogAction::About => true,
         }
     }
 }
@@ -1426,6 +1552,10 @@ pub struct DialogResult {
     pub controls: ParamControls,
     /// About text or a message for the user.
     pub message: String,
+    /// `message` is about something that went wrong: the plug-in says so
+    /// (`PF_OutFlag_DISPLAY_ERROR_MESSAGE`), or it failed with it.
+    #[serde(default)]
+    pub is_error: bool,
     /// After a [`DialogAction::Event`].
     pub ui: Option<UiAnswer>,
     /// What the plug-in keeps besides its parameters, if that changed.
@@ -1435,6 +1565,21 @@ pub struct DialogResult {
     /// else did that they go by (`PF_OutFlag_FORCE_RERENDER`, `PF_ForceRerender`).
     #[serde(default)]
     pub again: bool,
+    /// After [`DialogAction::Sound`]: what it sounds like now.
+    #[serde(default)]
+    pub sound: Option<Pcm>,
+    /// Everything the plug-ins draw in the panels is to be drawn again
+    /// (`PF_OutFlag_REFRESH_UI`).
+    #[serde(default)]
+    pub refresh: bool,
+    /// After [`DialogAction::Added`]: it needs its options dialog to work at all
+    /// (`PF_OutFlag_SEND_DO_DIALOG`, which counts only in SEQUENCE_SETUP).
+    #[serde(default)]
+    pub asks_dialog: bool,
+    /// After [`DialogAction::First`]: the user cancelled the dialog, or it failed; `message`
+    /// says why.
+    #[serde(default)]
+    pub refused: bool,
 }
 
 /// Asks the user for a colour, with this title and starting from this one
@@ -1448,6 +1593,10 @@ pub struct PluginScript {
     pub source: String,
     /// The step of the user's it is a part of, if the plug-in began one.
     pub step: Option<UndoStep>,
+    /// It takes BAE a moment, and nobody waits for it: the plug-in asks by itself, in idle
+    /// time. While the user drags something or BAE plays, it has to wait.
+    #[serde(default)]
+    pub can_wait: bool,
 }
 
 /// What a plug-in does between AEGP_StartUndoGroup and AEGP_EndUndoGroup.
@@ -1551,6 +1700,8 @@ pub enum Request {
     },
     /// What the plug-ins that stay are told as it changes. No reply.
     Now(Now),
+    /// The user chose this command ([`MenuCommand::id`]) of a plug-in that stays. No reply.
+    Command(i32),
     /// What the script a plug-in asked to run (a [`Reply::Script`]) gave: its
     /// result as text, or its error.
     ScriptDone {
@@ -1562,6 +1713,8 @@ pub enum Request {
     },
     /// The answer to [`Reply::PickColor`].
     Picked(Option<Rgba>),
+    /// The answer to [`Reply::SoundBefore`].
+    SoundIs(Pcm),
     /// The answer to [`Reply::Asks`].
     Answer(Answer),
     /// An instance is no longer used.
@@ -1569,6 +1722,9 @@ pub enum Request {
         /// Which.
         instance: u64,
     },
+    /// The frame memory goes: its mapping, without which it would stay
+    /// ([`Runner::give_frame_memory_back`]).
+    Unmap,
 }
 
 /// The runner's answer.
@@ -1586,6 +1742,13 @@ pub enum Reply {
         title: String,
         /// The colour it starts from.
         color: Rgba,
+    },
+    /// The plug-in wants this stretch of the sound it changes ([`SoundBefore`]).
+    SoundBefore {
+        /// The first sample.
+        start: i64,
+        /// How many.
+        count: i64,
     },
     /// The user closed the dialog.
     Dialog(DialogResult),
@@ -1628,6 +1791,8 @@ pub enum Reply {
     Asks(Asked),
     /// [`Request::Stay`].
     Stays(Stays),
+    /// The commands in the menus of a plug-in that stays, when they are others. No answer.
+    Commands(Vec<MenuCommand>),
     /// On Windows: this window of the plug-in's (an HWND) is to come before BAE's, which
     /// only the program in front may do. No answer.
     InFront(usize),
@@ -1967,6 +2132,8 @@ pub struct Runner {
     shm_id: u64,
     /// The runner mapped the current `shm`.
     mapped: bool,
+    /// It was told where that is, and may have mapped it whatever it said then.
+    told_where: bool,
     alive: bool,
     /// Tells whether it works on a frame ([`Runner::watch_cpu`]).
     cpu: Option<CpuTime>,
@@ -2132,6 +2299,7 @@ impl Runner {
             shm: None,
             shm_id: 0,
             mapped: false,
+            told_where: false,
             alive: true,
             cpu: None,
             patience: Patience::FRAME,
@@ -2290,10 +2458,43 @@ impl Runner {
         &mut self,
         plugin: PathBuf,
         effect: u32,
+        dialog: Dialog,
+        input: impl FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
+        pick: PickColor<'_>,
+        script: RunScript<'_>,
+    ) -> Result<DialogResult, RunnerError> {
+        let silence = &mut |_, count: i64| vec![0.0; count.max(0) as usize * 2];
+        self.dialog_with_sound(plugin, effect, dialog, input, pick, script, silence)
+    }
+
+    /// Has the plug-in change a stretch of sound ([`DialogAction::Sound`]); `before` is asked
+    /// what it is without it.
+    pub fn sound(
+        &mut self,
+        plugin: PathBuf,
+        effect: u32,
+        dialog: Dialog,
+        script: RunScript<'_>,
+        before: SoundBefore<'_>,
+    ) -> Result<Vec<f32>, RunnerError> {
+        let pick = &mut |_: &str, _| None;
+        let nothing = |_, _| None;
+        let done = self.dialog_with_sound(plugin, effect, dialog, nothing, pick, script, before)?;
+        done.sound
+            .map(|Pcm(sound)| sound)
+            .ok_or_else(|| RunnerError::Failed("it gave no sound".into()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn dialog_with_sound(
+        &mut self,
+        plugin: PathBuf,
+        effect: u32,
         mut dialog: Dialog,
         mut input: impl FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
         pick: PickColor<'_>,
         script: RunScript<'_>,
+        before: SoundBefore<'_>,
     ) -> Result<DialogResult, RunnerError> {
         let within = (!dialog.action.may_take_long()).then_some(self.answer_within);
         let _turn = within.map(|_| self.turn());
@@ -2339,6 +2540,11 @@ impl Runner {
                     let (result, stamp) = script(&asked);
                     self.send(&Request::ScriptDone { result, stamp })?;
                 }
+                Reply::SoundBefore { start, count } => {
+                    let sound = before(start, count);
+                    self.send(&Request::SoundIs(Pcm(sound)))?;
+                }
+                Reply::NeedsSounds(asks) => return Err(RunnerError::NeedsSounds(asks)),
                 Reply::DialogFrame(at, scale) => {
                     let (size, shm) = if let Some((size, pixels)) = input(at, scale) {
                         self.frame_memory(pixels.len())?;
@@ -2731,20 +2937,43 @@ impl Runner {
         let fits = self.frame_memory_fits(len);
         let len = len.next_multiple_of(REGION_ALIGN).max(REGION_ALIGN);
         if !fits {
+            // (Or there would be both until the runner maps the new one.)
+            self.unmap()?;
             let shm = Shm::create(len)
                 .map_err(|e| RunnerError::Failed(format!("cannot make frame memory: {e}")))?;
             self.shm = Some(shm);
             self.shm_id += 1;
             self.mapped = false;
         }
-        let shm = self.shm.as_mut().unwrap();
-        Ok(FrameMemory {
-            ptr: shm.map.as_mut_ptr(),
-            len: shm.map.len(),
-            id: self.shm_id,
-            #[cfg(windows)]
-            mapping: shm.map.section(),
-        })
+        Ok(memory_of(self.shm.as_mut().unwrap(), self.shm_id))
+    }
+
+    /// `shm` is the frame memory from now on, whose number this is: a frame's pictures are in
+    /// it already. (What BAE has of the one before on the GPU has to be gone.)
+    pub fn set_frame_memory(&mut self, shm: Shm) -> Result<u64, RunnerError> {
+        self.unmap()?;
+        self.shm = Some(shm);
+        self.shm_id += 1;
+        Ok(self.shm_id)
+    }
+
+    /// Bytes of frame memory there are.
+    pub fn frame_memory_len(&self) -> usize {
+        self.shm.as_ref().map_or(0, |shm| shm.map.len())
+    }
+
+    /// The frame memory goes, for BAE and for the runner. (What BAE has of it on the GPU
+    /// has to be gone.) The next frame gets a new one.
+    pub fn give_frame_memory_back(&mut self) -> Result<(), RunnerError> {
+        self.unmap()
+    }
+
+    fn unmap(&mut self) -> Result<(), RunnerError> {
+        (self.shm, self.mapped) = (None, false);
+        if std::mem::take(&mut self.told_where) {
+            self.exchange(&Request::Unmap, LOAD_TIMEOUT)?;
+        }
+        Ok(())
     }
 
     /// Whether the frame memory there is stays for a frame of `len` bytes (0:
@@ -2789,6 +3018,7 @@ impl Runner {
                 comp,
                 context,
             };
+            self.told_where = true;
             let reply = self.exchange_frame(&request)?;
             // (All of these come from a runner that has the frame memory.)
             self.mapped |= matches!(

@@ -38,12 +38,18 @@ use menu::{EFFECT_CATEGORIES, MAC_APP_MENU, MENUS};
 #[cfg(test)]
 use zh::MENU_ZH;
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
 pub mod script;
 mod types;
 pub use types::*;
 
 /// The Composition Mini-Flowchart follows the pointer, whatever panel has focus.
 pub const MINI_FLOW: &str = "motion.comp.composition_mini_flowchart";
+
+/// Edit ▸ Quick Apply… finds effects, presets and commands by typing (AE 26.2).
+pub const QUICK_APPLY: &str = "motion.edit.quick_apply";
 
 /// The top-level menus in AE's order: `(English title, entries)`.
 pub fn menus() -> &'static [(&'static str, &'static [Node])] {
@@ -71,6 +77,23 @@ pub fn menu_zh() -> &'static [(&'static str, &'static str)] {
 /// ones no effect module implements).
 pub fn ae_effects() -> &'static [AeEffect] {
     blob::tables().effects
+}
+
+/// The one of [`ae_effects`] with this matchName.
+pub fn ae_effect(match_name: &str) -> Option<&'static AeEffect> {
+    static BY_NAME: LazyLock<HashMap<&'static str, &'static AeEffect>> =
+        LazyLock::new(|| ae_effects().iter().map(|e| (e.match_name, e)).collect());
+    BY_NAME.get(match_name).copied()
+}
+
+/// What puts installed effects in After Effects' order, which is that of their files: plug-ins
+/// that go through them list them so. Those After Effects does not come with are before Adobe's
+/// own, by their match names.
+pub fn installed_order(match_name: &str) -> (u16, &str) {
+    /// The place no effect of After Effects has.
+    const OTHERS: u16 = 76;
+    let place = ae_effect(match_name).map(|e| e.place);
+    (place.unwrap_or(OTHERS), match_name)
 }
 
 /// Every AE default-shortcut command (`docs/reference/ae/shortcuts.json`) plus

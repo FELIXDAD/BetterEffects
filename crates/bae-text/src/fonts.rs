@@ -8,6 +8,7 @@
 //! ([`add_project_fonts`]) go into every font system and win over installed
 //! fonts of the same family.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -133,6 +134,46 @@ pub fn add_project_fonts(fonts: impl IntoIterator<Item = Vec<u8>>) {
 /// ([`add_project_fonts`]): who lists the fonts sees that there are more.
 pub fn project_font_count() -> usize {
     PROJECT_FONT_COUNT.load(Ordering::Acquire)
+}
+
+/// What the projects say their fonts are for ([`bae_model::font_kinds`]), by their names.
+static SCRIPTS: parking_lot::Mutex<BTreeMap<String, u8>> = parking_lot::Mutex::new(BTreeMap::new());
+static SCRIPT_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+/// Takes note of what a text layer says its fonts are for ([`bae_model::FONT_KINDS`]): one that is
+/// not installed is drawn with After Effects' font for that script. The first to say it is right.
+pub fn know_fonts(said: &str) {
+    let mut scripts = SCRIPTS.lock();
+    let before = scripts.len();
+    for (font, [script, _]) in bae_model::font_kinds(said) {
+        scripts.entry(font).or_insert(script);
+    }
+    let count = scripts.len();
+    drop(scripts);
+    if count != before {
+        SCRIPT_COUNT.store(count, Ordering::Release);
+        #[cfg(feature = "render")]
+        bae_render::anim::fonts_changed();
+    }
+}
+
+/// After Effects' font for a script, where a font that is for it is missing (26.2.1, its default fonts:
+/// `app.fonts.getDefaultFontForCTScript`): all of the text, the Latin letters in it too. The one for
+/// Japanese there, for want of Adobe's own, is the Latin one, and has no kana.
+#[cfg(target_os = "macos")]
+fn font_for(script: u8) -> Option<&'static str> {
+    match script {
+        2 => Some("STHeitiTC-Light"),
+        3 => Some("STHeitiSC-Light"),
+        4 => Some("AppleGothic"),
+        _ => None,
+    }
+}
+
+/// (Not measured yet.)
+#[cfg(not(target_os = "macos"))]
+fn font_for(_script: u8) -> Option<&'static str> {
+    None
 }
 
 /// The installed fonts as last scanned again ([`reload_system_fonts`]), and
@@ -292,6 +333,20 @@ pub fn ask_fonts<T>(ask: impl Fn(&mut FontSystem) -> Option<T>) -> Option<T> {
     now()
 }
 
+/// What is to be said of the axis `tag` of the installed font `font` where it is animated
+/// ([`bae_model::font_axis`]), and where that font is on it.
+pub fn place_on_axis(font: &str, tag: &str) -> Option<(bae_model::font_axis::Axis, f64)> {
+    let (axis, at) = ask_fonts(|fonts| fonts.place_on_axis(font, tag))?;
+    let said = bae_model::font_axis::Axis {
+        min: f64::from(axis.min),
+        max: f64::from(axis.max),
+        name: axis.name,
+        title: String::new(),
+        slot: 0,
+    };
+    Some((said, f64::from(at)))
+}
+
 /// Has whoever reads the names of the fonts wait as long as it is there (tests).
 #[doc(hidden)]
 pub fn hold_font_names() -> impl Sized {
@@ -331,7 +386,9 @@ pub fn read_font_names() -> usize {
 
 /// How often the fonts changed: what was laid out before is to be laid out again.
 pub fn fonts_version() -> usize {
-    SYSTEM_SCANS.load(Ordering::Acquire) + project_font_count()
+    SYSTEM_SCANS.load(Ordering::Acquire)
+        + project_font_count()
+        + SCRIPT_COUNT.load(Ordering::Acquire)
 }
 
 /// The process-wide system fonts, scanned once: the renderer's text provider
@@ -926,6 +983,19 @@ impl FontSystem {
         result
     }
 
+    /// The installed font that After Effects draws for `name`, where that is missing and a project says
+    /// what script it is for ([`know_fonts`]). `None`: it is there, or it is the one for Latin, and for
+    /// each other character the one that has it.
+    pub(crate) fn stand_in(&mut self, name: &str) -> Option<&'static str> {
+        if SCRIPT_COUNT.load(Ordering::Acquire) == 0 {
+            return None;
+        }
+        let script = SCRIPTS.lock().get(name).copied()?;
+        let font = font_for(script)?;
+        (self.resolve(name) == FontMatch::Missing && self.resolve(font) != FontMatch::Missing)
+            .then_some(font)
+    }
+
     fn resolve_uncached(&mut self, name: &str) -> FontMatch {
         if name.trim().is_empty() {
             return FontMatch::Missing;
@@ -1241,6 +1311,18 @@ impl FontSystem {
             return Vec::new();
         };
         axes_of(&f)
+    }
+
+    /// The axis `tag` of the font `name`, and where that font is on it.
+    fn place_on_axis(&mut self, name: &str, tag: &str) -> Option<(FontAxis, f32)> {
+        let axis = self.axes(name).into_iter().find(|axis| axis.tag == tag)?;
+        let FontMatch::Found(face) = self.resolve(name) else {
+            return None;
+        };
+        let place = face.instance.iter().flat_map(|i| &i.variation);
+        let at = place.into_iter().find(|(t, _)| t == tag.as_bytes());
+        let at = at.map_or(axis.default, |(_, at)| *at);
+        Some((axis, at))
     }
 
     /// The faces of `families`. (Of two with one name, the first.)

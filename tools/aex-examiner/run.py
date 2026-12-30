@@ -163,7 +163,7 @@ def bae(library, program, runner):
     print(json.dumps(call("tools/call", {"name": "script_run", "arguments": {"source": source}})["structuredContent"]["output"], ensure_ascii=False)[:4000])
     p.stdin.close()
     p.wait(60)
-    for comp, times in (("first", (0, 1)), ("drop", (0.5,)), ("moving", (1,)), ("shaped", (0.5,))):
+    for comp, times in (("first", (0, 1)), ("drop", (0.5,)), ("moving", (1,)), ("blurred", (1,)), ("shaped", (0.5,))):
         for t in times:
             out = folder / f"{comp}{t}.png"
             q = subprocess.run([program, "render", project, "--comp", comp, "--time", str(t), "-o", out], capture_output=True, text=True, env=env, encoding="utf-8", errors="replace")
@@ -179,8 +179,16 @@ def used(library, program, runner):
     (work / "scene.js").write_text("\n".join(line for line in text.splitlines() if not line.startswith("function CHANGE") and not line.startswith("function DRAW")), encoding="utf-8")
     env = dict(os.environ, BAE_AEX_ONLY_PLUGIN_PATH="1", BAE_AEX_PLUGIN_PATH=str(plug_ins), BAE_AEX_RUNNER=str(runner), BAE_EXAMINER=str(folder), EXAMINER_SCENE=str(work / "scene.js"))
     p = subprocess.run([program, "the_examiner_is_answered_while_the_user_works", "--ignored", "--nocapture"], capture_output=True, text=True, env=env, encoding="utf-8", errors="replace")
+    (work / "used.log").write_text(p.stderr, encoding="utf-8")
     print(p.stdout[-3000:], p.stderr[-3000:] if p.returncode else "")
     counted(folder)
+
+
+# What After Effects calls some things in the language it ran in.
+NAMES = {'"根"': '"Root"', '"纯色"': '"solids"', "文件夹": "Folder", "合成": "Composition", "素材": "Footage", '"形状图层 1"': '"Shape Layer 1"', '"颜色"': '"Color"',
+         '"<空文本图层> 2"': '"<empty text layer> 2"', '"<空文本图层>"': '"<empty text layer>"',
+         # (A null of BAE's has no source to carry its name.)
+         '"" kind 0 flags 0x10007': '"a null" kind 0 flags 0x10007'}
 
 
 def read(path, last=False):
@@ -189,6 +197,9 @@ def read(path, last=False):
     for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
         if line and not line.startswith("#"):
             name, about, when, err, value = (line.split("\t") + [""] * 5)[:5]
+            if name in ("AEGP Item Suite", "AEGP Footage Suite", "AEGP Layer Suite", "AEGP Stream Suite"):
+                for theirs, ours in NAMES.items():
+                    about, value = about.replace(theirs, ours), value.replace(theirs, ours)
             for one in when.split(", "):
                 if last:
                     said[name, about, one].clear()

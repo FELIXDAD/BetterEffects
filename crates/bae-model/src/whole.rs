@@ -3,7 +3,8 @@
 //! value and the keyframes a person had given the property: the strongest opinion
 //! counts as a whole, so those were hidden. (Since then such an edit begins with
 //! what is shown: [`Transaction::apply_edit_to`](crate::Transaction::apply_edit_to).)
-//! What such versions left in a project is completed here.
+//! What such versions left in a project is completed here. An agent can also have taken the
+//! value and the keyframes away, and left the expression: the document knows of what was there.
 
 use std::sync::atomic::Ordering;
 
@@ -22,7 +23,7 @@ fn says_only_an_expression(spec: &AttrSpec) -> bool {
 impl Stage {
     /// What `sublayer` says about the attribute, when that is only an expression,
     /// with the value and the keyframes that are said below it. `None` when it
-    /// says more, or there is nothing below.
+    /// says more, or did before those were taken away in it, or there is nothing below.
     pub fn made_whole(
         &self,
         sublayer: &SublayerId,
@@ -36,7 +37,8 @@ impl Stage {
             .filter_map(says)
             .find(|s| !says_only_an_expression(s))?;
         let has = below.value.is_some() || !below.keyframes.is_empty();
-        has.then(|| AttrSpec {
+        let taken = has && self.sublayer(sublayer)?.has_taken_away(path, attr, below);
+        (has && !taken).then(|| AttrSpec {
             expression: own.expression.clone(),
             ..below.clone()
         })

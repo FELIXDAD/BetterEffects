@@ -9,7 +9,7 @@ use objc2::encode::{Encode, Encoding};
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{class, msg_send, sel};
 
-use super::{EVERY, Next, bae_in_front, tick};
+use super::{EVERY, Next, PANEL, bae_in_front, tick};
 use crate::host::dialog;
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -195,6 +195,20 @@ pub(super) fn begin(_: usize) {
     }
 }
 
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    pub(super) fn CGEventSourceKeyState(source: i32, key: u16) -> bool;
+}
+
+/// `CGEventSourceKeyState` as the plug-in has it ([`super::program`]): while BAE is in front,
+/// what BAE acts on itself is not pressed ([`super::keys`]).
+pub(super) unsafe extern "C" fn key_state(source: i32, key: u16) -> bool {
+    // SAFETY: asks for a key.
+    let pressed = |key: i32| unsafe { CGEventSourceKeyState(source, key as u16) };
+    let key = i32::from(key);
+    pressed(key) && !(super::keys::are_kept(key, pressed) && bae_in_front() && !in_front())
+}
+
 /// Whether this process is the one in front.
 pub(super) fn in_front() -> bool {
     // SAFETY: NSApp's method, on the main thread.
@@ -249,6 +263,95 @@ fn give_back() {
         } else {
             msg_send![bae, activateWithOptions: 0usize]
         };
+    }
+}
+
+/// A window for a panel of the plug-in's. It is closed and shown again, and never goes.
+#[derive(Clone, Copy)]
+pub(crate) struct Window(usize);
+
+impl Window {
+    pub(crate) fn new(title: &str) -> Option<Window> {
+        /// With a title, closed and resized by the user, and the small title of a panel.
+        const STYLE: usize = 1 | 2 | 8 | 16;
+        let [width, height] = PANEL.map(f64::from);
+        // SAFETY: on the main thread; a window that never goes.
+        let window = unsafe {
+            let new: *mut AnyObject = msg_send![class!(NSPanel), alloc];
+            let window: *mut AnyObject = msg_send![
+                new,
+                initWithContentRect: Rect([0.0, 0.0, width, height]),
+                styleMask: STYLE,
+                backing: 2usize,
+                defer: false,
+            ];
+            if window.is_null() {
+                return None;
+            }
+            let _: () = msg_send![window, setReleasedWhenClosed: false];
+            // (The process is hardly ever the one in front.)
+            let _: () = msg_send![window, setHidesOnDeactivate: false];
+            let _: () = msg_send![window, center];
+            Window(window as usize)
+        };
+        window.set_title(title);
+        window.float(true);
+        Some(window)
+    }
+
+    fn object(self) -> *mut AnyObject {
+        self.0 as *mut AnyObject
+    }
+
+    pub(crate) fn handle(self) -> *mut c_void {
+        self.0 as *mut c_void
+    }
+
+    /// The view the plug-in fills.
+    pub(crate) fn view(self) -> *mut c_void {
+        // SAFETY: a window that never goes, on the main thread.
+        let view: *mut AnyObject = unsafe { msg_send![self.object(), contentView] };
+        view.cast()
+    }
+
+    pub(crate) fn set_title(self, title: &str) {
+        let title = std::ffi::CString::new(title.replace('\0', "")).unwrap_or_default();
+        // SAFETY: as above; the text ends in NUL.
+        unsafe {
+            let text: *mut AnyObject =
+                msg_send![class!(NSString), stringWithUTF8String: title.as_ptr()];
+            let _: () = msg_send![self.object(), setTitle: text];
+        }
+    }
+
+    pub(crate) fn show(self, on: bool) {
+        let none: *mut AnyObject = std::ptr::null_mut();
+        // SAFETY: as above.
+        unsafe {
+            let _: () = match on {
+                true => msg_send![self.object(), orderFrontRegardless],
+                false => msg_send![self.object(), orderOut: none],
+            };
+        }
+    }
+
+    pub(crate) fn is_shown(self) -> bool {
+        // SAFETY: as above.
+        unsafe { msg_send![self.object(), isVisible] }
+    }
+
+    pub(crate) fn has_keys(self) -> bool {
+        // SAFETY: as above.
+        unsafe { msg_send![self.object(), isKeyWindow] }
+    }
+
+    /// Above BAE's windows, or among those of other programs.
+    pub(crate) fn float(self, on: bool) {
+        const NORMAL: isize = 0;
+        const FLOATING: isize = 3;
+        let level = if on { FLOATING } else { NORMAL };
+        // SAFETY: as above.
+        let _: () = unsafe { msg_send![self.object(), setLevel: level] };
     }
 }
 

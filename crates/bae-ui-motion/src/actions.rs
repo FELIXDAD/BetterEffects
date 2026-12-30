@@ -4962,6 +4962,10 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                             .iter()
                             .all(|l| switch_on(stage, l, "time_remap_enabled"));
                         cx.invoke_with("layer.time_remap", json!({"layers": timed, "enabled": on}));
+                        // Its row is listed then.
+                        if on {
+                            crate::reveal::time_remap(stage, &mut s, &timed);
+                        }
                     }
                     ids::TIME_REVERSE => {
                         cx.invoke_with("layer.time_reverse", json!({ "layers": timed }));
@@ -5216,7 +5220,9 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 let Some(l) = query::owning_layer(stage, &e.prim) else {
                     continue;
                 };
-                if !selected.is_empty() && !selected.contains(&l) {
+                // (Those of the comps in it are not in its Timeline.)
+                let here = query::owning_comp(stage, &l).as_ref() == Some(&info.path);
+                if !here || !selected.is_empty() && !selected.contains(&l) {
                     continue;
                 }
                 let prop = (e.prim, e.attr);
@@ -5865,6 +5871,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Delete Without Confirmation", "删除而没有确认"),
     // The undo name of `layer.replace_source`.
     ("Replace Layer Source", "替换图层源"),
+    ("Replace Footage Usage", "替换素材用法"),
     (
         "Switch Between Current and Last Accessed Composition",
         "在当前和上次访问的合成之间切换",

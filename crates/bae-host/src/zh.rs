@@ -172,6 +172,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "3D 网格的置换（After Effects 26 起才有）",
     ),
     (
+        "the font axes of a text animator (After Effects 26 and later)",
+        "文字动画制作工具的字体轴（After Effects 26 起才有）",
+    ),
+    (
         "Invert Slice of a mesh (After Effects 26 and later)",
         "3D 网格的反转切片（After Effects 26 起才有）",
     ),

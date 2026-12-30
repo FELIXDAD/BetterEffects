@@ -31,8 +31,8 @@ impl Scene {
         }
     }
 
-    /// The user gives the slider `Do` of `effect` the value `n`.
-    fn change(&mut self, effect: &str, n: i64) {
+    /// The user gives the slider `Do` of `effect` the value `n`, where the time is `seconds`.
+    fn change(&mut self, effect: &str, seconds: f64, n: i64) {
         const DO: u32 = 2;
         let value = json!({"type": "int", "value": n});
         let set = json!({"path": effect, "attr": format!("param:{DO:04}"), "value": value});
@@ -40,13 +40,13 @@ impl Scene {
         assert!(!matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
         let request = dialog::Request {
             effect: PrimPath::new(effect).unwrap(),
-            time: bae_model::Time::ZERO,
+            time: bae_model::Time::from_seconds(seconds),
             action: dialog::DialogAction::Changed(DO),
             step: None,
         };
         let stage = self.h.state().doc.stage().reading_copy();
         let asked = std::thread::spawn(move || {
-            let no_window = || unreachable!("a quiet question draws nothing");
+            let no_window = || None;
             dialog::run(&stage, request, 0, |_| {}, no_window, None)
         });
         while !asked.is_finished() {
@@ -85,6 +85,11 @@ fn the_examiner_is_answered_while_the_user_works() {
     let woken = std::sync::Mutex::new(woken);
     scripts::run_here(move || woken.lock().unwrap().send(()).unwrap());
     let h = gui_with(gui);
+    // (For the frames the plug-in asks for.)
+    let desktop = (h.state().app).resource::<bae_ui_motion::script_services::Desktop>();
+    if let (Some(desktop), Some(gpu)) = (desktop, gpu()) {
+        desktop.use_gpu(&gpu);
+    }
     let mut scene_now = Scene { h, wakes };
     let begins = "var SAID = []; function say(t) { SAID.push(t); } function DRAW() {}";
     scene_now.script("scene", begins).unwrap();
@@ -106,7 +111,9 @@ fn the_examiner_is_answered_while_the_user_works() {
         };
         let path = scene_now.script("scene", &format!("{effect}._path"));
         let path = path.unwrap().as_str().unwrap().to_owned();
-        scene_now.change(&path, n.parse().unwrap());
+        let time = format!("{effect}.propertyGroup(2).containingComp.time");
+        let time = scene_now.script("scene", &time).unwrap().as_f64();
+        scene_now.change(&path, time.unwrap_or(0.0), n.parse().unwrap());
         changes += 1;
     }
     println!("{changes} changes");

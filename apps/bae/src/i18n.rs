@@ -263,6 +263,10 @@ const ZH: &[(&str, &str)] = &[
         "“{layer}” has too many shapes to be drawn: it is missing in the picture.",
         "“{layer}”的图形太多，画不出来，画面里没有这一层。",
     ),
+    (
+        "“{layer}” is less sharp here: it needs a larger picture than the graphics card has room for.",
+        "“{layer}”要的图太大，显卡放不下，这里没有那么清楚。",
+    ),
     ("Plug-ins", "插件"),
     ("Added by You", "自己添加"),
     (

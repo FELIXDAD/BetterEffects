@@ -7,8 +7,9 @@ use bae_model::ColdSort as _;
 use bae_model::commands::{
     CreatePrim, CreatePrimParams, CreateTextAnimator, CreateTextAnimatorParams, PathOutput,
 };
+use bae_model::font_axis::{self, Axis};
 use bae_model::schema::TEXT_AXIS_PREFIX;
-use bae_model::{Command, CommandError, PrimPath, PrimType, Transaction, Value};
+use bae_model::{Command, CommandError, PrimPath, PrimType, Time, Transaction, Value};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -104,6 +105,42 @@ pub fn animator_properties(property: &str) -> Option<Vec<(&'static str, Value)>>
 /// What Per-character 3D adds to an animator with Rotation.
 pub(crate) const TURNS: [&str; 2] = ["animator:rotation_x", "animator:rotation_y"];
 
+const ANIMATOR: &str = "Animator";
+
+fn numbered(n: u32) -> String {
+    format!("{} {n}", crate::names::localized(ANIMATOR))
+}
+
+/// The name of a new animator on `layer`: the one after the highest number there (AE), in the
+/// language new items are named in.
+pub fn next_name(stage: &bae_model::Stage, layer: &PrimPath) -> String {
+    let number = |animator: &PrimPath| -> Option<u32> {
+        let name = shown_name(stage, animator);
+        let n = name.strip_prefix(crate::names::localized(ANIMATOR))?;
+        n.strip_prefix(' ')?.parse().ok()
+    };
+    let there = animators_of(stage, layer);
+    numbered(there.iter().filter_map(number).max().unwrap_or(0) + 1)
+}
+
+/// The name of `animator` in the Timeline. (Those the window made before 0.2.12 have none of
+/// their own: they go by their place.)
+pub fn shown_name(stage: &bae_model::Stage, animator: &PrimPath) -> String {
+    let named = stage
+        .prim(animator)
+        .and_then(|v| query::static_value(&v, "name"));
+    if let Some(name) = named
+        .as_ref()
+        .and_then(Value::as_str)
+        .filter(|n| !n.is_empty())
+    {
+        return name.to_owned();
+    }
+    let layer = query::owning_layer(stage, animator);
+    let place = layer.and_then(|l| animators_of(stage, &l).iter().position(|a| a == animator));
+    place.map_or_else(|| animator.name().to_owned(), |i| numbered(i as u32 + 1))
+}
+
 /// The animators of a text layer, in order.
 pub fn animators_of(stage: &bae_model::Stage, layer: &PrimPath) -> Vec<PrimPath> {
     layer
@@ -155,7 +192,11 @@ pub struct AnimateTextParams {
     #[serde(default)]
     pub animator: Option<PrimPath>,
     /// `font_axes`: the variable font axes (OpenType tags such as `wght`) to
-    /// animate (Animate Text > Variable Font Axes).
+    /// animate (Animate Text > Variable Font Axes). Each becomes
+    /// `animator:font_axis:<tag>`, the number the axis goes to (a weight of 700),
+    /// beginning with where the text's font is; it stays between the font's least
+    /// and greatest. (`animator:axis:<tag>` of projects of BAE up to 0.2.11 is an
+    /// offset from there: it can be changed, new ones are not made.)
     #[serde(default)]
     pub axes: Vec<String>,
     /// anchor_point, position, scale, skew, rotation (under Per-character 3D all three),
@@ -181,14 +222,13 @@ impl Command for AnimateText {
             if p.axes.is_empty() {
                 return Err(fail("no font axes to animate"));
             }
-            let mut out = Vec::new();
             for tag in &p.axes {
                 if tag.len() != 4 || !tag.is_ascii() {
                     return Err(fail(format!("`{tag}` is not a font axis tag")));
                 }
-                out.push((format!("{TEXT_AXIS_PREFIX}{tag}"), Value::Float(0.0)));
             }
-            out
+            // (Its number is each layer's own: `add_axis`.)
+            Vec::new()
         } else {
             animator_properties(&p.property)
                 .ok_or_else(|| fail(format!("unknown text animator property `{}`", p.property)))?
@@ -201,6 +241,13 @@ impl Command for AnimateText {
             Some(a) => query::owning_layer(tx.stage(), a).into_iter().collect(),
             None => p.layers.clone(),
         };
+        // Asked before anything is made: a font that has no such axis has nothing to animate.
+        let axes = match p.property == "font_axes" {
+            true => (layers.iter())
+                .map(|layer| axes_of(tx.stage(), layer, &p.axes))
+                .collect::<Result<Vec<_>, _>>()?,
+            false => Vec::new(),
+        };
         for layer in &layers {
             let mut tags: Vec<String> = animators_of(tx.stage(), layer)
                 .iter()
@@ -208,14 +255,17 @@ impl Command for AnimateText {
                 .flat_map(|v| {
                     v.attr_names()
                         .into_iter()
-                        .filter_map(|n| n.strip_prefix(TEXT_AXIS_PREFIX).map(str::to_owned))
+                        .filter_map(|n| {
+                            let new = n.strip_prefix(font_axis::PREFIX);
+                            new.or(n.strip_prefix(TEXT_AXIS_PREFIX)).map(str::to_owned)
+                        })
                         .collect::<Vec<_>>()
                 })
                 .collect();
             tags.extend(p.axes.iter().cloned());
             tags.cold_sort();
             tags.dedup();
-            if tags.len() > 8 {
+            if tags.len() > font_axis::MOST {
                 return Err(fail(
                     "This text layer has reached the maximum supported number of animated variable font axes (8).",
                 ));
@@ -229,6 +279,7 @@ impl Command for AnimateText {
                     crate::util::ensure_unlocked(tx.stage(), [layer])?;
                     let n = animators_of(tx.stage(), layer).len() + 1;
                     let folder = crate::util::child(layer, ANIMATORS)?;
+                    let shown = next_name(tx.stage(), layer);
                     let name =
                         query::unique_child_name(tx.stage(), &folder, &format!("animator_{n}"));
                     let created = CreateTextAnimator.run(
@@ -238,13 +289,17 @@ impl Command for AnimateText {
                             name,
                         },
                     )?;
+                    set(tx, &created.path, "name", Value::String(shown))?;
                     out.push(created.path);
                 }
                 out
             }
         };
-        for a in &animators {
+        for (i, a) in animators.iter().enumerate() {
             crate::util::ensure_unlocked(tx.stage(), [a])?;
+            for (tag, axis, at) in axes.get(i).into_iter().flatten() {
+                add_axis(tx, a, tag, axis.clone(), *at)?;
+            }
             // Per-character 3D: Rotation comes as X, Y and Z Rotation (AE).
             let mut props = props.clone();
             if p.property != "rotation_z"
@@ -266,6 +321,64 @@ impl Command for AnimateText {
         }
         Ok(AnimatorsOutput { animators })
     }
+}
+
+/// The axes `tags` of the fonts of text `layer`: what is said of each, and where the first font that
+/// has it is on it.
+fn axes_of(
+    stage: &bae_model::Stage,
+    layer: &PrimPath,
+    tags: &[String],
+) -> Result<Vec<(String, Axis, f64)>, CommandError> {
+    let doc = crate::text_paste::document_at(stage, layer, Time::ZERO);
+    let doc = doc.ok_or_else(|| fail("the layer has no text"))?;
+    let fonts = std::iter::once(&doc.style).chain(doc.runs.iter().map(|run| &run.style));
+    let mut fonts: Vec<&str> = fonts.map(|style| style.font.as_str()).collect();
+    fonts.dedup();
+    let axis = |tag: &String| {
+        let found = (fonts.iter()).find_map(|font| bae_text::place_on_axis(font, tag));
+        let (axis, at) = found.ok_or_else(|| {
+            fail(format!(
+                "the text's font has no axis `{tag}`, or is not on this computer: install it first, or give \
+                 the animator the number yourself: attr.set `{}{tag}` on it (a weight: 1 to 1000)",
+                font_axis::PREFIX
+            ))
+        })?;
+        Ok((tag.clone(), axis, at))
+    };
+    tags.iter().map(axis).collect()
+}
+
+/// Whether the text of `layer` has a font with the axis `tag`.
+pub fn has_axis(stage: &bae_model::Stage, layer: &PrimPath, tag: &str) -> bool {
+    axes_of(stage, layer, &[tag.to_owned()]).is_ok()
+}
+
+/// Gives `animator` the axis `tag` where the font is on it, in After Effects' next free place. One
+/// it has stays as it is.
+fn add_axis(
+    tx: &mut Transaction<'_>,
+    animator: &PrimPath,
+    tag: &str,
+    axis: Axis,
+    at: f64,
+) -> Result<(), CommandError> {
+    let attr = format!("{}{tag}", font_axis::PREFIX);
+    if crate::query::attr_spec(tx.stage(), animator, &attr).is_some() {
+        return Ok(());
+    }
+    let there = tx.stage().prim(animator);
+    let there = there.map(|view| font_axis::all(&view)).unwrap_or_default();
+    let taken = |slot: u8| {
+        there
+            .iter()
+            .any(|(_, a)| a.as_ref().is_some_and(|a| a.slot == slot))
+    };
+    let slot = (1..=u8::MAX).find(|slot| !taken(*slot)).unwrap_or(0);
+    // (First what is said of it: the number is kept within that.)
+    let of = format!("{}{tag}", font_axis::OF_PREFIX);
+    set(tx, animator, &of, Axis { slot, ..axis }.value())?;
+    set(tx, animator, &attr, Value::Float(at))
 }
 
 // ---------------------------------------------------------------------------

@@ -351,6 +351,25 @@ pub(crate) fn documents(
     })
 }
 
+/// What the text engine data `btdk` says of its fonts besides their names, of those that are not plain
+/// Latin ones ([`bae_model::font_kinds`]).
+pub(crate) fn font_kinds(btdk: &[u8]) -> std::collections::BTreeMap<String, bae_model::FontKind> {
+    let root = parse(btdk);
+    let fonts = root.as_ref().and_then(|r| r.at(&["0", "1", "0"]));
+    let said = |font: &Cos<'_>| {
+        let font = font.at(&["0", "0"])?;
+        let number = |key: &str| font.at(&[key]).and_then(Cos::number).map(|n| n as u8);
+        let kind = [number("1").unwrap_or(0), number("2").unwrap_or(1)];
+        let name = font.at(&["0"]).and_then(Cos::text)?;
+        (kind != [0, 1]).then(|| (name.to_owned(), kind))
+    };
+    fonts
+        .map_or(&[][..], Cos::array)
+        .iter()
+        .filter_map(said)
+        .collect()
+}
+
 /// AE's text engine data with numbered keys (AE CS6 on).
 fn current_documents(
     root: &Cos<'_>,

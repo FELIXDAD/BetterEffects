@@ -21,8 +21,8 @@ use bae_aex_host::ipc::{
 use bae_aex_host::params::ParamValue;
 use bae_aex_host::pipl::PluginKind;
 use bae_aex_runner::host::{
-    Around, Asks, Editors, Instance, Module, Pick, When, World, corner_to_world, layer_corner,
-    moved_point, read_plugin,
+    Around, Asks, Editors, Frames, Instance, Module, Pick, Sounding, When, World, corner_to_world,
+    layer_corner, moved_point, read_plugin,
 };
 use bae_aex_runner::{eprintln, general};
 use bae_ipc::shm::Mapping;
@@ -724,6 +724,7 @@ fn scan_cli() -> u8 {
         skipped,
         unread,
         general,
+        fx_console,
     } = bae_aex_host::scan::scan(&folders);
     for f in &folders {
         println!("folder {}", f.display());
@@ -758,6 +759,12 @@ fn scan_cli() -> u8 {
     }
     for f in &general {
         println!("general plug-in {}", f.display());
+    }
+    if let Some(f) = fx_console {
+        println!(
+            "FX Console, which BAE has a window of its own for {}",
+            f.display()
+        );
     }
     for s in &skipped {
         println!("skipped {s}");
@@ -831,9 +838,10 @@ impl State {
                 }
                 Err(e) => Reply::Failed(e.to_string()),
             },
-            Request::Dialog { .. } | Request::DialogPixels { .. } | Request::Picked(_) => {
-                Reply::Failed("unexpected dialog request".into())
-            }
+            Request::Dialog { .. }
+            | Request::DialogPixels { .. }
+            | Request::Picked(_)
+            | Request::SoundIs(_) => Reply::Failed("unexpected dialog request".into()),
             Request::Answer(_) => Reply::Failed("an answer to no question".into()),
             Request::Render {
                 instance,
@@ -1024,8 +1032,13 @@ impl State {
             Request::Idle { .. }
             | Request::Stay { .. }
             | Request::Now(_)
+            | Request::Command(_)
             | Request::ScriptDone { .. } => {
                 Reply::Failed("idle time is served by the runner's loop".into())
+            }
+            Request::Unmap => {
+                self.shm = None;
+                Reply::Done
             }
             Request::Forget { instance } => {
                 self.kept.0.remove(&instance);
@@ -1110,7 +1123,9 @@ fn serve() -> u8 {
     // in AE: a crash in one's GLOBAL_SETDOWN would take the others with it.
     let mut quiet: Vec<((std::path::PathBuf, u32), Module)> = Vec::new();
     let mut editors = Editors::default();
+    let mut sounding = Sounding::default();
     let mut kept = AllKept::default();
+    let pictures = Pictures::default();
     let _last = SetDown;
     let mut turn = general::turn();
     if let (Ok(output), Ok(mut input)) = (output.try_clone(), input.try_clone()) {
@@ -1155,6 +1170,7 @@ fn serve() -> u8 {
                 if quiet.last().is_none_or(|(k, _)| *k != key) {
                     if let Some((_, module)) = quiet.last() {
                         module.close_all(std::mem::take(&mut editors));
+                        module.end_sound(std::mem::take(&mut sounding));
                     }
                     let loaded = match quiet.iter().position(|(k, _)| *k == key) {
                         Some(i) => Ok(quiet.remove(i)),
@@ -1179,15 +1195,27 @@ fn serve() -> u8 {
                 let mut script = scripts_through(line.clone());
                 let answer = bae_aex_runner::with_scripts(&mut script, || match dialog.action {
                     DialogAction::Event(event) => {
-                        let pick = pick_through(line);
-                        let frames = Asks::none().frames;
+                        let pick = pick_through(line.clone());
+                        let frames = frames_through(line, pictures.clone());
                         module.event(&mut editors, *dialog, event, Asks { frames, pick })
                     }
-                    _ => module.answer(*dialog, Asks::none()),
+                    DialogAction::Sound(block) => {
+                        let mut before = sound_through(line);
+                        module.sound(&mut sounding, *dialog, block, &mut before)
+                    }
+                    _ => {
+                        let frames = frames_through(line, pictures.clone());
+                        let asks = Asks {
+                            frames,
+                            ..Asks::none()
+                        };
+                        module.answer(*dialog, asks)
+                    }
                 });
                 match answer {
                     Ok(mut r) => {
                         r.again = bae_aex_runner::host::wants_frames_again();
+                        r.refresh = bae_aex_runner::host::wants_panels_again();
                         if let Some(KeptData(data)) = r.kept.clone() {
                             kept.0.insert(instance, Kept::new(data));
                         }
@@ -1209,31 +1237,8 @@ fn serve() -> u8 {
                 let line = Arc::new(Mutex::new((pipe, input)));
                 let pick = pick_through(line.clone());
                 let mut script = scripts_through(line.clone());
-                let mut mapping: Option<Mapping> = None;
-                let frames = move |at, scale| {
-                    let mut line = line.lock().ok()?;
-                    let _turn = general::turn();
-                    let (pipe, input) = &mut *line;
-                    write_message(pipe, &Reply::DialogFrame(at, scale)).ok()?;
-                    let bytes = read_message(input).ok()?;
-                    let Request::DialogPixels { size: [w, h], shm } =
-                        serde_json::from_slice(&bytes).ok()?
-                    else {
-                        return None;
-                    };
-                    if let Some(spec) = shm {
-                        mapping = Some(spec.open().ok()?);
-                    }
-                    let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
-                    if len == 0 {
-                        return None;
-                    }
-                    Some(([w, h], mapping.as_ref()?.get(..len)?.to_vec()))
-                };
-                let asks = Asks {
-                    frames: Box::new(frames),
-                    pick,
-                };
+                let frames = frames_through(line, Pictures::default());
+                let asks = Asks { frames, pick };
                 let module = match Module::for_dialog(&plugin, effect as usize, dialog.owner) {
                     Ok(module) => module,
                     Err(e) => return u8::from(send(&mut output, &failure(e)).is_err()),
@@ -1243,6 +1248,7 @@ fn serve() -> u8 {
                 let reply = match answer {
                     Ok(mut r) => {
                         r.again = bae_aex_runner::host::wants_frames_again();
+                        r.refresh = bae_aex_runner::host::wants_panels_again();
                         Reply::Dialog(r)
                     }
                     Err(e) => failure(e),
@@ -1312,6 +1318,41 @@ fn scripts_through(
     }
 }
 
+/// The memory BAE puts the pictures a plug-in asks for into: said once, until it is another.
+type Pictures = Arc<Mutex<Option<Mapping>>>;
+
+/// Asks BAE for the layer at a time, for a window or a control of the plug-in's.
+fn frames_through(
+    line: Arc<
+        Mutex<(
+            impl io::Write + Send + 'static,
+            impl io::Read + Send + 'static,
+        )>,
+    >,
+    pictures: Pictures,
+) -> Frames {
+    Box::new(move |at, scale| {
+        let mut line = line.lock().ok()?;
+        let _turn = general::turn();
+        let (pipe, input) = &mut *line;
+        write_message(pipe, &Reply::DialogFrame(at, scale)).ok()?;
+        let bytes = read_message(input).ok()?;
+        let Request::DialogPixels { size: [w, h], shm } = serde_json::from_slice(&bytes).ok()?
+        else {
+            return None;
+        };
+        let mut memory = pictures.lock().ok()?;
+        if let Some(spec) = shm {
+            *memory = Some(spec.open().ok()?);
+        }
+        let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+        if len == 0 {
+            return None;
+        }
+        Some(([w, h], memory.as_ref()?.get(..len)?.to_vec()))
+    })
+}
+
 /// Asks BAE for a colour the user picks, over the pipes requests come through.
 fn pick_through(
     line: Arc<
@@ -1332,6 +1373,27 @@ fn pick_through(
             _ => None,
         }
     })
+}
+
+/// What a layer sounds like before the effect, from BAE.
+fn sound_through(
+    line: Arc<
+        Mutex<(
+            impl io::Write + Send + 'static,
+            impl io::Read + Send + 'static,
+        )>,
+    >,
+) -> impl FnMut(i64, i64) -> Option<Vec<f32>> {
+    move |start, count| {
+        let mut line = line.lock().ok()?;
+        let (pipe, input) = &mut *line;
+        let _turn = general::turn();
+        write_message(pipe, &Reply::SoundBefore { start, count }).ok()?;
+        match serde_json::from_slice(&read_message(input).ok()?).ok()? {
+            Request::SoundIs(Pcm(sound)) => Some(sound),
+            _ => None,
+        }
+    }
 }
 
 /// `r` moved by `by` pixels.

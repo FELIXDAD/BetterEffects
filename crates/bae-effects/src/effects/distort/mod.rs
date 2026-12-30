@@ -5,6 +5,7 @@ mod reach;
 pub(crate) mod warps;
 mod wave_noise;
 
+use crate::effects::image_grid::{Extent, drawn_over, extent, layer_rect};
 use crate::{
     Builtin, EffectTarget, TargetEffect, common, drawn, gpu, params::Params, rust_builtin,
 };
@@ -13,7 +14,7 @@ use bae_model::{EffectDef, Time, Value};
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError};
 pub(crate) use catalog::entries as builtins;
 pub use catalog::options_zh;
-use glam::{DMat3, DVec2, DVec3};
+use glam::{DAffine2, DMat3, DVec2, DVec3};
 use gpu::{Binding, KernelKey, KernelSource, Resource, UniformWriter};
 use std::sync::Arc;
 
@@ -35,6 +36,16 @@ enum Kind {
     PowerPin,
 }
 
+impl Kind {
+    /// What its sizes in percent, its waves and its maps go by.
+    fn goes_by(self) -> Extent {
+        match self {
+            Kind::WaveWarp | Kind::Twirl | Kind::PolarCoordinates | Kind::Ripple => Extent::Grown,
+            _ => Extent::Layer,
+        }
+    }
+}
+
 struct Distortion {
     kind: Kind,
     def: EffectDef,
@@ -50,6 +61,19 @@ fn layer(p: Params<'_>, input: IRect) -> (DVec2, DVec2) {
     (
         DVec2::new(r.x0 as f64, r.y0 as f64) * s,
         DVec2::new(r.width() as f64, r.height() as f64) * s,
+    )
+}
+
+/// [`layer`], or what the effect goes by in its place ([`Extent`]). Points are the layer's all
+/// the same.
+fn whole(p: Params<'_>, input: IRect, of: Extent) -> (DVec2, DVec2) {
+    let all = extent(p.p, of);
+    if p.p.layer_bounds.is_empty() || all == layer_rect(p.p) {
+        return layer(p, input);
+    }
+    (
+        DVec2::new(all.x0 as f64, all.y0 as f64),
+        DVec2::new(all.width() as f64, all.height() as f64),
     )
 }
 
@@ -230,6 +254,21 @@ impl Effect for Distortion {
         self.kind == Kind::Transform
     }
 
+    fn moved(&self, params: &EffectParams<'_>) -> Option<bae_render::effect::Moved> {
+        if self.kind != Kind::Transform {
+            return None;
+        }
+        let p = Params::new(&self.def, params);
+        let (origin, size) = layer(p, params.layer_bounds);
+        let to = self.matrix(p, origin, size);
+        let shutter = self.blur(p, origin, size).into_iter();
+        (to.determinant() != 0.).then(|| bae_render::effect::Moved {
+            to: DAffine2::from_mat3(to),
+            shutter: shutter.map(|(_, m)| DAffine2::from_mat3(m)).collect(),
+            opacity: (p.f(8) / 100.) as f32,
+        })
+    }
+
     fn parameter_times(&self, p: &EffectParams<'_>) -> Vec<Time> {
         if self.kind != Kind::Transform {
             return Vec::new();
@@ -253,6 +292,7 @@ impl Effect for Distortion {
         if input.is_empty() {
             return input;
         }
+        let input = drawn_over(params, self.kind.goes_by(), input);
         let p = Params::new(&self.def, params);
         let (origin, size) = layer(p, input);
         match self.kind {
@@ -510,7 +550,8 @@ impl Distortion {
             &[input.rect.x0, input.rect.y0, input.rect.x1, input.rect.y1],
         )
         .i32s(16, &[roi.x0, roi.y0, roi.x1, roi.y1]);
-        for (i, f) in [origin.x, origin.y, size.x, size.y].into_iter().enumerate() {
+        let (from, all) = whole(p, input.rect, self.kind.goes_by());
+        for (i, f) in [from.x, from.y, all.x, all.y].into_iter().enumerate() {
             w.f32(32 + 4 * i, f as f32);
         }
         w.f32(52, params.scale as f32)

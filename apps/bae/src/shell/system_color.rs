@@ -108,6 +108,7 @@ mod win {
 
     impl bae_ui::color_picker::SystemPicker for Dialog {
         fn open(&self, rgb: [f64; 3], _title: &str) {
+            let _away = crate::shell::dialogs::in_a_window();
             let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
             let mut custom = self.custom.lock().unwrap();
             let mut dialog = CHOOSECOLORW {

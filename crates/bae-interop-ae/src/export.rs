@@ -17,6 +17,8 @@ use bae_model::ColdSort as _;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
+use bae_model::font_axis::{self, Axis};
+use bae_model::schema::TEXT_AXIS_PREFIX;
 use bae_model::{
     AttrSpec, FrameRate, PrimPath, PrimSpec, PrimTree, PrimType, Specifier, Stage, Time, Value,
 };
@@ -36,6 +38,9 @@ pub const GRAD_STOPS: &str = "ae:gradientColorStops";
 /// the rest, no midpoints.
 pub const GRAD_OPACITY_STOPS: &str = "ae:gradientOpacityStops";
 
+/// Of a font's name and an axis' four letters: how far the axis goes, and where the font is on it.
+pub type PlaceOnAxis = fn(&str, &str) -> Option<(Axis, f64)>;
+
 /// Where the exported file goes and where the project's relative paths start.
 #[derive(Clone, Debug, Default)]
 pub struct ExportOptions {
@@ -44,6 +49,9 @@ pub struct ExportOptions {
     pub output_dir: Option<PathBuf>,
     /// The project folder: the start of the project's own `file:relative`.
     pub project_dir: Option<PathBuf>,
+    /// Where a font is on one of its axes, by the font's name and the axis' tag: what a font axis of
+    /// BAE up to 0.2.11 is counted from. Without it those are not in the file.
+    pub place_on_axis: Option<PlaceOnAxis>,
 }
 
 /// The interchange document of the whole project on `stage`.
@@ -223,6 +231,55 @@ struct Exporter {
     source_styles: HashMap<String, PrimTree>,
     /// 3D models (BAE path) → the animations in their files.
     model_clips: HashMap<String, Vec<(String, f64)>>,
+    /// Of the text layer the prims now are of.
+    text: TextAxes,
+}
+
+/// What of a text layer its animators' older font axes are counted from.
+#[derive(Default)]
+struct TextAxes {
+    /// The fonts it is set in, at any time; none where an expression may choose others.
+    fonts: Vec<String>,
+    /// The tag of each font axis its animators have, as often as they have it.
+    moved: Vec<String>,
+}
+
+impl TextAxes {
+    fn of(layer: &PrimTree) -> Self {
+        let mut out = Self::default();
+        if let Some(text) = layer.spec.attrs.get("text:source") {
+            let docs = text
+                .value
+                .iter()
+                .chain(text.keyframes.values().map(|k| &k.value));
+            for doc in docs {
+                if let Value::TextDocument(doc) = doc {
+                    let styles = std::iter::once(&doc.style);
+                    for style in styles.chain(doc.runs.iter().map(|run| &run.style)) {
+                        out.fonts.push(style.font.clone());
+                    }
+                }
+            }
+            let styled = |e: &bae_model::Expression| {
+                let source = e.source.to_lowercase();
+                source.contains("font") || source.contains("style")
+            };
+            if text.expression.as_ref().is_some_and(styled) {
+                out.fonts.clear();
+            }
+        }
+        out.fonts.cold_sort();
+        out.fonts.dedup();
+        let folder = layer.children.iter().filter(|c| c.name == "animators");
+        for animator in folder.flat_map(|folder| &folder.children) {
+            out.moved
+                .extend(animator.spec.attrs.keys().filter_map(|name| {
+                    let new = name.strip_prefix(font_axis::PREFIX);
+                    Some(new.or(name.strip_prefix(TEXT_AXIS_PREFIX))?.to_owned())
+                }));
+        }
+        out
+    }
 }
 
 /// What a prim's times are relative to.
@@ -279,6 +336,35 @@ fn layout_of(tree: &PrimTree) -> Layout {
 
 fn static_value<'a>(tree: &'a PrimTree, attr: &str) -> Option<&'a Value> {
     tree.spec.attrs.get(attr)?.value.as_ref()
+}
+
+/// Whether the text animator `tree` selects every character, all of it, at all times: it has no
+/// selector, or only Range Selectors as they are when they are added.
+fn selects_all(tree: &PrimTree) -> bool {
+    let whole = |selector: &PrimTree| {
+        let is = |attr: &str, usual: Value| {
+            let spec = selector.spec.attrs.get(attr);
+            spec.is_none_or(|spec| {
+                spec.keyframes.is_empty()
+                    && spec.expression.is_none()
+                    && spec.value.as_ref().is_none_or(|value| *value == usual)
+            })
+        };
+        let word = |text: &str| Value::Enum(text.into());
+        is("selector_type", word("range"))
+            && is("enabled", Value::Bool(true))
+            && is("mode", word("add"))
+            && is("shape", word("square"))
+            && [
+                ("start", 0.0),
+                ("end", 100.0),
+                ("offset", 0.0),
+                ("amount", 100.0),
+            ]
+            .into_iter()
+            .all(|(attr, usual)| is(attr, Value::Float(usual)))
+    };
+    tree.children.iter().all(whole)
 }
 
 /// The settings both BAE and the file call the same (interchange §6).
@@ -827,6 +913,10 @@ impl Exporter {
         } else if prim_type == "Comp" {
             self.stats[0] += 1;
         }
+        if prim_type == "Layer" {
+            self.text = TextAxes::of(tree);
+        }
+        let mut offsets = Vec::new();
         let mut attrs = bae_model::AttrMap::new();
         let aims = prim_type == "Layer"
             && matches!(
@@ -868,6 +958,27 @@ impl Exporter {
                 }
                 continue;
             }
+            // A font axis of BAE up to 0.2.11: After Effects' number (below, after the others).
+            if prim_type == "TextAnimator" && name.starts_with(TEXT_AXIS_PREFIX) {
+                offsets.push((name.clone(), spec));
+                continue;
+            }
+            // An axis an older BAE only kept of the `.aep`: as what is read of it now.
+            if prim_type == "TextAnimator" && name.starts_with(font_axis::KEPT_PREFIX) {
+                let one = self.property(spec, Conv::Same, &ctx);
+                if let Some((tag, one)) = crate::aep::kept_font_axis(name, &one) {
+                    let place = self.options.place_on_axis;
+                    let mut places = self.text.fonts.iter().map(|font| place?(font, &tag));
+                    if let Some((mut axis, _)) = places.find_map(|found| found) {
+                        let slot = name[font_axis::KEPT_PREFIX.len()..].parse();
+                        axis.slot = slot.unwrap_or_default();
+                        let said = AttrSpec::with_value(axis.value());
+                        attrs.insert(format!("{}{tag}", font_axis::OF_PREFIX).into(), said);
+                    }
+                    attrs.insert(format!("{}{tag}", font_axis::PREFIX).into(), one);
+                    continue;
+                }
+            }
             // A published property's attribute, in AE's words.
             if prim_type == "EssentialProperty" && name == "target_attr" {
                 let target = match static_value(tree, "target") {
@@ -904,6 +1015,26 @@ impl Exporter {
             if let Some((name, spec)) = self.attr(prim_type, name, spec, path, layout, &ctx) {
                 attrs.insert(name.into(), spec);
             }
+        }
+        for (name, spec) in offsets {
+            if !self.offset_axis(&name, spec, selects_all(tree), &ctx, &mut attrs) {
+                self.unsupported(
+                    "no_ae_equivalent",
+                    path,
+                    Some(&name),
+                    "an offset After Effects' font axis has no one number for",
+                );
+            }
+        }
+        // (More than After Effects has: two people added some at once.)
+        let axes = attrs
+            .keys()
+            .filter(|name| name.starts_with(font_axis::PREFIX));
+        let more = axes.skip(font_axis::MOST).map(|name| name.to_string());
+        for name in more.collect::<Vec<_>>() {
+            attrs.remove(&name);
+            let why = "a text animator of After Effects has eight font axes at most";
+            self.unsupported("no_ae_equivalent", path, Some(&name), why);
         }
         // How it is drawn, whether it says so or not.
         if aims {
@@ -1100,6 +1231,12 @@ impl Exporter {
         if kept_out_of_ae(prim_type, name) {
             return None;
         }
+        // A font axis, and what is said of it: `aep::font_axes` writes them.
+        if prim_type == "TextAnimator"
+            && (name.starts_with(font_axis::PREFIX) || name.starts_with(font_axis::OF_PREFIX))
+        {
+            return Some((name.to_owned(), self.property(spec, Conv::Same, ctx)));
+        }
         // The animation a 3D model plays: AE has its number.
         if prim_type == "Layer" && name == "model:clip" {
             let chosen = spec.value.as_ref().and_then(Value::as_str).unwrap_or("");
@@ -1220,6 +1357,60 @@ impl Exporter {
             "AE has no property or setting for this attribute",
         );
         None
+    }
+
+    /// Puts the font axis `name` of BAE up to 0.2.11, an offset from where the text's font is, into
+    /// `attrs` as After Effects' number; whether that is the same: all of the text's fonts are at one
+    /// place on the axis, and nothing else moves it. What is beyond an end of the axis is drawn as
+    /// that end: of characters that are all selected (`all`) that end is the number, but not on the way there.
+    fn offset_axis(
+        &mut self,
+        name: &str,
+        spec: &AttrSpec,
+        all: bool,
+        ctx: &Ctx,
+        attrs: &mut bae_model::AttrMap,
+    ) -> bool {
+        let tag = &name[TEXT_AXIS_PREFIX.len()..];
+        let once = self.text.moved.iter().filter(|moved| *moved == tag).count() == 1;
+        let (Some(place), true, None) = (self.options.place_on_axis, once, &spec.expression) else {
+            return false;
+        };
+        let mut places = self.text.fonts.iter().map(|font| place(font, tag));
+        let Some((mut axis, own)) = places.next().flatten() else {
+            return false;
+        };
+        if !places.all(|other| other.is_some_and(|(_, at)| at == own)) {
+            return false;
+        }
+        let mut out = self.property(spec, Conv::Same, ctx);
+        // (Where the key before is on its way to, and where that ends up.)
+        let mut before: Option<(f64, f64)> = None;
+        let mut put = |value: &mut Value, stays: bool| {
+            let to = own + value.as_f64().unwrap_or_default();
+            let end = to.clamp(axis.min, axis.max);
+            let same =
+                before.is_none_or(|(was, was_end)| (was, to) == (was_end, end) || was_end == end);
+            before = (!stays).then_some((to, end));
+            *value = Value::Float(end);
+            same && (all || to == end)
+        };
+        let mut same = out.value.iter_mut().all(|value| put(value, true));
+        for key in out.keyframes.values_mut() {
+            let stays = key.interp_out == bae_model::Interpolation::Hold;
+            same &= put(&mut key.value, stays);
+        }
+        if !same {
+            return false;
+        }
+        let there = attrs
+            .keys()
+            .filter(|name| name.starts_with(font_axis::PREFIX));
+        axis.slot = there.count() as u8 + 1;
+        let said = AttrSpec::with_value(axis.value());
+        attrs.insert(format!("{}{tag}", font_axis::OF_PREFIX).into(), said);
+        attrs.insert(format!("{}{tag}", font_axis::PREFIX).into(), out);
+        true
     }
 
     /// A property value: converted values, key times in comp time, references followed.
@@ -1462,6 +1653,43 @@ mod tests {
         t
     }
 
+    /// As it is added a selector takes all characters; with anything else set, not all or not wholly.
+    #[test]
+    fn only_a_selector_as_it_was_added_selects_all() {
+        let tree = |children| PrimTree {
+            name: "a".into(),
+            spec: Default::default(),
+            children,
+        };
+        let animator = |selector: &[(&str, AttrSpec)]| {
+            let mut child = tree(Vec::new());
+            for (name, spec) in selector {
+                child.spec.attrs.insert((*name).into(), spec.clone());
+            }
+            tree(vec![child])
+        };
+        let is = |value: Value| AttrSpec::with_value(value);
+        let mut keyed = is(Value::Float(100.0));
+        let key = bae_model::Keyframe::linear(Value::Float(0.0));
+        keyed.keyframes.insert(Time::ZERO, key);
+        assert!(selects_all(&tree(Vec::new())));
+        assert!(selects_all(&animator(&[])));
+        assert!(selects_all(&animator(&[
+            ("end", is(Value::Float(100.0))),
+            ("name", is(Value::String("Range Selector 1".into()))),
+        ])));
+        for (name, spec) in [
+            ("end", is(Value::Float(50.0))),
+            ("amount", is(Value::Float(50.0))),
+            ("end", keyed),
+            ("selector_type", is(Value::Enum("wiggly".into()))),
+            ("mode", is(Value::Enum("subtract".into()))),
+            ("enabled", is(Value::Bool(false))),
+        ] {
+            assert!(!selects_all(&animator(&[(name, spec)])), "{name}");
+        }
+    }
+
     /// Text selectors in AE's places: a Range Selector's range in Index
     /// units, a Wiggly Selector's properties at its top level.
     #[test]
@@ -1538,7 +1766,7 @@ mod tests {
             &st,
             &ExportOptions {
                 output_dir: Some(abs("/media/out")),
-                project_dir: None,
+                ..Default::default()
             },
         );
         let comp = find(&doc.prims, "/comps/Main");
@@ -1612,6 +1840,7 @@ mod tests {
                 &ExportOptions {
                     output_dir: Some(tmp.path().join("for_ae")),
                     project_dir: Some(project.clone()),
+                    ..Default::default()
                 },
             );
             let item = find(&doc.prims, "/assets/item");

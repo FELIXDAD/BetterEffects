@@ -8,17 +8,29 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
-use bae_aex_host::stay::{Now, Resident, Serves, Stays};
+use bae_aex_host::stay::{Keys, MenuCommand, Now, Resident, Serves};
 use install::{RUNNER, install};
+
+/// BAE comes to run this script so much later.
+const SLOW: &str = "'slow'";
+const TAKES: Duration = Duration::from_secs(3);
 
 /// BAE for the plug-in.
 struct Bae {
     ended: Sender<String>,
+    commands: Sender<Vec<MenuCommand>>,
 }
 
 impl Serves for Bae {
     fn script(&mut self, asked: &PluginScript) -> ScriptOutcome {
+        if asked.source == SLOW {
+            std::thread::sleep(TAKES);
+        }
         (Ok(format!("ran {}", asked.source)), 7)
+    }
+
+    fn commands(&mut self, all: Vec<MenuCommand>) {
+        let _ = self.commands.send(all);
     }
 
     fn in_front(&mut self, _process: u32, _window: usize) {
@@ -40,6 +52,9 @@ impl Serves for Bae {
 struct Trial {
     resident: Resident,
     ended: Receiver<String>,
+    commands: Receiver<Vec<MenuCommand>>,
+    /// The one it has.
+    command: MenuCommand,
     log: PathBuf,
     _folder: tempfile::TempDir,
 }
@@ -54,27 +69,48 @@ impl Trial {
         unsafe { std::env::set_var("BAE_TEST_STAYS", &log) };
         let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
         let stays = runner.stay(&plugin, owner).unwrap();
-        let idle = Stays {
-            idle: true,
-            commands: Vec::new(),
+        assert!(stays.idle);
+        let [command] = &stays.commands[..] else {
+            panic!("{stays:?}");
         };
-        assert_eq!(stays, idle);
+        let (window, by_name) = (7, -2);
+        assert_eq!((command.menu, command.after), (window, by_name));
+        assert_eq!(command.name, "BAE Stays");
         let (tell, ended) = channel();
-        let resident = Resident::new(runner, Bae { ended: tell }).unwrap();
+        let (tell_commands, commands) = channel();
+        let bae = Bae {
+            ended: tell,
+            commands: tell_commands,
+        };
+        let resident = Resident::new(runner, bae).unwrap();
         Trial {
             resident,
             ended,
+            commands,
+            command: command.clone(),
             log,
             _folder: folder,
         }
     }
 
     fn front(&self, front: bool) {
+        self.is(front, Vec::new(), false);
+    }
+
+    /// BAE keeps the combinations of keys `kept` for itself.
+    fn front_with(&self, front: bool, kept: Vec<Keys>) {
+        self.is(front, kept, false);
+    }
+
+    fn is(&self, front: bool, kept: Vec<Keys>, rests: bool) {
         self.resident.tell(Now {
             front,
             active_comp: None,
             stamp: 1,
+            selected: 0,
             chinese: false,
+            kept,
+            rests,
         });
     }
 
@@ -144,6 +180,15 @@ fn it_is_called_while_bae_is_in_front() {
     trial.front(true);
     until("calls again", || trial.calls() > calls);
 
+    // A window of the system's is open in BAE.
+    trial.is(true, Vec::new(), true);
+    std::thread::sleep(Duration::from_millis(300));
+    let calls = trial.calls();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(trial.calls(), calls);
+    trial.front(true);
+    until("calls after it", || trial.calls() > calls);
+
     let Trial {
         resident,
         log,
@@ -154,6 +199,62 @@ fn it_is_called_while_bae_is_in_front() {
     until("its end", || {
         std::fs::read_to_string(&log).is_ok_and(|log| log.ends_with("over\n"))
     });
+}
+
+/// While it waits for BAE to run a script its windows are told what others send them: Windows
+/// has a system's window that opens in BAE wait for them.
+#[cfg(windows)]
+#[test]
+fn its_windows_hear_while_a_script_waits() {
+    use windows_sys::Win32::UI::WindowsAndMessaging as ui;
+
+    let _alone = alone();
+    let trial = Trial::start(0);
+    trial.front(true);
+    until("the first calls", || trial.calls() > 3);
+    let name = windows_sys::core::w!("BaeTestStays");
+    // SAFETY: a name of a class; gives a window or null.
+    let window = unsafe { ui::FindWindowW(name, std::ptr::null()) };
+    assert!(!window.is_null());
+    trial.does(&format!("script {SLOW}"));
+    std::thread::sleep(Duration::from_millis(500));
+    let calls = trial.calls();
+    for _ in 0..5 {
+        let (began, mut said) = (Instant::now(), 0);
+        // SAFETY: a message without data to the window above, and an out value.
+        let heard = unsafe {
+            ui::SendMessageTimeoutW(window, ui::WM_NULL, 0, 0, ui::SMTO_NORMAL, 1000, &mut said)
+        };
+        assert_ne!(heard, 0);
+        assert!(began.elapsed() < Duration::from_millis(300));
+    }
+    assert_eq!(trial.calls(), calls, "it waited no longer");
+    trial.waits_for(&format!("script 0 ran {SLOW}"));
+}
+
+/// A command of its in the menus runs when the user chooses it, and shows its panel; BAE
+/// hears that it is checked then. The same again hides it.
+#[test]
+fn its_command_shows_its_panel() {
+    let _alone = alone();
+    let trial = Trial::start(0);
+    trial.front(true);
+    // (Without windows, on Linux, it is an error and nothing shows.)
+    let windows = cfg!(any(target_os = "macos", windows));
+    let id = trial.command.id;
+    trial.resident.choose(id);
+    if !windows {
+        return trial.waits_for("command 1 false");
+    }
+    trial.waits_for("panel 7 true");
+    trial.waits_for("command 0 true");
+    trial.resident.choose(id);
+    trial.waits_for("command 0 false");
+    let told: Vec<MenuCommand> = trial.commands.try_iter().flatten().collect();
+    assert!(
+        told.iter().any(|c| c.id == id && c.enabled && c.checked),
+        "{told:?}"
+    );
 }
 
 /// One that crashes is gone, and BAE is told once.
@@ -266,11 +367,37 @@ fn its_window_gets_the_keys() {
     let down = said.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(down, "BAE's keys were changed");
     // (As long as a finger is on them: the plug-in looks thirty times a second.)
-    key(keys::VK_CONTROL, false);
-    key(keys::VK_SPACE, false);
+    let hold = || {
+        key(keys::VK_CONTROL, false);
+        key(keys::VK_SPACE, false);
+        std::thread::sleep(Duration::from_millis(100));
+        key(keys::VK_SPACE, true);
+        key(keys::VK_CONTROL, true);
+    };
+    // What BAE keeps for itself it does not see, however often it looks; then it does again.
+    let ctrl_space = Keys {
+        ctrl: true,
+        key: "Space".into(),
+        ..Keys::default()
+    };
+    trial.front_with(true, vec![ctrl_space]);
     std::thread::sleep(Duration::from_millis(100));
-    key(keys::VK_SPACE, true);
-    key(keys::VK_CONTROL, true);
+    let calls = trial.calls();
+    for _ in 0..5 {
+        hold();
+    }
+    until("calls after the keys", || trial.calls() > calls + 20);
+    let lines = trial.lines();
+    assert!(!lines.iter().any(|line| line == "window"), "{lines:?}");
+    // With other keys for BAE's own both have theirs.
+    let shift_space = Keys {
+        shift: true,
+        key: "Space".into(),
+        ..Keys::default()
+    };
+    trial.front_with(true, vec![shift_space]);
+    std::thread::sleep(Duration::from_millis(100));
+    hold();
     trial.waits_for("window");
     until("the plug-in's window in front", || {
         tell();

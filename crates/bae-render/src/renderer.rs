@@ -16,7 +16,7 @@ use crate::exec::{DrawBuffer, MaskBuffers, execute};
 use crate::footage::FootageCache;
 use crate::geom::IRect;
 use crate::gpu::Pipelines;
-use crate::graph::{self, RenderGraph, SourceResolver};
+use crate::graph::{self, COARSEST, RenderGraph, SourceResolver};
 use crate::input::{CustomContent, FootageRef, RenderComp};
 use crate::layer_cache::LayerCache;
 use crate::pool::{PoolStats, TexturePool};
@@ -445,6 +445,9 @@ pub struct Renderer {
     memory_epoch: u64,
     /// [`bae_gpu::stopped_submissions`] when what is kept was last whole.
     stopped: u64,
+    /// The frame drawn now is so many times coarser ([`graph::Room::coarser`]), for this layer.
+    coarser: u32,
+    too_large: Option<PrimPath>,
 }
 
 impl std::fmt::Debug for Renderer {
@@ -683,6 +686,8 @@ impl Renderer {
             pool_idle_bytes: config.pool_idle_bytes,
             memory_epoch: 0,
             stopped: bae_gpu::stopped_submissions(),
+            coarser: 1,
+            too_large: None,
             draws: DrawBuffer::default(),
             output_uniform: None,
             display_color: None,
@@ -727,6 +732,11 @@ impl Renderer {
         self.paced = on;
     }
 
+    /// Whether it does ([`Renderer::yield_to_ui`]).
+    pub fn yields_to_ui(&self) -> bool {
+        self.paced
+    }
+
     /// Frames are rendered one after another (export, the render queue):
     /// the textures each frame used stay for the next one outside the memory
     /// budgets. Off (the renders stop) gives back what the budgets do not
@@ -763,6 +773,18 @@ impl Renderer {
         if !self.batch {
             self.drawn_before = on.then(Default::default);
         }
+    }
+
+    /// How long after the last frame [`Self::rest`] is due.
+    pub const RESTS: std::time::Duration = std::time::Duration::from_secs(3);
+
+    /// No frame was asked for in [`Self::RESTS`]: the textures of the last one go, but for as
+    /// many as most frames use, which the next one finds.
+    pub fn rest(&mut self) {
+        self.mask_buffers.release();
+        self.pool.rest(crate::exec::at_rest());
+        // (What a frame drew with is only given up once somebody looks whether it is done.)
+        self.gpu.poll();
     }
 
     pub fn set_layer_times(&mut self, on: bool) {
@@ -1063,6 +1085,7 @@ impl Renderer {
         frames: Option<&mut dyn crate::graph::CompFrames>,
     ) -> Result<Option<u64>, RenderError> {
         let depth = self.footage_depth(request);
+        let room = self.room(request);
         let mut resolver = Resolver {
             footage: &mut self.footage,
             depth,
@@ -1072,7 +1095,7 @@ impl Renderer {
             undrawn: Vec::new(),
             stills: None,
         };
-        let graph = graph::build_with(comp, request, &mut resolver, &self.effects, frames)?;
+        let graph = graph::build_in(comp, request, &mut resolver, &self.effects, frames, room)?;
         if graph.incomplete {
             return Ok(None);
         }
@@ -1132,6 +1155,12 @@ impl Renderer {
         self.pool.set_largest(bytes);
     }
 
+    /// No picture is more texels to a side, as on a card that makes no larger ones: for tests.
+    #[doc(hidden)]
+    pub fn set_largest_side(&mut self, side: u32) {
+        self.pool.set_side(side);
+    }
+
     fn budget_pool(&mut self) {
         self.pool.set_working_budget(working_budget());
         if let Some(bytes) = largest_image() {
@@ -1174,6 +1203,18 @@ impl Renderer {
         }
     }
 
+    /// How large a picture of a frame may be: as the graphics card makes them, and no more of
+    /// its memory than an effect may have.
+    fn room(&self, request: &RenderRequest) -> graph::Room {
+        let texels = self.pool.largest(self.work_format(request));
+        graph::Room {
+            side: self.pool.side(self.gpu.device()),
+            texels,
+            unseen: texels / 2,
+            coarser: self.coarser,
+        }
+    }
+
     fn build_graph(
         &mut self,
         comp: &RenderComp,
@@ -1185,6 +1226,7 @@ impl Renderer {
         // Failures of this frame's footage only.
         let _ = crate::footage::take_footage_failures();
         let depth = self.footage_depth(request);
+        let room = self.room(request);
         let mut resolver = Resolver {
             footage: &mut self.footage,
             depth,
@@ -1194,7 +1236,8 @@ impl Renderer {
             undrawn: Vec::new(),
             stills: self.layers.is_some().then_some(&mut self.stills),
         };
-        let graph = graph::build_with(comp, request, &mut resolver, &self.effects, frames)?;
+        let mut graph = graph::build_in(comp, request, &mut resolver, &self.effects, frames, room)?;
+        graph.coarse.extend(self.too_large.clone());
         let undrawn = resolver.undrawn;
         let mut warnings = resolver.warnings;
         warnings.extend(graph.warnings.iter().cloned());
@@ -1224,6 +1267,7 @@ impl Renderer {
         let started = Instant::now();
         let _ = crate::footage::take_footage_failures();
         let depth = self.footage_depth(request);
+        let room = self.room(request);
         let mut resolver = Resolver {
             footage: &mut self.footage,
             depth,
@@ -1241,6 +1285,7 @@ impl Renderer {
             Some(frames),
             dep,
             region,
+            room,
         )?
         else {
             return Ok(None);
@@ -1464,7 +1509,8 @@ impl Renderer {
 
     /// [`Self::render_once`] until the frame's effects are done
     /// ([`RenderError::Unfinished`]), unless the thread is the user
-    /// interface's or nobody waits for the frame any more.
+    /// interface's or nobody waits for the frame any more. Coarser and enlarged where something
+    /// it is made of, which its plan does not know of, was too large for the graphics card.
     fn render_until_done(
         &mut self,
         comp: &RenderComp,
@@ -1489,13 +1535,24 @@ impl Renderer {
                 )
             });
             let plan = Plan::Build(Some(&mut *frames));
-            let (frame, target) = self.render_once(comp, request, plan, output, shown)?;
-            if !self.unfinished
-                || crate::is_interactive_thread()
-                || crate::effect::frame_wanted().is_some_and(|wanted| !wanted())
-            {
-                return Ok((frame, target));
-            }
+            let target = match self.render_once(comp, request, plan, output, shown) {
+                Err(RenderError::LayerTooLarge { layer, .. }) if self.coarser < COARSEST => {
+                    self.coarser *= 2;
+                    self.too_large = Some(layer);
+                    None
+                }
+                Ok((_, target))
+                    if self.unfinished
+                        && !crate::is_interactive_thread()
+                        && crate::effect::frame_wanted().is_none_or(|wanted| wanted()) =>
+                {
+                    target
+                }
+                done => {
+                    (self.coarser, self.too_large) = (1, None);
+                    return done;
+                }
+            };
             output = look.map(|(grid, format, uniform, color, waits)| DisplayOutput {
                 grid,
                 available: target,
@@ -1690,6 +1747,7 @@ impl Renderer {
         // Failures of this frame's effects only.
         let _ = crate::effect::take_effect_failures();
         let _ = crate::effect::take_effect_shortages();
+        let mut drawing = graph.output;
         let executed = execute(
             &self.gpu,
             &mut self.pipelines,
@@ -1721,7 +1779,28 @@ impl Renderer {
             },
             output,
             probe.and_then(|(node, _)| Some((node, self.probe_pass.ready(self.gpu.device())?))),
-        )?;
+            &mut drawing,
+        );
+        let mut executed = executed.map_err(|error| match error {
+            RenderError::TooLarge {
+                width,
+                height,
+                limit,
+            } => {
+                let layer = graph.owners.get(drawing.index()).cloned().flatten();
+                RenderError::LayerTooLarge {
+                    layer: layer.unwrap_or_else(|| comp.path.clone()),
+                    frame: None,
+                    size: [width, height],
+                    limit,
+                }
+            }
+            error => error,
+        })?;
+        if !graph.coarse.is_empty() {
+            graph.coarse.iter().for_each(crate::source::drawn_coarser);
+            executed.image.coarse = Some(graph.coarse.as_slice().into());
+        }
         let mut effect_failures = crate::effect::take_effect_failures();
         effect_failures.extend(executed.image.failures());
         effect_failures.extend(comp.lacking_styles());
@@ -1941,6 +2020,7 @@ impl Renderer {
             let graph = match at {
                 Some(at) => {
                     let depth = self.footage_depth(request);
+                    let room = self.room(request);
                     let mut resolver = Resolver {
                         footage: &mut self.footage,
                         depth,
@@ -1958,6 +2038,7 @@ impl Renderer {
                         reborrow(frames),
                         dep,
                         region,
+                        room,
                     )?
                 }
                 None => None,
@@ -1984,6 +2065,7 @@ impl Renderer {
                 },
                 None,
                 None,
+                &mut { graph.output },
             )?
             .image;
             let [w, h] = image.texel_size();

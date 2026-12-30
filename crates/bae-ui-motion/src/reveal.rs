@@ -13,7 +13,7 @@ use serde_json::json;
 
 use crate::common;
 use crate::props::{self, Node};
-use crate::session::{Pending, Pressed, Reveal, Session, hidden_prop_key};
+use crate::session::{Pending, Pressed, Reveal, Session, SharedSession, hidden_prop_key};
 
 /// What a list has: a property of a prim, an effect as a whole (no attribute:
 /// its row, with what is in it under its arrow), a layer's waveform or, after what
@@ -723,6 +723,61 @@ pub(crate) fn edit_expression(stage: &Stage, s: &mut Session, path: &PrimPath, a
     }
     s.open_groups.push(layer.to_string());
     s.open_groups.append(&mut above);
+}
+
+/// The magnifier of the bar about expression errors: the Timeline of its comp has the layer
+/// selected (as in AE 26.2.1, a locked one is not) and lists this property alone, with the cursor
+/// on the line of the error. What is folded, shy, hidden or left out by a search is there for it.
+pub(crate) fn go_to_error(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    error: &bae_anim::AttrError,
+) {
+    let stage = cx.stage;
+    let Some(layer) = query::owning_layer(stage, &error.prim) else {
+        return;
+    };
+    let item = (error.prim.clone(), error.attr.clone());
+    let mut s = session.lock();
+    if let Some(comp) = query::owning_comp(stage, &layer) {
+        s.open_comp(&comp);
+    }
+    s.deselect_all();
+    if !query::is_locked(stage, &layer) {
+        s.selected_layers = vec![layer.clone()];
+        s.selected_props = vec![item.clone()];
+    }
+    s.error_layer = Some(layer.clone());
+    s.hidden_rows.remove(&layer);
+    s.reveal.insert(layer, Reveal::Props(vec![item]));
+    edit_expression(stage, &mut s, &error.prim, &error.attr);
+    s.error_line = Some(error.line.unwrap_or(1));
+    drop(s);
+    cx.open_panel("timeline");
+}
+
+/// Enable Time Remapping: the Timeline lists Time Remap. A closed layer opens on it alone, it
+/// joins what a key has listed, and a layer twirled open, which lists all it has, stays as it
+/// is (AE 26.2.1).
+pub(crate) fn time_remap(stage: &Stage, s: &mut Session, layers: &[PrimPath]) {
+    const ATTR: &str = "time_remap";
+    for layer in layers {
+        let item = (layer.clone(), ATTR.to_owned());
+        if let Some(hidden) = s.hidden_rows.get_mut(layer) {
+            hidden.remove(&hidden_key(layer, &item));
+        }
+        let Some(now) = s.reveal.get(layer).cloned() else {
+            if !s.twirled.contains(layer) {
+                let alone = Reveal::Attrs(vec![item.1]);
+                s.reveal.insert(layer.clone(), alone);
+            }
+            continue;
+        };
+        let list = items_in(stage, layer, &props::layer_tree(stage, layer), &now);
+        let others = besides(s, layer).to_vec();
+        let next = joined(&now, list, vec![item], ATTR);
+        relist(s, layer, next, others);
+    }
 }
 
 /// The ids of the groups that lead to a property; false where it is not listed.

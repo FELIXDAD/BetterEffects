@@ -1,6 +1,7 @@
 //! Helpers shared by the motion panels: the session resource, a cached evaluator,
 //! time formatting, property labels and value editors that turn edits into commands.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use bae_anim::Evaluator;
@@ -322,10 +323,18 @@ pub(crate) fn font_axis_name(tag: &str) -> &str {
     }
 }
 
+/// What a font axis of BAE up to 0.2.11 is, said over its name.
+pub(crate) const OFFSET_AXIS: &str = "Added to where the font is on this axis. A font axis added now is the axis' own number, as in After Effects.";
+
 pub(crate) fn attr_label(prim_type: Option<&PrimType>, attr: &str, three_d: bool) -> String {
     // A variable font axis: AE's "Font Axis @0" with the axis's name.
+    let axis = |title: &str, tag| bae_ui::tr(title).replace("@0", bae_ui::tr(font_axis_name(tag)));
+    if let Some(tag) = attr.strip_prefix(bae_model::font_axis::PREFIX) {
+        return axis("Font Axis @0", tag);
+    }
+    // One of BAE up to 0.2.11 ([`OFFSET_AXIS`]).
     if let Some(tag) = attr.strip_prefix(bae_model::schema::TEXT_AXIS_PREFIX) {
-        return bae_ui::tr("Font Axis @0").replace("@0", bae_ui::tr(font_axis_name(tag)));
+        return axis("Font Axis @0 (offset)", tag);
     }
     let fixed = match attr {
         "audio:levels" => "Audio Levels",
@@ -725,7 +734,52 @@ pub(crate) fn goto(ui: &mut Ui, x: f32) {
 
 /// The least and greatest number of `attr` of the prim at `path`.
 pub(crate) fn value_range(stage: &Stage, path: &PrimPath, attr: &str) -> Option<(f64, f64)> {
-    bae_anim::value_range(&stage.prim(path)?, attr)
+    match attr.strip_prefix(bae_model::schema::TEXT_AXIS_PREFIX) {
+        Some(tag) => offset_range(stage, path, tag),
+        None => bae_anim::value_range(&stage.prim(path)?, attr),
+    }
+}
+
+/// How far down and up the offset of a font axis of BAE up to 0.2.11 takes the text's font: what is
+/// beyond is drawn as that. `None`: its characters are not in one font, or that is not known.
+fn offset_range(stage: &Stage, animator: &PrimPath, tag: &str) -> Option<(f64, f64)> {
+    let layer = query::owning_layer(stage, animator)?;
+    let doc = bae_motion::text_paste::document_at(stage, &layer, Time::ZERO)?;
+    let font = &doc.style.font;
+    if doc.runs.iter().any(|run| run.style.font != *font) {
+        return None;
+    }
+    let axes = crate::ae_panels::character::font_axes(font);
+    let at = axes.iter().position(|axis| axis.tag == tag)?;
+    let (axis, own) = (
+        &axes[at],
+        *crate::ae_panels::character::font_place(font)?.get(at)?,
+    );
+    Some((f64::from(axis.min - own), f64::from(axis.max - own)))
+}
+
+/// `value` as it is shown: an offset an older project has beyond the font's end is that end, as it
+/// is drawn. The project is not written for that.
+pub(crate) fn within_font<'a>(
+    attr: &str,
+    value: &'a Value,
+    range: Option<(f64, f64)>,
+) -> Cow<'a, Value> {
+    match (value, range) {
+        (Value::Float(v), Some((least, most)))
+            if attr.starts_with(bae_model::schema::TEXT_AXIS_PREFIX) && least <= most =>
+        {
+            Cow::Owned(Value::Float(v.clamp(least, most)))
+        }
+        _ => Cow::Borrowed(value),
+    }
+}
+
+/// The decimals of a font axis that is only a few long (Skia's Weight, 0.48 to 3.2); `None`: as any.
+pub(crate) fn axis_places(attr: &str, range: Option<(f64, f64)>) -> Option<usize> {
+    let axis = attr.starts_with(bae_model::font_axis::PREFIX)
+        || attr.starts_with(bae_model::schema::TEXT_AXIS_PREFIX);
+    (axis && range.is_some_and(|(least, most)| most - least < 5.0)).then_some(2)
 }
 
 /// How a value editor draws its numbers.
@@ -936,6 +990,7 @@ pub(crate) fn value_editor_styled(
     under: Option<&Value>,
     style: NumStyle,
 ) -> Edit {
+    let value = &*within_font(attr, value, style.range);
     let start = ui.cursor().left();
     let column = |ui: &mut Ui, i: usize| {
         if let Some((_, step)) = style.field {
@@ -1569,6 +1624,44 @@ pub(crate) fn edit_peers(
             && seen.insert(p.clone())
     });
     out
+}
+
+/// The properties the stopwatch and the diamond of `attr` of `path` answer for: itself,
+/// its [`edit_peers`] and, when it is selected, every other selected property that can have
+/// keyframes, of whatever kind (AE 26.2.1).
+pub(crate) fn keyed_together(
+    stage: &Stage,
+    session: &SharedSession,
+    path: &PrimPath,
+    attr: &str,
+) -> Vec<(PrimPath, String)> {
+    let peers = edit_peers(stage, session, path, attr);
+    let mut out = vec![(path.clone(), attr.to_owned())];
+    out.extend(peers.into_iter().map(|p| (p, attr.to_owned())));
+    let selected = session.lock().selected_props.clone();
+    if selected.contains(&out[0]) {
+        for prop in selected {
+            let (p, a) = &prop;
+            if !out.contains(&prop)
+                && query::locked_layer_of(stage, p).is_none()
+                && has_stopwatch(stage, p, a)
+            {
+                out.push(prop);
+            }
+        }
+    }
+    out
+}
+
+/// Whether `attr` of `path` can have keyframes. (Another item in one pre-comp layer only has no
+/// stopwatch in AE, nor has an effect's layer.)
+pub(crate) fn has_stopwatch(stage: &Stage, path: &PrimPath, attr: &str) -> bool {
+    let animated = || query::attr_spec(stage, path, attr).is_some_and(|s| s.is_animated());
+    bae_model::essential::media_property(stage, path, attr).is_none()
+        && (crate::effects::layer_stage(stage, path, attr).is_none() || animated())
+        && stage
+            .prim(path)
+            .is_some_and(|v| bae_model::schema::is_animatable(v.prim_type(), attr))
 }
 
 fn match_name(stage: &Stage, path: &PrimPath) -> Option<String> {

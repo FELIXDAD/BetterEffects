@@ -274,6 +274,7 @@ fn worker(gpu: Arc<GpuContext>, shared: Arc<Shared>) {
     // for the window and the one being made.
     let mut targets: Vec<OutputTarget> = Vec::new();
     loop {
+        let mut rests = false;
         let (mut job, asked, forgotten, left) = {
             let mut state = shared.state.lock().unwrap();
             loop {
@@ -284,7 +285,19 @@ fn worker(gpu: Arc<GpuContext>, shared: Arc<Shared>) {
                 if let Some(job) = next.or_else(|| state.warm.take()) {
                     break (job, state.asked, state.forgotten, state.left);
                 }
-                state = shared.wake.wait(state).unwrap();
+                if rests {
+                    state = shared.wake.wait(state).unwrap();
+                    continue;
+                }
+                let wait = shared.wake.wait_timeout(state, bae_render::Renderer::RESTS);
+                let woken;
+                (state, woken) = wait.unwrap();
+                if woken.timed_out() {
+                    drop(state);
+                    engine.renderer.rest();
+                    rests = true;
+                    state = shared.state.lock().unwrap();
+                }
             }
         };
         let took = std::time::Instant::now();

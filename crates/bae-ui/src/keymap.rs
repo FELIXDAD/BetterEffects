@@ -16,6 +16,24 @@ use std::fmt;
 use egui::{Key, Modifiers};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+/// Ctrl/Cmd+D is for the text field `ui` shows now, which repeats its line (an
+/// expression, as in AE): neither the shortcuts nor the Mac's menu takes it.
+/// Said in every pass the field has the keyboard.
+pub fn field_repeats_lines(ui: &egui::Ui) {
+    let ctx = ui.ctx();
+    let said = (ctx.viewport_id(), ctx.cumulative_pass_nr());
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("field_repeats_lines"), said));
+}
+
+/// Whether the text field that had the keyboard in the last pass takes Ctrl/Cmd+D
+/// ([`field_repeats_lines`]).
+pub fn repeats_lines(ctx: &egui::Context) -> bool {
+    let said = ctx.data(|d| d.get_temp(egui::Id::new("field_repeats_lines")));
+    said.is_some_and(|(window, pass): (egui::ViewportId, u64)| {
+        pass + 1 >= ctx.cumulative_pass_nr_for(window)
+    })
+}
+
 /// A key plus modifiers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Chord {
@@ -365,8 +383,9 @@ pub fn note_presses(ctx: &egui::Context, events: &[egui::Event]) {
     ctx.data_mut(|d| d.insert_temp(pressed_id(), new));
 }
 
-/// The keys of [`note_presses`]; `None` where nobody said.
-pub(crate) fn presses(ctx: &egui::Context) -> Option<Vec<Key>> {
+/// The keys of [`note_presses`]; `None` where nobody said. (For who takes keys that egui says come
+/// again: it believes one held for good that went up unseen, as Enter that an input method took.)
+pub fn presses(ctx: &egui::Context) -> Option<Vec<Key>> {
     ctx.data(|d| d.get_temp(pressed_id()))
 }
 
@@ -390,6 +409,16 @@ impl Binding {
     pub fn new(chord: &str, action: &str) -> Self {
         Binding {
             chord: Chord::parse(chord).unwrap_or_else(|e| panic!("{e}")),
+            action: action.to_owned(),
+            params: serde_json::Value::Null,
+            when: None,
+        }
+    }
+
+    /// `chord` runs `action` everywhere.
+    pub fn of(chord: Chord, action: &str) -> Self {
+        Binding {
+            chord,
             action: action.to_owned(),
             params: serde_json::Value::Null,
             when: None,
@@ -623,6 +652,47 @@ impl KeymapOverrides {
             self.remove.push(unbind);
         }
     }
+}
+
+/// Takes the keys of this pass from everybody else, for one to become a shortcut: which was
+/// pressed, Esc before any other.
+pub fn take_pressed(input: &mut egui::InputState) -> Option<Chord> {
+    use egui::Event;
+    let mods = input.modifiers;
+    let of = |key: Key, m: Modifiers| Chord {
+        key,
+        command: m.command,
+        mac_ctrl: cfg!(target_os = "macos") && m.ctrl,
+        shift: m.shift,
+        alt: m.alt,
+    };
+    let mut taken: Option<Chord> = None;
+    input.events.retain(|event| {
+        let pressed = match event {
+            Event::Key {
+                key,
+                physical_key,
+                pressed: true,
+                modifiers,
+                ..
+            } => match *key == Key::Escape && modifiers.is_none() {
+                true => {
+                    taken = Some(Chord::key(Key::Escape));
+                    return false;
+                }
+                false => of(physical_key.unwrap_or(*key), *modifiers),
+            },
+            // egui-winit sends Cmd/Ctrl+C / X / V as these, without a key.
+            Event::Copy => of(Key::C, mods),
+            Event::Cut => of(Key::X, mods),
+            Event::Paste(_) => of(Key::V, mods),
+            Event::Key { .. } | Event::Text(_) => return false,
+            _ => return true,
+        };
+        taken.get_or_insert(pressed);
+        false
+    });
+    taken
 }
 
 /// Keys the system resolved to a navigation key whatever the physical key.

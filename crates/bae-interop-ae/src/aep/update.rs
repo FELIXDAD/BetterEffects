@@ -375,8 +375,50 @@ fn mend(raw: &[u8], out: &mut Vec<u8>, sliders: &[&[u8]], depth: usize, defines:
 /// Which axis a font axis (`tdbs`) is of: the second number of its value.
 fn axis_of(property: &[u8]) -> Option<f64> {
     let chunks = parse_chunks(property, 0).ok()?;
-    let value = chunks.iter().find(|c| c.is(b"cdat"))?;
-    Fields(value.data).f64(8)
+    if let Some(value) = chunks.iter().find(|c| c.is(b"cdat")) {
+        return Fields(value.data).f64(8);
+    }
+    // Animated axes have no cdat. The writer stores the same axis tag in
+    // every two-dimensional key, after the key header and the axis value.
+    let list = chunks.iter().find(|c| c.is_list(b"list"))?;
+    let header = Fields(list.child(b"lhd3")?.data);
+    let data = list.child(b"ldat")?.data;
+    let count = header.u32(8)? as usize;
+    let stride = header.u32(16)? as usize;
+    // Only the non-spatial two-component layout written by BAE.
+    if count == 0 || stride != 8 + 2 * 40 || count.checked_mul(stride)? > data.len() {
+        return None;
+    }
+    Fields(data).f64(16)
+}
+
+#[test]
+fn font_axis_name_uses_the_same_tag_for_static_and_keyed_properties() {
+    use super::write::Chunks;
+    let axis = f64::from(u32::from_be_bytes(*b"wght"));
+    let mut value = [0u8; 16];
+    value[8..].copy_from_slice(&axis.to_be_bytes());
+    let mut property = Chunks::default();
+    property.leaf(b"cdat", &value);
+    assert_eq!(axis_of(&property.0), Some(axis));
+
+    let keyed = |count: u32, size: u32, bytes: &[u8]| {
+        let mut header = [0u8; 52];
+        header[8..12].copy_from_slice(&count.to_be_bytes());
+        header[16..20].copy_from_slice(&size.to_be_bytes());
+        let mut list = Chunks::default();
+        list.leaf(b"lhd3", &header);
+        list.leaf(b"ldat", bytes);
+        let mut property = Chunks::default();
+        property.list(b"list", list);
+        axis_of(&property.0)
+    };
+    let mut key = [0; 88];
+    key[8..24].copy_from_slice(&value);
+    assert_eq!(keyed(1, 88, &key), Some(axis));
+    assert_eq!(keyed(0, 88, &key), None);
+    assert_eq!(keyed(1, 48, &key), None);
+    assert_eq!(keyed(2, 88, &key), None);
 }
 
 /// The view records of `item` when it has to have some and there are none

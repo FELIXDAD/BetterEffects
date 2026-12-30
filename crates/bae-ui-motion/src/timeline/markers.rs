@@ -14,6 +14,16 @@ pub(super) const BIN_WIDTH: f32 = 18.0;
 /// Half width of a marker glyph.
 const MARK_W: f32 = 5.0;
 
+/// Where a marker drag puts it this frame.
+#[derive(Clone, Debug)]
+pub(super) struct MarkerPlan {
+    marker: PrimPath,
+    /// How far, in comp time.
+    by: Time,
+    /// Only its end: its duration changes.
+    tail: bool,
+}
+
 /// A marker as drawn: its prim, its comp time, comment, duration (comp time) and
 /// label.
 struct Shown {
@@ -63,6 +73,28 @@ fn paint_marker(p: &egui::Painter, x: f32, bottom: f32, fill: Color32) {
     ));
 }
 
+/// The end of a marker with a duration: half a glyph after it.
+fn paint_tail(p: &egui::Painter, x: f32, bottom: f32, fill: Color32) {
+    p.add(Shape::convex_polygon(
+        vec![
+            pos2(x, bottom - 10.0),
+            pos2(x + MARK_W, bottom - 10.0),
+            pos2(x + MARK_W, bottom - 4.0),
+            pos2(x, bottom),
+        ],
+        fill,
+        Stroke::new(1.0, Color32::from_gray(20)),
+    ));
+}
+
+/// Where the marker ends, in its own time base.
+fn marker_end(stage: &Stage, path: &PrimPath) -> Time {
+    let duration = stage
+        .prim(path)
+        .and_then(|v| query::static_value(&v, "duration")?.as_time());
+    marker_time(stage, path) + duration.unwrap_or_default()
+}
+
 fn marker_fill(label: usize) -> Color32 {
     if label == 0 {
         color::TEXT
@@ -72,11 +104,14 @@ fn marker_fill(label: usize) -> Color32 {
 }
 
 impl TimelinePanel {
-    /// Comp time of a marker being dragged (the drag preview), else its own.
-    fn marker_preview(&self, path: &PrimPath, t: Time) -> Time {
+    /// From when to when a marker is, in comp time, while it is dragged where it would be.
+    fn marker_preview(&self, m: &Shown) -> (Time, Time) {
         match &self.marker_plan {
-            Some((m, d)) if m == path => t + *d,
-            _ => t,
+            Some(plan) if plan.marker == m.path => match plan.tail {
+                true => (m.time, m.end + plan.by),
+                false => (m.time + plan.by, m.end + plan.by),
+            },
+            _ => (m.time, m.end),
         }
     }
 
@@ -99,14 +134,14 @@ impl TimelinePanel {
         // Lock Markers: still a menu (to unlock), no drag or dialog.
         let pinned = bae_motion::markers::markers_locked(stage, owner);
         for m in shown(stage, owner) {
-            let t = self.marker_preview(&m.path, m.time);
-            let x = axis.x(t);
-            if x < strip.left() - 200.0 || x > strip.right() + MARK_W {
+            let (t, end) = self.marker_preview(&m);
+            let (x, xe) = (axis.x(t), axis.x(end));
+            if x.max(xe) < strip.left() - 200.0 || x > strip.right() + MARK_W {
                 continue;
             }
             let fill = marker_fill(m.label);
-            if m.end > m.time {
-                let xe = axis.x(self.marker_preview(&m.path, m.end));
+            let long = m.end > m.time;
+            if long {
                 p.rect_filled(
                     Rect::from_min_max(
                         pos2(x, strip.bottom() - 9.0),
@@ -117,6 +152,9 @@ impl TimelinePanel {
                 );
             }
             paint_marker(&p, x, strip.bottom(), fill);
+            if long {
+                paint_tail(&p, xe, strip.bottom(), fill);
+            }
             if !m.comment.is_empty() {
                 p.text(
                     pos2(x + MARK_W + 3.0, strip.bottom() - 6.0),
@@ -157,7 +195,39 @@ impl TimelinePanel {
                 self.drag = Some(Drag::Marker {
                     origin: pos.x,
                     marker: m.path.clone(),
+                    tail: false,
                 });
+            }
+            // Its end is dragged by itself, a protected region's too (AE 26.2.1).
+            if long {
+                let bottom = strip.bottom();
+                let hit = Rect::from_min_max(
+                    pos2(xe - 1.0, bottom - 11.0),
+                    pos2(xe + MARK_W + 2.0, bottom + 1.0),
+                );
+                #[cfg(test)]
+                self.last_marker_tails.push((m.path.clone(), hit.center()));
+                let sense = if locked || pinned {
+                    Sense::hover()
+                } else {
+                    Sense::drag()
+                };
+                let id = ui.id().with(("marker_tail", m.path.as_str()));
+                let resp = ui.interact(hit, id, sense).labeled(
+                    egui::WidgetType::Button,
+                    &bae_ui::a11y::context(&[tr("Marker"), &m.comment, tr("Duration")]),
+                );
+                if resp.drag_started_by(egui::PointerButton::Primary)
+                    && let Some(pos) = ui
+                        .input(|i| i.pointer.press_origin())
+                        .or(resp.interact_pointer_pos())
+                {
+                    self.drag = Some(Drag::Marker {
+                        origin: pos.x,
+                        marker: m.path.clone(),
+                        tail: true,
+                    });
+                }
             }
             if bae_ui::clicks::double_clicked(&resp) && !pinned {
                 session.lock().key_dialog = MarkerDialog::edit(stage, info, &m.path)
@@ -253,9 +323,9 @@ impl TimelinePanel {
         );
     }
 
-    /// Where the marker drag puts the marker this frame: (marker, comp-time
-    /// offset), whole frames or (Shift) snapped to the CTI, keyframes, In / Out
-    /// points and other markers.
+    /// Where the marker drag puts the marker, or its end, this frame: by whole
+    /// frames or (Shift) snapped to the CTI, keyframes, In / Out points and other
+    /// markers. The end stops at the start (AE 26.2.1).
     pub(super) fn plan_marker_drag(
         &self,
         stage: &Stage,
@@ -264,12 +334,21 @@ impl TimelinePanel {
         now: Time,
         pointer_x: Option<f32>,
         shift: bool,
-    ) -> Option<(PrimPath, Time)> {
-        let Some(Drag::Marker { origin, marker }) = &self.drag else {
+    ) -> Option<MarkerPlan> {
+        let Some(Drag::Marker {
+            origin,
+            marker,
+            tail,
+        }) = &self.drag
+        else {
             return None;
         };
         let frame = info.frame_duration();
-        let t0 = query::to_comp_time(stage, marker, marker_time(stage, marker));
+        let start = query::to_comp_time(stage, marker, marker_time(stage, marker));
+        let t0 = match tail {
+            true => query::to_comp_time(stage, marker, marker_end(stage, marker)),
+            false => start,
+        };
         let raw =
             Time((f64::from(pointer_x.unwrap_or(*origin) - origin) * axis.per_point()) as i64);
         let mut delta = Time((raw.0 as f64 / frame.0 as f64).round() as i64 * frame.0);
@@ -302,22 +381,39 @@ impl TimelinePanel {
                 delta = t - t0;
             }
         }
-        Some((marker.clone(), delta))
+        if *tail {
+            delta = delta.max(start - t0);
+        }
+        Some(MarkerPlan {
+            marker: marker.clone(),
+            by: delta,
+            tail: *tail,
+        })
     }
 
-    /// Release of a marker drag: one `marker.move` in the marker's own time base.
-    pub(super) fn commit_marker_drag(
-        &self,
-        cx: &mut PanelContext<'_>,
-        marker: &PrimPath,
-        delta: Time,
-    ) {
+    /// Release of a marker drag: one `marker.move` in the marker's own time base, or its
+    /// new duration.
+    pub(super) fn commit_marker_drag(&self, cx: &mut PanelContext<'_>, plan: &MarkerPlan) {
         let stage = cx.stage;
-        let mt = marker_time(stage, marker);
-        let ct = query::to_comp_time(stage, marker, mt);
-        let d = query::to_key_time(stage, marker, ct + delta) - mt;
-        if d != Time::ZERO {
-            cx.invoke_with("marker.move", json!({"markers": [marker], "delta": d}));
+        let marker = &plan.marker;
+        let start = marker_time(stage, marker);
+        let from = match plan.tail {
+            true => marker_end(stage, marker),
+            false => start,
+        };
+        let to = query::to_comp_time(stage, marker, from) + plan.by;
+        let to = query::to_key_time(stage, marker, to);
+        if to == from {
+            return;
+        }
+        if plan.tail {
+            let duration = (to - start).max(Time::ZERO);
+            cx.invoke_with("marker.edit", json!({"path": marker, "duration": duration}));
+        } else {
+            cx.invoke_with(
+                "marker.move",
+                json!({"markers": [marker], "delta": to - from}),
+            );
         }
     }
 }

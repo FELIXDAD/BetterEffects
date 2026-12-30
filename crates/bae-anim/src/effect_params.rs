@@ -15,8 +15,20 @@ pub trait EffectParams: Send + Sync {
     /// The id of the parameter of effect `match_name` that `name` names: its
     /// English or localized name, or its own match name.
     fn id(&self, match_name: &str, name: &str) -> Option<u32>;
+    /// The names effect `match_name` has where nobody renamed it: English, then
+    /// Chinese where that is another. Empty for an effect the app does not know.
+    fn default_names(&self, match_name: &str) -> Vec<String> {
+        let _ = match_name;
+        Vec::new()
+    }
     /// The parameter's AE name (English).
     fn name(&self, match_name: &str, id: u32) -> Option<String>;
+    /// The Chinese names of the effect's parameters, by id, where they are not
+    /// the English ones.
+    fn chinese_names(&self, match_name: &str) -> Vec<(u32, String)> {
+        let _ = match_name;
+        Vec::new()
+    }
     /// How many parameters AE lists for the effect (`None`: an effect the
     /// app does not know). BAE's own helper parameters (a layer
     /// parameter's Input Stage menu) are not among them.
@@ -88,6 +100,37 @@ pub(crate) fn effect_params() -> Option<Arc<dyn EffectParams>> {
     PARAMS.read().unwrap().clone()
 }
 
+/// The names effect `match_name` has where nobody renamed it, one a language
+/// ([`EffectParams::default_names`]).
+pub fn default_effect_names(match_name: &str) -> Vec<String> {
+    effect_params().map_or_else(Vec::new, |p| p.default_names(match_name))
+}
+
+/// What effect `match_name` can be called whose name is `name`: this first, and
+/// in the other languages while nobody renamed it, each with whether that is
+/// for a Chinese interface.
+pub fn effect_names(match_name: &str, name: &str) -> Vec<(String, bool)> {
+    let defaults = default_effect_names(match_name);
+    let others = bae_model::effect::names_elsewhere(&defaults, name);
+    // (English comes first.)
+    let chinese = |name: &str| {
+        defaults
+            .get(1)
+            .is_some_and(|zh| name.starts_with(zh.as_str()))
+    };
+    let names = std::iter::once(name.to_owned()).chain(others);
+    names
+        .map(|n| (chinese(&n), n))
+        .map(|(zh, n)| (n, zh))
+        .collect()
+}
+
+/// The Chinese names of effect `match_name`'s parameters, by id, where they are
+/// not the English ones ([`EffectParams::chinese_names`]).
+pub fn chinese_param_names(match_name: &str) -> Vec<(u32, String)> {
+    effect_params().map_or_else(Vec::new, |p| p.chinese_names(match_name))
+}
+
 /// Makes the pseudo effect `effect` known to the app, if it is one and new: a project or a preset
 /// brings its definition along. Whoever evaluates it asks here first, with or without a window.
 pub fn meet_effect(effect: &PrimView<'_>) {
@@ -154,6 +197,9 @@ pub fn value_range(view: &PrimView<'_>, attr: &str) -> Option<(f64, f64)> {
             _ => effect_params()?.range(name, id),
         }?;
         return (min <= max).then_some((min, max));
+    }
+    if let Some(axis) = bae_model::font_axis::of(view, attr) {
+        return Some((axis.min, axis.max));
     }
     let range = crate::schema::range(view.prim_type(), attr)?;
     Some(match attr {

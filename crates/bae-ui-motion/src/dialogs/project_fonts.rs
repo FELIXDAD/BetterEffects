@@ -12,6 +12,23 @@ pub(crate) fn recent(resources: &bae_app::Resources, count: usize) -> Vec<String
     d.recent_fonts.iter().take(count).cloned().collect()
 }
 
+pub(crate) fn favorites(resources: &bae_app::Resources) -> BTreeSet<String> {
+    let shared = super::shared(resources);
+    let mut d = shared.lock();
+    super::remember(resources, &mut d);
+    d.favorite_fonts.clone()
+}
+
+pub(crate) fn toggle_favorite(resources: &bae_app::Resources, family: &str) {
+    let shared = super::shared(resources);
+    let mut d = shared.lock();
+    super::remember(resources, &mut d);
+    if !d.favorite_fonts.remove(family) {
+        d.favorite_fonts.insert(family.to_owned());
+    }
+    super::memory::save(&d);
+}
+
 pub(crate) fn selected(resources: &bae_app::Resources, family: &str) {
     let shared = super::shared(resources);
     let mut d = shared.lock();

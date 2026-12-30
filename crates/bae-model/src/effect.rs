@@ -415,6 +415,73 @@ pub fn registered_name(match_name: &str) -> &str {
     }
 }
 
+/// The effects on sound that plug-ins bring, and whether each makes sound where there is none.
+static SOUND: std::sync::RwLock<std::collections::BTreeMap<String, bool>> =
+    std::sync::RwLock::new(std::collections::BTreeMap::new());
+
+/// `match_name`, a plug-in's, changes the sound of a layer; `makes`: also of one that has none.
+pub fn note_sound_effect(match_name: &str, makes: bool) {
+    let mut all = SOUND.write().unwrap_or_else(|e| e.into_inner());
+    all.insert(registered_name(match_name).to_owned(), makes);
+}
+
+/// Whether `match_name` is an effect on sound that a plug-in brings.
+pub fn is_plugin_sound_effect(match_name: &str) -> bool {
+    let all = SOUND.read().unwrap_or_else(|e| e.into_inner());
+    all.contains_key(registered_name(match_name))
+}
+
+/// Whether a layer without sound has one with the effect `match_name` on it.
+pub fn makes_sound(match_name: &str) -> bool {
+    let all = SOUND.read().unwrap_or_else(|e| e.into_inner());
+    match_name == "ADBE Aud Tone" || all.get(registered_name(match_name)) == Some(&true)
+}
+
+/// Those of `names`, what effects are registered as, that an AE project knows
+/// as `match_name`: `<plug-in>/<effect>` can be longer than AE has room for
+/// ([`ae_name`]), and what an .aep has left of it names the effect there, in a
+/// .bae made from it and in a preset. Nobody can tell which of several it was.
+pub fn cut_names<'a>(match_name: &str, names: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+    // (Less than 31 bytes where the last character did not fit.)
+    if !(28..=31).contains(&match_name.len()) {
+        return Vec::new();
+    }
+    let was = |name: &&str| name.len() > 31 && name.contains('/') && ae_name(name) == match_name;
+    names.into_iter().filter(was).collect()
+}
+
+/// The one of `names` that [`cut_names`] finds. To be asked when no effect is
+/// registered as `match_name`.
+pub fn whole_name<'a>(
+    match_name: &str,
+    names: impl IntoIterator<Item = &'a str>,
+) -> Option<&'a str> {
+    match cut_names(match_name, names)[..] {
+        [name] => Some(name),
+        _ => None,
+    }
+}
+
+/// The category of the controls expressions read (AE: Effect ▸ Expression
+/// Controls).
+pub const EXPRESSION_CONTROLS: &str = "Expression Controls";
+
+/// `name` in the other languages, when it is one an effect has without being
+/// renamed: `defaults` are these names of one effect, one a language, and the
+/// repeats are numbered in all of them ("Slider Control 2" is "滑块控制 2").
+pub fn names_elsewhere(defaults: &[String], name: &str) -> Vec<String> {
+    let number = |base: &String| {
+        let rest = name.strip_prefix(base.as_str())?;
+        let is_number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+        (rest.is_empty() || rest.strip_prefix(' ').is_some_and(is_number)).then_some(rest)
+    };
+    let Some((own, number)) = (defaults.iter()).find_map(|d| Some((d, number(d)?))) else {
+        return Vec::new();
+    };
+    let others = defaults.iter().filter(|d| *d != own);
+    others.map(|d| format!("{d}{number}")).collect()
+}
+
 /// What the app knows about an `Effect` prim.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EffectStatus<'a> {
@@ -443,7 +510,17 @@ impl EffectRegistry {
         self.defs.insert(name, def);
     }
 
+    /// The definition of `match_name`, also by what an AE project has left of
+    /// it ([`whole_name`]).
     pub fn get(&self, match_name: &str) -> Option<&EffectDef> {
+        self.registered(match_name).or_else(|| {
+            let names = self.defs.keys().map(String::as_str);
+            self.defs.get(whole_name(match_name, names)?)
+        })
+    }
+
+    /// The definition registered as `match_name` itself.
+    pub fn registered(&self, match_name: &str) -> Option<&EffectDef> {
         self.defs.get(registered_name(match_name))
     }
 
@@ -515,10 +592,75 @@ impl EffectRegistry {
 
 #[cfg(test)]
 mod tests {
+    /// What AE has left of a long name finds the effect, where only one can be meant, also when
+    /// the plug-in's own name is longer than that.
+    #[test]
+    fn a_name_cut_by_ae_finds_its_effect() {
+        use super::{EffectDef, EffectRegistry, ae_name, cut_names};
+        let gradient = "org.bae.flowing-gradient/flowing-gradient";
+        let long = "com.example.a-plug-in-with-a-long-name/glow";
+        let two = [
+            "com.example.lights-and-glows/glow-soft",
+            "com.example.lights-and-glows/glow-hard",
+        ];
+        // The 31st byte is in the middle of a character.
+        let accents = "com.example.lumi\u{e8}res-du-soir/\u{e9}clat";
+        assert_eq!(ae_name(accents).len(), 30);
+        let mut all = EffectRegistry::new();
+        for name in [gradient, long, two[0], two[1], accents, "ADBE Tint"] {
+            all.register(EffectDef {
+                match_name: name.into(),
+                name: name.into(),
+                category: String::new(),
+                plugin: None,
+                params: Vec::new(),
+                thread_safe: true,
+                gpu: false,
+            });
+        }
+        let found = |name: &str| all.get(name).map(|d| d.match_name.as_str());
+        for name in [gradient, long, accents, "ADBE Tint"] {
+            assert_eq!(found(name), Some(name));
+            assert_eq!(found(ae_name(name)), Some(name));
+        }
+        assert!(!ae_name(long).contains('/'));
+        assert_eq!(ae_name(two[0]), ae_name(two[1]));
+        assert_eq!(found(ae_name(two[0])), None);
+        let names = all.iter().map(|d| d.match_name.as_str());
+        assert_eq!(cut_names(ae_name(two[0]), names), two);
+        // Shorter or longer than AE leaves it, and a name of nobody.
+        for name in [
+            &gradient[..30],
+            &gradient[..32],
+            &long[..20],
+            "org.bae.flowing-gradient/glowin",
+        ] {
+            assert_eq!(found(name), None, "{name}");
+        }
+        assert!(all.registered(ae_name(gradient)).is_none());
+    }
+
+    #[test]
+    fn default_names_keep_their_number_in_other_languages() {
+        use super::names_elsewhere;
+        let defaults = ["Slider Control", "滑块控制"].map(String::from);
+        for (name, other) in [
+            ("Slider Control", "滑块控制"),
+            ("Slider Control 12", "滑块控制 12"),
+            ("滑块控制 2", "Slider Control 2"),
+        ] {
+            assert_eq!(names_elsewhere(&defaults, name), [other]);
+        }
+        for name in ["Speed", "Slider Control2", "Slider Control A", "滑块控制 "] {
+            assert!(names_elsewhere(&defaults, name).is_empty(), "{name}");
+        }
+        assert!(names_elsewhere(&["Glow".into()], "Glow 2").is_empty());
+    }
 
     /// An AE parameter type is kept when there is one and left out of the
     /// JSON when not, so files from before read the same.
-    /// AE has room for 31 bytes; an effect is found by its plug-in's whole name too.
+    /// AE has room for 31 bytes; an effect is found by its plug-in's whole name too, and one
+    /// that is registered by its whole name by what AE has of it.
     #[test]
     fn a_long_match_name_is_known_by_what_ae_keeps_of_it() {
         let whole = "Universe_Stylize_Error_Diffuse_Dither";
@@ -545,7 +687,8 @@ mod tests {
         let ours = "com.example.a-rather-long-plugin/effect";
         all.register(def(ours));
         assert_eq!(all.get(ours).unwrap().match_name, ours);
-        assert!(all.get(&ours[..31]).is_none());
+        assert_eq!(all.get(&ours[..31]).unwrap().match_name, ours);
+        assert!(all.registered(&ours[..31]).is_none());
     }
 
     #[test]

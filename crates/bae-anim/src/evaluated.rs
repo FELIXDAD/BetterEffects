@@ -74,6 +74,10 @@ pub struct EvaluatedComp {
     /// its settings and no layers.
     #[serde(skip)]
     pub unseen: bool,
+    /// Some of its expressions read each other in a circle: what they give goes by which of
+    /// them is worked out first.
+    #[serde(skip)]
+    pub circular: bool,
 }
 
 /// A pre-comp layer some comps further out, with values for properties its comp
@@ -88,6 +92,27 @@ pub struct OuterLayer {
 }
 
 impl EvaluatedComp {
+    /// Its [`EvaluatedComp::errors`], then those of the comps in it, each once.
+    pub fn all_errors(&self) -> Vec<AttrError> {
+        fn add(comp: &EvaluatedComp, all: &mut Vec<AttrError>) {
+            for error in &comp.errors {
+                if !all.contains(error) {
+                    all.push(error.clone());
+                }
+            }
+            for layer in &comp.layers {
+                if let LayerSource::Comp { nested, .. } = &layer.source
+                    && let Some(nested) = nested
+                {
+                    add(nested, all);
+                }
+            }
+        }
+        let mut all = Vec::new();
+        add(self, &mut all);
+        all
+    }
+
     /// Layer by prim path.
     pub fn layer(&self, path: &PrimPath) -> Option<&EvaluatedLayer> {
         self.layers.iter().find(|l| &l.path == path)

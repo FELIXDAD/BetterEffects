@@ -203,6 +203,7 @@ impl Computer {
     fn files(&self, to: &Path, version: &str, behave: &str) {
         std::fs::create_dir_all(to.join("ThirdPartyNotices")).unwrap();
         std::fs::create_dir_all(to.join("shaders/v1")).unwrap();
+        std::fs::create_dir_all(to.join("market/packages")).unwrap();
         let exe = to.join(format!("bae{EXE}"));
         std::fs::copy(env!("CARGO_BIN_EXE_update-probe"), &exe).unwrap();
         // (Every version is another program.)
@@ -210,11 +211,14 @@ impl Computer {
         more.write_all(version.as_bytes()).unwrap();
         for (name, text) in [
             ("LICENSE", &*format!("licence {version}")),
+            ("bae-aex-runner.exe", "the same in every version"),
             ("version.txt", version),
             ("behave.txt", behave),
             ("ThirdPartyNotices/a.txt", "notice"),
             ("shaders/v1/a.dxbc", version),
             (&format!("shaders/v1/only-{version}.dxbc"), version),
+            (&format!("market/packages/{version}.baeplugin"), version),
+            ("market/packages/both.baeplugin", "both"),
         ] {
             std::fs::write(to.join(name), text).unwrap();
         }
@@ -222,6 +226,7 @@ impl Computer {
         let mut data = noise("data", 300_000);
         data[150_000..150_100].copy_from_slice(&noise(version, 100));
         std::fs::write(to.join("data.bin"), data).unwrap();
+        bae_delta::Packed::write(to, true).unwrap();
     }
 
     fn install(&self, version: &str) -> PathBuf {
@@ -230,6 +235,7 @@ impl Computer {
         // What the user put there.
         std::fs::create_dir_all(folder.join("Plug-ins/Mine")).unwrap();
         std::fs::write(folder.join("Plug-ins/Mine/a.aex"), "mine").unwrap();
+        std::fs::write(folder.join("market/old.json"), version).unwrap();
         folder
     }
 
@@ -377,6 +383,20 @@ fn a_new_version_takes_the_place_of_the_old_one() {
     assert_eq!(read("version.txt"), "0.2.7");
     assert_eq!(read("shaders/v1/only-0.2.7.dxbc"), "0.2.7");
     assert_eq!(read("Plug-ins/Mine/a.aex"), "mine");
+    // What only the old one had, in the folders that are the package's own.
+    let there = |name: &str| folder.join(name).exists();
+    let began = Instant::now();
+    while there("shaders/v1/only-0.2.6.dxbc") && began.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!there("shaders/v1/only-0.2.6.dxbc") && !there("market/packages/0.2.6.baeplugin"));
+    assert_eq!(read("market/packages/0.2.7.baeplugin"), "0.2.7");
+    assert_eq!(read("market/packages/both.baeplugin"), "both");
+    assert_eq!(
+        read("market/old.json"),
+        "0.2.6",
+        "not in a folder that is swept"
+    );
     // Nothing of the user or the computer is asked along.
     let user = std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
@@ -674,19 +694,32 @@ fn a_small_package_is_enough_where_it_fits() {
     let paths = ["BAE-0.2.7-from-0.2.6.zip", "BAE-0.2.7.zip"]
         .map(|file| format!("/releases/download/v0.2.7/{file}"));
     type Change = fn(&Path);
-    let cases: [(&str, bool, Change, [usize; 2]); 4] = [
+    let cases: [(&str, bool, Change, [usize; 2]); 6] = [
         ("none was made", false, |_| {}, [0, 1]),
         ("as it was installed", true, |_| {}, [1, 0]),
         (
-            "the user changed a file",
+            "the system left a file",
             true,
-            |at| std::fs::write(at.join("data.bin"), "x").unwrap(),
+            |at| std::fs::write(at.join(".DS_Store"), "x").unwrap(),
+            [1, 0],
+        ),
+        (
+            "a virus scanner took a program",
+            true,
+            |at| std::fs::remove_file(at.join("bae-aex-runner.exe")).unwrap(),
             [1, 1],
         ),
         (
-            "a file is gone",
+            "the user changed a text",
             true,
-            |at| std::fs::remove_file(at.join("ThirdPartyNotices/a.txt")).unwrap(),
+            |at| std::fs::write(at.join("LICENSE"), "x").unwrap(),
+            // (It comes whole in the small package.)
+            [1, 0],
+        ),
+        (
+            "the user changed a text that is the same in both",
+            true,
+            |at| std::fs::write(at.join("ThirdPartyNotices/a.txt"), "x").unwrap(),
             [1, 1],
         ),
     ];
@@ -720,6 +753,175 @@ fn a_small_package_is_enough_where_it_fits() {
             b"mine"
         );
     }
+}
+
+/// The user built BAE, or put their own files into it: nothing is downloaded or replaced before
+/// they say so, and then theirs is kept, complete, where it runs and can be put back from. The new
+/// version is as it was packed: it goes on by itself from then on, and leaves the kept one alone.
+#[test]
+fn a_changed_copy_is_kept_when_its_user_wants_the_new_version() {
+    type Change = fn(&Path);
+    let cases: [(&str, Change); 4] = [
+        ("they packed it", |at| {
+            bae_delta::Packed::write(at, false).unwrap();
+        }),
+        ("there is no list", |at| {
+            std::fs::remove_file(at.join("files.json")).unwrap();
+        }),
+        ("their program", |at| {
+            let mut exe = std::fs::OpenOptions::new();
+            let mut exe = exe.append(true).open(program(at)).unwrap();
+            exe.write_all(b"and what I made").unwrap();
+            // (A Mac's is known by what its linker made of it: here that is the same.)
+            if cfg!(target_os = "macos") {
+                std::fs::write(at.join("data.bin"), "mine").unwrap();
+            }
+        }),
+        ("a shader, and one more", |at| {
+            std::fs::write(at.join("shaders/v1/a.dxbc"), "mine").unwrap();
+            std::fs::write(at.join("shaders/v1/mine.dxbc"), "mine").unwrap();
+        }),
+    ];
+    let releases = Releases::new("v0.2.7");
+    let maker = Computer::new();
+    let whole = maker.package("0.2.7", "");
+    releases.publish(&whole, "0.2.7");
+    let small = maker.at("BAE-0.2.7-from-0.2.6.zip");
+    let (old, new) = (maker.install("0.2.6"), maker.at("package 0.2.7"));
+    bae_delta::make(("0.2.6", &old), ("0.2.7", &new), &small).unwrap();
+    releases.publish_delta(&small, "0.2.7");
+    let next = Releases::new("v0.2.8");
+    next.publish(&maker.package("0.2.8", ""), "0.2.8");
+    let key = to_hex(&public_key(SEED));
+    for (what, change) in cases {
+        let computer = Computer::new();
+        let folder = computer.install("0.2.6");
+        change(&folder);
+        // (Of somebody who unpacked BAE among other things.)
+        std::fs::write(folder.join("a film.mov"), "large").unwrap();
+        let before = contents(&folder);
+        releases.asked.lock().unwrap().clear();
+        let said = computer.update(&program(&folder), &releases, "start");
+        assert!(said.contains("problem OwnCopy"), "{what}: {said}");
+        assert!(
+            !releases
+                .asked
+                .lock()
+                .unwrap()
+                .join("")
+                .contains("/download/")
+        );
+        assert_eq!(contents(&folder), before, "{what}");
+        assert!(!folder.join(".update").exists(), "{what}");
+
+        let downloads = computer.at("downloads");
+        let downloads = downloads.to_str().unwrap();
+        let official = |releases: &Releases| {
+            let to = [
+                "update",
+                &releases.url,
+                &key,
+                downloads,
+                "start",
+                "official",
+            ];
+            computer.run(&program(&folder), &to)
+        };
+        // One with that name is there from earlier.
+        std::fs::create_dir(folder.join("BAE 0.2.6 (changed)")).unwrap();
+        let said = official(&releases);
+        assert!(!said.contains("problem"), "{what}: {said}");
+        computer.hears("step: it works");
+        assert!(!releases.asked.lock().unwrap().join("").contains("-from-"));
+        let read = |file: &Path| std::fs::read(file).unwrap_or_default();
+        let mut files = Vec::new();
+        list(&new, &mut files);
+        for file in &files {
+            let there = folder.join(file.strip_prefix(&new).unwrap());
+            assert!(read(&there) == read(file), "{what}: {there:?}");
+        }
+        // What was BAE's is kept as it was, the rest is where it was.
+        let kept = folder.join("BAE 0.2.6 (changed) 2");
+        for (name, bytes) in &before {
+            let users = name.starts_with("Plug-ins") || name.ends_with(".mov");
+            let at = if users { &folder } else { &kept };
+            assert!(read(&at.join(name)) == *bytes, "{what}: {name}");
+            assert!(!users || !kept.join(name).exists(), "{what}: {name}");
+        }
+        let notes = std::fs::read_dir(&kept).unwrap().flatten();
+        let mut notes = notes.filter(|e| e.file_name().to_string_lossy().starts_with("How to"));
+        assert!(notes.next().is_some(), "{what}");
+        let said = computer.run(&program(&kept), &["--version"]);
+        assert_eq!(said.trim(), "bae 0.2.6", "{what}");
+        // From then on by itself again; nobody touches the kept one.
+        let mine = contents(&kept);
+        let done = || {
+            let began = Instant::now();
+            while folder.join(".update").exists() && began.elapsed() < Duration::from_secs(10) {
+                computer.run(&program(&folder), &[]);
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        };
+        done();
+        let said = computer.update(&program(&folder), &next, "start");
+        assert!(!said.contains("problem"), "{what}: {said}");
+        computer.hears("0.2.8 First");
+        assert!(contents(&kept) == mine, "{what}");
+        done();
+        // Back to theirs: what is in there over what is here. They are asked again.
+        for (name, bytes) in &mine {
+            std::fs::write(folder.join(name), bytes).unwrap();
+        }
+        let said = computer.run(&program(&folder), &["--version"]);
+        assert_eq!(said.trim(), "bae 0.2.6", "{what}");
+    }
+}
+
+/// A new version waits for BAE to be closed, and before that the user puts their own program there.
+#[test]
+fn what_is_changed_while_a_version_waits_is_not_replaced() {
+    let (computer, releases) = (Computer::new(), Releases::new("v0.2.7"));
+    releases.publish(&computer.package("0.2.7", ""), "0.2.7");
+    let folder = computer.install("0.2.6");
+    let said = computer.update(&program(&folder), &releases, "wait");
+    assert!(!said.contains("problem"), "{said}");
+    std::fs::write(folder.join("data.bin"), "mine").unwrap();
+    let before = contents(&folder);
+    let product = Product {
+        name: "BAE".into(),
+        version: Version(0, 2, 6),
+        releases: vec![releases.url.clone()],
+        package: "BAE-{version}.zip".into(),
+        inside: None,
+        program: "bae".into(),
+        keys: vec![public_key(SEED)],
+    };
+    let done = bae_update::install_now(&product, &program(&folder), &Then::Nothing);
+    assert_eq!(done, Err(Problem::OwnCopy));
+    assert!(contents(&folder) == before);
+    assert!(!folder.join(".update").exists());
+    // Then they are asked, whether it would be downloaded by itself or not. Kept, it is quiet.
+    let dirs = bae_platform::AppDirs::under_root(computer.at("home"));
+    let updater = Updater::new(product, program(&folder), &dirs, || {});
+    let until = |there: Status| {
+        let began = Instant::now();
+        while updater.status() != there {
+            let now = updater.status();
+            assert!(began.elapsed() < Duration::from_secs(60), "{now:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let new = Version(0, 2, 7);
+    updater.look(false, true);
+    until(Status::OwnCopy(new));
+    updater.skip(new);
+    updater.look(false, true);
+    until(Status::Idle);
+    updater.look(true, true);
+    until(Status::OwnCopy(new));
+    updater.replace(new);
+    until(Status::Ready(new));
+    assert!(contents(&folder) == before);
 }
 
 /// While BAE plays, renders or saves no package is asked for; then it goes on by itself.
@@ -927,6 +1129,98 @@ fn a_download_goes_on_where_it_stopped() {
     assert!(asked.contains("range: bytes=100000-"), "{asked}");
 }
 
+/// What passes an agent's words on to the BAE that was open does not keep the new version away: it
+/// is ended with that.
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn an_agents_connection_makes_room() {
+    let (computer, releases) = (Computer::new(), Releases::new("v0.2.7"));
+    releases.publish(&computer.package("0.2.7", ""), "0.2.7");
+    let program = program(&computer.install("0.2.6"));
+    let mut agents = Command::new(&program)
+        .args(["mcp", "--attach"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _ = agents.stdout.as_mut().unwrap().read(&mut [0; 8]);
+    let said = computer.update(&program, &releases, "start");
+    assert!(!said.contains("problem"), "{said}");
+    computer.hears("0.2.7 First");
+    // (On macOS it goes on, and ends when it is asked something.)
+    #[cfg(not(windows))]
+    agents.kill().unwrap();
+    assert!(!agents.wait().unwrap().success());
+}
+
+/// Some AI tools start it again as soon as it ends.
+#[cfg(windows)]
+#[test]
+fn a_connection_that_comes_back_makes_room_too() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (computer, releases) = (Computer::new(), Releases::new("v0.2.7"));
+    releases.publish(&computer.package("0.2.7", ""), "0.2.7");
+    let program = program(&computer.install("0.2.6"));
+    let over = AtomicBool::new(false);
+    let connects = || {
+        while !over.load(Ordering::Relaxed) {
+            let mut again = Command::new(&program);
+            let again = again.args(["mcp", "--attach"]).stdout(Stdio::null());
+            let Ok(mut again) = again.spawn() else {
+                continue;
+            };
+            while again.try_wait().unwrap().is_none() {
+                if over.load(Ordering::Relaxed) {
+                    let _ = again.kill();
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        // Two of them, so that there is always one.
+        scope.spawn(connects);
+        scope.spawn(connects);
+        std::thread::sleep(Duration::from_millis(300));
+        let done = std::panic::catch_unwind(|| {
+            let said = computer.update(&program, &releases, "start");
+            assert!(!said.contains("problem"), "{said}");
+            computer.hears("0.2.7 First");
+        });
+        over.store(true, Ordering::Relaxed);
+        done.unwrap();
+    });
+}
+
+/// What was put aside under an AI tool may run for days: the next version does not mind.
+#[cfg(windows)]
+#[test]
+fn what_was_put_aside_and_still_runs_is_not_in_the_way() {
+    let (computer, releases) = (Computer::new(), Releases::new("v0.2.7"));
+    releases.publish(&computer.package("0.2.7", ""), "0.2.7");
+    let folder = computer.install("0.2.6");
+    let program = program(&folder);
+    let aside = folder
+        .join(".update/aside/1")
+        .join(program.file_name().unwrap());
+    std::fs::create_dir_all(aside.parent().unwrap()).unwrap();
+    std::fs::copy(&program, &aside).unwrap();
+    let mut old = Command::new(&aside)
+        .arg("sleep")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _ = old.stdout.as_mut().unwrap().read(&mut [0; 8]);
+    let said = computer.update(&program, &releases, "start");
+    assert!(!said.contains("problem"), "{said}");
+    computer.hears("0.2.7 First");
+    // Nor does cleaning up.
+    computer.run(&program, &["x.bae"]);
+    computer.hears("0.2.7 Nothing");
+    assert!(old.try_wait().unwrap().is_none() && aside.is_file());
+    old.kill().unwrap();
+    old.wait().unwrap();
+}
+
 #[test]
 fn what_is_in_the_way_is_said() {
     let (computer, releases) = (Computer::new(), Releases::new("v0.2.7"));
@@ -980,11 +1274,16 @@ fn what_is_in_the_way_is_said() {
         let said = computer.update(&program, &good, "start");
         other.kill().unwrap();
         other.wait().unwrap();
-        assert!(said.contains("problem InUse(\"bae"), "{said}");
-        // Closed while the other one runs, BAE says the next time why it was not installed.
+        let who = "InUse(\"bae sleep\")";
+        assert!(said.contains(&format!("problem {who}")), "{said}");
+        // It opens again and says why, once.
         assert_eq!(computer.log(), "");
-        computer.run(&program, &["x.bae"]);
-        assert!(computer.log().contains("why: None"), "{}", computer.log());
+        let told = [format!("why: Some({who})"), "why: None".into()];
+        for said in &told {
+            computer.run(&program, &["x.bae"]);
+            assert!(computer.log().contains(said), "{}", computer.log());
+        }
+        // Closed while the other one runs, too.
         let mut other = Command::new(&program)
             .arg("sleep")
             .stdout(Stdio::piped())
@@ -994,10 +1293,10 @@ fn what_is_in_the_way_is_said() {
         computer.update(&program, &good, "nothing");
         other.kill().unwrap();
         other.wait().unwrap();
-        for (said, times) in [("why: Some(InUse(\"bae", 1), ("why: None", 2)] {
+        for said in &told {
             computer.run(&program, &["x.bae"]);
             let log = computer.log();
-            assert_eq!(log.matches(said).count(), times, "{log}");
+            assert_eq!(log.matches(said).count(), 2, "{log}");
         }
     }
     assert_eq!(contents(&folder), before);
@@ -1047,6 +1346,7 @@ mod mac {
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>CFBundleExecutable</key><string>bae</string>\n<key>CFBundleIdentifier</key><string>test.bae.update</string>\n<key>CFBundlePackageType</key><string>APPL</string>\n<key>CFBundleShortVersionString</key>\n<string>{version}</string>\n</dict></plist>\n"
         );
         std::fs::write(contents.join("Info.plist"), plist).unwrap();
+        bae_delta::Packed::write(at, true).unwrap();
         run(
             "/usr/bin/codesign",
             &["--force", "--sign", "-", at.to_str().unwrap()],
@@ -1090,6 +1390,8 @@ mod mac {
         // (The user called it something else.)
         let app = computer.at("Applications/BAE 我的.app");
         bundle(&app, "0.2.6", "");
+        // (The Finder was there.)
+        std::fs::write(app.join("Contents/.DS_Store"), "x").unwrap();
         let program = app.join("Contents/MacOS/bae");
         let said = computer.update(&program, &releases, "start");
         assert!(!said.contains("problem"), "{said}");
@@ -1113,6 +1415,55 @@ mod mac {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names, ["BAE 我的.app"]);
+    }
+
+    /// Signed again after the Finder left its file there, it is BAE's own; with another program, or
+    /// one script more, it is the user's.
+    #[test]
+    fn a_changed_bundle_is_kept_beside_the_new_one() {
+        let (computer, releases) = (Computer::new(), Releases::new("v0.2.7"));
+        releases.publish(&image(&computer, "0.2.7", ""), "0.2.7");
+        let app = computer.at("Applications/BAE.app");
+        bundle(&app, "0.2.6", "");
+        let place = |app: &Path| {
+            let program = app.join("Contents/MacOS/bae");
+            bae_update::Place::of(&Product::bae("0.2.6"), &program).unwrap()
+        };
+        std::fs::write(app.join(".DS_Store"), "x").unwrap();
+        std::fs::write(app.join("Contents/.DS_Store"), "x").unwrap();
+        assert_eq!(place(&app).changed(), None);
+        std::fs::remove_file(app.join(".DS_Store")).unwrap();
+        std::fs::write(app.join("Contents/Resources/mine.jsx"), "mine").unwrap();
+        run(
+            "/usr/bin/codesign",
+            &["--force", "--sign", "-", app.to_str().unwrap()],
+        );
+        let program = app.join("Contents/MacOS/bae");
+        let said = computer.update(&program, &releases, "start");
+        assert!(said.contains("problem OwnCopy"), "{said}");
+        let before = contents(&app);
+        let key = to_hex(&public_key(SEED));
+        let downloads = computer.at("downloads");
+        let downloads = downloads.to_str().unwrap();
+        let to = [
+            "update",
+            &releases.url,
+            &key,
+            downloads,
+            "start",
+            "official",
+        ];
+        let said = computer.run(&program, &to);
+        assert!(!said.contains("problem"), "{said}");
+        computer.hears("step: it works");
+        assert_eq!(place(&app).changed(), None);
+        assert!(!app.join("Contents/Resources/mine.jsx").exists());
+        let kept = computer.at("Applications/BAE 0.2.6 (changed)/BAE.app");
+        assert!(contents(&kept) == before);
+        run(
+            "/usr/bin/codesign",
+            &["--verify", "--deep", "--strict", kept.to_str().unwrap()],
+        );
     }
 
     #[test]

@@ -4,7 +4,7 @@
 
 use super::ffx::END;
 use super::write::{self, Chunks, EffectDefs};
-use super::{Chunk, Fields, format_error, parse_chunks};
+use super::{Chunk, Fields, format_error, pard, parse_chunks};
 use crate::{Error, Interchange};
 
 /// A part of a layer to save in a preset.
@@ -46,7 +46,7 @@ pub fn write_ffx(
         })?;
         besc.list(b"tdsp", place(&part.path));
         let mut name = Chunks::default();
-        name.text(&part.name);
+        name.text(quoted_name(&found).as_deref().unwrap_or(&part.name));
         besc.leaf(b"tdsn", &name.0);
         for chunk in found {
             match chunk.list {
@@ -67,6 +67,15 @@ pub fn write_ffx(
     out.extend(b"FaFX");
     out.extend(file.0);
     Ok(out)
+}
+
+/// The name of the effect in `part` when it has one of its own there: it was
+/// given it, or an expression goes by it ("Slider Control" where BAE shows
+/// 滑块控制).
+fn quoted_name(part: &[&Chunk<'_>]) -> Option<String> {
+    let effect = part.iter().find(|c| c.is_list(b"sspc"))?;
+    let name = effect.list_child(b"tdgp")?.child(b"tdsn")?;
+    Some(pard::text(name.data)).filter(|n| !n.is_empty() && n != "-_0_/-")
 }
 
 /// `beso`: what the layer was and how large, for what is a part of its size.

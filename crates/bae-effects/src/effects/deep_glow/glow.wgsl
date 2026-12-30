@@ -19,9 +19,10 @@ struct Glow {
     // Below x nothing glows, from y on everything; how much its saturation
     // counts (z), or that it does not have any (w).
     cut: vec4<f32>,
-    // Which way a blur goes (xy); how far each channel's light is moved (xyz).
+    // Which way a blur goes (xy); how far right each channel's light is moved (xyz).
     along: vec4<f32>,
-    // Colours of dim and bright light; how much of the first (w).
+    // Colours of dim and bright light; how much of the first (w). Where channels are
+    // moved: how far down (the second's xyz).
     tint: vec4<f32>,
     outer: vec4<f32>,
     // Tint's way (0: none) and tone curve (0: none), how much of the curve; how the
@@ -29,7 +30,9 @@ struct Glow {
     tone: vec4<f32>,
     // Texels of the finer level in one of the coarser, each way (xy).
     ratio: vec4<f32>,
-    // On each side: the weight of each channel, and how far.
+    // On each side: the weight of each channel, and how far. Where the picture is read, of the
+    // layer that masks it: its texels to a pixel (xy) and where the first is on it (zw); where
+    // it is in texture C; whether its alpha is straight (x), or none (y).
     taps: array<vec4<f32>, 24>,
 }
 
@@ -45,6 +48,10 @@ const UNMULT: u32 = 2u;
 const CUT: u32 = 8u;
 const LUMINANCE: u32 = 16u;
 const INPUT: u32 = 32u;
+const FIRST: u32 = 64u;
+const MASKED: u32 = 128u;
+const BY_LIGHT: u32 = 256u;
+const INVERTED: u32 = 512u;
 
 fn has(flag: u32) -> bool {
     return (u.origin.w & flag) != 0u;
@@ -75,11 +82,40 @@ fn passed(color: vec3<f32>) -> vec3<f32> {
     return mix(mix(on.rgb, on.www, u.cut.z), vec3(1.0 - on.w), u.cut.w);
 }
 
+// What of a colour glows of the first Deep Glow: a channel over the threshold does, one under it
+// by as much as it is light, and as the threshold is soft. (Its view of what glows shows
+// something else: `passed`.)
+fn first_passed(color: vec3<f32>) -> vec3<f32> {
+    let threshold = 0.5 * (u.cut.x + u.cut.y);
+    let soft = 0.5 * (u.cut.y - u.cut.x) / max(threshold, 1e-6);
+    return select(color * soft, vec3(1.0), color >= vec3(threshold));
+}
+
 // The light a (premultiplied) pixel gives.
 fn light(c: vec4<f32>) -> vec3<f32> {
     var rgb = max(c.rgb, vec3(0.0));
-    if has(CUT) { rgb *= passed(rgb); }
+    if has(CUT) {
+        if has(FIRST) { rgb *= first_passed(rgb); } else { rgb *= passed(rgb); }
+    }
     return min(powers(rgb, u.values.x), vec3(select(HUGE, 1.0, has(SCREEN))));
+}
+
+// How much of pixel `q` of texture A the mask layer (texture C) lets glow.
+fn masked(q: vec2<i32>) -> f32 {
+    let p = (vec2<f32>(q + u.a.xy) + 0.5) * u.taps[0].xy + u.taps[0].zw;
+    let size = u.taps[1].zw;
+    var m = 0.0;
+    if all(p > vec2(0.0)) && all(p < size) {
+        let at = clamp(p, vec2(0.5), size - 0.5) + u.taps[1].xy;
+        let c = textureSampleLevel(tex_c, linear_clamp, at / vec2<f32>(textureDimensions(tex_c)), 0.0);
+        let a = select(c.a, 1.0, u.taps[2].y > 0.5);
+        m = a;
+        if has(BY_LIGHT) {
+            m = dot(c.rgb, vec3(0.299, 0.587, 0.114)) * select(1.0, a, u.taps[2].x > 0.5);
+        }
+    }
+    m = clamp(m, 0.0, 1.0);
+    return select(m, 1.0 - m, has(INVERTED));
 }
 
 // Pixel `q` of texture A, nothing around it.
@@ -88,6 +124,7 @@ fn pixel(q: vec2<i32>) -> vec4<f32> {
     var c = textureLoad(tex_a, vec2<u32>(q) + u.origin.xy, 0);
     if u.origin.z == 2u { c.a = 1.0; }
     if u.origin.z == 1u { c = vec4(c.rgb * c.a, c.a); }
+    if has(MASKED) { c *= masked(q); }
     return c;
 }
 
@@ -116,7 +153,11 @@ fn gathered(p: vec2<f32>) -> vec3<f32> {
 fn first_moved(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(vec2<i32>(id.xy) >= u.dst.zw) { return; }
     let p = vec2<f32>(2 * (vec2<i32>(id.xy) + u.dst.xy) + 1 - u.a.xy);
-    let sum = vec3(gathered(p - u.along.x).r, gathered(p - u.along.y).g, gathered(p - u.along.z).b);
+    let sum = vec3(
+        gathered(p - vec2(u.along.x, u.outer.x)).r,
+        gathered(p - vec2(u.along.y, u.outer.y)).g,
+        gathered(p - vec2(u.along.z, u.outer.z)).b,
+    );
     textureStore(out, id.xy, vec4(sum, 1.0));
 }
 
@@ -265,6 +306,38 @@ fn tinted(g: vec3<f32>) -> vec3<f32> {
     return max(g + (r - g) * u.tint.w, vec3(0.0));
 }
 
+// The numbers `z` of a glow under the first Deep Glow's tint.
+fn tinted_numbers(z: vec3<f32>) -> vec3<f32> {
+    let c = u.tint.rgb;
+    var r = z * c;
+    if u.tone.x == 2.0 { r = select(1.0 - 2.0 * (1.0 - z) * (1.0 - c), 2.0 * r, z < vec3(0.5)); }
+    if u.tone.x == 3.0 {
+        let h = min(z, vec3(1.0));
+        r = (1.0 - 2.0 * c) * h * h + 2.0 * h * c;
+    }
+    return max(mix(z, r, u.tint.w), vec3(0.0));
+}
+
+// The colour at `p` between the pixels of the picture.
+fn between(p: vec2<f32>) -> vec3<f32> {
+    let q = vec2<i32>(floor(p));
+    let f = p - floor(p);
+    let up = mix(pixel(q), pixel(q + vec2(1, 0)), f.x);
+    let down = mix(pixel(q + vec2(0, 1)), pixel(q + vec2(1, 1)), f.x);
+    return mix(up, down, f.y).rgb;
+}
+
+// What glows at pixel `q` of the picture: with its channels moved.
+fn parted(q: vec2<i32>) -> vec3<f32> {
+    if all(u.along.xyz == vec3(0.0)) && all(u.outer.xyz == vec3(0.0)) { return pixel(q).rgb; }
+    let p = vec2<f32>(q);
+    return vec3(
+        between(p - vec2(u.along.x, u.outer.x)).r,
+        between(p - vec2(u.along.y, u.outer.y)).g,
+        between(p - vec2(u.along.z, u.outer.z)).b,
+    );
+}
+
 fn hable(x: vec3<f32>) -> vec3<f32> {
     return (x * (0.15 * x + 0.05) + 0.004) / (x * (0.15 * x + 0.5) + 0.06) - 0.02 / 0.3;
 }
@@ -297,6 +370,7 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
         if u.origin.z == 1u { c = vec4(c.rgb * c.a, c.a); }
     }
     if has(INPUT) {
+        if has(FIRST) { c = vec4(parted(q), c.a); }
         var on = vec3(1.0);
         if has(CUT) { on = passed(c.rgb); }
         textureStore(out, id.xy, fx_stored(vec4(c.rgb * on, 1.0), u32(u.tone.w)));
@@ -304,11 +378,14 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let opacity = u.values.w;
     let under = c.rgb * opacity;
-    var over = max(enlarged(t), vec3(0.0)) * u.values.y;
-    if u.tone.x > 0.0 { over = tinted(over); }
+    var over = max(enlarged(t), vec3(0.0));
+    if u.weight.x > 0.0 { over = joined(light(vec4(parted(q), 1.0)), u.weight.xxx, over); }
+    over *= u.values.y;
+    if u.tone.x > 0.0 && !has(FIRST) { over = tinted(over); }
     if u.tone.y > 0.0 { over = mix(over, toned(over), u.tone.z); }
     if has(SCREEN) { over = min(over, vec3(1.0)); }
     over = powers(over, u.values.z);
+    if u.tone.x > 0.0 && has(FIRST) { over = tinted_numbers(over); }
     var sum = under + over;
     if has(SCREEN) { sum -= under * over; }
     var alpha = 1.0;

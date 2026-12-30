@@ -646,6 +646,8 @@ pub(crate) struct GpuPreview {
     /// another (playback through this renderer: Render Time column, region
     /// of interest, Show Channel) reuse them instead of making new ones.
     last_render: Option<std::time::Instant>,
+    /// The renderer gave back what that used ([`Renderer::rest`]).
+    rested: bool,
     continuous: bool,
     /// Asks for a repaint, so the continuous mode ends once frames stop.
     repaint: Option<egui::Context>,
@@ -755,6 +757,7 @@ impl GpuPreview {
             waiting: false,
             cost: Default::default(),
             last_render: None,
+            rested: true,
             continuous: false,
             repaint: None,
             files: Arc::default(),
@@ -769,8 +772,20 @@ impl GpuPreview {
 
     /// Ends the continuous mode once no frame was drawn for
     /// [`RENDERS_STOPPED`]: the textures kept for the next frame go back to
-    /// the memory budgets (the viewer calls it every UI frame).
+    /// the memory budgets (the viewer calls it every UI frame). Later most of what stayed
+    /// of the last frame, too.
     pub fn end_continuous_if_idle(&mut self) {
+        if !self.rested
+            && let Some(t) = self.last_render
+        {
+            let left = Renderer::RESTS.saturating_sub(t.elapsed());
+            if left.is_zero() {
+                self.rested = true;
+                self.engine.renderer.rest();
+            } else if let Some(ui) = &self.repaint {
+                ui.request_repaint_after(left);
+            }
+        }
         if self.continuous
             && self
                 .last_render
@@ -790,6 +805,7 @@ impl GpuPreview {
             .last_render
             .is_some_and(|t| now.duration_since(t) < RENDERS_STOPPED);
         self.last_render = Some(now);
+        self.rested = false;
         if following != self.continuous {
             self.continuous = following;
             self.engine.renderer.set_continuous_preview(following);
@@ -1733,7 +1749,7 @@ impl GpuPreview {
             names.len()
         );
         for effect in names {
-            if let Some(e) = effects.0.get(&bae_render::effect::registry_id(&effect)) {
+            if let Some(e) = bae_render::effect::registered(&effects.0, &effect) {
                 e.prepare();
             }
         }
@@ -2409,8 +2425,14 @@ mod hdr_tests {
         pause();
         preview.end_continuous_if_idle();
         assert!(!preview.continuous(), "frames stopped");
+        assert!(!preview.rested, "most frames come within seconds");
+        preview.last_render = Some(std::time::Instant::now() - Renderer::RESTS);
+        preview.end_continuous_if_idle();
+        assert!(preview.rested, "none came");
+        preview.last_render = Some(std::time::Instant::now() - RENDERS_STOPPED * 2);
         preview.starting_render();
         assert!(!preview.continuous(), "the first frame of the next run");
+        assert!(!preview.rested);
         preview.starting_render();
         assert!(preview.continuous());
 

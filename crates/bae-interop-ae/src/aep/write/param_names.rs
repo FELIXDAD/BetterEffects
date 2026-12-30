@@ -1,25 +1,34 @@
-//! The parameters expressions name in English, by number.
+//! The parameters expressions name in English or Chinese, by number.
 //!
 //! After Effects looks a parameter up by the name it shows, in the language it
 //! runs in: `effect("Drift Over Time")("Direction")`, as its own presets have
 //! it, fails in a Chinese AE and turns the expression off (AE 26.2.1; applying
-//! the preset there translates it). `effect("Drift Over Time")(1)` works in
-//! all of them.
+//! the preset there translates it), and `effect("Speed")("滑块")` in an English
+//! one. `effect("Drift Over Time")(1)` works in all of them.
+//!
+//! An effect nobody renamed is written with the name its expressions have
+//! ([`super::definitions::Definitions::quoted_name`]). Where some have its
+//! English name and others its Chinese one, all get the one it has in BAE.
 
+use super::definitions::quotes;
 use super::effects::{self, EffectDefs};
 use super::*;
 use bae_model::effect::EffectParamDef;
 use std::borrow::Cow;
+use std::collections::HashSet;
 
-/// `doc` with the English names of built-in effects' parameters in its
-/// expressions as numbers, where the effect's name tells which effect it is.
+/// `doc` with the names of built-in effects' parameters in its expressions as
+/// numbers, where the effect's name tells which effect it is.
 pub(super) fn numbered<'a>(doc: &'a Interchange, defs: &dyn EffectDefs) -> Cow<'a, Interchange> {
     let mut names = Names {
         defs,
+        quoted: HashSet::new(),
         effects: HashMap::new(),
         own: Vec::new(),
+        shown: HashMap::new(),
         places: HashMap::new(),
     };
+    doc.prims.iter().for_each(|t| quotes(t, &mut names.quoted));
     doc.prims.iter().for_each(|t| names.collect(t));
     if !doc.prims.iter().any(|t| names.has(t)) {
         return Cow::Borrowed(doc);
@@ -31,13 +40,21 @@ pub(super) fn numbered<'a>(doc: &'a Interchange, defs: &dyn EffectDefs) -> Cow<'
 
 struct Names<'d, 'a> {
     defs: &'d dyn EffectDefs,
-    /// The matchNames of the effects there are of each name.
-    effects: HashMap<&'a str, Vec<&'a str>>,
-    /// The names and matchNames of those on the layer an expression is on.
-    own: Vec<(String, String)>,
+    /// What the expressions have between quotes.
+    quoted: HashSet<&'a str>,
+    /// The effects there are of each name: those called so, then those shown so
+    /// in another language.
+    effects: HashMap<String, [Vec<Named>; 2]>,
+    /// Those on the layer an expression is on, with their other names.
+    own: Vec<(Named, Vec<String>)>,
+    /// What each effect is called while nobody renames it, once asked for.
+    shown: HashMap<String, Vec<String>>,
     /// Where each effect's parameters are, once asked for.
     places: HashMap<String, Places>,
 }
+
+/// An effect's name and matchName.
+type Named = (String, String);
 
 /// AE's effects whose parameters keep their names: Puppet's and Paint's are in
 /// groups BAE does not list, and the others open a dialog when a script adds
@@ -55,19 +72,32 @@ const NOT_NUMBERED: &[&str] = &[
     "ADBE Samurai",
 ];
 
-/// An effect's parameters by their English names: the number AE gives each, or
-/// `None` where that would not be the same one everywhere.
+/// An effect's parameters by their English and Chinese names: the number AE
+/// gives each, or `None` where that would not be the same one everywhere.
 type Places = HashMap<String, Option<usize>>;
 
 impl<'a> Names<'_, 'a> {
     fn collect(&mut self, tree: &'a PrimTree) {
-        if let (Some(name), Some(mn)) = (string(tree, "name"), string(tree, "match_name")) {
-            let all = self.effects.entry(name).or_default();
-            if !all.contains(&mn) {
-                all.push(mn);
+        if let Some((effect, others)) = self.named(tree) {
+            let names = others.into_iter().map(|n| (n, 1));
+            for (name, other) in names.chain([(effect.0.clone(), 0)]) {
+                let all = &mut self.effects.entry(name).or_default()[other];
+                if !all.contains(&effect) {
+                    all.push(effect.clone());
+                }
             }
         }
         tree.children.iter().for_each(|c| self.collect(c));
+    }
+
+    /// The effect `tree` is, and what else it is called while nobody renames it.
+    fn named(&mut self, tree: &PrimTree) -> Option<(Named, Vec<String>)> {
+        let (name, mn) = (string(tree, "name")?, string(tree, "match_name")?);
+        let defs = self.defs;
+        let shown = self.shown.entry(mn.to_owned());
+        let shown = shown.or_insert_with(|| defs.shown_names(mn));
+        let others = bae_model::effect::names_elsewhere(shown, name);
+        Some(((name.to_owned(), mn.to_owned()), others))
     }
 
     fn has(&mut self, tree: &PrimTree) -> bool {
@@ -100,23 +130,31 @@ impl<'a> Names<'_, 'a> {
     }
 
     /// The effects of the outer layer, when `tree` is one with its own.
-    fn enter(&mut self, tree: &PrimTree) -> Option<Vec<(String, String)>> {
+    fn enter(&mut self, tree: &PrimTree) -> Option<Vec<(Named, Vec<String>)>> {
         let effects = tree.children.iter().find(|c| c.name == "effects")?;
-        let named = |t| Some((string(t, "name")?.into(), string(t, "match_name")?.into()));
-        let own = effects.children.iter().filter_map(named).collect();
+        let own = effects.children.iter();
+        let own = own.filter_map(|t| self.named(t)).collect();
         Some(std::mem::replace(&mut self.own, own))
     }
 
-    fn leave(&mut self, outer: Option<Vec<(String, String)>>) {
+    fn leave(&mut self, outer: Option<Vec<(Named, Vec<String>)>>) {
         if let Some(outer) = outer {
             self.own = outer;
         }
     }
 
-    /// `source` with its names as numbers; `None`: there are none.
+    /// `source` with its names as numbers, and effects by one name; `None`: it
+    /// stays as it is.
     fn rewrite(&mut self, source: &str) -> Option<String> {
         let mut out = String::new();
         let mut done = 0;
+        // (`text`: a literal in `source`, without its quotes.)
+        let mut put = |text: &str, new: &str| {
+            let from = text.as_ptr() as usize - source.as_ptr() as usize - 1;
+            out.push_str(&source[done..from]);
+            out.push_str(new);
+            done = from + text.len() + 2;
+        };
         for (at, _) in source.match_indices("effect") {
             let before = source[..at].trim_end();
             if before.len() == at
@@ -127,38 +165,42 @@ impl<'a> Names<'_, 'a> {
             let Some((effect, rest)) = called(&source[at + "effect".len()..]) else {
                 continue;
             };
+            let effects = self.called_so(effect, !before.ends_with('.'));
+            if let Some((name, _)) = effects.first()
+                && name != effect
+                && self.quoted.contains(name.as_str())
+                && effects.iter().all(|(n, _)| n == name)
+            {
+                put(effect, &format!("\"{name}\""));
+            }
             let rest = rest.trim_start();
             let rest = rest.strip_prefix(".param").unwrap_or(rest);
-            let Some((param, _)) = called(rest) else {
-                continue;
-            };
-            let Some(place) = self.place(effect, param, !before.ends_with('.')) else {
-                continue;
-            };
-            // The literal, quotes included.
-            let from = param.as_ptr() as usize - source.as_ptr() as usize - 1;
-            out.push_str(&source[done..from]);
-            out.push_str(&place.to_string());
-            done = from + param.len() + 2;
+            if let Some((param, _)) = called(rest)
+                && let Some(place) = self.place(effects, param)
+            {
+                put(param, &place.to_string());
+            }
         }
         (done > 0).then(|| out + &source[done..])
     }
 
-    /// The number of the parameter called `param` of the effect called `effect`:
-    /// the layer's own, or when it is the same in all that have one.
-    fn place(&mut self, effect: &str, param: &str, own: bool) -> Option<usize> {
+    /// The effects an expression means by `effect`: the layer's own, or any.
+    fn called_so(&self, effect: &str, own: bool) -> Vec<Named> {
+        let mut here = self.own.iter().filter(|_| own);
+        let here = (here.clone().find(|((name, _), _)| name == effect))
+            .or_else(|| here.find(|(_, others)| others.iter().any(|n| n == effect)));
+        if let Some((here, _)) = here {
+            return vec![here.clone()];
+        }
+        let mut any = self.effects.get(effect).into_iter().flatten();
+        any.find(|e| !e.is_empty()).cloned().unwrap_or_default()
+    }
+
+    /// The number of the parameter called `param` of `effects`, when it is the
+    /// same in all that have one.
+    fn place(&mut self, effects: Vec<Named>, param: &str) -> Option<usize> {
         let mut found = None;
-        let here = self.own.iter().find(|(name, _)| own && name == effect);
-        let candidates = match here {
-            Some((_, mn)) => vec![mn.clone()],
-            None => self
-                .effects
-                .get(effect)?
-                .iter()
-                .map(|mn| (*mn).to_owned())
-                .collect(),
-        };
-        for mn in candidates {
+        for (_, mn) in effects {
             let defs = self.defs;
             let places = self
                 .places
@@ -209,15 +251,24 @@ fn places(mn: &str, defs: &dyn EffectDefs) -> Places {
         None => None,
     };
     let params = def.params.iter().filter(|p| p.kind.value_type().is_some());
-    // English ones: a definition from the project itself has the names of the
-    // AE it was made in, which finds them.
-    for p in params.filter(|p| p.name.is_ascii()) {
+    let zh = if order.is_some() {
+        defs.param_names_zh(&def)
+    } else {
+        Vec::new()
+    };
+    // (A definition from the project itself has the names of the AE it was made
+    // in, which finds them.)
+    for p in params {
         let place = order
             .as_ref()
             .and_then(|o| o.iter().position(|id| *id == p.id));
-        out.entry(p.name.clone())
-            .and_modify(|p| *p = None)
-            .or_insert(place.map(|i| i + 1));
+        let zh = zh.iter().filter(|(id, _)| *id == p.id);
+        let names = zh.map(|(_, name)| name);
+        for name in names.chain(Some(&p.name).filter(|n| n.is_ascii())) {
+            out.entry(name.clone())
+                .and_modify(|p| *p = None)
+                .or_insert(place.map(|i| i + 1));
+        }
     }
     out
 }
@@ -335,6 +386,96 @@ mod tests {
             r#"myeffect("Speed")("Slider") + text.sourceText"#,
         ] {
             assert_eq!(written(source), (source.to_owned(), false));
+        }
+    }
+
+    /// Expressions with an effect's Chinese name and its parameter's: the number
+    /// works in every After Effects; the name stays, unless others have the
+    /// English one.
+    #[test]
+    fn chinese_names_become_numbers_too() {
+        struct Defs;
+        impl EffectDefs for Defs {
+            fn def(&self, mn: &str) -> Option<EffectDef> {
+                let slider = EffectParamDef {
+                    id: 1,
+                    name: "Slider".into(),
+                    match_name: None,
+                    kind: ParamKind::Angle,
+                    default: None,
+                    flags: Default::default(),
+                };
+                (mn == "ADBE Slider Control").then(|| EffectDef {
+                    match_name: mn.into(),
+                    name: "Slider Control".into(),
+                    category: String::new(),
+                    plugin: None,
+                    params: vec![slider],
+                    thread_safe: true,
+                    gpu: false,
+                })
+            }
+            fn default_names(&self, _: &str) -> Vec<String> {
+                ["Slider Control", "滑块控制"].map(String::from).to_vec()
+            }
+            fn param_names_zh(&self, _: &EffectDef) -> Vec<(u32, String)> {
+                vec![(1, "滑块".into())]
+            }
+        }
+        // What is written of the expressions `sources`, one a layer, each with two
+        // sliders nobody renamed and one called 速度; and the names AE gets.
+        let written = |sources: &[&str]| {
+            let text = |s: &str| AttrSpec::with_value(Value::String(s.into()));
+            let layer = |source: &&str| {
+                let effect = |name: &str| {
+                    let mn = text("ADBE Slider Control");
+                    tree(name, vec![("name", text(name)), ("match_name", mn)], vec![])
+                };
+                let effects = ["Slider Control", "Slider Control 2", "速度"].map(effect);
+                let mut opacity = AttrSpec::with_value(Value::Float(100.));
+                opacity.expression = Some(Expression::new(*source));
+                let effects = tree("effects", vec![], effects.to_vec());
+                tree("L", vec![("opacity", opacity)], vec![effects])
+            };
+            let mut doc = Interchange::new(crate::format::Generator {
+                name: "test".into(),
+                version: String::new(),
+            });
+            doc.prims = sources.iter().map(layer).collect();
+            let doc = numbered(&doc, &Defs).into_owned();
+            let source = |t: &PrimTree| t.spec.attrs["opacity"].expression.clone();
+            let sources = doc.prims.iter().filter_map(source).map(|x| x.source);
+            let sources: Vec<String> = sources.collect();
+            let defs = super::super::definitions::Definitions::new(&doc, &Defs);
+            let name = |name| defs.quoted_name("ADBE Slider Control", name);
+            (sources, [name("Slider Control"), name("Slider Control 2")])
+        };
+        let named = |names: [&str; 2]| names.map(|n| (!n.is_empty()).then(|| n.to_owned()));
+        for (sources, want, names) in [
+            (
+                vec![r#"effect("滑块控制")("滑块")"#],
+                vec![r#"effect("滑块控制")(1)"#],
+                ["滑块控制", ""],
+            ),
+            (
+                vec![r#"thisComp.layer("L").effect("滑块控制 2")(1) + effect("速度")("滑块")"#],
+                vec![r#"thisComp.layer("L").effect("滑块控制 2")(1) + effect("速度")(1)"#],
+                ["", "滑块控制 2"],
+            ),
+            (
+                vec![
+                    r#"effect("滑块控制")("滑块")"#,
+                    r#"effect("Slider Control")("Slider")"#,
+                ],
+                vec![
+                    r#"effect("Slider Control")(1)"#,
+                    r#"effect("Slider Control")(1)"#,
+                ],
+                ["Slider Control", ""],
+            ),
+        ] {
+            let want = want.into_iter().map(str::to_owned).collect::<Vec<_>>();
+            assert_eq!(written(&sources), (want, named(names)));
         }
     }
 }

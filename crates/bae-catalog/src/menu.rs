@@ -349,6 +349,9 @@ const EDIT: &[Node] = &[
         ],
     ),
     SEP,
+    // AE 26.2 has it here (10809); the list the numbers are of is 26.0's.
+    it(super::BAE_ONLY, "Quick Apply...", "motion.edit.quick_apply", "", B, Done),
+    SEP,
     it(196613, "Cut", "edit.cut", "", B, Done),
     it(196614, "Copy", "edit.copy", "", B, Done),
     it(196615, "Copy with Property Links", "motion.edit.copy_with_property_links", "", B, Done),
@@ -498,6 +501,8 @@ const COMPOSITION: &[Node] = &[
             it(15335428, "ProEXR...", "motion.comp.save_frame_as_proexr", "", B, Adobe),
         ],
     ),
+    it(super::BAE_ONLY, "Keep Frame in Gallery", "motion.comp.keep_frame", "", B, Done),
+    it(super::BAE_ONLY, "Frame Gallery...", "motion.comp.frame_gallery", "", B, Done),
     it(327695, "Pre-render...", "motion.comp.pre_render", "", B, Done),
     it(327696, "Save Current Preview...", "motion.comp.save_current_preview", "", B, Done),
     SEP,
@@ -1195,8 +1200,9 @@ const WINDOW: &[Node] = &[
     s(it(524328, "Footage", "window.panel", r#"{"id":"footage","toggle":true}"#, E, Done)),
     s(it(524329, "Project", "window.panel", r#"{"id":"project","toggle":true}"#, B, Done)),
     SEP,
-    win(it(524331, "Create Nulls From Paths.jsx", "window.panel", r#"{"id":"create_nulls_from_paths","toggle":true}"#, B, Done)),
-    win(it(524338, "VR Comp Editor.jsx", "window.panel", r#"{"id":"vr_comp_editor","toggle":true}"#, B, Done)),
+    // (Among them, by their names, the scripts' panels: `bae-ui-motion`, `scriptui.rs`.)
+    s(it(524331, "Create Nulls From Paths.jsx", "window.panel", r#"{"id":"create_nulls_from_paths","toggle":true}"#, B, Done)),
+    s(it(524338, "VR Comp Editor.jsx", "window.panel", r#"{"id":"vr_comp_editor","toggle":true}"#, B, Done)),
 ];
 
 /// Help.

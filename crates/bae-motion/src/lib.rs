@@ -106,6 +106,7 @@ pub mod layer_styles;
 pub mod light_background;
 pub mod markers;
 pub mod matte;
+pub mod name_order;
 pub mod names;
 pub mod orient;
 pub mod paint;
@@ -309,6 +310,7 @@ pub fn register_commands(r: &mut CommandRegistry) {
         r.register(replace_source::ReplaceSource),
         r.register(replace_source::SetLayerName),
         r.register(replace_source::ImportReplaceUsage),
+        r.register(replace_source::ReplaceUsage),
         r.register(AddShape),
         r.register(AddShapeItem),
         r.register(SetShapePaint),

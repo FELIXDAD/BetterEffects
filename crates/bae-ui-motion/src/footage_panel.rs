@@ -6,6 +6,7 @@
 //! Spacebar with the panel focused plays the footage here, with its own sound
 //! (AE: the preview plays in the focused viewer).
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use bae_gpu::GpuContext;
@@ -86,6 +87,62 @@ impl Footage {
             .map(|s| s.color.map(|v| v as f32))
     }
 
+    /// A comp of its size with nothing but it at `time`, read from `file`.
+    fn picture(&self, stage: &Stage, time: Time, file: Option<PathBuf>) -> Option<RenderComp> {
+        let view = stage.prim(&self.asset)?;
+        let [w, h] = self.size;
+        let mut comp = RenderComp::new(self.asset.clone(), w.max(1), h.max(1));
+        let content = match self.solid_color(stage) {
+            Some(color) => LayerContent::Solid {
+                color,
+                width: w.max(1),
+                height: h.max(1),
+            },
+            None => LayerContent::Footage(FootageRef {
+                asset: self.asset.clone(),
+                name: bae_render::input::item_name(&view),
+                file_revision: bae_model::asset::file_revision(&view),
+
+                psd_layer: bae_model::psd::LayerImage::from_asset(&view),
+                file,
+                size: (w > 0 && h > 0).then_some([w, h]),
+                source_time: bae_model::asset::picture_time(&view, time),
+                alphabetical: view
+                    .value("sequence:pattern")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| s.starts_with("*.")),
+                range: bae_model::asset::sequence_range(&view),
+                sequence: (self.kind == "sequence").then(|| self.rate()),
+                // The footage panel shows source frames as they are.
+                blend: None,
+                pass: bae_render::input::InPass::of(&view, time),
+                proxy_of: None,
+                color: bae_render::input::FootageColor::of(stage, &self.asset),
+            }),
+        };
+        let mut layer = RenderLayer::new(self.asset.clone(), content);
+        layer.resolve_photoshop_mask(stage);
+        if let Ok(path) = self.asset.child(bae_model::layer_styles::PRIM)
+            && let Some(style) = stage.prim(&path)
+        {
+            let params = style
+                .attr_names()
+                .into_iter()
+                .filter_map(|key| {
+                    Some((bae_model::effect::param_id(key)?, style.value(key)?.clone()))
+                })
+                .collect();
+            layer.effects.push(bae_render::RenderEffect {
+                path: path.clone(),
+                effect: bae_model::layer_styles::RENDER_ID.into(),
+                enabled: true,
+                params,
+            });
+        }
+        comp.layers.push(layer);
+        Some(comp)
+    }
+
     /// A movie or sequence (has a time ruler).
     fn timed(&self) -> bool {
         self.duration.is_some_and(|d| d > Time::ZERO)
@@ -103,6 +160,16 @@ impl Footage {
         bae_ui::widgets::TimeFormat::timecode_drop(rate.as_f64(), self.drop_frame)
             .format(i64::try_from(frame).unwrap_or(i64::MAX))
     }
+}
+
+/// A comp of the footage `asset`'s size with nothing but it at `time`, read from `file`.
+pub(crate) fn picture(
+    stage: &Stage,
+    asset: &PrimPath,
+    time: Time,
+    file: Option<PathBuf>,
+) -> Option<RenderComp> {
+    Footage::of(stage, asset)?.picture(stage, time, file)
 }
 
 /// The renderer and the published frame.
@@ -160,58 +227,8 @@ impl Gpu {
             bae_gpu::stopped_submissions(),
         );
         if self.last.as_ref() != Some(&key) {
-            let view = stage.prim(&footage.asset)?;
             let file = snapshot.files.get(&footage.asset).cloned();
-            let [w, h] = footage.size;
-            let mut comp = RenderComp::new(footage.asset.clone(), w.max(1), h.max(1));
-            let content = match footage.solid_color(stage) {
-                Some(color) => LayerContent::Solid {
-                    color,
-                    width: w.max(1),
-                    height: h.max(1),
-                },
-                None => LayerContent::Footage(FootageRef {
-                    asset: footage.asset.clone(),
-                    name: bae_render::input::item_name(&view),
-                    file_revision: bae_model::asset::file_revision(&view),
-
-                    psd_layer: bae_model::psd::LayerImage::from_asset(&view),
-                    file,
-                    size: (w > 0 && h > 0).then_some([w, h]),
-                    source_time: bae_model::asset::picture_time(&view, time),
-                    alphabetical: view
-                        .value("sequence:pattern")
-                        .and_then(|v| v.as_str())
-                        .is_some_and(|s| s.starts_with("*.")),
-                    range: bae_model::asset::sequence_range(&view),
-                    sequence: (footage.kind == "sequence").then(|| footage.rate()),
-                    // The footage panel shows source frames as they are.
-                    blend: None,
-                    pass: bae_render::input::InPass::of(&view, time),
-                    proxy_of: None,
-                    color: bae_render::input::FootageColor::of(stage, &footage.asset),
-                }),
-            };
-            let mut layer = RenderLayer::new(footage.asset.clone(), content);
-            layer.resolve_photoshop_mask(stage);
-            if let Ok(path) = footage.asset.child(bae_model::layer_styles::PRIM)
-                && let Some(style) = stage.prim(&path)
-            {
-                let params = style
-                    .attr_names()
-                    .into_iter()
-                    .filter_map(|key| {
-                        Some((bae_model::effect::param_id(key)?, style.value(key)?.clone()))
-                    })
-                    .collect();
-                layer.effects.push(bae_render::RenderEffect {
-                    path: path.clone(),
-                    effect: bae_model::layer_styles::RENDER_ID.into(),
-                    enabled: true,
-                    params,
-                });
-            }
-            comp.layers.push(layer);
+            let comp = footage.picture(stage, time, file)?;
             let request = RenderRequest {
                 purpose: RenderPurpose::Preview,
                 ..RenderRequest::full()

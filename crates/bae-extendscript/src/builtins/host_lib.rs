@@ -17,7 +17,8 @@ use crate::vm::{ErrorKind, MAX_NESTED, NativeCall, NativeFn, Vm};
 /// (constructors for statics, prototypes for methods).
 #[derive(Default)]
 pub struct HostLib {
-    pub globals: HashMap<Atom, Value>,
+    /// (Five of them: looked through faster than hashed.)
+    globals: Vec<(Atom, Value)>,
     pub members: HashMap<(Obj, Atom), Value>,
     /// Who is asked for what the objects with this prototype do not have (`__lib.missing`): so
     /// few that looking for one costs a script's other objects nothing.
@@ -25,10 +26,18 @@ pub struct HostLib {
 }
 
 impl HostLib {
+    /// The global `name` of the library: host code reads these before the script's own of the
+    /// same name (many bring a `JSON` or `Map`, not all of them whole).
+    pub fn global(&self, name: Atom) -> Option<&Value> {
+        let mut all = self.globals.iter();
+        all.find(|(n, _)| *n == name).map(|(_, v)| v)
+    }
+
     pub fn values(&self) -> impl Iterator<Item = &Value> {
         let asked = self.asked.iter().map(|(_, f)| f);
         self.globals
-            .values()
+            .iter()
+            .map(|(_, v)| v)
             .chain(self.members.values())
             .chain(asked)
     }
@@ -42,7 +51,7 @@ fn hidden(vm: &mut Vm, owner: Obj, name: &str, length: u32, f: NativeFn) {
 
 fn hidden_global(vm: &mut Vm, name: &str, v: Value) {
     let a = vm.atoms.intern_str(name);
-    vm.host_lib.globals.insert(a, v);
+    vm.host_lib.globals.push((a, v));
 }
 
 pub fn install(vm: &mut Vm) {
@@ -74,6 +83,18 @@ pub fn install(vm: &mut Vm) {
         vm.host_lib.asked.push((prototype, c.arg(1)));
         vm.heap.get_mut(prototype).registered = true;
         Ok(Value::Undefined)
+    });
+    // More host code, when a script asks for what is in it.
+    method(vm, lib, "run", 1, |vm, c| {
+        let source = vm.to_str(&c.arg(0))?.to_rust();
+        let code = crate::parser::parse_host(&source).map_err(|e| e.message);
+        let code = code.and_then(|script| {
+            crate::compile::compile_script(&script, &mut vm.atoms).map_err(|e| e.message)
+        });
+        match code {
+            Ok(code) => vm.run_script(code),
+            Err(e) => vm.throw(ErrorKind::Syntax, &e),
+        }
     });
     // What scripts are told the class is of the objects with this prototype.
     method(vm, lib, "named", 2, |vm, c| {
@@ -825,6 +846,13 @@ fn write_json(
                 Kind::Boolean(b) => {
                     let b = *b;
                     return stringify(vm, &Value::Bool(b), out, seen);
+                }
+                Kind::Date(ms) => {
+                    match crate::date::json(*ms) {
+                        Some(s) => quote(&s.encode_utf16().collect::<Vec<_>>(), out),
+                        None => out.extend("null".encode_utf16()),
+                    }
+                    return Ok(true);
                 }
                 _ => {}
             }

@@ -108,6 +108,8 @@
 - [插件市场](plugin-market.md)
 - [AE 插件、脚本和扩展面板](ae-plugins.md)
 - [自己做一个插件](../plugins/README.md)
+- [让 AI 改 BAE](change-bae.md)
+- [提交插件](../plugins/market.md)
 
 </td>
 <td width="50%" valign="top">
@@ -181,7 +183,7 @@
 
 ## 这一版有什么新的
 
-[0.2.11](../releases/0.2.11.md) 和 [0.2.10](../releases/0.2.10.md) 的发布说明，更早的在[更新记录](../../CHANGELOG.md)里。
+[0.2.13](../releases/0.2.13.md)、[0.2.12](../releases/0.2.12.md)、[0.2.11](../releases/0.2.11.md) 和 [0.2.10](../releases/0.2.10.md) 的发布说明，更早的在[更新记录](../../CHANGELOG.md)里。
 
 ---
 

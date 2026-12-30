@@ -62,6 +62,10 @@ impl Column {
     }
 }
 
+/// Of the render times, where the card does not say when it goes from one layer to the next.
+pub(super) const WITHOUT_THE_CARD: &str =
+    "Without the graphics card's time: this one does not tell it layer by layer.";
+
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Columns {
@@ -151,14 +155,17 @@ impl Columns {
             edges[c as usize] = (x, width);
             x += width;
         }
-        // AE leaves the outline 15 pt wider than its columns.
-        x += 15.0;
+        // AE 26.2.1: the line to the time graph is 17 pt right of the last column's edge.
+        x += 17.0;
         let bounds = (full.width() - 200.0).max(full.width() * 0.4);
         let min = 120.0_f32.min(bounds);
         let mut width = self.split.unwrap_or(x).clamp(min, bounds);
+        // Beside the header and the titles only: over the rows the line takes no press, and right
+        // of it a layer's in point is trimmed (AE 26.2.1).
+        let line = full.left() + width;
         let divider = Rect::from_min_max(
-            pos2(full.left() + width, full.top()),
-            pos2(full.left() + width + 4.0, full.bottom()),
+            pos2(line - 3.0, full.top()),
+            pos2(line + 1.0, full.top() + HEAD_H + COLS_H),
         );
         let handle = ui
             .interact(divider, ui.id().with("outline_split"), Sense::drag())
@@ -331,7 +338,8 @@ impl Columns {
         self.menu(ui);
     }
 
-    pub(super) fn header_controls(&mut self, ui: &Ui, row: Rect, cols: &Cols) {
+    /// `whole`: the render times have the graphics card's in them.
+    pub(super) fn header_controls(&mut self, ui: &Ui, row: Rect, cols: &Cols, whole: bool) {
         let outline = Rect::from_min_max(row.min, pos2(row.left() + cols.end, row.bottom()));
         let header = ui
             .interact(outline, ui.id().with("timeline_columns"), Sense::click())
@@ -340,6 +348,15 @@ impl Columns {
             .ctx
             .input(|i| i.pointer.interact_pos())
             .map(|p| p.x - row.left());
+        let time = Column::RenderTime;
+        let header = match on {
+            Some(x)
+                if !whole && cols.visible(time) && cols.x(time) <= x && x < cols.right(time) =>
+            {
+                header.on_hover_text(tr(WITHOUT_THE_CARD))
+            }
+            _ => header,
+        };
         if header.clicked()
             && on.is_some_and(|x| cols.x(Column::Name) <= x && x < cols.right(Column::Name))
         {

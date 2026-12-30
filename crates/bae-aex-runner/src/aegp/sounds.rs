@@ -39,9 +39,20 @@ unsafe extern "C" fn new(
     let (Some(format), Some(out)) = (unsafe { (format.as_ref(), fresh(out)) }) else {
         return bad();
     };
-    let mut format = *format;
-    // As AE (26.2.1) keeps them: numbers after the point have 4 bytes, and what is no
-    // encoding is whole numbers.
+    keep(
+        Sound {
+            format: kept(*format),
+            data: Vec::new(),
+            samples: 0,
+        },
+        out,
+    );
+    ok()
+}
+
+/// As AE (26.2.1) keeps them: numbers after the point have 4 bytes, and what is no encoding is
+/// whole numbers.
+fn kept(mut format: ae::AEGP_SoundDataFormat) -> ae::AEGP_SoundDataFormat {
     let is = |v: u32| format.encoding as u32 == v;
     if is(ae::AEGP_SoundEncoding_FLOAT as u32) {
         format.bytes_per_sampleL = 4;
@@ -50,14 +61,44 @@ unsafe extern "C" fn new(
     {
         format.encoding = ae::AEGP_SoundEncoding_UNSIGNED_PCM as _;
     }
-    let made = Box::into_raw(Box::new(Sound {
-        format,
-        data: Vec::new(),
-        samples: 0,
-    }));
+    format
+}
+
+fn keep(sound: Sound, out: &mut ae::AEGP_SoundDataH) {
+    let made = Box::into_raw(Box::new(sound));
     let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
     live.insert(made as usize);
     *out = made.cast();
+}
+
+/// A sound of these samples (stereo, -1 to 1) in the form the plug-in wants.
+pub(super) fn give(
+    format: &ae::AEGP_SoundDataFormat,
+    pcm: &[f32],
+    out: &mut ae::AEGP_SoundDataH,
+) -> ae::A_Err {
+    let format = kept(*format);
+    let (bytes, channels) = (format.bytes_per_sampleL, format.num_channelsL);
+    if ![1, 2, 4].contains(&bytes) || ![1, 2].contains(&channels) {
+        return bad();
+    }
+    let samples = pcm.len() / 2;
+    let signed = format.encoding as u32 == ae::AEGP_SoundEncoding_SIGNED_PCM as u32;
+    let made = crate::host::sound_form(pcm, samples, [bytes as i32, channels as i32], signed);
+    let mut data = vec![0u64; made.len().div_ceil(8)];
+    for (to, from) in data.iter_mut().zip(made.chunks(8)) {
+        let mut eight = [0; 8];
+        eight[..from.len()].copy_from_slice(from);
+        *to = u64::from_ne_bytes(eight);
+    }
+    keep(
+        Sound {
+            format,
+            data,
+            samples: samples as i32,
+        },
+        out,
+    );
     ok()
 }
 

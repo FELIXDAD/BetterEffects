@@ -379,6 +379,7 @@ fn new_engine(bridge: Bridge, interrupt: Arc<AtomicBool>) -> Result<Engine, Stri
 
 /// An error as the QuickJS path words it: `TypeError at line 3: …`.
 fn describe(err: &ScriptError, stopped_after: Option<Duration>) -> String {
+    PLACE.set(place(err).filter(|_| stopped_after.is_none()));
     if let Some(limit) = stopped_after {
         return format!(
             "the script was stopped after {:.1} seconds",
@@ -394,6 +395,37 @@ fn describe(err: &ScriptError, stopped_after: Option<Duration>) -> String {
     } else {
         format!("{name}: {message}")
     }
+}
+
+thread_local! {
+    /// Where the last error of this thread was ([`crate::ScriptReport::error_at`]).
+    static PLACE: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
+}
+
+/// Where the error was that ended this thread's last run, once.
+pub(crate) fn last_place() -> Option<String> {
+    PLACE.take()
+}
+
+/// The file's name, the line and what is in it. (Not of a JSXBIN script: its text is hidden on
+/// purpose.)
+fn place(err: &ScriptError) -> Option<String> {
+    const LONGEST: usize = 200;
+    if err.line == 0 || err.jsxbin {
+        return None;
+    }
+    let path = std::path::Path::new(&err.file);
+    let name = path.file_name()?.to_string_lossy();
+    let text = std::fs::read(path).ok()?;
+    let text = String::from_utf8_lossy(&text);
+    if crate::jsxbin::is_jsxbin(&text) {
+        return None;
+    }
+    // (AE's own line ends: a file of an old Mac has only returns.)
+    let lines = text.replace("\r\n", "\n").replace('\r', "\n");
+    let line = lines.lines().nth(err.line as usize - 1)?.trim();
+    let line: String = line.chars().take(LONGEST).collect();
+    Some(format!("{name}:{}: {line}", err.line))
 }
 
 /// The run's end: its result as JSON (objects give null, as the QuickJS
@@ -484,18 +516,34 @@ pub(crate) fn interactive(
     }
     e.vm.begin(limit.map(|limit| Instant::now() + limit));
     refresh_locale(&mut e.vm)?;
-    let (r, dock) = match source {
+    let began = Instant::now();
+    let (r, dock, name) = match source {
         InteractiveSource::Panel(program) => {
             let (path, source) = program.source()?;
+            let name = crate::script_file::name(&path);
             let dock = e
                 .run_host("var __dock = new Panel(); __dock", "bae-host.js")
                 .map_err(|err| describe(&err, None))?;
-            (e.run_with_this(&source, &path, dock), true)
+            (e.run_with_this(&source, &path, dock), true, name)
         }
         InteractiveSource::Text(source, file) => {
-            (e.run(&source, file.as_deref().unwrap_or("script")), false)
+            let name = file.as_deref().and_then(crate::script_file::name);
+            let r = e.run(&source, file.as_deref().unwrap_or("script"));
+            (r, false, name)
         }
     };
+    // (Where one stopped that never came to its end is seen from what is not said.)
+    if let Some(name) = name {
+        let ([parsed, compiled], all) = (e.took, began.elapsed());
+        let how = if r.is_ok() {
+            "ran"
+        } else {
+            "ended with an error"
+        };
+        tracing::info!(
+            "script {name}: parsed in {parsed:.0?}, compiled in {compiled:.0?}, {how} after {all:.0?}"
+        );
+    }
     let dock = if dock { "__dock" } else { "null" };
     let r = match r {
         r if !attended => r,

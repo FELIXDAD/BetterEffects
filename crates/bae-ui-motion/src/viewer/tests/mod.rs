@@ -570,6 +570,7 @@ mod drag;
 mod effect_points;
 mod first_drag;
 mod free_transform;
+mod gradient_points;
 mod guides;
 mod masks;
 mod mesh_points;

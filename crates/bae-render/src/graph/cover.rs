@@ -1110,6 +1110,7 @@ mod tests {
             None,
             &LayerDependency::source(p("/comps/main/layers/film"), Time::ZERO),
             None,
+            Room::default(),
         );
         let graph = graph.unwrap().expect("has pixels");
         assert!((graph.nodes.iter()).any(|n| matches!(n.kind, NodeKind::Source(_))));

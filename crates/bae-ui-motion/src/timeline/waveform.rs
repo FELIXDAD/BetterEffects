@@ -40,6 +40,25 @@ pub(super) fn tint(stage: &Stage, layer: &PrimPath) -> egui::Color32 {
     color.lerp_to_gamma(egui::Color32::WHITE, 0.2)
 }
 
+/// What the Audio Levels of `layer` make of a sample of either side at a layer time: the
+/// keyframes too, as they are heard.
+fn gains(stage: &Stage, layer: &PrimPath) -> impl Fn(Time) -> [f32; 2] {
+    let view = stage.prim(layer);
+    let levels = |value: Option<&bae_model::Value>| match value {
+        Some(bae_model::Value::Vec2(db)) => db.map(bae_media::mix::db_gain),
+        _ => [1.0; 2],
+    };
+    let fixed = levels(view.as_ref().and_then(|v| v.value(common::LEVELS)));
+    let curve = view.and_then(|v| {
+        let spec = v.attr(common::LEVELS)?;
+        bae_anim::curve_of(&v, common::LEVELS, spec)
+    });
+    move |t| match &curve {
+        Some(curve) => levels(Some(&curve.sample(t))),
+        None => fixed,
+    }
+}
+
 fn check_file(path: &Path, previous: Option<u64>, cache: Option<&ConformedAudio>) -> PeakUpdate {
     let id = source_id_for(path);
     if previous == Some(id) {
@@ -141,6 +160,13 @@ impl Waveforms {
         tint: egui::Color32,
         rectified: bool,
     ) {
+        // AE 26.2.1: nothing is drawn of a layer whose sound is off.
+        let on = stage
+            .prim(layer)
+            .and_then(|l| l.value("audio_enabled")?.as_bool());
+        if on == Some(false) {
+            return;
+        }
         let files = crate::footage_status::FootageStatus::shared(ui.ctx()).latest();
         let Some(asset) = bae_media::audio::layer_footage(stage, layer) else {
             return;
@@ -162,6 +188,7 @@ impl Waveforms {
             .min(axis.x(timing.in_point.max(timing.out_point)))
             .ceil() as i32;
         let at = |x| timing.layer_time(axis.t(x));
+        let gains = gains(stage, layer);
         let seconds_per_point = (at(start as f32 + 1.0) - at(start as f32))
             .as_seconds()
             .abs();
@@ -183,6 +210,7 @@ impl Waveforms {
             let ranges = sound
                 .times(a.min(b), a.max(b))
                 .map(|(a, b)| wave.bucket_range(a, b));
+            let gain = gains(a);
             for ch in 0..channels {
                 let (mut lo, mut hi) = (0.0_f32, 0.0_f32);
                 for i in ranges.iter().flat_map(Clone::clone) {
@@ -190,7 +218,9 @@ impl Waveforms {
                     lo = lo.min(peak[0]);
                     hi = hi.max(peak[1]);
                 }
-                let (lo, hi) = (drawn(lo), drawn(hi));
+                // As loud as it is played (AE 26.2.1).
+                let gain = gain[ch.min(1)];
+                let (lo, hi) = (drawn(lo * gain), drawn(hi * gain));
                 // Two points stay free under each channel (AE).
                 let (above, room) = (rect.top() + height * ch as f32, height - 2.0);
                 let (top, bottom) = if rectified {

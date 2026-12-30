@@ -71,6 +71,7 @@ pub(crate) use menus::{
     catalog_node, catalog_nodes, invert_layer_selection, key_menu, layer_menu, room_for_marks,
     select_children,
 };
+pub(crate) use modes::blend_mode_name;
 #[cfg(test)]
 pub(crate) use modes::flip_matte;
 pub(crate) use switches::has_switch;
@@ -94,8 +95,11 @@ const SW: f32 = 15.0;
 const MAX_EXPR_LINES: usize = 30;
 /// Left inset of the Parent & Link title and pick whip.
 const PARENT_PAD: f32 = 6.0;
-/// Left padding of the time graph so frame 0 is not on the edge.
-const PAD: f32 = 8.0;
+/// What the time graph leaves free before the first frame it shows and after the last (AE
+/// 26.2.1). Scrolled away from the comp's ends, the layers' bars go over it to the line.
+const PAD: f32 = 7.0;
+/// The line between the layers and the time graph.
+const LINE: f32 = 1.0;
 /// AE draws a waveform four rows high.
 const WAVEFORM_ROWS: usize = 4;
 
@@ -111,6 +115,7 @@ enum RowKind {
         id: String,
         label: String,
         open: bool,
+        expandable: bool,
     },
     Prop {
         path: PrimPath,
@@ -146,6 +151,8 @@ struct RowsCache {
     closed: HashMap<String, Reveal>,
     texts: HashSet<(PrimPath, String)>,
     folded: HashMap<PrimPath, Reveal>,
+    /// [`Session::seen_shy`].
+    seen_shy: Option<PrimPath>,
     search: String,
     /// The selected layers while searching (only they are searched).
     searched: Vec<PrimPath>,
@@ -238,10 +245,11 @@ enum Drag {
         layer: PrimPath,
         origin: Pos2,
     },
-    /// A comp or layer marker.
+    /// A comp or layer marker, or only its end (`tail`).
     Marker {
         origin: f32,
         marker: PrimPath,
+        tail: bool,
     },
     /// A new comp marker dragged out of the marker bin.
     MarkerFromBin,
@@ -573,7 +581,7 @@ pub struct TimelinePanel {
     /// distance goes to the Info panel (AE).
     alt_clicked_key: Option<Time>,
     /// The marker being dragged and its comp-time offset this frame.
-    marker_plan: Option<(PrimPath, Time)>,
+    marker_plan: Option<markers::MarkerPlan>,
     /// The bar drag's offset this frame.
     bar_plan: Option<layer_bar::BarPlan>,
     /// The layer bars drawn this frame (a time-graph marquee selects them).
@@ -615,9 +623,15 @@ pub struct TimelinePanel {
     /// Where the last frame drew the markers (glyph centres), for tests.
     #[cfg(test)]
     pub(crate) last_markers: Vec<(PrimPath, Pos2)>,
+    /// Where the ends of those with a duration were drawn, for tests.
+    #[cfg(test)]
+    pub(crate) last_marker_tails: Vec<(PrimPath, Pos2)>,
     /// Expression rows: property, Enable switch, pick whip.
     #[cfg(test)]
     pub(crate) last_expr: Vec<(PrimPath, String, Pos2, Pos2)>,
+    /// The properties' own pick whips (tests).
+    #[cfg(test)]
+    pub(crate) last_links: Vec<(PrimPath, String, Pos2)>,
     /// The arrows of the properties with an expression (tests).
     #[cfg(test)]
     pub(crate) last_arrows: Vec<(PrimPath, String, Pos2)>,
@@ -778,11 +792,13 @@ impl Outline<'_> {
                     label,
                     children,
                 } => {
-                    let open = is_open(id);
+                    let expandable = !children.is_empty() || !id.ends_with("#contents");
+                    let open = expandable && is_open(id);
                     let kind = RowKind::Group {
                         id: id.clone(),
                         label: label.clone(),
                         open,
+                        expandable,
                     };
                     self.push(kind, depth);
                     if open && props::is_waveform(id) {
@@ -1143,6 +1159,7 @@ impl TimelinePanel {
                 && c.reveal == s.reveal
                 && c.expanded == self.expanded
                 && c.closed == self.closed
+                && c.seen_shy.as_ref() == s.seen_shy()
                 && c.texts == s.open_expressions
                 && c.folded == self.folded
                 && c.search == self.search
@@ -1158,6 +1175,7 @@ impl TimelinePanel {
                 reveal: s.reveal.clone(),
                 expanded: self.expanded.clone(),
                 closed: self.closed.clone(),
+                seen_shy: s.seen_shy().cloned(),
                 texts: s.open_expressions.clone(),
                 folded: self.folded.clone(),
                 search: self.search.clone(),
@@ -1197,7 +1215,7 @@ impl TimelinePanel {
         let needle = self.search.trim().to_lowercase();
         let expanded = |id: &str| self.expanded.contains(id);
         for (layer_index, layer) in layers.paths.iter().enumerate() {
-            if hide_shy && bool_attr(stage, layer, "shy") {
+            if hide_shy && bool_attr(stage, layer, "shy") && s.seen_shy() != Some(layer) {
                 continue;
             }
             // Searching: matching layers, and the matching properties opened.
@@ -1279,6 +1297,20 @@ impl TimelinePanel {
         (out, about)
     }
 
+    /// The layer of an error that was asked for is seen, and what it lists.
+    fn unfold_error(&mut self, stage: &Stage, s: &Session) {
+        let sought = s
+            .focus_expression
+            .as_ref()
+            .filter(|_| s.error_line.is_some());
+        let Some(layer) = sought.and_then(|(path, ..)| query::owning_layer(stage, path)) else {
+            return;
+        };
+        self.search.clear();
+        self.folded.remove(&layer);
+        (self.closed).retain(|id, _| !id.starts_with(layer.as_str()));
+    }
+
     /// Where the rows are to be scrolled for the expression that is about to be
     /// written, if it is out of view: the property with its text.
     fn to_new_expression(&self, rows: &[Row], s: &Session, height: f32) -> Option<f32> {
@@ -1291,8 +1323,17 @@ impl TimelinePanel {
         };
         let first = rows.iter().position(is_text)?;
         let lines = rows[first..].iter().take_while(|r| is_text(r)).count();
-        let top = first.saturating_sub(1) as f32 * ROW_H;
+        let mut top = first.saturating_sub(1) as f32 * ROW_H;
         let bottom = (first + lines) as f32 * ROW_H;
+        // (Of an error that was asked for its layer as well, where there is room.)
+        if s.error_line.is_some() {
+            let mut above = rows[..first].iter();
+            let layer = above.rposition(|r| matches!(r.kind, RowKind::Layer));
+            let from = layer.map_or(top, |i| i as f32 * ROW_H);
+            if bottom - from <= height {
+                top = from;
+            }
+        }
         if top < self.rows_offset {
             Some(top)
         } else {
@@ -1364,9 +1405,58 @@ impl TimelinePanel {
         }
     }
 
-    /// Cmd/Ctrl-click on a twirl (AE): `id` (a layer or a group of `layer`)
-    /// and every group under it open, or all close when `id` was open.
+    /// Whether the arrow of `layer` points down. (U on a layer without keyframes: closed, AE.)
+    fn is_open(&self, layer: &PrimPath, s: &Session) -> bool {
+        !self.is_folded(layer, s)
+            && !self.shows_nothing(layer)
+            && (self.expanded.contains(layer.as_str()) || s.reveal.contains_key(layer))
+    }
+
+    /// A click on the arrow of `layer`: open or closed; Cmd/Ctrl (`deep`): with every group in
+    /// it. One of several selected layers answers for all of them, which take the state the
+    /// clicked one gets; one that is not selected is alone (AE 26.2.1).
+    fn twirl(
+        &mut self,
+        stage: &Stage,
+        session: &SharedSession,
+        layer: &PrimPath,
+        open: bool,
+        deep: bool,
+    ) {
+        let mut layers = session.lock().selected_layers.clone();
+        if !layers.contains(layer) {
+            layers = vec![layer.clone()];
+        }
+        for layer in &layers {
+            let mut s = session.lock();
+            s.hidden_rows.remove(layer);
+            // Open with some of its properties (P, U …) it stays as it is.
+            if open && !deep && self.is_open(layer, &s) {
+                continue;
+            }
+            s.reveal.remove(layer);
+            drop(s);
+            self.folded.remove(layer);
+            match deep {
+                true => self.open_all(stage, layer, layer.as_str(), open),
+                false if open => {
+                    self.expanded.insert(layer.to_string());
+                }
+                false => {
+                    self.expanded.remove(layer.as_str());
+                }
+            }
+        }
+    }
+
+    /// Cmd/Ctrl-click on the arrow of a group (AE): `id` and every group under it open, or all
+    /// close when `id` was open.
     fn toggle_all(&mut self, stage: &Stage, layer: &PrimPath, id: &str) {
+        self.open_all(stage, layer, id, !self.expanded.contains(id));
+    }
+
+    /// `id` (a layer or a group of `layer`) and every group under it, open or closed.
+    fn open_all(&mut self, stage: &Stage, layer: &PrimPath, id: &str, open: bool) {
         let tree = props::layer_tree(stage, layer);
         let children = if id == layer.as_str() {
             Some(&tree[..])
@@ -1377,10 +1467,10 @@ impl TimelinePanel {
         if let Some(children) = children {
             group_ids(children, &mut ids);
         }
-        if self.expanded.contains(id) {
-            self.expanded.retain(|e| !ids.contains(e));
-        } else {
+        if open {
             self.expanded.extend(ids);
+        } else {
+            self.expanded.retain(|e| !ids.contains(e));
         }
     }
 
@@ -1752,6 +1842,7 @@ impl TimelinePanel {
             self.expanded.remove(&id);
         }
         self.expanded.extend(session.lock().open_groups.drain(..));
+        self.unfold_error(cx.stage, &session.lock());
         common::sync_session(cx, &session);
         let moves = session.lock().items_moved(&mut self.moves_seen).to_vec();
         if !moves.is_empty() {
@@ -1772,13 +1863,13 @@ impl TimelinePanel {
         let full = ui.available_rect_before_wrap();
         ui.painter().rect_filled(full, 0.0, color::PANEL);
 
-        let graph_left = full.left() + cols.viewport + 2.0;
+        let graph_left = full.left() + cols.viewport + LINE;
         // AE: the time graph ends before the comp marker bin, so that nothing of the comp's
         // last frame is under it.
         let graph_right = full.right() - markers::BIN_WIDTH;
         let graph_w = (graph_right - graph_left).max(40.0);
         let Some(info) = common::active_comp(stage, &session) else {
-            return self.without_comp(ui, full, cols, graph_left, graph_left + graph_w);
+            return self.without_comp(ui, cx, full, cols, graph_left, graph_left + graph_w);
         };
         session.lock().update_preview(cx, &info);
         self.graph_mode = session.lock().graph_editor;
@@ -1851,7 +1942,6 @@ impl TimelinePanel {
         }
         #[cfg(test)]
         {
-            self.last_axis = Some(axis);
             self.last_cols = Some((cols.clone(), full.min + vec2(0.0, HEAD_H + COLS_H)));
             self.last_keys.clear();
             self.last_modes.clear();
@@ -1861,7 +1951,9 @@ impl TimelinePanel {
             self.last_chains.clear();
             self.last_summary.clear();
             self.last_markers.clear();
+            self.last_marker_tails.clear();
             self.last_expr.clear();
+            self.last_links.clear();
             self.last_arrows.clear();
             self.last_lang.clear();
             self.last_bars.clear();
@@ -1888,7 +1980,11 @@ impl TimelinePanel {
             pos2(graph_right, body.bottom()),
         );
 
-        self.follow_ruler(ui, cx, &session, &info, &axis);
+        self.follow_ruler(ui, cx, &session, &info, &mut axis);
+        #[cfg(test)]
+        {
+            self.last_axis = Some(axis);
+        }
         // While a preview runs the indicator stays, and `now` is the picture shown.
         let (now, indicator, preview) = {
             let s = session.lock();
@@ -2023,7 +2119,7 @@ impl TimelinePanel {
         let scrolled = area.show_rows(&mut child, ROW_H, rows.len(), |ui, range| {
             let mut outline = ui.new_child(egui::UiBuilder::new().id_salt("outline_rows"));
             let mut clip = ui.clip_rect();
-            clip.max.x = clip.max.x.min(graph_left - 2.0);
+            clip.max.x = clip.max.x.min(graph_left - LINE);
             outline.set_clip_rect(clip);
             let visible_end = range.end;
             for i in range {
@@ -2353,8 +2449,9 @@ impl TimelinePanel {
         }
     }
 
-    /// Return: rename the selected effect, mask or shape item (AE), else the
-    /// selected layer (the topmost of several).
+    /// Return: rename the selected effect, mask or shape item in its row (AE),
+    /// else the selected layer (the topmost of several): also where that layer
+    /// is folded, whose effect Effect Controls has selected (AE 26.2.1).
     fn rename_selected(
         &mut self,
         stage: &Stage,
@@ -2362,10 +2459,15 @@ impl TimelinePanel {
         comp_layers: &[PrimPath],
     ) {
         let s = session.lock();
+        let rows = self.rows.as_ref().map_or(&[][..], |cache| &cache.rows);
+        let has_row = |group: &str| {
+            let mut rows = rows.iter().map(|row| &row.kind);
+            rows.any(|kind| matches!(kind, RowKind::Group { id, .. } if id == group))
+        };
         let group = s.selected_groups.iter().find_map(|g| {
-            let prim = crate::session::group_prim(g)?;
+            let prim = crate::session::group_prim(g).filter(|_| has_row(g))?;
             (stage.has_prim(&prim) && query::locked_layer_of(stage, &prim).is_none())
-                .then(|| (g.clone(), query::display_name_of(stage, &prim)))
+                .then(|| (g.clone(), item_name(stage, &prim)))
         });
         if let Some(group) = group {
             self.rename_group = Some(group);
@@ -2375,6 +2477,15 @@ impl TimelinePanel {
         {
             self.rename = Some((layer.clone(), query::display_name_of(stage, layer)));
         }
+    }
+}
+
+/// What renaming an item in its row begins with: the name it shows.
+fn item_name(stage: &Stage, item: &PrimPath) -> String {
+    if bae_motion::effect::layer_of_effect(item).is_some() {
+        crate::effects::instance_name(stage, item)
+    } else {
+        query::display_name_of(stage, item)
     }
 }
 

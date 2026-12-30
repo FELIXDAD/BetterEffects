@@ -2,10 +2,12 @@
 //! popup in the viewer's bar, the three 3D view shortcuts (F10, F11, F12) and
 //! Esc (the previous view).
 //!
-//! Only Active Camera is the comp's camera. The other views look at the scene
-//! without changing the render output: Default (a free copy of the default
-//! camera), the orthographic Front … Bottom and Custom View 1–3. Each comp keeps
-//! its views and their cameras in the session, like AE keeps them per viewer.
+//! Active Camera is the comp's camera layer or, without one, its default camera,
+//! which Default shows whether there is one or not; it is in the project
+//! (`default_camera:…`), as in AE 26.2.1. The other views look at the scene
+//! without changing the render output: the orthographic Front … Bottom and
+//! Custom View 1–3. Each comp keeps its views and the cameras of these in the
+//! session (AE has them in the project).
 
 use std::collections::HashMap;
 
@@ -61,7 +63,7 @@ pub enum View3d {
     /// The comp's active camera (the default camera without a camera layer).
     #[default]
     Active,
-    /// The default camera, free to move without changing the output.
+    /// The comp's default camera, also while a camera layer is on.
     Default,
     Ortho(OrthoView),
     /// Custom View 1–3.
@@ -442,12 +444,14 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>) -> bool {
         }
         ids::SHORTCUT => views.switch(shortcuts.0[slot(inv)]),
         ids::LAST => views.switch(views.last),
-        ids::RESET if views.current == View3d::Active => {
+        ids::RESET if matches!(views.current, View3d::Active | View3d::Default) => {
             // AE's "Reset Camera 1": the active camera layer back to the
-            // default camera's place, keeping its zoom.
+            // default camera's place, keeping its zoom; "Reset Default Camera".
+            let current = views.current;
+            views.cameras.remove(&current);
             let time = s.time(&comp);
             drop(s);
-            reset_camera(cx, &comp, time);
+            reset_camera(cx, &comp, current, time);
             return true;
         }
         ids::RESET => {
@@ -519,32 +523,80 @@ pub(crate) fn layout(resources: &bae_app::Resources) -> usize {
         .map_or(1, Views::layout)
 }
 
+/// The `attr.set_many` edits that put the default camera of `comp` at `position`, looking at
+/// `target`; `None`: that stays.
+pub(super) fn default_camera_edits(
+    comp: &bae_model::PrimPath,
+    position: Option<DVec3>,
+    target: Option<DVec3>,
+) -> Vec<serde_json::Value> {
+    let edit = |(attr, at): (&str, Option<DVec3>)| {
+        let attr = bae_model::schema::default_camera_attr(attr)?;
+        let value = bae_model::Value::Vec3(at?.to_array());
+        let time = bae_model::Time::ZERO;
+        Some(serde_json::json!({"path": comp, "attr": attr, "time": time, "value": value}))
+    };
+    [
+        ("transform:position", position),
+        ("transform:point_of_interest", target),
+    ]
+    .into_iter()
+    .filter_map(edit)
+    .collect()
+}
+
 /// Active Camera ▸ Reset: the comp's camera layer at `(W/2, H/2, −zoom)` aimed
-/// at the comp centre, no orientation or rotation (one undo step).
-fn reset_camera(cx: &mut PanelContext<'_>, comp: &bae_model::PrimPath, time: bae_model::Time) {
+/// at the comp centre, no orientation or rotation (one undo step); without one,
+/// and in Default, the comp's default camera (AE 26.2.1: Reset Default Camera).
+fn reset_camera(
+    cx: &mut PanelContext<'_>,
+    comp: &bae_model::PrimPath,
+    view: View3d,
+    time: bae_model::Time,
+) {
+    use bae_model::schema::default_camera_attr;
     let Ok(ev) = bae_anim::evaluate_comp(cx.stage, comp, time) else {
         return;
     };
-    let Some((layer, zoom)) = ev
+    let layer = ev
         .camera
+        .filter(|_| view == View3d::Active)
         .and_then(|i| ev.layers.get(i))
-        .and_then(|l| Some((l.path.clone(), l.camera.as_ref()?.zoom)))
-    else {
-        return;
-    };
+        .and_then(|l| Some((l.path.clone(), l.camera.as_ref()?.zoom)));
     let (w, h) = (f64::from(ev.width) / 2.0, f64::from(ev.height) / 2.0);
-    let t = bae_motion::query::to_key_time(cx.stage, &layer, time);
     let v3 = |v: [f64; 3]| serde_json::json!({"type": "vec3", "value": v});
     let f = |v: f64| serde_json::json!({"type": "float", "value": v});
-    let edit = |attr: &str, value: serde_json::Value| serde_json::json!({"path": layer, "attr": attr, "time": t, "value": value});
-    let edits = vec![
-        edit("transform:position", v3([w, h, -zoom])),
-        edit("transform:point_of_interest", v3([w, h, 0.0])),
-        edit("transform:orientation", v3([0.0; 3])),
-        edit("transform:rotation_x", f(0.0)),
-        edit("transform:rotation_y", f(0.0)),
-        edit("transform:rotation", f(0.0)),
+    let still = [
+        ("transform:orientation", v3([0.0; 3])),
+        ("transform:rotation_x", f(0.0)),
+        ("transform:rotation_y", f(0.0)),
+        ("transform:rotation", f(0.0)),
     ];
+    let edits = if let Some((layer, zoom)) = layer {
+        let t = bae_motion::query::to_key_time(cx.stage, &layer, time);
+        let place = [
+            ("transform:position", v3([w, h, -zoom])),
+            ("transform:point_of_interest", v3([w, h, 0.0])),
+        ];
+        let edit = |(attr, value)| serde_json::json!({"path": layer, "attr": attr, "time": t, "value": value});
+        place.into_iter().chain(still).map(edit).collect()
+    } else {
+        // (Nobody moved it: there is nothing to reset.)
+        let Some(kept) = &ev.default_camera else {
+            return;
+        };
+        let place = DVec3::new(w, h, -kept.zoom);
+        let target = DVec3::new(w, h, 0.0);
+        let mut edits = default_camera_edits(comp, Some(place), Some(target));
+        // Only what it was turned by.
+        let prim = cx.stage.prim(comp);
+        let has = |attr: &str| prim.as_ref().is_some_and(|p| p.value(attr).is_some());
+        edits.extend(still.into_iter().filter_map(|(attr, value)| {
+            let attr = default_camera_attr(attr).filter(|attr| has(attr))?;
+            Some(serde_json::json!({"path": comp, "attr": attr, "time": bae_model::Time::ZERO, "value": value}))
+        }));
+        edits
+    };
     cx.invoke_with("attr.set_many", serde_json::json!({ "edits": edits }));
 }
 

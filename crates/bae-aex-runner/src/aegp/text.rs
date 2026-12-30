@@ -7,7 +7,7 @@ use after_effects_sys as ae;
 use bae_aex_host::ipc::{IDENTITY, LayerDetail, LayerKind, MaskPath};
 
 use super::{bad, fresh, is_now, ok};
-use crate::host::{When, running, unsupported};
+use crate::host::When;
 
 /// A text document value's handle: its text.
 pub(super) fn new_document(text: &str) -> ae::AEGP_TextDocumentH {
@@ -21,6 +21,15 @@ pub(super) unsafe fn free_document(h: ae::AEGP_TextDocumentH) {
         // SAFETY: as the caller accepts.
         drop(unsafe { Box::from_raw(h.cast::<String>()) });
     }
+}
+
+/// The text of a document handle.
+///
+/// # Safety
+/// `h` is null or a handle from [`new_document`].
+pub(super) unsafe fn document<'a>(h: ae::AEGP_TextDocumentH) -> Option<&'a mut String> {
+    // SAFETY: as the caller accepts.
+    unsafe { h.cast::<String>().as_mut() }
 }
 
 /// AEGP_GetNewText: the document's text as a UTF-16 handle.
@@ -39,16 +48,25 @@ unsafe extern "C" fn new_text(
     }
 }
 
-/// AEGP_SetText: reported (AE refuses project changes while rendering).
+/// AEGP_SetText: of the document the plug-in has; the layer has it once the document is set
+/// as a value of its Source Text.
 unsafe extern "C" fn set_text(
-    _: ae::AEGP_TextDocumentH,
-    _: *const ae::A_u_short,
-    _: ae::A_long,
+    doc: ae::AEGP_TextDocumentH,
+    text: *const ae::A_u_short,
+    length: ae::A_long,
 ) -> ae::A_Err {
-    // SAFETY: called while the plug-in runs a command, or outside one.
-    match unsafe { running() } {
-        Some(call) => unsupported(call, "changing a text layer's text"),
-        None => bad(),
+    let Ok(length) = usize::try_from(length) else {
+        return bad();
+    };
+    // SAFETY: a handle from `new_document`; the plug-in's text of that length.
+    unsafe {
+        match document(doc) {
+            Some(now) if !text.is_null() => {
+                *now = String::from_utf16_lossy(std::slice::from_raw_parts(text.cast(), length));
+                ok()
+            }
+            _ => bad(),
+        }
     }
 }
 
@@ -74,18 +92,14 @@ unsafe extern "C" fn new_outlines(
 ) -> ae::A_Err {
     // SAFETY: called in a command; layer handles are `When`s first; the
     // plug-in's time and out value.
-    let (Some(call), Some(when), Some(t), Some(out)) = (unsafe {
-        (
-            running(),
-            layer.cast::<When>().as_ref(),
-            time.as_ref(),
-            fresh(out),
-        )
-    }) else {
+    let (Some(when), Some(t), Some(out)) =
+        (unsafe { (layer.cast::<When>().as_ref(), time.as_ref(), fresh(out)) })
+    else {
         return bad();
     };
-    let Some(frame) = call.frame.as_mut() else {
-        return unsupported(call, "text outlines outside a render");
+    // SAFETY: as above.
+    let Some(frame) = (unsafe { super::scene::frame_of(when.layer.id) }) else {
+        return bad();
     };
     frame.tells_of_now();
     let layer_time = ae::AEGP_LTimeMode_LayerTime as ae::AEGP_LTimeMode;
@@ -109,7 +123,7 @@ unsafe extern "C" fn new_outlines(
                 }
                 (Some(seconds), false) => {
                     let comp = s.when.layer.to_comp(seconds);
-                    let then = frame.then_at(comp, WHAT);
+                    let then = frame.then_at(comp, WHAT, id);
                     let then = then.and_then(|m| Some(contours(m.slot(id)?, m.layers_around(id))));
                     Found::Outlines(then.unwrap_or(now))
                 }

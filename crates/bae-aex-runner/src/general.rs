@@ -51,6 +51,16 @@ static LINE: Mutex<Line> = Mutex::new(Line {
     works: false,
 });
 
+thread_local! {
+    static ASKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this thread waits for an answer of BAE's, and is only here because one of its windows
+/// was sent something meanwhile: it cannot ask another thing.
+pub(crate) fn asks() -> bool {
+    ASKS.get()
+}
+
 /// Holds the pipes: whoever asks BAE something reads its answer before another does.
 pub struct Turn(MutexGuard<'static, Line>);
 
@@ -90,13 +100,23 @@ impl Turn {
 
     /// Says `reply` to BAE and waits for its answer.
     pub(crate) fn ask(&mut self, reply: &Reply) -> Option<Request> {
-        self.say(reply).then(|| self.0.pipes.as_mut()?.1())?
+        if !self.say(reply) {
+            return None;
+        }
+        let (_, next) = self.0.pipes.as_mut()?;
+        ASKS.set(true);
+        let answer = next();
+        ASKS.set(false);
+        answer
     }
 }
 
 /// Asks BAE; a runner started by hand looks itself. No answer when BAE is not there for it
 /// (a thread of the plug-in's that goes on after its command).
 fn ask(question: Question) -> Option<Answer> {
+    if asks() {
+        return None;
+    }
     let mut turn = turn();
     if turn.0.pipes.is_none() {
         if cfg!(test) {
@@ -119,13 +139,13 @@ fn ask(question: Question) -> Option<Answer> {
     }
 }
 
-/// Every effect BAE has: match name, name and category.
-pub(crate) fn effects() -> Vec<[String; 3]> {
+/// Every effect BAE has: match name, name and category, and whether it is its own.
+pub(crate) fn effects() -> Vec<([String; 3], bool)> {
     let chinese = crate::aegp::is_chinese();
     match ask(Question::Effects { chinese }) {
         Some(Answer::Effects(all)) => all
             .into_iter()
-            .map(|e| [e.match_name, e.name, e.category])
+            .map(|e| ([e.match_name, e.name, e.category], e.own))
             .collect(),
         _ => Vec::new(),
     }
@@ -581,7 +601,15 @@ static STARTED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 /// Starts the general plug-ins of the file `plugin` as AE does: they are here to stay
 /// ([`crate::stay`]), their hooks run.
 pub(crate) fn stay(plugin: &Path) -> Result<(), String> {
+    STAYS.store(true, std::sync::atomic::Ordering::Relaxed);
     started_as(plugin, false)
+}
+
+static STAYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether this process is that of plug-ins that stay.
+pub(crate) fn stays() -> bool {
+    STAYS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Starts the general plug-ins of the file `plugin` for their suites, unless they are.
