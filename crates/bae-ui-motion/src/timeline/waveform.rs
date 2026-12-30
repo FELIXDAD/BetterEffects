@@ -60,6 +60,13 @@ fn gains(stage: &Stage, layer: &PrimPath) -> impl Fn(Time) -> [f32; 2] {
 }
 
 fn check_file(path: &Path, previous: Option<u64>, cache: Option<&ConformedAudio>) -> PeakUpdate {
+        struct Watch(std::time::Instant);
+        impl Drop for Watch {
+            fn drop(&mut self) {
+                tracing::info!("PROBE peaks {:.4} {}",self.0.elapsed().as_secs_f64()*1000.0, std::thread::current().name().unwrap_or("-"));
+            }
+        }
+        let _watch=Watch(std::time::Instant::now());
     let id = source_id_for(path);
     if previous == Some(id) {
         return PeakUpdate::Unchanged;
@@ -161,6 +168,13 @@ impl Waveforms {
         rectified: bool,
     ) {
         // AE 26.2.1: nothing is drawn of a layer whose sound is off.
+        struct Watch(std::time::Instant);
+        impl Drop for Watch {
+            fn drop(&mut self) {
+                tracing::info!("PROBE waveform {:.4} {}",self.0.elapsed().as_secs_f64()*1000.0, std::thread::current().name().unwrap_or("-"));
+            }
+        }
+        let _watch=Watch(std::time::Instant::now());
         let on = stage
             .prim(layer)
             .and_then(|l| l.value("audio_enabled")?.as_bool());

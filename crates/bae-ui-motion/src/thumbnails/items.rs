@@ -179,6 +179,13 @@ impl Pictures {
         item: &PrimPath,
         picture: bool,
     ) -> Option<(Option<&Shown>, &Facts)> {
+        struct Watch(std::time::Instant);
+        impl Drop for Watch {
+            fn drop(&mut self) {
+                tracing::info!("PROBE thumbnail {:.4} {}",self.0.elapsed().as_secs_f64()*1000.0, std::thread::current().name().unwrap_or("-"));
+            }
+        }
+        let _watch=Watch(std::time::Instant::now());
         let thumbnails = cx.resources.get::<Arc<Thumbnails>>()?;
         let stage = cx.stage;
         let files = crate::footage_status::FootageStatus::shared(ctx).latest();

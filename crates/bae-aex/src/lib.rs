@@ -262,6 +262,13 @@ impl Again {
     /// Registers what is new or another version and takes away what is gone; the rest is left as
     /// it is, the open project goes on with it. Reads new plug-ins: off the UI thread.
     pub fn search(&self) -> catalog::Changes {
+        struct Watch(std::time::Instant);
+        impl Drop for Watch {
+            fn drop(&mut self) {
+                tracing::info!("PROBE plugin-scan {:.4} {}",self.0.elapsed().as_secs_f64()*1000.0, std::thread::current().name().unwrap_or("-"));
+            }
+        }
+        let _watch=Watch(std::time::Instant::now());
         self.while_scanning(|| self.search_again())
     }
 

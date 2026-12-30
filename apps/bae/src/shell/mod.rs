@@ -4981,7 +4981,7 @@ impl Shell {
             let ui = ui_took.as_secs_f32() * 1000.0;
             let draw = drew.as_secs_f32() * 1000.0;
             let age = heard.map_or(0.0, |at| at.elapsed().as_secs_f32() * 1000.0);
-            tracing::debug!(target: "bae_frame", ms, waited, ui, draw, age, events);
+            tracing::info!("PROBE frame {ms:.4} {waited:.4} {ui:.4} {draw:.4} {age:.4}");
             let status = &mut view.status;
             status.frame_ms = if status.frames == 0 {
                 ms

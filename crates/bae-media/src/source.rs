@@ -457,6 +457,13 @@ impl MediaFormats {
         options: &OpenOptions,
         open: impl FnOnce(&dyn MediaFormat) -> Result<Box<dyn MediaSource>, MediaError>,
     ) -> Result<OpenedSource, MediaError> {
+        struct Watch(std::time::Instant);
+        impl Drop for Watch {
+            fn drop(&mut self) {
+                tracing::info!("PROBE media {:.4} {}",self.0.elapsed().as_secs_f64()*1000.0, std::thread::current().name().unwrap_or("-"));
+            }
+        }
+        let _watch=Watch(std::time::Instant::now());
         if let Some(layer) = options.psd_layer {
             return crate::psd::open(path, Some(layer)).map(|source| (source, None));
         }

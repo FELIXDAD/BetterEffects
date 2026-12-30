@@ -267,9 +267,11 @@ pub(crate) fn plan_for(
         .filter(|(_, _, kind)| *kind == "asset")
         .map(|(old, tree, _)| (old, *tree))
         .collect();
+    let t=std::time::Instant::now();
     let files = inputs.files.get_or_insert_with(|| {
         crate::relink::ProjectSearch::new(base_dir, project_dir, doc).find_all(&assets)
     });
+    eprintln!("PROBE footage {}={:?}",assets.len(),t.elapsed());
     for ((old, tree), file) in assets.iter().zip(files.iter()) {
         let key = tree.spec.attrs.get(bae_model::psd::LayerImage::KEY);
         if let Some(Value::Int(key)) = key.and_then(|a| a.value.as_ref())

@@ -1336,6 +1336,13 @@ impl Panel for CompositionViewer {
     }
 
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
+        struct Watch(std::time::Instant);
+        impl Drop for Watch {
+            fn drop(&mut self) {
+                tracing::info!("PROBE viewer {:.4} {}",self.0.elapsed().as_secs_f64()*1000.0, std::thread::current().name().unwrap_or("-"));
+            }
+        }
+        let _watch=Watch(std::time::Instant::now());
         let session = common::session(cx.resources);
         common::sync_session(cx, &session);
         if let Some((safe, grid)) = self.restore.take() {

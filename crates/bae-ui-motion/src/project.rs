@@ -386,6 +386,13 @@ fn comps_missing_effects(
 /// a project (once the fonts are indexed; before that nothing counts as
 /// missing).
 fn comps_missing_fonts(stage: &Stage) -> HashSet<PrimPath> {
+        struct Watch(std::time::Instant);
+        impl Drop for Watch {
+            fn drop(&mut self) {
+                tracing::info!("PROBE font-search {:.4} {}",self.0.elapsed().as_secs_f64()*1000.0, std::thread::current().name().unwrap_or("-"));
+            }
+        }
+        let _watch=Watch(std::time::Instant::now());
     let Some(catalog) = crate::ae_panels::character::whole_catalog() else {
         return HashSet::new();
     };
@@ -1341,6 +1348,13 @@ impl Panel for ProjectPanel {
     }
 
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
+        struct Watch(std::time::Instant);
+        impl Drop for Watch {
+            fn drop(&mut self) {
+                tracing::info!("PROBE project {:.4} {}",self.0.elapsed().as_secs_f64()*1000.0, std::thread::current().name().unwrap_or("-"));
+            }
+        }
+        let _watch=Watch(std::time::Instant::now());
         let panel_rect = ui.max_rect();
         let session = common::session(cx.resources);
         {
@@ -1366,6 +1380,17 @@ impl Panel for ProjectPanel {
             self.search = text;
         }
         let reveal = session.lock().reveal_in_project.take();
+        static SHOWN:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+        let reveal=reveal.or_else(||{
+            if SHOWN.load(std::sync::atomic::Ordering::Relaxed) { return None; }
+            let target=query::comps(stage).into_iter().find(|c|c.name()=="BenchTarget")?;
+            SHOWN.store(true,std::sync::atomic::Ordering::Relaxed);
+            for folder in target.ancestors() {
+                Arc::make_mut(&mut self.collapsed).remove(&folder);
+            }
+            self.scroll_to=Some(target);
+            None
+        });
         if let Some(item) = reveal
             && stage.has_prim(&item)
         {
@@ -1864,6 +1889,9 @@ impl Panel for ProjectPanel {
                         }
                     }
 
+                    if matches!(row.kind, ItemKind::Comp) && row.path.name()=="BenchTarget" {
+                        tracing::info!("PROBE row {} {}",rect.left()+72.,rect.center().y);
+                    }
                     // Interaction.
                     let missing = matches!(
                         unavailable,
@@ -2083,6 +2111,7 @@ impl Panel for ProjectPanel {
             );
         }
         if let Some(c) = open_comp {
+            tracing::info!("PROBE double");
             session.lock().open_comp(&c);
             cx.open_panel("timeline");
             cx.open_panel("composition");

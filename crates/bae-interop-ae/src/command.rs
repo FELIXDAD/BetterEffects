@@ -65,13 +65,17 @@ impl ImportAe {
         let effects = self.effects.clone();
         move || {
             let path = Path::new(&file);
+            let t=std::time::Instant::now();
             let doc = crate::read_project(path)?;
+            eprintln!("PROBE read={:?}",t.elapsed());
+            let t=std::time::Instant::now();
             let options = ImportOptions {
                 project_dir,
                 ..Default::default()
             };
             let mut inputs = Inputs::default();
             let plan = plan_for(&doc, path, &target, &*effects, &options, &mut inputs)?;
+            eprintln!("PROBE plan={:?}", t.elapsed());
             Ok(PreparedImport {
                 stage_id,
                 target,
@@ -189,12 +193,14 @@ impl Command for ImportAe {
                 None,
             )
         };
+        let t=std::time::Instant::now();
         tx.apply(Op::RestorePrim {
             path: plan.folder.clone(),
             tree: plan.tree,
             index: None,
         })?;
         crate::import::set_project(tx, plan.settings, plan.definitions)?;
+        eprintln!("PROBE restore={:?}", t.elapsed());
         if let Some((report, _doc)) = report {
             let _ = report.send(plan.report.clone());
         }

@@ -9,6 +9,13 @@ use bae_package::FontUse;
 /// layers that are switched off are not counted. Not on the window's thread:
 /// it waits until all fonts are known.
 pub fn missing_fonts(stage: &Stage, comp: &PrimPath) -> Vec<FontUse> {
+        struct Watch(std::time::Instant);
+        impl Drop for Watch {
+            fn drop(&mut self) {
+                tracing::info!("PROBE font-lookup {:.4} {}",self.0.elapsed().as_secs_f64()*1000.0, std::thread::current().name().unwrap_or("-"));
+            }
+        }
+        let _watch=Watch(std::time::Instant::now());
     let has = |name: &str| {
         let found = |fonts: &mut bae_text::FontSystem| {
             matches!(fonts.resolve(name), bae_text::FontMatch::Found(_)).then_some(())

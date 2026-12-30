@@ -1,0 +1,131 @@
+name: Validate concurrent import, release sizes and cold comp opens
+on:
+  push:
+    branches: [tmp/014-feedback-followup]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: "0"
+  BAE_AEX_ONLY_PLUGIN_PATH: "1"
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev libxkbcommon-dev libgtk-3-dev libudev-dev libwayland-dev
+      - run: rustup show && mkdir -p out
+      - name: Baseline, including expected failures
+        shell: bash
+        run: |
+          git restore --source 22e0a41c1ee -- crates apps
+          cargo test --locked --release -p bae-interop-ae --test import prepared_import_survives 2>&1 | tee out/old-concurrent.txt || grep 'Import expired' out/old-concurrent.txt
+          git restore --source bf0661a642a -- crates
+          cargo test --locked --release -p bae-ui -p bae-ui-motion --lib --no-run
+          cargo test --locked --release -p bae-ui --lib tall_popups 2>&1 | tee out/old-menu.txt || true
+          cargo test --locked --release -p bae-ui-motion --lib -- first_drag_frame importing_a_project_defers font_style_popup_fits 2>&1 | tee out/old-ui.txt || true
+          cargo test --locked --release -p bae-ui-motion --lib measure_import_drag -- --ignored --nocapture 2>&1 | tee out/old-timing.txt || true
+      - name: Check patched commits
+        if: always()
+        shell: bash
+        run: |
+          git restore --source HEAD -- crates
+          mkdir -p out
+          cargo test --locked --release -p bae-ui -p bae-ui-motion -p bae-ui-collab --lib --no-run
+          failures=0
+          cargo test --locked --release -p bae-ui --lib -- native_menu:: menu_bar:: widgets:: 2>&1 | tee out/new-menu.txt || failures=1
+          cargo test --locked --release -p bae-ui-motion --lib -- first_drag_frame importing_a_project_defers font_style_popup_fits timeline::tests::keyframes dropped_aep_imports effect_menu_system_lines 2>&1 | tee out/new-ui.txt || failures=1
+          cargo test --locked --release -p bae-ui-motion --lib measure_import_drag -- --ignored --nocapture 2>&1 | tee out/new-timing.txt || failures=1
+          cargo test --locked --release -p bae-interop-ae --test import -- prepared_import real_ae_export_imports 2>&1 | tee out/new-import.txt || failures=1
+          exit "$failures"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timings
+          path: out/*.txt
+  windows:
+    needs: compare
+    runs-on: windows-latest
+    timeout-minutes: 280
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - run: |
+          mkdir -p out
+          python -m pip install pillow comtypes imageio-ffmpeg
+          for pair in 03d5d079d65:before f4ba24ce95d:menu c097d8b7336:style 6f7ab31acd9:import; do
+            git restore --source "${pair%:*}" -- crates apps
+            name=${pair#*:}
+            cargo xtask size --no-breakdown --json "out/$name.json" || test -s "out/$name.json"
+          done
+          exe=$(find target -path '*/release/bae.exe' | head -1)
+          test -f "$exe"
+          python tools/windows/check_feedback.py "$exe"
+      - name: Check workspace
+        if: always() && !cancelled()
+        run: |
+          git restore --source 6f7ab31acd9 -- crates apps
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Time real project-panel double clicks
+        if: always() && !cancelled()
+        timeout-minutes: 90
+        run: |
+          git restore --source HEAD -- crates apps
+          cargo build --locked --release -p bae -p bae-aex-runner
+          python tools/windows/open_feedback.py target/release/bae.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows
+          path: |
+            out/*.json
+            out/*/*_*.png
+            out/*/timing.txt
+  mac:
+    needs: windows
+    if: always() && needs.windows.result != 'skipped' && !cancelled()
+    runs-on: macos-latest
+    timeout-minutes: 280
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - shell: bash
+        run: |
+          mkdir -p out
+          for pair in 03d5d079d65:before f4ba24ce95d:menu c097d8b7336:style 6f7ab31acd9:import; do
+            git restore --source "${pair%:*}" -- crates apps
+            name=${pair#*:}
+            cargo xtask size --no-breakdown --json "out/$name.json" || test -s "out/$name.json"
+          done
+          exe=$(find target -path '*/release/bae' -type f | head -1)
+          test -f "$exe"
+          export BAE_SMOKE_DEMO=1 BAE_SMOKE_SCALE=1.5 BAE_SMOKE_SIZE=480x260
+          for lang in en zh; do
+            export BAE_LANG=$lang BAE_HOME="$RUNNER_TEMP/feedback-$lang"
+            BAE_SMOKE_SCREENSHOT="out/$lang-menu.bmp" BAE_SMOKE_PANELS=effect_controls@480x260 BAE_SMOKE_POINTER='12,140|12,140,right|400,143' "$exe" --headless --smoke-test 1450
+            BAE_SMOKE_SCREENSHOT="out/$lang-style.bmp" BAE_SMOKE_PANELS=character@480x260 BAE_SMOKE_INVOKE='smoke.select{"names":["Title"]}' BAE_SMOKE_POINTER='|||78,38|78,38,down|78,38,up' "$exe" --headless --smoke-test 1450
+            for kind in menu style; do
+              sips -s format png "out/$lang-$kind.bmp" --out "out/$lang-$kind.png"
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac
+          path: |
+            out/*.json
+            out/*.png

@@ -539,6 +539,13 @@ fn check(
     library: Option<&bae_media::MediaLibrary>,
     look: &mut FolderLook,
 ) -> Snapshot {
+        struct Watch(std::time::Instant);
+        impl Drop for Watch {
+            fn drop(&mut self) {
+                tracing::info!("PROBE footage {:.4} {}",self.0.elapsed().as_secs_f64()*1000.0, std::thread::current().name().unwrap_or("-"));
+            }
+        }
+        let _watch=Watch(std::time::Instant::now());
     let has_decoder = bae_media::component::installed();
     let assets = match &inputs.project {
         Some(path) => match bae_render::AssetFiles::for_location(path, vec![]) {
