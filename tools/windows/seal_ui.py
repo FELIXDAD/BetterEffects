@@ -204,7 +204,16 @@ end tell""", "AppleScript")
         print("Restart", previous.pid, "→", pid, flush=True)
 
     def shot(self, name):
-        time.sleep(.45)
+        # UI Automation can see a control one frame before WARP presents it.
+        # Avoid a synchronous agent request inside a native popup or a drag.
+        urgent = name in ("editing", "drag", "render")
+        desk = getattr(self, "d", None)
+        if not MAC and desk and self.app and not urgent and not desk.menus() and not self.app.dialog():
+            try:
+                desk.settle(seconds=2)
+            except (OSError, KeyError) as error:
+                print("Frame settling", error, flush=True)
+        time.sleep(.45 if MAC or urgent else .95)
         dest = self.out / (self.prefix + name + ".png")
         if MAC:
             subprocess.run(["screencapture", "-x", str(dest)], timeout=15, check=True)

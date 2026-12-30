@@ -122,19 +122,31 @@ class Walk(Desktop):
         self.tap(" · Output To$")
         self.choose(target)
         self.shot("queued")
-        self.tap("^Render$", -1)
+        # The column header at the left has the same accessible name.
+        buttons = wait(lambda: self.find("^Render$"), "render action")
+        action = max(buttons, key=lambda r: r[0])
+        print("Render candidates", buttons, "chosen", action, flush=True)
+        check(action[0] > self.screen_width() * .45, f"only the Render header is visible: {buttons}")
+        self.click(mid(action))
+        self.shot("render")
 
         def frames():
             try:
                 with Image.open(target) as im:
                     count = im.n_frames
+                    first = im.convert("RGB").getpixel((20, 48))
                     im.seek(count - 1)
-                    im.load()
-                    return (im.format, im.size, count) if count >= 10 else None
+                    last = im.convert("RGB").getpixel((20, 48))
+                    return im.format, im.size, count, first, last
             except (OSError, EOFError, ValueError):
                 return None
-        actual = wait(frames, "ten decodable GIF frames", 75)
-        check(actual == ("GIF", (160, 96), 10), actual)
+        try:
+            actual = wait(frames, "decodable GIF", 75)
+        except TimeoutError as error:
+            seen = [(p.name, p.stat().st_size) for p in self.out.glob("motion*")]
+            queue = [name for name, *_ in self.rows() if name in ("Queued", "Done", "Failed", "Rendering")]
+            raise AssertionError(f"GIF not decoded. Files {seen}, queue {queue}, clicked {action}") from error
+        check(actual[:3] == ("GIF", (160, 96), 10) and actual[3][0] > actual[4][0] + 100, actual)
         return str(actual)
 
     def webp(self):
@@ -211,17 +223,22 @@ class Walk(Desktop):
         return f"{len(seen)}/18, three rounds and three gallery entries"
 
     def label(self):
-        self.scene()
+        self.scene('c.label=3;var other=app.project.items.addComp("Peer",32,32,1,1,25);other.label=2;')
         read = 'var n=-1;for(var i=1;i<=app.project.numItems;i++){var a=app.project.item(i);if(a.name=="Seal")n=a.label;}n;'
         old = self.js(read)
         self.before()
         self.tap("^Seal · Label$")
         self.box("^Select Label Group$")
         self.shot("menu")
-        self.tap("^Yellow$" if old != 2 else "^Red$")
+        self.tap("^Yellow$", -1)
         now = self.js(read)
-        check(now == (2 if old != 2 else 1), f"old={old} new={now}")
-        return f"{old} → {now}"
+        check(old == 3 and now == 2, f"old={old} new={now}")
+        self.shot("changed")
+        self.tap("^Seal · Label$")
+        self.tap("^Select Label Group$")
+        group = self.js('var a=app.project.selection,n=[];for(var i=0;i<a.length;i++)n.push(a[i].name);n.join("|");')
+        check({"Seal", "Peer"} <= set(group.split("|")), f"selected: {group}")
+        return f"{old} → {now}, selected: {group}"
 
     def width(self):
         def modes():
