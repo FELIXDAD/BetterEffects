@@ -1712,14 +1712,15 @@ fn plan_raster(m: &RenderMask, region: IRect, pixel_scale: f64, unit: f64) -> (M
     (raster, resized)
 }
 
-/// The times of a path that moves in fewer steps, no farther apart than a texel: the means of
-/// `samples` that follow each other, with the mean of their expansions (`grown`, or one for all).
-/// Drawn over a texel, an edge that goes on by one is as if it had gone on by less at a time.
+/// The times of a path that moves in fewer steps: the means of `samples` that follow each other
+/// and of their expansions (`grown`, or one for all), and what part of the time each is. With
+/// three steps to two texels, and one more, a picture is off by at most 4 of 255 from that of 16
+/// samples, however far the path goes.
 fn steps<'a>(
     samples: &[&'a BezierPath],
     grown: &[f64],
     texel: f64,
-) -> Vec<(Cow<'a, BezierPath>, Vec<f64>)> {
+) -> Vec<(Cow<'a, BezierPath>, Vec<f64>, f32)> {
     let at = |k: usize| grown[k.min(grown.len() - 1)];
     let farthest = |a: &[[f64; 2]], b: &[[f64; 2]]| {
         let apart = a
@@ -1740,11 +1741,12 @@ fn steps<'a>(
             + (at(k + 1) - at(k)).abs();
     }
     let n = samples.len();
-    let steps = (goes / texel).ceil().clamp(1.0, n as f64) as usize;
+    let steps = ((1.5 * goes / texel).ceil() + 1.0).clamp(1.0, n as f64) as usize;
     if steps == n || !samples.iter().all(alike) {
+        let share = 1.0 / n as f32;
         let each = samples.iter().enumerate();
         return each
-            .map(|(k, p)| (Cow::Borrowed(*p), vec![at(k)]))
+            .map(|(k, p)| (Cow::Borrowed(*p), vec![at(k)], share))
             .collect();
     }
     let step = |i: usize| {
@@ -1768,7 +1770,8 @@ fn steps<'a>(
             feather: Vec::new(),
         };
         let expansion = of.clone().map(at).sum::<f64>() * share;
-        (Cow::Owned(path), vec![expansion])
+        let part = of.len() as f32 / n as f32;
+        (Cow::Owned(path), vec![expansion], part)
     };
     (0..steps).map(step).collect()
 }
@@ -1913,15 +1916,13 @@ fn make_raster(m: &RenderMask, region: IRect, pixel_scale: f64, unit: f64) -> (M
             }
         }
     }
-    // The expansion outline: of every time when the path moves, in as many steps as it goes
-    // texels.
+    // The expansion outline: of the times when the path moves, in a few steps.
     let times = match expansion {
         Expansion::None => Vec::new(),
-        _ if samples.len() == 1 => vec![(Cow::Borrowed(samples[0]), grown)],
+        _ if samples.len() == 1 => vec![(Cow::Borrowed(samples[0]), grown, 1.0)],
         _ => steps(&samples, &grown, ps[0].min(ps[1])),
     };
-    let share = 1.0 / times.len().max(1) as f32;
-    for (shape, distances) in &times {
+    for (shape, distances, share) in &times {
         if distances.iter().all(|d| *d == 0.0) {
             continue;
         }
@@ -1952,7 +1953,7 @@ fn make_raster(m: &RenderMask, region: IRect, pixel_scale: f64, unit: f64) -> (M
         });
         // The fill closes open sub-paths: so does the outline.
         segment(last, start);
-        let share = (expansion == Expansion::Moving).then_some(share);
+        let share = (expansion == Expansion::Moving).then_some(*share);
         if share.is_some() || distances.len() > 1 {
             insides_left(&mut segments);
         }
@@ -2769,6 +2770,38 @@ mod tests {
         let sum: f32 = mean[0] + 2.0 * mean[1..].iter().sum::<f32>();
         assert!((sum - 1.0).abs() < 1e-5);
         assert_eq!(mean_kernel(&[0.0]), [1.0]);
+    }
+
+    /// A path that moves is taken in fewer steps than there are times, more the farther it goes:
+    /// each the mean of its times, and as much of the whole as it has of them.
+    #[test]
+    fn a_moving_path_is_taken_in_a_few_steps() {
+        let at = |x: f64| rect_path(x, 0.0, x + 100.0, 100.0);
+        for (goes, few) in [(0.0, 2), (0.5, 2), (4.0, 7), (7.0, 12), (40.0, 16)] {
+            let times: Vec<BezierPath> = (0..16).map(|k| at(goes * f64::from(k) / 15.0)).collect();
+            let samples: Vec<&BezierPath> = times.iter().collect();
+            let grown: Vec<f64> = (0..16).map(|k| 5.0 + f64::from(k) * 1e-3).collect();
+            let taken = steps(&samples, &grown, 1.0);
+            assert!(
+                (few..few + 2).contains(&taken.len()),
+                "{goes}: {}",
+                taken.len()
+            );
+            let whole: f32 = taken.iter().map(|s| s.2).sum();
+            assert!((whole - 1.0).abs() < 1e-6);
+            // In the mean it is where the path is, and grown as much.
+            let mut mean = [0.0; 2];
+            for (path, expansion, share) in &taken {
+                mean[0] += path.vertices[0][0] * f64::from(*share);
+                mean[1] += expansion[0] * f64::from(*share);
+            }
+            assert!((mean[0] - goes / 2.0).abs() < 1e-4, "{goes}: {mean:?}");
+            assert!((mean[1] - 5.0075).abs() < 1e-4, "{goes}: {mean:?}");
+        }
+        // Paths of another number of vertices have no mean: every time is taken.
+        let (first, mut other) = (at(0.0), at(1.0));
+        other.vertices.push([0.0, 50.0]);
+        assert_eq!(steps(&[&first, &first, &other], &[2.0], 1.0).len(), 3);
     }
 
     /// The segments of a path get the inside on their left, whichever way it goes around and
