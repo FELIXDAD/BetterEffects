@@ -1,0 +1,24 @@
+linux: of f4d092959640d4ca33d439717a181a34305ec290 (Merge fix/adjustment-edges into try/0211c (#2934: Motion Tile before a transform), 02:04 UTC
+ok fmt
+ok tools/ci: Ran 37 tests in 0.087s
+ok tools/git: Ran 8 tests in 1.850s
+ok tools/merge-train: Ran 70 tests in 13.594s
+ok tools/progress-web: Ran 15 tests in 7.623s
+ok 285s clippy
+ok 138s  -p bae-model: 245 passed, 0 failed, 1 ignored
+ok 77s  -p bae-sync: 397 passed, 0 failed, 4 ignored
+ok 152s  -p bae-agent: 94 passed, 0 failed, 0 ignored
+ok 177s  -p bae-motion: 279 passed, 0 failed, 1 ignored
+ok 83s  -p bae-script: 147 passed, 0 failed, 1 ignored
+ok 31s  -p bae-extendscript: 63 passed, 0 failed, 1 ignored
+ok 3s  -p bae-catalog: 2 passed, 0 failed, 0 ignored
+ok 138s  -p bae-interop-ae: 340 passed, 0 failed, 0 ignored
+ok 59s  -p bae-anim: 225 passed, 0 failed, 1 ignored
+ok 215s  -p bae-host --lib: 34 passed, 0 failed, 0 ignored
+ok 28s  -p bae-platform: 53 passed, 0 failed, 1 ignored
+ok 64s  -p bae-aex-host --lib: 95 passed, 0 failed, 1 ignored
+ok 137s   -p bae-aex --lib  --features bae-gpu/vulkan: 85 passed, 0 failed, 4 ignored
+ok 30s  -p bae-app -p bae-import -p bae-market: 65 passed, 0 failed, 2 ignored
+ok 32s   -p bae-plugin  --features bae-gpu/vulkan: 84 passed, 0 failed, 2 ignored
+ok 63s   -p bae-text  --features bae-gpu/vulkan: 111 passed, 0 failed, 1 ignored
+linux: done, 29 minutes, 02:33 UTC
