@@ -24,7 +24,7 @@ jobs:
         run: |
           echo "R=$RUNNER_TEMP/report" >> "$GITHUB_ENV"
           echo "new=4e2b05b90178e09d67f248fc90b7b74d3dd6d176" >> "$GITHUB_ENV"
-          cp rd.rs rd_spoil.py reopen.rs encode_probe.rs "$RUNNER_TEMP/"
+          cp rd.rs rd_spoil.py reopen.rs encode_probe.rs expr_probe.rs "$RUNNER_TEMP/"
           echo '[profile.dev.package."*"]' > "$RUNNER_TEMP/fast.toml"
           echo 'opt-level = 0' >> "$RUNNER_TEMP/fast.toml"
           cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-model --lib read::tests 2>&1 | tee "$RUNNER_TEMP/report/tests.log"
@@ -79,6 +79,31 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: reader-speed, path: '${{ runner.temp }}/speed', retention-days: 7 }
+      - name: Check an isolated parser at its original optimization level
+        if: ${{ !cancelled() }}
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_DEBUG: '0'
+        run: |
+          mkdir -p "$RUNNER_TEMP/expr"
+          git fetch --no-tags --depth=1 origin 2cdc2cb121b2eb3f14803e095f9f2404f106ae00
+          for tag in old new; do
+            if [[ "$tag" == old ]]; then git checkout --detach d739b8b1f94cf56a6e38d6728291174eb8ead903; else git checkout --detach 2cdc2cb121b2eb3f14803e095f9f2404f106ae00; fi
+            mkdir -p crates/bae-interop-ae/examples
+            path=crates/bae-interop-ae/examples/expr_probe.rs
+            head -127 crates/bae-interop-ae/tests/write_aep.rs > "$path"
+            cat "$RUNNER_TEMP/expr_probe.rs" >> "$path"
+            cargo build --locked --release -p bae-interop-ae --example expr_probe 2>&1 | tee "$RUNNER_TEMP/expr/build-$tag.log"
+            cp target/release/examples/expr_probe "$RUNNER_TEMP/expr-$tag"
+          done
+          cd "$RUNNER_TEMP"
+          for tag in old new new old old new; do
+            echo "$tag"
+            HOME="$BAE_HOME" "./expr-$tag"
+          done 2>&1 | tee expr/times.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: parser, path: '${{ runner.temp }}/expr', retention-days: 7 }
       - name: Screen effect encoding cost before changing the profile
         if: ${{ !cancelled() }}
         env:
@@ -89,8 +114,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/encode" "$XDG_RUNTIME_DIR"
           chmod 700 "$XDG_RUNTIME_DIR"
           sudo apt-get install -y -qq mesa-vulkan-drivers > /dev/null
-          git fetch --no-tags --depth=1 origin dd73784fadaa4508c087ed3e3d10f63868659aec
-          git checkout --detach dd73784fadaa4508c087ed3e3d10f63868659aec
+          git fetch --no-tags --depth=1 origin 62d16bd9c8b8455c643ec83389c1b5cff0443a84
+          git checkout --detach 62d16bd9c8b8455c643ec83389c1b5cff0443a84
           path=crates/bae-effects/examples/encode_probe.rs
           cp "$RUNNER_TEMP/encode_probe.rs" "$path"
           sed -n '/^fn input(/,/^}/p' crates/bae-effects/benches/effects.rs >> "$path"
