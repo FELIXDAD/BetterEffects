@@ -10,6 +10,7 @@ pub(crate) mod browser;
 mod colorama_ui;
 pub(crate) mod controls;
 mod curves_ui;
+mod dictionary;
 mod eq_response;
 mod exr;
 mod greyed;
@@ -82,9 +83,28 @@ pub(crate) fn register_i18n() {
 use bae_effects::registries::chinese;
 use bae_effects::registries::global;
 pub use bae_effects::registries::{
-    EffectRegistries, ae_params, definition, param_label, param_label_of, param_position,
-    registries,
+    EffectRegistries, ae_params, definition, param_position, registries,
 };
+
+/// A translated caption never changes the name used by the project or expressions.
+pub(crate) fn plugin_caption(match_name: &str, name: &str) -> Option<String> {
+    if !chinese() {
+        return None;
+    }
+    let label = dictionary::lookup(name)?;
+    let plugin = definition(match_name)?.plugin.as_ref()?.id == bae_aex::catalog::OWNER;
+    plugin.then_some(label)
+}
+
+pub fn param_label(match_name: &str, param: &EffectParamDef) -> String {
+    plugin_caption(match_name, &param.name)
+        .unwrap_or_else(|| bae_effects::registries::param_label(match_name, param))
+}
+
+pub fn param_label_of(match_name: &str, id: u32) -> Option<String> {
+    let def = definition(match_name)?;
+    Some(param_label(match_name, def.param(id)?))
+}
 
 /// Localized effect name of `match_name` (AE directory, then the definition).
 pub(crate) fn effect_name(match_name: &str, def: Option<&EffectDef>) -> String {

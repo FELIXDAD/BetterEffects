@@ -947,8 +947,11 @@ pub(crate) fn effect_nodes(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
                     label: bae_model::effect::param_id(a)
                         .and_then(|id| {
                             control(id)
-                                .map(|u| u.name.clone())
-                                .filter(|name| !name.trim().is_empty())
+                                .filter(|u| !u.name.trim().is_empty())
+                                .map(|u| {
+                                    crate::effects::plugin_caption(&match_name, &u.name)
+                                        .unwrap_or_else(|| u.name.clone())
+                                })
                                 .or_else(|| crate::effects::param_label_of(&match_name, id))
                         })
                         .unwrap_or_else(|| {
