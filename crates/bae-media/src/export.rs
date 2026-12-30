@@ -150,6 +150,12 @@ pub enum VideoCodec {
     Jpeg(u8),
     /// Targa image sequence (24 bits, or 32 with alpha), run-length coded or not.
     Targa { rle: bool },
+    /// Packed 10-bit RGB sequence (DPX or Cineon).
+    Film { cineon: bool },
+    /// Single-layer Photoshop sequence.
+    Psd,
+    /// Uncompressed BGR24 in OpenDML AVI.
+    Avi,
 }
 
 impl VideoCodec {
@@ -157,7 +163,7 @@ impl VideoCodec {
     pub fn is_image_sequence(self) -> bool {
         matches!(
             self,
-            Self::Png | Self::Exr(_) | Self::Tiff(_) | Self::Jpeg(_) | Self::Targa { .. }
+            Self::Png | Self::Exr(_) | Self::Tiff(_) | Self::Jpeg(_) | Self::Targa { .. } | Self::Film { .. } | Self::Psd
         )
     }
 
@@ -170,7 +176,8 @@ impl VideoCodec {
     /// Whether the codec can carry alpha.
     pub fn supports_alpha(self) -> bool {
         match self {
-            Self::H264 | Self::Jpeg(_) => false,
+            Self::H264 | Self::Jpeg(_) | Self::Film { .. } | Self::Avi => false,
+            Self::Psd => true,
             Self::Hevc => cfg!(target_vendor = "apple"),
             Self::Png | Self::Animation | Self::Exr(_) | Self::Tiff(_) | Self::Targa { .. } => true,
             Self::ProRes(profile) => profile.supports_alpha(),
@@ -325,7 +332,7 @@ impl EncodeSettings {
     ) -> Self {
         let color = match codec {
             VideoCodec::Exr(_) => ColorInfo::linear_bt709(),
-            VideoCodec::Png
+            VideoCodec::Film { .. } | VideoCodec::Avi | VideoCodec::Psd | VideoCodec::Png
             | VideoCodec::Animation
             | VideoCodec::Tiff(_)
             | VideoCodec::Jpeg(_)
@@ -353,10 +360,10 @@ impl EncodeSettings {
             pixel_aspect: PixelAspect::SQUARE,
             frame_rate,
             alpha: AlphaMode::Opaque,
-            bit_depth: if matches!(codec, VideoCodec::Exr(_)) {
-                16
-            } else {
-                8
+            bit_depth: match codec {
+                VideoCodec::Exr(_) => 16,
+                VideoCodec::Film { .. } => 10,
+                _ => 8,
             },
             color,
             quality: None,
@@ -408,7 +415,8 @@ impl EncodeSettings {
             VideoCodec::Exr(_) => matches!(self.bit_depth, 16 | 32),
             VideoCodec::Hevc => matches!(self.bit_depth, 8 | 10),
             // The H.264 encoders write 8 bits whatever is asked.
-            VideoCodec::H264 => self.bit_depth == 8,
+            VideoCodec::Film { .. } => self.bit_depth == 10,
+            VideoCodec::Avi | VideoCodec::Psd | VideoCodec::H264 => self.bit_depth == 8,
             VideoCodec::ProRes(_) => true,
         };
         if !depth_ok {
@@ -892,7 +900,8 @@ pub(crate) fn sequence_threads(requested: Option<usize>, frame_bytes: u64) -> us
 /// [`write_image_file`]) takes without converting: read back in this layout.
 pub fn sequence_input_format(s: &EncodeSettings) -> (PixelFormat, AlphaMode) {
     let format = match (s.codec, s.bit_depth) {
-        (VideoCodec::Png | VideoCodec::Tiff(_), 16) => PixelFormat::Rgba16,
+        (VideoCodec::Psd, _) => PixelFormat::Rgba8,
+        (VideoCodec::Film { .. }, _) | (VideoCodec::Png | VideoCodec::Tiff(_), 16) => PixelFormat::Rgba16,
         (VideoCodec::Tiff(_), 32) => PixelFormat::Rgba32Float,
         (
             VideoCodec::Png | VideoCodec::Tiff(_) | VideoCodec::Jpeg(_) | VideoCodec::Targa { .. },
@@ -1058,6 +1067,23 @@ impl SequenceWriter {
     fn write(&self, path: &Path, frame: &CpuFrame, index: u64) -> Result<EncodeStats, MediaError> {
         let started = Instant::now();
         let bytes = match self.settings.codec {
+            VideoCodec::Film { cineon } => crate::still::dpx::encode(frame, cineon)?,
+            VideoCodec::Psd => {
+                use bae_interop_psd::export::{Depth, Format, Node, Pixels, Raster, write_layered};
+                let (w,h) = (frame.width,frame.height);
+                let alpha = if self.settings.has_alpha() { AlphaMode::Straight } else { AlphaMode::Opaque };
+                let f = convert_frame_cow(frame, PixelFormat::Rgba8, alpha);
+                let format = Format { depth: Depth::Bits8, linear: false };
+                let pixels = Pixels::Rgba8(&f.data);
+                let layer = Node::Layer {
+                    name: "RGB".into(),
+                    raster: Raster::crop(pixels, w, h, format).map_err(MediaError::Unsupported)?,
+                    opacity: 1.0,
+                    blend: "normal".into(),
+                    visible: true,
+                };
+                write_layered(w, h, format, &[layer], pixels).map_err(MediaError::Unsupported)?
+            }
             VideoCodec::Png => self.encode_png(path, frame)?,
             VideoCodec::Exr(compression) => self.encode_exr(path, frame, compression, index)?,
             VideoCodec::Tiff(compression) => self.encode_tiff(path, frame, compression)?,

@@ -18,7 +18,7 @@ use half::f16;
 use parking_lot::Mutex;
 
 mod bmp;
-mod dpx;
+pub(crate) mod dpx;
 pub(crate) mod finite;
 mod hdr;
 mod openexr;
@@ -1201,6 +1201,7 @@ pub(crate) fn formats() -> Vec<Arc<dyn MediaFormat>> {
         Arc::new(WebpFormat),
         Arc::new(TiffFormat),
         Arc::new(DpxFormat),
+        Arc::new(dpx::Cineon),
         Arc::new(ExrFormat),
         Arc::new(HdrFormat),
         Arc::new(TgaFormat),
