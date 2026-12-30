@@ -472,3 +472,59 @@ fn sequence_write_error_keeps_earlier_frames() {
         assert!(dir.path().join(kept).is_file(), "{kept} kept");
     }
 }
+
+#[test]
+fn embedded_rgb_profiles_round_trip_without_changing_samples() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut profile = vec![0u8; 256];
+    profile[..4].copy_from_slice(&256_u32.to_be_bytes());
+    profile[36..40].copy_from_slice(b"acsp");
+    let frames = test_frames(1, 8, 4);
+    for (ext, codec, bits) in [
+        ("png", VideoCodec::Png, 8),
+        ("png", VideoCodec::Png, 16),
+        ("jpg", VideoCodec::Jpeg(90), 8),
+        ("tif", VideoCodec::Tiff(bae_media::TiffCompression::None), 8),
+        ("tif", VideoCodec::Tiff(bae_media::TiffCompression::Lzw), 16),
+        (
+            "tif",
+            VideoCodec::Tiff(bae_media::TiffCompression::None),
+            32,
+        ),
+    ] {
+        for alpha in [AlphaMode::Opaque, AlphaMode::Straight] {
+            if ext == "jpg" && alpha != AlphaMode::Opaque {
+                continue;
+            }
+            let mut s = EncodeSettings::new(
+                dir.path().join(format!("test_[####].{ext}")),
+                codec,
+                8,
+                4,
+                FrameRate::FPS_24,
+            )
+            .with_alpha(alpha);
+            s.bit_depth = bits;
+            let read = |s: &EncodeSettings| {
+                let output = write_sequence(s, &frames);
+                let mut src = MediaFormats::builtin()
+                    .open(&output.files[0], &OpenOptions::default())
+                    .unwrap();
+                assert_eq!(
+                    src.info().video.as_ref().unwrap().color.icc_profile,
+                    s.color.icc_profile,
+                    "{ext} {bits} {alpha:?}"
+                );
+                if ext == "png" && s.color.icc_profile.is_some() {
+                    let bytes = std::fs::read(&output.files[0]).unwrap();
+                    assert!(bytes.windows(4).any(|c| c == b"iCCP"));
+                    assert!(!bytes.windows(4).any(|c| c == b"sRGB" || c == b"gAMA"));
+                }
+                src.decode_cpu(&FrameRequest::new(0)).unwrap().data
+            };
+            let baseline = read(&s);
+            s.color.icc_profile = Some(profile.clone().into());
+            assert_eq!(read(&s), baseline);
+        }
+    }
+}

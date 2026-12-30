@@ -380,12 +380,16 @@ mod imp {
             {
                 return prepared.clone();
             }
-            let transform = bae_color::interpret::input_transform(
+            let transform = bae_color::interpret::image_transform(
                 &self.source_tags(tags),
+                if self.image {
+                    tags.icc_profile.as_ref()
+                } else {
+                    None
+                },
                 &self.color.interpretation,
                 &self.color.working,
                 bae_color::interpret::Samples::of(&self.format, self.float),
-                bae_color::ae_working_space,
             )
             .map_err(|e| tracing::warn!("{}: {e}", self.path.display()))
             .unwrap_or_default();
