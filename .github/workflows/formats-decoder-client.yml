@@ -1,0 +1,51 @@
+name: Focused decoder-client
+on:
+  push:
+    branches: [tmp/formats-decoder-client]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  other:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+          echo '[profile.dev.package."*"]' >> .cargo/config.toml
+          echo 'opt-level = 0' >> .cargo/config.toml
+      - name: Confirm regression on old code
+        run: |
+          set -euo pipefail
+          file=crates/bae-media/src/component/install.rs
+          trap 'git restore -- "$file"' EXIT
+          git show HEAD~2:"$file" > "$file"
+          printf '%s\n' '#[test] fn mac_archive_layout(){assert!(FILES.contains(&"lib/libavcodec.62.dylib") && FILES.contains(&"LICENSE.dav1d.txt"),"missing Mac files");}' >> "$file"
+          if cargo test --locked -p bae-media --lib mac_archive_layout >old.log 2>&1; then exit 1; fi
+          tail -24 old.log
+          grep -q 'missing Mac files' old.log
+      - name: Lint touched crates
+        run: |
+          cargo fmt -p bae-media -p bae-ui-motion --check
+          cargo clippy --locked -p bae-media -p bae-ui-motion --all-targets --no-deps -- -D warnings
+      - name: Run only affected tests
+        if: always()
+        run: |
+          cargo test --locked -p bae-media --lib component::download:: component::install:: -- --nocapture
+      - name: Check both system backends
+        if: always()
+        run: |
+          for t in aarch64_apple_darwin x86_64_pc_windows_msvc; do for v in CC CXX AR RANLIB; do export "${v}_$t=$PWD/tools/ci/no_cc.sh"; done; done
+          mkdir -p /tmp/no-sdk; export SDKROOT=/tmp/no-sdk MACOSX_DEPLOYMENT_TARGET=11.0
+          for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
+            cargo clippy --locked --target "$target" -p bae-media -p bae-ui-motion --lib --no-deps -- -D warnings
+          done
