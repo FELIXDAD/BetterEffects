@@ -7,7 +7,21 @@ env:
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_TEST_DEBUG: '0'
 jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          mkdir -p "$RUNNER_TEMP/deflate"
+          python3 deflate-probe.py 2>&1 | tee "$RUNNER_TEMP/deflate/log.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: deflate, path: '${{ runner.temp }}/deflate', retention-days: 7 }
   checks:
+    needs: scripts
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 100
     defaults: { run: { shell: bash } }
