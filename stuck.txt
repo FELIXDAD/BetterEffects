@@ -1,0 +1,13 @@
+window -8 -8 1928 1040 in front: True
+RESULT ok  Ctrl+O (opens a project) on the welcome page
+comps: ['/Eyes_1', '/Eyes_2']
+scene: {"changed":["/comps","/comps/Windows","/comps/Windows/layers","/comps/Windows/layers/Red","/assets","/assets/solids","/assets/solids/Red"],"ok":true,"output":{"name":"script","result":"Windows"},"subl
+the window follows after [0.14, 0.13, 0.16] s
+RESULT ok  stuck: a click selects a layer
+RESULT ok  stuck: while it hangs a click does nothing
+RESULT ok  stuck: the user is asked, after 10 s
+RESULT ok  stuck: Yes, it is to end
+RESULT ok  stuck: BAE is in front
+RESULT ok  stuck: BAE has its clicks again
+RESULT failed: 0
+walked: 0

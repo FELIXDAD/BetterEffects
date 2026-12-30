@@ -1,0 +1,29 @@
+2026-12-30T16:57:25.175105Z  INFO bae_shell::startup: BAE 0.2.13 (x86_64-windows, release)
+2026-12-30T16:57:25.175311Z  WARN bae_shell::session: the last session did not end normally; system crash reports kept: none
+2026-12-30T16:57:25.179030Z  INFO bae_aex: AE plug-ins: 0 effects
+2026-12-30T16:57:25.182891Z  INFO bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (5.1 ms)
+2026-12-30T16:57:25.183130Z  INFO bae_shell::cep: CEP extension folders ["D:\\a\\_temp\\out\\menus\\command\\home\\data\\CEP/extensions"], PlayerDebugMode off
+2026-12-30T16:57:25.184756Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:52237/mcp
+2026-12-30T16:57:25.184791Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:52237/mcp
+2026-12-30T16:57:25.217955Z  INFO bae_gpu::level: performance level machine=Machine { kind: Software, ram: 17174360064 } level="low"
+2026-12-30T16:57:25.218107Z  WARN bae_gpu::software_card: no graphics card, and an old software one: most layer styles are left out
+2026-12-30T16:57:25.223951Z  INFO bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-30T16:57:25.227827Z  INFO bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+2026-12-30T16:57:25.228885Z  WARN bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-30T16:57:25.244826Z  WARN bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "Microsoft Basic Render Driver" is Cpu)
+2026-12-30T16:57:25.257574Z  INFO bae_shell: the names of 262 fonts read in 2µs
+2026-12-30T16:57:26.950960Z  INFO bae_gpu::warm_up: warm-up done in 2s (audio output 156µs, fonts 19ms, font names 49µs, vector renderer 900ns, built-in script panels 73ms, compositor (text and shapes) 79ms, vertical text 698µs, compositor 654ms, expressions 20ms, Photoshop decoder 81µs, Windows movie decoders 64ms, render queue templates 46µs, Lumetri Scopes 50ms, media browser thumbnails 90µs, footage focus watcher 130µs, import format registry 3µs, script prelude 10µs, animation preset directory 63µs, AE plug-in frames 84ms, conformed audio and media index 91µs, disk preview cache 851µs, compositor (blend modes) 3µs, motion tracker 221ms, vision sequence renderer 4µs, content-aware fill target 45µs, agent frames 455ms)
+2026-12-30T16:57:34.295514Z  INFO bae_agent::server: agent paste-keys connected (any-layer permission)
+2026-12-30T16:57:34.300895Z  INFO bae_shell::view_state: opened D:\a\_temp\eyes.aep
+2026-12-30T16:57:34.301290Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T16:57:34.301306Z  INFO loro_internal::oplog::change_store::block_encode:   header 16 bytes
+2026-12-30T16:57:34.301311Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 74 bytes
+2026-12-30T16:57:34.301314Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 2333 bytes
+2026-12-30T16:57:34.301318Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 12605 bytes
+2026-12-30T16:57:34.301321Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 60 bytes
+2026-12-30T16:57:34.301324Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2070 bytes
+2026-12-30T16:57:34.301328Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T16:57:34.301331Z  INFO loro_internal::oplog::change_store::block_encode:   values: 16911 bytes
+2026-12-30T16:57:42.868872Z  INFO bae_ui_motion::footage_status: looked at 1 files for whether a decoder is missing in 10.1µs
+2026-12-30T16:57:49.370223Z  INFO bae_aex_runner: starting D:\a\_temp\out\menus\Plug-ins\stays.aex pid=6476
+2026-12-30T16:57:49.371253Z  INFO bae_aex::stay: AE plug-in stays started in 86.999ms: idle time false, commands ["BAE Stays"]

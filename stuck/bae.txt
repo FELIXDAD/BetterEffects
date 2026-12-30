@@ -1,0 +1,31 @@
+2026-12-30T16:54:23.423021Z  INFO bae_shell::startup: BAE 0.2.13 (x86_64-windows, release)
+2026-12-30T16:54:23.428894Z  INFO bae_aex: AE plug-ins: 0 effects
+2026-12-30T16:54:23.430436Z  INFO bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (4.2 ms)
+2026-12-30T16:54:23.430763Z  INFO bae_shell::cep: CEP extension folders ["D:\\a\\_temp\\out\\stuck\\home\\data\\CEP/extensions"], PlayerDebugMode off
+2026-12-30T16:54:23.432301Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:52076/mcp
+2026-12-30T16:54:23.432357Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:52076/mcp
+2026-12-30T16:54:23.462778Z  INFO bae_gpu::level: performance level machine=Machine { kind: Software, ram: 17174360064 } level="low"
+2026-12-30T16:54:23.463114Z  WARN bae_gpu::software_card: no graphics card, and an old software one: most layer styles are left out
+2026-12-30T16:54:23.496595Z  INFO bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-30T16:54:23.500403Z  INFO bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+2026-12-30T16:54:23.501508Z  WARN bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-30T16:54:23.501349Z  WARN bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "Microsoft Basic Render Driver" is Cpu)
+2026-12-30T16:54:23.504424Z  INFO bae_shell: the names of 262 fonts read in 2µs
+2026-12-30T16:54:23.624524Z  INFO bae_aex_runner: starting D:\a\_temp\out\stuck\Plug-ins\stays.aex pid=9072
+2026-12-30T16:54:23.853855Z  INFO bae_aex_runner: starting D:\a\_temp\out\stuck\Plug-ins\stays.aex pid=4972
+2026-12-30T16:54:23.855097Z  INFO bae_aex::stay: AE plug-in stays started in 268.2884ms: idle time true, commands ["BAE Stays"]
+2026-12-30T16:54:29.837031Z  INFO bae_shell::view_state: opened D:\a\_temp\eyes.aep
+2026-12-30T16:54:29.837490Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T16:54:29.837514Z  INFO loro_internal::oplog::change_store::block_encode:   header 16 bytes
+2026-12-30T16:54:29.837518Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 74 bytes
+2026-12-30T16:54:29.837522Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 2333 bytes
+2026-12-30T16:54:29.837525Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 12279 bytes
+2026-12-30T16:54:29.837529Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 60 bytes
+2026-12-30T16:54:29.837532Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2070 bytes
+2026-12-30T16:54:29.837535Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T16:54:29.837545Z  INFO loro_internal::oplog::change_store::block_encode:   values: 16911 bytes
+2026-12-30T16:54:30.190385Z  INFO bae_agent::server: agent paste-keys connected (any-layer permission)
+2026-12-30T16:55:00.326665Z  INFO bae_gpu::warm_up: warm-up done in 37s (audio output 46µs, fonts 3ms, font names 434µs, vector renderer 1µs, built-in script panels 66ms, compositor (text and shapes) 2s, vertical text 643µs, compositor 25s, expressions 5ms, Photoshop decoder 65µs, Windows movie decoders 61ms, render queue templates 42µs, Lumetri Scopes 809ms, media browser thumbnails 92µs, footage focus watcher 36µs, import format registry 20µs, script prelude 3µs, animation preset directory 38µs, AE plug-in frames 134ms, conformed audio and media index 91µs, disk preview cache 58ms, compositor (blend modes) 2µs, motion tracker 9s, vision sequence renderer 1µs, content-aware fill target 24µs, agent frames 5ms)
+2026-12-30T16:55:06.054557Z  WARN bae_shell::shell::win_stuck: the window of the plug-in stays does not answer
+2026-12-30T16:55:07.670783Z  WARN bae_shell::shell::win_stuck: the user ends the plug-in stays
+2026-12-30T16:55:07.681347Z  WARN bae_plugin::native: Plugin stays stopped working and was disabled for this session: the plug-in crashed (exit code 1)
