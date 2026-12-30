@@ -5128,7 +5128,9 @@ pub(crate) fn module_of(path: &Path) -> *mut c_void {
 fn main_window() -> Option<*mut c_void> {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, HWND_MESSAGE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, HWND_MESSAGE, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_POPUP,
+    };
 
     thread_local! {
         static WINDOW: HWND = {
@@ -5136,7 +5138,10 @@ fn main_window() -> Option<*mut c_void> {
             // visible UI, and the window retains no pointers into the runner.
             unsafe {
                 CreateWindowExW(
-                    0, windows_sys::core::w!("STATIC"), null(), 0, 0, 0, 0, 0,
+                    0, windows_sys::core::w!("STATIC"), null(),
+                    // No caption or frame taking up the client area. A plug-in can
+                    // set a pixel format and use its own GL context on this DC.
+                    WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 1, 1,
                     HWND_MESSAGE, null_mut(), null_mut(), null(),
                 )
             }
@@ -8492,7 +8497,36 @@ pub(crate) mod tests {
             let of = |h: ae::PF_ArbitraryH| *h.cast::<f64>();
             match cmd as u32 {
                 c if c == ae::PF_Cmd_GLOBAL_SETUP as u32 => {
+                    o.out_flags = ae::PF_OutFlag_I_DO_DIALOG as _;
                     o.out_flags2 = ae::PF_OutFlag2_SUPPORTS_SMART_RENDER as _;
+                }
+                c if c == ae::PF_Cmd_DO_DIALOG as u32 => {
+                    // Read, edit and optionally commit, then reuse the scratch
+                    // value. Neither cancellation nor reuse may edit the frame.
+                    let suite =
+                        acquired(ae::kAEGPStreamSuite, ae::kAEGPStreamSuiteVersion2).unwrap();
+                    let suite = &*suite.cast::<ae::AEGP_StreamSuite2>();
+                    let mut h = std::ptr::null_mut();
+                    let get = suite.AEGP_GetNewEffectStreamByIndex.unwrap();
+                    assert_eq!(get(0, i.effect_ref.cast(), 1, &mut h), 0);
+                    let mut v: ae::AEGP_StreamValue = std::mem::zeroed();
+                    let now = ae::A_Time {
+                        value: 0,
+                        scale: 30,
+                    };
+                    let mode = ae::AEGP_LTimeMode_LayerTime as ae::AEGP_LTimeMode;
+                    let read = suite.AEGP_GetNewStreamValue.unwrap();
+                    assert_eq!(read(0, h, mode, &now, 0, &mut v), 0);
+                    let scratch = v.val.arbH.cast::<f64>();
+                    assert!(!scratch.is_null());
+                    let commit = *scratch == 5.0;
+                    *scratch = 42.0;
+                    if commit {
+                        assert_eq!(suite.AEGP_SetStreamValue.unwrap()(0, h, &mut v), 0);
+                    }
+                    *scratch = 99.0;
+                    assert_eq!(suite.AEGP_DisposeStreamValue.unwrap()(&mut v), 0);
+                    assert_eq!(suite.AEGP_DisposeStream.unwrap()(h), 0);
                 }
                 c if c == ae::PF_Cmd_PARAMS_SETUP as u32 => {
                     let mut def: ae::PF_ParamDef = std::mem::zeroed();
@@ -8643,6 +8677,18 @@ pub(crate) mod tests {
             let got = *STREAMED.lock().unwrap();
             assert!(near(got, want), "the stream at {time}: {got:?}");
         }
+        let edit = |v| {
+            let request = super::dialog::tests::dialog(
+                bae_aex_host::ipc::DialogAction::Options,
+                vec![ParamValue::Arbitrary(flat(v))],
+            );
+            module
+                .answer(request, super::dialog::Asks::none())
+                .unwrap()
+                .values
+        };
+        assert!(edit(4.0).is_empty());
+        assert_eq!(edit(5.0), [(1, Value::Bytes(flat(42.0).into()))]);
         let [made, back] = DATA.lock().unwrap().1;
         assert_eq!(made - back, 1, "all but the default, of {made}");
         module.forget(instance);
@@ -11168,6 +11214,55 @@ pub(crate) mod tests {
             assert_ne!(IsWindow(window), 0);
             assert_eq!(IsWindowVisible(window), 0);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn fallback_main_window_can_host_a_plugins_own_gl_context() {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::Graphics::Gdi::{GetDC, ReleaseDC};
+        use windows_sys::Win32::Graphics::OpenGL::*;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, IsWindowVisible};
+
+        let window = main_window().unwrap();
+        let mut area = RECT::default();
+        let format = PIXELFORMATDESCRIPTOR {
+            nSize: size_of::<PIXELFORMATDESCRIPTOR>() as u16,
+            nVersion: 1,
+            dwFlags: PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL,
+            iPixelType: PFD_TYPE_RGBA,
+            cColorBits: 24,
+            ..Default::default()
+        };
+        // SAFETY: this test thread owns the fallback and the DC and context used here.
+        unsafe {
+            assert_eq!(IsWindowVisible(window), 0);
+            assert_ne!(GetClientRect(window, &mut area), 0);
+            eprintln!(
+                "client {}x{}, current {:?}",
+                area.right,
+                area.bottom,
+                wglGetCurrentContext()
+            );
+            let dc = GetDC(window);
+            assert!(!dc.is_null());
+            let index = ChoosePixelFormat(dc, &format);
+            assert_ne!(index, 0);
+            assert_ne!(SetPixelFormat(dc, index, &format), 0);
+            let gl = wglCreateContext(dc);
+            assert!(!gl.is_null());
+            assert_ne!(wglMakeCurrent(dc, gl), 0);
+            let version = glGetString(GL_VERSION);
+            assert!(!version.is_null());
+            eprintln!("OpenGL {:?}", std::ffi::CStr::from_ptr(version.cast()));
+            assert_ne!(
+                wglMakeCurrent(std::ptr::null_mut(), std::ptr::null_mut()),
+                0
+            );
+            assert_ne!(wglDeleteContext(gl), 0);
+            ReleaseDC(window, dc);
+        }
+        assert!(area.right > 0 && area.bottom > 0);
     }
 
     #[cfg(windows)]

@@ -746,7 +746,7 @@ impl bae_model::Command for RunScript {
     type Output = ScriptReport;
     const ID: &'static str = RUN_SCRIPT;
     const TITLE: &'static str = "Run Script";
-    const DESCRIPTION: &'static str = "Run a JavaScript using the After Effects scripting object model (app.project.activeItem, comp.layers, layer.property(\"Position\").setValue / setValueAtTime, layers.addSolid / addText / addNull, bae.commands.invoke(id, params) …) as one undo step. Every change goes through BAE commands. Returns the log, alert texts, the error with its line (changes made before an error are kept), warnings and the script's last expression value. Conditions are read as After Effects reads them, from left to right: put parentheses around nested ones, `a ? b : (c ? d : e)`, and where && and || meet, `a || (b && c)`; `warnings` names the lines without them.";
+    const DESCRIPTION: &'static str = "Run a JavaScript using the After Effects scripting object model (app.project.activeItem, comp.layers, layer.property(\"Position\").setValue / setValueAtTime, layers.addSolid / addText / addNull, bae.commands.invoke(id, params) …) as one undo step. Every change goes through BAE commands. Blend modes are numeric. Compare layer.blendingMode === BlendingMode.ADD and assign the enum value. Returns the log, alert texts, the error with its line (changes made before an error are kept), warnings and the script's last expression value. Conditions are read as After Effects reads them, from left to right: put parentheses around nested ones, `a ? b : (c ? d : e)`, and where && and || meet, `a || (b && c)`; `warnings` names the lines without them.";
 
     fn run(
         &self,

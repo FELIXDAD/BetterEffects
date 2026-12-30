@@ -1488,8 +1488,11 @@ impl DialogAction {
             | DialogAction::New
             | DialogAction::Files
             | DialogAction::Sound(_) => false,
+            // (Some controls open their editor when the button is let go.)
             DialogAction::Event(event) => {
                 matches!(event.kind, UiEventKind::Click | UiEventKind::Key(_))
+                    || event.over.is_none()
+                        && matches!(event.kind, UiEventKind::Drag { last: true })
             }
             // (It may say something about the value.)
             DialogAction::Changed(_) => true,
@@ -2175,6 +2178,7 @@ pub struct Runner {
     /// The general plug-in it starts for its own ([`crate::general`]).
     starting: Option<PathBuf>,
     /// The plug-in file it was started for, if BAE looks for windows of its.
+    #[cfg_attr(not(windows), allow(dead_code))]
     plugin: Option<PathBuf>,
     /// Nobody sees its windows.
     unseen: bool,
@@ -2203,9 +2207,7 @@ impl Runner {
     /// user wants to ([`crate::windows`]).
     pub fn start_for(program: &Path, plugin: &Path) -> Result<Runner, RunnerError> {
         let unseen = !crate::windows::take_shown(plugin) && std::env::var_os(SEEN_ENV).is_none();
-        let mut runner = Self::started(program, Some(plugin), unseen)?;
-        runner.plugin = Some(plugin.to_owned());
-        Ok(runner)
+        Self::started(program, Some(plugin), unseen)
     }
 
     /// [`Runner::start_for`] for something of the plug-in's that the user clicked on: its
@@ -2319,7 +2321,7 @@ impl Runner {
             answers: Answers::default(),
             cuda_crashed: cuda.map(|plugin| (plugin.to_owned(), cuda_crashed)),
             starting: None,
-            plugin: None,
+            plugin: plugin.map(Path::to_owned),
             unseen,
             idle_again: false,
             for_user: false,
@@ -2567,6 +2569,11 @@ impl Runner {
     /// Process to grant foreground activation for a user-initiated dialog.
     pub fn pid(&self) -> u32 {
         self.child.id()
+    }
+
+    /// Watch the editor this runner opens while handling a click.
+    pub fn editor(&self) -> crate::windows::Editor {
+        self.windows.editor.clone()
     }
 
     /// Whether the runner is still serving (it is stopped after a crash or
@@ -3335,6 +3342,16 @@ pub(crate) fn layer_of(id: u32) -> CompLayer {
     }
 }
 
+#[cfg(all(test, windows))]
+#[test]
+fn user_runner_keeps_the_plugin_for_window_tracking() {
+    let program = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32/where.exe");
+    let plugin = Path::new("example.aex");
+    let runner = Runner::start_for_user(&program, plugin).unwrap();
+    assert!(runner.is_for_user() && !runner.is_unseen());
+    assert_eq!(runner.plugin.as_deref(), Some(plugin));
+}
+
 #[cfg(test)]
 mod idle_tests {
     use super::*;
@@ -3547,10 +3564,15 @@ mod tests {
             DialogAction::Update,
             event(UiEventKind::Draw),
             event(UiEventKind::Hover),
+            event(UiEventKind::Drag { last: false }),
         ] {
             assert!(ask(action).timed_out(), "{action:?}");
         }
-        for action in [DialogAction::Options, event(UiEventKind::Click)] {
+        for action in [
+            DialogAction::Options,
+            event(UiEventKind::Click),
+            event(UiEventKind::Drag { last: true }),
+        ] {
             assert!(!ask(action).timed_out(), "{action:?}");
         }
     }

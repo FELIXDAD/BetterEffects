@@ -362,7 +362,9 @@ pub fn center(ctx: &egui::Context, id: Id) -> Option<Pos2> {
 }
 
 /// The layer of [`block_background`] for the dialog `id`.
-fn blocker_layer(id: Id) -> egui::LayerId {
+/// For custom dialogs, make the foreground area a sublayer of this
+/// layer each pass to keep it clickable after the background is raised.
+pub fn blocker_layer(id: Id) -> egui::LayerId {
     egui::LayerId::new(Order::Foreground, id.with("blocker"))
 }
 
