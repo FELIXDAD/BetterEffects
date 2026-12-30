@@ -20,7 +20,7 @@ def title(bae):
     return s.value
 
 
-def drag_and_type(bae, d, file, label):
+def drag_and_type(bae, d, file):
     # A separate save. Keep edits after the hotkey observable in both the
     # window title and a script query. The save itself must finish on disk.
     made = d.script("""
@@ -49,7 +49,7 @@ def drag_and_type(bae, d, file, label):
         while not stop.is_set():
             t = time.perf_counter()
             # WM_NULL, SMTO_ABORTIFHUNG omitted to measure slow old saves too.
-            ok = U.SendMessageTimeoutW(bae.window, 0, 0, 0, 2, 60000, ctypes.byref(result))
+            ok = U.SendMessageTimeoutW(ctypes.c_void_p(bae.window), 0, 0, 0, 0, 60000, ctypes.byref(result))
             latencies.append((time.perf_counter() - t, bool(ok)))
             entered.set()
             time.sleep(.005)
@@ -178,8 +178,8 @@ def measure(exe, out, file):
         d.settle()
         bae.shot("saved")
         print("Release Ctrl+S (ms)", file.suffix, {k: round(v*1000, 1) for k,v in times.items()}, flush=True)
+        drag_and_type(bae, d, file)
         assert {"disk", "title", "selection"} <= times.keys()
-        drag_and_type(bae, d, file, label)
     finally:
         bae.process.kill()
         bae.process.wait(20)
