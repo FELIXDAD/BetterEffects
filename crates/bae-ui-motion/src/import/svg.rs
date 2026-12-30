@@ -70,12 +70,24 @@ pub(super) fn import(cx: &mut PanelContext<'_>, paths: Vec<&PathBuf>) {
 }
 
 fn number(s: &str) -> Result<f64> {
-    let s = s.trim().trim_end_matches("px");
-    let n = s.trim_end_matches('%').parse::<f64>().map_err(|_| BAD)?;
+    let s = s.trim();
+    let raw = s.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%');
+    let factor = match &s[raw.len()..] {
+        "" | "px" => 1.,
+        "%" => 0.01,
+        "in" => 96.,
+        "cm" => 96. / 2.54,
+        "mm" => 96. / 25.4,
+        "pt" => 96. / 72.,
+        "pc" | "em" => 16.,
+        "ex" => 8.,
+        _ => return Err(BAD),
+    };
+    let n = raw.parse::<f64>().map_err(|_| BAD)? * factor;
     if n.abs() > 1e7 || !n.is_finite() {
         return Err(BAD);
     }
-    Ok(if s.ends_with('%') { n / 100. } else { n })
+    Ok(n)
 }
 fn list(s: &str) -> Result<Vec<f64>> {
     s.split(|c: char| c == ',' || c.is_ascii_whitespace())
@@ -108,25 +120,16 @@ fn transform(s: &str) -> Result<Affine> {
 }
 
 fn color(v: &str) -> Result<Rgba> {
-    if let Some(s) = v.strip_prefix("rgb(").and_then(|s| s.strip_suffix(')')) {
-        let [r, g, b]: [f64; 3] = list(s)?.try_into().map_err(|_| BAD)?;
-        let k = if s.contains('%') { 1. } else { 255. };
-        return Ok([r / k, g / k, b / k, 1.].map(|n| n.clamp(0., 1.) as f32));
-    }
-    let hex = match v {
-        "black" => "#000",
-        "white" => "#fff",
-        "red" => "#f00",
-        "green" => "#008000",
-        "blue" => "#00f",
-        "yellow" => "#ff0",
-        "transparent" => "#0000",
-        _ => v,
-    };
-    Ok(egui::Color32::from_hex(hex)
-        .map_err(|_| BAD)?
-        .to_srgba_unmultiplied()
-        .map(|n| f32::from(n) / 255.))
+    use vello_cpu::color::{Srgb, parse_color};
+    let c = parse_color(v).map_err(|_| BAD)?.to_alpha_color::<Srgb>();
+    Ok(c.components.map(|v| v.clamp(0., 1.)))
+}
+
+fn reference<'a>(n: Node<'a>) -> Option<&'a str> {
+    n.attributes()
+        .find(|a| a.name() == "href")?
+        .value()
+        .strip_prefix('#')
 }
 
 struct Reader<'a, 'b> {
@@ -150,20 +153,34 @@ fn parse(xml: &str, name: &str, skipped: &mut BTreeSet<String>) -> Result<Artboa
     if !root.has_tag_name("svg") {
         return Err(BAD);
     }
-    let bounds = list(root.attribute("viewBox").unwrap_or(""))?;
-    let dim = |k: &str, default| {
-        root.attribute(k).map_or(Ok(default), |v| {
-            number(v).map(|p| if v.ends_with('%') { default * p } else { p })
+    let mut bounds = list(root.attribute("viewBox").unwrap_or("")).unwrap_or_default();
+    if root.has_attribute("viewBox") && !matches!(bounds.as_slice(),[_,_,w,h] if *w>0. && *h>0.) {
+        skipped.insert("viewBox".into());
+        bounds.clear();
+    }
+    let mut dim = |k: &str, default: f64| {
+        root.attribute(k).map_or(default, |v| match number(v) {
+            Ok(p) if p > 0. => {
+                if v.ends_with('%') {
+                    default * p
+                } else {
+                    p
+                }
+            }
+            _ => {
+                skipped.insert(k.to_owned());
+                default
+            }
         })
     };
     let [x, y, w, h] = match bounds.as_slice() {
-        [] => [0., 0., dim("width", 300.)?, dim("height", 150.)?],
+        [] => [0., 0., dim("width", 300.), dim("height", 150.)],
         [x, y, w, h] => [*x, *y, *w, *h],
         _ => return Err(BAD),
     };
-    let (a, b) = (dim("width", w)?, dim("height", h)?);
-    if w <= 0. || h <= 0. || a < 1. || b < 1. || a.max(b) > 30000. {
-        return Err(BAD);
+    let (a, b) = (dim("width", w).max(1.), dim("height", h).max(1.));
+    if a.max(b) > 30000. {
+        return Err(LARGE);
     }
     let (sx, sy) = (a / w, b / h);
     let fit = root
@@ -195,8 +212,7 @@ fn parse(xml: &str, name: &str, skipped: &mut BTreeSet<String>) -> Result<Artboa
         if n.ancestors().take(50).count() > 49 {
             return Err(LARGE);
         }
-        let special =
-            "pattern mask filter script text animate animateTransform animateMotion clipPath";
+        let special = "pattern mask filter script text animate animateTransform animateMotion";
         if special.split_whitespace().any(|k| k == n.tag_name().name()) {
             r.skip(n.tag_name().name());
         }
@@ -206,23 +222,32 @@ fn parse(xml: &str, name: &str, skipped: &mut BTreeSet<String>) -> Result<Artboa
         if n.has_tag_name("style") {
             for rule in n.text().unwrap_or("").split_terminator('}') {
                 if let Some((selector, body)) = rule.split_once('{') {
-                    if let Some(class) = selector.trim().strip_prefix('.') {
-                        r.css.push((class, body));
-                    } else {
-                        r.skip("style");
+                    for k in selector.split(',').map(str::trim) {
+                        if k.is_empty() || k.contains([' ', ':', '>', '[']) {
+                            r.skip("style");
+                        } else {
+                            r.css.push((k, body));
+                        }
                     }
                 }
             }
         }
         for a in n.attributes() {
             if a.name().starts_with("on")
-                || matches!(a.name(), "mask" | "filter" | "clip-path")
+                || matches!(a.name(), "mask" | "filter")
                 || a.name() == "href" && !a.value().starts_with('#')
             {
                 r.skip(a.name());
             }
         }
     }
+    r.css.sort_by_key(|(k, _)| {
+        if k.starts_with('#') {
+            2
+        } else {
+            u8::from(k.starts_with('.'))
+        }
+    });
     let mut layer = AiLayer::new(name);
     r.walk(root, m, &Style::new(), 0, &mut layer.items)?;
     if layer.items.is_empty() {
@@ -243,9 +268,10 @@ impl<'a> Reader<'a, '_> {
     fn style(&mut self, n: Node<'a>, parent: &Style<'a>) -> Result<Style<'a>> {
         let mut s = parent.clone();
         s.remove("opacity");
+        s.remove("clip-path");
         for a in n.attributes() {
-            if "fill stroke fill-opacity stroke-opacity stroke-width stroke-linecap stroke-linejoin opacity color fill-rule stop-color stop-opacity display".split_ascii_whitespace().any(|k|k==a.name()) {
-                s.insert(a.name(),a.value());
+            if "fill stroke fill-opacity stroke-opacity stroke-width stroke-linecap stroke-linejoin opacity color fill-rule stop-color stop-opacity display stroke-dasharray stroke-dashoffset stroke-miterlimit visibility clip-path".split_ascii_whitespace().any(|k|k==a.name()) {
+                if a.value()!="inherit"{s.insert(a.name(),a.value());}
             }
         }
         let classes = n.attribute("class").unwrap_or("");
@@ -253,17 +279,29 @@ impl<'a> Reader<'a, '_> {
         for body in self
             .css
             .iter()
-            .filter(|(k, _)| classes.split_whitespace().any(|c| c == *k))
+            .filter(|(k, _)| match k.as_bytes().first() {
+                Some(b'.') => classes.split_whitespace().any(|c| c == &k[1..]),
+                Some(b'#') => n.attribute("id") == Some(&k[1..]),
+                _ => n.tag_name().name() == *k,
+            })
             .map(|(_, b)| *b)
             .chain(n.attribute("style"))
         {
             self.budget = self.budget.checked_sub(body.len()).ok_or(LARGE)?;
             for decl in body.split(';') {
                 if let Some((key, value)) = decl.split_once(':') {
-                    if matches!(key.trim(), "mask" | "filter" | "clip-path") {
+                    if matches!(key.trim(), "mask" | "filter") {
                         self.skipped.insert(key.trim().to_owned());
                     }
-                    s.insert(key.trim(), value.trim());
+                    let value = value.trim().trim_end_matches("!important").trim();
+                    if value == "inherit" {
+                        s.remove(key.trim());
+                        if let Some(&v) = parent.get(key.trim()) {
+                            s.insert(key.trim(), v);
+                        }
+                    } else {
+                        s.insert(key.trim(), value);
+                    }
                 }
             }
         }
@@ -271,7 +309,23 @@ impl<'a> Reader<'a, '_> {
     }
 
     fn gradient(&mut self, g: Node<'a>, bounds: Rect, m: Affine) -> Result<Brush> {
-        let user = g.attribute("gradientUnits") == Some("userSpaceOnUse");
+        let mut chain = vec![g];
+        while let Some(href) = reference(*chain.last().unwrap()) {
+            let Some(&base) = self.ids.get(href) else {
+                self.skip("gradient href");
+                break;
+            };
+            if chain.len() == 16 || chain.contains(&base) {
+                self.skip("gradient href");
+                break;
+            }
+            chain.push(base);
+        }
+        let attr = |k: &str| chain.iter().find_map(|n| n.attribute(k));
+        if attr("spreadMethod").is_some_and(|s| s != "pad") {
+            self.skip("spreadMethod");
+        }
+        let user = attr("gradientUnits") == Some("userSpaceOnUse");
         let rect = if user {
             self.view
         } else {
@@ -281,14 +335,14 @@ impl<'a> Reader<'a, '_> {
             m
         } else {
             m * Affine::translate(bounds.origin().to_vec2())
-                * Affine::scale_non_uniform(bounds.width(), bounds.height())
+                * Affine::scale_non_uniform(bounds.width().max(1e-6), bounds.height().max(1e-6))
         };
-        let transform = m * transform(g.attribute("gradientTransform").unwrap_or(""))?;
+        let transform = m * transform(attr("gradientTransform").unwrap_or(""))?;
         if !transform.is_finite() || transform.determinant().abs() < 1e-14 {
             return Err(BAD);
         }
         let at = |key: &str, default: &str, base: f64, size: f64| {
-            let v = g.attribute(key).unwrap_or(default);
+            let v = attr(key).unwrap_or(default);
             number(v).map(|p| if v.ends_with('%') { base + p * size } else { p })
         };
         let x = |k: &str, d: &str| at(k, d, rect.x0, rect.width());
@@ -306,8 +360,8 @@ impl<'a> Reader<'a, '_> {
                 if r <= 0. {
                     return Err(BAD);
                 }
-                let dx = x("fx", g.attribute("cx").unwrap_or("50%"))? - cx;
-                let dy = y("fy", g.attribute("cy").unwrap_or("50%"))? - cy;
+                let dx = x("fx", attr("cx").unwrap_or("50%"))? - cx;
+                let dy = y("fy", attr("cy").unwrap_or("50%"))? - cy;
                 (
                     GradientKind::Radial {
                         highlight_length: (100. * dx.hypot(dy) / r).min(100.),
@@ -321,7 +375,11 @@ impl<'a> Reader<'a, '_> {
         };
         let mut stops = Vec::new();
         let mut last = 0f32;
-        for stop in g.children().filter(|n| n.has_tag_name("stop")) {
+        let stops_node = chain
+            .iter()
+            .find(|n| n.children().any(|s| s.has_tag_name("stop")))
+            .ok_or(BAD)?;
+        for stop in stops_node.children().filter(|n| n.has_tag_name("stop")) {
             let s = self.style(stop, &Style::new())?;
             let mut color = color(s.get("stop-color").copied().unwrap_or("black"))?;
             color[3] *= number(s.get("stop-opacity").copied().unwrap_or("1"))?.clamp(0., 1.) as f32;
@@ -331,8 +389,8 @@ impl<'a> Reader<'a, '_> {
                 color,
             });
         }
-        if stops.len() < 2 {
-            return Err(BAD);
+        if let [one] = stops.as_slice() {
+            return Ok(Brush::Solid(one.color));
         }
         Ok(Brush::Gradient(Gradient {
             kind,
@@ -344,6 +402,22 @@ impl<'a> Reader<'a, '_> {
     }
 
     fn walk(
+        &mut self,
+        n: Node<'a>,
+        m: Affine,
+        parent: &Style<'a>,
+        depth: u8,
+        out: &mut Vec<AiItem>,
+    ) -> Result<()> {
+        match self.element(n, m, parent, depth, out) {
+            Err(BAD) => {
+                self.skip(n.tag_name().name());
+                Ok(())
+            }
+            result => result,
+        }
+    }
+    fn element(
         &mut self,
         n: Node<'a>,
         mut m: Affine,
@@ -363,8 +437,34 @@ impl<'a> Reader<'a, '_> {
             return Ok(());
         }
         let style = self.style(n, parent)?;
+        if let Some(clip) = style.get("clip-path").filter(|c| **c != "none") {
+            let rect = clip
+                .strip_prefix("url(#")
+                .and_then(|v| v.strip_suffix(')'))
+                .and_then(|id| self.ids.get(id))
+                .and_then(|n| n.first_element_child());
+            let full = rect.is_some_and(|r| {
+                let len = |k: &str| {
+                    r.attribute(k)
+                        .and_then(|v| number(v).ok())
+                        .unwrap_or_default()
+                };
+                let (x, y) = (len("x"), len("y"));
+                r.has_tag_name("rect")
+                    && !r.has_attribute("transform")
+                    && len("rx") == 0.
+                    && len("ry") == 0.
+                    && x <= self.view.x0
+                    && y <= self.view.y0
+                    && x + len("width") >= self.view.x1
+                    && y + len("height") >= self.view.y1
+            });
+            if !full {
+                self.skip("clip-path");
+            }
+        }
         let get = |k: &str, d: &'a str| style.get(k).copied().unwrap_or(d);
-        if get("display", "") == "none" {
+        if get("display", "") == "none" || get("visibility", "") == "hidden" {
             return Ok(());
         }
         let num = |key: &str| number(n.attribute(key).unwrap_or("0"));
@@ -374,16 +474,11 @@ impl<'a> Reader<'a, '_> {
             return Err(BAD);
         }
         let name = n.attribute("id").map(|s| s.chars().take(128).collect());
-        if matches!(tag, "svg" | "g" | "use" | "symbol") {
+        if matches!(tag, "svg" | "g" | "use" | "symbol" | "switch" | "a") {
             let mut group = AiGroup::new(name);
             group.opacity = opacity;
             if tag == "use" {
-                let target = n
-                    .attributes()
-                    .find(|a| a.name() == "href")
-                    .and_then(|a| a.value().strip_prefix('#'))
-                    .and_then(|id| self.ids.get(id))
-                    .copied();
+                let target = reference(n).and_then(|id| self.ids.get(id)).copied();
                 if let Some(t) = target {
                     self.walk(
                         t,
@@ -479,10 +574,17 @@ impl<'a> Reader<'a, '_> {
                         self.skip(g.tag_name().name());
                         continue;
                     }
-                    self.gradient(g, bounds, m)?
+                    self.gradient(g, bounds, m)
                 }
-                "currentColor" => Brush::Solid(color(get("color", "black"))?),
-                v => Brush::Solid(color(v)?),
+                "currentColor" => color(get("color", "black")).map(Brush::Solid),
+                v => color(v).map(Brush::Solid),
+            };
+            let brush = match brush {
+                Err(BAD) => {
+                    self.skip(key);
+                    continue;
+                }
+                b => b?,
             };
             let kind = if key == "stroke" {
                 let width = number(get("stroke-width", "1"))? * m.determinant().abs().sqrt();
@@ -499,10 +601,29 @@ impl<'a> Reader<'a, '_> {
                     "bevel" => LineJoin::Bevel,
                     _ => LineJoin::Miter,
                 };
+                let scale = m.determinant().abs().sqrt();
+                let mut dashes = match get("stroke-dasharray", "none") {
+                    "none" => Vec::new(),
+                    value => list(value)?,
+                };
+                if dashes.iter().any(|v| *v < 0.) || dashes.iter().all(|v| *v == 0.) {
+                    dashes.clear();
+                }
+                for d in &mut dashes {
+                    *d *= scale;
+                }
+                if dashes.len() % 2 == 1 {
+                    dashes.extend_from_within(..);
+                }
+                let dash_offset = number(get("stroke-dashoffset", "0"))? * scale;
+                let miter_limit = number(get("stroke-miterlimit", "4"))?.max(1.);
                 PaintKind::Stroke(StrokeStyle {
                     width,
                     cap,
                     join,
+                    dashes,
+                    dash_offset,
+                    miter_limit,
                     ..Default::default()
                 })
             } else {
