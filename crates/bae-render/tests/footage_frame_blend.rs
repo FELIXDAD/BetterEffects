@@ -258,3 +258,219 @@ fn precomp_switches_blend_the_footage_inside() {
         assert_eq!(mixed(&data), blends, "{switches:?}");
     }
 }
+
+#[test]
+fn a_tall_png_keeps_its_layer_coordinates_at_both_ends() {
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("strip.png");
+    let mut data = RED.repeat(16 * 15000);
+    data.extend(BLUE.repeat(16 * 15000));
+    bae_render::png_out::write_rgba8(
+        &path,
+        &ImageData {
+            width: 16,
+            height: 30000,
+            format: TextureFormat::Rgba8Unorm,
+            bytes_per_row: 64,
+            data,
+        },
+    )
+    .unwrap();
+    let mut scene = SceneBuilder::new();
+    let comp = scene.comp("main", 8, 8, FPS, FPS.frame_to_time(1)).unwrap();
+    let asset = scene
+        .footage_asset("strip", &path, None, Some([16, 30000]))
+        .unwrap();
+    let layer = scene
+        .layer(&comp, "image", "footage", Some(&asset))
+        .unwrap();
+    scene
+        .set(&layer, "transform:anchor_point", Value::Vec3([0.; 3]))
+        .unwrap();
+    let mut renderer = Renderer::new(gpu);
+    for (offset, expected) in [(4., RED), (29988., BLUE)] {
+        scene
+            .set(
+                &layer,
+                "transform:position",
+                Value::Vec3([-4., -offset, 0.]),
+            )
+            .unwrap();
+        let pixels = preview(&mut renderer, &scene, &comp, 0);
+        assert_eq!(&pixels[144..148], &expected);
+    }
+}
+
+#[test]
+#[ignore = "generates a 1920 by 30000 scroll and compares native footage pixels"]
+fn a_scrolling_grid_is_as_sharp_as_the_original_crops() {
+    use std::time::Instant;
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = SceneBuilder::new();
+    let mut make = |name: &str, first: usize, height: u32| {
+        let path = dir.path().join(format!("{name}.png"));
+        let mut data = Vec::with_capacity(height as usize * 1920 * 4);
+        for y in first..first + height as usize {
+            let pair = if y % 2 == 0 { [RED, BLUE] } else { [BLUE, RED] };
+            let mut row = pair.repeat(960);
+            row[y % 1920] = [0, 255, 0, 255];
+            data.extend_from_slice(row.as_flattened());
+        }
+        bae_render::png_out::write_rgba8(
+            &path,
+            &ImageData {
+                width: 1920,
+                height,
+                format: TextureFormat::Rgba8Unorm,
+                bytes_per_row: 1920 * 4,
+                data,
+            },
+        )
+        .unwrap();
+        let comp = scene
+            .comp(name, 1920, 1080, FPS, FPS.frame_to_time(30))
+            .unwrap();
+        let asset = scene
+            .footage_asset(&format!("{name}_asset"), &path, None, Some([1920, height]))
+            .unwrap();
+        let layer = scene
+            .layer(&comp, "image", "footage", Some(&asset))
+            .unwrap();
+        scene
+            .set(&layer, "transform:anchor_point", Value::Vec3([0.; 3]))
+            .unwrap();
+        (comp, layer)
+    };
+    let long = make("long", 0, 30000);
+    let controls = [0, 14461, 28920].map(|y| (y, make(&format!("crop{y}"), y, 1080)));
+    let short = make("short", 0, 2400);
+    let mut renderer = Renderer::new(gpu.clone());
+    let library = bae_render::footage::shared_media_library(&gpu).unwrap();
+    let mut draw = |renderer: &mut Renderer,
+                    (comp, layer): &(PrimPath, PrimPath),
+                    y: usize,
+                    purpose: RenderPurpose| {
+        scene
+            .set(
+                layer,
+                "transform:position",
+                Value::Vec3([0., -(y as f64), 0.]),
+            )
+            .unwrap();
+        let comp = AnimEvaluator::new(None)
+            .with_purpose(purpose)
+            .evaluate(scene.stage(), comp, Time::ZERO)
+            .unwrap();
+        let frame = renderer
+            .render_frame(
+                &comp,
+                &RenderRequest {
+                    purpose,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(frame.warnings.is_empty(), "{:?}", frame.warnings);
+        frame
+    };
+    for (y, control) in &controls {
+        for purpose in [RenderPurpose::Preview, RenderPurpose::Final] {
+            let expected = draw(&mut renderer, control, 0, purpose);
+            let actual = draw(&mut renderer, &long, *y, purpose);
+            let mut read = |frame: &bae_render::RenderedFrame| {
+                renderer
+                    .read_rgba8(frame, OutputAlpha::Straight)
+                    .unwrap()
+                    .data
+            };
+            let (a, b) = (read(&expected), read(&actual));
+            assert_eq!(a.len(), b.len());
+            assert_eq!(
+                a.iter().zip(b).position(|(&x, y)| x != y),
+                None,
+                "first different byte at scroll {y} ({purpose:?})"
+            );
+        }
+    }
+    for (name, item) in [("ordinary", &short), ("oversized", &long)] {
+        draw(&mut renderer, item, 0, RenderPurpose::Preview);
+        gpu.wait_idle().unwrap();
+        let before = library.cache().stats();
+        let start = Instant::now();
+        for y in 1..=12 {
+            draw(&mut renderer, item, y, RenderPurpose::Preview);
+        }
+        gpu.wait_idle().unwrap();
+        let after = library.cache().stats();
+        eprintln!(
+            "{name} scroll {:.3} ms/frame, {} new cached frames, {} bytes in media cache",
+            start.elapsed().as_secs_f64() * 1000. / 12.,
+            after.frames.saturating_sub(before.frames),
+            after.bytes
+        );
+        assert_eq!(after.frames, before.frames);
+    }
+}
+
+#[test]
+fn scaled_scrolls_still_use_native_pixels_above_the_reduced_density() {
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = SceneBuilder::new();
+    let mut renderer = Renderer::new(gpu);
+    let mut draw = |height: u32, scale: u32| {
+        let name = format!("grid_{height}_{scale}");
+        let path = dir.path().join(format!("{name}.png"));
+        let data = [RED.repeat(128), BLUE.repeat(128)]
+            .concat()
+            .repeat(height as usize / 2);
+        bae_render::png_out::write_rgba8(
+            &path,
+            &ImageData {
+                width: 128,
+                height,
+                format: TextureFormat::Rgba8Unorm,
+                bytes_per_row: 512,
+                data,
+            },
+        )
+        .unwrap();
+        let comp = scene
+            .comp(&name, 64, 64, FPS, FPS.frame_to_time(1))
+            .unwrap();
+        let asset = scene
+            .footage_asset(&format!("{name}_asset"), &path, None, Some([128, height]))
+            .unwrap();
+        let layer = scene
+            .layer(&comp, "image", "footage", Some(&asset))
+            .unwrap();
+        scene
+            .set(&layer, "transform:anchor_point", Value::Vec3([0.; 3]))
+            .unwrap();
+        scene
+            .set(&layer, "transform:position", Value::Vec3([0.; 3]))
+            .unwrap();
+        let s = f64::from(scale);
+        scene
+            .set(&layer, "transform:scale", Value::Vec3([s, s, 100.]))
+            .unwrap();
+        preview(&mut renderer, &scene, &comp, 0)
+    };
+    for scale in [70, 55] {
+        let a = draw(128, scale);
+        let b = draw(30000, scale);
+        assert_eq!(
+            a.iter().zip(b).position(|(&x, y)| x != y),
+            None,
+            "scale {scale}"
+        );
+    }
+}

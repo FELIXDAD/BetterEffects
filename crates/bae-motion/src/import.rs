@@ -98,6 +98,7 @@ pub struct ImportOutput {
 const ATTRS: &[&str] = &[
     bae_model::psd::LayerImage::KEY,
     bae_model::psd::LayerImage::CANVAS,
+    bae_model::psd::LayerImage::AE_SOURCE,
     "psd:ignore_styles",
     "psd:layer_name",
     ArtLayer::KEY,

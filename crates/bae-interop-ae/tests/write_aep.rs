@@ -5,6 +5,9 @@ use bae_model::{
     Time, Value,
 };
 
+#[path = "aep/render_queue.rs"]
+mod render_queue;
+
 /// The definitions of the effects these projects use (expression controls),
 /// as the app's registry gives them.
 fn controls(m: &str) -> Option<bae_model::EffectDef> {

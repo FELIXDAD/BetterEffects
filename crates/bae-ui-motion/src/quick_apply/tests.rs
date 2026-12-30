@@ -205,7 +205,10 @@ impl Fx {
 
     /// Clicks at a place of the settings window.
     fn click(&self, x: f32, y: f32) -> Vec<Invocation> {
-        let pos = Pos2::new(100.0 + x, 116.0 + y);
+        self.click_at(Pos2::new(100.0 + x, 116.0 + y))
+    }
+
+    fn click_at(&self, pos: Pos2) -> Vec<Invocation> {
         let button = |pressed| Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,
@@ -261,6 +264,32 @@ impl Fx {
         let open = quick.open.lock().unwrap();
         open.as_ref().unwrap().chosen().unwrap().title.clone()
     }
+}
+
+/// Dismiss by clicking outside, then open the console at the same place.
+/// Clicking the decorative mark must leave the buttons usable.
+#[test]
+fn the_console_remains_clickable_after_reopening() {
+    let fx = Fx::new(&[0]);
+    let open = || {
+        fx.frame(vec![Event::PointerMoved(Pos2::new(600.0, 400.0))]);
+        fx.console();
+    };
+    open();
+    fx.click_at(Pos2::new(20.0, 20.0));
+    assert!(!fx.is_open());
+    open();
+    // With no shortcuts the 397 × 45 bar ends just above the pointer.
+    let at = |back: f32| Pos2::new(799.0 - back, 377.0);
+    assert!(fx.click_at(at(23.0)).is_empty());
+    assert!(fx.is_open());
+    let camera = fx.click_at(at(195.0));
+    assert!(camera.iter().any(|inv| inv.id == crate::frames::KEEP));
+    assert!(fx.is_open());
+    fx.click_at(at(66.0));
+    assert!(fx.quick().settings.lock().unwrap().is_some());
+    fx.press(Key::Escape, Modifiers::NONE);
+    assert!(!fx.is_open());
 }
 
 const BLUR: &str = "ADBE Gaussian Blur 2";

@@ -31,12 +31,14 @@ mod playback_sequence;
 mod playback_survey;
 mod playback_views;
 mod playback_worker;
+mod project_cells;
 mod project_columns;
 mod project_drops;
 mod project_list;
 mod project_rows;
 mod says_why;
 mod track_survey;
+mod unprecompose;
 mod unread_sounds;
 mod viewer_frames;
 
@@ -2664,6 +2666,40 @@ fn composition_settings_preview_leaves_no_trace_until_ok() {
     h.stage.undo(&h.author).unwrap();
     assert_eq!((size(&h), position(&h)), (was, at));
     assert_eq!(query::display_name_of(&h.stage, &solid), "Agent");
+}
+
+#[test]
+fn null_layer_settings_edit_its_solid_without_changing_layer_kind() {
+    let mut h = Harness::new();
+    let (comp, _, _) = h.comp_with_layers();
+    let created = h.run("layer.create", json!({"comp":comp,"kind":"null"}));
+    let layer = PrimPath::new(created["path"].as_str().unwrap()).unwrap();
+    let mut viewer = CompositionViewer::new(None);
+    h.session().lock().selected_layers = vec![layer.clone()];
+    h.action(
+        &mut viewer,
+        Invocation::new(crate::actions::ids::LAYER_SETTINGS),
+    );
+    {
+        let dialogs = h.dialogs();
+        let mut dialogs = dialogs.lock();
+        let Some(crate::dialogs::Dialog::SolidSettings(settings)) = dialogs.open.as_mut() else {
+            panic!("the selected null must offer Solid Settings");
+        };
+        settings.values.width = 160;
+    }
+    let item = bae_motion::solid::layer_solid(&h.stage, &layer).unwrap();
+    let width = |h: &Harness| {
+        bae_motion::solid::solid_info(&h.stage, &item)
+            .unwrap()
+            .width
+    };
+    let r = h.answer_dialog(egui::Key::Enter);
+    h.apply(r);
+    assert_eq!(width(&h), 160);
+    assert_eq!(query::layer_kind(&h.stage, &layer).as_deref(), Some("null"));
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(width(&h), 100);
 }
 
 /// Solid Settings of a layer's solid previews too: the new size shows at
@@ -7721,6 +7757,27 @@ fn new_3d_shapes_are_parametric_mesh_layers() {
     );
 }
 
+#[test]
+fn closed_folders_follow_the_project_across_panels() {
+    use crate::render_queue::keys;
+    let mut h = Harness::new();
+    h.run("folder.create", json!({"name": "Shots"}));
+    h.run("folder.create", json!({"name": "Day", "parent": "/Shots"}));
+    let shots = PrimPath::new("/Shots").unwrap();
+    let day = PrimPath::new("/Shots/Day").unwrap();
+    let mut panel = ProjectPanel::default();
+    h.frame("project", &mut panel, Vec::new());
+    h.session().lock().selected_items = vec![shots];
+    h.action(&mut panel, Invocation::new(keys::TWIRL_CLOSED));
+    assert!(!panel.shown_items(&h.stage, None).contains(&day));
+    let mut other = ProjectPanel::default();
+    h.frame("project", &mut other, Vec::new());
+    assert!(!other.shown_items(&h.stage, None).contains(&day));
+    h.action(&mut other, Invocation::new(keys::TWIRL_OPEN));
+    h.frame("project", &mut panel, Vec::new());
+    assert!(panel.shown_items(&h.stage, None).contains(&day));
+}
+
 /// AE's panel keys: Down / Up (Shift adds) move the selection, Right / Left
 /// twirl it open / closed, in the Project panel, Effect Controls and the
 /// Render Queue.
@@ -9245,4 +9302,103 @@ fn font_picker_clicking_a_family_accepts_text_and_escape_releases_focus() {
     frame(&mut panel, vec![key(egui::Key::Escape)]);
     frame(&mut panel, vec![]);
     assert!(!h.ctx.text_edit_focused());
+}
+
+#[test]
+fn items_dropped_on_new_folder_select_just_the_folder() {
+    use crate::project::ItemDrag;
+    let mut h = Harness::new();
+    let item: PrimPath =
+        serde_json::from_value(h.run("folder.create", json!({"name":"Original"}))["path"].clone())
+            .unwrap();
+    h.session().lock().selected_items = vec![item.clone()];
+    let mut project = ProjectPanel::default();
+    crate::drag_feedback::install(&h.ctx);
+    h.frame("project", &mut project, Vec::new());
+    let button = project.new_comp_button.unwrap().center() - egui::vec2(24., 0.);
+    egui::DragAndDrop::set_payload(&h.ctx, ItemDrag(vec![item]));
+    for state in [None, Some(false)] {
+        let mut events = Vec::new();
+        pointer(&mut events, button, state);
+        let r = h.frame("project", &mut project, events);
+        assert!(crate::drag_feedback::accepted(&h.ctx));
+        if state.is_some() {
+            assert_eq!(r.invocations.len(), 1);
+            assert_eq!(r.invocations[0].id, "folder.create");
+            h.apply(r);
+        }
+    }
+    h.frame("project", &mut project, Vec::new());
+    let selected = h.session().lock().selected_items.clone();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].parent(), Some(PrimPath::root()));
+    assert_eq!(h.stage.children(&selected[0]).len(), 1);
+    h.frame("project", &mut project, Vec::new());
+    assert!(project.is_renaming());
+}
+
+#[test]
+fn importing_a_project_defers_the_file_read_and_the_command() {
+    let mut h = Harness::new();
+    h.resources
+        .insert(bae_interop_ae::ImportAe::new(std::sync::Arc::new(|_| None)));
+    h.resources.insert(crate::dialogs::SharedDialogs::default());
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Motion.aep");
+    std::fs::write(&file, b"RIFX").unwrap();
+    let panel = PanelId::new("project");
+    let mut requests = PanelRequests::default();
+    let mut cx = PanelContext::new(
+        &panel,
+        "Project",
+        &h.stage,
+        &h.author,
+        &h.resources,
+        &mut requests,
+    );
+    crate::dialogs::ae_import::import_path(&mut cx, &file);
+    assert!(
+        crate::dialogs::shared(&h.resources)
+            .lock()
+            .ae_import
+            .is_some()
+    );
+    assert!(
+        requests.invocations.is_empty(),
+        "the input frame must not run ae.import"
+    );
+}
+
+#[test]
+fn gaps_toolbar_home_requests_the_start_page() {
+    let mut h = Harness::new();
+    h.resources.insert(crate::tools::SharedTools::default());
+    let mut panel = crate::ae_shells::ToolsPanel::new(crate::tools::shared(&h.resources));
+    let pos = pos2(13.0, 13.0);
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.frame("tools_shell", &mut panel, vec![Event::PointerMoved(pos)]);
+    h.frame("tools_shell", &mut panel, vec![button(true)]);
+    let r = h.frame("tools_shell", &mut panel, vec![button(false)]);
+    assert_eq!(r.invocations.len(), 1);
+    assert_eq!(r.invocations[0].id, "app.home");
+}
+
+#[test]
+fn gaps_effects_and_presets_have_accessible_row_icons() {
+    let h = Harness::new();
+    let mut panel = crate::effects::browser::EffectsPanel::default();
+    for (search, label) in [
+        ("Gaussian Blur", "Effect"),
+        ("Gaussian Blur", "GPU Accelerated"),
+        ("Fade", "Animation Preset"),
+    ] {
+        panel.search(search);
+        let labels = h.labels("effects", &mut panel);
+        assert!(labels.iter().any(|l| l == label), "{labels:?}");
+    }
 }

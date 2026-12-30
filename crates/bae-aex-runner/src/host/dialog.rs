@@ -197,7 +197,24 @@ pub(crate) fn control(call: &mut Call, i: usize) -> Option<&mut ParamUi> {
 /// AEGP writes target the same parameter list as USER_CHANGED_PARAM.
 pub(crate) fn set_stream(call: &mut Call, i: usize, v: &ae::AEGP_StreamVal2) -> Option<()> {
     call.dialog.as_ref()?;
-    let def = call.frame.as_mut()?.defs.get_mut(i)?;
+    let frame = call.frame.as_mut()?;
+    if frame.defs.get(i)?.param_type == ae::PF_Param_ARBITRARY_DATA {
+        // SAFETY: such a parameter's value.
+        if unsafe { v.arbH }.is_null() {
+            return None;
+        }
+        // (A copy: the plug-in may use its own again, or dispose of it.)
+        // SAFETY: such a parameter has a handle, and the module that made the frame outlives it.
+        let copy = unsafe { frame.module.as_ref()?.copy(i, v.arbH.cast())? };
+        frame.arbitrary.push((i, copy));
+        let def = &mut frame.defs[i];
+        def.u.arb_d.value = copy;
+        // SAFETY: after setup the union stores change flags.
+        unsafe { def.uu.change_flags |= ae::PF_ChangeFlag_CHANGED_VALUE as i32 };
+        call.dialog.as_mut()?.streamed.insert(i as u32);
+        return Some(());
+    }
+    let def = frame.defs.get_mut(i)?;
     // SAFETY: the stream's type selects the union member. Interactive
     // selectors use full resolution, as do AEGP points.
     let value = unsafe {

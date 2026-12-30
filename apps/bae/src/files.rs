@@ -61,7 +61,7 @@ pub const QUIT_ANYWAY: &str = "Quit Anyway";
 
 /// The status bar while a save runs: how much of a file full of footage it
 /// has copied (`progress`: bytes, of bytes).
-pub fn saving_text(progress: Option<(u64, u64)>) -> String {
+pub fn saving_text(progress: Option<(u64, u64)>, phase: u8) -> String {
     match progress {
         Some((copied, total)) if copied > 0 && total > 0 => {
             tr("Saving project: {percent}% of {size}...")
@@ -70,6 +70,9 @@ pub fn saving_text(progress: Option<(u64, u64)>) -> String {
         }
         // A copy the file server makes itself says nothing until it is done.
         Some((_, total)) => tr("Saving project ({size})...").replace("{size}", &size_text(total)),
+        None if phase > 0 => {
+            tr("Saving project... ({step}/3)").replace("{step}", &phase.to_string())
+        }
         None => tr("Saving project...").to_owned(),
     }
 }
@@ -97,6 +100,10 @@ pub trait FileDialogs {
     /// Choose where to save; `name` is the suggested file name, `dir` the folder
     /// to start in. `None` = cancelled.
     fn pick_save_path(&mut self, name: &str, dir: Option<&Path>) -> Option<PathBuf>;
+    /// Save As includes a choice of 25.x for the same .aep extension.
+    fn pick_save_as(&mut self, name: &str, dir: Option<&Path>) -> Option<(PathBuf, bool)> {
+        self.pick_save_path(name, dir).map(|path| (path, false))
+    }
     /// Ask whether to save the changes to project `name` before it is closed.
     fn ask_unsaved(&mut self, name: &str) -> UnsavedChoice;
     /// Ask whether to replace the existing project `name` (Save As onto it).
@@ -146,6 +153,10 @@ pub trait FileDialogs {
     fn asks_without(&self) -> bool {
         false
     }
+    /// Scripts need a format warning before the script resumes.
+    fn wait_for_ae(&self) -> bool {
+        false
+    }
     /// Tell the user something failed.
     fn error(&mut self, message: &str);
 }
@@ -189,6 +200,7 @@ impl FileDialogs for NoDialogs {
 pub enum Answer {
     /// A file dialog's path (`None`: cancelled).
     Picked(Option<PathBuf>),
+    Picked25(PathBuf),
     Save,
     DontSave,
     Replace,
@@ -397,6 +409,25 @@ impl FileDialogs for Asking<'_> {
 
     fn pick_save_path(&mut self, name: &str, dir: Option<&Path>) -> Option<PathBuf> {
         self.pick(|d| d.pick_save_path(name, dir))
+    }
+
+    fn pick_save_as(&mut self, name: &str, dir: Option<&Path>) -> Option<(PathBuf, bool)> {
+        if self.asked.is_some() {
+            return None;
+        }
+        let picked = match self.replay.pop_front() {
+            Some(Answer::Picked25(path)) => Some((path, true)),
+            Some(Answer::Picked(path)) => path.map(|p| (p, false)),
+            _ => {
+                self.replay.clear();
+                self.pickers.pick_save_as(name, dir)
+            }
+        };
+        self.answered.push(match &picked {
+            Some((path, true)) => Answer::Picked25(path.clone()),
+            _ => Answer::Picked(picked.as_ref().map(|(p, _)| p.clone())),
+        });
+        picked
     }
 
     fn ask_unsaved(&mut self, name: &str) -> UnsavedChoice {
@@ -855,6 +886,9 @@ impl FileDialogs for Unasked<'_> {
         self.refused = Some(refused.clone());
         true
     }
+    fn wait_for_ae(&self) -> bool {
+        true
+    }
     fn error(&mut self, message: &str) {
         self.errors.push(message.to_owned());
     }
@@ -906,7 +940,7 @@ pub fn save_for_script(
     target: Option<&Path>,
     picks: bool,
 ) -> (FileOutcome, String) {
-    if target.is_none() && doc.location().is_none() && !picks {
+    if target.is_none() && doc.save_destination().is_none() && !picks {
         return (FileOutcome::Failed, no_file(doc.converted()));
     }
     let (mut outcome, mut lacks, mut errors) = unasked(doc, dialogs, |doc, dialogs| match target {
@@ -948,10 +982,9 @@ pub fn save_for_script(
 
 /// Save to the current location; an untitled project asks where (Save As).
 pub fn save(doc: &mut Document, dialogs: &mut dyn FileDialogs) -> FileOutcome {
-    if doc.location().is_none() {
+    let Some(location) = doc.save_destination().map(Path::to_owned) else {
         return save_as(doc, dialogs);
-    }
-    let location = doc.location().map(Path::to_owned).unwrap_or_default();
+    };
     saved_to(doc, dialogs, &location, Document::save)
 }
 
@@ -967,11 +1000,11 @@ fn written(doc: &Document) -> FileOutcome {
 /// Ask where to save: a project file, or an AE project.
 pub fn save_as(doc: &mut Document, dialogs: &mut dyn FileDialogs) -> FileOutcome {
     let (name, dir) = doc.save_name();
-    let Some(picked) = dialogs.pick_save_path(&name, dir) else {
+    let Some((picked, as_25)) = dialogs.pick_save_as(&name, dir) else {
         return FileOutcome::Cancelled;
     };
     let native_confirmed = dialogs.save_dialog_confirms_replace();
-    save_picked(doc, dialogs, picked, native_confirmed)
+    save_picked_as(doc, dialogs, picked, native_confirmed, as_25)
 }
 
 pub(crate) fn save_picked(
@@ -979,6 +1012,16 @@ pub(crate) fn save_picked(
     dialogs: &mut dyn FileDialogs,
     picked: PathBuf,
     native_confirmed: bool,
+) -> FileOutcome {
+    save_picked_as(doc, dialogs, picked, native_confirmed, false)
+}
+
+fn save_picked_as(
+    doc: &mut Document,
+    dialogs: &mut dyn FileDialogs,
+    picked: PathBuf,
+    native_confirmed: bool,
+    as_25: bool,
 ) -> FileOutcome {
     let location = doc.location().map(Path::to_owned);
     let picked = with_project_extension(picked);
@@ -1037,7 +1080,13 @@ pub(crate) fn save_picked(
         ));
         FileOutcome::Failed
     } else {
-        saved_to(doc, dialogs, &path, |doc| doc.save_as(&path))
+        saved_to(doc, dialogs, &path, |doc| {
+            if as_25 && is_ae_project(&path) {
+                doc.save_as_25(&path)
+            } else {
+                doc.save_as(&path)
+            }
+        })
     }
 }
 
@@ -1160,6 +1209,16 @@ fn saved_to(
     path: &Path,
     save: impl Fn(&mut Document) -> anyhow::Result<()>,
 ) -> FileOutcome {
+    let wait = dialogs.wait_for_ae() && is_ae_project(path);
+    let save = |doc: &mut Document| {
+        save(doc)?;
+        if wait {
+            while let Some(done) = doc.wait_save() {
+                done.result?;
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    };
     let mut result = save(doc);
     let refused = result.as_ref().err().and_then(|e| {
         let refused = e.downcast_ref::<AeRefused>()?;
@@ -1170,7 +1229,7 @@ fn saved_to(
             return FileOutcome::Cancelled;
         }
         tracing::warn!("{} is saved without: {}", path.display(), refused.text);
-        result = doc.leaving_out(&save);
+        result = doc.leaving_out(save);
     }
     match result {
         Ok(()) => {
@@ -1510,6 +1569,42 @@ mod tests {
     }
 
     #[test]
+    fn another_save_queues_while_aep_save_as_holds_close_and_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Scene.aep");
+        let mut doc = Document::new(None);
+        let mut builder = bae_app::AppBuilder::new();
+        builder.add_module(bae_ui_motion::MotionUiModule);
+        doc.add_module_commands(&builder.build());
+        let mut dialogs = Script::default();
+        dialogs.save.push_back(Some(path.clone()));
+        doc.save_on_worker(std::sync::Arc::new(|| {}));
+        let add = |doc: &mut Document, name: &str| {
+            let create = Invocation::with_params("comp.create", serde_json::json!({"name": name}));
+            assert!(matches!(doc.run(&create), Outcome::Changed));
+        };
+        add(&mut doc, "One");
+        assert_eq!(
+            cmd(&mut doc, &mut dialogs, ids::SAVE_AS),
+            FileOutcome::Saving
+        );
+        add(&mut doc, "Two");
+        for id in [ids::SAVE, ids::CLOSE_PROJECT, ids::OPEN_PROJECT] {
+            assert_eq!(cmd(&mut doc, &mut dialogs, id), FileOutcome::Saving);
+        }
+        assert_eq!(discard(&mut doc, &mut dialogs), Discard::Saving);
+        assert!(dialogs.asked.is_empty() && dialogs.errors.is_empty());
+        for _ in 0..2 {
+            let done = doc.wait_save().unwrap();
+            done.result.unwrap();
+            assert_eq!(done.target, path);
+        }
+        assert!(!doc.is_saving() && !doc.is_dirty());
+        doc.open(&path).unwrap();
+        assert_eq!(bae_motion::query::comps(doc.stage()).len(), 2);
+    }
+
+    #[test]
     fn stale_ae_save_refuses_to_close_or_replace_the_external_edit() {
         let dir = tempfile::tempdir().unwrap();
         let aep = dir.path().join("Film.aep");
@@ -1528,6 +1623,13 @@ mod tests {
         assert!(doc.is_dirty());
         assert!(d.errors[0].contains("changed on disk"));
         assert_eq!(doc.location(), Some(aep.as_path()));
+        doc.save_on_worker(std::sync::Arc::new(|| {}));
+        assert_eq!(cmd(&mut doc, &mut d, ids::SAVE), FileOutcome::Saving);
+        let done = doc.wait_save().unwrap();
+        assert!(save_error(&done.target, &done.result.unwrap_err()).contains("changed on disk"));
+        assert_eq!(done.target, aep);
+        assert_eq!(fs::read(&aep).unwrap(), b"external");
+        assert!(doc.is_dirty());
     }
 
     /// The `.aep` was deleted after it was opened: it is written there again, with the changes,
@@ -1949,6 +2051,105 @@ mod tests {
         (outcome, asking.alerts(inv))
     }
 
+    #[test]
+    fn save_as_25_keeps_that_version_until_the_next_save_as() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Film.aep");
+        let mut doc = Document::new(None);
+        let mut d = Script::default();
+        let source = dir.path().join("Source.aep");
+        aep_fixture("t2", &source);
+        doc.open(&source).unwrap();
+        doc.save_on_worker(std::sync::Arc::new(|| {}));
+        let version = || bae_interop_ae::aep::older(&fs::read(&file).unwrap());
+        let inv = Invocation::with_params(
+            ids::SAVE_AS,
+            serde_json::json!({"answers":[{"picked25": file}]}),
+        );
+        d.save.push_back(Some(file.clone()));
+        assert_eq!(ask(&mut doc, &mut d, &inv).0, FileOutcome::Saving);
+        doc.wait_save().unwrap().result.unwrap();
+        assert_eq!(version().as_deref(), Some("25.6"));
+        assert!(doc.title().contains("25.x") && !doc.is_dirty());
+        assert_eq!(doc.location(), Some(file.as_path()));
+        assert!(doc.take_save_notes().iter().any(|n| n.contains("25.x")));
+        assert_eq!(cmd(&mut doc, &mut d, ids::SAVE), FileOutcome::Saving);
+        doc.wait_save().unwrap().result.unwrap();
+        assert_eq!(version().as_deref(), Some("25.6"));
+        let mut opened = Document::new(None);
+        opened.open(&file).unwrap();
+        assert_eq!(opened.converted(), Some("25.6"));
+        assert_eq!(cmd(&mut doc, &mut d, ids::SAVE_AS), FileOutcome::Saving);
+        doc.wait_save().unwrap().result.unwrap();
+        assert!(version().is_none() && !doc.title().contains("25.x"));
+    }
+
+    #[test]
+    fn ae_copies_run_in_order_without_adopting_the_file_or_clearing_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Source.aep");
+        aep_fixture("t2", &file);
+        let before = fs::read(&file).unwrap();
+        let mut doc = Document::new(None);
+        doc.open(&file).unwrap();
+        doc.save_on_worker(std::sync::Arc::new(|| {}));
+        let comp = &bae_motion::query::comps(doc.stage())[0];
+        let rename = Invocation::with_params(
+            "attr.set",
+            serde_json::json!({"path":comp, "attr":"name", "value":{"type":"string","value":"Edited"}}),
+        );
+        assert!(matches!(doc.run(&rename), Outcome::Changed));
+        let current = dir.path().join("Copy.aep");
+        let older = dir.path().join("Copy 25.aep");
+        doc.save_a_copy(&current).unwrap();
+        assert!(doc.is_saving());
+        doc.save_older_copy(&older, Older::V25).unwrap();
+        let late = dir.path().join("Taken.aep");
+        doc.save_a_copy(&late).unwrap();
+        fs::write(&late, &before).unwrap();
+        for path in [&current, &older] {
+            assert_eq!(doc.save_destination(), Some(file.as_path()));
+            let done = doc.wait_save().unwrap();
+            assert!(done.copy && &done.target == path);
+            done.result.unwrap();
+            assert!(doc.is_dirty());
+        }
+        let done = doc.wait_save().unwrap();
+        assert!(done.copy && done.result.is_err());
+        assert_eq!(fs::read(late).unwrap(), before);
+        assert!(bae_interop_ae::aep::older(&fs::read(current).unwrap()).is_none());
+        assert_eq!(
+            bae_interop_ae::aep::older(&fs::read(older).unwrap()).as_deref(),
+            Some("25.6")
+        );
+        assert_eq!(fs::read(&file).unwrap(), before);
+    }
+
+    #[test]
+    fn a_late_ae_question_reports_which_file_was_not_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Meshes.aep");
+        aep_fixture("meshes", &file);
+        let copy = dir.path().join("Without.aep");
+        let mut doc = Document::new(None);
+        doc.open(&file).unwrap();
+        doc.save_on_worker(std::sync::Arc::new(|| {}));
+        doc.save_older_copy(&copy, Older::V25).unwrap();
+        doc.new_project();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let done = loop {
+            if let Some(done) = doc.poll_save() {
+                break done;
+            }
+            assert!(doc.save_question().is_none() && Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        let error = done.result.unwrap_err();
+        assert!(error.is::<AeRefused>());
+        assert!(save_error(&done.target, &error).contains("Without.aep"));
+        assert!(!copy.exists() && !doc.is_dirty());
+    }
+
     /// The app asks in an alert: the run stops at the question (nothing
     /// closes), and the alert's Save / Don't Save run the command again with
     /// the answer; Cancel runs nothing. The save dialog is not shown twice.
@@ -2117,5 +2318,32 @@ mod tests {
         edit(&mut doc, "/More");
         let (outcome, alerts) = ask(&mut doc, &mut d, &Invocation::new(ids::SAVE));
         assert_eq!((outcome, alerts.len()), (FileOutcome::Cancelled, 1));
+
+        // Desktop: the worker stops before writing, including before replacing
+        // a file. Save Anyway uses that snapshot even after another edit.
+        let before = fs::read(&aep).unwrap();
+        doc.save_on_worker(std::sync::Arc::new(|| {}));
+        for accept in [false, true] {
+            doc.save().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while doc.save_question().is_none() {
+                assert!(doc.poll_save().is_none() && Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert!(doc.is_saving() && fs::read(&aep).unwrap() == before);
+            if accept {
+                edit(&mut doc, "/Later");
+            }
+            doc.answer_save(accept);
+            let done = doc.wait_save().unwrap();
+            assert_eq!(done.result.is_ok(), accept, "{done:?}");
+            assert!(doc.is_dirty());
+        }
+        back.open(&aep).unwrap();
+        assert!(!has(&back, "/Later"));
+        let (outcome, note) = save_for_script(&mut doc, &mut d, None, false);
+        assert_eq!(outcome, FileOutcome::Saved, "{note}");
+        assert!(note.contains("file:trim_start"), "{note}");
+        assert!(!doc.is_saving() && !doc.is_dirty());
     }
 }

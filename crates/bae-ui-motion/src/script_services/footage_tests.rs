@@ -395,3 +395,46 @@ fn proxies_and_import_options() {
         ]),
     );
 }
+
+/// AE keeps an open viewer active while selecting imported footage in Project.
+#[test]
+fn folder_edits_preserve_the_active_viewer_and_import_selection() {
+    for open in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        picture(&dir.path().join("plain.png"), 6, &[1, 2, 3]);
+        let file = json!(
+            dir.path()
+                .join("plain.png")
+                .to_string_lossy()
+                .replace('\\', "/")
+        );
+        let mut app = App::new("0");
+        let got = app.run(&format!(
+            r#"
+            var p=app.project, rows=[];
+            function sample() {{
+                var item=p.activeItem, sel=p.selection;
+                rows.push([item ? item.name : null, sel.length, sel.length ? sel[0].name : null]);
+            }}
+            var first = {open} ? p.items.addComp("Initial",100,100,1,1,24) : null;
+            if(first) first.openInViewer();
+            sample();
+            var folder=p.items.addFolder("Folder"); sample();
+            var c=p.items.addComp("Second",100,100,1,1,24); sample();
+            p.importFile(new ImportOptions(new File({file}))); sample();
+            var child=folder.items.addFolder("Nested"); sample();
+            child.parentFolder=p.rootFolder; sample();
+            child.remove(); sample();
+            (first || c).openInViewer(); sample();
+            rows
+        "#
+        ));
+        let before = json!([open.then_some("Initial"), 0, null]);
+        let after = json!([if open { "Initial" } else { "plain.png" }, 1, "plain.png"]);
+        let last = json!([if open { "Initial" } else { "Second" }, 1, "plain.png"]);
+        check(
+            &got,
+            &json!([before, before, before, after, after, after, after, last]),
+        );
+    }
+}

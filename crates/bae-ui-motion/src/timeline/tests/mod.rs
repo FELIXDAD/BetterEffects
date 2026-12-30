@@ -479,6 +479,7 @@ impl H {
     }
 }
 
+mod clear;
 mod columns;
 mod empty_places;
 mod expressions;

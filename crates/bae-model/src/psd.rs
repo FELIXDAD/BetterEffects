@@ -38,6 +38,9 @@ pub enum PixelMask {
         inverted: bool,
         density: u16,
     },
+    /// A layered AEP source. Empty adjustment records cover the canvas even
+    /// when the layer switch is off or this source is viewed on its own.
+    AfterEffects,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Deserialize, Serialize, JsonSchema)]
@@ -52,6 +55,8 @@ impl LayerImage {
     pub const KEY: &str = "psd:layer";
     pub const CANVAS: &str = "psd:canvas";
 
+    pub const AE_SOURCE: &'static str = "psd:ae_source";
+
     pub fn from_asset(asset: &PrimView<'_>) -> Option<Self> {
         let Value::Int(id) = asset.value(Self::KEY)? else {
             return None;
@@ -63,7 +68,11 @@ impl LayerImage {
         };
         Some(Self {
             key,
-            mask: PixelMask::AsSaved,
+            mask: if asset.value(Self::AE_SOURCE) == Some(&Value::Bool(true)) {
+                PixelMask::AfterEffects
+            } else {
+                PixelMask::AsSaved
+            },
             canvas: matches!(asset.value(Self::CANVAS), Some(Value::Bool(true))),
         })
     }

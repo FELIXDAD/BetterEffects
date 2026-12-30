@@ -258,7 +258,7 @@ impl VersionHistory {
                     if bae_ui::clicks::double_clicked(&resp) && !shown {
                         cx.invoke_with(ids::VIEW, serde_json::json!({ "id": c.id.0 }));
                     }
-                    resp.context_menu(|ui| {
+                    bae_ui::native_menu::context_menu(&resp, &mut |ui| {
                         self.selected = Some(c.id.clone());
                         row_menu(ui, cx, c, shown);
                     });
@@ -389,7 +389,7 @@ impl VersionHistory {
                                     return false;
                                 }
                                 let mut asked = false;
-                                label.context_menu(|ui| {
+                                bae_ui::native_menu::context_menu(&label, &mut |ui| {
                                     if ui
                                         .add_enabled(
                                             !read_only,

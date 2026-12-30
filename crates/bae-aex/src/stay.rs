@@ -94,6 +94,13 @@ pub struct Menu {
 /// The menus of all, and how often they were others.
 static MENUS: Mutex<(u64, Vec<Menu>)> = Mutex::new((0, Vec::new()));
 
+static MENU_CHANGED: AtomicBool = AtomicBool::new(false);
+
+/// One pending refresh for the native menu bar, including state-only changes.
+pub fn take_menu_change() -> bool {
+    MENU_CHANGED.load(Ordering::Acquire) && MENU_CHANGED.swap(false, Ordering::AcqRel)
+}
+
 /// The commands of plug-ins in the menus, with a number that changes when they do: not when
 /// one can be chosen or is checked ([`state`]).
 pub fn menus() -> (u64, Vec<Menu>) {
@@ -121,13 +128,14 @@ fn show(plugin: &Path, commands: Vec<MenuCommand>) {
     };
     let before = menus.1.iter_mut().find(|m| m.plugin == plugin);
     match before {
+        Some(m) if m.commands == commands => return,
         Some(m) => {
             let other = m.commands.len() != commands.len()
                 || m.commands.iter().zip(&commands).any(|(a, b)| !same(a, b));
             m.commands = commands;
             menus.0 += u64::from(other);
         }
-        None if commands.is_empty() => {}
+        None if commands.is_empty() => return,
         None => {
             menus.1.push(Menu {
                 plugin: plugin.to_owned(),
@@ -137,6 +145,12 @@ fn show(plugin: &Path, commands: Vec<MenuCommand>) {
             menus.1.sort_by(|a, b| a.plugin.cmp(&b.plugin));
             menus.0 += 1;
         }
+    }
+    // The command list may be unchanged while an idle callback enables
+    // a command. Do not wait for the user to move the pointer to repaint.
+    drop(menus);
+    if !MENU_CHANGED.swap(true, Ordering::AcqRel) {
+        crate::effect::scripts::wake();
     }
 }
 
@@ -150,6 +164,10 @@ pub fn choose(plugin: &Path, id: i32) {
     }
     drop(bae);
     let Some(starts) = STARTS.get().cloned() else {
+        tracing::warn!(
+            id,
+            "AE plug-in command unavailable: plug-in discovery has not started"
+        );
         return;
     };
     let path = plugin.to_owned();
@@ -348,10 +366,17 @@ pub fn console_settings(
     Some(fx_console::settings(&names.collect()))
 }
 
-/// The processes of the plug-ins that stay.
-pub fn processes() -> Vec<u32> {
+/// The processes of the plug-ins that stay, with their names.
+pub fn processes() -> Vec<(u32, String)> {
+    let named = |path: &Path| {
+        path.file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into()
+    };
     let bae = BAE.lock();
-    bae.residents.iter().map(|(.., r)| r.process()).collect()
+    let all = bae.residents.iter();
+    all.map(|(_, path, r)| (r.process(), named(path))).collect()
 }
 
 /// What starting one takes.
@@ -599,6 +624,36 @@ impl Serves for Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_menu_changes_ask_for_one_refresh_without_rebuilding_the_menu() {
+        let plugin = Path::new("idle-menu.aex");
+        let mut item = MenuCommand {
+            id: 7,
+            name: "Idle command".into(),
+            enabled: true,
+            ..Default::default()
+        };
+        show(plugin, vec![item.clone()]);
+        let number = menus_number();
+        let _ = take_menu_change();
+        item.enabled = false;
+        show(plugin, vec![item.clone()]);
+        assert!(take_menu_change());
+        assert_eq!(state(plugin, item.id), (false, false));
+        show(plugin, vec![item.clone()]);
+        assert!(!take_menu_change());
+        item.enabled = true;
+        show(plugin, vec![item.clone()]);
+        item.checked = true;
+        show(plugin, vec![item.clone()]);
+        assert!(take_menu_change());
+        assert!(!take_menu_change());
+        assert_eq!(state(plugin, item.id), (true, true));
+        assert_eq!(menus_number(), number);
+        show(plugin, Vec::new());
+        assert!(take_menu_change());
+    }
 
     /// One is started to see what it asks for, then only if it asks for idle time, and not
     /// one that crashes every time.

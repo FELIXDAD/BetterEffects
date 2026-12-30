@@ -195,3 +195,29 @@ fn a_photoshop_picture_becomes_its_layers() {
     h.dialog_frame(Vec::new());
     assert!(!h.dialogs().is_open() && said.invocations.is_empty());
 }
+
+#[test]
+fn gaps_settings_title_tracks_the_active_target() {
+    let mut h = Harness::new();
+    let (comp, solid, shape) = h.comp_with_layers();
+    let spec = item(crate::actions::ids::LAYER_SETTINGS);
+    let title = |h: &Harness, focus| {
+        spec.label(&MenuContext::new(&h.stage, &h.resources, "motion").with_focused(Some(focus)))
+    };
+    h.session().lock().selected_items =
+        vec![bae_motion::solid::layer_solid(&h.stage, &solid).unwrap()];
+    h.session().lock().selected_layers = vec![solid];
+    assert_eq!(title(&h, "timeline").as_deref(), Some("Solid Settings..."));
+    for (kind, expected) in [
+        ("light", "Light Settings..."),
+        ("camera", "Camera Settings..."),
+    ] {
+        let created = h.run("layer.create", json!({"comp":comp,"kind":kind}));
+        h.session().lock().selected_layers =
+            vec![PrimPath::new(created["path"].as_str().unwrap()).unwrap()];
+        assert_eq!(title(&h, "timeline").as_deref(), Some(expected));
+        assert_eq!(title(&h, "project").as_deref(), Some("Solid Settings..."));
+    }
+    h.session().lock().selected_layers = vec![shape];
+    assert_eq!(title(&h, "timeline"), None);
+}

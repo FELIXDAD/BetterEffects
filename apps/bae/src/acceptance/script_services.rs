@@ -4,6 +4,89 @@ use egui_kittest::kittest::Queryable as _;
 use serde_json::json;
 
 #[test]
+fn scripts_can_walk_pins_selected_with_the_puppet_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    run(
+        &mut h,
+        r#"
+        var c = app.project.items.addComp("Pins", 300, 240, 1, 4, 25);
+        c.layers.addSolid([1,1,1], "Card", 300, 240, 1);
+        c.openInViewer();
+    "#,
+    );
+    let comp = query::comps(h.state().stage())[0].clone();
+    let layer = query::comp_layers(h.state().stage(), &comp)[0].clone();
+    h.state()
+        .app
+        .resource::<bae_ui_motion::SharedTools>()
+        .unwrap()
+        .lock()
+        .set(bae_ui_motion::Tool::PuppetPosition);
+    for y in [20, 100, 180] {
+        h.state_mut().doc.run(&Invocation::with_params(
+            "puppet.add_pin",
+            json!({
+                "layer": layer, "at": [80, y]
+            }),
+        ));
+    }
+    let effect = bae_motion::effect::effects_of(h.state().stage(), &layer)[0].clone();
+    let pins = bae_motion::puppet::pins_of(h.state().stage(), &effect);
+    for (picked, expected) in [
+        (vec![], ""),
+        (
+            vec![1],
+            "2:ADBE FreePin3,5:ADBE FreePin3 Mesh Atom,7:ADBE FreePin3 PosPin Atom",
+        ),
+        (
+            vec![2, 1, 0],
+            "2:ADBE FreePin3,5:ADBE FreePin3 Mesh Atom,7:ADBE FreePin3 PosPin Atom,8:ADBE FreePin3 PosPin Position,7:ADBE FreePin3 PosPin Atom,8:ADBE FreePin3 PosPin Position,7:ADBE FreePin3 PosPin Atom,8:ADBE FreePin3 PosPin Position",
+        ),
+    ] {
+        {
+            let session = h.state().session();
+            let mut s = session.lock();
+            s.open_comp(&comp);
+            s.selected_layers = vec![layer.clone()];
+            s.selected_props = pins
+                .iter()
+                .filter(|_| picked.len() > 1)
+                .map(|p| (p.clone(), "position".into()))
+                .collect();
+            s.selected_groups = picked
+                .into_iter()
+                .map(|i: usize| format!("{layer}#{}", pins[i]))
+                .collect();
+        }
+        run(
+            &mut h,
+            &format!(
+                r#"
+            var c = app.project.activeItem, l = c.selectedLayers[0];
+            if (c.selectedLayers.length !== 1 || !l) throw Error("layer");
+            var pins = l.effect(1).arap.mesh(1).deform;
+            if ([pins(1).position.value[1],pins(2).position.value[1],pins(3).position.value[1]].join() !== "180,100,20")
+                throw Error("wrong tool pin order");
+            function check(items) {{
+                var names = [];
+                for (var i = 0; i < items.length; ++i) {{
+                    var p = items[i];
+                    for (var n = 1; n <= p.propertyDepth; ++n)
+                        if (!p.propertyGroup(n)) throw Error("missing parent " + n);
+                    if (p.propertyGroup(p.propertyDepth + 1) !== null) throw Error("past layer");
+                    names.push(p.propertyDepth + ":" + p.matchName);
+                }}
+                if (names.join() !== "{expected}") throw Error("groups " + names.join());
+            }}
+            check(c.selectedProperties); check(l.selectedProperties);
+        "#
+            ),
+        );
+    }
+}
+
+#[test]
 fn a_cep_dialog_holds_three_queries_until_it_closes() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = desktop(dir.path());

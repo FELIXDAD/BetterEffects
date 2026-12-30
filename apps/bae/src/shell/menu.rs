@@ -1242,6 +1242,10 @@ fn append_entries(
                     append_entries(&sub, entries, items, special)?;
                 }
                 menu.append(&sub)?;
+                #[cfg(windows)]
+                if title == "Blending Mode" {
+                    super::win_menu_colors::mark_blending_menu(menu);
+                }
             }
         }
     }

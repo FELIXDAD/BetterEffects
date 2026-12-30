@@ -79,6 +79,12 @@ impl Session {
         self.open_comps.iter_mut().for_each(go);
         self.comp_flow.iter_mut().for_each(go);
         self.selected_items.iter_mut().for_each(go);
+        self.closed_folders = self
+            .closed_folders
+            .iter()
+            .map(|path| now(path).unwrap_or_else(|| path.clone()))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into();
         self.selected_layers.iter_mut().for_each(go);
         self.selected_effects.iter_mut().for_each(go);
         for (path, _) in (self.selected_props.iter_mut()).chain(&mut self.graph_set) {
