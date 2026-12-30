@@ -1,0 +1,38 @@
+name: Market 014 signed withdrawal startup
+on: { push: { branches: ['tmp/market-014-linux3'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0', BAE_GPU_VALIDATION: '0' }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults: { run: { working-directory: src } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: src, persist-credentials: false }
+      - run: |
+          cp stubcc /tmp/stubcc
+          cp walk/cost3.rs /tmp/market_cost.rs
+          sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers >/dev/null
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: market-chk-tests, cache-on-failure: true, cache-all-crates: true, workspaces: src }
+      - name: Clippy and withdrawals
+        run: |
+          exec > >(tee "$GITHUB_WORKSPACE/withdraw.txt") 2>&1
+          bad=0
+          check() { echo "== $*"; "$@" || bad=1; }
+          check cargo clippy --locked --no-deps --all-targets --keep-going -p bae-text -p bae-render -p bae-ui-motion -p bae-cep -p bae-ui -p bae-aex-host -p bae-aex -p bae-plugin -p bae-market -p bae-ui-market -- -D warnings
+          check cargo test --locked -p bae-market --lib -- startup_reads_only_signed_withdrawals a_catalog_is_read_only_as_it_was_signed
+          check cargo test --locked -p bae-market --test market -- offline_startup
+          exit $bad
+      - name: Startup timing
+        if: '!cancelled()'
+        run: |
+          cp /tmp/market_cost.rs crates/bae-market/src/market_cost.rs
+          printf '\n#[cfg(test)] mod market_cost;\n' >> crates/bae-market/src/lib.rs
+          CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo test --locked --release -p bae-market --lib -- market_cost:: --nocapture 2>&1 | tee "$GITHUB_WORKSPACE/time.txt"
+          exit ${PIPESTATUS[0]}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: linux, path: "*.txt", retention-days: 5 }
