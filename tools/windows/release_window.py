@@ -50,7 +50,7 @@ def drag_and_type(bae, d, file):
             t = time.perf_counter()
             # WM_NULL, SMTO_ABORTIFHUNG omitted to measure slow old saves too.
             ok = U.SendMessageTimeoutW(ctypes.c_void_p(bae.window), 0, 0, 0, 0, 60000, ctypes.byref(result))
-            latencies.append((time.perf_counter() - t, bool(ok)))
+            latencies.append((time.perf_counter() - t, bool(ok), t))
             entered.set()
             time.sleep(.005)
     def watch_disk():
@@ -63,9 +63,17 @@ def drag_and_type(bae, d, file):
                 pass
             time.sleep(.005)
     def records():
+        def phase(elapsed):
+            actions = ("drag_start","drag_sent","rename","typed","disk")
+            return [k for k in actions if k in stamps and stamps[k] <= elapsed]
+        for duration,ok,t in sorted(latencies, reverse=True)[:5]:
+            print("Slowest probes",file.suffix,
+                  "began(ms)",round((t-start)*1000,1),
+                  "duration(ms)",round(duration*1000,1),
+                  "after",phase(t-start), "received",ok,flush=True)
         print("Release drag and type (ms)", file.suffix, {k:round(v*1000,1) for k,v in stamps.items()},
-              "WM_NULL max ms", round(max((v for v,_ in latencies), default=0)*1000,2),
-              "samples",len(latencies),"timeout",any(not ok for _,ok in latencies), flush=True)
+              "WM_NULL max ms", round(max((v for v,_,_ in latencies), default=0)*1000,2),
+              "samples",len(latencies),"timeout",any(not ok for _,ok,_ in latencies), flush=True)
     key(CTRL)
     time.sleep(.05)
     monitor = threading.Thread(target=probe, daemon=True)
@@ -80,6 +88,7 @@ def drag_and_type(bae, d, file):
     disk.start()
     try:
         time.sleep(.02)
+        stamps["drag_start"]=time.perf_counter()-start
         d.hand.event(2)
         time.sleep(.035)
         for i in range(1, 13):
@@ -88,6 +97,7 @@ def drag_and_type(bae, d, file):
         d.hand.event(4)
         stamps["drag_sent"] = time.perf_counter()-start
         time.sleep(.08)
+        stamps["rename"]=time.perf_counter()-start
         press("Enter")
         time.sleep(.15)
         write("AfterDrag")
@@ -105,7 +115,7 @@ def drag_and_type(bae, d, file):
     bae.shot("dragged")
     state = d.script('var L = app.project.activeItem.layer(1); L.name + "|" + (L.startTime > 0) + "|" + L.startTime;')
     print("After input:", state[:240], title(bae), flush=True)
-    assert "disk" in stamps and latencies and all(ok for _,ok in latencies)
+    assert "disk" in stamps and latencies and all(ok for _,ok,_ in latencies)
     assert "AfterDrag|true|" in state and "*" in title(bae), state[:240]
 
 
