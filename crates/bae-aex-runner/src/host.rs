@@ -8483,7 +8483,7 @@ pub(crate) mod tests {
         cmd: ae::PF_Cmd,
         in_data: *mut ae::PF_InData,
         out_data: *mut ae::PF_OutData,
-        _: ae::PF_ParamList,
+        params: ae::PF_ParamList,
         _: *mut ae::PF_LayerDef,
         extra: *mut c_void,
     ) -> ae::PF_Err {
@@ -8501,6 +8501,14 @@ pub(crate) mod tests {
                     o.out_flags2 = ae::PF_OutFlag2_SUPPORTS_SMART_RENDER as _;
                 }
                 c if c == ae::PF_Cmd_DO_DIALOG as u32 => {
+                    // An editor can change its own data in place and ask for a
+                    // rerender without marking any parameter as changed.
+                    let direct = &mut *(**params.add(1)).u.arb_d.value.cast::<f64>();
+                    if *direct >= 6.0 {
+                        *direct = 7.0;
+                        o.out_flags = ae::PF_OutFlag_FORCE_RERENDER as _;
+                        return 0;
+                    }
                     // Read, edit and optionally commit, then reuse the scratch
                     // value. Neither cancellation nor reuse may edit the frame.
                     let suite =
@@ -8689,6 +8697,8 @@ pub(crate) mod tests {
         };
         assert!(edit(4.0).is_empty());
         assert_eq!(edit(5.0), [(1, Value::Bytes(flat(42.0).into()))]);
+        assert_eq!(edit(6.0), [(1, Value::Bytes(flat(7.0).into()))]);
+        assert!(edit(7.0).is_empty());
         let [made, back] = DATA.lock().unwrap().1;
         assert_eq!(made - back, 1, "all but the default, of {made}");
         module.forget(instance);
