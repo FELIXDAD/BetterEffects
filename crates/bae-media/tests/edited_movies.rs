@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use bae_media::{
     AudioSource, CpuFrame, FileAudio, FrameRate, FrameRequest, MediaError, MediaFormats,
-    OpenOptions, Time, TimeRange, TrimMode, TrimRequest,
+    OpenOptions, Time, TimeRange, TrimMode, TrimRequest, VideoCodec,
 };
 
 const RATE: FrameRate = FrameRate::FPS_25;
@@ -116,7 +116,7 @@ fn a_click_stays_with_its_picture() {
                 range: TimeRange::new(RATE.frame_to_time(from), RATE.frame_to_time(to)),
                 handles: Time::ZERO,
                 mode,
-                reencode_codec: None,
+                reencode_codec: Some(VideoCodec::H264),
             };
             let trimmers = bae_media::builtin_trimmers();
             let trimmer = trimmers.iter().find(|t| t.supports(&info)).unwrap();
