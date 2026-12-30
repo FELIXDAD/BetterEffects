@@ -437,7 +437,7 @@ fn field(
     }
 }
 
-fn favorite_button(ui: &mut Ui, rect: Rect, name: &str, on: bool) -> bool {
+fn favorite_button(ui: &Ui, rect: Rect, name: &str, on: bool) -> bool {
     let tip = tr(if on {
         "Remove from Favorites"
     } else {
@@ -611,7 +611,7 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let _ = ctx.run_ui(input, |ui| {
+            let mut output = ctx.run_ui(input, |ui| {
                 let mut requests = bae_ui::PanelRequests::default();
                 let mut cx = PanelContext::new(
                     &panel,
@@ -623,6 +623,7 @@ mod tests {
                 );
                 field(ui, id, &mut cx, "", 122.0, Some(&fonts));
             });
+            output.textures_delta.clear();
         };
         Popup::open_id(&ctx, id);
         ctx.memory_mut(|m| m.request_focus(id.with("edit")));
