@@ -2778,19 +2778,71 @@ fn text_animators_animate_add_selector_and_remove() {
     );
 }
 
+/// The tests' variable font: Weight 400 to 700 (`-Regular`, `-Bold`) and eight other axes.
+fn with_variable_font() {
+    let data = include_bytes!("../../bae-text/tests/fonts/axes.ttf").to_vec();
+    let fonts = bae_text::system_fonts();
+    let mut fonts = fonts.lock();
+    let fonts = fonts.get_or_insert_with(bae_text::FontSystem::new);
+    fonts.register_font_data(data);
+}
+
+/// Text in `font`.
+fn text_in(fx: &mut Fx, layer: &PrimPath, font: &str) {
+    let doc = bae_model::TextDocument::new("Hello", font, 60.0);
+    let value = serde_json::to_value(Value::TextDocument(Box::new(doc))).unwrap();
+    fx.run(
+        "attr.set",
+        json!({"path": layer, "attr": "text:source", "value": value}),
+    );
+}
+
+/// Animate Text > Variable Font Axes, as After Effects 26.2.1 has them: a new one is where the font is,
+/// and its number stops at the ends the font had then, however it is set.
 #[test]
 fn text_animators_animate_font_axes_up_to_eight_per_layer() {
     use bae_motion::text_animators::animators_of;
+    with_variable_font();
     let mut fx = Fx::new();
     let comp = fx.comp();
     let text = fx.layer(&comp, "text", json!({"text": "Hello"}));
-    // Animate Text > Variable Font Axes > Weight: Font Axis wght at 0.
-    let out = fx.run(
-        "text.animate",
-        json!({"layers": [text], "property": "font_axes", "axes": ["wght"]}),
-    );
+    // Its font has none, or no such: nothing is made.
+    text_in(&mut fx, &text, "BAEFixtureNone-Regular");
+    let weight = json!({"layers": [text], "property": "font_axes", "axes": ["wght"]});
+    assert!(fx.try_run("text.animate", weight.clone()).is_err());
+    text_in(&mut fx, &text, "BAEFixtureAxes-Bold");
+    let slab = json!({"layers": [text], "property": "font_axes", "axes": ["wght", "SRIF"]});
+    assert!(fx.try_run("text.animate", slab).is_err());
+    assert!(animators_of(&fx.stage, &text).is_empty());
+
+    let out = fx.run("text.animate", weight);
     let a = p(out["animators"][0].as_str().unwrap());
-    assert_eq!(fx.value(&a, "animator:axis:wght"), Some(Value::Float(0.0)));
+    const WEIGHT: &str = "animator:font_axis:wght";
+    assert_eq!(fx.value(&a, WEIGHT), Some(Value::Float(700.0)));
+    let axis = |fx: &Fx, a: &PrimPath, tag: &str| {
+        let said = fx.value(a, &format!("font_axis_of:{tag}"));
+        bae_model::font_axis::Axis::read(&said.unwrap()).unwrap()
+    };
+    let said = axis(&fx, &a, "wght");
+    assert_eq!((said.min, said.max, said.slot), (400.0, 700.0, 1));
+    assert_eq!(said.name, "Weight");
+    // The numbers stop there, also with keyframes and expressions, and with another font.
+    let set = |fx: &mut Fx, value: f64| {
+        fx.run(
+            "attr.set",
+            json!({"path": a, "attr": WEIGHT, "value": {"type": "float", "value": value}}),
+        );
+        fx.value(&a, WEIGHT)
+    };
+    assert_eq!(set(&mut fx, 1200.0), Some(Value::Float(700.0)));
+    text_in(&mut fx, &text, "BAEFixtureNone-Regular");
+    assert_eq!(set(&mut fx, -50.0), Some(Value::Float(400.0)));
+    assert_eq!(
+        bae_anim::value_range(&fx.stage.prim(&a).unwrap(), WEIGHT),
+        Some((400.0, 700.0))
+    );
+    text_in(&mut fx, &text, "BAEFixtureAxes-Regular");
+
     // Line Anchor comes in at 50 % (AE).
     fx.run(
         "text.animate",
@@ -2819,7 +2871,11 @@ fn text_animators_animate_font_axes_up_to_eight_per_layer() {
         "text.animate",
         json!({"layers": [text], "property": "font_axes", "axes": seven}),
     );
-    assert_eq!(animators_of(&fx.stage, &text).len(), 2);
+    let all = animators_of(&fx.stage, &text);
+    assert_eq!(all.len(), 2);
+    assert_eq!(axis(&fx, &all[1], "GRAD").name, "Grade");
+    let places: Vec<u8> = seven.map(|tag| axis(&fx, &all[1], tag).slot).into();
+    assert_eq!(places, [1, 2, 3, 4, 5, 6, 7, 8]);
     for target in [json!({"layers": [text]}), json!({"animator": a})] {
         let mut params = target.clone();
         params["property"] = json!("font_axes");

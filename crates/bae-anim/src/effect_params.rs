@@ -155,6 +155,9 @@ pub fn value_range(view: &PrimView<'_>, attr: &str) -> Option<(f64, f64)> {
         }?;
         return (min <= max).then_some((min, max));
     }
+    if let Some(axis) = bae_model::font_axis::of(view, attr) {
+        return Some((axis.min, axis.max));
+    }
     let range = crate::schema::range(view.prim_type(), attr)?;
     Some(match attr {
         // A range in characters, words or lines instead of percent.

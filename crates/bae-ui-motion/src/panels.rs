@@ -315,6 +315,7 @@ fn prop_row(
                     mixed,
                     unlinked: !query::constrained(stage, path, attr),
                     range: common::value_range(stage, path, attr),
+                    places: common::axis_places(attr, common::value_range(stage, path, attr)),
                     ..Default::default()
                 };
                 let right = left + size.x - PROP_MARGIN;

@@ -610,6 +610,18 @@ fn differences(new: &Project, edited: &Project) -> Vec<String> {
     out
 }
 
+/// `file` as the program saves it: with what the layers of `doc` say of fonts that are not on this
+/// computer.
+fn as_saved(file: Vec<u8>, doc: &Interchange) -> Vec<u8> {
+    let known = aep::known_fonts(&doc.prims);
+    let record = &mut |name: &str| {
+        let kind = *known.get(name)?;
+        let axes = Vec::new();
+        Some(aep::FontRecord { kind, axes })
+    };
+    aep::with_font_records(&file, record).unwrap_or(file)
+}
+
 /// What is wrong with the changes made to `project`, opened from `original`
 /// as `before`: else the file they went into and the project in it, for the
 /// next save. `Ok(None)` when it cannot be written as a new file either.
@@ -632,12 +644,13 @@ fn check(
     }
     let defs = |m: &str| project.defs.get(m).cloned();
     let new = match aep::encode(&after, &defs) {
-        Ok(new) => new,
+        Ok(new) => as_saved(new, &after),
         Err(bae_interop_ae::Error::NotWritable(_)) => return Ok(None),
         Err(e) => return Err(format!("as a new file: {e}")),
     };
     let edited = aep::encode_edits(original, before, &after, &defs)
         .map_err(|e| format!("into its file: {e}"))?;
+    let edited = as_saved(edited, &after);
     if let Some(out) = std::env::var_os("BAE_NEW_AEP_OUT") {
         std::fs::write(Path::new(&out).join(format!("{name}_edited.aep")), &edited).unwrap();
         std::fs::write(Path::new(&out).join(format!("{name}_new.aep")), &new).unwrap();
@@ -942,7 +955,7 @@ fn a_new_file_has_all_that_was_read() {
         let project = Project::open(&original, &defs);
         let doc = aep::with_ids(project.export(), Some((&project.export(), &original)));
         let new = match aep::encode(&doc, &|m: &str| defs.get(m).cloned()) {
-            Ok(new) => new,
+            Ok(new) => as_saved(new, &doc),
             // Something has no place in a new file; it says so.
             Err(bae_interop_ae::Error::NotWritable(_)) => continue,
             Err(e) => panic!("{name}: {e}"),

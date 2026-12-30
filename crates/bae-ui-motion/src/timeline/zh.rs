@@ -484,6 +484,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Tracking Type", "字符间距类型"),
     ("Tracking Amount", "字符间距大小"),
     ("Font Axis @0", "字体轴 @0"),
+    ("Font Axis @0 (offset)", "字体轴 @0（加减）"),
+    (
+        "Added to where the font is on this axis. A font axis added now is the axis' own number, as in After Effects.",
+        "在字体现在的数上加减。现在新加的字体轴，数就是轴本身的值，和 AE 一样。",
+    ),
     ("Offset", "偏移"),
     ("Set Composition Marker", "设置合成标记"),
     ("Go to Composition Marker", "转到合成标记"),

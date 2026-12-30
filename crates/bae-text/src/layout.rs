@@ -14,6 +14,7 @@
 //! * tracking (1/1000 em) is added after every character and left out of the
 //!   measured line width; baseline shift moves glyphs up.
 
+use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
@@ -834,13 +835,13 @@ pub(crate) fn moving(layouts: &[&TextLayout]) -> Option<Vec<Moving>> {
 }
 
 /// Per source character (`chars` of them): variation settings moving its
-/// font's axes by `offsets` (`(tag, offset per source character)`) from where
-/// `layout` has them, within each axis's range. Characters without an offset,
-/// and axes their font does not have, get none.
+/// font's axes as `moves` say (`(tag, move per source character)`) from where
+/// `layout` has them, within each axis's range. Characters that stay, and
+/// axes their font does not have, get none.
 pub(crate) fn axis_targets(
     layout: &TextLayout,
     chars: usize,
-    offsets: &[([u8; 4], Vec<f64>)],
+    moves: &[([u8; 4], Vec<crate::animator::AxisMove>)],
 ) -> Vec<Vec<parley::FontVariation>> {
     let mut out = vec![Vec::new(); chars];
     let mut seen = vec![false; chars];
@@ -854,12 +855,13 @@ pub(crate) fn axis_targets(
                 if i >= chars || std::mem::replace(&mut seen[i], true) {
                     continue;
                 }
-                for (tag, offs) in offsets {
-                    let d = offs.get(i).copied().unwrap_or(0.0);
+                for (tag, of) in moves {
+                    let stays = crate::animator::STAYS;
+                    let (times, plus) = of.get(i).copied().unwrap_or(stays);
                     let Some(axis) = axes.iter().find(|a| a.tag().to_be_bytes() == *tag) else {
                         continue;
                     };
-                    if d == 0.0 {
+                    if (times, plus) == stays {
                         continue;
                     }
                     let n = run
@@ -879,8 +881,9 @@ pub(crate) fn axis_targets(
                             hi = mid;
                         }
                     }
-                    let value =
-                        ((lo + hi) / 2.0 + d as f32).clamp(axis.min_value(), axis.max_value());
+                    let own = f64::from((lo + hi) / 2.0);
+                    let value = (own * times + plus) as f32;
+                    let value = value.clamp(axis.min_value(), axis.max_value());
                     out[i].push(parley::FontVariation::new(
                         parley::setting::Tag::new(tag),
                         value,
@@ -1238,9 +1241,13 @@ pub(crate) fn shape_text_varied(
     individual_chars: bool,
     variations: &[Vec<parley::FontVariation>],
 ) -> TextLayout {
+    let drawn = as_drawn(fonts, doc);
+    // (What is not installed is not, whatever is drawn for it.)
+    let font = fonts.resolve(&doc.style.font);
+    let doc = &*drawn;
     let out = shape_as_styled(fonts, doc, individual_chars, variations);
     if out.faux.is_empty() {
-        return out;
+        return TextLayout { font, ..out };
     }
     // A Chinese character in Arial Bold: as if it were set in the font that has
     // it with Faux Bold, which is how After Effects is told of it.
@@ -1253,8 +1260,89 @@ pub(crate) fn shape_text_varied(
     }
     TextLayout {
         faux: out.faux,
+        font,
         ..shape_as_styled(fonts, &doc, individual_chars, variations)
     }
+}
+
+/// `doc` in the fonts and faux styles it is drawn with (AE 26.2): a font that is not installed and is
+/// for Chinese or Korean, says its project, is After Effects' for that script, Latin letters and all.
+fn as_drawn<'a>(fonts: &mut FontSystem, doc: &'a TextDocument) -> Cow<'a, TextDocument> {
+    let mut drawn = with_faux_as_drawn(fonts, doc);
+    let mut names: Vec<&str> = vec![&doc.style.font];
+    names.extend(doc.runs.iter().map(|r| r.style.font.as_str()));
+    names.dedup();
+    let mut others: Vec<(&str, &str)> = Vec::new();
+    for name in names {
+        if !others.iter().any(|(n, _)| *n == name)
+            && let Some(other) = fonts.stand_in(name)
+        {
+            others.push((name, other));
+        }
+    }
+    if !others.is_empty() {
+        let drawn = drawn.to_mut();
+        let runs = drawn.runs.iter_mut().map(|r| &mut r.style);
+        for style in std::iter::once(&mut drawn.style).chain(runs) {
+            if let Some((_, other)) = others.iter().find(|(name, _)| *name == style.font) {
+                style.font = (*other).to_owned();
+            }
+        }
+    }
+    drawn
+}
+
+/// `doc` without the faux styles After Effects 26.2 does not draw, though they
+/// are ticked: on characters whose font is missing (its substitute is drawn as
+/// it is) and on those of a variable font. A character the variable font lacks
+/// comes from another font, which does get them. Strokes are drawn everywhere.
+fn with_faux_as_drawn<'a>(fonts: &mut FontSystem, doc: &'a TextDocument) -> Cow<'a, TextDocument> {
+    let mut styles = std::iter::once(&doc.style).chain(doc.runs.iter().map(|r| &r.style));
+    if !styles.any(|s| s.faux_bold || s.faux_italic) {
+        return Cow::Borrowed(doc);
+    }
+    let chars: Vec<char> = doc.text.chars().collect();
+    let starts = std::iter::once(0).chain(doc.runs.iter().map(|r| r.start));
+    let ends = doc.runs.iter().map(|r| r.start).chain([chars.len()]);
+    let mut plain: Vec<Range<usize>> = Vec::new();
+    for (start, end) in starts.zip(ends) {
+        let end = end.min(chars.len());
+        if start >= end {
+            continue;
+        }
+        let style = doc.style_at(start);
+        if !(style.faux_bold || style.faux_italic) {
+            continue;
+        }
+        match fonts.resolve(&style.font) {
+            // (After Effects has its own for emoji.)
+            FontMatch::Missing if style.font == crate::named::EMOJI => {}
+            FontMatch::Missing => plain.push(start..end),
+            FontMatch::Found(face) if face.instance.is_some() => {
+                let text: String = chars[start..end].iter().collect();
+                let lacked = fonts.lacked(&face, &text);
+                let at = |byte: usize| start + text[..byte].chars().count();
+                let mut from = start;
+                for other in lacked {
+                    plain.push(from..at(other.start));
+                    from = at(other.end);
+                }
+                plain.push(from..end);
+            }
+            FontMatch::Found(_) => {}
+        }
+    }
+    plain.retain(|r| !r.is_empty());
+    if plain.is_empty() {
+        return Cow::Borrowed(doc);
+    }
+    let mut drawn = doc.clone();
+    for range in plain {
+        drawn.edit_styles(range, |style| {
+            (style.faux_bold, style.faux_italic) = (false, false);
+        });
+    }
+    Cow::Owned(drawn)
 }
 
 fn shape_as_styled(

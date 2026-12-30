@@ -161,16 +161,31 @@ fn animate_text_adds_an_animator_that_the_timeline_shows() {
     for want in ["X Rotation", "Y Rotation", "Z Rotation"] {
         assert!(got.iter().any(|g| g == want), "{want} in {got:?}");
     }
-    // Variable Font Axes: AE's "Font Axis @0", named after the axis.
+    // Variable Font Axes: AE's "Font Axis @0", named after the axis: by OpenType, or by the font.
+    let data = include_bytes!("../../../../bae-text/tests/fonts/axes.ttf").to_vec();
+    let fonts = bae_text::system_fonts();
+    let mut fonts = fonts.lock();
+    let system = fonts.get_or_insert_with(bae_text::FontSystem::new);
+    system.register_font_data(data);
+    drop(fonts);
+    let doc = bae_model::TextDocument::new("Hello", "BAEFixtureAxes-Regular", 60.0);
+    let doc = serde_json::to_value(Value::TextDocument(Box::new(doc))).unwrap();
+    h.run(
+        "attr.set",
+        json!({"path": text, "attr": "text:source", "value": doc}),
+    );
     h.run(
         "text.animate",
         json!({"layers": [text], "property": "font_axes", "axes": ["wght", "XOPQ"]}),
     );
     let mut got = Vec::new();
     labels(&crate::props::layer_tree(&h.stage, &text), &mut got);
-    for want in ["Font Axis Weight", "Font Axis XOPQ"] {
+    for want in ["Font Axis Weight", "Font Axis Thick Stroke"] {
         assert!(got.iter().any(|g| g == want), "{want} in {got:?}");
     }
+    // One of BAE up to 0.2.8 says that it is something else.
+    let older = crate::common::attr_label(None, "animator:axis:wght", false);
+    assert_eq!(older, "Font Axis Weight (offset)");
 }
 
 #[test]

@@ -991,6 +991,12 @@ impl Chunks {
             let group = super::puppet::group(effect, timing, size, sourced)?;
             props.subgroup(puppet::GROUP, group);
         }
+        if let Some(Value::Bytes(strokes)) =
+            value(effect, roto::KEPT).filter(|_| mn == roto::EFFECT)
+        {
+            props.match_name(roto::STROKES);
+            props.list(b"tdgp", Self(strokes.to_vec()));
+        }
         let builtin = "ADBE Effect Built In Params";
         table.match_name(builtin);
         let mut end = [0; 148];
@@ -1070,6 +1076,9 @@ impl Chunks {
             if mn == puppet::EFFECT {
                 // From before this mark AE takes it for the Legacy engine's.
                 parade.number(b"engv", 2);
+            }
+            if mn == roto::EFFECT {
+                parade.text(string(effect, roto::TEXT).unwrap_or(""));
             }
             parade.list(b"sspc", stream);
         }

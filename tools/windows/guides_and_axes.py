@@ -4,7 +4,8 @@
 
 A guide is right-clicked: its place and color are set in the dialog, it is dragged, kept as a template (a
 name Windows keeps for a device is refused) and put into a comp of another size. Bahnschrift, which comes
-with Windows, is made bolder with its slider. A script's panel hears how large it is when it is made wider.
+with Windows, is made bolder with its slider, and with an axis of a text animator, whose number is typed in
+the Timeline, stops where the font does, is taken back, and is in the .aep. A script's panel hears how large it is when it is made wider.
 A picture is dragged from the Explorer over a folder of the Project panel, which lights up, and into it.
 Takes the keyboard and the pointer: only for a computer nobody uses.
 """
@@ -19,7 +20,7 @@ import time
 
 from bae_window import Bae, Results, until, write
 from press_keys import Panels
-from use_mouse import FIND, PROJECT, RIGHT, VIEWER, Mouse, U, press
+from use_mouse import FIND, PROJECT, RIGHT, TIMELINE, VIEWER, Mouse, U, press
 
 PANEL = """(function (host) {
   var w = host instanceof Panel ? host : new Window("palette", "Sizes", undefined, {resizeable: true});
@@ -84,7 +85,7 @@ def main():
     d.ready()
     d.pace()
     # Each by itself: one that fails says so, and the next is tried.
-    for part in (of_guides, of_templates, of_axes, of_a_panel, from_the_explorer):
+    for part in (of_guides, of_templates, of_axes, of_an_animated_axis, of_a_panel, from_the_explorer):
         try:
             part(d, results)
         except (AssertionError, RuntimeError) as error:
@@ -238,6 +239,51 @@ def of_axes(d, results):
     press("Ctrl+Z")
     d.settle()
     results.add(result(d, font + " t.value.font") == before, "one Ctrl+Z takes it back")
+
+
+def of_an_animated_axis(d, results):
+    """Animate Text > Variable Font Axes > Weight: the number is the axis' own, as in After Effects 26."""
+    of = FIND.split("\n")[0] + (
+        ' var T = c.layer("Words").property("ADBE Text Properties"), A = T.property("ADBE Text Animators"),'
+        ' P = A.numProperties ? A.property(A.numProperties).property("ADBE Text Animator Properties").property("ADBE Text VF Axis 1") : null;'
+    )
+    d.ready('c.layer("Words").selected = true')
+    d.menu("Animation", "Animate Text", "Variable Font Axes", "Weight")
+    said = result(d, of + ' P ? [P.value, P.minValue, P.maxValue].join(" ") : "no axis"')
+    results.add(said == "400 300 700", f"added from the menu: {said}")
+    row = "Font Axis Weight$"
+    found = until(lambda: d.rects(row, TIMELINE), 8, None)
+    if not found:
+        print("the Timeline names:", [n[0] for n in d.panels.read() if TIMELINE[1] <= n[2]][:80], flush=True)
+    assert found, "no row of the axis in the Timeline"
+    d.bae.shot("axis in the timeline")
+
+    def number():
+        left, top, right, bottom = d.rects(row, TIMELINE)[0]
+        y, high = (top + bottom) / 2, 24 * d.bae.scale()
+        first, _, last, _ = d.part((262, 735, 540, 1035))
+        beside = [n for n in d.panels.read() if n[2] <= y <= n[4] and n[4] - n[2] < high and first <= n[1] < last]
+        print("beside the axis:", beside, flush=True)
+        assert beside, "no number of the axis"
+        return (beside[-1][1] + beside[-1][3]) / 2, y
+
+    for typed, is_now in (("650", "650"), ("1200", "700"), ("10", "300")):
+        d.hand.click(number())
+        d.settle()
+        press("Ctrl+A")
+        write(typed)
+        press("Enter")
+        d.settle()
+        said = result(d, of + " P.value")
+        results.add(str(said) == is_now, f"typed {typed}: {said}")
+    d.bae.shot("axis typed")
+    press("Ctrl+Z")
+    d.settle()
+    results.add(str(result(d, of + " P.value")) == "700", "one Ctrl+Z takes the last number back")
+    file = os.path.join(d.bae.out, "axis.aep").replace("\\", "/")
+    d.script(f'app.project.save(new File("{file}")); 1')
+    said = until(lambda: os.path.exists(file) and open(file, "rb").read().count(b"ADBE Text VF Axis 1"), 10, 0)
+    results.add(bool(said), f"in the .aep {said} times")
 
 
 def of_a_panel(d, results):

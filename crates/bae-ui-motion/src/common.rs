@@ -322,10 +322,18 @@ pub(crate) fn font_axis_name(tag: &str) -> &str {
     }
 }
 
+/// What a font axis of BAE up to 0.2.8 is, said over its name.
+pub(crate) const OFFSET_AXIS: &str = "Added to where the font is on this axis. A font axis added now is the axis' own number, as in After Effects.";
+
 pub(crate) fn attr_label(prim_type: Option<&PrimType>, attr: &str, three_d: bool) -> String {
     // A variable font axis: AE's "Font Axis @0" with the axis's name.
+    let axis = |title: &str, tag| bae_ui::tr(title).replace("@0", bae_ui::tr(font_axis_name(tag)));
+    if let Some(tag) = attr.strip_prefix(bae_model::font_axis::PREFIX) {
+        return axis("Font Axis @0", tag);
+    }
+    // One of BAE up to 0.2.8 ([`OFFSET_AXIS`]).
     if let Some(tag) = attr.strip_prefix(bae_model::schema::TEXT_AXIS_PREFIX) {
-        return bae_ui::tr("Font Axis @0").replace("@0", bae_ui::tr(font_axis_name(tag)));
+        return axis("Font Axis @0 (offset)", tag);
     }
     let fixed = match attr {
         "audio:levels" => "Audio Levels",
@@ -726,6 +734,12 @@ pub(crate) fn goto(ui: &mut Ui, x: f32) {
 /// The least and greatest number of `attr` of the prim at `path`.
 pub(crate) fn value_range(stage: &Stage, path: &PrimPath, attr: &str) -> Option<(f64, f64)> {
     bae_anim::value_range(&stage.prim(path)?, attr)
+}
+
+/// The decimals of a font axis that is only a few long (Skia's Weight, 0.48 to 3.2); `None`: as any.
+pub(crate) fn axis_places(attr: &str, range: Option<(f64, f64)>) -> Option<usize> {
+    let axis = attr.starts_with(bae_model::font_axis::PREFIX);
+    (axis && range.is_some_and(|(least, most)| most - least < 5.0)).then_some(2)
 }
 
 /// How a value editor draws its numbers.
