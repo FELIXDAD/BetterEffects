@@ -24,7 +24,7 @@ shutil.copy2(src,dst/src.name)' "$dest/size.json" "$name"
   if [[ "$RUNNER_OS" == macOS ]]; then
     codesign --force --sign - "$RUNNER_TEMP/for-startup/$name/bae"
   fi
-  if [[ "$name" == selected ]]; then
+  if [[ "$name" == effects ]]; then
     if [[ "$RUNNER_OS" == Windows ]]; then python -m pip install --quiet pillow || true; fi
     "$compiler" "$RUNNER_TEMP/first-frame.py" 2>&1 | tee "$dest/startup.log"
   fi
