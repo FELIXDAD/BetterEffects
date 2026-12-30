@@ -1,0 +1,9 @@
+MACTOOL=
+PICTURES=
+SHELL_TOO=bae
+CRATES="bae-ui-motion bae-media bae-script"
+SHELL_TESTS=""
+LINES_EACH=120
+TESTS="-p bae-script --lib
+-p bae-media --lib -- small
+-p bae-ui-motion --lib -- catalog scriptui menus:: thumbnails project_cells project_rows"
