@@ -2829,6 +2829,10 @@ impl Shell {
             return;
         }
         let language_changed = self.menu_lang != lang;
+        if language_changed && let Some(market) = self.app.resource::<Arc<bae_ui_market::Service>>()
+        {
+            market.language_changed();
+        }
         // (Made anew when somebody sees it, before the first picture: `about_to_wait`.)
         if !language_changed && self.hidden.is_some_and(|(_, hidden)| hidden) {
             return;

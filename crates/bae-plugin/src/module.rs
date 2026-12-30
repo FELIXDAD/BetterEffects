@@ -117,6 +117,7 @@ impl PluginRuntime {
 
     fn files(
         &self,
+        kind: &str,
         which: impl Fn(&crate::PluginManifest) -> &[crate::manifest::FileDecl],
     ) -> Vec<PluginFile> {
         let host = self.host.lock();
@@ -126,14 +127,21 @@ impl PluginRuntime {
                 continue;
             };
             let manifest = &plugin.package.manifest;
-            files.extend(which(manifest).iter().map(|file| PluginFile {
-                plugin: manifest.plugin.id.clone(),
-                plugin_name: manifest.plugin.name.clone(),
-                id: file.id.clone(),
-                name: file.name.clone(),
-                description: file.description.clone(),
-                path: file.file.split('/').fold(root.clone(), |p, s| p.join(s)),
-                panel: file.panel,
+            files.extend(which(manifest).iter().map(|file| {
+                PluginFile {
+                    plugin: manifest.plugin.id.clone(),
+                    plugin_name: manifest.plugin.name.clone(),
+                    id: file.id.clone(),
+                    name: plugin
+                        .package
+                        .locale
+                        .get(&[kind, &file.id, "name"])
+                        .unwrap_or(&file.name)
+                        .to_owned(),
+                    description: file.description.clone(),
+                    path: file.file.split('/').fold(root.clone(), |p, s| p.join(s)),
+                    panel: file.panel,
+                }
             }));
         }
         files
@@ -141,32 +149,22 @@ impl PluginRuntime {
 
     /// The scripts made for After Effects in the loaded plug-ins.
     pub fn ae_scripts(&self) -> Vec<PluginFile> {
-        self.files(|m| &m.ae_scripts)
+        self.files("ae_script", |m| &m.ae_scripts)
     }
 
     /// The animation presets of the loaded plug-ins.
     pub fn presets(&self) -> Vec<PluginFile> {
-        self.files(|m| &m.presets)
+        self.files("preset", |m| &m.presets)
     }
 
     /// Their project templates.
     pub fn templates(&self) -> Vec<PluginFile> {
-        self.files(|m| &m.templates)
+        self.files("template", |m| &m.templates)
     }
 
     /// Their skins, called what they are in the user's language.
     pub fn skins(&self) -> Vec<PluginFile> {
-        let mut skins = self.files(|m| &m.skins);
-        let host = self.host.lock();
-        for skin in &mut skins {
-            let mut plugins = host.plugins();
-            let locale = plugins.find(|p| p.id() == skin.plugin);
-            let locale = locale.map(|p| &p.package.locale);
-            if let Some(name) = locale.and_then(|l| l.get(&["skin", &skin.id, "name"])) {
-                skin.name = name.to_owned();
-            }
-        }
-        skins
+        self.files("skin", |m| &m.skins)
     }
 
     /// The scripts of the loaded plug-ins that are in a menu.
