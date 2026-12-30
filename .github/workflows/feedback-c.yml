@@ -34,7 +34,7 @@ jobs:
         run: |
           set -eo pipefail
           failed=0
-          for pair in base:e92eed13b9b menu:6d5bddb640a pins:72fe57a98c1 selection:5c2235d0675 theme:b0c6c686f01; do
+          for pair in base:e92eed13b9b menu:9583c01fa12 pins:0c49ef747a8 selection:0b0cb60957f theme:167f7d97349; do
             name=${pair%:*}
             git switch --detach "${pair#*:}"
             cargo xtask size --no-breakdown --json "results/$name.json" 2>&1 | tee "results/$name.txt" | tail -22 || failed=1
