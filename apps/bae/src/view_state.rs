@@ -500,6 +500,31 @@ mod tests {
     }
 
     #[test]
+    fn saved_folder_state_distinguishes_all_open_from_an_old_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Folders.bae");
+        let (mut app, mut doc) = app_and_doc();
+        run(&mut doc, "folder.create", json!({"name":"A"}));
+        run(&mut doc, "folder.create", json!({"name":"B","parent":"/A"}));
+        for (view, expected) in [
+            (json!({"comps":[]}), json!(["/A", "/A/B"])),
+            (json!({"closed_folders":["/A/B"]}), json!(["/A/B"])),
+            (json!({"closed_folders":[]}), json!([])),
+        ] {
+            doc.set_manifest_field(MANIFEST_KEY, Some(view));
+            doc.save_as(&path).unwrap();
+            doc.open(&path).unwrap();
+            restore(&mut app, &doc);
+            remember(&app, &mut doc);
+            assert!(!doc.is_dirty());
+            assert_eq!(
+                doc.manifest_field(MANIFEST_KEY).unwrap()["closed_folders"],
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn saved_comps_and_times_come_back() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("View.bae");
