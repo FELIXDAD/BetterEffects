@@ -49,29 +49,34 @@ pub(crate) fn import(cx: &mut PanelContext<'_>) {
     }
 }
 
-/// Imports the AE project at `file` (see [`bae_interop_ae::is_project_file`]).
-pub(crate) fn import_path(cx: &mut PanelContext<'_>, file: &Path) {
-    let file = file.to_owned();
+/// The same relative footage paths for scripts and File > Import.
+pub(crate) fn import_params(file: &Path, project: Option<std::path::PathBuf>) -> serde_json::Value {
     // Footage paths are also written relative to the saved project.
-    let project_dir = cx
-        .resources
-        .get::<bae_ui::files::ProjectFile>()
-        .and_then(|f| f.get())
-        .and_then(|loc| {
-            let packaged = loc
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("baez"));
-            if packaged {
-                loc.parent().map(std::path::Path::to_owned)
-            } else {
-                Some(loc)
-            }
-        });
+    let project_dir = project.and_then(|loc| {
+        let packaged = loc
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("baez"));
+        if packaged {
+            loc.parent().map(std::path::Path::to_owned)
+        } else {
+            Some(loc)
+        }
+    });
     let mut params = json!({ "file": file });
     if let Some(dir) = &project_dir {
         params["project_dir"] = json!(dir);
     }
-    cx.invoke_with("ae.import", params);
+    params
+}
+
+/// Imports the AE project at `file` (see [`bae_interop_ae::is_project_file`]).
+pub(crate) fn import_path(cx: &mut PanelContext<'_>, file: &Path) {
+    let project = cx
+        .resources
+        .get::<bae_ui::files::ProjectFile>()
+        .and_then(|f| f.get());
+    cx.invoke_with("ae.import", import_params(file, project));
+    let file = file.to_owned();
 
     // The report, off the UI thread.
     let project = PrimPath::new("/project").expect("valid");
