@@ -12,7 +12,7 @@ use bae_i18n::tr;
 use bae_platform::AppDirs;
 use bae_platform::cli::{CliSubcommand, SubcommandContext};
 use bae_plugin::PluginManifest;
-use bae_plugin::locale::Locale;
+use bae_plugin::locale::{Locale, ZH};
 use clap::builder::PossibleValuesParser;
 use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
 use serde_json::{Map, Value};
@@ -913,9 +913,9 @@ fn describe(manifest: &PluginManifest, locale: &Locale) -> (String, Fields) {
         .with("id", p.id.as_str())
         .with("version", p.version.to_string())
         .with("name", p.name.as_str())
-        .with("name_zh", locale.get(&["plugin", "name"]))
+        .with("name_zh", locale.of(ZH, &["plugin", "name"]))
         .with("description", p.description.as_str())
-        .with("description_zh", locale.get(&["plugin", "description"]))
+        .with("description_zh", locale.of(ZH, &["plugin", "description"]))
         .with("authors", p.authors.clone())
         .with("license", p.license.clone())
         .with("homepage", p.homepage.clone())
