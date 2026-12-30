@@ -1183,10 +1183,8 @@ mod tests {
         cache.suspect_with(&opacity, |_| None, |_| false);
         assert!(!cache.bring_back(&key(100), 8));
         assert!(cache.bring_back(&key(100), 7) && cache.bring_back(&key(200), 7));
-        assert_eq!(
-            (cache.get(&key(100)), cache.get(&key(200))),
-            (Some(&100), Some(&200))
-        );
+        assert_eq!(cache.get(&key(100)), Some(&100));
+        assert_eq!(cache.get(&key(200)), Some(&200));
         assert_eq!((cache.stats().bytes, cache.stats().aside), (40, 10));
         // No room: what was set aside goes first.
         for t in [300, 400] {
