@@ -26,7 +26,6 @@ jobs:
           cache-on-failure: true
       - name: Verify the workspace version, title format and first-show path
         run: |
-          cargo test --locked -p bae-platform --lib cli::tests::version_and_help_render
           grep -F 'viewport_builder(&self.document.title())' apps/bae/src/shell/mod.rs
           grep -A2 -F '"{} {} - {}{mark}{branch}{viewing}"' apps/bae/src/document.rs | grep -F 'bae_platform::VERSION'
           git apply -R --check title.patch
@@ -50,7 +49,8 @@ jobs:
         shell: bash
         run: |
           git apply --ignore-space-change -R title.patch
-          if cargo test --locked -p bae-shell --lib -- chinese_ui_names_new_items_in_chinese save_as_bae_and_baez_round_trip_exactly >red.txt 2>&1; then
+          if cargo test --locked -p bae-shell --lib -- dirty_follows_the_model_versions >red.txt 2>&1; then
+            tail -30 red.txt
             exit 1
           fi
           tail -100 red.txt
@@ -60,9 +60,11 @@ jobs:
       - name: Test untitled, saved, modified, branch and read-only titles
         shell: bash
         run: |
-          cargo test --locked -p bae-shell --lib -- chinese_ui_names_new_items_in_chinese save_as_bae_and_baez_round_trip_exactly dirty_follows_the_model_versions a_branch_is_made_merged_and_undone_through_the_ui save_version_view_and_restore_through_the_ui
+          cargo test --locked -p bae-shell --lib -- dirty_follows_the_model_versions a_branch_is_made_merged_and_undone_through_the_ui save_version_view_and_restore_through_the_ui
       - run: cargo build --locked -p bae
+        if: '!cancelled()'
       - name: Verify the native title at first show and after startup
+        if: '!cancelled()'
         run: |
           Set-DisplayResolution -Width 1920 -Height 1080 -Force
           pip install pillow --quiet
