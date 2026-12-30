@@ -1,0 +1,10 @@
+mac: of bac58e8afcedff56c259f36b730c5f9fdbe8cea2 (Merge update/without-revocation-answer into try/0211e (#3162: an old curl does n), 02:46 UTC
+ok 29s clippy
+ok 35s  -p bae-update: 29 passed, 0 failed, 1 ignored
+ok 28s  -p bae-market: 36 passed, 0 failed, 1 ignored
+ok 156s  -p bae-interop-ae: 340 passed, 0 failed, 0 ignored
+ok 241s  -p bae-media --lib: 225 passed, 0 failed, 7 ignored
+ok 16s  -p bae-media --test decoder_component: 0 passed, 0 failed, 6 ignored
+RED nothing was tested: no test is called that ( -p bae-media --test decoder_component)
+ok 199s  -p bae-ui-market: 8 passed, 0 failed, 0 ignored
+mac: done, 11 minutes, 02:57 UTC
