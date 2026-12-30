@@ -1,0 +1,88 @@
+name: Feedback Windows window checks
+on:
+  push:
+    branches: [tmp/feedback-1230b-windows]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: |
+          rustup show
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet comtypes pillow
+          New-Item -Type Directory -Force results, work/home, work/bae, work/scene
+          "FEEDBACK_DIR=$pwd\work\scene" >> $env:GITHUB_ENV
+          "BAE_HOME=$pwd\work\bae" >> $env:GITHUB_ENV
+          "HOME=$pwd\work\home" >> $env:GITHUB_ENV
+          "CARGO_HOME=$env:USERPROFILE\.cargo" >> $env:GITHUB_ENV
+          "RUSTUP_HOME=$env:USERPROFILE\.rustup" >> $env:GITHUB_ENV
+      - name: Confirm old project state and synchronous AE Save As
+        shell: bash
+        run: |
+          set -o pipefail
+          git restore --source=cbfc64ae130 -- apps/bae/src/view_state.rs crates/bae-host/src/view.rs crates/bae-ui-motion/src/project.rs crates/bae-ui-motion/src/session.rs crates/bae-ui-motion/src/session/moves.rs
+          trap 'git restore --source=HEAD -- apps/bae/src/view_state.rs crates/bae-host/src/view.rs crates/bae-ui-motion/src/project.rs crates/bae-ui-motion/src/session.rs crates/bae-ui-motion/src/session/moves.rs' EXIT
+          if cargo test --locked -p bae-shell --lib -- aep_saves_on_the_worker_and_later_edits_stay_dirty saved_folder_state_distinguishes --test-threads=1 >results/red.log 2>&1; then
+            exit 1
+          fi
+          tail -45 results/red.log
+          grep -F 'assertion failed: doc.is_saving()' results/red.log
+          grep -F 'saved_folder_state_distinguishes_all_open_from_an_old_project ... FAILED' results/red.log
+      - name: Test folder views and project file round trips
+        if: always()
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p bae-shell --lib -- saved_folder_state_distinguishes saved_comps_and_times_come_back an_ae_project_opens_with_the_comps --test-threads=1 2>&1 | tee results/folders.log | tail -50
+      - name: Check desktop lint
+        if: always()
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 | tee results/shell.log | tail -70
+      - name: Build the measured application
+        if: always()
+        run: |
+          python instrument.py
+          if ($LASTEXITCODE) { exit 1 }
+          cargo build --locked -p bae
+      - name: Use the real composition and project panels
+        if: always()
+        run: python tools/windows/feedback_window.py target/debug/bae.exe results/window
+      - name: Build a large project and measure storage
+        if: always()
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p bae-host --test feedback_save -- --nocapture 2>&1 | tee results/storage.log | tail -75
+      - name: Send Ctrl+S followed by pointer input
+        if: always()
+        run: python tools/windows/save_window.py target/debug/bae.exe results/timing | Tee-Object -FilePath results/timing.log
+      - name: Profile Save As and auto-save jobs
+        if: always()
+        shell: bash
+        run: |
+          set -o pipefail
+          cat save_as.rs >> apps/bae/src/document/aep.rs
+          cargo test --locked -p bae-shell --lib -- measure_feedback_background_steps --nocapture 2>&1 | tee results/save-as.log | tail -65
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: feedback-windows
+          path: |
+            results/*.log
+            results/window/*.png
+            results/timing/*/*.png
+          retention-days: 3
