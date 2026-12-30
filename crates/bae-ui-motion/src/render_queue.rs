@@ -895,6 +895,7 @@ pub struct QueueOutput {
     /// ([`bae_render::export::ExportSettings::color_space`]); empty: the working space.
     pub color_space: String,
     pub preserve_rgb: bool,
+    pub embed_profile: bool,
     pub output_profile: String,
     pub linear_light: Option<bool>,
     /// Resize and Crop.
@@ -1032,6 +1033,7 @@ impl QueueOutput {
             start_number: None,
             color_space: String::new(),
             preserve_rgb: false,
+            embed_profile: false,
             output_profile: String::new(),
             linear_light: None,
             geometry: OutputGeometry::default(),
@@ -1061,6 +1063,7 @@ impl QueueOutput {
             && self.start_number.is_none()
             && self.color_space.is_empty()
             && !self.preserve_rgb
+            && !self.embed_profile
             && self.output_profile.is_empty()
             && self.linear_light.is_none()
             && !self.geometry.resize
@@ -1943,6 +1946,7 @@ fn export_settings(
     }
     settings.color_space.clone_from(&job.color_space);
     settings.preserve_rgb = job.preserve_rgb;
+    settings.embed_profile = job.embed_profile;
     settings.output_profile.clone_from(&job.output_profile);
     settings.linear_light = job.linear_light;
     let g = &job.geometry;
@@ -4844,6 +4848,34 @@ mod tests {
             original
         );
         legacy.apply(&mut module);
+        assert_eq!(
+            export_settings(&module, "image.png".into(), None, None),
+            original
+        );
+    }
+
+    #[test]
+    fn output_embedding_is_opt_in_and_old_templates_restore_identical_settings() {
+        let mut module =
+            QueueOutput::new(ExportFormat::Png, "image.png".into(), Default::default());
+        let original = export_settings(&module, "image.png".into(), None, None);
+        let mut old = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        assert!(old.get("embed_profile").is_none());
+        let legacy: templates::Output = serde_json::from_value(old.clone()).unwrap();
+        old["embed_profile"] = serde_json::json!(true);
+        let custom: templates::Output = serde_json::from_value(old).unwrap();
+        custom.apply(&mut module);
+        assert!(!legacy.matches(&module));
+        assert_eq!(
+            serde_json::to_value(templates::Output::capture(&module)).unwrap()["embed_profile"],
+            true
+        );
+        assert_ne!(
+            export_settings(&module, "image.png".into(), None, None),
+            original
+        );
+        legacy.apply(&mut module);
+        assert!(module.plain());
         assert_eq!(
             export_settings(&module, "image.png".into(), None, None),
             original

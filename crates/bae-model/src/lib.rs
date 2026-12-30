@@ -29,6 +29,7 @@ pub mod essential;
 mod event;
 pub mod font_axis;
 pub mod gradient;
+pub mod icc;
 mod ids;
 mod json;
 mod kept;

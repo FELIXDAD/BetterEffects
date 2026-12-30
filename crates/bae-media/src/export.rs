@@ -1088,7 +1088,15 @@ impl SequenceWriter {
         let frame = convert_frame_cow(frame, PixelFormat::Rgba8, AlphaMode::Opaque);
         let rgb = drop_alpha(&frame.data);
         let mut out = Vec::with_capacity(rgb.len() / 8);
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100))
+        use image::ImageEncoder as _;
+        let mut encoder =
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100));
+        if let Some(profile) = &self.settings.color.icc_profile {
+            encoder
+                .set_icc_profile(profile.to_vec())
+                .map_err(|e| MediaError::decode(path, e))?;
+        }
+        encoder
             .encode(
                 &rgb,
                 frame.width,
@@ -1151,7 +1159,14 @@ impl SequenceWriter {
         } else {
             data.len() / 4
         });
-        let mut encoder = png::Encoder::new(&mut out, s.width, s.height);
+        let mut info = png::Info::with_size(s.width, s.height);
+        info.icc_profile = s
+            .color
+            .icc_profile
+            .as_deref()
+            .map(std::borrow::Cow::Borrowed);
+        let mut encoder =
+            png::Encoder::with_info(&mut out, info).map_err(|e| MediaError::decode(path, e))?;
         encoder.set_color(if s.has_alpha() {
             png::ColorType::Rgba
         } else {
@@ -1176,6 +1191,7 @@ impl SequenceWriter {
             }
         }
         match s.color.transfer {
+            _ if s.color.icc_profile.is_some() => {}
             TransferFunction::Srgb if matches!(s.color.primaries, ColorPrimaries::Bt709) => {
                 encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
             }
@@ -1243,23 +1259,45 @@ impl SequenceWriter {
         } else {
             2
         };
+        // TIFF 34675 stores an UNDEFINED byte string, including the ICC header.
+        struct Profile<'a>(&'a [u8]);
+        impl tiff::encoder::TiffValue for Profile<'_> {
+            const BYTE_LEN: u8 = 1;
+            const FIELD_TYPE: tiff::tags::Type = tiff::tags::Type::UNDEFINED;
+            fn count(&self) -> usize {
+                self.0.len()
+            }
+            fn data(&self) -> std::borrow::Cow<'_, [u8]> {
+                std::borrow::Cow::Borrowed(self.0)
+            }
+        }
+        macro_rules! write {
+            ($kind:ty, $samples:expr) => {{
+                let mut image = tiff.new_image::<$kind>(w, h).map_err(err)?;
+                if s.has_alpha() {
+                    image
+                        .encoder()
+                        .write_tag(Tag::ExtraSamples, extra)
+                        .map_err(err)?;
+                }
+                if let Some(profile) = &s.color.icc_profile {
+                    image
+                        .encoder()
+                        .write_tag(Tag::IccProfile, Profile(profile))
+                        .map_err(err)?;
+                }
+                image.write_data($samples).map_err(err)?;
+            }};
+        }
         if float {
             let samples: std::borrow::Cow<'_, [f32]> = match bytemuck::try_cast_slice(&frame.data) {
                 Ok(slice) => std::borrow::Cow::Borrowed(slice),
                 Err(_) => std::borrow::Cow::Owned(bytemuck::pod_collect_to_vec(&frame.data)),
             };
             if s.has_alpha() {
-                let mut image = tiff
-                    .new_image::<colortype::RGBA32Float>(w, h)
-                    .map_err(err)?;
-                image
-                    .encoder()
-                    .write_tag(Tag::ExtraSamples, extra)
-                    .map_err(err)?;
-                image.write_data(&samples).map_err(err)?;
+                write!(colortype::RGBA32Float, &samples);
             } else {
-                tiff.write_image::<colortype::RGB32Float>(w, h, &drop_alpha(&samples))
-                    .map_err(err)?;
+                write!(colortype::RGB32Float, &drop_alpha(&samples));
             }
         } else if sixteen {
             // Native-endian samples; the encoder writes the matching byte order.
@@ -1268,26 +1306,14 @@ impl SequenceWriter {
                 Err(_) => std::borrow::Cow::Owned(bytemuck::pod_collect_to_vec(&frame.data)),
             };
             if s.has_alpha() {
-                let mut image = tiff.new_image::<colortype::RGBA16>(w, h).map_err(err)?;
-                image
-                    .encoder()
-                    .write_tag(Tag::ExtraSamples, extra)
-                    .map_err(err)?;
-                image.write_data(&samples).map_err(err)?;
+                write!(colortype::RGBA16, &samples);
             } else {
-                tiff.write_image::<colortype::RGB16>(w, h, &drop_alpha(&samples))
-                    .map_err(err)?;
+                write!(colortype::RGB16, &drop_alpha(&samples));
             }
         } else if s.has_alpha() {
-            let mut image = tiff.new_image::<colortype::RGBA8>(w, h).map_err(err)?;
-            image
-                .encoder()
-                .write_tag(Tag::ExtraSamples, extra)
-                .map_err(err)?;
-            image.write_data(&frame.data).map_err(err)?;
+            write!(colortype::RGBA8, &frame.data);
         } else {
-            tiff.write_image::<colortype::RGB8>(w, h, &drop_alpha(&frame.data))
-                .map_err(err)?;
+            write!(colortype::RGB8, &drop_alpha(&frame.data));
         }
         Ok(out.into_inner())
     }

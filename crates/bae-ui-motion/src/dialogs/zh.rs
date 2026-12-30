@@ -285,6 +285,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "此格式不支持嵌入式配置文件。",
     ),
     (
+        "The output color space will be embedded.",
+        "将嵌入输出色彩空间。",
+    ),
+    (
         "The output color space will not be embedded.",
         "不会嵌入输出色彩空间。",
     ),
