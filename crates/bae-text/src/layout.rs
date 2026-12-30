@@ -1315,6 +1315,8 @@ fn with_faux_as_drawn<'a>(fonts: &mut FontSystem, doc: &'a TextDocument) -> Cow<
             continue;
         }
         match fonts.resolve(&style.font) {
+            // (After Effects has its own for emoji.)
+            FontMatch::Missing if style.font == crate::named::EMOJI => {}
             FontMatch::Missing => plain.push(start..end),
             FontMatch::Found(face) if face.instance.is_some() => {
                 let text: String = chars[start..end].iter().collect();
