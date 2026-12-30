@@ -1,0 +1,39 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  editor:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: |
+          mkdir -p results
+          set -o pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          pip install -q pillow comtypes
+          cargo build --locked -p bae-aex-runner --example asks_first 2>&1 | tee results/probe.txt
+          cargo build --locked -p bae -p bae-aex-runner --bins 2>&1 | tee results/build.txt
+          powershell -c "Set-DisplayResolution -Width 1920 -Height 1080 -Force" || true
+          gzip -dc crates/bae-interop-ae/tests/aep/eyes.aep.gz > eyes.aep
+          rc=0
+          for m in pointer big sequence arb idle; do
+            timeout 480 python -u tools/windows/cases.py target/debug/bae.exe eyes.aep target/debug/examples/asks_first.dll "$m" 2>&1 | tee results/$m.txt || rc=1
+          done
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: editors
+          path: |
+            results/*.txt
+            results/*/probe.txt
+            results/*/*/bae.txt
+            results/*/*/*.png
+          retention-days: 2

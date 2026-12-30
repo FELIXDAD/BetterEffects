@@ -1,0 +1,124 @@
+"""GitHub-hosted Windows VM only. Uses the repository's real mouse and menus."""
+from plugin_asks import NAME,EFFECT,SEEN,button,bar,windows_called,Mouse,picked,Bae,U,Results,until,press
+from use_mouse import EMPTY
+from pathlib import Path
+from PIL import ImageGrab
+import os,sys,time,json,shutil
+
+assert os.environ.get('GITHUB_ACTIONS')=='true'
+exe,project,plugin,mode=sys.argv[1:]
+out=Path('results',mode).resolve()
+out.mkdir(parents=True)
+log=out/'probe.txt'
+log.with_suffix('.editor').write_text('opens')
+plugins=out/'fx'
+plugins.mkdir()
+shutil.copy(plugin,plugins/'asks_first.aex')
+os.environ.update(BAE_AEX_PLUGIN_PATH=str(plugins),BAE_AEX_ONLY_PLUGIN_PATH='1',BAE_TEST_ASKS=str(log),BAE_PROBE_CASE=mode)
+results=Results()
+def check(good,s):results.add(bool(good),mode+' '+s)
+def lines():return log.read_text(errors='replace').splitlines() if log.exists() else []
+def run(name,file):
+    global bae,d
+    folder=out/name
+    folder.mkdir()
+    bae=Bae(os.path.abspath(exe),str(folder),{'previews.cache_frames_when_idle':False},'info')
+    until(bae.endpoint,60,'endpoint')
+    bae.prepared(40)
+    bae.front()
+    d=Mouse(bae,str(out/'dummy.png'))
+    print(d.open(os.path.abspath(file)),flush=True)
+    bae.front()
+def layers():
+    return d.script(SEEN).partition('"result":"')[2].partition('"')[0]
+def color():
+    image=ImageGrab.grab().convert('RGB')
+    w,h=image.size
+    area=image.crop((w//5,h//9,4*w//5,2*h//3))
+    colors=area.getcolors(area.width*area.height)
+    return (sum(n for n,(r,g,b) in colors if r<30 and b>222 and g<32),sum(n for n,(r,g,b) in colors if r>222 and b>222 and g<32))
+def expect(label,v,wait=10):
+    start=time.monotonic()
+    while True:
+        counts=color()
+        good=counts[v]>1500 and counts[1-v]<500
+        if good or time.monotonic()-start>wait:break
+        time.sleep(.15)
+    check(good,f'{label} blue/magenta {counts} in {time.monotonic()-start:.3f}s')
+    bae.shot(label)
+    print(label,layers(),lines()[-7:],flush=True)
+    return good
+def end():
+    bae.process.kill()
+    bae.process.wait(timeout=20)
+    bae.log.close()
+    time.sleep(1)
+def answer(name):
+    d.ready(picked("Blue"))
+    rect=until(bar,25,None)
+    assert rect,'bar not drawn'
+    where=((rect[0]+rect[2])/2,(rect[1]+rect[3])/2)
+    d.hand.click(where)
+    box=until(lambda:windows_called(NAME),30,None)
+    assert box,'no editor'
+    time.sleep(.5)
+    bae.shot(name)
+    check(len(box)==1 and box[0]==U.GetForegroundWindow(),name+' editor in front')
+    t=time.monotonic()
+    d.hand.click(button(box[0],name))
+    until(lambda:not windows_called(NAME),30,'closed')
+    until(lambda:U.GetForegroundWindow()==bae.window,30,'BAE in front')
+    print(name,'back in',time.monotonic()-t,flush=True)
+def main():
+    run('edit',project)
+    print(d.script(EMPTY+"""var c=app.project.items.addComp("MOUSE",400,300,1,4,25);
+    var b=c.layers.addSolid([0,0,1],"Blue",200,160,1,4); c.openInViewer(); c.time=0.6; "made";""")[:300])
+    until(lambda:d.rects("“Blue” · Duration Bar$"),40,"Blue")
+    d.ready(picked("Blue"))
+    d.menu("Effect","BAE",EFFECT)
+    until(lambda:EFFECT in layers(),30,'added')
+    d.settle()
+    check(not windows_called(NAME),'no editor on add')
+    expect('before',0)
+    answer('Cancel')
+    time.sleep(2)
+    expect('cancel',0)
+    check(not windows_called(NAME) and EFFECT in layers(),'cancelled and stays closed')
+    answer('OK')
+    changed=expect('commit',1,40 if mode=='big' else 12)
+    time.sleep(2)
+    check(not windows_called(NAME),'closed after OK')
+    if mode=='idle':check(any('idle committed' in x for x in lines()),'ran delayed idle hook')
+    if changed:
+        press('Ctrl+Z')
+        expect('undo',0,30)
+        check(EFFECT in layers(),'undo kept the effect')
+        press('Ctrl+Shift+Z')
+        expect('redo',1,30)
+    else:
+        check(False,'commit did not reach viewer, cannot verify undo')
+    save=out/'test.bae'
+    print('save',d.script('app.project.save(new File('+json.dumps(save.as_posix())+')); 1')[:300])
+    until(lambda:save.exists() and save.stat().st_size>500,80,'saved')
+    time.sleep(2)
+    print('saved bytes',save.stat().st_size,flush=True)
+    check(not windows_called(NAME),'closed after save')
+    end()
+    run('reopen',save)
+    d.ready(picked("Blue"))
+    expect('reopened',1,30 if mode=='big' else 10)
+    check(EFFECT in layers(),'effect on reopened layer')
+    time.sleep(2)
+    check(not windows_called(NAME),'closed on reopen')
+    allsaid=lines()
+    def pids(end):return {s.split()[0] for s in allsaid if s.endswith(' '+end)}
+    check(pids('OK') and pids('render 1')-pids('OK'),'renderer in another process')
+    if mode=='big':check(pids('restored 1 bytes 41943040')-pids('OK'),'40 MiB path and tail read in another process')
+    check(len([s for s in allsaid if s.endswith(' OK')])==len([s for s in allsaid if s.endswith(' Cancel')])==1,'one answer of each')
+    print('RESULT failed:',results.failed,flush=True)
+    return 1 if results.failed else 0
+try:sys.exit(main())
+finally:
+    if 'bae' in globals() and bae.process.poll() is None:
+        bae.shot('end')
+        end()
