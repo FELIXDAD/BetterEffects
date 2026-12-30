@@ -1054,7 +1054,7 @@ impl OutputModule {
             }
         }
         let shown = dialog::window(ctx, id, tr("Output Module Settings"), |ui| {
-            self.body(ui, size)
+            self.body(ui, size, &working)
         });
         if sub_open {
             return true;
@@ -1113,7 +1113,12 @@ impl OutputModule {
 
     /// Main Options / Color, laid out at AE 26's positions (window 625 ×
     /// 749 pt, group boxes 40 pt in).
-    fn body(&mut self, ui: &mut Ui, size: Option<[u32; 2]>) -> Outcome {
+    fn body(
+        &mut self,
+        ui: &mut Ui,
+        size: Option<[u32; 2]>,
+        working: &bae_color::WorkingSpace,
+    ) -> Outcome {
         ui.set_width(585.0);
         dialog::tabs(ui, &mut self.tab, &[tr("Main Options"), tr("Color")]);
         ui.add_space(12.0);
@@ -1130,7 +1135,7 @@ impl OutputModule {
                 if self.tab == 0 {
                     self.main_options(ui, size);
                 } else {
-                    self.color_tab(ui, &working);
+                    self.color_tab(ui, working);
                 }
             });
         dialog::buttons(ui, true)
