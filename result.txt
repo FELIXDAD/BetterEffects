@@ -1,0 +1,6 @@
+mac-b: of 40162116c3ddc468dfd6237ac9383bd191e7f8eb (Merge fix/roto-corrections-stay into try/0211b (#3090: try)), 00:43 UTC
+ok 458s  -p bae-text: 113 passed, 0 failed, 1 ignored
+ok 113s  -p bae-gpu: 55 passed, 0 failed, 0 ignored
+ok 473s  -p bae-render: 464 passed, 0 failed, 11 ignored
+ok 441s  -p bae-effects --test adjustment_edges --test adjustment_modes --test whole_layers --test kept_pictures --test generate --test cc --test matte --test old_software_card --test channel_3d --test color_3 --test distort --test color_correction: 139 passed, 0 failed, 3 ignored
+mac-b: done, 24 minutes, 01:08 UTC
