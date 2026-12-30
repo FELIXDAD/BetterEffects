@@ -31,6 +31,8 @@ impl Asks {
 /// Native editors may request frames on worker threads. Each checkout owns
 /// its pixels until check-in, even when multiple images are held at once.
 pub(crate) struct Session {
+    interaction: Option<bae_aex_host::ipc::Interaction>,
+    pub(super) context: usize,
     controls: bae_aex_host::ipc::ParamControls,
     /// The parameters it set through their streams, not in the list it was given.
     streamed: std::collections::BTreeSet<u32>,
@@ -44,6 +46,8 @@ pub(crate) struct Session {
 impl Session {
     pub(crate) fn new(asks: Asks) -> Self {
         Self {
+            interaction: None,
+            context: 0,
             controls: Default::default(),
             streamed: Default::default(),
             frames: std::sync::Mutex::new(asks.frames),
@@ -122,6 +126,19 @@ pub(crate) fn owner() -> Option<*mut c_void> {
 pub(crate) unsafe extern "C" fn main_hwnd(out: *mut c_void) -> ae::A_Err {
     // SAFETY: this suite takes the same HWND out pointer as get_platform_data.
     unsafe { get_platform_data(std::ptr::null_mut(), ae::PF_PlatData_MAIN_WND as _, out) }
+}
+
+/// A tool query has no context handle. An effect query must name this event's
+/// context. Compare handles without dereferencing a foreign or stale one.
+pub(super) fn interaction(
+    context: Option<ae::PF_ContextH>,
+) -> Option<bae_aex_host::ipc::Interaction> {
+    // SAFETY: called by the plug-in during its command, on its UI thread.
+    let session = unsafe { running() }?.dialog.as_deref()?;
+    if context.is_some_and(|h| h.is_null() || h as usize != session.context) {
+        return None;
+    }
+    session.interaction
 }
 
 /// An application that can show windows, without an icon in the Dock.
@@ -411,6 +428,7 @@ impl Module {
             }
         }
         let mut session = Session::new(asks);
+        session.interaction = dialog.interaction;
         if let DialogAction::Event(event) = dialog.action {
             session.pointer = events::point(event.point);
         }
@@ -679,6 +697,7 @@ pub(super) mod tests {
     pub(in crate::host) fn dialog(action: DialogAction, values: Vec<ParamValue>) -> Dialog {
         Dialog {
             action,
+            interaction: None,
             instance: 1,
             owner: 0,
             at: FrameTime {

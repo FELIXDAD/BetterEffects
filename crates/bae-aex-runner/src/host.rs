@@ -723,19 +723,21 @@ unsafe extern "C" fn force_rerender(
     ae::PF_Err_NONE as ae::PF_Err
 }
 
-/// PF_EffectIsActiveOrEnabled: an effect the runner renders is on.
+/// PF_EffectIsActiveOrEnabled only knows this event's live context.
 unsafe extern "C" fn effect_is_active(
-    _: ae::PF_ContextH,
+    context: ae::PF_ContextH,
     enabled: *mut ae::PF_Boolean,
 ) -> ae::PF_Err {
     // SAFETY: the plug-in's out value.
-    match unsafe { enabled.as_mut() } {
-        Some(out) => {
-            *out = 1;
-            ae::PF_Err_NONE as ae::PF_Err
-        }
-        None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
-    }
+    let Some(out) = (unsafe { enabled.as_mut() }) else {
+        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+    };
+    let state = dialog::interaction(Some(context));
+    *out = state.is_some_and(|s| s.enabled).into();
+    state.map_or_else(
+        || crate::gaps::unavailable("PF_EffectIsActiveOrEnabled"),
+        |_| 0,
+    )
 }
 
 static ADV_ITEM_SUITE1: ae::PF_AdvItemSuite1 = ae::PF_AdvItemSuite1 {
@@ -11170,10 +11172,10 @@ pub(crate) mod tests {
         let adv = acquired(ae::kPFAdvItemSuite, ae::kPFAdvItemSuiteVersion1).unwrap();
         // SAFETY: the table acquire_suite gave.
         let adv = unsafe { &*adv.cast::<ae::PF_AdvItemSuite1>() };
-        let mut on = 0;
+        let mut on = 7;
         // SAFETY: an out value.
-        unsafe { adv.PF_EffectIsActiveOrEnabled.unwrap()(std::ptr::null_mut(), &mut on) };
-        assert_eq!(on, 1);
+        let err = unsafe { adv.PF_EffectIsActiveOrEnabled.unwrap()(std::ptr::null_mut(), &mut on) };
+        assert_eq!((err, on), (515, 0));
     }
 
     #[cfg(windows)]

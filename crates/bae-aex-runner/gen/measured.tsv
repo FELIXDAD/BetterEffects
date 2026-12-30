@@ -68,6 +68,7 @@ field	PF_PreRenderInput	output_request	20-aex-compat: how much is asked for (not
 field	PF_SmartRenderInput	device_index	20-aex-compat: params and output in SMART_RENDER
 in_flags	PF_InFlag	PF_InFlag_PROJECT_IS_RENDER_ONLY	20-aex-compat: sequence data for rendering
 parameter flag	PF_ParamFlag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	aex-compat 3.16: two parameters set to the same solid
+suite	AE Plugin Helper Suite	PF_GetCurrentTool	aex-compat 3.16: selection in USER_CHANGED_PARAM
 suite	AEGP Camera Suite	AEGP_GetCameraFilmSize	20-aex-compat: which streams a layer has
 suite	AEGP Camera Suite	AEGP_GetCameraType	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Camera Suite	AEGP_GetDefaultCameraDistanceToImagePlane	20-aex-compat: what the comp, its layers and saved values answer

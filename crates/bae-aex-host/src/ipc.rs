@@ -1531,6 +1531,9 @@ pub type ParamControls = std::collections::BTreeMap<u32, ParamUi>;
 pub struct Dialog {
     /// Action at the current layer time.
     pub action: DialogAction,
+    /// State of the effect and tool at the time of this interaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interaction: Option<Interaction>,
     /// Which use of the effect it is: what the plug-in keeps for a control from
     /// one [`DialogAction::Event`] to the next.
     pub instance: u64,
@@ -1548,6 +1551,15 @@ pub struct Dialog {
     pub comp: Vec<CompLayer>,
     /// Comp settings, animation and masks.
     pub context: FrameContext,
+}
+
+/// What the host can report to an effect during an interaction.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Interaction {
+    /// The effect's own switch.
+    pub enabled: bool,
+    /// The selection tool was active. Other tools have no measured mapping yet.
+    pub selection: bool,
 }
 
 /// One interaction's changes, indexed like the selector's parameter list.
@@ -3563,6 +3575,7 @@ mod tests {
             };
             let dialog = Dialog {
                 action,
+                interaction: None,
                 instance: 1,
                 owner: 0,
                 at,

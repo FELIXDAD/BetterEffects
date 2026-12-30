@@ -14,7 +14,7 @@ pub(super) struct Question {
     stage: bae_model::Stage,
     base: Option<std::path::PathBuf>,
     /// The window a plug-in's own one belongs to (Windows).
-    owner: usize,
+    owner: dialog::Window,
     /// It may look at the layer.
     draws: Draws,
 }
@@ -162,7 +162,7 @@ impl Shell {
             },
             stage: self.document.stage().reading_copy(),
             base: self.project_folder(),
-            owner: self.owner_window().unwrap_or_default(),
+            owner: self.plug_in_window(self.owner_window().unwrap_or_default()),
             draws: self.draws_for_plug_ins(),
         };
         let questions = self.aex_questions.get_or_insert_with(|| {
@@ -187,6 +187,14 @@ impl Shell {
         return dialogs::hwnd(&_view.window).map(|h| h.0 as usize);
         #[cfg(not(windows))]
         Some(0)
+    }
+
+    fn plug_in_window(&self, owner: usize) -> dialog::Window {
+        let selection = self
+            .app
+            .resource::<bae_ui_motion::SharedTools>()
+            .is_some_and(|tools| tools.current() == bae_ui_motion::Tool::Selection);
+        dialog::Window { owner, selection }
     }
 
     fn draws_for_plug_ins(&self) -> Draws {
@@ -330,6 +338,7 @@ impl Shell {
             self.set_notice(tr("Could not get the parent window for the plug-in.").to_owned());
             return;
         };
+        let owner = self.plug_in_window(owner);
         let base = self
             .document
             .location()
@@ -353,7 +362,7 @@ impl Shell {
                 let result = snapshot().map_err(|e| e.to_string()).and_then(|stage| {
                     let mut drawing = Drawing::None;
                     let draws = || draws.on(&mut drawing);
-                    dialog::run(&stage, request, owner, allow_foreground, draws, base)
+                    dialog::run_in_window(&stage, request, owner, allow_foreground, draws, base)
                 });
                 let _ = proxy.send_event(UserEvent::AexDialog(Box::new(result)));
             });
@@ -482,7 +491,7 @@ fn answer(questions: &std::sync::mpsc::Receiver<Question>, proxy: &Proxy) {
             allow_foreground(pid);
             watch.start(pid, name);
         };
-        let result = dialog::run(
+        let result = dialog::run_in_window(
             &question.stage,
             question.request,
             question.owner,

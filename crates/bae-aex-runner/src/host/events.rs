@@ -78,13 +78,17 @@ pub(super) static CUSTOM_UI_SUITE: ae::PF_EffectCustomUISuite2 = ae::PF_EffectCu
     PF_GetContextAsyncManager: Some(crate::aegp::later::manager),
 };
 
-/// Which of AE's tools is chosen: a control in Effect Controls only ever sees
-/// the arrow.
+/// Report the selection tool only when the host confirms it.
 unsafe extern "C" fn tool(out: *mut ae::PF_SuiteTool) -> ae::PF_Err {
     if out.is_null() {
         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
     }
-    // SAFETY: the plug-in's out value.
+    if !dialog::interaction(None).is_some_and(|state| state.selection) {
+        // SAFETY: the plug-in's out value.
+        unsafe { out.write(ae::PF_SuiteTool_NONE as _) };
+        return crate::gaps::unavailable("PF_GetCurrentTool");
+    }
+    // SAFETY: the plug-in's out value. AE 26.2.1 reported 1 for the arrow.
     unsafe { out.write(ae::PF_SuiteTool_ARROW as _) };
     ae::PF_Err_NONE as ae::PF_Err
 }
@@ -268,6 +272,9 @@ impl Module {
         editor: &mut Editor,
         flat: &mut bool,
     ) -> Result<DialogResult, Error> {
+        if let Some(session) = call.dialog.as_mut() {
+            session.context = (&raw mut editor.context.pointer) as usize;
+        }
         let mut data = self.frame_in_data(call, when);
         let frame = call.frame.as_mut().unwrap();
         let control = |d: &&ae::PF_ParamDef| d.ui_flags & OWN_CONTROL != 0;
@@ -814,6 +821,67 @@ pub(super) mod tests {
 
     /// How many contexts are open.
     static OPEN: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+    /// Ask through the suites while the editor's context is live.
+    #[test]
+    fn event_answers_follow_the_current_effect_and_tool() {
+        static ANSWERS: std::sync::Mutex<Vec<[i32; 6]>> = std::sync::Mutex::new(Vec::new());
+        unsafe extern "C" fn probe(
+            cmd: ae::PF_Cmd,
+            input: *mut ae::PF_InData,
+            out: *mut ae::PF_OutData,
+            params: ae::PF_ParamList,
+            output: *mut ae::PF_LayerDef,
+            extra: *mut c_void,
+        ) -> ae::PF_Err {
+            // SAFETY: the command gives the event and both suite tables.
+            unsafe {
+                if cmd as u32 == ae::PF_Cmd_EVENT as u32 {
+                    let event = &*extra.cast::<ae::PF_EventExtra>();
+                    if event.e_type as i64 == ae::PF_Event_DO_CLICK as i64 {
+                        let adv: &ae::PF_AdvItemSuite1 = suite(&*input, ae::kPFAdvItemSuite, 1);
+                        let helper: &ae::PF_HelperSuite1 = suite(&*input, ae::kPFHelperSuite, 1);
+                        let enabled = adv.PF_EffectIsActiveOrEnabled.unwrap();
+                        let (mut current, mut other, mut tool) = (7, 7, -1);
+                        let a = enabled(event.contextH, &mut current);
+                        let mut foreign = std::ptr::null_mut();
+                        let b = enabled(&mut foreign, &mut other);
+                        let c = helper.PF_GetCurrentTool.unwrap()(&mut tool);
+                        ANSWERS.lock().unwrap().push([
+                            a,
+                            current.into(),
+                            b,
+                            other.into(),
+                            c,
+                            tool as i32,
+                        ]);
+                    }
+                }
+                bar(cmd, input, out, params, output, extra)
+            }
+        }
+        let _canvas = canvas();
+        let module = set_up("State", probe);
+        let mut editors = Editors::default();
+        for (enabled, selection) in [(true, true), (false, false), (true, true)] {
+            let event = event(UiEventKind::Click, 2, 1);
+            let mut question = dialog(DialogAction::Event(event), vec![ParamValue::Float(0.0)]);
+            question.interaction = Some(bae_aex_host::ipc::Interaction { enabled, selection });
+            module
+                .event(&mut editors, question, event, Asks::none())
+                .unwrap();
+        }
+        module.close_all(editors);
+        let got = std::mem::take(&mut *ANSWERS.lock().unwrap());
+        assert_eq!(
+            got,
+            [
+                [0, 1, 515, 0, 0, 1],
+                [0, 0, 515, 0, 515, 0],
+                [0, 1, 515, 0, 0, 1],
+            ]
+        );
+    }
 
     /// An effect with a bar it draws itself: as wide as its value, which a
     /// click and the drag after it set; a double-click asks for a colour, and
