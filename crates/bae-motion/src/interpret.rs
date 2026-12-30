@@ -14,6 +14,16 @@ use crate::util::{ensure_unlocked, fail, set};
 /// The file's own frame rate, kept while an assumed rate is in use.
 pub use bae_model::asset::attrs::FRAME_RATE as FILE_FRAME_RATE;
 
+/// A file imported by path alone has not been probed. Without a time base
+/// it cannot supply a start frame for the dialog or the command.
+pub fn can_set_start(item: &bae_model::PrimView<'_>) -> bool {
+    item.value("frame_rate").is_some()
+        || item.value(FILE_FRAME_RATE).is_some()
+        || item.value("kind").and_then(Value::as_str) == Some("sequence")
+        || item.value("timecode:start_frame").is_some()
+        || item.value("timecode:override").is_some()
+}
+
 /// Layers that were made while the item was longer end where the file does,
 /// where nothing of its interpretation says that they keep their times
 /// ([`bae_model::asset::interpreted_end`]).
@@ -152,7 +162,7 @@ impl Command for InterpretFootage {
             }
             let current_rate = view.value("frame_rate").cloned();
             let file_rate = view.value(FILE_FRAME_RATE).cloned();
-            if !bae_model::asset::is_still(&view) {
+            if can_set_start(&view) {
                 if p.use_file_timecode && view.value("timecode:override").is_some() {
                     tx.clear_attr(item, "timecode:override")?;
                 } else if !p.use_file_timecode
