@@ -493,6 +493,50 @@ mod tests {
         (stage, reg, author, item)
     }
 
+    #[test]
+    fn override_timecode_keeps_the_file_start_and_undo_restores_the_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut stage, reg, author, item) = imported(dir.path());
+        let params = |stage: &Stage| {
+            InterpretFootage::new(stage, std::slice::from_ref(&item))
+                .unwrap()
+                .settings()
+        };
+        assert!(params(&stage).get("use_file_timecode").is_none());
+        for (attr, value) in [
+            ("kind", Value::Enum("sequence".into())),
+            (
+                "frame_rate",
+                Value::FrameRate(bae_model::FrameRate::from_fps(25.)),
+            ),
+            ("timecode:start_frame", Value::Int(90000)),
+        ] {
+            reg.execute(
+                &mut stage,
+                &author,
+                "attr.set",
+                json!({"path":item,"attr":attr,"value":value}),
+            )
+            .unwrap();
+        }
+        let apply = |stage: &mut Stage, mut p: serde_json::Value| {
+            p["items"] = json!([item]);
+            reg.execute(stage, &author, "footage.interpret", p).unwrap();
+        };
+        apply(&mut stage, json!({"start_frame":48}));
+        assert_eq!(params(&stage)["start_frame"], 48);
+        assert_eq!(
+            stage.prim(&item).unwrap().value("timecode:start_frame"),
+            Some(&Value::Int(90000))
+        );
+        apply(&mut stage, json!({"use_file_timecode":true}));
+        assert_eq!(params(&stage)["use_file_timecode"], true);
+        stage.undo(&author).unwrap();
+        assert_eq!(params(&stage)["start_frame"], 48);
+        let df = bae_ui::widgets::TimeFormat::timecode_drop(30000. / 1001., true);
+        assert_eq!(df.format(df.parse("10000").unwrap()), "0;00;59;28");
+    }
+
     /// Invert Alpha shows the item's setting and goes to the command; with
     /// the alpha ignored there is nothing to invert (AE greys it out).
     #[test]

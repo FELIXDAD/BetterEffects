@@ -311,6 +311,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn override_in_movie_and_sequence_records() {
+        for (movie, fps, frame) in [(true, 25, 48), (false, 30, 53)] {
+            let mut spec = bae_model::PrimSpec::def(bae_model::PrimType::ASSET);
+            super::super::set(
+                &mut spec,
+                "frame_rate",
+                Value::FrameRate(FrameRate::from_fps(fps as f64)),
+            );
+            super::super::set(&mut spec, "timecode:override", Value::Int(frame));
+            let item = PrimTree {
+                name: "film".into(),
+                spec,
+                children: Vec::new(),
+            };
+            let mut record = [0; 222];
+            interpret(&item, movie, &mut record);
+            assert_eq!(record[213], 1);
+            assert_eq!(Fields(&record).u32(214), Some(frame as u32));
+            assert_eq!(Fields(&record).u32(218), Some(fps));
+            assert!(footage(&Fields(&record)).contains(&("timecode:override", Value::Int(frame))));
+            record[213] = 0;
+            assert!(footage(&Fields(&record)).is_empty());
+        }
+    }
+
+    #[test]
     fn footage_whose_fields_are_off_is_not_separated() {
         let written = |fields: &str| {
             let mut spec = bae_model::PrimSpec::def(bae_model::PrimType::ASSET);
