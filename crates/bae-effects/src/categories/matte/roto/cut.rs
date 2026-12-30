@@ -28,9 +28,11 @@ const COARSEST: u32 = 70;
 const STEPS: [u32; 3] = [60, 40, 30];
 /// Times the colours are learnt anew from the matte, at half size.
 const ROUNDS: u32 = 4;
-/// Gaussians in the colours of a side (`cut.wgsl`), and the times each cell
-/// is given anew to the likeliest.
-const PARTS: u32 = 4;
+/// Gaussians in the colours of a side (`cut.wgsl`), those of them that planes cut apart
+/// (the last one is for what is odd), and the times each cell is given anew to the
+/// likeliest.
+const PARTS: u32 = 5;
+const PLANES: u32 = 4;
 const SETTLE: u32 = 2;
 /// Bytes of both sides' Gaussians.
 const COLORS: u64 = 2 * PARTS as u64 * 96;
@@ -315,7 +317,11 @@ impl Space {
             .size
             .map(|n| u64::from(n.div_ceil(BLOCK)));
         let parts = buffer(rt, "bae.vision.cut.parts", COLORS);
-        let sums = buffer(rt, "bae.vision.cut.sums", blocks[0] * blocks[1] * 320);
+        let sums = buffer(
+            rt,
+            "bae.vision.cut.sums",
+            blocks[0] * blocks[1] * 80 * u64::from(PARTS),
+        );
         let spans = buffer(rt, "bae.vision.cut.spans", 4 * n);
         let before = buffer(rt, "bae.vision.cut.before", 4 * n);
         let forecast = buffer(rt, "bae.vision.cut.forecast", 8 * n);
@@ -811,7 +817,7 @@ impl<'a> Cutter<'a> {
             1,
         )?;
         for _ in 0..ROUNDS {
-            self.mix(top)?;
+            self.mix(top, false)?;
             self.favor(top)?;
             self.solve(top, STEPS[0])?;
         }
@@ -828,9 +834,10 @@ impl<'a> Cutter<'a> {
     }
 
     /// The colours of the subject and of all else by `level`'s labels: one
-    /// Gaussian a side, the widest cut in two until there are [`PARTS`], then
-    /// every cell to the likeliest.
-    fn mix(&mut self, level: usize) -> Result<(), RenderError> {
+    /// Gaussian a side, the widest cut in two until there are [`PLANES`], then
+    /// every cell to the likeliest. `odd`: before that, one more for the cells whose
+    /// colour those of the other side have.
+    fn mix(&mut self, level: usize, odd: bool) -> Result<(), RenderError> {
         let size = self.space.levels[level].size;
         let look = &self.space.looks[level];
         let (picture, marks) = (look.picture.clone(), look.marks.clone());
@@ -839,8 +846,9 @@ impl<'a> Cutter<'a> {
         let (parts, sums) = (self.space.parts.clone(), self.space.sums.clone());
         let mut u = self.uniform(level, level);
         u.f32(100, 2.);
-        for known in 1..=PARTS + SETTLE {
-            u.u32(76, known);
+        let first = PLANES + u32::from(odd);
+        for known in 1..=first + SETTLE {
+            u.u32(76, known).u32(124, u32::from(odd && known == first));
             self.run(
                 "tally",
                 &u,
@@ -850,7 +858,7 @@ impl<'a> Cutter<'a> {
             )?;
             let fit = [&parts, &sums].map(Resource::Buffer);
             self.run("fit", &u, [&fit], [2 * PARTS, 1], 1)?;
-            if known < PARTS {
+            if known < PLANES {
                 self.run("divide", &u, [&[Resource::Buffer(&parts)]], [2, 1], 1)?;
             }
         }
@@ -1117,10 +1125,11 @@ impl<'a> Cutter<'a> {
             let buffers: Vec<_> = buffers.iter().map(|b| Resource::Buffer(b)).collect();
             self.run(entry, &u, [&buffers], size, 1)?;
         }
-        // What the strokes took away must not come back by its colour.
+        // What the strokes took away must not come back by its colour, nor where the subject
+        // has the same.
         self.look_again(image, 1..2)?;
         self.halve_labels()?;
-        self.mix(self.space.looks.len() - 1)
+        self.mix(self.space.looks.len() - 1, true)
     }
 
     /// The labels on the grid the colours are learnt on.

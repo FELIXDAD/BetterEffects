@@ -1016,22 +1016,24 @@ fn a_roto_correction_beside_a_person_leaves_the_person() {
             assert!(same > 0.95, "{what}, frame {frame}: {same}");
         }
     }
-    // Down the middle one of three stripes of the same colour: that one goes. What no stroke
-    // touches is put back as it was.
+    // Down the middle one of three stripes of the same colour: that one goes, and stays out
+    // of the later frames. What no stroke touches is put back as it was.
     let Some(mut renderer) = renderer() else {
         return;
     };
     let fix = (3., [[160., 51.], [160., 90.]]);
-    let image = pixels(&mut renderer, |t| scene(t, fix), at(3).as_seconds());
-    let left = [135, 145, 155, 165, 175].map(|x| {
-        let cells = (50..92).flat_map(|y| (x..x + 10).map(move |x| y * SIZE[0] as usize + x));
-        cells.filter(|i| image[4 * i + 3] > 127).count()
-    });
     let whole = 420 * 95 / 100;
-    assert!(
-        left[2] < 420 - whole && [0, 1, 3, 4].iter().all(|i| left[*i] > whole),
-        "of 420 pixels in each stripe: {left:?}"
-    );
+    for frame in [3, 4, 8] {
+        let image = pixels(&mut renderer, |t| scene(t, fix), at(frame).as_seconds());
+        let left = [135, 145, 155, 165, 175].map(|x| {
+            let cells = (50..92).flat_map(|y| (x..x + 10).map(move |x| y * SIZE[0] as usize + x));
+            cells.filter(|i| image[4 * i + 3] > 127).count()
+        });
+        assert!(
+            left[2] < 420 - whole && [0, 1, 3, 4].iter().all(|i| left[*i] > whole),
+            "frame {frame}, of 420 pixels in each stripe: {left:?}"
+        );
+    }
 }
 
 /// A two-coloured subject crosses a striped backdrop, past a look-alike: its

@@ -289,7 +289,9 @@ fn edge_weight(p: vec2i) -> f32 {
 // The colours of the subject and of everything else in the whole picture, for a
 // matte from strokes: each a mixture of Gaussians, learnt from the labels. (The
 // histograms above know what is where; a few strokes do not.)
-const PARTS: u32 = 4u;
+// Four by the planes that cut them apart, and one for what is odd (`tally`).
+const PARTS: u32 = 5u;
+const PLANES: u32 = 4u;
 struct Part {
     // Cells, mean colour (0..255).
     mean: vec4f,
@@ -306,10 +308,12 @@ struct Part {
 @group(0) @binding(35) var<storage, read_write> sums_out: array<f32>;
 @group(0) @binding(36) var<storage, read> sums: array<f32>;
 const NOTHING: f32 = -1e9;
+// How much more a cell's colour has to belong to the other side to be odd.
+const ODD: f32 = 8.0;
 // Cells along a block of `tally`, and its sums: cells, colour, its products.
 const BLOCK: u32 = 16u;
 const SUMS: u32 = 10u;
-const ALL_SUMS: u32 = 80u;
+const ALL_SUMS: u32 = 100u;
 
 fn log_density(p: Part, c: vec3f) -> f32 {
     let d = c - p.mean.yzw;
@@ -323,7 +327,7 @@ fn log_density(p: Part, c: vec3f) -> f32 {
 // afterwards the likeliest.
 fn part_of(first: u32, c: vec3f) -> u32 {
     var best = 0u;
-    if u.axis <= PARTS {
+    if u.axis <= PLANES {
         for (var k = 1u; k < u.axis; k++) {
             let p = parts[first + k];
             if u32(p.parent.x) == best && dot(c, p.plane.xyz) > p.plane.w { best = k; }
@@ -353,7 +357,14 @@ fn tally(@builtin(global_invocation_id) id: vec3u) {
             let on = kind == FOREGROUND || (kind != BACKGROUND && wide(state[i]).w > 0.5);
             let first = select(PARTS, 0u, on);
             let rgb = c.rgb * 255.0;
-            let o = (first + part_of(first, rgb)) * SUMS;
+            var part = part_of(first, rgb);
+            // After a correction the last part has the colours that the others give to the
+            // other side: what a stroke took out of the middle of its like has to stay out.
+            if u.flags.w != 0u {
+                let f = color_of_all(vec2i(vec2u(x, y)));
+                if select(-f, f, on) > ODD { part = PARTS - 1u; }
+            }
+            let o = (first + part) * SUMS;
             let w = select(1.0, u.votes.y, kind == FOREGROUND || kind == BACKGROUND);
             all[o] += w;
             all[o + 1u] += w * rgb.x;
