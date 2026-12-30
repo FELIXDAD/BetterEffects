@@ -242,4 +242,3 @@ fn tear(v: Vary) -> vec4f {
     let alpha = saturate(1.6 * (1. - far) * v.color.a);
     return vec4f(v.color.rgb * alpha, alpha);
 }
-
