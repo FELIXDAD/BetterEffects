@@ -273,6 +273,47 @@ pub(crate) fn reference(
     })
 }
 
+/// Prefer the name only when both the panel and the expression resolver
+/// identify exactly one parameter. Otherwise keep the AE position from
+/// property_ref, including for unnamed controls and plug-ins without a definition.
+fn pick_parameter(stage: &Stage, path: &PrimPath, attr: &str, compact: bool) -> Option<String> {
+    use bae_anim::EffectParams as _;
+    use bae_effects::registries::{ParamNames, global};
+
+    let id = attr.strip_prefix("param:")?.parse::<u32>().ok()?;
+    let prim = stage.prim(path)?;
+    if !prim.is_a(&PrimType::EFFECT) {
+        return None;
+    }
+    let kind = query::static_value(&prim, "match_name")?;
+    let kind = kind.as_str()?;
+    if kind == bae_motion::puppet::PUPPET {
+        return None;
+    }
+    let registry = global()?;
+    let def = registry.def(kind)?;
+    let param = def.param(id)?;
+    let label = if compact {
+        param.name.clone()
+    } else {
+        crate::effects::param_label(kind, param)
+    };
+    if label.trim().is_empty() || label.parse::<usize>().is_ok() {
+        return None;
+    }
+    let names = ParamNames(registry);
+    let collision = def.params.iter().any(|p| {
+        p.id != id
+            && (p.name == label
+                || p.match_name.as_deref() == Some(label.as_str())
+                || p.name == param.name)
+    }) || names
+        .chinese_names(kind)
+        .iter()
+        .any(|(other, name)| *other != id && *name == label);
+    (!collision && names.id(kind, &label) == Some(id)).then_some(label)
+}
+
 /// The expanded form uses the names from the current Timeline language.
 fn pick_reference(
     stage: &Stage,
@@ -282,6 +323,10 @@ fn pick_reference(
     compact: bool,
 ) -> Option<String> {
     let short = reference(stage, from, path, attr)?;
+    if let Some(label) = attr.and_then(|a| pick_parameter(stage, path, a, compact)) {
+        let effect = reference(stage, from, path, None)?;
+        return Some(format!("{effect}({})", js(&label)));
+    }
     if compact {
         return Some(short);
     }
