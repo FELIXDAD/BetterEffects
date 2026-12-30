@@ -110,7 +110,7 @@ impl MarketPanel {
         }
         // (What came with BAE is only switched off.)
         if !plugin.built_in {
-            self.remove_ui(&mut row, service, id, name);
+            self.remove_ui(&mut row, service, plugin, name);
         }
         // (Whoever went back can have the newer one again: where it is offered as an update, by that.)
         let offered = service.state().update(id).map(|u| u.version.clone());
@@ -164,20 +164,27 @@ impl MarketPanel {
         }
     }
 
-    fn remove_ui(&mut self, ui: &mut Ui, service: &Arc<Service>, id: &str, name: &str) {
+    fn remove_ui(&mut self, ui: &mut Ui, service: &Arc<Service>, plugin: &Installed, name: &str) {
+        let id = plugin.id();
         let asked = self.removing.as_deref() == Some(id);
         let text = if asked { "Remove" } else { "Remove..." };
         let button = dialog::pill(ui, tr(text), asked, true);
         let button = button.labeled(egui::WidgetType::Button, &format!("{} {name}", tr(text)));
+        if asked && !plugin.manifest.panels.is_empty() {
+            ui.checkbox(&mut self.clear_settings, tr("Delete settings too"));
+        }
         if asked && dialog::pill(ui, tr("Keep"), false, true).clicked() {
             self.removing = None;
         } else if button.clicked() {
             self.removing = match asked {
                 true => {
-                    service.remove(id);
+                    service.remove(id, self.clear_settings);
                     None
                 }
-                false => Some(id.to_owned()),
+                false => {
+                    self.clear_settings = false;
+                    Some(id.to_owned())
+                }
             };
         }
     }

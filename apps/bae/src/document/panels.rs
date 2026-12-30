@@ -70,6 +70,9 @@ mod tests {
         let app = crate::app_builder().build();
         let mut doc = Document::new(None);
         doc.add_module_commands(&app);
+        assert!(doc.effect("ADBE Gaussian Blur 2").is_some());
+        assert!(doc.effect("ADBE Gaussian Blur 2 extra").is_none());
+        assert!(doc.effect("Pseudo/Untrusted").is_none());
         for (id, _) in doc.command_titles() {
             if doc.command(&id).unwrap().info().owner.is_none() {
                 assert!(bae_script::panel::classify(&id).is_some(), "{id}");

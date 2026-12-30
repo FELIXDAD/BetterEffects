@@ -40,6 +40,7 @@ pub(crate) struct MarketPanel {
     pub(crate) search: String,
     /// The plug-in whose removal is being asked about.
     pub(crate) removing: Option<String>,
+    pub(crate) clear_settings: bool,
     /// What was clicked: it is done after everything was drawn.
     pub(crate) wanted: Vec<Invocation>,
     /// A layer is selected that something can be put onto.
@@ -60,6 +61,7 @@ impl MarketPanel {
             page,
             search: String::new(),
             removing: None,
+            clear_settings: false,
             wanted: Vec::new(),
             has_layers: false,
             textures: HashMap::new(),

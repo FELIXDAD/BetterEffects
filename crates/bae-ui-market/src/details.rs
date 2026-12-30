@@ -148,7 +148,10 @@ impl MarketPanel {
             );
             if sure.clicked() {
                 self.removing = None;
-                service.remove(id);
+                service.remove(id, self.clear_settings);
+            }
+            if !plugin.manifest.panels.is_empty() {
+                ui.checkbox(&mut self.clear_settings, tr("Delete settings too"));
             }
             if dialog::pill(ui, tr("Keep"), false, true).clicked() {
                 self.removing = None;
@@ -163,6 +166,7 @@ impl MarketPanel {
                 &format!("{} {name}", tr("Remove...")),
             );
             if remove.clicked() {
+                self.clear_settings = false;
                 self.removing = Some(id.to_owned());
             }
         }

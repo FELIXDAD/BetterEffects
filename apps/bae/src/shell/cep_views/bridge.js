@@ -13,6 +13,10 @@
         return result;
     };
     window.bae = Object.freeze({
+        storage: Object.freeze({
+            get: () => request({op: "storage.get"}),
+            set: value => request({op: "storage.set", value})
+        }),
         query: (name, params = {}) => request({op: "query", name, params}),
         run: steps => request({op: "run", steps}),
         on(name, callback) {

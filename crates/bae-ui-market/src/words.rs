@@ -23,6 +23,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Enable", "启用"),
     ("Disable", "停用"),
     ("Remove", "卸载"),
+    ("Delete settings too", "同时删除设置"),
     ("Remove...", "卸载..."),
     ("Keep", "保留"),
     ("New Project from It", "用它新建工程"),

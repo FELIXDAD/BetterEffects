@@ -253,6 +253,53 @@ pub(super) fn create(
     ))
 }
 
+fn answer_json(answer: RequestAsyncResponder, result: Result<Value, String>) {
+    let json = match result {
+        Ok(value) => json!({"result":value}),
+        Err(error) => json!({"error":error}),
+    };
+    answer.respond(super::response(Some((
+        json.to_string().into_bytes(),
+        "application/json",
+    ))));
+}
+
+fn storage(
+    page: Arc<WebPage>,
+    data: std::path::PathBuf,
+    set: Option<Value>,
+    answer: RequestAsyncResponder,
+) {
+    type Job = (
+        Arc<WebPage>,
+        std::path::PathBuf,
+        Option<Value>,
+        RequestAsyncResponder,
+    );
+    static JOBS: std::sync::OnceLock<mpsc::SyncSender<Job>> = std::sync::OnceLock::new();
+    let tx = JOBS.get_or_init(|| {
+        let (tx, rx) = mpsc::sync_channel::<Job>(32);
+        let _ = std::thread::Builder::new()
+            .name("panel-settings".into())
+            .spawn(move || {
+                for (p, data, set, answer) in rx {
+                    let result = bae_plugin::storage::access(&data, &p.plugin, &p.revoked, set);
+                    answer_json(
+                        answer,
+                        result.map_err(|_| "Panel storage unavailable or over 256 KiB".to_owned()),
+                    );
+                }
+            });
+        tx
+    });
+    if let Err(
+        TrySendError::Disconnected((_, _, _, answer)) | TrySendError::Full((_, _, _, answer)),
+    ) = tx.try_send((page, data, set, answer))
+    {
+        answer_json(answer, Err("Panel storage busy".into()));
+    }
+}
+
 impl super::super::Shell {
     pub(in crate::shell) fn run_panel_messages(
         &mut self,
@@ -298,7 +345,24 @@ impl super::super::Shell {
                     answer.respond(super::response(None));
                     continue;
                 }
-                let request: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+                let mut request: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+                if request["op"] == "storage.get" || request["op"] == "storage.set" {
+                    let set = if request["op"] == "storage.set" {
+                        let Some(value) = request.get_mut("value") else {
+                            answer_json(answer, Err("Expected JSON".into()));
+                            continue;
+                        };
+                        Some(value.take())
+                    } else {
+                        None
+                    };
+                    let dirs = self
+                        .app
+                        .resource::<bae_platform::AppDirs>()
+                        .expect("desktop directories");
+                    storage(p.page.clone(), dirs.data.clone(), set, answer);
+                    continue;
+                }
                 let selection =
                     if access != ProjectAccess::None && request["name"] == "selection.get" {
                         let s = self
@@ -306,25 +370,25 @@ impl super::super::Shell {
                             .resource::<bae_ui_motion::SharedSession>()
                             .map(|s| super::super::agent_selection(&s.lock()))
                             .unwrap_or_default();
-                        bae_agent::selection_json(self.document.stage(), &s)
+                        let mut picked = bae_agent::selection_json(self.document.stage(), &s);
+                        if let Some(keys) = picked["keyframes"].as_array_mut() {
+                            for (key, (_, _, time)) in keys.iter_mut().zip(&s.keyframes) {
+                                key["time"] = json!(time);
+                            }
+                        }
+                        picked
                     } else {
                         Value::Null
                     };
-                let result = match bae_script::panel::dispatch(
+                let result = bae_script::panel::dispatch(
                     &mut self.document,
                     access,
                     p.page.permissions.render,
                     &p.page.title,
                     request,
                     || selection,
-                ) {
-                    Ok(value) => json!({"result":value}),
-                    Err(error) => json!({"error":error}),
-                };
-                answer.respond(super::response(Some((
-                    result.to_string().into_bytes(),
-                    "application/json",
-                ))));
+                );
+                answer_json(answer, result);
             }
         }
         if self.document.stage().revision() != stage {

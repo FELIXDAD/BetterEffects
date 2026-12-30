@@ -177,6 +177,7 @@ pub struct Frame {
 /// Registration identity changes even when reinstalling the same version.
 #[derive(Debug)]
 pub struct WebPage {
+    pub plugin: String,
     pub revoked: std::sync::atomic::AtomicBool,
     pub key: String,
     pub title: String,
@@ -231,6 +232,7 @@ impl Frame {
                 pages.insert(
                     key.clone(),
                     Arc::new(WebPage {
+                        plugin: id.to_owned(),
                         revoked: false.into(),
                         key: key.clone(),
                         title: panel.name.clone(),

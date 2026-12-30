@@ -262,7 +262,16 @@ fn animation(host: &impl Host, key: &Json) -> bool {
     if prim.attr(attr).is_some_and(|s| s.expression.is_some()) {
         return false;
     }
-    if transform(attr) {
+    if transform(attr)
+        || matches!(
+            attr,
+            "transform:position_x"
+                | "transform:position_y"
+                | "transform:position_z"
+                | "transform:rotation_x"
+                | "transform:rotation_y"
+        )
+    {
         return prim.is_a(&PrimType::LAYER);
     }
     let Some(id) = effect::param_id(attr) else {

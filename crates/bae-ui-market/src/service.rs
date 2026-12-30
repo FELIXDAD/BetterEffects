@@ -134,6 +134,7 @@ impl State {
 }
 
 pub struct Service {
+    data: PathBuf,
     market: Market,
     runtime: Option<PluginRuntime>,
     dirs: Vec<bae_plugin::PluginDir>,
@@ -170,6 +171,7 @@ impl Service {
         changed: impl Fn(Changed) + Send + Sync + 'static,
     ) -> Arc<Self> {
         Arc::new(Self {
+            data: dirs.data.clone(),
             market: Market::new(dirs, source),
             runtime,
             dirs: bae_plugin::plugin_dirs(dirs),
@@ -625,12 +627,21 @@ impl Service {
         });
     }
 
-    pub fn remove(self: &Arc<Self>, id: &str) {
+    pub fn remove(self: &Arc<Self>, id: &str, clear: bool) {
         let id = id.to_owned();
         self.thread("bae-market-remove", move |me| {
-            let result = me.market.store.remove(&id).map(|_| true);
+            let result = me.market.store.remove(&id);
             me.load_again();
-            me.finish(&id, &id, result);
+            me.finish(
+                &id,
+                &id,
+                result.and_then(|_| {
+                    if clear {
+                        bae_plugin::storage::clear(&me.data, &id)?;
+                    }
+                    Ok(true)
+                }),
+            );
         });
     }
 
