@@ -1,0 +1,29 @@
+# 0.2.11, the last round: what goes out (next/0.2.11 with #2934 and the three of outside)
+l a | -p bae-model
+l a | -p bae-sync
+l a | -p bae-agent
+l a | -p bae-motion
+l a m | -p bae-script
+l a | -p bae-extendscript
+l a | -p bae-catalog
+l a | -p bae-interop-ae
+l a | -p bae-anim
+l a | -p bae-host --lib
+l a m | -p bae-platform
+l a m | -p bae-aex-host --lib
+l a m | -p bae-aex --lib
+l | -p bae-app -p bae-import -p bae-market
+l a m | -p bae-plugin
+a m | -p bae-media
+l n | -p bae-text
+a m | build -p bae-aex-runner --examples
+a m | -p bae-aex-runner --lib
+a m | -p bae-aex-runner --test asleep
+b m | -p bae-ui --lib
+b m | -p bae-ui-motion --lib
+b m | -p bae-shell --lib
+n | -p bae-gpu
+n | -p bae-render
+n | -p bae-model
+n | -p bae-vector --lib
+n | -p bae-effects --test adjustment_edges --test adjustment_modes --test whole_layers --test kept_pictures --test generate --test cc --test matte --test old_software_card --test channel_3d --test color_3 --test distort --test color_correction
