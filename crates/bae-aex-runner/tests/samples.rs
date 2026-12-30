@@ -183,6 +183,44 @@ fn simplest_renders_in_the_runner_process() {
     runner.forget(7).unwrap();
 }
 
+/// The real plug-in needs a comp with its layer and effect. Use the same
+/// one as `try`, in a separate process so a driver hang is bounded.
+#[cfg(windows)]
+#[test]
+fn element_3d_renders_a_single_layer_comp() {
+    use std::io::{Read, Seek};
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    let Some(plugin) = sample("Element") else {
+        return;
+    };
+    let mut stdout = tempfile::tempfile().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bae-aex-runner"))
+        .args(["try", "--frames", "320x180x2"])
+        .arg(plugin)
+        .stdout(stdout.try_clone().unwrap())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() >= bae_aex_host::ipc::LOAD_TIMEOUT {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("Element 3D did not finish loading and rendering two frames");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let status = child.wait().unwrap();
+    stdout.rewind().unwrap();
+    let mut log = String::new();
+    stdout.read_to_string(&mut log).unwrap();
+    assert!(
+        status.success() && log.contains("VIDEOCOPILOT 3DArray") && log.contains("Eight: rendered"),
+        "{log}"
+    );
+}
+
 /// SDK_Noise is a SmartFX effect (8, 16 and 32 bits): no noise copies the
 /// input, noise brightens colour and keeps alpha.
 #[test]

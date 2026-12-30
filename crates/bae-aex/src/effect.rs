@@ -335,9 +335,9 @@ impl WarmUp {
 /// one ([`Plugin::prepare`]): the small ramp, 8 bits, with the plug-in's
 /// own default values for its `params` parameters, on a layer of its size
 /// at time 0.
-fn default_warm_up(params: usize) -> WarmUp {
+fn default_warm_up(params: usize, match_name: &str) -> WarmUp {
     let side = WARM_UP_SIDE;
-    WarmUp {
+    let mut warm = WarmUp {
         at: FrameTime {
             time: 0,
             step: 1,
@@ -372,8 +372,55 @@ fn default_warm_up(params: usize) -> WarmUp {
             linear: false,
         },
         comp: CompList::default(),
-        context: FrameContext::default(),
-    }
+        context: FrameContext {
+            place: Some(0),
+            ..Default::default()
+        },
+    };
+    // AEGP exposes the ramp's layer even during warm-up. Plug-ins can
+    // enumerate its effect stack to locate their own instance.
+    let layer = &warm.frame.layer;
+    let owner = CompLayer {
+        id: layer.id,
+        start: layer.start,
+        in_point: layer.in_point,
+        out_point: layer.out_point,
+        stretch: layer.stretch,
+        adjustment: layer.adjustment,
+        three_d: layer.three_d,
+        kind: layer.kind,
+        to_world: layer.to_world,
+        effects: vec![match_name.to_owned()],
+        streams: Vec::new(),
+        facts: Some(bae_aex_host::ipc::LayerFacts {
+            name: "ramp".into(),
+            enabled: true,
+            active: true,
+            effects: true,
+            blend: "normal".into(),
+            quality: "best".into(),
+            frame_blending: "off".into(),
+            auto_orient: "off".into(),
+            source: Some(bae_aex_host::ipc::SourceItem {
+                id: 2,
+                kind: "footage".into(),
+                name: "ramp".into(),
+                size: [side, side],
+                pixel_aspect: layer.pixel_aspect,
+                frame_rate: [warm.at.scale, 1],
+                has_video: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        tree: None,
+        definitions: Vec::new(),
+        text_outlines: Vec::new(),
+        nested: None,
+        keys: None,
+    };
+    warm.comp = CompList::new(vec![owner], 0.0);
+    warm
 }
 
 /// An opaque grey ramp (black to white left to right) as AE pixels of
@@ -4342,7 +4389,8 @@ impl Effect for AexEffect {
         if self.ours.as_ref().is_some_and(|ours| !ours.plugin_too) {
             return;
         }
-        self.plugin.prepare(|| default_warm_up(self.params.len()));
+        self.plugin
+            .prepare(|| default_warm_up(self.params.len(), &self.plugin.match_name));
     }
 
     /// Its frames wait on its runner for as long as the plug-in works.
@@ -5011,7 +5059,12 @@ mod tests {
             plugin.ahead.lock().starting = 1;
             let process = std::sync::atomic::AtomicU32::new(0);
             let turn = starts.turn(Instant::now() + 2 * CARD_WAIT);
-            plugin.start_ahead_runner(&default_warm_up(1), &process, || room, turn);
+            plugin.start_ahead_runner(
+                &default_warm_up(1, &plugin.match_name),
+                &process,
+                || room,
+                turn,
+            );
             assert_eq!(process.into_inner(), NO_PROCESS);
             let ahead = plugin.ahead.lock();
             (ahead.starting, ahead.runners, ahead.off)
@@ -5139,7 +5192,7 @@ mod tests {
                 kept: 0,
                 masks: Vec::new(),
                 document: None,
-                frame: default_warm_up(0).frame,
+                frame: default_warm_up(0, "TEST Ahead").frame,
                 output: IRect::new(0, 0, 1, 1),
                 at: 0,
                 job,
@@ -6028,12 +6081,61 @@ mod tests {
         assert_eq!(warm_up_threads(None), 1);
     }
 
+    #[test]
+    fn warm_up_exposes_the_effect_on_its_own_layer() {
+        let warm = default_warm_up(1, "TEST Scene");
+        assert_eq!(warm.context.place, Some(0));
+        assert_eq!(warm.comp.len(), 1);
+        let layer = &warm.comp[0];
+        assert_eq!(layer.id, warm.frame.layer.id);
+        assert_eq!(layer.effects, ["TEST Scene"]);
+        let facts = layer.facts.as_ref().unwrap();
+        assert!(facts.enabled && facts.active && facts.effects);
+        assert_eq!(facts.source.as_ref().unwrap().size, [WARM_UP_SIDE; 2]);
+        assert_eq!(layer.out_point, warm.frame.layer.out_point);
+        assert_eq!(layer.to_world, warm.frame.layer.to_world);
+    }
+
+    /// Unlike `try`, the desktop prepares a small ramp before it has a project frame.
+    #[cfg(windows)]
+    #[test]
+    fn element_accepts_the_desktop_warm_up_frame() {
+        let (Some(folder), Some(exe)) = (
+            std::env::var_os("BAE_AEX_TEST_PLUGINS"),
+            std::env::var_os(crate::RUNNER_ENV),
+        ) else {
+            return;
+        };
+        let path = PathBuf::from(folder).join("Element.aex");
+        if !path.is_file() {
+            return;
+        }
+        let mut runner = Runner::start_for(&PathBuf::from(exe), &path).unwrap();
+        let info = runner.load(&path, 0).unwrap();
+        let warm = default_warm_up(info.params.len(), &info.match_name);
+        let input = ramp(&warm.frame);
+        let out = runner
+            .render(
+                WARM_UP_INSTANCE,
+                warm.at,
+                &warm.values,
+                warm.frame,
+                &input,
+                &[],
+                &warm.comp,
+                &warm.context,
+            )
+            .unwrap();
+        assert_eq!(out.len(), input.len());
+        runner.forget(WARM_UP_INSTANCE).unwrap();
+    }
+
     /// The runner warms up only while memory allows, and not for a
     /// plug-in that is rendering or disabled.
     #[test]
     fn the_runner_warms_up_only_when_there_is_room_and_nothing_else_runs_it() {
         let plugin = unstartable("Room");
-        let warm = default_warm_up(3);
+        let warm = default_warm_up(3, &plugin.match_name);
         assert_eq!(warm.values.len(), 3);
         assert_eq!(plugin.warm_own(&warm, || false), Warmed::NoRoom);
         {
@@ -6062,7 +6164,7 @@ mod tests {
         let made = std::sync::atomic::AtomicUsize::new(0);
         let warm = || {
             made.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            default_warm_up(0)
+            default_warm_up(0, "TEST Queue")
         };
         for p in &plugins {
             p.prepare(warm);
