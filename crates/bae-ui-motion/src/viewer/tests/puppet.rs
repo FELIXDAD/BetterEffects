@@ -3,6 +3,33 @@
 use super::*;
 
 #[test]
+fn puppet_pins_can_be_grabbed_twelve_screen_points_from_the_centre() {
+    let mut h = H::new();
+    let solid = h.solid([200.0, 100.0], [320.0, 180.0]);
+    h.select(&[&solid]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.tools().lock().set(Tool::PuppetPosition);
+    let first = h.click(320.0, 180.0, Modifiers::NONE);
+    h.apply(&first);
+    let centre = h.screen(320.0, 180.0);
+    let press = centre + egui::vec2(12.0, 0.0);
+    h.move_to(press, Modifiers::NONE, Vec::new());
+    let pressed = h.pointer_button(press, true, Modifiers::NONE);
+    assert!(
+        pressed.invocations.is_empty(),
+        "a near press must not add another pin"
+    );
+    let release = press + egui::vec2(0.0, 20.0);
+    h.move_to(release, Modifiers::NONE, Vec::new());
+    let moved = h.pointer_button(release, false, Modifiers::NONE);
+    assert_eq!(moved.invocations.len(), 1);
+    assert_ne!(moved.invocations[0].id, "puppet.add_pin");
+    h.apply(&moved);
+    let effects = bae_motion::effect::effects_of(&h.stage, &solid);
+    assert_eq!(bae_motion::puppet::pins_of(&h.stage, &effects[0]).len(), 1);
+}
+
+#[test]
 fn puppet_pins_are_added_on_a_click_and_dragged_in_one_step() {
     let mut h = H::new();
     let solid = h.solid([200.0, 100.0], [320.0, 180.0]);
