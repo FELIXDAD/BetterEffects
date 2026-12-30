@@ -10,6 +10,8 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+#[cfg(feature = "render")]
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use bae_model::ColdSort;
@@ -125,7 +127,15 @@ pub fn add_project_fonts(fonts: impl IntoIterator<Item = Vec<u8>>) {
     PROJECT_FONT_COUNT.store(list.len(), Ordering::Release);
     #[cfg(feature = "render")]
     if list.len() != before {
-        bae_render::anim::fonts_changed();
+        use std::hash::{Hash as _, Hasher as _};
+        let mut project = rustc_hash::FxHasher::default();
+        for font in list.iter() {
+            // (Its table of contents, with a sum of each part.)
+            let start = font.data().get(..1024).unwrap_or(font.data());
+            (font.data().len(), start).hash(&mut project);
+        }
+        PROJECT_FONTS_ARE.store(project.finish(), Ordering::Relaxed);
+        tell_renderer();
     }
 }
 
@@ -155,12 +165,36 @@ fn listed_fonts() -> Collection {
     })
 }
 
+/// Which fonts the projects brought.
+#[cfg(feature = "render")]
+static PROJECT_FONTS_ARE: AtomicU64 = AtomicU64::new(0);
+/// Which are installed, by their families, and which plug-ins bring.
+#[cfg(feature = "render")]
+static INSTALLED_ARE: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(feature = "render")]
+fn tell_renderer() {
+    let projects = PROJECT_FONTS_ARE.load(Ordering::Relaxed).rotate_left(1);
+    bae_render::anim::fonts_changed(INSTALLED_ARE.load(Ordering::Relaxed) ^ projects);
+}
+
 /// The next scan is this one.
 fn use_scan(collection: Collection) {
+    #[cfg(feature = "render")]
+    {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut listed = collection.clone();
+        let mut families: Vec<&str> = listed.family_names().collect();
+        families.cold_sort();
+        let mut installed = rustc_hash::FxHasher::default();
+        families.hash(&mut installed);
+        unlisted::PLUGGED.lock().hash(&mut installed);
+        INSTALLED_ARE.store(installed.finish(), Ordering::Relaxed);
+    }
     *SYSTEM_SCAN.lock() = Some(collection);
     SYSTEM_SCANS.fetch_add(1, Ordering::AcqRel);
     #[cfg(feature = "render")]
-    bae_render::anim::fonts_changed();
+    tell_renderer();
 }
 
 /// `files` are the font files that plug-ins bring now. An installed font with the same name stays

@@ -203,13 +203,19 @@ fn needed_for(comp: &EvaluatedComp, path: &PrimPath) -> Vec<bool> {
     needed
 }
 
-/// Bumped when the fonts text can use change ([`fonts_changed`]).
+/// Another when the fonts text can use change ([`fonts_changed`]).
 static FONT_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The installed fonts or a project's fonts changed: text layers are laid
-/// out and drawn again (their content hashes change).
-pub fn fonts_changed() {
-    FONT_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+/// out and drawn again (their content hashes change). `fonts` stands for those
+/// there are now, in every run of the app the same: a frame that is on the disk
+/// is not taken for one with other fonts.
+pub fn fonts_changed(fonts: u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    // (Another file with the same names is another font.)
+    let _ = FONT_REVISION.fetch_update(Relaxed, Relaxed, |was| {
+        Some(fonts.wrapping_add(u64::from(was == fonts)))
+    });
 }
 
 fn assumed_rate(stage: &Stage, item: &PrimPath) -> Option<bae_model::asset::AssumedRate> {
