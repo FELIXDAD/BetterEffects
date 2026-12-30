@@ -187,9 +187,16 @@ impl Market {
     /// The catalog as it was the last time, or as it came with BAE if that is the newer one,
     /// without asking anybody.
     pub fn known(&self) -> Option<Catalog> {
+        self.known_with(Catalog::read)
+    }
+
+    fn known_with(
+        &self,
+        decode: fn(&str, &[[u8; 32]]) -> Result<Catalog, Problem>,
+    ) -> Option<Catalog> {
         let read = |path: &Path| {
             let text = fs::read_to_string(path).ok()?;
-            Catalog::read(&text, &self.source.keys).ok()
+            decode(&text, &self.source.keys).ok()
         };
         let shipped = self.shipped.as_ref();
         let shipped = shipped.and_then(|s| read(&s.folder.join(CATALOG)));
@@ -470,7 +477,7 @@ impl Market {
         runtime: &bae_plugin::PluginRuntime,
     ) -> Vec<(Installed, Withdrawn)> {
         self.store.prepare_scan(runtime);
-        self.known()
+        self.known_with(Catalog::withdrawals)
             .map(|catalog| self.withdraw_for_session(&catalog, runtime))
             .unwrap_or_default()
     }

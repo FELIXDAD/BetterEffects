@@ -422,13 +422,13 @@ pub struct Catalog {
 }
 
 #[derive(Deserialize)]
-struct Raw {
+struct Raw<Entry = serde_json::Value> {
     format: u32,
     number: u64,
     published: String,
     #[serde(default)]
-    groups: Vec<serde_json::Value>,
-    plugins: Vec<serde_json::Value>,
+    groups: Vec<Entry>,
+    plugins: Vec<Entry>,
     #[serde(default)]
     withdrawn: BTreeMap<String, Withdrawn>,
 }
@@ -436,6 +436,34 @@ struct Raw {
 impl Catalog {
     /// The catalog in `text`, if one of `keys` signed it.
     pub fn read(text: &str, keys: &[[u8; 32]]) -> Result<Self, Problem> {
+        Self::verified(text, keys, Self::parse)
+    }
+
+    /// Keep only the withdrawal list for startup. IgnoredAny is zero-sized, so even
+    /// a large market needs no storage for listings. Never trust an unsigned copy.
+    pub(crate) fn withdrawals(text: &str, keys: &[[u8; 32]]) -> Result<Self, Problem> {
+        Self::verified(text, keys, |json| {
+            let raw: Raw<serde::de::IgnoredAny> =
+                serde_json::from_str(json).map_err(|e| Problem::Catalog(e.to_string()))?;
+            if raw.format != FORMAT {
+                return Err(Problem::NewerCatalog);
+            }
+            Ok(Self {
+                format: raw.format,
+                number: raw.number,
+                published: raw.published,
+                groups: Vec::new(),
+                plugins: Vec::new(),
+                withdrawn: raw.withdrawn,
+            })
+        })
+    }
+
+    fn verified(
+        text: &str,
+        keys: &[[u8; 32]],
+        parse: fn(&str) -> Result<Self, Problem>,
+    ) -> Result<Self, Problem> {
         const MARK: &str = "\ned25519 ";
         let end = text.find(MARK).map(|at| at + MARK.len());
         let end = end.and_then(|at| Some(at + text[at..].find('\n')? + 1));
@@ -447,7 +475,7 @@ impl Catalog {
         {
             return Err(Problem::NotSigned);
         }
-        let catalog = Self::parse(json)?;
+        let catalog = parse(json)?;
         // (The number that was signed is the one that counts.)
         match statement.version == catalog.number.to_string() {
             true => Ok(catalog),
@@ -575,6 +603,26 @@ pub(crate) mod tests {
             ],
         })
         .to_string()
+    }
+
+    #[test]
+    fn startup_reads_only_signed_withdrawals() {
+        let keys = [public_key([7; 32])];
+        let text = sign(&catalog(3), 3, [7; 32]);
+        let small = Catalog::withdrawals(&text, &keys).unwrap();
+        assert!(small.groups.is_empty() && small.plugins.is_empty());
+        assert_eq!(small.number, 3);
+        assert_eq!(
+            small.withdrawn,
+            Catalog::read(&text, &keys).unwrap().withdrawn
+        );
+        assert!(!small.withdrawn.is_empty());
+        for bad in [
+            text.replace("org.test.bad", "org.test.new"),
+            sign(&catalog(3), 4, [7; 32]),
+        ] {
+            assert_eq!(Catalog::withdrawals(&bad, &keys), Err(Problem::NotSigned));
+        }
     }
 
     #[test]
