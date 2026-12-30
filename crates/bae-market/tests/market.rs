@@ -390,11 +390,25 @@ fn what_is_not_what_was_listed_is_not_installed() {
 
 #[test]
 fn offline_startup_excludes_withdrawn_and_disabled_ae_folders_before_scanning() {
+    offline_startup(false);
+}
+
+#[test]
+fn offline_startup_excludes_withdrawn_ae_folders_with_read_only_settings() {
+    offline_startup(true);
+}
+
+fn offline_startup(read_only: bool) {
     let world = World::new();
     let mut dirs = AppDirs::under_root(world.root.path().join("home"));
     dirs.bundled_plugins = None;
     let disabled = "org.test.disabled";
-    for id in [ID, disabled] {
+    let ids = if read_only {
+        vec![ID]
+    } else {
+        vec![ID, disabled]
+    };
+    for &id in &ids {
         let home = dirs.user_plugins.join(id);
         let package = home.join("1.0.0");
         fs::create_dir_all(package.join("win")).unwrap();
@@ -433,7 +447,14 @@ macos = "mac"
         assert!(installed.enabled);
         assert_eq!(installed.manifest.ae_plugins.len(), 1);
     }
-    world.market.store.enable(disabled, false).unwrap();
+    if read_only {
+        // A non-directory parent forces writes to fail even under a privileged test user.
+        fs::rename(&dirs.config, world.root.path().join("config-backup")).unwrap();
+        fs::write(&dirs.config, b"read only").unwrap();
+        assert!(world.market.store.enable(ID, false).is_err());
+    } else {
+        world.market.store.enable(disabled, false).unwrap();
+    }
     let catalog = format!(
         r#"{{"format":1,"number":2,"published":"2026-12-28","plugins":[],"withdrawn":{{"{ID}":{{"why":{{"en":"Unsafe"}}}}}}}}"#
     );
@@ -449,11 +470,14 @@ macos = "mac"
         .add_module(bae_platform::PlatformModule)
         .add_module(bae_plugin::PluginModule);
     let app = builder.build();
-    world.market.before_loading().unwrap();
-    bae_plugin::load_installed(&app);
     let runtime = app.resource::<bae_plugin::PluginRuntime>().unwrap();
-    for id in [ID, disabled] {
-        assert!(!world.market.store.get(id).unwrap().enabled);
+    let stopped = world.market.before_loading(runtime);
+    assert_eq!(stopped.len(), 1);
+    assert_eq!(stopped[0].0.id(), ID);
+    assert!(world.market.before_loading(runtime).is_empty());
+    bae_plugin::load_installed(&app);
+    for id in ids {
+        assert_eq!(world.market.store.get(id).unwrap().enabled, read_only);
         assert!(!runtime.with_host(|host| host.plugins().any(|plugin| plugin.id() == id)));
     }
     // Neither candidate even reaches the platform/version check on a non-AE host.

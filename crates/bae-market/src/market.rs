@@ -465,16 +465,44 @@ impl Market {
     }
 
     /// Honor the latest signed withdrawal list before the very first scan, even offline.
-    pub fn before_loading(&self) -> Result<(), Problem> {
-        self.store.recover()?;
-        if let Some(catalog) = self.known()
-            && !catalog.withdrawn.is_empty()
-        {
-            for (plugin, why) in self.withdraw(&catalog)? {
-                tracing::warn!("withdrawn plug-in {}: {}", plugin.id(), why.why.get());
+    pub fn before_loading(
+        &self,
+        runtime: &bae_plugin::PluginRuntime,
+    ) -> Vec<(Installed, Withdrawn)> {
+        self.store.prepare_scan(runtime);
+        self.known()
+            .map(|catalog| self.withdraw_for_session(&catalog, runtime))
+            .unwrap_or_default()
+    }
+
+    /// Block in memory first. A read-only settings file must not lose the rest of the list.
+    pub fn withdraw_for_session(
+        &self,
+        catalog: &Catalog,
+        runtime: &bae_plugin::PluginRuntime,
+    ) -> Vec<(Installed, Withdrawn)> {
+        if catalog.withdrawn.is_empty() {
+            return Vec::new();
+        }
+        let mut stopped = Vec::new();
+        for plugin in self.store.all() {
+            let record = &plugin.record;
+            if let Some(why) =
+                catalog.stopped(plugin.id(), &record.version, record.origin.repository())
+                && runtime.withdraw(plugin.id())
+                && plugin.enabled
+            {
+                if let Err(problem) = self.store.enable(plugin.id(), false) {
+                    tracing::warn!(
+                        "withdrawn {} for this session: {}",
+                        plugin.id(),
+                        problem.sentence()
+                    );
+                }
+                stopped.push((plugin, why.clone()));
             }
         }
-        Ok(())
+        stopped
     }
 
     /// Stops what the catalog says does harm from being loaded, wherever it came from. Which
