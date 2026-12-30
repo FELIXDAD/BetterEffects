@@ -4618,3 +4618,69 @@ fn right_click_effect_value_resets_parameter_to_default() {
     covered(vec![button(false)]);
     assert!(!covered(vec![]), "the menu came through what is over it");
 }
+
+#[test]
+fn unmult_white_background_menu_switches_the_level_in_one_undo_step() {
+    use crate::common::{Edit, apply_edit};
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let effect = fx.apply(&layer, "ADBE Unmult");
+    let select = |fx: &mut Fx, to| {
+        let mut requests = PanelRequests::default();
+        let id = PanelId::new("effects");
+        let mut cx = PanelContext::new(
+            &id,
+            "Effects",
+            &fx.stage,
+            &fx.author,
+            &fx.resources,
+            &mut requests,
+        );
+        let session = fx.resources.get::<SharedSession>().unwrap();
+        apply_edit(
+            &mut cx,
+            session,
+            &effect,
+            "param:0030",
+            bae_model::Time::ZERO,
+            Edit::Commit(Value::Int(to)),
+        );
+        assert_eq!(requests.invocations.len(), 1);
+        fx.exec_all(requests);
+    };
+    let check = |fx: &Fx, background, level| {
+        let prim = fx.stage.prim(&effect).unwrap();
+        assert_eq!(prim.value("param:0030"), Some(&Value::Int(background)));
+        assert_eq!(prim.value("param:0031"), Some(&Value::Float(level)));
+    };
+    select(&mut fx, 2);
+    check(&fx, 2, 1.);
+    select(&mut fx, 1);
+    check(&fx, 1, 0.);
+    fx.stage.undo(&fx.author).unwrap();
+    check(&fx, 2, 1.);
+    fx.stage.undo(&fx.author).unwrap();
+    check(&fx, 1, 0.);
+    // Direct commands, explicit levels and expressions are independent.
+    fx.run(
+        "attr.set",
+        json!({"path": effect,"attr":"param:0030","value":Value::Int(2)}),
+    );
+    check(&fx, 2, 0.);
+    fx.run(
+        "attr.set",
+        json!({"path": effect,"attr":"param:0031","value":Value::Float(0.25)}),
+    );
+    select(&mut fx, 1);
+    check(&fx, 1, 0.25);
+    fx.run(
+        "attr.set",
+        json!({"path": effect,"attr":"param:0031","value":Value::Float(0.)}),
+    );
+    fx.run(
+        "attr.set_expression",
+        json!({"path":effect, "attr":"param:0031", "source":"0"}),
+    );
+    select(&mut fx, 2);
+    check(&fx, 2, 0.);
+}

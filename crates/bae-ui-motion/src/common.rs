@@ -1376,9 +1376,23 @@ fn edit_all(
             }
             let edits: Vec<serde_json::Value> = std::iter::once((path.clone(), value))
                 .chain(peers)
-                .map(|(p, v)| {
+                .flat_map(|(p, v)| {
                     let time = query::to_key_time(cx.stage, &p, t);
-                    json!({"path": p, "attr": attr, "time": time, "value": v})
+                    let edit = json!({"path": p, "attr": attr, "time": time, "value": v});
+                    // Only a menu change follows the default matte level.
+                    // Keep explicit levels and direct command writes independent.
+                    let level = if attr == "param:0030"
+                        && let Some(prim) = cx.stage.prim(&p)
+                        && let Some((from, level)) = bae_model::effect::static_unmult_matte(&prim)
+                        && matches!((from, &v), (1, Value::Int(2)) | (2, Value::Int(1)))
+                        && level == (from - 1) as f64
+                    {
+                        Some(json!({"path": p, "attr": "param:0031", "time": time,
+                                   "value": Value::Float(1. - level)}))
+                    } else {
+                        None
+                    };
+                    std::iter::once(edit).chain(level)
                 })
                 .chain(also_keys)
                 .chain(beside.map(
