@@ -1,8 +1,8 @@
 //! What BAE's own host code (the AE object model written in JavaScript)
 //! uses beyond AE's ExtendScript: Map, Set, JSON, `globalThis`, ES5's
 //! `Object.defineProperty` and array methods, and `__lib.indexed` (1-based
-//! collections). Host code prefers its own globals and constructor methods.
-//! Other methods are fallbacks when the receiver has no such member,
+//! collections). Only code compiled as host code sees them (its property
+//! and global lookups fall back to these when nothing else has the name),
 //! so a user script still finds `typeof Map` and `typeof [].map`
 //! undefined, as in AE.
 

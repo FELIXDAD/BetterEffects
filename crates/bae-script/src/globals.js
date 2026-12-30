@@ -120,10 +120,6 @@
     });
     return reviver.call(holder, key, v);
   }
-  // Like JSON, present in AE's script environment after its panels load.
-  if (!Array.hasOwnProperty("isArray")) {
-    Object.defineProperty(Array, "isArray", { configurable: true, writable: true, value: Array.isArray });
-  }
   Object.defineProperty(g, "JSON", { configurable: true, writable: true, value: {
     parse: function (text, reviver) {
       var v = json.parse(text);

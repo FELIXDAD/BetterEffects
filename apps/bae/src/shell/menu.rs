@@ -442,6 +442,62 @@ pub(super) fn native_themes(light: bool) -> (winit::window::Theme, muda::MenuThe
     (title, menu)
 }
 
+/// PreferredAppMode for the menus below the bar (muda themes the bar itself).
+#[cfg(windows)]
+fn popup_mode(theme: muda::MenuTheme, system: bool) -> i32 {
+    match theme {
+        muda::MenuTheme::Dark if !system => 2,  // ForceDark
+        muda::MenuTheme::Light if !system => 3, // ForceLight
+        _ => 0,                                 // Default
+    }
+}
+
+#[cfg(windows)]
+fn theme_popups(theme: muda::MenuTheme) {
+    use windows::Win32::Foundation::FreeLibrary;
+    use windows::Win32::System::LibraryLoader::{
+        GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+    };
+    use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    use windows::Win32::UI::WindowsAndMessaging::{SPI_GETHIGHCONTRAST, SystemParametersInfoW};
+    use windows::core::{PCSTR, w};
+
+    // Ordinal 135 had a different signature before Windows 10 1903.
+    if crate::file_association::windows_build().is_none_or(|b| b < 18_362) {
+        return;
+    }
+    let mut contrast = HIGHCONTRASTW {
+        cbSize: size_of::<HIGHCONTRASTW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: SPI_GETHIGHCONTRAST writes exactly the supplied structure. The optional
+    // UxTheme exports have the SetPreferredAppMode and FlushMenuThemes signatures on
+    // these builds (see Microsoft PowerToys, ZoomIt/Utility.cpp). Resolve only from
+    // System32 and use both functions while holding the library reference.
+    unsafe {
+        let system = SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            contrast.cbSize,
+            Some((&raw mut contrast).cast()),
+            Default::default(),
+        )
+        .is_err()
+            || contrast.dwFlags.contains(HCF_HIGHCONTRASTON);
+        let Ok(lib) = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) else {
+            return;
+        };
+        if let Some(set) = GetProcAddress(lib, PCSTR(135usize as _))
+            && let Some(flush) = GetProcAddress(lib, PCSTR(136usize as _))
+        {
+            let set: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(set);
+            let flush: unsafe extern "system" fn() = std::mem::transmute(flush);
+            set(popup_mode(theme, system));
+            flush();
+        }
+        let _ = FreeLibrary(lib);
+    }
+}
+
 /// Keeps a macOS window's appearance on the workbench's, including the
 /// Appearance dialog's live preview (checked every frame: one AppKit call).
 #[cfg(target_os = "macos")]
@@ -950,6 +1006,7 @@ impl AppMenu {
             && let RawWindowHandle::Win32(win32) = handle.as_raw()
         {
             let (title, menu) = native_themes(theme.0);
+            theme_popups(menu);
             window.set_theme(Some(title));
             // SAFETY: this is the attached window, borrowed on its UI thread.
             match unsafe { self.menu.set_theme_for_hwnd(win32.hwnd.get(), menu) } {
@@ -974,6 +1031,7 @@ impl AppMenu {
                 && let RawWindowHandle::Win32(win32) = handle.as_raw()
             {
                 let (_, menu) = native_themes(self.theme.0);
+                theme_popups(menu);
                 let hwnd = win32.hwnd.get();
                 let before = window.inner_size().height;
                 // SAFETY: `hwnd` is the live window's handle; the menu is attached
@@ -1446,6 +1504,11 @@ mod tests {
 
         assert_eq!(native_themes(false), (Theme::Dark, MenuTheme::Dark));
         assert_eq!(native_themes(true), (Theme::Light, MenuTheme::Light));
+        assert_eq!(popup_mode(native_themes(false).1, false), 2);
+        assert_eq!(popup_mode(native_themes(true).1, false), 3);
+        for light in [false, true] {
+            assert_eq!(popup_mode(native_themes(light).1, true), 0);
+        }
     }
 
     #[cfg(windows)]

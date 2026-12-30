@@ -1,0 +1,45 @@
+name: Native popup and panel preference checks
+on:
+  push:
+    branches: ['tmp/icons-native-mac']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: macos-15
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+
+      - name: Reproduce the forced embedded panel on a single display
+        run: |
+          git apply -R float.patch
+          trap 'git restore apps/bae/src/shell/floating.rs apps/bae/src/shell/mod.rs' EXIT
+          cat >> apps/bae/src/shell/floating.rs <<'RUST'
+          #[test]
+          fn one_display_follows_the_default_preference() {
+              assert!(as_preferred(&bae_prefs::Preferences::default(), 1, true));
+          }
+          RUST
+          if cargo test --locked -p bae-shell --lib one_display_follows_the_default_preference > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          tail -32 "$RUNNER_TEMP/red"
+          grep '1 failed' "$RUNNER_TEMP/red"
+      - name: Check floating preference and title theme
+        if: '!cancelled()'
+        run: cargo test --locked -p bae-shell --lib -- floating_windows_follow_the_preference title_and_menu_follow_light_and_dark_workbenches the_title_bar_follows_light_and_dark_workbenches
+      - name: Check shell
+        if: '!cancelled()'
+        run: cargo clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings

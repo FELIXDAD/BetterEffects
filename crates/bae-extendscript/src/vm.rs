@@ -2580,21 +2580,6 @@ impl Vm {
                 }
                 Op::GetPropHost(d, o, a) => {
                     let v = reg!(o).clone();
-                    // A panel's ES5 shim may only support data properties.
-                    // Host code needs its own constructor methods for accessors.
-                    if let Value::Object(owner) = &v
-                        && matches!(
-                            self.heap.get(*owner).kind,
-                            Kind::Native {
-                                constructor: true,
-                                ..
-                            }
-                        )
-                        && let Some(method) = self.host_lib.members.get(&(*owner, a))
-                    {
-                        reg!(d) = method.clone();
-                        continue;
-                    }
                     match self.read_prop(&code.props[pc - 1], &v, Key::Atom(a))? {
                         Read::Call(f) => {
                             self.enter_closure(

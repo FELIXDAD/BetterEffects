@@ -1416,8 +1416,7 @@ impl Shell {
         pointer_size::read();
         // Floating panels: OS windows of their own (`floating`), or drawn in
         // the main window.
-        let native_floating = self.smoke.is_none()
-            && floating::enabled(&self.prefs.current(), window.available_monitors().count());
+        let native_floating = self.smoke.is_none() && floating::enabled(&self.prefs.current());
         egui_ctx.set_embed_viewports(!native_floating);
         if native_floating {
             floating::Floats::install(&self.floats);
