@@ -1,0 +1,171 @@
+name: Windows update with active plug-ins
+on:
+  push:
+    branches: ['tmp/icons-update-check']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_LTO: 'off'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+  BAE_LANG: en
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: v0.2.13
+          persist-credentials: false
+          path: source
+      - uses: actions/checkout@v4
+        with:
+          ref: v0.2.11
+          persist-credentials: false
+          path: tag11
+      - uses: actions/checkout@v4
+        with:
+          ref: v0.2.12
+          persist-credentials: false
+          path: tag12
+      - name: Fetch and verify the official package
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes psutil --quiet
+          $zip = "$env:RUNNER_TEMP\published.zip"
+          Invoke-WebRequest -Uri https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.13/BAE-0.2.13-x86_64-windows.zip -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '5ffec5b74a3bf8bf9bcc2a0880772e097fa608bb33d2434aafdad64da89790d4') { throw 'Checksum mismatch' }
+          Expand-Archive $zip official
+          if (!(Test-Path official\bae.exe)) {throw 'Expected flat package'}
+          Get-ChildItem official
+          Invoke-WebRequest -Uri https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.11/BAE-0.2.11-x86_64-windows.zip -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '1474c7476506c60c617292bf968213a242447da5fc2a6339dd121f6a5cdf102b') { throw 'Checksum mismatch' }
+          Expand-Archive $zip old11
+          Invoke-WebRequest -Uri https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.12/BAE-0.2.12-x86_64-windows.zip -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne 'a20bdff94b4296983a2b973610de5f8692a8acac78e707259b7ae54ca88fda65') { throw 'Checksum mismatch' }
+          Expand-Archive $zip old12
+          python -m py_compile candidate/tools/windows/update_packages.py candidate/tools/windows/update_examples.py candidate/tools/windows/update_walk.py
+      - name: Confirm the old installer leaves the runner and a visible plug-in stays
+        working-directory: candidate
+        shell: bash
+        run: |
+          set -eu
+          rustup toolchain install || rustup show
+          git apply --ignore-space-change -R product.patch
+          trap 'git restore -- crates/bae-update crates/bae-aex-host' EXIT
+          if cargo test --locked -p bae-update --test updating the_install_step_finishes_the_old_windows_runner > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          tail -32 "$RUNNER_TEMP/red"
+          grep '1 failed' "$RUNNER_TEMP/red"
+          grep 'bae-aex-runner.exe' "$RUNNER_TEMP/red"
+          cargo build --locked -p bae-aex-runner --example opens_windows
+          if cargo test --locked -p bae-aex-runner --test unseen a_plugin_that_waits_in_its_own_window_ends_with_bae > "$RUNNER_TEMP/red2" 2>&1; then exit 1; fi
+          python - <<'PY'
+          import psutil
+          from pathlib import Path
+          own=Path("target/debug/bae-aex-runner.exe").resolve()
+          for proc in psutil.process_iter(["exe"]):
+              if proc.info["exe"] and Path(proc.info["exe"])==own:
+                  proc.kill()
+                  proc.wait(10)
+          PY
+          tail -30 "$RUNNER_TEMP/red2"
+          grep 'its end did not come' "$RUNNER_TEMP/red2"
+      - name: Verify the new helper policy, diagnostics and rollback
+        working-directory: candidate
+        if: '!cancelled()'
+        shell: bash
+        run: |
+          set -eu
+          cargo test --locked -p bae-update --lib -- others::tests windows::tests patience::tests
+          cargo test --locked -p bae-update --test updating -- --test-threads=1 the_install_step_finishes_the_old_windows_runner an_agents_connection_makes_room a_power_cut_leaves_the_old_version a_file_that_cannot_be_put_back a_version_that_crashes_makes_room
+          cargo build --locked -p bae-aex-runner --example opens_windows
+          cargo test --locked -p bae-aex-runner --test unseen -- --test-threads=1 a_plugin_that_waits_
+      - name: Check installer and runner code
+        working-directory: candidate
+        if: '!cancelled()'
+        shell: bash
+        run: cargo clippy --locked -p bae-update -p bae-aex-host -p bae-aex-runner --all-targets --no-deps -- -D warnings
+      - name: Reclaim the disposable test build before compiling release variants
+        working-directory: candidate
+        if: '!cancelled()'
+        run: cargo clean
+      - name: Use a new disposable key and local releases page for the tag build
+        id: build_old
+        if: '!cancelled()'
+        working-directory: source
+        shell: bash
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "84ba2f8b431c850cfdb278078e084c85235d49d4"
+          rustup toolchain install || rustup show
+          cargo build --locked -p xtask
+          cp target/debug/xtask.exe ../xt.exe
+          python -c "import secrets,os,pathlib; (pathlib.Path(os.environ['RUNNER_TEMP'])/'trial.key').write_text(secrets.token_hex(32))"
+          export BAE_UPDATE_KEY=$(../xt.exe update-key --key "$RUNNER_TEMP/trial.key")
+          test "${#BAE_UPDATE_KEY}" = 64
+          export BAE_UPDATE_RELEASES=http://127.0.0.1:8123/releases
+          echo "BAE_UPDATE_KEY=$BAE_UPDATE_KEY" >> "$GITHUB_ENV"
+          echo "BAE_UPDATE_RELEASES=$BAE_UPDATE_RELEASES" >> "$GITHUB_ENV"
+          cargo build --locked --release -p bae
+          cp -r ../official ../old13
+          cp target/release/bae.exe ../old13/
+          ../xt.exe list ../old13 --official
+          for v in 12 11; do
+            git fetch --depth 1 "../tag$v" HEAD
+            git checkout --detach FETCH_HEAD
+            cargo build --locked --release -p bae
+            cp target/release/bae.exe "../old$v/"
+            ../xt.exe list "../old$v" --official
+            df -h .
+          done
+          git fetch --depth 1 ../candidate HEAD
+          git checkout --detach FETCH_HEAD
+          git rev-parse HEAD
+      - name: Build a test 0.2.14 and sign it with only the test key
+        if: "!cancelled() && steps.build_old.outcome == 'success'"
+        id: signed
+        working-directory: source
+        shell: bash
+        run: |
+          set -eu
+          sed -i '0,/^version = ".*"/s//version = "0.2.14"/' Cargo.toml
+          cargo build --release -p bae -p bae-aex-runner
+          cp -r ../official ../new
+          cp target/release/{bae,bae-aex-runner}.exe ../new/
+          ../xt.exe list ../new --official
+          cd ..
+          python candidate/tools/windows/update_packages.py
+          ./xt.exe sign p14/BAE-0.2.14-x86_64-windows.zip --key "$RUNNER_TEMP/trial.key" --from p13
+          rm "$RUNNER_TEMP/trial.key"
+      - name: Build the general and scanning plug-ins from BAE test examples
+        if: "!cancelled() && steps.signed.outcome == 'success'"
+        id: fixtures
+        working-directory: source
+        shell: bash
+        run: |
+          set -eu
+          python tools/windows/update_examples.py
+          cargo build --release -p bae-aex-runner --example stays --example opens_windows
+          cp target/release/examples/{stays,opens_windows}.dll ..
+      - name: Walk the ten cases and four direct upgrades with real buttons
+        if: "!cancelled() && steps.fixtures.outcome == 'success'"
+        run: python -u candidate/tools/windows/update_walk.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update
+          path: |
+            results/*/*.png
+            results/*/*.txt
+            results/*.json
+          retention-days: 5

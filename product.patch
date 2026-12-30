@@ -1,0 +1,386 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 83fc9287a6b..48214a11c99 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -2095,7 +2095,7 @@ const LONGEST_TURN: Duration = Duration::from_secs(10);
+ /// one does something else where nobody sees it ([`crate::windows`]).
+ pub const SEEN_ENV: &str = "BAE_AEX_SEEN";
+ 
+-/// Environment variable with the number of the process a runner nobody sees ends with
++/// Environment variable with the number of the process a runner ends with
+ /// (Windows): one that waits for an answer does not read that its input has ended.
+ pub const ENDS_WITH_ENV: &str = "BAE_AEX_ENDS_WITH";
+ 
+@@ -2235,9 +2235,9 @@ impl Runner {
+         if let Some(temp) = temp.as_deref().and_then(Path::to_str) {
+             set.extend([("TEMP", temp), ("TMP", temp)]);
+         }
+-        // Where it asks something nobody sees, nobody would ever end it.
++        // A plug-in can be waiting in a window or callback when its host closes.
+         let bae = std::process::id().to_string();
+-        if cfg!(windows) && unseen {
++        if cfg!(windows) {
+             set.push((ENDS_WITH_ENV, &bae));
+         }
+         #[cfg(unix)]
+diff --git a/crates/bae-update/Cargo.toml b/crates/bae-update/Cargo.toml
+index 8568f8b2db8..d74512fc4fd 100644
+--- a/crates/bae-update/Cargo.toml
++++ b/crates/bae-update/Cargo.toml
+@@ -27,7 +27,7 @@ tracing.workspace = true
+ libc.workspace = true
+ 
+ [target.'cfg(windows)'.dependencies]
+-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }
++windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_RestartManager"] }
+ 
+ [dev-dependencies]
+ bae-delta = { workspace = true, features = ["make"] }
+diff --git a/crates/bae-update/src/lib.rs b/crates/bae-update/src/lib.rs
+index 93e5664757a..e2b846e5fc6 100644
+--- a/crates/bae-update/src/lib.rs
++++ b/crates/bae-update/src/lib.rs
+@@ -35,6 +35,8 @@ pub mod step;
+ pub mod unpack;
+ mod updater;
+ mod version;
++#[cfg(windows)]
++mod windows;
+ 
+ pub use command::UpdateCliModule;
+ pub use go::Go;
+diff --git a/crates/bae-update/src/others.rs b/crates/bae-update/src/others.rs
+index 909f77c0b0f..3bd574e8e16 100644
+--- a/crates/bae-update/src/others.rs
++++ b/crates/bae-update/src/others.rs
+@@ -72,6 +72,8 @@ pub(crate) struct Others {
+     names: Vec<String>,
+     /// Plug-ins' processes: they end with the BAE they belong to.
+     helpers: Vec<String>,
++    #[cfg(windows)]
++    runners: Vec<u32>,
+ }
+ 
+ /// Where the program goes that is replaced while it runs.
+@@ -106,7 +108,16 @@ impl Others {
+             };
+             match who {
+                 Who::Relay => others.relays.push(pid),
+-                Who::Helper => others.helpers.push(name(&program)),
++                Who::Helper => {
++                    #[cfg(windows)]
++                    if name(&program).eq_ignore_ascii_case("bae-aex-runner.exe")
++                        && bae_platform::process::real_path(&program)
++                            == Some(place.root.join("bae-aex-runner.exe"))
++                    {
++                        others.runners.push(pid);
++                    }
++                    others.helpers.push(name(&program));
++                }
+                 Who::Named(name) if !was => others.names.push(name),
+                 Who::Named(_) => {}
+             }
+@@ -125,8 +136,25 @@ impl Others {
+ 
+     /// Those, and what should have ended with BAE.
+     pub(crate) fn still_there(&self) -> Option<Problem> {
+-        let all: Vec<_> = self.names.iter().chain(&self.helpers).cloned().collect();
+-        (!all.is_empty()).then(|| Problem::InUse(all.join(AND)))
++        if let Some(problem) = self.to_close() {
++            return Some(problem);
++        }
++        #[cfg(windows)]
++        if !self.runners.is_empty() {
++            return Some(Problem::Other(tr("BAE’s plug-in runner is still using its files. Restart the computer and try the update again.").into()));
++        }
++        (!self.helpers.is_empty()).then(|| Problem::InUse(self.helpers.join(AND)))
++    }
++
++    /// Older crashes and nested runners can have a different or absent parent.
++    /// Leave them alone while another window or command may still be using them.
++    #[cfg(windows)]
++    pub(crate) fn finish_runners(&self, place: &Place) {
++        if self.names.is_empty() {
++            for &pid in &self.runners {
++                crate::windows::finish_runner(&place.root, pid);
++            }
++        }
+     }
+ 
+     /// Whether an AI tool is connected.
+@@ -144,6 +172,10 @@ impl Others {
+ }
+ 
+ pub(crate) const ZH: &[(&str, &str)] = &[
++    (
++        "BAE’s plug-in runner is still using its files. Restart the computer and try the update again.",
++        "BAE 的插件进程仍在占用文件。请重启电脑以后再更新。",
++    ),
+     ("an AI tool (bae mcp)", "AI 工具（bae mcp）"),
+     (
+         "BAE on the command line (bae {command})",
+@@ -186,4 +218,16 @@ mod tests {
+         let said = Problem::InUse("bae mcp".into()).sentence();
+         assert!(said.starts_with("An AI tool (bae mcp) is open"), "{said}");
+     }
++
++    #[cfg(windows)]
++    #[test]
++    fn a_stuck_runner_does_not_ask_for_manual_process_cleanup() {
++        let others = Others {
++            runners: vec![1],
++            ..Default::default()
++        };
++        let problem = others.still_there().unwrap();
++        assert!(problem.who().is_none());
++        assert!(problem.sentence().contains("Restart the computer"));
++    }
+ }
+diff --git a/crates/bae-update/src/problem.rs b/crates/bae-update/src/problem.rs
+index f6c97e5fdf3..120ade291b4 100644
+--- a/crates/bae-update/src/problem.rs
++++ b/crates/bae-update/src/problem.rs
+@@ -124,6 +124,10 @@ impl Problem {
+ }
+ 
+ pub(crate) const ZH: &[(&str, &str)] = &[
++    (
++        "{programs} is using {file}. Close it or wait for it to finish, then try the update again.",
++        "{programs} 正在使用 {file}。请关闭它或等它用完，再试一次更新。",
++    ),
+     (
+         "This copy of BAE was changed, so it was not replaced.",
+         "你这份 BAE 是改过的，没有换掉。",
+diff --git a/crates/bae-update/src/step.rs b/crates/bae-update/src/step.rs
+index 5426cf4d7d3..b232c416d29 100644
+--- a/crates/bae-update/src/step.rs
++++ b/crates/bae-update/src/step.rs
+@@ -108,11 +108,11 @@ pub(crate) fn keep(place: &Place, files: &[String]) -> io::Result<()> {
+     let old = place.kept();
+     for file in files {
+         let (from, to) = (place.root.join(file), old.join(file));
+-        if !from.exists() || crate::stage::same(&from, &to)? {
++        if !from.exists() || crate::stage::same(&from, &to).map_err(|e| file_error(&from, e))? {
+             continue;
+         }
+         fs::create_dir_all(to.parent().unwrap_or(&old))?;
+-        patiently(|| fs::copy(&from, &to))?;
++        patiently(|| fs::copy(&from, &to)).map_err(|e| file_error(&from, e))?;
+         // (Windows flushes only what is open for writing.)
+         patiently(|| fs::OpenOptions::new().write(true).open(&to))?.sync_all()?;
+     }
+@@ -226,9 +226,18 @@ impl Step<'_> {
+                 Ok(_) => Problem::Other("no version waits".into()),
+             });
+         };
+-        let until = Instant::now() + OTHERS_END_WITHIN;
+-        while let Some(problem) = Others::of(self.product, place).still_there() {
+-            if Instant::now() > until {
++        let began = Instant::now();
++        loop {
++            let others = Others::of(self.product, place);
++            let Some(problem) = others.still_there() else {
++                break;
++            };
++            // Give the plug-ins a chance to finish on their own first.
++            #[cfg(windows)]
++            if began.elapsed() >= Duration::from_millis(500) {
++                others.finish_runners(place);
++            }
++            if began.elapsed() > OTHERS_END_WITHIN {
+                 // (It goes on waiting for the next time.)
+                 state.why = Some(problem.clone());
+                 let _ = place.set_state(&state);
+@@ -429,6 +438,11 @@ fn restore(product: &Product, place: &Place, state: &State) -> io::Result<()> {
+     }
+     for file in &state.files {
+         let (kept, to) = (place.kept().join(file), place.root.join(file));
++        // A failed rename leaves the new file in staging. Its destination
++        // was never changed and may still be locked by another program.
++        if cfg!(windows) && place.fresh().join(file).is_file() && to.exists() {
++            continue;
++        }
+         if kept.exists() {
+             move_over(product, place, &kept, file)?;
+         } else if state.added.contains(file) && to.exists() {
+@@ -447,7 +461,13 @@ fn move_over(product: &Product, place: &Place, from: &Path, file: &str) -> io::R
+     if cfg!(windows) && *to == place.program(product) && Others::of(product, place).has_relays() {
+         return replace_running(product, place, from, to);
+     }
+-    patiently(|| fs::rename(from, to))
++    patiently(|| fs::rename(from, to)).map_err(|e| file_error(to, e))
++}
++
++fn file_error(_file: &Path, error: io::Error) -> io::Error {
++    #[cfg(windows)]
++    let error = crate::windows::explain_lock(_file, error);
++    error
+ }
+ 
+ /// The program, where an AI tool is connected to it. Windows replaces none that runs, and some
+diff --git a/crates/bae-update/src/windows.rs b/crates/bae-update/src/windows.rs
+new file mode 100644
+index 00000000000..81ce480d49d
+--- /dev/null
++++ b/crates/bae-update/src/windows.rs
+@@ -0,0 +1,160 @@
++//! Windows install step, after the old program has ended. The only process
++//! this ends is the runner from this installation. Restart Manager only reports.
++use std::io;
++use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
++use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
++use std::path::Path;
++
++use windows_sys::Win32::Foundation::ERROR_MORE_DATA;
++use windows_sys::Win32::System::RestartManager::{
++    CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmEndSession, RmGetList, RmRegisterResources,
++    RmStartSession,
++};
++use windows_sys::Win32::System::Threading::{
++    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW,
++    TerminateProcess,
++};
++
++pub(super) fn finish_runner(root: &Path, pid: u32) {
++    // SAFETY: keep this handle for every check and for ending the process.
++    // The PID found earlier may already have been reused.
++    let handle = unsafe {
++        let h = OpenProcess(
++            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,
++            0,
++            pid,
++        );
++        if h.is_null() {
++            return;
++        }
++        OwnedHandle::from_raw_handle(h)
++    };
++    let mut path = vec![0_u16; 32_768];
++    let mut len = path.len() as u32;
++    // SAFETY: the buffer has len code units, the process handle is still open.
++    if unsafe { QueryFullProcessImageNameW(handle.as_raw_handle(), 0, path.as_mut_ptr(), &mut len) }
++        == 0
++    {
++        return;
++    }
++    let image = std::ffi::OsString::from_wide(&path[..len as usize]);
++    let expected = root.join("bae-aex-runner.exe");
++    if bae_platform::process::real_path(Path::new(&image)).as_deref() == Some(expected.as_path()) {
++        // SAFETY: this is still the exact child checked above. The caller
++        // waits for the process to disappear before touching any files.
++        unsafe { TerminateProcess(handle.as_raw_handle(), 1) };
++    }
++}
++
++/// Identify file users only after the bounded retries. No shutdown request
++/// is sent to any of them, even if Restart Manager says they can restart.
++fn users(file: &Path) -> Vec<String> {
++    let file: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
++    let mut key = [0; CCH_RM_SESSION_KEY as usize + 1];
++    let mut session = 0;
++    let mut apps = vec![RM_PROCESS_INFO::default(); 8];
++    let (mut needed, mut reason) = (0, 0);
++    // SAFETY: one terminated path, a session key including its terminator,
++    // and space for count entries. Every started session ends here.
++    unsafe {
++        if RmStartSession(&mut session, 0, key.as_mut_ptr()) != 0 {
++            return Vec::new();
++        }
++        let null = std::ptr::null();
++        let mut result =
++            RmRegisterResources(session, 1, &file.as_ptr(), 0, null, 0, std::ptr::null());
++        if result == 0 {
++            for _ in 0..2 {
++                let mut count = apps.len() as u32;
++                result = RmGetList(
++                    session,
++                    &mut needed,
++                    &mut count,
++                    apps.as_mut_ptr(),
++                    &mut reason,
++                );
++                if result != ERROR_MORE_DATA {
++                    apps.truncate(count as usize);
++                    break;
++                }
++                apps.resize(needed as usize, RM_PROCESS_INFO::default());
++            }
++        }
++        RmEndSession(session);
++        if result != 0 {
++            return Vec::new();
++        }
++    }
++    apps.iter()
++        .map(|app| {
++            let pid = app.Process.dwProcessId;
++            let name = app.strAppName.split(|&v| v == 0).next().unwrap_or_default();
++            format!("{} (PID {pid})", String::from_utf16_lossy(name))
++        })
++        .collect()
++}
++
++pub(super) fn explain_lock(file: &Path, error: io::Error) -> io::Error {
++    if !matches!(error.raw_os_error(), Some(5 | 32 | 33)) {
++        return error;
++    }
++    let programs = users(file);
++    if programs.is_empty() {
++        return error;
++    }
++    io::Error::other(bae_i18n::tr("{programs} is using {file}. Close it or wait for it to finish, then try the update again.")
++        .replace("{programs}", &programs.join(", "))
++        .replace("{file}", &file.display().to_string()))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_matching_name_alone_does_not_make_a_process_ours() {
++        const CHILD: &str = "BAE_UPDATE_RUNNER_FIXTURE";
++        if std::env::var_os(CHILD).is_some() {
++            std::thread::sleep(std::time::Duration::from_secs(30));
++            return;
++        }
++        let folder = tempfile::tempdir().unwrap();
++        let root = bae_platform::process::real_path(folder.path()).unwrap();
++        let runner = root.join("bae-aex-runner.exe");
++        std::fs::copy(std::env::current_exe().unwrap(), &runner).unwrap();
++        let mut child = std::process::Command::new(&runner)
++            .arg("a_matching_name_alone")
++            .env(CHILD, "1")
++            .spawn()
++            .unwrap();
++        let pid = child.id();
++        finish_runner(&root.join("other"), pid);
++        let host = root.join("bae.exe");
++        std::fs::copy(&runner, &host).unwrap();
++        let mut other = std::process::Command::new(&host)
++            .arg("a_matching_name_alone")
++            .env(CHILD, "1")
++            .spawn()
++            .unwrap();
++        let place = crate::Place {
++            kind: crate::Kind::Folder,
++            waiting: root.join(".update"),
++            root,
++        };
++        let others = crate::others::Others::of(&crate::Product::bae("0.2.13"), &place);
++        assert!(others.to_close().is_some());
++        others.finish_runners(&place);
++        let holding = users(&runner);
++        assert!(child.try_wait().unwrap().is_none());
++        other.kill().unwrap();
++        other.wait().unwrap();
++        child.kill().unwrap();
++        child.wait().unwrap();
++        assert!(
++            holding
++                .iter()
++                .any(|name| name.contains(&format!("PID {pid}"))),
++            "{holding:?}"
++        );
++    }
++}
