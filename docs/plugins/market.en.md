@@ -115,7 +115,7 @@ https://raw.githubusercontent.com/FELIXDAD/BetterEffects/main/docs/plugins/wgsl.
 https://raw.githubusercontent.com/FELIXDAD/BetterEffects/main/docs/plugins/manifest.md
 The samples are in samples.zip, see part 3.1. Start from soft-tint.
 
-First ask me four things, and start only after my answer: the plug-in ID, the name, the license, the author.
+First ask me five things, and start only after my answer: the plug-in ID, the name, the license, the author, the address of the repository.
 Then do parts 3.1 and 3.2. After each step, see what the guide says. If you do not see it, go to section 7.
 In each command, write the full path of bae. For step 7 of 3.2, do not open a window. Make the two pictures as in 0.5.4 and look at them yourself.
 
@@ -130,7 +130,7 @@ Make only one effect at a time.
 |---|---|
 | Write the effect and the translation, make the cover (3.1) | The agent |
 | Check, pack, install, look at the picture, remove (3.2) | The agent |
-| Select the plug-in ID, the name, the license and the author (steps 5 and 6 of 3.1) | You |
+| Select the plug-in ID, the name, the license, the author and the repository (steps 5 to 7 of 3.1) | You |
 | Select the GitHub account and make the repository (step 1 of 3.3) | You |
 | Click **Publish release** (step 6 of 3.3) | You, after you looked at it |
 | Write the text for the form (3.4) | The agent, then you look at it |
@@ -227,7 +227,7 @@ The numbers do not change. Check results and reviews refer to them.
 
 ### 2.3 IDs
 
-2.3.1 The plug-in ID must be a domain name in reverse, with two parts or more. Example: `com.example.soft-tint`. If you have no domain, use `io.github.〈user name〉.〈plug-in name〉`.
+2.3.1 The plug-in ID must be a domain name in reverse, with two parts or more. Example: `com.example.soft-tint`. If you have no domain, use `io.github.〈user name〉.〈plug-in name〉`, or the shorter `〈user name〉.〈plug-in name〉`.
 
 2.3.2 An ID must contain only lowercase English letters, digits and `-`. Put `.` between the parts.
 
@@ -239,7 +239,7 @@ The numbers do not change. Check results and reviews refer to them.
 
 **Note**: An `.aep` file keeps 31 bytes of the internal name of an effect. The remaining bytes are lost. If two effects have the same first 31 bytes, the `.aep` file cannot tell them apart.
 
-2.3.6 We recommend that “plug-in ID/effect ID” has 31 bytes or less. One English letter, digit or symbol is one byte. If the plug-in ID is long, use a short effect ID, for example `io.github.example.edge-dim/dim`.
+2.3.6 We recommend that “plug-in ID/effect ID” has 31 bytes or less. One English letter, digit or symbol is one byte. If it is longer, first remove `io.github.`, then make the effect ID shorter. Example: `example.edge-dim/dim`.
 
 | | Plug-in ID/effect ID | What stays in the `.aep` file |
 |---|---|---|
@@ -459,8 +459,9 @@ If you have a plug-in folder, start at step 4.
    - A preset or a template needs no code. Make it in BAE and save it, see appendix B.2 and B.3.
 9. Change the section `[[effect]]`, `[[preset]]`, `[[template]]` or `[[command]]`. Write your own file and name into it.
 10. Save the manifest.
-    → A search for `com.example`, `Example Studio` and `github.com/example` finds nothing in the manifest.
+    → A search for `com.example`, `Example Studio` and `github.com/example/` finds nothing in the manifest.
 11. Save your cover as `images/cover.jpg`. Replace the picture from the sample.
+    - If you have no cover yet, keep the picture from the sample. After step 7 of 3.2 you have a picture. Then replace the cover, and start again at step 4 of 3.2.
 12. Save the full text of the license as `LICENSE`. For MIT, change only the year and the name.
     → You see your name in `LICENSE`, and not `Example Studio`.
 13. Open `locales/zh-CN.toml`. Write the Chinese names, or delete the file if you do not know Chinese.

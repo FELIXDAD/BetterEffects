@@ -115,7 +115,7 @@ https://raw.githubusercontent.com/FELIXDAD/BetterEffects/main/docs/plugins/wgsl.
 https://raw.githubusercontent.com/FELIXDAD/BetterEffects/main/docs/plugins/manifest.md
 样例在第 3.1 段的 samples.zip 里，照 soft-tint 那一个做。
 
-动手以前先问我四样，我回答以后再开始：插件编号、插件名字、许可证、作者写谁。
+动手以前先问我五样，我回答以后再开始：插件编号、插件名字、许可证、作者写谁、仓库地址。
 然后做第 3.1 段和第 3.2 段。每一步都要看到指南写的结果，看不到就查第 7 节。
 每条命令都写 bae 的完整路径。第 3.2 段的第 7 步不用打开窗口，照指南 0.5.4 画出前后两张图，自己看过。
 
@@ -130,7 +130,7 @@ https://raw.githubusercontent.com/FELIXDAD/BetterEffects/main/docs/plugins/manif
 |---|---|
 | 写效果、写译文、做封面（3.1） | agent |
 | 检查、打包、试装、看画面、卸载（3.2） | agent |
-| 定插件编号、名字、许可证、作者（3.1 第 5 步和第 6 步） | 人 |
+| 定插件编号、名字、许可证、作者、仓库地址（3.1 第 5 步到第 7 步） | 人 |
 | 选 GitHub 账号，建仓库（3.3 第 1 步） | 人 |
 | 按 **Publish release**（3.3 第 6 步） | 人看过，自己按 |
 | 填表的文字（3.4） | agent 写好，人看过 |
@@ -227,7 +227,7 @@ python look.py "C:\BAE\bae.exe" com.example.soft-tint/soft-tint pictures
 
 ### 2.3 编号
 
-2.3.1 插件编号必须是反写的域名，至少两段。例如 `com.example.soft-tint`。没有域名时，用 `io.github.〈用户名〉.〈插件名〉`。
+2.3.1 插件编号必须是反写的域名，至少两段。例如 `com.example.soft-tint`。没有域名时，用 `io.github.〈用户名〉.〈插件名〉`，或者短一点的 `〈用户名〉.〈插件名〉`。
 
 2.3.2 编号必须只用小写英文字母、数字和 `-`。段和段之间用 `.` 隔开。
 
@@ -239,7 +239,7 @@ python look.py "C:\BAE\bae.exe" com.example.soft-tint/soft-tint pictures
 
 **说明**：工程存成 `.aep` 时，效果的内部名最多留 31 个字节，后面的会被截掉。前 31 个字节一样的两个效果，在 `.aep` 里分不开。
 
-2.3.6 “插件编号/效果编号”建议不超过 31 个字节。一个英文字母、数字或符号是 1 个字节。插件编号长时，效果编号就写短，例如 `io.github.example.edge-dim/dim`。
+2.3.6 “插件编号/效果编号”建议不超过 31 个字节。一个英文字母、数字或符号是 1 个字节。超过时，先去掉 `io.github.`，再把效果编号写短。例如 `example.edge-dim/dim`。
 
 | | 插件编号/效果编号 | `.aep` 里留下的 |
 |---|---|---|
@@ -462,8 +462,9 @@ python look.py "C:\BAE\bae.exe" com.example.soft-tint/soft-tint pictures
    - 预设和模板不用写代码，在 BAE 里做好、存出来就行，见附录 B.2 和 B.3。
 9. 改清单里 `[[effect]]`、`[[preset]]`、`[[template]]` 或 `[[command]]` 那一段，写你自己的文件和名字。
 10. 保存清单。
-    → 你应该在清单里查找不到 `com.example`、`Example Studio` 和 `github.com/example`。
+    → 你应该在清单里查找不到 `com.example`、`Example Studio` 和 `github.com/example/`。
 11. 把你的封面图存成 `images/cover.jpg`，替换样例的图。
+    - 还没有封面图时，先留着样例的图。做完 3.2 的第 7 步，你就有画面了。那时换上封面，再从 3.2 的第 4 步做起。
 12. 把许可证全文存成 `LICENSE`。用 MIT 时，只改里面的年份和名字。
     → 你应该看到 `LICENSE` 里是你的名字，不是 `Example Studio`。
 13. 打开 `locales/zh-CN.toml`，写中文名字和中文说明，然后保存。
