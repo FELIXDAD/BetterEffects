@@ -239,7 +239,9 @@ pub fn scroll_within_window<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R
     let max = (room(ui.ctx()).y - ui.spacing().menu_margin.sum().y).max(40.0);
     egui::ScrollArea::vertical()
         .max_height(max)
-        .min_scrolled_height(max.min(64.0))
+        // An area starts at 400 points even in a tall window. Let the menu
+        // use the window height before auto-shrinking to its actual rows.
+        .min_scrolled_height(max)
         .show(ui, add)
         .inner
 }
