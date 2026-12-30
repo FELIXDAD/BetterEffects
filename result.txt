@@ -1,0 +1,9 @@
+linux: of e5ac67e87f789f1fab3c513c1a381c0ca846fc46 (tmp: train 366 of 9f0db14826ca6f841d153c9ba73d76db0ed33000), 14:49 UTC
+ok fmt
+ok tools/ci: Ran 37 tests in 0.080s
+ok tools/git: Ran 8 tests in 1.566s
+ok tools/merge-train: Ran 70 tests in 10.771s
+ok tools/progress-web: Ran 15 tests in 8.870s
+no clippy asked for
+ok 140s  -p bae-model --test every_released_version: 2 passed, 0 failed, 0 ignored
+linux: done, 2 minutes, 14:52 UTC
