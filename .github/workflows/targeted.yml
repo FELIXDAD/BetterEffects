@@ -1,0 +1,48 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  editor:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: |
+          mkdir -p results
+          set -o pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          pip install -q pillow comtypes
+          cargo build --locked -p bae-aex-runner --example asks_first 2>&1 | tee results/probe.txt
+          cargo build --locked -p bae -p bae-aex-runner --bins 2>&1 | tee results/build.txt
+          powershell -c "Set-DisplayResolution -Width 1920 -Height 1080 -Force" || true
+          gzip -dc crates/bae-interop-ae/tests/aep/eyes.aep.gz > eyes.aep
+          rc=0
+          for m in pointer big sequence arb idle; do
+            timeout 480 python -u tools/windows/cases.py target/debug/bae.exe eyes.aep target/debug/examples/asks_first.dll "$m" 2>&1 | tee results/$m.txt || rc=1
+          done
+          exit "$rc"
+      - if: always()
+        run: |
+          set -o pipefail
+          git checkout HEAD^1 -- crates/bae-aex-runner/examples/asks_first.rs
+          cargo test --locked -p bae-aex-runner --lib -- a_plugin_says_what_its_data_is_between_keyframes the_editor_finishes_before_its_sequence_is_packed what_a_plugin_keeps_comes_back_when_it_changes a_plugin_gets_keys_and_idle_time idle_hooks_run_scripts_through_bae a_new_effect_gets_the_dialog_it_asks_for --test-threads=1 2>&1 | tee results/tests.txt
+      - if: always()
+        run: |
+          set -o pipefail
+          cargo clippy --locked -p bae-aex-runner --no-deps --all-targets -- -D warnings 2>&1 | tee results/clippy.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: editors
+          path: |
+            results/*.txt
+            results/*/probe.txt
+            results/*/*/bae.txt
+            results/*/*/*.png
+          retention-days: 2
