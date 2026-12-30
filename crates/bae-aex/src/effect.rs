@@ -110,6 +110,9 @@ pub struct Plugin {
     /// The most a runner of its held in a frame, with the frame's pixels, which
     /// BAE holds for it (0: none has rendered one).
     weighs: std::sync::atomic::AtomicU64,
+    /// Dedicated GPU memory measured on a runner of this plug-in
+    /// ([`CARD_UNMEASURED`] until measured; `0` for CPU-only runners).
+    card_weighs: std::sync::atomic::AtomicU64,
     /// The plug-in file and graphics card, with which goes what is found out about
     /// several runners.
     with: std::sync::OnceLock<String>,
@@ -468,7 +471,7 @@ fn room_for_runner() -> bool {
 /// the queue is empty, or when memory got short and others still run.
 fn warm_up_queued() {
     // (Later, when a frame needs it, it starts in any case.)
-    let room = || room_for_runner() && (!ONE_BY_ONE || card_has_room());
+    let room = || room_for_runner() && (!ONE_BY_ONE || card_has_room(None));
     loop {
         let next = {
             let mut queue = WARM_UP_QUEUE.lock();
@@ -556,33 +559,43 @@ const SETTLED: Duration = Duration::from_millis(500);
 /// How long after the card had no room it is asked again.
 const CARD_WAIT: Duration = Duration::from_secs(10);
 
+/// Sentinel for [`Plugin::card_weighs`] before any runner's dedicated VRAM
+/// has been measured.
+const CARD_UNMEASURED: u64 = u64::MAX;
+
 /// Whether the graphics card has room for a runner no frame waits for: what BAE, other
-/// programs and the runners there leave of it. The first answer takes Windows 0.1 s: not
-/// for the render thread.
-fn card_has_room() -> bool {
+/// programs and the runners there leave of it. `each` is the dedicated VRAM measured on
+/// a runner of the same plug-in (`None` before any has been measured). The first answer
+/// takes Windows 0.1 s: not for the render thread.
+fn card_has_room(each: Option<u64>) -> bool {
     let Some(total) = bae_render::effect::graphics_card_total() else {
         return true;
     };
-    let fits = room_on_card(total, bae_platform::memory::graphics_card_used());
+    let fits = room_on_card(total, bae_platform::memory::graphics_card_used(), each);
     // (A larger card has room, unless another program holds most of it.)
     if !fits && total < 16 << 30 {
         // So much more that what BAE draws meanwhile does not take it again.
-        bae_render::effect::leave_on_card(least_left(total) + (1 << 28));
+        bae_render::effect::leave_on_card(least_left(total, each) + (1 << 28));
     }
     // (BAE is over what it may have there: it gives that back first.)
     fits && (total >= 16 << 30 || !bae_render::effect::card_is_tight())
 }
 
-/// The same for a card of `total` bytes of which so many are `used`: a quarter of it stays
-/// free, and at least [`LEAST_LEFT`]. One that has no memory of its own to speak of uses the
-/// system's; of a real one nobody can say anything about, none.
-fn room_on_card(total: u64, used: Option<u64>) -> bool {
+/// The same for a card of `total` bytes of which so many are `used`, when one runner of
+/// the plug-in is measured to take `each` bytes of dedicated VRAM: a quarter of it stays
+/// free, and at least [`CARD_ROOM`] plus one runner's footprint (floored at [`LEAST_LEFT`]).
+/// One that has no memory of its own to speak of uses the system's; of a real one nobody
+/// can say anything about, none.
+fn room_on_card(total: u64, used: Option<u64>, each: Option<u64>) -> bool {
     let left = |used| total.saturating_sub(used);
-    total < 2 << 30 || used.is_some_and(|used| left(used) >= least_left(total))
+    total < 2 << 30 || used.is_some_and(|used| left(used) >= least_left(total, each))
 }
 
-fn least_left(total: u64) -> u64 {
-    (total / 4).max(LEAST_LEFT)
+fn least_left(total: u64, each: Option<u64>) -> u64 {
+    let floor = each.map_or(LEAST_LEFT, |bytes| {
+        CARD_ROOM.saturating_add(bytes).max(LEAST_LEFT)
+    });
+    (total / 4).max(floor)
 }
 
 /// With so much left, what one more runner takes does not bring the card below
@@ -1044,14 +1057,56 @@ fn few_runners() -> usize {
 }
 
 impl Plugin {
+    /// Dedicated GPU memory previously measured on a runner of this plug-in.
+    fn card_each(&self) -> Option<u64> {
+        match self.card_weighs.load(std::sync::atomic::Ordering::Relaxed) {
+            CARD_UNMEASURED => None,
+            bytes => Some(bytes),
+        }
+    }
+
+    /// Records `dedicated` bytes of dedicated GPU memory on this plug-in's peak.
+    fn record_card(&self, dedicated: u64) -> Option<u64> {
+        let _ = self.card_weighs.try_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |prev| {
+                Some(match prev {
+                    CARD_UNMEASURED => dedicated,
+                    other => other.max(dedicated),
+                })
+            },
+        );
+        self.card_each()
+    }
+
+    /// Measures dedicated GPU memory held by `pid` and records the peak on this plug-in.
+    /// Called off the render thread so PDH queries never stall frame rendering.
+    fn measure_card(&self, pid: u32) -> Option<u64> {
+        if pid == 0 {
+            return self.card_each();
+        }
+        let [dedicated, _] = bae_platform::process::graphics_memory(pid)?;
+        self.record_card(dedicated)
+    }
+
     /// Whether it draws with the processor alone: how full the graphics card is does not
-    /// matter for its runners then. Asked once its own has rendered a frame. Takes Windows
-    /// tens of milliseconds: not for the render thread.
+    /// matter for its runners then. Asked once its own has rendered a frame; also records
+    /// the own runner's dedicated GPU memory from the same snapshot. Takes Windows tens of
+    /// milliseconds: not for the render thread.
     fn draws_off_the_card(&self) -> bool {
         use std::sync::atomic::Ordering::Relaxed;
+        let pid = self.pid.load(Relaxed);
         let users = bae_platform::memory::graphics_card_users();
-        let off = is_off_the_card(&users, self.pid.load(Relaxed));
+        let off = is_off_the_card(&users, pid);
         self.off_card.store(off, Relaxed);
+        if pid != 0 && !users.is_empty() {
+            let holds = users
+                .iter()
+                .find_map(|&(user, bytes)| (user == pid).then_some(bytes))
+                .unwrap_or(0);
+            let _ = self.record_card(holds);
+        }
         off
     }
 
@@ -1137,6 +1192,7 @@ impl Plugin {
             off_card: Default::default(),
             peak: Default::default(),
             weighs: Default::default(),
+            card_weighs: CARD_UNMEASURED.into(),
             with: Default::default(),
             took: Default::default(),
             dearer: Default::default(),
@@ -1665,7 +1721,11 @@ impl Plugin {
                 .spawn({
                     let turn = turn.take();
                     move || {
-                        let room = || !ONE_BY_ONE || plugin.draws_off_the_card() || card_has_room();
+                        let room = || {
+                            !ONE_BY_ONE
+                                || plugin.draws_off_the_card()
+                                || card_has_room(plugin.card_each())
+                        };
                         plugin.start_ahead_runner(&warm, &process, room, turn);
                     }
                 });
@@ -1725,6 +1785,9 @@ impl Plugin {
             Ok(mut runner) => {
                 let loaded = Instant::now();
                 warm.run(&mut runner);
+                if ONE_BY_ONE && runner.alive() && !self.off_card.load(Relaxed) {
+                    let _ = self.measure_card(runner.pid());
+                }
                 timing!(
                     "{}: runner to render ahead started and loaded in {}, warmed up in {}",
                     self.name,
@@ -4954,23 +5017,51 @@ mod tests {
     }
 
     /// The computer that stood still had a card of 24 GB, of which a renderer held 20:
-    /// not one more process then. Without other programs there is room.
+    /// not one more process then. Without other programs there is room. On 8 GB cards,
+    /// light GPU plug-ins (<= 512 MiB) keep the 2 GiB headroom while heavier GPU runners
+    /// require at least CARD_ROOM + each so spawning does not immediately cross CARD_ROOM.
     #[test]
     fn processes_no_frame_waits_for_leave_the_card_to_others() {
         let gb = |gb: f64| (gb * f64::from(1 << 30)) as u64;
-        let room = |total, used| room_on_card(gb(total), Some(gb(used)));
+        let room =
+            |total, used, each: Option<f64>| room_on_card(gb(total), Some(gb(used)), each.map(gb));
         assert_eq!(
-            [20., 18.5, 10., 3.].map(|u| room(24., u)),
+            [20., 18.5, 10., 3.].map(|u| room(24., u, None)),
             [false, false, true, true]
         );
-        // A card of 8 GB with a desktop, a browser and BAE on it has 3 left.
-        assert_eq!([6.5, 5., 3.].map(|u| room(8., u)), [false, true, true]);
-        assert_eq!([10., 9.5, 8.5].map(|u| room(12., u)), [false, false, true]);
-        assert_eq!([3., 2.5, 1.5].map(|u| room(4., u)), [false, false, true]);
+        // A card of 8 GB with a desktop, a browser and BAE on it has 2.3-3 GB left.
+        assert_eq!(
+            [6.5, 5.7, 5., 3.].map(|u| room(8., u, None)),
+            [false, true, true, true]
+        );
+        assert_eq!(
+            [10., 9.5, 8.5].map(|u| room(12., u, None)),
+            [false, false, true]
+        );
+        assert_eq!(
+            [3., 2.5, 1.5].map(|u| room(4., u, None)),
+            [false, false, true]
+        );
+        // Light GPU plug-ins (<= 512 MiB) on 8 GB cards still allow spawning at 2.3 GiB free.
+        assert_eq!(
+            [6.2, 5.7, 5.0].map(|u| room(8., u, Some(0.4))),
+            [false, true, true]
+        );
+        // Heavy GPU plug-ins (> 512 MiB) reserve CARD_ROOM (1.5 GiB) + each.
+        assert_eq!(
+            [5.7, 5.4, 4.5].map(|u| room(8., u, Some(1.0))),
+            [false, true, true]
+        );
+        assert!(!room(8., 4.5, Some(2.5)));
+        assert!(!room(24., 18.0, Some(5.0)));
+        assert!(room(24., 10.0, Some(2.0)));
         // Windows does not say.
-        assert!(!room_on_card(gb(24.), None));
+        assert!(!room_on_card(gb(24.), None, None));
+        assert!(!room_on_card(gb(8.), None, Some(gb(0.4))));
         // Graphics in the processor use the system's memory, which is looked at too.
-        assert!(room_on_card(128 << 20, Some(100 << 20)) && room_on_card(128 << 20, None));
+        assert!(
+            room_on_card(128 << 20, Some(100 << 20), None) && room_on_card(128 << 20, None, None)
+        );
     }
 
     /// A plug-in that draws with the processor alone does not wait for the card.
