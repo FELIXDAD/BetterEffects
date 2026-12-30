@@ -1,0 +1,45 @@
+name: tmp gaps audio on Mac
+on:
+  push:
+    branches: ['tmp/gaps-mac-*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Run audio settings through the native menu
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p out
+          cargo build --locked -p bae -p bae-aex-runner 2>&1 |tee out/build.log|tail -40
+          python3 -u tools/mac/audio_hardware.py 2>&1 |tee out/audio.log
+      - name: Check movie output on Mac
+        if: always()
+        shell: bash
+        run: |
+          set -o pipefail
+          export BAE_HOME="$PWD/out/gaps-work/bae"
+          cargo test --locked -p bae-media --lib -- tagged_mov_has_matching_container 2>&1 |tee out/tags.log|tail -40
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-audio
+          path: |
+            out/*.log
+            out/*.png
+          retention-days: 5
