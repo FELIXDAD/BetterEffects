@@ -2050,11 +2050,15 @@ impl TimelinePanel {
         if focus {
             let mut state =
                 egui::text_edit::TextEditState::load(ui.ctx(), field_id).unwrap_or_default();
+            let (from, to) = match session.lock().error_line.take() {
+                Some(line) => (start_of_line(&buf, line), start_of_line(&buf, line)),
+                None => (0, buf.chars().count()),
+            };
             state
                 .cursor
                 .set_char_range(Some(egui::text::CCursorRange::two(
-                    egui::text::CCursor::new(0),
-                    egui::text::CCursor::new(buf.chars().count()),
+                    egui::text::CCursor::new(from),
+                    egui::text::CCursor::new(to),
                 )));
             state.store(ui.ctx(), field_id);
             ui.memory_mut(|m| m.request_focus(field_id));
@@ -2110,6 +2114,12 @@ impl TimelinePanel {
             .filter(|(p, a, ..)| p == path && a == attr)
             .map(|(_, _, t, r)| (t.clone(), r.clone()))
     }
+}
+
+/// How many characters are before the `line`th line of `text` (1 is the first).
+fn start_of_line(text: &str, line: u32) -> usize {
+    let lines = text.split_inclusive('\n').take(line.max(1) as usize - 1);
+    lines.map(|line| line.chars().count()).sum()
 }
 
 /// Insert `text` (the language menu) at the selection of the field being

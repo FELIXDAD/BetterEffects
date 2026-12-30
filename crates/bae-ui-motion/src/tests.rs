@@ -5117,6 +5117,91 @@ fn expression_errors_reach_the_session_banner_and_timeline() {
     assert!(h.session().lock().expr_errors.is_empty());
 }
 
+/// The bar about expression errors says which property of which layer it is, and its magnifier goes
+/// there: to the comp it is in, the layer and the property selected, this one alone listed and its
+/// text being edited. The arrows go nowhere (AE 26.2.1; its magnifier does not open the text).
+#[test]
+fn the_magnifier_of_the_error_bar_goes_to_the_error() {
+    let mut h = Harness::new();
+    let (inner, solid, shape) = h.comp_with_layers();
+    let wrong = |source: &str| json!({"attr": "transform:rotation", "source": source});
+    for (layer, source) in [(&shape, "var a = 1;\nnope * a"), (&solid, "nor")] {
+        let mut params = wrong(source);
+        params["path"] = json!(layer);
+        h.run("attr.set_expression", params);
+    }
+    let outer = h.run(
+        "comp.create",
+        json!({"name": "Outer", "width": 640, "height": 360}),
+    );
+    let outer = PrimPath::new(outer["path"].as_str().unwrap()).unwrap();
+    h.run(
+        "layer.create",
+        json!({"comp": outer, "kind": "pre_comp", "source": inner}),
+    );
+    h.session().lock().open_comp(&outer);
+    let mut viewer = CompositionViewer::new(None);
+    h.frame("composition", &mut viewer, Vec::new());
+    h.frame("composition", &mut viewer, Vec::new());
+    let errors = h.session().lock().expr_errors.clone();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    let first = usize::from(errors[0].prim != shape);
+
+    h.ctx.enable_accesskit();
+    let button = |h: &Harness, viewer: &mut CompositionViewer, name: &str| {
+        let mut requests = PanelRequests::default();
+        let id = PanelId::new("composition");
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+            ..Default::default()
+        };
+        let mut out = h.ctx.run_ui(raw, |ui| {
+            let (stage, author, resources) = (&h.stage, &h.author, &h.resources);
+            let mut cx =
+                PanelContext::new(&id, "composition", stage, author, resources, &mut requests);
+            viewer.ui(ui, &mut cx);
+        });
+        out.textures_delta.clear();
+        let nodes = out.platform_output.accesskit_update.unwrap().nodes;
+        let node = nodes.iter().find(|(_, n)| n.label() == Some(name));
+        let b = node
+            .unwrap_or_else(|| panic!("no {name}"))
+            .1
+            .bounds()
+            .unwrap();
+        pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
+    };
+    let click = |h: &Harness, viewer: &mut CompositionViewer, name: &str| {
+        let pos = button(h, viewer, name);
+        h.frame("composition", viewer, vec![Event::PointerMoved(pos)]);
+        let press = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        h.frame("composition", viewer, vec![press(true)]);
+        h.frame("composition", viewer, vec![press(false)])
+    };
+    for _ in 0..2 + first {
+        click(&h, &mut viewer, "Next Error");
+    }
+    let session = h.session();
+    assert_eq!(session.lock().active_comp.as_ref(), Some(&outer));
+    let requests = click(&h, &mut viewer, "Reveal Expression Error");
+    let s = session.lock();
+    let item = (shape.clone(), "transform:rotation".to_owned());
+    assert_eq!(s.active_comp.as_ref(), Some(&inner));
+    assert_eq!(s.selected_layers, std::slice::from_ref(&shape));
+    assert_eq!(s.selected_props, std::slice::from_ref(&item));
+    assert_eq!(
+        s.reveal.get(&shape),
+        Some(&crate::session::Reveal::Props(vec![item]))
+    );
+    assert_eq!(s.error_line, Some(2));
+    assert!(requests.open.contains(&PanelId::new("timeline")));
+}
+
 /// A property cannot be destructured (AE's are functions): the banner reads as
 /// AE 26.2.1's, word for word.
 #[test]

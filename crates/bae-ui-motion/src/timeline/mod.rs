@@ -149,6 +149,8 @@ struct RowsCache {
     closed: HashMap<String, Reveal>,
     texts: HashSet<(PrimPath, String)>,
     folded: HashMap<PrimPath, Reveal>,
+    /// [`Session::seen_shy`].
+    seen_shy: Option<PrimPath>,
     search: String,
     /// The selected layers while searching (only they are searched).
     searched: Vec<PrimPath>,
@@ -1153,6 +1155,7 @@ impl TimelinePanel {
                 && c.reveal == s.reveal
                 && c.expanded == self.expanded
                 && c.closed == self.closed
+                && c.seen_shy.as_ref() == s.seen_shy()
                 && c.texts == s.open_expressions
                 && c.folded == self.folded
                 && c.search == self.search
@@ -1168,6 +1171,7 @@ impl TimelinePanel {
                 reveal: s.reveal.clone(),
                 expanded: self.expanded.clone(),
                 closed: self.closed.clone(),
+                seen_shy: s.seen_shy().cloned(),
                 texts: s.open_expressions.clone(),
                 folded: self.folded.clone(),
                 search: self.search.clone(),
@@ -1207,7 +1211,7 @@ impl TimelinePanel {
         let needle = self.search.trim().to_lowercase();
         let expanded = |id: &str| self.expanded.contains(id);
         for (layer_index, layer) in layers.paths.iter().enumerate() {
-            if hide_shy && bool_attr(stage, layer, "shy") {
+            if hide_shy && bool_attr(stage, layer, "shy") && s.seen_shy() != Some(layer) {
                 continue;
             }
             // Searching: matching layers, and the matching properties opened.
@@ -1289,6 +1293,20 @@ impl TimelinePanel {
         (out, about)
     }
 
+    /// The layer of an error that was asked for is seen, and what it lists.
+    fn unfold_error(&mut self, stage: &Stage, s: &Session) {
+        let sought = s
+            .focus_expression
+            .as_ref()
+            .filter(|_| s.error_line.is_some());
+        let Some(layer) = sought.and_then(|(path, ..)| query::owning_layer(stage, path)) else {
+            return;
+        };
+        self.search.clear();
+        self.folded.remove(&layer);
+        (self.closed).retain(|id, _| !id.starts_with(layer.as_str()));
+    }
+
     /// Where the rows are to be scrolled for the expression that is about to be
     /// written, if it is out of view: the property with its text.
     fn to_new_expression(&self, rows: &[Row], s: &Session, height: f32) -> Option<f32> {
@@ -1301,8 +1319,17 @@ impl TimelinePanel {
         };
         let first = rows.iter().position(is_text)?;
         let lines = rows[first..].iter().take_while(|r| is_text(r)).count();
-        let top = first.saturating_sub(1) as f32 * ROW_H;
+        let mut top = first.saturating_sub(1) as f32 * ROW_H;
         let bottom = (first + lines) as f32 * ROW_H;
+        // (Of an error that was asked for its layer as well, where there is room.)
+        if s.error_line.is_some() {
+            let mut above = rows[..first].iter();
+            let layer = above.rposition(|r| matches!(r.kind, RowKind::Layer));
+            let from = layer.map_or(top, |i| i as f32 * ROW_H);
+            if bottom - from <= height {
+                top = from;
+            }
+        }
         if top < self.rows_offset {
             Some(top)
         } else {
@@ -1811,6 +1838,7 @@ impl TimelinePanel {
             self.expanded.remove(&id);
         }
         self.expanded.extend(session.lock().open_groups.drain(..));
+        self.unfold_error(cx.stage, &session.lock());
         common::sync_session(cx, &session);
         let moves = session.lock().items_moved(&mut self.moves_seen).to_vec();
         if !moves.is_empty() {
