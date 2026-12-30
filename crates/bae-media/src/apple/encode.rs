@@ -313,6 +313,72 @@ pub struct AvWriterEncoder {
 // i.e. by one thread at a time; AVAssetWriter does not require a specific thread.
 unsafe impl Send for AvWriterEncoder {}
 
+pub(crate) struct AudioFile {
+    writer: Retained<AVAssetWriter>,
+    audio: super::audio_input::AudioInput,
+    rate: i32,
+}
+impl AudioFile {
+    pub(crate) fn new(
+        path: &Path,
+        settings: &crate::export::AudioEncodeSettings,
+        bps: u32,
+    ) -> Result<Self, MediaError> {
+        if settings.codec != "aac" {
+            return Err(MediaError::Unsupported(settings.codec.clone()));
+        }
+        // SAFETY: the writer owns one AAC input for this M4A session.
+        unsafe {
+            let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+            let kind = objc2_av_foundation::AVFileTypeAppleM4A.expect("M4A");
+            let writer =
+                AVAssetWriter::assetWriterWithURL_fileType_error(&url, kind).map_err(|e| {
+                    let message = e.localizedDescription().to_string();
+                    platform_error(Some(&e), Some(path.to_owned()), message)
+                })?;
+            let audio = super::audio_input::AudioInput::add(&writer, settings, Some(bps))?;
+            if !writer.startWriting() {
+                return Err(writer_error(&writer, "cannot start AAC encoding"));
+            }
+            let rate = settings.sample_rate as i32;
+            writer.startSessionAtSourceTime(CMTime::new(0, rate));
+            Ok(Self {
+                writer,
+                audio,
+                rate,
+            })
+        }
+    }
+    pub(crate) fn append(&mut self, pcm: &crate::AudioBuffer) -> Result<(), MediaError> {
+        let start = std::time::Instant::now();
+        // SAFETY: the session and its only input are live.
+        unsafe {
+            while !self.audio.input.isReadyForMoreMediaData() {
+                if self.writer.status() != AVAssetWriterStatus::Writing
+                    || start.elapsed() >= UNANSWERED
+                {
+                    return Err(writer_error(&self.writer, "AAC encoder stopped"));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        objc2::rc::autoreleasepool(|_| self.audio.append(&self.writer, pcm))
+    }
+    pub(crate) fn finish(self, path: &Path) -> Result<(), MediaError> {
+        // SAFETY: all samples were appended synchronously.
+        unsafe {
+            self.audio.input.markAsFinished();
+            let end = CMTime::new(self.audio.frames, self.rate);
+            if finish_writing(&self.writer, end, path)? != Some(true)
+                || self.writer.status() != AVAssetWriterStatus::Completed
+            {
+                return Err(writer_error(&self.writer, "cannot finish M4A"));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl AvWriterEncoder {
     /// Creates the file and starts a writing session.
     pub fn new(settings: &EncodeSettings) -> Result<Self, MediaError> {
@@ -411,7 +477,7 @@ impl AvWriterEncoder {
             let audio = settings
                 .audio
                 .as_ref()
-                .map(|a| super::audio_input::AudioInput::add(&writer, a))
+                .map(|a| super::audio_input::AudioInput::add(&writer, a, None))
                 .transpose()?;
             // MPEG-4 files have no such track.
             let timecode = if is_mp4(path) {

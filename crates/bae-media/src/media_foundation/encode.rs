@@ -22,11 +22,16 @@ fn subtype(codec: VideoCodec) -> Option<GUID> {
 
 static SOFTWARE_HEVC_ONLY: OnceLock<bool> = OnceLock::new();
 
-fn has_encoder(codec: VideoCodec) -> Result<bool, MediaError> {
+fn has_encoder(subtype: GUID) -> Result<bool, MediaError> {
+    let (category, major) = if subtype == MFAudioFormat_MP3 || subtype == MFAudioFormat_AAC {
+        (MFT_CATEGORY_AUDIO_ENCODER, MFMediaType_Audio)
+    } else {
+        (MFT_CATEGORY_VIDEO_ENCODER, MFMediaType_Video)
+    };
     let platform = Platform::new()?;
     let output = MFT_REGISTER_TYPE_INFO {
-        guidMajorType: MFMediaType_Video,
-        guidSubtype: subtype(codec).unwrap(),
+        guidMajorType: major,
+        guidSubtype: subtype,
     };
     let flags = MFT_ENUM_FLAG_HARDWARE
         | MFT_ENUM_FLAG_SORTANDFILTER
@@ -36,17 +41,9 @@ fn has_encoder(codec: VideoCodec) -> Result<bool, MediaError> {
     let mut count = 0;
     // SAFETY: MFTEnumEx transfers an array of count owned COM references.
     unsafe {
-        (platform.enumerate)(
-            MFT_CATEGORY_VIDEO_ENCODER,
-            flags,
-            ptr::null(),
-            &output,
-            &mut list,
-            &mut count,
-        )
-        .ok()?;
+        (platform.enumerate)(category, flags, ptr::null(), &output, &mut list, &mut count).ok()?;
         if !list.is_null() {
-            if codec == VideoCodec::Hevc && count != 0 {
+            if subtype == MFVideoFormat_HEVC && count != 0 {
                 let items = std::slice::from_raw_parts(list, count as usize);
                 let hardware = items
                     .iter()
@@ -78,8 +75,24 @@ pub fn cached_encoder_availability(codec: VideoCodec) -> Option<bool> {
 
 /// System H.264 or HEVC encoder, cached for the format menu.
 pub fn encoder_available(codec: VideoCodec) -> bool {
-    availability(codec)
-        .is_some_and(|cache| *cache.get_or_init(|| has_encoder(codec).unwrap_or(false)))
+    availability(codec).is_some_and(|cache| {
+        *cache.get_or_init(|| has_encoder(subtype(codec).unwrap()).unwrap_or(false))
+    })
+}
+
+/// Audio-only encoders. With cached=true the menu never blocks on enumeration.
+pub fn audio_available(mp3: bool, cached: bool) -> bool {
+    static MP3: OnceLock<bool> = OnceLock::new();
+    static AAC: OnceLock<bool> = OnceLock::new();
+    let (cache, ty) = if mp3 {
+        (&MP3, MFAudioFormat_MP3)
+    } else {
+        (&AAC, MFAudioFormat_AAC)
+    };
+    if cached {
+        return cache.get().copied().unwrap_or(false);
+    }
+    *cache.get_or_init(|| has_encoder(ty).unwrap_or(false))
 }
 
 /// H.264 and HEVC via the Media Foundation Sink Writer, with optional QuickTime muxing.
@@ -132,14 +145,11 @@ pub(super) enum VideoInput {
 }
 
 pub(super) struct Writer {
-    writer: IMFSinkWriter,
+    sink: AudioFile,
     stream: u32,
-    audio_stream: Option<u32>,
-    audio_frames: i64,
     settings: EncodeSettings,
     video_input: VideoInput,
     frames: u64,
-    platform: Platform,
 }
 
 // SAFETY: the free-threaded Sink Writer is used serially; Platform maintains the MTA.
@@ -289,7 +299,7 @@ impl Writer {
                     let audio = settings
                         .audio
                         .as_ref()
-                        .map(|settings| add_audio(&platform, &writer, settings))
+                        .map(|settings| add_audio(&platform, &writer, settings, 192000))
                         .transpose()?;
                     writer.BeginWriting()?;
                     Ok((stream, audio))
@@ -339,10 +349,14 @@ impl Writer {
             };
             let (writer, stream, audio_stream) = opened?;
             Ok(Self {
-                writer,
+                sink: AudioFile {
+                    writer,
+                    platform,
+                    audio_stream,
+                    audio_frames: 0,
+                    path: settings.path.clone(),
+                },
                 stream,
-                audio_stream,
-                audio_frames: 0,
                 settings: EncodeSettings {
                     // What the encoder took.
                     constant_bit_rate: constant,
@@ -350,7 +364,6 @@ impl Writer {
                 },
                 video_input,
                 frames: 0,
-                platform,
             })
         }
     }
@@ -518,28 +531,78 @@ fn hold_rate(writer: &IMFSinkWriter, stream: u32, bit_rate: u32) -> windows::cor
     }
 }
 
+pub(crate) struct AudioFile {
+    writer: IMFSinkWriter,
+    platform: Platform,
+    audio_stream: Option<u32>,
+    audio_frames: i64,
+    path: std::path::PathBuf,
+}
+impl AudioFile {
+    pub(crate) fn new(
+        path: &std::path::Path,
+        settings: &crate::export::AudioEncodeSettings,
+        bps: u32,
+    ) -> Result<Self, MediaError> {
+        let platform = Platform::new()?;
+        let attrs = platform.attributes()?;
+        let kind = if settings.codec == "mp3" {
+            MFTranscodeContainerType_MP3
+        } else {
+            MFTranscodeContainerType_MPEG4
+        };
+        // SAFETY: the writer owns a single audio stream, started exactly once.
+        unsafe {
+            attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &kind)?;
+            let writer = platform.open_url(&CLSID_MFSinkWriter, path, &attrs)?;
+            let stream = add_audio(&platform, &writer, settings, bps)?;
+            writer.BeginWriting()?;
+            Ok(Self {
+                platform,
+                writer,
+                audio_stream: Some(stream),
+                audio_frames: 0,
+                path: path.to_owned(),
+            })
+        }
+    }
+    pub(crate) fn finish(self, path: &std::path::Path) -> Result<(), MediaError> {
+        // SAFETY: all samples are submitted before finalizing.
+        unsafe { self.writer.Finalize() }.map_err(|e| write_error(path, e))
+    }
+}
 fn add_audio(
     platform: &Platform,
     writer: &IMFSinkWriter,
     settings: &crate::export::AudioEncodeSettings,
+    bps: u32,
 ) -> windows::core::Result<u32> {
     let pcm = platform.stream_type(&MFMediaType_Audio, &MFAudioFormat_PCM)?;
-    let aac = platform.stream_type(&MFMediaType_Audio, &MFAudioFormat_AAC)?;
+    let codec = if settings.codec == "mp3" {
+        MFAudioFormat_MP3
+    } else {
+        MFAudioFormat_AAC
+    };
+    let encoded = platform.stream_type(&MFMediaType_Audio, &codec)?;
     let channels = u32::from(settings.channels);
     // SAFETY: both live media types describe the stream supplied to this writer.
     unsafe {
-        for ty in [&pcm, &aac] {
+        for ty in [&pcm, &encoded] {
             ty.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, channels)?;
             ty.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, settings.sample_rate)?;
-            ty.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
         }
+        pcm.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
         pcm.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, channels * 2)?;
         pcm.SetUINT32(
             &MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
             settings.sample_rate * channels * 2,
         )?;
-        aac.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24_000)?;
-        let stream = writer.AddStream(&aac)?;
+        // The MP3 sink negotiates its own format extension and rejects PCM sample depth.
+        if codec == MFAudioFormat_AAC {
+            encoded.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+        }
+        encoded.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, bps / 8)?;
+        let stream = writer.AddStream(&encoded)?;
         writer.SetInputMediaType(stream, &pcm, None)?;
         Ok(stream)
     }
@@ -578,34 +641,16 @@ impl Encoder for Writer {
     }
 
     fn push_audio(&mut self, pcm: &crate::AudioBuffer) -> Result<(), MediaError> {
-        let (Some(stream), Some(settings)) = (self.audio_stream, &self.settings.audio) else {
+        let Some(settings) = &self.settings.audio else {
             return Err(MediaError::Unsupported("no audio stream".into()));
         };
         settings.validate_input(pcm)?;
-        if pcm.frames() == 0 {
-            return Ok(());
-        }
-        let bytes: Vec<u8> = pcm
-            .samples
-            .iter()
-            .flat_map(|v| ((v.clamp(-1.0, 1.0) * 32768.0).round() as i16).to_le_bytes())
-            .collect();
-        let at =
-            |sample: i64| ((i128::from(sample) * 10_000_000) / i128::from(pcm.sample_rate)) as i64;
-        let end = self.audio_frames + pcm.frames() as i64;
-        self.write_sample(
-            stream,
-            &bytes,
-            at(self.audio_frames),
-            at(end) - at(self.audio_frames),
-        )?;
-        self.audio_frames = end;
-        Ok(())
+        self.sink.append(pcm)
     }
 
     fn finish(self: Box<Self>) -> Result<EncodeOutput, MediaError> {
         // SAFETY: all frames have been submitted to this synchronous sink.
-        if let Err(error) = unsafe { self.writer.Finalize() } {
+        if let Err(error) = unsafe { self.sink.writer.Finalize() } {
             let error = write_error(&self.settings.path, error);
             self.abort();
             return Err(error);
@@ -642,13 +687,39 @@ impl Writer {
     pub(super) fn write_video(&mut self, data: &[u8]) -> Result<(), MediaError> {
         let rate = self.settings.frame_rate;
         let pts = timestamp(self.frames as i64, rate);
-        self.write_sample(
+        self.sink.write_sample(
             self.stream,
             data,
             pts,
             timestamp(self.frames as i64 + 1, rate) - pts,
         )?;
         self.frames += 1;
+        Ok(())
+    }
+}
+impl AudioFile {
+    pub(crate) fn append(&mut self, pcm: &crate::AudioBuffer) -> Result<(), MediaError> {
+        let Some(stream) = self.audio_stream else {
+            return Err(MediaError::Unsupported("no audio stream".into()));
+        };
+        if pcm.frames() == 0 {
+            return Ok(());
+        }
+        let bytes: Vec<u8> = pcm
+            .samples
+            .iter()
+            .flat_map(|v| ((v.clamp(-1.0, 1.0) * 32768.0).round() as i16).to_le_bytes())
+            .collect();
+        let at =
+            |sample: i64| ((i128::from(sample) * 10_000_000) / i128::from(pcm.sample_rate)) as i64;
+        let end = self.audio_frames + pcm.frames() as i64;
+        self.write_sample(
+            stream,
+            &bytes,
+            at(self.audio_frames),
+            at(end) - at(self.audio_frames),
+        )?;
+        self.audio_frames = end;
         Ok(())
     }
 
@@ -680,7 +751,7 @@ impl Writer {
             sample.SetSampleDuration(duration)?;
             self.writer
                 .WriteSample(stream, &sample)
-                .map_err(|e| write_error(&self.settings.path, e))?;
+                .map_err(|e| write_error(&self.path, e))?;
         }
         Ok(())
     }
