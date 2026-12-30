@@ -1,0 +1,94 @@
+name: AEIO reader check
+on: { push: { branches: ['tmp/aeio-reader-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never }
+defaults: { run: { shell: bash } }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 4, persist-credentials: false }
+      - name: Before the AEGP bundle change
+        run: |
+          set -eu
+          before="$RUNNER_TEMP/old"
+          mkdir "$before"
+          git show d739b8b1f94:tools/aex-examiner/run.py > "$before/run.py"
+          cp tools/aex-examiner/test_aeio.py "$before/"
+          cd "$before"
+          if python3 -m unittest -v test_aeio > red.log 2>&1; then exit 1; fi
+          cat red.log
+          grep -q "has no attribute 'pack_reader'" red.log
+      - name: Check packaging and build the reader alone
+        run: |
+          set -eu
+          python3 -m unittest discover -s tools/aex-examiner -p 'test_aeio.py' -v
+          rustup toolchain install || rustup show
+          rustfmt --edition 2024 --check --config skip_children=true crates/bae-aex-runner/examples/aeio_reader.rs
+          src="$PWD/crates/bae-aex-runner/examples/aeio_reader.rs"
+          if [ "$RUNNER_OS" = "Windows" ]; then src=$(cygpath -m "$src"); fi
+          mkdir bare
+          printf '[package]\nname = "aeio_reader"\nversion = "0.0.0"\nedition = "2024"\n[lib]\ncrate-type = ["cdylib"]\npath = "%s"\n[dependencies]\nafter-effects-sys = "=0.4.0"\n[workspace]\n' "$src" > bare/Cargo.toml
+          cd bare
+          cargo test --lib
+          cargo clippy --all-targets -- -D warnings -W clippy::undocumented_unsafe_blocks
+          cargo build --lib
+  mac:
+    needs: linux
+    runs-on: macos-15
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 4, persist-credentials: false }
+      - name: Check packaging and build the reader alone
+        run: |
+          set -eu
+          python3 -m unittest discover -s tools/aex-examiner -p 'test_aeio.py' -v
+          rustup toolchain install || rustup show
+          rustfmt --edition 2024 --check --config skip_children=true crates/bae-aex-runner/examples/aeio_reader.rs
+          src="$PWD/crates/bae-aex-runner/examples/aeio_reader.rs"
+          if [ "$RUNNER_OS" = "Windows" ]; then src=$(cygpath -m "$src"); fi
+          mkdir bare
+          printf '[package]\nname = "aeio_reader"\nversion = "0.0.0"\nedition = "2024"\n[lib]\ncrate-type = ["cdylib"]\npath = "%s"\n[dependencies]\nafter-effects-sys = "=0.4.0"\n[workspace]\n' "$src" > bare/Cargo.toml
+          cd bare
+          cargo test --lib
+          cargo clippy --all-targets -- -D warnings -W clippy::undocumented_unsafe_blocks
+          cargo build --lib
+      - name: Sign and verify the arm64 bundle and put it with the fixture
+        run: |
+          set -eu
+          python3 tools/aex-examiner/run.py pack-reader bare/target/debug/libaeio_reader.dylib kit
+          bundle="kit/plug-ins/BAE Three.plugin"
+          lipo "$bundle/Contents/MacOS/BAE Three" -verify_arch arm64
+          codesign --verify --strict --verbose=2 "$bundle"
+          ditto -c -k --keepParent kit aeio-reader.zip
+          shasum -a 256 aeio-reader.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aeio-reader-mac
+          path: aeio-reader.zip
+          retention-days: 7
+          if-no-files-found: error
+  windows:
+    needs: mac
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 4, persist-credentials: false }
+      - name: Check packaging and build the reader alone
+        run: |
+          set -eu
+          python -m unittest discover -s tools/aex-examiner -p 'test_aeio.py' -v
+          rustup toolchain install || rustup show
+          rustfmt --edition 2024 --check --config skip_children=true crates/bae-aex-runner/examples/aeio_reader.rs
+          src="$PWD/crates/bae-aex-runner/examples/aeio_reader.rs"
+          if [ "$RUNNER_OS" = "Windows" ]; then src=$(cygpath -m "$src"); fi
+          mkdir bare
+          printf '[package]\nname = "aeio_reader"\nversion = "0.0.0"\nedition = "2024"\n[lib]\ncrate-type = ["cdylib"]\npath = "%s"\n[dependencies]\nafter-effects-sys = "=0.4.0"\n[workspace]\n' "$src" > bare/Cargo.toml
+          cd bare
+          cargo test --lib
+          cargo clippy --all-targets -- -D warnings -W clippy::undocumented_unsafe_blocks
+          cargo build --lib
