@@ -2417,6 +2417,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn standalone_audio_formats_have_file_extensions() {
+        let menu = format_menu(ExportFormat::H264);
+        for (name, ext) in [("AIFF", "aiff"), ("AAC (M4A)", "m4a"), ("MP3", "mp3")] {
+            let f = ExportFormat::parse(ext).expect("audio format missing");
+            assert!(audio_only(f));
+            assert_eq!(f.extension(), ext);
+            assert_eq!(
+                menu.iter().find(|e| e.0 == name).unwrap().1,
+                render_queue::ui_format_available(f).then_some(f)
+            );
+        }
+    }
+
+    #[test]
     fn hevc_follows_h264_even_without_an_encoder() {
         let label = "H.265 (HEVC)";
         let hevc = ExportFormat::Hevc;
