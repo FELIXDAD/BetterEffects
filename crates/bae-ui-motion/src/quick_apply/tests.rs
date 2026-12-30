@@ -205,7 +205,10 @@ impl Fx {
 
     /// Clicks at a place of the settings window.
     fn click(&self, x: f32, y: f32) -> Vec<Invocation> {
-        let pos = Pos2::new(100.0 + x, 116.0 + y);
+        self.click_at(Pos2::new(100.0 + x, 116.0 + y))
+    }
+
+    fn click_at(&self, pos: Pos2) -> Vec<Invocation> {
         let button = |pressed| Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,
@@ -260,6 +263,45 @@ impl Fx {
         let quick = self.quick();
         let open = quick.open.lock().unwrap();
         open.as_ref().unwrap().chosen().unwrap().title.clone()
+    }
+}
+
+/// The mark at the end of the bar is decoration, including when
+/// clicking it brings the invisible background to the front.
+#[test]
+fn the_console_remains_clickable_after_the_blue_mark() {
+    let fx = Fx::new(&[0]);
+    for raise_background in [false, true] {
+        fx.frame(vec![Event::PointerMoved(Pos2::new(600.0, 400.0))]);
+        fx.console();
+        let top = fx
+            .quick()
+            .open
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .at
+            .unwrap()
+            .round();
+        let at = |back| top + vec2(397.0 - back, 22.0);
+        let outside = fx.ctx.layer_id_at(Pos2::new(20.0, 20.0)).unwrap();
+        assert!(fx.click_at(at(23.0)).is_empty());
+        assert!(fx.is_open());
+        if raise_background {
+            fx.ctx.move_to_top(outside);
+            fx.frame(vec![]);
+        }
+        let camera = fx.click_at(at(195.0));
+        assert!(
+            camera.iter().any(|inv| inv.id == crate::frames::KEEP),
+            "camera did not receive a click, background raised = {raise_background}"
+        );
+        assert!(fx.is_open());
+        fx.click_at(at(66.0));
+        assert!(fx.quick().settings.lock().unwrap().is_some());
+        fx.press(Key::Escape, Modifiers::NONE);
+        assert!(!fx.is_open());
     }
 }
 
