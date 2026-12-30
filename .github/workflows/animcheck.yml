@@ -1,0 +1,63 @@
+name: Focused gif
+on:
+  push:
+    branches: [tmp/formats-gif]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  other:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+          echo '[profile.dev.package."*"]' >> .cargo/config.toml
+          echo 'opt-level = 0' >> .cargo/config.toml
+      - name: Confirm regression on old code
+        run: |
+          git restore --source=9a6d1ca7c7c -- Cargo.lock crates/bae-media crates/bae-render crates/bae-ui-motion
+          trap 'git restore --source=HEAD -- Cargo.lock crates/bae-media crates/bae-render crates/bae-ui-motion' EXIT
+          if cargo test --locked -p bae-media --test images animated_webp_keeps_unequal_delays_and_rewinds >webp.log 2>&1; then exit 1; fi
+          tail -24 webp.log
+          grep -F 'left: Still' webp.log
+          if cargo test --locked -p bae-ui-motion --lib gif_is_one_silent_file >gif.log 2>&1; then exit 1; fi
+          tail -24 gif.log
+          grep -F 'GIF export missing' gif.log
+      - name: Lint touched crates
+        run: |
+          cargo fmt -p bae-media -p bae-render -p bae-ui-motion --check
+          cargo clippy --locked -p bae-media -p bae-render -p bae-ui-motion --all-targets --no-deps -- -D warnings
+      - name: Run only affected tests
+        if: always()
+        run: |
+          cargo test --locked -p bae-media --test images animated_webp_keeps_unequal_delays_and_rewinds
+          cargo test --locked -p bae-media --lib written_animation_preserves_alpha_disposal_and_duration
+          cargo test --locked -p bae-ui-motion --lib gif_is_one_silent_file
+          python3 -m venv "$RUNNER_TEMP/ref"
+          source "$RUNNER_TEMP/ref/bin/activate"
+          pip install --only-binary=:all: -q 'pillow>=12'
+          export ANIMATION_DIR="$RUNNER_TEMP/anim"
+          python3 animation.py
+          cp animated.rs crates/bae-media/tests/animated.rs
+          cargo test --locked -p bae-media --test animated -- --nocapture
+          python3 animation.py check
+      - name: Check both system backends
+        if: always()
+        run: |
+          for t in aarch64_apple_darwin x86_64_pc_windows_msvc; do for v in CC CXX AR RANLIB; do export "${v}_$t=$PWD/tools/ci/no_cc.sh"; done; done
+          mkdir -p /tmp/no-sdk; export SDKROOT=/tmp/no-sdk MACOSX_DEPLOYMENT_TARGET=11.0
+          result=0
+          for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
+            cargo clippy --locked --target "$target" -p bae-media -p bae-render -p bae-ui-motion --lib --no-deps -- -D warnings || result=1
+          done
+          exit $result
