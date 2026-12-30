@@ -7,10 +7,12 @@ fn unmult(c: vec4f, px: BaePixel) -> vec4f {
     let signal = select(src.rgb - level, level - src.rgb, white);
     let peak = max(signal.r, max(signal.g, signal.b));
     let coverage = saturate(peak / max(params.softness, 0.00001));
-    var rgb = src.rgb;
+    // Subtract the remaining matte in premultiplied space. This also
+    // avoids a divide followed immediately by the inverse multiply.
+    var rgb = src.rgb * coverage;
     if params.remove_color_matting != 0u {
-        rgb = (src.rgb - level * (1.0 - coverage)) / max(coverage, 0.00001);
+        rgb = (src.rgb - level * (1.0 - coverage)) * saturate(coverage / 0.00001);
     }
-    if params.clip_hdr_result != 0u { rgb = saturate(rgb); }
-    return bae_premultiply(vec4f(rgb, src.a * coverage));
+    if params.clip_hdr_result != 0u { rgb = clamp(rgb, vec3f(0.), vec3f(coverage)); }
+    return vec4f(rgb, coverage) * src.a;
 }

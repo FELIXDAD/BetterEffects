@@ -56,15 +56,40 @@ pub(super) fn encode(
         let horizontal = shader.dispatch(target, v, rows, input, [None; 3], [mode, 8])?;
         return shader.dispatch_last(target, v, roi, input, [Some(&horizontal)], [mode, 9]);
     }
+    let finish =
+        |target: &mut dyn EffectTarget, fit: Option<&GpuImage>, context: Option<&GpuImage>| {
+            let stage = [mode, if fit.is_some() { 6 } else { 7 }];
+            shader.dispatch_at(
+                "main",
+                target,
+                v,
+                roi,
+                input,
+                [previous, fit, context],
+                stage,
+                |u, header| {
+                    u.u32(crate::effects::sampled::STORE, v.p.store() as u32);
+                    if kind == Kind::Cleaner {
+                        // Inverse sigmoid control, normalized to fix both alpha
+                        // endpoints. Compute the two constants once per pass.
+                        let amount = (v.f(16) * 0.01).clamp(0., 1.);
+                        let k = 2.5 + 2. * ((2. * amount - 1.) * 1.25_f64.tanh()).atanh();
+                        if k >= 1e-4 {
+                            u.f32s(header + 16 * 16 + 4, &[k as f32, (0.5 / k.tanh()) as f32]);
+                        }
+                    }
+                },
+            )
+        };
     if radius <= 0. {
-        return shader.dispatch_last(target, v, roi, input, [previous, None, None], [mode, 7]);
+        return finish(target, None, None);
     }
     let grid = image_grid::grid_scale(v.p, input);
     let bounds = image_grid::pixel_rect(input.rect, 1. / grid);
     let halo = radius.ceil() as i32;
     let coeff_roi = roi.inflate(halo).intersect(&bounds);
     if coeff_roi.is_empty() {
-        return shader.dispatch_last(target, v, roi, input, [previous, None, None], [mode, 7]);
+        return finish(target, None, None);
     }
     let stats_roi = coeff_roi.inflate(halo).intersect(&bounds);
     let mut moments = |index| {
@@ -97,12 +122,5 @@ pub(super) fn encode(
     } else {
         None
     };
-    shader.dispatch_last(
-        target,
-        v,
-        roi,
-        input,
-        [previous, Some(&averaged), context.as_ref()],
-        [mode, 6],
-    )
+    finish(target, Some(&averaged), context.as_ref())
 }
