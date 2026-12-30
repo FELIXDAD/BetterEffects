@@ -1,0 +1,10 @@
+win-b: of 0e346e6d3754f2ed4e79ed26c8dfffbb0439e3d2 (Merge shapes/toolbar-gradient into next/0.2.12 (#3235: gradients and blending mo), 08:48 UTC
+ok 365s clippy
+ok 490s  -p bae-ui-motion --lib: 1217 passed, 0 failed, 21 ignored
+ok 133s  -p bae-motion: 284 passed, 0 failed, 1 ignored
+ok 127s  -p bae-interop-ae: 347 passed, 0 failed, 0 ignored
+ok 167s  -p bae-plugin: 87 passed, 0 failed, 2 ignored
+ok 121s  -p bae-model: 245 passed, 0 failed, 1 ignored
+ok 162s  -p bae-ui --lib: 225 passed, 0 failed, 0 ignored
+ok 502s  -p bae-shell --lib: 606 passed, 0 failed, 16 ignored
+win-b: done, 36 minutes, 09:25 UTC
