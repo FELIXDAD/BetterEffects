@@ -837,7 +837,7 @@ impl AppMenu {
                 }
             }
             if changed && let Some(desktop) = desktop {
-                desktop.menu_changed(id, &c.spec, enabled, c.label.clone(), c.chord.clone());
+                desktop.menu_changed(id, &c.spec, enabled, c.label.clone(), c.chord);
             }
         }
     }
