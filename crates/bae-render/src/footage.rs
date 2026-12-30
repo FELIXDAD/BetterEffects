@@ -634,6 +634,7 @@ mod imp {
             };
             let [width, height] = self.size;
             let texels = [frame.width(), frame.height()];
+            eprintln!("size {:?} roi {:?} texels {texels:?} format {:?} part {} alpha {:?}", self.size,request.roi,frame.texture.format(),frame.part.is_some(),frame.alpha);
             if let Some(part) = frame.part {
                 let [x, y] = part.origin.map(|v| v as i32);
                 let mut image = GpuImage::from_texture(frame.texture, alpha).for_one_frame();

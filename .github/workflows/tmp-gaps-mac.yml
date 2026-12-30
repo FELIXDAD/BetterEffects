@@ -1,0 +1,37 @@
+name: Check native scroll sampling on Metal
+on:
+  push:
+    branches: ['tmp/gaps-mac-scroll-*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  BAE_REQUIRE_GPU: '1'
+jobs:
+  metal:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -p out/gaps-work/home out/gaps-work/bae
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Measure both scales on Metal
+        run: |
+          set -o pipefail
+          export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
+          export HOME="$PWD/out/gaps-work/home" BAE_HOME="$PWD/out/gaps-work/bae"
+          cargo test --locked -p bae-render --test footage_frame_blend -- scaled_scrolls_still_use_native_pixels_above_the_reduced_density --test-threads=1 --nocapture 2>&1 |tee out/metal.log |tail -40
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gaps-compat
+          path: out/metal.log
+          retention-days: 3

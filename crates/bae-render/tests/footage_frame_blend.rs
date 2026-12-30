@@ -464,13 +464,22 @@ fn scaled_scrolls_still_use_native_pixels_above_the_reduced_density() {
             .unwrap();
         preview(&mut renderer, &scene, &comp, 0)
     };
+    let mut largest = 0;
     for scale in [70, 55] {
-        let a = draw(128, scale);
         let b = draw(30000, scale);
-        assert_eq!(
-            a.iter().zip(b).position(|(&x, y)| x != y),
-            None,
-            "scale {scale}"
-        );
+        let reference = 2 * (6400u32.div_ceil(scale) + 1);
+        for height in [128, reference, 256, 1874] {
+            let a = draw(height, scale);
+            let mut deltas = [0usize; 256];
+            for (&x,&y) in a.iter().zip(&b) { deltas[x.abs_diff(y) as usize] += 1; }
+            let max = deltas.iter().rposition(|&n| n!=0).unwrap();
+            let diff: Vec<_> = (0..64).filter_map(|row| {
+                let i=row*256;
+                (a[i..i+4]!=b[i..i+4]).then(|| (row,&a[i..i+4],&b[i..i+4]))
+            }).collect();
+            eprintln!("scale {scale} height {height} max {max} histogram {:?} rows {diff:?}", &deltas[..=max]);
+            if height == 128 { largest = largest.max(max); }
+        }
     }
+    assert_eq!(largest,0);
 }
