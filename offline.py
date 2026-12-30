@@ -48,3 +48,21 @@ if not after:
     print((root/"after.log").read_text(errors="replace")[-1400:])
 assert after and abs(float(after.group(1))-.2)<.01 and float(after.group(2))==30 and after.group(3,4)==("false","false")
 assert all(any(name in line for line in loaded) for name in ["libavcodec.62","libavformat.62","libavutil.60","libswresample.6"])
+
+# Import metadata alone does not prove that the loaded component delivers frames.
+def rgb(path):
+    return subprocess.check_output([ffmpeg,"-v","error","-nostdin","-i",path,"-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","-"])
+ref=rgb(movie)
+size=128*64*3
+assert len(ref)==size*6
+for n in (0,3,5):
+    out=str(root/f"frame-{n}.png")
+    p=subprocess.run([bae,"render",str(root/"after.bae"),"--comp","Main","--frame",str(n),"-o",out],capture_output=True,env=env,timeout=90)
+    if p.returncode:
+        print(p.stderr.decode(errors="replace")[-1400:])
+        raise RuntimeError("The installed app could not render the imported frame")
+    frame=rgb(out)
+    assert len(frame)==size
+    diff=[abs(a-b) for a,b in zip(frame,ref[n*size:(n+1)*size])]
+    print("Decoded frame",n,"RGB mean absolute error",round(sum(diff)/size,4),"max",max(diff))
+    assert sum(diff)/size < 15
