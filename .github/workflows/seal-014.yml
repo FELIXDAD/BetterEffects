@@ -1,0 +1,15 @@
+name: Check release walk bookkeeping
+on:
+  push:
+    branches: [tmp/feedback-seal-014-linux3]
+permissions: { contents: read }
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m py_compile tools/windows/seal*.py
+          python3 tools/windows/test_seal_014.py -v
