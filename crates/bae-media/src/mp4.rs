@@ -927,6 +927,53 @@ impl Edited {
     }
 }
 
+/// The beginning of a movie whose edits cut pictures away that are still in the file.
+#[cfg(any(windows, test))]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Hidden {
+    /// When the pictures are shown from the keyframe on that the first one shown needs, in 100 ns:
+    /// those cut away (before 0), and as many after them as a decoder may still be wrong about.
+    pub times: Vec<i64>,
+    /// Whether that keyframe is the movie's first one.
+    pub from_the_start: bool,
+}
+
+#[cfg(any(windows, test))]
+impl Hidden {
+    /// More than a decoder puts back in order.
+    const AFTER: usize = 16;
+
+    /// `whole`: from the first keyframe of all, for a decoder that cannot begin with each.
+    pub(crate) fn of(moov: &[u8], whole: bool) -> Option<Self> {
+        let samples: Vec<_> = video_samples(moov)?.collect();
+        if !samples.iter().any(|s| s.presentation < 0) {
+            return None;
+        }
+        let begins = |s: &&SampleTime| s.sync && s.presentation <= 0;
+        let key = samples.iter().filter(begins).map(|s| s.presentation).max();
+        let at = samples
+            .iter()
+            .position(|s| s.sync && Some(s.presentation) == key)?;
+        // (One whose pictures need what comes before it is none to begin with.)
+        let closed = |at: usize| {
+            let key = samples[at].presentation;
+            samples[at..].iter().all(|s| s.presentation >= key)
+        };
+        let at = if whole || !closed(at) { 0 } else { at };
+        if !samples[at].sync || !closed(at) {
+            return None;
+        }
+        let mut times: Vec<i64> = samples[at..].iter().map(|s| s.presentation).collect();
+        times.sort_unstable();
+        let cut = times.partition_point(|time| *time < 0);
+        times.truncate(cut + Self::AFTER);
+        Some(Self {
+            times,
+            from_the_start: at == 0,
+        })
+    }
+}
+
 /// The samples of the first video track in decode order. `None` for
 /// fragmented movies, edit lists that are not a plain offset
 /// ([`media_start`]) and inconsistent tables.
@@ -1269,7 +1316,9 @@ mod tests {
             ("clicks-cut.mp4", Track::Picture, 5),
             ("clicks-cut.mp4", Track::Sound, 14),
             ("uneven/cut.mp4", Track::Picture, 5),
+            ("uneven/cut-far.mp4", Track::Picture, 70),
             ("uneven/cut-plain.mp4", Track::Picture, 27),
+            ("uneven/cut-deep.mp4", Track::Picture, 27),
         ] {
             let what = format!("{file}, {track:?}");
             let moov = read_moov(&fixtures.join(file)).unwrap();
@@ -1313,6 +1362,35 @@ mod tests {
         // A movie without edits needs no look.
         let plain = read_moov(&fixtures.join("fragmented.mp4")).unwrap();
         assert!(!is_edited(&plain, Track::Picture));
+    }
+
+    /// The pictures a decoder gives of a movie that begins with some that are cut away.
+    #[test]
+    fn hidden_pictures_are_counted_from_the_keyframe_they_need() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/uneven");
+        // (How many are cut away: from the last keyframe before the first one shown, and in all.)
+        for (file, near, all) in [
+            ("cut.mp4", 5, 5),
+            ("cut-far.mp4", 70, 70),
+            ("cut-plain.mp4", 7, 27),
+            ("cut-deep.mp4", 7, 27),
+        ] {
+            let moov = read_moov(&fixtures.join(file)).unwrap();
+            for (whole, cut) in [(false, near), (true, all)] {
+                let hidden = Hidden::of(&moov, whole).unwrap();
+                assert_eq!(hidden.from_the_start, cut == all, "{file}");
+                let after = hidden.times.len() - cut;
+                assert!((1..=Hidden::AFTER).contains(&after), "{file}: {after}");
+                for (i, time) in hidden.times.iter().enumerate() {
+                    let due = (i as i64 - cut as i64) * 10_000_000 / 30;
+                    assert!((time - due).abs() < 10, "{file}, {i}: {time} for {due}");
+                }
+            }
+        }
+        for file in ["plain.mp4", "gap-b.mp4", "phone.mp4", "parts.mp4"] {
+            let moov = read_moov(&fixtures.join(file)).unwrap();
+            assert_eq!(Hidden::of(&moov, false), None, "{file}");
+        }
     }
 
     #[test]

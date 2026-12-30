@@ -39,7 +39,7 @@ use windows::Win32::Media::MediaFoundation::*;
 use windows::core::{GUID, Interface};
 
 use crate::gpu::YuvTextures;
-use crate::mp4::Track;
+use crate::mp4::{Hidden, Track};
 use crate::source::{check_index, sniff_iso_bmff};
 use crate::timing::{self, Stage};
 use crate::yuv::{self, YuvLayout, YuvTransform};
@@ -137,6 +137,12 @@ struct Source {
     /// How much later than its header says the reader gives the pictures of a movie with edits
     /// ([`edits`]), once `start` goes by that ([`Self::by_the_edits`]).
     unedited: Option<i64>,
+    /// The first pictures of a movie whose edits cut some away. Windows says 0 of all of those,
+    /// and what its decoders make of that is by chance: these are counted.
+    hidden: Option<Hidden>,
+    /// How many pictures have come since the reader was sent to the first of `hidden`; `None`:
+    /// it is somewhere else.
+    counted: Option<usize>,
     /// How far the reader can be sent. Of a movie that has its first fragment in the header
     /// Media Foundation takes that one's length for the whole, and refuses what is beyond. Of
     /// one whose times come late it is needed, too.
@@ -427,6 +433,8 @@ impl Source {
                 unedited: (moov.as_deref())
                     .is_none_or(|moov| !crate::mp4::is_edited(moov, Track::Picture))
                     .then_some(0),
+                hidden: None,
+                counted: None,
                 length,
                 next: Some(0),
                 late,
@@ -741,15 +749,36 @@ impl Source {
             return late;
         }
         let path = &self.info.path;
-        let late = crate::mp4::read_moov(path)
-            .and_then(|moov| edits::late(&self.platform, path, &moov, Track::Picture))
+        let moov = crate::mp4::read_moov(path);
+        let late = moov
+            .as_deref()
+            .and_then(|moov| edits::late(&self.platform, path, moov, Track::Picture))
             .unwrap_or(0);
         self.start += late;
+        if late == 0 {
+            // (The software HEVC decoder cannot begin with every keyframe: [`Self::seek_target`].)
+            let video = self.info.video.as_ref();
+            let whole = !self.hardware && video.is_some_and(|video| video.codec == "hevc");
+            self.hidden = moov.and_then(|moov| Hidden::of(&moov, whole));
+            if self.hidden.is_some() {
+                self.next = None;
+            }
+        }
         if late > 0 && self.length.is_none() {
             // Its times go on after the end of the movie, but it is not sent there.
             self.length = length(&self.reader);
         }
         *self.unedited.insert(late)
+    }
+
+    /// When the picture is due that the reader gives next and says `pts` of.
+    fn counted_time(&mut self, pts: i64) -> i64 {
+        let time = self.counted.and_then(|counted| {
+            let time = self.hidden.as_ref()?.times.get(counted)?;
+            Some((counted + 1, self.start + time))
+        });
+        self.counted = time.map(|(counted, _)| counted);
+        time.map_or(pts, |(_, time)| time)
     }
 
     /// Counts the frames of a movie in fragments from its first picture, as those of others
@@ -861,7 +890,15 @@ impl Source {
                     Times::Unknown => self.late,
                     Times::Even | Times::Uneven => 0,
                 };
-                let position = self.start - early + timestamp(target, self.rate);
+                let first = self.hidden.is_some()
+                    && (self.keyframes().first()).is_none_or(|first| target < *first);
+                self.counted = first.then_some(0);
+                let position = match &self.hidden {
+                    Some(hidden) if first && hidden.from_the_start => self.start,
+                    // Of 0 it goes to the start of the file.
+                    Some(_) if first => self.start + timestamp(1, self.rate) / 2,
+                    _ => self.start - early + timestamp(target, self.rate),
+                };
                 let last = self.length.map_or(i64::MAX, |length| (length - 1).max(0));
                 self.reader
                     .SetCurrentPosition(&GUID::zeroed(), &position.min(last).into())?;
@@ -878,7 +915,7 @@ impl Source {
                     }
                 }
                 if let Some(sample) = sample {
-                    let mut n = frame_index(pts - self.start, self.rate);
+                    let mut n = frame_index(self.counted_time(pts) - self.start, self.rate);
                     if self.wait > 0 {
                         n = n.max(0);
                     }
