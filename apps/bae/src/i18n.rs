@@ -482,6 +482,15 @@ const ZH: &[(&str, &str)] = &[
     ("Open Project", "打开项目"),
     ("Opening project...", "正在打开项目..."),
     ("After Effects Project (.aep)", "After Effects 项目 (.aep)"),
+    (
+        "After Effects 25.x Project (.aep)",
+        "After Effects 25.x 项目 (.aep)",
+    ),
+    ("{name} (25.x)", "{name}（25.x）"),
+    (
+        "Saved as After Effects 25.x.",
+        "已保存为 After Effects 25.x 项目。",
+    ),
     ("Motion Graphics Template (.mogrt)", "动态图形模板 (.mogrt)"),
     (
         "The template’s project was unpacked to “{folder}”.",

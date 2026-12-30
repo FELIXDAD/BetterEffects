@@ -36,6 +36,8 @@ const LINK_LETS_GO: Duration = Duration::from_secs(10);
 pub(super) enum Kind {
     /// Save, Save As: the project is at the target from then on.
     Project,
+    /// Save As 25.x, or another Save while working on that file.
+    Ae25,
     /// Save a Copy: the open project stays where it is, and unsaved.
     Copy,
     /// The named versions and branches only ([`Document::save_versions`]).
@@ -141,6 +143,7 @@ pub(super) enum Step {
 
 /// Keep the same snapshot and the original file's bytes through Save Anyway.
 struct AeSave {
+    as_25: bool,
     stage: Stage,
     source: Option<Arc<super::AepSource>>,
     base: Option<PathBuf>,
@@ -163,7 +166,12 @@ impl AeSave {
             base_dir: self.base.as_deref(),
             view: self.view.as_ref(),
         };
-        let result = bae_host::aep::write_aep_reporting(
+        let write = if self.as_25 {
+            bae_host::aep::write_aep_25
+        } else {
+            bae_host::aep::write_aep_reporting
+        };
+        let result = write(
             what,
             self.source.as_deref(),
             self.without,
@@ -419,7 +427,16 @@ impl Document {
 
     /// Ctrl+S during Save As follows that save, including the first one.
     pub fn save_destination(&self) -> Option<&Path> {
-        self.pending_destination().or_else(|| self.location())
+        self.pending_project()
+            .map(|(path, _)| path)
+            .or_else(|| self.location())
+    }
+
+    pub(super) fn save_as_25_next(&self) -> bool {
+        self.pending_project().map_or_else(
+            || self.aep.as_ref().is_some_and(|s| s.saved_as_25()),
+            |(_, kind)| kind == Kind::Ae25,
+        )
     }
 
     pub fn save_phase(&self) -> u8 {
@@ -670,6 +687,10 @@ impl Document {
             if let Some(old) = self.aep.replace(Arc::new(*source)) {
                 std::thread::spawn(move || drop(old));
             }
+            if begun.kind == Kind::Ae25 {
+                self.save_notes
+                    .push(crate::i18n::tr("Saved as After Effects 25.x.").to_owned());
+            }
             self.save_notes.extend(notes);
             self.recovered = None;
             self.saved = begun.points;
@@ -682,21 +703,24 @@ impl Document {
         Ok(())
     }
 
-    fn pending_destination(&self) -> Option<&Path> {
+    fn pending_project(&self) -> Option<(&Path, Kind)> {
         // (Not that of the project that was open before.)
         let running = self.saves.running.as_ref();
         let running = running.filter(|r| r.begun.generation == self.generation);
         let running = running.map(|r| (&r.begun.target, r.begun.kind));
         let waiting = self.saves.waiting.iter().map(|(to, kind)| (to, *kind));
         let mut saves = running.into_iter().chain(waiting);
-        let last = saves.rfind(|(_, kind)| *kind == Kind::Project);
-        last.map(|(target, _)| target.as_path())
+        let last = saves.rfind(|(_, kind)| matches!(kind, Kind::Project | Kind::Ae25));
+        last.map(|(target, kind)| (target.as_path(), kind))
     }
 
     /// Where the project is once the saves asked for are written.
     pub(super) fn goes_to(&self) -> Option<PathBuf> {
         let here = self.project.location().filter(|_| self.recovered.is_none());
-        self.pending_destination().or(here).map(Path::to_owned)
+        self.pending_project()
+            .map(|(path, _)| path)
+            .or(here)
+            .map(Path::to_owned)
     }
 
     /// Begins the save asked for next; it, if it did not even begin.
@@ -787,6 +811,12 @@ impl Document {
     fn run_save(&mut self, job: Job, mut begun: Begun) -> anyhow::Result<()> {
         let progress = job.progress.clone();
         if self.saves.wake.is_none() {
+            if job.ae.is_some() {
+                return match job.run()? {
+                    Step::Confirm(question) => Err(question.refused.into()),
+                    written => self.finish_ae(begun, Ok(written)),
+                };
+            }
             let step = match job.run() {
                 Ok(Step::Found(found)) => {
                     let (found, job) = *found;
@@ -953,6 +983,7 @@ impl Document {
         let job = Job {
             ae: ae.then(|| {
                 Box::new(AeSave {
+                    as_25: kind == Kind::Ae25,
                     stage: self.stage().reading_copy(),
                     source: self.aep.clone(),
                     base: self.project.base_dir().map(Path::to_owned),

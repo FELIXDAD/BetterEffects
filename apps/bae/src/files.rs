@@ -100,6 +100,10 @@ pub trait FileDialogs {
     /// Choose where to save; `name` is the suggested file name, `dir` the folder
     /// to start in. `None` = cancelled.
     fn pick_save_path(&mut self, name: &str, dir: Option<&Path>) -> Option<PathBuf>;
+    /// Save As includes a choice of 25.x for the same .aep extension.
+    fn pick_save_as(&mut self, name: &str, dir: Option<&Path>) -> Option<(PathBuf, bool)> {
+        self.pick_save_path(name, dir).map(|path| (path, false))
+    }
     /// Ask whether to save the changes to project `name` before it is closed.
     fn ask_unsaved(&mut self, name: &str) -> UnsavedChoice;
     /// Ask whether to replace the existing project `name` (Save As onto it).
@@ -196,6 +200,7 @@ impl FileDialogs for NoDialogs {
 pub enum Answer {
     /// A file dialog's path (`None`: cancelled).
     Picked(Option<PathBuf>),
+    Picked25(PathBuf),
     Save,
     DontSave,
     Replace,
@@ -404,6 +409,25 @@ impl FileDialogs for Asking<'_> {
 
     fn pick_save_path(&mut self, name: &str, dir: Option<&Path>) -> Option<PathBuf> {
         self.pick(|d| d.pick_save_path(name, dir))
+    }
+
+    fn pick_save_as(&mut self, name: &str, dir: Option<&Path>) -> Option<(PathBuf, bool)> {
+        if self.asked.is_some() {
+            return None;
+        }
+        let picked = match self.replay.pop_front() {
+            Some(Answer::Picked25(path)) => Some((path, true)),
+            Some(Answer::Picked(path)) => path.map(|p| (p, false)),
+            _ => {
+                self.replay.clear();
+                self.pickers.pick_save_as(name, dir)
+            }
+        };
+        self.answered.push(match &picked {
+            Some((path, true)) => Answer::Picked25(path.clone()),
+            _ => Answer::Picked(picked.as_ref().map(|(p, _)| p.clone())),
+        });
+        picked
     }
 
     fn ask_unsaved(&mut self, name: &str) -> UnsavedChoice {
@@ -976,11 +1000,11 @@ fn written(doc: &Document) -> FileOutcome {
 /// Ask where to save: a project file, or an AE project.
 pub fn save_as(doc: &mut Document, dialogs: &mut dyn FileDialogs) -> FileOutcome {
     let (name, dir) = doc.save_name();
-    let Some(picked) = dialogs.pick_save_path(&name, dir) else {
+    let Some((picked, as_25)) = dialogs.pick_save_as(&name, dir) else {
         return FileOutcome::Cancelled;
     };
     let native_confirmed = dialogs.save_dialog_confirms_replace();
-    save_picked(doc, dialogs, picked, native_confirmed)
+    save_picked_as(doc, dialogs, picked, native_confirmed, as_25)
 }
 
 pub(crate) fn save_picked(
@@ -988,6 +1012,16 @@ pub(crate) fn save_picked(
     dialogs: &mut dyn FileDialogs,
     picked: PathBuf,
     native_confirmed: bool,
+) -> FileOutcome {
+    save_picked_as(doc, dialogs, picked, native_confirmed, false)
+}
+
+fn save_picked_as(
+    doc: &mut Document,
+    dialogs: &mut dyn FileDialogs,
+    picked: PathBuf,
+    native_confirmed: bool,
+    as_25: bool,
 ) -> FileOutcome {
     let location = doc.location().map(Path::to_owned);
     let picked = with_project_extension(picked);
@@ -1046,7 +1080,13 @@ pub(crate) fn save_picked(
         ));
         FileOutcome::Failed
     } else {
-        saved_to(doc, dialogs, &path, |doc| doc.save_as(&path))
+        saved_to(doc, dialogs, &path, |doc| {
+            if as_25 && is_ae_project(&path) {
+                doc.save_as_25(&path)
+            } else {
+                doc.save_as(&path)
+            }
+        })
     }
 }
 
