@@ -926,59 +926,22 @@ pub(crate) fn family_menu(
     english: bool,
     change: &mut Json,
 ) {
-    let catalog = font_menu::catalog();
-    egui::Popup::menu(resp).id(id).show(|ui| {
-        let Some(catalog) = catalog.as_deref() else {
-            ui.spinner();
-            return;
-        };
-        let prefs = crate::prefs::current(cx.resources);
-        let height = match prefs.str("type.font_preview_size") {
-            "medium" => 26.0,
-            "large" => 34.0,
-            "extra_large" => 42.0,
-            _ => 20.0,
-        };
-        let count = prefs.str("type.recent_fonts_count").parse().unwrap_or(0);
-        let recent: Vec<_> = crate::dialogs::project_fonts::recent(cx.resources, count)
-            .iter()
-            .filter_map(|name| catalog.lookup(name).map(|(i, _)| i))
-            .collect();
-        let first = if recent.is_empty() {
-            0
-        } else {
-            recent.len() + 2
-        };
-        // At most the room a small floating panel window has.
-        let room = bae_ui::native_menu::room(ui.ctx()).y - ui.spacing().menu_margin.sum().y;
-        egui::ScrollArea::vertical()
-            .max_height(room.clamp(60.0, 320.0))
-            .show_rows(ui, height, first + catalog.families.len(), |ui, rows| {
-                for row in rows {
-                    if first > 0 && row == 0 {
-                        ui.add_sized([250.0, height], egui::Label::new(tr("Recent Fonts")));
-                        continue;
-                    }
-                    if first > 0 && row == first - 1 {
-                        ui.add_sized([250.0, height], egui::Separator::default().horizontal());
-                        continue;
-                    }
-                    let i = if row < first {
-                        recent[row - 1]
-                    } else {
-                        row - first
-                    };
-                    let f = &catalog.families[i];
-                    let row = font_menu::row(ui, f.shown(english), f.name == family, i, height);
-                    bae_ui::a11y::value_source(&row, bae_ui::a11y::VERBATIM_VALUE);
-                    if row.clicked() {
-                        change["font"] = json!(f.default_face());
-                        crate::dialogs::project_fonts::selected(cx.resources, &f.name);
-                        ui.close();
-                    }
-                }
-            });
-    });
+    let opening = !egui::Popup::is_id_open(&resp.ctx, id);
+    egui::Popup::menu(resp)
+        .id(id)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            if let Some(font) = font_menu::picker(
+                ui,
+                font_menu::catalog().as_deref(),
+                cx.resources,
+                family,
+                english,
+                opening,
+            ) {
+                change["font"] = json!(font);
+            }
+        });
 }
 
 /// The font style menu of `resp`: the faces of the current family.

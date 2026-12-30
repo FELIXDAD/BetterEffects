@@ -94,6 +94,12 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     // Character ($$$/AE/Character_Palette/*, $$$/AE/Plugin/CharPal/*).
     ("Set the font family", "设置字体系列"),
     ("Recent Fonts", "最近使用的字体"),
+    ("Search fonts", "搜索字体"),
+    ("Show only favorite fonts", "只显示收藏的字体"),
+    ("Add font to favorites", "收藏字体"),
+    ("Remove font from favorites", "取消收藏字体"),
+    ("No favorite fonts", "还没有收藏的字体"),
+    ("No matching fonts", "没有匹配的字体"),
     ("Resolve Fonts", "解决字体问题"),
     (
         "These fonts are missing from this computer:",

@@ -174,6 +174,7 @@ pub struct Dialogs {
     /// The footage of the project just opened is being looked for.
     pending_footage: bool,
     recent_fonts: Vec<String>,
+    favorite_fonts: std::collections::BTreeSet<String>,
     pub(crate) decoder_queue: std::collections::VecDeque<crate::import::DecoderDialog>,
     pub(crate) decoder: crate::import::Decoder,
     pub(crate) photoshop_queue: std::collections::VecDeque<photoshop::PhotoshopDialog>,

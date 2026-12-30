@@ -3,8 +3,9 @@
 //! samples is drawn there when the menu first shows it, at the row's pixel size
 //! (sharp on Retina), and only its texture is kept.
 use bae_text::{FontFace, FontMatch, FontSystem};
+use bae_ui::tr;
 use egui::{Color32, ColorImage, Context, Id, Rect, TextureHandle, TextureOptions, pos2, vec2};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, mpsc};
 
 /// A sample's width over its height.
@@ -23,9 +24,20 @@ pub(crate) struct Family {
     regular: OnceLock<String>,
     /// The Chinese family name, if the font has one (read with the faces).
     chinese: OnceLock<Option<String>>,
+    search: OnceLock<String>,
 }
 
 impl Family {
+    fn index_names(&self, chinese: Option<String>) {
+        let mut names = search_key(&self.name);
+        if let Some(alias) = &chinese {
+            names.push(' ');
+            names.push_str(&search_key(alias));
+        }
+        let _ = self.search.set(names);
+        let _ = self.chinese.set(chinese);
+    }
+
     pub fn faces(&self) -> &[FontFace] {
         self.faces.get().map(Vec::as_slice).unwrap_or_default()
     }
@@ -101,6 +113,7 @@ impl Catalog {
                 faces: OnceLock::new(),
                 regular: OnceLock::new(),
                 chinese: OnceLock::new(),
+                search: OnceLock::new(),
             })
             .collect();
         let by_family = families
@@ -168,7 +181,7 @@ impl Catalog {
                     .filter(|c| *c != family.name);
                 (fonts.faces(&family.name), regular, chinese)
             };
-            let _ = family.chinese.set(chinese);
+            family.index_names(chinese);
             if let Some(regular) = regular {
                 let _ = family.regular.set(regular);
             }
@@ -296,15 +309,180 @@ fn page_texture(ctx: &Context, page: usize, px: u32) -> Option<egui::TextureId> 
     have.map(|(_, texture)| texture)
 }
 
-pub(super) fn row(
-    ui: &mut egui::Ui,
-    name: &str,
-    selected: bool,
-    index: usize,
-    height: f32,
-) -> egui::Response {
+#[derive(Clone, Default)]
+struct Filter {
+    query: String,
+    favorites_only: bool,
+}
+
+fn search_key(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+impl Filter {
+    fn matches(&self, catalog: &Catalog, favorites: &BTreeSet<String>) -> Vec<usize> {
+        let key = search_key(&self.query);
+        catalog
+            .families
+            .iter()
+            .enumerate()
+            .filter_map(|(i, font)| {
+                if self.favorites_only && !favorites.contains(&font.name) {
+                    return None;
+                }
+                // The menu can open before the background scan has reached this family.
+                (key.is_empty()
+                    || font.search.get().map_or_else(
+                        || search_key(&font.name).contains(&key),
+                        |names| names.contains(&key),
+                    ))
+                .then_some(i)
+            })
+            .collect()
+    }
+}
+
+fn star(ui: &mut egui::Ui, active: bool, label: &str) -> egui::Response {
     use bae_ui::a11y::Accessible as _;
-    let (row, response) = ui.allocate_exact_size(vec2(250.0, height), egui::Sense::click());
+    bae_ui::icons::tool_button(ui, bae_ui::icons::Icon::Star, 20.0, active)
+        .labeled_toggle(egui::WidgetType::Checkbox, label, active)
+        .on_hover_text(label)
+}
+
+/// Search and stars never apply a font. Only a family click or Enter commits.
+pub(super) fn picker(
+    ui: &mut egui::Ui,
+    catalog: Option<&Catalog>,
+    resources: &bae_app::Resources,
+    family: &str,
+    english: bool,
+    opening: bool,
+) -> Option<String> {
+    use crate::dialogs::project_fonts;
+    let id = ui.id().with("font-filter");
+    let mut filter = if opening {
+        Filter::default()
+    } else {
+        ui.data_mut(|d| d.get_temp::<Filter>(id))
+            .unwrap_or_default()
+    };
+    let mut reset_scroll = opening;
+    let enter = ui
+        .horizontal(|ui| {
+            ui.set_width(250.0);
+            let width = ui.available_width() - 20.0 - ui.spacing().item_spacing.x;
+            let input = ui.add(
+                egui::TextEdit::singleline(&mut filter.query)
+                    .hint_text(tr("Search fonts"))
+                    .desired_width(width),
+            );
+            reset_scroll |= input.changed();
+            if star(ui, filter.favorites_only, tr("Show only favorite fonts")).clicked() {
+                filter.favorites_only = !filter.favorites_only;
+                reset_scroll = true;
+            }
+            if opening || reset_scroll && !input.has_focus() {
+                input.request_focus();
+            }
+            input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+        })
+        .inner;
+    ui.data_mut(|d| d.insert_temp(id, filter.clone()));
+    let Some(catalog) = catalog else {
+        ui.spinner();
+        return None;
+    };
+    let prefs = crate::prefs::current(resources);
+    let height = match prefs.str("type.font_preview_size") {
+        "medium" => 26.0,
+        "large" => 34.0,
+        "extra_large" => 42.0,
+        _ => 20.0,
+    };
+    let searching = !filter.query.trim().is_empty();
+    let count = if searching || filter.favorites_only {
+        0
+    } else {
+        prefs.str("type.recent_fonts_count").parse().unwrap_or(0)
+    };
+    let (recent, favorites) = project_fonts::menu_fonts(resources, count);
+    let recent: Vec<_> = recent
+        .iter()
+        .filter_map(|name| catalog.lookup(name).map(|(i, _)| i))
+        .collect();
+    let first = if recent.is_empty() {
+        0
+    } else {
+        recent.len() + 2
+    };
+    let hits = filter.matches(catalog, &favorites);
+    if hits.is_empty() {
+        if !catalog.indexed() {
+            ui.spinner();
+        } else if filter.favorites_only && !searching {
+            ui.label(tr("No favorite fonts"));
+        } else {
+            ui.label(tr("No matching fonts"));
+        }
+        return None;
+    }
+    let mut picked = (enter && searching).then(|| hits[0]);
+    let room = bae_ui::native_menu::room(ui.ctx()).y
+        - ui.spacing().menu_margin.sum().y
+        - ui.min_rect().height()
+        - ui.spacing().item_spacing.y;
+    let mut scroll = egui::ScrollArea::vertical().max_height(room.clamp(height, 320.0));
+    if reset_scroll {
+        scroll = scroll.vertical_scroll_offset(0.0);
+    }
+    scroll.show_rows(ui, height, first + hits.len(), |ui, rows| {
+        for index in rows {
+            if first > 0 && index == 0 {
+                ui.add_sized([250.0, height], egui::Label::new(tr("Recent Fonts")));
+                continue;
+            }
+            if first > 0 && index == first - 1 {
+                ui.add_sized([250.0, height], egui::Separator::default().horizontal());
+                continue;
+            }
+            let i = if index < first {
+                recent[index - 1]
+            } else {
+                hits[index - first]
+            };
+            let f = &catalog.families[i];
+            ui.horizontal(|ui| {
+                ui.set_width(250.0);
+                let response = row(ui, f.shown(english), f.name == family, i, height);
+                bae_ui::a11y::value_source(&response, bae_ui::a11y::VERBATIM_VALUE);
+                if response.clicked() {
+                    picked = Some(i);
+                }
+                let on = favorites.contains(&f.name);
+                let tip = if on {
+                    tr("Remove font from favorites")
+                } else {
+                    tr("Add font to favorites")
+                };
+                if star(ui, on, tip).clicked() {
+                    project_fonts::toggle_favorite(resources, &f.name);
+                }
+            });
+        }
+    });
+    let f = &catalog.families[picked?];
+    project_fonts::selected(resources, &f.name);
+    ui.close();
+    Some(f.default_face().to_owned())
+}
+
+fn row(ui: &mut egui::Ui, name: &str, selected: bool, index: usize, height: f32) -> egui::Response {
+    use bae_ui::a11y::Accessible as _;
+    let width = ui.available_width() - 20.0 - ui.spacing().item_spacing.x;
+    let (row, response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::click());
     let response = response.labeled_toggle(egui::WidgetType::SelectableLabel, name, selected);
     let color = ui.visuals().text_color();
     if selected || response.hovered() || response.has_focus() {
@@ -337,6 +515,113 @@ pub(super) fn row(
 mod tests {
     use super::*;
     use bae_ui::i18n::Lang;
+
+    fn sample_catalog() -> Catalog {
+        let c = Catalog::new(
+            vec!["Arial".into(), "Songti SC".into()],
+            mpsc::channel().0,
+            0,
+            0,
+        );
+        c.families[1].index_names(Some("宋体-简".into()));
+        c.families[1]
+            .regular
+            .set("SongtiSC-Regular".into())
+            .unwrap();
+        c.by_face.set(HashMap::new()).unwrap();
+        c
+    }
+
+    #[test]
+    fn search_uses_both_names_and_keeps_catalog_indices() {
+        let c = sample_catalog();
+        let mut filter = Filter::default();
+        let favorites = BTreeSet::from(["Songti SC".to_owned(), "Uninstalled".to_owned()]);
+        assert_eq!(filter.matches(&c, &favorites), [0, 1]);
+        for query in ["宋体", "  songTIsc ", "TI SC"] {
+            filter.query = query.into();
+            assert_eq!(filter.matches(&c, &favorites), [1]);
+        }
+        filter.query = "ARI".into();
+        assert_eq!(filter.matches(&c, &favorites), [0]);
+        filter.favorites_only = true;
+        assert!(filter.matches(&c, &favorites).is_empty());
+        filter.query.clear();
+        assert_eq!(filter.matches(&c, &favorites), [1]);
+    }
+
+    #[test]
+    fn typing_and_starring_do_not_select_a_font_until_enter() {
+        use crate::dialogs::project_fonts;
+        use egui::{Event, Key, PointerButton, RawInput};
+        let ctx = Context::default();
+        let mut resources = bae_app::Resources::new();
+        resources.insert(crate::dialogs::SharedDialogs::default());
+        let catalog = sample_catalog();
+        let popup = Id::new("family");
+        let frame = |events, opening| {
+            let mut picked = None;
+            let mut rect = Rect::NOTHING;
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(500.0, 500.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let button = ui.button("Font");
+                if opening {
+                    egui::Popup::open_id(&ctx, popup);
+                }
+                egui::Popup::menu(&button)
+                    .id(popup)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| {
+                        picked = picker(ui, Some(&catalog), &resources, "Arial", true, opening);
+                        rect = ui.min_rect();
+                    });
+            });
+            out.textures_delta.clear();
+            (picked, rect)
+        };
+        frame(vec![], true);
+        frame(vec![], false);
+        assert_eq!(frame(vec![Event::Text("宋体".into())], false).0, None);
+        let (_, rect) = frame(vec![], false);
+        let pos = pos2(rect.left() + 240.0, rect.bottom() - 10.0);
+        let click = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(vec![Event::PointerMoved(pos), click(true)], false);
+        assert_eq!(frame(vec![click(false)], false).0, None);
+        let (recent, stars) = project_fonts::menu_fonts(&resources, 5);
+        assert!(recent.is_empty());
+        assert!(
+            stars.contains("Songti SC"),
+            "star hit at {pos:?} in {rect:?}"
+        );
+        assert!(egui::Popup::is_id_open(&ctx, popup));
+        frame(vec![], true);
+        frame(vec![], false);
+        frame(vec![Event::Text("songti".into())], false);
+        let enter = Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        assert_eq!(
+            frame(vec![enter], false).0.as_deref(),
+            Some("SongtiSC-Regular")
+        );
+        project_fonts::toggle_favorite(&resources, "Songti SC");
+        let (recent, stars) = project_fonts::menu_fonts(&resources, 5);
+        assert_eq!(recent, ["Songti SC"]);
+        assert!(stars.is_empty());
+    }
 
     #[test]
     fn chinese_names_show_in_the_chinese_ui_unless_english_is_on() {

@@ -5,11 +5,28 @@ use bae_model::{Stage, Value};
 use bae_ui::tr;
 use std::collections::BTreeSet;
 
-pub(crate) fn recent(resources: &bae_app::Resources, count: usize) -> Vec<String> {
+pub(crate) fn menu_fonts(
+    resources: &bae_app::Resources,
+    count: usize,
+) -> (Vec<String>, BTreeSet<String>) {
     let shared = super::shared(resources);
     let mut d = shared.lock();
     super::remember(resources, &mut d);
-    d.recent_fonts.iter().take(count).cloned().collect()
+    (
+        d.recent_fonts.iter().take(count).cloned().collect(),
+        d.favorite_fonts.clone(),
+    )
+}
+
+/// The stable family name is shared across UI languages, projects and panels.
+pub(crate) fn toggle_favorite(resources: &bae_app::Resources, family: &str) {
+    let shared = super::shared(resources);
+    let mut d = shared.lock();
+    super::remember(resources, &mut d);
+    if !d.favorite_fonts.remove(family) {
+        d.favorite_fonts.insert(family.to_owned());
+    }
+    super::memory::save(&d);
 }
 
 pub(crate) fn selected(resources: &bae_app::Resources, family: &str) {

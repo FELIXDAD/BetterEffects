@@ -20,6 +20,7 @@ pub struct Remembered {
     pub comp: CompSettingsMemory,
     pub solid: SolidSettingsMemory,
     pub recent_fonts: Vec<String>,
+    pub favorite_fonts: std::collections::BTreeSet<String>,
     /// Pre-compose: Open New Composition (AE 26.2.1 has it checked again after a restart).
     pub precompose_open_new: bool,
     /// The paint tools' warning: Never Again.
@@ -39,6 +40,7 @@ impl Remembered {
             comp: d.comp.clone(),
             solid: d.solid.clone(),
             recent_fonts: d.recent_fonts.clone(),
+            favorite_fonts: d.favorite_fonts.clone(),
             precompose_open_new: d.precompose.open_new,
             layer_panel_tools_never: d.layer_panel_tools_never,
             simulate_output: d.simulate_output.clone(),
@@ -49,6 +51,7 @@ impl Remembered {
         d.comp = self.comp;
         d.solid = self.solid;
         d.recent_fonts = self.recent_fonts;
+        d.favorite_fonts = self.favorite_fonts;
         d.precompose.open_new = self.precompose_open_new;
         d.layer_panel_tools_never = self.layer_panel_tools_never;
         d.simulate_output = self.simulate_output;
@@ -86,6 +89,7 @@ mod tests {
             });
             d.comp.lock_aspect = true;
             d.precompose.open_new = true;
+            d.favorite_fonts.insert("Songti SC".to_owned());
             save(&d);
         }
         // A new run reads them back.
@@ -94,6 +98,7 @@ mod tests {
         let v = d.comp.values.as_ref().expect("remembered");
         assert_eq!((v.width, v.fps, d.comp.lock_aspect), (960, 60.0, true));
         assert!(d.precompose.open_new);
+        assert!(d.favorite_fonts.contains("Songti SC"));
         let _ = std::fs::remove_file(path);
     }
 }
