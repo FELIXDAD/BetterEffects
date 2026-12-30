@@ -69,18 +69,20 @@ impl MediaSource for Animation {
     fn decode_cpu(&mut self, request: &FrameRequest) -> Result<CpuFrame, MediaError> {
         crate::source::check_index(&self.info, request.index)?;
         let at = request.index as u64;
+        let err = |e| MediaError::decode(&self.info.path, e);
         if at < self.start {
-            self.decoder.reset_animation();
+            self.decoder = WebPDecoder::new(Input::open(&self.info.path)?).map_err(err)?;
             self.end = 0;
+        }
+        if self.end == 0 {
+            // Without a clear color the decoder ignores ANMF disposal.
+            self.decoder.set_background_color([0; 4]).map_err(err)?;
         }
         let video = self.info.video.as_ref().unwrap();
         self.data
             .resize(self.decoder.output_buffer_size().unwrap(), 0);
         while at >= self.end {
-            let ms = self
-                .decoder
-                .read_frame(&mut self.data)
-                .map_err(|e| MediaError::decode(&self.info.path, e))?;
+            let ms = self.decoder.read_frame(&mut self.data).map_err(err)?;
             self.start = self.end;
             self.end += u64::from(delay(ms) / self.step);
         }

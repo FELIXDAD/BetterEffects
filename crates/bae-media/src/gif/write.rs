@@ -71,11 +71,7 @@ impl Encoder for Writer {
     }
     fn push_frame(&mut self, frame: &CpuFrame) -> Result<(), MediaError> {
         let s = &self.settings;
-        if (frame.width, frame.height) != (s.width, s.height)
-            || frame.data.len() != frame.expected_len()
-        {
-            return Err(MediaError::Unsupported("bad GIF frame".into()));
-        }
+        crate::export::check_frame_size(s, frame)?;
         let rate = s.frame_rate;
         let stride = u64::from(rate.num).div_ceil(50 * u64::from(rate.den));
         if !self.frames.is_multiple_of(stride) {
