@@ -87,8 +87,13 @@ fn main(
         if i32(seg_start) < 0 {
             return;
         }
-        let tile_xy = vec2(f32(x) * f32(TILE_WIDTH), f32(y) * f32(TILE_HEIGHT));
-        let tile_xy1 = tile_xy + vec2(f32(TILE_WIDTH), f32(TILE_HEIGHT));
+        // BAE patch: from here on relative to the tile. The line's ends are on a grid (`flatten.wgsl`),
+        // the difference has no error, and where the line is cut does not depend on where the tile is.
+        let place = vec2(f32(x) * f32(TILE_WIDTH), f32(y) * f32(TILE_HEIGHT));
+        xy0 -= place;
+        xy1 -= place;
+        let tile_xy = vec2(0.0);
+        let tile_xy1 = vec2(f32(TILE_WIDTH), f32(TILE_HEIGHT));
 
         if seg_within_line > 0u {
             let z_prev = floor(a * (f32(seg_within_line) - 1.0) + b);

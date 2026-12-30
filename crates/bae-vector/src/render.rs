@@ -687,6 +687,7 @@ impl VelloRenderer {
         }
         let viewport = |[w, h]: [u32; 2]| Rect::new(0.0, 0.0, f64::from(w), f64::from(h));
         draw.encode(&mut scene, transform, viewport(size));
+        on_grid(&mut scene);
         if has_room(&scene, size) {
             return self.render_marked(gpu, &scene, size, false);
         }
@@ -697,6 +698,7 @@ impl VelloRenderer {
             scene.reset();
             let to = Affine::translate((-f64::from(at[0]), -f64::from(at[1])));
             draw.encode_part(&mut scene, to * transform, viewport(size));
+            on_grid(&mut scene);
             let fits = has_room(&scene, size);
             let along = usize::from(size[1] > size[0]);
             if !fits && size[along] > LEAST_PART {
@@ -845,6 +847,17 @@ impl VelloRenderer {
 
 /// The side of a part of a picture below which it is not divided further.
 const LEAST_PART: u32 = 64;
+
+/// Puts what `scene` is moved by on the grid of 1/1024 pixel that BAE's patches of Vello keep to
+/// (`vendor/vello_shaders/BAE-PATCH.md`): whole tiles added to that have no rounding error.
+pub(crate) fn on_grid(scene: &mut vello::Scene) {
+    let encoding = scene.encoding_mut();
+    let runs = encoding.resources.glyph_runs.iter_mut();
+    let all = (encoding.transforms.iter_mut()).chain(runs.map(|run| &mut run.transform));
+    for by in all.flat_map(|transform| &mut transform.translation) {
+        *by = (*by * 1024.0).round() / 1024.0;
+    }
+}
 
 /// Whether Vello surely has room for `scene` in one render of `size`.
 fn has_room(scene: &vello::Scene, size: [u32; 2]) -> bool {

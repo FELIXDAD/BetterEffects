@@ -659,6 +659,13 @@ fn transform_identity() -> Transform {
     return Transform(vec4(1., 0., 0., 1.), vec2(0.));
 }
 
+// BAE patch: where the raster is in its atlas, in whole tiles, is added last ([`write_line`]), to
+// numbers on a grid of 1/1024 pixel: there a sum has no error, and the raster is the same to the last
+// bit wherever it is. (`vello_encoding` does so with the places of glyphs.)
+const SHEET: f32 = 16.0;
+const GRID: f32 = 1024.0;
+var<private> sheet: vec2f;
+
 fn read_transform(transform_base: u32, ix: u32) -> Transform {
     let base = transform_base + ix * 6u;
     let c0 = bitcast<f32>(scene[base]);
@@ -668,7 +675,8 @@ fn read_transform(transform_base: u32, ix: u32) -> Transform {
     let c4 = bitcast<f32>(scene[base + 4u]);
     let c5 = bitcast<f32>(scene[base + 5u]);
     let mat = vec4(c0, c1, c2, c3);
-    let translate = vec2(c4, c5);
+    sheet = floor(vec2(c4, c5) / SHEET) * SHEET;
+    let translate = vec2(c4, c5) - sheet;
     return Transform(mat, translate);
 }
 
@@ -773,7 +781,9 @@ fn read_path_segment(tag: PathTagData, is_stroke: bool) -> CubicPoints {
 }
 
 // Writes a line into a the `lines` buffer at a pre-allocated location designated by `line_ix`.
-fn write_line(line_ix: u32, path_ix: u32, p0: vec2f, p1: vec2f) {
+fn write_line(line_ix: u32, path_ix: u32, own0: vec2f, own1: vec2f) {
+    let p0 = round(own0 * GRID) / GRID + sheet;
+    let p1 = round(own1 * GRID) / GRID + sheet;
     bbox = vec4(min(bbox.xy, min(p0, p1)), max(bbox.zw, max(p0, p1)));
     if line_ix < config.lines_size {
         lines[line_ix] = LineSoup(path_ix, p0, p1);
