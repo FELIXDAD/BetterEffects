@@ -87,3 +87,35 @@ fn mask_and_shape_path_menu_edits_the_selected_mask() {
     h.apply(&r);
     assert!(h.bezier(&mask).closed);
 }
+
+#[test]
+fn gaps_alt_delete_targets_mask_points_then_whole_masks_only() {
+    let mut h = H::new();
+    let layer = h.solid([200.0, 100.0], [320.0, 180.0]);
+    h.run(
+        "mask.create",
+        json!({"layer":layer, "kind":"rect", "position":[100.0,50.0], "size":[100.0,50.0]}),
+    );
+    let mask = h.children(&layer.child("masks").unwrap())[0].clone();
+    h.select(&[&layer]);
+    h.tools().lock().set(Tool::Selection);
+    let v = h.bezier(&mask).vertices[2];
+    h.click(v[0] + 220.0, v[1] + 130.0, Modifiers::NONE);
+    assert_eq!(h.viewer.select.vertices.indices, [2]);
+    let clear = "motion.layer.delete_mask_or_vertices";
+    let r = h.action_with(clear, json!({}));
+    h.apply(&r);
+    assert_eq!(h.bezier(&mask).vertices.len(), 3);
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(h.bezier(&mask).vertices.len(), 4);
+    h.session().lock().selected_groups = vec![crate::session::group_id(&mask).unwrap()];
+    let r = h.action_with(clear, json!({}));
+    h.apply(&r);
+    assert!(!h.stage.has_prim(&mask));
+    assert!(h.stage.has_prim(&layer));
+    h.stage.undo(&h.author).unwrap();
+    assert!(h.stage.has_prim(&mask));
+    h.session().lock().deselect_all();
+    h.select(&[&layer]);
+    assert!(h.action_with(clear, json!({})).invocations.is_empty());
+}

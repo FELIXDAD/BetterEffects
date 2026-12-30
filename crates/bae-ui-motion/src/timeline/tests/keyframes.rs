@@ -945,3 +945,45 @@ fn the_navigator_takes_a_keyframe_beside_the_frame_for_the_frames() {
     h.apply(&r);
     assert_eq!(h.times(ROT).len(), 2);
 }
+
+#[test]
+fn gaps_visible_label_groups_ignore_closed_rows() {
+    use crate::actions::ids;
+    use crate::session::Reveal;
+    let mut h = H::new();
+    h.keys(POS, &[(0.0, vec3(10.0, 20.0)), (1.0, vec3(20.0, 30.0))]);
+    h.keys(ROT, &[(0.0, float(30.0))]);
+    let first = h.key(POS, 0.0);
+    let hidden = h.key(ROT, 0.0);
+    let layer = h.layer.clone();
+    h.layer = path(&h.run("layer.create", json!({"comp": h.comp, "kind":"solid"}))["path"]);
+    h.keys(POS, &[(0.0, vec3(10.0, 20.0))]);
+    let other = h.key(POS, 0.0);
+    let edits = [&first, &hidden, &other].map(|key| json!({"key":key, "label":3}));
+    h.run("key.edit", json!({"edits": edits}));
+    let mut tl = TimelinePanel::default();
+    let session = h.session();
+    for target in [&layer, &h.layer] {
+        session
+            .lock()
+            .reveal
+            .insert(target.clone(), Reveal::Attrs(vec![POS.into()]));
+    }
+    session.lock().selected_layers = vec![layer];
+    for (scope, count) in [
+        ("visible_selected_layers", 1),
+        ("visible_all_layers", 2),
+        ("all_layers", 3),
+    ] {
+        session.lock().selected_keys = vec![first.clone()];
+        h.action(
+            &mut tl,
+            Invocation::with_params(ids::SELECT_KEY_LABEL_GROUP, json!({"scope":scope})),
+        );
+        let keys = session.lock().selected_keys.clone();
+        assert_eq!(keys.len(), count, "{scope}: {keys:?}");
+        assert!(keys.contains(&first));
+        assert_eq!(keys.contains(&hidden), count == 3);
+        assert_eq!(keys.contains(&other), count > 1);
+    }
+}
