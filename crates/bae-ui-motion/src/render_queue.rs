@@ -4683,6 +4683,26 @@ mod tests {
         assert_eq!(item.outputs[0].output, first);
     }
 
+    #[test]
+    fn released_reader_retains_all_output_templates_with_extra_color_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("render-templates.json");
+        std::fs::write(&file, r#"{"kind":"render-queue-templates","version":2,"data":{
+            "outputs":{
+                "A":{"format":"prores","alpha":false,"mbps":20.0},
+                "B":{"format":"tiff","alpha":true,"mbps":20.0,"preserve_rgb":true},
+                "C":{"format":"png","alpha":true,"mbps":20.0,"linear_light":true,"output_profile":"image P3","embed_profile":true}
+            }}}"#).unwrap();
+        let library = bae_platform::SettingsFile::<Library>::new(file)
+            .load()
+            .value;
+        let names: Vec<_> = library.outputs.keys().map(String::as_str).collect();
+        assert_eq!(names, ["A", "B", "C"]);
+        for name in names {
+            assert!(library.outputs[name].settings().is_some(), "{name}");
+        }
+    }
+
     /// Templates saved by the previous version are kept, not reset.
     #[test]
     fn version_1_templates_load() {
