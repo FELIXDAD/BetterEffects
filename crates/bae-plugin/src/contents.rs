@@ -1,6 +1,9 @@
 //! The files a package can have, by their names: what a plug-in has a use for, and what every
 //! system can have.
 
+use crate::PluginManifest;
+use crate::manifest::FileDecl;
+
 /// What `bae plugin pack` writes beside a package.
 pub const NOTE: &str = "bae-plugin.json";
 /// (Windows has 260 for the whole path.)
@@ -47,13 +50,20 @@ pub fn is_litter(name: &str) -> bool {
         || name.ends_with(".baeplugin")
 }
 
-/// Whether a plug-in has a use for a file of this name.
+/// Whether a plug-in has a use for a file of this name. What only one
+/// kind of plug-in has is allowed by its manifest ([`names`]).
 pub fn has_a_use(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
     match name.rsplit_once('.') {
         Some((_, ext)) => EXTENSIONS.contains(&ext),
         None => WITHOUT_EXTENSION.contains(&name.as_str()),
     }
+}
+
+/// Whether the plug-in of `manifest` says what the file `path` is: a font.
+pub fn names(manifest: &PluginManifest, path: &str) -> bool {
+    let fonts = manifest.fonts.iter().flat_map(FileDecl::paths);
+    fonts.into_iter().any(|font| font == path)
 }
 
 /// Whether it is the text of the licence.

@@ -122,6 +122,10 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     crate::folders::begin(menus, dirs.clone(), added);
     if !global.safe_mode && cli::loads_plugins(&invocation, &registry) {
         bae_plugin::load_installed(&app);
+        // (Before anything looks for the fonts, for what is rendered without a window, too.)
+        if let Some(runtime) = app.resource::<bae_plugin::PluginRuntime>() {
+            bae_text::set_plugged_fonts(runtime.fonts());
+        }
         let reading = match cli::asks_for_plugins(&invocation, &registry) {
             true => bae_aex::Reading::AsAsked,
             false if is_subcommand => bae_aex::Reading::First,

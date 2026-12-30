@@ -163,6 +163,15 @@ fn use_scan(collection: Collection) {
     bae_render::anim::fonts_changed();
 }
 
+/// `files` are the font files that plug-ins bring now. An installed font with the same name stays
+/// the one that is used. `true`: they are others than before, and the fonts were looked at
+/// already; [`reload_system_fonts`] takes them then.
+pub fn set_plugged_fonts(files: Vec<PathBuf>) -> bool {
+    let before = std::mem::replace(&mut *unlisted::PLUGGED.lock(), files.clone());
+    // (Whoever looks right now may have read those before.)
+    before != files && WHOLE.try_lock().is_none_or(|looked| *looked)
+}
+
 /// Looks for the font files that the system does not list, once, on any thread; where there are
 /// some, font systems take them with the next font they resolve. A font that is not found is only
 /// missing after this.

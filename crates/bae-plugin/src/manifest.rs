@@ -93,6 +93,9 @@ pub struct PluginManifest {
     /// `[[ae_script]]`: scripts made for After Effects (API 1.1).
     #[serde(default, rename = "ae_script")]
     pub ae_scripts: Vec<FileDecl>,
+    /// `[[font]]`: font files (API 1.1).
+    #[serde(default, rename = "font")]
+    pub fonts: Vec<FileDecl>,
     /// `[market]`: what the plug-in market shows beside `[plugin]`.
     #[serde(default)]
     pub market: Option<MarketInfo>,
@@ -1006,7 +1009,7 @@ pub struct AutomationDecl {
     pub description: String,
 }
 
-/// `[[preset]]`, `[[template]]`, `[[skin]]`: a file that is there to be used as it is.
+/// `[[preset]]`, `[[template]]`, `[[font]]`: a file that is there to be used as it is.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileDecl {
@@ -1015,7 +1018,14 @@ pub struct FileDecl {
     /// Default display name.
     pub name: String,
     /// The file (package-relative).
+    #[serde(default)]
     pub file: String,
+    /// `[[font]]`, in place of `file`: one for each weight and style.
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// `[[font]]`: the languages it is for, by their BCP 47 codes.
+    #[serde(default)]
+    pub languages: Vec<String>,
     /// Where the market lists it, of the categories of its kind (API 1.1).
     #[serde(default)]
     pub category: Option<String>,
@@ -1025,6 +1035,14 @@ pub struct FileDecl {
     /// `[[ae_script]]`: it draws a panel, which is in the Window menu.
     #[serde(default)]
     pub panel: bool,
+}
+
+impl FileDecl {
+    /// Its file, or files.
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        let one = Some(self.file.as_str()).filter(|file| !file.is_empty());
+        one.into_iter().chain(self.files.iter().map(String::as_str))
+    }
 }
 
 /// A table of files: `[[preset]]` and the like ([`PluginManifest::file_tables`]).
@@ -1048,6 +1066,8 @@ pub const TEMPLATE_EXTENSIONS: &[&str] = &["bae", "baez"];
 pub const SKIN_EXTENSIONS: &[&str] = &["toml"];
 /// What an `[[ae_script]]` can be: one that nobody can read (`.jsxbin`) is not among them.
 pub const AE_SCRIPT_EXTENSIONS: &[&str] = &["jsx", "js"];
+/// What the files of a `[[font]]` can be.
+pub const FONT_EXTENSIONS: &[&str] = &["otf", "ttf", "ttc", "otc"];
 /// What the pictures of `[market]` can be.
 pub const PICTURE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp"];
 
@@ -1214,7 +1234,7 @@ impl PluginManifest {
         }
         files.extend(self.commands.iter().map(|c| c.schema.as_str()));
         let tables = self.file_tables();
-        files.extend((tables.iter()).flat_map(|t| t.files.iter().map(|f| f.file.as_str())));
+        files.extend((tables.iter()).flat_map(|t| t.files.iter().flat_map(FileDecl::paths)));
         if let Some(market) = &self.market {
             files.extend(market.cover.as_deref());
             files.extend(market.screenshots.iter().map(String::as_str));
@@ -1223,7 +1243,7 @@ impl PluginManifest {
     }
 
     /// The tables of files that are there to be used as they are.
-    pub fn file_tables(&self) -> [FileTable<'_>; 4] {
+    pub fn file_tables(&self) -> [FileTable<'_>; 5] {
         let table = |name, kind, files, extensions, since_1_1| FileTable {
             name,
             kind,
@@ -1247,6 +1267,7 @@ impl PluginManifest {
                 false,
             ),
             table("preset", "preset", &self.presets, PRESET_EXTENSIONS, false),
+            table("font", "font", &self.fonts, FONT_EXTENSIONS, true),
             table("skin", "skin", &self.skins, SKIN_EXTENSIONS, true),
         ]
     }
@@ -1428,8 +1449,26 @@ impl Validator {
                 if f.name.trim().is_empty() {
                     self.err("name must not be empty");
                 }
-                self.path(&f.file);
-                self.extension(&f.file, table.extensions);
+                for path in f.paths() {
+                    self.path(path);
+                    self.extension(path, table.extensions);
+                }
+                match table.name {
+                    "font" if f.files.is_empty() || !f.file.is_empty() => {
+                        self.err("a font lists its files: `files = [\"fonts/a.otf\"]`");
+                    }
+                    "font" => {}
+                    _ if f.file.is_empty() => self.err("`file` is missing"),
+                    _ if !f.files.is_empty() || !f.languages.is_empty() => {
+                        self.err("only a [[font]] has `files` and `languages`");
+                    }
+                    _ => {}
+                }
+                for tag in f.languages.iter().filter(|tag| !crate::locale::is_tag(tag)) {
+                    self.err(format!(
+                        "`{tag}` is no code of a language, as \"en\", \"zh-CN\" or \"ja\""
+                    ));
+                }
                 if f.panel && table.name != "ae_script" {
                     self.err("only an [[ae_script]] can be a `panel`");
                 }

@@ -1,0 +1,25 @@
+schema_version = 1
+
+[plugin]
+id = "org.bae.quick-rename"
+version = "1.0.0"
+api = "1.1"
+host = ">=0.2.13"
+name = "Quick Rename"
+description = "A small panel that names the selected layers: a name, a number that counts up, or both."
+authors = ["BAE"]
+license = "Apache-2.0"
+
+[market]
+category = "layer"
+tags = ["rename", "number", "layers", "scriptui"]
+cover = "images/cover.jpg"
+about = "Select the layers, write a name and choose the first number. Rename gives them the name with 01, 02, 03 behind it, from top to bottom. Undo takes it back in one step. It runs in After Effects, too."
+changes = "First version."
+repository = "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/quick-rename"
+
+[[ae_script]]
+id = "quick-rename"
+name = "Quick Rename"
+file = "scripts/quick-rename.jsx"
+panel = true

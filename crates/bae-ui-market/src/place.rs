@@ -45,6 +45,7 @@ pub(crate) fn of_kind(kind: Kind) -> String {
         Kind::Script => way(&["Animation", "Script Tools"]),
         Kind::Template => way(&["File", "New", "From Template"]),
         Kind::AeScript => way(&["File", "Scripts"]),
+        Kind::Font => way(&["Character", "Font List"]),
         Kind::Skin => way(&["Preferences", "Appearance", "Skin"]),
     }
 }
@@ -129,6 +130,20 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
                 text: button.0,
                 wants_layers: false,
                 does: button.1,
+            },
+        });
+    }
+    for font in &manifest.fonts {
+        let panel = json!({ "id": "character" });
+        let panel = Invocation::with_params(bae_ui::action::ids::OPEN_PANEL, panel);
+        all.push(Place {
+            name: name("font", &font.id, &font.name),
+            at: of_kind(Kind::Font),
+            shows: Some(panel.clone()),
+            button: Button {
+                text: "Open Character Panel",
+                wants_layers: false,
+                does: panel,
             },
         });
     }

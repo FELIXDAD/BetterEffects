@@ -126,13 +126,15 @@ impl PluginRuntime {
                 continue;
             };
             let manifest = &plugin.package.manifest;
-            files.extend(which(manifest).iter().map(|file| PluginFile {
+            let paths = which(manifest).iter();
+            let paths = paths.flat_map(|file| file.paths().map(move |path| (file, path)));
+            files.extend(paths.map(|(file, path)| PluginFile {
                 plugin: manifest.plugin.id.clone(),
                 plugin_name: manifest.plugin.name.clone(),
                 id: file.id.clone(),
                 name: file.name.clone(),
                 description: file.description.clone(),
-                path: file.file.split('/').fold(root.clone(), |p, s| p.join(s)),
+                path: path.split('/').fold(root.clone(), |p, s| p.join(s)),
                 panel: file.panel,
             }));
         }
@@ -142,6 +144,12 @@ impl PluginRuntime {
     /// The scripts made for After Effects in the loaded plug-ins.
     pub fn ae_scripts(&self) -> Vec<PluginFile> {
         self.files(|m| &m.ae_scripts)
+    }
+
+    /// The font files in the loaded plug-ins.
+    pub fn fonts(&self) -> Vec<PathBuf> {
+        let files = self.files(|m| &m.fonts).into_iter();
+        files.map(|file| file.path).collect()
     }
 
     /// The animation presets of the loaded plug-ins.

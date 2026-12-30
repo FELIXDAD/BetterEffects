@@ -69,16 +69,18 @@ pub enum Kind {
     Script,
     #[serde(rename = "ae-script")]
     AeScript,
+    Font,
     Skin,
 }
 
 impl Kind {
-    const ALL: [Kind; 6] = [
+    const ALL: [Kind; 7] = [
         Kind::Effect,
         Kind::Preset,
         Kind::Template,
         Kind::Script,
         Kind::AeScript,
+        Kind::Font,
         Kind::Skin,
     ];
 
@@ -100,6 +102,7 @@ impl Kind {
             Kind::Template => "template",
             Kind::Script => "script",
             Kind::AeScript => "ae-script",
+            Kind::Font => "font",
             Kind::Skin => "skin",
         }
     }
@@ -270,6 +273,9 @@ pub struct Listing {
     /// It is had from this page only, not from the market: it has no versions here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site: Option<String>,
+    /// The languages a font is for, by their codes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub languages: Vec<String>,
     /// More words it is found by, of both languages.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
@@ -314,6 +320,7 @@ impl Listing {
             score += match () {
                 () if self.name.has(word) => 8,
                 () if self.tags.iter().any(tag) || self.id.contains(word) => 4,
+                () if self.languages.iter().any(|l| is_language(l, word)) => 4,
                 () if self.summary.has(word) || self.author.name.to_lowercase().contains(word) => 2,
                 () if self.about.has(word) => 1,
                 () => return 0,
@@ -321,6 +328,32 @@ impl Listing {
         }
         score.max(1)
     }
+}
+
+/// What a language calls itself, by its code: read where nobody reads the interface's language.
+pub fn language_name(tag: &str) -> &str {
+    match tag {
+        "en" => "English",
+        "zh-CN" => "简体中文",
+        "zh-TW" => "繁體中文",
+        "ja" => "日本語",
+        "ko" => "한국어",
+        "fr" => "Français",
+        "de" => "Deutsch",
+        "es" => "Español",
+        "it" => "Italiano",
+        "pt" => "Português",
+        "ru" => "Русский",
+        "vi" => "Tiếng Việt",
+        "th" => "ไทย",
+        "ar" => "العربية",
+        _ => tag,
+    }
+}
+
+/// Whether somebody who writes `word` (in lower case) means the language: `ja`, `日本`.
+fn is_language(tag: &str, word: &str) -> bool {
+    tag.eq_ignore_ascii_case(word) || language_name(tag).to_lowercase().contains(word)
 }
 
 /// Plug-ins that turned out to do harm: nobody can install them, and where they are they are

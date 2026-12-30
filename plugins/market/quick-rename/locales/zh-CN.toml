@@ -1,0 +1,11 @@
+[plugin]
+name = "快速改名"
+description = "给选中的图层改名的小面板：写一个名字，后面自动加编号。"
+
+[market]
+tags = ["改名", "编号", "图层", "脚本面板"]
+about = "选中图层，写好名字和第一个编号，点“改名”：从上到下依次加上 01、02、03。撤消一次就全部还原。放到 After Effects 里也能用。"
+changes = "第一版。"
+
+[ae_script.quick-rename]
+name = "快速改名"

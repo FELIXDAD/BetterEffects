@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use bae_market::catalog::language_name;
 use bae_market::{Listing, Release, Review};
 use bae_ui::icons::{self, Icon};
 use bae_ui::theme::{self, color};
@@ -354,6 +355,10 @@ fn facts_ui(ui: &mut Ui, listing: &Listing, release: &Release, category: Option<
             fact("Size", &size_text(release.package.size));
             if let Some(category) = category {
                 fact("Category", category);
+            }
+            if !listing.languages.is_empty() {
+                let names = listing.languages.iter().map(|tag| language_name(tag));
+                fact("Languages", &names.collect::<Vec<_>>().join(", "));
             }
             fact("License", &listing.license);
             if let Some(needs) = &release.bae {

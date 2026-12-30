@@ -875,7 +875,14 @@ fn contents(manifest: &PluginManifest) -> Map<String, Value> {
     let inside = Fields(Map::new()).with("effects", names(&manifest.effects, |e| &e.name));
     let inside = inside.with("presets", names(&manifest.presets, |f| &f.name));
     let inside = inside.with("templates", names(&manifest.templates, |f| &f.name));
-    inside.with("commands", commands).0
+    let mut inside = inside.with("commands", commands).0;
+    for table in manifest.file_tables() {
+        let key = format!("{}s", table.name);
+        if !table.files.is_empty() && !inside.contains_key(&key) {
+            inside.insert(key, names(table.files, |f| &f.name).into());
+        }
+    }
+    inside
 }
 
 fn info(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {

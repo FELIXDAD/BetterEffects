@@ -414,6 +414,18 @@ fn a_later_manifest_says_where_it_is_listed() {
     assert_error(&(new.clone() + &unread), "must be a .jsx, .js file");
     let panel = preset("panel = true\n");
     assert_error(&(new.clone() + &panel), "only an [[ae_script]]");
+    let font = |more: &str| {
+        let files = "files = [\"a.otf\", \"b.ttf\"]\n";
+        format!("[[font]]\nid = \"f\"\nname = \"F\"\n{files}{more}")
+    };
+    let sans = font("languages = [\"en\", \"zh-CN\"]\ncategory = \"sans\"\n");
+    assert_eq!(shelves(&(new.clone() + &sans)), ["font/sans"]);
+    let wrong = font("languages = [\"zh_CN\"]\n");
+    assert_error(&(new.clone() + &wrong), "`zh_CN` is no code of a language");
+    let one = font("").replace("files = [\"a.otf\", \"b.ttf\"]", "file = \"a.otf\"");
+    assert_error(&(new.clone() + &one), "a font lists its files");
+    let many = preset("").replace("file = \"p.ffx\"", "files = [\"p.ffx\"]");
+    assert_error(&(new.clone() + &many), "`file` is missing");
     let kind = plugin("1.0", "") + &market("kind = \"preset\"\ncategory = \"motion\"");
     assert_error(&(kind + &preset("")), "`kind` needs api = \"1.1\"");
     assert_error(&(plugin("1.1", "") + &preset("")), "needs `host = ");

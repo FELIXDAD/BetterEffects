@@ -406,16 +406,18 @@ fn files(package: &Package) -> Vec<Option<Advice>> {
         let wrong = all.iter().filter(|(name, size)| wrong(name, *size));
         wrong.map(|(name, _)| name.clone()).collect()
     };
+    let manifest = &package.manifest;
+    let has_a_use = |name: &str| contents::has_a_use(name) || contents::names(manifest, name);
     let say = |names: Vec<String>, text: &'static str| {
         (!names.is_empty()).then(|| said(text, &[("{names}", &listed(&names))], true))?
     };
     let mut advice = vec![
         say(
-            of(&|name, _| !contents::has_a_use(name)),
+            of(&|name, _| !has_a_use(name)),
             "A plug-in may not have files of this kind, and is not packed with them: {names}. Take them out of the folder.",
         ),
         say(
-            of(&|name, _| contents::has_a_use(name) && !contents::is_plain(name)),
+            of(&|name, _| has_a_use(name) && !contents::is_plain(name)),
             "Not every system can have a file of this name: {names}. Name it differently.",
         ),
     ];
