@@ -45,7 +45,7 @@ DPX、AVI、AIFF、MP3 在菜单里是灰的，现在还不能导出。要 AVI �
 
 | | 直接能用 | 要先装解码组件 |
 | --- | --- | --- |
-| 视&NoBreak;频 | mp4、mov 里的 H.264、H.265、ProRes、QuickTime 动画；GIF、动态 WebP | MKV、WebM、AVI、MXF、FLV、WMV、MPG、TS、M2T；AV1、VP9、DNxHR、CineForm、MJPEG |
+| 视&NoBreak;频 | mp4、mov 里的 H.264、H.265、ProRes、QuickTime 动画；GIF、动态 WebP | MKV、WebM、AVI、MXF、FLV、WMV、MPG、TS、M2T；AV1、VP9、CineForm、MJPEG |
 | 图&NoBreak;片 | PNG、JPG、TIFF、PSD、EXR（含 MXR、SXR）、HDR（含 RGBE、XYZE）、系统支持的 HEIC、HEIF 和 AVIF 静图；TGA、BMP（0.2.7 起） | |
 | 矢&NoBreak;量 | AI、PDF、SVG（导入为形状图层） | |
 | 声&NoBreak;音 | WAV、BWF、MP3、M4A、AAC、AIFF、FLAC、WMA | Ogg、Opus、杜比（AC-3） |
@@ -59,14 +59,11 @@ DPX、AVI、AIFF、MP3 在菜单里是灰的，现在还不能导出。要 AVI �
 
 Windows 上常见的 H.264 4:2:0 8 位视频优先用系统解码。H.264 4:2:2 10 位相机素材需要解码组件，装好后可以直接导入。
 
-解码组件只要装一次：BAE 读不了某个视频时，会给一个“下载解码组件”的按钮，点一下就好。怎么在没有网的电脑上装，看[H.265 和别的视频格式](h265.md)。
-
-> [!NOTE]
-> 一键下载只有 Windows 上有。Mac 上要自己把 FFmpeg 放进提示里写的文件夹；嫌麻烦，先转成 ProRes 或 H.264。
+解码组件只要安装一次。Windows 可以在提示里点“下载解码组件”。Mac 暂时需要离线安装。两种系统的安装方法见[H.265 和别的视频格式](h265.md)。
 
 ## 素材打不开
 
-- **提示要解码组件**：点“下载”，装好以后画面自己出来，工程不用重开。
+- **提示要解码组件**时，可按窗口提示下载，或在离线安装后点“重试”。
 - **手机照片**用系统解码，取主图，按 8 位静图导入。Windows 读不了 HEIC、HEIF 时，在 Microsoft Store 检查“HEIF 图像扩展”和“HEVC 视频扩展”。AVIF 需要“HEIF 图像扩展”和“AV1 视频扩展”，也能用已装的解码组件。Mac 遇到系统不支持的照片，可先转成 PNG。
 - **相机 RAW 照片**暂时不能读。照片转成 JPG 或 PNG。
 - **R3D、BRAW、ARRIRAW**：读不了，先用厂家的软件转成 ProRes。
