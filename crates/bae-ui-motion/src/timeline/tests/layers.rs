@@ -2196,3 +2196,67 @@ fn empty_shape_layers_accept_add_from_the_selection_toolbar() {
         assert_eq!(h.stage.children(&layer.child("contents").unwrap()).len(), 1);
     }
 }
+
+// Repeat on an HD display with ordinary rows and again with tall rows to require scrolling.
+#[test]
+fn blend_dropdown_full_hd_150() {
+    for height in [22., 52.] {
+        let mut h = H::new();
+        h.full_hd = true;
+        h.ctx.all_styles_mut(|s| s.spacing.interact_size.y = height);
+        let mut tl = h.bars();
+        show_modes(&mut h, &mut tl);
+        assert_eq!(h.ctx.pixels_per_point(), 1.5);
+        assert_eq!(h.ctx.content_rect().height(), 720.);
+        let (preserve, ..) = modes_cell(&tl, &h.layer);
+        h.painted_text = Some(Vec::new());
+        h.click(
+            &mut tl,
+            preserve.center() - vec2(52.0, 0.0),
+            Modifiers::NONE,
+        );
+        for _ in 0..4 {
+            h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        }
+        let row = |h: &H, name: &'static str| {
+            h.painted_text
+                .as_ref()
+                .unwrap()
+                .iter()
+                .find(|(t, _)| t == bae_ui::tr(name))
+                .map(|(_, r)| *r)
+        };
+        let first = row(&h, "Dancing Dissolve").unwrap();
+        let initial = row(&h, "Luminescent Premul");
+        eprintln!("PROBE 1080p 150% {height}pt first={first:?} initial={initial:?}");
+        if height > 40. {
+            assert!(initial.is_none_or(|r| r.bottom() > 720.));
+        }
+        for _ in 0..10 {
+            h.frame(
+                &mut tl,
+                vec![
+                    Event::PointerMoved(first.center()),
+                    Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: vec2(0., -180.),
+                        modifiers: Modifiers::NONE,
+                        phase: egui::TouchPhase::Move,
+                    },
+                ],
+                Modifiers::NONE,
+            );
+        }
+        for _ in 0..6 {
+            h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        }
+        let last = row(&h, "Luminescent Premul").expect("visible second column");
+        assert!(last.left() > first.right());
+        assert!(h.ctx.content_rect().contains_rect(last));
+        let r = h.click(&mut tl, last.center(), Modifiers::NONE);
+        h.apply(&r);
+        let mode = query::static_value(&h.stage.prim(&h.layer).unwrap(), "blend_mode");
+        eprintln!("PROBE last={last:?} clicked={mode:?}");
+        assert_eq!(mode, Some(Value::Enum("luminescent_premul".into())));
+    }
+}

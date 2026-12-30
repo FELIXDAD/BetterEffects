@@ -27,6 +27,7 @@ struct H {
     layer: PrimPath,
     /// Tessellate each frame too (the perf probe measures the full CPU cost).
     tessellate: bool,
+    full_hd: bool,
     painted_text: Option<Vec<(String, Rect)>>,
     /// The lines painted down, if [`Self::painted_text`] is wanted.
     painted_lines: Vec<(Rect, egui::Color32)>,
@@ -54,6 +55,7 @@ impl H {
             comp: PrimPath::new("/x").unwrap(),
             layer: PrimPath::new("/x").unwrap(),
             tessellate: false,
+            full_hd: false,
             painted_text: None,
             painted_lines: Vec::new(),
             painted_fills: Vec::new(),
@@ -113,13 +115,20 @@ impl H {
         // Modifiers first, as egui-winit sends them.
         let mut all = vec![Event::ModifiersChanged(mods)];
         all.extend(events);
-        let raw = RawInput {
+        let mut raw = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(self.width, 800.0))),
             events: all,
             time: Some(self.time),
             predicted_dt: 1.0 / 60.0,
             ..Default::default()
         };
+        if self.full_hd {
+            raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0)));
+            raw.viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(1.5);
+        }
         self.time += 1.0 / 60.0;
         let stage = &self.stage;
         let author = &self.author;
