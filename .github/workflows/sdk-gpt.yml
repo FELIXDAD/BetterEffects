@@ -1,0 +1,141 @@
+name: Check foreground transitions and isolate setup changes
+on:
+  push:
+    branches: ['tmp/sdk-gpt-priority-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: |
+          set -euo pipefail
+          mkdir results
+          bash .github/ci-probe.sh 2>&1 | tee results/probe.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-014-probe
+          path: |
+            results/*.dylib
+            results/probe.txt
+          retention-days: 5
+  linux:
+    needs: probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          cache-on-failure: true
+      - run: |
+          set -euo pipefail
+          mkdir results
+          bash .github/ci-fixes.sh
+          for label in early startup; do
+            git apply ".github/$label.patch"
+            cargo check --locked -p bae-aex-runner -p bae-aex-host -p bae-aex --all-targets 2>&1 | tee "results/$label.txt"
+            if [[ "$label" == early ]]; then
+              cargo test --locked -p bae-aex-runner --lib -- what_is_rendered_was_unpacked data_of_nothing_is_kept --test-threads=1 2>&1 | tee -a results/early.txt
+              grep -F '2 passed' results/early.txt
+            fi
+            git apply -R ".github/$label.patch"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-014-linux
+          path: results/*.txt
+          retention-days: 5
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 210
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          cache-on-failure: true
+      - run: |
+          set -euo pipefail
+          mkdir -p results measured/window
+          git apply .github/window.patch
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          python -m pip install pillow comtypes psutil
+          cargo build --locked -p bae-aex-runner --example opens_windows --example window_answers
+          cargo build --locked --release -p bae -p bae-aex-runner --bin bae --bin bae-aex-runner 2>&1 | tee results/release-window.txt
+          cp target/release/{bae,bae-aex-runner}.exe measured/window/
+          wc -c measured/window/*.exe | tee results/window-bytes.txt
+          python .github/record.py
+          export BAE_AEX_RUNNER="$(cygpath -aw measured/window/bae-aex-runner.exe)"
+          python -u tools/windows/plugin_windows.py measured/window/bae.exe results/windows --plugin target/debug/examples/opens_windows.dll 2>&1 | tee results/windows.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-014-window
+          path: |
+            results/*.txt
+            results/windows/**/*.png
+          retention-days: 5
+      - if: always()
+        run: |
+          set -euo pipefail
+          ok=0
+          cargo clippy --locked -p bae-aex-runner --all-targets --no-deps -- -D warnings 2>&1 | tee results/clippy-window.txt || ok=1
+          git apply -R .github/window.patch
+          bash .github/ci-fixes.sh
+          for label in before early padding startup queue; do
+            if [[ "$label" != before ]]; then
+              git apply ".github/$label.patch"
+              cargo fmt --check -p bae-aex-runner -p bae-aex-host -p bae-aex
+              extra=()
+              if [[ "$label" == queue ]]; then extra=(-p bae-ui-motion); fi
+              cargo clippy --locked -p bae-aex-runner -p bae-aex-host -p bae-aex "${extra[@]}" --all-targets --no-deps -- -D warnings 2>&1 | tee "results/clippy-$label.txt" || ok=1
+            fi
+            mkdir -p "measured/$label"
+            cargo build --locked --release -p bae -p bae-aex-runner --bin bae --bin bae-aex-runner 2>&1 | tee "results/release-$label.txt"
+            cp target/release/{bae,bae-aex-runner}.exe "measured/$label/"
+            if [[ "$label" != before ]]; then git apply -R ".github/$label.patch"; fi
+          done
+          wc -c measured/*/*.exe | tee results/bytes.txt
+          python -u .github/ci-perf.py 2>&1 | tee results/perf.txt
+          exit "$ok"
+      - if: always()
+        run: |
+          set -euo pipefail
+          cp .github/idle-probe.rs crates/bae-aex-runner/examples/script_answers.rs
+          printf '\n[[example]]\nname = "script_answers"\ncrate-type = ["cdylib"]\n' >> crates/bae-aex-runner/Cargo.toml
+          cargo build --locked -p bae-aex-runner --example script_answers
+          python -u .github/ci-script-check.py 2>&1 | tee results/script-answers.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-014-windows
+          path: |
+            results/*.txt
+            results/*.json
+            results/scripts/answers.tsv
+            results/**/*playback.png
+          retention-days: 5

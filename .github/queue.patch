@@ -1,0 +1,176 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 83fc9287a6b..49143672f40 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -461,6 +461,9 @@ pub struct FrameContext {
+     /// ([`Reply::NeedsTimes`]): it is rendered when its time comes.
+     #[serde(default)]
+     pub ahead: bool,
++    /// The render queue was active when the host requested this frame.
++    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++    pub queue_rendering: bool,
+     /// Which of its layer's effects it is, the first one 0.
+     #[serde(default)]
+     pub place: Option<u32>,
+@@ -580,6 +583,7 @@ impl FrameContext {
+             shutter: self.shutter,
+             sounds: Vec::new(),
+             ahead: self.ahead,
++            queue_rendering: self.queue_rendering,
+             place: self.place,
+             beside: self.beside.clone(),
+             ocio: self.ocio.clone(),
+diff --git a/crates/bae-aex-runner/src/aegp/queue.rs b/crates/bae-aex-runner/src/aegp/queue.rs
+index a63f4a088e3..d1b87d255ea 100644
+--- a/crates/bae-aex-runner/src/aegp/queue.rs
++++ b/crates/bae-aex-runner/src/aegp/queue.rs
+@@ -1,7 +1,6 @@
+ //! The render queue (AEGP Render Queue, Render Queue Item and Output Module suites): its items
+ //! and their output modules, read and changed through BAE's scripting, in idle time and while
+-//! the user works with the plug-in. While a frame is drawn AE refuses changes, and nobody has
+-//! been seen to ask then.
++//! the user works with the plug-in. A frame carries a read-only snapshot of the queue state.
+ 
+ // SDK constants are u32 on macOS and i32 on Windows: casts are uniform.
+ #![allow(clippy::unnecessary_cast)]
+@@ -134,7 +133,15 @@ unsafe extern "C" fn set_state(state: ae::AEGP_RenderQueueState) -> E {
+ }
+ 
+ unsafe extern "C" fn state(out: *mut ae::AEGP_RenderQueueState) -> E {
+-    let rendering = run::<bool>("return j(!!all.rendering);");
++    let rendering = if draws() {
++        // SAFETY: this command owns the running frame. No script or queue
++        // mutation is allowed while the host waits for that frame.
++        unsafe { super::frame_now() }
++            .map(|frame| frame.queue_rendering)
++            .ok_or_else(locked)
++    } else {
++        run::<bool>("return j(!!all.rendering);")
++    };
+     // SAFETY: the plug-in's out value.
+     unsafe {
+         put(rendering, out, |on| match on {
+@@ -144,6 +151,31 @@ unsafe extern "C" fn state(out: *mut ae::AEGP_RenderQueueState) -> E {
+     }
+ }
+ 
++#[test]
++fn frame_reads_queue_state_but_cannot_change_it() {
++    let stopped = ae::AEGP_RenderQueueState_STOPPED as ae::AEGP_RenderQueueState;
++    let active = ae::AEGP_RenderQueueState_RENDERING as ae::AEGP_RenderQueueState;
++    for (queue, expected, other) in [(false, stopped, active), (true, active, stopped)] {
++        for drawing in [false, true] {
++            super::streams::tests::with_frame(|frame| {
++                frame.rendering = drawing;
++                frame.queue_rendering = queue;
++                let mut value = other;
++                // SAFETY: the frame is live. Each out pointer is either valid or explicitly null.
++                unsafe {
++                    assert_eq!(state(&mut value), ok());
++                    assert_eq!(value, expected);
++                    assert_eq!(set_state(other), ae::A_Err_CONST_PROJECT_MODIFICATION as E);
++                    assert_eq!(state(std::ptr::null_mut()), ae::A_Err_PARAMETER as E);
++                    value = other;
++                    assert_eq!(state(&mut value), ok());
++                    assert_eq!(value, expected);
++                }
++            });
++        }
++    }
++}
++
+ // ---------------------------------------------------------------- its items
+ 
+ unsafe extern "C" fn count(out: *mut ae::A_long) -> E {
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index e8c14088e40..70135996bf0 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -1373,6 +1373,8 @@ pub(crate) struct FrameCall {
+     pub(crate) layers_wanted: Option<LayerDetail>,
+     /// The comp's layers are as in an earlier frame ([`FrameContext::ahead`]).
+     pub(crate) ahead: bool,
++    /// The render queue's state, independent of which frame command is running.
++    pub(crate) queue_rendering: bool,
+     /// The plug-in was told what changes from frame to frame of them all the same.
+     pub(crate) told_old: bool,
+     /// The frame is rendered, not only asked about (SMART_PRE_RENDER for
+@@ -6388,6 +6390,7 @@ impl Module {
+                 sounds_wanted: Vec::new(),
+                 layers_wanted: None,
+                 ahead: context.ahead,
++                queue_rendering: context.queue_rendering,
+                 told_old: false,
+                 rendering: false,
+                 read: Vec::new(),
+diff --git a/crates/bae-aex-runner/src/host/beside.rs b/crates/bae-aex-runner/src/host/beside.rs
+index fc9bab0b0cf..b419b619b7a 100644
+--- a/crates/bae-aex-runner/src/host/beside.rs
++++ b/crates/bae-aex-runner/src/host/beside.rs
+@@ -63,6 +63,7 @@ fn told(caller: &FrameCall, place: u32) -> Option<(&BesideEffect, FrameContext)>
+         comp: caller.comp_info.clone(),
+         kept: effect.kept.clone(),
+         place: Some(place),
++        queue_rendering: caller.queue_rendering,
+         beside: caller.beside.clone(),
+         ..FrameContext::default()
+     };
+diff --git a/crates/bae-aex-runner/src/host/scene.rs b/crates/bae-aex-runner/src/host/scene.rs
+index 1ea327bd3d3..c405123625b 100644
+--- a/crates/bae-aex-runner/src/host/scene.rs
++++ b/crates/bae-aex-runner/src/host/scene.rs
+@@ -78,6 +78,7 @@ impl FrameCall {
+             sounds_wanted: Vec::new(),
+             layers_wanted: None,
+             ahead: false,
++            queue_rendering: false,
+             told_old: false,
+             rendering: false,
+             read: Vec::new(),
+diff --git a/crates/bae-aex/src/effect.rs b/crates/bae-aex/src/effect.rs
+index 997a69af511..60f9da34964 100644
+--- a/crates/bae-aex/src/effect.rs
++++ b/crates/bae-aex/src/effect.rs
+@@ -49,6 +49,22 @@ pub mod scripts;
+ pub use hearing::hear;
+ pub use idle::idle;
+ 
++// A frame can be prepared on a different thread from the queue worker.
++static ACTIVE_QUEUES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++
++/// Keep the queue visible to effects until the worker finishes or is cancelled.
++#[must_use]
++pub fn rendering_queue() -> impl Drop {
++    struct Active;
++    impl Drop for Active {
++        fn drop(&mut self) {
++            ACTIVE_QUEUES.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
++        }
++    }
++    ACTIVE_QUEUES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++    Active
++}
++
+ /// How much memory the plug-in took that a failed effect's `message` says was stopped for
+ /// that, its layer drawn without it.
+ pub fn memory_taken(message: &str) -> Option<&str> {
+@@ -2157,6 +2173,7 @@ impl AexEffect {
+             },
+             sounds: Vec::new(),
+             ahead: false,
++            queue_rendering: ACTIVE_QUEUES.load(std::sync::atomic::Ordering::Relaxed) != 0,
+             place: Self::own_place(params).map(|(_, place)| place),
+             beside: Self::beside(params),
+             ocio: params.ocio.map(ocio_names),
+diff --git a/crates/bae-ui-motion/src/render_queue.rs b/crates/bae-ui-motion/src/render_queue.rs
+index 41ef0950b63..1fd3bd947c1 100644
+--- a/crates/bae-ui-motion/src/render_queue.rs
++++ b/crates/bae-ui-motion/src/render_queue.rs
+@@ -2825,6 +2825,7 @@ pub(crate) fn run_worker(
+         }
+     };
+     let _awake = bae_platform::KeepAwake::new("BAE renders the render queue");
++    let _queue = bae_aex::effect::rendering_queue();
+     let mut last_percent = 0;
+     let mut completed = 0usize;
+     let mut succeeded = true;
