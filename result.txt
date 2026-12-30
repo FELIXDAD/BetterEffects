@@ -1,0 +1,6 @@
+win-b: of f4d092959640d4ca33d439717a181a34305ec290 (Merge fix/adjustment-edges into try/0211c (#2934: Motion Tile before a transform), 02:05 UTC
+ok 658s clippy
+ok 394s  -p bae-ui --lib: 220 passed, 0 failed, 0 ignored
+ok 684s  -p bae-ui-motion --lib: 1176 passed, 0 failed, 21 ignored
+ok 845s  -p bae-shell --lib: 602 passed, 0 failed, 15 ignored
+win-b: done, 46 minutes, 02:52 UTC
