@@ -25,4 +25,4 @@ jobs:
           cache-all-crates: true
           cache-on-failure: true
       - name: Reproduce clearing timeline rows on the old code
-        run: cargo test --locked -p bae-ui-motion --lib timeline::tests::clear::
+        run: cargo test --locked -p bae-ui-motion --lib 'timeline::tests::clear::'
