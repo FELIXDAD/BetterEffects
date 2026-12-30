@@ -10,8 +10,9 @@
     auto: 'Update by itself when something changes in BAE',
     idle: 'Connected', none: 'Connected. Nothing of BAE is in this project yet.',
     'no-bae': 'BAE is not open', 'no-baeHint': 'The clips play as they are. Open BAE to change them.',
-    'no-sequence': 'Open a sequence first.', sending: 'Sending', waiting: 'Waiting for BAE', waitingHint: 'It renders when nobody edits.',
+    'no-project': 'Open a project first.', 'no-sequence': 'Open a sequence first.', sending: 'Sending', waiting: 'Waiting for BAE', waitingHint: 'It renders when nobody edits.',
     rendering: 'Rendering', placed: 'On the timeline', changed: 'Updated', failed: 'Not done',
+    'no-file': 'Premiere could not write the sequence.', 'no-place': 'Premiere did not take the clip. Are the tracks locked?',
     'no clips': 'Select clips on the timeline first.', 'no adobe': 'Open this in Premiere: Window > Extensions > BAE.'
   };
   var chinese = {
@@ -22,8 +23,9 @@
     auto: 'BAE 里改了就自动更新',
     idle: '已连接', none: '已连接，这个工程里还没有 BAE 的合成',
     'no-bae': 'BAE 没有打开', 'no-baeHint': '片段照常播放，打开 BAE 才能改。',
-    'no-sequence': '请先打开一条序列。', sending: '正在传输', waiting: '等 BAE 渲染', waitingHint: '停手半秒后开始。',
+    'no-project': '请先打开一个项目。', 'no-sequence': '请先打开一条序列。', sending: '正在传输', waiting: '等 BAE 渲染', waitingHint: '停手半秒后开始。',
     rendering: '正在渲染', placed: '已放到时间轴', changed: '已更新', failed: '没有完成',
+    'no-file': 'Premiere 没能把序列写出来。', 'no-place': 'Premiere 没有收下片段，看看轨道是不是锁着。',
     'no clips': '请先在时间轴上选中片段。', 'no adobe': '请在 Premiere 的“窗口 > 扩展 > BAE”里打开。'
   };
   var language = 'en';
@@ -62,8 +64,13 @@
     $('bar').value = part || 0;
   }
   function show(now) {
-    var why = {'nothing is selected': words['no clips'], 'no sequence is open': words['no-sequence'], 'no-sequence': words['no-sequence']};
-    $('take').disabled = $('place').disabled = $('refresh').disabled = now.state === 'no-bae' || now.state === 'sending';
+    var why = {'nothing is selected': words['no clips'], 'no sequence is open': words['no-sequence'], 'no-sequence': words['no-sequence'],
+      'Premiere could not write the sequence': words['no-file'], 'Premiere did not put the clip on the timeline': words['no-place'],
+      'no free track, and none could be added': words['no-place'], 'no free track for the sound, and none could be added': words['no-place']};
+    // (Nothing went wrong: Premiere shows its start page.)
+    var none = now.why === 'no project is open';
+    $('take').disabled = $('place').disabled = $('refresh').disabled = none || now.state === 'no-bae' || now.state === 'sending';
+    if (none) { said = 0; status('off', words['no-project']); return; }
     if (now.state === 'no-bae' || now.why === 'no-bae') { status('off', words['no-bae'], words['no-baeHint']); return; }
     if (now.state === 'failed') { said = Date.now(); status('error', words.failed, why[now.why] || now.why); return; }
     if (now.state === 'done') { said = Date.now(); status('', words[now.what], now.name); return; }
