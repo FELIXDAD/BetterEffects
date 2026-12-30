@@ -84,6 +84,11 @@ impl On {
 /// The lines, with `on` shown of `listed`.
 pub(crate) fn lines(groups: &[Group], listed: &[&Listing], on: &On) -> Vec<Line> {
     let places: Vec<Vec<Shelf>> = listed.iter().map(|listing| listing.places()).collect();
+    lines_of(groups, &places, on)
+}
+
+/// The same of things by the places they are at.
+pub(crate) fn lines_of(groups: &[Group], places: &[Vec<Shelf>], on: &On) -> Vec<Line> {
     let line = |on: On, name: &Words, depth: usize| {
         let count = places.iter().filter(|p| on.has(groups, p)).count();
         let title = name.get().to_owned();

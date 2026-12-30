@@ -1,25 +1,116 @@
 //! What is installed: updating, switching off, removing.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use bae_market::{Address, Installed, Origin};
+use bae_market::catalog::{Catalog, Shelf};
+use bae_market::{Address, Installed, Origin, Update};
+use bae_ui::icons::{self, Icon};
 use bae_ui::theme::{self, color};
 use bae_ui::{Accessible as _, dialog, tr, widgets};
 use egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
 use crate::cards::{Offer, TOO_SLOW, empty, offer, offer_button, strip_with_button};
+use crate::mine::{self, Entry, Mine, Order, Row};
 use crate::panel::{MarketPanel, PAD, name_of};
-use crate::place;
 use crate::service::Service;
+use crate::{place, shelves};
 
 const ROW_H: f32 = 62.0;
+const HEAD_H: f32 = 30.0;
+const GAP: f32 = 6.0;
+
+/// What is installed as the page needs it, and what it was made of. (That is kept: another one
+/// cannot take its place in the memory, and pass for it.)
+pub(crate) struct Entries {
+    installed: Arc<Vec<Installed>>,
+    updates: Arc<Vec<Update>>,
+    pinned: Arc<BTreeSet<String>>,
+    catalog: Option<Arc<Catalog>>,
+    language: &'static str,
+    all: Arc<Vec<Entry>>,
+}
+
+/// Where `plugin` is listed first: as the market has it, else as its manifest says.
+fn place(catalog: Option<&Catalog>, plugin: &Installed) -> Shelf {
+    let listed = catalog.and_then(|catalog| catalog.get(plugin.id()));
+    let listed = listed.and_then(|listing| listing.places().into_iter().next());
+    listed.unwrap_or_else(|| {
+        let first = plugin.manifest.shelves().into_iter().next();
+        let (kind, category) = first.unwrap_or(("effect", None));
+        Shelf::new(kind, category.as_deref())
+    })
+}
 
 impl MarketPanel {
-    pub(crate) fn installed_ui(&mut self, ui: &mut Ui, service: &Arc<Service>) {
-        let (installed, updates, notice, looking) = {
+    /// What is installed. Made anew only when something of it is another: there can be hundreds.
+    pub(crate) fn entries(&mut self, service: &Service) -> Arc<Vec<Entry>> {
+        let (installed, updates, pinned, sizes, catalog) = {
+            let s = service.state();
+            let shared = (s.installed.clone(), s.updates.clone(), s.pinned.clone());
+            (
+                shared.0,
+                shared.1,
+                shared.2,
+                s.sizes.clone(),
+                s.catalog.clone(),
+            )
+        };
+        let language = bae_ui::i18n::lang().tag();
+        let same = |e: &&Entries| {
+            let catalog = match (&e.catalog, &catalog) {
+                (Some(was), Some(is)) => Arc::ptr_eq(was, is),
+                (was, is) => was.is_none() && is.is_none(),
+            };
+            catalog
+                && Arc::ptr_eq(&e.installed, &installed)
+                && Arc::ptr_eq(&e.updates, &updates)
+                && Arc::ptr_eq(&e.pinned, &pinned)
+                && e.language == language
+        };
+        if let Some(entries) = self.entries.as_ref().filter(same) {
+            return entries.all.clone();
+        }
+        let entry = |plugin: &Installed| {
+            let (id, m) = (plugin.id(), &plugin.manifest);
+            // (By all it is called, in every language, and by what is in it.)
+            let mut words = vec![id.to_owned(), m.plugin.name.clone()];
+            words.push(m.plugin.description.clone());
+            words.extend(m.plugin.authors.iter().cloned());
+            for path in [["plugin", "name"], ["plugin", "description"]] {
+                words.extend(plugin.locale.all(&path).into_iter().map(|(_, text)| text));
+            }
+            words.extend(place::places(plugin).into_iter().map(|place| place.name));
+            Entry {
+                name: name_of(plugin).to_owned(),
+                place: place(catalog.as_deref(), plugin),
+                words: words.join("\n").to_lowercase(),
+                at: plugin.record.at,
+                size: sizes.get(id).copied().unwrap_or_default(),
+                has_update: updates.iter().any(|update| update.installed.id() == id),
+                pinned: pinned.contains(id),
+            }
+        };
+        let all = Arc::new(installed.iter().map(entry).collect::<Vec<_>>());
+        self.entries = Some(Entries {
+            installed,
+            updates,
+            pinned,
+            catalog,
+            language,
+            all: all.clone(),
+        });
+        all
+    }
+
+    pub(crate) fn installed_ui(&mut self, ui: &mut Ui, service: &Arc<Service>, mine: &Mine) {
+        let entries = self.entries(service);
+        let (installed, groups, updates, notice, looking) = {
             let state = service.state();
+            let groups = state.catalog.as_ref().map(|k| shelves::groups(k));
             (
                 state.installed.clone(),
+                groups.unwrap_or_default(),
                 state.updates.iter().filter(|u| !u.is_major()).count(),
                 state.notice.clone(),
                 state.looking,
@@ -39,8 +130,16 @@ impl MarketPanel {
             );
             return;
         }
+        let (order, closed) = (self.order, &self.closed);
+        let rows = mine::rows(&groups, &entries, mine, &self.search, order, closed);
+        let shown = rows.iter().map(|row| match row {
+            Row::Kind(_, _, n, false) => *n,
+            Row::Kind(..) => 0,
+            Row::One(_) => 1,
+        });
+        let shown: usize = shown.sum();
         ui.horizontal(|ui| {
-            let count = tr("{n} plug-ins").replace("{n}", &installed.len().to_string());
+            let count = tr("{n} plug-ins").replace("{n}", &shown.to_string());
             ui.label(egui::RichText::new(count).color(color::TEXT_DIM));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -54,22 +153,88 @@ impl MarketPanel {
                         service.update_all();
                     }
                 }
+                let titles = Order::ALL.map(|order| tr(order.title()));
+                let mut at = Order::ALL.iter().position(|o| *o == order).unwrap_or(0);
+                let width = widgets::dropdown_fit_width(ui, &titles);
+                widgets::dropdown(ui, "market order", &mut at, &titles, width);
+                self.order = Order::ALL[at];
             });
         });
         ui.add_space(8.0);
+        if rows.is_empty() {
+            empty(ui, tr("Nothing that is installed is called like that."));
+            return;
+        }
+        let height = |row: &Row| match row {
+            Row::Kind(..) => HEAD_H,
+            Row::One(_) => ROW_H + GAP,
+        };
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .id_salt("market installed")
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width() - 10.0);
-                ui.spacing_mut().item_spacing.y = 6.0;
-                for plugin in installed.iter() {
-                    self.installed_row(ui, service, plugin);
+            .id_salt(("market installed", mine.to_string()))
+            .show_viewport(ui, |ui, view| {
+                let size = vec2(ui.available_width() - 10.0, rows.iter().map(height).sum());
+                let (all, _) = ui.allocate_exact_size(size, Sense::hover());
+                let mut top = 0.0;
+                for row in &rows {
+                    let at = top;
+                    top += height(row);
+                    // (Only what is to be seen: the rest costs nothing.)
+                    if top < view.top() || at > view.bottom() {
+                        continue;
+                    }
+                    let rect = Rect::from_min_size(
+                        all.min + vec2(0.0, at),
+                        vec2(all.width(), height(row)),
+                    );
+                    let builder = UiBuilder::new().max_rect(rect).id_salt(at.to_bits());
+                    let ui = &mut ui.new_child(builder);
+                    match row {
+                        Row::Kind(id, name, count, open) => {
+                            self.kind_row(ui, id, name, *count, *open);
+                        }
+                        Row::One(n) => {
+                            self.installed_row(ui, service, &installed[*n], entries[*n].pinned);
+                        }
+                    }
                 }
             });
     }
 
-    fn installed_row(&mut self, ui: &mut Ui, service: &Arc<Service>, plugin: &Installed) {
+    /// The heading of a kind: it folds what is below it.
+    fn kind_row(&mut self, ui: &mut Ui, id: &str, name: &str, count: usize, open: bool) {
+        let (rect, resp) =
+            ui.allocate_exact_size(vec2(ui.available_width(), HEAD_H), Sense::click());
+        let resp = resp.labeled_toggle(egui::WidgetType::CollapsingHeader, name, open);
+        let p = ui.painter();
+        let ink = match resp.hovered() {
+            true => color::TEXT_STRONG,
+            false => color::TEXT,
+        };
+        let icon = if open {
+            Icon::ChevronDown
+        } else {
+            Icon::ChevronRight
+        };
+        let mark = Rect::from_center_size(rect.left_center() + vec2(7.0, 0.0), vec2(11.0, 11.0));
+        icons::paint(p, mark, icon, ink);
+        let bold = theme::bold(ui.ctx(), 12.5).unwrap_or_else(theme::body);
+        let text = format!("{name}  {count}");
+        let at = rect.left_center() + vec2(19.0, 0.0);
+        widgets::clipped_text(p, at, &text, bold, ink, rect.width() - 24.0);
+        // (Nobody folds what a search found.)
+        if resp.clicked() && self.search.trim().is_empty() && !self.closed.remove(id) {
+            self.closed.insert(id.to_owned());
+        }
+    }
+
+    fn installed_row(
+        &mut self,
+        ui: &mut Ui,
+        service: &Arc<Service>,
+        plugin: &Installed,
+        pinned: bool,
+    ) {
         let id = plugin.id();
         let name = name_of(plugin);
         let (rect, resp) =
@@ -141,8 +306,32 @@ impl MarketPanel {
                 tag: None,
             });
         }
-        let left = picture.right() + 12.0;
-        let room = row.min_rect().left() - left - 10.0;
+        let mut left = picture.right() + 12.0;
+        let end = row.min_rect().left() - 10.0;
+        // The star: at the top. It is there for those that are, and where the pointer is.
+        if pinned || hovered {
+            let star =
+                Rect::from_center_size(pos2(left + 6.0, rect.center().y - 9.0), vec2(13.0, 13.0));
+            let text = tr(if pinned {
+                "Not at the Top Any More"
+            } else {
+                "Keep at the Top"
+            });
+            let resp = ui.interact(star.expand(3.0), ui.id().with("star"), Sense::click());
+            let resp =
+                resp.labeled_toggle(egui::WidgetType::Button, &format!("{text} {name}"), pinned);
+            let ink = match (pinned, resp.hovered()) {
+                (true, _) => color::ACCENT,
+                (false, true) => color::TEXT_STRONG,
+                (false, false) => color::TEXT_DIM,
+            };
+            icons::paint(ui.painter(), star, Icon::StarTool, ink);
+            if resp.on_hover_text(text).clicked() {
+                service.pin(id, !pinned);
+            }
+            left = star.right() + 6.0;
+        }
+        let (room, below) = (end - left, picture.right() + 12.0);
         let p = ui.painter();
         let ink = if plugin.enabled {
             color::TEXT_STRONG
@@ -150,15 +339,40 @@ impl MarketPanel {
             color::TEXT_DIM
         };
         let bold = theme::bold(ui.ctx(), 12.5).unwrap_or_else(theme::body);
-        let line = |y: f32| pos2(left, rect.center().y + y);
-        widgets::clipped_text(p, line(-9.0), name, bold, ink, room);
+        let line = |x: f32, y: f32| pos2(x, rect.center().y + y);
+        widgets::clipped_text(p, line(left, -9.0), name, bold, ink, room);
         let failed = service.state().failed.get(id).cloned();
         let (about, ink) = match failed.or(moved.map(|(_, said)| said)) {
             Some(problem) => (problem, color::TRAFFIC_CLOSE),
             None if plugin.too_slow => (tr(TOO_SLOW).to_owned(), color::TRAFFIC_CLOSE),
             None => (about(service, plugin), color::TEXT_DIM),
         };
-        widgets::clipped_text(p, line(9.0), &about, theme::body(), ink, room);
+        let fine = ink == color::TEXT_DIM;
+        let words = crate::cards::lines(p, &about, (end - below).max(0.0), 1, ink);
+        let after = below + words.size().x;
+        let at = line(below, 9.0) - vec2(0.0, words.size().y / 2.0);
+        p.galley(at, words, ink);
+        // Where it is, and there with a click.
+        let place = place::together(plugin, &place::places(plugin));
+        if let Some((at, shows)) = place.filter(|_| fine && plugin.enabled && after + 60.0 < end) {
+            let dot = Rect::from_min_max(line(after, 0.0), pos2(end, rect.bottom() - 4.0));
+            let builder = UiBuilder::new().max_rect(dot).id_salt("place");
+            let builder = builder.layout(Layout::left_to_right(Align::Center));
+            let ui = &mut ui.new_child(builder);
+            ui.set_clip_rect(dot.intersect(ui.clip_rect()));
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.label(egui::RichText::new(" · ").color(color::TEXT_DIM));
+            match shows {
+                Some(shows) => {
+                    if widgets::link(ui, &at).clicked() {
+                        self.wanted.push(shows);
+                    }
+                }
+                None => {
+                    ui.label(egui::RichText::new(at).color(color::TEXT_DIM));
+                }
+            }
+        }
         if resp.clicked() && listed {
             self.open(id);
         }
@@ -211,8 +425,6 @@ fn about(service: &Service, plugin: &Installed) -> String {
     }
     if !plugin.enabled {
         parts.push(tr("Disabled").to_owned());
-    } else if let Some((at, _)) = place::together(plugin, &place::places(plugin)) {
-        parts.push(at);
     }
     parts.join(" · ")
 }

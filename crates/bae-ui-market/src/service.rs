@@ -1,6 +1,6 @@
 //! What the market knows and is doing, for whoever shows it.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
@@ -98,6 +98,10 @@ pub struct State {
     pub offline: Option<Offline>,
     looked: Option<Instant>,
     pub installed: Arc<Vec<Installed>>,
+    /// What each of them takes on the disk, by id.
+    pub sizes: Arc<HashMap<String, u64>>,
+    /// Those the user has at the top.
+    pub pinned: Arc<BTreeSet<String>>,
     pub updates: Arc<Vec<Update>>,
     /// What there is in repositories, as of the last look.
     followed: Vec<Update>,
@@ -398,6 +402,9 @@ impl Service {
     /// never offered to be installed, not for a moment.
     fn read_with(&self, first: Option<Arc<Catalog>>) {
         let installed = Arc::new(self.market.store.all());
+        let sizes = installed.iter().map(|i| (i.id().to_owned(), i.size()));
+        let sizes = Arc::new(sizes.collect());
+        let pinned = Arc::new(self.market.store.pinned());
         let known = self.state().catalog.clone();
         let catalog = known.or_else(|| first.clone());
         let updates = catalog.as_ref().map(|c| self.market.updates(c));
@@ -418,6 +425,7 @@ impl Service {
             from.is_some_and(|from| from != to)
         });
         state.installed = installed;
+        (state.sizes, state.pinned) = (sizes, pinned);
         state.updates = Arc::new(updates);
     }
 
@@ -640,6 +648,27 @@ impl Service {
             let result = me.market.store.enable(&id, enabled);
             me.load_again();
             me.finish(&id, &id, result.map(|_| true));
+        });
+    }
+
+    /// Has the plug-in `id` at the top of what is installed, or not any more.
+    pub fn pin(self: &Arc<Self>, id: &str, pinned: bool) {
+        // (Seen at once, and written after it.)
+        {
+            let mut state = self.state();
+            let all = Arc::make_mut(&mut state.pinned);
+            if pinned {
+                all.insert(id.to_owned());
+            } else {
+                all.remove(id);
+            }
+        }
+        let id = id.to_owned();
+        self.thread("bae-market-pin", move |me| {
+            if let Err(problem) = me.market.store.pin(&id, pinned) {
+                me.state().notice = Some(problem.sentence());
+                me.told();
+            }
         });
     }
 

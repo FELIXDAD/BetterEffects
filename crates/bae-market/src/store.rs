@@ -95,6 +95,13 @@ impl Installed {
         &self.manifest.plugin.id
     }
 
+    /// What its files take on the disk.
+    pub fn size(&self) -> u64 {
+        let files = files::list(&self.path).unwrap_or_default();
+        let sizes = files.iter().filter_map(|(_, path)| fs::metadata(path).ok());
+        sizes.map(|m| m.len()).sum()
+    }
+
     /// Whether its files are not those any more that were installed. Reads them all.
     pub fn changed(&self) -> bool {
         // (Nobody installed what is only part of BAE.)
@@ -332,6 +339,16 @@ impl Store {
 
     fn set(&self, id: &str, enabled: bool) -> Result<bool, Problem> {
         Ok(PluginSettings::enable(&self.settings, id, enabled)?)
+    }
+
+    /// Has the plug-in `id` at the top of what is installed, or not any more.
+    pub fn pin(&self, id: &str, pinned: bool) -> Result<(), Problem> {
+        Ok(PluginSettings::pin(&self.settings, id, pinned)?)
+    }
+
+    /// The plug-ins the user has at the top.
+    pub fn pinned(&self) -> BTreeSet<String> {
+        self.settings.load().value.pinned
     }
 
     /// The plug-ins that are not loaded because the user does not want them.

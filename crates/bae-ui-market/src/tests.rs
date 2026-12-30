@@ -327,6 +327,32 @@ fn one_click_installs_and_what_carries_code_is_asked_about() {
     until(&mut h, "the list", |h| {
         h.query_by_label("Enabled Halftone").is_some()
     });
+    // By kinds: it opens with the one most of it is of, and what is found is found everywhere.
+    let shown = |h: &Harness<'static, App>, name: &str| {
+        h.query_by_label(&format!("Enabled {name}")).is_some()
+    };
+    assert!(!shown(&h, "Stagger Layers"));
+    click(&mut h, "All");
+    assert!(shown(&h, "Halftone") && shown(&h, "Stagger Layers"));
+    h.state_mut().panel.search = "stagger".into();
+    h.step();
+    assert!(!shown(&h, "Halftone") && shown(&h, "Stagger Layers"));
+    h.state_mut().panel.search = "no such thing".into();
+    h.step();
+    assert!(!shown(&h, "Halftone") && !shown(&h, "Stagger Layers"));
+    h.state_mut().panel.search.clear();
+    h.step();
+    let service = h.state().service.clone();
+    service.pin("org.bae.stagger", true);
+    until(&mut h, "it is written down", |h| {
+        h.state().store().pinned().contains("org.bae.stagger")
+    });
+    let state = h.state().panel.save_state().unwrap();
+    assert_eq!(
+        (&state["mine"], &state["order"]),
+        (&"all".into(), &"name".into())
+    );
+
     click(&mut h, "Enabled Halftone");
     until(&mut h, "switched off", |h| {
         let there = h.state().store().get("org.bae.halftone");
