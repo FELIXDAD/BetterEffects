@@ -1,0 +1,88 @@
+OF aaf92d375066282ec2311584e08c2b6e8565ff4c
+all 2369285cb9cf7d4008363700825355b8726f8a5d EXIT 0
+total 19704
+drwxr-xr-x 2 runner runner     4096 Dec 30 01:50 .
+drwxr-xr-x 3 runner runner     4096 Dec 30 01:50 ..
+-rwxr-xr-x 1 runner runner  1013112 Dec 30 01:50 bae-aex-runner.xz
+-rwxr-xr-x 1 runner runner 19150000 Dec 30 01:50 bae.xz
+all runner tests EXIT 101
+error[E0433]: cannot find `using` in the crate root
+   --> crates/bae-aex-runner/src/host/tree.rs:768:33
+    |
+768 |         let mut layers = crate::using::comp_layers("");
+    |                                 ^^^^^ could not find `using` in the crate root
+    |
+note: found an item that was configured out
+   --> crates/bae-aex-runner/src/lib.rs:81:9
+    |
+ 80 | #[cfg(debug_assertions)]
+    |       ---------------- the item is gated here
+ 81 | pub mod using;
+    |         ^^^^^
+
+error[E0433]: cannot find `using` in the crate root
+   --> crates/bae-aex-runner/src/host/tree.rs:909:33
+    |
+909 |         let mut layers = crate::using::comp_layers("");
+    |                                 ^^^^^ could not find `using` in the crate root
+    |
+note: found an item that was configured out
+   --> crates/bae-aex-runner/src/lib.rs:81:9
+    |
+ 80 | #[cfg(debug_assertions)]
+    |       ---------------- the item is gated here
+ 81 | pub mod using;
+    |         ^^^^^
+
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `bae-aex-runner` (lib test) due to 2 previous errors
+all runner clippy EXIT 101
+error: unused variable: `now`
+    --> crates/bae-render/src/export.rs:2831:33
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                 ^^^ help: if this is intentional, prefix it with an underscore: `_now`
+     |
+     = note: `-D unused-variables` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(unused_variables)]`
+
+error: unused variable: `drawn`
+    --> crates/bae-render/src/export.rs:2831:45
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_drawn`
+
+   Compiling bae-interop-ae v0.2.10 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-interop-ae)
+   Compiling minimal-lexical v0.2.1
+   Compiling regex-syntax v0.8.12
+    Checking parley_emoji v0.13.0
+error: constant `STRAIGHT` is never used
+  --> crates/bae-render/src/color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `-D dead-code` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[expect(dead_code)]` or `#[allow(dead_code)]`
+
+error: constant `INWARDS` is never used
+  --> crates/bae-render/src/color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+error: method `for_one_frame` is never used
+   --> crates/bae-render/src/source.rs:213:19
+    |
+158 | impl GpuImage {
+    | ------------- method in this implementation
+...
+mac effects tests EXIT 0
+total 64264
+drwxr-xr-x 2 runner runner     4096 Dec 30 02:03 .
+drwxr-xr-x 4 runner runner     4096 Dec 30 02:02 ..
+-rwxr-xr-x 1 runner runner 14387692 Dec 30 02:02 adjustment_edges.xz
+-rwxr-xr-x 1 runner runner 18407680 Dec 30 02:02 adjustment_modes.xz
+-rwxr-xr-x 1 runner runner 14338044 Dec 30 02:02 grown_pictures.xz
+-rwxr-xr-x 1 runner runner 18654320 Dec 30 02:02 whole_layers.xz
+DONE
