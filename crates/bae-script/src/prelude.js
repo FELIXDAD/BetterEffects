@@ -395,7 +395,7 @@
     firstLineIndent: textField.number(-Infinity, Infinity),
     spaceBefore: textField.number(-Infinity, Infinity), spaceAfter: textField.number(-Infinity, Infinity),
     leadingType: textField.oneOf([10812, 10813]), everyLineComposer: textField.flag, hangingRoman: textField.flag,
-    direction: textField.oneOf([10212], [10213]), composerEngine: textField.oneOf([10413], [10412]),
+    direction: textField.oneOf([10212, 10213]), composerEngine: textField.oneOf([10413], [10412]),
     autoHyphenate: textField.only(false),
   };
   var TEXT_FIELDS = {

@@ -10,7 +10,7 @@ use bae_text::{CharKind, TextLayout};
 /// Where a line's justification puts its anchor across the box: 0 left,
 /// ½ centre, 1 right.
 fn across(doc: &TextDocument) -> f64 {
-    let j = doc.paragraph_at(0).justification.as_str();
+    let j = doc.paragraph_at(0).alignment();
     if j.contains("center") {
         0.5
     } else if j.contains("right") {

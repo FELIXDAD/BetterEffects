@@ -281,9 +281,9 @@ pub(crate) fn layout_source(fonts: &mut FontSystem, text: &bae_anim::SourceText<
         .is_some_and(|(_, options)| options.force_alignment);
     let left = (forced && text.doc.box_size.is_none()).then(|| {
         let mut doc = text.doc.clone();
-        doc.paragraph.justification = "left".into();
+        doc.paragraph.justification = doc.paragraph.side("left").into();
         for run in &mut doc.paragraphs {
-            run.style.justification = "left".into();
+            run.style.justification = run.style.side("left").into();
         }
         doc
     });
@@ -291,7 +291,7 @@ pub(crate) fn layout_source(fonts: &mut FontSystem, text: &bae_anim::SourceText<
     let mut layout = crate::animator::layout_anchored(fonts, doc, text.animators, text.anchor);
     // Text on a path (AE: Path Options with a mask chosen).
     if let Some((path, options)) = text.path {
-        let justification = &text.doc.paragraph.justification;
+        let justification = text.doc.paragraph.alignment();
         if text.animators.is_empty() {
             crate::animator::note_kerning(fonts, text.doc, &mut layout);
         }

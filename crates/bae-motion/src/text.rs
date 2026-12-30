@@ -665,6 +665,8 @@ pub struct TextStyleChange {
     pub hanging_punctuation: Option<bool>,
     pub top_leading: Option<bool>,
     pub every_line: Option<bool>,
+    /// Base direction, independently per selected paragraph.
+    pub right_to_left: Option<bool>,
     pub left_indent: Option<f64>,
     pub right_indent: Option<f64>,
     pub first_line_indent: Option<f64>,
@@ -827,8 +829,11 @@ impl TextStyleChange {
             if let Some(v) = self.every_line {
                 p.every_line = v;
             }
+            if let Some(rtl) = self.right_to_left {
+                p.right_to_left = rtl;
+            }
             if let Some(v) = &self.justification {
-                p.justification.clone_from(v);
+                p.justification = p.side(v).to_owned();
             }
             if let Some(v) = self.left_indent {
                 p.left_indent = v;
