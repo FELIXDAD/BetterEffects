@@ -281,7 +281,17 @@
         }
         var open = at === undefined ? props.size || CONTAINERS.indexOf(c._m) >= 0
           : wanted.some(function (p) { return p === at || p.indexOf(at + "/") === 0; });
-        if (open) visit(c._children());
+        if (!open) continue;
+        var start = out.length;
+        visit(c._children());
+        if (out.length === start) continue;
+        if (c._m === "ADBE FreePin3 Mesh Atom") {
+          __lib.selectedMesh(c, out, start, groups, selectedProps());
+        } else if (c._m === "ADBE FreePin3" && !groups.has(at)) {
+          // A click in the viewer only stores the pin row, unlike a script
+          // selection. Expose its effect without also selecting it for Delete.
+          out.splice(start, 0, c);
+        }
       }
     })(layer._groups());
     // (What the tree does not show.)
