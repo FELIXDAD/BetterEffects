@@ -1,0 +1,40 @@
+name: Render queue through seven ways of saving an AE project
+on: { push: { branches: ['tmp/aeio-3477-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 47
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation
+      - run: rustup toolchain install || rustup show
+      - run: sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+      - run: rustfmt --edition 2024 --check --config skip_children=true crates/bae-interop-ae/src/aep/found.rs crates/bae-interop-ae/tests/import.rs crates/bae-host/src/aep.rs crates/bae-interop-ae/src/aep/font_records.rs crates/bae-interop-ae/src/aep/queue.rs crates/bae-interop-ae/src/aep/update.rs crates/bae-interop-ae/src/aep/write.rs crates/bae-interop-ae/tests/update_aep.rs crates/bae-interop-ae/tests/aep/render_queue.rs
+      - name: Private controller id and BAE error marker used to be picked up inside plug-in data
+        run: |
+          set -eu
+          git restore --source HEAD~2 -- crates/bae-interop-ae/src/aep/{write,queue,update,font_records}.rs
+          if cargo test --locked -p bae-interop-ae --no-fail-fast --test update_aep --test write_aep -- controller_ids_in_render_options_are_private unchanged_queue_survives_rewrite_patch_and_native_project > "$RUNNER_TEMP/red.log" 2>&1; then
+            echo "Old writer unexpectedly passed both checks"
+            exit 1
+          fi
+          tail -32 "$RUNNER_TEMP/red.log" | cut -c1-195
+          grep -q 'controller_ids_in_render_options_are_private ... FAILED' "$RUNNER_TEMP/red.log"
+          grep -q 'unchanged_queue_survives_rewrite_patch_and_native_project ... FAILED' "$RUNNER_TEMP/red.log"
+          git restore --source HEAD -- crates/bae-interop-ae/src/aep/{write,queue,update,font_records}.rs
+      - name: Project settings and queue round trips
+        if: always()
+        run: |
+          set -eu
+          git restore --source HEAD -- crates/bae-interop-ae/src/aep/{write,queue,update,font_records}.rs
+          cargo test --locked -p bae-interop-ae --test import --test update_aep --test write_aep -- settings_of_ae_go_both_ways controller_ids_in_render_options_are_private unchanged_queue_survives_rewrite_patch_and_native_project
+      - name: Save and reopen all seven paths with relocated footage
+        if: always()
+        run: cargo test --locked -p bae-host --lib -- footage_found_beside_the_project_is_known_in_another_folder
+      - name: Check both crates
+        if: always()
+        run: cargo clippy --locked -p bae-interop-ae -p bae-host --all-targets --keep-going --no-deps -- -D warnings
