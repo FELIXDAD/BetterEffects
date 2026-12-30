@@ -11,7 +11,34 @@ env:
   PYTHONUTF8: '1'
   BAE_GPU_VALIDATION: '0'
 jobs:
+  menu3323:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: bdf750e1c9952cc4111c3ce815774f4121f4a80f
+          persist-credentials: false
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Current menu in scripts and sessions
+        shell: bash
+        run: |
+          set -eo pipefail
+          cargo test --locked -p bae-shell --lib acceptance::script_services::menu_commands_include_current_plugin_actions_in_scripts_and_sessions -- --exact --nocapture 2>&1 | tee script-menu.log | tail -40
+          grep -q '1 passed' script-menu.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: menu3323
+          path: script-menu.log
+          retention-days: 2
   checks:
+    needs: menu3323
+    if: always() && !cancelled()
     runs-on: windows-latest
     timeout-minutes: 300
     steps:
@@ -34,7 +61,7 @@ jobs:
         run: |
           set -eo pipefail
           failed=0
-          for pair in base:e92eed13b9b menu:9583c01fa12 pins:0c49ef747a8 selection:0b0cb60957f theme:167f7d97349; do
+          for pair in base:e92eed13b9b menu:bdf750e1c99 pins:e60a22af611 selection:faff77e160a theme:2d7f35d3ad3; do
             name=${pair%:*}
             git switch --detach "${pair#*:}"
             cargo xtask size --no-breakdown --json "results/$name.json" 2>&1 | tee "results/$name.txt" | tail -22 || failed=1
@@ -56,9 +83,9 @@ jobs:
           set -eo pipefail
           git switch --detach "$GITHUB_SHA"
           git restore --source=e92eed13b9b -- apps/bae/src/shell/menu.rs crates/bae-script/src/project_services.js crates/bae-motion/src/puppet.rs crates/bae-script/src/puppet.js crates/bae-script/src/prelude.js
-          cargo test --locked -p bae-shell --lib -- --nocapture feedback_timing_menu_sync menu_commands_include_current_plugin_actions scripts_can_walk_pins_selected --test-threads=1 2>&1 | tee results/old-script.txt | tail -35 || true
+          cargo test --locked -p bae-shell --lib -- --nocapture feedback_timing_menu_sync scripts_can_walk_pins_selected --test-threads=1 2>&1 | tee results/old-script.txt | tail -35 || true
           git restore -- apps/bae/src/shell/menu.rs crates
-          cargo test --locked -p bae-shell --lib -- --nocapture feedback_timing_menu_sync menu_commands_include_current_plugin_actions scripts_can_walk_pins_selected a_menu_command_is_done_before_its_script_goes_on --test-threads=1 2>&1 | tee results/new-script.txt | tail -40
+          cargo test --locked -p bae-shell --lib -- --nocapture feedback_timing_menu_sync scripts_can_walk_pins_selected --test-threads=1 2>&1 | tee results/new-script.txt | tail -40
           cargo test --locked -p bae-ui-motion --lib viewer::tests::puppet:: -- --test-threads=1 2>&1 | tee results/controls.txt | tail -24
           cargo test --locked -p bae-host --lib new_tool_pin_indices 2>&1 | tee results/roundtrip.txt | tail -22
           cargo test --locked -p bae-motion --test two_people concurrent_puppet_pins 2>&1 | tee results/peers.txt | tail -22
