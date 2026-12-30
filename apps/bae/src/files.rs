@@ -2011,6 +2011,39 @@ mod tests {
         (outcome, asking.alerts(inv))
     }
 
+    #[test]
+    fn save_as_25_keeps_that_version_until_the_next_save_as() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Film.aep");
+        let mut doc = Document::new(None);
+        let mut d = Script::default();
+        let source = dir.path().join("Source.aep");
+        aep_fixture("t2", &source);
+        doc.open(&source).unwrap();
+        doc.save_on_worker(std::sync::Arc::new(|| {}));
+        let version = || bae_interop_ae::aep::older(&fs::read(&file).unwrap());
+        let inv = Invocation::with_params(
+            ids::SAVE_AS,
+            serde_json::json!({"answers":[{"picked25": file}]}),
+        );
+        d.save.push_back(Some(file.clone()));
+        assert_eq!(ask(&mut doc, &mut d, &inv).0, FileOutcome::Saving);
+        doc.wait_save().unwrap().result.unwrap();
+        assert_eq!(version().as_deref(), Some("25.6"));
+        assert!(doc.title().contains("25.x") && !doc.is_dirty());
+        assert_eq!(doc.location(), Some(file.as_path()));
+        assert!(doc.take_save_notes().iter().any(|n| n.contains("25.x")));
+        assert_eq!(cmd(&mut doc, &mut d, ids::SAVE), FileOutcome::Saving);
+        doc.wait_save().unwrap().result.unwrap();
+        assert_eq!(version().as_deref(), Some("25.6"));
+        let mut opened = Document::new(None);
+        opened.open(&file).unwrap();
+        assert_eq!(opened.converted(), Some("25.6"));
+        assert_eq!(cmd(&mut doc, &mut d, ids::SAVE_AS), FileOutcome::Saving);
+        doc.wait_save().unwrap().result.unwrap();
+        assert!(version().is_none() && !doc.title().contains("25.x"));
+    }
+
     /// The app asks in an alert: the run stops at the question (nothing
     /// closes), and the alert's Save / Don't Save run the command again with
     /// the answer; Cancel runs nothing. The save dialog is not shown twice.
