@@ -102,6 +102,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("Color management is on.", "色彩管理已打开。"),
     ("Working Color Space", "工作色彩空间"),
+    ("Embedded RGB profile", "嵌入的 RGB 配置"),
+    ("Cannot read the embedded profile", "嵌入的配置读不了"),
     ("Media Color Space:", "媒体色彩空间:"),
     ("Override Media Color Space:", "覆盖媒体色彩空间:"),
     ("Color management is off.", "色彩管理已关闭。"),
@@ -283,6 +285,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "This format does not support embedded profiles.",
         "此格式不支持嵌入式配置文件。",
+    ),
+    (
+        "The output color space will be embedded.",
+        "将嵌入输出色彩空间。",
     ),
     (
         "The output color space will not be embedded.",

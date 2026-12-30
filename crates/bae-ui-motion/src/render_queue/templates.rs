@@ -225,6 +225,14 @@ pub(crate) struct Output {
     compression: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     color_space: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    preserve_rgb: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    embed_profile: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    output_profile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    linear_light: Option<bool>,
     /// Resize and Crop.
     #[serde(default)]
     geometry: OutputGeometry,
@@ -252,6 +260,10 @@ impl Output {
             straight: module.straight,
             compression: module.compression.clone(),
             color_space: module.color_space.clone(),
+            preserve_rgb: module.preserve_rgb,
+            embed_profile: module.embed_profile,
+            output_profile: module.output_profile.clone(),
+            linear_light: module.linear_light,
             geometry: module.geometry.clone(),
             audio: Some(module.audio),
             constant_bit_rate: module.constant_bit_rate,
@@ -276,6 +288,10 @@ impl Output {
             straight: straight && channels != 0,
             compression: None,
             color_space: String::new(),
+            preserve_rgb: false,
+            embed_profile: false,
+            output_profile: String::new(),
+            linear_light: None,
             geometry: OutputGeometry::default(),
             audio: None,
             constant_bit_rate: false,
@@ -309,6 +325,10 @@ impl Output {
         module.straight = self.straight;
         module.compression = self.compression.clone();
         module.color_space.clone_from(&self.color_space);
+        module.preserve_rgb = self.preserve_rgb;
+        module.embed_profile = self.embed_profile;
+        module.output_profile.clone_from(&self.output_profile);
+        module.linear_light = self.linear_light;
         module.geometry = self.geometry.clone();
         module.audio = self
             .audio
@@ -330,6 +350,10 @@ impl Output {
             && copy.straight == module.straight
             && copy.compression == module.compression
             && copy.color_space == module.color_space
+            && copy.preserve_rgb == module.preserve_rgb
+            && copy.embed_profile == module.embed_profile
+            && copy.output_profile == module.output_profile
+            && copy.linear_light == module.linear_light
             && copy.geometry == module.geometry
             && (module.format.is_image() || copy.audio == module.audio)
     }
@@ -723,6 +747,10 @@ pub(crate) fn apply_output(
     module.straight = false;
     module.start_number = None;
     module.color_space.clear();
+    module.preserve_rgb = false;
+    module.embed_profile = false;
+    module.output_profile.clear();
+    module.linear_light = None;
     module.geometry = OutputGeometry::default();
     module.audio = QueueAudio::for_format(format);
     module.template = None;

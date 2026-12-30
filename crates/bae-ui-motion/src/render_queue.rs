@@ -860,6 +860,10 @@ pub struct QueueOutput {
     /// Output Color Space, in a project OCIO manages the colors of
     /// ([`bae_render::export::ExportSettings::color_space`]); empty: the working space.
     pub color_space: String,
+    pub preserve_rgb: bool,
+    pub embed_profile: bool,
+    pub output_profile: String,
+    pub linear_light: Option<bool>,
     /// Resize and Crop.
     pub geometry: OutputGeometry,
     /// Output Audio, sample rate, bit depth and channels.
@@ -994,6 +998,10 @@ impl QueueOutput {
             compression: None,
             start_number: None,
             color_space: String::new(),
+            preserve_rgb: false,
+            embed_profile: false,
+            output_profile: String::new(),
+            linear_light: None,
             geometry: OutputGeometry::default(),
             audio: QueueAudio::for_format(format),
             replace_agreed: None,
@@ -1020,6 +1028,10 @@ impl QueueOutput {
             && self.compression.is_none()
             && self.start_number.is_none()
             && self.color_space.is_empty()
+            && !self.preserve_rgb
+            && !self.embed_profile
+            && self.output_profile.is_empty()
+            && self.linear_light.is_none()
             && !self.geometry.resize
             && !self.geometry.crop
             && (self.format.is_image() || self.audio == QueueAudio::for_format(self.format))
@@ -1896,6 +1908,10 @@ fn export_settings(
         settings.start_number = job.start_number;
     }
     settings.color_space.clone_from(&job.color_space);
+    settings.preserve_rgb = job.preserve_rgb;
+    settings.embed_profile = job.embed_profile;
+    settings.output_profile.clone_from(&job.output_profile);
+    settings.linear_light = job.linear_light;
     let g = &job.geometry;
     if g.resize
         && let Some(size) = g.size
@@ -2732,6 +2748,25 @@ pub fn start(
     {
         let mut queue = queue.lock();
         queue.follow(stage);
+        // Check the whole batch before the first item can replace a file.
+        for item in queue
+            .items
+            .iter()
+            .filter(|i| i.status == ItemStatus::Queued && i.render)
+        {
+            for module in &item.outputs {
+                if module.format == ExportFormat::Wav {
+                    continue;
+                }
+                let settings = export_settings(module, PathBuf::new(), None, None);
+                if let Err(name) = settings.validate_output_target(stage) {
+                    return Err(tr(
+                        "Output color space “{name}” is unavailable. Choose another space.",
+                    )
+                    .replace("{name}", name));
+                }
+            }
+        }
         if !queue.begin() {
             return Ok(());
         }
@@ -4299,6 +4334,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Output modules must use different files.",
         "每个输出模块需要使用不同的文件。",
     ),
+    (
+        "Output color space “{name}” is unavailable. Choose another space.",
+        "输出色彩空间“{name}”不可用，请重新选择。",
+    ),
     ("Video Codec", "视频编解码器"),
     ("Save Frame As File", "帧另存为文件"),
     // AE 26's Render Queue (渲染队列) terms.
@@ -4681,6 +4720,122 @@ mod tests {
             project.with_file_name("Test_3-8_[####].png")
         );
         assert_eq!(item.outputs[0].output, first);
+    }
+
+    #[test]
+    fn output_preserve_rgb_is_per_module_and_old_templates_keep_their_pixels() {
+        let new = || QueueOutput::new(ExportFormat::Tiff, "image.tif".into(), Default::default());
+        let mut module = new();
+        let mut saved = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        let old: templates::Output = serde_json::from_value(saved.clone()).unwrap();
+        assert!(saved.get("preserve_rgb").is_none());
+        saved["preserve_rgb"] = serde_json::json!(true);
+        let imported: templates::Output = serde_json::from_value(saved).unwrap();
+        imported.apply(&mut module);
+        assert!(!module.plain());
+        assert!(!old.matches(&module));
+        assert_eq!(
+            serde_json::to_value(templates::Output::capture(&module)).unwrap()["preserve_rgb"],
+            true
+        );
+        let legacy = export_settings(&new(), "image.tif".into(), None, None);
+        let selected = export_settings(&module, "image.tif".into(), None, None);
+        assert_ne!(selected, legacy);
+        old.apply(&mut module);
+        assert_eq!(
+            export_settings(&module, "image.tif".into(), None, None),
+            legacy
+        );
+    }
+
+    #[test]
+    fn output_linear_light_template_is_optional_and_resets_to_float_only() {
+        let mut module =
+            QueueOutput::new(ExportFormat::Png, "image.png".into(), Default::default());
+        let baseline = export_settings(&module, "image.png".into(), None, None);
+        let mut old = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        assert!(old.get("linear_light").is_none());
+        let legacy: templates::Output = serde_json::from_value(old.clone()).unwrap();
+        for linear in [true, false] {
+            old["linear_light"] = serde_json::json!(linear);
+            let custom: templates::Output = serde_json::from_value(old.clone()).unwrap();
+            custom.apply(&mut module);
+            assert!(!legacy.matches(&module));
+            assert_eq!(
+                serde_json::to_value(templates::Output::capture(&module)).unwrap()["linear_light"],
+                linear
+            );
+            assert_ne!(
+                export_settings(&module, "image.png".into(), None, None),
+                baseline
+            );
+        }
+        legacy.apply(&mut module);
+        assert!(module.plain());
+        assert_eq!(
+            export_settings(&module, "image.png".into(), None, None),
+            baseline
+        );
+    }
+
+    #[test]
+    fn output_profile_does_not_replace_the_ocio_target_or_legacy_pixels() {
+        let mut module =
+            QueueOutput::new(ExportFormat::Png, "image.png".into(), Default::default());
+        module.color_space = "ACES/Rec.709".into();
+        let original = export_settings(&module, "image.png".into(), None, None);
+        let mut old = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        assert!(old.get("output_profile").is_none());
+        let legacy: templates::Output = serde_json::from_value(old.clone()).unwrap();
+        old["output_profile"] = serde_json::json!("image P3");
+        let custom: templates::Output = serde_json::from_value(old).unwrap();
+        custom.apply(&mut module);
+        assert!(!legacy.matches(&module));
+        assert_eq!(module.color_space, "ACES/Rec.709");
+        assert_ne!(
+            export_settings(&module, "image.png".into(), None, None),
+            original
+        );
+        legacy.apply(&mut module);
+        assert_eq!(
+            export_settings(&module, "image.png".into(), None, None),
+            original
+        );
+    }
+
+    #[test]
+    fn output_embedding_is_opt_in_and_old_templates_restore_identical_settings() {
+        let mut module =
+            QueueOutput::new(ExportFormat::Png, "image.png".into(), Default::default());
+        let settings =
+            |module: &QueueOutput| export_settings(module, "image.png".into(), None, None);
+        let original = settings(&module);
+        let mut old = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        assert!(old.get("embed_profile").is_none());
+        let legacy: templates::Output = serde_json::from_value(old.clone()).unwrap();
+        old["embed_profile"] = serde_json::json!(true);
+        let custom: templates::Output = serde_json::from_value(old).unwrap();
+        custom.apply(&mut module);
+        assert!(!legacy.matches(&module));
+        assert!(custom.matches(&module));
+        assert_ne!(settings(&module), original);
+        legacy.apply(&mut module);
+        assert!(module.plain());
+        assert_eq!(settings(&module), original);
+    }
+
+    #[test]
+    fn old_movie_templates_keep_the_encoder_defaults() {
+        let mut module =
+            QueueOutput::new(ExportFormat::ProRes, "file.mov".into(), Default::default());
+        let mut saved = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        saved.as_object_mut().unwrap().remove("embed_profile");
+        module.embed_profile = true;
+        let old: templates::Output = serde_json::from_value(saved).unwrap();
+        old.apply(&mut module);
+        let output = export_settings(&module, "file.mov".into(), None, None);
+        assert!(!output.embed_profile);
+        assert!(output.output_profile.is_empty() && output.linear_light.is_none());
     }
 
     /// Templates saved by the previous version are kept, not reset.

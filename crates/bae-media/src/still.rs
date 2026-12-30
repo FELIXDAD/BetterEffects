@@ -348,6 +348,7 @@ fn png_color(info: &png::Info<'_>) -> ColorInfo {
             cicp.is_video_full_range_image,
         );
         color.matrix = MatrixCoefficients::Identity;
+        color.icc_profile = info.icc_profile.as_deref().map(Arc::from);
         return color;
     }
     let mut color = ColorInfo {
@@ -1146,6 +1147,16 @@ fn exr_video<'a>(
         AlphaMode::Opaque
     };
     video.color = ColorInfo::linear_bt709();
+    let name = exr::meta::attribute::Text::from("iccProfile");
+    if let Some(exr::meta::attribute::AttributeValue::Custom { kind, bytes }) = header
+        .own_attributes
+        .other
+        .get(&name)
+        .or_else(|| attrs.other.get(&name))
+        && *kind == name
+    {
+        video.color.icc_profile = Some(Arc::from(bytes.as_slice()));
+    }
     if let Some(c) = attrs.chromaticities {
         let xy = |v: exr::math::Vec2<f32>| [v.0, v.1];
         video.color.primaries = ColorPrimaries::from_chromaticities(Chromaticities {
