@@ -874,7 +874,8 @@ mod tests {
         let window = |menus: &ScriptMenus| {
             let key = crate::scriptui::plugged_key("com.example.t/tools");
             let item = menus.menu.get(&format!("menu.window.{key}"));
-            assert_eq!(item.is_some(), menus.panels.contains(&key));
+            let panel = bae_ui::PanelId::new(key);
+            assert_eq!(item.is_some(), menus.panels.contains(panel.kind()));
             item.map(|item| item.title.clone())
         };
         assert_eq!(window(&menus).as_deref(), Some("Tools"));
