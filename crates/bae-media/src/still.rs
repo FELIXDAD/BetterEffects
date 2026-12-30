@@ -683,14 +683,6 @@ pub(crate) fn decode_jpeg(path: &Path) -> Result<CpuFrame, MediaError> {
 }
 
 pub(crate) fn decode_jpeg_from(path: &Path, bytes: Vec<u8>) -> Result<CpuFrame, MediaError> {
-    decode_jpeg_bounded(path, bytes, usize::MAX)
-}
-
-pub(crate) fn decode_jpeg_bounded(
-    path: &Path,
-    bytes: Vec<u8>,
-    limit: usize,
-) -> Result<CpuFrame, MediaError> {
     // zune can synthesize pixels from an empty scan even in strict mode.
     // Within the entropy stream a literal FF must be stuffed as FF 00.
     let scan = jpeg_scan(&bytes).and_then(|at| bytes.get(at..at + 2));
@@ -704,12 +696,6 @@ pub(crate) fn decode_jpeg_bounded(
         .ok_or_else(|| MediaError::decode(path, "no JPEG header"))?;
     let (width, height) = (u32::from(info.width), u32::from(info.height));
     check_dimensions(path, width.into(), height.into())?;
-    if width as usize * height as usize > limit {
-        return Err(MediaError::decode(
-            path,
-            "thumbnail exceeds its pixel budget",
-        ));
-    }
     let video = jpeg_video(info, decoder.icc_profile());
     if empty {
         return Err(MediaError::decode(path, "missing JPEG scan data"));

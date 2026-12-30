@@ -24,10 +24,41 @@ jobs:
           shared-key: icons-gpt
           cache-all-crates: true
           cache-on-failure: true
-      - name: Render a real composition poster and retrieve it from disk
+      - name: Reproduce the reversed interval bug before the guard
+        run: |
+          file=crates/bae-motion/src/unprecompose.rs
+          cp "$file" "$RUNNER_TEMP/new.rs"
+          cp before.rs "$file"
+          trap 'cp "$RUNNER_TEMP/new.rs" "$file"' EXIT
+          if cargo test --locked -p bae-motion --test commands unprecompose_does_not_reverse_half_open_visibility_ranges > "$RUNNER_TEMP/red" 2>&1; then
+            cat "$RUNNER_TEMP/red"
+            exit 1
+          fi
+          tail -30 "$RUNNER_TEMP/red"
+          grep 'unprecompose_does_not_reverse_half_open_visibility_ranges .*FAILED' "$RUNNER_TEMP/red"
+      - name: Model and script commands
+        if: '!cancelled()'
+        run: |
+          cargo test --locked -p bae-motion --test commands unprecompose
+      - name: Script layer collection
+        if: '!cancelled()'
+        run: cargo test --locked -p bae-script --test scripts unprecompose
+      - name: Menus and all frames of the expanded composition
+        if: '!cancelled()'
         env:
           BAE_REQUIRE_GPU: '1'
-        run: cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib a_composition_preview_uses_its_poster_and_survives_without_a_renderer -- --nocapture
+          BAE_UPDATE_DOCS: '1'
+          BAE_EXPANDED_FIXTURE: 'fixture'
+        run: |
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- unprecompose::tests tests::unprecompose:: menu_bar_follows_the_ae_catalog catalog::tests::catalog_doc_is_up_to_date context_menu::tests::menus_match_ae context_menu::tests::system_menu_lines_are_the_drawn_ones convert_group_and_ungroup_shapes
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: expanded
+          path: |
+            crates/bae-ui-motion/fixture
+            docs/ui/ae-commands.md
+          retention-days: 7
       - name: Check changed crates
         if: '!cancelled()'
-        run: cargo clippy --locked -p bae-ui-motion -p bae-media --all-targets --no-deps -- -D warnings
+        run: cargo clippy --locked -p bae-ui-motion -p bae-motion -p bae-script -p bae-catalog --all-targets --no-deps -- -D warnings

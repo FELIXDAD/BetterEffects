@@ -16,87 +16,6 @@ pub struct Small {
     pub rgba: Vec<u8>,
 }
 
-impl Small {
-    /// It inside `room`: each pixel is the mean of what it covers. As it is where there is room.
-    pub fn inside(&self, room: [u32; 2]) -> Small {
-        let size = fit(self.size, room);
-        if size == self.size {
-            return self.clone();
-        }
-        let [width, height] = self.size.map(|side| side as usize);
-        let [w, h] = size.map(|side| side as usize);
-        let mut rgba = Vec::with_capacity(w * h * 4);
-        for y in 0..h {
-            let rows = y * height / h..((y + 1) * height).div_ceil(h);
-            for x in 0..w {
-                let columns = x * width / w..((x + 1) * width).div_ceil(w);
-                let count = (rows.len() * columns.len()) as u32;
-                let mut sum = [0_u32; 4];
-                for row in rows.clone() {
-                    let row = &self.rgba[(row * width + columns.start) * 4..];
-                    for pixel in row.as_chunks::<4>().0.iter().take(columns.len()) {
-                        for (sum, value) in sum.iter_mut().zip(pixel) {
-                            *sum += u32::from(*value);
-                        }
-                    }
-                }
-                rgba.extend(sum.map(|v| ((v + count / 2) / count) as u8));
-            }
-        }
-        Small { size, rgba }
-    }
-
-    /// JPEG for opaque thumbnails, PNG for premultiplied thumbnails with alpha.
-    pub fn packed(&self) -> Option<Vec<u8>> {
-        let ([width, height], mut out) = (self.size, Vec::new());
-        let pixels = self.rgba.as_chunks::<4>().0;
-        if pixels.iter().all(|[.., alpha]| *alpha == 255) {
-            let rgb: Vec<u8> = pixels
-                .iter()
-                .flat_map(|[r, g, b, _]| [*r, *g, *b])
-                .collect();
-            let mut jpeg = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
-            let color = image::ExtendedColorType::Rgb8;
-            jpeg.encode(&rgb, width, height, color).ok()?;
-        } else {
-            let mut png = png::Encoder::new(&mut out, width, height);
-            png.set_color(png::ColorType::Rgba);
-            png.set_compression(png::Compression::Fast);
-            let mut writer = png.write_header().ok()?;
-            writer.write_image_data(&self.rgba).ok()?;
-            writer.finish().ok()?;
-        }
-        Some(out)
-    }
-
-    /// Decode a cached thumbnail with a strict pixel budget, including video strips.
-    pub fn unpack(bytes: Vec<u8>, limit: usize) -> Option<Small> {
-        if bytes.starts_with(&[0xff, 0xd8]) {
-            let frame =
-                crate::still::decode_jpeg_bounded(Path::new("thumbnail"), bytes, limit).ok()?;
-            return Some(Small {
-                size: [frame.width, frame.height],
-                rgba: frame.data,
-            });
-        }
-        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
-            .read_info()
-            .ok()?;
-        let length = reader.output_buffer_size()?;
-        if length > limit.saturating_mul(4)
-            || reader.output_color_type() != (png::ColorType::Rgba, png::BitDepth::Eight)
-        {
-            return None;
-        }
-        let mut rgba = vec![0; length];
-        let info = reader.next_frame(&mut rgba).ok()?;
-        rgba.truncate(info.buffer_size());
-        let size = [info.width, info.height];
-        let whole = rgba.len() == size[0] as usize * size[1] as usize * 4;
-        whole.then_some(Small { size, rgba })
-    }
-}
-
 /// The picture of the file `path` inside `room`. `None`: it has none that is there without
 /// decoding it whole.
 pub fn of(path: &Path, room: [u32; 2]) -> Option<Small> {
@@ -607,34 +526,5 @@ mod tests {
         assert_eq!(small.rgba[..4], [0; 4]);
         let last = &small.rgba[small.rgba.len() - 4..];
         assert!(last[2].abs_diff(220) < 6 && last[3] == 255, "{last:?}");
-    }
-
-    /// Smaller by the mean of what a pixel covers, never larger; written and read again: exactly
-    /// where something is transparent, else as good as a JPEG is.
-    #[test]
-    fn small_pictures_are_scaled_and_kept() {
-        let ramp = |alpha: u8| {
-            let pixel = |i: u32| [(i % 90) as u8 * 2, (i / 90) as u8 * 3, 90, alpha];
-            Small {
-                size: [90, 60],
-                rgba: (0..90 * 60).flat_map(pixel).collect(),
-            }
-        };
-        let half = ramp(200).inside([45, 45]);
-        assert_eq!(half.size, [45, 30]);
-        assert_eq!(half.rgba[..4], [1, 2, 90, 200]);
-        assert_eq!(ramp(200).inside([200, 200]), ramp(200));
-        assert_eq!(ramp(255).inside([7, 60]).size, [7, 5]);
-
-        let read = |s: Small| Small::unpack(s.packed().unwrap(), 90 * 60);
-        assert_eq!(read(ramp(200)), Some(ramp(200)));
-        let read = read(ramp(255)).unwrap();
-        assert_eq!(read.size, [90, 60]);
-        let pairs = read.rgba.iter().zip(ramp(255).rgba);
-        assert!(pairs.clone().all(|(a, b)| a.abs_diff(b) < 24));
-        assert_eq!(Small::unpack(vec![0xff, 0xd8, 1, 2], 100), None);
-        for alpha in [200, 255] {
-            assert_eq!(Small::unpack(ramp(alpha).packed().unwrap(), 10), None);
-        }
     }
 }

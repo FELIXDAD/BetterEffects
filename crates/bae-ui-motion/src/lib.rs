@@ -78,6 +78,7 @@ mod playback;
 mod prefs;
 mod presets;
 mod styles_lacking;
+mod unprecompose;
 mod vision_bake;
 pub use presets::{
     FindPlugged, PluggedPreset, RecentPresets, WritePreset, presets_changed, register_preset_index,
@@ -257,6 +258,7 @@ impl AppModule for MotionUiModule {
         bae_ui::i18n::register(data_layers::ZH);
         bae_ui::i18n::register(model_layers::ZH);
         bae_ui::i18n::register(why::ZH);
+        bae_ui::i18n::register(unprecompose::ZH);
         // A shared project's other people: marks in the panels, Window ▸
         // Collaborators.
         bae_ui::i18n::register(presence::ZH);

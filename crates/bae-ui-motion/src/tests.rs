@@ -31,13 +31,13 @@ mod playback_sequence;
 mod playback_survey;
 mod playback_views;
 mod playback_worker;
-mod project_cells;
 mod project_columns;
 mod project_drops;
 mod project_list;
 mod project_rows;
 mod says_why;
 mod track_survey;
+mod unprecompose;
 mod unread_sounds;
 mod viewer_frames;
 
