@@ -1784,13 +1784,24 @@ pub(crate) fn text_font_axes(
     stage: &bae_model::Stage,
     layer: &PrimPath,
 ) -> Vec<bae_text::FontAxis> {
-    let Some(doc) = bae_motion::text_paste::document_at(stage, layer, Time::ZERO) else {
-        return Vec::new();
-    };
-    let mut fonts: Vec<&str> = vec![doc.style.font.as_str()];
-    for run in &doc.runs {
-        if !fonts.contains(&run.style.font.as_str()) {
-            fonts.push(&run.style.font);
+    selected_font_axes(stage, std::slice::from_ref(layer))
+}
+
+/// Preserve selection and run order, but look up each font only once.
+pub(crate) fn selected_font_axes(
+    stage: &bae_model::Stage,
+    layers: &[PrimPath],
+) -> Vec<bae_text::FontAxis> {
+    let mut fonts = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for layer in layers {
+        let Some(doc) = bae_motion::text_paste::document_ref_at(stage, layer, Time::ZERO) else {
+            continue;
+        };
+        for style in std::iter::once(&doc.style).chain(doc.runs.iter().map(|run| &run.style)) {
+            if seen.insert(style.font.as_str()) {
+                fonts.push(style.font.as_str());
+            }
         }
     }
     let mut axes: Vec<bae_text::FontAxis> = Vec::new();
@@ -4573,7 +4584,8 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             }
             match id {
                 // Variable Font Axes: the named axes (or all of them) of the
-                // fonts each layer uses, one undo step per layer.
+                // fonts each layer uses. A single axis can go to all compatible
+                // layers together; the command reads each layer's own value.
                 ids::ANIMATE_TEXT if inv.params.get("property") == Some(&json!("font_axes")) => {
                     let wanted = inv.params.get("axis").and_then(|v| v.as_str());
                     let jobs: Vec<(PrimPath, Vec<String>)> = texts
@@ -4590,6 +4602,13 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                         .collect();
                     if jobs.is_empty() {
                         why::say(cx, id, why::NO_AXES);
+                    } else if let Some(tag) = wanted {
+                        let layers: Vec<_> = jobs.into_iter().map(|(layer, _)| layer).collect();
+                        cx.invoke_with(
+                            "text.animate",
+                            json!({"layers": layers, "property": "font_axes", "axes": [tag]}),
+                        );
+                        return true;
                     }
                     for (layer, axes) in jobs {
                         cx.invoke_with(

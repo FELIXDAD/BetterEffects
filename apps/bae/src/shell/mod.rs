@@ -4632,6 +4632,11 @@ impl Shell {
             match self.menu_items.later(now) {
                 _ if waits => {}
                 None => {
+                    if let Some(items) = self.app.get_registry::<bae_ui::MenuItemSpec>()
+                        && bae_ui_motion::menus::sync_font_axes(&items, &cx)
+                    {
+                        view.window.request_redraw();
+                    }
                     menu.sync(workspace.keymap(), &cx, text_focus);
                     self.menu_items.done(now);
                 }

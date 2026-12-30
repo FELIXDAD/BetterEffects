@@ -866,19 +866,70 @@ fn spec(path: &[&str], item: &'static Item, levels: Vec<MenuPos>) -> MenuItemSpe
         // axis for All Font Axes).
         actions::ids::ANIMATE_TEXT if spec_param(item.params, "property") == Some("font_axes") => {
             let axis = spec_param(item.params, "axis");
-            spec.enabled_when(move |cx| {
-                let session = common::session(cx.resources);
-                let layers = session.lock().selected_layers.clone();
-                layers.iter().any(|l| {
-                    bae_motion::query::layer_kind(cx.stage, l).as_deref() == Some("text")
-                        && actions::text_font_axes(cx.stage, l)
-                            .iter()
-                            .any(|a| axis.is_none_or(|t| t == a.tag))
-                })
-            })
+            spec.enabled_when(move |cx| has_axis(cx, axis))
         }
         _ => spec,
     }
+}
+
+fn has_axis(cx: &MenuContext<'_>, axis: Option<&str>) -> bool {
+    let session = common::session(cx.resources);
+    let layers = session.lock().selected_layers.clone();
+    layers.iter().any(|l| {
+        bae_motion::query::layer_kind(cx.stage, l).as_deref() == Some("text")
+            && actions::text_font_axes(cx.stage, l)
+                .iter()
+                .any(|a| axis.is_none_or(|t| t == a.tag))
+    })
+}
+
+/// Extra Animation menu entries supplied by the selected fonts. The five
+/// standard axes already have localized entries in the catalog.
+pub fn sync_font_axes(menu: &bae_app::Registry<MenuItemSpec>, cx: &MenuContext<'_>) -> bool {
+    let layers = common::session(cx.resources).lock().selected_layers.clone();
+    let mut axes = actions::selected_font_axes(cx.stage, &layers);
+    axes.retain(|a| !matches!(a.tag.as_str(), "wght" | "wdth" | "slnt" | "ital" | "opsz"));
+    let id = |i: usize| format!("motion.anim.custom_font_axis.{i}");
+    if axes.is_empty() && !menu.contains("motion.anim.custom_font_axis.0") {
+        return false;
+    }
+    // A changed generation causes a native menu rebuild, so keep unchanged entries.
+    let before = menu.generation();
+    menu.batch(|tx| {
+        let count = axes.len();
+        for (i, axis) in axes.into_iter().enumerate() {
+            let key = id(i);
+            if tx
+                .get(&key)
+                .is_some_and(|item| item.title == axis.name && item.params["axis"] == axis.tag)
+            {
+                continue;
+            }
+            let mut at = vec![MenuPos::new(i32::MAX, i32::MAX); 3];
+            at.push(MenuPos::new(1, 8 + i as i32));
+            let spec = MenuItemSpec::new(
+                &["Animation", "Animate Text", "Variable Font Axes"],
+                axis.name,
+                actions::ids::ANIMATE_TEXT,
+            )
+            .workspace(WORKSPACE)
+            .edits_project()
+            .beside_its_namesakes()
+            .at(at)
+            .params(serde_json::json!({"property":"font_axes", "axis":axis.tag}))
+            .enabled_when(move |cx| has_axis(cx, Some(&axis.tag)));
+            let _ = tx.replace(
+                bae_app::Owner::module("bae-ui-motion"),
+                key,
+                std::sync::Arc::new(within_reach(spec)),
+            );
+        }
+        let mut i = count;
+        while tx.unregister(&id(i)).is_some() {
+            i += 1;
+        }
+    });
+    before != menu.generation()
 }
 
 /// Animation ▸ Set Keyframe's title for one selected property.

@@ -157,6 +157,7 @@ pub const INSTALL_SCRIPT_FILE: &str = "motion.file.install_script_file";
 pub const INSTALL_SCRIPTUI_PANEL: &str = "motion.file.install_scriptui_panel";
 /// An installed script, `{"path": …}` (catalog action of the Scripts list).
 pub const RUN_INSTALLED: &str = "motion.file.run_script";
+const REPEAT_SCRIPT: &str = "motion.file.recent_script";
 /// Shows the report of the script that just ran.
 pub(super) const REPORT: &str = "motion.file.script_report";
 const EDITOR: &str = "motion.file.script_editor";
@@ -639,6 +640,7 @@ impl ActionHandler for ScriptActions {
             EDITOR.to_owned(),
             RUN_SCRIPT_FILE.to_owned(),
             RUN_INSTALLED.to_owned(),
+            REPEAT_SCRIPT.to_owned(),
             REPORT.to_owned(),
             INSTALL_SCRIPT_FILE.to_owned(),
             INSTALL_SCRIPTUI_PANEL.to_owned(),
@@ -654,6 +656,21 @@ impl ActionHandler for ScriptActions {
             EDITOR => cx.open_panel(bae_ui::PanelId::new(EDITOR_PANEL)),
             RUN_SCRIPT_FILE => {
                 if let Some(path) = pick(cx, "Run Script File...") {
+                    self.run_file(cx, &path);
+                }
+            }
+            REPEAT_SCRIPT => {
+                // A missing first item must never run another script instead.
+                // Drop the lock before run_file records this run.
+                let path = self
+                    .recent
+                    .lock()
+                    .unwrap()
+                    .entries
+                    .first()
+                    .filter(|entry| entry.available.load(Ordering::Relaxed))
+                    .map(|entry| entry.path.clone());
+                if let Some(path) = path {
                     self.run_file(cx, &path);
                 }
             }
@@ -694,6 +711,50 @@ impl ActionHandler for ScriptActions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_script_shortcut_repeats_only_the_first_available_entry() {
+        use bae_ui::{PanelId, PanelRequests};
+        let binding = crate::actions::bindings()
+            .bindings
+            .into_iter()
+            .find(|b| b.action == "motion.file.recent_script")
+            .expect("RecentScript00");
+        let actions = ScriptActions {
+            recent: Default::default(),
+            dir: None,
+            menu: Arc::new(Registry::new()),
+            owner: Owner::Core,
+            panels: Arc::new(Registry::new()),
+            windows: Default::default(),
+        };
+        let mut resources = bae_app::Resources::new();
+        resources.insert(crate::SharedSession::default());
+        let stage = bae_model::Stage::new();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let repeat = || {
+            let mut requests = PanelRequests::default();
+            let id = PanelId::new("timeline");
+            let mut cx =
+                PanelContext::new(&id, "Timeline", &stage, &author, &resources, &mut requests);
+            assert!(actions.handle(&Invocation::new(&binding.action), &mut cx));
+            requests.invocations
+        };
+        assert!(repeat().is_empty());
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["previous.jsx", "latest.jsx"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "app.project.items.addFolder('Test');").unwrap();
+            actions.recent.lock().unwrap().record(&path);
+        }
+        let invs = repeat();
+        assert_eq!(invs[0].id, RUN_SCRIPT);
+        assert_eq!(invs[0].params["file"], json!(dir.path().join("latest.jsx")));
+        actions.recent.lock().unwrap().entries[0]
+            .available
+            .store(false, Ordering::Relaxed);
+        assert!(repeat().is_empty());
+    }
 
     #[test]
     fn lists_scripts_sorted_below_the_separator() {

@@ -3,6 +3,122 @@
 use super::*;
 
 #[test]
+fn animation_menu_lists_one_custom_axis_per_tag_and_targets_matching_layers() {
+    let mut h = H::new();
+    let data = include_bytes!("../../../../bae-text/tests/fonts/axes.ttf").to_vec();
+    crate::ae_panels::character::register_fixture_font(data.clone());
+    bae_text::system_fonts()
+        .lock()
+        .get_or_insert_with(bae_text::FontSystem::new)
+        .register_font_data(data);
+    let menu = bae_app::Registry::new();
+    for (id, item) in crate::menus::items() {
+        menu.register(bae_app::Owner::Core, id, item).unwrap();
+    }
+    let mut tl = h.bars();
+    let mut texts = Vec::new();
+    for font in [
+        "BAEFixtureAxes-Regular",
+        "BAEFixtureAxes-Regular",
+        "BAEMissingFace",
+    ] {
+        let text = path(
+            &h.run(
+                "layer.create",
+                json!({"comp":h.comp, "kind":"text", "text":"HA"}),
+            )["path"],
+        );
+        let doc = bae_model::TextDocument::new("HA", font, 60.0);
+        h.run(
+            "attr.set",
+            json!({"path":text,"attr":"text:source","value":Value::TextDocument(Box::new(doc))}),
+        );
+        texts.push(text);
+    }
+    h.session().lock().selected_layers = texts.clone();
+    let cx = bae_ui::menu::MenuContext::new(&h.stage, &h.resources, "motion");
+    assert!(crate::menus::sync_font_axes(&menu, &cx));
+    assert!(!crate::menus::sync_font_axes(&menu, &cx));
+    let all = menu.snapshot();
+    let mut items = all.iter().filter(|e| e.item().params["axis"] == "XOPQ");
+    let item = items.next().expect("Thick Stroke missing").item();
+    assert!(items.next().is_none());
+    assert_eq!(item.title, "Thick Stroke");
+    assert_eq!(
+        item.path,
+        ["Animation", "Animate Text", "Variable Font Axes"]
+    );
+    assert!(item.is_enabled(&cx));
+    let inv = Invocation::with_params(&item.action, item.params.clone());
+    h.session().lock().selected_layers.clear();
+    assert!(crate::menus::sync_font_axes(&menu, &cx));
+    assert!(
+        !menu
+            .snapshot()
+            .iter()
+            .any(|e| e.item().params["axis"] == "XOPQ")
+    );
+    h.session().lock().selected_layers = texts.clone();
+    let request = h.action(&mut tl, inv);
+    assert_eq!(request.invocations.len(), 1);
+    h.apply(&request);
+    for text in &texts[..2] {
+        let a = bae_motion::text_animators::animators_of(&h.stage, text);
+        assert!(query::attr_spec(&h.stage, &a[0], "animator:font_axis:XOPQ").is_some());
+    }
+    assert!(bae_motion::text_animators::animators_of(&h.stage, &texts[2]).is_empty());
+    h.undo();
+    assert!(
+        texts
+            .iter()
+            .all(|l| bae_motion::text_animators::animators_of(&h.stage, l).is_empty())
+    );
+}
+
+#[test]
+#[ignore = "menu synchronization timing"]
+fn animation_menu_cost_for_500_selected_text_layers() {
+    let mut h = H::new();
+    let register = crate::ae_panels::character::register_fixture_font;
+    register(include_bytes!("../../../../bae-text/tests/fonts/axes.ttf").to_vec());
+    register(include_bytes!("../../../../bae-text/tests/fonts/mixed.ttc").to_vec());
+    let mut layers = Vec::new();
+    let edit = |h: &mut H, layer: &PrimPath, font| {
+        let doc = bae_model::TextDocument::new("HA", font, 60.0);
+        h.run(
+            "attr.set",
+            json!({"path":layer,"attr":"text:source","value":Value::TextDocument(Box::new(doc))}),
+        );
+    };
+    for _ in 0..500 {
+        let layer = path(
+            &h.run(
+                "layer.create",
+                json!({"comp":h.comp, "kind":"text", "text":"HA"}),
+            )["path"],
+        );
+        edit(&mut h, &layer, "BAEFixtureAxes-Regular");
+        layers.push(layer);
+    }
+    h.session().lock().selected_layers = layers.clone();
+    for count in [1, 2] {
+        if count == 2 {
+            for layer in layers.iter().step_by(2) {
+                edit(&mut h, layer, "BAEFixtureLatin-Regular");
+            }
+        }
+        let menu = bae_app::Registry::new();
+        let cx = bae_ui::menu::MenuContext::new(&h.stage, &h.resources, "motion");
+        let start = std::time::Instant::now();
+        assert!(crate::menus::sync_font_axes(&menu, &cx));
+        eprintln!(
+            "500 selected text layers, {count} fonts: {:?}",
+            start.elapsed()
+        );
+    }
+}
+
+#[test]
 fn layer_menu_entries_come_from_the_command_catalog() {
     for (top, title) in [
         ("Edit", "Select Keyframe Label Group"),
