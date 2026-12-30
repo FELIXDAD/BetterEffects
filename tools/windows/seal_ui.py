@@ -123,7 +123,11 @@ class Desktop:
             self.app = Bae(str(exe), str(self.out), home=str(self.home))
         wait(self.app.endpoint, "desktop agent", 65)
         if MAC:
-            apple.osa(f'tell application "System Events" to set frontmost of (first process whose unix id is {self.app.process.pid}) to true', "AppleScript")
+            apple.osa(f"""tell application "System Events" to tell (first process whose unix id is {self.app.process.pid})
+set frontmost to true
+set position of window 1 to {{0, 30}}
+set size of window 1 to {{1440, 870}}
+end tell""", "AppleScript")
             time.sleep(4)
             apple.ours()
         else:

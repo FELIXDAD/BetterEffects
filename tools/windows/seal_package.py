@@ -1,0 +1,77 @@
+"""Unpack and walk a specific Windows ZIP or arm64 Mac DMG on an isolated CI desktop."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import urllib.request
+import zipfile
+
+MAC = sys.platform == "darwin"
+OLD = ("aarch64-macos.dmg", "a9e27000f4b266406a281d074387b0b55eeb9aaa8ca540c618d48606b715307c") if MAC else (
+    "x86_64-windows.zip", "5ffec5b74a3bf8bf9bcc2a0880772e097fa608bb33d2434aafdad64da89790d4")
+
+
+def unpack(archive, destination):
+    destination.mkdir()
+    if MAC:
+        mount = destination / "mount"
+        mount.mkdir()
+        subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, archive], check=True)
+        app = destination / "BAE.app"
+        try:
+            subprocess.run(["ditto", mount / "BAE.app", app], check=True)
+        finally:
+            subprocess.run(["hdiutil", "detach", mount], check=True)
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+        return app / "Contents/MacOS/bae"
+    with zipfile.ZipFile(archive) as package:
+        package.extractall(destination)
+    exe, = destination.rglob("bae.exe")
+    return exe
+
+
+def earlier(root):
+    name = "BAE-0.2.13-" + OLD[0]
+    archive = root / name
+    urllib.request.urlretrieve("https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.13/" + name, archive)
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != OLD[1]:
+        raise ValueError(f"{name} did not match the published digest")
+    return unpack(archive, root / "old")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--group", type=int, choices=[1, 2, 3])
+    parser.add_argument("--trial", action="store_true")
+    parser.add_argument("--only", nargs="+")
+    args = parser.parse_args()
+    if os.getenv("GITHUB_ACTIONS") != "true" or sys.platform not in ("darwin", "win32"):
+        parser.error("Use a disposable CI desktop")
+    with tempfile.TemporaryDirectory(prefix="release-walk-") as tmp:
+        root = Path(tmp)
+        os.environ.update(HOME=str(root / "user"), BAE_HOME=str(root / "bae"), PYTHONUTF8="1")
+        (root / "user/Documents").mkdir(parents=True)
+        exe = unpack(args.archive.resolve(), root / "current")
+        launch = [sys.executable, "-u", Path(__file__).with_name("seal_014.py"), exe, args.out]
+        if args.group:
+            launch.extend(["--group", str(args.group)])
+        if args.trial:
+            launch.append("--trial")
+        if args.only:
+            launch.extend(["--only", *args.only])
+        if args.group in (3, None) and (not args.only or "upgrade" in args.only):
+            try:
+                os.environ["SEAL_OLD"] = str(earlier(root))
+            except Exception as error:
+                print(f"0.2.13 unavailable: {error}", flush=True)
+                os.environ["SEAL_OLD_ERROR"] = str(error)
+        return subprocess.call(launch)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

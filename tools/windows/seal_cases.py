@@ -501,6 +501,7 @@ class Walk(Desktop):
         # Both packages are unmodified. Keep the profile and a saved project
         # while replacing the application, as for a manual release upgrade.
         import hashlib
+        check("SEAL_OLD" in os.environ, os.environ.get("SEAL_OLD_ERROR", "missing official 0.2.13 package"))
         old = Path(os.environ["SEAL_OLD"])
         def version(binary):
             return subprocess.check_output([binary, "--version"], text=True, timeout=30).strip()
