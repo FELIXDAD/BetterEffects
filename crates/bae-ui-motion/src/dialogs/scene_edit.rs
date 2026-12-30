@@ -413,21 +413,25 @@ impl Signature {
         // a bin boundary must not move an entire flat frame into a new bin.
         let weights = |v: f32| {
             let x = v.clamp(0.0, 1.0) * (BINS - 1) as f32;
-            let lo = (x as usize).min(BINS - 2);
+            let lo = (x as u32).min(BINS as u32 - 2) as usize;
             let f = x - lo as f32;
-            [(lo, 1.0 - f), (lo + 1, f)]
+            (lo, [1.0 - f, f])
         };
         for j in 0..sy {
             let y = ((2 * j + 1) * u64::from(height) / (2 * sy)) as u32;
             for i in 0..sx {
                 let x = ((2 * i + 1) * u64::from(width) / (2 * sx)) as u32;
                 let p = pixel(x, y);
-                let [red, green, blue] = [p[0], p[1], p[2]].map(weights);
-                for (r, wr) in red {
-                    for (g, wg) in green {
-                        for (b, wb) in blue {
-                            histogram[(r * BINS + g) * BINS + b] += wr * wg * wb;
-                        }
+                let [(r, red), (g, green), (b, blue)] = [p[0], p[1], p[2]].map(weights);
+                // All eight neighbours share one base address. The two
+                // blue bins in each pair are contiguous.
+                let base = (r * BINS + g) * BINS + b;
+                for (dr, wr) in red.into_iter().enumerate() {
+                    for (dg, wg) in green.into_iter().enumerate() {
+                        let offset = base + (dr * BINS + dg) * BINS;
+                        let weight = wr * wg;
+                        histogram[offset] += weight * blue[0];
+                        histogram[offset + 1] += weight * blue[1];
                     }
                 }
                 let cell = (j * GRID as u64 / sy) as usize * GRID + (i * GRID as u64 / sx) as usize;
