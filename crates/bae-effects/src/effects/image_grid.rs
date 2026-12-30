@@ -182,6 +182,7 @@ pub(crate) fn kernel_filtered(
     label: &'static str,
     source: bae_gpu::Wgsl,
     uniform_size: u32,
+    workgroup: [u32; 3],
 ) -> Result<(Arc<Kernel>, bool), RenderError> {
     let filtered = rt.filterable(format);
     let key = KernelKey {
@@ -213,7 +214,7 @@ pub(crate) fn kernel_filtered(
             .replace("WORKING_FORMAT", crate::blur::format_name(format)?),
             entry: "main",
             bindings,
-            workgroup: [8, 8, 1],
+            workgroup,
         })
     })?;
     Ok((kernel, filtered))
