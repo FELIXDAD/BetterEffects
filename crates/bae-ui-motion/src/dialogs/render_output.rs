@@ -2417,6 +2417,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gif_is_one_silent_file() {
+        let gif = ExportFormat::parse("gif").expect("GIF export missing");
+        assert!(format_menu(ExportFormat::H264).contains(&("Animated GIF", Some(gif))));
+        assert!(!has_audio(gif) && !gif.is_image());
+        assert_eq!(gif.extension(), "gif");
+    }
+
+    #[test]
     fn hevc_follows_h264_even_without_an_encoder() {
         let label = "H.265 (HEVC)";
         let hevc = ExportFormat::Hevc;
