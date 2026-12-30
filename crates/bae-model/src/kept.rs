@@ -188,6 +188,11 @@ impl Prims {
                 others = true;
                 self.within.retain(|p| !was.is_prefix_of(p));
             }
+            // A move only relocates one sublayer's opinion. Other sublayers
+            // can still define a subtree at the old path.
+            if was != change.path() && stage.has_prim(was) {
+                others |= self.add(stage, was);
+            }
             others |= self.add(stage, change.path());
         }
         if others {
@@ -317,6 +322,14 @@ impl Ids {
                 }
                 // (One removed may still be there from another sublayer.)
                 other => {
+                    if let Change::PrimMoved { from, to } = other
+                        && from != to
+                        && stage.has_prim(from)
+                    {
+                        for path in stage.subtree(from) {
+                            self.add(stage, path);
+                        }
+                    }
                     for path in stage.subtree(other.path()) {
                         self.add(stage, path);
                     }
