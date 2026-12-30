@@ -1509,8 +1509,8 @@ pub fn build_with(
     builder.ahead = builder
         .frames
         .as_ref()
-        .map(|f| (comp.path.clone(), comp.time, f.next_times().to_vec()))
-        .filter(|(_, _, next)| !next.is_empty());
+        .map(|f| (comp.path.clone(), comp.time, f.next_times().to_vec(), false))
+        .filter(|(_, _, next, _)| !next.is_empty());
     let output = builder.composite(comp, rect, scale, 0, false)?;
     Ok(builder.finish(request, output))
 }
@@ -2244,9 +2244,10 @@ struct Builder<'a, 'f> {
     heard: FxHashMap<(PrimPath, Time, LayerDetail), Arc<[crate::effect::SceneLayer]>>,
     /// Of the rendered comp.
     time: Time,
-    /// The rendered comp at its time, and its times rendered next
-    /// ([`CompFrames::next_times`]).
-    ahead: Option<(PrimPath, Time, Vec<Time>)>,
+    /// The rendered comp at its time, its times rendered next
+    /// ([`CompFrames::next_times`]), and whether planning is currently shifted ahead
+    /// (`aside = true`) inside a downstream effect's [`Effect::starts_ahead`].
+    ahead: Option<(PrimPath, Time, Vec<Time>, bool)>,
     /// [`CompFrames::shown_soon`], asked for with the first hidden layer.
     soon: Option<Option<ShownSoon>>,
     /// The layer the matte planned next is for.
@@ -6571,15 +6572,19 @@ impl Builder<'_, '_> {
             asked.hash(&mut h);
         }
         // Only the rendered comp's (or uniquely nested pre-comp's) effects at
-        // its current time see the times that come next.
-        let ahead = match &self.ahead {
-            Some((path, time, next)) if *path == comp.path && *time == comp.time => next.clone(),
-            _ => Vec::new(),
+        // its current time — or upstream effects shifted ahead inside a downstream
+        // effect's `starts_ahead` — see the times that come next.
+        let (ahead, aside) = match &self.ahead {
+            Some((path, time, next, aside)) if *path == comp.path && *time == comp.time => {
+                (next.clone(), *aside)
+            }
+            _ => (Vec::new(), comp.time != self.time),
         };
         for keys in parameter_keys.iter() {
             keys.hash_into(&mut h);
         }
         let params = EffectParams {
+            aside,
             ahead: &ahead,
             parameter_keys: &parameter_keys,
             document,
@@ -6800,12 +6805,14 @@ impl Builder<'_, '_> {
         let mut next = Vec::new();
         let depends = self.time_dependent;
         for (time, dep) in starts {
-            let node = match self.input_then(comp, layer, &instance.path, time, scale, depth)? {
-                Some(node) => node,
-                None => self
-                    .layer_input(comp, &dep, Some(&layer.path), None, scale, depth)?
-                    .map(|(node, _)| node),
-            };
+            let node = self.with_stacked_ahead(comp, time, |b| {
+                match b.input_then(comp, layer, &instance.path, time, scale, depth)? {
+                    Some(node) => Ok(node),
+                    None => b
+                        .layer_input(comp, &dep, Some(&layer.path), None, scale, depth)
+                        .map(|found| found.map(|(node, _)| node)),
+                }
+            })?;
             if let Some(node) = node {
                 layers.push((dep, node));
                 next.push(time);
@@ -7722,6 +7729,32 @@ impl Builder<'_, '_> {
         Ok(moments)
     }
 
+    /// Runs `f` with `self.ahead` shifted to `time` and the remaining times after
+    /// `time` in the current ahead window, marked `aside = true`, so an upstream
+    /// effect planned inside a downstream effect's `starts_ahead` (`BeforeEffect`
+    /// at `time`) can still schedule its own ahead-frames for subsequent times.
+    fn with_stacked_ahead<T>(
+        &mut self,
+        comp: &RenderComp,
+        time: Time,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let stacked = self.ahead.as_ref().and_then(|(path, _, next, _)| {
+            if *path != comp.path {
+                return None;
+            }
+            let pos = next.iter().position(|t| *t == time)?;
+            Some((comp.path.clone(), time, next[pos + 1..].to_vec(), true))
+        });
+        let prev = match stacked {
+            Some(ahead) => self.ahead.replace(ahead),
+            None => return f(self),
+        };
+        let out = f(self);
+        self.ahead = prev;
+        out
+    }
+
     /// Runs `f` with `self.ahead` mapped into nested pre-comp `nested` when `self.ahead`
     /// is active for `comp` at `comp.time` and `layer` is the sole active linear-timed
     /// instance of `nested.path` in `comp`.
@@ -7749,12 +7782,12 @@ impl Builder<'_, '_> {
         layer: &RenderLayer,
         nested: &RenderComp,
         pass: LayerPass,
-    ) -> Option<(PrimPath, Time, Vec<Time>)> {
+    ) -> Option<(PrimPath, Time, Vec<Time>, bool)> {
         if pass != LayerPass::Composite || self.until.is_some() {
             return None;
         }
-        let (path, time, next) = self.ahead.as_ref()?;
-        if *path != comp.path || *time != comp.time || nested.path == comp.path {
+        let (path, time, next, aside) = self.ahead.as_ref()?;
+        if *aside || *path != comp.path || *time != comp.time || nested.path == comp.path {
             return None;
         }
         if !layer.time_scale.is_finite() || layer.time_scale == 0.0 {
@@ -7809,7 +7842,7 @@ impl Builder<'_, '_> {
                 }
             }
         }
-        (!mapped.is_empty()).then(|| (nested.path.clone(), nested.time, mapped))
+        (!mapped.is_empty()).then(|| (nested.path.clone(), nested.time, mapped, false))
     }
 
     /// An effect's own animated controls at the times it asks for
@@ -8856,5 +8889,293 @@ mod tests {
         assert!(run(true, false).iter().all(Vec::is_empty));
         // Time-remapped pre-comps do not propagate ahead times.
         assert_eq!(run(false, true), vec![Vec::<Time>::new()]);
+    }
+
+    /// When two or more ahead-rendering effects are stacked (`FX1 -> FX2`),
+    /// `FX2`'s `starts_ahead` (`BeforeEffect(FX2, T+k)`) shifts `self.ahead` to
+    /// the remaining tail after `T+k` with `aside = true` so `FX1(T+k)` can
+    /// still schedule its own ahead-frames instead of starving, while temporal
+    /// `layer_dependencies` (e.g. Echo reading `T-0.5s`) keep `ahead = []` and
+    /// `aside = true`.
+    #[test]
+    fn stacked_starts_ahead_propagates_tail_times_to_upstream_effect() {
+        use std::sync::Mutex;
+
+        type Seen = Vec<(PrimPath, Time, bool, Vec<Time>)>;
+
+        struct StackAhead {
+            def: bae_model::EffectDef,
+            take: usize,
+            seen: Arc<Mutex<Seen>>,
+        }
+        impl Effect for StackAhead {
+            fn def(&self) -> &bae_model::EffectDef {
+                &self.def
+            }
+
+            fn starts_ahead(
+                &self,
+                params: &EffectParams<'_>,
+            ) -> Vec<(Time, crate::effect::LayerDependency)> {
+                self.seen.lock().unwrap().push((
+                    params.effect.path.clone(),
+                    params.comp_time,
+                    params.aside,
+                    params.ahead.to_vec(),
+                ));
+                let layer = params.effect.path.parent().unwrap().parent().unwrap();
+                params
+                    .ahead
+                    .iter()
+                    .take(self.take)
+                    .map(|&t| {
+                        (
+                            t,
+                            crate::effect::LayerDependency::before_effect(
+                                layer.clone(),
+                                t,
+                                params.effect.path.clone(),
+                            ),
+                        )
+                    })
+                    .collect()
+            }
+
+            fn render(
+                &self,
+                _ctx: &mut crate::EncodeContext<'_>,
+                _params: &EffectParams<'_>,
+                input: &crate::GpuImage,
+                _output_roi: IRect,
+            ) -> Result<crate::GpuImage, RenderError> {
+                Ok(input.clone())
+            }
+        }
+
+        struct TemporalRead(bae_model::EffectDef);
+        impl Effect for TemporalRead {
+            fn def(&self) -> &bae_model::EffectDef {
+                &self.0
+            }
+
+            fn layer_dependencies(
+                &self,
+                params: &EffectParams<'_>,
+            ) -> Vec<crate::effect::LayerDependency> {
+                let layer = params.effect.path.parent().unwrap().parent().unwrap();
+                vec![crate::effect::LayerDependency::before_effect(
+                    layer,
+                    params.comp_time - Time::from_seconds(0.5),
+                    params.effect.path.clone(),
+                )]
+            }
+
+            fn render(
+                &self,
+                _ctx: &mut crate::EncodeContext<'_>,
+                _params: &EffectParams<'_>,
+                input: &crate::GpuImage,
+                _output_roi: IRect,
+            ) -> Result<crate::GpuImage, RenderError> {
+                Ok(input.clone())
+            }
+        }
+
+        struct SeqFrames {
+            next: Vec<Time>,
+            with_temporal: bool,
+        }
+        impl SeqFrames {
+            fn comp(&self, time: Time) -> RenderComp {
+                let mut comp = RenderComp::new(p("/comps/main"), 64, 64);
+                comp.time = time;
+                let mut l = solid(
+                    "a",
+                    64,
+                    64,
+                    [time.as_seconds() as f32 / 10.0, 0.2, 0.3, 1.0],
+                    (0.0, 0.0),
+                );
+                l.effects.push(RenderEffect {
+                    path: p("/comps/main/layers/a/effects/fx1"),
+                    effect: "test.stack_fx1".into(),
+                    enabled: true,
+                    params: Vec::new(),
+                });
+                l.effects.push(RenderEffect {
+                    path: p("/comps/main/layers/a/effects/fx2"),
+                    effect: "test.stack_fx2".into(),
+                    enabled: true,
+                    params: Vec::new(),
+                });
+                if self.with_temporal {
+                    l.effects.push(RenderEffect {
+                        path: p("/comps/main/layers/a/effects/echo"),
+                        effect: "test.stack_echo".into(),
+                        enabled: true,
+                        params: Vec::new(),
+                    });
+                }
+                comp.layers.push(l);
+                comp
+            }
+        }
+        impl CompFrames for SeqFrames {
+            fn comp_at(
+                &mut self,
+                _comp: &PrimPath,
+                time: Time,
+            ) -> Result<Option<RenderComp>, RenderError> {
+                Ok(Some(self.comp(time)))
+            }
+
+            fn next_times(&self) -> &[Time] {
+                &self.next
+            }
+        }
+
+        let mk_def = |id: &str| bae_model::EffectDef {
+            match_name: id.into(),
+            name: id.into(),
+            category: String::new(),
+            plugin: None,
+            params: Vec::new(),
+            thread_safe: true,
+            gpu: false,
+        };
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut effects = EffectLibrary::new();
+        effects.register(Arc::new(StackAhead {
+            def: mk_def("test.stack_fx1"),
+            take: 1,
+            seen: seen.clone(),
+        }));
+        effects.register(Arc::new(StackAhead {
+            def: mk_def("test.stack_fx2"),
+            take: 2,
+            seen: seen.clone(),
+        }));
+        effects.register(Arc::new(TemporalRead(mk_def("test.stack_echo"))));
+
+        let sec = |n: u32| Time::from_seconds(f64::from(n));
+        let mut frames = SeqFrames {
+            next: vec![sec(2), sec(3), sec(4), sec(5)],
+            with_temporal: false,
+        };
+        let comp = frames.comp(sec(1));
+        let mut sources = NoSources;
+        let graph = build_with(
+            &comp,
+            &RenderRequest::full(),
+            &mut sources,
+            &effects,
+            Some(&mut frames),
+        )
+        .unwrap();
+
+        let recorded = seen.lock().unwrap().clone();
+        let fx1_path = p("/comps/main/layers/a/effects/fx1");
+        let fx2_path = p("/comps/main/layers/a/effects/fx2");
+
+        // FX1 at root t=1 saw aside=false and full next_times [2,3,4,5].
+        assert!(recorded.contains(&(
+            fx1_path.clone(),
+            sec(1),
+            false,
+            vec![sec(2), sec(3), sec(4), sec(5)]
+        )));
+        // FX2 at root t=1 saw aside=false and full next_times [2,3,4,5].
+        assert!(recorded.contains(&(
+            fx2_path.clone(),
+            sec(1),
+            false,
+            vec![sec(2), sec(3), sec(4), sec(5)]
+        )));
+        // FX1 planned inside FX2's starts_ahead at t=2 saw aside=true and tail [3,4,5].
+        assert!(recorded.contains(&(fx1_path.clone(), sec(2), true, vec![sec(3), sec(4), sec(5)])));
+        // FX1 planned inside FX2's starts_ahead at t=3 saw aside=true and tail [4,5].
+        assert!(recorded.contains(&(fx1_path.clone(), sec(3), true, vec![sec(4), sec(5)])));
+
+        // Content keys of FX1(t=2) planned via FX2's starts_ahead must match FX1(t=2)
+        // planned directly at root time t=2 (preserving `ef21837e3` LayerCache hits).
+        let keys_t1 = crate::layer_cache::content_keys(&graph, 42);
+        let fx1_t2_aside_key = graph
+            .nodes
+            .iter()
+            .enumerate()
+            .find_map(|(i, n)| match &n.kind {
+                NodeKind::Effect(e)
+                    if e.instance.path == fx1_path && e.frame.comp_time == sec(2) =>
+                {
+                    keys_t1[i]
+                }
+                _ => None,
+            })
+            .expect("FX1(t=2) node in t=1 graph");
+        // Verify FX1(t=2) also has its own `starts` layer (t=3) attached!
+        let fx1_t2_starts = graph
+            .nodes
+            .iter()
+            .find_map(|n| match &n.kind {
+                NodeKind::Effect(e)
+                    if e.instance.path == fx1_path && e.frame.comp_time == sec(2) =>
+                {
+                    Some(e.samples.as_ref().map_or(0, |s| s.starts))
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            fx1_t2_starts, 1,
+            "FX1(t=2) should carry its own starts_ahead input"
+        );
+
+        // Build frame t=2 and confirm FX1(t=2)'s content key matches identically.
+        let mut frames2 = SeqFrames {
+            next: vec![sec(3), sec(4), sec(5), sec(6)],
+            with_temporal: false,
+        };
+        let comp2 = frames2.comp(sec(2));
+        let graph2 = build_with(
+            &comp2,
+            &RenderRequest::full(),
+            &mut sources,
+            &effects,
+            Some(&mut frames2),
+        )
+        .unwrap();
+        let keys_t2 = crate::layer_cache::content_keys(&graph2, 42);
+        let fx1_t2_root_key = graph2
+            .nodes
+            .iter()
+            .enumerate()
+            .find_map(|(i, n)| match &n.kind {
+                NodeKind::Effect(e)
+                    if e.instance.path == fx1_path && e.frame.comp_time == sec(2) =>
+                {
+                    keys_t2[i]
+                }
+                _ => None,
+            })
+            .expect("FX1(t=2) node in t=2 graph");
+        assert_eq!(fx1_t2_aside_key, fx1_t2_root_key);
+
+        // Temporal `layer_dependencies` (t=0.5s) still sees aside=true and empty ahead=[].
+        seen.lock().unwrap().clear();
+        let mut frames_temp = SeqFrames {
+            next: vec![sec(2), sec(3)],
+            with_temporal: true,
+        };
+        let comp_temp = frames_temp.comp(sec(1));
+        build_with(
+            &comp_temp,
+            &RenderRequest::full(),
+            &mut sources,
+            &effects,
+            Some(&mut frames_temp),
+        )
+        .unwrap();
+        let temp_seen = seen.lock().unwrap().clone();
+        assert!(temp_seen.contains(&(fx1_path, Time::from_seconds(0.5), true, Vec::new())));
     }
 }

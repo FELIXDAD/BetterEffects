@@ -117,25 +117,105 @@ pub(crate) struct OnTheCard {
 /// [`room_on_card`] at the watcher's last look; 0: not known.
 static ROOM_ON_CARD: AtomicU64 = AtomicU64::new(0);
 
+/// Last observed free dedicated VRAM on the rendering card; `u64::MAX`: not known.
+static CARD_FREE: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// Provider of process IDs belonging to BAE's own plug-in helper processes
+/// (such as `bae-aex-runner`), so card memory accounting and crowded-GPU notices
+/// do not misclassify BAE's own runners as other programs.
+static PLUGIN_PROCESSES: std::sync::OnceLock<fn() -> Vec<u32>> = std::sync::OnceLock::new();
+
+/// Registers the callback that lists process IDs of BAE's own plug-in runners.
+pub fn set_plugin_processes(f: fn() -> Vec<u32>) {
+    let _ = PLUGIN_PROCESSES.set(f);
+}
+
+fn plugin_processes() -> Vec<u32> {
+    PLUGIN_PROCESSES.get().map_or_else(Vec::new, |f| f())
+}
+
+/// Last observed free dedicated VRAM on the rendering graphics card, in bytes,
+/// updated by the memory watcher without issuing a fresh platform query.
+pub fn graphics_card_free() -> Option<u64> {
+    match CARD_FREE.load(Ordering::Relaxed) {
+        u64::MAX => None,
+        bytes => Some(bytes),
+    }
+}
+
+/// Slack above `bae.exe`'s resident VRAM when BAE's own plug-in runners occupy the
+/// cushion between a fifth of the card and [`card_hard_floor`], so small per-frame
+/// texture churn between [`look_at_the_card`] and [`Watcher::look`] does not trip
+/// [`tight`] or halve [`cache_scale`].
+#[cfg_attr(not(windows), allow(dead_code))]
+const PLUGIN_FRAME_SLACK: u64 = 128 << 20;
+
+/// Minimum free VRAM always kept on a discrete card even when BAE's own plug-in
+/// runners are active, so WDDM does not page dedicated memory into system RAM.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn card_hard_floor(total: u64, kept: u64) -> u64 {
+    (total / 10).max(512 << 20).min(kept)
+}
+
+/// Dedicated VRAM held by BAE's own plug-in runner processes (`pids`) from the
+/// per-process `users` snapshot, clamped to what is neither `bae.exe`'s own
+/// resident `here` nor `free` on the card.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn plugins_vram_of(users: &[(u32, u64)], pids: &[u32], total: u64, here: u64, free: u64) -> u64 {
+    let raw: u64 = users
+        .iter()
+        .filter(|&&(pid, bytes)| pids.contains(&pid) && bytes <= total)
+        .map(|&(_, bytes)| bytes)
+        .sum();
+    raw.min(total.saturating_sub(here.saturating_add(free)))
+}
+
+#[cfg(windows)]
+fn plugins_on_card(total: u64, here: u64, free: u64) -> u64 {
+    let pids = plugin_processes();
+    if pids.is_empty() {
+        return 0;
+    }
+    let users = system::graphics_card_users();
+    plugins_vram_of(&users, &pids, total, here, free)
+}
+
 /// What BAE may take of a graphics card of which it asked for `used` bytes, for all of
 /// that to stay on the card: a fifth of the card stays free. Windows starts to move memory
 /// out long before a card is full: on one of 24 GB of which other programs had 12, it left
 /// BAE 8.4 and moved up to 3 more away, with 3.5 still free. What is away the GPU reads
 /// over the bus, a hundred times slower, and the whole computer waits for it: an export of
 /// 14 s stood still for minutes. With 4.5 GB free it all came back by itself.
+///
+/// `plugins` is dedicated VRAM currently held by BAE's own plug-in runner children. Those
+/// runners are bounded and reclaimed by BAE itself, so while `card.away == 0` they may
+/// absorb the cushion between `total / 5` and [`card_hard_floor`] without pushing BAE's
+/// limit below its current resident VRAM (and without letting caches grow into that
+/// cushion). If free VRAM drops below [`card_hard_floor`], Windows moves memory away, or
+/// external programs crowd the card, BAE still shrinks immediately.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn room_on_card(used: u64, card: OnTheCard) -> u64 {
-    room_beside(used, card, card.total / 5)
+fn room_on_card(used: u64, card: OnTheCard, plugins: u64) -> u64 {
+    let kept = card.total / 5;
+    let strict = room_beside(used, card, kept);
+    if plugins == 0 || card.away > 0 {
+        return strict;
+    }
+    let here = used.saturating_sub(card.away);
+    let floor = card_hard_floor(card.total, kept);
+    let cushion = plugins.min(kept.saturating_sub(floor));
+    let soft = room_beside(used, card, kept.saturating_sub(cushion));
+    strict.max(soft.min(here.saturating_add(PLUGIN_FRAME_SLACK)))
 }
 
 /// [`room_on_card`] of a small one ([`bae_gpu::small_card`]). Nothing is moved for programs
 /// that are not there: in a laptop whose screen is on the processor's own graphics nobody
 /// else has any of it. Half of what others have stays free, for them to grow.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn room_on_small_card(used: u64, card: OnTheCard) -> u64 {
+fn room_on_small_card(used: u64, card: OnTheCard, plugins: u64) -> u64 {
+    let here = used.saturating_sub(card.away);
     let others = card
         .total
-        .saturating_sub(card.free + used.saturating_sub(card.away));
+        .saturating_sub(card.free.saturating_add(here).saturating_add(plugins));
     room_beside(used, card, (others / 2 + (64 << 20)).min(card.total / 5))
 }
 
@@ -159,9 +239,10 @@ const WANTED_FOR: Duration = Duration::from_secs(30);
 
 /// A plug-in could draw several frames at once with `bytes` of the graphics card free for
 /// another process of its. BAE makes that room by keeping fewer pictures it only might need
-/// again, where that is enough: one more process brings more than they do.
+/// again, where that is enough: one more process brings more than they do. Passing `0`
+/// clears the request once a runner has started.
 pub fn leave_on_card(bytes: u64) {
-    *WANTED.lock() = Some((Instant::now(), bytes));
+    *WANTED.lock() = (bytes > 0).then(|| (Instant::now(), bytes));
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -259,6 +340,7 @@ pub(crate) fn look_at_the_card() {
             card.free = card.free.min(total.saturating_sub(used));
             card.total = card.total.min(total);
         }
+        CARD_FREE.store(card.map_or(u64::MAX, |c| c.free), Ordering::Relaxed);
         let room = card.map_or(0, |card| {
             let away = card.away >= 256 << 20;
             let looks = if away {
@@ -275,9 +357,11 @@ pub(crate) fn look_at_the_card() {
                     "Windows moved GPU memory of BAE into the computer's"
                 );
             }
+            let here = used.saturating_sub(card.away);
+            let plugins = plugins_on_card(card.total, here, card.free);
             let room = match bae_gpu::small_card() {
-                true => room_on_small_card(used, card),
-                false => room_on_card(used, card),
+                true => room_on_small_card(used, card, plugins),
+                false => room_on_card(used, card, plugins),
             };
             room_with_plug_ins(wanted_on_card(), room, card.total)
         });
@@ -424,10 +508,16 @@ fn note_if_crowded(memory: GpuMemory) {
     if memory.used <= memory.limit() || memory.limit() >= own_limit {
         return;
     }
-    if SAID.swap(true, Ordering::Relaxed) {
+    if SAID.load(Ordering::Relaxed) {
         return;
     }
     let crowded = crowded(memory);
+    if crowded.others <= crowded.total / 8 {
+        return;
+    }
+    if SAID.swap(true, Ordering::Relaxed) {
+        return;
+    }
     tracing::warn!(
         used_mib = memory.used >> 20,
         limit_mib = memory.limit() >> 20,
@@ -445,18 +535,57 @@ pub fn crowded_now() -> Option<Crowded> {
 }
 
 fn crowded(memory: GpuMemory) -> Crowded {
-    let name = |pid| bae_platform::process::program_name(pid);
-    let ours = std::process::id();
+    let users = system::graphics_card_users();
+    let used = system::graphics_card_used().unwrap_or_default();
+    let plugins = plugin_processes();
+    crowded_with(
+        memory,
+        &users,
+        used,
+        std::process::id(),
+        &plugins,
+        bae_platform::process::program_name,
+    )
+}
+
+fn crowded_with(
+    memory: GpuMemory,
+    users: &[(u32, u64)],
+    used: u64,
+    ours: u32,
+    plugins: &[u32],
+    name: impl Fn(u32) -> Option<String>,
+) -> Crowded {
     // (A counter of a program can be nonsense: more than there is.)
-    let users: Vec<(u32, u64)> = (system::graphics_card_users().into_iter())
-        .filter(|&(pid, bytes)| pid != ours && bytes <= memory.total)
+    let valid = || {
+        users
+            .iter()
+            .copied()
+            .filter(|&(_, bytes)| bytes <= memory.total)
+    };
+    let own = valid()
+        .find(|&(pid, _)| pid == ours)
+        .map_or(memory.used, |(_, bytes)| bytes);
+    let of_plugins: u64 = valid()
+        .filter(|&(pid, _)| plugins.contains(&pid))
+        .map(|(_, bytes)| bytes)
+        .sum();
+    let other_users: Vec<(u32, u64)> = valid()
+        .filter(|&(pid, _)| pid != ours && !plugins.contains(&pid))
         .collect();
+    let max_other = other_users
+        .iter()
+        .map(|&(_, bytes)| bytes)
+        .max()
+        .unwrap_or(0);
     Crowded {
         total: memory.total,
-        others: (system::graphics_card_used().unwrap_or_default())
-            .saturating_sub(memory.used)
-            .max(users.first().map_or(0, |user| user.1)),
-        most: (users.iter()).find_map(|&(pid, bytes)| Some((name(pid)?, bytes))),
+        others: used
+            .saturating_sub(own.saturating_add(of_plugins))
+            .max(max_other),
+        most: other_users
+            .iter()
+            .find_map(|&(pid, bytes)| Some((name(pid)?, bytes))),
     }
 }
 
@@ -1246,17 +1375,134 @@ mod tests {
             away,
         };
         let fifth = 24 * gib / 5;
-        assert_eq!(room_on_card(0, card(12 * gib, 0)), 12 * gib - fifth);
-        assert!(room_on_card(0, card(12 * gib, 0)) < 8 * gib);
+        assert_eq!(room_on_card(0, card(12 * gib, 0), 0), 12 * gib - fifth);
+        assert!(room_on_card(0, card(12 * gib, 0), 0) < 8 * gib);
         // The same card, now that BAE has 9 GB there, 1.5 of them away.
         let away = 3 * gib / 2;
-        let full = room_on_card(9 * gib, card(9 * gib / 2, away));
+        let full = room_on_card(9 * gib, card(9 * gib / 2, away), 0);
         assert_eq!(full, 12 * gib - fifth);
         assert!(full < 9 * gib);
-        assert!(room_on_card(0, card(21 * gib, 0)) > 16 * gib);
+        assert!(room_on_card(0, card(21 * gib, 0), 0) > 16 * gib);
         // However full it is, a frame is drawn.
-        assert_eq!(room_on_card(gib / 2, card(gib, 0)), LEAST_ON_CARD);
-        assert_eq!(room_on_card(0, card(0, gib)), LEAST_ON_CARD);
+        assert_eq!(room_on_card(gib / 2, card(gib, 0), 0), LEAST_ON_CARD);
+        assert_eq!(room_on_card(0, card(0, gib), 0), LEAST_ON_CARD);
+    }
+
+    /// Spawning BAE's own `bae-aex-runner` children on an 8 GB GPU must not falsely drop
+    /// `room_on_card` below `bae.exe`'s own `used` (which would trip `TIGHT` and halve
+    /// `cache_scale`) while card free VRAM remains above the WDDM safety floor and nothing
+    /// has been paged away. Dropping below the safety floor, paging (`away > 0`), or true
+    /// external-program crowding must still shrink BAE's limit immediately.
+    #[test]
+    fn own_plugin_runners_do_not_self_throttle_room_on_card() {
+        let mib = 1u64 << 20;
+        let total = 8151 * mib;
+        let card = |free_mib, away_mib| OnTheCard {
+            total,
+            free: free_mib * mib,
+            away: away_mib * mib,
+        };
+        let bae_used = 2600 * mib;
+
+        // With 1391 MiB desktop + 2600 MiB bae.exe + 2960 MiB own runners -> 1200 MiB free:
+        // previously `(2600 + 1200) - 1630 = 2170 MiB < 2600 MiB` falsely triggered TIGHT.
+        let without_plugins = room_on_card(bae_used, card(1200, 0), 0);
+        assert!(without_plugins < bae_used, "{without_plugins}");
+        let with_plugins = room_on_card(bae_used, card(1200, 0), 2960 * mib);
+        assert!(
+            with_plugins >= bae_used && with_plugins <= bae_used + PLUGIN_FRAME_SLACK,
+            "with_plugins={}",
+            with_plugins / mib
+        );
+
+        // When plenty is free (> total/5), own runners do not inflate the growth ceiling
+        // above the normal `total/5` strict limit.
+        let roomy = room_on_card(bae_used, card(2575, 0), 1585 * mib);
+        assert_eq!(roomy, room_on_card(bae_used, card(2575, 0), 0));
+
+        // If free VRAM drops below the hard WDDM floor (~815 MiB on 8 GB), BAE still shrinks
+        // below `used` so an 8 GB card never OOMs or pages.
+        let near_oom = room_on_card(bae_used, card(600, 0), 3560 * mib);
+        assert!(near_oom < bae_used, "near_oom={}", near_oom / mib);
+
+        // If Windows has already moved BAE memory away (`away > 0`), shrink immediately.
+        let paged = room_on_card(bae_used, card(1200, 500), 2000 * mib);
+        assert!(paged < bae_used, "paged={}", paged / mib);
+
+        // If external programs hold 4000 MiB and own runners only hold 300 MiB, own runners
+        // cannot mask external crowding: BAE still backs off.
+        let external = room_on_card(bae_used, card(1251, 0), 300 * mib);
+        assert!(external < bae_used, "external={}", external / mib);
+
+        // On a small card, own runners do not inflate `others` or its `others / 2` reserve.
+        let small = OnTheCard {
+            total: 4096 * mib,
+            free: 1200 * mib,
+            away: 0,
+        };
+        assert!(
+            room_on_small_card(1500 * mib, small, 1000 * mib)
+                > room_on_small_card(1500 * mib, small, 0)
+        );
+
+        // `plugins_vram_of` sums only listed runner PIDs, ignores bogus >total readings,
+        // and clamps to `total - (here + free)`.
+        let users = [
+            (99, total + mib),
+            (10, 2600 * mib),
+            (20, 600 * mib),
+            (21, 900 * mib),
+            (30, 1200 * mib),
+        ];
+        assert_eq!(
+            plugins_vram_of(&users, &[20, 21, 99], total, 2600 * mib, 2500 * mib),
+            1500 * mib
+        );
+        assert_eq!(
+            plugins_vram_of(&users, &[20, 21], total, 2600 * mib, 5000 * mib),
+            551 * mib
+        );
+    }
+
+    #[test]
+    fn crowded_excludes_own_plugin_runners() {
+        let gib = 1u64 << 30;
+        let memory = GpuMemory {
+            used: 5 * gib / 2,
+            budget: 7 * gib,
+            total: 8 * gib,
+            beside: None,
+        };
+        // BAE (pid 1) = 2.5 GiB, own runners (pids 2, 3) = 2.5 GiB, dwm (pid 4) = 0.5 GiB.
+        let users = [(1, 5 * gib / 2), (2, 3 * gib / 2), (3, gib), (4, gib / 2)];
+        let name = |pid| {
+            Some(match pid {
+                2 | 3 => "bae-aex-runner".to_owned(),
+                4 => "dwm".to_owned(),
+                9 => "blender".to_owned(),
+                _ => return None,
+            })
+        };
+        let c = crowded_with(memory, &users, 11 * gib / 2, 1, &[2, 3], name);
+        assert_eq!(c.others, gib / 2);
+        assert!(c.others <= c.total / 8);
+        assert_eq!(c.most, Some(("dwm".into(), gib / 2)));
+
+        // When an external app genuinely crowds the card, it is still reported accurately.
+        let users_ext = [(9, 7 * gib / 2), (1, 2 * gib), (2, gib)];
+        let c_ext = crowded_with(memory, &users_ext, 13 * gib / 2, 1, &[2], name);
+        assert_eq!(c_ext.others, 7 * gib / 2);
+        assert!(c_ext.others > c_ext.total / 8);
+        assert_eq!(c_ext.most, Some(("blender".into(), 7 * gib / 2)));
+    }
+
+    #[test]
+    fn leave_on_card_zero_clears_wanted() {
+        let _alone = limits();
+        leave_on_card(2 << 30);
+        assert_eq!(wanted_on_card(), 2 << 30);
+        leave_on_card(0);
+        assert_eq!(wanted_on_card(), 0);
     }
 
     /// A laptop's card of 2 GB (an MX150: 1.96 GB, of which Windows gives a program 1.69) with
@@ -1275,10 +1521,10 @@ mod tests {
             total: 2007 * mib,
             beside: None,
         };
-        let before = memory.limit_with(80, room_on_card(0, card(2007)), false);
+        let before = memory.limit_with(80, room_on_card(0, card(2007), 0), false);
         assert_eq!(before / mib, 1380);
         let limit = |percent, free| {
-            let room = room_on_small_card(0, card(free));
+            let room = room_on_small_card(0, card(free), 0);
             memory.limit_with(percent, room, true) / mib
         };
         assert_eq!(limit(95, 2007), 1587);

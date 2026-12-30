@@ -1911,6 +1911,23 @@ pub fn graphics_card_total() -> Option<u64> {
     None
 }
 
+/// Last observed free dedicated VRAM on the rendering graphics card, where the system tells.
+pub fn graphics_card_free() -> Option<u64> {
+    #[cfg(feature = "media")]
+    return bae_media::memory::graphics_card_free();
+    #[cfg(not(feature = "media"))]
+    None
+}
+
+/// Registers the callback that lists process IDs of BAE's own plug-in runners so GPU memory
+/// accounting does not treat them as external programs.
+pub fn set_plugin_processes(f: fn() -> Vec<u32>) {
+    #[cfg(feature = "media")]
+    bae_media::memory::set_plugin_processes(f);
+    #[cfg(not(feature = "media"))]
+    let _ = f;
+}
+
 /// A plug-in wants `bytes` of the graphics card free for one more process of its: BAE keeps
 /// fewer pictures for later.
 pub fn leave_on_card(bytes: u64) {
@@ -2119,8 +2136,6 @@ mod tests {
         assert_eq!(seen, (true, true, false));
         assert!(frame_wanted().is_none());
     }
-
-    use super::*;
 
     #[test]
     fn registry_ids_have_no_whitespace() {

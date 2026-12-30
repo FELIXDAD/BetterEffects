@@ -215,21 +215,31 @@ struct Ahead {
     /// start: the plug-in renders no more ahead.
     off: bool,
     /// Comp time whose ahead slots are being planned (`starts_ahead`), the
-    /// distinct effect instances seen at this and the previous comp time, and
-    /// the `(effect, future_time)` slots already reserved during this plan.
+    /// distinct effect instances seen at this and the previous comp time,
+    /// active `(effect, source_time, target_time)` reservations, all
+    /// `(effect, source_time, target_time)` slots already reserved during this
+    /// plan, and `(effect, time)` nodes already planned to consume an ahead
+    /// frame during this plan.
     planned_at: Option<Time>,
     planned_effects: Vec<PrimPath>,
     prev_effects: Vec<PrimPath>,
-    planned_keys: Vec<(PrimPath, Time)>,
+    planned_keys: Vec<(PrimPath, Time, Time)>,
+    planned_seen: Vec<(PrimPath, Time, Time)>,
+    planned_consumed: Vec<(PrimPath, Time)>,
 }
 
 impl Ahead {
-    /// Records `effect` planning at `at` and returns how many distinct
-    /// instances of this plug-in are active across this and the previous frame.
-    fn note_plan(&mut self, effect: &PrimPath, at: Time) -> usize {
-        if self.planned_at != Some(at) {
+    /// Records `effect` planning at `at` (`aside == false`: root comp frame,
+    /// starting a new plan when `at` advances; `aside == true`: upstream
+    /// stacked effect planned inside a downstream effect's `starts_ahead`
+    /// during the same frame) and returns how many distinct instances of this
+    /// plug-in are active across this and the previous frame.
+    fn note_plan(&mut self, effect: &PrimPath, at: Time, aside: bool) -> usize {
+        if !aside && self.planned_at != Some(at) {
             self.prev_effects = std::mem::take(&mut self.planned_effects);
             self.planned_keys.clear();
+            self.planned_seen.clear();
+            self.planned_consumed.clear();
             self.planned_at = Some(at);
         }
         if !self.planned_effects.contains(effect) {
@@ -254,7 +264,11 @@ impl Ahead {
     /// How many future frames `effect` should request from `ahead` at `now`.
     /// When `for_plan` is true, reserves those slots against `ready` so
     /// multiple instances sharing one plug-in pool do not pre-render more
-    /// upstream frames than ready runners exist.
+    /// upstream frames than ready runners exist. When `aside` is true (an
+    /// upstream stacked effect planned at a future `now` inside a downstream
+    /// effect's `starts_ahead`), preserves the root frame's plan state,
+    /// accounts for slots consumed at `now`, and prevents duplicate
+    /// reservations across stacked effects.
     fn select_times(
         &mut self,
         effect: &PrimPath,
@@ -262,6 +276,7 @@ impl Ahead {
         candidates: &[Time],
         turn: Option<bool>,
         for_plan: bool,
+        aside: bool,
     ) -> Vec<Time> {
         if self.off {
             return Vec::new();
@@ -270,7 +285,7 @@ impl Ahead {
         // leave pre-rendered upstream inputs unused.
         let ready = self.runners.saturating_sub(self.leaving.len());
         let siblings = if for_plan {
-            self.note_plan(effect, now)
+            self.note_plan(effect, now, aside)
         } else {
             self.siblings(effect)
         };
@@ -284,14 +299,42 @@ impl Ahead {
             // One beside this frame, or none.
             Some(turn) => share.min(usize::from(turn)),
         };
-        let limit = if for_plan {
-            let busy_future = self.frames.iter().filter(|f| f.time != now).count();
-            let other_planned = self
-                .planned_keys
+        if for_plan {
+            // Re-planning the same `(effect, now)` is idempotent.
+            self.planned_keys
+                .retain(|(e, src, _)| !(e == effect && *src == now));
+            self.planned_seen
+                .retain(|(e, src, _)| !(e == effect && *src == now));
+            if aside {
+                // Planning `(effect, now)` inside a downstream effect's
+                // `starts_ahead` means this node will consume any earlier
+                // reservation targeting `(effect, now)` during this frame.
+                self.planned_keys
+                    .retain(|(e, _, target)| !(e == effect && *target == now));
+            }
+            if !self
+                .planned_consumed
                 .iter()
-                .filter(|(e, _)| e != effect)
+                .any(|(e, t)| e == effect && *t == now)
+            {
+                self.planned_consumed.push((effect.clone(), now));
+            }
+        }
+        let limit = if for_plan {
+            let busy_future = self
+                .frames
+                .iter()
+                .filter(|f| {
+                    !(f.effect == *effect && f.time == now)
+                        && !self
+                            .planned_consumed
+                            .iter()
+                            .any(|(e, t)| *e == f.effect && *t == f.time)
+                        && self.planned_at.is_none_or(|pt| f.time != pt)
+                })
                 .count();
-            runners.min(ready.saturating_sub(busy_future + other_planned))
+            let active_planned = self.planned_keys.len();
+            runners.min(ready.saturating_sub(busy_future + active_planned))
         } else {
             runners
         };
@@ -303,14 +346,19 @@ impl Ahead {
                     .frames
                     .iter()
                     .any(|f| f.effect == *effect && f.time == **t)
+                    && (!for_plan
+                        || !self
+                            .planned_seen
+                            .iter()
+                            .any(|(e, _, seen)| e == effect && seen == *t))
             })
             .take(limit)
             .copied()
             .collect();
         if for_plan {
-            self.planned_keys.retain(|(e, _)| e != effect);
             for &t in &times {
-                self.planned_keys.push((effect.clone(), t));
+                self.planned_keys.push((effect.clone(), now, t));
+                self.planned_seen.push((effect.clone(), now, t));
             }
         }
         times
@@ -680,13 +728,15 @@ fn card_has_room(each: Option<u64>) -> bool {
         return true;
     };
     let fits = room_on_card(total, bae_platform::memory::graphics_card_used(), each);
-    // (A larger card has room, unless another program holds most of it.)
-    if !fits && total < 16 << 30 {
+    let tight = bae_render::effect::card_is_tight();
+    // (A larger card has room, unless another program holds most of it. Do not
+    // keep refreshing the request while BAE is already tight and giving memory back.)
+    if !fits && !tight && total < 16 << 30 {
         // So much more that what BAE draws meanwhile does not take it again.
         bae_render::effect::leave_on_card(least_left(total, each) + (1 << 28));
     }
     // (BAE is over what it may have there: it gives that back first.)
-    fits && (total >= 16 << 30 || !bae_render::effect::card_is_tight())
+    fits && (total >= 16 << 30 || !tight)
 }
 
 /// The same for a card of `total` bytes of which so many are `used`, when one runner of
@@ -1021,17 +1071,20 @@ fn give_memory_back() -> bool {
 /// renders frames ahead in (measurements; default [`pool_size`]'s rule).
 pub const RUNNERS_ENV: &str = "BAE_AEX_RUNNERS";
 
+fn env_runners() -> Option<usize> {
+    std::env::var(RUNNERS_ENV)
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|n| *n > 0)
+}
+
 /// Runners an MFR-safe plug-in renders frames in at once: half the cores,
 /// one per 2 GiB of memory, at most eight ([`bae_gpu::level`]), with the frames in flight (input
 /// and output, `frame_bytes` each) in 1/16 of memory; as far as there is room
 /// for what they hold ([`room_for`]). Without a known memory size, one. (CC Particle
 /// World at 1080p on 12 cores: 135 ms a frame in one, 45 in four, 35 in six.)
 fn pool_size(frame_bytes: usize) -> usize {
-    if let Some(n) = std::env::var(RUNNERS_ENV)
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .filter(|n| *n > 0)
-    {
+    if let Some(n) = env_runners() {
         return n;
     }
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) / 2;
@@ -1040,6 +1093,64 @@ fn pool_size(frame_bytes: usize) -> usize {
     let by_frames = (memory / 16 / frame_bytes.max(1) as u64) as usize;
     let most = bae_gpu::level::now().plug_in_processes;
     cores.min(by_memory).min(by_frames).clamp(1, most.max(1))
+}
+
+/// Maximum total runners (own + ahead) for one plug-in given the graphics
+/// card's dedicated VRAM (`card_total`), last observed free VRAM (`card_free`),
+/// whether the plug-in runs on the CPU alone (`off_card`), measured peak
+/// dedicated VRAM per runner (`card_each`), and how many ahead-runners this
+/// plug-in already has alive (`current_ahead`).
+///
+/// CPU-only plug-ins (`off_card == true`) and GPUs without dedicated VRAM
+/// (`None` or `< 2 GiB`) are uncapped here so only CPU cores and system RAM
+/// bound them. On `<= 8 GB` discrete GPUs (`< 9 GiB`), GPU plug-ins stay within
+/// a quarter of dedicated VRAM and at most 3 total runners (2 on `< 6 GiB`),
+/// further capped by live VRAM headroom above [`CARD_ROOM`] once measured.
+fn gpu_pool_cap(
+    card_total: Option<u64>,
+    card_free: Option<u64>,
+    off_card: bool,
+    card_each: Option<u64>,
+    current_ahead: usize,
+) -> usize {
+    if off_card {
+        return usize::MAX;
+    }
+    let Some(total) = card_total.filter(|&total| total >= 2 << 30) else {
+        return usize::MAX;
+    };
+    let small_vram = total < 9 << 30;
+    let budget = if small_vram { total / 4 } else { total / 3 };
+    let hard_cap = if total < 6 << 30 {
+        2
+    } else if small_vram {
+        3
+    } else {
+        usize::MAX
+    };
+    let Some(each) = card_each else {
+        // Before any runner's VRAM is measured, allow one ahead-runner attempt
+        // so `draws_off_the_card()` can measure the own runner and immediately
+        // unlock CPU-only plug-ins.
+        return hard_cap.min(2);
+    };
+    if each < OFF_THE_CARD {
+        return hard_cap;
+    }
+    let by_total = ((budget / each) as usize).clamp(1, hard_cap);
+    let Some(free) = card_free else {
+        return by_total;
+    };
+    // Additional GPU runners beyond the first ahead-runner attempt must fit in
+    // free VRAM above `CARD_ROOM` (keeping at least 2 when `by_total >= 2` so
+    // `card_has_room()` can still ask BAE via `leave_on_card` to trim caches).
+    let headroom = free.saturating_sub(CARD_ROOM);
+    let more = (headroom / each) as usize;
+    let by_free = 1usize
+        .saturating_add(current_ahead)
+        .saturating_add(more)
+        .max(2);
+    by_total.min(by_free)
 }
 
 /// The processes plug-ins draw in now.
@@ -1052,6 +1163,23 @@ pub fn processes() -> Vec<u32> {
         .chain(ahead)
         .filter(|pid| ![0, NO_PROCESS].contains(pid));
     all.collect()
+}
+
+/// All `bae-aex-runner` process IDs owned by BAE (effect runners and resident
+/// general plug-ins).
+fn all_processes() -> Vec<u32> {
+    let mut pids = processes();
+    pids.extend(crate::stay::processes());
+    pids
+}
+
+/// Registers BAE's own plug-in runner PIDs with `bae-media` so card VRAM
+/// accounting and crowded-GPU notices do not treat own runners as other apps.
+pub(crate) fn register_plugin_processes() {
+    static REGISTERED: std::sync::Once = std::sync::Once::new();
+    REGISTERED.call_once(|| {
+        bae_render::effect::set_plugin_processes(all_processes);
+    });
 }
 
 /// Memory the runners of all effects hold that are not for rendering ahead.
@@ -1192,6 +1320,31 @@ fn few_runners() -> usize {
 }
 
 impl Plugin {
+    /// Maximum total runners (own + ahead) for this plug-in, combining the
+    /// CPU/RAM/level pool rule with the VRAM-aware discrete GPU cap.
+    fn pool_size(&self, frame_bytes: usize) -> usize {
+        if let Some(n) = env_runners() {
+            return n;
+        }
+        let base = pool_size(frame_bytes);
+        if !ONE_BY_ONE {
+            return base;
+        }
+        let off_card = self.off_card.load(std::sync::atomic::Ordering::Relaxed);
+        let current_ahead = {
+            let ahead = self.ahead.lock();
+            ahead.runners.saturating_sub(ahead.leaving.len())
+        };
+        let cap = gpu_pool_cap(
+            bae_render::effect::graphics_card_total(),
+            bae_render::effect::graphics_card_free(),
+            off_card,
+            self.card_each(),
+            current_ahead,
+        );
+        base.min(cap).max(1)
+    }
+
     /// Dedicated GPU memory previously measured on a runner of this plug-in.
     fn card_each(&self) -> Option<u64> {
         match self.card_weighs.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1352,6 +1505,7 @@ impl Plugin {
         &self,
         start: fn(&std::path::Path, &std::path::Path) -> Result<Runner, RunnerError>,
     ) -> Result<Runner, RunnerError> {
+        register_plugin_processes();
         // Of runners whose first frames follow one another at once, every
         // fourth takes 2 s more (on Windows 30 s were seen); with 100 ms
         // between them none does.
@@ -1561,6 +1715,8 @@ impl Plugin {
                 return Err(e.to_string());
             }
         }
+        self.pid
+            .store(runner.pid(), std::sync::atomic::Ordering::Relaxed);
         state.runner = Some(runner);
         state.memory = None;
         Ok(())
@@ -1577,6 +1733,7 @@ impl Plugin {
         }
         tracing::info!("{}: its runner grew too large, another starts", self.name);
         self.holds.store(0, std::sync::atomic::Ordering::Relaxed);
+        self.pid.store(0, std::sync::atomic::Ordering::Relaxed);
         state.memory = None;
         let runner = state.runner.take();
         // The GPU may still read its last frame.
@@ -1780,9 +1937,16 @@ impl Plugin {
                 });
             ahead.leaving = stay;
             let old: Vec<_> = old.into_iter().chain(gone).collect();
+            let stopped_pids: Vec<u32> = old.iter().map(|((r, _), _)| r.pid()).collect();
             for _ in &old {
                 Self::release_ahead(&mut ahead, slots);
                 ahead.runners -= 1;
+            }
+            if !stopped_pids.is_empty() {
+                let order = std::sync::atomic::Ordering::Relaxed;
+                AHEAD_RUNNERS
+                    .lock()
+                    .retain(|r| !stopped_pids.contains(&r.pid.load(order)));
             }
             stopped.extend(old.into_iter().map(|((r, _), _)| r));
         }
@@ -1796,6 +1960,7 @@ impl Plugin {
         {
             state.memory = None;
             self.holds.store(0, std::sync::atomic::Ordering::Relaxed);
+            self.pid.store(0, std::sync::atomic::Ordering::Relaxed);
             stopped.push(runner);
             bae_render::effect::readiness_lost();
         }
@@ -1927,6 +2092,9 @@ impl Plugin {
                 warm.run(&mut runner);
                 if ONE_BY_ONE && runner.alive() && !self.off_card.load(Relaxed) {
                     let _ = self.measure_card(runner.pid());
+                    // Clear any pending `leave_on_card` cache-trim request once the
+                    // runner has started so it does not keep squeezing BAE for 30 s.
+                    bae_render::effect::leave_on_card(0);
                 }
                 timing!(
                     "{}: runner to render ahead started and loaded in {}, warmed up in {}",
@@ -2990,7 +3158,14 @@ impl AexEffect {
             (None, next) => Some(next.is_some_and(two)),
         };
         let mut ahead = self.plugin.ahead.lock();
-        ahead.select_times(&params.effect.path, now, params.ahead, turn, for_plan)
+        ahead.select_times(
+            &params.effect.path,
+            now,
+            params.ahead,
+            turn,
+            for_plan,
+            params.aside,
+        )
     }
 
     /// Its frames, for [`TRIAL`].
@@ -3034,7 +3209,7 @@ impl AexEffect {
             let card = gpu.adapter_info();
             format!("{len} {modified} {} {}", card.name, card.driver_info)
         });
-        if params.aside || !self.can_render_ahead(params) {
+        if !self.can_render_ahead(params) {
             return;
         }
         let of = self.of(params);
@@ -3147,12 +3322,11 @@ impl AexEffect {
         depth: Depth,
         output_roi: IRect,
     ) -> Result<(), String> {
-        if params.aside {
-            // (The rendered comp's own frames say which are wanted.)
+        if params.aside && params.ahead.is_empty() {
+            // (Out-of-stream aside reads such as Echo have no ahead window.)
             return Ok(());
         }
-        let mut window = params.ahead.to_vec();
-        window.push(params.comp_time);
+        let window = ahead_keep_window(params.comp_time, params.ahead, params.aside);
         self.plugin.drop_unwanted(&params.effect.path, &window);
         let at_once = self.at_once(params);
         // Its frames take long enough for another process to matter.
@@ -3166,7 +3340,7 @@ impl AexEffect {
         }
         let times = self.ahead_times(params, false);
         if slow && self.renders_ahead(params) {
-            let pool = pool_size(self.frame_bytes(params)) - 1;
+            let pool = self.plugin.pool_size(self.frame_bytes(params)) - 1;
             let pool = match at_once {
                 Some(AtOnce::Many) => pool,
                 _ => pool.min(1),
@@ -3630,13 +3804,24 @@ impl AexEffect {
             asked: Self::asked(params, s),
         };
         let values = self.values(params, s);
-        // If this frame's ahead job is already finished, collect it first so
+        // If this frame's ahead job is already finished — or no other runner is
+        // currently idle while this frame is in flight — collect it first so
         // its runner immediately returns to `idle` and can start the next frame
-        // without blocking.
-        let finished_now = self.plugin.ahead.lock().frames.iter().any(|f| {
-            f.effect == params.effect.path && f.time == params.comp_time && f.job.is_finished()
-        });
-        let (taken, ahead_ms, wait_ms) = if finished_now {
+        // in `render_ahead`.
+        let take_first = {
+            let ahead = self.plugin.ahead.lock();
+            let mut has_frame = false;
+            let mut finished = false;
+            for f in &ahead.frames {
+                if f.effect == params.effect.path && f.time == params.comp_time {
+                    has_frame = true;
+                    finished = f.job.is_finished();
+                    break;
+                }
+            }
+            has_frame && (finished || ahead.idle.is_empty())
+        };
+        let (taken, ahead_ms, wait_ms) = if take_first {
             let taken = self.take_ahead(ctx, params, &values, &frame, out)?;
             let take_done = Instant::now();
             if let Err(e) = self.render_ahead(ctx, params, depth, output_roi) {
@@ -3916,6 +4101,31 @@ static LISTS: Mutex<VecDeque<Made>> = Mutex::new(VecDeque::new());
 
 /// A frame has a few: its own, and those of the frames that come next.
 const LISTS_KEPT: usize = 12;
+
+/// How many earlier steps behind `now` an `aside` stacked effect retains in
+/// `Ahead::frames` when calling `drop_unwanted`, so sibling nodes of the same
+/// effect in the same frame graph (e.g. `FX1(T)` and `FX1(T+1)` while `FX1(T+2)`
+/// executes) are never discarded if scheduled out of order.
+const STACK_LOOKBACK: i64 = 8;
+
+/// Comp times to retain in `Ahead::frames` when rendering at `now` with `ahead`.
+fn ahead_keep_window(now: Time, ahead: &[Time], aside: bool) -> Vec<Time> {
+    let extra = if aside { STACK_LOOKBACK as usize } else { 0 };
+    let mut window = Vec::with_capacity(ahead.len() + 1 + extra);
+    window.extend_from_slice(ahead);
+    window.push(now);
+    if aside && let Some(&next) = ahead.first() {
+        let step = next.flicks().saturating_sub(now.flicks());
+        if step != 0 {
+            for k in 1..=STACK_LOOKBACK {
+                if let Some(earlier) = now.flicks().checked_sub(step.saturating_mul(k)) {
+                    window.push(Time::from_flicks(earlier));
+                }
+            }
+        }
+    }
+    window
+}
 
 /// Milliseconds since `t`, for [`timing!`].
 fn ms(t: Instant) -> String {
@@ -6667,14 +6877,24 @@ mod tests {
 
         // Runners still starting up must not trigger upstream pre-renders.
         ahead.starting = 2;
-        assert!(ahead.select_times(&e1, t0, &next, None, true).is_empty());
+        assert!(
+            ahead
+                .select_times(&e1, t0, &next, None, true, false)
+                .is_empty()
+        );
 
         // Single active instance with 2 ready runners gets both slots.
         ahead.starting = 0;
         ahead.runners = 2;
-        assert_eq!(ahead.select_times(&e1, t0, &next, None, true), &next[..2]);
+        assert_eq!(
+            ahead.select_times(&e1, t0, &next, None, true, false),
+            &next[..2]
+        );
         // Re-planning the same instance at the same time is idempotent.
-        assert_eq!(ahead.select_times(&e1, t0, &next, None, true), &next[..2]);
+        assert_eq!(
+            ahead.select_times(&e1, t0, &next, None, true, false),
+            &next[..2]
+        );
 
         // Three sibling instances sharing 2 ready runners: first two get 1 slot
         // each, third gets 0 instead of forcing wasted upstream renders.
@@ -6684,10 +6904,13 @@ mod tests {
             Time::from_seconds(4.0),
             Time::from_seconds(5.0),
         ];
-        assert_eq!(ahead.select_times(&e1, t1, &next1, None, true), &next1[..2]);
+        assert_eq!(
+            ahead.select_times(&e1, t1, &next1, None, true, false),
+            &next1[..2]
+        );
         // Once all 3 siblings are seen on t1, advancing to t2 splits 3 runners evenly (1 each).
-        let _ = ahead.select_times(&e2, t1, &next1, None, true);
-        let _ = ahead.select_times(&e3, t1, &next1, None, true);
+        let _ = ahead.select_times(&e2, t1, &next1, None, true, false);
+        let _ = ahead.select_times(&e3, t1, &next1, None, true, false);
         ahead.runners = 3;
         let t2 = Time::from_seconds(3.0);
         let next2 = [
@@ -6695,8 +6918,228 @@ mod tests {
             Time::from_seconds(5.0),
             Time::from_seconds(6.0),
         ];
-        assert_eq!(ahead.select_times(&e1, t2, &next2, None, true), &[next2[0]]);
-        assert_eq!(ahead.select_times(&e2, t2, &next2, None, true), &[next2[0]]);
-        assert_eq!(ahead.select_times(&e3, t2, &next2, None, true), &[next2[0]]);
+        assert_eq!(
+            ahead.select_times(&e1, t2, &next2, None, true, false),
+            &[next2[0]]
+        );
+        assert_eq!(
+            ahead.select_times(&e2, t2, &next2, None, true, false),
+            &[next2[0]]
+        );
+        assert_eq!(
+            ahead.select_times(&e3, t2, &next2, None, true, false),
+            &[next2[0]]
+        );
+    }
+
+    /// Discrete GPUs `<= 8 GB` bound GPU plug-in runner pools using VRAM budget,
+    /// measured per-runner peak VRAM (`card_each`), and live free-VRAM headroom,
+    /// while CPU-only (`off_card == true`) plug-ins and non-discrete GPUs stay
+    /// uncapped by VRAM.
+    #[test]
+    fn gpu_pool_cap_bounds_small_cards_and_leaves_cpu_only_uncapped() {
+        let mib = 1u64 << 20;
+        let gib = 1u64 << 30;
+        let rtx_5060 = 8151 * mib;
+
+        // CPU-only plug-ins (`draws_off_the_card() == true`) are never VRAM-capped.
+        assert_eq!(
+            gpu_pool_cap(Some(rtx_5060), Some(2 * gib), true, Some(0), 0),
+            usize::MAX
+        );
+        assert_eq!(
+            gpu_pool_cap(Some(4 * gib), Some(gib), true, Some(10 * mib), 0),
+            usize::MAX
+        );
+        // Unknown or integrated (< 2 GiB) GPUs are uncapped here (bounded by system RAM).
+        assert_eq!(
+            gpu_pool_cap(None, None, false, Some(500 * mib), 0),
+            usize::MAX
+        );
+        assert_eq!(
+            gpu_pool_cap(Some(512 * mib), Some(256 * mib), false, Some(500 * mib), 0),
+            usize::MAX
+        );
+
+        // Unmeasured plug-in on 8 GB: allow 1 ahead-runner attempt (2 total) so
+        // `draws_off_the_card()` can measure the own runner and uncap CPU-only plug-ins.
+        assert_eq!(
+            gpu_pool_cap(Some(rtx_5060), Some(3 * gib), false, None, 0),
+            2
+        );
+
+        // 8 GB RTX 5060: light/medium GPU plug-ins cap at 3 total (1 own + 2 ahead),
+        // heavy plug-ins drop to 2 or 1 as `card_each` grows.
+        assert_eq!(
+            gpu_pool_cap(Some(rtx_5060), Some(3 * gib), false, Some(200 * mib), 0),
+            3
+        );
+        assert_eq!(
+            gpu_pool_cap(Some(rtx_5060), Some(3 * gib), false, Some(500 * mib), 0),
+            3
+        );
+        assert_eq!(
+            gpu_pool_cap(Some(rtx_5060), Some(4 * gib), false, Some(900 * mib), 0),
+            2
+        );
+        assert_eq!(
+            gpu_pool_cap(Some(rtx_5060), Some(4 * gib), false, Some(1500 * mib), 0),
+            1
+        );
+
+        // Live free-VRAM headroom prevents spawning a 2nd ahead-runner (3rd total)
+        // when headroom above `CARD_ROOM` (1.5 GiB) cannot fit another 500 MiB runner.
+        assert_eq!(
+            gpu_pool_cap(Some(rtx_5060), Some(1800 * mib), false, Some(500 * mib), 1),
+            2
+        );
+        // With 2.1 GiB free (600 MiB above CARD_ROOM), 1 more 500 MiB runner fits -> 3.
+        assert_eq!(
+            gpu_pool_cap(Some(rtx_5060), Some(2100 * mib), false, Some(500 * mib), 1),
+            3
+        );
+
+        // 4 GB card caps GPU plug-ins at 2 total (1 own + 1 ahead) or 1 if heavy.
+        assert_eq!(
+            gpu_pool_cap(Some(4 * gib), Some(2500 * mib), false, Some(400 * mib), 0),
+            2
+        );
+        assert_eq!(
+            gpu_pool_cap(Some(4 * gib), Some(2500 * mib), false, Some(700 * mib), 0),
+            1
+        );
+
+        // Larger cards (12 GB / 24 GB) allow full CPU/RAM parallelism for normal GPU plug-ins.
+        assert!(gpu_pool_cap(Some(12 * gib), Some(6 * gib), false, Some(500 * mib), 0) >= 8);
+        assert_eq!(
+            gpu_pool_cap(Some(12 * gib), Some(6 * gib), false, Some(1500 * mib), 0),
+            2
+        );
+        assert!(gpu_pool_cap(Some(24 * gib), Some(14 * gib), false, Some(1024 * mib), 0) >= 8);
+    }
+
+    /// Simulates stacked `.aex` effects across both separate plug-ins (`FX1 -> FX2`)
+    /// and two instances sharing one plug-in pool (`Looks 1 -> Looks 2`), verifying
+    /// upstream effects keep scheduling ahead-frames when pulled via `aside = true`
+    /// without duplicate reservations, slot starvation, or out-of-order discard.
+    #[test]
+    fn stacked_aex_ahead_planning_avoids_starvation_and_duplicates() {
+        let t = |n: i64| Time::from_seconds(n as f64);
+        let dummy_frame = |effect: &PrimPath, time: Time| AheadFrame {
+            effect: effect.clone(),
+            time,
+            values: Vec::new(),
+            kept: 0,
+            masks: Vec::new(),
+            document: None,
+            frame: default_warm_up(0).frame,
+            output: IRect::new(0, 0, 1, 1),
+            at: 0,
+            job: std::thread::spawn(|| -> Rendered { (None, Ok(Default::default()), None) }),
+            started: Instant::now(),
+        };
+
+        // 1. Separate stacked plug-ins: FX1 (2 ready) -> FX2 (2 ready).
+        let fx1: PrimPath = "/comp/layers/l62/effects/fx1".parse().unwrap();
+        let mut a1 = Ahead {
+            runners: 2,
+            ..Ahead::default()
+        };
+        let next0 = [t(1), t(2), t(3), t(4), t(5), t(6)];
+        // Cold start frame t=0: FX1(0) reserves [1, 2]; then FX2(0)'s starts_ahead plans
+        // FX1(1) (consumes 1, reserves only [3]) and FX1(2) (consumes 2, reserves only [4]).
+        assert_eq!(
+            a1.select_times(&fx1, t(0), &next0, None, true, false),
+            [t(1), t(2)]
+        );
+        assert_eq!(
+            a1.select_times(&fx1, t(1), &next0[1..], None, true, true),
+            [t(3)]
+        );
+        assert_eq!(
+            a1.select_times(&fx1, t(2), &next0[2..], None, true, true),
+            [t(4)]
+        );
+        // Re-planning FX1(2) at the same time is idempotent and does not duplicate [4].
+        assert_eq!(
+            a1.select_times(&fx1, t(2), &next0[2..], None, true, true),
+            [t(4)]
+        );
+
+        // Steady state frame t=1: FX1 has [3, 4] in flight. FX1(1) (which LayerCache will
+        // prune) requests nothing; FX1(3) (pulled by FX2(1)'s starts_ahead) consumes 3 and
+        // immediately requests [5], preventing upstream starvation!
+        a1.frames.push(dummy_frame(&fx1, t(3)));
+        a1.frames.push(dummy_frame(&fx1, t(4)));
+        let next1 = [t(2), t(3), t(4), t(5), t(6), t(7)];
+        assert!(
+            a1.select_times(&fx1, t(1), &next1, None, true, false)
+                .is_empty()
+        );
+        assert_eq!(
+            a1.select_times(&fx1, t(3), &next1[2..], None, true, true),
+            [t(5)]
+        );
+
+        // 2. Stacked instances of the SAME plug-in (`Looks 1 -> Looks 2`) sharing 2 ready
+        //    runners (1 each): both stay 100% pipelined in steady state!
+        let looks1: PrimPath = "/comp/layers/l62/effects/looks1".parse().unwrap();
+        let looks2: PrimPath = "/comp/layers/l62/effects/looks2".parse().unwrap();
+        let mut looks = Ahead {
+            runners: 2,
+            planned_at: Some(t(1)),
+            planned_effects: vec![looks1.clone(), looks2.clone()],
+            ..Ahead::default()
+        };
+        looks.frames.push(dummy_frame(&looks1, t(3)));
+        looks.frames.push(dummy_frame(&looks2, t(2)));
+        let next2 = [t(3), t(4), t(5), t(6)];
+        // Looks 1(2) already has t=3 in flight -> [].
+        assert!(
+            looks
+                .select_times(&looks1, t(2), &next2, None, true, false)
+                .is_empty()
+        );
+        // Looks 2(2) consumes t=2 and reserves t=3.
+        assert_eq!(
+            looks.select_times(&looks2, t(2), &next2, None, true, false),
+            [t(3)]
+        );
+        // Looks 1(3) (planned inside Looks 2(2)'s starts_ahead with aside=true) consumes t=3
+        // without wiping Looks 2's plan, and reserves t=4!
+        assert_eq!(
+            looks.select_times(&looks1, t(3), &next2[1..], None, true, true),
+            [t(4)]
+        );
+        // Advance to frame t=3: Looks 1 has t=4, Looks 2 has t=3 -> stays pipelined!
+        looks.frames.clear();
+        looks.frames.push(dummy_frame(&looks1, t(4)));
+        looks.frames.push(dummy_frame(&looks2, t(3)));
+        let next3 = [t(4), t(5), t(6), t(7)];
+        assert!(
+            looks
+                .select_times(&looks1, t(3), &next3, None, true, false)
+                .is_empty()
+        );
+        assert_eq!(
+            looks.select_times(&looks2, t(3), &next3, None, true, false),
+            [t(4)]
+        );
+        assert_eq!(
+            looks.select_times(&looks1, t(4), &next3[1..], None, true, true),
+            [t(5)]
+        );
+
+        // 3. `ahead_keep_window` retains earlier sibling times within the same graph for
+        //    `aside=true` (both forward and reverse playback) while dropping far-away seeks.
+        let fwd = ahead_keep_window(t(3), &[t(4), t(5)], true);
+        assert!(fwd.contains(&t(1)) && fwd.contains(&t(2)) && fwd.contains(&t(3)));
+        assert!(fwd.contains(&t(4)) && fwd.contains(&t(5)));
+        assert!(!fwd.contains(&t(100)));
+        let rev = ahead_keep_window(t(10), &[t(9), t(8)], true);
+        assert!(rev.contains(&t(11)) && rev.contains(&t(12)) && rev.contains(&t(9)));
+        assert!(!rev.contains(&t(100)));
+        let root = ahead_keep_window(t(3), &[t(4), t(5)], false);
+        assert_eq!(root, [t(4), t(5), t(3)]);
     }
 }
