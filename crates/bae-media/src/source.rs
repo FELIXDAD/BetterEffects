@@ -5,7 +5,7 @@
 use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use bae_gpu::GpuError;
 use bae_model::ColdSort;
@@ -375,7 +375,12 @@ impl fmt::Debug for dyn MediaFormat {
 #[derive(Clone, Default)]
 pub struct MediaFormats {
     formats: Vec<Arc<dyn MediaFormat>>,
+    // Explicit lists stay closed. Import, playback and the file picker can be
+    // created before the background scan has finished.
+    installed: bool,
 }
+
+static INSTALLED: OnceLock<Vec<Arc<dyn MediaFormat>>> = OnceLock::new();
 
 impl fmt::Debug for MediaFormats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -393,7 +398,39 @@ type OpenedSource = (Box<dyn MediaSource>, Option<ImageSequenceSource>);
 impl MediaFormats {
     /// The formats compiled into this crate for the current platform.
     pub fn builtin() -> Self {
-        Self::from_formats(crate::builtin_formats())
+        let mut formats = Self::from_formats(crate::builtin_formats());
+        formats.installed = true;
+        formats
+    }
+
+    /// Publish the results of the application's startup scan once. These
+    /// readers are tried by suffix only, after all built-in decoders.
+    pub fn install_readers(readers: Vec<Arc<dyn MediaFormat>>) {
+        if !readers.is_empty() {
+            let _ = INSTALLED.set(readers);
+        }
+    }
+
+    pub(crate) fn installed(&self) -> &[Arc<dyn MediaFormat>] {
+        if self.installed
+            && let Some(readers) = INSTALLED.get()
+        {
+            readers
+        } else {
+            &[]
+        }
+    }
+
+    pub(crate) fn added_for(&self, path: &Path) -> bool {
+        let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
+            return false;
+        };
+        self.installed().iter().any(|reader| {
+            reader
+                .extensions()
+                .iter()
+                .any(|e| ext.eq_ignore_ascii_case(e))
+        })
     }
 
     /// A set from explicit formats.
@@ -401,12 +438,15 @@ impl MediaFormats {
         let mut formats: Vec<_> = formats.into_iter().collect();
         // Stable: equal priorities keep registration order.
         formats.cold_sort_by_key(|format| std::cmp::Reverse(format.priority()));
-        MediaFormats { formats }
+        MediaFormats {
+            formats,
+            installed: false,
+        }
     }
 
     /// The formats, highest priority first.
     pub fn iter(&self) -> impl Iterator<Item = &Arc<dyn MediaFormat>> + '_ {
-        self.formats.iter()
+        self.formats.iter().chain(self.installed())
     }
 
     /// The format for `path`: by content (magic bytes) first, then by extension.
@@ -426,8 +466,7 @@ impl MediaFormats {
             .and_then(|ext| ext.to_str())
             .map(str::to_ascii_lowercase)
             .unwrap_or_default();
-        self.formats
-            .iter()
+        self.iter()
             .find(|format| format.extensions().contains(&ext.as_str()) && format.accepts(path))
             .cloned()
             .ok_or_else(|| MediaError::UnsupportedFormat(path.display().to_string()))

@@ -1300,6 +1300,8 @@ pub struct MediaLibrary {
 /// Why a file did not open.
 struct Failure {
     why: String,
+    /// The file type was unknown while the background scan was running.
+    awaiting_reader: bool,
     /// [`MediaError::needs_component`].
     component: bool,
     /// [`MediaError::is_held`].
@@ -1350,14 +1352,22 @@ impl MediaLibrary {
     /// one the file does not have says nothing about the others.
     pub fn open_error(&self, path: &Path, layer: Option<LayerKey>) -> Option<String> {
         let of = (path.to_owned(), layer);
-        Some(self.failed.lock().get(&of)?.why.clone())
+        let mut failed = self.failed.lock();
+        let failure = failed.get(&of)?;
+        if failure.awaiting_reader && self.formats.added_for(path) {
+            failed.remove(&of);
+            return None;
+        }
+        Some(failure.why.clone())
     }
 
     /// Whether something of `path` could not be read, and then whether that is because another
     /// program had it. (A layer that a Photoshop file does not have is not in this.)
     pub fn unread(&self, path: &Path) -> Option<bool> {
         let failed = self.failed.lock();
-        let of_it = failed.iter().filter(|((of, _), f)| of == path && !f.gone);
+        let of_it = failed.iter().filter(|((of, _), f)| {
+            of == path && !f.gone && !(f.awaiting_reader && self.formats.added_for(path))
+        });
         of_it.map(|(_, f)| f.held).reduce(|a, b| a || b)
     }
 
@@ -1391,12 +1401,23 @@ impl MediaLibrary {
     }
 
     fn failed(&self, path: &Path, options: &OpenOptions, error: &MediaError) {
+        self.remember_failure(path, options, error, false);
+    }
+
+    fn remember_failure(
+        &self,
+        path: &Path,
+        options: &OpenOptions,
+        error: &MediaError,
+        awaiting_reader: bool,
+    ) {
         if matches!(error, MediaError::Canceled) {
             return;
         }
         let layer = options.psd_layer.map(|layer| layer.key);
         let failure = Failure {
             why: error.to_string(),
+            awaiting_reader,
             component: error.needs_component(),
             held: error.is_held(),
             gone: matches!(error, MediaError::NoLayer { .. }),
@@ -1596,11 +1617,13 @@ impl MediaLibrary {
         }
         // Open outside the sources lock: probing a movie can take milliseconds.
         let generation = self.generation.load(Ordering::Acquire);
+        let scanning = self.formats.installed().is_empty();
         let (source, sequence) = match self.formats.open_for_library(path, options) {
             Ok(source) => source,
             Err(error) => {
                 if self.generation.load(Ordering::Acquire) == generation {
-                    self.failed(path, options, &error);
+                    let awaiting = scanning && matches!(error, MediaError::UnsupportedFormat(_));
+                    self.remember_failure(path, options, &error, awaiting);
                 }
                 return Err(error);
             }
@@ -2565,7 +2588,7 @@ impl MediaLibrary {
 
     /// Another number after each [`Self::invalidate`]: what is known of files may be old.
     pub fn generation(&self) -> u64 {
-        self.generation.load(Ordering::Acquire)
+        self.generation.load(Ordering::Acquire) + u64::from(!self.formats.installed().is_empty())
     }
 
     /// Number of open files.
