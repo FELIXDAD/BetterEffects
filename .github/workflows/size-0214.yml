@@ -1,0 +1,59 @@
+name: Compare effect definitions and first registration
+on: { push: { branches: ['tmp/size-0214-effects'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  registry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: |
+          echo "BAE_HOME=$RUNNER_TEMP/bae" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/bae" "$RUNNER_TEMP/report"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev > /dev/null
+          rustup show
+      - name: Check catalog and registration
+        run: |
+          R="$RUNNER_TEMP/report"
+          echo "R=$R" >> "$GITHUB_ENV"
+          echo "new=$(git rev-parse HEAD^)" >> "$GITHUB_ENV"
+          cp size_snapshot.rs "$RUNNER_TEMP"
+          echo '[profile.dev.package."*"]' > "$RUNNER_TEMP/fast.toml"
+          echo 'opt-level = 0' >> "$RUNNER_TEMP/fast.toml"
+          cp size_snapshot.rs crates/bae-effects/examples/
+          cargo --config "$RUNNER_TEMP/fast.toml" build --locked -p bae-effects --example size_snapshot 2>&1 | tee "$R/build.log"
+          HOME="$BAE_HOME" target/debug/examples/size_snapshot > "$R/registered.jsonl"
+          cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-effects --lib each_packed_definition 2>&1 | tee "$R/table.log"
+          cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-effects --test registry -- --skip prewarm_compiles_every_pipeline 2>&1 | tee "$R/registry.log"
+          cargo --config "$RUNNER_TEMP/fast.toml" clippy -p bae-effects --all-targets --locked -- -D warnings 2>&1 | tee "$R/lint.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: registry, path: '${{ runner.temp }}/report', retention-days: 7 }
+      - name: Time fresh processes with the release profile
+        if: ${{ !cancelled() && hashFiles('crates/bae-effects/examples/size_snapshot.rs') != '' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/speed"
+          cd "$GITHUB_WORKSPACE"
+          for tag in old new; do
+            if [[ "$tag" == old ]]; then git checkout --detach d739b8b1f94cf56a6e38d6728291174eb8ead903; else git checkout --detach "$new"; fi
+            cp "$RUNNER_TEMP/size_snapshot.rs" crates/bae-effects/examples/
+            CARGO_PROFILE_RELEASE_DEBUG=0 cargo build --locked --release -p bae-effects --example size_snapshot 2>&1 | tee "$RUNNER_TEMP/speed/$tag.log"
+            cp target/release/examples/size_snapshot "$RUNNER_TEMP/$tag"
+          done
+          cd "$RUNNER_TEMP"
+          for tag in old new new old old new; do echo "$tag"; HOME="$BAE_HOME" "./$tag" time; done 2>&1 | tee speed/times.txt
+          for tag in old new; do HOME="$BAE_HOME" "./$tag" > "$tag.jsonl"; done
+          wc -l *.jsonl | tee speed/check.txt
+          cmp old.jsonl new.jsonl
+          echo identical >> speed/check.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: effect-speed, path: '${{ runner.temp }}/speed', retention-days: 7 }
