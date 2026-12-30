@@ -663,7 +663,18 @@ pub(crate) fn toggle_keys(
         return false;
     };
     here.retain(|(_, has)| *has == remove);
-    let keys: Vec<KeyRef> = here.into_iter().map(|(key, _)| key).collect();
+    let mut edits = Vec::new();
+    let mut keys: Vec<KeyRef> = here.into_iter().map(|(key, _)| key).collect();
+    if !remove {
+        // (What has no value here gets no keyframe.)
+        keys.retain(|k| {
+            let value = query::sample_attr(stage, &k.path, &k.attr, k.time);
+            edits.extend((value.as_ref()).map(
+                |value| json!({"path": k.path, "attr": k.attr, "time": k.time, "value": value}),
+            ));
+            value.is_some()
+        });
+    }
     s.selected_props = keys
         .iter()
         .map(|k| (k.path.clone(), k.attr.clone()))
@@ -671,16 +682,7 @@ pub(crate) fn toggle_keys(
     cx.one_step_named("Toggle Keyframes", |cx| {
         if remove {
             cx.invoke_with("key.delete", json!({ "keys": keys }));
-            return;
-        }
-        let edits: Vec<_> = keys
-            .iter()
-            .filter_map(|k| {
-                let value = query::sample_attr(stage, &k.path, &k.attr, k.time)?;
-                Some(json!({"path": k.path, "attr": k.attr, "time": k.time, "value": value}))
-            })
-            .collect();
-        if !edits.is_empty() {
+        } else if !edits.is_empty() {
             cx.invoke_with("attr.set_many", json!({"edits": edits, "auto_key": true}));
         }
     });

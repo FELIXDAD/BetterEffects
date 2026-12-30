@@ -262,3 +262,84 @@ fn a_new_mask_is_selected() {
     let row = format!("{}#{}", m.h.layer, all[3]);
     assert_eq!(m.h.session().lock().selected_groups, [row]);
 }
+
+impl Masks {
+    /// The rows of the first mask's properties are shown, and what is written in them known.
+    fn open_first(&mut self) {
+        let row = crate::session::group_id(&self.masks[0]).unwrap();
+        self.tl.expanded.insert(row);
+        self.h.painted_text = Some(Vec::new());
+        self.redraw();
+        self.redraw();
+    }
+
+    fn redraw(&mut self) {
+        self.h.frame(&mut self.tl, Vec::new(), Modifiers::NONE);
+    }
+
+    /// What is written in the row of `name`, right of it. (The name may be cut short.)
+    fn beside(&self, name: &str) -> Vec<(String, egui::Rect)> {
+        let all = self.h.painted_text.as_ref().unwrap();
+        let is = |s: &str| s.len() > 5 && name.starts_with(s.trim_end_matches('…'));
+        let (_, row) = all.iter().find(|(s, _)| is(s)).unwrap();
+        let on = |r: &egui::Rect| (r.center().y - row.center().y).abs() < 4.0;
+        let beside = all.iter().filter(|(_, r)| on(r) && r.left() > row.right());
+        let mut beside: Vec<_> = beside.cloned().collect();
+        beside.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+        beside
+    }
+}
+
+/// Mask Feather has AE's chain, on from the start: one side dragged, the other goes with it,
+/// also from 0. Off, each side is for itself (AE 26.2.1).
+#[test]
+fn the_feathers_sides_go_together_until_the_chain_is_off() {
+    let mut m = Masks::new();
+    m.open_first();
+    let mask = m.masks[0].clone();
+    let feather = |m: &Masks| {
+        let view = m.h.stage.prim(&mask).unwrap();
+        match bae_motion::query::static_value(&view, "feather") {
+            Some(Value::Vec2(v)) => v,
+            v => panic!("{v:?}"),
+        }
+    };
+    let drag = |m: &mut Masks| {
+        let at = m.beside("Mask Feather")[0].1.center();
+        let r =
+            m.h.drag(&mut m.tl, at, at + vec2(30.0, 0.0), Modifiers::NONE);
+        m.h.apply(&r);
+        m.redraw();
+    };
+    drag(&mut m);
+    let [x, y] = feather(&m);
+    assert!(x > 1.0 && x == y, "{x}, {y}");
+    let chain = m.tl.last_chains.iter();
+    let (.., chain) = chain
+        .clone()
+        .find(|(p, a, _)| *p == mask && a == "feather")
+        .unwrap();
+    m.click(chain.center());
+    assert!(!bae_motion::query::constrained(
+        &m.h.stage, &mask, "feather"
+    ));
+    drag(&mut m);
+    let now = feather(&m);
+    assert!(now[0] > x && now[1] == y, "{now:?}");
+}
+
+/// "Shape..." in the row of Mask Path opens the Mask Shape dialog for that mask.
+#[test]
+fn the_path_row_opens_the_mask_shape_dialog() {
+    let mut m = Masks::new();
+    m.open_first();
+    let beside = m.beside("Mask Path");
+    let (_, link) = beside.iter().find(|(s, _)| s == "Shape...").unwrap();
+    m.click(link.center());
+    let dialogs = crate::dialogs::shared(&m.h.resources);
+    let open = matches!(
+        dialogs.lock().open,
+        Some(crate::dialogs::Dialog::MaskValue(_))
+    );
+    assert!(open);
+}

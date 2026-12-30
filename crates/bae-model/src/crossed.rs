@@ -404,12 +404,19 @@ impl Stage {
         // (Of one renamed twice in the step, the last is what it was at first.)
         let mut names: Vec<(TreeID, String, String)> = Vec::new();
         for (sublayer, revert) in edits {
+            let named = |value: Option<&Value>| {
+                let name = value.and_then(Value::as_str);
+                name.filter(|n| !n.is_empty()).map(str::to_owned)
+            };
             let old = match &revert.op {
-                Op::SetValue { attr, value, .. } if attr == "name" => {
-                    let named = value.as_ref().and_then(Value::as_str);
-                    named.filter(|n| !n.is_empty())
+                Op::SetValue { attr, value, .. } if attr == "name" => named(value.as_ref()),
+                // (A rollback writes attributes whole.)
+                Op::SetAttr { attr, spec, .. } if attr == "name" => {
+                    named(spec.as_ref().and_then(|s| s.value.as_ref()))
                 }
-                Op::MovePrim { from, to, .. } if from.name() != to.name() => Some(to.name()),
+                Op::MovePrim { from, to, .. } if from.name() != to.name() => {
+                    Some(to.name().to_owned())
+                }
                 _ => continue,
             };
             let layer = self.sublayers.get(sublayer);
@@ -418,9 +425,9 @@ impl Stage {
                 Some((node, l.shown_name(node)?))
             });
             if let Some((node, now)) = now {
-                let old = old.unwrap_or_else(|| revert.op.path().name());
+                let old = old.unwrap_or_else(|| revert.op.path().name().to_owned());
                 names.retain(|(n, ..)| *n != node);
-                names.push((node, now.to_owned(), old.to_owned()));
+                names.push((node, now.to_owned(), old));
             }
         }
         let names = names.into_iter().map(|(_, now, old)| (now, old));

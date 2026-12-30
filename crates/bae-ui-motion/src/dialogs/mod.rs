@@ -15,6 +15,7 @@ pub(crate) mod delete_items;
 pub(crate) mod fields;
 pub(crate) mod go_to_time;
 pub(crate) mod gradient_editor;
+pub(crate) mod guide;
 pub(crate) mod interpret_footage;
 mod layer_time;
 mod light_settings;
@@ -36,6 +37,7 @@ pub(crate) mod scene_edit;
 pub(crate) mod simulate_output;
 mod slider_value;
 mod solid_settings;
+pub(crate) mod styles_lacking;
 mod transform_value;
 pub(crate) mod unlabeled_alpha;
 
@@ -130,6 +132,10 @@ pub enum Dialog {
     },
     /// View ▸ Simulate Output ▸ Custom….
     SimulateOutput(simulate_output::SimulateOutputDialog),
+    /// A guide's place and color (its right-click menu).
+    EditGuide(Box<guide::EditGuide>),
+    /// Guide Templates ▸ Save Guides as Template….
+    GuideTemplate(guide::GuideTemplate),
     /// Tools ▸ Puppet ▸ Record Options…
     PuppetRecordOptions(crate::tools::PuppetRecord),
     /// Layer ▸ Auto-trace… (its options, then its progress).
@@ -144,6 +150,8 @@ pub enum Dialog {
     PhotoshopLayers(photoshop_layers::PhotoshopLayersDialog),
     /// Render's question for files that are already there.
     ReplaceFiles(replace_files::ReplaceFiles),
+    /// Render's question for layer styles that will not be in the files.
+    StylesLacking(styles_lacking::StylesLacking),
     /// Delete's question for project items in use (Project panel, Flowchart).
     DeleteItems(Box<delete_items::DeleteItems>),
     /// AE's warning after a paint or Roto Brush drag in the Composition panel
@@ -525,6 +533,7 @@ pub(crate) fn precompose(cx: &PanelContext<'_>, layers: Vec<PrimPath>) {
     if d.open.is_some() || layers.is_empty() {
         return;
     }
+    remember(cx.resources, &mut d);
     if let Some(p) = PrecomposeDialog::new(cx.stage, layers, &d.precompose) {
         d.open = Some(Dialog::Precompose(Box::new(p)));
     }
@@ -922,6 +931,8 @@ impl bae_ui::DialogHost for MotionDialogs {
                 crate::viewer::view_options::custom_resolution_ui(ctx, cx, steps, *nested)
             }
             Dialog::SimulateOutput(d) => d.ui(ctx, cx),
+            Dialog::EditGuide(d) => d.ui(ctx, cx),
+            Dialog::GuideTemplate(d) => d.ui(ctx, cx),
             Dialog::PuppetRecordOptions(r) => crate::viewer::puppet_record_options_ui(ctx, cx, r),
             Dialog::AutoTrace(d) => d.ui(ctx, cx),
             Dialog::SceneEdit(d) => d.ui(ctx, cx),
@@ -930,6 +941,7 @@ impl bae_ui::DialogHost for MotionDialogs {
             Dialog::PhotoshopLayers(d) => d.ui(ctx, cx),
             Dialog::DeleteItems(d) => d.ui(ctx, cx),
             Dialog::ReplaceFiles(d) => d.ui(ctx, cx),
+            Dialog::StylesLacking(d) => d.ui(ctx, cx),
             Dialog::LayerPanelTools { never, layer } => {
                 layer_panel_tools_ui(ctx, cx, never, layer.as_ref(), &dialogs)
             }
@@ -954,6 +966,7 @@ pub(crate) fn register(_app: &mut bae_app::AppBuilder) {
     bae_ui::i18n::register(package_project::ZH);
     bae_ui::i18n::register(delete_items::ZH);
     bae_ui::i18n::register(replace_files::ZH);
+    bae_ui::i18n::register(styles_lacking::ZH);
 }
 
 #[cfg(test)]

@@ -165,10 +165,6 @@ fn controllers_as_theirs(out: &mut [u8], files: Files<'_>) {
     }
 }
 
-/// Roto Brush. After Effects has a text of its own between the effect's name and
-/// the effect, and opens no file without one ("file data missing", AE 26.2.1).
-const ROTO: &str = "ADBE Samurai";
-
 /// `file` as AE opens it. What BAE wrote until 0.2 says of a list with more
 /// than 4 records that there is room for 4, and leaves a plug-in's sliders
 /// without a range: AE takes the file for damaged or incomplete. It leaves some of
@@ -183,7 +179,8 @@ const ROTO: &str = "ADBE Samurai";
 /// ends at Colorama's. A light does not look at its point of interest, as it
 /// does in BAE, and a layer parameter that starts on the effect's own layer is
 /// without it: AE has none then ([`with_its_layers`]).
-/// Until 0.2.9 a Roto Brush that was changed is without the text before it, and a
+/// Until 0.2.9 a Roto Brush that was changed is without the text After Effects has
+/// between its name and the effect ("file data missing", AE 26.2.1), and a
 /// text animator's font axis without the name after it.
 /// `None` when there is nothing to mend, as in every file of AE's.
 pub fn mended(file: &[u8]) -> Option<Vec<u8>> {
@@ -255,7 +252,7 @@ fn mend(raw: &[u8], out: &mut Vec<u8>, sliders: &[&[u8]], depth: usize, defines:
             && just_named
             && !defines
             && data.starts_with(b"sspc")
-            && Fields(name).cstr(0, name.len()) == ROTO
+            && Fields(name).cstr(0, name.len()) == super::roto::EFFECT
         {
             // (Empty, as in one After Effects just added.)
             out.extend_from_slice(b"Utf8\0\0\0\0");
@@ -695,6 +692,27 @@ fn by_id<'a>(chunks: &'a [Chunk<'a>], out: &mut ById<'a>) {
     }
 }
 
+/// The ids of the footage items of `file` that are a sequence in alphabetical order (`StVc`: its
+/// frames' names) of one frame.
+pub(super) fn of_one_frame(file: &[u8]) -> HashSet<u32> {
+    fn look(chunks: &[Chunk<'_>], out: &mut HashSet<u32>) {
+        for c in chunks {
+            let list = c.list_child(b"Pin ").and_then(|p| p.list_child(b"StVc"));
+            let frames = list.map(|l| l.children.iter().filter(|c| c.is(b"Utf8")).count());
+            if frames == Some(1) {
+                out.extend(c.child(b"idta").and_then(|v| Fields(v.data).u32(16)));
+            }
+            if matches!(kind(c), Some(b"Fold" | b"Item" | b"Sfdr")) {
+                look(&c.children, out);
+            }
+        }
+    }
+    let mut out = HashSet::new();
+    let chunks = body(file).and_then(|raw| parse_chunks(raw, 0));
+    look(&chunks.unwrap_or_default(), &mut out);
+    out
+}
+
 /// Where the items and layers of the source and of the projection before are:
 /// one that moved to another folder or comp is changed there, not made anew.
 #[derive(Clone, Copy)]
@@ -1004,7 +1022,37 @@ fn change_chunk(
         &units(after.data, &after.children)?,
         files,
     )?;
+    if source.is_list(b"SecL") {
+        let changed = before.and_then(marker_times) != marker_times(after);
+        let as_in = if changed { after } else { source };
+        markers_begin(&mut out[size + 8..], as_in);
+    }
     finish(out, size)
+}
+
+/// The keys of a comp's markers, on their layer (`SecL`).
+fn marker_times<'a>(layer: &Chunk<'a>) -> Option<&'a [u8]> {
+    let markers = layer.list_child(b"tdgp")?.group_item("ADBE Marker")?;
+    markers.list_child(b"tdbs").map(|keys| keys.data)
+}
+
+/// Has the marker layer of a comp, whose chunks are `out`, begin where the one that its keys are
+/// from does. A comp's markers count from there: from before the comp, where AE trimmed it
+/// (AE 26.2.1), and from its first frame, where BAE writes them.
+fn markers_begin(out: &mut [u8], keys_from: &Chunk<'_>) {
+    const BEGINS: std::ops::Range<usize> = 12..20;
+    let mut at = 0;
+    while let Some(size) = Fields(out).u32(at + 4) {
+        if out[at..].starts_with(b"ldta") {
+            let from = keys_from.child(b"ldta").and_then(|l| l.data.get(BEGINS));
+            let to = out.get_mut(at + 8 + BEGINS.start..at + 8 + BEGINS.end);
+            if let Some((from, to)) = from.zip(to) {
+                to.copy_from_slice(from);
+            }
+            return;
+        }
+        at += 8 + (size as usize).next_multiple_of(2);
+    }
 }
 
 // These structures mix model fields with private AE fields. Copy whole
@@ -1128,22 +1176,60 @@ fn leaf(out: &mut Vec<u8>, tag: &[u8; 4], raw: &[u8], before: &[u8], after: &[u8
     }
 }
 
+/// Writes `bytes` to `path`, where there is no file yet; none is left if that fails.
+fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = File::create_new(path)?;
+    let written = (file.write_all(bytes)).and_then(|()| bae_model::durable::sync_file(&file));
+    drop(file);
+    if written.is_err() {
+        // (What went wrong is told, not that this did as well.)
+        let _ = fs::remove_file(path);
+    }
+    written
+}
+
+/// What Windows says of a file another program has open: of replacing it, it may only say that
+/// it is not allowed.
+#[cfg(windows)]
+fn in_use(path: &Path) -> Option<io::Error> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const DELETE: u32 = 0x0001_0000;
+    const SHARING_VIOLATION: i32 = 32;
+    let opened = fs::OpenOptions::new().access_mode(DELETE).open(path);
+    (opened.err()).filter(|e| e.raw_os_error() == Some(SHARING_VIOLATION))
+}
+
+#[cfg(not(windows))]
+fn in_use(_: &Path) -> Option<io::Error> {
+    None
+}
+
 /// Stage in the destination directory. On overwrite, back up the exact
 /// previous bytes, refuse stale edits, then replace the destination atomically.
-/// Pass the bytes observed when opening the project for an in-place save.
+/// Pass the bytes observed when opening the project for an in-place save: where that file
+/// is gone (deleted, moved, renamed), the project is written there again, as After Effects
+/// 26.2.1 does, and those bytes are the backup. The folder is left as it was if it fails.
 pub fn save_aep(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> io::Result<Option<PathBuf>> {
     body(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
         .as_micros();
+    let back_up = |old: &[u8]| {
+        let mut name = path
+            .file_stem()
+            .ok_or_else(|| io::Error::other("missing file name"))?
+            .to_owned();
+        name.push(format!(" BAE 备份 {stamp}.aep"));
+        let backup = path.with_file_name(name);
+        write_new(&backup, old).map(|()| backup)
+    };
     let temp = path.with_file_name(format!(".bae-{}-{stamp}.tmp", std::process::id()));
     let mut file = File::create_new(&temp)?;
     let result = (|| {
         file.write_all(bytes)?;
         bae_model::durable::sync_file(&file)?;
         drop(file);
-        let mut saved = None;
         match fs::symlink_metadata(path) {
             Ok(meta) => {
                 if !meta.is_file() {
@@ -1159,36 +1245,39 @@ pub fn save_aep(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> io::Resul
                 if !is_aep(&old) {
                     return Err(io::Error::other("the destination is not an AE project"));
                 }
-                let mut name = path
-                    .file_stem()
-                    .ok_or_else(|| io::Error::other("missing file name"))?
-                    .to_owned();
-                name.push(format!(" BAE 备份 {stamp}.aep"));
-                let backup = path.with_file_name(name);
-                let mut copy = File::create_new(&backup)?;
-                copy.write_all(&old)?;
-                bae_model::durable::sync_file(&copy)?;
-                drop(copy);
+                let backup = back_up(&old)?;
                 if fs::read(path)? != old {
                     return Err(io::Error::new(
                         io::ErrorKind::AlreadyExists,
                         "the project changed during backup",
                     ));
                 }
-                fs::rename(&temp, path)?;
-                saved = Some(backup);
+                fs::rename(&temp, path).map_err(|e| {
+                    let _ = fs::remove_file(&backup);
+                    in_use(path).unwrap_or(e)
+                })?;
+                Ok(Some(backup))
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound && expected.is_none() => {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let saved = expected.map(back_up).transpose()?;
                 // A concurrent creator must never be overwritten without a backup.
-                fs::hard_link(&temp, path)?;
+                let written = match fs::hard_link(&temp, path) {
+                    // exFAT and many shares have no links.
+                    Err(e) if e.kind() != io::ErrorKind::AlreadyExists => write_new(path, bytes),
+                    linked => linked,
+                };
+                if let (Err(_), Some(backup)) = (&written, &saved) {
+                    let _ = fs::remove_file(backup);
+                }
+                written?;
                 fs::remove_file(&temp)?;
+                Ok(saved)
             }
-            Err(e) => return Err(e),
+            Err(e) => Err(e),
         }
-        Ok(saved)
     })();
     if result.is_err() {
-        fs::remove_file(temp)?;
+        let _ = fs::remove_file(temp);
     }
     result
 }
