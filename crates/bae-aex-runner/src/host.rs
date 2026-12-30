@@ -11348,6 +11348,33 @@ pub(crate) mod tests {
         assert_eq!(to_platform_text(&names[1]), encoded(&names[1], own));
     }
 
+    #[test]
+    fn host_handles_ignore_a_foreign_block_and_reject_a_disposed_handle() {
+        let mut byte = 17_u8;
+        let mut foreign = HandleBlock {
+            data: (&raw mut byte).cast(),
+            size: 1,
+        };
+        let mut h: ae::PF_Handle = (&raw mut foreign).cast();
+        // SAFETY: the foreign block is readable even without the ownership check.
+        // None of the callbacks should touch it or accept a handle after disposal.
+        unsafe {
+            assert!(host_lock_handle(h).is_null());
+            assert_eq!(host_get_handle_size(h), 0);
+            assert_ne!(host_resize_handle(8, &mut h), 0);
+            host_dispose_handle(h);
+            assert_eq!(byte, 17);
+            let mut own = host_new_handle(1);
+            assert!(!host_lock_handle(own).is_null());
+            host_unlock_handle(own);
+            host_dispose_handle(own);
+            assert!(host_lock_handle(own).is_null());
+            assert_eq!(host_get_handle_size(own), 0);
+            assert_ne!(host_resize_handle(1, &mut own), 0);
+            host_dispose_handle(own);
+        }
+    }
+
     /// A handle of nothing has no address, and grows and goes like others.
     #[test]
     fn a_handle_of_nothing_points_nowhere() {
