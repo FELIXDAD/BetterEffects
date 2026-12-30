@@ -1653,9 +1653,9 @@ fn register(r: &mut CommandRegistry, defs: Arc<Registry<EffectDef>>) -> bae_inte
         r.register(ResetEffects::new(defs.clone())),
         r.register(crate::stereo_rig::CreateStereoRig { defs: defs.clone() }),
         r.register(crate::light_background::CreateEnvironmentBackground { defs: defs.clone() }),
-        r.register(crate::layer_instance::Create3dInstance { defs }),
+        r.register(crate::layer_instance::Create3dInstance { defs: defs.clone() }),
         r.register(DuplicateEffects),
-        r.register(crate::renumber::RenumberParams(defs.clone())),
+        r.register(crate::renumber::RenumberParams(defs)),
         r.register(PasteEffects),
         // File ▸ Import ▸ AE Project: effects BAE has get their parameter
         // types; the others import as placeholders.

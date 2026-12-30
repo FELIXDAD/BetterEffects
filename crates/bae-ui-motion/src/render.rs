@@ -813,6 +813,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cold_text_outlines_use_a_placeholder_until_measured() {
+        use crate::ae_panels::character;
+        use std::time::{Duration, Instant};
+        character::prewarm();
+        let doc = bae_model::TextDocument::new("Cold outline 608", "MissingOutlineFont", 52.);
+        let start = Instant::now();
+        // Warm the catalog, but not the viewer's bounds for this document.
+        while character::hit_layout(&doc).is_none() {
+            assert!(start.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (initial, estimated) = estimates_text(|| text_bounds(&doc));
+        assert!(estimated, "cold outlines must not shape text in paint");
+        assert_eq!(initial, Some(estimated_text_bounds(&doc)));
+        loop {
+            let (bounds, pending) = estimates_text(|| text_bounds(&doc));
+            if !pending {
+                assert!(bounds.is_some());
+                assert_ne!(bounds, initial);
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
     fn triangulates_concave_star() {
         let p = star(&EvaluatedPrim {
             path: bae_model::PrimPath::new("/s").unwrap(),
