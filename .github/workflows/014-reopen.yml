@@ -1,0 +1,31 @@
+name: Check merged and reopened comp indexes
+on:
+  push:
+    branches: [tmp/014-collab-reopen]
+permissions:
+  contents: read
+jobs:
+  reopen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup show && mkdir out
+      - run: |
+          cargo test --release --locked -p bae-model --lib -- kept::tests:: --test-threads=1 --nocapture 2>&1 | tee out/check.txt
+        shell: bash
+      - run: |
+          cargo test --release --locked -p bae-model --test references -- merging_an_agent_sublayer 2>&1 | tee out/merge.txt
+        if: always() && !cancelled()
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reopen
+          path: out/*.txt

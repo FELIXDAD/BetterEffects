@@ -696,13 +696,106 @@ mod tests {
         to.import_updates_batch(id, &[update]).unwrap();
     }
 
+    // Compare the entire cached index with traversal, with a reading copy
+    // and with a stage rebuilt from independently re-opened Loro snapshots.
+    fn verify_reopen(stage: &Stage) {
+        check(stage);
+        let reopened = again(stage);
+        check(&reopened);
+        assert_eq!(stage.ae_ids(), reopened.ae_ids());
+        for ty in TYPES.iter().chain([&PrimType::LAYER]) {
+            assert_eq!(stage.prims_of(ty), reopened.prims_of(ty));
+        }
+    }
+
+    #[test]
+    fn surviving_comps_after_two_authors_edit_and_reopen() {
+        let reg = crate::CommandRegistry::with_builtins();
+        let base = SublayerId::root();
+        let upper = SublayerId::new("other").unwrap();
+        let a = AuthorId::new("user:a").unwrap();
+        let b = AuthorId::new("user:b").unwrap();
+        for action in ["delete", "rename", "merge", "copy", "remove"] {
+            let mut stage = project();
+            stage.create_sublayer(upper.clone(), 0).unwrap();
+            stage.set_edit_target(&upper).unwrap();
+            stage
+                .transact(&b, "more comps", |tx| {
+                    tx.apply(create("/comps", &PrimType::FOLDER))?;
+                    tx.apply(create("/comps/b", &PrimType::COMP))
+                })
+                .unwrap();
+            verify_reopen(&stage);
+            let mut peer = again(&stage);
+            peer.set_edit_target(&base).unwrap();
+            peer.transact(&a, "add to root", |tx| {
+                tx.apply(create("/comps/c", &PrimType::COMP))
+            })
+            .unwrap();
+            send(&peer, &mut stage, &base);
+            verify_reopen(&stage);
+            assert_eq!(stage.prims_of(&PrimType::COMP).len(), 3);
+            match action {
+                "remove" => {
+                    let (layer, _) = stage.remove_sublayer(&upper).unwrap();
+                    verify_reopen(&stage);
+                    assert_eq!(stage.prims_of(&PrimType::COMP).len(), 2);
+                    stage.insert_sublayer(layer, 0).unwrap();
+                    verify_reopen(&stage);
+                    assert_eq!(stage.prims_of(&PrimType::COMP).len(), 3);
+                    eprintln!("checked remove and reinsert");
+                    continue;
+                }
+                "merge" | "copy" => {
+                    reg.execute(
+                        &mut stage,
+                        &b,
+                        "sublayer.merge",
+                        serde_json::json!({"from":"other","into":"root","keep":action=="copy"}),
+                    )
+                    .unwrap();
+                }
+                _ => {
+                    let op = if action == "delete" {
+                        Op::DeletePrim { path: p("/comps") }
+                    } else {
+                        Op::MovePrim {
+                            from: p("/comps"),
+                            to: p("/renamed"),
+                            index: None,
+                        }
+                    };
+                    stage.transact(&b, "edit", |tx| tx.apply(op)).unwrap();
+                }
+            }
+            verify_reopen(&stage);
+            let count = if action == "delete" { 2 } else { 3 };
+            assert_eq!(stage.prims_of(&PrimType::COMP).len(), count);
+            for id in [&base, &upper] {
+                send(&stage, &mut peer, id);
+                verify_reopen(&peer);
+            }
+            assert_eq!(
+                stage.prims_of(&PrimType::COMP),
+                peer.prims_of(&PrimType::COMP)
+            );
+            stage.undo(&b).unwrap();
+            verify_reopen(&stage);
+            assert_eq!(stage.prims_of(&PrimType::COMP).len(), 3);
+            stage.redo(&b).unwrap();
+            verify_reopen(&stage);
+            assert_eq!(stage.prims_of(&PrimType::COMP).len(), count);
+            eprintln!("checked {action}, sync, undo and redo");
+        }
+    }
+
     /// Two people edit a project of two sublayers at once, undo, fail and send
     /// each other what they did, all or by the piece.
     #[test]
     fn what_is_kept_is_what_is_there() {
         let root = SublayerId::root();
         let over = SublayerId::new("agents/a").unwrap();
-        for seed in 0..if cfg!(debug_assertions) { 60 } else { 400 } {
+        for seed in 400..1600 {
             let mut dice = Dice(seed * 7919 + 1);
             let mut a = project();
             a.create_sublayer(over.clone(), 0).unwrap();
@@ -731,8 +824,8 @@ mod tests {
                     }
                 }
             }
-            check(&a);
-            check(&b);
+            verify_reopen(&a);
+            verify_reopen(&b);
             // One reference, and all of it is looked at again.
             let from = p("/comps/x");
             let refers = a.transact(&me, "refer", |tx| {
