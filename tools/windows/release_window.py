@@ -9,7 +9,7 @@ import time
 import traceback
 
 from bae_window import CTRL, U, key, until
-from panels_remember import ready, middle
+from panels_remember import ready
 from press_keys import press
 from save_window import choose
 
@@ -38,8 +38,11 @@ def measure(exe, out, file):
         assert "*" in title(bae), title(bae)
         rows = d.rects(r"^Layer \d+ “.+”$")
         assert len(rows) >= 2, rows
-        x, y = middle(rows[1])
-        d.hand.click(middle(rows[0]))
+        def name(row):
+            left, top, right, bottom = row
+            return left + min(40, (right-left)/2), (top+bottom)/2
+        x, y = name(rows[1])
+        d.hand.click(name(rows[0]))
         d.settle()
         selected = lambda: json.loads(d.selection())["layers"]
         old = selected()

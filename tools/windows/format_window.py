@@ -28,6 +28,11 @@ def combo(dialog):
 def verify(exe, out, new):
     out.mkdir(exist_ok=True, parents=True)
     file = out.resolve() / "Selected.aep"
+    def format_id():
+        data = file.read_bytes()
+        start = data.index(b"head") + 8
+        return data[start:start+4].hex()
+
     bae, d = ready(exe, str(out), comp=False)
     try:
         print(d.script(NEW_COMP)[:200])
@@ -56,7 +61,7 @@ def verify(exe, out, new):
         press("Enter")
         assert until(lambda: file.exists() and "25.x" in title(bae), 20, "saved as 25.x")
         bae.shot("saved-25")
-        assert file.read_bytes()[32:36].hex() == "00600009", title(bae)
+        assert format_id() == "00600009", (title(bae), format_id())
         mtime = file.stat().st_mtime_ns
         d.script(NEW_COMP)
         d.settle()
@@ -64,7 +69,7 @@ def verify(exe, out, new):
         press("Ctrl+S")
         assert until(lambda: file.stat().st_mtime_ns != mtime and "*" not in title(bae), 20, "saved again")
         bae.shot("saved-again")
-        assert file.read_bytes()[32:36].hex() == "00600009" and "25.x" in title(bae)
+        assert format_id() == "00600009" and "25.x" in title(bae)
         print("Ctrl+S kept 25.x", title(bae), flush=True)
     finally:
         bae.shot("last")
