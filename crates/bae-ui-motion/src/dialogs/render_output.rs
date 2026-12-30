@@ -2417,6 +2417,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn film_and_photoshop_sequence_choices() {
+        let menu = format_menu(ExportFormat::Png);
+        for (ext, bits) in [("dpx", 10), ("cin", 10), ("psd", 8)] {
+            let f = ExportFormat::parse(ext).unwrap();
+            assert!(f.is_image());
+            assert_eq!(f.extension(), ext);
+            assert_eq!(render_queue::default_bits(f), bits);
+            assert!(menu.contains(&(ae_format_label(f), Some(f))));
+        }
+        let avi = ExportFormat::parse("avi").unwrap();
+        assert_eq!(menu.contains(&("AVI", Some(avi))), cfg!(windows));
+        assert!(!has_audio(avi) && !avi.is_image());
+    }
+
+    #[test]
     fn hevc_follows_h264_even_without_an_encoder() {
         let label = "H.265 (HEVC)";
         let hevc = ExportFormat::Hevc;
