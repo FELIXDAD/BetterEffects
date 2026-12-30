@@ -1,25 +1,75 @@
 name: Optional FFmpeg decoder for macOS
 on:
   push:
-    branches: [tmp/formats-mac-component]
+    branches: [tmp/formats-noise-mac]
 permissions:
   contents: read
 jobs:
   build:
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 65
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'macOS'
+        run: command -v ffmpeg || brew install ffmpeg
+      - name: Generate the same RGB sequence
+        run: |
+          rustup toolchain install || rustup show
+          echo '[profile.dev.package."*"]' >> .cargo/config.toml
+          echo 'opt-level = 0' >> .cargo/config.toml
+          echo '[profile.dev.package.bae-media]' >> .cargo/config.toml
+          echo 'opt-level = 2' >> .cargo/config.toml
+          cp quality/noise.rs crates/bae-media/tests/
+          cd quality
+          python grain.py
+          python -c "from pathlib import Path; print('CHART='+str(Path.cwd())); print('BAE_HOME='+str(Path.cwd()/'home'))" >> "$GITHUB_ENV"
+          ffmpeg -version | head -3
+      - name: Confirm default and encode through BAE
+        run: |
+          grep 'const DEFAULT_BIT_RATE_MBPS: f64 = 15.0' crates/bae-ui-motion/src/render_queue.rs
+          cargo test --locked -p bae-media --test noise --no-run --message-format json > compile.json || { tail -10 compile.json; exit 1; }
+          python -c "import shutil,json,sys; items=map(json.loads,open('compile.json',encoding='utf8')); exe=next(d['executable'] for d in items if d.get('executable') and d['target']['name']=='noise'); shutil.copyfile(exe,'quality/chart.exe')"
+          chmod +x quality/chart.exe
+          quality/chart.exe --nocapture
+      - name: Read back every output
+        if: always()
+        run: |
+          cd quality
+          shopt -s nullglob
+          files=(*.mov *.mp4)
+          test ${#files[@]} -gt 0
+          for output in "${files[@]}"; do python -u measure.py "$output" | tee "$output.txt"; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quality-${{ runner.os }}
+          path: |
+            quality/*.txt
+            quality/*.mp4
+            quality/*.mov
+          retention-days: 7
       - name: Install decoder build tools
+        if: always()
         run: |
           for tool in "gpg gnupg" "meson meson" "ninja ninja" "pkg-config pkgconf"; do
             command -v "${tool% *}" >/dev/null || brew install "${tool#* }"
           done
       - name: Build the arm64 shared libraries
+        if: always()
         run: bash tools/media/build-ffmpeg-macos.sh
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: BAE-FFmpeg-arm64
           path: |
@@ -31,6 +81,7 @@ jobs:
             tools/media/build-ffmpeg-macos.sh
           if-no-files-found: error
       - name: Load the offline zip in the unmodified signed 0.2.13 app
+        if: always()
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/py"
