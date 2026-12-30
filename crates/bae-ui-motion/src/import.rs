@@ -922,6 +922,7 @@ mod tests {
         );
         assert!(crate::render_queue::ZH.iter().any(|(en, zh)| *en == message
             && zh.contains("H.264 4:2:2 10 位")
+            && zh.contains("下载解码组件")
             && zh.contains("ProRes")));
     }
 }
