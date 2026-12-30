@@ -44,6 +44,25 @@ jobs:
             grep -q 'test result: FAILED' "$out/$name.log" || failures=1
           }
           cargo fmt --all -- --check 2>&1 |tee "$out/format.log"|tail -30 || failures=1
+          check scripts -p bae-script --test scripts -- resource_ blend_mode_numbers_round_trip || failures=1
+          grep -q '17 passed' "$out/scripts.log" || failures=1
+          testpath=crates/bae-render/tests/footage_frame_blend.rs
+          git switch --detach 5ae6b8bedc2
+          sed -i 's/let read = |frame|/let mut read = |frame: \&bae_render::RenderedFrame|/' "$testpath"
+          old scroll-red -p bae-render --features bae-gpu/vulkan --test footage_frame_blend -- a_scrolling_grid_is_as_sharp --ignored
+          git restore --worktree "$testpath"
+          git switch --detach 368fac5734d
+          sed -i 's/let read = |frame:/let mut read = |frame:/' "$testpath"
+          old scales-red -p bae-render --features bae-gpu/vulkan --test footage_frame_blend -- scaled_scrolls_still_use
+          git restore --worktree "$testpath"
+          git switch --detach bb4e8cd382c
+          check scales -p bae-render --features bae-gpu/vulkan --test footage_frame_blend -- scaled_scrolls_still_use || failures=1
+          check scroll -p bae-render --features bae-gpu/vulkan --test footage_frame_blend -- a_scrolling_grid_is_as_sharp --ignored || failures=1
+          grep -q 'oversized scroll' "$out/scroll.log" || failures=1
+          git switch --detach 7370a082e2c
+          git diff b3483f09288^ b3483f09288 -- crates/bae-ui-motion/src/dialogs/render_output.rs |git apply
+          old fallback-red -p bae-ui-motion --features bae-gpu/vulkan --lib -- embedded_profile_status_reuses
+          git restore --worktree crates/bae-ui-motion/src/dialogs/render_output.rs
           git switch --detach 9ed8cd56835
           old pos-red -p bae-ui-motion --features bae-gpu/vulkan --lib -- separated_position_drag_inserts
           git switch --detach 30fe787c509
@@ -62,7 +81,7 @@ jobs:
           set -o pipefail
           out="$RUNNER_TEMP/results"
           git switch --detach "$GITHUB_SHA"
-          cargo clippy --locked --no-deps --keep-going -p bae-ui-motion -p bae-motion --all-targets -- -D warnings 2>&1 | tee "$out/lint.log" | tail -90
+          cargo clippy --locked --no-deps --keep-going -p bae-ui-motion -p bae-motion -p bae-render -p bae-media -p bae-script -p bae-color --all-targets -- -D warnings 2>&1 | tee "$out/lint.log" | tail -90
       - uses: actions/upload-artifact@v4
         if: always()
         with:
