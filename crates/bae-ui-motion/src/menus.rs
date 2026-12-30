@@ -471,12 +471,9 @@ fn spec(path: &[&str], item: &'static Item, levels: Vec<MenuPos>) -> MenuItemSpe
     // Layer Settings needs a layer that has settings (solid, adjustment,
     // camera, light) or a solid item in the Project panel.
     if item.action == actions::ids::LAYER_SETTINGS {
-        spec = spec.enabled_when(|cx| {
-            crate::item_keys::enabled(cx, actions::ids::LAYER_SETTINGS).unwrap_or_else(|| {
-                let session = common::session(cx.resources);
-                actions::layer_settings_target(cx.stage, &session, true).is_some()
-            })
-        });
+        spec = spec
+            .enabled_when(|cx| settings_title(cx).is_some())
+            .label_when(|cx| settings_title(cx).map(str::to_owned));
     }
     let id_param = || {
         spec_param(item.params, "id")
@@ -930,6 +927,21 @@ pub fn sync_font_axes(menu: &bae_app::Registry<MenuItemSpec>, cx: &MenuContext<'
         }
     });
     before != menu.generation()
+}
+
+fn settings_title(cx: &MenuContext<'_>) -> Option<&'static str> {
+    if crate::item_keys::enabled(cx, actions::ids::LAYER_SETTINGS) == Some(false) {
+        return None;
+    }
+    let session = common::session(cx.resources);
+    let target = actions::layer_settings_target(cx.stage, &session, cx.focused == Some("project"))?;
+    Some(bae_ui::tr(
+        match bae_motion::query::layer_kind(cx.stage, &target).as_deref() {
+            Some("camera") => "Camera Settings...",
+            Some("light") => "Light Settings...",
+            _ => "Solid Settings...",
+        },
+    ))
 }
 
 /// Animation ▸ Set Keyframe's title for one selected property.

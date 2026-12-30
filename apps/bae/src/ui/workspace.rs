@@ -1530,6 +1530,13 @@ impl Workspace {
         doc: &Document,
         resources: &Resources,
     ) -> Option<Invocation> {
+        if inv.id == "app.home" {
+            // An explicit visit does not depend on the startup preference.
+            self.home_rows = None;
+            self.home = true;
+            self.workbench.set_external_modal(true);
+            return None;
+        }
         if Self::opens_project(&inv.id) {
             self.project_opening();
         }

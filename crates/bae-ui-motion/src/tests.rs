@@ -9243,3 +9243,37 @@ fn font_picker_clicking_a_family_accepts_text_and_escape_releases_focus() {
     frame(&mut panel, vec![]);
     assert!(!h.ctx.text_edit_focused());
 }
+
+#[test]
+fn gaps_toolbar_home_requests_the_start_page() {
+    let mut h = Harness::new();
+    h.resources.insert(crate::tools::SharedTools::default());
+    let mut panel = crate::ae_shells::ToolsPanel::new(crate::tools::shared(&h.resources));
+    let pos = pos2(13.0, 13.0);
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.frame("tools_shell", &mut panel, vec![Event::PointerMoved(pos)]);
+    h.frame("tools_shell", &mut panel, vec![button(true)]);
+    let r = h.frame("tools_shell", &mut panel, vec![button(false)]);
+    assert_eq!(r.invocations.len(), 1);
+    assert_eq!(r.invocations[0].id, "app.home");
+}
+
+#[test]
+fn gaps_effects_and_presets_have_accessible_row_icons() {
+    let h = Harness::new();
+    let mut panel = crate::effects::browser::EffectsPanel::default();
+    for (search, label) in [
+        ("Gaussian Blur", "Effect"),
+        ("Gaussian Blur", "GPU Accelerated"),
+        ("Fade", "Animation Preset"),
+    ] {
+        panel.search(search);
+        let labels = h.labels("effects", &mut panel);
+        assert!(labels.iter().any(|l| l == label), "{labels:?}");
+    }
+}
