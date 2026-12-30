@@ -389,6 +389,79 @@ fn what_is_not_what_was_listed_is_not_installed() {
 }
 
 #[test]
+fn offline_startup_excludes_withdrawn_and_disabled_ae_folders_before_scanning() {
+    let world = World::new();
+    let mut dirs = AppDirs::under_root(world.root.path().join("home"));
+    dirs.bundled_plugins = None;
+    let disabled = "org.test.disabled";
+    for id in [ID, disabled] {
+        let home = dirs.user_plugins.join(id);
+        let package = home.join("1.0.0");
+        fs::create_dir_all(package.join("win")).unwrap();
+        fs::create_dir_all(package.join("mac/Paint.plugin/Contents")).unwrap();
+        fs::write(package.join("win/Paint.aex"), b"fixture").unwrap();
+        fs::write(
+            package.join("mac/Paint.plugin/Contents/Info.plist"),
+            b"fixture",
+        )
+        .unwrap();
+        fs::write(
+            home.join("installed.json"),
+            r#"{"version":"1.0.0","fingerprint":"test","origin":"file"}"#,
+        )
+        .unwrap();
+        fs::write(
+            package.join("bae-plugin.toml"),
+            format!(
+                r#"schema_version = 1
+[plugin]
+id = "{id}"
+version = "1.0.0"
+api = "1.1"
+host = ">=0.2.14"
+name = "Paint"
+[[ae_plugin]]
+id = "paint"
+name = "Paint"
+windows = "win"
+macos = "mac"
+"#
+            ),
+        )
+        .unwrap();
+        let installed = world.market.store.get(id).unwrap();
+        assert!(installed.enabled);
+        assert_eq!(installed.manifest.ae_plugins.len(), 1);
+    }
+    world.market.store.enable(disabled, false).unwrap();
+    let catalog = format!(
+        r#"{{"format":1,"number":2,"published":"2026-12-28","plugins":[],"withdrawn":{{"{ID}":{{"why":{{"en":"Unsafe"}}}}}}}}"#
+    );
+    fs::create_dir_all(dirs.cache.join("market")).unwrap();
+    fs::write(
+        dirs.cache.join("market/catalog.signed"),
+        sign(&catalog, 2, SEED),
+    )
+    .unwrap();
+    let mut builder = bae_app::AppBuilder::new();
+    builder.insert_resource(dirs);
+    builder
+        .add_module(bae_platform::PlatformModule)
+        .add_module(bae_plugin::PluginModule);
+    let app = builder.build();
+    world.market.before_loading().unwrap();
+    bae_plugin::load_installed(&app);
+    let runtime = app.resource::<bae_plugin::PluginRuntime>().unwrap();
+    for id in [ID, disabled] {
+        assert!(!world.market.store.get(id).unwrap().enabled);
+        assert!(!runtime.with_host(|host| host.plugins().any(|plugin| plugin.id() == id)));
+    }
+    // Neither candidate even reaches the platform/version check on a non-AE host.
+    assert!(runtime.problems().is_empty(), "{:?}", runtime.problems());
+    assert!(runtime.ae_plugins().is_empty());
+}
+
+#[test]
 fn harmful_ones_are_stopped_where_they_are() {
     let world = World::new();
     world.enter("1.0.0", false);

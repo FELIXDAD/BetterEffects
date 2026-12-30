@@ -464,6 +464,19 @@ impl Market {
         }
     }
 
+    /// Honor the latest signed withdrawal list before the very first scan, even offline.
+    pub fn before_loading(&self) -> Result<(), Problem> {
+        self.store.recover()?;
+        if let Some(catalog) = self.known()
+            && !catalog.withdrawn.is_empty()
+        {
+            for (plugin, why) in self.withdraw(&catalog)? {
+                tracing::warn!("withdrawn plug-in {}: {}", plugin.id(), why.why.get());
+            }
+        }
+        Ok(())
+    }
+
     /// Stops what the catalog says does harm from being loaded, wherever it came from. Which
     /// that were and why, the first time.
     pub fn withdraw(&self, catalog: &Catalog) -> Result<Vec<(Installed, Withdrawn)>, Problem> {

@@ -150,6 +150,9 @@ class Person(Market):
         self.settle()
         self.bae.shot(f"asked about {name}")
         self.results.add(bool(asked) and current(self.bae, plugin, previous), f"{name}: nothing changes before approval")
+        if plugin == "com.example.paint":
+            title = self.rects(r"^(AE Plug-in|AE 插件)$")
+            self.results.add(bool(title), f"{name}: the approval dialog is titled AE Plug-in")
         assert asked and self.push("^Allow and Install$"), f"no approval dialog for {name}"
 
     def from_file(self, name, plugin, file, version="1.0.0", previous=None, asks=True):
@@ -314,6 +317,15 @@ def effect(d, r, file, update):
     back = until(lambda: many(viewer(d), PAINT, 6) > 5_000, 60, None)
     d.bae.shot("the earlier plug-in")
     r.add(bool(back), "1.0.0 draws magenta again")
+    for enabled in (False, True):
+        d.find_installed("Test Paint")
+        assert d.push("^Enabled Test Paint$")
+        d.search("")
+        d.close_market()
+        state = "enabled" if enabled else "disabled"
+        changed = until(lambda: (many(viewer(d), PAINT, 6) > 5_000) == enabled, 60, None)
+        d.bae.shot(f"plug-in {state}")
+        r.add(bool(changed) and current(d.bae, "com.example.paint", "1.0.0"), f"Test Paint {state} on the same layer")
     d.remove("Test Paint", "com.example.paint")
     d.close_market()
     gone = until(lambda: max(many(viewer(d), color, 6) for color in (PAINT, CYAN)) < 100, 60, None)

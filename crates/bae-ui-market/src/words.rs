@@ -39,6 +39,15 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("New Project from It", "用它新建工程"),
     ("Install from File...", "从文件安装..."),
     ("Install Plug-in", "安装插件"),
+    ("Website or Release Page", "官网或发布页"),
+    (
+        "{name} {version} includes an AE plug-in. It could:",
+        "{name} {version} 带有 AE 插件。它能做这些事：",
+    ),
+    (
+        "It includes an AE plug-in. You are asked before it is installed.",
+        "它带有 AE 插件，安装前会请你确认。",
+    ),
     ("BAE plug-in", "BAE 插件"),
     ("Effect", "效果"),
     ("Animation Presets", "动画预设"),

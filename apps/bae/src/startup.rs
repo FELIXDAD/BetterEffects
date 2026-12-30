@@ -123,13 +123,14 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     let menus = menus.filter(|_| !is_subcommand).cloned();
     crate::folders::begin(menus, dirs.clone(), added);
     let plugins_ready = !global.safe_mode
-        && bae_market::Store::new(&dirs)
-            .recover()
+        && cli::loads_plugins(&invocation, &registry)
+        && bae_market::Market::new(&dirs, bae_market::Source::bae())
+            .before_loading()
             .map_err(|problem| {
-                tracing::error!("plug-in recovery: {}", problem.sentence());
+                tracing::error!("plug-in startup: {}", problem.sentence());
             })
             .is_ok();
-    if plugins_ready && cli::loads_plugins(&invocation, &registry) {
+    if plugins_ready {
         bae_plugin::load_installed(&app);
         // (Before anything looks for the fonts, for what is rendered without a window, too.)
         if let Some(runtime) = app.resource::<bae_plugin::PluginRuntime>() {

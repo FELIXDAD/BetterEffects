@@ -319,7 +319,13 @@ fn may_ui(ui: &mut Ui, release: &Release) {
         };
         line(ui, icon, ink, &grant.sentence());
     }
-    let asked = tr("It carries a script. You are asked before it is installed.");
+    let asked = tr(
+        if release.permissions.iter().any(|key| key == "ae_plugin") {
+            "It includes an AE plug-in. You are asked before it is installed."
+        } else {
+            "It carries a script. You are asked before it is installed."
+        },
+    );
     ui.label(RichText::new(asked).color(color::TEXT_DIM));
 }
 
@@ -370,7 +376,15 @@ fn facts_ui(ui: &mut Ui, listing: &Listing, release: &Release, category: Option<
                 Some(Review::Other) | None => {}
             }
             if let Some(source) = &listing.repository
-                && widgets::link(ui, tr("Source Code")).clicked()
+                && widgets::link(
+                    ui,
+                    tr(if listing.sealed {
+                        "Website or Release Page"
+                    } else {
+                        "Source Code"
+                    }),
+                )
+                .clicked()
             {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(source));
             }

@@ -190,7 +190,7 @@ The numbers do not change. Check results and reviews refer to them.
 
 2.1.2 Each repository must contain only one plug-in.
 
-2.1.3 The repository must be public. The source files of the plug-in must be in it.
+2.1.3 The repository must be public and contain the source files of the plug-in. For closed-source AE plug-ins allowed under 2.13, use the official website or release page for `repository`.
 
 2.1.4 One plug-in can contain more than one kind. The market lists it by its main kind first. This order decides which one is the main kind: script tool, effect, transition, AE plug-in, AE script, AE extension panel, project template, animation preset, font, skin.
 
@@ -439,7 +439,7 @@ These rules are for AE plug-ins: `.aex` and `.plugin`. We do not accept `.jsxbin
 
 2.13.9 The folders must not contain installers or scripts, for example `.exe`, `.msi`, `.bat`, `.sh` or `.pkg`.
 
-2.13.10 We examine each package with Windows Defender before we list it. If it finds something, we do not accept the plug-in.
+2.13.10 We scan packages with Windows Defender before listing them. We reject packages with detected threats. Without a clean result the check skips automatic approval, installation and rendering, including on macOS.
 
 **Note**: Before the installation, the user reads that the plug-in runs a program that only its author can look into. The user must agree first, and again for each new version. The market shows “Source Not Public” for the plug-in. A plug-in with public source code comes first, and does not have this text.
 

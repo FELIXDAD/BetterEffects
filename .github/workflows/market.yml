@@ -52,16 +52,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
+          persist-credentials: false
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: before
           sparse-checkout: market
+          persist-credentials: false
       - name: The newest BAE
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           bae=$(tools/market/bae.sh bae)
+          unset GH_TOKEN
           "$bae" --version
           echo "BAE=$bae" >> "$GITHUB_ENV"
       - name: What is new

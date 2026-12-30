@@ -14,7 +14,7 @@ const WIDTH: f32 = 440.0;
 const WARNING: Color32 = Color32::from_rgb(0xf2, 0x8c, 0x1a);
 
 pub(crate) fn ui(ctx: &egui::Context, service: &Arc<Service>) {
-    let (name, id, version, grants, whose, draws, script) = {
+    let (name, id, version, grants, whose, draws, native, ae_plugin) = {
         let state = service.state();
         let Some(asked) = state.asked.front() else {
             return;
@@ -28,21 +28,31 @@ pub(crate) fn ui(ctx: &egui::Context, service: &Arc<Service>) {
             asked.ask.grants.clone(),
             asked.staged.repository().map(ToString::to_string),
             !asked.staged.manifest().effects.is_empty(),
-            {
-                let manifest = asked.staged.manifest();
-                bae_market::Level::of(manifest) == bae_market::Level::Native
-            },
+            asked.ask.level == bae_market::Level::Native,
+            !asked.staged.manifest().ae_plugins.is_empty(),
         )
     };
     let window = egui::Id::new("market ask");
-    let title = tr("Install Plug-in");
+    let title = tr(if ae_plugin {
+        "AE Plug-in"
+    } else {
+        "Install Plug-in"
+    });
     let shown = dialog::window(ctx, window, title, |ui| {
         ui.set_width(WIDTH);
         ui.spacing_mut().item_spacing.y = 8.0;
-        let question = tr("{name} {version} carries a script. It could:");
+        let question = tr(if ae_plugin {
+            "{name} {version} includes an AE plug-in. It could:"
+        } else {
+            "{name} {version} carries a script. It could:"
+        });
         let question = question.replace("{name}", &name);
         let question = question.replace("{version}", &version);
-        ui.label(RichText::new(question).color(color::TEXT_STRONG));
+        ui.label(RichText::new(question).color(if ae_plugin {
+            WARNING
+        } else {
+            color::TEXT_STRONG
+        }));
         ui.add_space(2.0);
         let line = |ui: &mut egui::Ui, serious: bool, text: &str| {
             ui.horizontal(|ui| {
@@ -66,7 +76,7 @@ pub(crate) fn ui(ctx: &egui::Context, service: &Arc<Service>) {
             }
         }
         ui.add_space(2.0);
-        let hint = match script {
+        let hint = match native {
             true => "Install it only from somebody you trust. Another version asks again.",
             false => "BAE lets it do nothing else. Another version that wants more asks again.",
         };
