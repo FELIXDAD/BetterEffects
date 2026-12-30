@@ -49,8 +49,9 @@ jobs:
           git switch --detach 67c9057571a
           if focused animation_menu_lists_one_custom_axis_per_tag_and_targets_matching_layers recent_script_shortcut_repeats_only_the_first_available_entry 2>&1 |tee "$out/menu-red.log"|tail -25; then failures=1; fi
           grep -q '0 passed; 2 failed' "$out/menu-red.log" || failures=1
-          git switch --detach 5936785ab26
+          git switch --detach 25cb470e9ef
           focused animation_menu_lists_one_custom_axis_per_tag_and_targets_matching_layers recent_script_shortcut_repeats_only_the_first_available_entry runs_with_the_session_and_reports_alerts catalog_doc_is_up_to_date ae_default_shortcuts_of_working_commands_are_bound 2>&1 |tee "$out/menu.log"|tail -35 || failures=1
+          focused animation_menu_cost_for_500_selected_text_layers --ignored 2>&1 |tee "$out/menu-time.log"|tail -20 || failures=1
           df -h .
           exit "$failures"
       - name: Check the affected UI crates
@@ -61,8 +62,8 @@ jobs:
           git switch --detach "$GITHUB_SHA"
           failures=0
           cargo clippy --locked --no-deps --keep-going -p bae-ui-motion -p bae-model -p bae-motion -p bae-render -p bae-interop-ae --all-targets -- -D warnings 2>&1 | tee "$out/lint.log" | tail -80 || failures=1
-          git switch --detach 5936785ab26
-          cargo clippy --locked --no-deps --keep-going -p bae-ui-motion -p bae-catalog --all-targets -- -D warnings 2>&1 | tee "$out/menu-lint.log" | tail -60 || failures=1
+          git switch --detach 25cb470e9ef
+          cargo clippy --locked --no-deps --keep-going -p bae-ui-motion -p bae-motion -p bae-catalog --all-targets -- -D warnings 2>&1 | tee "$out/menu-lint.log" | tail -60 || failures=1
           for v in CC CXX AR RANLIB; do export "${v}_x86_64_pc_windows_msvc=$PWD/tools/ci/no_cc.sh"; done
           cargo clippy --locked --no-deps --keep-going --target x86_64-pc-windows-msvc -p bae-shell --all-targets -- -D warnings 2>&1 | tee "$out/shell.log" | tail -100 || failures=1
           df -h .
