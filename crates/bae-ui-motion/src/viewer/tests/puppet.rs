@@ -513,6 +513,9 @@ fn pins_show_with_other_tools_while_the_effect_is_selected() {
     h.apply(&r);
     let effect = bae_motion::effect::effects_of(&h.stage, &solid)[0].clone();
     let pin = bae_motion::puppet::pins_of(&h.stage, &effect)[0].clone();
+    // Let the new pin become selected, then leave only the layer selected.
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.session().lock().selected_groups.clear();
     h.tools().lock().set(Tool::Selection);
     let at = h.screen(320.0, 180.0);
     let shown = |h: &mut H| {
@@ -554,6 +557,8 @@ fn a_selected_pin_shows_its_motion_path() {
         .execute(&mut h.stage, &h.author, "attr.set_at", params)
         .unwrap();
     h.tools().lock().set(Tool::Selection);
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.session().lock().selected_groups.clear();
     h.frame(Vec::new(), Modifiers::NONE);
     assert!(h.viewer.motion_path.last.keys.is_empty(), "not selected");
     h.session().lock().selected_groups = vec![format!("{solid}#{pin}")];
