@@ -29,6 +29,9 @@ pub trait SourceBounds: Send + Sync {
     fn text(&self, text: &SourceText<'_>) -> Option<SourceRect>;
     /// The drawn shapes' bounds; `include_extents` adds the strokes.
     fn shapes(&self, contents: &[EvaluatedPrim], include_extents: bool) -> Option<SourceRect>;
+    /// What a text layer knows of its fonts ([`bae_model::FONT_KINDS`]), before it is measured or
+    /// drawn: which other font is drawn for one that is not installed depends on it.
+    fn fonts(&self, _said: &str) {}
 }
 
 static BOUNDS: RwLock<Option<Arc<dyn SourceBounds>>> = RwLock::new(None);

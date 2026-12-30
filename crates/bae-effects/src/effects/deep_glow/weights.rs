@@ -11,6 +11,8 @@ pub(super) struct Plan {
     pub sigma: f64,
     /// How much of level 1 goes into the glow without that blur.
     pub sharp: f64,
+    /// How much of a pixel's own light goes into it.
+    pub near: f64,
     /// How much of its light each level gets, from level 1 (half the pixels) on.
     pub own: Vec<f64>,
 }
@@ -22,7 +24,7 @@ type Row = (f64, f64, f64, &'static [f64]);
 /// its source: the radii each number of levels (1, 2 ...) is for; the last of one is
 /// the first of the next.
 #[rustfmt::skip]
-const LEVELS: [&[&[Row]]; 7] = [
+const LEVELS: [&[&[Row]]; 8] = [
     // Draft.
     &[
         &[
@@ -341,9 +343,88 @@ const LEVELS: [&[&[Row]]; 7] = [
             (2000.0, 0.1088, 1.277, &[2.598, 0.834, 1.139, 0.938, 1.064, 0.911, 1.189]),
         ],
     ],
+    // The first Deep Glow, whose steps are its own: 1.6.8's.
+    &[
+        &[
+            (2.0, 0.7300, 0.408, &[0.000]),
+            (4.0, 0.3700, 0.571, &[0.000]),
+            (6.0, 0.2500, 0.670, &[0.000]),
+            (8.0, 0.1900, 1.186, &[0.000]),
+            (12.0, 0.1300, 1.977, &[0.000]),
+        ],
+        &[
+            (12.0, 0.2700, 1.977, &[0.000, 0.000]),
+            (16.0, 0.2100, 2.235, &[0.000, 0.070]),
+            (24.0, 0.1400, 2.107, &[0.000, 0.658]),
+            (32.0, 0.1200, 1.987, &[0.000, 1.119]),
+            (48.0, 0.1240, 1.598, &[0.963, 0.954]),
+        ],
+        &[
+            (48.0, 0.1400, 1.645, &[0.000, 1.159, 0.666]),
+            (64.0, 0.1240, 1.223, &[0.528, 1.019, 1.028]),
+            (90.0, 0.1240, 1.455, &[0.903, 1.008, 0.879]),
+            (128.0, 0.1200, 1.633, &[1.099, 0.951, 1.052]),
+        ],
+        &[
+            (128.0, 0.1240, 1.202, &[0.509, 1.012, 0.999, 0.989]),
+            (180.0, 0.1240, 1.129, &[0.936, 1.045, 0.976, 0.944]),
+            (256.0, 0.1240, 1.977, &[1.087, 0.961, 0.988, 0.847]),
+        ],
+        &[
+            (256.0, 0.1240, 1.977, &[0.000, 1.074, 0.970, 0.977, 0.855]),
+            (360.0, 0.1200, 0.344, &[1.191, 0.976, 0.896, 0.968, 1.013]),
+            (512.0, 0.1200, 1.434, &[1.180, 0.939, 0.984, 0.962, 1.005]),
+        ],
+        &[
+            (512.0, 0.1240, 1.146, &[0.371, 1.121, 0.962, 0.971, 0.978, 0.958]),
+            (720.0, 0.1160, 0.481, &[1.093, 1.001, 0.993, 0.947, 0.851, 1.013]),
+            (1024.0, 0.1120, 1.418, &[1.132, 0.970, 0.973, 0.893, 0.963, 0.998]),
+        ],
+        &[
+            (1024.0, 0.1200, 1.203, &[0.299, 1.123, 0.969, 0.969, 0.890, 0.981, 0.923]),
+            (1440.0, 0.1320, 1.742, &[0.787, 1.066, 0.913, 1.018, 0.869, 1.389, 0.000]),
+            (2000.0, 0.1080, 1.396, &[1.036, 0.955, 0.950, 0.873, 1.005, 0.880, 0.923]),
+        ],
+    ],
 ];
 
-/// The levels for `radius` pixels in a quality (0-6, as in [`LEVELS`]).
+/// The first Deep Glow's, in [`LEVELS`].
+pub(super) const FIRST: usize = 7;
+
+/// How much of a pixel's own light it gets, by radius.
+const FIRST_NEAR: [(f64, f64); 16] = [
+    (2.0, 4.47),
+    (4.0, 4.32),
+    (8.0, 3.81),
+    (12.0, 3.16),
+    (16.0, 2.88),
+    (24.0, 2.51),
+    (32.0, 2.2),
+    (48.0, 1.85),
+    (64.0, 1.65),
+    (90.0, 1.23),
+    (128.0, 0.87),
+    (180.0, 0.6),
+    (256.0, 0.45),
+    (360.0, 0.3),
+    (512.0, 0.2),
+    (2000.0, 0.2),
+];
+
+/// [`FIRST_NEAR`] of a radius.
+fn near(radius: f64) -> f64 {
+    let at = FIRST_NEAR.partition_point(|n| n.0 < radius);
+    let b = FIRST_NEAR[at.min(FIRST_NEAR.len() - 1)];
+    let a = FIRST_NEAR[at.saturating_sub(1)];
+    let t = if b.0 > a.0 {
+        (radius / a.0).ln() / (b.0 / a.0).ln()
+    } else {
+        0.0
+    };
+    a.1 + (b.1 - a.1) * t
+}
+
+/// The levels for `radius` pixels in a quality (0-7, as in [`LEVELS`]).
 pub(super) fn plan(radius: f64, quality: usize) -> Plan {
     let levels = LEVELS[quality.min(LEVELS.len() - 1)];
     let last = |rows: &&[Row]| rows.last().map_or(0.0, |r| r.0);
@@ -368,6 +449,7 @@ pub(super) fn plan(radius: f64, quality: usize) -> Plan {
     Plan {
         sigma: blur.sqrt().min(2.6),
         sharp: mix(a.2, b.2),
+        near: if quality == FIRST { near(radius) } else { 0.0 },
         own: a.3.iter().zip(b.3).map(|(a, b)| mix(*a, *b)).collect(),
     }
 }

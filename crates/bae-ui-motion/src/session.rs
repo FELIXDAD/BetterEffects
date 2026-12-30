@@ -784,6 +784,10 @@ pub struct Session {
     /// Expression): the Timeline focuses its field with the text selected, so
     /// typing replaces it (AE). Dropped after a second if never shown.
     pub(crate) focus_expression: Option<(PrimPath, String, Instant)>,
+    /// It has an error on this line, which was asked for: the cursor goes there.
+    pub(crate) error_line: Option<u32>,
+    /// The layer of that error: seen though it is shy, until another layer is selected.
+    pub(crate) error_layer: Option<PrimPath>,
     /// A project item to rename in the Project panel (the Timeline's Rename
     /// on empty space renames its comp there, AE 26).
     pub(crate) rename_item: Option<PrimPath>,
@@ -821,6 +825,8 @@ pub struct Session {
     /// a key asked for (told by the panel).
     pub(crate) twirled: Arc<HashSet<PrimPath>>,
     pub scrub: Option<Scrub>,
+    /// When a plug-in last asked not to draw the picture while its handles are dragged.
+    picture_held: Option<std::time::Instant>,
     /// The layers being dragged in a viewer, by the viewers drawn in this UI
     /// pass ([`Session::animate_peers`] empties it before).
     pub(crate) moving_layers: Vec<crate::DragSample>,
@@ -900,8 +906,8 @@ pub struct Session {
     /// Layer the Flowchart panel shows selected and centred once (Layer ▸
     /// Reveal ▸ Reveal Layer in Project Flowchart).
     pub flowchart_reveal: Option<PrimPath>,
-    /// Expression errors of the active comp at the current time (the viewer's
-    /// evaluation): the error banner and the timeline's warning icons.
+    /// Expression errors of the active comp and those in it at the current time
+    /// (the viewer's evaluation): the error banner and the timeline's warning icons.
     pub expr_errors: Vec<bae_anim::AttrError>,
 }
 
@@ -923,6 +929,17 @@ impl WeakSession {
 }
 
 impl Session {
+    /// The picture stays as it is: a plug-in wants that while its handles are dragged
+    /// (`PF_EO_NEVER_UPDATE`). Said again in every frame.
+    pub(crate) fn hold_picture(&mut self) {
+        self.picture_held = Some(std::time::Instant::now());
+    }
+
+    pub(crate) fn holds_picture(&self) -> bool {
+        const FRAMES: std::time::Duration = std::time::Duration::from_millis(300);
+        self.picture_held.is_some_and(|at| at.elapsed() < FRAMES)
+    }
+
     /// This session with another project open. What the application set up once and what
     /// the user chose for themselves stays; what is of the project goes.
     ///
@@ -1028,6 +1045,8 @@ impl Session {
             open_liquify: _,
             liquify_tool: _,
             focus_expression: _,
+            error_line: _,
+            error_layer: _,
             rename_item: _,
             reveal_in_project: _,
             browse_presets: _,
@@ -1041,6 +1060,7 @@ impl Session {
             close_groups: _,
             twirled: _,
             scrub: _,
+            picture_held: _,
             moving_layers: _,
             remote_drags: _,
             editing_now: _,
@@ -1380,12 +1400,22 @@ impl Session {
             || !self.expression_clipboard.is_empty()
     }
 
+    /// The layer that is seen though it is shy ([`Session::error_layer`]).
+    pub(crate) fn seen_shy(&self) -> Option<&PrimPath> {
+        let layer = self.error_layer.as_ref()?;
+        self.selected_layers
+            .iter()
+            .all(|l| l == layer)
+            .then_some(layer)
+    }
+
     /// Its text is shown and focused; [`crate::reveal::edit_expression`] opens
     /// the Timeline down to it as well.
     pub(crate) fn edit_expression(&mut self, path: &PrimPath, attr: &str) {
         let property = (path.clone(), attr.to_owned());
         self.open_expressions.insert(property.clone());
         self.focus_expression = Some((property.0, property.1, Instant::now()));
+        self.error_line = None;
     }
 
     /// Puts expressions on the clipboard; the other clipboards empty, so Paste

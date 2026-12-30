@@ -50,34 +50,38 @@ fn matte_of(stage: &Stage, layers: &[PrimPath], layer: &PrimPath) -> Option<Prim
         })
 }
 
+/// By name, and what is in a folder after it.
 fn all_items(stage: &Stage) -> Vec<Json> {
-    let mut rows = Vec::new();
-    let mut stack: Vec<_> = stage
-        .children(&PrimPath::root())
-        .into_iter()
-        .rev()
-        .map(|p| (p, None::<PrimPath>))
-        .collect();
-    while let Some((path, parent)) = stack.pop() {
-        let Some(v) = stage.prim(&path) else { continue };
-        let kind = item_kind(&v);
-        let container = crate::host::is_container(&path);
-        if let Some(kind) = kind.filter(|_| !container) {
+    fn beside(stage: &Stage, paths: Vec<PrimPath>) -> Vec<PrimPath> {
+        let inside = |path: PrimPath| {
+            let v = stage.prim(&path)?;
+            let own = item_kind(&v).is_none() || crate::host::is_container(&path);
+            Some(match own {
+                true if v.is_a(&PrimType::LAYER) => Vec::new(),
+                true => beside(stage, stage.children(&path)),
+                false => vec![path],
+            })
+        };
+        paths.into_iter().filter_map(inside).flatten().collect()
+    }
+    fn add(stage: &Stage, paths: Vec<PrimPath>, parent: Option<&PrimPath>, rows: &mut Vec<Json>) {
+        let mut items = beside(stage, paths);
+        let name = |p: &PrimPath| query::display_name_of(stage, p);
+        items.sort_by(|a, b| by_name(&name(a), &name(b)));
+        for path in items {
+            let v = stage.prim(&path).unwrap();
+            let kind = item_kind(&v);
             rows.push(json!({ "path": path, "type": kind, "name": query::display_name(&v), "parent": parent,
                 "audio": bool_attr(&v, "has_audio", false) }));
+            if kind != Some("comp") {
+                let folder = (kind == Some("folder")).then_some(&path);
+                add(stage, stage.children(&path), folder, rows);
+            }
         }
-        if kind == Some("comp") || v.is_a(&PrimType::LAYER) {
-            continue;
-        }
-        let folder = (kind == Some("folder") && !container).then_some(&path);
-        stack.extend(
-            stage
-                .children(&path)
-                .into_iter()
-                .rev()
-                .map(|p| (p, folder.cloned())),
-        );
     }
+    let mut rows = Vec::new();
+    let top = stage.children(&PrimPath::root());
+    add(stage, top, None, &mut rows);
     rows
 }
 
@@ -405,6 +409,71 @@ fn members_follow_undo_and_what_others_do() {
         }
         script.windows.dismiss(window.id);
     }
+}
+
+/// Items are counted by their names, those that are the same as they were made; a folder has its
+/// own after it. A new name is a new place at once, in the middle of a loop, too. (All of it is
+/// what AE 26.2.1 says.)
+#[test]
+fn items_are_in_the_order_of_their_names() {
+    let _turn = COLLECTING.read().unwrap_or_else(|e| e.into_inner());
+    let script = Script::new();
+    let source = r#"
+        var p = app.project, a = p.items, said = [];
+        function names(x) { var r = []; for (var i = 1; i <= x.numItems; i++) r.push(x.item(i).name); return r.join("|"); }
+        function tell() { said.push(names(p)); }
+        function comp(n) { return a.addComp(n, 16, 16, 1, 1, 25); }
+        var A = comp("a"), B = comp("b"), C = comp("c"), F = a.addFolder("bb"); tell();
+        A.name = "z"; tell();
+        A.name = "B"; tell();
+        var X = comp("b"); X.name = "x"; X.name = "b"; tell();
+        said.push(p.item(1).id === A.id && p.item(2).id === B.id && p.item(3).id === X.id);
+        C.parentFolder = F; var D = comp("d"); D.parentFolder = F; comp("a2").parentFolder = F; tell();
+        said.push(names(F), names(p.rootFolder));
+        F.name = "0"; tell();
+        D.parentFolder = p.rootFolder; tell();
+        for (var i = 1; i <= p.numItems; i++) if (p.item(i) instanceof CompItem && p.item(i).name.charAt(0) != "_") p.item(i).name = "_" + p.item(i).name;
+        tell();
+        comp("Shot 10"); comp("shot 2"); tell();
+        said"#;
+    let said = script.run(&mut Stage::new(), json!({ "source": source }));
+    let ae = json!([
+        "a|b|bb|c",
+        "b|bb|c|z",
+        "B|b|bb|c",
+        "B|b|b|bb|c",
+        true,
+        "B|b|b|bb|a2|c|d",
+        "a2|c|d",
+        "B|b|b|bb",
+        "0|a2|c|d|B|b|b",
+        "0|a2|c|B|b|b|d",
+        "0|_a2|_c|_B|_b|_b|_d",
+        "0|_a2|_c|_B|_b|_b|_d|shot 2|Shot 10",
+    ]);
+    assert_eq!(said, ae);
+}
+
+/// A script that makes, names and asks for items by turns does not wait for all of them each time.
+#[test]
+fn many_items_are_counted_as_they_are_made() {
+    let _turn = COLLECTING.read().unwrap_or_else(|e| e.into_inner());
+    let script = Script::new();
+    let source = r#"
+        var p = app.project, wrong = 0, f;
+        for (var i = 0; i < 1500; i++) {
+            f = p.items.addFolder("x" + (1500 - i));
+            if (p.item(1).name != f.name) wrong++;
+            if (i % 3 == 0) { f.name = "y" + i; if (p.item(p.numItems).name.charAt(0) != "y") wrong++; }
+        }
+        wrong"#;
+    let started = std::time::Instant::now();
+    let wrong = script.run(
+        &mut Stage::new(),
+        json!({ "source": source, "time_limit": 300.0 }),
+    );
+    println!("1500 items, each asked for: {:?}", started.elapsed());
+    assert_eq!(wrong, json!(0));
 }
 
 /// Two people can each put one of two comps into the other.

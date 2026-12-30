@@ -195,6 +195,20 @@ pub(super) fn begin(_: usize) {
     }
 }
 
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    pub(super) fn CGEventSourceKeyState(source: i32, key: u16) -> bool;
+}
+
+/// `CGEventSourceKeyState` as the plug-in has it ([`super::program`]): while BAE is in front,
+/// what BAE acts on itself is not pressed ([`super::keys`]).
+pub(super) unsafe extern "C" fn key_state(source: i32, key: u16) -> bool {
+    // SAFETY: asks for a key.
+    let pressed = |key: i32| unsafe { CGEventSourceKeyState(source, key as u16) };
+    let key = i32::from(key);
+    pressed(key) && !(super::keys::are_kept(key, pressed) && bae_in_front() && !in_front())
+}
+
 /// Whether this process is the one in front.
 pub(super) fn in_front() -> bool {
     // SAFETY: NSApp's method, on the main thread.

@@ -120,11 +120,19 @@ fn chinese_text_renders_above_the_baseline() {
 fn stroke_and_faux_bold_add_ink() {
     let Some(gpu) = gpu() else { return };
     let mut fonts = FontSystem::new();
-    let plain = Arc::new(layout_text(&mut fonts, &doc("Hi 中")));
-    if plain.is_empty() {
-        eprintln!("skipping: nothing laid out");
+    // Only an installed font gets Faux Bold.
+    let installed = ["PingFangSC-Regular", "MicrosoftYaHei"].into_iter();
+    let mut installed = installed.filter(|f| fonts.resolve(f) != FontMatch::Missing);
+    let Some(font) = installed.next() else {
+        eprintln!("skipping: no font");
         return;
-    }
+    };
+    let doc = |text| {
+        let mut doc = doc(text);
+        doc.style.font = font.into();
+        doc
+    };
+    let plain = Arc::new(layout_text(&mut fonts, &doc("Hi 中")));
     let mut stroked_doc = doc("Hi 中");
     stroked_doc.style.stroke_color = Some([1.0, 1.0, 1.0, 1.0]);
     stroked_doc.style.stroke_width = 6.0;

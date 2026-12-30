@@ -1788,12 +1788,13 @@ mod tests {
         assert_eq!(titles[..2], ["A plug-in's", "Workspace"]);
         let last = titles.iter().rposition(|t| *t == "---").unwrap();
         assert_eq!(titles[last - 1], "Timeline");
-        let mut scripts = vec!["Motion Tools 2.jsxbin", "Zoom.jsx"];
-        if !cfg!(target_os = "macos") {
-            scripts.extend(["Create Nulls From Paths.jsx", "VR Comp Editor.jsx"]);
-            scripts.sort_unstable();
-        }
-        scripts.extend(["B.jsx", "a10.jsx", "a2.jsx"]);
-        assert_eq!(titles[last + 1..], scripts);
+        let with_ae = [
+            "Create Nulls From Paths.jsx",
+            "Motion Tools 2.jsxbin",
+            "VR Comp Editor.jsx",
+            "Zoom.jsx",
+        ];
+        let own = ["B.jsx", "a10.jsx", "a2.jsx"];
+        assert_eq!(titles[last + 1..], [&with_ae[..], &own].concat());
     }
 }

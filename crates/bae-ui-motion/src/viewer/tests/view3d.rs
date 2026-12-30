@@ -383,35 +383,118 @@ fn cameras_are_picked_and_dragged_in_3d_views() {
     );
 }
 
+/// The default camera of the comp of `h`: where it stands and what it looks at.
+fn default_camera(h: &H) -> Option<([f64; 3], [f64; 3])> {
+    let ev = bae_anim::evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO).unwrap();
+    let c = ev.default_camera?;
+    let at = c.world_matrix.w_axis.truncate();
+    Some((at.to_array(), c.point_of_interest.to_array()))
+}
+
+/// Without a camera layer the camera tools move the comp's default camera, which what is
+/// rendered goes by: one undo step a drag. A camera layer that is on is not moved in Default,
+/// nor is the default camera by it. Reset puts it back (AE 26.2.1).
 #[test]
-fn camera_tools_move_the_default_view_or_the_camera_layer() {
-    use crate::viewer::view3d::{View3d, ViewCamera};
+fn the_default_camera_is_turned_in_the_project() {
+    use crate::viewer::view3d::{View3d, ids};
     let mut h = H::new();
-    let current = |h: &H| {
+    let view = |h: &H| {
         let s = h.session();
         let s = s.lock();
-        let v = s.views3d.get(&h.comp).cloned().unwrap_or_default();
-        (
-            v.current,
-            v.view_camera(
-                v.current,
-                bae_anim::glam::DVec2::new(640.0, 360.0),
-                1.0,
-                None,
-            ),
-        )
+        s.views3d.get(&h.comp).map_or(View3d::Active, |v| v.current)
     };
-    // No camera layer: Pan Under Cursor switches to Default and pans it (z = 0
-    // follows the pointer 1:1).
+    let zoom = 640.0 * 50.0 / 36.0;
+    let still = ([320.0, 180.0, -zoom], [320.0, 180.0, 0.0]);
+    h.tools().lock().set(Tool::OrbitPoi);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(default_camera(&h), None);
+    // Nothing to put back.
+    assert!(
+        tool_action(&h, ids::RESET, json!({}))
+            .invocations
+            .is_empty()
+    );
+    let mut turns = Vec::new();
+    for _ in 0..2 {
+        // (`drag` sees to it that nothing is written before the mouse is released.)
+        let done = h.drag((320.0, 180.0), (370.0, 200.0), Modifiers::NONE);
+        assert_eq!(done.invocations.len(), 1, "{:?}", done.invocations);
+        h.apply(&done);
+        assert_eq!(view(&h), View3d::Active);
+        turns.push(default_camera(&h).unwrap());
+    }
+    let (at, target) = turns[0];
+    assert!(at[0] != still.0[0] && at[1] != still.0[1] && close3(target, still.1));
+    assert_ne!(turns[0], turns[1]);
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(default_camera(&h), Some(turns[0]), "a step each");
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(default_camera(&h), None);
+    h.stage.redo(&h.author).unwrap();
+    // Reset, a step too.
+    let reset = tool_action(&h, ids::RESET, json!({}));
+    h.apply(&reset);
+    let (at, target) = default_camera(&h).unwrap();
+    assert!(close3(at, still.0) && close3(target, still.1), "{at:?}");
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(default_camera(&h), Some(turns[0]));
+    // Seen in Default while a camera layer is on, which stays where it is.
+    let camera = path(&h.run("layer.create", json!({"comp": h.comp, "kind": "camera"}))["path"]);
+    let was = h.v3(&camera, "transform:position");
+    tool_action(&h, ids::SWITCH, json!({"view": "default"}));
+    h.frame(Vec::new(), Modifiers::NONE);
+    let done = h.drag((320.0, 180.0), (370.0, 200.0), Modifiers::NONE);
+    h.apply(&done);
+    assert_eq!(view(&h), View3d::Default);
+    let ((at, _), (then, _)) = (default_camera(&h).unwrap(), turns[1]);
+    assert!(close3(at, then), "{at:?}, {then:?}");
+    assert_eq!(h.v3(&camera, "transform:position"), was);
+    // A project that may only be read is looked at from elsewhere without being changed.
+    let read_only = bae_ui::read_only::ProjectReadOnly::default();
+    read_only.set(true);
+    h.resources.insert(read_only);
+    let done = h.drag((320.0, 180.0), (370.0, 200.0), Modifiers::NONE);
+    assert!(done.invocations.is_empty(), "{:?}", done.invocations);
+    assert!(close3(default_camera(&h).unwrap().0, then));
+}
+
+/// Look at Selected and at All Layers move the default camera where there is no camera layer
+/// (AE 26.2.1).
+#[test]
+fn look_at_layers_moves_the_default_camera() {
+    use crate::viewer::look_at;
+    let mut h = H::new();
+    let solid = h.solid([100.0, 100.0], [500.0, 100.0]);
+    h.run(
+        "attr.set",
+        json!({"path": solid, "attr": "three_d", "value": {"type": "bool", "value": true}}),
+    );
+    h.select(&[&solid]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    for id in [look_at::ids::SELECTED, look_at::ids::ALL] {
+        let done = tool_action(&h, id, json!({}));
+        assert_eq!(done.invocations.len(), 1, "{id}: {:?}", done.invocations);
+        h.apply(&done);
+        let (at, target) = default_camera(&h).unwrap();
+        assert!(close3(target, [500.0, 100.0, 0.0]), "{id}: {target:?}");
+        assert!((at[0] - 500.0).abs() < 0.01 && at[2] < 0.0, "{id}: {at:?}");
+        h.stage.undo(&h.author).unwrap();
+        assert_eq!(default_camera(&h), None);
+    }
+}
+
+#[test]
+fn camera_tools_move_the_default_camera_or_the_camera_layer() {
+    let mut h = H::new();
+    // No camera layer: Pan Under Cursor pans the default camera (z = 0 follows the pointer
+    // 1:1).
     h.tools().lock().set(Tool::PanCursor);
     h.frame(Vec::new(), Modifiers::NONE);
-    h.drag((300.0, 180.0), (350.0, 180.0), Modifiers::NONE);
-    let (view, cam) = current(&h);
-    assert_eq!(view, View3d::Default);
-    let ViewCamera::Perspective { position, .. } = cam else {
-        panic!("{cam:?}")
-    };
-    assert!((position.x - 270.0).abs() < 0.5, "{position:?}");
+    let r = h.drag((300.0, 180.0), (350.0, 180.0), Modifiers::NONE);
+    h.apply(&r);
+    let (position, target) = default_camera(&h).unwrap();
+    assert!((position[0] - 270.0).abs() < 0.5, "{position:?}");
+    assert!((target[0] - 270.0).abs() < 0.5, "{target:?}");
     // A two-node camera layer in Active Camera: Orbit Around Camera POI moves
     // Position around the point of interest, one attr.set_many.
     let camera = path(&h.run("layer.create", json!({"comp": h.comp, "kind": "camera"}))["path"]);
@@ -436,12 +519,6 @@ fn camera_tools_move_the_default_view_or_the_camera_layer() {
         "transform:point_of_interest",
         json!({"type": "vec3", "value": [320.0, 180.0, 0.0]}),
     );
-    h.session()
-        .lock()
-        .views3d
-        .get_mut(&h.comp)
-        .unwrap()
-        .switch(View3d::Active);
     h.tools().lock().set(Tool::OrbitPoi);
     h.frame(Vec::new(), Modifiers::NONE);
     let r = h.drag((320.0, 180.0), (420.0, 180.0), Modifiers::NONE);

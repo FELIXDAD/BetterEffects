@@ -35,8 +35,21 @@ fn evaluate(p:vec2f)->vec4f {
     if covered<=0. {return vec4f(0.);}
     if u.stage==1u {return vec4f(f32(min(edge.x,edge.y)<max(t/focal,1.)));}
     let color=src(center+clamp(local,0.5-size*0.5,size*0.5-0.5));
-    let light=normalize(vec3f(-0.45,-0.65,-1.));
-    let halfway=normalize(light-normalize(ray));
-    let shine=select(0.,pow(max(0.,dot(-normal,halfway)),60.),enabled(4));
+    if !enabled(4) {return output(color.rgb,color.a*covered);}
+
+    // AE 26.2.1 at 640x360 and 160x80: the point light is 100 layer
+    // pixels left, above and in front of the untransformed upper left.
+    // Lighting uses integer pixel coordinates, unlike texture sampling.
+    let light=vec3f(-size*0.5,focal)-vec3f(100.*u.scale);
+    let view=vec3f((p-0.5-center)/focal,1.);
+    let projection=dot(normal,view);
+    if abs(projection)<1e-5 {return output(color.rgb,color.a*covered);}
+    let to_light=light-view*(normal.z*z/projection);
+    let reflected=reflect(view,normal);
+    let length2=dot(to_light,to_light)*dot(view,view);
+    let positive=max(0.,dot(reflected,to_light));
+    let squared=saturate(positive*positive/max(1e-12,length2));
+    let fourth=squared*squared;
+    let shine=floor(255.*fourth*fourth)/255.;
     return output(color.rgb+shine,color.a*covered);
 }

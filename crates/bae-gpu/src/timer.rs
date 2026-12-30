@@ -260,9 +260,12 @@ pub struct FrameClock {
 }
 
 impl FrameClock {
-    /// Stamps the start; `None` without timestamp support.
+    /// Stamps the start; `None` where the card does not write the time between two pieces of
+    /// work, only at the ends of a pass that has something in it (Apple's). An empty pass is
+    /// not stamped there at all: both stay 0. One with a dispatch in it is, but nothing makes
+    /// it wait for the frame's own passes: around 80 ms of drawing it measured 0.2 (#2809).
     pub fn start(ctx: &GpuContext) -> Option<Self> {
-        if !ctx.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+        if !ctx.capabilities().timestamps_inside_encoders {
             return None;
         }
         let queries = ctx.device().create_query_set(&wgpu::QuerySetDescriptor {

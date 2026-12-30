@@ -29,8 +29,8 @@ mod tests;
 use std::collections::{HashMap, HashSet};
 
 use egui::{
-    Align, Align2, Color32, CornerRadius, Event, FontId, Id, Key, Layout, Rect, Sense, Stroke, Ui,
-    pos2, vec2,
+    Align, Align2, Color32, CornerRadius, FontId, Id, Key, Layout, Rect, Sense, Stroke, Ui, pos2,
+    vec2,
 };
 
 use super::Workbench;
@@ -723,53 +723,12 @@ impl Workbench {
         if let Some(focus) = s.focus
             && !typing
         {
-            let mut chord = None;
-            let mut cancel = false;
-            ctx.input_mut(|input| {
-                let mods = input.modifiers;
-                let chord_of = |key: Key, m: egui::Modifiers| Chord {
-                    key,
-                    command: m.command,
-                    mac_ctrl: cfg!(target_os = "macos") && m.ctrl,
-                    shift: m.shift,
-                    alt: m.alt,
-                };
-                input.events.retain(|e| match e {
-                    Event::Key {
-                        key,
-                        physical_key,
-                        pressed: true,
-                        modifiers,
-                        ..
-                    } => {
-                        if *key == Key::Escape && modifiers.is_none() {
-                            cancel = true;
-                        } else if chord.is_none() {
-                            chord = Some(chord_of(physical_key.unwrap_or(*key), *modifiers));
-                        }
-                        false
-                    }
-                    // egui-winit sends Cmd/Ctrl+C / X / V as these, without a key.
-                    Event::Copy | Event::Cut | Event::Paste(_) => {
-                        if chord.is_none() {
-                            let key = match e {
-                                Event::Copy => Key::C,
-                                Event::Cut => Key::X,
-                                _ => Key::V,
-                            };
-                            chord = Some(chord_of(key, mods));
-                        }
-                        false
-                    }
-                    Event::Key { .. } | Event::Text(_) => false,
-                    _ => true,
-                });
-            });
-            if cancel {
+            let taken = ctx.input_mut(crate::keymap::take_pressed);
+            match taken {
                 // Esc gives up the pill (an empty one goes away).
-                s.focus = None;
-            } else if let Some(chord) = chord {
-                self.assign_chord(s, focus, chord);
+                Some(chord) if chord == Chord::key(Key::Escape) => s.focus = None,
+                Some(chord) => self.assign_chord(s, focus, chord),
+                None => {}
             }
             return Outcome::None;
         }

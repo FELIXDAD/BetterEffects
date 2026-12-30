@@ -1343,6 +1343,19 @@ fn host_code() {
         e.display(&v),
         "1 ; 2 ; 30 ; 2 ; true ; 2 ; 2 ; true ; {\"a\":[1,\"b\",null,0.30000000000000004]} ; 1|2.5|é ; 4,6 ; true ; false ; 1 ; item1 ; 2 ; true ; p,q ; object ; number"
     );
+    // A script's own `JSON` and `Map` are not the host's.
+    let mut own = Engine::new();
+    own.run("JSON = {}; var Map = 5;", "user.jsx").unwrap();
+    let v = own
+        .run_host(
+            "typeof JSON.parse + typeof Map + JSON.stringify([new Date(1700000000000), new Date(NaN)])",
+            "host.js",
+        )
+        .unwrap();
+    assert_eq!(
+        own.display(&v),
+        "functionfunction[\"2023-11-14T22:13:20Z\",null]"
+    );
     // Classes the host names: an object says so, one that can be called is no function (AE 26.2.1).
     e.run_host(
         "(function (g) {

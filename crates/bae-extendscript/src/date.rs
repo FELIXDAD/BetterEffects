@@ -312,6 +312,18 @@ pub fn to_locale_time_string(t: f64) -> String {
     clock(local_from_utc(t))
 }
 
+/// As scripts write a date into JSON (`json2.js`, without the milliseconds); none for no date.
+pub fn json(t: f64) -> Option<String> {
+    let (year, month, date) = (year_from_time(t), month_from_time(t), date_from_time(t));
+    let (hour, min, sec) = (hour_from_time(t), min_from_time(t), sec_from_time(t));
+    t.is_finite().then(|| {
+        format!(
+            "{year}-{:02}-{date:02}T{hour:02}:{min:02}:{sec:02}Z",
+            month + 1.0
+        )
+    })
+}
+
 /// `Thursday, 02 Jan 2020 00:00:00 GMT`
 pub fn to_utc_string(t: f64) -> String {
     valid!(t);

@@ -390,6 +390,10 @@ fn mf_codec(format: ExportFormat) -> Option<bae_media::VideoCodec> {
 
 /// Formats the host can encode.
 pub fn format_available(format: ExportFormat) -> bool {
+    #[cfg(target_os = "macos")]
+    if matches!(format, ExportFormat::Hevc | ExportFormat::QuickTimeHevc) {
+        return !bae_media::apple::AvWriterFormat::hevc_encoder_missing();
+    }
     #[cfg(windows)]
     if let Some(codec) = mf_codec(format) {
         return bae_media::media_foundation::encoder_available(codec);
@@ -1782,7 +1786,7 @@ fn unique_name(output: &str, used: &std::collections::HashSet<String>) -> String
 }
 
 /// A file-name-safe version of a comp name.
-fn sanitize(name: &str) -> String {
+pub(crate) fn sanitize(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| match c {
@@ -4443,10 +4447,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "This H.265 (HEVC) video needs a decoder that this computer does not have.",
         "这台电脑没有 H.265（HEVC）的解码器。",
-    ),
-    (
-        "A hardware HEVC encoder is required.",
-        "导出 HEVC 需要硬件编码器。",
     ),
     (
         "The system H.264 encoder is unavailable.",

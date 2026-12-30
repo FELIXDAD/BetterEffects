@@ -118,6 +118,9 @@ pub use audio::{
     AudioBuffer, AudioSource, FileAudio, MemoryAudio, UnreadSound, Waveform, unread_sound,
 };
 pub use audio_fx::eq_band_response_db;
+pub use audio_fx::outside::{
+    Before, Found, SoundBlock, SoundEffect, SoundEffects, set_sound_effects,
+};
 pub use export::{
     EncodeOutput, EncodeSettings, EncodeStats, Encoder, EncoderFormat, ExrCompression,
     MediaEncoders, PngCompression, ProResProfile, TiffCompression, VideoCodec,

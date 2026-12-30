@@ -213,6 +213,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "此项目包含表达式错误: 错误“{n}”，共“{count}”个",
     ),
     ("Previous Error", "上一个错误"),
+    ("Reveal Expression Error", "显示出错的表达式"),
     ("Next Error", "下一个错误"),
     ("Expand or Collapse", "展开或折叠"),
     (
@@ -369,6 +370,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "Expand or Collapse the Render Time pane",
         "展开或折叠渲染时间窗格",
+    ),
+    (
+        super::columns::WITHOUT_THE_CARD,
+        "不含显卡用的时间：这块显卡报不出每个图层各用了多久。",
     ),
     ("Toggle Switches / Modes Columns", "切换开关/模式列"),
     ("Show / Hide Parent Column", "显示/隐藏父级列"),

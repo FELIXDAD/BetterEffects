@@ -333,6 +333,117 @@ fn frame_clock_reports_the_work_between_its_stamps() {
     assert!(took < std::time::Duration::from_secs(1), "{took:?}");
 }
 
+/// Where there is a frame clock it says what the card took, whatever else is queued. (On Apple's
+/// it said 0, and playback took a frame that was slow to draw for a cheap one.)
+#[test]
+fn a_frame_clock_is_right_or_there_is_none() {
+    let Some(ctx) = context() else { return };
+    let source = "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+        let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+        return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+    }
+    @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+        var v = at.xyxy * 0.001;
+        for (var i = 0u; i < 64u; i++) { v = fract(sin(v.yzwx * 1.7 + 0.3) * 3.1); }
+        return v;
+    }";
+    let module = ctx
+        .device()
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+    let format = wgpu::TextureFormat::Rgba16Float;
+    let pipeline = ctx
+        .device()
+        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(format.into())],
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+    let target = texture(
+        &ctx,
+        512,
+        512,
+        format,
+        wgpu::TextureUsages::RENDER_ATTACHMENT,
+    );
+    let view = target.create_view(&Default::default());
+    let draw = |passes: usize| {
+        let mut encoder = ctx.device().create_command_encoder(&Default::default());
+        for _ in 0..passes {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&pipeline);
+            pass.draw(0..3, 0..1);
+        }
+        ctx.queue().submit([encoder.finish()]);
+    };
+    let took = |passes| {
+        let began = std::time::Instant::now();
+        draw(passes);
+        ctx.device()
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        began.elapsed()
+    };
+    // So much that how late somebody notices the end of it does not matter.
+    let mut passes = 1;
+    took(passes);
+    while passes < 1 << 10 && took(passes) < std::time::Duration::from_millis(30) {
+        passes *= 2;
+    }
+    let reported = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let began = std::time::Instant::now();
+    for _ in 0..3 {
+        let Some(clock) = bae_gpu::timer::FrameClock::start(&ctx) else {
+            eprintln!("no clock on {}", ctx.summary());
+            return;
+        };
+        draw(passes);
+        let sink = reported.clone();
+        clock.stop(&ctx, move |took| sink.lock().push(took));
+    }
+    ctx.device()
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    let all = began.elapsed();
+    let reported = reported.lock();
+    assert_eq!(reported.len(), 3);
+    let sum: std::time::Duration = reported.iter().sum();
+    assert!(
+        sum > all / 2 && sum < all * 3 / 2,
+        "{reported:?} of {all:?} on {}",
+        ctx.summary()
+    );
+}
+
 #[test]
 fn timer_smoke() {
     let Some(ctx) = context() else { return };

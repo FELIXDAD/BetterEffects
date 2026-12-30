@@ -1230,6 +1230,13 @@ impl Workspace {
         doc: &Document,
         resources: &Resources,
     ) -> Vec<Invocation> {
+        // Preferences ▸ Previews ▸ Built-in Replacements.
+        let searches = self
+            .prefs
+            .current()
+            .bool(bae_prefs::keys::QUICK_SEARCH_BY_BAE);
+        let off = (!searches).then(bae_ui_motion::quick_apply_console);
+        self.workbench.without_keys(off.into_iter().collect());
         // Preferences ▸ Appearance ▸ Use System Color Picker.
         bae_ui::color_picker::set_system_picker(
             ui.ctx(),

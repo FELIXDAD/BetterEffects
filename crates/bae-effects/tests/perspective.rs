@@ -513,3 +513,38 @@ fn glasses_combine_the_views() {
     target.finish().unwrap();
     assert_eq!(Pixels::download(&gpu, &out).get(32, 16), [0.; 4]);
 }
+
+/// Basic 3D in AE 26.2.1, with only Specular Highlight enabled. Keeping
+/// the same pixel coordinates on different layers distinguishes a point
+/// source from the old directional light.
+#[test]
+fn ae_basic_3d_reflects_a_point_light_in_layer_pixels() {
+    let Some(gpu) = context() else { return };
+    for (w, h, levels) in [
+        (640, 360, [102., 73., 44., 29.]),
+        (160, 80, [93., 39., 6., 1.]),
+    ] {
+        let rect = IRect::from_size(w, h);
+        let source = Pixels::new(rect, |_, _| [0., 0., 0., 0.5]);
+        let out = run_depth(
+            &gpu,
+            F16,
+            builtin("ADBE Basic 3D"),
+            vec![(4, Value::Bool(true))],
+            &source,
+            rect,
+            1.,
+            false,
+        );
+        for ((x, y), level) in [(0, 0), (32, 0), (64, 0), (64, 32)].into_iter().zip(levels) {
+            let pixel = out.get(x, y);
+            assert!(
+                (pixel[0] * 510. - level).abs() < 0.1,
+                "{w} at {x},{y}: {pixel:?}"
+            );
+            assert_eq!(pixel[0], pixel[1]);
+            assert_eq!(pixel[0], pixel[2]);
+            assert_eq!(pixel[3], 0.5);
+        }
+    }
+}

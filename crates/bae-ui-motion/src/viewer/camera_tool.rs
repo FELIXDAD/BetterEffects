@@ -4,10 +4,11 @@
 //! them the middle button pans and the right button dollies.
 //!
 //! In Active Camera with a camera layer they move the camera layer (Position
-//! and Point of Interest, one undo step per drag). Otherwise they move the 3D
-//! view's own camera (Active Camera without a camera layer switches to Default,
-//! like AE's default camera navigation). Orthographic views pan and dolly
-//! (zoom) but do not orbit.
+//! and Point of Interest, one undo step per drag). Without one, and in Default,
+//! they move the comp's default camera, which is in the project and in what is
+//! rendered while no camera layer is on, one undo step per drag, too (AE
+//! 26.2.1). The other views' cameras are the session's. Orthographic views pan
+//! and dolly (zoom) but do not orbit.
 
 use bae_anim::EvaluatedComp;
 use bae_anim::glam::{DMat3, DMat4, DVec2, DVec3};
@@ -36,7 +37,9 @@ enum Mode {
     DollyPoi,
 }
 
+/// What is moved.
 enum Target {
+    /// The session's camera of a view.
     View(View3d),
     /// A camera layer; `two_node`: it has a point of interest.
     Layer {
@@ -44,6 +47,19 @@ enum Target {
         parent: DMat4,
         two_node: bool,
     },
+    /// The default camera of a comp.
+    Comp { path: PrimPath, two_node: bool },
+}
+
+impl Target {
+    /// The view its camera is of.
+    fn view(&self) -> View3d {
+        match self {
+            Target::View(v) => *v,
+            Target::Layer { .. } => View3d::Active,
+            Target::Comp { .. } => View3d::Default,
+        }
+    }
 }
 
 pub(super) struct CameraDrag {
@@ -54,7 +70,7 @@ pub(super) struct CameraDrag {
     pivot: DVec3,
     origin: Pos2,
     pub now: ViewCamera,
-    /// A wheel dolly on a camera layer: notches add up into one gesture.
+    /// A wheel dolly on the project's camera: notches add up into one gesture.
     wheel: Option<Wheel>,
 }
 
@@ -66,7 +82,7 @@ struct Wheel {
     last: std::time::Instant,
 }
 
-/// A wheel dolly on a camera layer commits (one undo step) once the wheel
+/// A wheel dolly on the project's camera commits (one undo step) once the wheel
 /// has rested this long; high-resolution wheels split a notch into events.
 const WHEEL_REST: std::time::Duration = std::time::Duration::from_millis(300);
 
@@ -92,10 +108,12 @@ impl CameraDrag {
         tool: Tool,
         button: PointerButton,
         views: &mut Views,
+        comp_path: &PrimPath,
         comp: &EvaluatedComp,
         size: DVec2,
         view: &View,
         pos: Pos2,
+        read_only: bool,
     ) -> Option<Self> {
         let (target, start) = match comp
             .camera
@@ -126,14 +144,22 @@ impl CameraDrag {
                 (target, start)
             }
             None => {
-                if views.current == View3d::Active {
-                    views.switch(View3d::Default);
-                }
-                let v = views.current;
-                (
-                    Target::View(v),
-                    views.view_camera(v, size, comp.pixel_aspect, comp.default_camera.as_ref()),
-                )
+                let kept = comp.default_camera.as_ref();
+                let of_comp = matches!(views.current, View3d::Active | View3d::Default);
+                let target = if of_comp && !read_only {
+                    Target::Comp {
+                        path: comp_path.clone(),
+                        two_node: kept.is_none_or(|c| c.two_node),
+                    }
+                } else {
+                    // A project that may only be read is looked at from elsewhere all the same.
+                    if views.current == View3d::Active {
+                        views.switch(View3d::Default);
+                    }
+                    Target::View(views.current)
+                };
+                let v = target.view();
+                (target, views.view_camera(v, size, comp.pixel_aspect, kept))
             }
         };
         let mode = match (button, tool) {
@@ -147,10 +173,7 @@ impl CameraDrag {
         if mode == Mode::Orbit && rig(start).is_none() {
             return None;
         }
-        let camera = start.camera(match &target {
-            Target::View(v) => *v,
-            Target::Layer { .. } => View3d::Active,
-        });
+        let camera = start.camera(target.view());
         let q = view.to_comp(pos);
         let poi = match start {
             ViewCamera::Perspective { target, .. } => target,
@@ -180,11 +203,7 @@ impl CameraDrag {
         let d: Vec2 = pos - self.origin;
         let (dx, dy) = (f64::from(d.x), f64::from(d.y));
         let dolly = if reverse_dolly { -(dx + dy) } else { dx + dy };
-        let view_of = |t: &Target| match t {
-            Target::View(v) => *v,
-            Target::Layer { .. } => View3d::Active,
-        };
-        let camera = self.start.camera(view_of(&self.target));
+        let camera = self.start.camera(self.target.view());
         let pivot = self.pivot;
         self.now = match (self.mode, self.start) {
             (
@@ -261,9 +280,9 @@ impl CameraDrag {
         };
     }
 
-    /// The camera layer's camera while it is dragged (the viewer shows it).
-    pub fn layer_camera(&self) -> Option<Camera> {
-        matches!(self.target, Target::Layer { .. }).then(|| self.now.camera(View3d::Active))
+    /// The camera of the project's while it is dragged (the viewer shows it).
+    pub fn project_camera(&self) -> Option<Camera> {
+        (!matches!(self.target, Target::View(_))).then(|| self.now.camera(self.target.view()))
     }
 
     pub(super) fn paint_point(
@@ -293,18 +312,23 @@ impl CameraDrag {
         }
     }
 
-    /// The camera layer's `attr.set_many` edits.
+    /// The `attr.set_many` edits of the camera layer or the comp.
     fn commit(&self, stage: &Stage, time: Time) -> Vec<serde_json::Value> {
-        let Target::Layer {
-            path,
-            parent,
-            two_node,
-        } = &self.target
-        else {
-            return Vec::new();
-        };
         let (Some((p0, t0, _)), Some((p1, t1, _))) = (rig(self.start), rig(self.now)) else {
             return Vec::new();
+        };
+        let (path, parent, two_node) = match &self.target {
+            Target::View(_) => return Vec::new(),
+            Target::Comp { path, two_node } => {
+                let position = (p1 != p0).then_some(p1);
+                let target = (*two_node && t1 != t0).then_some(t1);
+                return super::view3d::default_camera_edits(path, position, target);
+            }
+            Target::Layer {
+                path,
+                parent,
+                two_node,
+            } => (path, parent, two_node),
         };
         let local = |p: DVec3| {
             let v = parent.inverse().transform_point3(p);
@@ -359,6 +383,7 @@ pub(super) fn frame(
     wheel_notches: f32,
     reverse_drag: bool,
 ) {
+    let read_only = bae_ui::ProjectReadOnly::of(cx.resources);
     if wheel_notches != 0.0
         && let Some(pos) = resp.hover_pos()
     {
@@ -382,17 +407,19 @@ pub(super) fn frame(
                     Tool::DollyCursor,
                     PointerButton::Secondary,
                     views,
+                    comp_path,
                     comp,
                     size,
                     view,
                     pos,
+                    read_only,
                 ) {
                     wheel.update(pos + egui::vec2(0.0, step), view, size, false);
                     match wheel.target {
                         Target::View(v) => views.set_camera(v, wheel.now),
-                        // A camera layer previews through the gesture and
+                        // The project's camera previews through the gesture and
                         // commits once the wheel rests.
-                        Target::Layer { .. } => {
+                        Target::Layer { .. } | Target::Comp { .. } => {
                             wheel.wheel = Some(Wheel {
                                 at: pos,
                                 distance: step,
@@ -416,7 +443,9 @@ pub(super) fn frame(
             {
                 let mut s = session.lock();
                 let views = s.views3d.entry(comp_path.clone()).or_default();
-                *drag = CameraDrag::new(tool, button, views, comp, size, view, pos);
+                *drag = CameraDrag::new(
+                    tool, button, views, comp_path, comp, size, view, pos, read_only,
+                );
             }
         }
     }

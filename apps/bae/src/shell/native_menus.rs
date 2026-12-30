@@ -85,6 +85,7 @@ fn add(
 fn popup(menu: &muda::Submenu, window: &winit::window::Window, at: muda::dpi::Position) -> bool {
     use muda::ContextMenu as _;
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let _away = super::dialogs::in_a_window();
     match window.window_handle().map(|h| h.as_raw()) {
         #[cfg(target_os = "macos")]
         // SAFETY: the window's own view, alive while the window is.

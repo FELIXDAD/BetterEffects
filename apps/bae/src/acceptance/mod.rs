@@ -79,6 +79,7 @@ mod preview_switches;
 mod project_keys;
 mod project_playback;
 mod project_preferences;
+mod quick_apply;
 mod random_projects;
 #[cfg(target_os = "macos")]
 mod release_001;
