@@ -1,0 +1,52 @@
+name: Focused svg-compact
+on:
+  push:
+    branches: [tmp/formats-svg-compact]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  other:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+          echo '[profile.dev.package."*"]' >> .cargo/config.toml
+          echo 'opt-level = 0' >> .cargo/config.toml
+      - name: Identify SVG symbols with the release link settings
+        run: |
+          mkdir -p crates/bae-ui-motion/src/bin
+          echo 'fn main() { std::hint::black_box(bae_ui_motion::import::svg::import as *const ()); }' > crates/bae-ui-motion/src/bin/svg_weight.rs
+          sed -i 's/^mod svg;/pub mod svg;/' crates/bae-ui-motion/src/import.rs
+          sed -i 's/^pub(super) fn import(/pub fn import(/' crates/bae-ui-motion/src/import/svg.rs
+          cargo build --locked --profile size-analysis -p bae-ui-motion --bin svg_weight
+          nm --demangle=rust -S --size-sort --radix=d target/size-analysis/svg_weight > symbols.txt
+          python symbols.py
+          size target/size-analysis/svg_weight
+          strip -o /tmp/original target/size-analysis/svg_weight
+          stat -c '%s' /tmp/original
+      - uses: actions/upload-artifact@v4
+        with:
+          name: symbols
+          path: symbols.txt
+          retention-days: 3
+      - name: Measure size-optimized parser with stable CSS buckets
+        run: |
+          python svg-experiment.py
+          cargo build --offline --profile size-analysis -p bae-ui-motion --bin svg_weight
+          nm --demangle=rust -S --size-sort --radix=d target/size-analysis/svg_weight > symbols.txt
+          python symbols.py
+          size target/size-analysis/svg_weight
+          strip -o /tmp/compact target/size-analysis/svg_weight
+          stat -c '%s' /tmp/compact
+          cargo test --locked -p bae-svg --lib -- svg_styles_and_partial_import svg_physical_pixels
