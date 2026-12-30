@@ -82,6 +82,7 @@ try:
             press("Ctrl+Z")
             d.settle()
             print("Comps after Ctrl+Z:", len(bae.comps()), flush=True)
+            time.sleep(2)
             bae.shot("one-undo")
             assert len(bae.comps()) == before
 finally:

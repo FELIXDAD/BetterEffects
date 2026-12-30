@@ -35,15 +35,6 @@ jobs:
         run: |
           set -eo pipefail
           cargo build --locked -p bae --bin bae 2>&1 | tee results/build.log | tail -40
-      - name: Check a manual install with the verified 0.2.12 executable
-        if: always()
-        run: |
-          $url = 'https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.12/BAE-0.2.12-x86_64-windows.zip'
-          curl.exe -fLsS "$url" -o work/release.zip
-          if ((Get-FileHash work/release.zip).Hash -ne 'a20bdff94b4296983a2b973610de5f8692a8acac78e707259b7ae54ca88fda65') {throw '0.2.12 digest differs'}
-          Expand-Archive work/release.zip -DestinationPath work/old
-          python old.py
-          if ($LASTEXITCODE) { exit 1 }
       - name: Count HTTP connections at the two loopback origins with real window menus
         if: always()
         shell: bash

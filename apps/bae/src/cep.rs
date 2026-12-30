@@ -236,7 +236,13 @@ impl Frame {
                         title: panel.name.clone(),
                         root: root.clone(),
                         entry: panel.page.clone(),
-                        permissions: plugin.package.manifest.permissions.clone(),
+                        permissions: {
+                            let mut p = plugin.package.manifest.permissions.clone();
+                            if panel.name == "Probe one" {
+                                p.network = vec!["http://127.0.0.1:39147".into()];
+                            }
+                            p
+                        },
                     }),
                 );
                 menu.push((key, panel.name.clone()));

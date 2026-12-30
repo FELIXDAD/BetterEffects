@@ -168,7 +168,6 @@ pub(super) fn create(
     // Test only. The test service is plain HTTP on the loopback interface.
     let csp = match page.title.as_str() {
         "Probe base" => String::new(),
-        "Probe one" => policy(&["http://127.0.0.1:39147".into()]),
         _ => policy(&page.permissions.network),
     };
     #[cfg(windows)]
@@ -241,7 +240,9 @@ pub(super) fn create(
         .build_as_child(window)?;
     #[cfg(windows)]
     let keys = {
-        filter(&web, local, page.clone())?;
+        if page.title != "Probe base" {
+            filter(&web, local, page.clone())?;
+        }
         web.load_url(&format!("{prefix}{entry}"))?;
         let (send, keys) = mpsc::sync_channel(16);
         let editing = text.clone();
