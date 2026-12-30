@@ -1230,6 +1230,29 @@ fn effect_loops_read_each_snapshot_once() {
     assert_eq!(out, norm(json!([true, 2, true])));
 }
 
+/// The parameters of an effect are made once until an edit, however often a script asks for
+/// them (LaForge Editor has 2042: going through them took half a minute), and say what is true
+/// after it.
+#[test]
+fn an_effects_parameters_are_made_once_until_an_edit() {
+    let mut fx = Fx::new();
+    let out = fx.ok(r#"
+        var c = app.project.items.addComp('FX', 64, 64, 1, 4, 24);
+        var fxs = c.layers.addSolid([1, 0, 0], "S", 64, 64, 1).property("Effects");
+        var e = fxs.addProperty("ADBE Gaussian Blur 2"), other = fxs.addProperty("ADBE Gaussian Blur 2");
+        var first = e.property(1), out = [first === e.property(1), first === e("Blurriness"), first === other.property(1)];
+        first.setValue(7);
+        out.push(first.value, e.property(1).value, other.property(1).value, e.property(1).propertyIndex, first.propertyIndex);
+        e.name = "Mine"; out.push(e.property(1).parentProperty.name, e.property(1).value, e.numProperties === other.numProperties);
+        e.moveTo(2); out.push(fxs.property(2).name, fxs.property(2).property(1).value, fxs.property(1).property(1).value);
+        out
+    "#);
+    let expected = json!([
+        true, true, false, 7, 7, 0, 1, 1, "Mine", 7, true, "Mine", 7, 0
+    ]);
+    assert_eq!(out, norm(expected));
+}
+
 /// What a script reads of the layers it has once they moved or are gone, and
 /// what the lists answer to places and names that are not there.
 #[test]
@@ -1849,6 +1872,47 @@ fn layer_controls_take_layer_indices() {
         read
     "#);
     assert_eq!(out, norm(json!([0, 1, 1, true, 40, 0])));
+}
+
+/// The layer an effect is on is deleted: the parameter is at its default again, the
+/// effect's own layer or none (AE 26.2.1, Displacement Map and CC Vector Blur).
+#[test]
+fn an_effect_whose_layer_is_deleted_is_at_its_default() {
+    let mut fx = Fx::new();
+    let param = |id: u32, name: &str, default_ref| bae_model::EffectParamDef {
+        id,
+        name: name.into(),
+        match_name: Some(format!("Two Maps-{id:04}")),
+        kind: ParamKind::Layer,
+        default: None,
+        flags: bae_model::effect::ParamFlags {
+            default_ref,
+            ..Default::default()
+        },
+    };
+    let maps = EffectDef {
+        match_name: "Two Maps".into(),
+        name: "Two Maps".into(),
+        category: "Test".into(),
+        plugin: None,
+        params: vec![param(1, "Own Map", OWN_LAYER), param(2, "No Map", 0)],
+        thread_safe: true,
+        gpu: false,
+    };
+    fx.defs.register(Owner::Core, "Two%20Maps", maps).unwrap();
+    let out = fx.ok(r#"
+        var c = app.project.items.addComp("C", 200, 100, 1, 2, 25);
+        var map = c.layers.addSolid([1, 0, 0], "map", 200, 100, 1);
+        var s = c.layers.addSolid([1, 1, 1], "s", 200, 100, 1);
+        c.layers.addNull(2);
+        var e = s.property("ADBE Effect Parade").addProperty("Two Maps");
+        e.property(1).setValue(map.index);
+        e.property(2).setValue(map.index);
+        var read = [e.property(1).value, e.property(2).value];
+        map.remove();
+        read.concat([s.index, e.property(1).value, e.property(2).value])
+    "#);
+    assert_eq!(out, norm(json!([3, 3, 2, 2, 0])));
 }
 
 /// AE 26.2.1: a layer parameter that starts on the effect's own layer says so

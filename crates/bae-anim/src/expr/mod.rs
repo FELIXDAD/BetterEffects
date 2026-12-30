@@ -552,17 +552,17 @@ pub(crate) fn evaluate(ctx: &Ctx<'_>, cx: &Cx<'_, '_>, e: &ExprProp) -> Value {
         return e.base.sample(cx);
     }
     let running = limit::Running::start(&e.source);
+    let older = on_older_engine();
+    let (source, fast) = e.read_by(older);
     // AE's ExtendScript engine knows ES3 only: later syntax is its syntax error.
-    if SCOPE.with(|s| s.borrow().as_ref().is_some_and(|s| s.project.extendscript))
-        && let Some((line, message)) = es3_error(&e.source)
-    {
+    if older && let Some((line, message)) = es3_error(source) {
         record_error(cx, e, format!(" at line {line}: {message}"));
         return e.base.sample(cx);
     }
     // Compiled expressions run in Rust. Those reading only their own property
     // need no stack entry or dependency; the others are on the stack like JS
     // (cycles, the depth limit). Anything unusual falls back to JS.
-    let fast = e.fast.as_ref().filter(|_| fast_enabled());
+    let fast = fast.filter(|_| fast_enabled());
     let comp = fast.and_then(|_| scope_comp(cx.comp));
     if let Some(v) = comp.as_deref().and_then(|c| {
         e.settled.get(c.epoch, |cached| {
@@ -638,7 +638,7 @@ pub(crate) fn evaluate(ctx: &Ctx<'_>, cx: &Cx<'_, '_>, e: &ExprProp) -> Value {
         return pre;
     }
     count(&e.source, Run::JavaScript);
-    let (func, reads_value) = match compile(ctx, &e.source) {
+    let (func, reads_value) = match compile(ctx, source) {
         Ok(f) => f,
         Err(msg) => {
             count(&e.source, Run::Error);
@@ -778,12 +778,13 @@ pub(crate) fn evaluate_selector(
         return None;
     }
     let running = limit::Running::start(&e.source);
-    if let Some(f) = e.fast.as_ref().filter(|_| fast_enabled())
+    let (source, fast) = e.read_by(on_older_engine());
+    if let Some(f) = fast.filter(|_| fast_enabled())
         && let Some(v) = eval_fast_selector(f, cx, e, index, total, selector_value)
     {
         return Some(v);
     }
-    let (func, reads_value) = match compile(ctx, &e.source) {
+    let (func, reads_value) = match compile(ctx, source) {
         Ok(f) => f,
         Err(msg) => {
             record_error(cx, e, msg);
@@ -1504,6 +1505,11 @@ pub(crate) fn memoize_pre(cx: &Cx<'_, '_>, e: &ExprProp) {
             s.memo.insert(key, pre);
         }
     });
+}
+
+/// Whether the project's expressions are for AE's legacy ExtendScript engine.
+fn on_older_engine() -> bool {
+    SCOPE.with(|s| s.borrow().as_ref().is_some_and(|s| s.project.extendscript))
 }
 
 /// AE ExtendScript's syntax error for a source: line, message.

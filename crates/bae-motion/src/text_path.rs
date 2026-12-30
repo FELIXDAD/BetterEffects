@@ -125,7 +125,7 @@ pub(crate) fn settle(tx: &mut Transaction<'_>, since: usize) -> Result<(), Comma
         match change {
             Change::AttrChanged { path, attr, .. } if attr == PATH => put_on.push(path.clone()),
             Change::AttrChanged { path, attr, .. } if attr == "mode" => modes.push(path.clone()),
-            Change::PrimCreated { path } => made.push(path.clone()),
+            Change::PrimCreated { path } if !tx.was_there(path) => made.push(path.clone()),
             _ => {}
         }
     }

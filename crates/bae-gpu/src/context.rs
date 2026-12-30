@@ -479,6 +479,7 @@ fn open(
         // out of this future, so `new_headless_async` stays `Send`.
         let _creating = DEVICE_CREATION.lock();
         crate::memory::begin(adapter, is_software(&info));
+        crate::software_card::begin(is_software(&info));
         let (device, queue) = request_device(adapter, &device_desc)?;
         if info.backend == wgpu::Backend::Dx12 {
             warm_up_shader_conversion(&device);

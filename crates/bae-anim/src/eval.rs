@@ -57,6 +57,9 @@ pub(crate) struct ExprProp {
     pub share: Option<Share>,
     /// The source compiled for the Rust fast path, when it is one of its shapes.
     pub fast: Option<crate::expr::fast::Fast>,
+    /// What runs instead in a project on AE's legacy engine, where that reads the source otherwise
+    /// ([`ExprProp::read_by`]).
+    pub older: std::sync::OnceLock<Option<Arc<Older>>>,
     /// Random seed state after `prim` and `attr` (see `expr::seed_prefix`).
     pub seed: u32,
     /// Its value at every time, once an evaluation found it reads nothing
@@ -159,7 +162,31 @@ impl Steady {
     }
 }
 
+/// An expression as the JavaScript engine has to have it to be what AE's legacy engine reads.
+#[derive(Debug)]
+pub(crate) struct Older {
+    source: Arc<str>,
+    fast: Option<crate::expr::fast::Fast>,
+}
+
 impl ExprProp {
+    /// The source to run, and that compiled, in a project on AE's legacy engine (`older`) or not.
+    pub(crate) fn read_by(&self, older: bool) -> (&Arc<str>, Option<&crate::expr::fast::Fast>) {
+        if !older {
+            return (&self.source, self.fast.as_ref());
+        }
+        let read = || {
+            let source = crate::expr::rewrite::from_extendscript(&self.source)?;
+            let fast = crate::expr::fast::Fast::compile(&source);
+            let source = source.into();
+            Some(Arc::new(Older { source, fast }))
+        };
+        match self.older.get_or_init(read) {
+            Some(o) => (&o.source, o.fast.as_ref()),
+            None => (&self.source, self.fast.as_ref()),
+        }
+    }
+
     /// What the property's value is for what the expression sees or gives.
     fn value(&self, shown: Value) -> Value {
         match self.share {
@@ -237,23 +264,24 @@ impl Prop {
                 range: None,
                 share: None,
                 fast: crate::expr::fast::Fast::compile(&e.source),
+                older: Default::default(),
                 seed: crate::expr::seed_prefix(view.path().as_str(), attr),
                 settled: Settled::default(),
             })),
             _ => base?,
         };
-        Some(prop.counting(view, attr).within(view, attr))
+        Some(prop.going(view, attr).within(view, attr))
     }
 
-    /// With the keyframes of an effect's whole-number slider passing through the
-    /// numbers ([`Curve::counting`]).
-    fn counting(self, view: &PrimView<'_>, attr: &str) -> Prop {
+    /// With keyframes going from one to the next as the effect has it
+    /// ([`crate::effect_params::going`]).
+    fn going(self, view: &PrimView<'_>, attr: &str) -> Prop {
         match self {
-            Prop::Curve(curve) if crate::effect_params::counts(view, attr) => {
-                Prop::Curve(Box::new(curve.counting()))
+            Prop::Curve(curve) => {
+                Prop::Curve(Box::new(crate::effect_params::going(view, attr, *curve)))
             }
             Prop::Expr(mut e) => {
-                e.base = e.base.counting(view, attr);
+                e.base = e.base.going(view, attr);
                 Prop::Expr(e)
             }
             other => other,
@@ -541,6 +569,13 @@ type Places = FxHashMap<PrimPath, usize>;
 
 fn places(paths: &[PrimPath]) -> Places {
     paths.iter().cloned().zip(0..).collect()
+}
+
+/// Whether `prop`, of an effect in a comp whose layers are at `places` in `folder`, is a
+/// layer of it that is gone.
+fn names_gone(prop: &Prop, folder: Option<&PrimPath>, places: &Places) -> bool {
+    matches!(prop, Prop::Static(Value::PrimRef(layer))
+        if !places.contains_key(layer) && layer.parent().as_ref() == folder)
 }
 
 /// The prims something is compiled from.
@@ -1154,6 +1189,17 @@ fn compile_layer_at(
             layer.track_matte = TrackMatte::None;
         }
     }
+    // A layer that is gone is not an effect's choice any more, which is at its default then,
+    // the effect's own layer or none (AE 26.2.1), and is again once the layer is back.
+    let folder = path.parent();
+    for effect in &mut layer.effects {
+        let gone = |p: &Prop| names_gone(p, folder.as_ref(), places);
+        if effect.params.iter().any(|(_, p)| gone(p)) {
+            effect.params.retain(|(_, p)| !gone(p));
+            effect.fixed_params = fixed_params(&effect.params);
+            unresolved = true;
+        }
+    }
     layer.unresolved = unresolved;
     let any = layer.has_expressions();
     layer.expressions = (any, any && layer.reads_others());
@@ -1262,12 +1308,18 @@ fn recompile_layers(stage: &Stage, comp: &CompiledComp, dirty: &[Dirty]) -> Opti
         let moves = comp.layers.iter().map(|l| now.get(&l.path).copied());
         let moves: Vec<Option<usize>> = moves.collect();
         let grown = paths.iter().any(|p| !was.contains_key(p));
+        let shrunk = moves.contains(&None);
+        // (Its effects read one that went.)
+        let reads_gone = |l: &CompiledLayer| {
+            let mut params = l.effects.iter().flat_map(|e| &e.params);
+            shrunk && params.any(|(_, p)| names_gone(p, Some(&folder), &now))
+        };
         layers = Vec::with_capacity(paths.len());
         for path in &paths {
             let known = was.get(path).map(|&from| &comp.layers[from]);
             let changed = dirty.get(path);
             let kept = known
-                .filter(|l| changed.is_none() && !(grown && l.unresolved))
+                .filter(|l| changed.is_none() && !(grown && l.unresolved) && !reads_gone(l))
                 .and_then(|l| moved(l.clone(), &moves));
             layers.push(match kept {
                 Some(layer) => layer,
@@ -1726,16 +1778,8 @@ fn compile_layer(
                 ));
             }
         }
-        let fixed_params = params
-            .iter()
-            .map(|(id, p)| match p {
-                Prop::Static(v) => Some((id.clone(), v.clone())),
-                _ => None,
-            })
-            .collect::<Option<BTreeMap<_, _>>>()
-            .map(Arc::new);
         Some(CompiledEffect {
-            fixed_params,
+            fixed_params: fixed_params(&params),
             names: Default::default(),
             shares,
             plugin,
@@ -3030,6 +3074,15 @@ fn sample_mask(m: &CompiledMask, cx: &Cx<'_, '_>) -> EvaluatedMask {
         linear_falloff: m.linear_falloff,
         motion_blur: m.motion_blur,
     }
+}
+
+/// What the parameters are at any time, if none of them changes.
+fn fixed_params(params: &[(String, Prop)]) -> Option<Arc<BTreeMap<String, Value>>> {
+    let fixed = params.iter().map(|(id, p)| match p {
+        Prop::Static(v) => Some((id.clone(), v.clone())),
+        _ => None,
+    });
+    fixed.collect::<Option<_>>().map(Arc::new)
 }
 
 fn sample_effect(e: &CompiledEffect, cx: &Cx<'_, '_>) -> EvaluatedEffect {

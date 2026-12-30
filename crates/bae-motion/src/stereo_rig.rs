@@ -122,7 +122,7 @@ fn eye_expressions(
          var r;\n\
          if (c(6).value) {{\n\
          \x20 var to = Math.round(c(7).value);\n\
-         \x20 var d = to == 1 ? 0 : to == 3 ? m.cameraOption.focusDistance.value : length(poi, p);\n\
+         \x20 var d = to == 1 ? 0 : (to == 3 ? m.cameraOption.focusDistance.value : length(poi, p));\n\
          \x20 r = add(p, mul(normalize(sub(poi, p)), d + c(8).value));\n\
          }} else {{\n\
          \x20 r = add(poi, mul(x, off));\n\

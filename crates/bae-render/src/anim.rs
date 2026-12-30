@@ -858,6 +858,7 @@ impl AnimEvaluator {
         let guide_ok = !l.switches.guide || (depth == 0 && switches.guides);
         let mut out = RenderLayer::new(l.path.clone(), LayerContent::None);
         out.pace = l.pace;
+        out.sound = l.kind == LayerKind::Audio;
         // Advanced 3D extrudes 3D text and shape layers.
         out.extrusion = match (&l.geometry, ec.advanced_3d, l.switches.three_d) {
             (Some(g), true, true) => g.extrusion_depth,
@@ -1021,6 +1022,9 @@ impl AnimEvaluator {
                             .filter_map(|(id, v)| Some((id.parse().ok()?, v.clone())))
                             .collect(),
                     });
+            if bae_gpu::software_card::is_old() {
+                out.leave_styles_out();
+            }
             // The fx switch turns the whole effect stack off; All On turns even
             // the effects on that are off themselves (AE 26.2.1).
             let all_on = switches.effects == SwitchUse::Checked;

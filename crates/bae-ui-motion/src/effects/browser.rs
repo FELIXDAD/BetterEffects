@@ -226,13 +226,7 @@ impl EffectsPanel {
         for group in recipes.chunk_by(|a, b| segment(a) == segment(b)) {
             let folder = segment(&group[0]);
             let path = format!("{prefix}{folder}");
-            let matches = |name: &str| {
-                name.to_lowercase().contains(query) || tr(name).to_lowercase().contains(query)
-            };
-            if !group
-                .iter()
-                .any(|r| matches(r.name) || r.folder.split('/').any(matches))
-            {
+            if !group.iter().any(|r| recipe_matches(r, query)) {
                 continue;
             }
             if self.preset_folder(ui, &format!("presets/{path}"), tr(folder)) {
@@ -240,7 +234,7 @@ impl EffectsPanel {
                     if group[0].folder != path {
                         self.builtin_folders(ui, group, &format!("{path}/"), query, apply, rows);
                     } else {
-                        for r in group.iter().filter(|r| matches(r.name) || r.folder.split('/').any(matches)) {
+                        for r in group.iter().filter(|r| recipe_matches(r, query)) {
                             let selected = matches!(self.selection, Some(Selection::Builtin(n)) if n == r.name);
                             let resp = ui
                                 .selectable_label(selected, tr(r.name))
@@ -387,6 +381,13 @@ impl EffectsPanel {
 /// Whether a search finds `preset`: by its name or a folder it is in.
 fn preset_matches(preset: &IndexedPreset, query: &str) -> bool {
     query.is_empty() || preset.find.contains(query)
+}
+
+/// The same of one that BAE has built in, in both languages.
+fn recipe_matches(recipe: &crate::presets::builtins::Recipe, query: &str) -> bool {
+    let matches =
+        |name: &str| name.to_lowercase().contains(query) || tr(name).to_lowercase().contains(query);
+    matches(recipe.name) || recipe.folder.split('/').any(matches)
 }
 
 /// Category key of the user presets (AE lists it first).
@@ -664,6 +665,13 @@ impl Panel for EffectsPanel {
                 .1
                 .push(row);
         }
+        // (A search leaves no heading with nothing below it, as in AE.)
+        let found = |entries: &[IndexedPreset]| entries.iter().any(|e| preset_matches(e, &query));
+        let users_found = query.is_empty() || found(&presets[..users.min(presets.len())]);
+        let presets_found = users_found
+            || found(&presets)
+            || ae.iter().any(|ae| found(&ae.entries))
+            || (crate::presets::builtins::LIBRARY.iter()).any(|r| recipe_matches(r, &query));
         let mut apply: Option<String> = None;
         let mut apply_preset = None;
         let mut market = false;
@@ -678,7 +686,10 @@ impl Panel for EffectsPanel {
         scroll
             .show(ui, |ui| {
                 // * Animation Presets first, as in AE.
-                if self.options.show_presets && self.preset_folder(ui, PRESETS, tr(PRESETS)) {
+                if self.options.show_presets
+                    && presets_found
+                    && self.preset_folder(ui, PRESETS, tr(PRESETS))
+                {
                     ui.indent(PRESETS, |ui| {
                         // The presets that come with the After Effects
                         // installed here, in its folders.
@@ -696,7 +707,7 @@ impl Panel for EffectsPanel {
                         // A folder for each plug-in, called as it is.
                         let (users, plugged) = presets.split_at(users.min(presets.len()));
                         self.preset_files(ui, "presets/plugged", plugged, "", &query, &mut apply_preset, &mut list);
-                        if self.preset_folder(ui, "presets/user", tr("User Presets")) {
+                        if users_found && self.preset_folder(ui, "presets/user", tr("User Presets")) {
                             ui.indent("presets/user", |ui| {
                                 self.preset_files(ui, "presets/user", users, "", &query, &mut apply_preset, &mut list);
                             });
