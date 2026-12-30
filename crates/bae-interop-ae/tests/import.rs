@@ -8087,7 +8087,12 @@ fn settings_of_ae_go_both_ways() {
                     "file:frame_rate",
                 ];
                 // Others' (comments, markers), and what is not a setting.
-                let others = ["ae:parentFolder", "ae:comment", "ae:eventCuePoint"];
+                let others = [
+                    "ae:parentFolder",
+                    "ae:comment",
+                    "ae:eventCuePoint",
+                    bae_model::FONT_KINDS,
+                ];
                 if !(a.starts_with("ae:") || own.contains(&a))
                     || others.contains(&a)
                     || a.starts_with("ae:param:")
