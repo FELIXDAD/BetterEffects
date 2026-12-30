@@ -1229,7 +1229,7 @@ fn saved_to(
             return FileOutcome::Cancelled;
         }
         tracing::warn!("{} is saved without: {}", path.display(), refused.text);
-        result = doc.leaving_out(&save);
+        result = doc.leaving_out(save);
     }
     match result {
         Ok(()) => {
@@ -2093,12 +2093,20 @@ mod tests {
         let mut doc = Document::new(None);
         doc.open(&file).unwrap();
         doc.save_on_worker(std::sync::Arc::new(|| {}));
-        edit(&mut doc, "/Added");
+        let comp = &bae_motion::query::comps(doc.stage())[0];
+        let rename = Invocation::with_params(
+            "attr.set",
+            serde_json::json!({"path":comp, "attr":"name", "value":{"type":"string","value":"Edited"}}),
+        );
+        assert!(matches!(doc.run(&rename), Outcome::Changed));
         let current = dir.path().join("Copy.aep");
         let older = dir.path().join("Copy 25.aep");
         doc.save_a_copy(&current).unwrap();
         assert!(doc.is_saving());
         doc.save_older_copy(&older, Older::V25).unwrap();
+        let late = dir.path().join("Taken.aep");
+        doc.save_a_copy(&late).unwrap();
+        fs::write(&late, &before).unwrap();
         for path in [&current, &older] {
             assert_eq!(doc.save_destination(), Some(file.as_path()));
             let done = doc.wait_save().unwrap();
@@ -2106,6 +2114,9 @@ mod tests {
             done.result.unwrap();
             assert!(doc.is_dirty());
         }
+        let done = doc.wait_save().unwrap();
+        assert!(done.copy && done.result.is_err());
+        assert_eq!(fs::read(late).unwrap(), before);
         assert!(bae_interop_ae::aep::older(&fs::read(current).unwrap()).is_none());
         assert_eq!(
             bae_interop_ae::aep::older(&fs::read(older).unwrap()).as_deref(),

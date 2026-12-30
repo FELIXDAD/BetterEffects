@@ -247,6 +247,33 @@ pub fn write_older_copy(
     Ok(whole.notes)
 }
 
+/// A desktop copy, including one requested while another save is running.
+/// The file name was free when picked, but may be in use by now.
+pub fn write_ae_copy(
+    what: Saving<'_>,
+    source: Option<&AepSource>,
+    without: bool,
+    path: &Path,
+    to: Option<aep::Older>,
+    phase: &dyn Fn(u8),
+) -> anyhow::Result<Vec<String>> {
+    let whole = if let Some(to) = to {
+        let (mut whole, copy) = for_older(what, source, without, path, to, phase)?;
+        whole.bytes = copy.bytes;
+        whole
+    } else {
+        let effects = AppEffects(ae_effect_lookup(&bae_app::Resources::default()));
+        made(what, source, without, path, &effects, phase)?
+    };
+    whole.write_luts(path)?;
+    aep::save_aep_copy(path, &whole.bytes).with_context(|| path.display().to_string())?;
+    Ok(saved_notes(
+        whole.notes,
+        whole.anew,
+        source.map(AepSource::path),
+    ))
+}
+
 /// Explicit Save As 25.x, or Save of that project until it is closed.
 pub fn write_aep_25(
     what: Saving<'_>,
@@ -435,16 +462,8 @@ fn commit_aep(
     let bytes = saved_25.as_ref().map_or(&made.bytes, |s| &s.bytes);
     let backup =
         aep::save_aep(path, bytes, expected).with_context(|| path.display().to_string())?;
-    let mut notes = made.notes;
-    if made.anew
-        && let Some(old) = backup.as_deref().or(source.map(|s| s.path.as_path()))
-    {
-        let old = old.file_name().unwrap_or(old.as_os_str());
-        notes.push(
-            tr("Saved. The AE project was written anew this time: what BAE does not know of the old file is only in “{file}”.")
-                .replace("{file}", &old.to_string_lossy()),
-        );
-    }
+    let old = backup.as_deref().or(source.map(AepSource::path));
+    let notes = saved_notes(made.notes, made.anew, old);
     let saved = AepSource {
         path: path.to_owned(),
         bytes: made.bytes,
@@ -457,6 +476,17 @@ fn commit_aep(
         },
     };
     Ok((saved, notes))
+}
+
+fn saved_notes(mut notes: Vec<String>, anew: bool, old: Option<&Path>) -> Vec<String> {
+    if anew && let Some(old) = old {
+        let old = old.file_name().unwrap_or(old.as_os_str());
+        notes.push(
+            tr("Saved. The AE project was written anew this time: what BAE does not know of the old file is only in “{file}”.")
+                .replace("{file}", &old.to_string_lossy()),
+        );
+    }
+    notes
 }
 
 /// A project as an AE file, not written yet.

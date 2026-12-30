@@ -2207,6 +2207,9 @@ impl Document {
                 tr("“{file}” already exists. Choose another name.")
                     .replace("{file}", &path.display().to_string())
             );
+            if self.saves_on_worker() {
+                return self.begin_save(path, Kind::AeCopy(None));
+            }
             let (_, notes) = self.write_aep(path)?;
             self.save_notes.extend(notes);
             return Ok(());
@@ -2228,6 +2231,9 @@ impl Document {
             tr("“{file}” already exists. Choose another name.")
                 .replace("{file}", &path.display().to_string())
         );
+        if self.saves_on_worker() {
+            return self.begin_save(path, Kind::AeCopy(Some(to)));
+        }
         let notes = self.write_older_copy(path, to)?;
         self.save_notes.extend(notes);
         Ok(())

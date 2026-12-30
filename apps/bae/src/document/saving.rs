@@ -39,6 +39,7 @@ pub(super) enum Kind {
     Ae26,
     /// Save As 25.x, or another Save while working on that file.
     Ae25,
+    AeCopy(Option<bae_interop_ae::aep::Older>),
     /// Save a Copy: the open project stays where it is, and unsaved.
     Copy,
     /// The named versions and branches only ([`Document::save_versions`]).
@@ -50,7 +51,11 @@ pub(super) enum Kind {
 
 impl Kind {
     fn ae(self) -> bool {
-        matches!(self, Self::Ae25 | Self::Ae26)
+        matches!(self, Self::Ae25 | Self::Ae26 | Self::AeCopy(_))
+    }
+
+    fn adopts_path(self) -> bool {
+        matches!(self, Self::Project | Self::Ae25 | Self::Ae26)
     }
 }
 
@@ -139,7 +144,7 @@ pub(super) struct Written {
 
 /// How far a [`Job`] got on its thread.
 pub(super) enum Step {
-    AeWritten(Box<super::AepSource>, Vec<String>, VersionVector),
+    AeWritten(Option<Box<super::AepSource>>, Vec<String>, VersionVector),
     Confirm(Box<Confirmation>),
     /// Footage that is not in the file yet was found: the project says so
     /// before it is written.
@@ -156,7 +161,7 @@ pub(super) enum Step {
 
 /// Keep the same snapshot and the original file's bytes through Save Anyway.
 struct AeSave {
-    as_25: bool,
+    kind: Kind,
     stage: Stage,
     source: Option<Arc<super::AepSource>>,
     base: Option<PathBuf>,
@@ -179,18 +184,26 @@ impl AeSave {
             base_dir: self.base.as_deref(),
             view: self.view.as_ref(),
         };
-        let write = if self.as_25 {
-            bae_host::aep::write_aep_25
+        let phase = |phase| progress.phase.store(phase, Ordering::Release);
+        let result = if let Kind::AeCopy(to) = self.kind {
+            bae_host::aep::write_ae_copy(
+                what,
+                self.source.as_deref(),
+                self.without,
+                target,
+                to,
+                &phase,
+            )
+            .map(|notes| (None, notes))
         } else {
-            bae_host::aep::write_aep_reporting
+            let write = if self.kind == Kind::Ae25 {
+                bae_host::aep::write_aep_25
+            } else {
+                bae_host::aep::write_aep_reporting
+            };
+            write(what, self.source.as_deref(), self.without, target, &phase)
+                .map(|(source, notes)| (Some(Box::new(source)), notes))
         };
-        let result = write(
-            what,
-            self.source.as_deref(),
-            self.without,
-            target,
-            &|phase| progress.phase.store(phase, Ordering::Release),
-        );
         if !self.without
             && let Err(error) = &result
             && let Some(refused) = error.downcast_ref::<super::AeRefused>()
@@ -204,7 +217,7 @@ impl AeSave {
             })));
         }
         let (source, notes) = result?;
-        Ok(Step::AeWritten(Box::new(source), notes, self.version))
+        Ok(Step::AeWritten(source, notes, self.version))
     }
 }
 
@@ -574,7 +587,10 @@ impl Document {
 
     fn poll_write(&mut self, blocking: bool) -> Option<SaveDone> {
         let running = self.saves.running.as_ref()?;
-        let step = if let Some(question) = &self.saves.confirmation {
+        let changed = running.begun.generation != self.generation;
+        let step = if changed && let Some(question) = self.saves.confirmation.take() {
+            Err(question.refused.into())
+        } else if let Some(question) = &self.saves.confirmation {
             let accepted = if blocking {
                 question.answer.unwrap_or(false)
             } else {
@@ -599,12 +615,13 @@ impl Document {
             }
         } else {
             match running.rx.try_recv() {
-                Ok(Ok(Step::Confirm(question))) if blocking => Err(question.refused.into()),
-                Ok(Ok(Step::Confirm(question))) if running.begun.generation == self.generation => {
+                Ok(Ok(Step::Confirm(question))) if blocking || changed => {
+                    Err(question.refused.into())
+                }
+                Ok(Ok(Step::Confirm(question))) => {
                     self.saves.confirmation = Some(question);
                     return None;
                 }
-                Ok(Ok(Step::Confirm(_))) => Err(SaveCanceled.into()),
                 Ok(step) => step,
                 Err(mpsc::TryRecvError::Empty) => return None,
                 Err(mpsc::TryRecvError::Disconnected) => {
@@ -625,6 +642,7 @@ impl Document {
         if running.begun.kind.ae() {
             let begun = self.saves.running.take().unwrap().begun;
             let target = begun.target.clone();
+            let copy = !begun.kind.adopts_path();
             let result = self.finish_ae(begun, step);
             if result.is_err() {
                 // In particular, never repeat a rejected write without asking.
@@ -632,7 +650,7 @@ impl Document {
             }
             return Some(self.begin_waiting().unwrap_or(SaveDone {
                 target,
-                copy: false,
+                copy,
                 result,
             }));
         }
@@ -695,6 +713,10 @@ impl Document {
             unreachable!("an AE project was written")
         };
         if self.generation == begun.generation {
+            let Some(source) = source else {
+                self.save_notes.extend(notes);
+                return Ok(());
+            };
             if let Some(old) = self.aep.replace(Arc::new(*source)) {
                 std::thread::spawn(move || drop(old));
             }
@@ -721,7 +743,7 @@ impl Document {
         let running = running.map(|r| (&r.begun.target, r.begun.kind));
         let waiting = self.saves.waiting.iter().map(|(to, kind)| (to, *kind));
         let mut saves = running.into_iter().chain(waiting);
-        let last = saves.rfind(|(_, kind)| *kind == Kind::Project || kind.ae());
+        let last = saves.rfind(|(_, kind)| kind.adopts_path());
         last.map(|(target, kind)| (target.as_path(), kind))
     }
 
@@ -746,7 +768,7 @@ impl Document {
         let error = begun.err()?;
         Some(SaveDone {
             target,
-            copy: kind == Kind::Copy || matches!(kind, Kind::Versions { .. }),
+            copy: !kind.adopts_path(),
             result: Err(error),
         })
     }
@@ -1002,7 +1024,7 @@ impl Document {
         };
         if kind.ae() {
             let save = AeSave {
-                as_25: kind == Kind::Ae25,
+                kind,
                 stage: self.stage().reading_copy(),
                 source: self.aep.clone(),
                 base: self.project.base_dir().map(Path::to_owned),
