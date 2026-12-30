@@ -567,7 +567,8 @@ impl TargetEffect for Roto {
         };
         u.u32(80, format)
             .u32(84, u32::from(bake))
-            .u32(88, u32::from(v.b(12)))
+            // AE freezes the result of Invert into the stored plane.
+            .u32(88, u32::from(!ae && v.b(12)))
             .f32(96, width as f32)
             .f32(100, if v.b(13) { v.f(17) as f32 * 0.003 } else { 0. });
         if ae {
