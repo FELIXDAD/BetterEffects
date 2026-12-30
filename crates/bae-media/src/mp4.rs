@@ -612,6 +612,20 @@ pub(crate) fn preserve_matrix(source: &Path, output: &Path) -> Result<(), crate:
         .map_err(|e| MediaError::write(output, e))
 }
 
+/// QuickTime's uncompressed RGB entries store their channel depth in
+/// the sample description even when AVFoundation omits the corresponding key.
+#[cfg(any(target_vendor = "apple", test))]
+pub(crate) fn raw_alpha(moov: &[u8]) -> Option<bool> {
+    let stsd = find_path(video_track(moov)?, &[b"mdia", b"minf", b"stbl", b"stsd"])?;
+    let len = u32::from_be_bytes(stsd.get(8..12)?.try_into().ok()?) as usize;
+    let entry = stsd.get(8..)?.get(..len)?;
+    match entry.get(4..8)? {
+        b"raw " => Some(entry.get(82..84)? == 32u16.to_be_bytes()),
+        b"BGRA" | b"RGBA" | b"ABGR" | b"ARGB" => Some(true),
+        _ => None,
+    }
+}
+
 pub(crate) fn raw_codec(moov: &[u8]) -> Option<&'static str> {
     let stsd = find_path(video_track(moov)?, &[b"mdia", b"minf", b"stbl", b"stsd"])?;
     match stsd.get(12..16)? {
@@ -1788,6 +1802,12 @@ mod tests {
         .unwrap();
         let at = stsd.as_ptr() as usize - body.as_ptr() as usize + 12;
         assert_eq!(raw_codec(&body), None);
+        assert_eq!(raw_alpha(&body), None);
+        body[at..at + 4].copy_from_slice(b"raw ");
+        body[at + 78..at + 80].copy_from_slice(&32u16.to_be_bytes());
+        assert_eq!(raw_alpha(&body), Some(true));
+        body[at + 78..at + 80].copy_from_slice(&24u16.to_be_bytes());
+        assert_eq!(raw_alpha(&body), Some(false));
         body[at..at + 4].copy_from_slice(b"aprn");
         assert_eq!(raw_codec(&body), Some("Apple ProRes RAW"));
         body[at..at + 4].copy_from_slice(b"aprh");

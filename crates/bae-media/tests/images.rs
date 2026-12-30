@@ -387,6 +387,17 @@ fn heif_and_avif_use_still_readers() {
 }
 
 #[test]
+fn radiance_xyze_uses_xyz_primaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("equal-energy.xyze");
+    let mut image = b"#?RADIANCE\nFORMAT=32-bit_rle_xyze\n\n-Y 1 +X 1\n".to_vec();
+    image.extend([128, 128, 128, 129]);
+    std::fs::write(&path, image).unwrap();
+    let frame = open(&path).decode_cpu(&FrameRequest::new(0)).unwrap();
+    assert_close(frame.pixel_f32(0, 0), [1.2048, 0.9483, 0.9088, 1.0], 0.001);
+}
+
+#[test]
 fn format_is_sniffed_not_guessed_from_extension() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("actually_png.jpg");
