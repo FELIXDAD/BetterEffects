@@ -161,8 +161,9 @@ fn the_market_wants_to_know_more() {
     let missing = ["`license`", "`description`", "`authors`", "`cover`"];
     one(&of("", market), true, &missing);
     let plugin = "license = \"MIT\"\ndescription = \"Prints dots.\"\nauthors = [\"Me\"]\n";
-    one(&of(plugin, market), true, &["`cover`. "]);
     let source = "repository = \"https://github.com/example/dots\"\n";
+    let sourced = format!("{market}{source}");
+    one(&of(plugin, &sourced), true, &["`cover`. "]);
     let whole = format!("{market}cover = \"cover.png\"\n");
     one(&of(plugin, &whole), true, &["`repository`. "]);
     assert_eq!(of(plugin, &format!("{whole}{source}")), []);

@@ -188,7 +188,7 @@ fn soft(root: &Path, version: &str, number: u64) {
     let (market, plugin) = (root.join("market"), root.join(format!("soft-{version}")));
     fs::create_dir_all(&plugin).unwrap();
     let toml = format!(
-        "schema_version = 1\n[plugin]\nid = \"com.example.soft\"\nversion = \"{version}\"\napi = \"1.0\"\nname = \"Soft\"\ndescription = \"Softens.\"\nauthors = [\"Someone\"]\nlicense = \"MIT\"\n[market]\ncategory = \"motion\"\ncover = \"cover.png\"\n[[preset]]\nid = \"soft\"\nname = \"Soft\"\nfile = \"soft.baepreset\"\n"
+        "schema_version = 1\n[plugin]\nid = \"com.example.soft\"\nversion = \"{version}\"\napi = \"1.0\"\nname = \"Soft\"\ndescription = \"Softens.\"\nauthors = [\"Someone\"]\nlicense = \"MIT\"\n[market]\ncategory = \"motion\"\nrepository = \"https://github.com/someone/soft\"\ncover = \"cover.png\"\n[[preset]]\nid = \"soft\"\nname = \"Soft\"\nfile = \"soft.baepreset\"\n"
     );
     fs::write(plugin.join("bae-plugin.toml"), toml).unwrap();
     for name in ["cover.png", "LICENSE", "soft.baepreset"] {
