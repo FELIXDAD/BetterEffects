@@ -2939,6 +2939,77 @@ fn properties_are_named_and_ordered_as_in_after_effects() {
     assert_eq!(ours.len(), theirs.len());
 }
 
+/// AE's script environment after its panels have loaded (AE 26.2.1).
+#[test]
+fn es5_panel_probes() {
+    if std::env::var("BAE_SCRIPT_ENGINE").is_ok_and(|v| v == "quickjs") {
+        return;
+    }
+    let out = Fx::new().ok(r#"
+        var o = {}, error;
+        try { Object.defineProperty(o, "x", {get: function () { return 1; }}); }
+        catch (e) { error = e.name; }
+        [typeof Object.defineProperty, typeof Object.create, typeof Object.keys,
+         typeof o.__defineGetter__, typeof o.__defineSetter__, typeof o.__lookupGetter__,
+         typeof o.watch, typeof Function.prototype.bind, typeof Array.prototype.forEach,
+         typeof Array.isArray, typeof String.prototype.trim, typeof Date.now, typeof JSON,
+         error, Array.isArray && Array.isArray([]), Array.isArray && Array.isArray({length: 0})]
+    "#);
+    assert_eq!(
+        out,
+        json!([
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined",
+            "function",
+            "undefined",
+            "undefined",
+            "function",
+            "undefined",
+            "function",
+            "object",
+            "ReferenceError",
+            true,
+            false
+        ])
+    );
+}
+
+/// A panel can install a partial ES5 shim. ScriptUI still needs its own accessors on the next click.
+#[test]
+fn es5_panel_keeps_its_shim_and_the_host_keeps_its_accessors() {
+    if std::env::var("BAE_SCRIPT_ENGINE").is_ok_and(|v| v == "quickjs") {
+        return;
+    }
+    let mut fx = Fx::new();
+    let mut run = |source| fx.script(source, json!({"session": "panel"}));
+    let setup = run(r#"
+        var w = new Window("palette", "Size"), b = w.add("button", undefined, "Widen");
+        b.size = [80, 30];
+        b.onClick = function () { b.size.width += 10; };
+        Object.defineProperty = function (o, k, d) {
+            if (d.get || d.set) throw Error("No accessors in this panel");
+            o[k] = d.value;
+            return o;
+        };
+        Array.isArray = function () { return false; };
+        "ready"
+    "#);
+    assert_eq!(setup.error, None);
+    let click = run(r#"
+        b.notify("onClick");
+        var c = app.project.items.addComp("C", 100, 100, 1, 1, 25);
+        var p = c.layers.addNull().position;
+        p.setValue([12, 34]);
+        [Object.defineProperty({}, "x", {value: 7}).x, Array.isArray([]), b.size.width, p.value[1]]
+    "#);
+    assert_eq!(click.error, None);
+    assert_eq!(norm(click.result), norm(json!([7, false, 90, 34])));
+}
+
 /// `JSON` is there as in an AE whose Libraries or Learn panel has loaded json2.js, and a script may
 /// put its own in its place: the application's objects do not read theirs.
 #[test]

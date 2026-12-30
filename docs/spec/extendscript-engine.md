@@ -20,6 +20,7 @@
 ExtendScript 是 ECMAScript 3（ECMA-262 第 3 版）加 Adobe 的扩展。和今天浏览器里的 JavaScript 的主要差别：
 
 - 没有 ES5 的库函数：`Array.prototype.indexOf/forEach/map/filter/reduce`、`Object.keys/create/defineProperty`、`Function.prototype.bind`、`String.prototype.trim`、`JSON` 都不存在（`Date.now` 例外，实测见 2.3）。很多脚本自己带 polyfill（`json2.js`、`Array.prototype.indexOf = …`），所以“不存在”也要对齐：polyfill 依赖 `typeof X === "undefined"` 判断。例外是 `JSON`：引擎里没有，AE 自带的“库”“学习”面板会给所有脚本装上一份 json2.js，所以 BAE 的脚本也有一份（`globals.js`），可以整个换掉。
+- AE 26.2.1 面板加载后另测，脚本能用 `Array.isArray` 和 `JSON`，裸引擎仍按下表。直接用 `Object.defineProperty` 定义 getter 会报 ReferenceError。面板可以自己补这些方法，BAE 的宿主代码读取原生构造函数的内部方法时优先用内建实现。
 - 没有 ES5 strict mode 语义，`"use strict"` 只是一个字符串表达式。
 - 没有 `let`、箭头函数、模板字符串、class、解构、`for…of`、生成器、Promise、Map/Set、Proxy、Symbol。
 - 函数声明可以出现在块里（按函数提升处理）。

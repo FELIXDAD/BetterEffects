@@ -1,0 +1,68 @@
+name: Script panel compatibility and blend menus
+on:
+  push:
+    branches: ['tmp/icons-es5-blend']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libxkbcommon-dev libwayland-dev libudev-dev libgtk-3-dev
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+
+      - name: Fetch and verify the public MIT compatibility shim in the test workspace
+        run: |
+          curl -fsSL --retry 2 -o test.tgz https://registry.npmjs.org/es5-shim/-/es5-shim-4.6.7.tgz
+          test "$(openssl dgst -sha512 -binary test.tgz | openssl base64 -A)" = "jg21/dmlrNQI7JyyA2w7n+yifSxBng0ZralnSfVZjoCawgNTCnS+yBCyVM9DL5itm7SUnDGgv7hcq2XCZX4iRQ=="
+          tar -xzf test.tgz -C crates/bae-script package/es5-shim.js package/es5-sham.js
+          cp panel.jsx probe.jsx crates/bae-script/package/
+          cat public.rs >> crates/bae-script/tests/scripts.rs
+      - name: Reproduce the panel error with the old host
+        run: |
+          git apply -R host.patch
+          trap 'git apply host.patch' EXIT
+          if cargo test --locked -p bae-script --test scripts es5_panel_ -- --nocapture > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          tail -50 "$RUNNER_TEMP/red"
+          grep 'getters & setters can not be defined on this javascript engine' "$RUNNER_TEMP/red"
+          grep '3 failed' "$RUNNER_TEMP/red"
+      - name: Check the panel, script session and bare engine
+        if: '!cancelled()'
+        run: |
+          cargo test --locked -p bae-script --test scripts -- --nocapture es5_panel_ script_windows_have_sizes scripts_have_json_and_may_replace_it sessions_keep_their_globals_between_runs
+          cargo test --locked -p bae-extendscript --test engine -- --exact host_code
+      - name: Lint both crates
+        if: '!cancelled()'
+        run: |
+          git restore crates/bae-script/tests/scripts.rs
+          cargo clippy --locked -p bae-script -p bae-extendscript --all-targets --no-deps -- -D warnings
+      - name: Reproduce clipped dropdown and missing groups
+        if: '!cancelled()'
+        run: |
+          git apply -R blend.patch
+          trap 'git apply blend.patch' EXIT
+          if cargo test --locked -p bae-ui-motion --lib blend_dropdown_ > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          tail -32 "$RUNNER_TEMP/red"
+          grep '2 failed' "$RUNNER_TEMP/red"
+      - name: Check both menus, the last command, multiple selection, mask modes and dividers
+        if: '!cancelled()'
+        run: |
+          cargo test --locked -p bae-ui-motion --lib -- blend_dropdown_ blending_mode_menu_sets_and_steps_the_selected_layers modes_column_t_switch_and_track_matte_pick_whip the_mode_is_picked_in_the_row
+          cargo test --locked -p bae-ui --lib a_dropdowns_divider_counts_but_is_no_choice
+      - name: Lint the affected crates
+        if: '!cancelled()'
+        run: cargo clippy --locked -p bae-ui-motion -p bae-ui -p bae-shell --all-targets --no-deps -- -D warnings

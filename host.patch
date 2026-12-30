@@ -1,0 +1,56 @@
+diff --git a/crates/bae-extendscript/src/builtins/host_lib.rs b/crates/bae-extendscript/src/builtins/host_lib.rs
+index 07fb9fff647..a985ce31009 100644
+--- a/crates/bae-extendscript/src/builtins/host_lib.rs
++++ b/crates/bae-extendscript/src/builtins/host_lib.rs
+@@ -1,8 +1,8 @@
+ //! What BAE's own host code (the AE object model written in JavaScript)
+ //! uses beyond AE's ExtendScript: Map, Set, JSON, `globalThis`, ES5's
+ //! `Object.defineProperty` and array methods, and `__lib.indexed` (1-based
+-//! collections). Only code compiled as host code sees them (its property
+-//! and global lookups fall back to these when nothing else has the name),
++//! collections). Host code prefers its own globals and constructor methods.
++//! Other methods are fallbacks when the receiver has no such member,
+ //! so a user script still finds `typeof Map` and `typeof [].map`
+ //! undefined, as in AE.
+ 
+diff --git a/crates/bae-extendscript/src/vm.rs b/crates/bae-extendscript/src/vm.rs
+index fb978d122f7..c1606eb63f5 100644
+--- a/crates/bae-extendscript/src/vm.rs
++++ b/crates/bae-extendscript/src/vm.rs
+@@ -2580,6 +2580,21 @@ impl Vm {
+                 }
+                 Op::GetPropHost(d, o, a) => {
+                     let v = reg!(o).clone();
++                    // A panel's ES5 shim may only support data properties.
++                    // Host code needs its own constructor methods for accessors.
++                    if let Value::Object(owner) = &v
++                        && matches!(
++                            self.heap.get(*owner).kind,
++                            Kind::Native {
++                                constructor: true,
++                                ..
++                            }
++                        )
++                        && let Some(method) = self.host_lib.members.get(&(*owner, a))
++                    {
++                        reg!(d) = method.clone();
++                        continue;
++                    }
+                     match self.read_prop(&code.props[pc - 1], &v, Key::Atom(a))? {
+                         Read::Call(f) => {
+                             self.enter_closure(
+diff --git a/crates/bae-script/src/globals.js b/crates/bae-script/src/globals.js
+index 9057d0aa3cf..fb9423447b2 100644
+--- a/crates/bae-script/src/globals.js
++++ b/crates/bae-script/src/globals.js
+@@ -120,6 +120,10 @@
+     });
+     return reviver.call(holder, key, v);
+   }
++  // Like JSON, present in AE's script environment after its panels load.
++  if (!Array.hasOwnProperty("isArray")) {
++    Object.defineProperty(Array, "isArray", { configurable: true, writable: true, value: Array.isArray });
++  }
+   Object.defineProperty(g, "JSON", { configurable: true, writable: true, value: {
+     parse: function (text, reviver) {
+       var v = json.parse(text);
