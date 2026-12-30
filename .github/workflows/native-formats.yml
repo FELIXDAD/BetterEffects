@@ -1,0 +1,100 @@
+name: Native media formats 014
+on:
+  push:
+    branches: [tmp/formats-native]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: 1
+jobs:
+  media:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 25
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ runner.os }}-formats-native
+          save-if: 'false'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: System codecs
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $media = Get-WindowsFeature Server-Media-Foundation
+          $media | Select-Object Name,InstallState
+          if ($media -and !$media.Installed) { Install-WindowsFeature Server-Media-Foundation }
+      - name: Isolated samples
+        run: |
+          mkdir -p evidence/photos
+          python -m pip install -q --only-binary=:all: 'av>=17,<18' numpy pillow
+          python -c 'from pathlib import Path; print("AUDIO_FILES="+str(Path("evidence/audio").resolve())); print("PHOTO_DIR="+str(Path("evidence/photos").resolve())); print("BAE_HOME="+str(Path("evidence/home").resolve()))' >> "$GITHUB_ENV"
+          cp format-check/sound_native.rs crates/bae-media/tests/
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python -m pip install -q comtypes
+          else
+            cp format-check/photo_directions.rs crates/bae-media/tests/
+            (cd evidence/photos && python ../../format-check/samples.py)
+          fi
+      - name: Native writer and sample counts
+        if: always()
+        run: cargo test --release --locked -p bae-media --test sound_native -- --nocapture
+      - name: Independent audio reader
+        if: always()
+        run: python format-check/sound.py
+      - name: ImageIO orientations, ICC, thumbnails and 12MP and 48MP time
+        if: always() && runner.os == 'macOS'
+        run: cargo test --release --locked -p bae-media --test photo_directions -- --nocapture
+      - name: Shipping executable
+        if: always()
+        run: cargo xtask size --no-breakdown --json evidence/after.json
+      - name: Real Windows output module
+        if: always() && runner.os == 'Windows'
+        run: python -u tools/windows/formats_probe.py target/release/bae.exe --zh
+      - name: Windows without decoder
+        if: always() && runner.os == 'Windows'
+        run: |
+          echo '[profile.dev.package."*"]' >> .cargo/config.toml
+          echo 'opt-level = 0' >> .cargo/config.toml
+          cargo test --locked -p bae-media --lib h264_422_10_ -- --nocapture
+          cargo test --locked -p bae-media --test images heif_and_avif_use_still_readers
+          cargo test --locked -p bae-ui-motion --lib h264_422_10_import standalone_audio_formats_have_file_extensions
+      - name: Windows with decoder and full chroma rows
+        if: always() && runner.os == 'Windows'
+        run: |
+          python format-check/libs.py
+          cargo test --locked -p bae-media --lib h264_422_10_uses_the_component -- --nocapture
+          cargo test --locked -p bae-media --test decoder_component h264_422_10_ -- --include-ignored --nocapture
+          cargo test --locked -p bae-ui-motion --lib h264_422_10_import
+      - name: Same-toolchain baseline
+        if: always()
+        run: |
+          git restore --source=e953f70787a -- crates .cargo/config.toml Cargo.lock
+          cargo xtask size --no-breakdown --json evidence/before.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: formats-${{ runner.os }}
+          path: |
+            evidence/zh/*.png
+            evidence/photos/mac/*.png
+            evidence/photos/*.heic
+            evidence/photos/same.jpg
+            evidence/*.json
+          retention-days: 7
