@@ -217,10 +217,10 @@ SIGNATURES = {
     "Effect Controls": ("Reset", "Remove Effect"),
     "Text": ("Edit Text", "Reveal Source Text"),
 }
-# Submenus not also found in the native bar (dynamically populated and renamed groups).
-BRANCHES = {"Label", "About...", "Track & Stabilize", "New", "Effect", "Open", "Select",
-            "Reveal in Composition", "Layer Styles", "Select Keyframe Label Group",
-            "Property", "Selector", "Fill Color", "Stroke Color", "Variable Font Axes"}
+def submenus(rows):
+    # The drawn submenu's accessible name includes the BAE arrow. Leaf
+    # names can also occur in the bar (File..., Effect, Transform).
+    return [r for r in rows if r.enabled and r.title.rstrip().endswith("›")]
 
 
 def distinct(nodes, baseline):
@@ -242,16 +242,7 @@ class Drawn:
         self.hand = walk.d.hand
         self.panels = walk.d.panels
         self.panels.request.AddProperty(30010)  # UIA_IsEnabledPropertyId
-        self.branches = set()
-
-        def catalog(menu):
-            for row in native.rows(menu):
-                if row.child:
-                    self.branches.add(canonical(row.title))
-                    catalog(row.child)
-
-        catalog(native.u.GetMenu(native.win))
-        self.branches.update(map(canonical, BRANCHES))
+        self.deadline = 0
         self.seen = set()
         self.controls = set()
         self.visited = set()
@@ -282,45 +273,64 @@ class Drawn:
                 menu = [Row(r.index, r.title, False, rect=r.rect) for r in rows if r.index == 50020]
         return list(dict.fromkeys(menu))
 
-    def reveal(self, item, before, parent):
+    def reveal(self, item, before, parent, force=0):
         # The accessibility tree can include rows outside the clip rectangle.
-        width, height = self.hand.size
         window = self.walk.bounds(self.walk.app.window)
-        top, bottom = max(0, window[1])+45, min(window[3], height)-10
-        for _ in range(10):
+        width, height = self.hand.size
+        top = round(43*self.walk.app.scale())
+        bottom = min(window[3], height)-9
+        for _ in range(7):
             x, y = center(item.rect)
-            if 0 < x < width and top <= item.rect[1] < item.rect[3] <= bottom:
+            if not force and 0 < x < width and top <= y < bottom:
                 return item
             previous = item.rect
-            self.hand.wheel((x, (top+bottom)//2), 5 if y < top else -5)
-            time.sleep(.65)
+            up = force > 0 if force else y < top
+            # Work inside the scrolling column, including when a submenu
+            # starts half-way down the screen.
+            visible = [r for r in self.lines(before, parent) if r.rect[0] <= x < r.rect[2]
+                       and top+6 < center(r.rect)[1] < bottom-6]
+            require(visible, f"no visible row in {item.title} column")
+            anchor = visible[min(3, len(visible)//2)]
+            self.hand.put(*center(anchor.rect))
+            time.sleep(.16)
+            for _ in range(8):
+                self.hand.event(0x800, 120 if up else -120)
+                time.sleep(.045)
+            time.sleep(.55)
             matches = [r for r in self.lines(before, parent) if r.title == item.title]
             if not matches or matches[0].rect == previous:
                 break
-            item = matches[0]
+            item, force = matches[0], 0
         raise AssertionError(f"unreachable {item.title} at {item.rect} in {window}")
 
     def edge(self, row, rows, path):
         from PIL import ImageChops, ImageGrab
         at = center(row.rect)
-        other = next((r for r in rows if r.rect != row.rect and 0 < center(r.rect)[1] < self.hand.size[1]-45), None)
-        self.hand.put(*(center(other.rect) if other else (row.rect[0]-3, at[1])))
-        time.sleep(.62)
-        before = ImageGrab.grab()
-        self.hand.put(*at)
         l, t, r, b = row.rect
-        area = (l+1, t+1, r-1, b-1)
-        def marked():
-            after = ImageGrab.grab()
-            diff = ImageChops.difference(after.crop(area), before.crop(area)).convert("L")
-            count = sum(diff.histogram()[6:])
-            return after if count > .12 * diff.width * diff.height else None
+        # A radio or check mark only lights the small glyph on the left.
+        icon = row.index in (50002, 50013)
+        area = (l+1, t+1, min(r-1, l+b-t) if icon else r-1, b-1)
+        # Clear an existing highlight before moving back into the target.
+        neighbours = [n for n in rows if n.rect != row.rect and n.rect[0] == l and
+                      0 < center(n.rect)[1] < self.hand.size[1]-45 and not n.title.endswith("›")]
+        near = min(neighbours, key=lambda n: abs(n.rect[1]-t), default=None)
+        self.hand.put(*(center(near.rect) if near else (l-2, at[1])))
         time.sleep(.45)
-        frame = poll(marked, 2.4)
+        before = ImageGrab.grab(area)
+        self.hand.put(*at)
+
+        def marked():
+            after = ImageGrab.grab(area)
+            diff = ImageChops.difference(after, before).convert("L")
+            count = sum(diff.histogram()[6:])
+            return count if count > .12 * diff.width * diff.height else 0
+
+        time.sleep(.26)
+        changed = poll(marked, 1.4)
         actual = [r.title for r in self.nodes() if r.rect == row.rect]
-        require(frame is not None and row.title in actual,
-                f"expected {row.title} at {at}, visible {actual}, hover changed={frame is not None}")
-        self.log.write([*path, row.title], f"{at} → {actual}, 行内高亮变化", shot=frame)
+        require(changed and row.title in actual,
+                f"expected {row.title} at {at}, visible {actual}, hover changed pixels={changed}")
+        self.log.write([*path, row.title], f"{at} → {actual}, 变化 {changed} 像素", shot=ImageGrab.grab())
 
     def visit(self, path, before, rows, parent=None):
         from PIL import ImageGrab
@@ -337,29 +347,34 @@ class Drawn:
         for item in dict.fromkeys(on[:1]+on[-1:]):
             try:
                 current = self.reveal(item, before, parent)
-                self.edge(current, rows, path)
+                live = self.lines(before, parent) if current.rect != item.rect else rows
+                try:
+                    self.edge(current, live, path)
+                except AssertionError:
+                    # An interior clip can hide a row even within screen bounds.
+                    if len(rows) < 14:
+                        raise
+                    current = self.reveal(current, before, parent, 1 if item == on[0] else -1)
+                    self.edge(current, self.lines(before, parent), path)
             except Exception as error:
                 self.log.fail([*path, item.title], error)
 
-        if path[0] == "Dropdown" and not any("›" in r.title or canonical(r.title) in self.branches for r in on):
-            return
-        for item in on:
-            candidate = canonical(item.title) in self.branches or "›" in item.title
-            if not candidate and item.index not in (50000, 50011):
-                continue
+        for item in submenus(on):
+            if time.monotonic() >= self.deadline:
+                self.log.write(path, f"超过本入口时限，未展开 {item.title}", False)
+                return
             try:
-                # Leave the previous child before taking another tree difference.
                 now = self.lines(before, parent)
                 current = next((r for r in now if r.title == item.title), item)
                 current = self.reveal(current, before, parent)
                 self.hand.put(*center(current.rect))
-                time.sleep(.65 if candidate else .36)
+                time.sleep(.55)
                 baseline = before | identities(rows) | identities(
                     r for r in now if abs(r.rect[0]-current.rect[0]) < 18)
-                child = poll(lambda: self.lines(baseline, current), 1.05 if candidate else .25)
+                child = poll(lambda: self.lines(baseline, current), 1.3)
                 if child:
                     self.visit([*path, current.title], baseline, child, current)
-                elif candidate and (path[0] != "Dropdown" or path[1] == "Animator Add"):
+                else:
                     self.log.write([*path, item.title], "未弹出子菜单", False, ImageGrab.grab())
             except Exception as error:
                 self.log.fail([*path, item.title], error)
@@ -368,7 +383,8 @@ class Drawn:
         from PIL import ImageGrab
         from press_keys import press
         try:
-            self.walk.d.settle(seconds=2)
+            self.deadline = time.monotonic() + (275 if path[0] == "Layer" else 60)
+            self.walk.d.settle(seconds=1)
             before = identities(self.nodes())
             self.log.write(path, f"展开前 {at}", shot=ImageGrab.grab())
             self.walk.click(at, right=right)
