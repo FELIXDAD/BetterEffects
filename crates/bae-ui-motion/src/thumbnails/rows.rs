@@ -75,7 +75,7 @@ fn make(job: &Job) -> Option<Small> {
 }
 
 /// What a picture is of: a file as it is now, or a layer in it.
-fn key_of(files: &Snapshot, file: &Path, layer: Option<&LayerImage>) -> u64 {
+pub(super) fn key_of(files: &Snapshot, file: &Path, layer: Option<&LayerImage>) -> u64 {
     let mut hasher = std::hash::DefaultHasher::new();
     file.hash(&mut hasher);
     files.stamps.get(file).hash(&mut hasher);
