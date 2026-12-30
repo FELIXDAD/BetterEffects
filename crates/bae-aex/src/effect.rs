@@ -218,7 +218,8 @@ struct Ahead {
 
 /// A frame rendered ahead: which, how, and its rendering.
 struct AheadFrame {
-    effect: PrimPath,
+    /// Cleared on a seek. Even if the user seeks back, the old output is stale.
+    effect: Option<PrimPath>,
     /// Comp time.
     time: Time,
     values: Vec<ParamValue>,
@@ -1827,10 +1828,15 @@ impl Plugin {
     /// `wanted` (comp times), counting them.
     fn drop_unwanted(&self, effect: &PrimPath, wanted: &[Time]) {
         let mut ahead = self.ahead.lock();
-        let (stale, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut ahead.frames)
-            .into_iter()
-            .partition(|f| f.effect == *effect && !wanted.contains(&f.time));
-        ahead.frames = keep;
+        let stale: Vec<_> = ahead
+            .frames
+            .extract_if(.., |f| {
+                if f.effect.as_ref() == Some(effect) && !wanted.contains(&f.time) {
+                    f.effect = None;
+                }
+                f.effect.is_none() && f.job.is_finished()
+            })
+            .collect();
         for f in stale {
             let runner = f.job.join().map_or(None, |(r, ..)| r);
             Self::give_back(&mut ahead, runner);
@@ -2815,7 +2821,7 @@ impl AexEffect {
                 !ahead
                     .frames
                     .iter()
-                    .any(|f| f.effect == params.effect.path && f.time == **t)
+                    .any(|f| f.effect.as_ref() == Some(&params.effect.path) && f.time == **t)
             })
             .copied()
             .collect()
@@ -2882,7 +2888,10 @@ impl AexEffect {
             }
             None => {
                 let ahead = plugin.ahead.lock();
-                let beside = ahead.frames.iter().any(|f| f.effect == of.effect);
+                let beside = ahead
+                    .frames
+                    .iter()
+                    .any(|f| f.effect.as_ref() == Some(&of.effect));
                 drop(ahead);
                 let mut trial = TRIAL.lock();
                 if beside {
@@ -3180,7 +3189,7 @@ impl AexEffect {
                 (runner, result, Some(span))
             });
             self.plugin.ahead.lock().frames.push(AheadFrame {
-                effect: params.effect.path.clone(),
+                effect: Some(params.effect.path.clone()),
                 time: t,
                 values,
                 kept,
@@ -3208,14 +3217,18 @@ impl AexEffect {
         out: IRect,
     ) -> Result<Option<GpuImage>, String> {
         let mut ahead = self.plugin.ahead.lock();
-        let Some(i) = ahead
-            .frames
-            .iter()
-            .position(|f| f.effect == params.effect.path && f.time == params.comp_time)
-        else {
+        let Some(i) = ahead.frames.iter().position(|f| {
+            f.effect.as_ref() == Some(&params.effect.path) && f.time == params.comp_time
+        }) else {
             return Ok(None);
         };
+        if bae_render::is_interactive_thread() && !ahead.frames[i].job.is_finished() {
+            bae_gpu::warm_up::request_redraw();
+            return Err(idle::BUSY.into());
+        }
         let f = ahead.frames.swap_remove(i);
+        // A worker can wait for this frame without stopping other frames being planned.
+        drop(ahead);
         let (runner, result, span) = f
             .job
             .join()
@@ -3273,6 +3286,7 @@ impl AexEffect {
             let frames = m.as_ref().map(|(_, b)| b.clone())?;
             Some((frames, r.frame_memory(0).ok()?))
         });
+        let mut ahead = self.plugin.ahead.lock();
         let taken = match (result, frames) {
             (Ok(_), Some((frames, frame_memory))) if why.is_empty() => {
                 ahead.used += 1;
@@ -4761,7 +4775,7 @@ impl Effect for AexEffect {
                 bae_gpu::warm_up::request_redraw();
                 Err(RenderError::Unfinished(e))
             }
-            // The picture before stays until its idle hooks are done.
+            // Keep the previous picture until the plug-in is free.
             Err(e) if e == idle::BUSY => {
                 let _ = self.plugin.planned_with_it();
                 Err(RenderError::Unfinished(e))
@@ -4911,6 +4925,71 @@ mod tests {
         #[cfg(not(windows))]
         let program = std::path::Path::new("/bin/cat");
         Runner::start(program).unwrap()
+    }
+
+    #[test]
+    fn slow_plugin_does_not_hold_up_interactive_planning() {
+        let plugin = unstartable("Planning");
+        let (ready, held) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let rendering = plugin.clone();
+        let job = std::thread::spawn(move || {
+            let _state = rendering.state.lock();
+            ready.send(()).unwrap();
+            wait.recv_timeout(Duration::from_millis(500))
+        });
+        held.recv().unwrap();
+        bae_render::set_interactive_thread(true);
+        let start = Instant::now();
+        let deferred = plugin.state_for_a_frame().is_err();
+        eprintln!("interactive planning: {:?}", start.elapsed());
+        let again = plugin.planned_with_it();
+        bae_render::set_interactive_thread(false);
+        let _ = release.send(());
+        assert!(job.join().unwrap().is_ok());
+        assert!(deferred && matches!(again, Err(RenderError::Unfinished(_))));
+        assert!(plugin.state_for_a_frame().is_ok());
+    }
+
+    #[test]
+    fn slow_plugin_can_finish_an_unwanted_frame_after_a_seek() {
+        let plugin = unstartable("Seeking");
+        let effect = PrimPath::new("/comp/layers/solid/effects/fx").unwrap();
+        let (release, wait) = std::sync::mpsc::channel();
+        let runner = stand_in();
+        let job = std::thread::spawn(move || {
+            let _ = wait.recv_timeout(Duration::from_millis(500));
+            (Some((runner, None)), Ok(Default::default()), None)
+        });
+        plugin.ahead.lock().runners = 1;
+        plugin.ahead.lock().frames.push(AheadFrame {
+            effect: Some(effect.clone()),
+            time: Time::ZERO,
+            values: Vec::new(),
+            kept: 0,
+            masks: Vec::new(),
+            document: None,
+            frame: default_warm_up(0).frame,
+            output: IRect::new(0, 0, 1, 1),
+            at: 0,
+            job,
+            started: Instant::now(),
+        });
+        let start = Instant::now();
+        plugin.drop_unwanted(&effect, &[]);
+        eprintln!("seek: {:?}", start.elapsed());
+        release.send(()).unwrap();
+        // Going back must not bring a frame from before the seek back to life.
+        while !plugin.ahead.lock().frames[0].job.is_finished() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::yield_now();
+        }
+        plugin.drop_unwanted(&effect, &[Time::ZERO]);
+        let ahead = plugin.ahead.lock();
+        assert_eq!(
+            (ahead.frames.len(), ahead.idle.len(), ahead.discarded),
+            (0, 1, 1)
+        );
     }
 
     /// Memory is taken while it fits under the cap (the first runner
@@ -5272,7 +5351,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
             ahead.frames.push(AheadFrame {
-                effect: PrimPath::new("/comp/layers/solid/effects/fx").unwrap(),
+                effect: Some(PrimPath::new("/comp/layers/solid/effects/fx").unwrap()),
                 time: Time::ZERO,
                 values: Vec::new(),
                 kept: 0,
