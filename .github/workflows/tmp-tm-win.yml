@@ -1,0 +1,39 @@
+name: tmp presses on windows
+on: { push: { branches: ['tmp/tm-win'] } }
+permissions: { contents: write, actions: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
+concurrency: { group: tmp/tm-win, cancel-in-progress: true }
+jobs:
+  walk:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: programs, path: program, run-id: '52658178962', github-token: '${{ github.token }}' }
+      - shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 25
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes numpy --quiet
+          $env:PYTHONUTF8 = '1'
+          python -u walk/walk.py program/bae.exe out/walk walk walk/old.bae 2>&1 | Tee-Object said.txt
+      - if: always()
+        shell: bash
+        env: { TOKEN: '${{ github.token }}' }
+        run: |
+          set +e; mkdir ../t; cp said.txt ../t/; cp out/walk/*end* out/walk/failed* ../t/; cd ../t && git init -q . && git add -A . && git -c user.name=ci -c user.email=ci@example.invalid commit -qm result && git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" HEAD:refs/heads/tmp/tm-win-out
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - env: { TOKEN: '${{ github.token }}' }
+        run: |
+          set +e; mkdir -p ../t; C="--locked --config profile.dev.debug=false"
+          for t in "-p bae-platform --lib input_time" "-p bae-ui --lib" "-p bae-ui-motion --lib reveal"; do cargo test $C --no-fail-fast $t >> ../t/tests.txt 2>&1; echo "== $t: $?" >> ../t/said.txt; done
+          cargo clippy $C --no-deps --keep-going -p bae-platform -p bae-ui -p bae-ui-motion -p bae-shell -p bae --all-targets -- -D warnings > ../t/clippy.txt 2>&1; echo "== clippy: $?" >> ../t/said.txt
+          cd ../t && git init -q . && git add -A . && git -c user.name=ci -c user.email=ci@example.invalid commit -qm result && git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" HEAD:refs/heads/tmp/tm-win-tests; cat said.txt; true
