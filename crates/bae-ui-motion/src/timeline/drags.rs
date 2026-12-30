@@ -18,7 +18,25 @@ pub(super) struct Hits<'a> {
     pub(super) prop_rows: &'a [(Rect, PrimPath, String)],
 }
 
+/// How many rows a second go by while a layer is dragged `inside` points before an edge of the
+/// list: none until it is within a row's height or so, the more the nearer it is (AE 26.2.1).
+fn edge_speed(inside: f32) -> f32 {
+    55.0 * (1.0 - inside / (0.85 * ROW_H)).clamp(0.0, 1.0)
+}
+
 impl TimelinePanel {
+    /// A layer dragged to the first or last row in sight brings the rows beyond it.
+    fn scroll_at_edge(&mut self, ui: &Ui, rows: Rect, y: f32) {
+        let up = edge_speed(y - rows.top());
+        let down = edge_speed(rows.bottom() - y);
+        let dt = ui.input(|i| i.stable_dt).min(0.1);
+        let by = (down - up) * ROW_H * dt;
+        if by != 0.0 {
+            self.pan_rows = Some((self.rows_offset + by).max(0.0));
+            ui.ctx().request_repaint();
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn finish_drags(
         &mut self,
@@ -84,8 +102,8 @@ impl TimelinePanel {
             Some(Drag::Marker { .. }) => {
                 if released {
                     self.drag = None;
-                    if let Some((m, d)) = self.marker_plan.clone() {
-                        self.commit_marker_drag(cx, &m, d);
+                    if let Some(plan) = self.marker_plan.clone() {
+                        self.commit_marker_drag(cx, &plan);
                     }
                 }
             }
@@ -293,7 +311,8 @@ impl TimelinePanel {
                 }
             }
             Some(Drag::Reorder { layers }) => {
-                if let Some(p) = pointer {
+                // Outside of the list it goes nowhere, and nothing scrolls (AE 26.2.1).
+                if let Some(p) = pointer.filter(|p| rows_area.y_range().contains(p.y)) {
                     let target = layer_rows
                         .iter()
                         .position(|(r, _)| p.y < r.center().y)
@@ -311,22 +330,29 @@ impl TimelinePanel {
                         y,
                         Stroke::new(2.0, color::ACCENT),
                     );
-                    if released {
+                    if !released {
+                        self.scroll_at_edge(ui, rows_area, p.y);
+                    } else {
                         self.drag = None;
-                        // Index among the comp's layers excluding the moved ones.
-                        let target_layer = layer_rows.get(target).map(|(_, l)| l.clone());
-                        let rest: Vec<&PrimPath> =
-                            comp_layers.iter().filter(|l| !layers.contains(l)).collect();
-                        let index = match target_layer {
-                            Some(t) => rest.iter().position(|l| **l == t).unwrap_or(rest.len()),
-                            None => rest.len(),
-                        };
-                        let current: Vec<usize> = layers
+                        // How many of the comp's layers are above the place: only those in
+                        // sight have rows, and there may be more below the last one, which
+                        // may be a property's.
+                        let number = |l: &PrimPath| comp_layers.iter().position(|x| x == l);
+                        let above = match layer_rows.get(target) {
+                            Some((_, next)) => number(next),
+                            None => (layer_rows.iter().chain(content_rows))
+                                .max_by(|(a, _), (b, _)| a.top().total_cmp(&b.top()))
+                                .and_then(|(_, l)| Some(number(l)? + 1)),
+                        }
+                        .unwrap_or(comp_layers.len());
+                        // Its index among them without the moved ones.
+                        let index = comp_layers[..above]
                             .iter()
-                            .filter_map(|l| comp_layers.iter().position(|x| x == l))
-                            .collect();
-                        let first = current.iter().min().copied().unwrap_or(0);
-                        if index != first {
+                            .filter(|l| !layers.contains(l))
+                            .count();
+                        let mut current: Vec<usize> = layers.iter().filter_map(number).collect();
+                        current.sort_unstable();
+                        if !current.iter().copied().eq(index..index + current.len()) {
                             cx.invoke_with(
                                 "layer.reorder",
                                 json!({"layers": layers, "index": index}),

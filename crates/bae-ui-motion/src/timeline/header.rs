@@ -82,6 +82,16 @@ pub(super) fn comp_switch(head: Rect, cols: &Cols, nth: usize) -> Rect {
 /// The zoom slider's track.
 const ZOOM_TRACK: egui::Color32 = egui::Color32::from_rgb(0x4b, 0x4b, 0x4b);
 
+/// How many points a second the time graph goes by while the time indicator is held `beyond`
+/// points past its end (AE 26.2.1: 1400 at 5 pt, 1700 at 17 pt).
+fn ruler_speed(beyond: f32) -> f32 {
+    if beyond > 0.0 {
+        1275.0 + 25.0 * beyond
+    } else {
+        0.0
+    }
+}
+
 /// Ruler step in frames so labels are at least `min_px` apart.
 pub(crate) fn ruler_step(per_point: f64, rate: FrameRate, min_px: f32) -> i64 {
     let fps = rate.as_f64().round().max(1.0) as i64;
@@ -352,7 +362,7 @@ impl TimelinePanel {
         // Column headers (right-click: AE's Hide This / Columns ▸ menu).
         let clip = ui.clip_rect();
         let mut outline_clip = clip;
-        outline_clip.max.x = outline_clip.max.x.min(graph_left - 2.0);
+        outline_clip.max.x = outline_clip.max.x.min(graph_left - LINE);
         ui.set_clip_rect(outline_clip);
         let p = ui.painter();
         p.rect_filled(colrow, 0.0, color::PANEL);
@@ -360,6 +370,13 @@ impl TimelinePanel {
             colrow.x_range(),
             colrow.bottom() - 0.5,
             Stroke::new(1.0, color::SEPARATOR),
+        );
+        // AE closes the titles with a thin gray bar beside the line.
+        let end = graph_left - LINE - 1.0..=graph_left - LINE;
+        p.rect_filled(
+            Rect::from_x_y_ranges(end, colrow.top() + 4.0..=colrow.bottom() - 3.0),
+            0.0,
+            color::ROW,
         );
         let l = colrow.left();
         let cy = colrow.center().y;
@@ -505,6 +522,11 @@ impl TimelinePanel {
         );
         let p = ui.painter().with_clip_rect(ruler);
         p.rect_filled(ruler, 0.0, color::PANEL);
+        // Beside the first and the last frame shown it is a little lighter, scrolled or not.
+        for x in [ruler.left(), ruler.right() - PAD] {
+            let beside = Rect::from_x_y_ranges(x..=x + PAD, head.top() + 11.0..=head.top() + 30.0);
+            p.rect_filled(beside, 0.0, super::no_comp::RULER);
+        }
         // AE 26's ruler, from the head's top: the time navigator (8 pt in
         // a black outline, 1 pt down), labels centered 18.5 pt down, ticks
         // ending 30 pt down over a black rule, then the work area bar.
@@ -706,14 +728,15 @@ impl TimelinePanel {
 
     /// The time indicator goes where the ruler is clicked or dragged. Called before
     /// anything of the panel is drawn, so that it is under the hand in this picture and
-    /// not in the next.
+    /// not in the next. Dragged past the first or the last frame shown, it takes the time
+    /// graph along (#3037): `axis` is where that is then.
     pub(super) fn follow_ruler(
         &mut self,
         ui: &Ui,
         cx: &PanelContext<'_>,
         session: &SharedSession,
         info: &CompInfo,
-        axis: &TimeAxis,
+        axis: &mut TimeAxis,
     ) {
         let Some(ruler_resp) = ui.ctx().read_response(ui.id().with("ruler")) else {
             return;
@@ -725,7 +748,11 @@ impl TimelinePanel {
             if sound {
                 session.retry_audio();
             }
-            let mut t = axis.t(pos.x);
+            let mut t = if ruler_resp.dragged_by(egui::PointerButton::Primary) {
+                self.scroll_ruler(ui, info, axis, pos.x)
+            } else {
+                axis.t(pos.x)
+            };
             // Shift: snap to keyframes, markers, in / out points and the work
             // area (AE).
             if ui.input(|i| i.modifiers.shift) {
@@ -757,6 +784,29 @@ impl TimelinePanel {
         }
     }
 
+    /// Goes on in the comp while the time indicator is held at `x` past an end of what is
+    /// shown, as long as there is more. The time there: at `x`, or the first or last one shown.
+    fn scroll_ruler(&mut self, ui: &Ui, info: &CompInfo, axis: &mut TimeAxis, x: f32) -> Time {
+        let (first, last) = (axis.left + PAD, axis.left + axis.width - PAD);
+        let by = ruler_speed(x - last) - ruler_speed(first - x);
+        if by != 0.0 {
+            let (before, dt) = (axis.start, ui.input(|i| i.stable_dt).min(0.1));
+            self.scroll = before + Time((f64::from(by * dt) * axis.per_point()) as i64);
+            *axis = self.axis(info, axis.left, axis.width);
+            self.scroll = axis.start;
+            if axis.start != before {
+                ui.ctx().request_repaint();
+            }
+        }
+        if x >= first {
+            return axis.t(x.min(last));
+        }
+        // The first whole frame: the time indicator stands at the start of its frame.
+        let frames = info.frame_rate;
+        let before = frames.time_to_frame(axis.start - Time(1));
+        frames.frame_to_time(before + 1)
+    }
+
     /// AE 26's bar under the Timeline: 19 pt, a black rule on its second
     /// row under the outline and the zoom slider; the pane buttons, Frame
     /// Render Time, Toggle Switches / Modes (under the switch columns,
@@ -775,7 +825,7 @@ impl TimelinePanel {
         ui.painter().rect_filled(
             Rect::from_min_max(
                 pos2(foot.left(), foot.top() + 1.0),
-                pos2((graph_left + 105.0).min(foot.right()), foot.top() + 2.0),
+                pos2((graph_left + 106.0).min(foot.right()), foot.top() + 2.0),
             ),
             0.0,
             color::APP_BG,
@@ -893,12 +943,27 @@ impl TimelinePanel {
         let gl = graph_left;
         #[cfg(test)]
         self.last_mountains.clear();
-        for (x, size, icon, times, says) in [
-            (8.0, 12.0, Icon::MountainSmall, 0.5, "Zoom Out (Time)"),
-            (92.0, 14.0, Icon::MountainLarge, 2.0, "Zoom In (Time)"),
+        for (x, hears, size, icon, times, says) in [
+            (
+                10.5,
+                2.0..=21.0,
+                12.0,
+                Icon::MountainSmall,
+                0.5,
+                "Zoom Out (Time)",
+            ),
+            (
+                96.0,
+                83.0..=106.0,
+                14.0,
+                Icon::MountainLarge,
+                2.0,
+                "Zoom In (Time)",
+            ),
         ] {
             let at = pos2(gl + x, mid);
-            let zone = Rect::from_center_size(at, vec2(16.0, 14.0));
+            let zone =
+                Rect::from_x_y_ranges(gl + hears.start()..=gl + hears.end(), mid - 7.0..=mid + 7.0);
             let resp = ui
                 .interact(zone, ui.id().with(says), Sense::click())
                 .labeled(egui::WidgetType::Button, tr(says))
@@ -923,18 +988,22 @@ impl TimelinePanel {
             #[cfg(test)]
             self.last_mountains.push(zone);
         }
-        let (from, to) = (gl + 25.5, gl + 75.0);
-        let track = Rect::from_min_max(pos2(from, mid - 0.5), pos2(to + 4.0, mid + 1.5));
-        let zone = Rect::from_min_max(pos2(from - 6.0, mid - 7.0), pos2(to + 6.0, mid + 7.0));
+        // (From and to: where the ring's middle goes.)
+        let (from, to) = (gl + 28.0, gl + 73.0);
+        let track = Rect::from_min_max(pos2(gl + 23.0, mid - 0.5), pos2(gl + 82.5, mid + 1.5));
+        let zone = track.with_min_x(gl + 22.0).expand2(vec2(0.0, 6.0));
+        // It answers the press. (A drag that could still be a click begins some points later:
+        // much of so short a track, and it seemed not to be caught.)
         let resp = ui
-            .interact(zone, ui.id().with("zoom_slider"), Sense::click_and_drag())
+            .interact(zone, ui.id().with("zoom_slider"), Sense::drag())
             .labeled_value(
                 egui::WidgetType::Slider,
                 tr("Zoom"),
                 &format!("{:.0}%", self.zoom * 100.0),
             );
         if let Some((info, _, now)) = comp
-            && (resp.dragged_by(egui::PointerButton::Primary) || resp.clicked())
+            && (resp.dragged_by(egui::PointerButton::Primary)
+                || resp.drag_stopped_by(egui::PointerButton::Primary))
             && let Some(at) = resp.interact_pointer_pos()
         {
             let z = ((at.x - from) / (to - from)).clamp(0.0, 1.0);

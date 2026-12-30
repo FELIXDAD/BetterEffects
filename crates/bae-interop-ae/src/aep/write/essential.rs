@@ -145,10 +145,11 @@ fn find<'a>(
     } else if let Some(id) = bae_model::effect::param_id(attr) {
         // By its place among the effect's parameters (its layer is 0).
         let mn = string(on, "match_name")?;
-        let def = defs.of(on).def;
+        let definition = defs.of(on);
+        let (ours, def) = (definition.is_ours(), definition.def);
         let params = effects::plan(on, mn, def.as_deref()).ok()?;
         let i = params.iter().position(|p| p.id == id)?;
-        place.push((Some(i as u32 + 1), effects::param_name(mn, id)));
+        place.push((Some(i as u32 + 1), effects::param_name(mn, id, ours)));
     } else {
         let path = names::decode(attr)?;
         place.extend(path.into_iter().map(|s| (None, s.match_name)));

@@ -513,6 +513,37 @@ fn loops_cover_each_mode_in_both_directions() {
     }
 }
 
+/// A loop of what has no keyframes is an error, with one keyframe it is not (AE 26.2.1).
+#[test]
+fn a_loop_without_keyframes_is_an_error() {
+    let evaluated = |call: String, keys: &[f64]| {
+        let s = stage(|b| {
+            let l = b.layer(MAIN, "Still", "null");
+            let mut rotation = AttrSpec::default();
+            for t in keys {
+                rotation.keyframes.insert(secs(*t), Keyframe::linear(30.0));
+            }
+            rotation.expression = Some(Expression::new(call));
+            b.spec(&l, "transform:rotation", rotation);
+        });
+        eval(&s, 1.0)
+    };
+    for method in ["loopIn", "loopOut", "loopInDuration", "loopOutDuration"] {
+        for args in ["", "'cycle'", "'pingpong'", "'offset'", "'continue'"] {
+            let call = format!("{method}({args})");
+            let errors = evaluated(call.clone(), &[]).errors;
+            let said = errors.first().map(|e| e.message.as_str());
+            assert!(
+                said.is_some_and(|m| m.contains("no keyframes")),
+                "{call}: {errors:?}"
+            );
+            let comp = evaluated(call.clone(), &[0.5]);
+            assert!(comp.errors.is_empty(), "{call}: {:?}", comp.errors);
+            assert_eq!(comp.layers[0].transform.rotation.z, 30.0, "{call}");
+        }
+    }
+}
+
 #[test]
 fn value_at_time_and_loop_out() {
     let s = stage(|b| {

@@ -119,7 +119,7 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     exe, out, r = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), Results()
     shutil.rmtree(out, ignore_errors=True)
-    os.makedirs(out)
+    os.makedirs(out, exist_ok=True)
     project = os.path.join(out, "styles.bae")
     print("made:", make(exe, os.path.join(out, "maker"), project), flush=True)
     window = Window(exe, out)

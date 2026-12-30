@@ -10,7 +10,7 @@
 #   targets      按 target triple 覆盖上限：[<名称>.targets."<triple>"] max_mib = …
 #                没有覆盖的 target 用默认 max_mib。
 
-# 应用本体：release 构建的 bae 可执行文件（strip 后）。
+# 应用本体：release 构建的 bae 可执行文件（strip 后）。macOS 照打包那样签过名再量，就是用户装到手的大小。
 # M0 是 15 MiB。M1 起调为 30 MiB：数据模型（loro）、MCP（rmcp + tokio）、界面、音频、渲染、
 # 表达式引擎陆续链接进来，冷路径 crate 已经用 opt-level = "s"（根 Cargo.toml）。
 # 2026-11-21 临时放宽到 32 MiB（M1 和 0.0.1 期间）：体积清理（#89）、改用系统字体（#149）都已做完，

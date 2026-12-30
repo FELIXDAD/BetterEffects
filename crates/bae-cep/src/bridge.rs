@@ -123,11 +123,17 @@ pub struct Event {
 /// The theme changed (`CSInterface.THEME_COLOR_CHANGED_EVENT`).
 pub const THEME_COLOR_CHANGED: &str = "com.adobe.csxs.events.ThemeColorChanged";
 
-/// The page of [`PageConstants::host_origin`] that posts [`Message::Stored`].
-pub const STORED_PAGE: &str = r#"<!doctype html><script>
+/// The page of [`PageConstants::host_origin`] that posts [`Message::Stored`] to `to`. (Not by wry's
+/// `window.ipc`: whoever asks for that has it in every page, where nothing else can be called so.
+/// A panel with an `ipc` of its own did not run.)
+pub fn stored_page(to: &str) -> String {
+    STORED_PAGE.replace("@TO@", to)
+}
+
+const STORED_PAGE: &str = r#"<!doctype html><script>
 var items = {};
 try { for (var i = 0; i < localStorage.length; i++) items[localStorage.key(i)] = localStorage.getItem(localStorage.key(i)); } catch (error) {}
-window.ipc.postMessage(JSON.stringify({op: "stored", items: items}));
+var post = new XMLHttpRequest(); post.open("POST", "@TO@"); post.send(JSON.stringify({op: "stored", items: items}));
 </script>"#;
 
 /// What a page asks BAE.
@@ -142,7 +148,7 @@ pub enum Message {
     /// `requestOpenExtension(id, params)`.
     Open { extension: String, params: String },
     /// What pages kept in the storage of [`PageConstants::host_origin`], where they were up
-    /// to 0.2.4 ([`STORED_PAGE`]).
+    /// to 0.2.4 ([`stored_page`]).
     Stored { items: BTreeMap<String, String> },
     /// `closeExtension()`.
     Close,

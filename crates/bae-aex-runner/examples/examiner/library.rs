@@ -50,6 +50,38 @@ unsafe fn the_project(a: &Ask) -> ae::AEGP_ProjectH {
     p
 }
 
+/// The comp with that name.
+///
+/// # Safety
+/// Called in a command of an AE host.
+pub unsafe fn comp_called(a: &Ask, called: &str) -> Option<ae::AEGP_CompH> {
+    // SAFETY: the host's suites and handles; out values are locals.
+    unsafe {
+        let s = item_suite(a)?;
+        let comps: &ae::AEGP_CompSuite12 =
+            a.suite(ae::kAEGPCompSuite, ae::kAEGPCompSuiteVersion12 as u32)?;
+        let p = the_project(a);
+        let mut item = std::ptr::null_mut();
+        call!(s, AEGP_GetFirstProjItem(p, &mut item));
+        for _ in 0..100 {
+            if item.is_null() {
+                break;
+            }
+            let mut name = std::ptr::null_mut();
+            call!(s, AEGP_GetItemName(a.id(), item, &mut name));
+            if a.text(name).trim_matches('"') == called {
+                let mut comp = std::ptr::null_mut();
+                call!(comps, AEGP_GetCompFromItem(item, &mut comp));
+                return (!comp.is_null()).then_some(comp);
+            }
+            let mut next = std::ptr::null_mut();
+            call!(s, AEGP_GetNextProjItem(p, item, &mut next));
+            item = next;
+        }
+        None
+    }
+}
+
 /// Every item with what is said of it.
 unsafe fn items(a: &Ask, about: &str) -> Vec<(String, ae::AEGP_ItemH)> {
     const S: &str = "AEGP Item Suite";
@@ -595,35 +627,177 @@ unsafe fn frames(a: &Ask) {
                 a.note("AEGP Render Suite", &about, e, "no receipt");
                 continue;
             }
-            let mut world = std::ptr::null_mut();
-            call!(r, AEGP_GetReceiptWorld(receipt, &mut world));
-            let mut region: ae::A_LRect = zeroed();
-            call!(r, AEGP_GetRenderedRegion(receipt, &mut region));
-            let (mut width, mut height) = (-7, -7);
-            call!(w, AEGP_GetSize(world, &mut width, &mut height));
-            let mut pf: ae::PF_EffectWorld = zeroed();
-            call!(w, AEGP_FillOutPFEffectWorld(world, &mut pf));
-            let mut said = format!(
-                "{width}x{height} region {} {} {} {}",
-                region.left, region.top, region.right, region.bottom
-            );
-            for (px, py) in [(0, 0), (width / 2, height / 2), (width / 4, height / 3)] {
-                if pf.data.is_null() || width <= 0 || height <= 0 {
-                    break;
-                }
-                let row = pf
-                    .data
-                    .cast::<u8>()
-                    .offset(py as isize * pf.rowbytes as isize);
-                let pixel: [u32; 4] = match deep {
-                    2 => (*row.cast::<[u16; 4]>().add(px as usize)).map(u32::from),
-                    _ => (*row.cast::<[u8; 4]>().add(px as usize)).map(u32::from),
-                };
-                said += &format!(" ({px},{py}) {pixel:?}");
-            }
+            let said = picture(r, w, receipt, deep);
             a.note("AEGP Render Suite", &about, e, said);
             call!(r, AEGP_CheckinFrame(receipt));
         }
+        // A part of it, at times nothing was asked at (AE gives all of a frame it has; one that
+        // reaches beyond the frame is the end of it).
+        call!(o, AEGP_SetWorldType(h, 1));
+        let [left, top, right, bottom] = [41, 20, 200, 121];
+        for (half, at) in [(1, 10), (2, 11)] {
+            let when = ae::A_Time {
+                value: at,
+                scale: 25,
+            };
+            call!(o, AEGP_SetTime(h, when));
+            let part = ae::A_LRect {
+                left,
+                top,
+                right,
+                bottom,
+            };
+            call!(o, AEGP_SetDownsampleFactor(h, half, half));
+            let set = call!(o, AEGP_SetRegionOfInterest(h, &part));
+            let mut receipt = std::ptr::null_mut();
+            let e = call!(
+                r,
+                AEGP_RenderAndCheckoutFrame(h, None, std::ptr::null_mut(), &mut receipt)
+            );
+            let about =
+                format!("AEGP_RenderAndCheckoutFrame of {left} {top} {right} {bottom} 1/{half}");
+            a.note(
+                "AEGP Render Suite",
+                &about,
+                e,
+                format!("set {set} {}", picture(r, w, receipt, 1)),
+            );
+            if !receipt.is_null() {
+                call!(r, AEGP_CheckinFrame(receipt));
+            }
+        }
         call!(o, AEGP_Dispose(h));
+        // A piece of footage: the solid the effect's layer shows.
+        let (Some(layers), Some(l)) = (
+            a.suite::<ae::AEGP_LayerSuite9>(
+                ae::kAEGPLayerSuite,
+                ae::kAEGPLayerSuiteVersion9 as u32,
+            ),
+            a.suite::<ae::AEGP_LayerRenderOptionsSuite2>(
+                ae::kAEGPLayerRenderOptionsSuite,
+                ae::kAEGPLayerRenderOptionsSuiteVersion2 as u32,
+            ),
+        ) else {
+            return;
+        };
+        let Some(own) = a.suite::<ae::AEGP_PFInterfaceSuite1>(ae::kAEGPPFInterfaceSuite, 1) else {
+            return;
+        };
+        let (mut layer, mut effect) = (std::ptr::null_mut(), std::ptr::null_mut());
+        call!(own, AEGP_GetEffectLayer((*a.i).effect_ref, &mut layer));
+        call!(
+            own,
+            AEGP_GetNewEffectForEffect(a.id(), (*a.i).effect_ref, &mut effect)
+        );
+        let (mut source, mut h) = (std::ptr::null_mut(), std::ptr::null_mut());
+        call!(layers, AEGP_GetLayerSourceItem(layer, &mut source));
+        let e = call!(o, AEGP_NewFromItem(a.id(), source, &mut h));
+        a.note(S, "AEGP_NewFromItem of footage", e, !h.is_null());
+        if !h.is_null() {
+            let mut step: ae::A_Time = zeroed();
+            call!(o, AEGP_GetTimeStep(h, &mut step));
+            a.note(S, "footage's step at first", 0, time(&step));
+            for half in [1, 2] {
+                call!(o, AEGP_SetDownsampleFactor(h, half, half));
+                let mut receipt = std::ptr::null_mut();
+                let e = call!(
+                    r,
+                    AEGP_RenderAndCheckoutFrame(h, None, std::ptr::null_mut(), &mut receipt)
+                );
+                let about = format!("AEGP_RenderAndCheckoutFrame of footage 1/{half}");
+                a.note("AEGP Render Suite", &about, e, picture(r, w, receipt, 1));
+                if !receipt.is_null() {
+                    call!(r, AEGP_CheckinFrame(receipt));
+                }
+            }
+            call!(o, AEGP_Dispose(h));
+        }
+        // The layer: with its effects, with those before this one, and with this one.
+        const L: &str = "AEGP Layer Render Options Suite";
+        for which in ["the layer", "upstream", "downstream"] {
+            let mut h = std::ptr::null_mut();
+            let e = match which {
+                "the layer" => call!(l, AEGP_NewFromLayer(a.id(), layer, &mut h)),
+                "upstream" => call!(l, AEGP_NewFromUpstreamOfEffect(a.id(), effect, &mut h)),
+                _ => call!(l, AEGP_NewFromDownstreamOfEffect(a.id(), effect, &mut h)),
+            };
+            a.note(L, &format!("options of {which}"), e, !h.is_null());
+            if h.is_null() {
+                continue;
+            }
+            let (mut t, mut step): (ae::A_Time, ae::A_Time) = (zeroed(), zeroed());
+            let (mut kind, mut matte, mut x, mut y) = (-7, -7, -7, -7);
+            call!(l, AEGP_GetTime(h, &mut t));
+            call!(l, AEGP_GetTimeStep(h, &mut step));
+            call!(l, AEGP_GetWorldType(h, &mut kind));
+            call!(l, AEGP_GetDownsampleFactor(h, &mut x, &mut y));
+            call!(l, AEGP_GetMatteMode(h, &mut matte));
+            let first = format!(
+                "time {} step {} world {kind} downsample {x} {y} matte {matte}",
+                time(&t),
+                time(&step)
+            );
+            a.note(L, &format!("{which} at first"), 0, first);
+            for half in [1, 2] {
+                call!(l, AEGP_SetDownsampleFactor(h, half, half));
+                call!(l, AEGP_SetWorldType(h, 1));
+                let mut receipt = std::ptr::null_mut();
+                let e = call!(
+                    r,
+                    AEGP_RenderAndCheckoutLayerFrame(h, None, std::ptr::null_mut(), &mut receipt)
+                );
+                let about = format!("AEGP_RenderAndCheckoutLayerFrame of {which} 1/{half}");
+                a.note("AEGP Render Suite", &about, e, picture(r, w, receipt, 1));
+                if !receipt.is_null() {
+                    call!(r, AEGP_CheckinFrame(receipt));
+                }
+            }
+            call!(l, AEGP_Dispose(h));
+        }
+    }
+}
+
+/// What a frame looks like, of 8 or 16 bits: its size, its part of the whole, and some of its
+/// pixels.
+unsafe fn picture(
+    r: &ae::AEGP_RenderSuite5,
+    w: &ae::AEGP_WorldSuite3,
+    receipt: ae::AEGP_FrameReceiptH,
+    deep: ae::AEGP_WorldType,
+) -> String {
+    if receipt.is_null() {
+        return "no receipt".into();
+    }
+    // SAFETY: the host's suites and receipt; out values are locals.
+    unsafe {
+        let mut world = std::ptr::null_mut();
+        call!(r, AEGP_GetReceiptWorld(receipt, &mut world));
+        let mut region: ae::A_LRect = zeroed();
+        call!(r, AEGP_GetRenderedRegion(receipt, &mut region));
+        let (mut width, mut height) = (-7, -7);
+        let mut pf: ae::PF_EffectWorld = zeroed();
+        if !world.is_null() {
+            call!(w, AEGP_GetSize(world, &mut width, &mut height));
+            call!(w, AEGP_FillOutPFEffectWorld(world, &mut pf));
+        }
+        let mut said = format!(
+            "{width}x{height} region {} {} {} {}",
+            region.left, region.top, region.right, region.bottom
+        );
+        for (px, py) in [(0, 0), (width / 2, height / 2), (width / 4, height / 3)] {
+            if pf.data.is_null() || width <= 0 || height <= 0 {
+                break;
+            }
+            let row = pf
+                .data
+                .cast::<u8>()
+                .offset(py as isize * pf.rowbytes as isize);
+            let pixel: [u32; 4] = match deep {
+                2 => (*row.cast::<[u16; 4]>().add(px as usize)).map(u32::from),
+                _ => (*row.cast::<[u8; 4]>().add(px as usize)).map(u32::from),
+            };
+            said += &format!(" ({px},{py}) {pixel:?}");
+        }
+        said
     }
 }

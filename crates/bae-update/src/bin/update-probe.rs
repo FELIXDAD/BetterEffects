@@ -75,8 +75,8 @@ fn main() -> ExitCode {
             println!("bae {}", product(&exe, "", "").version);
             ExitCode::SUCCESS
         }
-        // update <releases>… <key> <downloads> <start|nothing|wait>: the old BAE from the look for a
-        // new version to its end.
+        // update <releases>… <key> <downloads> <start|nothing|wait> [official]: the old BAE from the
+        // look for a new version to its end.
         "update" => {
             let product = product(&exe, &text(1), &text(2));
             let done = bae_update::newest(&product, &exe).and_then(|found| {
@@ -87,7 +87,8 @@ fn main() -> ExitCode {
                 let said = |status| println!("{status:?}");
                 let downloads = PathBuf::from(&arguments[3]);
                 let go_on = bae_update::Go::default();
-                bae_update::ready(&product, &exe, &downloads, version, &go_on, &said)?;
+                let official = arguments.get(5).is_some();
+                bae_update::ready(&product, &exe, &downloads, version, official, &go_on, &said)?;
                 let then = match text(4).as_str() {
                     "start" => Then::Start(vec!["a project.bae".into()]),
                     "nothing" => Then::Nothing,

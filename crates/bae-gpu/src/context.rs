@@ -23,6 +23,10 @@ pub const VALIDATION_ENV: &str = "BAE_GPU_VALIDATION";
 /// the adapter: `load` or `filter` ([`GpuContext::loads_edge_texels`]).
 pub const EDGES_ENV: &str = "BAE_GPU_EDGES";
 
+/// Environment variable: no image is more texels to a side, where the adapter makes larger ones
+/// (Macs 32768, Windows 16384).
+pub const SIDE_ENV: &str = "BAE_GPU_SIDE";
+
 /// How the adapter (physical GPU) is chosen.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "kebab-case", tag = "kind", content = "value")]
@@ -83,6 +87,8 @@ pub struct GpuContextDescriptor {
     /// Windows' shader compiler does not optimize: for tests of large
     /// shaders that no package has. (`WGPU_DEBUG=1` says it for every context.)
     pub shaders_as_written: bool,
+    /// No image is more texels to a side, whatever the adapter makes.
+    pub largest_side: Option<u32>,
 }
 
 impl Default for GpuContextDescriptor {
@@ -100,6 +106,7 @@ impl Default for GpuContextDescriptor {
             panic_on_uncaptured_error: cfg!(debug_assertions),
             load_edge_texels: None,
             shaders_as_written: false,
+            largest_side: None,
         }
     }
 }
@@ -146,6 +153,9 @@ impl GpuContextDescriptor {
                 "filter" => self.load_edge_texels = Some(false),
                 _ => tracing::warn!("{EDGES_ENV}={value:?} is not `load` or `filter`"),
             }
+        }
+        if let Some(value) = env_value(SIDE_ENV) {
+            self.largest_side = value.parse().ok();
         }
         self
     }
@@ -457,13 +467,16 @@ fn open(
         });
     }
     let features = desc.required_features | (desc.optional_features & adapter_features);
-    let limits = match desc.limits {
+    let mut limits = match desc.limits {
         LimitsPreference::Adapter => adapter.limits(),
         LimitsPreference::Default => wgpu::Limits::default().using_resolution(adapter.limits()),
         LimitsPreference::Downlevel => {
             wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits())
         }
     };
+    if let Some(side) = desc.largest_side {
+        limits.max_texture_dimension_2d = limits.max_texture_dimension_2d.min(side);
+    }
     let device_desc = wgpu::DeviceDescriptor {
         label: Some(desc.label),
         required_features: features,
@@ -942,6 +955,18 @@ impl GpuContext {
         self.queue
             .on_submitted_work_done(move || flag.store(true, Ordering::Release));
         self.wait_until(|| done.load(Ordering::Acquire))
+    }
+
+    /// [`Self::wait_idle`], for `limit` at most.
+    pub fn wait_idle_at_most(&self, limit: std::time::Duration) -> Result<(), GpuError> {
+        let (done, until) = (
+            Arc::new(AtomicBool::new(false)),
+            std::time::Instant::now() + limit,
+        );
+        let flag = done.clone();
+        self.queue
+            .on_submitted_work_done(move || flag.store(true, Ordering::Release));
+        self.wait_until(|| done.load(Ordering::Acquire) || std::time::Instant::now() >= until)
     }
 
     /// Polls without blocking, sleeping briefly in between, until `ready`

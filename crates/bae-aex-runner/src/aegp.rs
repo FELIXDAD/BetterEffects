@@ -25,7 +25,7 @@ use crate::host::{Call, OtherEffect, When, call, running, unsupported};
 /// Suites AE always has whose functions the runner does not give yet:
 /// plug-ins get them, and every function says which one was called (its
 /// slot in the suite) and fails, so a log shows what to implement next.
-const STUBBED_SUITES: [&[u8]; 37] = [
+const STUBBED_SUITES: [&[u8]; 41] = [
     b"AEGP Stream Suite\0",
     b"AEGP Keyframe Suite\0",
     b"AEGP Dynamic Stream Suite\0",
@@ -63,13 +63,17 @@ const STUBBED_SUITES: [&[u8]; 37] = [
     b"AEGP QueryXform Suite\0",
     b"PF AE App Suite\0",
     b"PF AE Adv Time Suite\0",
+    b"AEGP Render Queue Suite\0",
+    b"AEGP Render Queue Item Suite\0",
+    b"AEGP Output Module Suite\0",
+    b"AEGP File Import Manager Suite\0",
 ];
 
 /// Function slots of a stubbed suite (more than any of them has).
 pub(crate) const STUB_SLOTS: usize = 64;
 /// Tables for suites AE has that the runner does not: a plug-in gets them as
 /// in AE, and is told when it calls one of their functions.
-const SPARE_TABLES: usize = 14;
+const SPARE_TABLES: usize = 10;
 
 /// A suite function slot. Stubs read the first eight integer arguments
 /// (registers or stack slots of the call; those a caller did not pass are
@@ -405,7 +409,7 @@ macro_rules! stub_table {
 
 /// One table per stubbed suite; a table is laid out as a suite of function
 /// pointers.
-static STUB_TABLES: [[Stub; STUB_SLOTS]; 37 + SPARE_TABLES] = [
+static STUB_TABLES: [[Stub; STUB_SLOTS]; STUBBED_SUITES.len() + SPARE_TABLES] = [
     stub_table!(0; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
     stub_table!(1; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
     stub_table!(2; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
@@ -786,7 +790,7 @@ fn color_settings_suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_GetColorProfileApproximateGamma", profiles::approximate_gamma, Of, *mut ae::A_FpShort),
         f!("AEGP_IsRGBColorProfile", profiles::is_rgb, Of, Is),
         f!("AEGP_SetWorkingColorSpace", profiles::set_working, Id, ae::AEGP_CompH, Of),
-        f!("AEGP_DoesViewHaveColorSpaceXform", comp_frame::view_changes_colors, ae::AEGP_ItemViewP, Is),
+        f!("AEGP_DoesViewHaveColorSpaceXform", pictures::view_changes_colors, ae::AEGP_ItemViewP, Is),
         f!("AEGP_IsOCIOColorManagementUsed", ocio_used, Id, Is),
         f!("AEGP_GetOCIOConfigurationFile", ocio_configuration, Id, Text),
         f!("AEGP_GetOCIOConfigurationFilePath", ocio_file, Id, Text),
@@ -813,7 +817,7 @@ static PF_INTERFACE_SUITE: std::sync::LazyLock<ae::AEGP_PFInterfaceSuite1> =
 /// without one); in idle time, the comp's.
 unsafe extern "C" fn comp_num_layers(comp: ae::AEGP_CompH, count: *mut ae::A_long) -> ae::A_Err {
     // SAFETY: called while the plug-in runs a command or an idle hook.
-    let frame = unsafe { frame_now() };
+    let frame = unsafe { frame_with(comp) };
     // SAFETY: the plug-in's out value.
     let out = unsafe { count.as_mut() };
     match (frame, out, comp::id_of(comp)) {
@@ -846,10 +850,9 @@ unsafe extern "C" fn comp_layer_by_index(
     // SAFETY: the plug-in's out value.
     let _ = unsafe { fresh(layer) };
     // SAFETY: called while the plug-in runs a command or an idle hook.
-    let frame = unsafe { frame_now() };
+    let frame = unsafe { frame_with(comp) };
     if let (None, Some(id)) = (&frame, comp::id_of(comp)) {
-        let found = idle::layer_handle(Some(id), &format!("c.layer({})", i64::from(index) + 1));
-        return match found {
+        return match idle::layer_at(id, index as i32) {
             Ok(h) if h.is_null() => bad(),
             // SAFETY: the plug-in's out value.
             found => unsafe { idle::give(found, layer) },
@@ -928,7 +931,7 @@ unsafe extern "C" fn layer_from_id(
     // SAFETY: the plug-in's out value.
     let _ = unsafe { fresh(layer) };
     // SAFETY: called while the plug-in runs a command or an idle hook.
-    let frame = unsafe { frame_now() };
+    let frame = unsafe { frame_with(comp) };
     if let (None, Some(comp)) = (&frame, comp::id_of(comp)) {
         let of = format!(
             "(function (l) {{ return l && l.containingComp.id === c.id ? l : null; }})\
@@ -997,27 +1000,34 @@ mod application;
 mod camera;
 mod collections;
 mod comp;
-mod comp_frame;
 mod composite;
 mod dialogs;
 mod dynamic;
+mod footage;
 mod hash;
 mod idle;
 mod idle_effects;
 mod items;
 mod iterate;
 mod keyframes;
+mod keys_idle;
 mod layers;
+mod library;
 mod lights;
 mod markers;
 mod masks;
 mod math;
+mod menus;
+mod panels;
+mod pictures;
 mod places;
 mod preferences;
 mod profiles;
 mod project;
+mod queue;
 mod register;
 pub(crate) mod render;
+mod scene;
 mod script;
 mod sounds;
 mod streams;
@@ -1025,11 +1035,14 @@ mod text;
 mod times;
 
 pub use application::wants_idle_time;
+pub(crate) use comp::step;
 pub(crate) use idle_effects::answers_for_several;
-pub(crate) use register::commands;
+pub(crate) use menus::{asked, changed, chosen, commands};
+pub(crate) use panels::float;
 pub use register::over;
+pub(crate) use scene::scene_at;
 pub use script::{Script, has_idle_hooks, idle, set_idle_stamp, with_scripts};
-pub(crate) use script::{hooks, now, with_idle};
+pub(crate) use script::{by_itself, called, hooks, now, with_idle};
 
 /// Function `name` of `suite` at `version`, as a plug-in gets it.
 #[cfg(test)]
@@ -1090,19 +1103,14 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
             (&raw const *PERSISTENT_DATA_SUITE3).cast()
         }
         n if n == ae::kAEGPUtilitySuite => utility_suite(version)?,
-        n if n == ae::kAEGPRegisterSuite && v(ae::kAEGPRegisterSuiteVersion5) => {
+        n if n == ae::kAEGPRegisterSuite && (6..=8).contains(&version) => {
             (&raw const *register::REGISTER_SUITE5).cast()
         }
-        // (AE 26.2.1 has two later ones, the same but for one function.)
-        n if n == ae::kAEGPRegisterSuite && (v(7) || v(8)) => {
-            (&raw const *register::REGISTER_SUITE7).cast()
-        }
+        n if n == ae::kAEGPFIMSuite => register::import_suite(version)?,
         n if n == ae::kAEGPCommandSuite && v(ae::kAEGPCommandSuiteVersion1) => {
-            (&raw const *register::COMMAND_SUITE1).cast()
+            (&raw const *menus::SUITE1).cast()
         }
-        b"AEGP Workspace Panel Suite\0" if version == 1 => {
-            (&raw const register::PANEL_SUITE1).cast()
-        }
+        b"AEGP Workspace Panel Suite\0" if version == 1 => (&raw const panels::PANEL_SUITE1).cast(),
         n if n == ae::kPFAppSuite => app_suite(version)?,
         n if n == ae::kPFAdvAppSuite && v(ae::kPFAdvAppSuiteVersion1) => {
             (&raw const adv_app::ADV_APP_SUITE1).cast()
@@ -1135,7 +1143,7 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
         {
             (&raw const *render::OPTIONS_SUITE2).cast()
         }
-        n if n == ae::kAEGPRenderOptionsSuite => comp_frame::options_suite(version)?,
+        n if n == ae::kAEGPRenderOptionsSuite => pictures::options_suite(version)?,
         n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion1) => {
             (&raw const *render::RENDER_SUITE1).cast()
         }
@@ -1164,6 +1172,10 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
             (&raw const *script::MEMORY_SUITE1).cast()
         }
         n if n == ae::kAEGPItemSuite => items::suite(version)?,
+        n if n == ae::kAEGPRenderQueueSuite => queue::queue_suite(version)?,
+        n if n == ae::kAEGPRQItemSuite => queue::item_suite(version)?,
+        n if n == ae::kAEGPOutputModuleSuite => queue::module_suite(version)?,
+        n if n == ae::kAEGPFootageSuite => footage::suite(version)?,
         n if n == ae::kAEGPProjSuite => project::suite(version)?,
         n if n == ae::kAEGPTextLayerSuite && (v(1) || v(2)) => {
             (&raw const text::TEXT_LAYER_SUITE1).cast()
@@ -1197,6 +1209,18 @@ pub(crate) fn bad() -> ae::A_Err {
 fn draws() -> bool {
     // SAFETY: called while the plug-in runs a command or an idle hook.
     unsafe { running() }.is_some_and(|c| c.dialog.is_none())
+}
+
+/// [`frame_now`], if `comp` is its comp or one that shows in it: while the user works with the
+/// plug-in any other of the project's is asked for as in idle time.
+///
+/// # Safety
+/// As [`frame_now`].
+unsafe fn frame_with<'a>(comp: ae::AEGP_CompH) -> Option<&'a mut crate::host::FrameCall> {
+    // SAFETY: as the caller accepts.
+    let frame = unsafe { frame_now() }?;
+    let own = std::ptr::eq(comp.cast::<When>(), &raw const frame.when);
+    (draws() || own || frame.nested(comp).is_some()).then_some(frame)
 }
 
 /// The frame that is open, as long as the project is as it was then ([`script::moved_on`]).
@@ -1286,13 +1310,39 @@ fn masks_bounds(masks: &[bae_aex_host::ipc::MaskPath]) -> Option<[f64; 4]> {
 /// masks cover when it has some.
 unsafe extern "C" fn layer_masked_bounds(
     layer: ae::AEGP_LayerH,
-    _: ae::AEGP_LTimeMode,
-    _: *const ae::A_Time,
+    mode: ae::AEGP_LTimeMode,
+    time: *const ae::A_Time,
     bounds: *mut ae::A_FloatRect,
 ) -> ae::A_Err {
     // SAFETY: the layer handle is a `When` from `effect_layer`; `bounds` is
     // the plug-in's out value.
     match unsafe { (layer.cast::<When>().as_ref(), fresh(bounds)) } {
+        (Some(when), Some(out)) if idle::layer(layer).is_some() => {
+            let its = idle::layer(layer).map(|l| l.when.layer);
+            let its = its.unwrap_or(when.layer);
+            let id = when.layer.id;
+            // SAFETY: the plug-in's time.
+            let then = unsafe { time.as_ref() }.map(|t| {
+                let seconds = f64::from(t.value) / f64::from(t.scale.max(1));
+                match in_comp(mode) {
+                    true => seconds,
+                    false => its.to_comp(seconds),
+                }
+            });
+            let bounds = masks_bounds(&scene::masks_at(id, then));
+            let drawn = matches!(its.kind, LayerKind::Text | LayerKind::Shape);
+            let bounds = bounds
+                .or_else(|| then.filter(|_| drawn).and_then(|t| scene::drawn_at(id, t)))
+                .unwrap_or(its.bounds);
+            let [left, top, right, bottom] = bounds;
+            *out = ae::A_FloatRect {
+                left,
+                top,
+                right,
+                bottom,
+            };
+            ok()
+        }
         (Some(when), Some(out)) if when.layer.bounds[0].is_nan() => {
             // Another layer without masks: its source.
             let source = layers::sent(layer).and_then(|(_, facts)| facts.source);
@@ -1519,8 +1569,17 @@ unsafe extern "C" fn layer_to_world(
         )
     } {
         (Some(when), Some(t), Some(out)) => {
-            let mut then = None;
-            if !is_now(when, ae::AEGP_LTimeMode_CompTime as ae::AEGP_LTimeMode, t) {
+            let (mut then, mut now) = (None, when.layer.to_world);
+            let id = when.layer.id;
+            // SAFETY: the plug-in is in a command or an idle hook, on its thread.
+            let still = idle::layer(layer).and_then(|_| unsafe { scene::frame_of(id) });
+            if let Some(frame) = still {
+                now = frame.slot(id).and_then(|s| s.when.layer.to_world).or(now);
+                let t = f64::from(t.value) / f64::from(t.scale.max(1));
+                if (t - frame.when.comp_seconds()).abs() > 1e-6 {
+                    then = places::matrix_at(frame, id, t);
+                }
+            } else if !is_now(when, ae::AEGP_LTimeMode_CompTime as ae::AEGP_LTimeMode, t) {
                 // SAFETY: the plug-in is in a command, on its thread.
                 match unsafe { running() }.and_then(|c| c.frame.as_mut()) {
                     // (Nor is the frame's known.)
@@ -1532,20 +1591,12 @@ unsafe extern "C" fn layer_to_world(
                     None => crate::gaps::as_now("a moving layer's transform"),
                 }
             }
-            let Some(m) = then.or(when.layer.to_world) else {
+            let Some(m) = then.or(now) else {
                 // SAFETY: as above.
                 if let Some(frame) = unsafe { running() }.and_then(|c| c.frame.as_mut()) {
                     frame.tells_of_now();
                 }
-                if idle::layer(layer).is_some() {
-                    eprintln!(
-                        "bae-aex-runner: BAE does not give layer transforms in idle time yet"
-                    );
-                } else {
-                    eprintln!(
-                        "bae-aex-runner: the layer's transform is not provided ahead of time"
-                    );
-                }
+                eprintln!("bae-aex-runner: the layer's transform is not provided ahead of time");
                 return bad();
             };
             // (No zeros below zero, as in AE.)
@@ -1594,19 +1645,21 @@ unsafe fn another_effect(effect: ae::AEGP_EffectRefH) -> Option<(u32, u32)> {
 /// Whether the effect at `place` is the one `call` runs: BAE says which it is, or it is
 /// the only one of its name on its layer.
 fn is_own(call: &Call, place: &OtherEffect) -> bool {
-    let Some(frame) = call.frame.as_ref() else {
-        return false;
+    own_place(call) == Some((place.layer, place.index))
+}
+
+/// The layer of the effect `call` runs, and its place there.
+fn own_place(call: &Call) -> Option<(u32, u32)> {
+    let frame = call.frame.as_ref()?;
+    let layer = frame.when.layer.id;
+    let by_name = || {
+        let [name, ..] = frame.names()?;
+        let effects = frame.layer_effects(layer)?.iter().enumerate();
+        let mut same = effects.filter(|(_, effect)| **effect == name);
+        let (first, _) = same.next()?;
+        same.next().is_none().then_some(first as u32)
     };
-    if let Some(own) = frame.place {
-        return frame.when.layer.id == place.layer && own == place.index;
-    }
-    let Some(name) = frame.names().map(|[match_name, ..]| match_name) else {
-        return false;
-    };
-    let effects = frame.layer_effects(place.layer).unwrap_or(&[]);
-    frame.when.layer.id == place.layer
-        && effects.get(place.index as usize) == Some(&name)
-        && effects.iter().filter(|e| **e == name).count() == 1
+    Some((layer, frame.place.or_else(by_name)?))
 }
 
 /// The effects whose keys plug-ins have: match name, name and category. A key is
@@ -1739,16 +1792,39 @@ fn installed_for_tests(match_name: &str, name: &str) {
     }
 }
 
+/// The match names of BAE's own effects, which After Effects comes with.
+static OWN: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
+
 /// [`INSTALLED`] with every effect BAE has; those that have a key keep it.
 fn every_installed() -> std::sync::MutexGuard<'static, Vec<[String; 3]>> {
     static ASKED: std::sync::Once = std::sync::Once::new();
     ASKED.call_once(|| {
         let every = crate::general::effects();
+        let own = every.iter().filter(|(_, own)| *own);
+        let _ = OWN.set(own.map(|(names, _)| names[0].clone()).collect());
+        let every = every.into_iter().map(|(names, _)| names);
         let mut all = INSTALLED.lock().unwrap_or_else(|e| e.into_inner());
         let known: std::collections::HashSet<String> = all.iter().map(|n| n[0].clone()).collect();
-        all.extend(every.into_iter().filter(|n| !known.contains(&n[0])));
+        all.extend(every.filter(|n| !known.contains(&n[0])));
     });
     INSTALLED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// AEGP_GetIsInternalEffect: whether it comes with After Effects.
+unsafe extern "C" fn is_internal(
+    key: ae::AEGP_InstalledEffectKey,
+    out: *mut ae::A_Boolean,
+) -> ae::A_Err {
+    let at = usize::try_from(key).ok().and_then(|k| k.checked_sub(1));
+    let all = every_installed();
+    // SAFETY: the plug-in's out value.
+    match (at.and_then(|i| all.get(i)), unsafe { fresh(out) }) {
+        (Some([name, ..]), Some(out)) => {
+            *out = OWN.get().is_some_and(|own| own.contains(name)).into();
+            ok()
+        }
+        _ => crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err),
+    }
 }
 
 /// AEGP_ApplyEffect: in idle time; AE refuses changes while it renders.
@@ -2096,6 +2172,64 @@ fn effect_suite(version: i32) -> Option<*const c_void> {
             ("AEGP_GetEffectMatchName", slot!(installed_name::<0>, Name)),
             ("AEGP_GetEffectName", slot!(installed_name::<1>, Name)),
             ("AEGP_GetEffectCategory", slot!(installed_name::<2>, Name)),
+            (
+                "AEGP_GetIsInternalEffect",
+                slot!(
+                    is_internal,
+                    unsafe extern "C" fn(
+                        ae::AEGP_InstalledEffectKey,
+                        *mut ae::A_Boolean,
+                    ) -> ae::A_Err
+                ),
+            ),
+            (
+                "AEGP_NumEffectMask",
+                slot!(
+                    idle_effects::num_masks,
+                    unsafe extern "C" fn(ae::AEGP_EffectRefH, *mut ae::A_u_long) -> ae::A_Err
+                ),
+            ),
+            (
+                "AEGP_GetEffectMaskID",
+                slot!(
+                    idle_effects::mask_id,
+                    unsafe extern "C" fn(
+                        ae::AEGP_EffectRefH,
+                        ae::A_u_long,
+                        *mut ae::AEGP_MaskIDVal,
+                    ) -> ae::A_Err
+                ),
+            ),
+            (
+                "AEGP_AddEffectMask",
+                slot!(
+                    idle_effects::add_mask,
+                    unsafe extern "C" fn(
+                        ae::AEGP_EffectRefH,
+                        ae::AEGP_MaskIDVal,
+                        *mut ae::AEGP_StreamRefH,
+                    ) -> ae::A_Err
+                ),
+            ),
+            (
+                "AEGP_RemoveEffectMask",
+                slot!(
+                    idle_effects::remove_mask,
+                    unsafe extern "C" fn(ae::AEGP_EffectRefH, ae::AEGP_MaskIDVal) -> ae::A_Err
+                ),
+            ),
+            (
+                "AEGP_SetEffectMask",
+                slot!(
+                    idle_effects::set_mask,
+                    unsafe extern "C" fn(
+                        ae::AEGP_EffectRefH,
+                        ae::A_u_long,
+                        ae::AEGP_MaskIDVal,
+                        *mut ae::AEGP_StreamRefH,
+                    ) -> ae::A_Err
+                ),
+            ),
         ],
         &EFFECT_TABLES,
     )
@@ -3116,6 +3250,7 @@ pub fn script(source: &str) -> Reply {
     Reply::Script(PluginScript {
         source: source.to_owned(),
         step: (undo.open > 0).then(|| undo.step.clone()),
+        can_wait: script::is_idle() && source.contains(scene::ASKS),
     })
 }
 

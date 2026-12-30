@@ -27,12 +27,15 @@ use crate::util::{
 };
 
 const USAGE: &str = "\
-Usage: cargo xtask dist [--target <triple>] [--no-build] [--for-trying-updates]
+Usage: cargo xtask dist [--target <triple>] [--no-build] [--official] [--for-trying-updates]
 
 Builds `bae` in release mode and packages it into <target-dir>/dist/:
   macOS    BAE.app (ad-hoc signed, not notarized) and BAE-<version>-<arch>-macos.dmg
   Windows  BAE-<version>-<arch>-windows.zip (bae.exe, LICENSE, README.md)
 Both include ThirdPartyNotices/ (licenses of bundled third-party assets).
+What is packed is written into files.json. --official says there that it is BAE's own, for whoever
+publishes it: such a copy brings itself up to date. Without it, or where somebody changed a file
+later, BAE asks first and keeps that copy.
 One that was built with BAE_UPDATE_KEY or BAE_UPDATE_RELEASES takes its updates from elsewhere
 and is packaged with --for-trying-updates alone.
 ";
@@ -160,7 +163,7 @@ fn takes_other_releases(binary: &[u8]) -> bool {
 
 pub fn run(args: Vec<String>) -> Result<()> {
     let mut build = BuildArgs::default();
-    let mut trying = false;
+    let (mut trying, mut official) = (false, false);
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
         if build.accept(&arg, &mut it)? {
@@ -168,6 +171,10 @@ pub fn run(args: Vec<String>) -> Result<()> {
         }
         if arg == "--for-trying-updates" {
             trying = true;
+            continue;
+        }
+        if arg == "--official" {
+            official = true;
             continue;
         }
         if arg == "-h" || arg == "--help" {
@@ -222,6 +229,8 @@ pub fn run(args: Vec<String>) -> Result<()> {
         let stage = dist.join(&name);
         recreate_dir(&stage)?;
         let app = assemble_macos_bundle(&ws, binaries, &version, build_time(), &stage)?;
+        // (Its signature is of that, too.)
+        write_list(&app, official)?;
         sign_bundle_ad_hoc(&app)?;
         // The disk image holds BAE.app and a link to /Applications to drag it
         // onto, as Mac installers do, in a window that says so.
@@ -271,7 +280,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             &target,
             &dist,
             dos_datetime(build_time()),
-            shaders.as_ref().map(|dir| dir.path()),
+            (shaders.as_ref().map(|dir| dir.path()), official),
         )?
     };
 
@@ -334,6 +343,31 @@ struct Binaries<'a> {
     runner: &'a Path,
 }
 
+/// `cargo xtask list <folder> [--official]`: files.json for a program that is packed otherwise.
+/// `--check` looks at what is packed, or installed, instead ([`crate::sign::is_official`]).
+pub fn list(args: Vec<String>) -> Result<()> {
+    if let Some((_, packages)) = args.split_first().filter(|(first, _)| *first == "--check") {
+        return packages
+            .iter()
+            .try_for_each(|package| crate::sign::is_official(Path::new(package)));
+    }
+    let official = args.iter().any(|arg| arg == "--official");
+    let folders: Vec<_> = args.iter().filter(|arg| *arg != "--official").collect();
+    match folders[..] {
+        [folder] if Path::new(folder).is_dir() => write_list(Path::new(folder), official),
+        _ => bail!(
+            "Usage: cargo xtask list <folder that is packed> [--official]\n       \
+             cargo xtask list --check <package, folder or BAE.app>..."
+        ),
+    }
+}
+
+/// Says in the installation `root` what is in it ([`bae_delta::Packed`]).
+fn write_list(root: &Path, official: bool) -> Result<()> {
+    bae_delta::Packed::write(root, official)
+        .with_context(|| format!("failed to list what is in {}", root.display()))
+}
+
 fn assemble_macos_bundle(
     ws: &Workspace,
     binaries: Binaries<'_>,
@@ -375,7 +409,7 @@ fn package_windows(
     target: &Target,
     dist: &Path,
     stamp: DateTime,
-    shaders: Option<&Path>,
+    (shaders, official): (Option<&Path>, bool),
 ) -> Result<(PathBuf, PathBuf)> {
     let name = format!("{BUNDLE_NAME}-{version}-{}-windows", target.arch());
     let stage = dist.join(&name);
@@ -412,6 +446,7 @@ fn package_windows(
             bail!("the Windows shader compiler produced no bytecode");
         }
     }
+    write_list(&stage, official)?;
     let zip = dist.join(format!("{name}.zip"));
     zip_dir(&stage, &zip, stamp)?;
     Ok((stage, zip))
@@ -526,13 +561,18 @@ fn sign_bundle_ad_hoc(app: &Path) -> Result<()> {
         .collect::<io::Result<Vec<_>>>()?;
     executables.sort();
     for code in executables.iter().map(PathBuf::as_path).chain([app]) {
-        util::run(
-            Command::new("codesign")
-                .args(["--force", "--sign", "-"])
-                .arg(code),
-        )?;
+        sign_ad_hoc(code)?;
     }
     verify_bundle_signature(app)
+}
+
+/// Signs one executable or bundle as a package has it.
+pub(crate) fn sign_ad_hoc(code: &Path) -> Result<()> {
+    util::run(
+        Command::new("codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(code),
+    )
 }
 
 /// `codesign --verify --deep --strict`: the check Gatekeeper's "damaged" verdict comes from.
@@ -1215,11 +1255,18 @@ mod tests {
             &target,
             &tmp,
             DateTime::default(),
-            Some(&shaders),
+            (Some(&shaders), true),
         )
         .unwrap();
         assert_eq!(file_name(&stage), "BAE-0.1.0-x86_64-windows");
         assert_eq!(file_name(&zip), "BAE-0.1.0-x86_64-windows.zip");
+        // What is in there says so, all of it.
+        let packed = bae_delta::Packed::read(&stage).unwrap();
+        let files = zip_entries(&zip)
+            .into_iter()
+            .filter(|(_, folder, _)| !folder);
+        assert!(packed.official && packed.files.len() == files.count() - 1);
+        assert_eq!(packed.changed(&stage), None);
         let names = zip_entries(&zip).into_iter().map(|e| e.0);
         // (What is in there changes with every plug-in: `the_market_comes_along`.)
         let names: Vec<String> = names.filter(|n| !n.starts_with("market/")).collect();
@@ -1273,6 +1320,7 @@ mod tests {
                 "ThirdPartyNotices/ufbx.txt",
                 "bae-aex-runner.exe",
                 "bae.exe",
+                "files.json",
                 "shaders/",
                 "shaders/fxc/",
                 "shaders/fxc/v1/",

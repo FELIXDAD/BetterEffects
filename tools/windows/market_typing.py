@@ -22,7 +22,7 @@ COMP = 'app.project.items.addComp("C", 640, 360, 1, 4, 25).openInViewer(); 1'
 
 def field(d):
     header = d.rect("^Effects & Presets$", RIGHT)
-    if not d.rects("^. Animation Presets|^3D Channel", RIGHT):
+    if not d.rects("^. Animation Presets|^3D Channel|^Find More in the Plug-in Market", RIGHT):
         d.hand.click((header[0] + 60, (header[1] + header[3]) / 2))
         d.settle()
         header = d.rect("^Effects & Presets$", RIGHT)
