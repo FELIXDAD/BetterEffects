@@ -310,6 +310,53 @@ fn scripts_save_frames_sample_past_the_layer_and_quit() {
     assert!(quit.load(std::sync::atomic::Ordering::Relaxed));
 }
 
+/// Three CEP calls, sharing the Timeline clipboard and immediately reading
+/// the result of Paste, including the new selection.
+#[test]
+fn a_panel_copies_and_moves_only_selected_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    let mut call = |source: &str| {
+        let report = h
+            .state_mut()
+            .run_script(json!({"session":"main", "source":source}), true)
+            .1;
+        assert!(report["error"].is_null(), "{report}");
+        report["result"].clone()
+    };
+    let copied = call(
+        r#"
+        var c = app.project.items.addComp("Keys", 160, 100, 1, 8, 25);
+        var layer = c.layers.addSolid([1,0,0], "One", 60, 40, 1);
+        c.openInViewer();
+        var p = layer.opacity;
+        p.setValuesAtTimes([0,1,2], [95,60,35]);
+        p.setSelectedAtKey(2, true);
+        app.executeCommand(19);
+        [c.numLayers, p.numKeys, p.selectedKeys.join()];
+    "#,
+    );
+    assert_eq!(copied, json!([1, 3, "2"]));
+    let pasted = call(
+        r#"
+        c.time = 3;
+        app.executeCommand(20);
+        [c.numLayers, p.numKeys, p.keyTime(4), p.keyValue(4), p.selectedKeys.join()];
+    "#,
+    );
+    assert_eq!(pasted, json!([1, 4, 3, 60, "4"]));
+    let moved = call(
+        r#"
+        app.executeCommand(18);
+        if (p.numKeys !== 3) throw Error("Cut");
+        c.time = 4;
+        app.executeCommand(20);
+        [c.numLayers,p.numKeys,p.keyTime(4),p.keyValue(4),p.keyTime(2),p.keyValue(2)];
+    "#,
+    );
+    assert_eq!(moved, json!([1, 4, 4, 60, 1, 60]));
+}
+
 /// The numbers older scripts call menu commands by: the nine layer styles, read right after,
 /// Remove All, the settings page they send the user to; and one there is not stops no script.
 #[test]
