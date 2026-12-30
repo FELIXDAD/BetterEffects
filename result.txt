@@ -1,0 +1,23 @@
+win-a: of af7a29a45788a668ffcec4e4717c2e94f9925099 (Merge remote-tracking branch 'origin/main' into next-0212), 07:52 UTC
+ok 1024s  -p bae-effects --test adjustment_edges --test adjustment_modes --test effect_names --test registries --test pseudo_names --test generate --test matte: 51 passed, 0 failed, 0 ignored
+ok 188s  -p bae-gpu: 63 passed, 0 failed, 0 ignored
+ok 412s  -p bae-render --lib: 192 passed, 0 failed, 4 ignored
+ok 89s  -p bae-render --test render --test effect_inputs --test effect_failures --test masks --test ae_golden --test three_d: 119 passed, 0 failed, 0 ignored
+ok 153s  -p bae-effects --test grown_pictures --test distort --test cc --test cc_exact --test stylize --test perspective --test spatial: 82 passed, 0 failed, 0 ignored
+ok 249s  -p bae-aex: 93 passed, 0 failed, 4 ignored
+RED 101 260s  -p bae-effects --test huge_controls: 5 passed, 1 failed, 0 ignored
+test a_shadow_far_away_is_the_same_moved ... FAILED
+
+failures:
+
+thread 'a_shadow_far_away_is_the_same_moved' (1228) panicked at crates\bae-effects\tests\huge_controls.rs:300:5:
+10 of 35:
+size 12, spread 0, 704 away, with a glow of technique 1, where the shadow is: 8.257862e-1 at (45, 22)
+size 12, spread 0, -20000 away, with a glow of technique 1, where the shadow is: 8.257862e-1 at (45, 22)
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 255.51s
+
+error: test failed, to rerun pass `-p bae-effects --test huge_controls`
+error: 1 target failed:
+    `-p bae-effects --test huge_controls`
+ok 141s  -p bae-effects --test blur_sharpen --test endless_values --test whole_layers: 29 passed, 0 failed, 3 ignored
+win-a: done, 41 minutes, 08:34 UTC
