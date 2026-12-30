@@ -1101,6 +1101,66 @@ fn style_name(english: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn new_tool_pin_indices_and_names_survive_an_aep_round_trip() {
+        use bae_motion::{puppet, query};
+        use serde_json::json;
+        let mut project = Project::new();
+        let user = bae_model::AuthorId::new("user:test").unwrap();
+        let mut commands = bae_model::CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut commands);
+        let mut run = |id: &str, data| {
+            commands
+                .execute(&mut project.stage, &user, id, data)
+                .unwrap()
+                .output
+        };
+        let comp = run(
+            "comp.create",
+            json!({"name":"Pins", "width": 300, "height": 200, "fps": 25}),
+        )["path"]
+            .clone();
+        let layer = run(
+            "layer.create",
+            json!({"comp":comp, "kind":"solid", "name":"Card"}),
+        )["path"]
+            .clone();
+        for at in [[50, 160], [90, 100], [240, 40]] {
+            run("puppet.add_pin", json!({"layer":layer, "at":at}));
+        }
+        let order = |stage: &Stage| {
+            let comp = &query::comps(stage)[0];
+            let layer = &query::comp_layers(stage, comp)[0];
+            let effect = puppet::effect_on(stage, layer).unwrap();
+            puppet::pins_of(stage, &effect)
+                .into_iter()
+                .map(|p| {
+                    let position = query::attr_spec(stage, &p, "position").unwrap();
+                    let first = position.keyframes.values().next().unwrap();
+                    let bae_model::Value::Vec2(point) = first.value else {
+                        panic!("missing position")
+                    };
+                    (
+                        query::display_name_of(stage, &p),
+                        point.map(|v| v.round() as i32),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Pins.aep");
+        save_ae(&project, &mut None, &path).unwrap();
+        let defs = |m: &str| bae_effects::get(m).map(|b| b.registered_def());
+        let (opened, _) = load_ae(&path, &defs).unwrap();
+        let expected = vec![
+            ("Puppet Pin 3".to_owned(), [240, 40]),
+            ("Puppet Pin 2".to_owned(), [90, 100]),
+            ("Puppet Pin 1".to_owned(), [50, 160]),
+        ];
+        assert_eq!(order(&project.stage), expected);
+        assert_eq!(order(&opened.project.stage), expected);
+    }
+
     /// Each of AE's own effects BAE has can be written as AE's: BAE's
     /// definition has each parameter AE has, of a kind that carries AE's
     /// (`aep::missing_ae_params`).
