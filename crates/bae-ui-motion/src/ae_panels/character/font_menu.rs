@@ -7,6 +7,10 @@ use egui::{Color32, ColorImage, Context, Id, Rect, TextureHandle, TextureOptions
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, mpsc};
 
+mod picker;
+mod search;
+pub(crate) use picker::family_field;
+
 /// A sample's width over its height.
 const ASPECT: f32 = 72.0 / 42.0;
 const COLUMNS: usize = 8;
@@ -19,6 +23,8 @@ const MAX_PX: u32 = 140;
 pub(crate) struct Family {
     /// The English family name (what lookups and the font use).
     pub name: String,
+    folded: String,
+    aliases: OnceLock<Vec<search::Alias>>,
     faces: OnceLock<Vec<FontFace>>,
     regular: OnceLock<String>,
     /// The Chinese family name, if the font has one (read with the faces).
@@ -97,6 +103,8 @@ impl Catalog {
         let families: Vec<_> = names
             .into_iter()
             .map(|name| Family {
+                folded: search::fold(&name),
+                aliases: OnceLock::new(),
                 name,
                 faces: OnceLock::new(),
                 regular: OnceLock::new(),
@@ -178,6 +186,7 @@ impl Catalog {
                     .or_insert((i, j));
             }
             let _ = family.faces.set(faces);
+            family.index_aliases();
         }
         let _ = self.by_face.set(by_face);
     }
@@ -296,30 +305,8 @@ fn page_texture(ctx: &Context, page: usize, px: u32) -> Option<egui::TextureId> 
     have.map(|(_, texture)| texture)
 }
 
-pub(super) fn row(
-    ui: &mut egui::Ui,
-    name: &str,
-    selected: bool,
-    index: usize,
-    height: f32,
-) -> egui::Response {
-    use bae_ui::a11y::Accessible as _;
-    let (row, response) = ui.allocate_exact_size(vec2(250.0, height), egui::Sense::click());
-    let response = response.labeled_toggle(egui::WidgetType::SelectableLabel, name, selected);
-    let color = ui.visuals().text_color();
-    if selected || response.hovered() || response.has_focus() {
-        let visuals = ui.style().interact_selectable(&response, selected);
-        ui.painter().rect_filled(row, 3.0, visuals.bg_fill);
-    }
+fn sample(ui: &egui::Ui, row: Rect, index: usize, height: f32, color: Color32) {
     let size = vec2(height * ASPECT, height);
-    bae_ui::widgets::clipped_text(
-        ui.painter(),
-        pos2(row.left() + 4.0, row.center().y),
-        name,
-        bae_ui::theme::body(),
-        color,
-        row.width() - size.x - 12.0,
-    );
     let px = ((height * ui.ctx().pixels_per_point()).round() as u32).clamp(MIN_PX, MAX_PX);
     let texture = page_texture(ui.ctx(), index / PER_PAGE, px);
     if let Some(texture) = texture {
@@ -330,7 +317,6 @@ pub(super) fn row(
             Rect::from_center_size(pos2(row.right() - size.x * 0.5 - 3.0, row.center().y), size);
         ui.painter().image(texture, rect, uv, color);
     }
-    response
 }
 
 #[cfg(test)]
