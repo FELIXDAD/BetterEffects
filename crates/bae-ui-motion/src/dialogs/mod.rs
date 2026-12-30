@@ -95,6 +95,7 @@ pub enum Dialog {
     /// File ▸ Import ▸ Placeholder….
     NewPlaceholder(Box<placeholder::NewPlaceholder>),
     EffectManager(Box<crate::effects::manager::EffectManager>),
+    ParameterTranslation(Box<crate::effects::dictionary::editor::Editor>),
     /// Layer ▸ Transform ▸ Position… and the other value dialogs, and a
     /// keyframe's Edit Value….
     TransformValue(Box<TransformValue>),
@@ -912,6 +913,7 @@ impl bae_ui::DialogHost for MotionDialogs {
             Dialog::GoToTime(d) => d.ui(ctx, cx, &session),
             Dialog::ProjectSettings(d) => d.ui(ctx, cx),
             Dialog::EffectManager(d) => d.ui(ctx, cx),
+            Dialog::ParameterTranslation(d) => d.ui(ctx, cx),
             Dialog::TransformValue(d) => d.ui(ctx, cx),
             Dialog::MaskValue(d) => d.ui(ctx, cx),
             Dialog::SliderValue(d) => d.ui(ctx, cx),

@@ -1,5 +1,10 @@
 //! Effect dictionaries and per-vendor language settings. Only the legacy format
 //! explicitly opts into sharing translations between unrelated effects.
+pub mod editor;
+mod personal;
+pub(crate) use personal::install;
+
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, RwLock};
@@ -151,7 +156,7 @@ impl Titles {
         let term = self.title(title)?;
         Some(Caption {
             value: format!("{number}. {}", term.value),
-            term: Some(term),
+            term: Some(Cow::Borrowed(term)),
         })
     }
 }
@@ -160,7 +165,7 @@ impl Titles {
 // the same version, type, dynamic-state and language checks as the row.
 struct Caption<'a> {
     value: String,
-    term: Option<&'a Label>,
+    term: Option<Cow<'a, Label>>,
 }
 
 impl<'a> Caption<'a> {
@@ -173,12 +178,12 @@ impl<'a> Caption<'a> {
     fn translated(term: &'a Label) -> Self {
         Self {
             value: term.value.clone(),
-            term: Some(term),
+            term: Some(Cow::Borrowed(term)),
         }
     }
 
     fn tooltip(&self, source: &str) -> Option<String> {
-        let term = self.term?;
+        let term = self.term.as_ref()?;
         if term.note.is_empty() {
             return Some(source.to_owned());
         }
@@ -195,6 +200,7 @@ impl<'a> Caption<'a> {
     }
 }
 
+#[derive(Clone)]
 struct Label {
     source: String,
     value: String,
@@ -465,6 +471,8 @@ impl Dictionary {
 
 const CC_FILE: &[u8] = include_bytes!("../../../../dictionaries/locales/zh-CN/cc.json");
 
+static BUILTIN: LazyLock<Option<Dictionary>> = LazyLock::new(|| Dictionary::parse(CC_FILE));
+
 static LOCAL: LazyLock<Option<Dictionary>> = LazyLock::new(|| {
     let path = std::env::var_os("BAE_AEX_PARAMETER_DICTIONARY")?;
     Dictionary::parse(&std::fs::read(path).ok()?)
@@ -472,7 +480,8 @@ static LOCAL: LazyLock<Option<Dictionary>> = LazyLock::new(|| {
 
 pub(crate) fn can_switch() -> bool {
     super::chinese()
-        && (LOCAL.is_some()
+        && (personal::active()
+            || LOCAL.is_some()
             || [
                 Category::EffectName,
                 Category::ParameterName,
@@ -487,7 +496,9 @@ fn resolve(match_name: &str, key: Text, source: &str) -> Option<Caption<'static>
     if !super::chinese() {
         return None;
     }
-    static BUILTIN: LazyLock<Option<Dictionary>> = LazyLock::new(|| Dictionary::parse(CC_FILE));
+    if let Some(caption) = personal::caption(match_name, key, source) {
+        return Some(caption);
+    }
 
     if let Some(def) = CC_EFFECTS.get(match_name) {
         // Keep CC's English even when general UI strings (e.g. "Color")
@@ -742,14 +753,14 @@ mod tests {
         }
     }
 
-    fn sample() -> Value {
+    pub(super) fn sample() -> Value {
         serde_json::from_str(include_str!(
             "../../../../dictionaries/locales/zh-CN/boris-fx.json"
         ))
         .unwrap()
     }
 
-    fn glow() -> EffectDef {
+    pub(super) fn glow() -> EffectDef {
         let mut def: EffectDef = serde_json::from_value(json!({
             "match_name":"S_Glow","name":"Glow",
             "plugin":{"id":bae_aex::catalog::OWNER, "version":"3.0.0-dev+1"},

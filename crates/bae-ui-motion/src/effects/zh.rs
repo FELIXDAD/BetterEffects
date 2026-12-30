@@ -2,6 +2,67 @@
 //! see `bae_ui::i18n`; AE's Simplified Chinese UI terms).
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("Edit Parameter Translation...", "编辑参数翻译…"),
+    ("Import Personal Dictionary...", "导入个人词典…"),
+    ("Export Personal Dictionary...", "导出个人词典…"),
+    (
+        "Cannot read the personal dictionary. The file was left untouched.",
+        "无法读取个人词典，已保留原文件。",
+    ),
+    (
+        "This parameter has no unique translation key.",
+        "无法唯一识别这个参数，不能编辑译文。",
+    ),
+    (
+        "Cannot import this file. Check the format, size and matching parameters.",
+        "导入失败。请检查词典格式、大小及是否有匹配的参数。",
+    ),
+    ("Personal dictionary exported.", "个人词典已导出。"),
+    (
+        "Could not export the personal dictionary.",
+        "无法导出个人词典。",
+    ),
+    (
+        "Import matching labels for this effect only",
+        "只导入当前效果匹配的参数和分组名",
+    ),
+    (
+        "Import personal labels for all effects in the file",
+        "导入文件中所有效果的个人译文",
+    ),
+    ("New entries", "新增"),
+    ("Conflicts", "冲突"),
+    ("Unchanged", "未改变"),
+    (
+        "Replace conflicting personal translations",
+        "用导入的译文替换有冲突的个人译文",
+    ),
+    ("Original name", "原名"),
+    ("Default translation", "默认译文"),
+    ("Personal translation", "个人译文"),
+    ("Hover note", "悬停说明"),
+    ("Restore default", "恢复默认"),
+    (
+        "Save to remove this personal translation.",
+        "保存后将移除这一条个人译文。",
+    ),
+    (
+        "Parameter translations are off. Saving will not enable them.",
+        "参数翻译已关闭，保存不会自动开启。",
+    ),
+    ("Saved entries", "已保存词条"),
+    (
+        "Dictionary changed on disk. Reopen the editor.",
+        "词典已被其他窗口修改，请重新打开编辑器。",
+    ),
+    (
+        "Cannot save the personal dictionary. No changes applied.",
+        "无法保存个人词典，修改未生效。",
+    ),
+    (
+        "Enter a translation without blank lines or control characters.",
+        "译文不能为空，译文和说明不能包含换行或控制字符。",
+    ),
     ("Use effect translations", "使用效果词库译文"),
     ("Show original effect text", "显示效果原文"),
     ("Restore effect translations", "恢复效果词库译文"),

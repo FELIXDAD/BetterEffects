@@ -3890,6 +3890,42 @@ fn effect_translation_switch_and_tooltip() {
         assert!(!dictionary::enabled("cc", Category::EffectName));
         assert_eq!(fx.stage.revision(), revision);
     }
+    // The entry is available through the normal property menu. A personal
+    // translation must survive reload, but leave the effect and its keys alone.
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = bae_platform::AppDirs::under_root(dir.path());
+    dictionary::install(&dirs);
+    fx.resources.insert(dirs);
+    seen(&fx, &mut panel, vec![egui::Event::PointerMoved(at)]);
+    for pressed in [true, false] {
+        seen(
+            &fx,
+            &mut panel,
+            vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Default::default(),
+            }],
+        );
+    }
+    let (_, menu) = seen(&fx, &mut panel, vec![]);
+    let edit = menu
+        .iter()
+        .find(|w| w.1 == bae_ui::tr(dictionary::editor::TITLE))
+        .expect("Edit Parameter Translation")
+        .3
+        .center();
+    for events in click(edit) {
+        seen(&fx, &mut panel, events);
+    }
+    let dialogs = crate::dialogs::shared(&fx.resources);
+    let Some(crate::dialogs::Dialog::ParameterTranslation(mut editor)) = dialogs.lock().open.take()
+    else {
+        panic!("editor did not open")
+    };
+    editor.test_edit_and_restore(fx.resources.get::<bae_platform::AppDirs>().unwrap());
+    assert_eq!(fx.stage.revision(), revision);
     bae_ui::i18n::set_lang(bae_ui::Lang::En);
     assert!(!dictionary::can_switch());
 }

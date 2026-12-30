@@ -1228,6 +1228,14 @@ fn params(
                         } else {
                             ui.label(name)
                         };
+                        if dictionary::editor::available(&def.match_name, param.id) {
+                            heading.clone().interact(Sense::click()).context_menu(|ui| {
+                                if ui.button(tr(dictionary::editor::TITLE)).clicked() {
+                                    ui.close();
+                                    dictionary::editor::open(cx, &def.match_name, param.id);
+                                }
+                            });
+                        }
                         dictionary::hover(
                             cx.resources,
                             &heading,

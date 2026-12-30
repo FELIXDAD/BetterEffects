@@ -170,7 +170,13 @@ pub(crate) fn property_menu(
     use bae_ui::native_menu::{Item, Outcome, instead_of_popup};
     let stage = cx.stage;
     let key_now = query::to_key_time(stage, path, now);
-    let entries = property_menu_entries(stage, path, attr, key_now, place);
+    use crate::effects::dictionary::editor;
+    let mut entries = property_menu_entries(stage, path, attr, key_now, place);
+    if let Some((name, param)) = crate::effects::param_of(stage, path, attr)
+        && editor::available(&name, param.id)
+    {
+        entries.insert(1, (Some(editor::TITLE), true));
+    }
     // A small floating panel window it does not fit in: a system menu.
     let at = ui
         .ctx()
@@ -252,6 +258,11 @@ fn run_property_entry(
         .cloned()
         .unwrap_or_default();
     match title {
+        crate::effects::dictionary::editor::TITLE => {
+            if let Some((name, param)) = crate::effects::param_of(stage, path, attr) {
+                crate::effects::dictionary::editor::open(cx, &name, param.id);
+            }
+        }
         "Edit Value..." if crate::effects::param_of(stage, path, attr).is_some() => {
             if let Some((match_name, param)) = crate::effects::param_of(stage, path, attr) {
                 let title = crate::effects::param_label(&match_name, &param);

@@ -375,6 +375,9 @@ impl AppModule for MotionUiModule {
         let _ = app.register_arc::<dyn ActionHandler>("bae-ui-motion.effects", effect_actions);
         // File ▸ Scripts: Run Script File…, Install Script File…, installed scripts.
         let dirs = app.resource::<bae_platform::AppDirs>();
+        if let Some(dirs) = dirs {
+            effects::dictionary::install(dirs);
+        }
         let scripts_dir = dirs.map(|d| d.data.join("Scripts"));
         // (Those added in the preferences come once these are read.)
         let folders = dirs.map(|d| bae_aex::script_folders(d, &bae_aex::added_folders()));
