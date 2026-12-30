@@ -154,7 +154,7 @@ impl TimelinePanel {
         let p = ui.painter().clone();
         let show_both = crate::prefs::current(cx.resources)
             .bool("appearance.show_both_timecode_and_frames_in_timeline");
-        let style = common::TimeStyle::read(cx.stage);
+        let style = cols.time_style;
         let frames_first = style.frames;
         let start = common::frame_of(info, info.display_start);
         let start_frame = if frames_first {
