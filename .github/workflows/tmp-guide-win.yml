@@ -1,0 +1,29 @@
+name: tmp the guide on Windows
+on: { push: { branches: ['tmp/market-guide-win'] } }
+permissions: { contents: read }
+jobs:
+  walk:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: main, path: guide, sparse-checkout: docs/plugins }
+      - shell: bash
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release download v0.2.11 --repo ${{ github.repository }} -p BAE-0.2.11-x86_64-windows.zip -D dl
+      - shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1600 -Height 900 -Force
+          Expand-Archive dl/BAE-0.2.11-x86_64-windows.zip C:\BAE
+          if (-not (Test-Path C:\BAE\bae.exe)) { $d = (Get-ChildItem C:\BAE -Recurse -Filter bae.exe)[0].DirectoryName; Move-Item "$d\*" C:\BAE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File walk.ps1
+      - shell: bash
+        run: |
+          mkdir -p t && cd t; bae=/c/BAE/bae.exe; export BAE_HOME="$(cygpath -w "$PWD/home")" BAE_LANG=en
+          for n in soft-tint soft-start plain-title number-layers; do cp -r ../guide/docs/plugins/samples/$n .; "$bae" plugin check $n; echo "exit $?"; "$bae" plugin pack $n | cat; "$bae" plugin release-entry com.example.$n-1.0.0.baeplugin --market market | cat; done
+          "$bae" plugin install com.example.soft-tint-1.0.0.baeplugin | cat; time python ../guide/docs/plugins/look.py C:/BAE/bae.exe com.example.soft-tint/soft-tint ../out/look
+          cd ..; python -m unittest tools/market/test_follow.py; python tools/market/check.py --bae C:/BAE/bae.exe --market t/market --out out/pictures | tee out/check.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: walk-guide, path: out, retention-days: 5 }
