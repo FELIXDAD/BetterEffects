@@ -17,6 +17,16 @@ pub(super) fn in_body(bytes: &[u8]) -> Option<&[u8]> {
         .map(|c| c.whole)
 }
 
+/// Byte scans for BAE's own markers and controller ids must neither look
+/// inside a plug-in's private data nor match across its boundary.
+pub(super) fn outside(file: &[u8]) -> [std::ops::Range<usize>; 2] {
+    let Some(queue) = body(file).ok().and_then(in_body) else {
+        return [0..file.len(), 0..0];
+    };
+    let start = queue.as_ptr() as usize - file.as_ptr() as usize;
+    [0..start, start + queue.len()..file.len()]
+}
+
 pub(super) fn saved(doc: &Interchange) -> Result<Option<&[u8]>, Error> {
     let Some(queue) = doc.root("project").and_then(|p| value(p, ATTR)) else {
         return Ok(None);

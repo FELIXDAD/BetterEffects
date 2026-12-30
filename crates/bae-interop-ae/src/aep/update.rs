@@ -154,13 +154,16 @@ fn controllers_as_theirs(out: &mut [u8], files: Files<'_>) {
     if theirs.is_empty() {
         return;
     }
-    for at in 0..out.len().saturating_sub(LEN) {
-        // Every id has dashes here.
-        if out[at + 8] == b'-'
-            && out[at + 23] == b'-'
-            && let Some(id) = theirs.get(&out[at..at + LEN])
-        {
-            out[at..at + LEN].copy_from_slice(id);
+    for range in super::queue::outside(out) {
+        let out = &mut out[range];
+        for at in 0..out.len().saturating_sub(LEN - 1) {
+            // Every id has dashes here.
+            if out[at + 8] == b'-'
+                && out[at + 23] == b'-'
+                && let Some(id) = theirs.get(&out[at..at + LEN])
+            {
+                out[at..at + LEN].copy_from_slice(id);
+            }
         }
     }
 }
@@ -276,7 +279,10 @@ fn mend(raw: &[u8], out: &mut Vec<u8>, sliders: &[&[u8]], depth: usize, defines:
             mended = true;
             at = end;
             continue;
-        } else if id == b"LIST" && data.get(..4).is_some_and(|kind| kind != b"btdk") {
+        } else if id == b"LIST"
+            && !(depth == 0 && data.starts_with(b"LRdr"))
+            && data.get(..4).is_some_and(|kind| kind != b"btdk")
+        {
             let (kind, inside) = data.split_at(4);
             out.extend_from_slice(kind);
             let colors = (kind == b"Pin ").then(|| footage_colors::mended(inside));

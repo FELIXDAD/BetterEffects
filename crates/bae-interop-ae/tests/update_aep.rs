@@ -30,6 +30,30 @@ fn layer(id: u32, flags: u8, name: &str, private: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn controller_ids_in_render_options_are_private() {
+    let ours = b"11111111-2222-3333-4444-555555555555";
+    let theirs = b"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    let options = [b"opt".as_slice(), ours, b"!"].concat();
+    let queue = group(b"LRdr", &chunk(b"xopt", &options));
+    let make = |id: &[u8], reference: &[u8], private: &[u8]| {
+        let mut item = [0; 20];
+        item[19] = 1;
+        let data = [chunk(b"idta", &item), group(b"CIF3", &chunk(b"uuid", id))].concat();
+        file(
+            &[
+                group(b"Item", &data),
+                chunk(b"ref ", reference),
+                private.to_vec(),
+            ]
+            .concat(),
+        )
+    };
+    let source = make(theirs, b"", &queue);
+    let edited = patch(&source, &make(ours, b"", &[]), &make(ours, ours, &[])).unwrap();
+    assert_eq!(edited, make(theirs, theirs, &queue));
+}
+
+#[test]
 fn edits_only_the_target_id_and_preserves_padding_flags_and_trailer() {
     let unknown = chunk(b"ZZZZ", b"odd");
     let src = |name: &str, flags: u8| {
