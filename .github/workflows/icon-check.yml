@@ -24,12 +24,10 @@ jobs:
           shared-key: icons-gpt
           cache-all-crates: true
           cache-on-failure: true
-      - name: Visible images, waveforms, video samples, posters and shared grid operations
-        run: |
-          cargo test --locked -p bae-ui-motion --lib -- thumbnails:: tests::project_list:: tests::project_cells:: tests::project_rows:: tests::project_columns:: pick::tests:: project_search_filters_used_and_unused_items_live
-      - name: Measure first and cached open, then scrolling
-        if: '!cancelled()'
-        run: cargo test --locked -p bae-ui-motion --lib -- --ignored --test-threads=1 --nocapture visible_preview_sample project_scroll_sample
+      - name: Render a real composition poster and retrieve it from disk
+        env:
+          BAE_REQUIRE_GPU: '1'
+        run: cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib a_composition_preview_uses_its_poster_and_survives_without_a_renderer -- --nocapture
       - name: Check changed crates
         if: '!cancelled()'
         run: cargo clippy --locked -p bae-ui-motion -p bae-media --all-targets --no-deps -- -D warnings

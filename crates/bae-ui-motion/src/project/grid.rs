@@ -237,7 +237,7 @@ impl ProjectPanel {
         true
     }
 
-    pub(super) fn grid_controls(&mut self, ui: &mut Ui, cx: &PanelContext<'_>, foot: Rect) {
+    pub(super) fn grid_controls(&mut self, ui: &Ui, cx: &PanelContext<'_>, foot: Rect) {
         let x = (foot.right() - 14.).max(foot.left() + 186.);
         let rect = Rect::from_center_size(pos2(x, foot.center().y), vec2(22., 22.));
         let tip = tr(if self.grid.enabled {

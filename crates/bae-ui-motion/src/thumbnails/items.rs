@@ -695,6 +695,13 @@ mod tests {
 
     #[test]
     fn a_composition_preview_uses_its_poster_and_survives_without_a_renderer() {
+        // A default Linux build has no wgpu backend. CI enables bae-gpu/vulkan.
+        if bae_gpu::wgpu::Instance::enabled_backend_features().is_empty()
+            && std::env::var_os(bae_gpu::testing::REQUIRE_GPU_ENV).is_none()
+        {
+            eprintln!("skipping poster test without a compiled GPU backend");
+            return;
+        }
         let Some(gpu) = bae_gpu::testing::shared_context() else {
             return;
         };
