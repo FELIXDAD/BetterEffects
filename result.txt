@@ -1,0 +1,20 @@
+win-a: of f4d092959640d4ca33d439717a181a34305ec290 (Merge fix/adjustment-edges into try/0211c (#2934: Motion Tile before a transform), 02:07 UTC
+ok 236s  -p bae-model: 242 passed, 0 failed, 1 ignored
+ok 79s  -p bae-sync: 392 passed, 0 failed, 4 ignored
+ok 254s  -p bae-agent: 94 passed, 0 failed, 0 ignored
+ok 195s  -p bae-motion: 279 passed, 0 failed, 1 ignored
+ok 86s  -p bae-script: 147 passed, 0 failed, 1 ignored
+ok 21s  -p bae-extendscript: 63 passed, 0 failed, 1 ignored
+ok 6s  -p bae-catalog: 2 passed, 0 failed, 0 ignored
+ok 128s  -p bae-interop-ae: 341 passed, 0 failed, 0 ignored
+ok 54s  -p bae-anim: 225 passed, 0 failed, 1 ignored
+ok 282s  -p bae-host --lib: 32 passed, 0 failed, 0 ignored
+ok 42s  -p bae-platform: 55 passed, 0 failed, 1 ignored
+ok 68s  -p bae-aex-host --lib: 90 passed, 0 failed, 0 ignored
+ok 146s  -p bae-aex --lib: 85 passed, 0 failed, 4 ignored
+ok 47s  -p bae-plugin: 84 passed, 0 failed, 2 ignored
+ok 320s  -p bae-media: 309 passed, 0 failed, 23 ignored
+ok 91s  -p bae-aex-runner --examples: 0 passed, 0 failed, 0 ignored
+ok 11s  -p bae-aex-runner --lib: 191 passed, 0 failed, 3 ignored
+ok 35s  -p bae-aex-runner --test asleep: 1 passed, 0 failed, 0 ignored
+win-a: done, 35 minutes, 02:42 UTC
