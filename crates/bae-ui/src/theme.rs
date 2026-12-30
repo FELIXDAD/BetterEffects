@@ -731,7 +731,7 @@ fn find_system_ui_fonts_uncached() -> Vec<SystemFont> {
     let mut out = Vec::new();
     for (name, id) in [
         ("ui-text", ui),
-        ("ui-cjk", cjk),
+        (CJK_TEXT, cjk),
         ("ui-ja", japanese),
         ("ui-ko", korean),
         ("ui-symbols", symbols),
@@ -806,16 +806,34 @@ fn find_system_ui_fonts_uncached() -> Vec<SystemFont> {
 }
 
 const BOLD_TEXT: &str = "ui-text-bold";
+const CJK_TEXT: &str = "ui-cjk";
 const BOLD_CJK: &str = "ui-cjk-bold";
 /// The egui family of [`bold`].
 const BOLD_FAMILY: &str = "ui-bold";
+const SMALL_TITLE_FAMILY: &str = "ui-small-dialog-title";
 
 /// The UI font's semibold weight at `size` (AE's bold labels), when the
 /// system has one and `ctx` uses the UI fonts.
 pub fn bold(ctx: &Context, size: f32) -> Option<FontId> {
-    let family = FontFamily::Name(BOLD_FAMILY.into());
+    named_font(ctx, size, BOLD_FAMILY)
+}
+
+fn named_font(ctx: &Context, size: f32, name: &'static str) -> Option<FontId> {
+    let family = FontFamily::Name(name.into());
     ctx.fonts(|f| f.definitions().families.contains_key(&family))
         .then(|| FontId::new(size, family))
+}
+
+/// At 100% and 125% on Windows, YaHei Bold closes up dense strokes in
+/// 14.4 pt titles. Keep the Latin weight and use the regular CJK fallback.
+pub(crate) fn dialog_title_font(ctx: &Context, size: f32) -> FontId {
+    if cfg!(windows)
+        && size * ctx.pixels_per_point() < 20.0
+        && let Some(title) = named_font(ctx, size, SMALL_TITLE_FAMILY)
+    {
+        return title;
+    }
+    bold(ctx, size).unwrap_or_else(|| font(size))
 }
 
 /// Installs [`ui_font_definitions`] in `ctx`.
@@ -847,6 +865,11 @@ pub fn ui_font_definitions() -> FontDefinitions {
     }
     if bold.iter().any(|n| n == BOLD_TEXT) {
         bold.extend(names.iter().cloned());
+        if cfg!(windows) && names.iter().any(|n| n == CJK_TEXT) {
+            let title = bold.iter().filter(|n| *n != BOLD_CJK).cloned().collect();
+            defs.families
+                .insert(FontFamily::Name(SMALL_TITLE_FAMILY.into()), title);
+        }
         defs.families
             .insert(FontFamily::Name(BOLD_FAMILY.into()), bold);
     }
@@ -914,6 +937,40 @@ pub fn apply(ctx: &Context) {
             s.corner_radius = egui::CornerRadius::same(3);
         }
     });
+}
+
+#[cfg(test)]
+#[test]
+fn small_dialog_titles_keep_latin_weight_and_follow_display_scale() {
+    let ctx = crate::testing::ctx_with_fonts();
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        let _ = ctx.run_ui(input, |_| {
+            let title = dialog_title_font(&ctx, 14.4);
+            let usual = bold(&ctx, 14.4).unwrap_or_else(|| font(14.4));
+            assert_eq!(title.size, usual.size);
+            ctx.fonts(|f| {
+                let defs = f.definitions();
+                if cfg!(windows)
+                    && scale <= 1.25
+                    && defs.font_data.contains_key(CJK_TEXT)
+                    && defs.font_data.contains_key(BOLD_TEXT)
+                {
+                    let faces = &defs.families[&title.family];
+                    assert_eq!(faces[0], BOLD_TEXT);
+                    assert!(faces.iter().any(|n| n == CJK_TEXT));
+                    assert!(!faces.iter().any(|n| n == BOLD_CJK));
+                } else {
+                    assert_eq!(title, usual);
+                }
+            });
+        });
+    }
 }
 
 #[cfg(test)]

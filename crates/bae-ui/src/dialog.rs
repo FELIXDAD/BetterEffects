@@ -305,7 +305,7 @@ fn title_bar(ui: &Ui, id: Id, bar: Rect, title: &str, close_button: bool) -> (Ve
         },
         TITLE_BG,
     );
-    let font = theme::bold(ui.ctx(), TITLE_SIZE).unwrap_or(FontId::proportional(TITLE_SIZE));
+    let font = theme::dialog_title_font(ui.ctx(), TITLE_SIZE);
     p.with_clip_rect(bar.shrink2(vec2(MARGIN, 0.0))).text(
         pos2(bar.left() + MARGIN + 1.0, bar.center().y),
         Align2::LEFT_CENTER,
