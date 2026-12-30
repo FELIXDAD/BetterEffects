@@ -1,0 +1,96 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 85
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: |
+          mkdir -p results
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          set -o pipefail
+          pip install -q pillow comtypes
+          curl --retry 3 -fLsS "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.2.13/BAE-0.2.13-x86_64-windows.zip" -o pkg.zip
+          python -m zipfile -e pkg.zip kit
+          python -u guards_test.py 2>&1 | tee results/safety.txt
+      - run: |
+          set -o pipefail
+          cargo build --locked -p bae-aex-runner --example stays 2>&1 | tee results/build.txt
+          exe=$(find kit -iname bae.exe | head -1)
+          python -u visible.py "$exe" fixture --plugin target/debug/examples/stays.dll 2>&1 | tee results/fixture.txt
+      - run: |
+          set -o pipefail
+          exe=$(find kit -iname bae.exe | head -1)
+          python -u visible.py "$exe" baseline 2>&1 | tee results/baseline.txt
+        if: always()
+      - run: |
+          python - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          for p in Path("results").rglob("*.bmp"):
+              Image.open(p).save(p.with_suffix(".png"))
+          PY
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: visible
+          path: |
+            results/**/*.txt
+            results/**/*.png
+            results/*/runner.log
+            !results/**/home/**
+          retention-days: 2
+      - if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          pip install -q psutil
+          git fetch --depth 1 origin e92eed13b9b942d5a9c9f960a20d985a5e570ec2
+          git checkout FETCH_HEAD -- crates/bae-aex-runner/src/host.rs crates/bae-aex-runner/examples/takes_memory.rs crates/bae-aex/src/effect.rs crates/bae-aex/src/effect/idle.rs crates/bae-aex-host/src/binary.rs
+          python instrument.py
+          python perf.py base
+      - if: ${{ !cancelled() }}
+        run: |
+          git checkout e92eed13b9b942d5a9c9f960a20d985a5e570ec2 -- crates/bae-aex-runner/src/host.rs crates/bae-aex-runner/examples/takes_memory.rs crates/bae-aex/src/effect.rs crates/bae-aex/src/effect/idle.rs crates/bae-aex-host/src/binary.rs crates/bae-aex-host/src/testing.rs
+          git fetch --depth 1 origin refs/heads/aex/bokeh-speed
+          git checkout FETCH_HEAD -- crates/bae-aex/src/effect.rs crates/bae-aex/src/effect/idle.rs
+          python instrument.py
+          python perf.py bokeh
+      - if: ${{ !cancelled() }}
+        run: |
+          git checkout e92eed13b9b942d5a9c9f960a20d985a5e570ec2 -- crates/bae-aex-runner/src/host.rs crates/bae-aex-runner/examples/takes_memory.rs crates/bae-aex/src/effect.rs crates/bae-aex/src/effect/idle.rs crates/bae-aex-host/src/binary.rs crates/bae-aex-host/src/testing.rs
+          git fetch --depth 1 origin refs/heads/aex/hidden-popup
+          git checkout FETCH_HEAD -- crates/bae-aex-host/src/binary.rs crates/bae-aex-host/src/testing.rs
+          python instrument.py
+          python perf.py fx
+      - if: ${{ !cancelled() }}
+        run: |
+          git checkout e92eed13b9b942d5a9c9f960a20d985a5e570ec2 -- crates/bae-aex-runner/src/host.rs crates/bae-aex-runner/examples/takes_memory.rs crates/bae-aex/src/effect.rs crates/bae-aex/src/effect/idle.rs crates/bae-aex-host/src/binary.rs crates/bae-aex-host/src/testing.rs
+          git fetch --depth 1 origin refs/heads/aex/plugin-main-window
+          git checkout FETCH_HEAD -- crates/bae-aex-runner/src/host.rs
+          python instrument.py
+          python perf.py window
+      - if: ${{ !cancelled() }}
+        run: |
+          git checkout e92eed13b9b942d5a9c9f960a20d985a5e570ec2 -- crates/bae-aex-runner/src/host.rs crates/bae-aex-runner/examples/takes_memory.rs crates/bae-aex/src/effect.rs crates/bae-aex/src/effect/idle.rs crates/bae-aex-host/src/binary.rs crates/bae-aex-host/src/testing.rs
+          if ! git ls-remote --exit-code origin refs/heads/aex/live-handles; then echo 'Pending handles'; exit 0; fi
+          git fetch --depth 1 origin refs/heads/aex/live-handles
+          git checkout FETCH_HEAD -- crates/bae-aex-runner/src/host.rs
+          python instrument.py
+          python perf.py handle
+          set -o pipefail
+          cargo test --locked -p bae-aex-runner --lib -- host_handles_ignore a_handle_of_nothing iterating_into_nothing_and_handles --nocapture --test-threads=1 2>&1 | tee results/handles-green.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: performance
+          path: results/*.txt
+          retention-days: 2
