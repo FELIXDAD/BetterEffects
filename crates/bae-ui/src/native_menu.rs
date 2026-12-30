@@ -550,6 +550,26 @@ mod tests {
     }
 
     #[test]
+    fn tall_popups_stay_inside_main_and_floating_windows() {
+        for viewport in [ViewportId::ROOT, ViewportId::from_hash_of("float")] {
+            let ctx = Context::default();
+            let size = vec2(320.0, 180.0);
+            let mut height = 0.0;
+            for step in 0..3 {
+                pass(&ctx, true, viewport, size, step as f64, &mut |ui| {
+                    scroll_within_window(ui, |ui| {
+                        for _ in 0..40 {
+                            ui.allocate_space(vec2(120.0, 20.0));
+                        }
+                    });
+                    height = ui.min_rect().height();
+                });
+            }
+            assert!(height > 0.0 && height < size.y, "menu height {height}");
+        }
+    }
+
+    #[test]
     fn a_menu_that_fits_or_in_the_main_window_is_drawn() {
         let ctx = Context::default();
         let small = vec2(300.0, 200.0);
