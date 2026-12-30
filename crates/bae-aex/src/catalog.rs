@@ -1216,6 +1216,12 @@ pub const REPLACEMENTS: &[Replacement] = &[
         by: bae_render::effect::FILM_GLOW_ID,
         setting: "previews.bcc_by_bae",
     },
+    Replacement {
+        name: "BCC Unsharp Mask",
+        is: |effect| effect.match_name == "BCC3Unsharp Mask",
+        by: bae_render::effect::BCC_UNSHARP_ID,
+        setting: "previews.bcc_by_bae",
+    },
 ];
 
 /// One of [`REPLACEMENTS`].

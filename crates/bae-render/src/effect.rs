@@ -1948,6 +1948,8 @@ pub const GLOW_DARKS_ID: &str = "bae.effects/glow-darks";
 /// The same for BorisFX BCC+ Film Glow.
 pub const FILM_GLOW_ID: &str = "bae.effects/film-glow";
 
+/// The same for BorisFX BCC Unsharp Mask.
+pub const BCC_UNSHARP_ID: &str = "bae.effects/bcc-unsharp";
 /// Effect implementations by effect ID (match name).
 #[derive(Default)]
 pub struct EffectLibrary {

@@ -23,8 +23,8 @@ use bae_app::{AppBuilder, AppModule};
 use bae_model::EffectDef;
 use bae_render::Effect;
 use bae_render::effect::{
-    BCC_MEDIAN_ID, BCC_RAYS_TEXTURED_ID, DEEP_GLOW_ID, FILM_GLOW_ID, FRAME_INTERPOLATOR_ID,
-    GLOW_DARKS_ID, LONG_SHADOW_ID, MAGIC_SHARP_ID, registry_id,
+    BCC_MEDIAN_ID, BCC_RAYS_TEXTURED_ID, BCC_UNSHARP_ID, DEEP_GLOW_ID, FILM_GLOW_ID,
+    FRAME_INTERPOLATOR_ID, GLOW_DARKS_ID, LONG_SHADOW_ID, MAGIC_SHARP_ID, registry_id,
 };
 
 use crate::catalog::EffectInfo;
@@ -128,6 +128,10 @@ impl AppModule for EffectsModule {
             if let Err(e) = tx.register_arc(owner.clone(), FILM_GLOW_ID, film_glow) {
                 tracing::warn!("BCC+ Film Glow is not registered: {e}");
             }
+            let bcc_unsharp = Arc::new(crate::effects::bcc_unsharp::BccUnsharpMask::default());
+            if let Err(e) = tx.register_arc(owner.clone(), BCC_UNSHARP_ID, bcc_unsharp) {
+                tracing::warn!("BCC Unsharp Mask is not registered: {e}");
+            }
             for b in crate::builtins() {
                 if let Err(e) =
                     tx.register_arc(owner.clone(), registry_id(&b.info.match_name), b.effect())
@@ -172,14 +176,14 @@ mod tests {
         let effects = app.get_registry::<dyn Effect>().expect("effects");
         let infos = app.get_registry::<EffectInfo>().expect("infos");
         assert_eq!(defs.len(), n);
-        // (And the interpolator, and what stands in for Deep Glow, Long Shadow, Magic Sharp, BCC Median, BCC Rays Textured, Glow Darks and Film Glow.)
-        assert_eq!(effects.len(), n + 8);
+        // (And the interpolator, and what stands in for Deep Glow, Long Shadow, Magic Sharp, BCC Median, BCC Rays Textured, Glow Darks, Film Glow and BCC Unsharp Mask.)
+        assert_eq!(effects.len(), n + 9);
         assert_eq!(infos.len(), n);
         let mut library = bae_render::EffectLibrary::new();
         assert!(library.sync(&effects));
         assert!(!library.sync(&effects));
         assert!(library.frame_interpolator().is_some());
-        assert_eq!(library.len(), n + 7);
+        assert_eq!(library.len(), n + 8);
         assert!(library.get("ADBE Gaussian Blur 2").is_some());
         for b in crate::builtins() {
             let name = b.info.match_name.as_str();

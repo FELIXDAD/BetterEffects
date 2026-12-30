@@ -4,6 +4,7 @@
 
 pub(crate) mod apc_space;
 pub mod bcc_median;
+pub mod bcc_unsharp;
 pub mod blur;
 pub(crate) mod cc_map;
 pub(crate) mod comp_view;
