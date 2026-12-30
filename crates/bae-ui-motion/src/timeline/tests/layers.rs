@@ -2206,7 +2206,7 @@ impl Panel for AddProperty {
     }
 }
 
-fn choose_property(h: &mut H, font: &str, path_in_menu: &[&str]) -> PrimPath {
+fn choose_property(h: &mut H, font: &str, path_in_menu: &[&str], hover_submenu: bool) -> PrimPath {
     let text = path(
         &h.run(
             "layer.create",
@@ -2235,7 +2235,11 @@ fn choose_property(h: &mut H, font: &str, path_in_menu: &[&str]) -> PrimPath {
             .unwrap_or_else(|| panic!("no {title} in {labels:?}"))
             .1
             .center();
-        picked = h.click(&mut panel, at, Modifiers::NONE);
+        if hover_submenu && title == "Variable Font Axes" {
+            h.frame(&mut panel, vec![Event::PointerMoved(at)], Modifiers::NONE);
+        } else {
+            picked = h.click(&mut panel, at, Modifiers::NONE);
+        }
     }
     assert_eq!(picked.invocations.len(), 1);
     assert_eq!(picked.invocations[0].params["animator"], json!(animator));
@@ -2250,7 +2254,7 @@ fn choose_property(h: &mut H, font: &str, path_in_menu: &[&str]) -> PrimPath {
 #[test]
 fn gaps_animator_add_blur_keeps_the_selector() {
     let mut h = H::new();
-    let animator = choose_property(&mut h, "Arial", &["Blur"]);
+    let animator = choose_property(&mut h, "Arial", &["Blur"], false);
     assert!(query::attr_spec(&h.stage, &animator, "animator:blur").is_some());
     h.undo();
     assert!(query::attr_spec(&h.stage, &animator, "animator:blur").is_none());
@@ -2262,17 +2266,23 @@ fn gaps_animator_add_blur_keeps_the_selector() {
 
 #[test]
 fn gaps_animator_add_lists_custom_font_axes() {
-    let mut h = H::new();
     let data = include_bytes!("../../../../bae-text/tests/fonts/axes.ttf").to_vec();
     crate::ae_panels::character::register_fixture_font(data.clone());
     bae_text::system_fonts()
         .lock()
         .get_or_insert_with(bae_text::FontSystem::new)
         .register_font_data(data);
+    choose_axis(false);
+    choose_axis(true);
+}
+
+fn choose_axis(hover_submenu: bool) {
+    let mut h = H::new();
     let animator = choose_property(
         &mut h,
         "BAEFixtureAxes-Regular",
         &["Variable Font Axes", "Thick Stroke"],
+        hover_submenu,
     );
     let attr = "animator:font_axis:XOPQ";
     assert!(query::attr_spec(&h.stage, &animator, attr).is_some());
