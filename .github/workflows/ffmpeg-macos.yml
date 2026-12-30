@@ -35,7 +35,13 @@ jobs:
           python grain.py
           python -c "from pathlib import Path; print('CHART='+str(Path.cwd())); print('BAE_HOME='+str(Path.cwd()/'home'))" >> "$GITHUB_ENV"
           ffmpeg -version | head -3
+      - name: Full size HEIC exact RGBA on Apple Silicon
+        run: |
+          test "$(uname -m)" = arm64
+          export PHOTO_DIR="$PWD/photo-input"
+          cargo test --locked -p bae-media --test full_photo -- --nocapture
       - name: Confirm default and encode through BAE
+        if: always()
         run: |
           grep 'const DEFAULT_BIT_RATE_MBPS: f64 = 15.0' crates/bae-ui-motion/src/render_queue.rs
           cargo test --locked -p bae-media --test noise --no-run --message-format json > compile.json || { tail -10 compile.json; exit 1; }
