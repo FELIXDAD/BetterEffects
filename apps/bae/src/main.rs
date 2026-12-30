@@ -31,12 +31,14 @@ mod headless;
 mod i18n;
 mod illustrator_link;
 mod last_line;
+mod local_link;
 mod mcp_cli;
 mod misplaced;
 mod model_cli;
 mod pack_cli;
 mod plugin_failures;
 mod plugin_waits;
+mod premiere_link;
 mod recent;
 #[cfg(test)]
 mod save_roundtrip;

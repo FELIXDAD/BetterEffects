@@ -79,6 +79,7 @@ pub mod sequence;
 mod share;
 pub mod small;
 mod source;
+mod splice;
 mod staging;
 pub mod still;
 mod system_sound;
@@ -112,6 +113,7 @@ pub use mp4::picture_size;
 pub use orientation::Orientation;
 pub use sequence::{ImageSequence, ImageSequenceSource, detect_sequence};
 pub use source::{MediaError, MediaFormat, MediaFormats, MediaSource, OpenOptions, SequenceMode};
+pub use splice::splice;
 pub use time::{FrameRate, Time, Timecode};
 
 pub use audio::{

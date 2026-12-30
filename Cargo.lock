@@ -937,6 +937,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bae-interop-edit"
+version = "0.2.11"
+dependencies = [
+ "bae-cep",
+ "bae-interop-ae",
+ "bae-model",
+ "flate2",
+ "roxmltree",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "bae-interop-psd"
 version = "0.2.11"
 dependencies = [
@@ -1055,6 +1071,7 @@ dependencies = [
  "bae-color",
  "bae-interop-ae",
  "bae-interop-ai",
+ "bae-interop-edit",
  "bae-interop-psd",
  "bae-model",
  "bae-text",
@@ -1222,6 +1239,7 @@ dependencies = [
  "bae-hub",
  "bae-interop-ae",
  "bae-interop-ai",
+ "bae-interop-edit",
  "bae-market",
  "bae-media",
  "bae-model",
@@ -1403,6 +1421,7 @@ dependencies = [
  "bae-import",
  "bae-interop-ae",
  "bae-interop-ai",
+ "bae-interop-edit",
  "bae-interop-psd",
  "bae-media",
  "bae-model",

@@ -821,6 +821,7 @@ pub(crate) fn strings() -> Vec<&'static str> {
         gradient_editor::STRINGS,
         render_output::STRINGS,
         comp_from_selection::STRINGS,
+        crate::live::STRINGS,
     ]
     .concat()
 }
@@ -960,6 +961,7 @@ pub(crate) fn register(_app: &mut bae_app::AppBuilder) {
     bae_ui::i18n::register(ZH);
     bae_ui::i18n::register(photoshop::ZH);
     bae_ui::i18n::register(ae_import::ZH);
+    bae_ui::i18n::register(crate::live::ZH);
     bae_ui::i18n::register(missing_footage::ZH);
     bae_ui::i18n::register(scene_edit::ZH);
     bae_ui::i18n::register(collect_files::ZH);

@@ -277,6 +277,8 @@ enum UserEvent {
     Agent,
     /// Illustrator's transfer panel wants something of the document.
     Illustrator(crate::illustrator_link::Ask),
+    /// BAE's panel in Premiere wants something.
+    Premiere(Box<crate::premiere_link::Ask>),
     /// The shared folder's link wants a pump (`collab`).
     Sync,
     /// The default app for After Effects projects was read (Preferences ▸
@@ -799,6 +801,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         emergency: None,
         agents: None,
         illustrator: None,
+        premiere: None,
+        live_comps: Default::default(),
         pasting: Default::default(),
         turned: None,
         covered: false,
@@ -871,6 +875,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         }
         shell.start_agent_endpoint();
         shell.start_illustrator_link();
+        shell.start_premiere_link();
         shell.emergency = Some(crate::emergency::Emergency::install(
             crate::headless::recovery_dir(&shell.app),
         ));
@@ -1147,6 +1152,9 @@ struct Shell {
     agents: Option<Arc<crate::agent_host::AgentService>>,
     /// Where Illustrator's transfer panel connects (not for smoke tests).
     illustrator: Option<crate::illustrator_link::Link>,
+    /// Where BAE's panel in Premiere connects (the same), and the comps that are there.
+    premiere: Option<crate::premiere_link::Link>,
+    live_comps: bae_ui_motion::live::LiveComps,
     /// Artwork being put into comps, and which project ([`Document::generation`]) they are in.
     pasting: std::collections::VecDeque<(u64, Box<bae_ui_motion::artwork::Placement>)>,
     /// When that was last worked on, since it began.
@@ -2622,6 +2630,42 @@ impl Shell {
         match link {
             Ok(link) => self.illustrator = Some(link),
             Err(error) => tracing::warn!("Illustrator's panel cannot connect: {error}"),
+        }
+    }
+
+    /// BAE's panel in Premiere reaches this BAE from now on.
+    fn start_premiere_link(&mut self) {
+        let Some(dirs) = self.app.resource::<AppDirs>() else {
+            return;
+        };
+        let proxy = std::sync::Mutex::new(self.proxy.clone());
+        let link = crate::premiere_link::Link::start(&dirs.state, move |ask| {
+            let _ = proxy
+                .lock()
+                .unwrap()
+                .send_event(UserEvent::Premiere(Box::new(ask)));
+        });
+        match link {
+            Ok(link) => self.premiere = Some(link),
+            Err(error) => tracing::warn!("Premiere's panel cannot connect: {error}"),
+        }
+    }
+
+    /// At once, not with the next frame: the window is behind Premiere's.
+    fn answer_premiere(&mut self, ask: crate::premiere_link::Ask) {
+        let session = self.app.resource::<bae_ui_motion::SharedSession>();
+        let Some(session) = session.cloned() else {
+            return;
+        };
+        let revision = self.document.stage().revision();
+        ask.answer(&mut crate::premiere_link::Here {
+            document: &mut self.document,
+            resources: self.app.resources(),
+            live: &self.live_comps,
+            session: &session,
+        });
+        if self.document.stage().revision() != revision {
+            self.request_redraw();
         }
     }
 
@@ -5636,6 +5680,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             UserEvent::Repaint { delay } => self.schedule_repaint(delay),
             UserEvent::Agent => self.run_agent_calls(),
             UserEvent::Illustrator(ask) => self.answer_illustrator(ask),
+            UserEvent::Premiere(ask) => self.answer_premiere(*ask),
             // `about_to_wait` is next: once, also after several of these.
             UserEvent::Sync | UserEvent::AexScript => {}
             // Said by the idle time that is next, or when nothing else is.
@@ -6017,6 +6062,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             service.shutdown();
         }
         self.illustrator = None;
+        self.premiere = None;
         // What is still to send to the shared folder or hub goes out first
         // (Quit closed the link and asked already; this is every other way
         // out). Links quitting waited for are not waited for again.

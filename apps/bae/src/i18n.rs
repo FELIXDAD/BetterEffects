@@ -879,6 +879,7 @@ pub fn register_tables() {
     i18n::register(bae_render::ZH);
     bae_host::register_words();
     i18n::register(crate::collab::ZH);
+    i18n::register(crate::premiere_link::ZH);
     i18n::register(crate::updates::ZH);
     i18n::register(crate::ui::about::ZH);
     i18n::register(crate::ui::downloads::ZH);

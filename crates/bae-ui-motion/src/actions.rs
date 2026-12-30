@@ -108,6 +108,8 @@ pub mod ids {
     pub const EXPORT_AE_SCRIPT: &str = "motion.file.export_ae_script";
     /// File > Export > Lottie (.json)...: the active comp as bodymovin JSON.
     pub const EXPORT_LOTTIE: &str = "motion.file.export_lottie";
+    /// File > Export > Install Panel in Premiere Pro... ([`crate::live`]).
+    pub const INSTALL_PREMIERE_PANEL: &str = "motion.file.install_premiere_panel";
     pub const SET_PROXY_NONE: &str = "motion.file.set_proxy_none";
     pub const CREATE_PROXY_STILL: &str = "motion.file.create_proxy_still";
     pub const CREATE_PROXY_MOVIE: &str = "motion.file.create_proxy_movie";
@@ -934,6 +936,10 @@ pub const ACTIONS: &[(&str, &str)] = &[
     (ids::SET_PROXY_NONE, "Set Proxy: None"),
     (ids::EXPORT_AE_SCRIPT, "AE Script (.jsx)..."),
     (ids::EXPORT_LOTTIE, "Lottie (.json)..."),
+    (
+        ids::INSTALL_PREMIERE_PANEL,
+        "Install Panel in Premiere Pro...",
+    ),
     (ids::CREATE_PROXY_STILL, "Create Proxy: Still..."),
     (ids::CREATE_PROXY_MOVIE, "Create Proxy: Movie..."),
     (ids::NEW_COMP_FROM_SELECTION, "New Comp from Selection..."),
@@ -3609,6 +3615,10 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         }
         ids::EXPORT_AE_SCRIPT => {
             crate::interop::export_ae_script(cx, &inv.params);
+            return true;
+        }
+        ids::INSTALL_PREMIERE_PANEL => {
+            crate::live::install_panel(cx);
             return true;
         }
         ids::EXPORT_LOTTIE => {

@@ -49,6 +49,8 @@ bae-sync = { workspace = true, features = ["hub"] }
 # Window > Version History, File > Save Version...
 bae-ui-collab.workspace = true
 bae-interop-ae.workspace = true
+# What BAE's panel in Premiere hands over (`premiere_link`).
+bae-interop-edit.workspace = true
 bae-text = { workspace = true, features = ["render"] }
 # Illustrator / PDF footage drawn as vectors.
 bae-interop-ai = { workspace = true, features = ["render"] }
