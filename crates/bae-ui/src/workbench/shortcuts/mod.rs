@@ -1115,12 +1115,7 @@ impl Workbench {
                 let order: [bool; 2] = if mac { [true, false] } else { [false, true] };
                 for is_ok in order {
                     if is_ok {
-                        let b = egui::Button::new(
-                            egui::RichText::new(tr("OK")).color(color::TEXT_STRONG),
-                        )
-                        .fill(color::ACCENT_DIM)
-                        .min_size(vec2(64.0, 22.0));
-                        if ui.add(b).clicked() {
+                        if crate::dialog::pill_width(ui, tr("OK"), true, true, 64.0).clicked() {
                             outcome = Some(Outcome::Ok);
                         }
                     } else if ui
@@ -1470,18 +1465,23 @@ fn check_item(ui: &mut Ui, text: &str, checked: bool, enabled: bool) -> egui::Re
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 20.0), sense);
     let resp = resp.labeled_toggle(egui::WidgetType::SelectableLabel, text, checked);
     let p = ui.painter();
-    if enabled && resp.hovered() {
-        p.rect_filled(rect, 2.0, color::ACCENT_DIM);
-    }
-    if checked {
-        let r = Rect::from_center_size(pos2(rect.left() + 10.0, rect.center().y), vec2(10.0, 10.0));
-        crate::widgets::paint_check(p, r, color::TEXT_STRONG);
-    }
-    let fg = if enabled {
+    let fg = if enabled && resp.hovered() {
+        let fill = if theme::active_skin().is_some() {
+            crate::dialog::OK_FILL
+        } else {
+            color::ACCENT_DIM
+        };
+        p.rect_filled(rect, 2.0, fill);
+        theme::on_accent()
+    } else if enabled {
         color::TEXT_STRONG
     } else {
         color::TEXT_DISABLED
     };
+    if checked {
+        let r = Rect::from_center_size(pos2(rect.left() + 10.0, rect.center().y), vec2(10.0, 10.0));
+        crate::widgets::paint_check(p, r, fg);
+    }
     p.text(
         pos2(rect.left() + 24.0, rect.center().y),
         Align2::LEFT_CENTER,
