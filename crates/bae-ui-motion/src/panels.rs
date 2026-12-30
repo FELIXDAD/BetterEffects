@@ -1068,6 +1068,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Effects & Masks", "效果和蒙版"),
     ("Effects", "效果"),
     ("Anchor Point", "锚点"),
+    ("Anchor Point Path", "锚点路径"),
     ("Position", "位置"),
     ("Scale", "缩放"),
     ("Rotation", "旋转"),
