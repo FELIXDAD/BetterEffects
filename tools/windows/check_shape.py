@@ -26,13 +26,13 @@ def run(lang):
         l,t,r,bot = d.rect("^(Timeline Layer List|时间轴图层列表)$")
         d.hand.click(((l+r)/2,bot-20*b.scale()), "right")
         d.settle()
-        new=d.middle("^(New|新建)$")
+        new=d.middle("^(New|新建)( ›)?$")
         d.hand.go(new)
         d.settle()
-        if not d.rects("^(Shape Layer|形状图层)$"):
+        if not d.rects("^(Shape Layer|形状图层)(…|[.]{3})?$"):
             d.hand.click(new)
             d.settle()
-        left,top,right,bottom = d.rect("^(Shape Layer|形状图层)$")
+        left,top,right,bottom = d.rect("^(Shape Layer|形状图层)(…|[.]{3})?$")
         b.shot("new")
         d.hand.go((left+16,new[1]))
         d.hand.click(((left+right)/2,(top+bottom)/2))
@@ -49,14 +49,14 @@ def run(lang):
         b.shot("add")
         tap("^(Rectangle|矩形)$")
         d.middle("· (Contents|内容)$")
-        d.middle("· (Rectangle Path|矩形路径) 1$")
+        d.middle("· (Rectangle Path|矩形路径).*")
         b.shot("rectangle")
         press("Ctrl+Z")
         d.settle()
         d.middle(add)
         assert not d.rects("· (Contents|内容)$")
         b.shot("undo")
-        prop = 'var layer=app.project.item(1).layer(1);var pos=layer.property("Transform").property("Position");'
+        prop = 'var layer=app.project.item(1).layer(1);var pos=layer.property("ADBE Transform Group").property("ADBE Position");'
         changed = d.script(prop + 'pos.setValue([120,100]); "moved";')
         assert "moved" in changed, changed[:300]
         d.settle()
@@ -79,5 +79,12 @@ def run(lang):
         b.process.kill()
         b.process.wait()
 
+import traceback
+failed = []
 for lang in ["zh","en"]:
-    run(lang)
+    try:
+        run(lang)
+    except Exception:
+        failed.append(lang)
+        traceback.print_exc()
+assert not failed, failed
