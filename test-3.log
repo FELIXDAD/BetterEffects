@@ -1,0 +1,156 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 22.39s
+     Running tests\ae_golden.rs (target\debug\build\bae-render/9e98b0ffa84fa45b\out\ae_golden-9e98b0ffa84fa45b.exe)
+
+running 1 test
+test matches_after_effects ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.49s
+
+     Running tests\effect_failures.rs (target\debug\build\bae-render/4215a232f632bd46\out\effect_failures-4215a232f632bd46.exe)
+
+running 11 tests
+test a_failed_effect_warning_names_the_frames ... ok
+test a_frame_lists_the_effects_left_out_of_it ... ok
+test an_effect_that_cannot_be_drawn_does_not_end_the_export ... ok
+test an_effect_without_a_pipeline_leaves_the_layer ... ok
+test a_stopped_export_does_not_wait_for_its_frame ... ok
+test an_effect_without_room_does_not_end_the_export ... ok
+test an_unfinished_effect_holds_up_workers_only ... ok
+test where_a_sound_is_counts_for_effects_that_ask ... ok
+test an_export_lists_the_effects_short_of_pictures ... ok
+test an_export_renders_a_frame_again_for_what_an_effect_asks ... ok
+test only_an_effect_is_left_out_for_want_of_room ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.71s
+
+     Running tests\effect_inputs.rs (target\debug\build\bae-render/18fc7498a7fade33\out\effect_inputs-18fc7498a7fade33.exe)
+
+running 20 tests
+test a_plug_in_is_asked_for_a_tenth_of_the_comp_more_than_is_seen ... ok
+test a_plug_in_is_told_where_the_comp_is_on_its_layer ... ok
+test a_layer_is_read_outside_its_time ... ok
+test a_loop_gives_the_layers_without_their_effects ... ok
+test a_null_is_read_as_its_solid ... ok
+test a_whole_surface_is_shared_by_the_tiles ... ok
+test a_shape_is_read_where_it_is_in_the_comp ... ok
+test an_effect_is_told_what_it_reads_is_still_to_change ... ok
+test another_time_is_evaluated_once_a_frame ... ok
+test circular_references_fall_back_to_masks ... ok
+test an_adjustment_layer_is_read_without_its_effects ... ok
+test mask_coverage_reaches_the_effect ... ok
+test other_frames_come_from_the_frame_source ... ok
+test a_stack_that_reads_other_times_is_planned_once ... ok
+test stages_follow_ae_layer_popup ... ok
+test tiles_retry_a_full_surface_effect_after_warm_up ... ok
+test frames_started_ahead_are_not_part_of_the_picture ... ok
+test what_the_next_frames_read_is_drawn_once ... ok
+test a_plug_in_that_asks_for_hidden_colors_gets_all_of_a_masked_layer ... ok
+test what_is_kept_for_the_next_frames_is_what_they_would_draw ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.46s
+
+     Running tests\masks.rs (target\debug\build\bae-render/924e8e62931fe769\out\masks-924e8e62931fe769.exe)
+
+running 31 tests
+test a_feather_leaves_the_layers_own_edge_alone ... ok
+test an_effect_limited_to_a_mask_works_inside_it_and_the_mask_does_not_cut_the_layer ... ok
+test an_effect_submitting_mid_frame_sees_what_was_drawn_before_it ... ok
+test animated_masks_keep_one_frame ... ok
+test differences_are_from_the_masks_before_them ... ok
+test effect_opacity_mixes_the_result_with_what_the_effect_got ... ok
+test ellipse_mask_coverage_matches_its_area ... ok
+test every_mode_alone_and_after_a_partial_add_mask ... ok
+test a_layer_cut_off_by_the_view_shows_the_mask_it_shows_whole ... ok
+test expansion_grows_with_round_corners_and_shrinks_with_sharp_ones ... ok
+test expansion_follows_the_distance_to_a_concave_path ... ok
+test changed_mask_inputs_draw_the_raster_again ... ok
+test expansion_past_the_curvature_grows_and_shrinks_like_ae ... ok
+test feather_falloff_matches_ae_on_a_feather_point ... ok
+test feather_is_a_bell_centred_on_the_edge_per_axis ... ok
+test inverted_masks_and_mask_opacity ... ok
+test mask_motion_blur_matches_ae ... ok
+test a_layer_crossing_the_view_edge_redraws_its_mask_only_at_grid_lines ... ok
+test masked_layers_as_track_mattes ... ok
+test masked_solid_with_effect_reads_the_masked_pixels ... ok
+test masks_animate_with_keyframes ... ok
+test many_masked_layers_share_atlases_without_crosstalk ... ok
+test masks_apply_before_effects ... ok
+test masks_that_do_not_mask_stay_for_effects_to_draw_along ... ok
+test masks_live_in_layer_space_and_follow_resolution ... ok
+test rect_mask_is_pixel_exact_and_half_pixel_edges_are_half_covered ... ok
+test mask_pages_are_kept_only_while_they_are_reused ... ok
+test three_masks_and_none_or_open_masks ... ok
+test exported_frames_with_kept_masks_match_fresh_renders ... ok
+test small_masks_merge_as_each_of_them_is_alone ... ok
+test moving_masked_layers_reuse_their_rasters_bit_for_bit ... ok
+
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.40s
+
+     Running tests\render.rs (target\debug\build\bae-render/f85cfb45af24061a\out\render-f85cfb45af24061a.exe)
+
+running 34 tests
+test bicubic_sampling_matches_ae ... ok
+test a_file_that_can_be_read_later_is_drawn ... ok
+test a_reloaded_file_is_read_again_by_every_renderer ... ok
+test clamped_add_differs_from_float_add ... ok
+test collapsed_2d_precomps_show_what_lies_outside_them ... ok
+test collapsed_precomps_take_the_memory_of_what_they_draw ... ok
+test dissolve_frames_and_roi_use_composition_coordinates ... ok
+test empty_stencil_clears_layers_below_and_keeps_layers_above ... ok
+test every_custom_resolution_covers_partial_cells_on_the_same_canvas ... ok
+test extended_output_keeps_super_whites ... ok
+test darker_and_lighter_color_compare_light_as_ae ... ok
+test footage_png_is_sampled_with_straight_alpha_premultiplied ... ok
+test float_arithmetic_preserves_hdr_and_negative_values ... ok
+test frame_mix_blends_neighbouring_sequence_frames ... ok
+test linear_blending_mixes_in_gamma_2_2 ... ok
+test minified_layers_average_the_area_under_each_pixel ... ok
+test colour_bars_are_worked_out_for_what_shows ... ok
+test missing_and_unreadable_footage_draws_colour_bars ... ok
+test nested_dissolve_time_invalidates_only_dancing_frames ... ok
+test output_targets_reuse_only_the_returned_storage ... ok
+test movie_footage_decodes_downscaled_at_half_resolution ... ok
+test photoshop_masks_reach_the_frame_cache_and_gpu ... ok
+test preserve_transparency_keeps_backdrop_alpha ... ok
+test precomps_half_resolution_roi_and_cache ... ok
+test rectangular_preview_cells_preserve_the_origin_and_partial_edge_coverage ... ok
+test rotated_layer_coverage_sums_to_its_area ... ok
+test screened_precomps_keep_their_individual_bounds_and_opacity ... ok
+test solids_are_pixel_exact_and_cover_their_rectangles ... ok
+test renderers_on_one_gpu_share_footage_decoders ... ok
+test track_mattes_alpha_and_luma ... ok
+test the_first_frame_for_a_display_has_its_colours ... ok
+test viewers_apply_the_display_transform ... ok
+test blend_modes_match_the_reference ... ok
+test leaving_out_covered_layers_changes_no_pixel ... ok
+
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.44s
+
+     Running tests\three_d.rs (target\debug\build\bae-render/d07764fa0d0c31cd\out\three_d-d07764fa0d0c31cd.exe)
+
+running 22 tests
+test collapsed_3d_precomp_layers_join_the_scene ... ok
+test coplanar_layers_keep_stacking_order ... ok
+test cuts_leave_no_see_through_seams ... ok
+test camera_layer_moves_the_view ... ok
+test doubled_distance_halves_the_size ... ok
+test depth_order_beats_stacking_order ... ok
+test evaluator_feeds_3d_layers_and_the_camera ... ok
+test depth_of_field_blurs_layers_away_from_the_focus_plane ... ok
+test flat_3d_layer_through_default_camera_equals_2d ... ok
+test depth_of_field_in_slices_matches_one_submission ... ok
+test intersecting_layers_cut_each_other ... ok
+test geometry_behind_the_camera_is_clipped ... ok
+test layers_a_turned_null_carries_keep_the_stacks_order ... ok
+test model_layers_draw_through_the_camera ... ok
+test extruded_layers_are_solids ... ok
+test environment_light_pictures_light_models_and_show_behind ... ok
+test models_cast_shadows_on_layers ... ok
+test parametric_mesh_layers_draw ... ok
+test orthographic_views_draw_without_perspective ... ok
+test models_receive_model_shadows ... ok
+test planes_intersect_models ... ok
+test rotated_layers_match_ray_cast_reference ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.39s
+
