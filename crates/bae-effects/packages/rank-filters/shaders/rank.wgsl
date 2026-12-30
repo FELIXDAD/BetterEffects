@@ -80,6 +80,71 @@ fn rank_pixel(p: vec2<i32>, threshold: f32, clip: bool) {
     store_rank(p, lo, threshold);
 }
 
+// A tile of 8 x 8 outputs shares the halo for radii 2 through 5. The
+// three guard bits in a key keep the RGB comparisons independent. Up to
+// 121 votes fit in each lane without carrying into the next channel.
+const ONES: u32 = 0x40201u;
+const GUARDS: u32 = 256u * ONES;
+var<workgroup> keys: array<u32, 324>;
+var<workgroup> samples: array<vec4f, 324>;
+
+fn small_rank(id: vec3u, threshold: f32, clip: bool) {
+    let p = frame.target_rect.min + vec2i(id.xy);
+    let r = i32(round(bae_scale(f32(params.radius))));
+    if r < 2 || r > 5 || params.operate_on_alpha_channel != 0u || (frame.flags & BAE_FRAME_FLOAT) != 0u {
+        rank_pixel(p, threshold, clip);
+        return;
+    }
+    let lane = vec2i(id.xy % vec2u(8u));
+    let origin = p - lane - r;
+    let stride = 8 + 2 * r;
+    for (var i = 8 * lane.y + lane.x; i < stride * stride; i += 64) {
+        let c = rank_load(origin + vec2i(i % stride, i / stride));
+        let b = vec3u(round(saturate(c.rgb) * 255.));
+        samples[i] = c;
+        keys[i] = GUARDS | b.x | (b.y << 9u) | (b.z << 18u);
+    }
+    workgroupBarrier();
+    if !bae_in_target(p) { return; }
+    let rect = bae_rect_input();
+    let start = select(p - r, max(rect.min, p - r), clip) - origin;
+    let end = select(p + r + 1, min(rect.max, p + r + 1), clip) - origin;
+    let size = end - start;
+    let votes = u32(size.x * size.y + 1) / 2u;
+    var bin = 0u;
+    // Keep a bit if at least ceil(n/2) samples meet that lower bound.
+    for (var bit = 8u; bit > 0u; bit--) {
+        let cutoff = bin | (ONES << (bit - 1u));
+        var total = (256u - votes) * ONES;
+        for (var y = start.y; y < end.y; y++) {
+            let row = y * stride;
+            for (var x = start.x; x < end.x; x++) {
+                total += ((keys[row + x] - cutoff) & GUARDS) >> 8u;
+            }
+        }
+        bin |= (total & GUARDS) >> (9u - bit);
+    }
+
+    // Only the search is quantized. Resolve ties at the original precision
+    // before comparing with the dust threshold, including translucent edges.
+    var lo = vec3f(1e30);
+    var hi = -lo;
+    for (var y = start.y; y < end.y; y++) {
+        for (var x = start.x; x < end.x; x++) {
+            let i = y * stride + x;
+            let v = samples[i].rgb;
+            let same = (vec3u(keys[i] ^ bin) & vec3u(255u, 255u << 9u, 255u << 18u)) == vec3u(0);
+            lo = select(lo, min(lo, v), same);
+            hi = select(hi, max(hi, v), same);
+        }
+    }
+    if any(lo != hi) {
+        rank_pixel(p, threshold, clip);
+        return;
+    }
+    store_rank(p, vec4f(lo, 0.), threshold);
+}
+
 // Wide windows: a workgroup walks a tile of TILE x TILE pixels, right, then
 // left a row lower, and so on, with a histogram of the window around the
 // pixel it is at. A step takes one column (or row) in and one out, and the

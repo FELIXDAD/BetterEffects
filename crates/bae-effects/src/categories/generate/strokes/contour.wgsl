@@ -19,6 +19,7 @@ struct TraceParams {
     blocks: u32,
     store: u32,
     output_origin: vec2i,
+    key: vec2u,
 }
 @group(0) @binding(0) var<uniform> u: TraceParams;
 @group(0) @binding(1) var field: texture_2d<f32>;
@@ -27,10 +28,16 @@ struct TraceParams {
 @group(0) @binding(4) var<storage,read_write> arcs: array<f32>;
 @group(0) @binding(5) var<storage,read_write> lengths: array<f32>;
 @group(0) @binding(6) var<storage,read_write> ranks: array<atomic<u32>>;
-@group(0) @binding(7) var<storage,read_write> coverage: array<atomic<u32>>;
-@group(0) @binding(8) var source: texture_2d<f32>;
-@group(0) @binding(9) var dst: texture_storage_2d<WORKING_FORMAT,write>;
+@group(0) @binding(7) var<storage,read_write> last_trace: vec2u;
+@group(0) @binding(8) var<storage,read_write> coverage: array<atomic<u32>>;
+@group(0) @binding(9) var source: texture_2d<f32>;
+@group(0) @binding(10) var dst: texture_storage_2d<WORKING_FORMAT,write>;
 
+
+// Only raster publishes the key, after every path and ordinal is ready.
+fn reuse_trace() -> bool {
+    return any(u.key != vec2u(0)) && all(last_trace == u.key);
+}
 
 // An edge id identifies a horizontal (even) or vertical (odd) grid edge.
 const RANKED: u32 = 0x80000000u;
@@ -150,8 +157,14 @@ fn unite(x: u32, y: u32) {
 }
 @compute @workgroup_size(8,8)
 fn initialize(@builtin(global_invocation_id) gid: vec3u) {
+    if reuse_trace() { return; }
     if any(gid.xy >= u.size) {
         return;
+    }
+    // Clear the counters on a miss only. The block sums are overwritten.
+    let index = gid.y * u.size.x + gid.x;
+    if index <= u.blocks {
+        atomicStore(&ranks[index], 0u);
     }
     let h = vertex(gid.xy, 0u);
     for (var id = h; id <= h + 1u; id++) {
@@ -162,6 +175,7 @@ fn initialize(@builtin(global_invocation_id) gid: vec3u) {
 }
 @compute @workgroup_size(8,8)
 fn connect(@builtin(global_invocation_id) gid: vec3u) {
+    if reuse_trace() { return; }
     if any(gid.xy + 1u >= u.size) {
         return;
     }
@@ -345,6 +359,7 @@ fn trace_path(root: u32) {
 }
 @compute @workgroup_size(8,8)
 fn trace(@builtin(global_invocation_id) gid: vec3u) {
+    if reuse_trace() { return; }
     if any(gid.xy >= u.size) {
         return;
     }
@@ -359,6 +374,7 @@ fn trace(@builtin(global_invocation_id) gid: vec3u) {
 // Two tiers keep the number of sums per block bounded even on large frames.
 @compute @workgroup_size(64)
 fn count_blocks(@builtin(global_invocation_id) gid: vec3u) {
+    if reuse_trace() { return; }
     let groups = (u.blocks + 255u) / 256u;
     if gid.x >= groups {
         return;
@@ -371,6 +387,7 @@ fn count_blocks(@builtin(global_invocation_id) gid: vec3u) {
 }
 @compute @workgroup_size(64)
 fn rank_blocks(@builtin(global_invocation_id) gid: vec3u) {
+    if reuse_trace() { return; }
     let block = gid.x;
     if block >= u.blocks {
         return;
@@ -483,6 +500,9 @@ fn raster(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     let h = vertex(gid.xy, 0u);
+    if h == 0u {
+        last_trace = u.key;
+    }
     draw(h);
     draw(h + 1u);
 }

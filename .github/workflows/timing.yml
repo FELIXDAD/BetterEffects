@@ -1,0 +1,36 @@
+name: Compare medians and contours on Metal
+on: { push: { branches: ['tmp/effects-rv-linux-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  probes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          set -eo pipefail
+          python3 .github/golden.py
+          source .github/cross.sh
+          mkdir -p output "$RUNNER_TEMP/bin"
+          sed -i '/^\[dev-dependencies\]/a objc2-metal = { workspace = true, features = ["MTLDevice"] }' crates/bae-effects/Cargo.toml
+          opts=(--target aarch64-apple-darwin --release --no-run --message-format=json-render-diagnostics)
+          for mode in before after;do
+            ref=HEAD
+            if [ "$mode" = before ];then ref=HEAD^;fi
+            git restore --source "$ref" --worktree -- crates/bae-effects/packages/rank-filters/ crates/bae-effects/src/categories/generate/strokes/ crates/bae-effects/src/categories/keying/keyer/guided.rs
+            python3 .github/instrument.py
+            cargo-zigbuild test "${opts[@]}" -p bae-effects --test generate --test keying_matte --test ae_golden --test fx_timing | jq -r 'select(.reason=="compiler-artifact" and .executable!=null and .profile.test==true) | [.target.name,.executable] | @tsv' > "$RUNNER_TEMP/paths"
+            while read -r name path;do cp "$path" "$RUNNER_TEMP/bin/$name";done < "$RUNNER_TEMP/paths"
+            tar -C "$RUNNER_TEMP/bin" -czf output/$mode.tgz generate keying_matte fx_timing ae_golden
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rank-pair
+          path: output/
+          retention-days: 1
