@@ -950,7 +950,7 @@ fn small_dialog_titles_keep_latin_weight_and_follow_display_scale() {
             .get_mut(&egui::ViewportId::ROOT)
             .unwrap()
             .native_pixels_per_point = Some(scale);
-        let _ = ctx.run_ui(input, |_| {
+        let mut output = ctx.run_ui(input, |_| {
             let title = dialog_title_font(&ctx, 14.4);
             let usual = bold(&ctx, 14.4).unwrap_or_else(|| font(14.4));
             assert_eq!(title.size, usual.size);
@@ -970,6 +970,7 @@ fn small_dialog_titles_keep_latin_weight_and_follow_display_scale() {
                 }
             });
         });
+        output.textures_delta.clear();
     }
 }
 
