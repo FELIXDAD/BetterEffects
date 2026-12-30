@@ -325,8 +325,7 @@ pub struct PanelContext<'a> {
     /// App resources (`Arc<GpuContext>`, `Arc<ViewportTextureRegistry>`, services
     /// other modules inserted …).
     pub resources: &'a Resources,
-    /// The shortcuts of the active workspace, for a module's dialogs
-    /// ([`crate::DialogHost`]) to show.
+    /// The active workspace's shortcuts for module dialogs and action handlers.
     pub keymap: Option<&'a crate::Keymap>,
     requests: &'a mut PanelRequests,
 }
