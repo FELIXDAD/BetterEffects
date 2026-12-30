@@ -38,6 +38,7 @@ pub fn capture(app: &App) -> Option<ViewState> {
             })
             .collect(),
         active: s.active_comp.clone(),
+        closed_folders: Some(s.closed_folders.clone()),
     })
 }
 
@@ -75,6 +76,21 @@ pub fn restore(app: &mut App, doc: &Document) {
     session.replace_project();
     {
         let mut s = session.lock();
+        s.closed_folders = saved
+            .as_ref()
+            .and_then(|view| view.closed_folders.clone())
+            .unwrap_or_else(|| {
+                // A project without a saved folder view opens with every folder closed.
+                bae_motion::items::items(stage)
+                    .into_iter()
+                    .filter(|item| {
+                        stage
+                            .prim(item)
+                            .is_some_and(|p| p.is_a(&bae_model::PrimType::FOLDER))
+                    })
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into()
+            });
         s.footage_project_dir = doc
             .origin()
             .and_then(std::path::Path::parent)
