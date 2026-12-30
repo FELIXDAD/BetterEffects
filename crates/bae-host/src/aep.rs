@@ -235,7 +235,8 @@ fn write_older_with(
             _ => return Err(error),
         },
     };
-    let (bytes, lost) = aep::for_older(&whole.bytes, to)?;
+    let (mut bytes, lost) = aep::for_older(&whole.bytes, to)?;
+    aep::reconcile_render_queue(Some(&whole.bytes), &whole.model, &mut bytes)?;
     let mut notes = whole.notes.clone();
     let kept = |one: &&aep::NotThere| one.what == aep::Newer::MeshKept;
     if lost.iter().any(|one| kept(&one)) {
@@ -274,7 +275,7 @@ fn write_older_with(
         return Err(not_whole(&missing).into());
     }
     whole.write_luts(path)?;
-    aep::save_aep(path, &bytes, None).with_context(|| path.display().to_string())?;
+    whole.save(path, source, &bytes, None, &mut notes)?;
     Ok(notes)
 }
 
@@ -360,9 +361,8 @@ fn write_aep_with(
     let expected = source
         .filter(|s| same_path(&s.path, path))
         .map(|s| s.bytes.as_slice());
-    let backup =
-        aep::save_aep(path, &made.bytes, expected).with_context(|| path.display().to_string())?;
-    let mut notes = made.notes;
+    let mut notes = made.notes.clone();
+    let backup = made.save(path, source, &made.bytes, expected, &mut notes)?;
     if made.anew
         && let Some(old) = backup.as_deref().or(source.map(|s| s.path.as_path()))
     {
@@ -387,6 +387,7 @@ fn write_aep_with(
 
 /// A project as an AE file, not written yet.
 struct Made {
+    queue: aep::QueueChange,
     bytes: Vec<u8>,
     model: Interchange,
     /// `model` without what is not in `bytes`.
@@ -398,6 +399,49 @@ struct Made {
 }
 
 impl Made {
+    fn save(
+        &self,
+        path: &Path,
+        source: Option<&AepSource>,
+        bytes: &[u8],
+        expected: Option<&[u8]>,
+        notes: &mut Vec<String>,
+    ) -> anyhow::Result<Option<PathBuf>> {
+        use aep::QueueChange;
+        // In-place saves already back up the exact input. For Save As,
+        // the destination's previous bytes may be a different project.
+        let extra = if self.queue == QueueChange::Unreadable && expected.is_none() {
+            let recovered;
+            let old = if let Some(s) = source {
+                &s.bytes
+            } else {
+                recovered = aep::with_original_queue(&self.model, bytes.to_vec())?;
+                &recovered
+            };
+            Some(aep::back_up_aep(path, old)?)
+        } else {
+            None
+        };
+        let backup =
+            aep::save_aep(path, bytes, expected).with_context(|| path.display().to_string())?;
+        match self.queue {
+            QueueChange::Removed(n) => notes.push(
+                tr("Removed {count} render queue items whose compositions were deleted.")
+                    .replace("{count}", &n.to_string()),
+            ),
+            QueueChange::Unreadable => {
+                if let Some(file) = extra.as_ref().or(backup.as_ref()) {
+                    notes.push(
+                        tr("The render queue could not be preserved. The backup is at “{file}”.")
+                            .replace("{file}", &file.to_string_lossy()),
+                    );
+                }
+            }
+            QueueChange::Kept => {}
+        }
+        Ok(backup)
+    }
+
     /// The files the project at `path` needs beside it.
     fn write_luts(&self, path: &Path) -> anyhow::Result<()> {
         for (at, lut) in &self.luts {
@@ -594,6 +638,7 @@ fn made(
     if let Some(placed) = elsewhere.and_then(|s| s.found.placed(&bytes, path)) {
         bytes = placed;
     }
+    let queue = aep::reconcile_render_queue(source.map(|s| &s.bytes[..]), &model, &mut bytes)?;
     // (Said once, not at each save.)
     let told = source.map_or_else(Vec::new, |s| aep::only_first_frames(&s.bytes, &s.model));
     let short = aep::only_first_frames(&bytes, &model).into_iter();
@@ -606,6 +651,7 @@ fn made(
         );
     }
     Ok(Made {
+        queue,
         written: written.unwrap_or_else(|| model.clone()),
         bytes,
         model,
@@ -1100,6 +1146,48 @@ fn style_name(english: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unreadable_render_queue_keeps_a_backup_and_saves_the_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Test.aep");
+        let mut bytes = Vec::new();
+        let file = include_bytes!("../../bae-interop-ae/tests/aep/t2.aep.gz");
+        let mut packed = flate2::read::GzDecoder::new(&file[..]);
+        std::io::Read::read_to_end(&mut packed, &mut bytes).unwrap();
+        let q = bytes.windows(4).position(|s| s == b"LRdr").unwrap();
+        let h = q + bytes[q..].windows(4).position(|s| s == b"lhd3").unwrap();
+        bytes[h + 19] = 1; // One record claimed, no LItm pair.
+        std::fs::write(&path, &bytes).unwrap();
+        let defs = |m: &str| bae_effects::get(m).map(|b| b.registered_def());
+        let (mut opened, (source, _)) = load_ae(&path, &defs).unwrap();
+        let stage = &mut opened.project.stage;
+        let comp = bae_motion::query::comps(stage)[0].clone();
+        let rename = serde_json::json!({"path":comp,"attr":"name","value":{"type":"string","value":"Revised"}});
+        bae_model::CommandRegistry::with_builtins()
+            .execute(stage, &bae_model::AuthorId::system(), "attr.set", rename)
+            .unwrap();
+        let notes = save_ae(&opened.project, &mut Some(source), &path).unwrap();
+        let backup = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p != &path)
+            .unwrap();
+        assert_eq!(std::fs::read(&backup).unwrap(), bytes);
+        assert!(notes.iter().any(|n| n.contains(&*backup.to_string_lossy())));
+        let (again, _) = load_ae(&path, &defs).unwrap();
+        assert_eq!(
+            again
+                .project
+                .stage
+                .prim(&comp)
+                .unwrap()
+                .value("name")
+                .and_then(bae_model::Value::as_str),
+            Some("Revised")
+        );
+    }
 
     /// Each of AE's own effects BAE has can be written as AE's: BAE's
     /// definition has each parameter AE has, of a kind that carries AE's

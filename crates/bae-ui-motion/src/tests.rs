@@ -2668,6 +2668,40 @@ fn composition_settings_preview_leaves_no_trace_until_ok() {
     assert_eq!(query::display_name_of(&h.stage, &solid), "Agent");
 }
 
+#[test]
+fn null_layer_settings_edit_its_solid_without_changing_layer_kind() {
+    let mut h = Harness::new();
+    let (comp, _, _) = h.comp_with_layers();
+    let created = h.run("layer.create", json!({"comp":comp,"kind":"null"}));
+    let layer = PrimPath::new(created["path"].as_str().unwrap()).unwrap();
+    let mut viewer = CompositionViewer::new(None);
+    h.session().lock().selected_layers = vec![layer.clone()];
+    h.action(
+        &mut viewer,
+        Invocation::new(crate::actions::ids::LAYER_SETTINGS),
+    );
+    {
+        let dialogs = h.dialogs();
+        let mut dialogs = dialogs.lock();
+        let Some(crate::dialogs::Dialog::SolidSettings(settings)) = dialogs.open.as_mut() else {
+            panic!("the selected null must offer Solid Settings");
+        };
+        settings.values.width = 160;
+    }
+    let item = bae_motion::solid::layer_solid(&h.stage, &layer).unwrap();
+    let width = |h: &Harness| {
+        bae_motion::solid::solid_info(&h.stage, &item)
+            .unwrap()
+            .width
+    };
+    let r = h.answer_dialog(egui::Key::Enter);
+    h.apply(r);
+    assert_eq!(width(&h), 160);
+    assert_eq!(query::layer_kind(&h.stage, &layer).as_deref(), Some("null"));
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(width(&h), 100);
+}
+
 /// Solid Settings of a layer's solid previews too: the new size shows at
 /// once, Cancel shows the old one and leaves nothing to undo.
 #[test]

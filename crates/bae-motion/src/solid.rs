@@ -47,12 +47,9 @@ pub fn solid_info(stage: &bae_model::Stage, item: &PrimPath) -> Option<SolidInfo
     })
 }
 
-/// The solid item a layer uses (solid and adjustment layers), if any.
+/// The solid item a layer uses (solid, adjustment and null layers), if any.
 pub fn layer_solid(stage: &bae_model::Stage, layer: &PrimPath) -> Option<PrimPath> {
-    // A null's own solid (AE makes one per null) is not a Solid layer's:
-    // no Solid Settings for it (AE greys Layer Settings).
-    if !query::is_layer(stage, layer) || query::layer_kind(stage, layer).as_deref() == Some("null")
-    {
+    if !query::is_layer(stage, layer) {
         return None;
     }
     let view = stage.prim(layer)?;
@@ -75,7 +72,7 @@ pub struct SetSolidSettings;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SolidSettingsParams {
-    /// A layer that uses a solid (solid or adjustment layer), or a solid item.
+    /// A layer that uses a solid (solid, adjustment or null layer), or a solid item.
     pub target: PrimPath,
     /// The solid's name; layers still showing the old name follow it.
     #[serde(default)]
@@ -112,7 +109,7 @@ impl bae_model::Command for SetSolidSettings {
     type Output = SolidOutput;
     const ID: &'static str = "solid.set_settings";
     const TITLE: &'static str = "Solid Settings";
-    const DESCRIPTION: &'static str = "Change a solid's name, size, pixel aspect ratio and color (AE Solid Settings, Cmd/Ctrl+Shift+Y). Target a solid or adjustment layer, or a solid item. For a layer whose solid other layers use too, affect_all=false gives the layer its own copy; true changes the shared solid. Anchor points scale with the size, so the solid stays in place.";
+    const DESCRIPTION: &'static str = "Change a solid's name, size, pixel aspect ratio and color (AE Solid Settings, Cmd/Ctrl+Shift+Y). Target a solid, adjustment or null layer, or a solid item. For a layer whose solid other layers use too, affect_all=false gives the layer its own copy; true changes the shared solid. Anchor points scale with the size, so the solid stays in place.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<SolidOutput, CommandError> {
         let color = p.color.map(|color| {

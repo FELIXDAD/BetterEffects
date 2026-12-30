@@ -1808,7 +1808,7 @@ pub(crate) fn text_font_axes(
 
 /// What Layer Settings edits: the solid item selected in the Project panel
 /// when that panel has focus, otherwise the one selected layer when it has
-/// settings (solid and adjustment layers, cameras, lights).
+/// settings (solid, adjustment and null layers, cameras, lights).
 pub(crate) fn layer_settings_target(
     stage: &bae_model::Stage,
     session: &SharedSession,

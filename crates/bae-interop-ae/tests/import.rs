@@ -6630,6 +6630,12 @@ fn unchanged_photoshop_and_tiff_files_are_not_found_changed() {
 fn psd_layers_are_read_and_round_trip_through_a_new_aep() {
     let mut r = Run::new();
     let report = import_aep(&mut r, "t29");
+    for path in &report.assets {
+        let asset = r.stage.prim(path).unwrap();
+        if let Some(sel) = bae_model::psd::LayerImage::from_asset(&asset) {
+            assert_eq!(sel.mask, bae_model::psd::PixelMask::AfterEffects);
+        }
+    }
     let mut seen: Vec<(Option<Value>, Option<Value>, Option<Value>)> = report
         .assets
         .iter()

@@ -2098,7 +2098,7 @@ const LONGEST_TURN: Duration = Duration::from_secs(10);
 /// one does something else where nobody sees it ([`crate::windows`]).
 pub const SEEN_ENV: &str = "BAE_AEX_SEEN";
 
-/// Environment variable with the number of the process a runner nobody sees ends with
+/// Environment variable with the number of the process a runner ends with
 /// (Windows): one that waits for an answer does not read that its input has ended.
 pub const ENDS_WITH_ENV: &str = "BAE_AEX_ENDS_WITH";
 
@@ -2237,9 +2237,9 @@ impl Runner {
         if let Some(temp) = temp.as_deref().and_then(Path::to_str) {
             set.extend([("TEMP", temp), ("TMP", temp)]);
         }
-        // Where it asks something nobody sees, nobody would ever end it.
+        // A plug-in can be waiting in a window or callback when its host closes.
         let bae = std::process::id().to_string();
-        if cfg!(windows) && unseen {
+        if cfg!(windows) {
             set.push((ENDS_WITH_ENV, &bae));
         }
         #[cfg(unix)]

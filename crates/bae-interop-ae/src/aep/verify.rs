@@ -222,7 +222,7 @@ pub struct ReadBack(Interchange);
 
 impl ReadBack {
     pub fn of(written: &[u8]) -> Result<ReadBack, Missing> {
-        super::read_as_named(written, "written.aep")
+        super::read_as_named(written, "written.aep", false)
             .map(ReadBack)
             .map_err(|_| Missing {
                 place: String::new(),

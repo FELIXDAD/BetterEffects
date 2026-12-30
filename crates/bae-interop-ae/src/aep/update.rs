@@ -1258,6 +1258,16 @@ fn in_use(_: &Path) -> Option<io::Error> {
     None
 }
 
+/// Save As can require a second backup, of the source file with its queue.
+pub fn back_up_aep(path: &Path, old: &[u8]) -> io::Result<PathBuf> {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_micros();
+    let backup = path.with_extension(format!("BAE-Queue-{stamp}.aep"));
+    write_new(&backup, old).map(|()| backup)
+}
+
 /// Stage in the destination directory. On overwrite, back up the exact
 /// previous bytes, refuse stale edits, then replace the destination atomically.
 /// Pass the bytes observed when opening the project for an in-place save: where that file

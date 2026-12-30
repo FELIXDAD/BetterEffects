@@ -273,6 +273,14 @@ pub fn plan_import(
     let mut definitions = Vec::new();
     if let Some(project) = doc.root("project") {
         ctx.project_settings(project, stage);
+        // Opening keeps the file's item ids. Importing into a folder, even
+        // in an empty project, must not take over its render queue.
+        let queue = crate::aep::RENDER_QUEUE;
+        if options.at_root
+            && let Some(value) = project.spec.attrs.get(queue).and_then(|a| a.value.as_ref())
+        {
+            ctx.settings.push((queue.to_owned(), value.clone()));
+        }
         let kept = project
             .spec
             .attrs

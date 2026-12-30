@@ -473,6 +473,7 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         // its index; a script can only import the whole file.
         "psd:layer",
         "psd:canvas",
+        bae_model::psd::LayerImage::AE_SOURCE,
         "psd:layer_name",
         // And one of an Illustrator or PDF file (`bae_model::art_layer`).
         "ai:layer",

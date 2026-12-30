@@ -1704,6 +1704,28 @@ impl ProjectPanel {
                                     10.0,
                                     theme::label_color(label),
                                 );
+                                let cell = Rect::from_min_size(
+                                    rect.min + vec2(x, 0.0),
+                                    vec2(width, rect.height()),
+                                );
+                                let swatch = ui
+                                    .interact(
+                                        cell.intersect(visible),
+                                        id.with("label"),
+                                        Sense::click(),
+                                    )
+                                    .labeled(
+                                        egui::WidgetType::Button,
+                                        &bae_ui::a11y::context(&[
+                                            &query::display_name_of(stage, &row.path),
+                                            tr("Label"),
+                                        ]),
+                                    );
+                                crate::timeline::label_popup(swatch, cx, || {
+                                    if !selected {
+                                        session.lock().selected_items = vec![row.path.clone()];
+                                    }
+                                });
                             }
                             // Name with icon and twirl, inside their column ([`indent`]).
                             let column = Rect::from_min_max(
