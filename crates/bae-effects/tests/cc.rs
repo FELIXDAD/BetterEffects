@@ -1229,3 +1229,157 @@ fn surfaces_end_where_ae_cuts_them() {
         check_colors(&got, points, want, &what);
     }
 }
+
+fn check_particle_matte(name: &str, mode: u32) {
+    use bae_model::Time;
+    use bae_render::EffectParams;
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(160, 90);
+    let src = Pixels::new(rect, |_, _| [0.; 4]).upload(&gpu, F16);
+    let draw = |choice| {
+        let inst = instance(name, vec![i(mode, choice)]);
+        let params = EffectParams {
+            time: Time::from_seconds(0.48),
+            layer_bounds: rect,
+            ..EffectParams::new(&inst)
+        };
+        let mut target = bae_effects::Standalone::new(gpu.clone(), F16);
+        let image = builtin(name)
+            .render(&mut target, &params, &src, rect)
+            .unwrap();
+        target.finish().unwrap();
+        Pixels::download(&gpu, &image)
+    };
+    let normal = draw(1);
+    let matte = draw(4);
+    assert!(normal.data.iter().any(|c| c[0] > 0.1));
+    for (a, b) in normal.data.iter().zip(&matte.data) {
+        assert_eq!(*b, [0., 0., 0., a[3]]);
+    }
+}
+
+#[test]
+fn ae_cc_particle_world_black_matte() {
+    check_particle_matte("CC Particle World", 39);
+}
+
+#[test]
+fn ae_cc_particle_systems_black_matte() {
+    check_particle_matte("CC Particle Systems II", 28);
+}
+
+fn check_stencil(name: &str) {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(4, 4);
+    let src = Pixels::new(rect, |_, _| [0.125, 0.125, 0.125, 0.5]);
+    for (mode, alpha) in [
+        (35, 0.25),
+        (36, 0.0625),
+        (37, 0.25),
+        (38, 0.4375),
+        (40, 1.),
+        (41, 0.75),
+    ] {
+        let out = run(
+            &gpu,
+            F32,
+            builtin(name),
+            vec![i(2, mode), b(3, true)],
+            &src,
+            rect,
+            1.,
+        );
+        let c = out.get(1, 1);
+        assert!((c[3] - alpha).abs() < 0.0001, "{mode}: {c:?}");
+        let rgb = if mode == 41 { 0.3125 } else { alpha * 0.25 };
+        assert!((c[0] - rgb).abs() < 0.0001, "{mode}: {c:?}");
+    }
+}
+
+#[test]
+fn ae_cc_composite_stencils_change_alpha_with_rgb_only() {
+    check_stencil("CS Composite");
+}
+
+#[test]
+fn ae_cc_obsolete_composite_stencils_change_alpha_with_rgb_only() {
+    check_stencil("CC Composite");
+}
+
+#[test]
+fn ae_cc_bend_legal_limits_the_strip_before_the_start() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(100, 100);
+    let white = Pixels::new(rect, |_, _| [1.; 4]);
+    let draw = |mode| {
+        run(
+            &gpu,
+            F32,
+            builtin("CC Bend It"),
+            vec![p(2, 50., 50.), p(3, 50., 30.), i(4, 3), i(5, mode)],
+            &white,
+            rect,
+            1.,
+        )
+    };
+    let legal = draw(1);
+    assert_eq!(legal.get(50, 68), [1.; 4]);
+    assert_eq!(legal.get(50, 71), [0.; 4]);
+    assert_eq!(draw(2).get(50, 71), [1.; 4]);
+}
+
+#[test]
+fn ae_cc_power_pin_keeps_the_convex_side_of_a_fold() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(640, 360);
+    let white = Pixels::new(rect, |_, _| [1.; 4]);
+    for (corner, x, y, inside, outside) in [
+        (2, 480., 270., (600, 45), (160, 90)),
+        (5, 160., 90., (400, 64), (480, 270)),
+    ] {
+        let image = run(
+            &gpu,
+            F32,
+            builtin("CC Power Pin"),
+            vec![p(corner, x, y)],
+            &white,
+            rect,
+            1.,
+        );
+        assert_eq!(image.get(outside.0, outside.1), [0.; 4]);
+        assert!(image.get(inside.0, inside.1)[3] > 0.5);
+    }
+}
+
+#[test]
+fn ae_cc_sphere_limits_the_lit_back_face_before_composition() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(128, 128);
+    let src = Pixels::new(rect, |_, _| [0.5, 0., 0., 0.5]);
+    let params = vec![
+        f(6, 50.),
+        p(7, 64., 64.),
+        f(12, 0.),
+        f(13, -90.),
+        f(16, 75.),
+        f(18, 0.),
+        b(23, false),
+        b(24, false),
+    ];
+    let image = run_depth(
+        &gpu,
+        F32,
+        builtin("CC Sphere"),
+        params,
+        &src,
+        rect,
+        1.,
+        false,
+    );
+    let c = image.get(104, 64);
+    // Front red is 0.5 * 0.75. The back contributes at most 0.5 * (1 - 0.5).
+    assert!(
+        (c[0] - 0.625).abs() < 0.01 && (c[3] - 0.75).abs() < 0.01,
+        "{c:?}"
+    );
+}
