@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -229,6 +230,24 @@ def draw(bae, home, entry, info, out, f):
             f.fine.append(f"{Path(template).name} opens")
 
 
+def viruses(path, f, tool=Path(r"C:\Program Files\Windows Defender\MpCmdRun.exe")):
+    """What Windows' own virus scanner says of a file or a folder. (Only there; whoever reviews it hears when nobody looked.)"""
+    if sys.platform != "win32":
+        return
+    if not tool.is_file():
+        f.look.append("nobody looked for viruses: Windows Defender is not on this computer")
+        return
+    done = subprocess.run([str(tool), "-Scan", "-ScanType", "3", "-File", str(path), "-DisableRemediation"],
+                          capture_output=True, text=True, errors="replace", timeout=600)
+    said = " ".join((done.stdout + done.stderr).split())
+    if done.returncode == 0:
+        f.fine.append("Windows Defender finds nothing in it")
+    elif done.returncode == 2 and "threat" in said.lower():
+        f.wrong.append(f"Windows Defender finds something in it: {said[-400:]}")
+    else:
+        f.look.append(f"nobody looked for viruses, Windows Defender ended with {done.returncode}: {said[-300:]}")
+
+
 def package(bae, entry, version, market, out, f):
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
@@ -247,6 +266,11 @@ def package(bae, entry, version, market, out, f):
         asks = [a["key"] for a in info.get("asks", [])]
         if asks != version.get("permissions", []):
             f.wrong.append(f"permissions: the entry says {version.get('permissions')}, the package {asks}")
+        if version["level"] == "native":
+            unpacked = folder / "unpacked"
+            with zipfile.ZipFile(file) as archive:
+                archive.extractall(unpacked)
+            viruses(unpacked, f)
         if version["level"] != "content":
             f.look.append("it carries code: read all of it before this is merged. It could: "
                           + "; ".join(a["text"] for a in info["asks"]))

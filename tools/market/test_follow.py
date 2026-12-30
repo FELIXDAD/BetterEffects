@@ -152,6 +152,19 @@ class Follow(unittest.TestCase):
         there = checks.places(kinds.FILE)
         self.assertLessEqual({"effect/stylize", "ae-plugin/tool", "font", "tool/mask-path"}, there)
 
+    def test_what_the_virus_scanner_says_counts(self):
+        def said(code, text):
+            findings, tool = checks.Findings(), Path(__file__)
+            done = mock.Mock(returncode=code, stdout=text, stderr="")
+            with mock.patch.object(checks.sys, "platform", "win32"), \
+                    mock.patch.object(checks.subprocess, "run", return_value=done):
+                checks.viruses("folder", findings, tool)
+            return bool(findings.fine), bool(findings.look), bool(findings.wrong)
+
+        self.assertEqual(said(0, "Scanning folder found no threats."), (True, False, False))
+        self.assertEqual(said(2, "Threat  : Virus:DOS/EICAR_Test_File"), (False, False, True))
+        self.assertEqual(said(2, "CmdTool: Failed with hr = 0x800106ba"), (False, True, False))
+
     def test_the_archive_of_samples_is_what_is_in_the_folders(self):
         self.assertEqual(samples.there().keys(), samples.files().keys())
         self.assertEqual(samples.there(), samples.files())
