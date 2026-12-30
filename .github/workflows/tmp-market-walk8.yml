@@ -1,0 +1,41 @@
+name: tmp market walk
+on: { push: { branches: ['tmp/market-walk8', 'tmp/market-walk8b', 'tmp/market-walk8c', 'tmp/market-walk8d'] } }
+permissions: { contents: read, actions: read }
+jobs:
+  walk:
+    runs-on: windows-latest
+    timeout-minutes: 100
+    strategy: { fail-fast: false, matrix: { test: ["extra"] } }
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release download v0.2.8 --repo ${{ github.repository }} -p "BAE-0.2.8-x86_64-windows.zip" -D before
+          # (A place in the queue: the package may only be made meanwhile, on one of several machines.)
+          for i in $(seq 1 80); do
+            for n in $(gh api "repos/${{ github.repository }}/actions/runs/52659215128/artifacts?per_page=100" --jq '.artifacts[].name' | grep '^bae-x86_64-pc-windows-msvc-9b7585a4b6'); do
+              rm -rf now; gh run download 52659215128 --repo ${{ github.repository }} -n "$n" -D now || continue
+              c=$(find now -name commit.txt | head -1); [ -n "$c" ] && c=$(tr -d '\r\n ' < "$c"); echo "$n is of ${c:-nobody says}"
+              [ -z "9b7585a4b6e13d0d8582ea741c1ede379ac3d1bb" ] || [ "$c" = "9b7585a4b6e13d0d8582ea741c1ede379ac3d1bb" ] && break 2; rm -rf now
+            done; sleep 30
+          done
+          find before now -type f | head -40; [ -d now ]
+      - shell: pwsh
+        run: |
+          Expand-Archive -LiteralPath (Get-ChildItem before -Recurse -Filter '*.zip')[0].FullName -DestinationPath old
+          $zip = Get-ChildItem now -Recurse -Filter 'BAE-*-windows.zip'
+          if ($zip) { Expand-Archive -LiteralPath $zip[0].FullName -DestinationPath program } else { Copy-Item -Recurse (Split-Path (Get-ChildItem now -Recurse -Filter bae.exe)[0].FullName) program }
+          foreach ($d in 'old','program') { "$d market: " + (Get-ChildItem "$d/market" -Recurse -File | Measure-Object -Property Length -Sum | ForEach-Object { "$($_.Count) files, $($_.Sum) bytes" }) + "; bae.exe " + (Get-Item "$d/bae.exe").Length }
+          Get-ChildItem program/market/built-in, program/market/packages | Format-Table Name | Out-String
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes psutil --quiet
+          New-Item -ItemType Directory -Force out | Out-Null
+          $env:BAE_BEFORE = (Resolve-Path old/bae.exe).Path
+          if ('${{ matrix.test }}' -eq 'market_built_in') { python tools/windows/start_time.py program/bae.exe old/bae.exe out/start }
+          if ('${{ matrix.test }}' -eq 'extra') { python tools/windows/extra_walk.py program/bae.exe out/extra after *>&1 | Tee-Object out/extra.txt; exit $LASTEXITCODE }
+          python tools/windows/run_all.py program/bae.exe out @('${{ matrix.test }}' -split '\+')
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'walk-${{ matrix.test }}', path: "out/**/*.png\nout/**/*.txt", retention-days: 5 }
