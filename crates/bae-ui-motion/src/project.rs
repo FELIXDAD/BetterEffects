@@ -1281,7 +1281,8 @@ fn column_value(
             let source = if !comp && style.zero_media {
                 0
             } else {
-                v.value("timecode:start_frame")
+                v.value("timecode:override")
+                    .or_else(|| v.value("timecode:start_frame"))
                     .and_then(|n| n.as_f64())
                     .map_or_else(|| r.time_to_frame(times.start), |n| n as i64)
             };
