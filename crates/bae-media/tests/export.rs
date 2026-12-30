@@ -191,6 +191,14 @@ fn film_and_photoshop_round_trip() {
         let path = dir.path().join(format!("frame.{ext}"));
         let settings = EncodeSettings::new(&path, codec, 17, 9, FrameRate::FPS_24);
         bae_media::export::write_image_file(&settings, &path, &frame).unwrap();
+        let data = std::fs::read(&path).unwrap();
+        if ext == "dpx" {
+            assert_eq!(data[796..800], 2.046_f32.to_be_bytes());
+            assert_eq!(data[1948..1952], f32::INFINITY.to_be_bytes());
+            assert_eq!(data[1964..1968], f32::INFINITY.to_be_bytes());
+        } else if ext == "cin" {
+            assert_eq!(data[980..984], 1_f32.to_be_bytes());
+        }
         let mut source = MediaFormats::builtin()
             .open(&path, &OpenOptions::default())
             .unwrap();
