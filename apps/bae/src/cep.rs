@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use bae_app::AppBuilder;
+use bae_app::{AppBuilder, Owner, Registry};
 use bae_cep::menu::MenuItem;
 use bae_cep::{Bundle, Extension, Rules, UiKind};
 use bae_platform::AppDirs;
@@ -113,17 +113,44 @@ impl Discovery {
     }
 }
 
-/// Every loaded extension (an app resource).
+/// Every loaded extension (an app resource): those of plug-ins come and go.
 #[derive(Debug, Default)]
-pub struct Extensions(pub Vec<Arc<Loaded>>);
+pub struct Extensions(Mutex<(Vec<Arc<Loaded>>, usize)>);
 
 impl Extensions {
-    pub fn by_key(&self, key: &str) -> Option<&Arc<Loaded>> {
-        self.0.iter().find(|l| l.key == key)
+    pub fn all(&self) -> Vec<Arc<Loaded>> {
+        self.0.lock().unwrap().0.clone()
     }
 
-    pub fn by_id(&self, id: &str) -> Option<&Arc<Loaded>> {
-        self.0.iter().find(|l| l.extension.id == id)
+    fn set(&self, all: Vec<Arc<Loaded>>) {
+        let mut there = self.0.lock().unwrap();
+        *there = (all, there.1 + 1);
+    }
+
+    /// How often they were others.
+    #[cfg(any(target_os = "macos", windows))]
+    pub fn changes(&self) -> usize {
+        self.0.lock().unwrap().1
+    }
+
+    fn find(&self, is: impl Fn(&Loaded) -> bool) -> Option<Arc<Loaded>> {
+        self.0.lock().unwrap().0.iter().find(|l| is(l)).cloned()
+    }
+
+    pub fn by_key(&self, key: &str) -> Option<Arc<Loaded>> {
+        self.find(|l| l.key == key)
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    pub fn by_id(&self, id: &str) -> Option<Arc<Loaded>> {
+        self.find(|l| l.extension.id == id)
+    }
+
+    /// Whether `loaded` is one of them, and not one from before.
+    #[cfg(any(target_os = "macos", windows))]
+    pub fn has(&self, loaded: &Arc<Loaded>) -> bool {
+        let all = self.0.lock().unwrap();
+        all.0.iter().any(|l| Arc::ptr_eq(l, loaded))
     }
 }
 
@@ -155,6 +182,9 @@ pub struct Drawn {
 
 /// What a panel shows whose page is not opened any more.
 pub const ENDED: &str = "The page of this panel ended by itself several times and is not opened again. Close the panel and open it to try once more.";
+
+/// What a panel shows whose extension is not there any more.
+pub const GONE: &str = "The extension of this panel is not installed any more.";
 
 /// Between the CEP panels and the shell (an app resource): what the panels
 /// drew in the frame, and the flyout menus their pages set.
@@ -264,169 +294,210 @@ pub fn locale() -> &'static str {
     bae_ui::i18n::lang().locale()
 }
 
+/// Puts the extensions that are found into the menus and the registry of panels (an app
+/// resource). Those of plug-ins come and go while BAE runs.
+pub struct Finder {
+    folders: Vec<PathBuf>,
+    panels: Arc<Registry<PanelKind>>,
+    menu: Arc<Registry<bae_ui::MenuItemSpec>>,
+    owner: Owner,
+    frame: Arc<Frame>,
+    extensions: Arc<Extensions>,
+    modals: Arc<Modals>,
+    /// The bundles that plug-ins bring.
+    plugged: Mutex<Vec<PathBuf>>,
+}
+
 /// Finds the extensions AE would load and registers a panel and a Window ▸
 /// Extensions item for each one with a panel.
 pub fn install(app: &mut AppBuilder) {
     let Some(dirs) = app.resource::<AppDirs>().cloned() else {
         return;
     };
-    let debug_mode = debug_mode();
-    let folders = folders(&dirs);
-    let found = bae_cep::discover::scan(
-        &folders,
-        &Rules {
+    let frame = Arc::new(Frame::default());
+    let modals = Arc::new(Modals {
+        frame: frame.clone(),
+        dialogs: Mutex::default(),
+    });
+    let finder = Finder {
+        folders: folders(&dirs),
+        panels: app.registry::<PanelKind>(),
+        menu: app.registry::<bae_ui::MenuItemSpec>(),
+        owner: app.current_owner(),
+        frame: frame.clone(),
+        extensions: Arc::default(),
+        modals: modals.clone(),
+        plugged: Mutex::default(),
+    };
+    let discovery = finder.search();
+    app.insert_resource(finder.extensions.clone());
+    app.insert_resource(Arc::new(Discovery(discovery)));
+    let _ = app.register_arc::<dyn bae_ui::DialogHost>("cep", modals.clone());
+    let _ = app.register_arc::<dyn bae_ui::ActionHandler>("cep", modals);
+    app.insert_resource(frame);
+    app.insert_resource(Arc::new(finder));
+}
+
+impl Finder {
+    /// `bundles`: the folders with a `CSXS/manifest.xml` that plug-ins bring now.
+    pub fn set_plugged(&self, bundles: Vec<PathBuf>) {
+        let mut plugged = self.plugged.lock().unwrap();
+        if *plugged != bundles {
+            *plugged = bundles;
+            drop(plugged);
+            Discovery(self.search()).log();
+        }
+    }
+
+    /// Looks for them, and registers those there are, and no others. One that is as it was goes
+    /// on, its page too. What was found, for the log.
+    fn search(&self) -> Vec<String> {
+        let debug_mode = debug_mode();
+        let rules = Rules {
             host_version: HOST_VERSION,
             debug_mode,
             locale: locale(),
-        },
-    );
-    let mut discovery = vec![format!(
-        "CEP extension folders {folders:?}, PlayerDebugMode {}",
-        if debug_mode { "on" } else { "off" }
-    )];
-    for skipped in &found.skipped {
-        discovery.push(format!(
-            "CEP extension {} is not loaded: {}",
-            skipped.folder.display(),
-            skipped.reason
-        ));
-    }
-    let owner = app.current_owner();
-    let panels = app.registry::<PanelKind>();
-    let menu = app.registry::<bae_ui::MenuItemSpec>();
-    let frame = Arc::new(Frame::default());
-    let bundles: Vec<(Arc<Bundle>, Trust)> = found
-        .bundles
-        .into_iter()
-        .map(|bundle| (Arc::new(bundle), Trust::default()))
-        .collect();
-    if debug_mode {
-        for (_, trust) in &bundles {
-            let _ = trust.set(Ok(()));
-        }
-    } else {
-        check_signatures(&bundles);
-    }
-    let pages: Vec<(Arc<Bundle>, Trust, Extension)> = bundles
-        .into_iter()
-        .flat_map(|(bundle, trust)| {
-            bundle
-                .extensions
-                .clone()
-                .into_iter()
-                .filter(|e| e.main_path.is_some())
-                .map(move |e| (bundle.clone(), trust.clone(), e))
-        })
-        .collect();
-    let mut loaded = Vec::new();
-    let mut panels_found = Vec::new();
-    for (bundle, trust, extension) in pages {
-        match extension.kind {
-            UiKind::Panel | UiKind::Modeless | UiKind::ModalDialog => {
-                panels_found.push((bundle, trust, extension))
-            }
-            UiKind::Invisible | UiKind::Custom => {
-                discovery.push(format!(
-                    "CEP extension {} without a window ({})",
-                    extension.id,
-                    bundle.folder.display()
-                ));
-                loaded.push(Arc::new(Loaded {
-                    key: key_of(&extension.id),
-                    bundle,
-                    extension,
-                    trust,
+        };
+        let mut found = bae_cep::discover::scan(&self.folders, &rules);
+        // (What the market has was looked at when it was installed: the signature is Adobe's
+        // affair.)
+        let plugged = self.plugged.lock().unwrap().clone();
+        let trusted = found.add_newer(&plugged, &rules);
+        let mut discovery = vec![format!(
+            "CEP extension folders {:?}, PlayerDebugMode {}",
+            self.folders,
+            if debug_mode { "on" } else { "off" }
+        )];
+        discovery.extend(found.skipped.iter().map(|skipped| {
+            format!(
+                "CEP extension {} is not loaded: {}",
+                skipped.folder.display(),
+                skipped.reason
+            )
+        }));
+
+        let before = self.extensions.all();
+        let mut to_check = Vec::new();
+        let mut pages: Vec<Arc<Loaded>> = Vec::new();
+        for bundle in found.bundles {
+            let bundle = Arc::new(bundle);
+            let trust = Trust::default();
+            let mut new = false;
+            for extension in &bundle.extensions {
+                if extension.main_path.is_none() {
+                    continue;
+                }
+                let key = key_of(&extension.id);
+                let there = before.iter().find(|l| l.key == key && l.bundle == bundle);
+                new |= there.is_none();
+                pages.push(there.cloned().unwrap_or_else(|| {
+                    Arc::new(Loaded {
+                        key,
+                        bundle: bundle.clone(),
+                        extension: extension.clone(),
+                        trust: trust.clone(),
+                    })
                 }));
             }
+            if debug_mode || trusted.contains(&bundle.id) {
+                let _ = trust.set(Ok(()));
+            } else if new {
+                to_check.push((bundle, trust));
+            }
         }
+        if !to_check.is_empty() {
+            check_signatures(to_check);
+        }
+        for loaded in &pages {
+            let window = if loaded.is_background() {
+                " without a window"
+            } else {
+                ""
+            };
+            discovery.push(format!(
+                "CEP extension {}{window} ({})",
+                loaded.extension.id,
+                loaded.bundle.folder.display()
+            ));
+        }
+        self.register(&before, &mut pages);
+        self.extensions.set(pages);
+        discovery
     }
-    let mut modals = HashMap::new();
-    // Window ▸ Extensions lists those with a menu name by name, as AE does;
-    // the others open from a page (`requestOpenExtension`).
-    panels_found.cold_sort_by_key(|(_, _, e)| e.menu.as_deref().unwrap_or_default().to_lowercase());
-    for (order, (bundle, trust, extension)) in panels_found.into_iter().enumerate() {
-        let key = key_of(&extension.id);
-        let title = extension
-            .menu
-            .clone()
-            .unwrap_or_else(|| extension.id.clone());
-        if extension.menu.is_some() {
-            let item = bae_ui::MenuItemSpec::new(
-                &["Window", "Extensions"],
-                &title,
-                open_action(&extension),
-            )
-            .params(open_params(&key, &extension))
-            .order(order as i32)
-            .workspace(bae_ui_motion::menus::WORKSPACE);
-            menu.replace(owner.clone(), format!("menu.window.{key}"), Arc::new(item))
-                .expect("valid menu id");
+
+    /// The menu items and panels of `pages`, in place of those `before`.
+    fn register(&self, before: &[Arc<Loaded>], pages: &mut [Arc<Loaded>]) {
+        for old in before {
+            if !pages.iter().any(|l| l.key == old.key) {
+                self.menu.unregister(&format!("menu.window.{}", old.key));
+                self.panels.unregister(&old.key);
+            }
         }
-        let px = |size: Option<[u32; 2]>| size.map(|[w, h]| egui::vec2(w as f32, h as f32));
-        let (min_size, max_size) = (px(extension.min_size), px(extension.max_size));
-        if extension.kind == UiKind::ModalDialog {
-            // Not a panel: BAE's modal dialog, at the manifest's size.
-            let size =
-                px(extension.size.or(extension.min_size)).unwrap_or(egui::vec2(400.0, 300.0));
-            modals.insert(
-                key.clone(),
-                ModalInfo {
+        let mut modals = HashMap::new();
+        // Window ▸ Extensions lists those with a menu name by name, as AE does;
+        // the others open from a page (`requestOpenExtension`).
+        pages.cold_sort_by_key(|l| {
+            l.extension
+                .menu
+                .as_deref()
+                .unwrap_or_default()
+                .to_lowercase()
+        });
+        for (order, loaded) in pages.iter().enumerate() {
+            let (key, extension) = (&loaded.key, &loaded.extension);
+            if loaded.is_background() {
+                continue;
+            }
+            let title = extension.menu.as_ref().unwrap_or(&extension.id).clone();
+            let item = format!("menu.window.{key}");
+            if extension.menu.is_some() {
+                let action = open_action(extension);
+                let spec =
+                    bae_ui::MenuItemSpec::new(&["Window", "Extensions"], title.as_str(), action)
+                        .params(open_params(key, extension))
+                        .order(order as i32)
+                        .workspace(bae_ui_motion::menus::WORKSPACE);
+                let replaced = self.menu.replace(self.owner.clone(), item, Arc::new(spec));
+                replaced.expect("valid menu id");
+            } else {
+                self.menu.unregister(&item);
+            }
+            let px = |size: Option<[u32; 2]>| size.map(|[w, h]| egui::vec2(w as f32, h as f32));
+            let (min_size, max_size) = (px(extension.min_size), px(extension.max_size));
+            if extension.kind == UiKind::ModalDialog {
+                // Not a panel: BAE's modal dialog, at the manifest's size.
+                let size =
+                    px(extension.size.or(extension.min_size)).unwrap_or(egui::vec2(400.0, 300.0));
+                let info = ModalInfo {
                     title,
                     size,
                     min_size,
                     max_size,
-                    trust: trust.clone(),
-                },
-            );
-            discovery.push(format!(
-                "CEP extension {} ({})",
-                extension.id,
-                bundle.folder.display()
-            ));
-            loaded.push(Arc::new(Loaded {
-                key,
-                bundle,
-                extension,
-                trust,
-            }));
-            continue;
+                    trust: loaded.trust.clone(),
+                };
+                modals.insert(key.clone(), Arc::new(info));
+                continue;
+            }
+            if before.iter().any(|old| Arc::ptr_eq(old, loaded)) {
+                continue;
+            }
+            let (panel, frame, extensions) =
+                (key.clone(), self.frame.clone(), self.extensions.clone());
+            let kind = PanelKind::new(title, move |_| {
+                Box::new(CepPanel {
+                    key: panel.clone(),
+                    frame: frame.clone(),
+                    extensions: extensions.clone(),
+                    min_size,
+                    max_size,
+                })
+            });
+            self.panels
+                .replace(self.owner.clone(), key.clone(), Arc::new(kind))
+                .expect("valid panel id");
         }
-        let (panel_key, frame, panel_trust) = (key.clone(), frame.clone(), trust.clone());
-        let kind = PanelKind::new(title, move |_| {
-            Box::new(CepPanel {
-                key: panel_key.clone(),
-                frame: frame.clone(),
-                trust: panel_trust.clone(),
-                min_size,
-                max_size,
-            })
-        });
-        panels
-            .replace(owner.clone(), key.clone(), Arc::new(kind))
-            .expect("valid panel id");
-        discovery.push(format!(
-            "CEP extension {} ({})",
-            extension.id,
-            bundle.folder.display()
-        ));
-        loaded.push(Arc::new(Loaded {
-            key,
-            bundle,
-            extension,
-            trust,
-        }));
+        *self.modals.dialogs.lock().unwrap() = modals;
     }
-    app.insert_resource(Arc::new(Extensions(loaded)));
-    app.insert_resource(Arc::new(Discovery(discovery)));
-    if !modals.is_empty() {
-        let host = Arc::new(Modals {
-            frame: frame.clone(),
-            dialogs: modals,
-        });
-        let _ = app.register_arc::<dyn bae_ui::DialogHost>("cep", host.clone());
-        let _ = app.register_arc::<dyn bae_ui::ActionHandler>("cep", host);
-    }
-    app.insert_resource(frame);
 }
 
 /// A `ModalDialog` extension's window.
@@ -447,7 +518,7 @@ struct ModalInfo {
 struct Modals {
     frame: Arc<Frame>,
     /// By extension key.
-    dialogs: HashMap<String, ModalInfo>,
+    dialogs: Mutex<HashMap<String, Arc<ModalInfo>>>,
 }
 
 impl bae_ui::ActionHandler for Modals {
@@ -456,7 +527,8 @@ impl bae_ui::ActionHandler for Modals {
     }
 
     fn handle(&self, inv: &bae_ui::Invocation, _: &mut PanelContext<'_>) -> bool {
-        let Some((key, info)) = inv.id_param().and_then(|k| self.dialogs.get_key_value(k)) else {
+        let dialogs = self.dialogs.lock().unwrap();
+        let Some((key, info)) = inv.id_param().and_then(|k| dialogs.get_key_value(k)) else {
             return true;
         };
         let mut modal = self.frame.modal.lock().unwrap();
@@ -477,7 +549,9 @@ impl bae_ui::DialogHost for Modals {
         let Some((panel, mut size)) = self.frame.modal.lock().unwrap().clone() else {
             return;
         };
-        let Some(info) = self.dialogs.get(panel.as_str()) else {
+        let info = self.dialogs.lock().unwrap().get(panel.as_str()).cloned();
+        let Some(info) = info else {
+            self.frame.close_modal();
             return;
         };
         // `resizeContent`, within the manifest's MinSize and MaxSize.
@@ -529,8 +603,7 @@ impl bae_ui::DialogHost for Modals {
 
 /// Checks the bundles' signatures and files on a thread of its own (it
 /// reads every file) and sets their trust.
-fn check_signatures(bundles: &[(Arc<Bundle>, Trust)]) {
-    let bundles = bundles.to_vec();
+fn check_signatures(bundles: Vec<(Arc<Bundle>, Trust)>) {
     let spawned = std::thread::Builder::new()
         .name("bae-cep-signatures".into())
         .spawn(move || {
@@ -562,7 +635,7 @@ fn check_signatures(bundles: &[(Arc<Bundle>, Trust)]) {
 struct CepPanel {
     key: String,
     frame: Arc<Frame>,
-    trust: Trust,
+    extensions: Arc<Extensions>,
     /// The manifest's MinSize and MaxSize.
     min_size: Option<egui::Vec2>,
     max_size: Option<egui::Vec2>,
@@ -579,7 +652,11 @@ impl Panel for CepPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
-        match self.trust.get() {
+        let Some(loaded) = self.extensions.by_key(&self.key) else {
+            ui.add(egui::Label::new(tr(GONE)).wrap());
+            return;
+        };
+        match loaded.trust.get() {
             Some(Ok(())) => {}
             Some(Err(why)) => {
                 ui.add(egui::Label::new(why.as_str()).wrap());
@@ -870,9 +947,7 @@ impl PageInfo {
             common_files,
             documents: home.join("Documents"),
             executable: std::env::current_exe().unwrap_or_default(),
-            infos: extensions
-                .0
-                .iter()
+            infos: (extensions.all().iter())
                 .map(|l| bae_cep::host::extension_info(&l.bundle, &l.extension))
                 .collect(),
             extensions,

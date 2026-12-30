@@ -1,6 +1,6 @@
 //! What plug-ins bring that the program itself puts in its place: skins (`[[skin]]`), which the
-//! interface offers beside its own, scripts made for After Effects (`[[ae_script]]`), which are in
-//! the menus, and fonts (`[[font]]`), which text uses as if they were installed.
+//! interface offers beside its own, scripts and extension panels made for After Effects
+//! (`[[ae_script]]`, `[[ae_extension]]`), which are in the menus, and fonts (`[[font]]`), which text uses as if they were installed.
 
 use bae_plugin::PluginRuntime;
 use bae_prefs::PrefsStore;
@@ -8,8 +8,16 @@ use bae_ui::skin::{PLUGGED_PREFIX, Skin};
 use bae_ui_motion::scripts::{Plugged, ScriptMenus};
 
 /// Brings what is in the plug-ins that are loaded now, and takes away what is no more.
-pub fn follow(runtime: &PluginRuntime, prefs: &PrefsStore, menus: Option<&ScriptMenus>) {
+pub fn follow(
+    runtime: &PluginRuntime,
+    prefs: &PrefsStore,
+    menus: Option<&ScriptMenus>,
+    extensions: Option<&crate::cep::Finder>,
+) {
     skins(runtime, prefs);
+    if let Some(extensions) = extensions {
+        extensions.set_plugged(runtime.ae_extensions());
+    }
     if bae_text::set_plugged_fonts(runtime.fonts()) {
         bae_ui_motion::installed_fonts_changed();
     }

@@ -93,6 +93,9 @@ pub struct PluginManifest {
     /// `[[ae_script]]`: scripts made for After Effects (API 1.1).
     #[serde(default, rename = "ae_script")]
     pub ae_scripts: Vec<FileDecl>,
+    /// `[[ae_extension]]`: extension panels made for After Effects (API 1.1).
+    #[serde(default, rename = "ae_extension")]
+    pub ae_extensions: Vec<FileDecl>,
     /// `[[font]]`: font files (API 1.1).
     #[serde(default, rename = "font")]
     pub fonts: Vec<FileDecl>,
@@ -1023,6 +1026,9 @@ pub struct FileDecl {
     /// `[[font]]`, in place of `file`: one for each weight and style.
     #[serde(default)]
     pub files: Vec<String>,
+    /// `[[ae_extension]]`, in place of `file`: the folder with `CSXS/manifest.xml` in it.
+    #[serde(default)]
+    pub folder: String,
     /// `[[font]]`: the languages it is for, by their BCP 47 codes.
     #[serde(default)]
     pub languages: Vec<String>,
@@ -1243,7 +1249,7 @@ impl PluginManifest {
     }
 
     /// The tables of files that are there to be used as they are.
-    pub fn file_tables(&self) -> [FileTable<'_>; 5] {
+    pub fn file_tables(&self) -> [FileTable<'_>; 6] {
         let table = |name, kind, files, extensions, since_1_1| FileTable {
             name,
             kind,
@@ -1257,6 +1263,13 @@ impl PluginManifest {
                 "ae-script",
                 &self.ae_scripts[..],
                 AE_SCRIPT_EXTENSIONS,
+                true,
+            ),
+            table(
+                "ae_extension",
+                "ae-extension",
+                &self.ae_extensions,
+                &[],
                 true,
             ),
             table(
@@ -1458,6 +1471,12 @@ impl Validator {
                         self.err("a font lists its files: `files = [\"fonts/a.otf\"]`");
                     }
                     "font" => {}
+                    "ae_extension" => {
+                        if f.folder.is_empty() || f.paths().next().is_some() {
+                            self.err("an extension needs its `folder`, and nothing else");
+                        }
+                        self.path(&f.folder);
+                    }
                     _ if f.file.is_empty() => self.err("`file` is missing"),
                     _ if !f.files.is_empty() || !f.languages.is_empty() => {
                         self.err("only a [[font]] has `files` and `languages`");
@@ -1468,6 +1487,9 @@ impl Validator {
                     self.err(format!(
                         "`{tag}` is no code of a language, as \"en\", \"zh-CN\" or \"ja\""
                     ));
+                }
+                if !f.folder.is_empty() && table.name != "ae_extension" {
+                    self.err("only an [[ae_extension]] has a `folder`");
                 }
                 if f.panel && table.name != "ae_script" {
                     self.err("only an [[ae_script]] can be a `panel`");

@@ -1,6 +1,6 @@
 # Plug-in market submission guide
 
-Guide version 1.1 · 2026-12-30 · For BAE 0.2.11 and later. Fonts, skins and AE scripts need 0.2.13 · [中文](market.md)
+Guide version 1.1 · 2026-12-30 · For BAE 0.2.11 and later. Fonts, skins, AE scripts and AE extension panels need 0.2.13 · [中文](market.md)
 
 This guide tells you how to submit a plug-in to the plug-in market of BAE. Do the steps in section 3 in sequence. Each step is one action. After it, the guide tells you what you see.
 
@@ -9,8 +9,8 @@ If you do not understand a step, or you do not see what the guide says, tell us 
 | What you want to do | Go to |
 |---|---|
 | Submit a plug-in for the first time | Start at [section 1](#1-what-you-need), then complete [section 3](#3-steps) |
-| Submit a font, a skin or an AE script | Start at [section 1](#1-what-you-need). The rules are in [2.14](#214-fonts) to [2.16](#216-ae-scripts) |
-| Submit an AE plug-in, an AE extension panel or another kind | [0.1](#01-kinds-that-we-accept), then [3.4](#34-submit-method-a-the-form) |
+| Submit a font, a skin, an AE script or an AE extension panel | Start at [section 1](#1-what-you-need). The rules are in [2.14](#214-fonts) to [2.17](#217-ae-extension-panels) |
+| Submit an AE plug-in or another kind | [0.1](#01-kinds-that-we-accept), then [3.4](#34-submit-method-a-the-form) |
 | Add a panel to BAE, or replace one of its tools | [Section 8](#8-bae-extensions) |
 | Let your AI (agent) do the work | [0.5](#05-let-an-ai-do-it). Copy the text there and give it to the agent |
 | Find a rule | [Section 2](#2-rules) |
@@ -24,7 +24,7 @@ If you do not understand a step, or you do not see what the guide says, tell us 
 
 0.1.1 The kind of a plug-in sets its location in BAE. You must not set the location yourself.
 
-0.1.2 You can submit these eight kinds now, and people can install them. The last three need BAE 0.2.13 or later.
+0.1.2 You can submit these nine kinds now, and people can install them. The last four need BAE 0.2.13 or later.
 
 | Kind | In the manifest | Location in BAE |
 |---|---|---|
@@ -36,13 +36,13 @@ If you do not understand a step, or you do not see what the guide says, tell us 
 | Font | `[[font]]` | The font list of the Character panel |
 | Skin | `[[skin]]` | Preferences ▸ Appearance ▸ Skin |
 | AE script | `[[ae_script]]` | File ▸ Scripts. Script panels are at the end of the Window menu |
+| AE extension panel | `[[ae_extension]]` | Window ▸ Extensions |
 
 0.1.3 You can register these kinds now. People cannot install them yet. We are working on them.
 
 | Kind | What it is |
 |---|---|
 | AE plug-in | `.aex` and `.plugin` files |
-| AE extension panel | CEP extensions |
 | BAE extension | A new panel, or a replacement for one of BAE's tools. See [section 8](#8-bae-extensions) |
 
 0.1.4 You can also register LUTs, easing curves, workspaces, keyboard shortcuts, footage and more. See the [full table of kinds](market-kinds.md).
@@ -191,7 +191,7 @@ The numbers do not change. Check results and reviews refer to them.
 
 2.1.3 The repository must be public. The source files of the plug-in must be in it.
 
-2.1.4 One plug-in can contain more than one kind. The market lists it by its main kind first. This order decides which one is the main kind: script tool, effect, transition, AE script, project template, animation preset, font, skin.
+2.1.4 One plug-in can contain more than one kind. The market lists it by its main kind first. This order decides which one is the main kind: script tool, effect, transition, AE script, AE extension panel, project template, animation preset, font, skin.
 
 2.1.5 If `api` is `"1.1"`, you can set the main kind yourself. Write the ID of the kind into `kind` in `[market]`, for example `kind = "font"`. The IDs are in the [full table of kinds](market-kinds.md).
 
@@ -206,7 +206,7 @@ The numbers do not change. Check results and reviews refer to them.
 | Top | `schema_version` | Always `1` |
 | `[plugin]` | `id` | The plug-in ID, see 2.3 |
 | `[plugin]` | `version` | The version number, see 2.9 |
-| `[plugin]` | `api` | `"1.0"`. With a font, a skin or an AE script: `"1.1"` |
+| `[plugin]` | `api` | `"1.0"`. With a font, a skin, an AE script or an AE extension panel: `"1.1"` |
 | `[plugin]` | `host` | Must be `">=0.2.13"` if `api` is `"1.1"`. Not necessary for the others |
 | `[plugin]` | `name` | The English name, see 2.4 |
 | `[plugin]` | `description` | One English sentence for the list |
@@ -315,6 +315,7 @@ The market shows the text of the manifest in this way:
 | People look at it | `.png` `.jpg` `.jpeg` `.webp` `.svg` `.md` `.txt` |
 | No ending | `LICENSE` `COPYING` `NOTICE` `README` `AUTHORS` `CHANGELOG` |
 | Fonts, which must be in the `files` of a `[[font]]` | `.otf` `.ttf` `.ttc` `.otc` |
+| Web pages, which must be in the `folder` of an `[[ae_extension]]` | See 2.17.4 |
 
 **Note**: BAE ignores files whose names start with `.`, and `Thumbs.db`. They are not an error.
 
@@ -416,7 +417,7 @@ The market shows the text of the manifest in this way:
 
 ### 2.13 Plug-ins without visible source code
 
-These rules are for `.aex`, `.plugin`, `.jsxbin` and CEP extensions. At this time, you can only register them.
+These rules are for `.aex`, `.plugin` and `.jsxbin`. At this time, you can only register them.
 
 2.13.1 The author must register the plug-in, or its license must let other people share it.
 
@@ -473,6 +474,22 @@ These rules are for `.aex`, `.plugin`, `.jsxbin` and CEP extensions. At this tim
 2.16.6 If the script uses files outside of the project, or the internet, the description must tell why.
 
 **Warning**: An AE script can read the files on the computer of the user. Thus BAE always asks the user before the installation, and again for each new version. A person reads each version.
+
+### 2.17 AE extension panels
+
+2.17.1 An extension is a folder. `CSXS/manifest.xml` must be at its top level, and must contain `AEFT`. `folder` is the location of this folder.
+
+2.17.2 People must be able to read the code of the page. If the code is minified, your repository must contain the code that is not minified.
+
+2.17.3 The extension must work in BAE. Install it, then open and examine each of its pages.
+
+2.17.4 The folder can contain what a page uses: `.html`, `.css`, `.js`, pictures, web fonts, sound and video. It must not contain programs, for example `.exe`, `.dll`, `.node` or `.sh`. It must not contain `.jsxbin`.
+
+2.17.5 If the extension uses the internet, the description must tell where it connects, what it sends, and why.
+
+2.17.6 The extension must not update itself. Release new versions as in section 5.
+
+**Note**: A signature is not necessary. The extension is for BAE only. It does not go into the folder of Adobe. If the same extension is there too, BAE uses the one with the higher version.
 
 ## 3 Steps
 
@@ -834,7 +851,7 @@ On the left is what BAE or the check says. On the right is the correction. `…`
 | E16 | “The menu given for … does not matter any more” | This is only a reminder. Change `menu` to `"Animation/Script Tools"` (2.12.6). |
 | E17 | “… in it is a kind of file no plug-in may have” | Remove the file from the plug-in folder (2.6.1). |
 | E18 | “not every system can have a file named …” | Change the file name (2.6.3). |
-| E19 | `it is for a newer BAE than …` | Update BAE. Without a font, a skin or an AE script, write `"1.0"` for `api` (2.2.1). |
+| E19 | `it is for a newer BAE than …` | Update BAE. Without one of the last four kinds in 0.1.2, write `"1.0"` for `api` (2.2.1). |
 | E26 | `param "…": default … is outside range […]` | Change `default` or `range`. The default value must be in the range. |
 
 ### 7.2 Install and release
@@ -1081,5 +1098,5 @@ Each manifest has `api = "1.1"` and `host = ">=0.2.13"`.
 
 | Guide version | Date | What changed |
 |---|---|---|
-| 1.1 | 2026-12-30 | You can submit fonts, skins and AE scripts, and people can install them with BAE 0.2.13. New: 2.14 to 2.16. |
+| 1.1 | 2026-12-30 | You can submit fonts, skins, AE scripts and AE extension panels, and people can install them with BAE 0.2.13. New: 2.14 to 2.17. |
 | 1.0 | 2026-12-30 | First version. You can submit effects, transitions, animation presets, project templates and script tools. You can register the other kinds. |

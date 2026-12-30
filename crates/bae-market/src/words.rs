@@ -256,6 +256,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "它是独立的程序，你能做的它都能做。它自己说会：",
     ),
     ("It carries a script, which could:", "它带有脚本，能够："),
+    (
+        "It is an extension panel, which could:",
+        "它是扩展面板，能够：",
+    ),
+    (
+        "Show a web page in a panel, which can connect to the internet and read the files on this computer; if Preferences let scripts write files, also do that and start other programs",
+        "在面板里打开网页，能上网，能读取这台电脑上的文件；首选项里允许脚本写文件的话，还能写文件、启动其他程序",
+    ),
     ("To install it, approve that:", "同意的话，用这条命令安装："),
     (
         "{name} is removed. Projects that use it keep what they have of it.",

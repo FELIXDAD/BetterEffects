@@ -146,6 +146,20 @@ impl PluginRuntime {
         self.files(|m| &m.ae_scripts)
     }
 
+    /// The folders of the extension panels made for After Effects in the loaded plug-ins.
+    pub fn ae_extensions(&self) -> Vec<PathBuf> {
+        let host = self.host.lock();
+        let plugins = host.plugins().filter_map(|plugin| {
+            let root = plugin.package.root.as_ref()?;
+            Some((root, &plugin.package.manifest.ae_extensions))
+        });
+        let folders = plugins.flat_map(|(root, all)| {
+            let below = |folder: &str| folder.split('/').fold(root.clone(), |p, s| p.join(s));
+            all.iter().map(move |one| below(&one.folder))
+        });
+        folders.collect()
+    }
+
     /// The font files in the loaded plug-ins.
     pub fn fonts(&self) -> Vec<PathBuf> {
         let files = self.files(|m| &m.fonts).into_iter();

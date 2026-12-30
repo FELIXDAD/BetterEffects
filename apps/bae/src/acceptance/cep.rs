@@ -169,7 +169,7 @@ fn extensions_are_window_extensions_panels() {
         extensions.clone(),
         Arc::new(crate::cep::HostCalls::new(|| {})),
     )
-    .constants(loaded);
+    .constants(&loaded);
     assert_eq!(page.extension_id, "bae.test.panel");
     assert!(page.host_environment.contains("\"appName\":\"AEFT\""));
     assert!(

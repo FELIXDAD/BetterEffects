@@ -28,7 +28,10 @@ pub(crate) fn ui(ctx: &egui::Context, service: &Arc<Service>) {
             asked.ask.grants.clone(),
             asked.staged.repository().map(ToString::to_string),
             !asked.staged.manifest().effects.is_empty(),
-            !asked.staged.manifest().ae_scripts.is_empty(),
+            {
+                let manifest = asked.staged.manifest();
+                !manifest.ae_scripts.is_empty() || !manifest.ae_extensions.is_empty()
+            },
         )
     };
     let window = egui::Id::new("market ask");

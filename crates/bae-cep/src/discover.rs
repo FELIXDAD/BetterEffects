@@ -2,6 +2,7 @@
 //! CEP's system and user extension folders whose manifest lists AE (`AEFT`)
 //! at the host's version, and is signed or allowed by `PlayerDebugMode`.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::manifest::{self, Bundle};
@@ -52,6 +53,54 @@ pub struct Found {
     pub skipped: Vec<Skipped>,
 }
 
+/// The bundle in `dir`, or why it is not for this host.
+fn load(dir: &Path, rules: &Rules<'_>) -> Result<Bundle, String> {
+    let bundle = manifest::read(dir, rules.locale).map_err(|e| format!("manifest.xml: {e}"))?;
+    let host = bundle.hosts.iter().find(|(name, _)| name == crate::HOST);
+    match host {
+        None => Err("not an After Effects extension".into()),
+        Some((_, range)) if !range.contains(rules.host_version) => Err(format!(
+            "for After Effects {range:?}, not {}",
+            rules.host_version
+        )),
+        Some(_) => Ok(bundle),
+    }
+}
+
+impl Found {
+    /// Adds the bundles in `dirs`, which are for this host only and need no signature. Where one
+    /// is in a folder of CEP too, the higher version counts. The ids of those that are used.
+    pub fn add_newer(&mut self, dirs: &[PathBuf], rules: &Rules<'_>) -> HashSet<String> {
+        let mut used = HashSet::new();
+        for dir in dirs {
+            let mut skip = |reason: String| {
+                let folder = dir.clone();
+                self.skipped.push(Skipped { folder, reason });
+            };
+            let bundle = match load(dir, rules) {
+                Ok(bundle) => bundle,
+                Err(reason) => {
+                    skip(reason);
+                    continue;
+                }
+            };
+            let other = self.bundles.iter().position(|b| b.id == bundle.id);
+            if let Some(at) = other {
+                let other = &self.bundles[at];
+                if crate::version::compare(&other.version, &bundle.version).is_gt() {
+                    let (version, folder) = (&other.version, other.folder.display());
+                    skip(format!("{folder} has a newer one, {version}"));
+                    continue;
+                }
+                self.bundles.remove(at);
+            }
+            used.insert(bundle.id.clone());
+            self.bundles.push(bundle);
+        }
+        used
+    }
+}
+
 /// The bundles in `folders` that After Effects would load under `rules`.
 pub fn scan(folders: &[PathBuf], rules: &Rules<'_>) -> Found {
     let mut found = Found::default();
@@ -70,30 +119,13 @@ pub fn scan(folders: &[PathBuf], rules: &Rules<'_>) -> Found {
                 folder: dir.clone(),
                 reason,
             };
-            let bundle = match manifest::read(&dir, rules.locale) {
+            let bundle = match load(&dir, rules) {
                 Ok(bundle) => bundle,
-                Err(error) => {
-                    found.skipped.push(skip(format!("manifest.xml: {error}")));
+                Err(reason) => {
+                    found.skipped.push(skip(reason));
                     continue;
                 }
             };
-            let host = bundle.hosts.iter().find(|(name, _)| name == crate::HOST);
-            match host {
-                None => {
-                    found
-                        .skipped
-                        .push(skip("not an After Effects extension".into()));
-                    continue;
-                }
-                Some((_, range)) if !range.contains(rules.host_version) => {
-                    found.skipped.push(skip(format!(
-                        "for After Effects {range:?}, not {}",
-                        rules.host_version
-                    )));
-                    continue;
-                }
-                Some(_) => {}
-            }
             // Whether the files match the signature is checked later, off
             // the UI thread (`signature::check`).
             if !rules.debug_mode && !dir.join(SIGNATURES).is_file() {
@@ -167,6 +199,45 @@ mod tests {
         let local = write_bundle(&user, "sample", "sample", "AEFT", false);
         let found = scan(&[system, user], &rules);
         assert_eq!(found.bundles[0].folder, local);
+    }
+
+    /// What comes in a plug-in needs no signature, and is for this host only. The higher version
+    /// of two counts, wherever it is.
+    #[test]
+    fn of_a_bundle_in_a_plug_in_and_in_a_folder_the_newer_counts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (user, market) = (tmp.path().join("user"), tmp.path().join("market"));
+        let bundle = |root: &Path, name: &str, id: &str, version: &str, signed: bool| {
+            let dir = write_bundle(root, name, id, "AEFT", signed);
+            let file = dir.join(manifest::MANIFEST);
+            let xml = std::fs::read_to_string(&file).unwrap();
+            std::fs::write(file, xml.replace("1.0", version)).unwrap();
+            dir
+        };
+        let rules = Rules {
+            host_version: "26.2",
+            debug_mode: false,
+            locale: "en_US",
+        };
+        bundle(&user, "A", "com.a", "2.0", true);
+        let newer = bundle(&user, "B", "com.b", "3.1", true);
+        let plugged = [
+            bundle(&market, "A", "com.a", "2.1", false),
+            bundle(&market, "B", "com.b", "3.0", false),
+            bundle(&market, "C", "com.c", "1.0", false),
+            write_bundle(&market, "D", "com.d", "PPRO", false),
+        ];
+        let mut found = scan(std::slice::from_ref(&user), &rules);
+        let used = found.add_newer(&plugged, &rules);
+        assert_eq!(used, ["com.a", "com.c"].map(str::to_owned).into());
+        let folder = |id: &str| {
+            let of: Vec<_> = found.bundles.iter().filter(|b| b.id == id).collect();
+            assert_eq!(of.len(), 1, "{id}");
+            of[0].folder.clone()
+        };
+        assert_eq!(folder("com.a"), plugged[0]);
+        assert_eq!(folder("com.b"), newer);
+        assert_eq!(found.skipped.len(), 2, "{:?}", found.skipped);
     }
 
     #[test]

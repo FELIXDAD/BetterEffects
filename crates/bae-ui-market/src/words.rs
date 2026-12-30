@@ -45,6 +45,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Project Template", "工程模板"),
     ("Script", "脚本"),
     ("AE Script", "AE 脚本"),
+    ("AE Extension Panel", "AE 扩展面板"),
     ("Font", "字体"),
     ("Font List", "字体列表"),
     ("Open Character Panel", "打开字符面板"),

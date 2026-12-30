@@ -3522,7 +3522,7 @@ impl Shell {
             return;
         };
         let drawn = frame.take();
-        if drawn.placements.is_empty() && self.cep.is_idle() {
+        if drawn.placements.is_empty() && self.cep.is_idle(&extensions) {
             return;
         }
         // The modal dialog's page stays while it is open.
@@ -3758,7 +3758,9 @@ impl Shell {
                     self.cep.open_page(&panel);
                 }
                 Message::Open { extension, .. } => match extensions.by_id(&extension) {
-                    Some(loaded) if loaded.is_background() => self.cep.start(loaded.clone()),
+                    Some(loaded) if loaded.is_background() => {
+                        self.cep.start(loaded, &extensions);
+                    }
                     Some(loaded) => self.pending.push(Invocation::with_params(
                         crate::cep::open_action(&loaded.extension),
                         crate::cep::open_params(&loaded.key, &loaded.extension),
@@ -3867,9 +3869,9 @@ impl Shell {
     ) {
         let script = bae_cep::bridge::dispatch(&event);
         self.cep.broadcast(|_| script.clone());
-        for loaded in &extensions.0 {
+        for loaded in extensions.all() {
             if loaded.is_background() && loaded.starts_on(&event.kind) {
-                self.cep.start(loaded.clone());
+                self.cep.start(loaded, extensions);
             }
         }
     }
@@ -4708,7 +4710,10 @@ impl Shell {
         };
         // Set: the panels that are open, where the page of a closed one is still seen.
         #[cfg(any(target_os = "macos", windows))]
-        let page_closed = if self.cep.is_idle() {
+        let pages_idle = (self.app.resource::<Arc<crate::cep::Extensions>>())
+            .is_none_or(|extensions| self.cep.is_idle(extensions));
+        #[cfg(any(target_os = "macos", windows))]
+        let page_closed = if pages_idle {
             None
         } else {
             let mut open = self.workspace.open_panels();
@@ -4720,7 +4725,7 @@ impl Shell {
         // Where this frame has the extensions' pages, and the windows they are in.
         #[cfg(any(target_os = "macos", windows))]
         let mut pages = cep_frame
-            .filter(|_| !hidden && !self.cep.is_idle())
+            .filter(|_| !hidden && !pages_idle)
             .map(|frame| frame.placements())
             .filter(|placements| !placements.is_empty());
         #[cfg(any(target_os = "macos", windows))]

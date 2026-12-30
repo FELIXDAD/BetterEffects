@@ -45,6 +45,7 @@ pub(crate) fn of_kind(kind: Kind) -> String {
         Kind::Script => way(&["Animation", "Script Tools"]),
         Kind::Template => way(&["File", "New", "From Template"]),
         Kind::AeScript => way(&["File", "Scripts"]),
+        Kind::AeExtension => way(&["Window", "Extensions"]),
         Kind::Font => way(&["Character", "Font List"]),
         Kind::Skin => way(&["Preferences", "Appearance", "Skin"]),
     }
@@ -132,6 +133,37 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
                 does: button.1,
             },
         });
+    }
+    let locale = bae_ui::i18n::lang().locale();
+    for folder in manifest.ae_extensions.iter().map(|one| file(&one.folder)) {
+        let Ok(bundle) = bae_cep::manifest::read(&folder, locale) else {
+            continue;
+        };
+        for extension in bundle.extensions {
+            // (Those without a name in the menu are opened by another one.)
+            let Some(name) = extension.menu else {
+                continue;
+            };
+            let action = match extension.kind {
+                bae_cep::UiKind::ModalDialog => "cep.open_modal",
+                _ => bae_ui::action::ids::OPEN_PANEL,
+            };
+            let key = extension.id.bytes().map(|b| format!("{b:02x}"));
+            let mut params = json!({ "id": format!("cep.{}", key.collect::<String>()) });
+            if let Some(size) = extension.size {
+                params["float"] = json!(size);
+            }
+            all.push(Place {
+                name,
+                at: of_kind(Kind::AeExtension),
+                shows: None,
+                button: Button {
+                    text: "Open",
+                    wants_layers: false,
+                    does: Invocation::with_params(action, params),
+                },
+            });
+        }
     }
     for font in &manifest.fonts {
         let panel = json!({ "id": "character" });
@@ -344,6 +376,46 @@ mod tests {
             panel.params["id"],
             "scriptui.market:com.example.tools/panel"
         );
+    }
+
+    #[test]
+    fn an_extension_opens_its_panel() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("tools");
+        std::fs::create_dir_all(folder.join("panel/CSXS")).unwrap();
+        let manifest = format!(
+            "schema_version = 1\n[plugin]\nid = \"com.example.panel\"\nversion = \"1.0.0\"\napi = \"1.1\"\nhost = \">={}\"\nname = \"Panel\"\n[[ae_extension]]\nid = \"panel\"\nname = \"Panel\"\nfolder = \"panel\"\n",
+            bae_platform::VERSION
+        );
+        std::fs::write(folder.join("bae-plugin.toml"), manifest).unwrap();
+        let xml = r#"<ExtensionManifest ExtensionBundleId="a" ExtensionBundleVersion="1.0">
+  <ExtensionList><Extension Id="a.b"/></ExtensionList>
+  <ExecutionEnvironment><HostList><Host Name="AEFT" Version="[20.0,99.9]"/></HostList></ExecutionEnvironment>
+  <DispatchInfoList><Extension Id="a.b"><DispatchInfo>
+    <Resources><MainPath>./index.html</MainPath></Resources>
+    <UI><Type>Panel</Type><Menu>My Tools</Menu><Geometry><Size><Height>300</Height><Width>200</Width></Size></Geometry></UI>
+  </DispatchInfo></Extension></DispatchInfoList>
+</ExtensionManifest>"#;
+        std::fs::write(folder.join("panel/CSXS/manifest.xml"), xml).unwrap();
+        std::fs::write(folder.join("panel/index.html"), "<p>1</p>").unwrap();
+        let store = Store::new(&AppDirs::under_root(root.path()));
+        let staged = store.stage(&folder).unwrap();
+        let approval = staged.ask().unwrap().approval;
+        store
+            .install(staged, Origin::File, Some(&approval))
+            .unwrap();
+        let places = places(&store.get("com.example.panel").unwrap());
+        let [place] = &places[..] else {
+            panic!("{}", places.len());
+        };
+        assert_eq!(
+            (place.name.as_str(), place.at.as_str()),
+            ("My Tools", "Window > Extensions")
+        );
+        let opens = &place.button.does;
+        assert_eq!(opens.id, bae_ui::action::ids::OPEN_PANEL);
+        assert_eq!(opens.params["id"], "cep.612e62");
+        assert_eq!(opens.params["float"], json!([200, 300]));
     }
 
     /// `bae plugin check` knows the colors the interface has.
