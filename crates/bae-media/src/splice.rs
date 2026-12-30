@@ -349,6 +349,18 @@ mod tests {
         assert_eq!(reds(&at("last.mov")), [10, 222, 30, 40, 111, 7]);
     }
 
+    /// The number of the first frame, from the timecode track.
+    #[cfg(not(target_vendor = "apple"))]
+    fn timecode_of(movie: &[u8], moov: &[u8]) -> Option<u32> {
+        let mut all = mp4::children(moov).filter(|(k, _)| k == b"trak");
+        all.find_map(|(_, trak)| {
+            let table = mp4::find_path(trak, &[b"mdia", b"minf", b"stbl"])?;
+            (mp4::find(table, b"stsd")?.get(12..16)? == b"tmcd").then_some(())?;
+            let place = mp4::be_u32(mp4::find(table, b"stco")?, 8)?;
+            mp4::be_u32(movie, place as usize)
+        })
+    }
+
     /// ProRes, as the movies for Premiere are: with sound and the start's timecode, which stay as
     /// they are. (On macOS the system writes it.)
     #[cfg(not(target_vendor = "apple"))]
@@ -381,17 +393,12 @@ mod tests {
             assert_eq!(sound("out.mov").samples, sound("old.mov").samples);
             let timecode = |name: &str| {
                 let bytes = std::fs::read(at(name)).unwrap();
-                let moov = mp4::read_moov(&at(name)).unwrap();
-                let of = |trak, kind| mp4::find_path(trak, &[b"mdia", b"minf", b"stbl", kind]);
-                let own = |t: &&[u8]| of(t, b"stsd").is_some_and(|d| &d[12..16] == b"tmcd");
-                let mut all = mp4::children(&moov).filter(|(k, _)| k == b"trak");
-                let trak = all
-                    .find_map(|(_, t)| Some(t).filter(own))
-                    .expect("a timecode");
-                let place = mp4::be_u32(of(trak, b"stco").unwrap(), 8).unwrap() as usize;
-                mp4::be_u32(&bytes, place).unwrap()
+                timecode_of(&bytes, &mp4::read_moov(&at(name)).unwrap())
             };
-            assert_eq!([timecode("old.mov"), timecode("out.mov")], [90_000; 2]);
+            assert_eq!(
+                [timecode("old.mov"), timecode("out.mov")],
+                [Some(90_000); 2]
+            );
         }
     }
 
