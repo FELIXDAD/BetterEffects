@@ -1,0 +1,30 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  handles:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 3 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: |
+          mkdir -p results
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          set -o pipefail
+          cargo test --locked -p bae-media --lib -- nearby_movie_frames_use_one_forward_pass decoder_budget_protects_visible_movies_and_reclaims_inactive_ones sequence_batch_replaces_lookahead_and_respects_the_frame_budget reading_ahead_starts_with_the_first_frame_that_plays --nocapture --test-threads=1 2>&1 | tee results/after.txt
+          mv crates/bae-media/tests/video_probe.rs ./video_probe.rs
+          cargo clippy --locked -p bae-media --no-deps --all-targets -- -D warnings 2>&1 | tee results/clippy.txt
+      - run: |
+          set -o pipefail
+          if [[ -f video_probe.rs ]]; then mv video_probe.rs crates/bae-media/tests/;fi
+          bash measure.sh
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: movie-windows, path: results/*.txt, retention-days: 2 }
