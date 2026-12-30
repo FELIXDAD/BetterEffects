@@ -2398,11 +2398,20 @@ fn plane(layer: &RenderLayer, part: &crate::source::ContentPlane) -> RenderLayer
     }
 }
 
-/// The footage in `comp` and the comps in it whose hidden colours an effect wants: the first
-/// of a layer, which gets its pictures as they are.
+/// Footage whose hidden colours are needed by the first effect on a layer or by
+/// another effect reading the footage directly as a source-stage map.
 fn hiding(comp: &RenderComp, effects: &EffectLibrary) -> FxHashSet<PrimPath> {
     fn look(comp: &RenderComp, effects: &EffectLibrary, found: &mut FxHashSet<PrimPath>) {
+        let mut maps = FxHashSet::default();
         for layer in &comp.layers {
+            for instance in layer.effects.iter().filter(|e| e.enabled) {
+                if let Some(effect) = effects.get(&instance.effect)
+                    && let Some(map) = effect.straight_map(instance)
+                    && map.stage == LayerStage::Source
+                {
+                    maps.insert(map.layer);
+                }
+            }
             match &layer.content {
                 LayerContent::Comp(nested) => look(nested, effects, found),
                 LayerContent::Footage(footage) => {
@@ -2414,6 +2423,15 @@ fn hiding(comp: &RenderComp, effects: &EffectLibrary) -> FxHashSet<PrimPath> {
                     }
                 }
                 _ => {}
+            }
+        }
+        if !maps.is_empty() {
+            for layer in &comp.layers {
+                if let LayerContent::Footage(footage) = &layer.content
+                    && maps.contains(&layer.path)
+                {
+                    found.insert(footage.asset.clone());
+                }
             }
         }
     }

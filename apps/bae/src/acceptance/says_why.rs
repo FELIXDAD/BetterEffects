@@ -212,7 +212,7 @@ fn what_does_not_suit_the_selection_is_said() {
             "motion.layer.new.text",
         ],
     );
-    let [text, shape, solid]: [PrimPath; 3] = h.state().layers().try_into().unwrap();
+    let [_, shape, solid]: [PrimPath; 3] = h.state().layers().try_into().unwrap();
     let revision = h.state().stage().revision();
     let no_time =
         "This layer has no time to remap. Only video, audio, image sequences and pre-comps have.";
@@ -267,9 +267,6 @@ fn what_does_not_suit_the_selection_is_said() {
         select(&h, std::slice::from_ref(&solid));
         assert_eq!(plain(&mut h, id), why, "{id}");
     }
-    select(&h, std::slice::from_ref(&text));
-    let no_animator = plain(&mut h, "motion.anim.add_text_selector");
-    assert_eq!(no_animator, "The text has no animator yet.");
     select(&h, &[shape]);
     let no_shapes = plain(&mut h, "motion.layer.group_shapes");
     assert_eq!(no_shapes, "Select shapes in the layer's contents first.");

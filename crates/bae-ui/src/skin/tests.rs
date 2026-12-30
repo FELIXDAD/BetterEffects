@@ -11,6 +11,78 @@ fn designed() -> impl Iterator<Item = &'static Skin> {
 }
 
 #[test]
+fn primary_buttons_selections_and_dialog_titles_are_legible_in_every_preset() {
+    use crate::{
+        dialog,
+        theme::{self, Appearance},
+    };
+    // AE's measured dark colors only. Keep both the exact tokens and the
+    // observed ratios pinned so new presets and Light cannot opt out.
+    let exceptions = [
+        ("Darkest", "hover", 3.89),
+        ("Darkest", "selected", 4.06),
+        ("Dark", "hover", 4.05),
+        ("Dark", "selected", 3.42),
+        (ADOBE, "hover", 4.05),
+        (ADOBE, "selected", 4.07),
+    ];
+    assert_eq!(color::ROW_SELECTED, rgb(0x4b, 0x4b, 0x4c));
+    assert_eq!(skin(ADOBE).colors.selected, rgb(0x4b, 0x4b, 0x4b));
+    assert_eq!(dialog::OK_HOVER, rgb(0x1a, 0x7c, 0xf0));
+    let mut failures = Vec::new();
+    let mut check = |name: &str, a: Appearance, custom: bool, map: &dyn Fn(Color32) -> Color32| {
+        let (fill, text) = theme::selection_colors(a, custom);
+        let (bar, ink) = dialog::title_colors(a);
+        let white = map(color::ON_ACCENT);
+        if white != Color32::WHITE && !(name == "Darkest" && white == color::ON_ACCENT) {
+            failures.push(format!("{name} has dark text on default buttons"));
+        }
+        for (role, fg, bg) in [
+            ("text selection", map(text), map(fill)),
+            ("default", white, map(dialog::OK_FILL)),
+            ("hover", white, map(dialog::OK_HOVER)),
+            ("tool", white, map(color::TOOL_SELECTED)),
+            ("selected", map(color::TEXT), map(color::ROW_SELECTED)),
+            (
+                "selected strong",
+                map(color::TEXT_STRONG),
+                map(color::ROW_SELECTED),
+            ),
+            ("title", map(ink), map(bar)),
+        ] {
+            let ratio = contrast(fg, bg);
+            if let Some((_, _, expected)) = exceptions
+                .iter()
+                .find(|(id, item, _)| *id == name && *item == role)
+            {
+                assert!((ratio - expected).abs() < 0.02, "{name} {role} {ratio:.2}");
+            } else if ratio < 4.5 {
+                failures.push(format!("{name} {role} {ratio:.2}"));
+            }
+        }
+        if a == Appearance::Light && luminance(map(bar)) < 0.5 {
+            failures.push(format!("{name} has a dark title bar"));
+        }
+    };
+    for a in [Appearance::Darkest, Appearance::Dark, Appearance::Light] {
+        check(&format!("{a:?}"), a, false, &|c| {
+            if a == Appearance::Darkest {
+                c
+            } else {
+                theme::adjust_text(c, a, false)
+            }
+        });
+    }
+    for preset in presets() {
+        let look = Look::new(preset);
+        check(&preset.id, Appearance::Darkest, preset.id != ADOBE, &|c| {
+            look.map(c)
+        });
+    }
+    assert!(failures.is_empty(), "{}", failures.join(", "));
+}
+
+#[test]
 fn presets_load_and_set_every_color() {
     assert_eq!(
         presets().len(),

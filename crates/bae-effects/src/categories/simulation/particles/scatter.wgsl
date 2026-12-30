@@ -31,10 +31,13 @@ fn blend(a: vec4f, b: vec4f) -> vec4f {
 // seen from as far as it is wide; and Scatter throws each point up to twice as many pixels any
 // way. A point covers the pixels it lies between, each by its share.
 // (Of a pixel nearly by itself it covers less.)
-fn layer_at(at: vec2f, share: f32) -> vec4f {
+fn source_point(at: vec2f) -> vec4f {
     let q = floor(at);
     if any(q < vec2f(0.)) || any(q >= vec2f(u.layer.zw - u.layer.xy)) { return vec4f(0.); }
-    return share * (1. - .25 * share) * fx_sample(source, u.input, q + vec2f(u.layer.xy) + .5, false);
+    return fx_sample(source, u.input, q + vec2f(u.layer.xy) + .5, false);
+}
+fn layer_at(at: vec2f, share: f32) -> vec4f {
+    return share * (1. - .25 * share) * source_point(at);
 }
 // Points lying closer hide more.
 fn denser(c: vec4f, many: f32) -> vec4f {
@@ -93,7 +96,11 @@ fn before(seen: vec2f, one: bool) -> vec4f {
             for (var k = 0u; k < 4u; k++) {
                 let next = vec2f(vec2u(k & 1u, k >> 1u));
                 let share = mix(1. - part, part, next);
-                here = blend(layer_at(low + next + .5, share.x * share.y), here);
+                // In the regular twisted grid each point contributes two half
+                // exposures: 1 - (1 - alpha * share / 2)^2.
+                let point = source_point(low + next + .5);
+                let weight = share.x * share.y;
+                here = blend(point * (weight * (1. - .25 * weight * point.a)), here);
             }
         }
         found = blend(denser(here, many), found);

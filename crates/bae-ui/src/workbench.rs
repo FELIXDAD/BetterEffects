@@ -1340,6 +1340,22 @@ impl Workbench {
         std::mem::take(&mut self.requests.invocations)
     }
 
+    /// For action `id`, chosen while something the dock does not know of was in front (an
+    /// extension's page): no panel is, until [`Self::step_forward`]. `None`: none was, or
+    /// only panels do this action.
+    pub fn step_back(&mut self, id: &str) -> Option<crate::dock::FrameId> {
+        let handlers = self.handlers.snapshot();
+        let mut all = handlers.iter().flat_map(|h| h.item().actions());
+        all.any(|action| action == id)
+            .then(|| self.dock.take_focus())
+            .flatten()
+    }
+
+    /// The panel that was in front is again, unless the action brought another there.
+    pub fn step_forward(&mut self, frame: crate::dock::FrameId) {
+        self.dock.give_focus(frame);
+    }
+
     /// Run `inv` if the focused panel or the workbench handles it. Returns `false`
     /// when the shell should handle it (undo/redo, application, model commands).
     pub fn handle(&mut self, inv: &Invocation, cx: &WorkbenchContext<'_>) -> bool {
@@ -1380,6 +1396,8 @@ impl Workbench {
                 cx.resources,
                 &mut self.requests,
             );
+            // A dialog can defer work to an action, including a script's menu query.
+            pcx.keymap = Some(&self.keymap);
             if pcx.one_step_of(inv, |pcx| h.handle(inv, pcx)) {
                 self.apply_panel_requests(cx);
                 return true;

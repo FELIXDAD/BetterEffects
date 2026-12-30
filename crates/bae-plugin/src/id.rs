@@ -79,6 +79,19 @@ pub fn check_contribution_id(id: &str) -> Result<(), String> {
         .map_err(|why| format!("id `{id}` {why} (expected [a-z][a-z0-9_-]*, ≤ {MAX_ID_LEN} bytes)"))
 }
 
+/// Checks the id of a category of the market: `[a-z0-9][a-z0-9-]*`, ≤ 64 bytes. (Which there are is
+/// said by the catalog, not by the program.)
+pub fn check_category_id(id: &str) -> Result<(), String> {
+    let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+    let ok = (1..=MAX_ID_LEN).contains(&id.len()) && !id.starts_with('-') && id.bytes().all(plain);
+    match ok {
+        true => Ok(()),
+        false => Err(format!(
+            "category `{id}` must be one of docs/plugins/market-kinds.md, by its id"
+        )),
+    }
+}
+
 /// Checks a parameter key: `[a-z][a-z0-9_]*`, ≤ 64 bytes, not starting with `bae_`.
 /// Keys become WGSL struct fields and JS property names.
 pub fn check_param_key(key: &str) -> Result<(), String> {

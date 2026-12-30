@@ -197,7 +197,20 @@ impl TargetEffect for ColorLink {
         let Some(map) = map else {
             return Ok(input.clone());
         };
-        let color = auto::linked_color(target, &map, v.popup(2) as u32, (v.f(6) * 0.01) as f32)?;
+        let sample = v.popup(2) as u32;
+        // A half-float sum can put a uniform colour just below its own
+        // integer level. Keep the two small tail-reduction textures in f32.
+        let format = if matches!(sample, 3 | 4) {
+            wgpu::TextureFormat::Rgba32Float
+        } else {
+            target.format()
+        };
+        let color = auto::linked_color(
+            &mut crate::target::InFormat(target, format),
+            &map,
+            sample,
+            (v.f(6) * 0.01) as f32,
+        )?;
         SHADER.dispatch_last(target, v, roi, input, [Some(&color)], [0, 0])
     }
 }

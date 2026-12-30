@@ -183,7 +183,7 @@ fn pixel_roi_names_the_conflicting_settings() {
 fn validation_errors() {
     assert_error(&HEADER.replace("com.example.t", "Example"), "plugin id");
     // (One for a later BAE says so before anything else in it is looked at.)
-    let later = HEADER.replace("\"0.1\"", "\"1.1\"") + "[[of_a_later_bae]]\n";
+    let later = HEADER.replace("\"0.1\"", "\"1.9\"") + "[[of_a_later_bae]]\n";
     let problem = PluginManifest::parse(&later).unwrap_err().0;
     assert_eq!(problem.newer.as_deref(), Some(""), "{problem}");
     assert_error(&HEADER.replace("\"0.1\"", "\"0.2\""), "no longer supports");
@@ -346,4 +346,75 @@ fn missing_files_and_shader_errors_fail_the_load() {
     assert_eq!(errs[0].file, "fx.wgsl");
     assert_eq!(errs[0].line, Some(2));
     assert_eq!(errs[0].context, "effect \"fx\"");
+}
+
+/// Kinds, their categories and where the market lists a plug-in: with API 1.1, and what it says of
+/// one from before.
+#[test]
+fn a_later_manifest_says_where_it_is_listed() {
+    let plugin = |api: &str, host: &str| {
+        format!(
+            "schema_version = 1\n[plugin]\nid = \"com.example.t\"\nversion = \"1.0.0\"\napi = \"{api}\"\nname = \"T\"\n{host}"
+        )
+    };
+    // (Nobody can say 0.2.14 before this is it.)
+    let host = format!("host = \">={}\"\n", bae_platform::VERSION);
+    let effect = |id: &str, category: &str| {
+        format!(
+            "[[effect]]\nid = \"{id}\"\nname = \"X\"\ncategory = \"{category}\"\nimplementation = \"wgsl\"\nshader = \"a.wgsl\"\n"
+        )
+    };
+    let preset =
+        |more: &str| format!("[[preset]]\nid = \"p\"\nname = \"P\"\nfile = \"p.ffx\"\n{more}");
+    let market = |more: &str| format!("[market]\n{more}\n");
+    let shelves = |text: &str| -> Vec<String> {
+        let manifest = PluginManifest::parse(text).unwrap();
+        let problems = manifest.validate();
+        assert!(!has_errors(&problems), "{problems:?}");
+        let places = manifest.shelves().into_iter();
+        let shown = places.map(|(kind, c)| c.map_or(kind.to_owned(), |c| format!("{kind}/{c}")));
+        shown.collect()
+    };
+    let old = plugin("1.0", "") + &market("category = \"color\"");
+    assert_eq!(
+        shelves(&(old.clone() + &effect("a", "Blur & Sharpen"))),
+        ["effect/blur-sharpen"]
+    );
+    let mixed = old.clone() + &effect("a", "3D Channel") + &effect("b", "Transition") + &preset("");
+    assert_eq!(
+        shelves(&mixed),
+        ["effect/3d-channel", "transition", "preset"]
+    );
+    let new = plugin("1.1", &host);
+    let given = new.clone() + &market("kind = \"preset\"\ncategory = \"in\"");
+    let given = given + &effect("a", "Stylize") + &preset("category = \"out\"\n");
+    assert_eq!(
+        shelves(&given),
+        ["preset/in", "preset/out", "effect/stylize"]
+    );
+    let transition = new.clone() + &market("category = \"wipe\"") + &effect("a", "Transition");
+    assert_eq!(shelves(&transition), ["transition/wipe"]);
+
+    // What is new is not for an older BAE, and says so.
+    assert_error(
+        &(old.clone() + &preset("category = \"in\"\n")),
+        "needs api = \"1.1\"",
+    );
+    let kind = plugin("1.0", "") + &market("kind = \"preset\"\ncategory = \"motion\"");
+    assert_error(&(kind + &preset("")), "`kind` needs api = \"1.1\"");
+    assert_error(&(plugin("1.1", "") + &preset("")), "needs `host = ");
+    assert_error(
+        &(new.clone() + &effect("a", "My Studio")),
+        "unknown category `My Studio`",
+    );
+    let other = market("kind = \"font\"\ncategory = \"sans\"");
+    assert_error(
+        &(new.clone() + &other + &preset("")),
+        "kind `font`: there is nothing of it",
+    );
+    let words = market("category = \"Fade In\"");
+    assert_error(
+        &(new + &words + &preset("")),
+        "docs/plugins/market-kinds.md",
+    );
 }

@@ -41,6 +41,8 @@ const CONTRIBUTED: &str = "bae.menu:";
 const RECENT: &str = "bae.recent:";
 /// The File submenu that lists the recent projects.
 const OPEN_RECENT: &str = "Open Recent";
+const RECENT_FOOTAGE: &str = "bae.recent-footage:";
+const IMPORT_RECENT: &str = "Import Recent Footage";
 const RECENT_PRESET: &str = "bae.recent-preset:";
 const RECENT_PRESETS: &str = "Recent Animation Presets";
 /// Prefix of File ▸ Branches ▸ Switch To's items (then their index).
@@ -479,6 +481,8 @@ pub struct AppMenu {
     assign: Option<Submenu>,
     /// File ▸ Open Recent and the projects it lists.
     recent: Option<(Submenu, Vec<std::path::PathBuf>)>,
+    /// File ▸ Import Recent Footage and the paths the user can choose.
+    footage: Option<(Submenu, Arc<[std::path::PathBuf]>, bool)>,
     /// Animation ▸ Recent Animation Presets and the list generation it shows.
     recent_presets: Option<(Submenu, Option<u64>)>,
     /// File ▸ Branches ▸ Switch To and the lines it lists.
@@ -534,6 +538,7 @@ impl AppMenu {
             reset: None,
             assign: special.assign,
             recent: special.recent.map(|sub| (sub, Vec::new())),
+            footage: special.footage.map(|sub| (sub, Arc::default(), false)),
             recent_presets: special.recent_presets.map(|sub| (sub, None)),
             lines: special.lines.map(|sub| (sub, Vec::new())),
             assign_slots: Vec::new(),
@@ -631,6 +636,7 @@ impl AppMenu {
             let recent = self.recent.take().map(|(_, paths)| paths);
             let lines = self.lines.take().map(|(_, lines)| lines);
             self.recent = special.recent.map(|sub| (sub, Vec::new()));
+            self.footage = special.footage.map(|sub| (sub, Arc::default(), false));
             self.lines = special.lines.map(|sub| (sub, Vec::new()));
             self.set_recent(recent.unwrap_or_default());
             self.set_lines(lines.unwrap_or_default());
@@ -689,6 +695,10 @@ impl AppMenu {
         if menu_id.starts_with(RECENT) {
             return recent_invocation(&self.recent.as_ref()?.1, menu_id);
         }
+        if let Some(index) = menu_id.strip_prefix(RECENT_FOOTAGE) {
+            let path = self.footage.as_ref()?.1.get(index.parse::<usize>().ok()?)?;
+            return Some(bae_ui_motion::import::RecentFootage::invocation(path));
+        }
         if let Some(index) = menu_id.strip_prefix(RECENT_PRESET) {
             return Some(Invocation::with_params(
                 bae_ui_motion::effects::LAST_PRESET,
@@ -721,6 +731,34 @@ impl AppMenu {
             let _ = sub.append(&item);
         }
         sub.set_enabled(!paths.is_empty());
+        *shown = paths;
+    }
+
+    pub fn sync_recent_footage(&mut self, resources: &bae_app::Resources) {
+        let Some((sub, shown, enabled)) = &mut self.footage else {
+            return;
+        };
+        let Some(recent) = resources.get::<bae_ui_motion::import::RecentFootage>() else {
+            sub.set_enabled(false);
+            return;
+        };
+        let paths = recent.paths();
+        let on = !paths.is_empty() && !bae_ui::ProjectReadOnly::of(resources);
+        if Arc::ptr_eq(shown, &paths) && *enabled == on {
+            return;
+        }
+        while sub.remove_at(0).is_some() {}
+        for (i, path) in paths.iter().enumerate() {
+            let item = MenuItem::with_id(
+                format!("{RECENT_FOOTAGE}{i}"),
+                native_text(&path.display().to_string()),
+                on,
+                None,
+            );
+            let _ = sub.append(&item);
+        }
+        sub.set_enabled(on);
+        *enabled = on;
         *shown = paths;
     }
 
@@ -794,6 +832,9 @@ impl AppMenu {
         if keys_changed {
             self.chords_of = Some(keymap.bindings.clone());
         }
+        let desktop = cx
+            .resources
+            .get::<bae_ui_motion::script_services::Desktop>();
         for (id, c) in &mut self.contributed {
             let enabled = if Some(id) == self.undo.as_ref() {
                 undo || text_focus
@@ -803,6 +844,7 @@ impl AppMenu {
                 c.spec.is_enabled(&cx)
                     || (text_focus && TEXT_EDIT_ACTIONS.contains(&c.spec.action.as_str()))
             };
+            let changed = keys_changed || enabled != c.enabled;
             if enabled != c.enabled {
                 c.item.set_enabled(enabled);
                 c.enabled = enabled;
@@ -816,6 +858,7 @@ impl AppMenu {
                 }
             }
             let label = c.spec.label(&cx);
+            let changed = changed || label != c.label;
             if label != c.label {
                 // (Without one it has its own title, again too.)
                 c.item.set_text(&match &label {
@@ -830,6 +873,9 @@ impl AppMenu {
                     c.item.set_accelerator(chord.as_ref().and_then(accelerator));
                     c.chord = chord;
                 }
+            }
+            if changed && let Some(desktop) = desktop {
+                desktop.menu_changed(id, &c.spec, enabled, c.label.clone(), c.chord);
             }
         }
     }
@@ -1088,6 +1134,7 @@ fn line_invocation(lines: &[MenuLine], menu_id: &str) -> Option<Invocation> {
 struct Special {
     assign: Option<Submenu>,
     recent: Option<Submenu>,
+    footage: Option<Submenu>,
     recent_presets: Option<Submenu>,
     lines: Option<Submenu>,
 }
@@ -1191,6 +1238,8 @@ fn append_entries(
                 if title == OPEN_RECENT {
                     // Its items are the recent projects (AppMenu::set_recent).
                     special.recent = Some(sub.clone());
+                } else if title == IMPORT_RECENT {
+                    special.footage = Some(sub.clone());
                 } else if title == RECENT_PRESETS {
                     // AppMenu::sync_recent_presets fills it.
                     special.recent_presets = Some(sub.clone());
@@ -1405,6 +1454,40 @@ mod tests {
 
         assert_eq!(native_themes(false), (Theme::Dark, MenuTheme::Dark));
         assert_eq!(native_themes(true), (Theme::Light, MenuTheme::Light));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recent_footage_follows_the_file_menu_after_a_rebuild() {
+        use bae_ui_motion::import::RecentFootage;
+        let dir = tempfile::tempdir().unwrap();
+        let mut resources = bae_app::Resources::new();
+        resources.insert(RecentFootage::load(dir.path().join("recent.json"), 8));
+        let mut tree = app_menu_tree();
+        let mut bar = AppMenu::new(tree.clone(), HashSet::new()).unwrap();
+        bar.refresh(tree.clone(), HashSet::new(), true).unwrap();
+        // Rebuild one dropdown at a time after a language change.
+        for title in ["File", "Animation"] {
+            let previous = bar.footage.as_ref().unwrap().0.id().clone();
+            let (_, entries) = tree.menus.iter_mut().find(|(t, _)| t == title).unwrap();
+            entries.push(MenuEntry::Separator);
+            bar.refresh(tree.clone(), HashSet::new(), false).unwrap();
+            let file = dir.path().join(format!("{title}.png"));
+            resources
+                .get::<RecentFootage>()
+                .unwrap()
+                .imported(&Invocation::with_params(
+                    "item.import",
+                    serde_json::json!({"files":[{"path":file}]}),
+                ));
+            bar.sync_recent_footage(&resources);
+            let sub = &bar.footage.as_ref().unwrap().0;
+            assert_eq!(sub.id() != &previous, title == "File");
+            assert_eq!(
+                bar.contributed_invocation(sub.items()[0].id().as_ref()),
+                Some(RecentFootage::invocation(&file))
+            );
+        }
     }
 
     #[cfg(windows)]

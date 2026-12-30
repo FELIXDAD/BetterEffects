@@ -1418,6 +1418,11 @@ impl Transaction<'_> {
         self.undo_group = Some(group);
     }
 
+    /// The group it is part of ([`Transaction::join_undo_group`]).
+    pub fn undo_group(&self) -> Option<UndoGroup> {
+        self.undo_group
+    }
+
     /// Name the undo step (instead of the label the transaction started
     /// with); in a group, the name of the whole step.
     pub fn set_undo_label(&mut self, label: impl Into<String>) {

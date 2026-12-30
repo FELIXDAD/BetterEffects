@@ -108,13 +108,19 @@ fn animate_text_adds_an_animator_that_the_timeline_shows() {
         !got.iter().any(|g| g == "Fill Color"),
         "only what was added"
     );
-    // Add Text Selector and Remove All Text Animators act on the selected text layer.
+    // Add Text Selector adds to the animator something is selected in, else to one of its own
+    // (AE); Remove All Text Animators acts on the selected text layer.
+    let animators = |h: &H| bae_motion::text_animators::animators_of(&h.stage, &text);
+    let selectors = |h: &H, n: usize| {
+        bae_motion::text_animators::selectors_of(&h.stage, &animators(h)[n]).len()
+    };
+    let group = crate::session::group_id(&animators(&h)[0]).unwrap();
+    h.session().lock().selected_groups = vec![group];
     h.apply(&h.action(&mut tl, Invocation::new(ids::ADD_TEXT_SELECTOR)));
-    let a = bae_motion::text_animators::animators_of(&h.stage, &text);
-    assert_eq!(
-        bae_motion::text_animators::selectors_of(&h.stage, &a[0]).len(),
-        2
-    );
+    assert_eq!((animators(&h).len(), selectors(&h, 0)), (1, 2));
+    h.session().lock().selected_groups.clear();
+    h.apply(&h.action(&mut tl, Invocation::new(ids::ADD_TEXT_SELECTOR)));
+    assert_eq!((animators(&h).len(), selectors(&h, 1)), (2, 1));
     h.apply(&h.action(&mut tl, Invocation::new(ids::REMOVE_ALL_TEXT_ANIMATORS)));
     assert!(bae_motion::text_animators::animators_of(&h.stage, &text).is_empty());
     // The catalog greys what does not render yet.

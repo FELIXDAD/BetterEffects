@@ -705,3 +705,20 @@ fn match_grain_uses_the_selected_reference_on_the_gpu() {
     let out = Pixels::download(&gpu, &result);
     assert!(max_diff(&out, &flat, rect).0 > 0.02);
 }
+
+#[test]
+fn ae_generator_turbulent_dodge_preserves_translucent_black() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(16, 16);
+    let src = Pixels::new(rect, |_, _| [0., 0., 0., 0.5]);
+    let out = run(
+        &gpu,
+        F32,
+        builtin("ADBE AIF Perlin Noise 3D"),
+        vec![(26, Value::Int(11))],
+        &src,
+        rect,
+        1.,
+    );
+    assert_eq!(out.get(8, 8), [0., 0., 0., 0.5]);
+}

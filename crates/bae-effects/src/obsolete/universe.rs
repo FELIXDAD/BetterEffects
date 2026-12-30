@@ -47,11 +47,13 @@ pub(super) fn register(target: &Builtin, out: &mut Vec<Builtin>) {
             // keys out white instead of black; Tolerance drops more of the
             // near-background pixels while full signal stays opaque.
             let on = p.b(1);
-            let level = if on { p.f(3) / 100. } else { -10000. };
+            let tolerance = if on { p.f(3) / 100. } else { -10000. };
+            let white = on && p.b(2);
+            let level = if white { 1. - tolerance } else { tolerance };
             Translation::replace([
-                (30, Value::Int(if p.b(2) { 2 } else { 1 })),
+                (30, Value::Int(if white { 2 } else { 1 })),
                 (31, Value::Float(level)),
-                (32, Value::Float(if on { 1. - level } else { 1. })),
+                (32, Value::Float(if on { 1. - tolerance } else { 1. })),
                 (33, Value::Bool(on)),
                 (34, Value::Bool(on)),
             ])

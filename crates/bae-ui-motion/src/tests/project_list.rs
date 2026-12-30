@@ -283,3 +283,150 @@ fn a_box_scrolls_through_a_long_list() {
         times[300], times[599]
     );
 }
+
+#[test]
+fn gaps_reveal_in_composition_selects_the_use_and_keeps_a_visible_time() {
+    let mut h = Harness::new();
+    let (source, _, _) = h.comp_with_layers();
+    let (comp, _, _) = h.comp_with_layers();
+    let made = h.run(
+        "layer.create",
+        json!({"comp":comp,"kind":"pre_comp","source":source}),
+    );
+    let layer = PrimPath::new(made["path"].as_str().unwrap()).unwrap();
+    let start = Time::from_seconds(2.0);
+    h.run(
+        "layer.trim",
+        json!({"layers":[layer],"in_point":start,"out_point":Time::from_seconds(5.0)}),
+    );
+    let session = h.session();
+    session.lock().open_comp(&source);
+    let revision = h.stage.revision();
+    let pick = Invocation::with_params(
+        crate::actions::ids::GO_TO,
+        json!({"path":layer,"reveal_usage":true}),
+    );
+    let mut panel = ProjectPanel::default();
+    h.action(&mut panel, pick.clone());
+    {
+        let mut s = session.lock();
+        assert_eq!(s.active_comp.as_ref(), Some(&comp));
+        assert_eq!(s.selected_layers, [layer]);
+        assert_eq!(s.time(&comp), start);
+        s.set_time(
+            &query::comp_info(&h.stage, &comp).unwrap(),
+            Time::from_seconds(3.0),
+        );
+    }
+    h.action(&mut panel, pick);
+    assert_eq!(session.lock().time(&comp), Time::from_seconds(3.0));
+    assert_eq!(h.stage.revision(), revision);
+}
+
+#[test]
+fn icon_view_is_optional_and_stored_with_the_panel() {
+    let h = folders(["Shots".into()]);
+    let mut panel = ProjectPanel::default();
+    let labels = h.labels("project", &mut panel);
+    assert!(labels.iter().any(|label| label == "Icon View"));
+    assert_eq!(panel.save_state().unwrap()["icon_view"], false);
+}
+
+fn toggle_view(h: &Harness, panel: &mut ProjectPanel) {
+    drawn(h, panel, vec![]);
+    let at = pos2(686., panel.new_comp_button.unwrap().center().y);
+    click(h, panel, at);
+}
+
+#[test]
+fn icon_view_shares_picks_and_steps_by_one_grid_row() {
+    use crate::render_queue::keys;
+    let h = folders((0..10).map(|i| format!("Folder {i}")));
+    let mut panel = ProjectPanel::default();
+    toggle_view(&h, &mut panel);
+    assert_eq!(panel.save_state().unwrap()["icon_view"], true);
+    let shapes = drawn(&h, &mut panel, vec![]);
+    let first = place(&shapes, "Folder 0").center();
+    let next = place(&shapes, "Folder 1").center();
+    let below = place(&shapes, "Folder 4").center();
+    assert!(next.x > first.x && below.y > first.y);
+    click(&h, &mut panel, first);
+    assert_eq!(selected(&h), ["Folder 0"]);
+    h.action(&mut panel, Invocation::new(keys::SELECT_NEXT));
+    assert_eq!(selected(&h), ["Folder 4"]);
+    h.action(&mut panel, Invocation::new(keys::TWIRL_OPEN));
+    assert_eq!(selected(&h), ["Folder 5"]);
+    h.action(
+        &mut panel,
+        Invocation::with_params(keys::SELECT_PREVIOUS, json!({"add":true})),
+    );
+    assert_eq!(
+        selected(&h),
+        ["Folder 1", "Folder 2", "Folder 3", "Folder 4", "Folder 5"]
+    );
+    let origin = pos2((first.x + next.x) / 2., first.y);
+    drag(&h, &mut panel, origin, below, Modifiers::NONE);
+    assert_eq!(selected(&h), ["Folder 0", "Folder 4"]);
+    toggle_view(&h, &mut panel);
+    assert_eq!(panel.save_state().unwrap()["icon_view"], false);
+    assert_eq!(selected(&h), ["Folder 0", "Folder 4"]);
+}
+
+#[test]
+fn icon_view_folder_breadcrumb_and_zoom() {
+    let mut h = Harness::new();
+    let folder = h.run("folder.create", json!({"name":"Shots"}))["path"].clone();
+    h.run("folder.create", json!({"name":"Inside","parent":folder}));
+    let mut panel = ProjectPanel::default();
+    toggle_view(&h, &mut panel);
+    assert_eq!(shown(&h, &panel), ["Shots"]);
+    let at = place(&drawn(&h, &mut panel, vec![]), "Shots").center();
+    click(&h, &mut panel, at);
+    click(&h, &mut panel, at);
+    assert_eq!(shown(&h, &panel), ["Inside"]);
+    let top = place(&drawn(&h, &mut panel, vec![]), "Project").center();
+    click(&h, &mut panel, top);
+    assert_eq!(shown(&h, &panel), ["Shots"]);
+    let size = panel.save_state().unwrap()["icon_size"].as_f64().unwrap();
+    drawn(
+        &h,
+        &mut panel,
+        vec![
+            Event::PointerMoved(at),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0., 40.),
+                phase: egui::TouchPhase::Move,
+                modifiers: Modifiers::COMMAND,
+            },
+        ],
+    );
+    assert!(panel.save_state().unwrap()["icon_size"].as_f64().unwrap() > size);
+}
+
+#[test]
+fn returning_to_the_list_reveals_only_the_selected_icons_ancestors() {
+    use crate::render_queue::keys;
+    let mut h = folders(["Shots".into(), "Other".into()]);
+    h.run("folder.create", json!({"name":"Inside","parent":"/Shots"}));
+    h.run("folder.create", json!({"name":"Hidden","parent":"/Other"}));
+    let path = |name| PrimPath::new(name).unwrap();
+    let mut panel = ProjectPanel::default();
+    drawn(&h, &mut panel, vec![]);
+    h.session().lock().selected_items = vec![path("/Shots"), path("/Other")];
+    h.action(&mut panel, Invocation::new(keys::TWIRL_CLOSED));
+    assert_eq!(shown(&h, &panel), ["Other", "Shots"]);
+    // The info area also draws the first selected name. Click the tile, not that label.
+    h.session().lock().selected_items.clear();
+    toggle_view(&h, &mut panel);
+    let at = place(&drawn(&h, &mut panel, vec![]), "Shots").center();
+    click(&h, &mut panel, at);
+    click(&h, &mut panel, at);
+    assert_eq!(shown(&h, &panel), ["Inside"]);
+    let child = place(&drawn(&h, &mut panel, vec![]), "Inside").center();
+    click(&h, &mut panel, child);
+    toggle_view(&h, &mut panel);
+    let mut other = ProjectPanel::default();
+    drawn(&h, &mut other, vec![]);
+    assert_eq!(shown(&h, &other), ["Other", "Shots", "Inside"]);
+}

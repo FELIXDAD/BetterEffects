@@ -828,3 +828,43 @@ fn a_dragged_end_lands_on_a_frame_beside_footage_that_ends_between_two() {
     h.apply(&r);
     assert_eq!(out(&h, &film) / frame, 96.0);
 }
+
+#[test]
+fn gaps_pan_behind_slips_the_trimmed_body_unless_alt_is_held() {
+    let mut h = H::new();
+    let comp = h.comp.clone();
+    let inner = path(&h.run("comp.create", json!({"width": 64, "height": 64, "fps": 30}))["path"]);
+    h.session().lock().open_comp(&comp);
+    let pre = path(
+        &h.run(
+            "layer.create",
+            json!({"comp": comp, "kind": "pre_comp", "source": inner}),
+        )["path"],
+    );
+    h.run(
+        "layer.trim",
+        json!({"layers": [pre], "in_point": 2 * SEC, "out_point": 5 * SEC}),
+    );
+    let tools = crate::tools::SharedTools::default();
+    tools.lock().set(crate::tools::Tool::PanBehind);
+    h.resources.insert(tools);
+    let mut tl = TimelinePanel::default();
+    h.session().lock().selected_layers = vec![pre.clone()];
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let b = bar_rect(&tl, &pre);
+
+    let from = pos2(x_of(&tl, 4.0), b.center().y);
+    let to = pos2(x_of(&tl, 3.0), b.center().y);
+    let r = h.drag(&mut tl, from, to, Modifiers::NONE);
+    assert_eq!(r.invocations[0].id, "layer.slip");
+    h.apply(&r);
+    let t = query::layer_timing(&h.stage, &pre);
+    assert_eq!((t.in_point, t.out_point), (Time(2 * SEC), Time(5 * SEC)));
+    assert_eq!(t.start_time, Time(-SEC));
+    h.undo();
+    assert_eq!(query::layer_timing(&h.stage, &pre).start_time, Time::ZERO);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let r = h.drag(&mut tl, from, to, alt());
+    assert_eq!(r.invocations[0].id, "layer.shift_time");
+}

@@ -130,22 +130,19 @@ pub(crate) fn install(app: &mut bae_app::AppBuilder, desktop: Desktop) {
     let reqs = Requests::default();
     app.insert_resource(reqs.clone());
     let menus = Menus::of(app);
-    let actions: Arc<dyn ActionHandler> = Arc::new(Actions {
-        desktop,
-        reqs,
-        menus,
-    });
+    let _ = desktop.0.commands.items.set(menus.items.clone());
+    app.insert_resource(menus);
+    let actions: Arc<dyn ActionHandler> = Arc::new(Actions { desktop, reqs });
     let _ = app.register_arc("bae.script.application", actions);
 }
 
 struct Actions {
     desktop: Desktop,
     reqs: Requests,
-    menus: Menus,
 }
-/// What the menu bar looks at to grey items, so `executeCommand` and Quick Apply
-/// run only what the user could click.
-pub(crate) struct Menus {
+/// The menu items and what the menu bar looks at to grey them, so `executeCommand` and Quick
+/// Apply run only what the user could click (an app resource).
+pub struct Menus {
     items: Arc<Registry<MenuItemSpec>>,
     /// Weak: this handler is in that registry (a strong one would keep the
     /// app's handlers, the script desktop and the session alive for ever).
@@ -167,7 +164,8 @@ impl Menus {
     /// the kind of the panel in front.
     pub(crate) fn look<R>(
         &self,
-        cx: &PanelContext<'_>,
+        stage: &bae_model::Stage,
+        resources: &bae_app::Resources,
         front: Option<&str>,
         look: impl FnOnce(&RegistrySnapshot<MenuItemSpec>, &MenuContext<'_>) -> R,
     ) -> Option<R> {
@@ -179,24 +177,51 @@ impl Menus {
             &self.infos.snapshot(),
             &self.panels.snapshot(),
         );
-        let mcx = MenuContext::new(cx.stage, cx.resources, crate::menus::WORKSPACE)
+        let mcx = MenuContext::new(stage, resources, crate::menus::WORKSPACE)
             .with_actions(&actions)
             .with_focused(front)
             .with_generation(LOOKS.fetch_sub(1, Ordering::Relaxed));
         Some(look(&self.items.snapshot(), &mcx))
     }
 
-    fn enabled(&self, cx: &PanelContext<'_>, item: &crate::catalog::Item, params: &Value) -> bool {
-        let found = self.look(cx, None, |items, mcx| {
-            items.iter().any(|e| {
-                let spec = e.item();
-                spec.title == item.title
+    /// What a script's menu command of number `id` does now, as part of the undo `step`. As in
+    /// AE, one that is greyed or that there is not does nothing.
+    pub fn chosen(
+        &self,
+        stage: &bae_model::Stage,
+        resources: &bae_app::Resources,
+        id: u64,
+        step: bae_model::UndoGroup,
+    ) -> Option<Invocation> {
+        let Some(item) = super::menu_command(id) else {
+            // Contributions can be removed or disabled after the script listed them.
+            return self.look(stage, resources, None, |items, cx| {
+                items
+                    .iter()
+                    .map(|e| e.item())
+                    .find(|spec| {
+                        u64::from(spec.script_id) == id
+                            && !spec.is_placeholder
+                            && spec.is_enabled(cx)
+                    })
+                    .map(|spec| bae_ui::action::part_of(spec.invocation(), step))
+            })?;
+        };
+        let params = match item.params {
+            "" => Value::Null,
+            params => serde_json::from_str(params).expect("catalog params are JSON"),
+        };
+        let title = crate::catalog::shown_title(item.title);
+        let found = self.look(stage, resources, None, |items, cx| {
+            items.iter().map(|e| e.item()).any(|spec| {
+                spec.title == title
                     && spec.action == item.action
-                    && spec.params == *params
-                    && spec.is_enabled(mcx)
+                    && spec.params == params
+                    && spec.is_enabled(cx)
             })
         });
-        found == Some(true)
+        (found == Some(true))
+            .then(|| bae_ui::action::part_of(Invocation::with_params(item.action, params), step))
     }
 }
 impl Actions {
@@ -219,21 +244,26 @@ impl Actions {
                     args,
                 )))
             }
-            Some("menu") => {
-                let id = args["id"].as_u64().ok_or("expected menu command id")?;
-                let item = super::menu_command(id).ok_or("unknown menu command")?;
-                let params = if item.params.is_empty() {
-                    Value::Null
-                } else {
-                    serde_json::from_str(item.params).map_err(|e| e.to_string())?
+            Some("menuCommands") => {
+                let fallback;
+                let keys = match cx.keymap {
+                    Some(keys) => keys,
+                    None => {
+                        fallback = bae_ui::presets::ae_keymap();
+                        &fallback
+                    }
                 };
-                // Like AE: a greyed command does nothing.
-                if self.menus.enabled(cx, &item, &params) {
-                    let menu = bae_ui::Invocation::with_params(item.action, params);
-                    let menu = bae_ui::action::part_of(menu, w.step);
-                    cx.invoke_with(&menu.id, menu.params);
-                }
-                Ok(Some(Value::Null))
+                cx.resources
+                    .get::<Menus>()
+                    .ok_or("menu registry unavailable")?
+                    .look(
+                        cx.stage,
+                        cx.resources,
+                        cx.focused_panel.map(|p| p.kind()),
+                        |items, mcx| self.desktop.0.commands.list(items, Some((mcx, keys))),
+                    )
+                    .map(Some)
+                    .ok_or_else(|| "menu registry unavailable".into())
             }
             Some("save") => {
                 let path = self.desktop.save_target(args)?;

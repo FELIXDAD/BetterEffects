@@ -1111,6 +1111,18 @@ impl Dock {
         self.frame(self.focused?)?.active_panel()
     }
 
+    /// No panel is in front any more; the frame that was.
+    pub(crate) fn take_focus(&mut self) -> Option<FrameId> {
+        self.focused.take()
+    }
+
+    /// `frame` is in front again, unless another is by now.
+    pub(crate) fn give_focus(&mut self, frame: FrameId) {
+        if self.focused.is_none() && self.frame(frame).is_some() {
+            self.focused = Some(frame);
+        }
+    }
+
     /// The floating window drawn in the app's own at `at`, as last drawn. (AE's are windows of the
     /// system's: what closes one of those closes this one, not the app.)
     pub fn floating_at(&self, ctx: &egui::Context, at: Pos2) -> Option<u32> {

@@ -377,9 +377,15 @@ fn crypto_pick(
         let Some(info) = frame.layers.get(&layer.path) else {
             continue;
         };
-        let Some(effect) = layer.effects.iter().find(|e| {
-            e.enabled && e.match_name == "Cryptomatte" && shown.effects.contains(&e.path)
-        }) else {
+        let mut pickers = layer
+            .effects
+            .iter()
+            .filter(|e| e.enabled && e.match_name == "Cryptomatte");
+        let Some(effect) = pickers
+            .clone()
+            .find(|e| shown.effects.contains(&e.path))
+            .or_else(|| pickers.find(|e| e.param(3).and_then(Value::as_bool) == Some(true)))
+        else {
             continue;
         };
         let mut sel: CryptoSelection = exr_controls::read(effect.param(1));
@@ -387,36 +393,39 @@ fn crypto_pick(
         let Some(group) = kept.or(info.crypto.first()) else {
             continue;
         };
-        if ui.input(|i| i.pointer.primary_pressed()) {
-            let Some(q) = Plane::of(layer).under(view, pos, 0.0) else {
-                continue;
-            };
-            if q.is_finite()
-                && let Some(id) = info.pick(group, [q.x.floor() as i32, q.y.floor() as i32])
-            {
-                if kept.is_none() {
+        let id = Plane::of(layer)
+            .under(view, pos, 0.0)
+            .filter(|q| q.is_finite())
+            .and_then(|q| info.pick(group, [q.x.floor() as i32, q.y.floor() as i32]));
+        // Merely enabling Selection Mode must not trap the Selection tool.
+        if id.is_none() && !shown.effects.contains(&effect.path) {
+            continue;
+        }
+        if let Some(id) = id
+            && ui.input(|i| i.pointer.primary_pressed())
+        {
+            if kept.is_none() {
+                sel.objects.clear();
+            }
+            sel.layer = group.name.clone();
+            let modifiers = ui.input(|i| i.modifiers);
+            if modifiers.alt {
+                sel.objects.remove(&id);
+            } else {
+                if !modifiers.shift {
                     sel.objects.clear();
                 }
-                sel.layer = group.name.clone();
-                let modifiers = ui.input(|i| i.modifiers);
-                if modifiers.alt {
-                    sel.objects.remove(&id);
-                } else {
-                    if !modifiers.shift {
-                        sel.objects.clear();
-                    }
-                    sel.objects.insert(id);
-                }
-                common::apply_edit(
-                    cx,
-                    session,
-                    &effect.path,
-                    &param_attr(1),
-                    now,
-                    Edit::Commit(exr_controls::value(&sel)),
-                );
-                ui.ctx().request_repaint();
+                sel.objects.insert(id);
             }
+            common::apply_edit(
+                cx,
+                session,
+                &effect.path,
+                &param_attr(1),
+                now,
+                Edit::Commit(exr_controls::value(&sel)),
+            );
+            ui.ctx().request_repaint();
         }
         return Some(PointsFrame {
             owns: true,

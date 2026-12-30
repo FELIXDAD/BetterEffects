@@ -4,52 +4,30 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use bae_market::catalog::{Kind, Remote};
-use bae_market::{Installed, Listing};
-use bae_plugin::manifest::MARKET_CATEGORIES;
+use bae_market::Installed;
+use bae_market::catalog::Remote;
 use bae_ui::files::{OpenRequest, SharedFilePicker};
-use bae_ui::i18n::{Lang, lang};
+use bae_ui::i18n::lang;
 use bae_ui::icons::{self, Icon};
 use bae_ui::theme::{self, color};
 use bae_ui::{Accessible as _, Invocation, Panel, PanelContext, dialog, tr, widgets};
 use egui::{Align, Color32, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
 use crate::service::{Picture, SMALL, Service};
+use crate::shelves::{self, On};
 
 pub(crate) const SIDE_W: f32 = 176.0;
 const BAR_H: f32 = 44.0;
 const ENTRY_H: f32 = 26.0;
+/// Below the kinds: the way to the guide.
+const FOOT_H: f32 = 38.0;
 pub(crate) const PAD: f32 = 18.0;
-
-/// All plug-ins, those of a kind, or of those the ones in a category.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) struct Shelf {
-    pub kind: Option<Kind>,
-    pub category: Option<&'static str>,
-}
-
-impl Shelf {
-    pub fn has(&self, listing: &Listing) -> bool {
-        (self.kind.is_none_or(|kind| listing.kind == kind))
-            && (self
-                .category
-                .is_none_or(|category| listing.category == category))
-    }
-}
-
-/// The kinds, as they are listed on the left.
-const KINDS: &[(Kind, &str)] = &[
-    (Kind::Effect, "Effects"),
-    (Kind::Preset, "Animation Presets"),
-    (Kind::Script, "Script Tools"),
-    (Kind::Template, "Project Templates"),
-];
 
 /// What the right side shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
-    /// Those on a shelf.
-    Found(Shelf),
+    /// Those of a group, a kind or a category.
+    Found(On),
     Installed,
     /// One plug-in, by its id.
     One(String),
@@ -75,7 +53,7 @@ impl MarketPanel {
         let installed = state.and_then(|s| s["installed"].as_bool()) == Some(true);
         let page = match installed {
             true => Page::Installed,
-            false => Page::Found(Shelf::default()),
+            false => Page::Found(On::All),
         };
         Self {
             before: page.clone(),
@@ -143,32 +121,14 @@ impl MarketPanel {
 
 /// The name of an installed plug-in in the user's language.
 pub(crate) fn name_of(plugin: &Installed) -> &str {
-    let zh = (lang() == Lang::Zh)
-        .then(|| plugin.locale.get(&["plugin", "name"]))
-        .flatten();
-    zh.unwrap_or(&plugin.manifest.plugin.name)
-}
-
-pub(crate) fn category_title(category: &str) -> &'static str {
-    match category {
-        "stylize" => "Stylize",
-        "blur-sharpen" => "Blur & Sharpen",
-        "color" => "Color Correction",
-        "distort" => "Distort",
-        "generate" => "Generate",
-        "transition" => "Transition",
-        "text" => "Text",
-        "motion" => "Motion",
-        "template" => "Project Templates",
-        "workflow" => "Script Tools",
-        _ => "Other",
-    }
+    let theirs = plugin.locale.get(&["plugin", "name"]);
+    theirs.unwrap_or(&plugin.manifest.plugin.name)
 }
 
 impl Panel for MarketPanel {
     fn search(&mut self, text: &str) {
         self.search = text.to_owned();
-        self.page = Page::Found(Shelf::default());
+        self.page = Page::Found(On::All);
     }
 
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
@@ -195,7 +155,22 @@ impl Panel for MarketPanel {
             .vline(side.right() + 0.5, whole.y_range(), line);
         ui.painter()
             .hline(right.x_range(), bar.bottom() - 0.5, line);
-        self.side_ui(&mut ui.new_child(UiBuilder::new().max_rect(side)), &service);
+        let foot = Rect::from_min_max(pos2(side.left(), side.bottom() - FOOT_H), side.max);
+        let list = Rect::from_min_max(side.min, foot.right_top());
+        let mut list_ui = ui.new_child(UiBuilder::new().max_rect(list));
+        list_ui.set_clip_rect(list.intersect(ui.clip_rect()));
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .id_salt("market kinds")
+            .show(&mut list_ui, |ui| self.side_ui(ui, &service));
+        ui.painter().hline(foot.x_range(), foot.top() + 0.5, line);
+        let mut foot_ui = ui.new_child(UiBuilder::new().max_rect(foot.shrink2(vec2(0.0, 6.0))));
+        let submit = side_entry(&mut foot_ui, tr("Submit a Plug-in"), None, false);
+        let help = "Make your own effects, presets, templates and scripts, and put them into the market. The guide opens in the browser.";
+        if submit.on_hover_text(tr(help)).clicked() {
+            let guide = bae_platform::links::plug_in_guide(lang().tag());
+            ui.ctx().open_url(egui::OpenUrl::new_tab(guide));
+        }
         if self.bar_ui(&mut ui.new_child(UiBuilder::new().max_rect(bar))) {
             let request = OpenRequest {
                 title: tr("Install Plug-in").to_owned(),
@@ -211,7 +186,7 @@ impl Panel for MarketPanel {
         let mut page = ui.new_child(UiBuilder::new().max_rect(page));
         page.set_clip_rect(page.max_rect().intersect(ui.clip_rect()));
         match self.page.clone() {
-            Page::Found(shelf) => self.cards_ui(&mut page, &service, shelf),
+            Page::Found(on) => self.cards_ui(&mut page, &service, on),
             Page::Installed => self.installed_ui(&mut page, &service),
             Page::One(id) => self.details_ui(&mut page, &service, &id),
         }
@@ -238,32 +213,25 @@ impl Panel for MarketPanel {
 
 impl MarketPanel {
     fn side_ui(&mut self, ui: &mut Ui, service: &Arc<Service>) {
-        let (updates, there) = {
-            let state = service.state();
-            let all = state.catalog.iter().flat_map(|k| &k.plugins);
-            let all: Vec<_> = all.filter(|p| p.newest().is_some()).collect();
-            let on = |kind, category| {
-                let shelf = Shelf {
-                    kind: Some(kind),
-                    category,
-                };
-                (shelf, all.iter().filter(|p| shelf.has(p)).count())
-            };
-            let kinds = KINDS.iter().map(|(kind, title)| {
-                let categories = MARKET_CATEGORIES.iter().map(|c| on(*kind, Some(*c)));
-                let categories = categories.filter(|(_, n)| *n > 0);
-                (*title, on(*kind, None), categories.collect::<Vec<_>>())
-            });
-            let there: Vec<_> = kinds.filter(|(_, (_, n), _)| *n > 0).collect();
-            (state.updates.len(), there)
-        };
-        ui.spacing_mut().item_spacing.y = 1.0;
-        ui.add_space(10.0);
-        let all = there.iter().map(|(_, (_, n), _)| n).sum::<usize>();
         let shown = match &self.page {
             Page::One(_) => self.before.clone(),
             page => page.clone(),
         };
+        let on = match &shown {
+            Page::Found(on) => on.clone(),
+            _ => On::All,
+        };
+        let (updates, all, lines) = {
+            let state = service.state();
+            let catalog = state.catalog.as_ref();
+            let listed = catalog.iter().flat_map(|k| &k.plugins);
+            let listed: Vec<_> = listed.filter(|p| p.newest().is_some()).collect();
+            let groups = catalog.map_or_else(Vec::new, |catalog| shelves::groups(catalog));
+            let lines = shelves::lines(&groups, &listed, &on);
+            (state.updates.len(), listed.len(), lines)
+        };
+        ui.spacing_mut().item_spacing.y = 1.0;
+        ui.add_space(10.0);
         let mut go = None;
         let mut entry = |ui: &mut Ui, text: &str, count: Option<(usize, bool)>, page: Page| {
             if side_entry(ui, text, count, shown == page).clicked() {
@@ -274,27 +242,15 @@ impl MarketPanel {
             ui,
             tr("All Plug-ins"),
             Some((all, false)),
-            Page::Found(Shelf::default()),
+            Page::Found(On::All),
         );
         let marked = (updates > 0).then_some((updates, true));
         entry(ui, tr("Installed"), marked, Page::Installed);
         ui.add_space(12.0);
         side_heading(ui, tr("Kinds"));
-        let open = match &shown {
-            Page::Found(shelf) => shelf.kind,
-            _ => None,
-        };
-        for (title, (shelf, n), categories) in there {
-            entry(ui, tr(title), Some((n, false)), Page::Found(shelf));
-            // (What is in one that is open, if that is of more than one sort.)
-            if shelf.kind != open || categories.len() < 2 {
-                continue;
-            }
-            for (shelf, n) in categories {
-                let title = shelf.category.map_or("", category_title);
-                let title = format!("    {}", tr(title));
-                entry(ui, &title, Some((n, false)), Page::Found(shelf));
-            }
+        for line in lines {
+            let title = format!("{}{}", "    ".repeat(line.depth), line.title);
+            entry(ui, &title, Some((line.count, false)), Page::Found(line.on));
         }
         if let Some(page) = go {
             self.page = page;
@@ -315,7 +271,7 @@ impl MarketPanel {
         widgets::search_field(&mut ui, &mut self.search, width);
         // Whoever types looks for something, whatever is shown.
         if self.search != before && !matches!(self.page, Page::Found(_)) {
-            self.page = Page::Found(Shelf::default());
+            self.page = Page::Found(On::All);
         }
         let button = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             dialog::pill(ui, tr("Install from File..."), false, true).clicked()
@@ -348,13 +304,11 @@ fn side_entry(ui: &mut Ui, text: &str, count: Option<(usize, bool)>, on: bool) -
     };
     p.rect_filled(inner, 4.0, fill);
     let ink = if on { color::TEXT_STRONG } else { color::TEXT };
-    p.text(
-        inner.left_center() + vec2(10.0, 0.0),
-        egui::Align2::LEFT_CENTER,
-        text,
-        theme::body(),
-        ink,
-    );
+    // (A long word of another language ends in “…”, before the number.)
+    let room = inner.width() - 10.0 - if count.is_some() { 34.0 } else { 8.0 };
+    let words = crate::cards::lines(p, text, room, 1, ink);
+    let at = inner.left_center() + vec2(10.0, -words.size().y / 2.0);
+    p.galley(at, words, ink);
     if let Some((n, wants)) = count {
         let galley = p.layout_no_wrap(n.to_string(), theme::small(), Color32::WHITE);
         let center = inner.right_center() - vec2(14.0, 0.0);

@@ -1,4 +1,6 @@
 fn cc_overbrights(c:vec4f,px:BaePixel)->vec4f {
+    // Integer projects have no over-range footage to flag, including in Solid modes.
+    if (frame.flags & BAE_FRAME_FLOAT)==0u {return c;}
     let rgb=bae_unpremultiply(c).rgb;
     let hot=rgb>vec3f(1.0);
     var flagged=any(hot);

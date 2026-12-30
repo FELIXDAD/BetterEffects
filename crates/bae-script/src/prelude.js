@@ -281,7 +281,17 @@
         }
         var open = at === undefined ? props.size || CONTAINERS.indexOf(c._m) >= 0
           : wanted.some(function (p) { return p === at || p.indexOf(at + "/") === 0; });
-        if (open) visit(c._children());
+        if (!open) continue;
+        var start = out.length;
+        visit(c._children());
+        if (out.length === start) continue;
+        if (c._m === "ADBE FreePin3 Mesh Atom") {
+          __lib.selectedMesh(c, out, start, groups, selectedProps());
+        } else if (c._m === "ADBE FreePin3" && !groups.has(at)) {
+          // A click in the viewer only stores the pin row, unlike a script
+          // selection. Expose its effect without also selecting it for Delete.
+          out.splice(start, 0, c);
+        }
       }
     })(layer._groups());
     // (What the tree does not show.)
@@ -1051,6 +1061,14 @@
             return add({ kind: type === "comp" ? "pre_comp" : "footage", source: item._p, duration: d });
           },
           byName: function (n) { return comp.layer(n); },
+          unprecompose: function (indices, allowChanges) {
+            var layers = indices.map(function (i) {
+              var row = Number.isInteger(i) && member(layersOf(comp._p), i - 1);
+              if (!row) throw new RangeError("invalid layer index");
+              return row.path;
+            });
+            return H("invoke", { id: "layer.unprecompose", params: { layers: layers, allow_changes: allowChanges === true } }).paths.map(function (p) { return mkLayer(p); });
+          },
           precompose: function (indices, name, moveAllAttributes) {
             var layers = indices.map(function (i) {
               var row = Number.isInteger(i) && member(layersOf(comp._p), i - 1);
@@ -2756,9 +2774,10 @@
     get propertyDepth() { return 0; },
     // BAE: the item's or layer's path in the project (`bae.commands.invoke`).
     get primPath() { return this._p; },
-    get inPoint() { return this._i().inPoint; },
+    // (One that goes backwards begins at its later end.)
+    get inPoint() { var i = this._i(); return i.stretch < 0 ? i.outPoint : i.inPoint; },
     set inPoint(v) { layerSetter("inPoint").call(this, v); },
-    get outPoint() { return this._i().outPoint; },
+    get outPoint() { var i = this._i(); return i.stretch < 0 ? i.inPoint : i.outPoint; },
     set outPoint(v) { layerSetter("outPoint").call(this, v); },
     get startTime() { return this._i().startTime; },
     set startTime(v) { layerSetter("startTime").call(this, v); },
@@ -3177,8 +3196,9 @@
     layerByPath: function (path) { return mkLayer(path); },
     get rootFolder() { return new FolderItem("/"); },
     get activeItem() {
-      var c = H("context").activeComp;
-      return c ? new CompItem(c) : null;
+      var context = H("context");
+      if (context.activeComp) return new CompItem(context.activeComp);
+      return context.selectedItems.length === 1 ? mkItem(context.selectedItems[0]) : null;
     },
     get selection() { return Array.from(selectedItems()).map(function (p) { return mkItem(p); }); },
     get file() { return null; },

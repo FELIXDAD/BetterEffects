@@ -782,9 +782,12 @@
     // Not the undo steps: the script's own is among them.
     if (target === 1412 || target === 1415) host("post",{op:"purge"});
   };
+  g.bae.menuCommands = function () {
+    return typeof __uiWait === "function" && !g.__unattended ? desktop("menuCommands") : host("menuCommands");
+  };
   g.app.findMenuCommandId = function (name) {return host("menuId",{name:String(name)});};
-  // Edit's Copy, Cut, Paste and Duplicate run in this run's transaction (the
-  // script reads the result at once); other commands in the app.
+  // Edit's Copy, Cut, Paste and Duplicate run in this run's transaction, other
+  // commands in the app, and the script waits for them: it reads the result at once.
   g.app.executeCommand = function (id) {
     var args = {id:Number(id)};
     var done = typeof __hostValue === "function" ? __hostValue("scriptCommand", args)

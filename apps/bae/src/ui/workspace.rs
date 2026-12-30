@@ -1529,6 +1529,16 @@ impl Workspace {
         self.workbench.take_invocations()
     }
 
+    /// [`bae_ui::Workbench::step_back`].
+    pub fn step_back(&mut self, id: &str) -> Option<bae_ui::dock::FrameId> {
+        self.workbench.step_back(id)
+    }
+
+    /// [`bae_ui::Workbench::step_forward`].
+    pub fn step_forward(&mut self, frame: bae_ui::dock::FrameId) {
+        self.workbench.step_forward(frame);
+    }
+
     /// Lets the focused panel and the workbench handle `inv`; returns it back if the
     /// shell has to (undo/redo, application actions, model commands).
     pub fn handle(
@@ -1573,6 +1583,46 @@ impl Workspace {
             inv.params["auto_key"] = true.into();
         }
         Some(inv)
+    }
+
+    /// Show the result of the transaction, including errors applying the
+    /// tree after the AE file was successfully decoded.
+    pub fn command_result(
+        &mut self,
+        resources: &Resources,
+        inv: &Invocation,
+        (outcome, output): (crate::document::Outcome, serde_json::Value),
+    ) -> crate::document::Outcome {
+        use crate::document::Outcome;
+        use bae_ui::dialog::{Alert, AlertKind};
+
+        if inv.id == "ae.import"
+            && let Some(file) = inv.params["file"].as_str()
+        {
+            match &outcome {
+                Outcome::Failed(error) => {
+                    let path = std::path::Path::new(file);
+                    let message = if crate::files::is_ae_project(path) {
+                        crate::files::open_error(path, &anyhow::anyhow!("{error}"))
+                    } else {
+                        error.to_string()
+                    };
+                    self.alert(PendingAlert::new(Alert::ok(AlertKind::Error, message)));
+                }
+                Outcome::Changed | Outcome::Unchanged => {
+                    if let Some(dialogs) = resources.get::<bae_ui_motion::SharedDialogs>() {
+                        match serde_json::from_value(output) {
+                            Ok(report) => dialogs.ae_project_imported(report),
+                            Err(error) => {
+                                tracing::warn!("cannot display AE import report: {error}")
+                            }
+                        }
+                    }
+                }
+                Outcome::ReadOnly | Outcome::Unknown => {}
+            }
+        }
+        outcome
     }
 
     /// The menus modules contributed (`Registry<MenuItemSpec>`), for the active

@@ -1927,6 +1927,50 @@ fn commands_cannot_point_footage_at_a_file() {
     );
 }
 
+#[test]
+fn session_locates_caught_object_errors_without_disclosing_arguments_or_keys() {
+    if std::env::var("BAE_SCRIPT_ENGINE").is_ok_and(|v| v == "quickjs") {
+        return;
+    }
+    let mut fx = Fx::new();
+    let mut run = |source| fx.script(source, json!({"session":"extension"}));
+    let caught = run(r#"
+        function startPanel() {
+            return app.project.probeMissing.settings;
+        }
+        try { app.project.optionalFeature.present; } catch (e) {}
+        try { app.project.anotherProbe.present; } catch (e) {}
+        try { startPanel("private-value"); } catch (e) { alert("0" + e); }
+        try { app.project.afterAlert.present; } catch (e) {}
+        "caught"
+    "#);
+    assert_eq!(caught.error, None);
+    assert_eq!(caught.result, "caught");
+    assert_eq!(caught.alerts, ["0TypeError: undefined is not an object"]);
+    let at = caught.error_at.unwrap();
+    for word in [
+        "first access error",
+        "optionalFeature",
+        "last before alert",
+        "startPanel",
+        "line 3",
+        "app.project.probeMissing",
+        "undefined",
+        "settings",
+    ] {
+        assert!(at.contains(word), "{at}");
+    }
+    assert!(!at.contains("private-value"));
+    assert!(!at.contains("anotherProbe") && !at.contains("afterAlert"));
+    let failed =
+        run(r#"function writePanel(){ var q = null; q["private-key"] = 1; } writePanel()"#);
+    assert!(failed.error.unwrap().contains("null is not an object"));
+    let at = failed.error_at.unwrap();
+    assert!(at.contains("writePanel") && at.contains("null"), "{at}");
+    assert!(!at.contains("private-key"));
+    assert_eq!(run("42").error_at, None);
+}
+
 /// A session keeps what its runs define (CEP panels: the host script, then
 /// each `evalScript`); other sessions do not see it; closing ends it. Each
 /// run is its own undo step.
@@ -3560,8 +3604,8 @@ fn puppet_pins_are_properties() {
     assert_eq!(
         out,
         norm(json!([
-            "Puppet tip 2 Puppet Pin 3",
-            "Puppet tip 2/Position Puppet Pin 3/Position",
+            "Puppet net tip 2 Puppet Pin 3",
+            "Puppet net tip 2/Position Puppet Pin 3 Puppet Pin 3/Position",
             "Transform/Position Transform/Opacity",
             true
         ]))
@@ -5981,4 +6025,36 @@ fn markers_of_stretched_layers_are_as_long_as_in_the_comp() {
             20.0
         ])
     );
+}
+
+#[test]
+fn unprecompose_by_index_returns_the_new_layers_and_preserves_the_source() {
+    let mut fx = Fx::new();
+    let out = fx.ok(r#"
+        var p=app.project, c=p.items.addComp("Film",64,64,1,2,24);
+        var source=p.items.addComp("Source",64,64,1,2,24);
+        source.layers.addSolid([1,0,0],"Red",32,32,1,2);
+        c.layers.add(source);
+        c.layers.add(source);
+        var added=c.layers.unprecompose([1]);
+        [added.length,added[0].name,c.numLayers,c.layer(2).source.name,source.numLayers]
+    "#);
+    assert_eq!(out, json!([1.0, "Red", 2.0, "Source", 1.0]));
+}
+
+#[test]
+fn expand_change_script_requires_explicit_consent() {
+    let result = Fx::new().ok(r#"
+        var p=app.project, c=p.items.addComp("Film",64,64,1,2,24);
+        var source=p.items.addComp("Source",64,64,1,2,24);
+        source.layers.addSolid([1,0,0],"Red",32,32,1,2);
+        var layer=c.layers.add(source), refused=false;
+        layer.opacity.setValue(50);
+        try { c.layers.unprecompose([1]); }
+        catch(e) { refused=String(e).indexOf("opacity") !== -1; }
+        var original=c.layer(1).source.name;
+        var added=c.layers.unprecompose([1],true);
+        [refused,original,added[0].name,source.numLayers]
+    "#);
+    assert_eq!(result, json!([true, "Source", "Red", 1.0]));
 }

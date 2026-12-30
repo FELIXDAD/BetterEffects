@@ -157,6 +157,8 @@ pub enum Dialog {
     StylesLacking(styles_lacking::StylesLacking),
     /// Delete's question for project items in use (Project panel, Flowchart).
     DeleteItems(Box<delete_items::DeleteItems>),
+    /// Visual changes and external children whose parent will become a null.
+    Unprecompose(crate::unprecompose::Confirmation),
     /// AE's warning after a paint or Roto Brush drag in the Composition panel
     /// (`never`: Show Warning: Never Again is chosen; `layer`: the one under
     /// the pointer).
@@ -200,8 +202,6 @@ pub struct Dialogs {
     pub light: LightSettingsMemory,
     /// Pre-compose options.
     pub precompose: PrecomposeMemory,
-    /// File ▸ Import ▸ AE Project: the report being worked out.
-    pub(crate) ae_report: Option<ae_import::Pending>,
     /// The paint tools' warning was shown this session (AE: Once Per Session).
     pub(crate) layer_panel_tools_warned: bool,
     /// Its Never Again (remembered across runs).
@@ -879,7 +879,6 @@ impl bae_ui::DialogHost for MotionDialogs {
                 .or_else(|| d.frame_checks.next_notice())
                 .or_else(|| project_fonts::warning(&mut d.pending_fonts))
                 .or_else(|| missing_footage::warning(&mut d.pending_footage, ctx, cx))
-                .or_else(|| ae_import::ready(&mut d.ae_report))
                 .or_else(|| {
                     d.decoder_queue
                         .pop_front()
@@ -946,6 +945,7 @@ impl bae_ui::DialogHost for MotionDialogs {
             Dialog::PackageProject(d) => d.ui(ctx, cx),
             Dialog::PhotoshopLayers(d) => d.ui(ctx, cx),
             Dialog::DeleteItems(d) => d.ui(ctx, cx),
+            Dialog::Unprecompose(confirmation) => confirmation.show(ctx, cx, &session),
             Dialog::ReplaceFiles(d) => d.ui(ctx, cx),
             Dialog::StylesLacking(d) => d.ui(ctx, cx),
             Dialog::LayerPanelTools { never, layer } => {

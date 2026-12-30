@@ -98,6 +98,7 @@ pub(super) fn menu(levels: &[MenuPos]) -> Vec<(String, MenuItemSpec)> {
             (
                 id,
                 MenuItemSpec::new(&["Layer", "Layer Styles"], item.title, ACTION)
+                    .script_number(bae_catalog::script::style_id(item.title))
                     .workspace(WORKSPACE)
                     .at(pos)
                     .params(item.params())

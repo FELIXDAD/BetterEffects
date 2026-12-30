@@ -4,6 +4,156 @@ use egui_kittest::kittest::Queryable as _;
 use serde_json::json;
 
 #[test]
+fn menu_commands_include_current_plugin_actions_in_scripts_and_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop_with(dir.path(), false);
+    let app = &h.state().app;
+    let menus = app.get_registry::<bae_ui::MenuItemSpec>().unwrap();
+    let owner = bae_app::Owner::plugin("test.menu");
+    let enabled = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let check = enabled.clone();
+    let item =
+        bae_ui::MenuItemSpec::new(&["Window"], "Example Command", "motion.layer.fit_to_comp")
+            .enabled_when(move |_| check.load(std::sync::atomic::Ordering::Relaxed));
+    menus.register(owner, "test.menu.example", item).unwrap();
+    let actions = app.resource::<bae_ui::Actions>().unwrap().clone();
+    app.resource::<bae_ui_motion::script_services::Desktop>()
+        .unwrap()
+        .use_actions(move |inv| actions.send(inv));
+    let check = r#"
+        var rows = bae.menuCommands(), add, copy, plugin;
+        for (var i = 0; i < rows.length; i++) {
+            var r = rows[i];
+            if (r.id === 2161) add = r;
+            if (r.name === "Copy" && r.path[0] === "Edit") copy = r;
+            if (r.name === "Example Command") plugin = r;
+        }
+        if (!add || add.enabled || !add.localizedName || add.name !== "Add to Render Queue") throw Error("queue");
+        if (!copy) throw Error("Edit > Copy missing");
+        if (!copy.shortcut) throw Error("Edit > Copy missing shortcut");
+        if (copy.id !== 19 || copy.id !== app.findMenuCommandId("Copy")) throw Error("Edit > Copy id " + copy.id);
+        if (!plugin || plugin.path[0] !== "Window" || !plugin.enabled ||
+            plugin.id !== app.findMenuCommandId(plugin.name)) throw Error("plugin");
+    "#;
+    run(&mut h, check);
+    run_with(&mut h, json!({"session":"main", "source":check}));
+    run(
+        &mut h,
+        r#"var c = app.project.items.addComp("S",200,100,1,2,25);
+        c.layers.addSolid([1,0,0],"Solid",50,50,1); c.openInViewer();"#,
+    );
+    let execute = r#"
+        var layer = app.project.activeItem.layer(1);
+        layer.selected = true;
+        layer.property("Scale").setValue([100,100]);
+        app.executeCommand(app.findMenuCommandId("Example Command"));
+        if (layer.property("Scale").value[0] !== 400) throw Error("command did not run immediately");
+    "#;
+    run(&mut h, execute);
+    run_with(&mut h, json!({"session":"main","source":execute}));
+    enabled.store(false, std::sync::atomic::Ordering::Relaxed);
+    run(
+        &mut h,
+        r#"var rows=bae.menuCommands(); for(var i=0;i<rows.length;i++)
+        if(rows[i].name==="Example Command" && rows[i].enabled) throw Error("still enabled");"#,
+    );
+    run_with(
+        &mut h,
+        json!({"session":"main","source":r#"layer.property("Scale").setValue([100,100]);
+          app.executeCommand(plugin.id);
+          if (layer.property("Scale").value[0] !== 100) throw Error("disabled action");"#}),
+    );
+    menus.unregister("test.menu.example");
+    run_with(
+        &mut h,
+        json!({"session":"main","source":"if(app.findMenuCommandId('Example Command')) throw Error('stale'); app.executeCommand(plugin.id);"}),
+    );
+}
+
+#[test]
+fn scripts_can_walk_pins_selected_with_the_puppet_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    run(
+        &mut h,
+        r#"
+        var c = app.project.items.addComp("Pins", 300, 240, 1, 4, 25);
+        c.layers.addSolid([1,1,1], "Card", 300, 240, 1);
+        c.openInViewer();
+    "#,
+    );
+    let comp = query::comps(h.state().stage())[0].clone();
+    let layer = query::comp_layers(h.state().stage(), &comp)[0].clone();
+    h.state()
+        .app
+        .resource::<bae_ui_motion::SharedTools>()
+        .unwrap()
+        .lock()
+        .set(bae_ui_motion::Tool::PuppetPosition);
+    for y in [20, 100, 180] {
+        h.state_mut().doc.run(&Invocation::with_params(
+            "puppet.add_pin",
+            json!({
+                "layer": layer, "at": [80, y]
+            }),
+        ));
+    }
+    let effect = bae_motion::effect::effects_of(h.state().stage(), &layer)[0].clone();
+    let pins = bae_motion::puppet::pins_of(h.state().stage(), &effect);
+    for (picked, expected) in [
+        (vec![], ""),
+        (
+            vec![1],
+            "2:ADBE FreePin3,5:ADBE FreePin3 Mesh Atom,7:ADBE FreePin3 PosPin Atom",
+        ),
+        (
+            vec![2, 1, 0],
+            "2:ADBE FreePin3,5:ADBE FreePin3 Mesh Atom,7:ADBE FreePin3 PosPin Atom,8:ADBE FreePin3 PosPin Position,7:ADBE FreePin3 PosPin Atom,8:ADBE FreePin3 PosPin Position,7:ADBE FreePin3 PosPin Atom,8:ADBE FreePin3 PosPin Position",
+        ),
+    ] {
+        {
+            let session = h.state().session();
+            let mut s = session.lock();
+            s.open_comp(&comp);
+            s.selected_layers = vec![layer.clone()];
+            s.selected_props = pins
+                .iter()
+                .filter(|_| picked.len() > 1)
+                .map(|p| (p.clone(), "position".into()))
+                .collect();
+            s.selected_groups = picked
+                .into_iter()
+                .map(|i: usize| format!("{layer}#{}", pins[i]))
+                .collect();
+        }
+        run(
+            &mut h,
+            &format!(
+                r#"
+            var c = app.project.activeItem, l = c.selectedLayers[0];
+            if (c.selectedLayers.length !== 1 || !l) throw Error("layer");
+            var pins = l.effect(1).arap.mesh(1).deform;
+            if ([pins(1).position.value[1],pins(2).position.value[1],pins(3).position.value[1]].join() !== "180,100,20")
+                throw Error("wrong tool pin order");
+            function check(items) {{
+                var names = [];
+                for (var i = 0; i < items.length; ++i) {{
+                    var p = items[i];
+                    for (var n = 1; n <= p.propertyDepth; ++n)
+                        if (!p.propertyGroup(n)) throw Error("missing parent " + n);
+                    if (p.propertyGroup(p.propertyDepth + 1) !== null) throw Error("past layer");
+                    names.push(p.propertyDepth + ":" + p.matchName);
+                }}
+                if (names.join() !== "{expected}") throw Error("groups " + names.join());
+            }}
+            check(c.selectedProperties); check(l.selectedProperties);
+        "#
+            ),
+        );
+    }
+}
+
+#[test]
 fn script_locale_follows_the_desktop_in_file_and_session_runs() {
     let dir = tempfile::tempdir().unwrap();
     let mut ui = desktop_with(dir.path(), false);
@@ -409,6 +559,134 @@ fn a_menu_command_a_script_runs_is_part_of_its_undo_step() {
         assert_eq!(difference(&before, &lines(h.state().stage())), None);
         assert_eq!(h.state().doc.undo_state().0, None);
     }
+}
+
+/// A panel turns text into shapes: its script selects a copy of the text layer, runs the menu
+/// command, takes the new layer from the selection and removes the copy, all in one
+/// `evalScript`. (0.2.11 ran the command after the script, when the copy was gone: "Select a
+/// text layer first".) As in AE: the command works on what the script has just selected, the
+/// script goes on with what it made, and all of it is one undo step.
+#[test]
+fn a_menu_command_is_done_before_its_script_goes_on() {
+    use super::monkey::{difference, lines};
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    let app = &h.state().app;
+    let actions = app.resource::<bae_ui::Actions>().unwrap().clone();
+    let desktop = app.resource::<bae_ui_motion::script_services::Desktop>();
+    desktop.unwrap().use_actions(move |inv| actions.send(inv));
+    run(
+        &mut h,
+        "var c = app.project.items.addComp('S', 200, 100, 1, 2, 25); \
+         c.layers.addText('Words').name = 'Words'; c.layers.addSolid([1, 0, 0], 'Solid', 50, 50, 1); \
+         c.openInViewer();",
+    );
+    let source = r#"
+        app.beginUndoGroup("Shapes");
+        var c = app.project.activeItem, words = c.layer("Words"), copy = words.duplicate();
+        for (var i = 1; i <= c.numLayers; i++) c.layer(i).selected = false;
+        copy.selected = true;
+        c.time = 1;
+        app.executeCommand(app.findMenuCommandId("Create Shapes from Text"));
+        var made = c.selectedLayers[0];
+        if (!(made instanceof ShapeLayer) || c.numLayers !== 4)
+            throw Error("selected " + made.name + ", layers " + c.numLayers);
+        copy.remove();
+        made.name = "Made";
+        made.property("Opacity").setValue(50);
+        app.executeCommand(app.findMenuCommandId("Fit to Comp"));
+        if (made.property("Scale").value[0] === 100) throw Error("not fitted");
+        made.selected = false;
+        app.endUndoGroup();
+    "#;
+    for params in [
+        json!({"source": source, "session": "main"}),
+        json!({"source": source, "interactive": true}),
+    ] {
+        h.state_mut().doc.clear_undo();
+        let before = lines(h.state().stage());
+        run_with(&mut h, params);
+        settle(&mut h);
+        assert_eq!(h.state().layer_names(), ["Solid", "Made", "Words"]);
+        assert_eq!(h.state().doc.undo_state().0.as_deref(), Some("Shapes"));
+        h.state_mut().dispatch(Invocation::new(ids::UNDO));
+        settle(&mut h);
+        assert_eq!(difference(&before, &lines(h.state().stage())), None);
+        assert_eq!(h.state().doc.undo_state().0, None);
+    }
+}
+
+/// Undo and Redo by script are done at once too (AE 26.2.1): between undo groups, and inside an
+/// open one.
+#[test]
+fn undo_by_script_is_done_before_the_script_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    let source = r#"
+        var c = app.project.items.addComp("U", 200, 200, 1, 4, 25), l = c.layers.addSolid([1, 0, 0], "s", 50, 50, 1);
+        c.openInViewer();
+        0
+    "#;
+    let mut page = |source: &str| {
+        let params = json!({"session": "main", "source": source});
+        let report = h.state_mut().run_script(params, true).1;
+        assert_eq!(
+            report["error"],
+            serde_json::Value::Null,
+            "{source}: {report}"
+        );
+        report["result"].clone()
+    };
+    page(source);
+    page("l.property('Opacity').setValue(70); 0");
+    page("l.property('Opacity').setValue(40); 0");
+    let said = page(
+        "var said = [], p = l.property('Opacity'); \
+         for (var i = 0; i < 2; i++) { app.executeCommand(16); said.push(p.value); } \
+         app.executeCommand(2035); said.push(p.value); said.join()",
+    );
+    assert_eq!(said, json!("70,100,70"));
+    let said = page(
+        "app.beginUndoGroup('open'); p.setValue(30); app.executeCommand(16); \
+         said = [p.value]; l.property('Rotation').setValue(5); app.endUndoGroup(); \
+         said.push(p.value, l.property('Rotation').value); app.executeCommand(16); \
+         said.push(p.value, l.property('Rotation').value); said.join()",
+    );
+    assert_eq!(said, json!("70,70,5,70,0"));
+}
+
+/// The menu commands that work on the selection, each chosen by a script right after it made
+/// a comp, set the time and selected something: what they do, and what the script then reads,
+/// are After Effects' (26.2.1, `menu-commands.ae.txt`). In an extension's page, with the
+/// Project panel in front as the dock has it: a click in a page is not heard there.
+#[test]
+fn menu_commands_by_script_do_what_they_do_in_after_effects() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    h.state_mut().workspace.focus_panel("project");
+    let source = include_str!("../../../../crates/bae-script/tests/compat/menu-commands.jsx");
+    let expected = include_str!("../../../../crates/bae-script/tests/compat/menu-commands.ae.txt");
+    let params = json!({"session": "main", "source": source, "time_limit": PATIENCE.as_secs()});
+    let report = h.state_mut().run_script(params, true).1;
+    assert_eq!(report["error"], serde_json::Value::Null, "{report}");
+    let said = report["result"].as_str().unwrap_or_default();
+    let other: Vec<String> = expected
+        .lines()
+        .zip(said.lines())
+        .filter(|(ae, ours)| ae != ours)
+        .map(|(ae, ours)| format!("AE  {ae}\nBAE {ours}\n"))
+        .collect();
+    assert!(
+        other.is_empty(),
+        "{} others:\n{}",
+        other.len(),
+        other.join("\n")
+    );
+    assert_eq!(said.lines().count(), expected.lines().count());
+    assert_eq!(
+        h.state().workspace.focused_kind().as_deref(),
+        Some("project")
+    );
 }
 
 #[test]
@@ -1623,5 +1901,29 @@ fn a_script_that_replaces_a_changed_project_asks() {
         let text = std::fs::read_to_string(dir.path().join("told.txt")).unwrap();
         assert_eq!(text, told, "{key_:?}");
         assert!(h.state().workspace.current_alert().is_none());
+    }
+}
+
+#[test]
+fn feedback_timing_menu_sync() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = desktop_with(dir.path(), false);
+    let g = h.state();
+    let menus = g.app.get_registry::<bae_ui::MenuItemSpec>().unwrap();
+    let tree = bae_ui::menu::build_menus_localized(&menus.snapshot(), "motion", &str::to_owned);
+    let size = tree.items().len();
+    let mut bar = crate::shell::menu::AppMenu::new(tree, Default::default()).unwrap();
+    let cx = bae_ui::MenuContext::new(g.stage(), g.app.resources(), "motion");
+    let keys = bae_ui::presets::ae_keymap();
+    bar.sync(&keys, &cx, false);
+    for toggle in [false, true] {
+        let start = std::time::Instant::now();
+        for index in 0..300 {
+            bar.sync(&keys, &cx, toggle && index % 2 == 0);
+        }
+        println!(
+            "native menu, {size} entries, toggle {toggle}, {} ns per sync",
+            start.elapsed().as_nanos() / 300
+        );
     }
 }

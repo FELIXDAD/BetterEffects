@@ -290,7 +290,7 @@ fn cta(ui: &egui::Ui, at: Pos2, label: &str) -> egui::Response {
         Align2::CENTER_CENTER,
         label,
         14.0,
-        Color32::WHITE,
+        bae_ui::theme::on_accent(),
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
