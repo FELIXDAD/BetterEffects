@@ -131,7 +131,7 @@ fn a_frozen_frame_wins_over_dabs_but_not_over_a_native_edit() {
     let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
     z.write_all(&[0, 255]).unwrap();
     let data = bae_model::base64_bytes::encode(&z.finish().unwrap());
-    let text = format!("3,,1,0,1,1,1,2,1,1,24,1,1,0,{data},0,");
+    let text = format!("3,,1,0,1,2,1,2,1,1,24,1,1,0,{data},0,");
     let bytes = dab(5, 0., [0.25, 0.5]).into();
     let brush = Brush::read(&text, Some(&bytes), [80, 60], FrameRate::FPS_24);
     let mut params = vec![];
@@ -140,8 +140,33 @@ fn a_frozen_frame_wins_over_dabs_but_not_over_a_native_edit() {
         panic!("expected only a frozen frame");
     };
     assert_eq!(bae_vision::ae::frame(packet).unwrap().pixels, [0, 255]);
+    let mut gap = Vec::new();
+    brush.apply(&mut gap, &text, FrameRate::FPS_24.frame_to_time(1));
+    assert_eq!(
+        gap,
+        [(bae_vision::FROZEN, Value::Bytes(Default::default()))]
+    );
+    let mut outside = Vec::new();
+    brush.apply(&mut outside, &text, FrameRate::FPS_24.frame_to_time(2));
+    assert!(outside.is_empty());
     let mut params = vec![(STROKES, Value::FloatList(vec![0., 5., 1., 2., 1., 2.]))];
     let before = params.clone();
     brush.apply(&mut params, &text, bae_model::Time::ZERO);
     assert_eq!(params, before);
+}
+
+#[test]
+fn successive_render_snapshots_share_the_decoded_dabs() {
+    let source = dab(5, 0., [0.25, 0.5]).into();
+    let brush = Brush::read("", Some(&source), [80, 60], FrameRate::FPS_24);
+    let at = |i| {
+        let mut params = vec![];
+        brush.apply(&mut params, "", FrameRate::FPS_24.frame_to_time(i));
+        params
+    };
+    let (a, b) = (at(0), at(1));
+    let a = segments(Some(&a[0].1));
+    let b = segments(Some(&b[0].1));
+    assert!(!a.is_empty());
+    assert_eq!(a.as_ptr(), b.as_ptr());
 }

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 bae-model.workspace = true
+bytemuck.workspace = true
 flate2.workspace = true
 
 [lints]

@@ -439,6 +439,7 @@ impl AnimEvaluator {
     /// Drops compiled animation when the caller observed edits without individual stage events.
     pub fn clear_compiled(&mut self) {
         self.inner.clear();
+        self.brushes.entries.clear();
         self.attributes = AttributeCache::default();
         #[cfg(feature = "media")]
         if let Some(preview) = &mut self.preview_audio {
@@ -1112,26 +1113,8 @@ impl AnimEvaluator {
                             } => c.frame_rate,
                             _ => ec.frame_rate,
                         };
-                        if self.brushes.revision != stage.revision() {
-                            self.brushes.entries.clear();
-                            self.brushes.revision = stage.revision();
-                        }
-                        let text = prim
-                            .value("ae:rotoText")
-                            .and_then(bae_model::Value::as_str)
-                            .unwrap_or_default();
-                        let brush = self
-                            .brushes
-                            .entries
-                            .entry((e.path.clone(), size, rate))
-                            .or_insert_with(|| {
-                                let raw = match prim.value("ae:rotoStrokes") {
-                                    Some(bae_model::Value::Bytes(bytes)) => Some(bytes),
-                                    _ => None,
-                                };
-                                bae_vision::ae::Brush::read(text, raw, size, rate)
-                            });
-                        brush.apply(&mut params, text, l.layer_time);
+                        self.brushes
+                            .apply(&prim, size, rate, l.layer_time, &mut params);
                     }
                     // The Paint effect's strokes visible at this frame.
                     if e.match_name == crate::paint::PAINT_EFFECT {
@@ -1650,6 +1633,17 @@ impl CompEvaluator for AnimEvaluator {
     }
 
     fn invalidate(&mut self, event: &StageEvent) {
+        if !self.brushes.entries.is_empty()
+            && event.changes.iter().any(|change| match change {
+                bae_model::Change::AttrChanged { attr, .. } => {
+                    matches!(attr.as_str(), "ae:rotoStrokes" | "ae:rotoText")
+                }
+                _ => true,
+            })
+        {
+            // A replacement may reuse an allocation, also through a reference.
+            self.brushes.entries.clear();
+        }
         self.attributes = AttributeCache::default();
         self.inner.invalidate(event);
         #[cfg(feature = "media")]
@@ -1690,13 +1684,103 @@ struct AttributeCache {
     >,
 }
 
-/// Index AE's kept Roto Brush data once for each source interpretation.
-/// The stage revision also distinguishes project replacements and undo.
+/// Key the parsed table by its two immutable source buffers. The addresses
+/// are identity tokens only. Replacing the project or either attribute also
+/// drops these entries via invalidate, even if an address gets reused.
 #[derive(Debug, Default)]
 struct RotoBrushes {
-    revision: u64,
-    entries:
-        rustc_hash::FxHashMap<(PrimPath, [u32; 2], bae_model::FrameRate), bae_vision::ae::Brush>,
+    entries: rustc_hash::FxHashMap<PrimPath, (BrushSource, bae_vision::ae::Brush)>,
+    #[cfg(test)]
+    reads: usize,
+}
+
+#[derive(Debug, PartialEq)]
+struct BrushSource {
+    text: (usize, usize),
+    strokes: Option<bae_model::Bytes>,
+    size: [u32; 2],
+    rate: bae_model::FrameRate,
+}
+
+impl RotoBrushes {
+    fn apply(
+        &mut self,
+        prim: &bae_model::PrimView<'_>,
+        size: [u32; 2],
+        rate: bae_model::FrameRate,
+        time: Time,
+        params: &mut Vec<(u32, bae_model::Value)>,
+    ) {
+        use bae_model::Value;
+        let text = prim
+            .value("ae:rotoText")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let strokes = match prim.value("ae:rotoStrokes") {
+            Some(Value::Bytes(bytes)) => Some(bytes.clone()),
+            _ => None,
+        };
+        let source = BrushSource {
+            text: (text.as_ptr() as usize, text.len()),
+            strokes,
+            size,
+            rate,
+        };
+        let path = prim.path();
+        if let Some((old, brush)) = self.entries.get(path)
+            && old == &source
+        {
+            brush.apply(params, text, time);
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.reads += 1;
+        }
+        let brush = bae_vision::ae::Brush::read(text, source.strokes.as_ref(), size, rate);
+        brush.apply(params, text, time);
+        self.entries.insert(path.clone(), (source, brush));
+    }
+}
+
+#[test]
+fn roto_index_survives_unrelated_parameter_edits() {
+    use bae_model::{FrameRate, Value};
+    let mut scene = crate::fixture::SceneBuilder::new();
+    let path = scene.prim("/brush", "Effect").unwrap();
+    scene
+        .set(
+            &path,
+            "ae:rotoText",
+            Value::String("3,,1,0,1,1,1,2,1,1,24,1,0,0,".into()),
+        )
+        .unwrap();
+    let mut cache = RotoBrushes::default();
+    let read = |cache: &mut RotoBrushes, stage: &Stage| {
+        cache.apply(
+            &stage.prim(&path).unwrap(),
+            [80, 60],
+            FrameRate::FPS_24,
+            Time::ZERO,
+            &mut Vec::new(),
+        );
+    };
+    read(&mut cache, scene.stage());
+    let revision = scene.stage().revision();
+    scene.set(&path, "param:0015", Value::Float(5.)).unwrap();
+    assert_ne!(revision, scene.stage().revision());
+    read(&mut cache, scene.stage());
+    assert_eq!(cache.reads, 1);
+    scene
+        .set(&path, "ae:rotoText", Value::String("3,,0,0,".into()))
+        .unwrap();
+    read(&mut cache, scene.stage());
+    assert_eq!(cache.reads, 2);
+    scene
+        .set(&path, "ae:rotoStrokes", Value::Bytes(vec![0; 8].into()))
+        .unwrap();
+    read(&mut cache, scene.stage());
+    assert_eq!(cache.reads, 3);
 }
 
 /// Entries before the cache starts over (a long scrub).

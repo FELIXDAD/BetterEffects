@@ -843,6 +843,16 @@ fn vary(@builtin(global_invocation_id) id: vec3u) {
 // one half, green the refine-edge coverage, blue the predicted distance.
 @compute @workgroup_size(8, 8)
 fn enlarge(@builtin(global_invocation_id) id: vec3u) {
+    enlarge_at(id, false);
+}
+
+// Separate entry points keep the native pass free of dynamic mixture tests.
+@compute @workgroup_size(8, 8)
+fn enlarge_ae(@builtin(global_invocation_id) id: vec3u) {
+    enlarge_at(id, true);
+}
+
+fn enlarge_at(id: vec3u, mixed: bool) {
     let pixel = u.flags.zw + id.xy;
     let p = vec2f(bitcast<vec2i>(pixel)) + 0.5;
     let q = (p - u.origin) / u.step - 0.5;
@@ -864,7 +874,7 @@ fn enlarge(@builtin(global_invocation_id) id: vec3u) {
                 let delta = unpack4x8unorm(picture[cell]).rgb - rgb;
                 let w = exp(-0.5 * dot(away, away) * u.votes.w - dot(delta, delta) * u.gain.x) + 1e-6;
                 let sample = kept(cell);
-                if u.gain.z > 0.0 {
+                if mixed {
                     let side = vec4f(unpack4x8unorm(picture[cell]).rgb, 1.0);
                     if sample.x > 0.0 { fg += side; }
                     if sample.x < -1.0 { bg += side; }
@@ -874,7 +884,7 @@ fn enlarge(@builtin(global_invocation_id) id: vec3u) {
             }
         }
         v = sum / weight;
-        if fg.w > 0.0 && bg.w > 0.0 && abs(v.x) < 2.0 {
+        if mixed && fg.w > 0.0 && bg.w > 0.0 && abs(v.x) < 2.0 {
             let back = bg.rgb / bg.w;
             let axis = fg.rgb / fg.w - back;
             let power = dot(axis, axis);

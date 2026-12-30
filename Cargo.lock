@@ -1496,6 +1496,7 @@ name = "bae-vision"
 version = "0.2.12"
 dependencies = [
  "bae-model",
+ "bytemuck",
  "flate2",
 ]
 

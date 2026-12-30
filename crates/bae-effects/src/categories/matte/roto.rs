@@ -486,7 +486,7 @@ impl TargetEffect for Roto {
         let mut u = UniformWriter::with_size(BYTES as usize);
         image_grid::image_coords(&mut u, 0, input, grid);
         u.i32s(64, &image_grid::rect4(roi));
-        // A frozen matte that does not render (its layer was deleted, the
+        // A native frozen matte that does not render (its layer was deleted, the
         // footage is missing) is computed from the strokes instead.
         let ae = embedded_matte.is_some();
         let frozen = embedded_matte

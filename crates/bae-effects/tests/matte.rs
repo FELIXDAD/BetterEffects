@@ -1200,25 +1200,22 @@ fn roto_ae_frozen_segmentation_masks_fill_before_and_after_tuning() {
                 comp.time = time;
                 let mut layer = solid(CLIP, 64, [0., 0., 0., 1.]);
                 layer.time = time;
-                layer.effects.push(effect(
-                    "roto",
-                    bae_vision::ROTO,
-                    vec![
-                        (
-                            bae_vision::FROZEN,
-                            if time == Time::ZERO {
-                                frozen.clone()
-                            } else {
-                                Value::Bytes(Default::default())
-                            },
-                        ),
-                        (12, Value::Bool(invert)),
-                        (13, Value::Bool(true)),
-                        (15, Value::Float(feather)),
-                        (16, Value::Float(0.)),
-                        (17, Value::Float(shift)),
-                    ],
-                ));
+                let mut params = vec![
+                    (12, Value::Bool(invert)),
+                    (13, Value::Bool(true)),
+                    (15, Value::Float(feather)),
+                    (16, Value::Float(0.)),
+                    (17, Value::Float(shift)),
+                ];
+                if time.as_seconds() < 0.08 {
+                    let packet = if time == Time::ZERO {
+                        frozen.clone()
+                    } else {
+                        Value::Bytes(Default::default())
+                    };
+                    params.push((bae_vision::FROZEN, packet));
+                }
+                layer.effects.push(effect("roto", bae_vision::ROTO, params));
                 layer.effects.push(effect(
                     "fill",
                     "ADBE Fill",
@@ -1241,8 +1238,9 @@ fn roto_ae_frozen_segmentation_masks_fill_before_and_after_tuning() {
     let inverted = render(0., 0., 0., true);
     assert_eq!(pixel(&inverted, 0), [255; 4]);
     assert_eq!(pixel(&inverted, 32), [0; 4]);
-    for t in [0.04, 0.08] {
-        assert!(render(t, 0., 0., true).iter().all(|&v| v == 0));
+    for invert in [false, true] {
+        assert!(render(0.04, 0., 0., invert).iter().all(|&v| v == 0));
+        assert!(render(0.08, 0., 0., invert).iter().all(|&v| v == 255));
     }
 }
 

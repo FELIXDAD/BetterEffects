@@ -216,7 +216,7 @@ fn decode(bytes: &[u8], size: [u32; 2], rate: FrameRate) -> Vec<f64> {
 #[derive(Debug)]
 pub struct Brush {
     table: Option<samurai::Segmentation>,
-    samples: Vec<f64>,
+    samples: Option<Value>,
 }
 
 impl Brush {
@@ -229,9 +229,18 @@ impl Brush {
         let table = samurai::parse(text, rate);
         let frozen = table.as_ref().is_some_and(|s| s.frozen.is_some());
         let samples = if let Some(raw) = strokes.filter(|_| !frozen && !size.contains(&0)) {
-            decode(raw, size, rate)
+            let points = decode(raw, size, rate);
+            (!points.is_empty()).then(|| {
+                let bytes = bytemuck::cast_slice::<f64, u8>(&points).to_vec();
+                // A byte allocation need not be aligned for f64 on every platform.
+                if bytemuck::try_cast_slice::<u8, f64>(&bytes).is_ok() {
+                    Value::Bytes(bytes.into())
+                } else {
+                    Value::FloatList(points)
+                }
+            })
         } else {
-            Vec::new()
+            None
         };
         Self { table, samples }
     }
@@ -245,18 +254,32 @@ impl Brush {
         }) {
             return;
         }
-        if let Some(cache) = self.table.as_ref().and_then(|s| s.frozen.as_ref()) {
+        let table = self.table.as_ref();
+        let frozen = table.and_then(|s| s.frozen.as_ref());
+        let time = frozen.map_or(time, |cache| cache.frame_time(time));
+        let span = table.and_then(|s| {
+            let at = s.spans.partition_point(|span| span.end < time);
+            s.spans.get(at).filter(|span| span.contains(time))
+        });
+        if let Some(cache) = frozen {
+            // Outside every interval the layer passes through, like a native brush.
+            if span.is_none() {
+                return;
+            }
             // A hole in a frozen span has zero coverage, even when inverted.
             let bytes = cache.packet(text, time).unwrap_or_default();
             params.retain(|(id, _)| *id != FROZEN);
             params.push((FROZEN, Value::Bytes(bytes)));
-        } else if !self.samples.is_empty() {
+        } else if let Some(samples) = &self.samples {
+            if span.is_none() && table.is_some_and(|s| !s.spans.is_empty()) {
+                return;
+            }
             params.retain(|(id, _)| !matches!(*id, STROKES | IMPORTED));
-            params.push((STROKES, Value::FloatList(self.samples.clone())));
+            params.push((STROKES, samples.clone()));
             params.push((IMPORTED, Value::Bool(true)));
-            if let Some(table) = self.table.as_ref().filter(|s| !s.spans.is_empty()) {
+            if let Some(span) = span {
                 params.retain(|(id, _)| *id != SPAN);
-                params.push((SPAN, crate::span_value(&table.spans)));
+                params.push((SPAN, crate::span_value(std::slice::from_ref(span))));
             }
         } else {
             return;

@@ -47,7 +47,7 @@ const BLOCK: u32 = 16;
 const TILE: [u32; 3] = [8, 8, 1];
 /// Every pass: entry point, slots besides the uniform (even: read, odd:
 /// written), workgroup.
-const PASSES: [(&str, &[u32], [u32; 3]); 39] = [
+const PASSES: [(&str, &[u32], [u32; 3]); 40] = [
     ("load", &[1, 3, 27], TILE),
     ("pair", &[20, 30, 32], TILE),
     ("halve_picture", &[2, 3], TILE),
@@ -79,6 +79,7 @@ const PASSES: [(&str, &[u32], [u32; 3]); 39] = [
     ("column_distance", &[6, 16, 19, 22, 28], [64, 1, 1]),
     ("vary", &[17, 18], TILE),
     ("enlarge", &[1, 2, 4, 18, 20, 28], TILE),
+    ("enlarge_ae", &[1, 2, 4, 18, 20, 28], TILE),
     ("fringe", &[18, 20], TILE),
     ("recall", &[15, 18], TILE),
     ("separate", &[1, 15, 18, 29], TILE),
@@ -344,7 +345,9 @@ impl Space {
 
 pub(super) fn prewarm(rt: &gpu::Runtime, format: wgpu::TextureFormat) -> Result<(), RenderError> {
     for (entry, ..) in PASSES {
-        kernel(rt, format, entry)?;
+        if entry != "enlarge_ae" {
+            kernel(rt, format, entry)?;
+        }
     }
     Ok(())
 }
@@ -1227,10 +1230,7 @@ impl<'a> Cutter<'a> {
         image_grid::image_coords(&mut u, 0, image, self.grid.scale);
         let per_cell = f64::from(self.grid.step) * self.grid.scale;
         u.u32(72, count)
-            .f32s(
-                80,
-                &[80., per_cell as f32, f32::from(u8::from(mixed_pixels))],
-            )
+            .f32s(80, &[80., per_cell as f32])
             .f32(108, 1.)
             .i32s(120, &[roi.x0, roi.y0]);
         let picture = self.space.looks[0].picture.clone();
@@ -1243,7 +1243,11 @@ impl<'a> Cutter<'a> {
             1,
         )?;
         self.run(
-            "enlarge",
+            if mixed_pixels {
+                "enlarge_ae"
+            } else {
+                "enlarge"
+            },
             &u,
             [&[
                 Resource::View(&image.view),

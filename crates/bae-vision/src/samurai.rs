@@ -143,14 +143,22 @@ pub(super) fn parse(raw: &str, fallback: FrameRate) -> Option<Segmentation> {
 
 impl Frozen {
     /// Snap the small difference between AE decimal and NTSC time bases.
-    pub fn packet(&self, text: &str, time: Time) -> Option<Bytes> {
+    fn number(&self, time: Time) -> i64 {
         let f = time.as_seconds() * self.rate.as_f64();
         let wanted = if (f - f.round()).abs() < 0.01 {
             f.round()
         } else {
             f.floor()
         };
-        let wanted = i32::try_from(wanted as i64).ok()?;
+        wanted as i64
+    }
+
+    pub fn frame_time(&self, time: Time) -> Time {
+        self.rate.frame_to_time(self.number(time))
+    }
+
+    pub fn packet(&self, text: &str, time: Time) -> Option<Bytes> {
+        let wanted = i32::try_from(self.number(time)).ok()?;
         let i = self.rows.binary_search_by_key(&wanted, |row| row.0).ok()?;
         let (_, start, end) = self.rows[i];
         let encoded = text.get(start..end)?;

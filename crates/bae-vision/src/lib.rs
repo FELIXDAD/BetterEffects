@@ -49,6 +49,8 @@ pub fn append_stroke(data: &mut Vec<f64>, time: Time, radius: f64, points: &[[f6
 pub fn segments(value: Option<&Value>) -> &[[f64; SEGMENT_LEN]] {
     match value {
         Some(Value::FloatList(data)) => data.as_chunks().0,
+        // Render-only imported samples share one native-endian allocation.
+        Some(Value::Bytes(data)) => bytemuck::try_cast_slice(data).unwrap_or_default(),
         _ => &[],
     }
 }
