@@ -46,6 +46,28 @@ fn write_package(root: &Path, version: &str) -> PathBuf {
 }
 
 #[test]
+fn project_shader_is_checked_before_registration() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = write_package(tmp.path(), "1.0.0");
+    let shader = "fn tint(c: vec4<f32>, px: BaePixel) -> vec4<f32> {
+        var x = c.r;
+        while (x < params.amount) { x = x + c.g; }
+        return c * x;
+    }";
+    std::fs::write(root.join("tint.wgsl"), shader).unwrap();
+    let mut regs = EffectRegistries::default();
+    let mut host = PluginHost::new();
+    let source = DirSource::new(root);
+    let package = bae_plugin::Package::load(&source).unwrap();
+    assert!(!package.check_loops().is_empty());
+    assert!(matches!(
+        host.load_package(package, Scope::Project, &mut regs),
+        Err(LoadError::Invalid(_))
+    ));
+    assert!(host.get("com.example.tint").is_none());
+}
+
+#[test]
 fn discovery_and_version_selection() {
     let tmp = tempfile::tempdir().unwrap();
     let user = tmp.path().join("user");

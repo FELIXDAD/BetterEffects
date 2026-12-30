@@ -124,6 +124,40 @@ fn assert_error(toml: &str, needle: &str) {
 }
 
 #[test]
+fn panel_pages_are_local_and_network_sites_are_exact() {
+    let panel = "[[panel]]\nid = 'graph'\nname = 'Graph'\npage = 'panel/index.html'\n";
+    assert_error(&format!("{HEADER}{panel}"), "1.1");
+    let header = HEADER.replace("\"0.1\"", "\"1.1\"");
+    let good = format!("{header}[permissions]\nnetwork = ['https://example.com:8443']\n{panel}");
+    assert!(errors(&good).is_empty());
+    let manifest = PluginManifest::parse(&good).unwrap();
+    assert_eq!(manifest.referenced_files(), ["panel/index.html"]);
+    assert_error(&format!("{good}{panel}"), "duplicate panel");
+    for path in [
+        "../other.html",
+        "file:///a.html",
+        "host.js",
+        "a?b.html",
+        "a%2fb.html",
+    ] {
+        assert_error(&good.replace("panel/index.html", path), "page");
+    }
+    for origin in [
+        "http://example.com",
+        "https://*.example.com",
+        "https://example.com/foo",
+        "https://a@b",
+        "https://a; script-src *",
+        "https://example.com:0",
+        "https://example.com:65536",
+        "https://example.com?next",
+        "https://example.com#fragment",
+    ] {
+        assert_error(&good.replace("https://example.com:8443", origin), "network");
+    }
+}
+
+#[test]
 fn parse_errors_have_locations() {
     let bad = format!("{HEADER}colour = 1\n");
     let e = PluginManifest::parse(&bad).unwrap_err().0;
