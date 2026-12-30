@@ -60,6 +60,14 @@ jobs:
             os: windows-latest
             target: x86_64-pc-windows-msvc
             args: --group 3
+          - lane: bar
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: --menus bar
+          - lane: popup
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: --menus popup
           - lane: mac
             os: macos-latest
             target: aarch64-apple-darwin
@@ -101,6 +109,9 @@ jobs:
             results/${{ matrix.lane }}/*/step.json
             results/${{ matrix.lane }}/*/*readback.json
             results/${{ matrix.lane }}/*/walk.log
+            results/${{ matrix.lane }}/menus.md
+            results/${{ matrix.lane }}/*/menus.jsonl
+            results/${{ matrix.lane }}/*/lines.md
           if-no-files-found: error
           retention-days: 7
 
@@ -119,7 +130,9 @@ jobs:
           path: combined
       - run: python3 tools/windows/seal_014.py - combined --report --complete
       - if: always()
-        run: cat combined/result.md >> "$GITHUB_STEP_SUMMARY"
+        run: python3 tools/windows/seal_menus.py - combined --report
+      - if: always()
+        run: cat combined/result.md combined/menus.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
