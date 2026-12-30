@@ -1130,6 +1130,45 @@ impl ExportFormat {
         )
     }
 
+    /// H.273 primaries, transfer and matrix codes for the current encoder.
+    fn movie_codes(self, space: &bae_color::ColorSpace) -> Option<[u8; 3]> {
+        use bae_color::{Chromaticities as C, TransferFunction as Curve};
+        let system = matches!(
+            self,
+            Self::H264 | Self::Hevc | Self::QuickTimeH264 | Self::QuickTimeHevc
+        );
+        let rgb = self == Self::QuickTimeAnimation;
+        if !(rgb || self.is_prores() || system && cfg!(any(windows, target_vendor = "apple"))) {
+            return None;
+        }
+        let gamut = space.gamut()?;
+        let primaries = if gamut == C::REC709 {
+            1
+        } else if gamut == C::REC2020 {
+            9
+        } else if gamut == C::P3_D65 && !(cfg!(windows) && system) {
+            12
+        } else {
+            return None;
+        };
+        let transfer = match space.transfer()? {
+            Curve::Rec709 | Curve::Gamma(2.4) => 1,
+            Curve::Srgb => 13,
+            Curve::Linear => 8,
+            Curve::Pq => 16,
+            Curve::Hlg => 18,
+            _ => return None,
+        };
+        let matrix = if rgb {
+            0
+        } else if primaries == 9 {
+            9
+        } else {
+            1
+        };
+        Some([primaries, transfer, matrix])
+    }
+
     /// The matrix RGB space describing the samples actually written.
     pub fn embedded_space(
         self,
@@ -1140,10 +1179,7 @@ impl ExportFormat {
         bits: Option<u8>,
     ) -> Option<bae_color::ColorSpace> {
         use bae_color::TransferFunction as Curve;
-        if !matches!(self, Self::Png | Self::Jpeg | Self::Tiff)
-            || working.ocio.is_some()
-            || !working.is_managed()
-        {
+        if working.ocio.is_some() || !working.is_managed() {
             return None;
         }
         let space = if preserve {
@@ -1160,6 +1196,10 @@ impl ExportFormat {
                 space
             }
         };
+        if !matches!(self, Self::Png | Self::Jpeg | Self::Tiff) {
+            self.movie_codes(&space)?;
+            return Some(space);
+        }
         space.gamut()?;
         match space.transfer()? {
             Curve::Linear | Curve::Gamma(_) | Curve::Srgb | Curve::Rec709 | Curve::Romm => {
@@ -1468,7 +1508,7 @@ pub struct ExportSettings {
     pub color_space: String,
     /// Keep working buffer values in color-managed projects.
     pub preserve_rgb: bool,
-    /// Embed the output RGB profile in supported still formats.
+    /// Embed the output RGB profile or the corresponding movie color tags.
     pub embed_profile: bool,
     /// RGB output profile outside OCIO. Empty means the working space.
     pub output_profile: String,
@@ -1512,11 +1552,59 @@ pub struct ExportSettings {
     pub stop_at_unreadable: bool,
 }
 
+#[cfg(feature = "media")]
+fn rgb_profile(space: &bae_color::ColorSpace) -> Option<Vec<u8>> {
+    use bae_color::{Adaptation, math, primaries::white};
+    let gamut = space.gamut()?;
+    let adapted = Adaptation::Bradford.matrix(gamut.white, white::D50);
+    let xyz = math::mul(&adapted, &gamut.rgb_to_xyz());
+    let colorants = [0, 1, 2].map(|c| xyz.map(|row| row[c]));
+    let curve = space.transfer()?;
+    let points: Vec<u16> = if curve.is_linear() {
+        Vec::new()
+    } else {
+        (0..1024)
+            .map(|i| (curve.decode(f64::from(i) / 1023.0).clamp(0.0, 1.0) * 65535.0).round() as u16)
+            .collect()
+    };
+    Some(bae_model::icc::rgb_profile(&space.name, colorants, &points))
+}
+
+/// Recognize only exact profiles written by this exporter. The description
+/// selects a candidate, but cannot override the matrix or tone curve.
+#[cfg(feature = "media")]
+pub(crate) fn exported_tags(profile: &[u8]) -> Option<bae_color::SourceTags> {
+    use bae_color::{ae_working_space, builtin};
+    if profile.get(132..136)? != b"desc" {
+        return None;
+    }
+    let offset = u32::from_be_bytes(profile.get(136..140)?.try_into().ok()?) as usize;
+    let desc = profile.get(offset..)?.get(12..)?;
+    let name = std::str::from_utf8(desc.split(|b| *b == 0).next()?).ok()?;
+    let base = name.strip_suffix(" (linear)").unwrap_or(name);
+    let mut space = builtin::ALL
+        .into_iter()
+        .find(|space| space.name == base)
+        .or_else(|| {
+            ["ProPhoto RGB", "P3 D65 Gamma 2.4", "P3 D65 Gamma 2.6"]
+                .into_iter()
+                .find(|n| *n == base)
+                .and_then(ae_working_space)
+        })?;
+    if base != name {
+        space = space.linearized()?;
+    }
+    (rgb_profile(&space)? == profile).then(|| bae_color::SourceTags {
+        primaries: space.gamut(),
+        transfer: space.transfer(),
+        coded: false,
+    })
+}
+
 impl ExportSettings {
     /// Build once per sequence, outside the per-frame encoder.
     #[cfg(feature = "media")]
     fn image_profile(&self, stage: &Stage) -> Option<Arc<[u8]>> {
-        use bae_color::{Adaptation, math, primaries::white};
         if !self.embed_profile || self.alpha == ExportAlpha::AlphaOnly {
             return None;
         }
@@ -1528,21 +1616,27 @@ impl ExportSettings {
             self.linear_light,
             self.bits,
         )?;
-        let gamut = space.gamut()?;
-        let adapted = Adaptation::Bradford.matrix(gamut.white, white::D50);
-        let xyz = math::mul(&adapted, &gamut.rgb_to_xyz());
-        let colorants = [0, 1, 2].map(|c| xyz.map(|row| row[c]));
-        let curve = space.transfer()?;
-        let points: Vec<u16> = if curve.is_linear() {
-            Vec::new()
-        } else {
-            (0..1024)
-                .map(|i| {
-                    (curve.decode(f64::from(i) / 1023.0).clamp(0.0, 1.0) * 65535.0).round() as u16
-                })
-                .collect()
-        };
-        Some(bae_model::icc::rgb_profile(&space.name, colorants, &points).into())
+        rgb_profile(&space).map(Arc::from)
+    }
+
+    /// Keep the encoder's original HD/SD defaults unless the module requests
+    /// embedded color. Use the same matrix for encoding and for the tags.
+    #[cfg(feature = "media")]
+    fn tag_movie(&self, stage: &Stage, encode: &mut bae_media::EncodeSettings) {
+        if !self.embed_profile || self.alpha == ExportAlpha::AlphaOnly {
+            return;
+        }
+        let working = crate::input::project_working_space(stage);
+        if let Some(space) = self.format.embedded_space(
+            &working,
+            self.preserve_rgb,
+            &self.output_profile,
+            self.linear_light,
+            self.bits,
+        ) && let Some([p, t, m]) = self.format.movie_codes(&space)
+        {
+            encode.color = bae_media::ColorInfo::from_cicp(p, t, m, m == 0);
+        }
     }
 
     /// Preflight without building display LUTs on the UI thread.
@@ -2084,6 +2178,8 @@ impl Sink {
                 encode_settings(settings, float_project, &path, size, job.rate, first)?;
             if settings.format.is_image() {
                 encode.color.icc_profile = settings.image_profile(job.stage);
+            } else {
+                settings.tag_movie(job.stage, &mut encode);
             }
             if settings.format.is_quicktime() {
                 encode.start_timecode = start_timecode(job);
@@ -3539,29 +3635,84 @@ mod ahead_tests {
 
     #[cfg(feature = "media")]
     #[test]
+    fn movie_tags_require_a_supported_space_and_output_format() {
+        let working = bae_color::WorkingSpace::managed(bae_color::builtin::SRGB);
+        let tags = |format: ExportFormat, name: &str| {
+            format.embedded_space(&working, false, name, None, None)
+        };
+        assert!(tags(ExportFormat::ProRes, "Rec.2100 PQ").is_some());
+        assert!(tags(ExportFormat::QuickTimeAnimation, "image P3").is_some());
+        assert!(tags(ExportFormat::ProRes, "Adobe RGB (1998)").is_none());
+        assert!(tags(ExportFormat::Wav, "Rec.709 Gamma 2.4").is_none());
+    }
+
+    #[cfg(feature = "media")]
+    #[test]
+    fn movie_embedding_keeps_legacy_sd_and_hd_pixels_and_tags_by_default() {
+        let mut scene = crate::fixture::SceneBuilder::new();
+        let project = scene.prim("/project", "Project").unwrap();
+        let space = bae_model::Value::String("Rec.2020 Gamma 2.4".into());
+        scene.set(&project, "working_space", space).unwrap();
+        let stage = scene.stage();
+        for height in [480, 1080] {
+            let mut output = ExportSettings::new(ExportFormat::ProRes, "file.mov");
+            let mut settings = encode_settings(
+                &output,
+                false,
+                &output.path,
+                [640, height],
+                FrameRate::FPS_24,
+                0,
+            )
+            .unwrap();
+            let legacy = settings.clone();
+            output.tag_movie(stage, &mut settings);
+            assert_eq!(settings, legacy);
+            assert_eq!(
+                output.output_transform(stage).unwrap(),
+                output_color(stage, false)
+            );
+            output.embed_profile = true;
+            output.tag_movie(stage, &mut settings);
+            assert_eq!(
+                settings.color,
+                bae_media::ColorInfo::from_cicp(9, 1, 9, false)
+            );
+            output.output_profile = "image P3".into();
+            output.tag_movie(stage, &mut settings);
+            assert_eq!(
+                settings.color,
+                bae_media::ColorInfo::from_cicp(12, 13, 1, false)
+            );
+            output.linear_light = Some(true);
+            output.tag_movie(stage, &mut settings);
+            assert_eq!(
+                settings.color,
+                bae_media::ColorInfo::from_cicp(12, 8, 1, false)
+            );
+            output.preserve_rgb = true;
+            output.tag_movie(stage, &mut settings);
+            assert_eq!(
+                settings.color,
+                bae_media::ColorInfo::from_cicp(9, 1, 9, false)
+            );
+        }
+    }
+
+    #[cfg(feature = "media")]
+    #[test]
     fn embedded_profile_follows_output_gamma_and_preserved_samples() {
-        use bae_model::{AuthorId, CommandRegistry, Value};
-        use serde_json::json;
-        let mut stage = Stage::new();
-        let reg = CommandRegistry::with_builtins();
-        let author = AuthorId::new("user:test").unwrap();
+        let mut scene = crate::fixture::SceneBuilder::new();
+        let project = scene.prim("/project", "Project").unwrap();
+        let srgb = bae_model::Value::String("sRGB IEC61966-2.1".into());
+        scene.set(&project, "working_space", srgb).unwrap();
+        let stage = scene.stage();
         let mut output = ExportSettings::new(ExportFormat::Png, "image.png");
+        assert!(output.image_profile(stage).is_none());
+        let original = output.output_transform(stage).unwrap();
         output.embed_profile = true;
-        assert!(output.image_profile(&stage).is_none());
-        reg.execute(
-            &mut stage,
-            &author,
-            "prim.create",
-            json!({"path":"/project","prim_type":"Project"}),
-        )
-        .unwrap();
-        reg.execute(&mut stage,&author,"attr.set",json!({"path":"/project","attr":"working_space","value":Value::String("sRGB IEC61966-2.1".into())})).unwrap();
-        output.embed_profile = false;
-        assert!(output.image_profile(&stage).is_none());
-        let original = output.output_transform(&stage).unwrap();
-        output.embed_profile = true;
-        let srgb = output.image_profile(&stage).unwrap();
-        assert_eq!(output.output_transform(&stage).unwrap(), original);
+        let srgb = output.image_profile(stage).unwrap();
+        assert_eq!(output.output_transform(stage).unwrap(), original);
         let curve = |bytes: &[u8]| {
             let tag = bytes[132..]
                 .chunks_exact(12)
@@ -3573,15 +3724,15 @@ mod ahead_tests {
         let light = u16::from_be_bytes(srgb[mid..mid + 2].try_into().unwrap());
         assert!((14000..14100).contains(&light));
         output.output_profile = "image P3".into();
-        assert_ne!(output.image_profile(&stage).unwrap(), srgb);
+        assert_ne!(output.image_profile(stage).unwrap(), srgb);
         output.format = ExportFormat::Tiff;
         output.bits = Some(32);
-        let linear = output.image_profile(&stage).unwrap();
+        let linear = output.image_profile(stage).unwrap();
         assert_eq!(&linear[curve(&linear) + 8..curve(&linear) + 12], &[0; 4]);
         output.preserve_rgb = true;
-        assert_eq!(output.image_profile(&stage).unwrap(), srgb);
+        assert_eq!(output.image_profile(stage).unwrap(), srgb);
         output.format = ExportFormat::Exr;
-        assert!(output.image_profile(&stage).is_none());
+        assert!(output.image_profile(stage).is_none());
     }
 
     #[test]

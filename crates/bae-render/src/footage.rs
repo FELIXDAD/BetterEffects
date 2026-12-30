@@ -359,6 +359,15 @@ mod imp {
         /// file or a PSD of floats linear (without it their curve is sRGB's);
         /// a float TIFF is linear anyway. An image without tags is sRGB.
         fn source_tags(&self, tags: &ColorInfo) -> bae_color::SourceTags {
+            if self.image
+                && self.color.working.is_managed()
+                && let Some(source) = tags
+                    .icc_profile
+                    .as_deref()
+                    .and_then(crate::export::exported_tags)
+            {
+                return source;
+            }
             let mut source = bae_color::SourceTags::from(tags);
             if self.float && matches!(self.format.as_str(), "exr" | "hdr" | "psd") {
                 source.transfer = None;
