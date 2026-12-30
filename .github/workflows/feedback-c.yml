@@ -1,0 +1,62 @@
+name: Script shell arguments
+on:
+  push:
+    branches: [tmp/feedback-c-quotes]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  PYTHONUTF8: '1'
+defaults:
+  run:
+    shell: bash
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          rustup show
+          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
+          python3 call_probe.py HEAD
+          cargo test -q -p bae-call-probe --lib call_system_tests::
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - name: Before
+        run: |
+          rustup show
+          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
+          python call_probe.py 68348bf1959
+          if cargo test -q -p bae-call-probe --lib call_system_tests:: > before.txt 2>&1; then cat before.txt; exit 1; fi
+          cat before.txt
+          grep -q 'assertion .* failed' before.txt
+      - name: After
+        if: success() || failure()
+        run: |
+          python call_probe.py HEAD
+          cargo test -q -p bae-call-probe --lib call_system_tests:: 2>&1 | tee after.txt
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: quotes
+          path: |
+            before.txt
+            after.txt
+          retention-days: 3
+      - name: In the original crate
+        run: |
+          rm -r crates/bae-call-probe
+          git restore Cargo.lock
+          cargo test --locked -q -p bae-ui-motion --lib call_system_tests::
+          cargo clippy --locked -q -p bae-ui-motion --all-targets --no-deps -- -D warnings
