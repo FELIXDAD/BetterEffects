@@ -516,6 +516,30 @@ mod tests {
         assert_ne!(a, c);
     }
 
+    #[test]
+    fn native_windows_do_not_share_a_cache_key() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let cache = FrameCache::new(8 * SIZE);
+        let key = |y| {
+            FrameKey::new(
+                7,
+                &FrameRequest {
+                    region: Some([0, y, 32, y + 32]),
+                    ..FrameRequest::new(0)
+                },
+            )
+        };
+        let a = picture(&gpu);
+        let b = picture(&gpu);
+        cache.insert(key(0), a.clone(), false);
+        assert!(cache.get(&key(100)).is_none());
+        cache.insert(key(100), b.clone(), false);
+        assert_eq!(cache.get(&key(0)).unwrap().texture, a.texture);
+        assert_eq!(cache.get(&key(100)).unwrap().texture, b.texture);
+    }
+
     /// A frame of 8 KiB.
     fn picture(gpu: &bae_gpu::GpuContext) -> GpuFrame {
         let texture = (gpu.device()).create_texture(&bae_gpu::wgpu::TextureDescriptor {

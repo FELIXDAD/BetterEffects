@@ -5015,20 +5015,24 @@ impl Builder<'_, '_> {
             }
             Content::Source(source, time) => {
                 let limit = source.large_still_limit();
-                let native = limit.is_some_and(|side| {
+                let reduced_density = limit.map(|side| {
+                    let [w, h] = source.size();
+                    1. / f64::from(w.max(h).div_ceil(side))
+                });
+                let native = limit.zip(reduced_density).is_some_and(|(side, coarse)| {
                     let aligned = matches!(&placement, Placement::Affine(t)
                         if t.matrix2.x_axis.y == 0. && t.matrix2.y_axis.x == 0.
                         && t.matrix2.x_axis.x > 0. && t.matrix2.y_axis.y > 0.);
                     aligned
                         && layer.matrix_3d.is_none()
                         && !has_effects
-                        && density >= 1.
+                        && density > coarse
                         && roi_px.width().max(roi_px.height()) <= side
                 });
                 let reduced = limit.is_some() && !native;
                 let wanted = if reduced { source.bounds() } else { roi_px };
                 let node = self.source_node(layer, &source, time, roi, wanted, density, scale);
-                if reduced && magnification / scale >= 1. {
+                if reduced && reduced_density.is_some_and(|coarse| magnification / scale > coarse) {
                     self.coarse.insert(node, layer.path.clone());
                 }
                 OpInput::Image(node)

@@ -417,3 +417,60 @@ fn a_scrolling_grid_is_as_sharp_as_the_original_crops() {
         assert_eq!(after.frames, before.frames);
     }
 }
+
+#[test]
+fn scaled_scrolls_still_use_native_pixels_above_the_reduced_density() {
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = SceneBuilder::new();
+    let mut renderer = Renderer::new(gpu);
+    let mut draw = |height: u32, scale: u32| {
+        let name = format!("grid_{height}_{scale}");
+        let path = dir.path().join(format!("{name}.png"));
+        let data = [RED.repeat(128), BLUE.repeat(128)]
+            .concat()
+            .repeat(height as usize / 2);
+        bae_render::png_out::write_rgba8(
+            &path,
+            &ImageData {
+                width: 128,
+                height,
+                format: TextureFormat::Rgba8Unorm,
+                bytes_per_row: 512,
+                data,
+            },
+        )
+        .unwrap();
+        let comp = scene
+            .comp(&name, 64, 64, FPS, FPS.frame_to_time(1))
+            .unwrap();
+        let asset = scene
+            .footage_asset(&format!("{name}_asset"), &path, None, Some([128, height]))
+            .unwrap();
+        let layer = scene
+            .layer(&comp, "image", "footage", Some(&asset))
+            .unwrap();
+        scene
+            .set(&layer, "transform:anchor_point", Value::Vec3([0.; 3]))
+            .unwrap();
+        scene
+            .set(&layer, "transform:position", Value::Vec3([0.; 3]))
+            .unwrap();
+        let s = f64::from(scale);
+        scene
+            .set(&layer, "transform:scale", Value::Vec3([s, s, 100.]))
+            .unwrap();
+        preview(&mut renderer, &scene, &comp, 0)
+    };
+    for scale in [70, 55] {
+        let a = draw(128, scale);
+        let b = draw(30000, scale);
+        assert_eq!(
+            a.iter().zip(b).position(|(&x, y)| x != y),
+            None,
+            "scale {scale}"
+        );
+    }
+}
