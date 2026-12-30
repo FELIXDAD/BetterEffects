@@ -1,0 +1,8 @@
+win-a: of f83dcf255f61abd814e37e759a54181e2b47f912 (tmp: train 349 of 0e346e6d3754f2ed4e79ed26c8dfffbb0439e3d2), 09:50 UTC
+ok 337s  -p bae-render --test masks --test ae_golden --test three_d: 54 passed, 0 failed, 0 ignored
+ok 22s  -p bae-render --test unseen --test motion_blur --test eval --test collapse --test layer_cache: 54 passed, 0 failed, 1 ignored
+ok 111s  -p bae-gpu: 63 passed, 0 failed, 0 ignored
+test paths_out_of_all_bounds_are_drawn_where_they_are_seen has been running for over 60 seconds
+ok 420s  -p bae-effects --test generate --test matte: 39 passed, 0 failed, 0 ignored
+ok 108s  -p bae-effects --test grown_pictures --test distort --test cc --test cc_exact --test stylize --test perspective --test spatial --test adjustment_edges --test adjustment_modes: 88 passed, 0 failed, 0 ignored
+win-a: done, 16 minutes, 10:06 UTC
