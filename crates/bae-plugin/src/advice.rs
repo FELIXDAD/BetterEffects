@@ -8,6 +8,7 @@ use std::sync::Once;
 use bae_i18n::{Lang, lang, tr};
 use serde_json::Value;
 
+use crate::contents;
 use crate::manifest::EffectDecl;
 use crate::package::{EffectPackage, Package};
 
@@ -35,8 +36,20 @@ pub const EFFECT_CATEGORIES: &[&str] = &[
     "Utility",
 ];
 
+/// Pictures of the market are looked at in a list of many.
+pub const LARGEST_PICTURE: u64 = 400_000;
+/// What an `.aep` file keeps of an effect's internal name, in bytes.
+const KEPT: usize = 31;
+/// The largest id of a parameter that comes back out of an `.aep` file.
+const LARGEST_PARAM: u32 = 9_999_999;
+/// A folder with more in it is no plug-in's.
+const MOST_FILES: usize = 4096;
+
 /// Above all of it.
 pub(crate) const HEADING: &str = "It loads. This is to be mended, or could be better:";
+
+/// Below all of it.
+pub(crate) const MORE: &str = "All rules of the plug-in market: {guide}";
 
 /// One thing, for the author.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,10 +66,16 @@ pub fn advise(package: &Package) -> Vec<Advice> {
         categories(package),
         chinese_names(package),
         english_names(package),
+        languages(package),
+        reserved(package),
+        same_when_kept(package),
+        too_long(package),
+        param_ids(package),
         menus(package),
         for_the_market(package),
         others_effects(package),
     ];
+    let of = of.into_iter().chain(files(package));
     of.into_iter().flatten().collect()
 }
 
@@ -220,7 +239,7 @@ fn chinese_names(package: &Package) -> Option<Advice> {
     let names = names(package);
     let without = names.iter().filter(|(_, at)| {
         let path: Vec<&str> = at.split('.').chain(["name"]).collect();
-        (package.locale.get(&path)).is_none_or(|name| name.trim().is_empty())
+        (package.locale.of(crate::locale::ZH, &path)).is_none_or(|name| name.trim().is_empty())
     });
     let without: Vec<_> = without.collect();
     let (_, at) = without.first()?;
@@ -247,6 +266,19 @@ fn english_names(package: &Package) -> Option<Advice> {
     )
 }
 
+/// A translation whose file nobody can tell the language of is read by nobody.
+fn languages(package: &Package) -> Option<Advice> {
+    let files = package.locale.misnamed();
+    if files.is_empty() {
+        return None;
+    }
+    said(
+        "These are named after no language, so they are not read: {files}. Name them by the code of the language: zh-CN.toml, ja.toml, de.toml.",
+        &[("{files}", &listed(files))],
+        false,
+    )
+}
+
 fn menus(package: &Package) -> Option<Advice> {
     let m = &package.manifest;
     let commands = m.commands.iter().map(|c| (&c.name, &c.menu));
@@ -266,6 +298,143 @@ fn menus(package: &Package) -> Option<Advice> {
     )
 }
 
+/// `bae.` is ours.
+fn reserved(package: &Package) -> Option<Advice> {
+    let id = package.id();
+    if !crate::id::is_first_party(id) {
+        return None;
+    }
+    said(
+        "The id `{id}` begins with `bae.`: those are BAE's own, and such a plug-in is not installed. Take another `id` in [plugin].",
+        &[("{id}", id)],
+        true,
+    )
+}
+
+/// The internal names of its effects, `<plug-in>/<effect>`, and what an `.aep` file keeps of them.
+fn internal_names(package: &Package) -> Vec<(String, String)> {
+    let effects = package.manifest.effects.iter();
+    let names = effects.map(|e| format!("{}/{}", package.id(), e.id));
+    // (An id is ASCII.)
+    let names = names.map(|name| (name.get(..KEPT).unwrap_or(&name).to_owned(), name));
+    names.map(|(kept, name)| (name, kept)).collect()
+}
+
+/// Two of its effects that are one and the same in an `.aep` file.
+fn same_when_kept(package: &Package) -> Option<Advice> {
+    let names = internal_names(package);
+    let twice = |kept: &str| names.iter().filter(|(_, k)| k == kept).count() > 1;
+    let same: Vec<String> = names
+        .iter()
+        .filter(|(_, kept)| twice(kept))
+        .map(|(name, _)| name.clone())
+        .collect();
+    let (_, kept) = names.iter().find(|(_, kept)| twice(kept))?;
+    said(
+        "The first 31 bytes of these are the same, `{kept}`: {names}. An .aep file keeps no more of an effect's name, so there they are one effect. Make the `id` in [[effect]] shorter, or let it begin differently.",
+        &[("{kept}", kept), ("{names}", &listed(&same))],
+        true,
+    )
+}
+
+fn too_long(package: &Package) -> Option<Advice> {
+    let names = internal_names(package);
+    let long = names.iter().filter(|(name, kept)| name != kept);
+    let long: Vec<String> = long.map(|(name, _)| name.clone()).collect();
+    if long.is_empty() {
+        return None;
+    }
+    said(
+        "Longer than 31 bytes: {names}. An .aep file keeps only the first 31. It works, but a shorter `id` in [[effect]] is better. Is the plug-in out already, leave it: projects have the id in them.",
+        &[("{names}", &listed(&long))],
+        false,
+    )
+}
+
+fn param_ids(package: &Package) -> Option<Advice> {
+    let params = (package.manifest.effects.iter()).flat_map(|e| &e.params);
+    let large = params.filter(|p| p.id.max(p.end_id.unwrap_or(0)) > LARGEST_PARAM);
+    let large: Vec<String> = large.map(|p| p.key.clone()).collect();
+    if large.is_empty() {
+        return None;
+    }
+    said(
+        "The `id` of these parameters has more than 7 digits: {names}. After an .aep file is saved and opened again, they have their first values. 9999999 is the largest.",
+        &[("{names}", &listed(&large))],
+        true,
+    )
+}
+
+/// All files of the folder, without what is passed over. (Those of a program are another matter:
+/// nobody installs one from the market.)
+fn all_files(package: &Package) -> Option<Vec<(String, u64)>> {
+    let root = package.root.as_ref()?;
+    if package.manifest.native.is_some() {
+        return None;
+    }
+    let (mut found, mut folders) = (Vec::new(), vec![(String::new(), root.clone())]);
+    while let Some((below, folder)) = folders.pop() {
+        for entry in std::fs::read_dir(folder).ok()?.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if contents::is_litter(&name) {
+                continue;
+            }
+            let name = format!("{below}{name}");
+            match entry.metadata() {
+                Ok(m) if m.is_dir() => folders.push((format!("{name}/"), entry.path())),
+                Ok(m) => found.push((name, m.len())),
+                Err(_) => {}
+            }
+            if found.len() + folders.len() > MOST_FILES {
+                return None;
+            }
+        }
+    }
+    found.sort_unstable();
+    Some(found)
+}
+
+/// What is wrong with the files, before `bae plugin pack` or the market says so.
+fn files(package: &Package) -> Vec<Option<Advice>> {
+    let Some(all) = all_files(package) else {
+        return Vec::new();
+    };
+    let of = |wrong: &dyn Fn(&str, u64) -> bool| -> Vec<String> {
+        let wrong = all.iter().filter(|(name, size)| wrong(name, *size));
+        wrong.map(|(name, _)| name.clone()).collect()
+    };
+    let say = |names: Vec<String>, text: &'static str| {
+        (!names.is_empty()).then(|| said(text, &[("{names}", &listed(&names))], true))?
+    };
+    let mut advice = vec![
+        say(
+            of(&|name, _| !contents::has_a_use(name)),
+            "A plug-in may not have files of this kind, and is not packed with them: {names}. Take them out of the folder.",
+        ),
+        say(
+            of(&|name, _| contents::has_a_use(name) && !contents::is_plain(name)),
+            "Not every system can have a file of this name: {names}. Name it differently.",
+        ),
+    ];
+    if let Some(market) = &package.manifest.market {
+        let pictures: Vec<&String> = market.cover.iter().chain(&market.screenshots).collect();
+        advice.push(say(
+            of(&|name, size| {
+                size > LARGEST_PICTURE && pictures.iter().any(|picture| *picture == name)
+            }),
+            "The market takes pictures of up to 400 KB. Make these smaller: {names}.",
+        ));
+        if !all.iter().any(|(name, _)| contents::is_license(name)) {
+            advice.push(said(
+                "The market still needs the text of the licence: put it beside bae-plugin.toml, as a file named LICENSE.",
+                &[],
+                true,
+            ));
+        }
+    }
+    advice
+}
+
 /// Of a plug-in that says it is for the market.
 fn for_the_market(package: &Package) -> Option<Advice> {
     let (m, market) = (&package.manifest, package.manifest.market.as_ref()?);
@@ -275,6 +444,7 @@ fn for_the_market(package: &Package) -> Option<Advice> {
         ("description", none(&m.plugin.description)),
         ("authors", m.plugin.authors.iter().all(|a| none(a))),
         ("cover", market.cover.is_none()),
+        ("repository", market.repository.is_none()),
     ];
     let missing = missing.iter().filter(|(_, missing)| *missing);
     let missing: Vec<String> = missing.map(|(key, _)| format!("`{key}`")).collect();
@@ -282,7 +452,7 @@ fn for_the_market(package: &Package) -> Option<Advice> {
         return None;
     }
     said(
-        "The market still needs {keys}. `cover` belongs into [market], the others into [plugin].",
+        "The market still needs {keys}. `cover` and `repository` belong into [market], the others into [plugin].",
         &[("{keys}", &missing.join(", "))],
         true,
     )
@@ -342,6 +512,7 @@ fn others_effects(package: &Package) -> Option<Advice> {
 
 const ZH: &[(&str, &str)] = &[
     (HEADING, "能装上。下面这些要改，或者可以更好："),
+    (MORE, "插件市场的全部规定：{guide}"),
     (" and {n} more", " 等，另外还有 {n} 个"),
     (
         "The Effect menu has no such category, or none is given: {names}. They end up in one of their own, where nobody looks. Set `category` in [[effect]] to one of these: {all}.",
@@ -360,8 +531,44 @@ const ZH: &[(&str, &str)] = &[
         "{names} 写的菜单位置不起作用了：脚本都在“{menu}”里。`menu` 那一行可以留着；[[command]] 不写它，就不出现在菜单里。",
     ),
     (
-        "The market still needs {keys}. `cover` belongs into [market], the others into [plugin].",
-        "要上架还缺：{keys}。`cover` 写在 [market] 里，别的写在 [plugin] 里。",
+        "The market still needs {keys}. `cover` and `repository` belong into [market], the others into [plugin].",
+        "要上架还缺：{keys}。`cover` 和 `repository` 写在 [market] 里，别的写在 [plugin] 里。",
+    ),
+    (
+        "These are named after no language, so they are not read: {files}. Name them by the code of the language: zh-CN.toml, ja.toml, de.toml.",
+        "这些译文的文件名不是语言代号，BAE 不会读：{files}。改成语言的代号，例如 zh-CN.toml、ja.toml、de.toml。",
+    ),
+    (
+        "The id `{id}` begins with `bae.`: those are BAE's own, and such a plug-in is not installed. Take another `id` in [plugin].",
+        "编号 `{id}` 用了 `bae.` 开头：那是 BAE 自己用的，这样的插件装不上。[plugin] 里的 `id` 换一个。",
+    ),
+    (
+        "The first 31 bytes of these are the same, `{kept}`: {names}. An .aep file keeps no more of an effect's name, so there they are one effect. Make the `id` in [[effect]] shorter, or let it begin differently.",
+        "这几个的前 31 个字节一样，都是 `{kept}`：{names}。工程存成 .aep 时，效果的内部名只留这么长，它们就分不开了。把 [[effect]] 里的 `id` 改短，或者让开头不一样。",
+    ),
+    (
+        "Longer than 31 bytes: {names}. An .aep file keeps only the first 31. It works, but a shorter `id` in [[effect]] is better. Is the plug-in out already, leave it: projects have the id in them.",
+        "超过 31 个字节：{names}。工程存成 .aep 时只留前 31 个。能用，不过 [[effect]] 里的 `id` 短一点更好。已经发布过的不要改，用户的工程里存着它。",
+    ),
+    (
+        "The `id` of these parameters has more than 7 digits: {names}. After an .aep file is saved and opened again, they have their first values. 9999999 is the largest.",
+        "这些参数的 `id` 超过 7 位数：{names}。工程存成 .aep 再打开，它们会变回默认值。最大用 9999999。",
+    ),
+    (
+        "A plug-in may not have files of this kind, and is not packed with them: {names}. Take them out of the folder.",
+        "插件里不能有这种文件，有它就不能打包：{names}。从文件夹里拿走。",
+    ),
+    (
+        "Not every system can have a file of this name: {names}. Name it differently.",
+        "这样的文件名在有的系统上不能用：{names}。换一个名字。",
+    ),
+    (
+        "The market takes pictures of up to 400 KB. Make these smaller: {names}.",
+        "市场里的图每张最多 400 KB，把这几张缩小：{names}。",
+    ),
+    (
+        "The market still needs the text of the licence: put it beside bae-plugin.toml, as a file named LICENSE.",
+        "要上架还缺许可证全文：存成文件 LICENSE，和 bae-plugin.toml 放在一起。",
     ),
     (
         "These presets use an effect of another plug-in ({others}): {names}. Whoever does not have it sees nothing of them. Name it in bae-plugin.toml: below `[dependencies]` the line `\"{first}\" = \"^1.0\"`.",

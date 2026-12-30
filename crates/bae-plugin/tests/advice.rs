@@ -25,6 +25,7 @@ fn advice(manifest: &str, chinese: &str, preset: &str) -> Vec<Advice> {
     write("soft.baepreset", preset);
     write("main.js", "export function go() {}");
     write("cover.png", "a picture");
+    write("LICENSE", "MIT License");
     let package = Package::load(&DirSource::new(folder.path()));
     advise(&package.unwrap_or_else(|d| panic!("{d:?}")))
 }
@@ -160,9 +161,12 @@ fn the_market_wants_to_know_more() {
     let missing = ["`license`", "`description`", "`authors`", "`cover`"];
     one(&of("", market), true, &missing);
     let plugin = "license = \"MIT\"\ndescription = \"Prints dots.\"\nauthors = [\"Me\"]\n";
-    one(&of(plugin, market), true, &["`cover`. "]);
+    let source = "repository = \"https://github.com/example/dots\"\n";
+    let sourced = format!("{market}{source}");
+    one(&of(plugin, &sourced), true, &["`cover`. "]);
     let whole = format!("{market}cover = \"cover.png\"\n");
-    assert_eq!(of(plugin, &whole), []);
+    one(&of(plugin, &whole), true, &["`repository`. "]);
+    assert_eq!(of(plugin, &format!("{whole}{source}")), []);
 }
 
 #[test]
@@ -185,6 +189,79 @@ fn a_preset_says_whose_effects_it_needs() {
     assert_eq!(of(named, "com.example.glow/glow"), []);
 }
 
+/// An `.aep` file keeps 31 bytes of an effect's internal name, and ids of parameters of 7 digits.
+#[test]
+fn ids_are_as_long_as_after_effects_keeps_them() {
+    let of = |id: &str, effects: &[&str], param: u32| {
+        let mut manifest = PLUGIN.replace("com.example.dots", id);
+        for effect in effects {
+            let effect = EFFECT.replace("id = \"dots\"", &format!("id = \"{effect}\""));
+            let param = format!(
+                "[[effect.param]]\nid = {param}\nkey = \"size\"\ntype = \"float\"\nname = \"Size\"\n"
+            );
+            manifest += &format!("{effect}category = \"Stylize\"\nentry = \"dots\"\n{param}");
+        }
+        let words = |text: &str| !text.contains("Chinese name");
+        let mut advice = advice(&manifest, CHINESE, "{}");
+        advice.retain(|advice| words(&advice.text));
+        advice
+    };
+    // (31 bytes, and the largest number.)
+    assert_eq!(of("com.example.soft-tint", &["soft-tint"], 9_999_999), []);
+    let long = of("com.example.soft-tints", &["soft-tint"], 1);
+    let name = "“com.example.soft-tints/soft-tint”";
+    one(&long, false, &["31 bytes", name]);
+    let films = ["film-grain-soft", "film-grain-hard"];
+    let same = of("com.example.film-looks", &films, 1);
+    let [same, long] = &same[..] else {
+        panic!("{same:#?}");
+    };
+    let kept = "`com.example.film-looks/film-gra`";
+    one(
+        std::slice::from_ref(same),
+        true,
+        &[kept, films[0], films[1]],
+    );
+    one(std::slice::from_ref(long), false, &films);
+    // (The same beginning is no matter where they differ within the 31.)
+    assert_eq!(of("com.example.film", &["grain-soft", "grain-hard"], 1), []);
+    let large = of("com.example.dots", &["dots"], 10_000_000);
+    one(&large, true, &["“size”", "7 digits", "9999999"]);
+    let ours = of("bae.dots", &["dots"], 1);
+    one(&ours, true, &["`bae.dots`", "[plugin]"]);
+}
+
+/// What only packing it or the market said, the check says before.
+#[test]
+fn its_files_are_looked_at() {
+    let market = "license = \"MIT\"\ndescription = \"Prints dots.\"\nauthors = [\"Me\"]\n[market]\ncategory = \"stylize\"\ncover = \"cover.png\"\nrepository = \"https://github.com/example/dots\"\n";
+    let folder = tempfile::tempdir().unwrap();
+    let write = |name: &str, bytes: &[u8]| fs::write(folder.path().join(name), bytes).unwrap();
+    let look = || advise(&Package::load(&DirSource::new(folder.path())).unwrap());
+    let manifest = format!("{PLUGIN}{market}{EFFECT}category = \"Stylize\"\n");
+    write("bae-plugin.toml", manifest.as_bytes());
+    write(
+        "dots.wgsl",
+        b"fn dots(c: vec4<f32>, px: BaePixel) -> vec4<f32> { return c; }\n",
+    );
+    fs::create_dir(folder.path().join("locales")).unwrap();
+    write("locales/zh-CN.toml", CHINESE.as_bytes());
+    write("cover.png", &vec![0; 400_000]);
+    one(&look(), true, &["LICENSE"]);
+    write("license.txt", b"MIT License");
+    // (What the system or `pack` put there is no fault.)
+    write(".DS_Store", b"");
+    write("bae-plugin.json", b"{}");
+    write("com.example.dots-1.0.0.baeplugin", b"");
+    assert_eq!(look(), []);
+    write("cover.png", &vec![0; 400_001]);
+    one(&look(), true, &["“cover.png”", "400 KB"]);
+    write("cover.png", b"");
+    write("source.psd", b"");
+    write("setup.exe", b"");
+    one(&look(), true, &["“setup.exe”, “source.psd”"]);
+}
+
 /// What we publish ourselves is as we want it of others.
 #[test]
 fn our_own_ones_are_by_the_rules() {
@@ -195,9 +272,10 @@ fn our_own_ones_are_by_the_rules() {
         if path.join("bae-plugin.toml").is_file() {
             let package = Package::load(&DirSource::new(&path)).unwrap();
             // (Both names among it, though others are let in without the Chinese one. The menu that
-            // some give is for BAE 0.2.7.)
+            // some give is for BAE 0.2.7, and the ids are in projects already.)
             let wrong = advise(&package).into_iter();
-            let wrong = wrong.filter(|a| a.for_market || !a.text.contains("`menu`"));
+            let known = |text: &str| text.contains("`menu`") || text.contains("31 bytes");
+            let wrong = wrong.filter(|a| a.for_market || !known(&a.text));
             assert_eq!(wrong.collect::<Vec<_>>(), [], "{}", path.display());
             seen += 1;
         }

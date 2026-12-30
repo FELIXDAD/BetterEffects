@@ -26,7 +26,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mcp import Mcp, first, read_json  # noqa: E402
 
 HOSTS = ("https://github.com/", "https://raw.githubusercontent.com/")
+OURS = "https://github.com/FELIXDAD/BetterEffects/"
 LARGEST = 64 << 20
+KEPT = 31
 LICENSES = {
     "Apache-2.0", "MIT", "MIT-0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unlicense", "CC0-1.0",
     "CC-BY-4.0", "CC-BY-SA-4.0", "MPL-2.0", "LGPL-3.0-only", "LGPL-3.0-or-later", "GPL-3.0-only",
@@ -88,6 +90,12 @@ def differs(a, b):
     return total / max(1, sum(len(p[::7]) for p in a[2]))
 
 
+def places(file):
+    """Every `kind` and `kind/category` there is."""
+    kinds = [kind for group in json.loads(file.read_text("utf-8")) for kind in group["kinds"]]
+    return {kind["id"] for kind in kinds} | {f"{k['id']}/{c['id']}" for k in kinds for c in k.get("categories", [])}
+
+
 def says(entry, name, others, before, f):
     """What the entry itself says."""
     if entry.get("id") != name:
@@ -102,10 +110,22 @@ def says(entry, name, others, before, f):
         same = {t.lower() for t in titles} & {t.lower() for t in other["name"].values() if t}
         if same:
             f.wrong.append(f"{other['id']} is called “{same.pop()}”, too")
+    # (An .aep file keeps 31 bytes of “plug-in/effect”. Of two plug-ins these are only the same where the ids are.)
+    for other in others:
+        if len(name) >= KEPT and other["id"][:KEPT] == name[:KEPT]:
+            f.wrong.append(f"the first {KEPT} bytes of its id are those of {other['id']}: an .aep file keeps no more")
+    if name.startswith("org.bae.") and not (entry.get("repository") or "").startswith(OURS):
+        f.wrong.append("ids that begin with org.bae. are BAE's own")
     if any(OTHERS.search(t) for t in titles):
         f.wrong.append("the name is, or contains, that of somebody else's product")
     if "zh-CN" not in entry["name"] or "zh-CN" not in entry["summary"]:
         f.look.append("no Chinese name or description (locales/zh-CN.toml): most users read Chinese")
+    there = places(ROOT / "market/kinds.json")
+    if len(entry.get("shelves", [])) > 4:
+        f.wrong.append("`shelves`: four places at most")
+    for shelf in entry.get("shelves", []):
+        if shelf not in there:
+            f.wrong.append(f"`shelves`: there is no place {shelf} (docs/plugins/market-kinds.md)")
     if entry["license"] not in LICENSES:
         f.look.append(f"licence {entry['license']}: may it be given away?")
     if not (entry.get("repository") or "").startswith("https://"):

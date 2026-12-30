@@ -399,6 +399,13 @@ fn check(m: &ArgMatches, dirs: &[PluginDir]) -> anyhow::Result<ExitCode> {
                 for (n, advice) in advice.iter().enumerate() {
                     println!("  {}. {}", n + 1, advice.text);
                 }
+                if !advice.is_empty() {
+                    let guide = bae_platform::links::plug_in_guide(bae_i18n::lang().tag());
+                    println!(
+                        "{}",
+                        bae_i18n::tr(crate::advice::MORE).replace("{guide}", &guide)
+                    );
+                }
             }
             Err(diags) => {
                 ok = false;
