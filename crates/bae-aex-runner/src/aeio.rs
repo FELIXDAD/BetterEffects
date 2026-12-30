@@ -7,7 +7,7 @@ use std::sync::{Mutex, PoisonError};
 use after_effects_sys as ae;
 use bae_aex_host::stay::FileFormat;
 
-use crate::{aegp, general};
+use crate::{aegp, gaps, general};
 
 // Signed constants on Windows, unsigned on macOS and Linux.
 const INPUT: u32 = ae::AEIO_MFlag_INPUT as _;
@@ -59,6 +59,7 @@ fn describe(info: &ae::AEIO_ModuleInfo) -> Option<FileFormat> {
     let name = info.name.map(|c| c as u8);
     let end = name.iter().position(|&c| c == 0).unwrap_or(name.len());
     Some(FileFormat {
+        index: 0,
         signature: info.sig,
         name: String::from_utf8_lossy(&name[..end]).into_owned(),
         extensions,
@@ -81,12 +82,24 @@ pub(crate) fn register(
     if info.sig == 0 && info.flags == 0 {
         return aegp::ok();
     }
-    let Some(format) = describe(info) else {
-        return aegp::bad();
+    let Some(mut format) = describe(info) else {
+        gaps::once(gaps::Key::Text("invalid AEIO counts".into()), || {
+            format!(
+                "AEGP_RegisterIO: ignored module {:#x} with invalid file kind counts",
+                info.sig
+            )
+        });
+        return aegp::ok();
     };
     let mut all = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+    format.index = all.len();
     if all.iter().any(|m| m.format.signature == format.signature) {
-        return aegp::bad();
+        gaps::once(gaps::Key::Text("duplicate AEIO signature".into()), || {
+            format!(
+                "AEGP_RegisterIO: repeated signature {:#x}, keeping module {}",
+                info.sig, format.index
+            )
+        });
     }
     all.push(Module {
         id,
@@ -124,11 +137,11 @@ impl Formats {
 
     /// The caller selects a candidate by suffix. Only its reader knows
     /// whether the contents really belong to it.
-    pub fn verify(&self, signature: i32, path: &Path) -> Result<bool, String> {
+    pub fn verify(&self, index: usize, signature: i32, path: &Path) -> Result<bool, String> {
         let module = self
             .0
-            .iter()
-            .find(|m| m.format.signature == signature && m.format.flags[0] & INPUT != 0)
+            .get(index)
+            .filter(|m| m.format.signature == signature && m.format.flags[0] & INPUT != 0)
             .ok_or("no such AEIO reader")?;
         let verify = module
             .calls
@@ -193,5 +206,38 @@ mod tests {
         info.num_extensions = 1;
         info.read_kinds[0] = info.read_kinds[1];
         assert_eq!(describe(&info).unwrap().extensions, ["b3f"]);
+    }
+
+    #[test]
+    fn keep_starting_after_invalid_counts_and_repeated_signatures() {
+        unsafe extern "C" fn verify(
+            data: *mut ae::AEIO_BasicData,
+            sig: i32,
+            _: *const u16,
+            yes: *mut u8,
+        ) -> i32 {
+            // SAFETY: verify supplies the BasicData and writable output for this call.
+            unsafe { *yes = u8::from((*data).aegp_plug_id == 3 && sig == 4) };
+            0
+        }
+        // SAFETY: blank module, blank function table with optional callbacks.
+        let (mut info, mut calls): (ae::AEIO_ModuleInfo, ae::AEIO_FunctionBlock4) =
+            unsafe { std::mem::zeroed() };
+        calls.AEIO_VerifyFileImportable = Some(verify);
+        info.flags = INPUT;
+        info.sig = 4;
+        let null = std::ptr::null_mut();
+        let first = register(1, null, &info, &calls);
+        info.num_clips = -1;
+        let invalid = register(2, null, &info, &calls);
+        info.num_clips = 0;
+        let duplicate = register(3, null, &info, &calls);
+        let formats = registered();
+        assert_eq!([first, invalid, duplicate], [aegp::ok(); 3]);
+        let readers = formats.descriptions();
+        assert_eq!(readers.len(), 2);
+        assert_eq!([readers[0].index, readers[1].index], [0, 1]);
+        assert!(!formats.verify(0, 4, Path::new("one")).unwrap());
+        assert!(formats.verify(1, 4, Path::new("two")).unwrap());
     }
 }

@@ -1,7 +1,7 @@
 //! General plug-ins that stay while BAE runs ([`bae_aex_host::stay`]): those that ask AE for idle
 //! time. Which ones do is known once each was started; what they asked for is kept with the file's
-//! stamp, so that of the others none is started again, and somebody without such a plug-in has no
-//! process more.
+//! stamp. A new runner probes pre-AEIO cache entries once for formats.
+//! Those with no formats and no idle hook need no further background starts.
 //!
 //! FX Console, which is one, is not started while BAE's own window for what it does is used
 //! ([`use_quick_search`]), which takes over what is set in it ([`console_settings`]).
@@ -394,22 +394,28 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
     });
     let kept = &starts.kept;
     files.dedup();
-    files.retain(|path| {
+    let mut probes = Vec::new();
+    files.retain_mut(|path| {
         // (From here on the user starts it with the preference, or ends it.)
         if is_replaced(path) {
             return false;
         }
         let mut kept = kept.lock();
-        if let Some(known) = kept.files.get(path)
+        let known = kept.files.get(path);
+        if let Some(known) = known
             && let Ok(stays) = &known.stays
             && known.crashes < CRASHES_BEFORE_GIVING_UP
         {
             show(path, stays.commands.clone());
         }
-        if !is_started(kept.files.get(path), runner) {
+        if !is_started(known, runner) {
             return false;
         }
-        let adobes = !kept.files.contains_key(path) && bae_aex_host::scan::is_adobes(path);
+        if known.is_some_and(|k| k.stays.as_ref().is_ok_and(|s| !s.idle)) {
+            probes.push(std::mem::take(path));
+            return false;
+        }
+        let adobes = known.is_none() && bae_aex_host::scan::is_adobes(path);
         if adobes {
             let known = Known {
                 stamp: stamp(path),
@@ -422,10 +428,12 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
         !adobes
     });
     kept.lock().save();
-    if files.is_empty() {
+    if files.is_empty() && probes.is_empty() {
         return;
     }
-    for path in files {
+    // On the scan thread, after the window and the usual resident starts.
+    // TURN and Runner::drop limit extra discovery processes to one at a time.
+    for path in files.into_iter().chain(probes) {
         starts.start(path, None);
     }
     let nobody = BAE.lock().residents.is_empty();

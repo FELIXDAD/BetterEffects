@@ -18,10 +18,15 @@ fn the_same_runner_verifies_multiple_files_after_startup() {
     let id = runner.pid();
     let path = dir.path().join("三帧.b3f");
     std::fs::write(&path, [0; 16]).unwrap();
-    assert!(!runner.verify_file(reader.signature, &path).unwrap());
+    assert!(!runner.verify_file(reader, &path).unwrap());
     std::fs::write(&path, b"BAE3red!grn!blu!").unwrap();
-    assert!(runner.verify_file(reader.signature, &path).unwrap());
-    assert!(runner.verify_file(-1, &path).is_err());
-    assert!(runner.verify_file(reader.signature, &path).unwrap());
+    assert!(runner.verify_file(reader, &path).unwrap());
+    let mut stale = reader.clone();
+    stale.signature = -1;
+    assert!(runner.verify_file(&stale, &path).is_err());
+    stale = reader.clone();
+    stale.index = 1;
+    assert!(runner.verify_file(&stale, &path).is_err());
+    assert!(runner.verify_file(reader, &path).unwrap());
     assert_eq!(id, runner.pid());
 }
