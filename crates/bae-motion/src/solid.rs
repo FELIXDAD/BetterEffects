@@ -11,6 +11,83 @@ use serde::{Deserialize, Serialize};
 use crate::query::{self, SOLIDS_FOLDER};
 use crate::util::{child, create, ensure_folder, fail, set};
 
+const DESTINATION: &str = "ae:solidsFolder";
+const ORIGINAL_NAME: &str = "ae:solidsFolderName";
+
+/// Explicit choice only. A project's default folder is made lazily.
+pub fn chosen_folder(stage: &bae_model::Stage) -> Option<PrimPath> {
+    let project = stage.prim(&PrimPath::new(crate::project_settings::PROJECT).ok()?)?;
+    let path = project.value(DESTINATION)?.as_prim_ref()?;
+    stage
+        .prim(path)?
+        .is_a(&PrimType::FOLDER)
+        .then(|| path.clone())
+}
+
+/// The current destination without creating anything to display the dialog.
+pub fn folder(stage: &bae_model::Stage) -> PrimPath {
+    chosen_folder(stage).unwrap_or_else(|| PrimPath::new(SOLIDS_FOLDER).expect("valid"))
+}
+
+/// Deleting a designated folder keeps the name it had when designated.
+/// Rebuild at the root on first use, leaving other solids where they were.
+pub(crate) fn destination(tx: &mut Transaction<'_>) -> Result<PrimPath, CommandError> {
+    if let Some(folder) = chosen_folder(tx.stage()) {
+        return Ok(folder);
+    }
+    let project = PrimPath::new(crate::project_settings::PROJECT).expect("valid");
+    let name = tx
+        .stage()
+        .prim(&project)
+        .and_then(|v| query::static_value(&v, ORIGINAL_NAME));
+    if let Some(Value::String(name)) = name {
+        let path = crate::comp::create_project_folder(tx, &PrimPath::root(), name, None)?;
+        set(tx, &project, DESTINATION, Value::PrimRef(path.clone()))?;
+        return Ok(path);
+    }
+    Ok(PrimPath::new(SOLIDS_FOLDER).expect("valid"))
+}
+
+pub(crate) struct SetFolder;
+
+#[derive(Deserialize, JsonSchema)]
+pub(crate) struct FolderParams {
+    /// Omit for the project's default.
+    folder: Option<PrimPath>,
+}
+
+impl bae_model::Command for SetFolder {
+    type Params = FolderParams;
+    type Output = ();
+    const ID: &'static str = "project.solids_folder";
+    const TITLE: &'static str = "Solids Folder";
+    const DESCRIPTION: &'static str = "Choose a project folder for new solids, adjustment layers and nulls. Omit folder to restore the default.";
+
+    fn run(&self, tx: &mut Transaction<'_>, p: FolderParams) -> Result<(), CommandError> {
+        let project = PrimPath::new(crate::project_settings::PROJECT).expect("valid");
+        if let Some(folder) = p.folder {
+            if !tx
+                .stage()
+                .prim(&folder)
+                .is_some_and(|v| v.is_a(&PrimType::FOLDER))
+                || matches!(folder.as_str(), query::COMPS_FOLDER | query::ASSETS_FOLDER)
+            {
+                return Err(fail("choose a project folder"));
+            }
+            let name = query::display_name_of(tx.stage(), &folder);
+            if !tx.stage().has_prim(&project) {
+                create(tx, &project, PrimType::PROJECT, None)?;
+            }
+            set(tx, &project, DESTINATION, Value::PrimRef(folder))?;
+            set(tx, &project, ORIGINAL_NAME, Value::String(name))?;
+        } else if tx.stage().has_prim(&project) {
+            tx.clear_attr(&project, DESTINATION)?;
+            tx.clear_attr(&project, ORIGINAL_NAME)?;
+        }
+        Ok(())
+    }
+}
+
 /// A solid item's settings.
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct SolidInfo {
@@ -156,7 +233,7 @@ impl bae_model::Command for SetSolidSettings {
         let fork = matches!(&layer, Some(l) if !p.affect_all && users.iter().any(|u| u != l));
         let (solid, affected) = if fork {
             let layer = layer.expect("fork needs a layer");
-            let solids = PrimPath::new(SOLIDS_FOLDER).expect("valid");
+            let solids = destination(tx)?;
             ensure_folder(tx, &solids)?;
             let copy = child(
                 &solids,
