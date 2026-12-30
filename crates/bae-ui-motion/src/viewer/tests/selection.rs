@@ -106,6 +106,29 @@ fn marquee_selects_the_layers_it_touches() {
 }
 
 #[test]
+fn click_and_marquee_skip_hidden_layers() {
+    for (switch, on) in [("solo", true), ("enabled", false)] {
+        let mut h = H::new();
+        let hidden = h.solid([100.0, 100.0], [100.0, 100.0]);
+        let shown = h.solid([100.0, 100.0], [320.0, 180.0]);
+        let target = if switch == "solo" { &shown } else { &hidden };
+        for (layer, attr, value) in [(&hidden, "three_d", true), (target, switch, on)] {
+            h.run(
+                "attr.set",
+                json!({"path": layer, "attr": attr, "value": Value::Bool(value)}),
+            );
+        }
+        h.tools().lock().set(Tool::Selection);
+        h.click(100.0, 100.0, Modifiers::NONE);
+        assert!(h.session().lock().selected_layers.is_empty(), "{switch}");
+        h.drag_to((10.0, 10.0), (400.0, 250.0), Modifiers::NONE);
+        assert_eq!(corner_marks(&h), 1, "{switch}");
+        h.release((400.0, 250.0), Modifiers::NONE);
+        assert_eq!(h.session().lock().selected_layers, [shown], "{switch}");
+    }
+}
+
+#[test]
 fn rotation_tool_rotates_around_the_anchor_shift_in_45_degree_steps() {
     let mut h = H::new();
     let a = h.solid([200.0, 100.0], [320.0, 180.0]);
